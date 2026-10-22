@@ -3722,11 +3722,41 @@ async function stageBatchClips(page: Page, count: number): Promise<void> {
  * Optional slug filter: `npx tsx e2e/visual/capture.ts alert-groups` captures
  * just that surface. No arguments captures everything (the original behaviour).
  */
+/**
+ * Harness pages deleted with boosted posting (2026-10-21). Their SURFACES rows
+ * are dropped here rather than hand-deleted one by one; a capture of one would
+ * only be a 404.
+ */
+const RETIRED_HARNESSES: ReadonlySet<string> = new Set([
+  "accounts-boosted-mark",
+  "admin-boosted-by-creator",
+  "boosted-crosspost-toggle",
+  "boosted-deal-cost-snapchat",
+  "boosted-facebook-crosspost-card",
+  "boosted-facebook-crosspost-wizard",
+  "boosted-inclusion-cap",
+  "boosted-plan-lapse",
+  "boosted-snapchat-admin",
+  "boosted-snapchat-live-email",
+  "boosted-snapchat-not-landed",
+  "boosted-snapchat-surfaces",
+  "boosted-snapchat-trial-reel",
+  "boosted-trial-reel-refused",
+  "drive-autopost-rail",
+  "drive-rail-choice",
+  "drive-snapchat",
+  "planner-boosted-delete-lock",
+  "planner-held-boosted",
+]);
+const LIVE_SURFACES = SURFACES.filter(
+  (s) => !RETIRED_HARNESSES.has(s.path.split("/review/harness/")[1]?.split(/[?/]/)[0] ?? ""),
+);
+
 const SLUG_FILTER = process.argv.slice(2).filter((a) => !a.startsWith("-"));
 const SELECTED_SURFACES =
   SLUG_FILTER.length > 0
-    ? SURFACES.filter((s) => SLUG_FILTER.includes(s.slug))
-    : SURFACES;
+    ? LIVE_SURFACES.filter((s) => SLUG_FILTER.includes(s.slug))
+    : LIVE_SURFACES;
 
 const VIEWPORTS = [
   { name: "desktop", width: 1440, height: 900 },

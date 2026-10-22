@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Step 2 — Name & color (JOIN wizard, CASE B ONLY).
+ * Step 1 — Name & color (JOIN wizard, CASE B ONLY).
  *
  * Fix round (queued owner item): the join wizard used to start at step 2,
  * skipping the create wizard's step 1 entirely for EVERY replica. For a
@@ -102,7 +102,7 @@ export function JoinStepBasics({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={Folders}
-        kicker="Step 2"
+        kicker="Step 1"
         title="Name & color"
         sub="This UGC deal was seeded from the group you're joining. Rename it or pick a different color if you'd like. It's yours to edit."
       />

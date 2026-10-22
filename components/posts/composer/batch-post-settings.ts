@@ -2,15 +2,13 @@ import type { InstagramSettings } from "@/components/posts/InstagramPostSettings
 import type { TikTokSettings } from "@/components/posts/TikTokPostSettings";
 import type { YouTubeSettings } from "@/components/posts/YouTubePostSettings";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
-import { postRailCost, type PostRail } from "@/lib/credits/premium-post-cost";
-import { priceCredits } from "@/lib/credits/rates";
+import type { PostRail } from "@/lib/credits/premium-post-cost";
 import { scheduleLeadTime, type LeadTime } from "@/lib/scheduling/lead-time";
 import { isTikTokSettingsValid, DEFAULT_TIKTOK_SETTINGS } from "@/components/posts/TikTokPostSettings";
 import { isYouTubeSettingsValid } from "@/components/posts/YouTubePostSettings";
 import { tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
 import type { PlatformSettingsGap } from "@/lib/planner/composer-steps";
 import { postNeedsApproval, type ApprovalCampaignInput } from "@/lib/approval/gate";
-import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
 
 export interface BatchPostSettings {
   readonly rail: PostRail;
@@ -178,31 +176,17 @@ export function serializeBatchPostSettings(
   return body;
 }
 
+/**
+ * What a batch row's posting costs. Always 0 credits since 2026-10-21: boosted
+ * posting ended and credits are spent on editing only (owner: "disable the
+ * credits system except for editing"). `destinations` stays as a count of the
+ * row's targets.
+ */
 export function batchPostCost(settings: ResolvedBatchPostSettings): {
   readonly destinations: number;
   readonly credits: number;
 } {
-  const facebookDestinations =
-    settings.rail === "BOOSTED"
-      ? settings.accounts.filter(
-          (account) =>
-            account.platform.toUpperCase() === "INSTAGRAM" &&
-            account.swelloInstagramAvailable !== false &&
-            previewsFacebookCrosspost(settings.facebookByAccount[account.id], account),
-        ).length
-      : 0;
-  // Every Boosted target is billed, Snapchat included.
-  const destinations = billableBoostedTargetCount(settings.accounts.map(account => account.platform)) + facebookDestinations;
-  if (destinations === 0) return { destinations: 0, credits: 0 };
-  return {
-    destinations,
-    credits:
-      postRailCost({
-        rail: settings.rail,
-        unitCredits: priceCredits("PREMIUM_POST"),
-        platformCount: destinations,
-      }).credits ?? 0,
-  };
+  return { destinations: settings.accounts.length, credits: 0 };
 }
 
 export function batchPostLeadTime(

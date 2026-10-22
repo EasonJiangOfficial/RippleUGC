@@ -32,7 +32,8 @@ it.each(["month", "week", "day"])("shows returned platform times and blocks froz
   const native = screen.getByTestId("calendar-post-native");
   expect(boosted).toHaveAttribute("draggable", "false");
   expect(native).toHaveAttribute("draggable", "true");
-  expect(within(boosted).getByText("Boosted", { exact: true })).toBeTruthy();
+  // Spec change 2026-10-21: boosted posting ended; no card wears the mark.
+  expect(within(boosted).queryByText("Boosted", { exact: true })).toBeNull();
   expect(within(native).queryByText("Boosted", { exact: true })).toBeNull();
   expect(within(boosted).getByText(BOOSTED_FREEZE_LOCK_COPY)).toBeTruthy();
   expect(within(boosted).queryByText(/Requested/)).toBeNull();

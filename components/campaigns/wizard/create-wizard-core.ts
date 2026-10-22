@@ -20,13 +20,10 @@ import {
 } from "@/components/onboarding/wizard-core";
 import { formatCompactCount } from "@/lib/format-views";
 import { tagTokens } from "@/lib/hashtags";
-import { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
-import { PARTNER_CALL_STEP_TITLE } from "@/lib/creator/partner-call";
 
 // ─── Steps ──────────────────────────────────────────────────────────────────
 
 export type CreateWizardStepId =
-  | "fulfilment"
   | "basics"
   | "hashtags"
   | "daily-limit"
@@ -40,12 +37,9 @@ export interface CreateWizardStepDef {
 }
 
 /**
- * Step order. Owner, 2026-08-14: "the first step should be choosing whether
- * it's boosted or normal" — the normal-vs-boosted choice (FulfilmentChoice)
- * now leads, ahead of create → hashtags → daily limit → pay → connect
- * accounts → review/finish. It collects the CHOICE only; the CHARGE still
- * happens at Finish (see app/campaigns/new/page.tsx's handleFinish), so an
- * abandoned wizard never gets billed for a campaign that doesn't exist.
+ * Step order: create → hashtags → daily limit → pay → connect accounts →
+ * review/finish. (The 2026-08-14 "Normal or boosted" first step was removed
+ * on 2026-10-21 when boosted posting ended.)
  *
  * The 1-based index of a step here MUST match the hardcoded "Step N" kicker
  * inside each reused onboarding leaf. Those leaves are ALSO used by the
@@ -57,7 +51,6 @@ export interface CreateWizardStepDef {
  * JoinStepConnect, JoinStepReview) just hardcode their own kicker directly.
  */
 export const CREATE_WIZARD_STEPS: readonly CreateWizardStepDef[] = [
-  { id: "fulfilment", label: "Normal or boosted" },
   { id: "basics", label: "Name & color" },
   { id: "hashtags", label: "Default hashtags & @mentions" },
   { id: "daily-limit", label: "Daily video limit" },
@@ -73,8 +66,7 @@ export const TOTAL_CREATE_STEPS = CREATE_WIZARD_STEPS.length;
  *  color are brand-owned) — see join-wizard-core.ts's isStepSkipped. */
 export const BASICS_STEP = CREATE_WIZARD_STEPS.findIndex((s) => s.id === "basics") + 1;
 
-/** 1-based index of the "connect accounts" screen (the connect step).
- *  BOOSTED swaps the leaf to StepPartnerCall but keeps this index. */
+/** 1-based index of the "connect accounts" screen (the connect step). */
 export const CONNECT_ACCOUNTS_STEP =
   CREATE_WIZARD_STEPS.findIndex((s) => s.id === "accounts") + 1;
 
@@ -87,23 +79,13 @@ export const CONNECT_ACCOUNTS_STEP =
  * allowance, or mistaken for a finished one, and there is nothing to sweep.
  *
  * The connect step is where deferral STOPS being possible: OAuth binds an
- * account to `?campaignId=<id>` and the partner-call/boost routes are keyed by
- * campaign id, so a real row must exist by then.
+ * account to `?campaignId=<id>`, so a real row must exist by then.
  */
 export const LAST_CLIENT_ONLY_STEP = CONNECT_ACCOUNTS_STEP - 1;
 
-/** Progress-rail label for a 1-based step. Boosted create uses the partner
- *  call instead of OAuth at the accounts index. */
-export function createWizardStepLabel(
-  step: number,
-  fulfilment?: FulfilmentValue | null,
-): string {
-  const def = CREATE_WIZARD_STEPS[step - 1];
-  if (!def) return "";
-  if (def.id === "accounts" && fulfilment === "BOOSTED") {
-    return PARTNER_CALL_STEP_TITLE;
-  }
-  return def.label;
+/** Progress-rail label for a 1-based step. */
+export function createWizardStepLabel(step: number): string {
+  return CREATE_WIZARD_STEPS[step - 1]?.label ?? "";
 }
 
 /** Clamp an arbitrary number into the valid 1-based step range. */
@@ -202,10 +184,13 @@ export function dailyVideosLabel(
  * in localStorage — onboarding keeps "ripple-onboarding-progress" untouched.
  * No new DB columns: a draft = the created campaign's id + the furthest step.
  */
-const CREATE_DRAFT_KEY = "ripple-create-campaign-progress";
+// "-v2" since 2026-10-21: boosted posting ended and the Step-1 "Normal or
+// boosted" screen went with it, so every stored step index moved down by one.
+// A draft under the old key would resume one screen late; it is ignored.
+const CREATE_DRAFT_KEY = "ripple-create-campaign-progress-v2";
 
 /**
- * The name & color draft (Step 2, StepBasics) — held whether or not the
+ * The name & color draft (Step 1, StepBasics) — held whether or not the
  * campaign exists yet: pre-creation it's the only copy; post-creation it's a
  * safety net for a value typed but not yet Continued past (see StepDraft).
  */
@@ -230,7 +215,7 @@ export interface StepDraft {
 }
 
 /**
- * Everything steps 3-5 "saved" BEFORE the campaign row exists — the exact
+ * Everything steps 2-4 "saved" BEFORE the campaign row exists — the exact
  * field bags the leaf steps hand to `onSave` (`{ defaultHashtags }`,
  * `{ dailyVideos }`, the pay editor's body), merged. Buffered here instead of
  * PATCHed, then sent in one create at the persistence boundary.
@@ -272,7 +257,7 @@ export function splitCreatePayload(pending: PendingCampaignFields): {
 /**
  * The in-memory campaign the pre-creation steps render off. It has NO id — it
  * is not a row and must never be treated as one; the steps that need an id
- * (connect, partner call, review/finish) are unreachable until the real row
+ * (connect, review/finish) are unreachable until the real row
  * exists.
  */
 export function draftWizardCampaign(
@@ -292,33 +277,20 @@ export function draftWizardCampaign(
 }
 
 export interface CreateDraft {
-  /** `null` for every step BEFORE the persistence boundary (fulfilment →
-   *  basics → hashtags → daily limit → pay, all buffered client-side) — there
+  /** `null` for every step BEFORE the persistence boundary (basics →
+   *  hashtags → daily limit → pay, all buffered client-side) — there
    *  is nothing to re-fetch or validate ownership of yet. */
   readonly campaignId: string | null;
   readonly step: number;
-  /**
-   * The Step-1 normal-vs-boosted choice, carried along so a resume (page
-   * refresh, not just in-session Back/Forward) past Step 1 doesn't strand the
-   * creator: Step 1 is the ONLY place the choice is made, so a resume landing
-   * on, say, Review with this unset would show Finish permanently disabled
-   * and no picker in sight. `undefined` (never persisted) or a malformed
-   * value both mean "not chosen yet" — never assume a default.
-   */
-  readonly fulfilment?: FulfilmentValue;
   readonly basicsDraft?: BasicsDraft;
   readonly stepDraft?: StepDraft;
-  /** Steps 3-5's answers while no row exists yet (see PendingCampaignFields).
+  /** Steps 2-4's answers while no row exists yet (see PendingCampaignFields).
    *  Absent once the campaign is created — the row is the source of truth. */
   readonly pending?: PendingCampaignFields;
 }
 
 function isBrowser(): boolean {
   return typeof window !== "undefined";
-}
-
-function isFulfilmentValue(v: unknown): v is FulfilmentValue {
-  return v === "NORMAL" || v === "BOOSTED";
 }
 
 /** Exported so wizard-connect-persist.ts (the join wizard's sessionStorage
@@ -367,7 +339,6 @@ export function readCreateDraft(): CreateDraft | null {
     return {
       campaignId: parsed.campaignId,
       step: clampCreateStep(parsed.step),
-      ...(isFulfilmentValue(parsed.fulfilment) ? { fulfilment: parsed.fulfilment } : {}),
       ...(basicsDraft ? { basicsDraft } : {}),
       ...(stepDraft ? { stepDraft } : {}),
       ...(pending ? { pending } : {}),
@@ -379,8 +350,8 @@ export function readCreateDraft(): CreateDraft | null {
 
 /**
  * Persist the furthest step reached for the draft campaign (`campaignId`
- * `null` before it exists), the Step-1 fulfilment choice once made, the
- * Step-2 name/color draft, and whatever's typed-but-unsaved on the CURRENT
+ * `null` before it exists), the
+ * Step-1 name/color draft, and whatever's typed-but-unsaved on the CURRENT
  * leaf step. Every call REPLACES the whole record — callers that don't have
  * a value for `basicsDraft`/`stepDraft` at this moment (e.g. navigating away
  * from the step that owned it) correctly drop it rather than let it go stale.
@@ -388,7 +359,6 @@ export function readCreateDraft(): CreateDraft | null {
 export function storeCreateDraft(
   campaignId: string | null,
   step: number,
-  fulfilment?: FulfilmentValue | null,
   extras?: {
     basicsDraft?: BasicsDraft;
     stepDraft?: StepDraft;
@@ -400,7 +370,6 @@ export function storeCreateDraft(
     const next: CreateDraft = {
       campaignId,
       step: clampCreateStep(step),
-      ...(isFulfilmentValue(fulfilment) ? { fulfilment } : {}),
       ...(extras?.basicsDraft ? { basicsDraft: extras.basicsDraft } : {}),
       ...(extras?.stepDraft ? { stepDraft: extras.stepDraft } : {}),
       ...(extras?.pending && Object.keys(extras.pending).length > 0
@@ -423,26 +392,3 @@ export function clearCreateDraft(): void {
   }
 }
 
-// ⛔⛔ `isBoostPendingRefusal` LIVED HERE AND WAS DELETED 2026-08-31.
-//
-// It existed to swallow the ONE refusal that meant "you chose correctly, a
-// human has to do their part" — `PARTNER_CALL_REQUIRED` — so the wizard could
-// finish as boosted instead of showing red text. That refusal no longer
-// exists: pressing Boost charges and flips `fulfilment` straight away, so a
-// successful finish IS a boosted deal and every remaining refusal is a genuine
-// failure the creator has to act on. Re-introducing a "carry on anyway" path
-// here re-introduces the pending state the owner deleted.
-
-/**
- * Finish-time boost refusal, in words.
- *
- * Shared by the CREATE wizard and the JOIN wizard since 2026-08-26, when a
- * joined UGC Deal became boostable (owner: *"you should be able to choose
- * normal vs boosted"*). Two copies of this string would drift immediately.
- */
-export function boostFailureMessage(body: unknown): string {
-  const error = (body as { error?: unknown })?.error;
-  return typeof error === "string" && error.length > 0
-    ? error
-    : "Couldn't boost this UGC Deal.";
-}

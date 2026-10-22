@@ -88,7 +88,6 @@ import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
 import { useRouter } from "next/navigation";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
-import { BoostedSlotHint } from "@/components/posts/BoostedSlotHint";
 import {
   TikTokPostSettings,
   TikTokDisclaimer,
@@ -99,17 +98,12 @@ import {
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
-import { BoostedMark, BoostedRailNote } from "@/components/posts/BoostedMark";
 import {
-  PostRailChoice,
-  emptyRailNotice,
   noAccountsSelectedNotice,
   railSwitchNotice,
 } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
-import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
-import { SNAPCHAT_WARNING } from "@/components/posts/snapchat-warning";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   BOOSTED_MIN_LEAD_MINUTES,
@@ -122,10 +116,6 @@ import {
   CAMPAIGN_FULFILMENT,
   isPartnerRailCampaign,
 } from "@/lib/plan/boosted-campaigns";
-import {
-  PremiumPostCostNote,
-  PremiumPostCostSuffix,
-} from "@/components/credits/ActionCostNote";
 // Editing moved INTO this slideout on 2026-08-08 (owner). Everything about it
 // — transport, state, pixels — is behind this one component.
 import { PostEditRequestSection } from "@/components/posts/PostEditRequestSection";
@@ -146,7 +136,6 @@ import {
   type IgTrialReelType,
 } from "@/components/posts/InstagramPostSettings";
 import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
-import { SwelloInstagramSettings } from "@/components/posts/SwelloInstagramSettings";
 // Communities (brand orgType === "COMMUNITY") are metrics-only — a creator
 // can view them but cannot post into them, so they're excluded from the
 // postable "Campaign" picker. The helper imports the COMMUNITY discriminator
@@ -162,14 +151,8 @@ import {
   readPlannerDraftSync,
 } from "@/lib/hooks/usePlannerDraft";
 import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
-import { SwelloTikTokSettings } from "@/components/posts/SwelloTikTokSettings";
 import { manualTikTokSettingsSchema, tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
-import { SwelloYouTubeSettings } from "@/components/posts/SwelloYouTubeSettings";
 import { notifyCreditsChanged } from "@/components/credits/credits-changed";
-import {
-  approveSpendsCreditsCopy,
-  premiumApproveCredits,
-} from "@/lib/plan/premium-rail";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -770,7 +753,9 @@ export function PlannerSlideout({
   const [editSwelloDefaults, setEditSwelloDefaults] = useState<Record<string, boolean>>({});
   const [editSwelloSound, setEditSwelloSound] = useState<Record<string, string>>({});
   const existingSwelloAvailable = (accountId: string) => existingPost?.premiumRail === true && (allCampaigns?.find(c => c.id === existingPost.campaign?.id)?.connectedAccounts ?? (existingPost?.campaign?.id === initialCampaignId ? initialAccounts : [])).some(account => account.id === accountId && account.platform === "TIKTOK" && account.swelloTikTokDefaultsAvailable === true);
-  const existingUsesSwello = (target: NonNullable<typeof existingPost>["targets"][number]) => existingSwelloAvailable(target.connectedAccount.id) || target.swelloUseAccountDefaults === true || existingPost?.publishTransport === "SWELLO" || existingPost?.publishTransport === "SWELLO_PENDING";
+  // Boosted posting (Swello) ended 2026-10-21: no target is edited as a
+  // Swello target again, whatever an old row still holds.
+  const existingUsesSwello = (_target: NonNullable<typeof existingPost>["targets"][number]) => false;
   // Edit-mode Instagram Trial Reel settings for an already-scheduled
   // (not-yet-posted) post. Keyed by connectedAccountId. Hydrated from the
   // post's targets when the user opens the editor; saved via PATCH
@@ -790,7 +775,7 @@ export function PlannerSlideout({
   const [isSavingYouTube, setIsSavingYouTube] = useState(false);
   const [editYouTube, setEditYouTube] = useState<Record<string, { title: string; checked: boolean }>>({});
   const existingYouTubeAvailable = (accountId: string) => existingPost?.premiumRail === true && (allCampaigns?.find(c => c.id === existingPost.campaign?.id)?.connectedAccounts ?? (existingPost?.campaign?.id === initialCampaignId ? initialAccounts : [])).some(account => account.id === accountId && account.platform === "YOUTUBE" && account.swelloYouTubeDefaultsAvailable === true);
-  const existingYouTubeUsesSwello = (target: NonNullable<typeof existingPost>["targets"][number]) => target.connectedAccount.platform === "YOUTUBE" && (existingYouTubeAvailable(target.connectedAccount.id) || target.swelloUseAccountDefaults === true);
+  const existingYouTubeUsesSwello = (_target: NonNullable<typeof existingPost>["targets"][number]) => false;
 
   // ─── Video replace state ──────────────────────────────────────────────────
   const [showReplace, setShowReplace] = useState(false);
@@ -1309,13 +1294,11 @@ export function PlannerSlideout({
     if (!YOUTUBE_ENABLED && a.platform === "YOUTUBE") return false;
     // DISPLAY predicate on the display marker — the client never holds
     // `accessToken`. `assertApiRail` is still what stops a publish.
-    if (listRail && !accountMatchesRail(a, listRail)) return false;
+    // A PARTNER row (retired boosted rail) is never a target on a normal deal.
+    if (!accountMatchesRail(a, listRail ?? "NORMAL")) return false;
     if (!a.tokenExpiresAt) return true;
     return new Date(a.tokenExpiresAt) > new Date();
   });
-  // Facebook shares Instagram's remote target but adds one billable platform.
-  // Billable Boosted targets (every platform today, Snapchat included).
-  const scheduleBillablePlatforms = billableBoostedTargetCount([...selectedAccounts].map(id => validAccounts.find(a => a.id === id)?.platform ?? "")) + (premiumRail ? validAccounts.filter(a => selectedAccounts.has(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && previewsFacebookCrosspost(swelloInstagramByAccount[a.id], a)).length : 0);
   // A target not yet authorized follows the UGC deal while its value is null;
   // once the post is authorized (publishTransport "SWELLO") the server never
   // stamps again, so only what was stored shows. Display only: the server
@@ -1324,7 +1307,6 @@ export function PlannerSlideout({
   const fbOn = (t: NonNullable<typeof existingPost>["targets"][number]) => isPreSend(t)
     ? previewsFacebookCrosspost(t.igFacebookCrosspost, existingInstagramAccount(t.connectedAccount.id) ?? { boostedFacebookCrosspost: null, swelloFacebookCrosspostAvailable: false })
     : t.igFacebookCrosspost === true;
-  const existingBillablePlatforms = billableBoostedTargetCount((existingPost?.targets ?? []).map(t => t.connectedAccount.platform)) + (existingPost?.premiumRail ? existingPost.targets.filter(t => t.connectedAccount.platform === "INSTAGRAM" && fbOn(t)).length : 0);
   // Boosted YouTube title: the caption-derived title (the server's own rule)
   // until the creator types one. An empty box also follows the caption.
   const derivedYouTubeTitle = resolveYouTubeTitle({ caption: description, videoName: file?.name ?? persistedVideoFilename });
@@ -3165,7 +3147,6 @@ export function PlannerSlideout({
         {/* ⛳ THE BOOSTED RAIL, ANNOUNCED — same strip as the compose form, so
             an already-scheduled boosted post opens looking like the different
             kind of thing it is rather than a normal post wearing a tag. */}
-        {campaignBoosted && <BoostedRailNote />}
 
         {/* Header: Campaign + Status + Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3243,30 +3224,9 @@ export function PlannerSlideout({
               >
                 <CheckCircle2 className="w-4 h-4 mr-1.5" />
                 {hasExplicitSwelloConsent || heldNow ? "Approve" : "Approve & schedule"}
-                {/* Same metered price for both paths; explicit Swello consent
-                    defers the debit until scheduling authorization. The copy
-                    below distinguishes that timing from native approval. */}
-                {!heldNow && (
-                <PremiumPostCostSuffix
-                  partnerRail={existingPost.premiumRail === true}
-                  boostLive={existingPost.premiumRail === true}
-                  platformCount={existingBillablePlatforms}
-                  selectedCount={existingPost.targets.length}
-                  testId="self-approve-cost-label"
-                />
-                )}
               </Button>
               <span className="text-xs text-themed-dim">
-                {heldNow
-                  ? "Approving doesn’t spend credits. They’re charged when a post is scheduled with the posting partner."
-                  : existingPost.premiumRail
-                  ? hasExplicitSwelloConsent
-                    ? `Posting costs ${premiumApproveCredits(existingBillablePlatforms, existingPost.targets.length)} credits. Approval alone doesn’t spend credits; they’re charged when scheduling starts.`
-                    : approveSpendsCreditsCopy({
-                      audience: "creator",
-                      credits: premiumApproveCredits(existingBillablePlatforms, existingPost.targets.length),
-                    })
-                  : "Publishes at the scheduled time once approved."}
+                Publishes at the scheduled time once approved.
               </span>
             </div>
             )}
@@ -4286,7 +4246,7 @@ export function PlannerSlideout({
               {isEditingTiktok ? (
                 <div className="space-y-3">
                   {ttTargets.map((t) => (
-                    existingUsesSwello(t) ? <div key={t.connectedAccount.id}><SwelloTikTokSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} checked={editSwelloDefaults[t.connectedAccount.id] === true} onChange={checked => setEditSwelloDefaults(prev => ({ ...prev, [t.connectedAccount.id]: checked }))} soundUrl={editSwelloSound[t.connectedAccount.id] ?? ""} onSoundUrlChange={value => setEditSwelloSound(prev => ({ ...prev, [t.connectedAccount.id]: value }))} disabled={isSavingTiktok || !existingSwelloAvailable(t.connectedAccount.id)} />{!existingSwelloAvailable(t.connectedAccount.id) && <p role="alert" className="mt-2 text-xs text-themed-muted">Boosted posting defaults are unavailable for this account. Refresh or choose an eligible account.</p>}</div> : <TikTokPostSettings
+                    <TikTokPostSettings
                       key={t.connectedAccount.id}
                       accountId={t.connectedAccount.id}
                       username={t.connectedAccount.username}
@@ -4342,13 +4302,6 @@ export function PlannerSlideout({
           );
         })()}
 
-        {(() => {
-          const targets = existingPost.targets.filter(target => existingYouTubeUsesSwello(target) && !["PUBLISHED", "PUBLISHING"].includes(target.status));
-          if (!targets.length) return null;
-          return <div><div className="flex items-center justify-between mb-2"><label className="text-xs font-medium text-themed-dim">YouTube settings</label>{canEdit && !isEditingYouTube && <button className="text-xs text-[var(--link)] hover:underline transition-colors" data-testid="youtube-settings-edit" onClick={() => { setEditYouTube(Object.fromEntries(targets.map(target => [target.connectedAccount.id, { title: target.youtubeTitle ?? resolveYouTubeTitle({ caption: existingPost.description, videoName: existingPost.video?.filename }), checked: target.swelloUseAccountDefaults === true }]))); setIsEditingYouTube(true); }}>Edit</button>}</div>
-            {isEditingYouTube ? <div className="space-y-3">{targets.map(target => <div key={target.connectedAccount.id}><SwelloYouTubeSettings accountId={target.connectedAccount.id} username={target.connectedAccount.username} title={editYouTube[target.connectedAccount.id]?.title ?? ""} checked={editYouTube[target.connectedAccount.id]?.checked === true} onTitleChange={title => setEditYouTube(prev => ({ ...prev, [target.connectedAccount.id]: { ...prev[target.connectedAccount.id], title } }))} onChange={checked => setEditYouTube(prev => ({ ...prev, [target.connectedAccount.id]: { ...prev[target.connectedAccount.id], checked } }))} disabled={isSavingYouTube || !existingYouTubeAvailable(target.connectedAccount.id)} />{!existingYouTubeAvailable(target.connectedAccount.id) && <p role="alert" className="mt-2 text-xs text-themed-muted">Boosted YouTube settings are unavailable for this account. Refresh or choose an eligible account.</p>}</div>)}<div className="flex items-center gap-2 pt-1"><button onClick={handleSaveYouTube} disabled={isSavingYouTube} className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50">{isSavingYouTube ? "Saving..." : "Save"}</button><button onClick={() => setIsEditingYouTube(false)} className="glass-button px-4 h-9 text-body-sm text-themed-muted hover:text-themed">Cancel</button></div></div> : <div className="space-y-1.5">{targets.map(target => <p key={target.id} className="text-xs text-themed-muted break-words">{formatHandle(target.connectedAccount.username)}: {target.youtubeTitle || `${resolveYouTubeTitle({ caption: existingPost.description, videoName: existingPost.video?.filename }) || "Untitled"} · from caption`} · {!existingYouTubeAvailable(target.connectedAccount.id) ? "Boosted settings unavailable" : target.swelloUseAccountDefaults === true ? "Public · not made for kids" : "Public/not-for-kids not confirmed"}</p>)}</div>}
-          </div>;
-        })()}
 
         {/* Instagram settings — the Trial Reel flag is editable until the
             post publishes, mirroring the TikTok block above. The PATCH
@@ -4359,10 +4312,7 @@ export function PlannerSlideout({
         {(() => {
           const igTargets = existingPost.targets.filter(
             (t) =>
-              (shouldShowInstagramSettings(t.connectedAccount.platform, {
-                boosted: existingPost.premiumRail === true,
-              }) || (t.connectedAccount.platform === "INSTAGRAM" &&
-                (existingPost.premiumRail === true || typeof t.igFacebookCrosspost === "boolean"))) &&
+              shouldShowInstagramSettings(t.connectedAccount.platform) &&
               t.status !== "PUBLISHED" &&
               t.status !== "PUBLISHING",
           );
@@ -4401,7 +4351,6 @@ export function PlannerSlideout({
                 <div className="space-y-3">
                   {igTargets.map((t) => (
                     <div key={t.connectedAccount.id} className="space-y-3">
-                    {(existingInstagramAvailable(t.connectedAccount.id) || typeof editSwelloInstagram[t.connectedAccount.id] === "boolean") && <SwelloInstagramSettings accountId={t.connectedAccount.id} username={t.connectedAccount.username} value={editSwelloInstagram[t.connectedAccount.id] ?? null} available={existingInstagramAvailable(t.connectedAccount.id)} facebookAvailable={existingFacebookAvailable(t.connectedAccount.id)} defaultFacebook={existingInstagramAccount(t.connectedAccount.id)?.boostedFacebookCrosspost === true} disabled={isSavingInstagram} onChange={value => setEditSwelloInstagram(prev => ({ ...prev, [t.connectedAccount.id]: value }))} trialReelAvailable={existingInstagramAvailable(t.connectedAccount.id) && existingInstagramAccount(t.connectedAccount.id)?.swelloTrialReelAvailable === true} trialReel={editTrialReel[t.connectedAccount.id] === true} readOnly={instagramSettingsFrozen} onTrialReelChange={value => setEditTrialReel(prev => ({ ...prev, [t.connectedAccount.id]: value }))} />}
                     {typeof editSwelloInstagram[t.connectedAccount.id] !== "boolean" && !existingPost.premiumRail && <InstagramPostSettings
                       accountId={t.connectedAccount.id}
                       username={t.connectedAccount.username}
@@ -4447,7 +4396,7 @@ export function PlannerSlideout({
                       {/* Wraps, never truncates: the deal note is the point of this line at 390px. */}
                       <span className="min-w-0 break-words">
                         {formatHandle(t.connectedAccount.username)}:{" "}
-                        {existingPost.premiumRail === true || typeof t.igFacebookCrosspost === "boolean" ? `Boosted posting · ${t.swelloTrialReel === true ? "trial reel" : "standard Reel"} · ${fbOn(t) ? "Facebook on" : "Instagram only"}${t.igFacebookCrosspost == null ? " · UGC deal setting" : ""}${typeof t.igFacebookCrosspost === "boolean" && (!existingInstagramAvailable(t.connectedAccount.id) || (t.igFacebookCrosspost && !existingFacebookAvailable(t.connectedAccount.id))) ? " · settings unavailable; choice retained" : ""}` : instagramSummaryLine(t)}
+                        {instagramSummaryLine(t)}
                       </span>
                     </div>
                   ))}
@@ -4675,18 +4624,6 @@ export function PlannerSlideout({
       );
     return (
       <form onSubmit={handleSubmit} className="space-y-4">
-        {/* ⛳ THE BOOSTED RAIL, ANNOUNCED (owner, 2026-08-14). First thing in
-            the form, above the deal picker, because it is the fact that
-            changes what everything below MEANS: who publishes this post, what
-            it costs, and why the rail control near the Schedule button is
-            live at all. Re-picking a deal below swaps it live.
-
-            Owner, 2026-08-31: *"combine these"* — when the deal is fixed, its
-            pill rides this line instead of stacking a near-identical row under
-            it that carried a SECOND boosted mark. */}
-        {campaignBoosted && (
-          <BoostedRailNote pill={dealIsFixed ? dealPill : undefined} />
-        )}
         {/* The row's phase, under the boosted strip and above the deal
             picker — the same order as the existing-post view's header. Only a
             planned row (a draft with an id) has one; a new compose does not. */}
@@ -4866,12 +4803,6 @@ export function PlannerSlideout({
                           style={{ backgroundColor: campaignColor ?? "var(--color-primary)" }}
                         />
                         <span className="truncate">{campaignName}</span>
-                        {/* The rail travels with the choice: picking a
-                            different deal in this very dropdown can flip this
-                            post from free-and-API to hand-posted-and-billed,
-                            so the mark has to be ON the control, not only in
-                            the list it came from. */}
-                        {campaignBoosted && <BoostedMark className="shrink-0" />}
                       </span>
                     )}
                   </SelectValue>
@@ -4885,9 +4816,6 @@ export function PlannerSlideout({
                           style={{ backgroundColor: c.color ?? "var(--color-primary)" }}
                         />
                         <span className="truncate">{c.name}</span>
-                        {isPartnerRailCampaign(c) && (
-                          <BoostedMark className="shrink-0" />
-                        )}
                       </span>
                     </SelectItem>
                   ))}
@@ -5666,14 +5594,6 @@ export function PlannerSlideout({
               {leadTimeWarning}
             </p>
           )}
-          {premiumRail && !leadTimeWarning && (
-            <BoostedSlotHint
-              scheduledAt={scheduledAt}
-              accountIds={Array.from(selectedAccounts)}
-              postId={existingPostId}
-              onUseSlot={(iso) => setScheduledAt(toLocalDatetimeString(new Date(iso)))}
-            />
-          )}
         </div>
 
         {/* ─── Require approval — the creator's own pre-publish hold ──────────
@@ -5747,32 +5667,6 @@ export function PlannerSlideout({
             </div>
         */}
 
-        {/* ⛳ THE RAIL, CHOSEN DIRECTLY ABOVE THE LIST IT REWRITES. Owner,
-            2026-08-31, verbatim: *"For account selection on the Post Planner
-            slide out, this is where the Boosted vs Normal tab should be for
-            social media accounts selection"*.
-
-            It used to sit beside the Schedule button, next to the price it
-            decides — but the thing it VISIBLY changes is `validAccounts` (the
-            rails are disjoint, so every pick is replaced on a flip), and a
-            switch a whole panel away from its own effect reads as broken. The
-            price still follows it: `PremiumPostCostNote` re-renders from the
-            same `rail` state on the submit button below.
-
-            A NORMAL deal renders no switch here, only the guidance line — the
-            boosted rail is unreachable on it, not merely unselected (see
-            PostRailChoice). */}
-        <PostRailChoice
-          boostLive={boostLive}
-          rail={rail}
-          onRailChange={setRail}
-          className="mb-4"
-          uncoveredDealId={
-            boostLive && activeCampaign?.boostedPostingCovered === false ? activeCampaign.id : null
-          }
-          uncoveredReason={activeCampaign?.boostedPostingUncoveredReason ?? null}
-        />
-
         {/* Account checkboxes */}
         <div>
           <label className="block text-sm font-medium text-themed-muted mb-2">
@@ -5790,9 +5684,9 @@ export function PlannerSlideout({
               className="py-4 text-center border border-dashed border-themed rounded-xl"
             >
               <p className="mx-auto max-w-sm px-3 text-sm text-themed-dim">
-                {listRail ? emptyRailNotice(listRail) : "No connected accounts."}
+                No connected accounts.
               </p>
-              {listRail !== "BOOSTED" && (
+              {(
                 <a
                   href={`/campaigns/${campaignId}`}
                   className="text-xs text-[var(--link)] hover:underline mt-1 inline-block"
@@ -5857,12 +5751,6 @@ export function PlannerSlideout({
             </div>
           )}
 
-          {validAccounts.some((a) => selectedAccounts.has(a.id) && a.platform === "SNAPCHAT") && (
-            <p role="note" data-testid="planner-snapchat-warning" className="mt-2 rounded-xl border border-[var(--color-warning)] px-3 py-2 text-xs leading-relaxed text-themed">
-              {SNAPCHAT_WARNING}
-            </p>
-          )}
-
           {/* YouTube Shorts hint */}
           {validAccounts.some(
             (a) => selectedAccounts.has(a.id) && a.platform.toLowerCase() === "youtube",
@@ -5884,7 +5772,7 @@ export function PlannerSlideout({
             (a): a is NonNullable<typeof a> => !!a && a.platform === "TIKTOK",
           )
           .map((acc) => (
-            usesSwelloDefaults(acc) ? <SwelloTikTokSettings key={acc.id} accountId={acc.id} username={acc.username} checked={swelloDefaultsByAccount[acc.id] === true} onChange={checked => setSwelloDefaultsByAccount(prev => ({ ...prev, [acc.id]: checked }))} soundUrl={swelloSoundByAccount[acc.id] ?? ""} onSoundUrlChange={value => setSwelloSoundByAccount(prev => ({ ...prev, [acc.id]: value }))} disabled={isSubmitting} /> : <TikTokPostSettings
+            <TikTokPostSettings
               key={acc.id}
               accountId={acc.id}
               username={acc.username}
@@ -5921,7 +5809,6 @@ export function PlannerSlideout({
             (a): a is NonNullable<typeof a> => !!a && a.platform === "YOUTUBE",
           )
           .map((acc) => (
-            youtubeSwelloAvailable(acc) || swelloYouTubeByAccount[acc.id] === true ? <div key={acc.id}><SwelloYouTubeSettings accountId={acc.id} username={acc.username} title={swelloYouTubeTitle(acc.id)} checked={swelloYouTubeByAccount[acc.id] === true} onTitleChange={title => setYoutubeSettingsByAccount(prev => ({ ...prev, [acc.id]: { ...(prev[acc.id] ?? DEFAULT_YOUTUBE_SETTINGS), title } }))} onChange={checked => setSwelloYouTubeByAccount(prev => ({ ...prev, [acc.id]: checked }))} disabled={isSubmitting || !youtubeSwelloAvailable(acc)} />{!youtubeSwelloAvailable(acc) && <p role="alert" className="mt-2 text-xs text-themed-muted">Boosted YouTube settings are unavailable for this account. Refresh or choose an eligible account.</p>}</div> :
             <YouTubePostSettings
               key={acc.id}
               accountId={acc.id}
@@ -5953,13 +5840,10 @@ export function PlannerSlideout({
           .map((id) => validAccounts.find((a) => a.id === id))
           .filter(
             (a): a is NonNullable<typeof a> =>
-              !!a && (shouldShowInstagramSettings(a.platform, { boosted: premiumRail }) ||
-                (a.platform === "INSTAGRAM" && (instagramSwelloAvailable(a) ||
-                  typeof swelloInstagramByAccount[a.id] === "boolean"))),
+              !!a && shouldShowInstagramSettings(a.platform),
           )
           .map((acc) => (
             <div key={acc.id} className="space-y-3">
-            {(instagramSwelloAvailable(acc) || typeof swelloInstagramByAccount[acc.id] === "boolean") && <SwelloInstagramSettings accountId={acc.id} username={acc.username} value={swelloInstagramByAccount[acc.id] ?? null} available={instagramSwelloAvailable(acc)} facebookAvailable={acc.swelloFacebookCrosspostAvailable === true} defaultFacebook={acc.boostedFacebookCrosspost === true} disabled={isSubmitting} onChange={value => setSwelloInstagramByAccount(prev => ({ ...prev, [acc.id]: value }))} trialReelAvailable={instagramSwelloAvailable(acc) && acc.swelloTrialReelAvailable === true} trialReel={swelloTrialReelByAccount[acc.id] === true} onTrialReelChange={value => setSwelloTrialReelByAccount(prev => ({ ...prev, [acc.id]: value }))} />}
             {typeof swelloInstagramByAccount[acc.id] !== "boolean" && !premiumRail && <InstagramPostSettings
               accountId={acc.id}
               username={acc.username}
@@ -6084,48 +5968,6 @@ export function PlannerSlideout({
             Deleted with the shim, 2026-08-08 (see the session block above and
             lib/feature-flags.ts's HISTORY note). POSTING_PAUSED maintenance
             mode is a different thing and still greys it — `requiresPosting`. */}
-        {/* ⛳ WHAT PRESSING THIS COSTS. Owner, 2026-08-27, verbatim: *"for
-            boosted campaigns on the post planner slideout button for
-            shceudlign post make sure the cost is there for if theyre
-            posting"*.
-
-            ⚠️ TWO PREDICATES, AND COLLAPSING THEM MISPRICES THE BUTTON.
-            `campaignBoosted` here is `isPartnerRailCampaign(activeCampaign)` —
-            the DISPLAY predicate, true from the moment a boost is requested —
-            so the note is rendered for a PENDING deal too. Whether a CHARGE
-            happens is a different test: `POST /api/posts` stamps the rail from
-            `postCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED`
-            (app/api/posts/route.ts:453-456), so a pending deal posts on the
-            free API rail and is charged NOTHING. `boostLive` carries that
-            distinction into the copy rather than letting the note quote a
-            price the server will not take.
-
-            A normal deal renders nothing at all: API posting is free on every
-            plan, and a price on that button would be both wrong and alarming.
-
-            `selectedAccounts.size` is exactly the `PostTarget` count this
-            submit sends (`postToAccountIds: Array.from(selectedAccounts)`),
-            which is what `PREMIUM_POST` multiplies by since rate table v3. A
-            flat per-post figure would be wrong for anyone posting to two or
-            three, which is most of them. */}
-        <PremiumPostCostNote
-          /* FOLLOWS THE TOGGLE, not the campaign: `premiumRail` is
-             `campaignBoosted && the chosen rail`, so switching to normal
-             removes the price rather than quoting a charge the server will
-             not take. */
-          partnerRail={premiumRail}
-          boostLive={
-            activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
-          }
-          platformCount={scheduleBillablePlatforms}
-          selectedCount={selectedAccounts.size}
-          // A HELD post is not debited on create — `POST /api/posts` passes
-          // `willPublish: !needsApproval` — so the sentence must say WHEN, or
-          // it promises a charge that does not land until Approve is pressed.
-          chargedOnApproval={creatorHoldActive}
-          className="text-center"
-          testId="schedule-post-cost"
-        />
         <Button
           type="submit"
           variant="primary"
@@ -6147,26 +5989,6 @@ export function PlannerSlideout({
           requiresPosting
         >
           Schedule Post
-          {/* ⛳ THE PRICE, ON THE CONTROL THAT SPENDS IT. Owner, a second time:
-              *"On boosted campaigns the schedule button on the planner slide
-              out should mention the credits. I don't understand why this is
-              not fixed yet. I already told you about this"* — the first fix
-              landed only as the sentence above, which is not the button.
-              Same component, same `selectedAccounts.size`, so the label and
-              the sentence cannot disagree. Renders nothing on a pending or
-              unboosted deal, which the server posts free. */}
-          <PremiumPostCostSuffix
-            /* Same `premiumRail` the submit body sends, so the figure on the
-               button is the figure the server will charge — zero, and no
-               suffix at all, on the normal rail. */
-            partnerRail={premiumRail}
-            boostLive={
-              activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
-            }
-            platformCount={scheduleBillablePlatforms}
-            selectedCount={selectedAccounts.size}
-            testId="schedule-post-cost-label"
-          />
         </Button>
         <PostingPausedNote />
       </form>

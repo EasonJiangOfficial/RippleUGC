@@ -206,9 +206,11 @@ describe("the BOOSTED badge and the delete lock tell the same story", () => {
     expect(del!.disabled).toBe(false);
   });
 
-  it("a badged row inside 3 hours has no live delete", async () => {
+  // Spec change 2026-10-21: boosted posting ended, so no row wears the
+  // boosted badge any more; an old partner row inside the window keeps its lock.
+  it("an old partner row inside 3 hours has no live delete and no badge", async () => {
     const { mark, del } = await rowFor("Boosted inside the window");
-    expect(mark).not.toBeNull();
+    expect(mark).toBeNull();
     expect(del!.disabled).toBe(true);
   });
 });

@@ -46,12 +46,15 @@ import {
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
 import type { ComposerAccount } from "@/components/posts/composer/NewVideoComposer";
-import { boostedUnavailableCopy } from "@/lib/swello/unavailable-copy";
-import { facebookChoice, previewsFacebookCrosspost } from "@/components/posts/composer/batch-post-settings";
-import { SwelloTikTokSettings } from "@/components/posts/SwelloTikTokSettings";
-import { SwelloYouTubeSettings } from "@/components/posts/SwelloYouTubeSettings";
-import { SwelloInstagramSettings } from "@/components/posts/SwelloInstagramSettings";
-import { SNAPCHAT_WARNING } from "@/components/posts/snapchat-warning";
+
+/**
+ * Snapchat was only ever reachable through boosted posting (Swello), which
+ * ended 2026-10-21. A Snapchat row is never offered as a target; the glyph
+ * below stays so a historical Snapchat target still renders a label.
+ */
+export function isPickablePlatform(platform: string): boolean {
+  return platform.toUpperCase() !== "SNAPCHAT";
+}
 
 /** Stable empty default — a fresh `[]` per render would re-trigger memo deps. */
 const EMPTY_ACCOUNTS: ReadonlyArray<ComposerAccount> = [];
@@ -78,12 +81,10 @@ export function PlatformsStep({
   hasCampaigns,
   accounts,
   accountGroups,
-  railControl,
   emptyNote,
   emptyNoteConnect = false,
   staleAccounts = EMPTY_ACCOUNTS,
   accountIds,
-  costNote,
   onToggleAccount,
   onConnectAccounts,
   advancedOpen,
@@ -97,15 +98,6 @@ export function PlatformsStep({
   setTiktokByAccount,
   setYoutubeByAccount,
   setInstagramByAccount,
-  boosted = false,
-  swelloDefaultsByAccount = {},
-  swelloSoundByAccount = {},
-  facebookByAccount = {},
-  trialReelByAccount = {},
-  onSwelloConsent,
-  onSwelloSound,
-  onFacebook,
-  onTrialReel,
 }: {
   readonly hasCampaigns: boolean;
   readonly accounts: ReadonlyArray<ComposerAccount>;
@@ -120,31 +112,14 @@ export function PlatformsStep({
   }>;
   /** Shown INSTEAD of the generic empty state when the reason is "no UGC deal
    *  has been picked yet" — a different and more actionable fact. */
-  /**
-   * ⛳ THE RAIL TOGGLE, ABOVE THE LIST IT CHANGES (owner, 2026-08-31: *"The
-   * account list should switch"*).
-   *
-   * A NODE, for the same reason `costNote` is one: this component knows nothing
-   * about campaigns, rails or credits, and `BatchPostPanel` shares it without
-   * acquiring any of that. The caller owns the state; this owns the position.
-   *
-   * ⚠️ IT IS THE SAME NODE THE SCHEDULE STEP MOUNTS, NOT A SECOND CONTROL.
-   * One `rail` state, one `<PostRailChoice>`, rendered wherever the creator is
-   * standing — only one step is on screen at a time. Without it here the switch
-   * lived a step away from the list it rewrites, so the only evidence the list
-   * had changed was a toast.
-   */
-  readonly railControl?: React.ReactNode;
   readonly emptyNote?: string;
   /**
    * Does the `emptyNote` case still have "connect an account" as its fix?
    *
    * Default FALSE, preserving the original behaviour: the first `emptyNote`
    * ("no UGC deal picked yet") is a case where offering a connect would be a
-   * false affordance. The RAIL notes split on exactly that question — a creator
-   * connects their own account for normal posting, but only the Ripple team can
-   * add a partner handle for boosted posting — so the button follows the note
-   * rather than being tied to whether a note exists at all.
+   * false affordance, so the button follows the note rather than being tied
+   * to whether a note exists at all.
    */
   readonly emptyNoteConnect?: boolean;
   /**
@@ -156,19 +131,6 @@ export function PlatformsStep({
    */
   readonly staleAccounts?: ReadonlyArray<ComposerAccount>;
   readonly accountIds: ReadonlyArray<string>;
-  /**
-   * ⛳ WHAT THE SELECTION IS ABOUT TO COST (owner, 2026-08-27: *"you need to
-   * mention the cost … posting flow … posting with boosted campaigns becuase
-   * of autowarmup and posting cost"*).
-   *
-   * A NODE, not a number: `PREMIUM_POST` is priced PER PLATFORM TARGET, so the
-   * figure moves with every press of a row on THIS screen, and the only place
-   * that knows both the selected UGC Deal's rail and the live count is the
-   * caller. Passing the rendered note down keeps this component free of the
-   * credit system entirely, which is what lets `BatchPostPanel` go on sharing
-   * it without acquiring a balance fetch it has no use for.
-   */
-  readonly costNote?: React.ReactNode;
   readonly onToggleAccount: (id: string) => void;
   readonly onConnectAccounts: () => void;
   readonly advancedOpen: boolean;
@@ -189,37 +151,24 @@ export function PlatformsStep({
   readonly setInstagramByAccount: React.Dispatch<
     React.SetStateAction<Record<string, InstagramSettings>>
   >;
-  /** Phone posting cannot publish Instagram Trial Reels. */
-  readonly boosted?: boolean;
-  readonly swelloDefaultsByAccount?: Readonly<Record<string, boolean>>;
-  readonly swelloSoundByAccount?: Readonly<Record<string, string>>;
-  readonly facebookByAccount?: Readonly<Record<string, boolean | null>>;
-  readonly onSwelloConsent?: (id: string, checked: boolean) => void;
-  readonly onSwelloSound?: (id: string, value: string) => void;
-  readonly onFacebook?: (id: string, value: boolean | null) => void;
-  readonly trialReelByAccount?: Readonly<Record<string, boolean>>;
-  readonly onTrialReel?: (id: string, value: boolean) => void;
 }) {
   // ⛳ ONE FLAT GROUP when the caller has no grouping of its own. The heading is
   // dropped at a single group (see the render), so this is the same flat list
   // `BatchPostPanel` rendered before this component was shared.
-  const groups = accountGroups ?? [{ id: "", name: null, accounts }];
+  const pickable = accounts.filter((a) => isPickablePlatform(a.platform));
+  const groups = (accountGroups ?? [{ id: "", name: null, accounts }])
+    .map((g) => ({ ...g, accounts: g.accounts.filter((a) => isPickablePlatform(a.platform)) }))
+    .filter((g) => g.accounts.length > 0);
   const hasAdvanced =
     tiktokSelected.length + youtubeSelected.length + instagramSelected.length >
     0;
-  const snapchatSelected = boosted && accounts.some(
-    (a) => a.platform.toUpperCase() === "SNAPCHAT" && accountIds.includes(a.id),
-  );
 
   return (
     <div className="space-y-4">
-      {/* ⛳ THE RAIL FIRST, because it decides what the rest of this step even
-          contains: the account list below is the accounts of THIS rail. */}
-      {railControl}
       {/* The campaign picker used to live here. It is step ① now (owner,
           2026-08-02) — by the time this screen renders the flow is already
           scoped, so this step is purely "which accounts". */}
-      {accounts.length === 0 ? (
+      {pickable.length === 0 ? (
         <div className="rounded-xl border border-dashed border-themed px-4 py-8 text-center">
           <p className="text-body-sm text-themed-muted">
             {/* ⛳ "NO DEAL PICKED" IS A DIFFERENT FACT from "no accounts", and
@@ -300,21 +249,6 @@ export function PlatformsStep({
               </button>
             );
               })}
-              {boosted && group.accounts.filter(a => a.platform.toUpperCase() === "INSTAGRAM" && accountIds.includes(a.id) && a.swelloInstagramAvailable === true && a.swelloFacebookCrosspostAvailable === true).map(a => {
-                const selected = previewsFacebookCrosspost(facebookByAccount[a.id], a);
-                return <button
-                  key={`facebook-via-${a.id}`}
-                  type="button"
-                  onClick={() => onFacebook?.(a.id, facebookChoice(!selected, a))}
-                  aria-pressed={selected}
-                  aria-label={`Facebook cross-post via ${formatHandle(a.username)}`}
-                  className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all ${selected ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]" : "border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)]"}`}
-                >
-                  <PlatformGlyph platform="FACEBOOK" />
-                  <span className="min-w-0 flex-1"><span className="block text-body-sm font-medium text-themed">Facebook</span><span className="block truncate text-caption text-themed-dim">Cross-posted via Instagram · {formatHandle(a.username)}</span></span>
-                  {selected && <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />}
-                </button>;
-              })}
             </div>
           ))}
         </div>
@@ -323,7 +257,7 @@ export function PlatformsStep({
       {/* Dead accounts, shown rather than hidden. Disabled, so they cannot
           become a publishing target, but named — "my account disappeared" is
           a worse failure than "my account says why it is unavailable". */}
-      {accounts.length > 0 && staleAccounts.length > 0 && (
+      {pickable.length > 0 && staleAccounts.length > 0 && (
         <div className="space-y-2">
           {staleAccounts.map((a) => (
             <div
@@ -353,21 +287,6 @@ export function PlatformsStep({
           </Button>
         </div>
       )}
-
-      {snapchatSelected && (
-        <p
-          role="note"
-          data-testid="composer-snapchat-warning"
-          className="rounded-xl border border-[var(--color-warning)] px-4 py-3 text-caption leading-relaxed text-themed"
-        >
-          {SNAPCHAT_WARNING}
-        </p>
-      )}
-
-      {/* THE PRICE, UNDER THE THING THAT SETS IT. Rendered by the caller and
-          only ever non-null on a partner-rail UGC Deal for a credit-metered
-          plan; see components/credits/ActionCostNote.tsx. */}
-      {costNote}
 
       {/* ── Advanced settings (§9 Q32) ──────────────────────────────────
           Per-platform controls are moved BEHIND the fold, not cut. TikTok's
@@ -416,7 +335,6 @@ export function PlatformsStep({
               hidden={!advancedOpen}
               className="space-y-5 border-t border-themed px-4 py-4">
               {tiktokSelected.map((a) => (
-                boosted ? <div key={a.id}><SwelloTikTokSettings accountId={a.id} username={a.username} checked={swelloDefaultsByAccount[a.id] === true} onChange={checked => onSwelloConsent?.(a.id, checked)} soundUrl={swelloSoundByAccount[a.id] ?? ""} onSoundUrlChange={value => onSwelloSound?.(a.id, value)} disabled={!a.swelloTikTokDefaultsAvailable} />{!a.swelloTikTokDefaultsAvailable && <p role="alert" className="text-xs text-themed-muted">{boostedUnavailableCopy(a.swelloLinkState)}</p>}</div> :
                 <TikTokPostSettings
                   key={a.id}
                   accountId={a.id}
@@ -428,7 +346,6 @@ export function PlatformsStep({
                 />
               ))}
               {youtubeSelected.map((a) => (
-                boosted ? <div key={a.id}><SwelloYouTubeSettings accountId={a.id} username={a.username} title={resolveYouTube(a.id).title} checked={swelloDefaultsByAccount[a.id] === true} onTitleChange={title => setYoutubeByAccount(prev => ({ ...prev, [a.id]: { ...resolveYouTube(a.id), title } }))} onChange={checked => onSwelloConsent?.(a.id, checked)} disabled={!a.swelloYouTubeDefaultsAvailable} />{!a.swelloYouTubeDefaultsAvailable && <p role="alert" className="text-xs text-themed-muted">{boostedUnavailableCopy(a.swelloLinkState)}</p>}</div> :
                 <YouTubePostSettings
                   key={a.id}
                   accountId={a.id}
@@ -440,11 +357,8 @@ export function PlatformsStep({
                 />
               ))}
               {instagramSelected
-                .filter(() => boosted)
-                .map(a => <SwelloInstagramSettings key={a.id} accountId={a.id} username={a.username} value={facebookByAccount[a.id] ?? null} defaultFacebook={a.boostedFacebookCrosspost === true} onChange={value => onFacebook?.(a.id, value)} available={a.swelloInstagramAvailable === true} facebookAvailable={a.swelloFacebookCrosspostAvailable === true} linkState={a.swelloLinkState} trialReelAvailable={a.swelloTrialReelAvailable === true} trialReel={trialReelByAccount[a.id] === true} onTrialReelChange={value => onTrialReel?.(a.id, value)} />)}
-              {instagramSelected
                 .filter((a) =>
-                  shouldShowInstagramSettings(a.platform, { boosted }),
+                  shouldShowInstagramSettings(a.platform),
                 )
                 .map((a) => (
                 <InstagramPostSettings

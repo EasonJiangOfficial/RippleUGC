@@ -8,38 +8,25 @@
  * they cannot answer goes to the creator's private Discord channel.
  *
  * ═══ EVERY NUMBER IS READ, NEVER TYPED ═════════════════════════════════════
- * The same discipline `app/credits/page.tsx` and `FulfilmentChoice.tsx` state
- * for themselves, and for the same reason: a price in a string does not
+ * The same discipline `app/credits/page.tsx` states for itself, and for the same reason: a price in a string does not
  * participate in arithmetic, so a stale one cannot fail — it just lies to a
  * customer. `priceCredits` is the SAME versioned table the ledger charges
  * against, `TRIAL_FREE_POSTS` is the SIZE of the trial's credit grant (it
  * ends nothing — see lib/trial-gate.ts), and
  * `CREDIT_METERED_PLANS` is the list the credit system itself checks.
  *
- * ═══ WORDING IS REUSED, NOT REDRAFTED ══════════════════════════════════════
- * The boosted answer IS `BOOSTED_BENEFIT_HEADLINE` + `BOOSTED_BENEFIT_POINTS`
- * (lib/plan/boosted-campaigns.ts), imported verbatim. That module is the single
- * place the boost benefit is worded, precisely so the slot picker, the
- * fulfilment choice, the boost panel and this page cannot drift; a fourth
- * phrasing is the failure it exists to prevent.
- *
- * ⚠️ AND ITS VOCABULARY RULE APPLIES HERE TOO — this is the most
- * customer-facing surface in the app. "Phone farm", "partner rail" and
- * "fulfilment" are OUR words, not a customer's, so they do not appear in these
- * answers. That is also why `PLAN_RAILS_SUMMARY` (lib/plan-features.ts) is NOT
- * reused: the sentence is correct but it is written in that internal
- * vocabulary. The FACT it carries — auto-posting free, credits only for
- * boosting and editing — is stated below in the customer's words, and the
- * prices beside it are read from the rate table, so it cannot drift silently.
+ * ═══ BOOSTED POSTING ENDED 2026-10-21 ════════════════════════════════════
+ * Owner: "disable the credits system except for editing ... boosted posting no
+ * longer exists". Credits are spent on editing only, posting is free on every
+ * plan, and the one boosted answer left says it has ended and what to do.
+ * "Phone farm", "partner rail" and "fulfilment" are OUR words, not a
+ * customer's, so they still never appear in these answers.
  *
  * ═══ WHAT IS DELIBERATELY NOT HERE ═════════════════════════════════════════
  * - Credit PACK dollar prices. The pack sizes live in `lib/credits/packs.ts`
  *   but their prices live in Stripe, behind env-var price ids, and nothing in
  *   this repo can assert them. The answer links to `/credits`, which reads the
  *   live list, instead of quoting a number this file cannot verify.
- * - How many boosted campaigns a plan includes. That is per-plan
- *   (`includedBoostedCampaigns`) and this page does not know the viewer's plan;
- *   the campaign wizard already states it at the point of choosing.
  *
  * PURE: constants in, plain data out. No React, no DB, no request context —
  * `lib/support/__tests__/faqs.test.ts` asserts the numbers directly.
@@ -56,10 +43,6 @@ import { TRIAL_DURATION_MS } from "@/lib/stripe";
  * hand-typed the trial's size and three of them disagreed.
  */
 const TRIAL_TOTAL_DAYS = Math.round(TRIAL_DURATION_MS / (24 * 60 * 60 * 1000));
-import {
-  BOOSTED_BENEFIT_HEADLINE,
-  BOOSTED_BENEFIT_POINTS,
-} from "@/lib/plan/boosted-campaigns";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 export interface SupportFaqLink {
@@ -94,8 +77,6 @@ function plural(n: number, word: string): string {
 
 export function buildSupportFaqs(): readonly SupportFaqSection[] {
   const editCredits = priceCredits("EDIT");
-  const premiumPostCredits = priceCredits("PREMIUM_POST");
-  const boostedCredits = priceCredits("BOOSTED_CAMPAIGN");
   // "Pro and Max" — read from the list the credit system itself checks, so a
   // tier that starts (or stops) holding credits moves this sentence with it.
   const meteredPlans = CREDIT_METERED_PLANS.map(
@@ -111,7 +92,7 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           id: "what-are-credits",
           question: "What is a credit?",
           answer: [
-            "One credit is one US dollar. Credits are a prepaid balance you spend on two things only: editing, and boosted posting.",
+            "One credit is one US dollar. Credits are a prepaid balance you spend on one thing only: editing.",
             `Only ${meteredPlans.join(" and ")} hold credits. On Lite there is no credit balance at all: Lite sits outside the credit system, so nothing on Lite can spend one.`,
           ],
           link: { href: "/credits", label: "See your balance and buy more" },
@@ -120,9 +101,9 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           id: "what-costs-credits",
           question: "What costs credits, and what is free?",
           answer: [
-            "Normal auto-posting is free on every plan, however many posts you schedule. Credits buy exactly two things: boosting, and editing.",
-            `Editing costs ${plural(editCredits, "credit")} (${dollars(editCredits)}) per video. A boosted post costs ${plural(premiumPostCredits, "credit")} (${dollars(premiumPostCredits)}) for every platform you post it to. An extra boosted campaign costs ${plural(boostedCredits, "credit")} (${dollars(boostedCredits)}) a month.`,
-            "If you never boost and never send a video for editing, you never spend a credit.",
+            "Auto-posting is free on every plan, however many posts you schedule. Credits buy exactly one thing: editing.",
+            `Editing costs ${plural(editCredits, "credit")} (${dollars(editCredits)}) per video.`,
+            "If you never send a video for editing, you never spend a credit.",
           ],
         },
         {
@@ -139,16 +120,11 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
       title: "UGC Deals and posting",
       items: [
         {
-          id: "normal-vs-boosted",
-          question: "What is the difference between a normal and a boosted UGC Deal?",
+          id: "boosted-ended",
+          question: "Can I still use boosted posting?",
           answer: [
-            "Normal: non-phone posting. Free, and unlimited, on every plan. It needs an account that is already warmed up.",
-            // Verbatim from lib/plan/boosted-campaigns.ts — same split the
-            // wizard, boost panel and picker already render. Joining them
-            // into one paragraph is how a fourth phrasing starts.
-            `Boosted: ${BOOSTED_BENEFIT_HEADLINE}`,
-            ...BOOSTED_BENEFIT_POINTS,
-            `Both go out on your own connected accounts. Boosting is ${meteredPlans.join(" and ")} only, and it is the part that spends credits.`,
+            "No. Boosted posting has ended. Every UGC Deal now posts through your own connected accounts, free on every plan.",
+            "If one of your deals was boosted, open it and connect your own accounts to keep posting.",
           ],
           link: { href: "/campaigns", label: "Go to your UGC Deals" },
         },
@@ -158,6 +134,14 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
       id: "editing",
       title: "Editing",
       items: [
+        {
+          id: "who-can-edit",
+          question: "Who can use editing?",
+          answer: [
+            `Ripple's editors are on ${meteredPlans.join(" and ")}. On any plan, if an editor is assigned to you, you can send your clips to that editor.`,
+          ],
+          link: { href: "/editing", label: "Go to Editing" },
+        },
         {
           id: "how-editing-works",
           question: "How does editing work?",
@@ -194,14 +178,15 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
             // enforces — which is `isTrialOver`, and since 2026-08-31 that is
             // the CLOCK ALONE. Owner: *"it should be 7 days, theres no 5 posts
             // and the trial is over, the person can use normal api posting,
-            // they have enough credits for 5 boosted posts"*. Two earlier
+            // they have enough credits for 5 boosted posts"*; boosted posting
+            // ended 2026-10-21, so the grant now covers edits only. Two earlier
             // wordings are retired: "There is no time limit" (2026-08-15) and
             // "whichever comes first" (2026-08-31, earlier the same day).
             //
             // ⚠️ THE DAY COUNT IS DERIVED FROM `TRIAL_DURATION_MS`, NEVER TYPED.
             `Your trial ends ${plural(TRIAL_TOTAL_DAYS, "day")} after it starts. That is the only thing that ends it.`,
-            `Non-phone posting is free on every plan, so publishing does not use the trial up. However many videos you send out, the trial runs its ${plural(TRIAL_TOTAL_DAYS, "day")}.`,
-            `The trial's credits cover about ${TRIAL_FREE_POSTS} videos edited and posted on the boosted rail. When the ${plural(TRIAL_TOTAL_DAYS, "day")} are up you pick a plan before you carry on. Nothing is charged automatically.`,
+            `Posting is free on every plan, so publishing does not use the trial up. However many videos you send out, the trial runs its ${plural(TRIAL_TOTAL_DAYS, "day")}.`,
+            `The trial's credits cover about ${TRIAL_FREE_POSTS} videos edited and posted, at ${plural(editCredits, "credit")} an edit. When the ${plural(TRIAL_TOTAL_DAYS, "day")} are up you pick a plan before you carry on. Nothing is charged automatically.`,
           ],
           link: { href: "/pricing", label: "See the plans" },
         },

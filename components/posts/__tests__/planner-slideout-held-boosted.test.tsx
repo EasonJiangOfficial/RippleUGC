@@ -121,7 +121,9 @@ describe("the held chip and the approval banner", () => {
     await open();
     const banner = await screen.findByTestId("self-held-banner");
     expect(banner.textContent).toMatch(/already scheduled with the posting partner/i);
-    expect(banner.textContent).toMatch(/doesn.t spend credits/i);
+    // Spec change 2026-10-21: credits are for editing only, so the approval
+    // copy no longer talks about credits at all.
+    expect(banner.textContent).not.toMatch(/credit/i);
     expect(screen.getByTestId("self-approve-button").textContent).toBe("Approve");
     expect(screen.queryByTestId("self-approve-cost-label")).toBeNull();
   });

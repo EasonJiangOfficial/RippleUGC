@@ -17,9 +17,7 @@ import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { ColorPickerPanel, DEFAULT_COLOR } from "@/components/ui/ColorPicker";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
-import { BoostCampaignPanel } from "@/components/campaigns/BoostCampaignPanel";
-import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
-import { BoostedAccountCards } from "@/components/campaigns/BoostedAccountCards";
+import { BoostEndedNotice } from "@/components/campaigns/BoostEndedNotice";
 import { RevenueTrackingCard } from "@/components/campaigns/RevenueTrackingCard";
 import { DealStatusControl } from "@/components/campaigns/DealStatusControl";
 import {
@@ -58,28 +56,6 @@ import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard"
 import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
 import { CampaignFeedbackFeed } from "@/components/campaigns/CampaignFeedbackFeed";
 import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
-
-/**
- * The deal page's two ACCOUNT SETS, as segments.
- *
- * Owner, 2026-08-25: *"there would be 2 sets of accounts for a ugc deal, for
- * the ugc deal page, have a boosted and normal posting tab, when they switch
- * between itll show the different sets of accounts"*.
- *
- * The labels name the RAIL, not the owner of the accounts, because that is what
- * actually differs at publish time: "Boosted" is the partner's phone farm,
- * "Normal posting" is Ripple posting through the platform APIs. Module scope so
- * the array identity is stable across renders.
- */
-type AccountRail = "boosted" | "normal";
-const ACCOUNT_RAIL_OPTIONS: ReadonlyArray<SegmentedTabOption<AccountRail>> = [
-  // `accent` = wear the product's boosted blue when SELECTED (owner,
-  // 2026-09-01: *"make these toggles more noticible theyre too small and have
-  // no color or differentiation"*). Only the boosted segment takes it: blue is
-  // what BOOSTED means everywhere else on this page.
-  { value: "boosted", label: "Boosted", accent: true },
-  { value: "normal", label: "Normal posting" },
-];
 
 /** The Earnings stat tile's scope segments. Module scope so the array identity
  *  is stable across renders (a fresh literal would re-render the control). */
@@ -213,8 +189,6 @@ interface Post {
 }
 
 interface ConnectedAccount {
-  boostedFacebookCrosspost?: boolean | null;
-  swelloFacebookLinked?: boolean | null;
   id: string;
   platform: string;
   username: string;
@@ -290,22 +264,12 @@ interface Campaign {
   createdAt: string;
   /** Soft-archive (deactivate) timestamp; null = active. */
   archivedAt: string | null;
-  /** Absent on stale payloads → treated as not boosted. */
-  fulfilment?: "NORMAL" | "BOOSTED" | null;
-  /** Deal-level Facebook cross-post setting for boosted Instagram posts (default ON). */
-  boostedFacebookCrosspost: boolean;
   /**
-   * PENDING BOOST — the creator chose Boosted and nothing has been charged.
-   * Absent on stale payloads → treated as no pending boost. Read only through
-   * `isBoostPending` / `isPartnerRailCampaign` (lib/plan/boosted-campaigns.ts),
-   * never re-derived, and NEVER treated as "billed": `BOOSTED_CAMPAIGN_WHERE`
-   * does not see it.
+   * Server-computed (GET /api/campaigns/[id]): this deal was boosted before
+   * boosted posting ended and still has no account of the creator's own.
+   * Optional so an older payload simply shows no prompt.
    */
-  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
-  // Nothing displays a pending boost any more (owner: *"what is pending
-  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
-  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
-  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
+  boostEnded?: boolean;
   paymentPerVideo: number | null;
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
@@ -616,27 +580,6 @@ export default function CampaignDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const toast = useToast();
-  /**
-   * WHICH SET OF ACCOUNTS THE DEAL PAGE IS SHOWING (owner, 2026-08-25:
-   * *"for the ugc deal page, have a boosted and normal posting tab, when they
-   * switch between itll show the different sets of accounts"*).
-   *
-   * "boosted" is the default and it is the RIGHT default: a boosted deal is
-   * delivered by the partner, so the set the creator has business with first is
-   * the partner's. A NORMAL deal never renders the toggle at all (owner:
-   * *"nomral campagins can only post normally"*) and this value is then
-   * ignored — `showPartnerAccountSet` below is false whatever it holds, so the
-   * normal grid renders exactly as it always did.
-   */
-  /**
-   * ⛳ `null` UNTIL THE CREATOR PICKS, so the DEFAULT can depend on the deal,
-   * which is not known when this initialises. A boosted deal opens on its
-   * partner-run accounts; a NORMAL deal opens on its OWN accounts and only
-   * sees the boosted preview if it asks for it. ⛔ Defaulting every deal to
-   * "boosted" put a normal deal's self-serve connect grid behind a tab it
-   * never chose.
-   */
-  const [pickedRail, setPickedRail] = useState<AccountRail | null>(null);
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   // THREE states, never two. Any non-2xx used to `router.push("/campaigns")`,
@@ -671,7 +614,6 @@ export default function CampaignDetailPage() {
   const [editingHashtags, setEditingHashtags] = useState(false);
   const [draftHashtags, setDraftHashtags] = useState("");
   const [savingHashtags, setSavingHashtags] = useState(false);
-  const [savingFacebookCrosspost, setSavingFacebookCrosspost] = useState(false);
   // "Posting Target" card — the per-day posting-target control. Formerly
   // "Budget & Target" (merged with a budget-cap planning number); the
   // budget-cap half was removed entirely for creator-side surfaces (owner
@@ -1658,40 +1600,6 @@ export default function CampaignDetailPage() {
     }
   };
 
-  // Not optimistic: the switch keeps the saved value until the server answers.
-  // A refusal (the 403 under admin view-as included) is toasted, never silently undone.
-  const handleToggleFacebookCrosspost = async (next: boolean) => {
-    if (savingFacebookCrosspost) return;
-    setSavingFacebookCrosspost(true);
-    try {
-      const res = await fetch(`/api/campaigns/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ boostedFacebookCrosspost: next }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && typeof data.boostedFacebookCrosspost === "boolean") {
-        const saved: boolean = data.boostedFacebookCrosspost;
-        const fresh: Array<{ id: string; boostedFacebookCrosspost?: boolean | null; swelloFacebookLinked?: boolean | null }> =
-          Array.isArray(data.connectedAccounts) ? data.connectedAccounts : [];
-        setCampaign((prev) => prev ? {
-          ...prev,
-          boostedFacebookCrosspost: saved,
-          connectedAccounts: prev.connectedAccounts.map((a) => {
-            const r = fresh.find((x) => x.id === a.id);
-            return r ? { ...a, boostedFacebookCrosspost: r.boostedFacebookCrosspost, swelloFacebookLinked: r.swelloFacebookLinked } : a;
-          }),
-        } : prev);
-      } else {
-        toast.error(typeof data.error === "string" ? data.error : "Could not save Facebook cross-posting. Try again.");
-      }
-    } catch {
-      toast.error("Could not save Facebook cross-posting. Try again.");
-    } finally {
-      setSavingFacebookCrosspost(false);
-    }
-  };
-
   const handleSaveHashtags = async () => {
     setSavingHashtags(true);
     try {
@@ -2097,32 +2005,16 @@ export default function CampaignDetailPage() {
   const scheduledCount = campaign.scheduledPostCount ?? posts.filter((p) => p.status === "SCHEDULED").length;
   const failedCount = posts.filter((p) => p.status === "FAILED").length;
 
-  // ─── THE TWO ACCOUNT SETS OF A UGC DEAL ───────────────────────────────────
-  // A BOOSTED deal now carries both (owner 2026-08-25): the partner's handles,
-  // which an admin binds and the creator may not touch, and the creator's OWN
-  // OAuth accounts, which post through the platform APIs for free. They are
-  // told apart by the server-computed `partnerManaged` marker.
-  //
-  // ⚠️ THE SELF-SERVE GRID READS `normalAccounts`, NOT EVERY ACCOUNT. Before
-  // the split it read the whole list, so on a boosted deal a partner handle
-  // would have appeared in the creator's own grid — with a Disconnect button
-  // the server refuses (`refuseAdminControlledCampaignWrite`).
+  // ─── THE DEAL'S ACCOUNTS ───────────────────────────────────────────────────
+  // Boosted posting ended 2026-10-21. A PARTNER handle (the old boosted rail's
+  // token-less row, told apart by the server-computed `partnerManaged` marker)
+  // is never shown: the creator cannot post to it or disconnect it
+  // (`refuseAdminControlledCampaignWrite`), so it would only be a dead card.
   const isPartnerAccount = (a: ConnectedAccount) =>
     a.partnerManaged ?? a.provider === "PARTNER";
-  const partnerAccounts = campaign.connectedAccounts.filter(isPartnerAccount);
   const normalAccounts = campaign.connectedAccounts.filter(
     (a) => !isPartnerAccount(a),
   );
-  // ⛳ `fulfilment` AND NOTHING ELSE (owner 2026-08-31: *"voice cursor is a
-  // boosted campaign what do you mean pending"*). This used to also pass
-  // `boostRequestedAt`, which is how this page showed a BOOSTED badge for a
-  // deal the database said was NORMAL.
-  const isPartnerRailDeal = isPartnerRailCampaign({
-    fulfilment: campaign.fulfilment,
-  });
-  const accountRail: AccountRail =
-    pickedRail ?? (isPartnerRailDeal ? "boosted" : "normal");
-  const showPartnerAccountSet = isPartnerRailDeal && accountRail === "boosted";
   const instagramAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
   const tiktokAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
   const youtubeAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
@@ -2574,91 +2466,8 @@ export default function CampaignDetailPage() {
           genuinely different things and stay as they are.) The row height is
           set by the tallest card's real content, which is why the Facebook
           caveat below was cut to the one line that changes what you do. */}
-      {/* ⛳ THE PARTNER RAIL KEEPS ITS PLATFORM CARDS (owner 2026-08-27, twice:
-          *"the social media platform cards sohuld be there"*).
-          This branch used to collapse the entire four-card grid into ONE
-          sentence, which deleted the only place saying which platforms the
-          rail even covers and made a boosted deal look like a page that failed
-          to load. `BoostedAccountCards` keeps all four cards and wears the
-          Klein/radius-0 boosted treatment so it cannot be mistaken for a
-          broken self-serve card. ⛳ THE KLEIN/RADIUS-0 TREATMENT STAYS — it is
-          what makes a partner-run card unmistakable, and it is unaffected by
-          the button change below. What went, 2026-09-01, is the per-card
-          "Book meeting": the deal now has exactly ONE booking action, in the
-          fulfilment header directly above this grid (owner: *"move book
-          meeting button to only one place on the card"*).
-
-          ⚠️ The condition is now the deal's RAIL, not "boosted AND empty": a
-          partner-attached handle is still not something the creator may detach
-          (`refuseAdminControlledCampaignWrite` refuses it), so the self-serve
-          grid's Connect/Disconnect buttons were never right for it either. A
-          PENDING boost gets the same cards, because the creator's next action
-          is the same — book the call. */}
-      {/* ⛳ THE RAIL TOGGLE — ONLY ON A BOOSTED DEAL.
-          A boosted deal can post BOTH ways (`resolvePublishRouting` reads
-          `premiumRail` per post), so it has two sets of accounts and needs a
-          way to switch between them. A NORMAL deal has ONE rail and nothing to
-          switch, so it gets no toggle at all — owner: *"nomral campagins can
-          only post normally"*. That asymmetry is deliberate: a disabled or
-          single-option toggle would advertise a rail the deal cannot use. */}
-      {isPartnerRailDeal && (
-        /* The wrapper carries the test id, not the control: SegmentedTabs does
-           not forward unknown props, and TypeScript waves any `data-*` through
-           on a JSX component — so a `data-testid` written on it would compile
-           and then simply not exist in the DOM. */
-        <div data-testid="account-rail-tabs" className="w-fit">
-          <SegmentedTabs
-            emphasis
-            ariaLabel="Which accounts to show"
-            value={accountRail}
-            onChange={setPickedRail}
-            options={ACCOUNT_RAIL_OPTIONS}
-          />
-        </div>
-      )}
-      {showPartnerAccountSet ? (
-      /* ⛳⛳ ONE SECTION, NOT TWO (owner, 2026-09-01: *"combine these
-         sections"*). The fulfilment summary and the partner-run platform
-         cards describe the same thing — how this UGC Deal gets posted — and
-         reading as two blocks, several screens apart, made the page feel
-         longer than it is. They share one card now, so the ONE booking action
-         (`boost-partner-call`, inside the panel) sits directly above the grid
-         it belongs to. `flush` drops the panel's own card chrome so this is a
-         card, not a card inside a card. */
-      <div className="surface-card space-y-4 p-5">
-        <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} flush />
-        <BoostedAccountCards
-          accounts={partnerAccounts}
-          pending={campaign.fulfilment !== "BOOSTED"}
-          facebookCrosspost={campaign.boostedFacebookCrosspost}
-          onFacebookCrosspostChange={(next) => void handleToggleFacebookCrosspost(next)}
-          savingFacebookCrosspost={savingFacebookCrosspost}
-        />
-      </div>
-      ) : (
-      <>
-      {/* THE NORMAL SET ON A BOOSTED DEAL IS USUALLY EMPTY, so this note is
-          the screen, not a footnote on it. Two things it must do and one it
-          must not: say what connecting an account here BUYS (Ripple posts it
-          itself, free), say it is IN ADDITION (the partner keeps posting —
-          switching tabs must never read as switching the product off), and
-          never imply the creator has to do this. */}
-      {isPartnerRailDeal && (
-        <div
-          data-testid="normal-rail-note"
-          className="rounded-xl border border-themed surface-secondary px-3.5 py-3"
-        >
-          <p className="text-body-sm text-themed">
-            Connect your own accounts to post this UGC Deal yourself, through
-            the platform APIs.
-          </p>
-          <p className="mt-1 text-body-sm text-themed-muted">
-            This is free, and it is <span className="font-medium">extra</span>.
-            The Ripple partner keeps running the boosted accounts on the Boosted
-            tab either way. These are separate accounts, so connect them here
-            even if the partner already has the same platform.
-          </p>
-        </div>
+      {campaign.boostEnded === true && (
+        <BoostEndedNotice onConnect={startConnect} />
       )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
@@ -2955,8 +2764,6 @@ export default function CampaignDetailPage() {
           />
         </Card>
       </div>
-      </>
-      )}
 
       {/* Default Hashtags + Posting Target — same row (owner request: "put
           these in the same row on the campaign page"). Formerly "Budget &
@@ -3118,31 +2925,7 @@ export default function CampaignDetailPage() {
           shares/saved across the campaign's connected accounts, plus the
           per-account follower/post counts. Shows up immediately after a
           campaign has connected accounts with synced PlatformPost rows. */}
-      {/* HOW THIS CAMPAIGN IS FULFILLED, and the only control that changes it.
-          A boosted campaign runs on the partner's phone farm and is the one
-          RECURRING charge in the product (30 credits/month beyond the 1 that
-          Pro includes and the 3 that Max does), so the panel quotes the price
-          and the inclusion BEFORE the creator confirms. It renders nothing on a
-          joined replica, or on a database where the fulfilment migrations are
-          not deployed. `fetchCampaign` re-reads the row so the header's
-          fulfilment copy cannot go stale after a flip. */}
-      {/* ⛳ NOT WHEN IT IS ALREADY COMBINED ABOVE. On the partner-rail set
-          this panel renders inside the accounts card (owner, 2026-09-01:
-          *"combine these sections"*); rendering it here too would print the
-          fulfilment summary twice. Every other deal, and the Normal tab of a
-          boosted one, still gets it in its original place. */}
-      {!showPartnerAccountSet && (
-        <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} />
-      )}
-
-      {/* ⛳ `boosted` here picks the EMPTY-STATE COPY only ("the Ripple partner
-          attaches your handles" vs "no accounts connected yet"). It reads
-          `fulfilment` through the one predicate — there is no pending state to
-          include any more (owner 2026-08-31). */}
-      <CampaignStatsCard
-        campaignId={id}
-        boosted={isPartnerRailDeal}
-      />
+      <CampaignStatsCard campaignId={id} />
 
       {/* Activity Chart */}
       <Card className="p-5 space-y-5">

@@ -119,7 +119,6 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
-import { BoostedSlotHint } from "@/components/posts/BoostedSlotHint";
 import {
   InspirationPickerPanel,
   type PendingReference,
@@ -235,19 +234,16 @@ import {
   PlatformsStep,
 } from "@/components/posts/composer/ComposerPlatformsStep";
 import {
-  batchPostCost,
   batchPostLeadTime,
   batchPlatformGaps,
   seedBatchPostSettings,
   resolveBatchPostSettings,
   serializeBatchPostSettings,
-  previewsFacebookCrosspost,
   type BatchPostSettings,
   type BatchPostSettingsByRef,
 } from "@/components/posts/composer/batch-post-settings";
-import { boostedDealUncoveredMessage, isPartnerRailCampaign, type BoostedUncoveredReason } from "@/lib/plan/boosted-campaigns";
+import { boostedDealUncoveredMessage, type BoostedUncoveredReason } from "@/lib/plan/boosted-campaigns";
 import {
-  PostRailChoice,
   emptyRailNotice,
   noAccountsSelectedNotice,
   railSwitchNotice,
@@ -258,13 +254,7 @@ import {
 } from "@/lib/connected-account/rails";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
-import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
-import { BoostedMark } from "@/components/posts/BoostedMark";
-import {
-  EditCostNote,
-  PremiumPostCostNote,
-  PremiumPostCostSuffix,
-} from "@/components/credits/ActionCostNote";
+import { EditCostNote } from "@/components/credits/ActionCostNote";
 import {
   DealEdge,
   DealOptionRow,
@@ -462,7 +452,7 @@ function eligibleAccounts(
     (a) =>
       // Seeds only: Snapchat is offered on Boosted but never preselected.
       a.platform.toUpperCase() !== "SNAPCHAT" &&
-      selectablePlatform(a.platform, rail) && (!rail || accountMatchesRail(a, rail)) &&
+      selectablePlatform(a.platform, rail) && accountMatchesRail(a, rail ?? "NORMAL") &&
       (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()),
   );
 }
@@ -1104,63 +1094,6 @@ export function NewVideoComposer({
     autoRailRef.current = false;
   }, [listRail, rail, campaign, toast]);
 
-  /**
-   * ⛳ THE PRICE OF PRESSING "Schedule it" (owner, 2026-08-27: *"you need to
-   * mention the cost … posting flow … posting with boosted campaigns becuase
-   * of autowarmup and posting cost"*).
-   *
-   * ONE node, mounted twice — under the account list, where the number is set,
-   * and above the schedule button, where it is committed to. Both must move
-   * together as platforms are toggled, and two copies of the sentence would be
-   * two chances to disagree.
-   *
-   * The two predicates are deliberately different, and `ActionCostNote` says
-   * why at length: `isPartnerRailCampaign` decides whether a price is RELEVANT
-   * (a pending boost is on the rail and wears the mark), while
-   * `composerCampaignBoosted` decides whether one is CHARGED, because it is
-   * the same `fulfilment === BOOSTED` test the server stamps the rail with
-   * (app/api/posts/route.ts:453). A pending deal therefore gets the note and
-   * the note tells it that nothing is charged yet.
-   */
-  // Billable Boosted targets (every platform today, Snapchat included).
-  const billablePlatforms = billableBoostedTargetCount(accountIds.map(id => (campaign?.connectedAccounts ?? []).find(a => a.id === id)?.platform ?? "")) + (premiumRail ? (campaign?.connectedAccounts ?? []).filter(a => accountIds.includes(a.id) && a.provider === "PARTNER" && a.platform === "INSTAGRAM" && previewsFacebookCrosspost(facebookByAccount[a.id], a)).length : 0);
-  const postCostNote = (
-    <PremiumPostCostNote
-      /* FOLLOWS THE TOGGLE once the boost is live: a normal pick is free, so a
-         price there would be a charge the server never takes. A PENDING deal
-         has no toggle and keeps the display predicate it always had. */
-      partnerRail={
-        composerCampaignBoosted
-          ? premiumRail
-          : campaign
-            ? isPartnerRailCampaign(campaign)
-            : false
-      }
-      boostLive={composerCampaignBoosted}
-      platformCount={billablePlatforms}
-      selectedCount={accountIds.length}
-    />
-  );
-
-  /**
-   * ⛳ THE RAIL CONTROL + THE ONE GUIDANCE LINE, mounted at the moment of
-   * commitment (the last step, beside the price and the button that spends it).
-   *
-   * ⛔ NOT IN A BATCH. Every row in a batch carries its OWN deal (owner:
-   * *"each video can be a different ugc deal"*), so a single switch above the
-   * list would claim to answer for rows it does not own — and one sentence of
-   * advice about "this account" is meaningless across N videos on N deals.
-   */
-  const railChoice = batch ? null : (
-    <PostRailChoice
-      boostLive={composerCampaignBoosted}
-      rail={rail}
-      onRailChange={setRail}
-      className="mb-3"
-      uncoveredDealId={boostedUncovered ? campaign?.id ?? null : null}
-      uncoveredReason={uncoveredReason}
-    />
-  );
 
   const campaignById = useMemo(
     () => new Map(campaigns.map((c) => [c.id, c])),
@@ -1284,7 +1217,8 @@ export function NewVideoComposer({
       // ⛳ ONE RAIL AT A TIME. DISPLAY predicate on the display marker — the
       // browser never holds `accessToken`; `assertApiRail` still guards the
       // publish edge. Null `listRail` leaves the list exactly as it was.
-      if (!selectablePlatform(a.platform, listRail) || (listRail && !accountMatchesRail(a, listRail))) continue;
+      // A PARTNER row (retired boosted rail) is never a target on a normal deal.
+      if (!selectablePlatform(a.platform, listRail) || !accountMatchesRail(a, listRail ?? "NORMAL")) continue;
       seen.add(a.id);
       out.push(a);
     }
@@ -4131,13 +4065,6 @@ export function NewVideoComposer({
                 "Optional. Pick the accounts now, or leave it and choose them on each video later."
               : null;
 
-  const batchCreditTotal = batch
-    ? batchItems.reduce(
-        (total, item) => total + batchPostCost(resolvedBatchSettings(item.ref)).credits,
-        0,
-      )
-    : 0;
-
   /**
    * One true sentence about when this batch goes out, at EVERY count.
    *
@@ -5129,27 +5056,15 @@ export function NewVideoComposer({
                       ...DEFAULT_YOUTUBE_SETTINGS,
                       title: resolveYouTubeTitle({ caption: captionOf(item.ref) }) || item.label,
                     };
-                  const rowCost = batchPostCost(row);
                   return (
                     <section key={item.ref} className="rounded-xl border border-themed p-3" data-testid={`composer-batch-platform-${item.ref}`}>
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                         <div><p className="text-sm font-medium text-themed">{item.label}</p><p className="text-xs text-themed-dim">{rowCampaign?.name ?? "No UGC deal"}</p></div>
-                        {rowCampaign?.fulfilment === "BOOSTED" && (
-                          <PostRailChoice boostLive rail={row.rail} onRailChange={(nextRail) => {
-                            const nextAccounts = eligibleAccounts(rowCampaign.connectedAccounts, nextRail);
-                            updateBatchSettings(item.ref, (current) => ({
-                              ...current,
-                              ...seedBatchPostSettings(nextRail, nextAccounts),
-                            }));
-                          }} />
-                        )}
                       </div>
                       <PlatformsStep
                         hasCampaigns={campaigns.length > 0}
                         accounts={rowAccounts}
                         accountIds={row.selectedAccountIds}
-                        emptyNote={emptyRailNotice(row.rail)}
-                        emptyNoteConnect={row.rail === "NORMAL"}
                         onToggleAccount={(id) => updateBatchSettings(item.ref, (current) => ({ ...current, selectedAccountIds: current.selectedAccountIds.includes(id) ? current.selectedAccountIds.filter((x) => x !== id) : [...current.selectedAccountIds, id] }))}
                         onConnectAccounts={onConnectAccounts}
                         advancedOpen={advancedOpen}
@@ -5163,17 +5078,7 @@ export function NewVideoComposer({
                         setTiktokByAccount={(action) => setMap("tiktokByAccount", action)}
                         setYoutubeByAccount={(action) => setMap("youtubeByAccount", action)}
                         setInstagramByAccount={(action) => setMap("instagramByAccount", action)}
-                        boosted={row.rail === "BOOSTED"}
-                        swelloDefaultsByAccount={row.swelloDefaultsByAccount}
-                        swelloSoundByAccount={row.swelloSoundByAccount}
-                        facebookByAccount={row.facebookByAccount}
-                        onSwelloConsent={(id, checked) => updateBatchSettings(item.ref, current => ({ ...current, swelloDefaultsByAccount: { ...current.swelloDefaultsByAccount, [id]: checked } }))}
-                        onSwelloSound={(id, value) => updateBatchSettings(item.ref, current => ({ ...current, swelloSoundByAccount: { ...current.swelloSoundByAccount, [id]: value } }))}
-                        onFacebook={(id, value) => updateBatchSettings(item.ref, current => ({ ...current, facebookByAccount: { ...current.facebookByAccount, [id]: value } }))}
-                        trialReelByAccount={row.trialReelByAccount}
-                        onTrialReel={(id, value) => updateBatchSettings(item.ref, current => ({ ...current, trialReelByAccount: { ...current.trialReelByAccount, [id]: value } }))}
                       />
-                      <p className="mt-2 text-xs text-themed-muted" data-testid={`composer-batch-cost-${item.ref}`}>{row.rail === "BOOSTED" ? `${rowCost.credits} credits · ${rowCost.destinations} destinations` : "Normal posting · 0 credits"}</p>
                     </section>
                   );
                 })}
@@ -5187,7 +5092,6 @@ export function NewVideoComposer({
                  control, shown wherever the creator is. Here it sits directly
                  above the list it rewrites, which is the point of the whole
                  change; there it sits beside the price it sets. */
-              railControl={railChoice}
               /* ⛳ NO DEAL, NO ACCOUNTS TO OFFER — and it says why rather than
                  showing an empty list. The deal is what authorises an account,
                  so with none chosen anywhere there is genuinely nothing to
@@ -5212,7 +5116,6 @@ export function NewVideoComposer({
               emptyNoteConnect={listRail === "NORMAL"}
               staleAccounts={staleAccounts}
               accountIds={accountIds}
-              costNote={postCostNote}
               onToggleAccount={(id) =>
                 setAccountIds((prev) =>
                   prev.includes(id)
@@ -5232,15 +5135,6 @@ export function NewVideoComposer({
               setTiktokByAccount={setTiktokByAccount}
               setYoutubeByAccount={setYoutubeByAccount}
               setInstagramByAccount={setInstagramByAccount}
-              boosted={premiumRail}
-              swelloDefaultsByAccount={swelloDefaultsByAccount}
-              swelloSoundByAccount={swelloSoundByAccount}
-              facebookByAccount={singleSettings.facebookByAccount}
-              onSwelloConsent={(id, checked) => setSwelloDefaultsByAccount(prev => ({ ...prev, [id]: checked }))}
-              onSwelloSound={(id, value) => setSwelloSoundByAccount(prev => ({ ...prev, [id]: value }))}
-              onFacebook={(id, value) => setFacebookByAccount(prev => ({ ...prev, [id]: value }))}
-              trialReelByAccount={singleSettings.trialReelByAccount}
-              onTrialReel={(id, value) => setTrialReelByAccount(prev => ({ ...prev, [id]: value }))}
             />
             )
           )}
@@ -5269,7 +5163,6 @@ export function NewVideoComposer({
                     {leadTimeWarning}
                   </p>
                 )}
-                {premiumRail && !leadTimeWarning && <BoostedSlotHint scheduledAt={scheduledAt} accountIds={accountIds} onUseSlot={(iso) => setScheduledAt(localDatetimeAt(Date.parse(iso)))} autoApply={!scheduledTouchedRef.current} />}
               </div>}
               {/*
                 Owner, verbatim: "for the scheduling section of the plan post
@@ -5300,11 +5193,6 @@ export function NewVideoComposer({
                   {AUTO_EDIT_SCHEDULE_NOTICE}
                 </p>
               )}
-              {batch && (
-                <p className="rounded-md border border-themed px-3 py-2 text-xs text-themed" data-testid="composer-batch-credit-total">
-                  Batch posting total: {batchCreditTotal} {batchCreditTotal === 1 ? "credit" : "credits"}. Normal rows are free; each Boosted destination is priced separately.
-                </p>
-              )}
               {/* ⛳ ONE BLOCK PER PLANNED VIDEO, and the names match the two
                   material steps exactly — Video 1 is Video 1 all the way
                   through. A 40px row, not a card: N date pickers must not turn
@@ -5330,7 +5218,6 @@ export function NewVideoComposer({
                           </span>
                           <span className="min-w-0 flex-1 truncate text-xs text-themed">
                             {item.label}
-                            {rowSettings.rail === "BOOSTED" && <BoostedMark className="ml-2 inline-flex" />}
                           </span>
                           {/* ⛳ THE APP'S OWN PICKER, NOT THE BROWSER'S —
                               owner, 2026-08-23: *"im not sure why youre using
@@ -5412,16 +5299,6 @@ export function NewVideoComposer({
           )}
         </div>
 
-        {/* THE COST, AT THE MOMENT OF COMMITMENT. The platforms step shows it
-            while the selection is being made; this shows it on the last step,
-            where the button that spends the credits actually is. */}
-        {!outcomes && isLastStep && (
-          <div className="mt-4">
-            {!batch && railChoice}
-            {!batch && postCostNote}
-          </div>
-        )}
-
         {!outcomes && (
         <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-themed pt-5">
           {/* ── THE REFUSAL: OFF SCREEN, STILL ANNOUNCED ────────────────────
@@ -5482,32 +5359,7 @@ export function NewVideoComposer({
               <span className="inline-flex items-center gap-2">
                 <Check className="h-4 w-4" />
                 {!batch ? (
-                  <>
-                    Schedule it
-                    {/* ⛳ THE PRICE, ON THE CONTROL THAT SPENDS IT. The
-                        sentence above the button was not the button — the same
-                        half-fix the planner slide-out already had corrected.
-                        Identical props to `postCostNote` a few lines up, so
-                        the label and the sentence cannot disagree, and
-                        identical to `PlannerSlideout`'s own suffix, so the two
-                        schedule controls quote one number.
-
-                        ⚠️ NOT IN A BATCH. Every row carries its own deal and
-                        its own targets, so `accountIds.length` is not that
-                        batch's fan-out and a single figure would misprice it.
-                        Renders nothing on the normal rail, on a pending boost,
-                        and for anyone unmetered (trial/LITE) or ADMIN — all of
-                        that falls out of the component. */}
-                    <PremiumPostCostSuffix
-                      partnerRail={premiumRail}
-                      boostLive={composerCampaignBoosted}
-                      platformCount={billablePlatforms}
-                      selectedCount={accountIds.length}
-                      /* Same id the planner slide-out's suffix carries, so one
-                         assertion covers both schedule controls. */
-                      testId="schedule-post-cost-label"
-                    />
-                  </>
+                  "Schedule it"
                 ) : (
                   // ⛳ ONLY PROMISES THE EDITOR WHEN EVERY VIDEO IS GOING
                   // THERE. A mixed batch — some with clips, some already cut —

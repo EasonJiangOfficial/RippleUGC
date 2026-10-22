@@ -56,36 +56,14 @@ describe("persist + read round-trip", () => {
     ]);
   });
 
-  // Owner, 2026-08-14: "the first step should be choosing whether it's
-  // boosted or normal" — Step 1 is the ONLY place the join wizard sets this,
-  // so a same-tab OAuth round-trip (or any refresh mid-wizard) that restores
-  // PAST step 1 without carrying it forward would strand the joiner at
-  // Review: Finish permanently disabled, no picker in sight to fix it.
-  it("round-trips the Step-1 fulfilment choice across a simulated round-trip", () => {
-    persistWizardConnectState(MASTER, {
-      step: 6,
-      edits: {},
-      connectedPlatforms: [],
-      selectedAccountIds: [],
-      fulfilment: "BOOSTED",
-    });
-    expect(readWizardConnectState(MASTER)?.fulfilment).toBe("BOOSTED");
-  });
-
-  it("a snapshot written before the fulfilment choice existed restores with it undefined (never throws, never defaults)", () => {
+  // Owner 2026-10-21: the Step-1 fulfilment choice went with boosted posting,
+  // so a stored one from an older snapshot is not read back.
+  it("does not carry a fulfilment choice", () => {
     window.sessionStorage.setItem(
-      `ripple-join-wizard-connect:${MASTER}`,
-      JSON.stringify({ step: 6, edits: {}, connectedPlatforms: [] }),
+      `ripple-join-wizard-connect-v2:${MASTER}`,
+      JSON.stringify({ step: 5, edits: {}, connectedPlatforms: [], fulfilment: "BOOSTED" }),
     );
-    expect(readWizardConnectState(MASTER)?.fulfilment).toBeUndefined();
-  });
-
-  it("rejects a tampered/invalid fulfilment value rather than trusting it", () => {
-    window.sessionStorage.setItem(
-      `ripple-join-wizard-connect:${MASTER}`,
-      JSON.stringify({ step: 6, edits: {}, connectedPlatforms: [], fulfilment: "FREE" }),
-    );
-    expect(readWizardConnectState(MASTER)?.fulfilment).toBeUndefined();
+    expect(readWizardConnectState(MASTER)).not.toHaveProperty("fulfilment");
   });
 
   // Owner, 2026-08-14: "if I refresh mid creating campaign it should store
@@ -111,7 +89,7 @@ describe("persist + read round-trip", () => {
 
   it("rejects a malformed basicsDraft/stepDraft rather than trusting them", () => {
     window.sessionStorage.setItem(
-      `ripple-join-wizard-connect:${MASTER}`,
+      `ripple-join-wizard-connect-v2:${MASTER}`,
       JSON.stringify({
         step: 2,
         edits: {},
@@ -144,7 +122,7 @@ describe("persist + read round-trip", () => {
 
   it("a snapshot written BEFORE account picking existed restores with an empty selection (never throws)", () => {
     window.sessionStorage.setItem(
-      `ripple-join-wizard-connect:${MASTER}`,
+      `ripple-join-wizard-connect-v2:${MASTER}`,
       JSON.stringify({ step: 5, edits: { name: "x" }, connectedPlatforms: ["tiktok"] }),
     );
     const restored = readWizardConnectState(MASTER);
@@ -154,7 +132,7 @@ describe("persist + read round-trip", () => {
 
   it("filters non-string account-id entries", () => {
     window.sessionStorage.setItem(
-      `ripple-join-wizard-connect:${MASTER}`,
+      `ripple-join-wizard-connect-v2:${MASTER}`,
       JSON.stringify({
         step: 5,
         edits: {},
@@ -226,7 +204,7 @@ describe("isolation + cleanup", () => {
 describe("malformed / hostile stored values", () => {
   it("returns null for non-JSON", () => {
     window.sessionStorage.setItem(
-      `ripple-join-wizard-connect:${MASTER}`,
+      `ripple-join-wizard-connect-v2:${MASTER}`,
       "{not json",
     );
     expect(readWizardConnectState(MASTER)).toBeNull();
@@ -234,7 +212,7 @@ describe("malformed / hostile stored values", () => {
 
   it("returns null when step is missing/non-numeric", () => {
     window.sessionStorage.setItem(
-      `ripple-join-wizard-connect:${MASTER}`,
+      `ripple-join-wizard-connect-v2:${MASTER}`,
       JSON.stringify({ edits: { a: 1 }, connectedPlatforms: [] }),
     );
     expect(readWizardConnectState(MASTER)).toBeNull();
@@ -242,7 +220,7 @@ describe("malformed / hostile stored values", () => {
 
   it("coerces a non-object edits and non-array platforms to safe defaults", () => {
     window.sessionStorage.setItem(
-      `ripple-join-wizard-connect:${MASTER}`,
+      `ripple-join-wizard-connect-v2:${MASTER}`,
       JSON.stringify({ step: 5, edits: "nope", connectedPlatforms: "nope" }),
     );
     expect(readWizardConnectState(MASTER)).toEqual({
@@ -255,7 +233,7 @@ describe("malformed / hostile stored values", () => {
 
   it("filters non-string platform entries", () => {
     window.sessionStorage.setItem(
-      `ripple-join-wizard-connect:${MASTER}`,
+      `ripple-join-wizard-connect-v2:${MASTER}`,
       JSON.stringify({
         step: 5,
         edits: {},

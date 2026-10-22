@@ -144,11 +144,9 @@ export function AdminPersonProfile({ userId, view }: { userId: string; view: "cr
           : editorTab === "jobs" ? <div id="profile-panel-jobs" role="tabpanel" aria-labelledby="profile-tab-jobs"><Section title="Job history" meta={`${number(visible.totals.jobsAll)} jobs · ${number(visible.totals.marketplaceJobs)} marketplace · ${number(visible.totals.orgVideos)} org · ${number(visible.totals.legacyJobs)} legacy`} page={visible.jobs} pageKey="jobs" setPage={setPage}>{visible.jobs.rows.map((job) => <Row key={job.id} title={job.title || "Untitled job"} subdetail={`Creator: ${job.creatorName || "Unavailable"}`} detail={`${job.source} · ${job.status} · ${date(job.at)}`} amount={job.earningCents === null ? "—" : creditMoney(job.earningCents)} aside={job.earningStatus || undefined} />)}</Section></div>
           : <div id="profile-panel-requests" role="tabpanel" aria-labelledby="profile-tab-requests"><Section title="Payout requests" page={visible.withdrawals} pageKey="requests" setPage={setPage}>{visible.withdrawals.rows.map((request) => <Row key={request.id} title={request.status} detail={`${request.payoutMethod} · ${date(request.requestedAt)}`} amount={creditMoney(request.amountCents)} aside={request.paypalEmailMasked} />)}</Section></div>}
       </> : <>
-        <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-2">
           <Figure label="Balance" value={`${number(visible.credits.balanceCredits)} credits`} />
           <Figure label="Credits used" value={number(visible.credits.netUsedCredits)} note={`${number(visible.credits.grossUsedCredits)} gross · ${number(visible.credits.refundedCredits)} refunded`} />
-          <Figure label="Boosted deals" value={number(visible.boosted.dealCount)} />
-          <Figure label="Active partner accounts" value={number(visible.boosted.activeAccountCount)} />
         </dl>
         {!visible.credits.inSync && <Card role="alert" className="border-[var(--color-danger)] p-4 text-sm text-[var(--color-danger)]">Credit balance and ledger disagree. Review the ledger before adjusting credits.</Card>}
         <LocalTabs label="Creator profile sections" options={[{ id: "usage", text: "Usage" }, { id: "ledger", text: "Ledger" }, { id: "deals", text: "UGC deals" }]} active={creatorTab} onChange={setCreatorTab} />

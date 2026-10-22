@@ -67,7 +67,6 @@ const FRESH_CAMPAIGN: WizardCampaign = {
   flatRateEnabled: false,
   flatRateAmount: null,
   requiredPlatforms: [],
-  boostedFacebookCrosspost: true,
 };
 
 function setup(campaign: WizardCampaign = FRESH_CAMPAIGN, saveResult: string | null = null) {
