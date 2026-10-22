@@ -70,17 +70,16 @@ describe("the escrow server guard (wall 2)", () => {
 });
 
 describe("tab visibility is derived from the granted pages", () => {
-  it("the partner preset shows exactly the two tabs it always did", () => {
-    expect(scopedAdminTabs([...PARTNER_PRESET])).toEqual([
-      "boosted-accounts",
-      "partner-calls",
-    ]);
+  // Spec change 2026-10-21: boosted posting ended and the Boosted accounts and
+  // Partner calls tabs with it. The grants still parse; they open no tab.
+  it("the partner preset opens no tab any more", () => {
+    expect(scopedAdminTabs([...PARTNER_PRESET])).toEqual([]);
   });
 
-  it("legacy capability strings still show the same two tabs", () => {
+  it("legacy capability strings open no tab any more", () => {
     expect(
       scopedAdminTabs(["BOOSTED_CAMPAIGNS", "SOCIAL_ACCOUNTS", "PARTNER_CALLS"]),
-    ).toEqual(["boosted-accounts", "partner-calls"]);
+    ).toEqual([]);
   });
 
   it("holding an ACTION but not its PAGE shows nothing", () => {

@@ -1,7 +1,6 @@
 import { CREDIT_DIRECT_COSTS } from "@/lib/credits/direct-costs";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
-import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 import { PRICING } from "@/lib/pricing-display";
 import type {
   CreditCalculatorEconomicsPayload,
@@ -17,47 +16,43 @@ const PLAN_INPUTS = [
 ] as const;
 
 /**
- * Read-only plan economics for one to four selected destinations.
- * Direct-cost range assumes every included credit is redeemed, from all phone
- * posting (cheapest per credit) through all editing (dearest per credit).
+ * Read-only plan economics. Since 2026-10-21 credits are spent on EDITING ONLY
+ * (owner: "disable the credits system except for editing"; boosted posting
+ * ended), so a plan's monthly credits (MONTHLY_CREDIT_ALLOTMENT: Pro 56, Max 80
+ * after the retirement) convert straight into edits at priceCredits("EDIT")
+ * each, and the direct cost of every redeemed credit is the editor's pay share.
+ * Posting carries no credit and no per-destination cost, so `destinationCount`
+ * no longer moves any figure; it stays in the signature because the payload is
+ * keyed by it. The boosted fields of the contract stay and read 0.
  */
 export function calculatePlanEconomics(destinationCount: number): PlanEconomics[] {
   if (!Number.isInteger(destinationCount) || destinationCount < 1 || destinationCount > 4) {
     throw new Error("Plan economics destination count must be a whole number from 1 to 4.");
   }
 
-  const postingCreditsPerVideo = priceCredits("PREMIUM_POST", destinationCount);
-  const editedCreditsPerVideo = postingCreditsPerVideo + priceCredits("EDIT");
-  const postingCostPerCredit =
-    (CREDIT_DIRECT_COSTS.premiumPostDestinationCents * destinationCount) /
-    postingCreditsPerVideo;
-  const editingCostPerCredit =
-    CREDIT_DIRECT_COSTS.editCents / priceCredits("EDIT");
+  const editCredits = priceCredits("EDIT");
+  const editingCostPerCredit = CREDIT_DIRECT_COSTS.editCents / editCredits;
 
   return PLAN_INPUTS.map(({ tier, price, credits }) => {
     const meteredCredits = credits ?? 0;
-    const fixedCostCents =
-      INCLUDED_BOOSTED_CAMPAIGNS[tier] *
-      CREDIT_DIRECT_COSTS.boostedAccountSetMonthCents;
-    const directCostMinCents = fixedCostCents + meteredCredits * postingCostPerCredit;
-    const directCostMaxCents = fixedCostCents + meteredCredits * editingCostPerCredit;
+    const directCostCents = meteredCredits * editingCostPerCredit;
     const revenueCents = price * 100;
-    const contributionMinCents = revenueCents - directCostMaxCents;
-    const contributionMaxCents = revenueCents - directCostMinCents;
+    const contributionCents = revenueCents - directCostCents;
+    const marginPercent = (contributionCents / revenueCents) * 100;
 
     return {
       tier,
       monthlyListPrice: price,
-      includedBoostedDeals: INCLUDED_BOOSTED_CAMPAIGNS[tier],
+      includedBoostedDeals: 0,
       includedMonthlyCredits: credits,
-      phonePostedVideos: meteredCredits === 0 ? 0 : Math.floor(meteredCredits / postingCreditsPerVideo),
-      phonePostedEditedVideos: meteredCredits === 0 ? 0 : Math.floor(meteredCredits / editedCreditsPerVideo),
-      directCostMinCents,
-      directCostMaxCents,
-      contributionMinCents,
-      contributionMaxCents,
-      contributionMarginMinPercent: (contributionMinCents / revenueCents) * 100,
-      contributionMarginMaxPercent: (contributionMaxCents / revenueCents) * 100,
+      phonePostedVideos: 0,
+      phonePostedEditedVideos: Math.floor(meteredCredits / editCredits),
+      directCostMinCents: directCostCents,
+      directCostMaxCents: directCostCents,
+      contributionMinCents: contributionCents,
+      contributionMaxCents: contributionCents,
+      contributionMarginMinPercent: marginPercent,
+      contributionMarginMaxPercent: marginPercent,
     };
   });
 }

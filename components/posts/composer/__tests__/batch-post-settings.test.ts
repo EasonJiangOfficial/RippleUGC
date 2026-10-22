@@ -50,9 +50,13 @@ describe("batch post settings", () => {
     expect(serializeBatchPostSettings(absent)).toEqual({ premiumRail: false, accountIds: [] });
   });
 
-  it("prices each boosted destination at 0.5 credits including Facebook", () => {
+  // Spec change 2026-10-21 (owner: "disable the credits system except for
+  // editing"): posting costs 0 credits on every row, an old boosted one
+  // included. Was "prices each boosted destination at 0.5 credits".
+  it("quotes 0 credits for posting on every row, boosted or not", () => {
     const firstWithFacebook = { ...settings, first: { ...settings.first, facebookByAccount: { "boosted-ig": true } } };
-    expect(batchPostCost(resolveBatchPostSettings({ ref: "first", settingsByRef: firstWithFacebook, campaignAccounts: accounts.slice(0, 3) }))).toEqual({ destinations: 3, credits: 1.5 });
+    const boosted = resolveBatchPostSettings({ ref: "first", settingsByRef: firstWithFacebook, campaignAccounts: accounts.slice(0, 3) });
+    expect(batchPostCost(boosted)).toEqual({ destinations: boosted.accounts.length, credits: 0 });
     expect(batchPostCost(resolveBatchPostSettings({ ref: "second", settingsByRef: settings, campaignAccounts: accounts }))).toEqual({ destinations: 1, credits: 0 });
     expect(batchPostCost(resolveBatchPostSettings({ ref: "missing", settingsByRef: settings, campaignAccounts: accounts }))).toEqual({ destinations: 0, credits: 0 });
   });
@@ -101,9 +105,9 @@ describe("batch post settings", () => {
       "ig-false": null,
       "ig-true": null,
     });
-    // A deal ON with the Page linked still prices and previews the extra platform.
+    // Posting is free since 2026-10-21, so nothing is priced.
     const resolved = resolveBatchPostSettings({ ref: "row", settingsByRef: { row: seeded }, campaignAccounts: [instagram(true), instagram(false)] });
-    expect(batchPostCost(resolved)).toEqual({ destinations: 3, credits: 1.5 });
+    expect(batchPostCost(resolved).credits).toBe(0);
     expect(serializeBatchPostSettings(resolved)).not.toHaveProperty("instagramSettings");
     expect(batchPlatformGaps(resolved)).toEqual([]);
   });
@@ -149,7 +153,7 @@ describe("batch post settings", () => {
     expect(seeded.facebookByAccount).toEqual({ ig: null });
     const resolved = resolveBatchPostSettings({ ref: "row", settingsByRef: { row: seeded }, campaignAccounts: [{ id: "ig", platform: "INSTAGRAM", provider: "PARTNER", swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: false }] });
     expect(batchPlatformGaps(resolved)).toEqual([]);
-    expect(batchPostCost(resolved)).toEqual({ destinations: 1, credits: 0.5 });
+    expect(batchPostCost(resolved)).toEqual({ destinations: 1, credits: 0 });
   });
   it("flags an explicit Facebook ON without a linked Page, never a null", () => {
     const account = { id: "ig", platform: "INSTAGRAM", provider: "PARTNER", username: "ig", swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: false };

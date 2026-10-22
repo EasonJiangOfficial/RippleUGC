@@ -243,7 +243,7 @@ vi.mock("@/components/posts/YouTubePostSettings", () => ({
 vi.mock("@/components/posts/InstagramPostSettings", () => ({
   InstagramPostSettings: () => <div data-testid="instagram-settings" />,
   DEFAULT_INSTAGRAM_SETTINGS: {},
-  shouldShowInstagramSettings: (_platform: string, options: { boosted: boolean }) => !options.boosted,
+  shouldShowInstagramSettings: () => true,
 }));
 vi.mock("@/components/posts/VideoCoverPicker", () => ({ VideoCoverPicker: ({ videoId }: { videoId: string }) => <div data-testid={`cover-${videoId}`} /> }));
 
@@ -1284,7 +1284,10 @@ describe("per-video UGC deal, end to end", () => {
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     expect(screen.getByTestId("composer-batch-platform-video-1").textContent).toContain("No UGC deal");
-    expect(document.body.textContent).toContain("No accounts of your own on this UGC deal yet");
+    // Spec change 2026-10-21: the rail-specific "accounts of your own ... or
+    // pick Boosted" sentence went with boosted posting.
+    expect(document.body.textContent).toContain("No live accounts on this UGC deal yet.");
+    expect(document.body.textContent).not.toMatch(/boosted/i);
     expect(advance()).not.toBeDisabled();
   });
 });
@@ -1459,12 +1462,13 @@ describe("the Post batch still publishes", () => {
       id: "camp-phrasly",
       name: "Phrasly",
       logoUrl: null,
-      fulfilment: "BOOSTED",
+      // Spec change 2026-10-21: no deal is BOOSTED any more, so this brand
+      // deal is an ordinary one with the creator's own account.
       brandId: "brand-phrasly",
       brand: { orgType: "BRAND" },
       requireApproval: true,
       approvalMode: "ON_SITE",
-      connectedAccounts: [{ id: "partner-ig", platform: "INSTAGRAM", username: "partner", provider: "PARTNER", tokenExpiresAt: null, swelloInstagramAvailable: true }],
+      connectedAccounts: [{ id: "phrasly-ig", platform: "INSTAGRAM", username: "phrasly_ig", provider: "POST_FOR_ME", tokenExpiresAt: null }],
     };
     render(<NewVideoComposer campaigns={[lovable, phrasly]} onCreated={vi.fn()} onConnectAccounts={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: /^Post/ }));
@@ -1494,51 +1498,21 @@ describe("the Post batch still publishes", () => {
     expect(firstCopy).not.toHaveTextContent("Boosted");
     expect(secondCopy).toHaveTextContent("Phrasly");
     expect(secondCopy).toHaveTextContent("P");
-    expect(secondCopy).toHaveTextContent("Boosted");
+    // Spec change 2026-10-21: an old boosted deal no longer wears the mark.
+    expect(secondCopy).not.toHaveTextContent("Boosted");
     expect(screen.getByTestId("cover-vid-1")).toBeTruthy();
-    expect(screen.queryByTestId("cover-vid-2")).toBeNull();
+    // Every deal posts normally now, so both videos offer a cover.
+    expect(screen.getByTestId("cover-vid-2")).toBeTruthy();
 
     await user.click(advance()); // -> platforms
-    await user.click(within(screen.getByTestId("composer-batch-platform-video-2")).getByRole("radio", { name: /Normal/ }));
+    // No per-row rail toggle on any deal.
+    expect(within(screen.getByTestId("composer-batch-platform-video-2")).queryByRole("radio")).toBeNull();
     await user.click(screen.getByRole("button", { name: /^Back/ })); // -> caption
-    expect(screen.getByTestId("composer-copy-video-2")).not.toHaveTextContent("Boosted");
-    expect(screen.getByTestId("cover-vid-2")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /^Back/ })); // -> files
     expect(screen.getByTestId("composer-require-approval-video-1")).toHaveAttribute("aria-checked", "false");
     expect(screen.getByTestId("composer-require-approval-video-2")).toHaveAttribute("aria-checked", "true");
   });
 
-  it("changes one video's deal and cover rail without changing its sibling", async () => {
-    const user = userEvent.setup();
-    const boosted: ComposerCampaign = { ...GLOW, fulfilment: "BOOSTED", connectedAccounts: [{ id: "partner-ig", platform: "INSTAGRAM", username: "partner", provider: "PARTNER", tokenExpiresAt: null, swelloInstagramAvailable: true, swelloFacebookCrosspostAvailable: true }] };
-    render(<NewVideoComposer campaigns={[boosted, NORTH]} onCreated={vi.fn()} onConnectAccounts={vi.fn()} />);
-    await user.click(screen.getByRole("button", { name: /^Post/ }));
-    await user.click(screen.getByRole("button", { name: /^Many at once/ }));
-    await user.click(screen.getByTestId("composer-videos-add"));
-    await pickDeal("video-1", /Glow Skincare/);
-    await pickDeal("video-2", /Glow Skincare/);
-    await user.click(advance());
-    await user.click(advance());
-    fireEvent.change(screen.getByTestId("batch-video-input"), { target: { files: [videoFile("a.mp4"), videoFile("b.mp4")] } });
-    await waitFor(() => expect(screen.getByTestId("batch-queue-when-video-2")).toBeTruthy());
-    await user.click(advance()); // caption
-    expect(screen.queryByTestId("cover-vid-1")).toBeNull();
-    expect(screen.queryByTestId("cover-vid-2")).toBeNull();
-    await user.click(advance()); // platforms, settings now persisted
-    await user.click(within(screen.getByTestId("composer-batch-platform-video-2")).getByRole("button", { name: /^@partner instagram$/i }));
-    for (let index = 0; index < 4; index++) await user.click(screen.getByRole("button", { name: /^Back/ }));
-    await pickDeal("video-1", /Northbound Coffee/);
-    for (let index = 0; index < 3; index++) await user.click(advance());
-    expect(screen.getByTestId("cover-vid-1")).toBeTruthy();
-    expect(screen.queryByTestId("cover-vid-2")).toBeNull();
-    await user.click(advance());
-    const first = within(screen.getByTestId("composer-batch-platform-video-1"));
-    const second = within(screen.getByTestId("composer-batch-platform-video-2"));
-    expect(first.getByRole("button", { name: /north.bound/ })).toHaveAttribute("aria-pressed", "true");
-    expect(first.queryByRole("button", { name: /partner/ })).toBeNull();
-    expect(second.getByRole("button", { name: /^@partner instagram$/i })).toHaveAttribute("aria-pressed", "false");
-    expect(advance()).toBeDisabled();
-  });
   it("gates the full platforms navigation on each video's settings and targets", async () => {
     const user = userEvent.setup();
     await enter(user, "Post", "Many at once");

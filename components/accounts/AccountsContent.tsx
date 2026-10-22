@@ -73,14 +73,12 @@ import {
   shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 import { formatHandle } from "@/lib/platform-display";
-import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
 import {
   PLATFORM_LABELS,
   platformLabel,
 } from "@/lib/community/platform-labels";
 import { TikTokBusinessReconnectNotice } from "@/components/accounts/TikTokBusinessReconnectNotice";
-import { BoostedMark } from "@/components/posts/BoostedMark";
-import { BOOSTED_MANAGED_BY_RIPPLE } from "@/lib/plan/boosted-campaigns";
+import { BoostEndedNotice } from "@/components/campaigns/BoostEndedNotice";
 import { isPartnerRailAccount } from "@/lib/connected-account/rails";
 
 /**
@@ -168,6 +166,12 @@ interface Campaign {
   color: string | null;
   /** Absent on stale payloads → treated as not boosted. */
   fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * Server-computed (GET /api/campaigns): this deal was boosted before boosted
+   * posting ended and has no account of the creator's own yet. Optional so an
+   * older payload shows no prompt.
+   */
+  boostEnded?: boolean;
 }
 
 interface ConnectedAccount {
@@ -349,28 +353,7 @@ export function AccountsContent({
    * (app/posts/create/page.tsx, `setupUnknown`). Unknown ⇒ say nothing.
    */
   const [campaignsAnswered, setCampaignsAnswered] = useState(false);
-  /**
-   * ⛔ `fulfilment` RAW, DELIBERATELY — THIS IS A GATE, NOT A MARK.
-   *
-   * It drives three things, and two of them decide what the creator MAY DO:
-   * it hides the "Posts go to" UGC-deal select and it hides the Connect
-   * button, because on a boosted deal the Ripple partner attaches the handles
-   * on the call. It is a CLIENT MIRROR of a server rule —
-   * `lib/connected-account/admin-connect-policy.ts` refuses the write on
-   * `fulfilment !== BOOSTED` — so widening it here alone would hide a control
-   * the server still honours, and widening BOTH would lock a creator out of
-   * connecting anything on a deal whose partner call has not happened and may
-   * never happen. Nothing has been charged on a pending boost; taking away the
-   * self-serve escape hatch before a partner exists is the wrong direction.
-   *
-   * The third use is empty-state copy, which IS presentational — but it is
-   * deliberately kept on the same boolean, because copy saying "the partner
-   * attaches your handles" beside a visible Connect button is worse than
-   * either state alone. Escalated to the owner rather than split here.
-   */
-  const allCampaignsBoosted =
-    campaigns.length > 0 &&
-    campaigns.every((c) => c.fulfilment === "BOOSTED");
+  const boostEndedDeals = campaigns.filter((c) => c.boostEnded === true);
 
   // Connect-flow UI state. connectingPlatform → a placeholder card with a
   // spinner while the account binds; syncingAccountIds → a loading bar on
@@ -759,8 +742,12 @@ export function AccountsContent({
       if (res.ok) {
         const data = await safeJson<ConnectedAccount[]>(res);
         if (data === null) return [];
-        setAccounts(data);
-        return data;
+        // Boosted posting ended 2026-10-21. A PARTNER row (the retired boosted
+        // rail's token-less handle) can neither be posted to nor managed by the
+        // creator, so it is never listed.
+        const own = data.filter((a) => !isPartnerManagedAccount(a));
+        setAccounts(own);
+        return own;
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
@@ -1243,7 +1230,7 @@ export function AccountsContent({
               are legal here and only here); the select is a control, so it is
               sentence case at 36px height with a 1px load-bearing border and
               radius 0. No pill, no fill. */}
-          {campaigns.length > 0 && !allCampaignsBoosted && (
+          {campaigns.length > 0 && (
             <label className="flex items-center gap-2">
               <span className="text-micro font-mono uppercase text-themed-muted">
                 Posts go to
@@ -1267,7 +1254,7 @@ export function AccountsContent({
               </select>
             </label>
           )}
-          {!allCampaignsBoosted && (
+          {(
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -1365,6 +1352,21 @@ export function AccountsContent({
         />
       )}
 
+      {/* ⛳ A deal that was boosted before boosted posting ended (owner
+          2026-10-21: "Convert + in-app prompt"). The connect it offers binds
+          to THAT deal, through the same gated `startConnect` every button here
+          uses. */}
+      {boostEndedDeals.map((deal) => (
+        <BoostEndedNotice
+          key={deal.id}
+          dealName={deal.name}
+          onConnect={(platform) => {
+            connectCampaignIdRef.current = deal.id;
+            startConnect(platform);
+          }}
+        />
+      ))}
+
       <div
         data-tutorial="accounts-list"
         // TWO columns, never three. The owner reported the three-column grid
@@ -1401,28 +1403,13 @@ export function AccountsContent({
               className="mx-auto h-5 w-5 text-themed-dim"
               aria-hidden="true"
             />
-            {/* A creator whose every deal is boosted never connects a handle
-                themselves — the Ripple partner attaches them after the call —
-                so "Connect an account to get started" is an instruction they
-                cannot follow. */}
-            {allCampaignsBoosted ? (
-              <p
-                data-testid="boosted-accounts-empty"
-                className="mx-auto mt-3 max-w-sm text-body-sm font-medium leading-relaxed text-themed"
-              >
-                {BOOSTED_EMPTY_ACCOUNTS_COPY}
-              </p>
-            ) : (
-              <>
-                <p className="mt-3 text-body-sm font-medium text-themed">
-                  No accounts connected yet
-                </p>
-                <p className="mx-auto mt-1.5 max-w-sm text-caption leading-relaxed text-themed-muted">
-                  Connect Instagram, TikTok, YouTube or Facebook and Ripple can
-                  schedule and publish to them for you.
-                </p>
-              </>
-            )}
+            <p className="mt-3 text-body-sm font-medium text-themed">
+              No accounts connected yet
+            </p>
+            <p className="mx-auto mt-1.5 max-w-sm text-caption leading-relaxed text-themed-muted">
+              Connect Instagram, TikTok, YouTube or Facebook and Ripple can
+              schedule and publish to them for you.
+            </p>
           </div>
         ) : (
           accounts.map((account, i) => (
@@ -1594,18 +1581,6 @@ export function AccountsContent({
                             reconnect belongs in shouldShowReconnectButton,
                             where both halves read it. */}
                         <div className="ml-auto flex shrink-0 flex-col items-end gap-1">
-                          {/* A PARTNER handle has no creator-held credential,
-                              so none of the token badges below can ever be
-                              true of it. It is a BOOSTED handle, so it wears
-                              the product's existing boosted mark rather than a
-                              grey sentence unique to this card (owner,
-                              2026-08-31: "instead of managed by ripple team
-                              put the boosted tag graphic on the card"). The
-                              half the mark cannot say — who runs it — is the
-                              hover copy. */}
-                          {isPartnerManagedAccount(account) && (
-                            <BoostedMark title={BOOSTED_MANAGED_BY_RIPPLE} />
-                          )}
                           {shouldShowReconnectButton(account) && (
                             /* The pulse is gone: a badge that throbs is
                                decoration, and the word plus the danger plate

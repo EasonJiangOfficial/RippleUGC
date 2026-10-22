@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Step 6 — Connect accounts (JOIN wizard, INLINE connect).
+ * Step 5 — Connect accounts (JOIN wizard, INLINE connect).
  *
  * The join wizard commits NOTHING until Finish (no campaign row exists during
  * the wizard), so this step connects accounts at the ACCOUNT LEVEL — the exact
@@ -988,7 +988,7 @@ export function JoinStepConnect({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={Share2}
-        kicker="Step 6"
+        kicker="Step 5"
         title="Connect accounts"
         sub="Pick which of your accounts this deal posts from, or connect a new one. Only the accounts you pick here attach when you finish. Anything already posting for another deal stays where it is."
       />

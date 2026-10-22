@@ -40,10 +40,6 @@ import {
   approvalPlatforms,
   type ApprovalQueuePost,
 } from "@/lib/approval/queue-types";
-import {
-  approveSpendsCreditsCopy,
-  premiumApproveCreditsForPlatforms,
-} from "@/lib/plan/premium-rail";
 
 /** Render the brand glyph for a target platform (TikTok / Instagram / YouTube). */
 export function PlatformGlyph({ platform }: { readonly platform: string }) {
@@ -322,14 +318,7 @@ export function ApprovalCard({ post, onApprove, onReject }: ApprovalCardProps) {
       scheduledAt={post.scheduledAt}
       platforms={approvalPlatforms(post).map((platform) => ({ platform }))}
       caption={post.description}
-      spendNote={
-        post.premiumRail
-          ? approveSpendsCreditsCopy({
-              audience: "reviewer",
-              credits: premiumApproveCreditsForPlatforms(post.targets.map((t) => t.connectedAccount?.platform ?? ""), post.facebookCrosspostUnits ?? 0),
-            })
-          : null
-      }
+      spendNote={null}
       onApprove={() => onApprove(post.id)}
       reject={{
         label: "Reject",

@@ -56,7 +56,6 @@ async function runBatch(names: string[]) {
   const user = userEvent.setup();
   const view = render(
     <BatchPostPanel
-      creditBalance={{ metered: true, plan: "MAX", balanceCredits: 30, monthlyAllotmentCredits: 190, postCostCredits: 0.5, editCostCredits: 4, accountStatus: "ACTIVE", currentCycleKey: null, lowBalance: false }}
       campaigns={CAMPAIGNS}
       onBack={vi.fn()}
       onScheduled={vi.fn()}

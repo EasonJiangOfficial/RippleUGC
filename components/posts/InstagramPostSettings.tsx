@@ -59,11 +59,7 @@ export const DEFAULT_INSTAGRAM_SETTINGS: InstagramSettings = {
  * Used by the planner's per-platform section filter — exported so the
  * "only renders for IG" rule is directly unit-testable.
  */
-export function shouldShowInstagramSettings(
-  platform: string,
-  opts?: { boosted?: boolean },
-): boolean {
-  if (opts?.boosted) return false;
+export function shouldShowInstagramSettings(platform: string): boolean {
   return platform === "INSTAGRAM";
 }
 

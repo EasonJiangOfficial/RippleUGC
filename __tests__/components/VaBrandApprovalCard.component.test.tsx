@@ -305,8 +305,10 @@ describe('<VaBrandApprovalCard /> — MONEY-FREE leakage guard', () => {
   });
 });
 
-describe('<VaBrandApprovalCard /> — Approve spends credits', () => {
-  it('names the creator charge on a boosted row', () => {
+// Spec change 2026-10-21: boosted posting ended and credits are for editing
+// only, so approving never spends credits and no card says it does.
+describe('<VaBrandApprovalCard /> — approving spends no credits', () => {
+  it('shows no charge sentence, even on an old boosted row', () => {
     render(
       <VaBrandApprovalCard
         post={makeRow({ premiumRail: true })}
@@ -315,37 +317,10 @@ describe('<VaBrandApprovalCard /> — Approve spends credits', () => {
         onSendToBrand={noop}
       />,
     );
-    const note = screen.getByTestId('approve-spends-credits');
-    expect(note.textContent).toMatch(/spends/i);
-    expect(note.textContent).toMatch(/credit/i);
+    expect(screen.queryByTestId('approve-spends-credits')).toBeNull();
   });
 
-  it('prices Snapchat like every platform: Instagram + Snapchat is 1 credit', () => {
-    render(
-      <VaBrandApprovalCard
-        post={makeRow({ premiumRail: true, platforms: [{ platform: 'INSTAGRAM', username: 'a' }, { platform: 'SNAPCHAT', username: 'b' }] })}
-        onApprove={noop}
-        onNeedsChanges={noop}
-        onSendToBrand={noop}
-      />,
-    );
-    expect(screen.getByTestId('approve-spends-credits').textContent).toContain('1 credit');
-    expect(screen.getByTestId('approve-spends-credits').textContent).not.toContain('0.5 credits');
-  });
-
-  it('M2: adds the billed Facebook crosspost unit: Instagram + Facebook + Snapchat is 1.5 credits', () => {
-    render(
-      <VaBrandApprovalCard
-        post={makeRow({ premiumRail: true, facebookCrosspostUnits: 1, platforms: [{ platform: 'INSTAGRAM', username: 'a' }, { platform: 'SNAPCHAT', username: 'b' }] })}
-        onApprove={noop}
-        onNeedsChanges={noop}
-        onSendToBrand={noop}
-      />,
-    );
-    expect(screen.getByTestId('approve-spends-credits').textContent).toContain('1.5 credits');
-  });
-
-  it('hides the charge sentence on an ordinary row', () => {
+  it('shows no charge sentence on an ordinary row', () => {
     render(
       <VaBrandApprovalCard
         post={makeRow()}

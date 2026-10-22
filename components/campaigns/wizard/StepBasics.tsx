@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Step 2 — Name & color.
+ * Step 1 — Name & color.
  *
  * ⛳ THIS STEP WRITES NOTHING. It used to be the create moment (POST
  * /api/campaigns with `{ name, color }`), which is exactly how an abandoned
@@ -109,7 +109,7 @@ export function StepBasics({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={Folders}
-        kicker="Step 2"
+        kicker="Step 1"
         title="Create your UGC deal"
         sub="A UGC deal groups everything for one content project: accounts, scheduled posts, views, and earnings. Give it a name and color; you'll set up the rest over the next few screens."
       />

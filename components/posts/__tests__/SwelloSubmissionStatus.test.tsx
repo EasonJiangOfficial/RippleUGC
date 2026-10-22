@@ -50,61 +50,18 @@ it.each(["UNKNOWN", "inflight"])("retains %s consumed state across sibling remov
   expect(confirm).toHaveBeenCalledOnce();
   if (outcome === "inflight") { expect(screen.getByRole("button")).toBeDisabled(); finish("UNKNOWN"); await waitFor(() => expect(screen.getByRole("status")).toBeInTheDocument()); }
 });
-it("actual post page sends only the acknowledgment and refreshes without resending", async () => {
-  const post = { id: "synthetic-post", status: "SCHEDULED", publishTransport: "SWELLO", description: "Synthetic post", scheduledAt: "2026-09-12T16:30:00Z", createdAt: "2026-09-08T12:00:00Z", video: null, logs: [], engagementSessions: [], campaign: null, targets: [{ id: "target", status: "SCHEDULED", submissionStatus: "CONFIRMATION_REQUIRED", confirmationWarningCodes: ["duplicate_video"], confirmationAction: { operationId: "operation", expectedVersion: 2 }, connectedAccount: { id: "account", platform: "INSTAGRAM", username: "synthetic" } }] };
-  const fetcher = vi.fn(async (url: string, init?: RequestInit) => { if (init?.method === "POST") throw new TypeError("connection lost"); return Response.json(url.endsWith("/view-history") ? { series: [] } : post); });
+// Spec change 2026-10-21: boosted posting (Swello) ended. The post page no
+// longer mounts the Swello confirm or the boosted mark, even for an old row
+// still marked as Swello-owned, and it never offers to send one.
+it("the post page renders no Swello confirm and no boosted mark for an old Swello row", async () => {
+  const post = { id: "synthetic-post", status: "SCHEDULED", publishTransport: "SWELLO", premiumRail: true, description: "Synthetic post", scheduledAt: "2026-09-12T16:30:00Z", createdAt: "2026-09-08T12:00:00Z", video: null, logs: [], engagementSessions: [], campaign: null, targets: [{ id: "target", status: "SCHEDULED", submissionStatus: "CONFIRMATION_REQUIRED", confirmationWarningCodes: ["duplicate_video"], confirmationAction: { operationId: "operation", expectedVersion: 2 }, connectedAccount: { id: "account", platform: "INSTAGRAM", username: "synthetic" } }] };
+  const fetcher = vi.fn(async (url: string) => Response.json(url.endsWith("/view-history") ? { series: [] } : post));
   vi.stubGlobal("fetch", fetcher); render(<PostDetailPage />);
-  await waitFor(() => expect(screen.getByRole("checkbox")).toBeInTheDocument()); fireEvent.click(screen.getByRole("checkbox")); fireEvent.click(screen.getByRole("button", { name: "Confirm and schedule" }));
-  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("not confirmed"));
-  const writes = fetcher.mock.calls.filter(([, init]) => init?.method === "POST"); expect(writes).toHaveLength(1);
-  expect(writes[0][0]).toBe("/api/posts/synthetic-post/swello/confirm"); expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ operationId: "operation", expectedVersion: 2, acknowledged: true });
-});
-
-it.each([
-  ["caption", 202],
-  ["reschedule", 200],
-] as const)("standalone %s editor stays open while a Swello edit is unconfirmed", async (kind, status) => {
-  const post = { id: "synthetic-post", status: "SCHEDULED", publishTransport: "SWELLO", premiumRail: false, description: "Before", scheduledAt: "2077-09-12T16:30:00Z", createdAt: "2026-09-08T12:00:00Z", video: null, logs: [], engagementSessions: [], campaign: null, targets: [] };
-  const patchBody = status === 202 ? {} : { swelloEdit: { status: "RESULTS", results: [{ status: "RECEIPT_CONFIRMED" }, { status: "RECEIPT_PENDING" }] } };
-  const fetcher = vi.fn(async (url: string, init?: RequestInit) => init?.method === "PATCH"
-    ? new Response(JSON.stringify(patchBody), { status })
-    : Response.json(url.endsWith("/view-history") ? { series: [] } : post));
-  vi.stubGlobal("fetch", fetcher);
-  render(<PostDetailPage />);
-  if (kind === "caption") {
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(fetcher.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(true));
-    await waitFor(() => expect(hooks.toast.warning).toHaveBeenCalled());
-    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
-  } else {
-    fireEvent.click(await screen.findByRole("button", { name: "Change Time" }));
-    fireEvent.click(screen.getByRole("button", { name: "Update" }));
-    await waitFor(() => expect(fetcher.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(true));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/confirmation is still pending/i));
-    expect(screen.getByRole("button", { name: "Update" })).toBeInTheDocument();
-  }
-});
-
-it("shows the shared boosted mark and freezes time changes inside the boosted window", async () => {
-  const post = { id: "synthetic-post", status: "SCHEDULED", premiumRail: true, description: "Boosted", scheduledAt: new Date(Date.now() + 60_000).toISOString(), createdAt: "2026-09-08T12:00:00Z", video: null, logs: [], engagementSessions: [], campaign: null, targets: [] };
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("/view-history") ? { series: [] } : post)));
-  render(<PostDetailPage />);
-  expect(await screen.findByTestId("boosted-mark")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Change Time" })).toBeDisabled();
-});
-
-it.each(["UNCONFIRMED", "CONFIRMATION_REQUIRED", "REFUSED", null] as const)("standalone page reload never labels %s target Scheduled", async submissionStatus => {
-  const post = { id: "synthetic-post", status: "SCHEDULED", publishTransport: "SWELLO", description: "A new product walkthrough", scheduledAt: "2026-09-12T16:30:00Z", createdAt: "2026-09-08T12:00:00Z", video: null, logs: [], engagementSessions: [], targets: [{ id: "target", status: "SCHEDULED", submissionStatus, connectedAccount: { id: "account", platform: "INSTAGRAM", username: "sample_creator" }, remoteScheduledFor: null }], campaign: null };
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith("/view-history") ? { series: [] } : post))));
-  Object.assign(post.targets[0], { confirmationWarningCodes: ["duplicate_video"] });
-  render(<PostDetailPage />);
-  await waitFor(() => expect(screen.getByLabelText("Boosted posting status")).toBeInTheDocument());
-  expect(screen.queryByText("Scheduled", { exact: true })).toBeNull();
-  expect(screen.getByText(/^Requested:/)).toBeInTheDocument();
-  expect(screen.getAllByText(swelloSubmissionLabel([{ submissionStatus }]), { exact: true }).length).toBeGreaterThanOrEqual(2);
-  expect(screen.queryByText("Scheduled", { exact: true })).toBeNull();
-  expect(screen.queryByText("This video is already scheduled or posted on this account.") !== null).toBe(submissionStatus === "CONFIRMATION_REQUIRED");
+  await screen.findByText("Synthetic post");
+  expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
+  expect(screen.queryByLabelText("Boosted posting status")).toBeNull();
+  expect(screen.queryByTestId("boosted-mark")).toBeNull();
+  expect(fetcher.mock.calls.some(([u]) => String(u).includes("/swello/"))).toBe(false);
 });
 it.each([
   ["PENDING", "Scheduling…"], ["UNCONFIRMED", "Scheduling not confirmed"],
@@ -149,28 +106,5 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: "Confirm and schedule" }));
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(copy));
   expect(screen.getByRole("status")).not.toHaveTextContent("not confirmed");
-  expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
-});
-it.each([
-  [true, "This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post, and the credits for it are back."],
-  [false, "This Instagram account already has 10 trial reels today (US Eastern), Instagram's daily limit. This one wasn't posted; your other platforms still post."],
-])("F2: actual post page keeps a refused confirm's words after the refetch drops the failed target (creditsBack %s)", async (creditsBack, copy) => {
-  const ig = { id: "ig", status: "SCHEDULED", submissionStatus: "CONFIRMATION_REQUIRED", confirmationWarningCodes: ["duplicate_video"], confirmationAction: { operationId: "operation", expectedVersion: 2 }, connectedAccount: { id: "a1", platform: "INSTAGRAM", username: "synthetic" } };
-  const tt = { id: "tt", status: "SCHEDULED", submissionStatus: "ACCEPTED", connectedAccount: { id: "a2", platform: "TIKTOK", username: "synthetic" } };
-  let post = { id: "synthetic-post", status: "SCHEDULED", publishTransport: "SWELLO", description: "Synthetic post", scheduledAt: "2026-09-12T16:30:00Z", createdAt: "2026-09-08T12:00:00Z", video: null, logs: [], engagementSessions: [], campaign: null, targets: [ig, tt] };
-  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
-    if (init?.method === "POST") {
-      // The server settled it: the Instagram target is FAILED on the next read.
-      post = { ...post, targets: [{ ...ig, status: "FAILED", submissionStatus: "REFUSED", confirmationAction: null } as never, tt] };
-      return Response.json({ status: "REFUSED", code: "TRIAL_REEL_DAILY_CAP", creditsBack });
-    }
-    return Response.json(url.endsWith("/view-history") ? { series: [] } : post);
-  });
-  vi.stubGlobal("fetch", fetcher); render(<PostDetailPage />);
-  await waitFor(() => expect(screen.getByRole("checkbox")).toBeInTheDocument()); fireEvent.click(screen.getByRole("checkbox")); fireEvent.click(screen.getByRole("button", { name: "Confirm and schedule" }));
-  await waitFor(() => expect(fetcher.mock.calls.filter(([u]) => String(u).endsWith("/synthetic-post")).length).toBeGreaterThanOrEqual(2));
-  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(copy));
-  expect(screen.getByRole("status").textContent).toBe(copy);
-  expect(screen.getByText(/INSTAGRAM · @synthetic/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
 });

@@ -26,8 +26,6 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { CalendarClock, Instagram, X } from "lucide-react";
-import { BoostedMark } from "@/components/posts/BoostedMark";
-import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
 import {
   FacebookIcon,
   SnapchatIcon,
@@ -67,23 +65,6 @@ export interface Campaign {
     orgType?: "BRAND" | "COMMUNITY" | null;
   } | null;
   isSponsored?: boolean;
-  /**
-   * How this campaign is fulfilled. "BOOSTED" = the partner warms the accounts
-   * up and posts by hand — $25/month of real cost to Ripple, and 30 credits a
-   * month to the creator beyond the 1 Pro includes / 3 Max includes
-   * (lib/plan/boosted-campaigns.ts).
-   *
-   * ⚠️ OPTIONAL, AND IT MUST STAY OPTIONAL. `Campaign.fulfilment` is a WRITTEN,
-   * UNAPPLIED migration, so on a database where it is not deployed the list
-   * payload carries no such key — the card then shows no tag, which is exactly
-   * right, rather than crashing or claiming "Normal".
-   */
-  fulfilment?: "NORMAL" | "BOOSTED" | null;
-  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
-  // Nothing displays a pending boost any more (owner: *"what is pending
-  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
-  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
-  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
   connectedAccounts: ConnectedAccount[];
   _count: {
     scheduledPosts: number;
@@ -190,26 +171,6 @@ export function CampaignCard({
                 <span className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--link)]">
                   Sponsored
                 </span>
-              )}
-              {/* Which campaigns are boosted, answerable at a glance — the
-                  creator is paying 30 credits a month for each one beyond
-                  their inclusion, and until this tag the only way to find out
-                  was to open every campaign in turn.
-                  ⛳ COLLAPSED ONTO THE SHARED MARK (2026-08-15). This used to
-                  be a hand-rolled tag in the SUCCESS hue with no glyph, which
-                  meant the same fact wore a GREEN badge here and a KLEIN one
-                  with a rocket on the planner row and in the composer — two
-                  visual languages for one concept, which is how
-                  "differentiated" quietly stops being true. There is one mark
-                  now: components/posts/BoostedMark.tsx. Do not re-fork it.
-                  ⛳ AND THROUGH `isPartnerRailCampaign`, which since
-                  2026-08-31 IS `fulfilment === "BOOSTED"` and nothing else
-                  (owner: *"what is pending boost ... that shoudlnt be a
-                  thing"*). It is read rather than re-spelled so this card and
-                  the deal page cannot drift. Purely presentational: nothing
-                  here is billed or counted. */}
-              {isPartnerRailCampaign(campaign) && (
-                <BoostedMark className="shrink-0" />
               )}
             </div>
             {campaign.description && (

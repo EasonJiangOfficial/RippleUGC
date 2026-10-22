@@ -16,9 +16,19 @@ describe("five-section admin navigation", () => {
   });
 
   it("shows only sections containing granted tabs and preserves the portfolio switch", () => {
-    expect(visibleAdminSections(["partner-calls", "boosted-accounts"], false).map((section) => section.id)).toEqual(["work"]);
+    expect(visibleAdminSections(["edit-jobs"], false).map((section) => section.id)).toEqual(["work"]);
     expect(visibleAdminSections(["manage", "edit-jobs"], false).map((section) => section.id)).toEqual(["people", "work"]);
     expect(visibleAdminSections(ADMIN_TABS, false).flatMap((section) => section.tabs.map((tab) => tab.id))).not.toContain("portfolio-builder");
     expect(visibleAdminSections(ADMIN_TABS, true).flatMap((section) => section.tabs.map((tab) => tab.id))).toContain("portfolio-builder");
+  });
+
+  // Owner 2026-10-21: "boosted campaigns no longer exist". The Boosted
+  // accounts and Partner calls destinations went with boosted posting.
+  it("has no boosted-accounts or partner-calls destination", () => {
+    const ids: readonly string[] = ADMIN_TABS;
+    expect(ids).not.toContain("boosted-accounts");
+    expect(ids).not.toContain("partner-calls");
+    const labels = ADMIN_SECTIONS.flatMap((section) => section.tabs.map((tab) => tab.label)).join(" ");
+    expect(labels).not.toMatch(/boosted|partner|swello/i);
   });
 });

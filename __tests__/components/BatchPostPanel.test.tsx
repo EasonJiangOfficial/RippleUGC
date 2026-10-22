@@ -135,7 +135,6 @@ function renderPanel(
 ) {
   return render(
     <BatchPostPanel
-      creditBalance={{ metered: true, plan: "MAX", balanceCredits: 1000, monthlyAllotmentCredits: 190, postCostCredits: 0.5, editCostCredits: 4, accountStatus: "ACTIVE", currentCycleKey: null, lowBalance: false }}
       campaigns={CAMPAIGNS}
       onBack={vi.fn()}
       onScheduled={vi.fn()}
@@ -773,48 +772,16 @@ describe("⛳ the UGC Deal is adjustable per video", () => {
 });
 
 
-describe("batch credit cost disclosure", () => {
-  it("quotes the server rate and platform count on the schedule button before charging", async () => {
-    const user = userEvent.setup();
-    const view = renderPanel({ creditBalance: { metered: true, plan: "MAX", balanceCredits: 100, monthlyAllotmentCredits: 190, postCostCredits: 1.5, editCostCredits: 4, accountStatus: "ACTIVE", currentCycleKey: null, lowBalance: false } });
-    await stageAndArm(user, view, 2);
-    expect(runButton()).toHaveTextContent("Schedule 2 videos · 3 credits");
-    expect(screen.getByTestId("batch-post-cost")).toHaveTextContent("1.5 credits per platform per video");
-    expect(uploadVideoFile).not.toHaveBeenCalled();
-  });
-  it("states normal posting is free without a fabricated credit balance", async () => {
-    const user = userEvent.setup();
-    const view = renderPanel({ campaigns: [{ ...CAMPAIGNS[0], fulfilment: "NORMAL" }], creditBalance: { metered: false, plan: "LITE" } });
-    await stageAndArm(user, view, 2);
-    expect(runButton()).toHaveTextContent("Schedule 2 videos · Free");
-    expect(screen.getByTestId("batch-post-cost")).toHaveTextContent("Auto-warmup is not included");
-  });
-  it("refuses a boosted charge while its cost is unknown without pretending it is free", async () => {
-    const user = userEvent.setup();
-    const view = renderPanel({ creditBalance: null });
-    await stageAndArm(user, view, 1);
-    expect(runButton()).toBeDisabled();
-    expect(runButton()).toHaveTextContent("Cost unavailable");
-    expect(uploadVideoFile).not.toHaveBeenCalled();
-  });
-});
-
-
-it("never sells credits as a way to unlock boosted posting on Lite", async () => {
+// Spec change 2026-10-21 (owner: "disable the credits system except for
+// editing"): posting is free on every plan and every deal, so the batch never
+// quotes, gates on, or explains a posting cost. Replaces the "batch credit
+// cost disclosure" cases.
+it("never quotes or gates on a posting cost, even for an old boosted deal", async () => {
   const user = userEvent.setup();
-  const view = renderPanel({ creditBalance: { metered: false, plan: "LITE" } });
-  await stageAndArm(user, view, 1);
-  expect(runButton()).toBeDisabled();
-  expect(screen.getByTestId("batch-post-cost")).toHaveTextContent("Boosted posting is not included in your current plan.");
-  expect(screen.getByTestId("batch-post-cost")).not.toHaveTextContent(/top up|buy credits/i);
-});
-
-it("shows a retryable cost error before charging when the rate request fails", async () => {
-  fetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
-  const user = userEvent.setup();
-  const view = renderPanel({ creditBalance: undefined });
-  await stageAndArm(user, view, 1);
-  expect(runButton()).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Retry cost" })).toBeVisible();
-  expect(uploadVideoFile).not.toHaveBeenCalled();
+  const view = renderPanel();
+  await stageAndArm(user, view, 2);
+  expect(runButton()).not.toBeDisabled();
+  expect(runButton()).toHaveTextContent(/^Schedule 2 videos$/);
+  expect(screen.queryByTestId("batch-post-cost")).toBeNull();
+  expect(document.body.textContent).not.toMatch(/credit|boosted|warmup/i);
 });

@@ -142,8 +142,11 @@ describe("JoinCampaignWizard · always reaches a terminal state", () => {
     await waitFor(() => {
       expect(loaderText()).toBeNull();
     });
+    // Spec change 2026-10-21: the wizard opens on name & color now that the
+    // "Normal or boosted" step is gone.
     expect(
-    screen.getAllByText(/Choose your UGC Deal type/i).length,
-  ).toBeGreaterThan(0);
+      screen.getAllByText(/Step 1/i).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText(/Choose your UGC Deal type/i)).toBeNull();
   });
 });

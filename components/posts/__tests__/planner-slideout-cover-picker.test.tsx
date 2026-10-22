@@ -218,9 +218,9 @@ describe("the cover picker follows the video, not the branch", () => {
     await screen.findByText("serum.mp4");
     expect(screen.queryByText("Cover image")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pick a frame" })).not.toBeInTheDocument();
-    // A boosted Instagram target now always shows its boosted line (a NULL
-    // target follows the UGC deal), but never a Trial Reel control or copy.
-    expect(screen.getByText(/Boosted posting · standard Reel/)).toBeInTheDocument();
+    // Spec change 2026-10-21: boosted posting ended, so an old boosted target
+    // no longer carries a "Boosted posting" line; still no Trial Reel control.
+    expect(screen.queryByText(/Boosted posting/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Trial Reel/)).not.toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: "Post as a Trial Reel" })).not.toBeInTheDocument();
     expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
@@ -232,18 +232,6 @@ describe("the cover picker follows the video, not the branch", () => {
     await expectPicker();
     fireEvent.click(await screen.findByTestId("instagram-settings-edit"));
     expect(screen.getByRole("switch", { name: "Post as a Trial Reel" })).toBeChecked();
-  });
-
-  it("hides the create cover on Boosted and restores it on Normal", async () => {
-    stubFetch(makeDraft());
-    render(<PlannerSlideout {...slideoutProps({ existingPostId: undefined,
-      campaigns: [{ id: "camp-1", name: "Personal Brand", color: "#3b82f6", fulfilment: "BOOSTED", connectedAccounts: [] }],
-    })} />);
-    expect(screen.queryByText("Cover image")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("post-rail-toggle-NORMAL"));
-    expect(await screen.findByTestId("cover-image-no-video")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("post-rail-toggle-BOOSTED"));
-    expect(screen.queryByText("Cover image")).not.toBeInTheDocument();
   });
 
   it("shows in the COMPOSE form once a video is attached", async () => {

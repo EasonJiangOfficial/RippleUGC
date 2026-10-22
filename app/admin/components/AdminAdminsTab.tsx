@@ -37,8 +37,9 @@ import {
   ADMIN_GRANT_PRESETS,
   ADMIN_SURFACES,
   ADMIN_SURFACE_IDS,
+  RETIRED_ADMIN_SURFACES,
   GRANT_IS_SENSITIVE,
-  PARTNER_PRESET,
+  SUPPORT_PRESET,
   sanitizeGrants,
   surfaceOfGrant,
   type AdminGrant,
@@ -66,7 +67,7 @@ const GROUP_ORDER: AdminSurfaceGroup[] = ["growth", "content", "editors", "ops",
 
 /** Grantable surfaces, in registry order, grouped for the collapsed rows. */
 const GRANTABLE: AdminSurfaceId[] = ADMIN_SURFACE_IDS.filter(
-  (id) => ADMIN_SURFACES[id].grantable,
+  (id) => ADMIN_SURFACES[id].grantable && !RETIRED_ADMIN_SURFACES.has(id),
 );
 
 function surfaceGrants(id: AdminSurfaceId): AdminGrant[] {
@@ -244,7 +245,7 @@ export function AdminAdminsTab() {
   const [savingId, setSavingId] = useState<string | null>(null);
 
   const [newEmail, setNewEmail] = useState("");
-  const [newCaps, setNewCaps] = useState<AdminGrant[]>([...PARTNER_PRESET]);
+  const [newCaps, setNewCaps] = useState<AdminGrant[]>([...SUPPORT_PRESET]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -326,7 +327,7 @@ export function AdminAdminsTab() {
             type="email"
             value={newEmail}
             onChange={(e) => setNewEmail(e.target.value)}
-            placeholder="partner@example.com"
+            placeholder="teammate@example.com"
             data-testid="admin-admins-email"
             className="border-border bg-background h-9 min-w-[16rem] flex-1 border px-3 text-sm"
           />

@@ -9,7 +9,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("names the four business totals according to their source fields", () => {
   vi.stubGlobal("fetch", vi.fn());
-  render(<AdminOverviewTab stats={stats} onRetryStats={() => {}} systemAlertCounts={null} canViewSystemHealth={false} canViewEditors={false} canViewPartnerCalls={false} onSelectTab={() => {}} renderDetails={() => null} />);
+  render(<AdminOverviewTab stats={stats} onRetryStats={() => {}} systemAlertCounts={null} canViewSystemHealth={false} canViewEditors={false} onSelectTab={() => {}} renderDetails={() => null} />);
   expect(screen.getByText("Users").parentElement).toHaveTextContent("42");
   expect(screen.getByText("Posting users (7d)").parentElement).toHaveTextContent("6");
   expect(screen.getByText("Posting users (7d)")).toHaveAttribute("title", expect.stringMatching(/created a post/i));
@@ -25,12 +25,13 @@ it("shows actionable queues without mistaking lifetime failed posts for open wor
   vi.stubGlobal("fetch", fetcher);
   const onSelectTab = vi.fn();
   const renderDetails = vi.fn(() => <div>Detailed stats mounted</div>);
-  render(<AdminOverviewTab stats={stats} onRetryStats={() => {}} systemAlertCounts={{ info: 0, warn: 2, error: 2, critical: 1, persistentWarn: 1, total: 5 }} canViewSystemHealth canViewEditors canViewPartnerCalls onSelectTab={onSelectTab} renderDetails={renderDetails} />);
+  render(<AdminOverviewTab stats={stats} onRetryStats={() => {}} systemAlertCounts={{ info: 0, warn: 2, error: 2, critical: 1, persistentWarn: 1, total: 5 }} canViewSystemHealth canViewEditors  onSelectTab={onSelectTab} renderDetails={renderDetails} />);
   expect(renderDetails).not.toHaveBeenCalled();
   expect(screen.queryByText("99")).toBeNull();
   expect(await screen.findByText("1 payout request")).toBeInTheDocument();
-  expect(screen.getByText("1 boosted setup")).toBeInTheDocument();
-  expect(screen.getByText("1 boost request")).toBeInTheDocument();
+  // Boosted posting ended 2026-10-21: no boosted-setup queue, and its route is never asked.
+  expect(screen.queryByText(/boost/i)).toBeNull();
+  expect(fetcher.mock.calls.some(([url]) => String(url).includes("partner-calls"))).toBe(false);
   expect(screen.getByText("1 persistent system warning")).toBeInTheDocument();
   const systemQueue = screen.getByRole("button", { name: /3 open system errors/i });
   expect(systemQueue.className).toContain("focus-visible:outline-[var(--color-primary)]");
@@ -42,7 +43,7 @@ it("shows actionable queues without mistaking lifetime failed posts for open wor
 
 it("does not fetch queues without grants and keeps unknown counts explicit", async () => {
   const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
-  render(<AdminOverviewTab stats={null} statsError onRetryStats={() => {}} systemAlertCounts={null} canViewSystemHealth={false} canViewEditors={false} canViewPartnerCalls={false} onSelectTab={() => {}} renderDetails={() => null} />);
+  render(<AdminOverviewTab stats={null} statsError onRetryStats={() => {}} systemAlertCounts={null} canViewSystemHealth={false} canViewEditors={false} onSelectTab={() => {}} renderDetails={() => null} />);
   await waitFor(() => expect(fetcher).not.toHaveBeenCalled());
   expect(screen.getByText(/business totals unavailable/i)).toBeInTheDocument();
   expect(screen.queryByText(/all clear/i)).toBeNull();
@@ -51,7 +52,7 @@ it("does not fetch queues without grants and keeps unknown counts explicit", asy
 it("shows a retry after a queue failure instead of an empty queue", async () => {
   const fetcher = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true, json: async () => ({ requests: [] }) });
   vi.stubGlobal("fetch", fetcher);
-  render(<AdminOverviewTab stats={stats} onRetryStats={() => {}} systemAlertCounts={null} canViewSystemHealth={false} canViewEditors canViewPartnerCalls={false} onSelectTab={() => {}} renderDetails={() => null} />);
+  render(<AdminOverviewTab stats={stats} onRetryStats={() => {}} systemAlertCounts={null} canViewSystemHealth={false} canViewEditors onSelectTab={() => {}} renderDetails={() => null} />);
   expect(await screen.findByText(/payout request: unavailable/i)).toBeInTheDocument();
   const retry = screen.getByRole("button", { name: /retry queue counts/i });
   expect(retry.className).toContain("text-[var(--color-primary)]");
@@ -63,7 +64,7 @@ it("shows a retry after a queue failure instead of an empty queue", async () => 
 it("labels retained totals as last known and offers retry after a failed refresh", () => {
   const onRetryStats = vi.fn();
   vi.stubGlobal("fetch", vi.fn());
-  render(<AdminOverviewTab stats={stats} statsError onRetryStats={onRetryStats} systemAlertCounts={null} canViewSystemHealth={false} canViewEditors={false} canViewPartnerCalls={false} onSelectTab={() => {}} renderDetails={() => null} />);
+  render(<AdminOverviewTab stats={stats} statsError onRetryStats={onRetryStats} systemAlertCounts={null} canViewSystemHealth={false} canViewEditors={false} onSelectTab={() => {}} renderDetails={() => null} />);
   expect(screen.getByText("42")).toBeInTheDocument();
   expect(screen.getByText(/last known business totals/i)).toBeInTheDocument();
   const retry = screen.getByRole("button", { name: "Retry" });

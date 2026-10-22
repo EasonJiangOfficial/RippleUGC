@@ -6,11 +6,11 @@
  * Owner, 2026-08-27, verbatim: *"I like the single plan flow step of choosign
  * the campagin I like the component you have for that I dont like the batch
  * plan step where you select the deal from a dropdown, the dropdown needs to
- * be custom with the deal name, logo, and boosted status with the deal color
+ * be custom with the deal name, logo, and [...] status with the deal color
  * aswell, match it to similar to the single video plan flow"*.
  *
  * The single flow's `CampaignStep` already drew exactly that — brand logo,
- * deal name, live-account count, the boosted mark, and a 3px bled edge in the
+ * deal name, live-account count, and a 3px bled edge in the
  * deal's own colour. The batch flow's `VideosStep` drew a bare native
  * `<select>` whose options were plain text ("No UGC deal", "Autumn drop"), so
  * the same decision looked like two unrelated products depending on which
@@ -18,30 +18,15 @@
  *
  * ⛳ EXTRACTED, NOT COPIED. This file is the ONLY implementation; both flows
  * mount it. A second copy is how the two would drift again, and they have
- * already drifted once — a shared row is also what makes the boosted rule
- * below a single place to be right.
+ * already drifted once.
  *
- * ═══ ⛳ BOOSTED IS `isPartnerRailCampaign`, READ AND NEVER RE-SPELLED ═══════
- * The predicate lives in `lib/plan/boosted-campaigns.ts`. Since 2026-08-31 it
- * is `fulfilment === "BOOSTED"` and nothing else (owner: *"what is pending
- * boost ... that shoudlnt be a thing"*) — it used to also return true for
- * `boostRequestedAt`, which made this row claim "Boosted" for a deal the
- * database recorded as NORMAL. Five surfaces read it; re-spelling the question
- * locally is how they drift.
- *
- * ⚠️ THIS ROW DECIDES WHAT IS *SAID*, NOT WHAT IS *CHARGED*. The premium rail
- * flag the submit path stamps still reads `fulfilment` raw, on purpose, and
- * that asymmetry is deliberate: a pending deal looks boosted and is billed
- * nothing. See `components/credits/ActionCostNote.tsx`.
  *
  * PRESENTATIONAL. No fetch, no state, no rules.
  */
 import type { CSSProperties, ReactNode } from "react";
 
-import { BoostedMark } from "@/components/posts/BoostedMark";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { campaignEdgeColors } from "@/lib/campaign-edge-color";
-import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
 
 /**
  * The shape both flows already hold. Structural rather than the concrete
@@ -56,11 +41,6 @@ export interface DealOptionCampaign {
   readonly color?: string | null;
   readonly logoUrl?: string | null;
   readonly fulfilment?: "NORMAL" | "BOOSTED" | null;
-  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
-  // Nothing displays a pending boost any more (owner: *"what is pending
-  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
-  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
-  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
 }
 
 /** The label for the real, selectable "no deal" answer. Never a blank. */
@@ -102,7 +82,6 @@ export function DealOptionRow({
   // colour can drop under 3:1 on one of the two grounds, and this is the only
   // place in the product allowed to paint a deal's own hue.
   const style = dealEdgeStyle(campaign?.color);
-  const boosted = campaign ? isPartnerRailCampaign(campaign) : false;
   const initial = campaign?.name.trim().charAt(0) || "?";
   const tile = compact ? "h-5 w-5" : "h-7 w-7";
 
@@ -156,7 +135,6 @@ export function DealOptionRow({
           >
             {campaign?.name ?? NO_DEAL_LABEL}
           </span>
-          {boosted && <BoostedMark className="shrink-0" />}
         </span>
         {!compact && secondLine && (
           <span className="block truncate text-xs text-themed-dim">

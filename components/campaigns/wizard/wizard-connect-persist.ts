@@ -26,7 +26,6 @@
  * the OAuth round-trip (it lives in the /campaigns/join?master=<id> URL).
  */
 
-import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 import {
   readBasicsDraft,
   readStepDraft,
@@ -40,14 +39,6 @@ export interface WizardConnectState {
   readonly step: number;
   /** The joiner's accumulated edits (the finish-commit body). */
   readonly edits: Record<string, unknown>;
-  /**
-   * The Step-1 normal-vs-boosted choice. Step 1 is the ONLY place this is
-   * set, so restoring past it (any same-tab OAuth round-trip, or a plain
-   * refresh while mid-wizard) without carrying it forward would strand the
-   * joiner at Review with Finish permanently disabled and no picker in sight.
-   * `undefined` (never persisted) means "not chosen yet" — never a default.
-   */
-  readonly fulfilment?: FulfilmentValue;
   /**
    * Canonical lowercase platform keys the joiner has connected so far this
    * wizard. The FALLBACK finish-attach hint — the server re-derives the actual
@@ -85,7 +76,9 @@ export interface WizardConnectState {
   readonly notesDraft?: string;
 }
 
-const KEY_PREFIX = "ripple-join-wizard-connect:";
+// "-v2" since 2026-10-21: the "Normal or boosted" first step went away when
+// boosted posting ended, so every stored step index moved down by one.
+const KEY_PREFIX = "ripple-join-wizard-connect-v2:";
 
 function isBrowser(): boolean {
   return typeof window !== "undefined" && typeof window.sessionStorage !== "undefined";
@@ -93,10 +86,6 @@ function isBrowser(): boolean {
 
 function keyFor(masterId: string): string {
   return `${KEY_PREFIX}${masterId}`;
-}
-
-function isFulfilmentValue(v: unknown): v is FulfilmentValue {
-  return v === "NORMAL" || v === "BOOSTED";
 }
 
 /** Clamp/validate a parsed value into a WizardConnectState, or null if unusable. */
@@ -125,7 +114,6 @@ function coerce(raw: unknown): WizardConnectState | null {
     edits,
     connectedPlatforms,
     selectedAccountIds,
-    ...(isFulfilmentValue(obj.fulfilment) ? { fulfilment: obj.fulfilment } : {}),
     ...(basicsDraft ? { basicsDraft } : {}),
     ...(stepDraft ? { stepDraft } : {}),
     ...(notesDraft !== undefined ? { notesDraft } : {}),
@@ -169,7 +157,6 @@ export function persistWizardConnectState(
         edits: state.edits,
         connectedPlatforms,
         selectedAccountIds,
-        ...(isFulfilmentValue(state.fulfilment) ? { fulfilment: state.fulfilment } : {}),
         ...(state.basicsDraft ? { basicsDraft: state.basicsDraft } : {}),
         ...(state.stepDraft ? { stepDraft: state.stepDraft } : {}),
         ...(state.notesDraft !== undefined ? { notesDraft: state.notesDraft } : {}),

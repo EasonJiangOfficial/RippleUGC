@@ -34,15 +34,12 @@
  * (the create seam that POSTs a new campaign) is replaced by the join seed.
  */
 
-import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { CreateWizardShell } from "@/components/campaigns/wizard/CreateWizardChrome";
-import { StepPartnerCall } from "@/components/campaigns/wizard/StepPartnerCall";
-import { StepFulfilment } from "@/components/campaigns/wizard/StepFulfilment";
 import { JoinStepBasics } from "@/components/campaigns/wizard/JoinStepBasics";
 import { JoinStepReview } from "@/components/campaigns/wizard/JoinStepReview";
 import { JoinStepConnect } from "@/components/campaigns/wizard/JoinStepConnect";
@@ -59,7 +56,6 @@ import {
   CONNECT_ACCOUNTS_STEP,
   type BasicsDraft,
   type StepDraft,
-  boostFailureMessage,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import {
   JOIN_FIRST_STEP,
@@ -75,7 +71,6 @@ import {
   persistWizardConnectState,
   clearWizardConnectState,
 } from "@/components/campaigns/wizard/wizard-connect-persist";
-import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 
 /**
  * The pay lanes a BRAND-sponsored master owns, frozen on step 4 for CASE A
@@ -145,13 +140,6 @@ export default function JoinCampaignWizardPage() {
   const [step, setStep] = useState(JOIN_FIRST_STEP);
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
-  // Normal-vs-boosted, chosen on the Review step. `null` until the joiner
-  // picks — Finish is disabled until then (see JoinStepReview's primaryDisabled).
-  const [fulfilment, setFulfilment] = useState<FulfilmentValue | null>(null);
-  // A finish-time boost-charge failure on the campaign the join just created.
-  // The join itself already committed by the time this can fire — it never
-  // blocks reaching the new campaign, only reports the boost didn't take.
-  const [boostError, setBoostError] = useState<string | null>(null);
   // A platform the creator just connected via a SAME-TAB OAuth round-trip
   // (/campaigns/join?...&success=<platform>) — passed once to the connect step
   // on restore so it reconciles + records it. Null in the steady state.
@@ -187,21 +175,9 @@ export default function JoinCampaignWizardPage() {
   // synchronously (a notes edit merges here immediately before onFinish fires,
   // with no async state-flush race).
   const editsRef = useRef<Record<string, unknown>>({});
-  // Step 6's Facebook cross-post switch (boosted only). ON by default. The
-  // value rides in editsRef, so it is sent in the Finish body and survives a
-  // reload with the other edits; this state only drives the switch.
-  const [facebookCrosspost, setFacebookCrosspost] = useState<boolean>(
-    () => (editsRef.current.boostedFacebookCrosspost as boolean | undefined) ?? true,
-  );
   // The master id (= the preview's id) is the commit target for the finish POST
   // AND the sessionStorage persistence key across the OAuth round-trip.
   const masterIdRef = useRef<string | null>(null);
-  // The just-joined campaign's destination URL, set only once the join commit
-  // has succeeded and a subsequent BOOST attempt failed. Lets "Finish without
-  // boosting" navigate to the campaign that already exists without re-running
-  // the join commit. Null in the steady state.
-  const committedCampaignDestRef = useRef<string | null>(null);
-  const [committedCampaignId, setCommittedCampaignId] = useState<string | undefined>();
   // Platforms the joiner has connected inline so far — the FALLBACK finish-time
   // auto-attach hint. Lowercase; a ref so a connect completion updates it
   // synchronously before the finish body is built.
@@ -215,21 +191,13 @@ export default function JoinCampaignWizardPage() {
   useEffect(() => {
     stepRef.current = step;
   }, [step]);
-  // Mirror of `fulfilment` (the Step-1 choice) for the same reason — without
-  // carrying it into the persisted snapshot, a same-tab OAuth round-trip or a
-  // plain refresh mid-wizard would restore PAST step 1 (the only place it's
-  // set) and strand the joiner at Review with Finish permanently disabled.
-  const fulfilmentRef = useRef(fulfilment);
-  useEffect(() => {
-    fulfilmentRef.current = fulfilment;
-  }, [fulfilment]);
-  // The Step-2 name/color draft (JoinStepBasics, CASE B only). Continuous —
+  // The Step-1 name/color draft (JoinStepBasics, CASE B only). Continuous —
   // NOT a one-shot resume seed — so it survives both a refresh AND an
   // in-session Back/Forward: JoinStepBasics has no partial-save mechanism at
   // all before Continue (unlike hashtags/daily-limit, which PATCH the real
   // campaign), so this is the only thing keeping a typed rename alive across
   // either kind of round trip. Mirrored into a ref for persistState's
-  // synchronous reads, same pattern as fulfilmentRef.
+  // synchronous reads, same pattern as stepRef.
   const [basicsDraft, setBasicsDraft] = useState<BasicsDraft | undefined>(undefined);
   const basicsDraftRef = useRef(basicsDraft);
   useEffect(() => {
@@ -269,16 +237,14 @@ export default function JoinCampaignWizardPage() {
    * abandoned wizard still commits nothing.
    */
   const persistState = useCallback(
-    (stepOverride?: number, fulfilmentOverride?: FulfilmentValue | null) => {
+    (stepOverride?: number) => {
       const masterId = masterIdRef.current;
       if (!masterId) return;
-      const fulfilmentValue = fulfilmentOverride ?? fulfilmentRef.current;
       persistWizardConnectState(masterId, {
         step: stepOverride ?? stepRef.current,
         edits: editsRef.current,
         connectedPlatforms: Array.from(connectedPlatformsRef.current),
         selectedAccountIds: selectedAccountIdsRef.current,
-        ...(fulfilmentValue ? { fulfilment: fulfilmentValue } : {}),
         ...(basicsDraftRef.current ? { basicsDraft: basicsDraftRef.current } : {}),
         ...(Object.keys(stepDraftRef.current).length > 0
           ? { stepDraft: stepDraftRef.current }
@@ -396,8 +362,8 @@ export default function JoinCampaignWizardPage() {
             : outcome.campaign;
 
         // A same-tab connect return (success OR failure) lands on the connect
-        // step; otherwise restore the saved step (or the fulfilment step, 1,
-        // on a fresh entry — always visible/first for BOTH cases).
+        // step; otherwise restore the saved step (or the first visible step
+        // on a fresh entry).
         const targetStep =
           justConnected || errorParam
             ? CONNECT_ACCOUNTS_STEP
@@ -407,17 +373,8 @@ export default function JoinCampaignWizardPage() {
         setCampaign(seededCampaign);
         setBrandSponsored(outcome.brandSponsored);
         setStep(resolvedStep);
-        // Restore the Step-1 choice too — without this, a restore landing
-        // past step 1 (the only place it's set) would show Finish
-        // permanently disabled with no picker in sight to fix it.
-        // ⚠️ NO LONGER COERCED TO NORMAL (owner 2026-08-26: *"you should be
-        // able to choose normal vs boosted how else would it become
-        // boosted"*). A joined UGC Deal is boostable, so a saved BOOSTED
-        // choice is restored as-is.
-        setFulfilment((saved?.fulfilment as FulfilmentValue | undefined) ?? "NORMAL");
         setBasicsDraft(saved?.basicsDraft);
         setNotesDraft(saved?.notesDraft);
-        setFacebookCrosspost(restoredEdits.boostedFacebookCrosspost !== false);
         // The live current-step draft only matters if we land back on the
         // EXACT step that captured it — a same-tab OAuth/error return forces
         // the connect step regardless of where the draft was captured, in
@@ -567,13 +524,12 @@ export default function JoinCampaignWizardPage() {
     [persistState],
   );
 
-  const handleFinish = useCallback((maxChargeCredits?: number) => {
-    if (finishing || !campaign || !fulfilment) return;
+  const handleFinish = useCallback(() => {
+    if (finishing || !campaign) return;
     const masterId = masterIdRef.current;
     if (!masterId) return;
     setFinishing(true);
     setFinishError(null);
-    setBoostError(null);
 
     void (async () => {
       let outcome;
@@ -591,13 +547,6 @@ export default function JoinCampaignWizardPage() {
             // pick covered.
             body: JSON.stringify({
               ...editsRef.current,
-              // Step 6 shows Facebook ON unless the joiner turned it off, and a
-              // re-link writes only a value it is sent: always send what the
-              // switch shows, so an untouched ON is never silently left OFF.
-              // NORMAL never shows the switch, so it sends nothing new.
-              ...(fulfilmentRef.current === "BOOSTED"
-                ? { boostedFacebookCrosspost: editsRef.current.boostedFacebookCrosspost !== false }
-                : {}),
               connectedPlatforms: Array.from(connectedPlatformsRef.current),
               connectedAccountIds: selectedAccountIdsRef.current,
             }),
@@ -620,42 +569,6 @@ export default function JoinCampaignWizardPage() {
           `/campaigns/${outcome.campaignId}`,
           (body as { boundElsewhere?: unknown } | null)?.boundElsewhere,
         );
-        committedCampaignDestRef.current = dest;
-        setCommittedCampaignId(outcome.campaignId);
-
-        // ⛳ BOOST THE JOINED DEAL, IF THAT IS WHAT THEY PICKED.
-        //
-        // This used to read "Never call /boost here" because boostCampaign
-        // refused JOINED_REPLICA. Owner 2026-08-26 overruled that: a joined
-        // UGC Deal is boostable and COUNTS against the plan entitlement like
-        // any other (BOOSTED_CAMPAIGN_WHERE no longer excludes replicas).
-        //
-        // Charge only after the join commits; a failed boost stays retryable.
-        if (fulfilmentRef.current === "BOOSTED") {
-          try {
-            const boostRes = await fetch(
-              `/api/campaigns/${outcome.campaignId}/boost`,
-              { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ maxChargeCredits }) },
-            );
-            if (!boostRes.ok) {
-              const boostBody = await boostRes.json().catch(() => null);
-              // ⛳ EVERY REFUSAL IS A REAL FAILURE AGAIN (2026-08-31) — same
-              // rule as the create wizard. The pending-boost escape is gone
-              // because the refusal it caught is gone.
-              setBoostError(boostFailureMessage(boostBody));
-              setFinishing(false);
-              return;
-            }
-          } catch {
-            setBoostError(
-              "Couldn't reach the server to boost this UGC Deal. Check your connection and try again.",
-            );
-            setFinishing(false);
-            return;
-          }
-        }
-
-        if (fulfilmentRef.current === "BOOSTED") notifyCreditsChanged();
         router.push(dest);
         return;
       }
@@ -673,17 +586,7 @@ export default function JoinCampaignWizardPage() {
       setFinishError(outcome.message);
       setFinishing(false);
     })();
-  }, [finishing, campaign, fulfilment, router]);
-
-  // "Finish without boosting" from the boost-failure state: the join already
-  // committed as NORMAL, so just navigate to it. Boosting stays reachable from
-  // the UGC Deal page.
-  const handleSkipBoostAndFinish = useCallback(() => {
-    const dest = committedCampaignDestRef.current;
-    if (!dest) return;
-    setBoostError(null);
-    router.push(dest);
-  }, [router]);
+  }, [finishing, campaign, router]);
 
   const requestExit = useCallback(() => {
     // Nothing was committed at entry — leaving simply returns to the campaigns
@@ -792,31 +695,12 @@ export default function JoinCampaignWizardPage() {
       step={step}
       onExit={requestExit}
       onStepClick={finishing ? undefined : goToStep}
-      // ⛳ So the progress rail reads "Book your partner call" instead of
-      // "Connect accounts" on a boosted join. Same rule the create wizard
-      // uses (createWizardStepLabel), not a second copy of it.
-      fulfilment={fulfilment}
     >
-      {step === 1 && (
-        <StepFulfilment
-          value={fulfilment}
-          onChange={(next) => {
-            setFulfilment(next);
-            // Persist immediately (not just on nav) so a refresh right after
-            // choosing, before any further click, doesn't lose it. Pass the
-            // value explicitly — `fulfilmentRef` hasn't caught up to this
-            // same-tick state update yet.
-            persistState(undefined, next);
-          }}
-          onNext={() => goToStep(2)}
-        />
-      )}
-      {step === 2 && !brandControlled && (
+      {step === 1 && !brandControlled && (
         <JoinStepBasics
           campaign={campaign}
           onSave={saveCampaign}
-          onNext={() => goToStep(3)}
-          onBack={() => goToStep(1)}
+          onNext={() => goToStep(2)}
           draftName={basicsDraft?.name}
           draftColor={basicsDraft?.color}
           onDraftChange={(name, color) => {
@@ -827,38 +711,39 @@ export default function JoinCampaignWizardPage() {
           }}
         />
       )}
-      {step === 3 && (
+      {step === 2 && (
         <StepHashtags
+          campaign={campaign}
+          onSave={saveCampaign}
+          onNext={() => goToStep(3)}
+          // A brand replica skips name & color, so hashtags is its first step.
+          onBack={brandControlled ? undefined : () => goToStep(1)}
+          readOnly={isStepReadOnly(brandSponsored, 2)}
+          stepNumber={2}
+          draftValue={resumedStepDraft.defaultHashtags}
+          onDraftChange={(value) => persistStepDraft({ defaultHashtags: value })}
+        />
+      )}
+      {step === 3 && (
+        <StepDailyLimit
           campaign={campaign}
           onSave={saveCampaign}
           onNext={() => goToStep(4)}
           onBack={() => goToStep(2)}
           readOnly={isStepReadOnly(brandSponsored, 3)}
           stepNumber={3}
-          draftValue={resumedStepDraft.defaultHashtags}
-          onDraftChange={(value) => persistStepDraft({ defaultHashtags: value })}
+          draftValue={resumedStepDraft.dailyVideos}
+          onDraftChange={(value) => persistStepDraft({ dailyVideos: value })}
         />
       )}
       {step === 4 && (
-        <StepDailyLimit
+        <StepPay
           campaign={campaign}
           onSave={saveCampaign}
           onNext={() => goToStep(5)}
           onBack={() => goToStep(3)}
           readOnly={isStepReadOnly(brandSponsored, 4)}
           stepNumber={4}
-          draftValue={resumedStepDraft.dailyVideos}
-          onDraftChange={(value) => persistStepDraft({ dailyVideos: value })}
-        />
-      )}
-      {step === 5 && (
-        <StepPay
-          campaign={campaign}
-          onSave={saveCampaign}
-          onNext={() => goToStep(6)}
-          onBack={() => goToStep(4)}
-          readOnly={isStepReadOnly(brandSponsored, 5)}
-          stepNumber={5}
           // WHO ACTUALLY OWNS THESE THREE LANES (owner report 2026-08: "there
           // are two options that are locked and only set by campaign, which
           // doesn't even make sense because these are open campaigns. There are
@@ -892,33 +777,7 @@ export default function JoinCampaignWizardPage() {
           }
         />
       )}
-      {/* ⛳ BOOSTED DOES NOT OAUTH (owner 2026-08-26: *"if I choose boosted
-          campagin it shoudlnt show this it shoudl show booking a call"*). On
-          the partner rail the PARTNER attaches the accounts on the call, so
-          showing a creator OAuth buttons here contradicts the model and the
-          admin-controlled-connect refusal they would hit anyway.
-
-          ⚠️ `campaign={null}`, deliberately. The join wizard commits NOTHING
-          until Finish, so there is no replica id at this point and
-          `campaign` here is the MASTER preview, not the joiner's deal.
-          StepPartnerCall runs campaign-less: booking link from the
-          creator-wide endpoint, Continue never blocked. The boost itself is
-          attempted at Finish, against the id the join returns. */}
-      {step === 6 && fulfilment === "BOOSTED" && (
-        <StepPartnerCall
-          campaign={null}
-          facebookCrosspost={facebookCrosspost}
-          onFacebookCrosspostChange={(next) => {
-            editsRef.current = { ...editsRef.current, boostedFacebookCrosspost: next };
-            setFacebookCrosspost(next);
-            persistState();
-          }}
-          onNext={() => goToStep(7)}
-          onBack={() => goToStep(5)}
-          stepNumber={6}
-        />
-      )}
-      {step === 6 && fulfilment !== "BOOSTED" && masterIdRef.current && (
+      {step === 5 && masterIdRef.current && (
         <JoinStepConnect
           masterId={masterIdRef.current}
           justConnectedPlatform={justConnectedPlatform}
@@ -930,14 +789,13 @@ export default function JoinCampaignWizardPage() {
           onPlatformConnected={handlePlatformConnected}
           initialSelectedAccountIds={selectedAccountIdsRef.current}
           onSelectedAccountIdsChange={handleSelectedAccountIdsChange}
-          onNext={() => goToStep(7)}
-          onBack={() => goToStep(5)}
+          onNext={() => goToStep(6)}
+          onBack={() => goToStep(4)}
         />
       )}
-      {step === 7 && (
+      {step === 6 && (
         <JoinStepReview
           campaign={campaign}
-          committedCampaignId={committedCampaignId}
           initialNotes={notesDraft ?? null}
           onSaveNotes={(notes) => saveCampaign({ notes })}
           onNotesChange={(value) => {
@@ -946,14 +804,10 @@ export default function JoinCampaignWizardPage() {
             persistState();
           }}
           onFinish={handleFinish}
-          onBack={() => goToStep(6)}
+          onBack={() => goToStep(5)}
           finishing={finishing}
           finishError={finishError}
           brandControlled={brandControlled}
-          fulfilment={fulfilment}
-          facebookCrosspost={facebookCrosspost}
-          boostError={boostError}
-          onSkipBoost={handleSkipBoostAndFinish}
         />
       )}
       {step > TOTAL_CREATE_STEPS && null}

@@ -5,12 +5,12 @@
  *     wrong mapping would silently swallow (a 403 cap dead-ending, a 409 opening
  *     the wizard on a non-existent replica).
  *   - isStepReadOnly encodes the ADAPTIVE rule: a brand replica fixes hashtags/
- *     limit/pay (3,4,5), a standalone replica fixes nothing.
+ *     limit/pay (2,3,4), a standalone replica fixes nothing.
  *   - isStepSkipped/resolveVisibleStep encode the ONE step a brand replica
- *     never shows at all: name & color (BASICS_STEP, 2) — owner, 2026-08-14:
- *     "the first step should be choosing whether it's boosted or normal" moved
- *     the always-shown fulfilment choice to step 1, so the brand skip can no
- *     longer be a simple "floor" (it now sits in the MIDDLE of the range).
+ *     never shows at all: name & color (BASICS_STEP, 1). Spec change
+ *     2026-10-21: the "Normal or boosted" step 1 went with boosted posting, so
+ *     the skipped step is the first one again and a walk off the front end
+ *     turns around.
  *
  * Node env (side-effect-free functions).
  */
@@ -27,33 +27,32 @@ import {
 import { BASICS_STEP, CONNECT_ACCOUNTS_STEP } from "@/components/campaigns/wizard/create-wizard-core";
 
 describe("join-wizard-core · JOIN_FIRST_STEP", () => {
-  it("is 1 — the fulfilment step, always the first VISIBLE step for BOTH cases", () => {
-    // INVERTED (was 2, the CASE-A floor, before fulfilment led the wizard).
-    // The normal-vs-boosted choice is never brand-owned, so it is never
-    // skipped — CASE A's one skip is BASICS_STEP now, not step 1.
+  it("is 1, and a brand replica resolves it to hashtags (name & color is skipped)", () => {
     expect(JOIN_FIRST_STEP).toBe(1);
+    expect(resolveVisibleStep(JOIN_FIRST_STEP, true, 1)).toBe(2);
+    expect(resolveVisibleStep(JOIN_FIRST_STEP, false, 1)).toBe(1);
   });
 });
 
 describe("join-wizard-core · isStepSkipped / resolveVisibleStep", () => {
   it("CASE A brand-sponsored skips ONLY BASICS_STEP (name & color is brand-owned)", () => {
+    expect(BASICS_STEP).toBe(1);
     expect(isStepSkipped(true, BASICS_STEP)).toBe(true);
-    expect(isStepSkipped(true, JOIN_FIRST_STEP)).toBe(false);
     expect(isStepSkipped(true, BASICS_STEP + 1)).toBe(false);
   });
 
   it("CASE B not-sponsored skips nothing", () => {
-    for (const step of [1, 2, 3, 4, 5, 6, 7]) {
+    for (const step of [1, 2, 3, 4, 5, 6]) {
       expect(isStepSkipped(false, step)).toBe(false);
     }
   });
 
-  it("resolveVisibleStep walks FORWARD over the skip (Continue from fulfilment lands on hashtags)", () => {
+  it("resolveVisibleStep walks FORWARD over the skip onto hashtags", () => {
     expect(resolveVisibleStep(BASICS_STEP, true, 1)).toBe(BASICS_STEP + 1);
   });
 
-  it("resolveVisibleStep walks BACKWARD over the skip (Back from hashtags lands on fulfilment)", () => {
-    expect(resolveVisibleStep(BASICS_STEP, true, -1)).toBe(BASICS_STEP - 1);
+  it("resolveVisibleStep walking BACKWARD off the front turns around onto hashtags, never the skipped step", () => {
+    expect(resolveVisibleStep(BASICS_STEP, true, -1)).toBe(BASICS_STEP + 1);
   });
 
   it("resolveVisibleStep is a no-op for CASE B and for any non-skipped step", () => {
@@ -62,7 +61,9 @@ describe("join-wizard-core · isStepSkipped / resolveVisibleStep", () => {
   });
 
   it("clamps an out-of-range target before resolving", () => {
-    expect(resolveVisibleStep(0, true, 1)).toBe(1);
+    // 0 clamps to 1, the brand replica's skipped name & color, so it walks on.
+    expect(resolveVisibleStep(0, true, 1)).toBe(2);
+    expect(resolveVisibleStep(0, false, 1)).toBe(1);
     expect(resolveVisibleStep(99, true, -1)).toBeGreaterThan(0);
   });
 });
@@ -179,17 +180,16 @@ describe("join-wizard-core · isBrandReplica", () => {
 });
 
 describe("join-wizard-core · isStepReadOnly", () => {
-  it("CASE A brand-sponsored fixes hashtags/limit/pay (3,4,5) but not fulfilment/connect/review (1,6,7)", () => {
+  it("CASE A brand-sponsored fixes hashtags/limit/pay (2,3,4) but not connect/review (5,6)", () => {
+    expect(isStepReadOnly(true, 2)).toBe(true);
     expect(isStepReadOnly(true, 3)).toBe(true);
     expect(isStepReadOnly(true, 4)).toBe(true);
-    expect(isStepReadOnly(true, 5)).toBe(true);
-    expect(isStepReadOnly(true, 1)).toBe(false);
+    expect(isStepReadOnly(true, 5)).toBe(false);
     expect(isStepReadOnly(true, 6)).toBe(false);
-    expect(isStepReadOnly(true, 7)).toBe(false);
   });
 
   it("CASE B not-sponsored (standalone OR community) fixes NOTHING — every step editable", () => {
-    for (const step of [1, 2, 3, 4, 5, 6, 7]) {
+    for (const step of [1, 2, 3, 4, 5, 6]) {
       expect(isStepReadOnly(false, step)).toBe(false);
     }
   });

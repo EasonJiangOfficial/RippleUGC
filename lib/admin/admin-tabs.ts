@@ -25,15 +25,9 @@ export const ADMIN_TABS = [
   "stats",
   "manage",
   "campaigns",
-  // Admin-controlled account connection for BOOSTED campaigns (owner, 2026-08).
-  // The attach/detach/audit-trail screen — see AdminBoostedAccountsTab.tsx.
-  "boosted-accounts",
-  // WHO IS WAITING FOR A PARTNER CALL (owner 2026-08-15: "book a call each
-  // time to connect accounts on boosted campaigns"). The read-only queue of
-  // boosted campaigns that are paid for but have no account attached yet. It
-  // sits next to "boosted-accounts" because that tab is where a row in this
-  // queue gets resolved. See AdminPartnerCallsTab.tsx.
-  "partner-calls",
+  // TOMBSTONE (2026-10-21): the "boosted-accounts" and "partner-calls" slugs
+  // went with boosted posting (owner: "boosted campaigns no longer exist"). A
+  // stored ?tab= holding either now falls back to the default tab.
   // Who is an admin and what may they do (owner 2026-08-26: "allow me to
   // create admin accounts with different priveledges"). FULL admins only —
   // the API behind it is guarded by `requireAdmin()` with no capability.
