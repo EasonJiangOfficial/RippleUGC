@@ -33,6 +33,7 @@ export type CreditBalanceView =
       plan: string;
       balanceCredits: number;
       monthlyAllotmentCredits: number;
+      /** Retired 2026-10-21, always 0: posting costs no credits. Never render it. */
       postCostCredits: number;
       editCostCredits: number;
       accountStatus: "ACTIVE" | "FROZEN";

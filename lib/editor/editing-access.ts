@@ -8,7 +8,6 @@ import { EFFECTIVE_PLAN_SELECT, effectivePlan, type Plan } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { sendClipsToEditorLabel } from "@/lib/editor/send-clips-copy";
 import { isPoolEligiblePlan } from "@/lib/editor/pool-eligibility";
-import { isLiteEditingLocked } from "@/lib/editor/lite-editing-lock";
 
 /**
  * ── AN ASSIGNED EDITOR **OR** A POOL-ELIGIBLE PLAN ────────────────────────
@@ -51,34 +50,27 @@ import { isLiteEditingLocked } from "@/lib/editor/lite-editing-lock";
  * FAILS CLOSED: `isPoolEligiblePlan(null | undefined | "FREE" | "LITE")` is
  * false, so an unresolved or absent plan gets nothing.
  *
- * ═══ 3. ⚠️ THE PLAN FLOOR (owner, 2026-09-04) — editing-intake-01 ══════════
- * Owner, verbatim: *"Editing is only included in the Pro and Max plans."* That
- * is a FLOOR under both arms, not a third arm, and it is the ruling that
- * closes editing-intake-01: `/editing` bounced a LITE creator to /billing
- * (`isLiteEditingLocked`, the PAGE's predicate) while this function's
- * assignment arm let the same creator hand clips to their named editor through
- * `PATCH /api/posts/[id]` HAND_OFF — one rule, two answers, a job created and
- * an editor notified for a plan that does not include editing.
+ * ═══ 3. THE PLAN FLOOR IS GONE (owner, 2026-10-21) ═══════════════════════
+ * Owner, verbatim: *"keep everythign about editors the same only availbe on max
+ * and pro plan unless assigned an editor"*. This supersedes the 2026-09-04
+ * floor (*"Editing is only included in the Pro and Max plans"*), which refused
+ * LITE and FREE creators even when an org had assigned them an editor.
  *
- * So the page's own lock is now literally the first term here. "The page's
- * lock and the API's gate must be one predicate" is not a comment any more; it
- * is `isLiteEditingLocked`, imported.
+ * The rule is now exactly the two arms below:
+ *   · an assigned editor (EditorAssignment row) — ANY plan, LITE and FREE
+ *     included. The hand-off to a named editor is free.
+ *   · a pool-eligible plan (PRO / MAX / ADMIN) — the Ripple editor pool, which
+ *     still charges 4 credits per edit and still refuses LITE / FREE
+ *     (`createEditRequest`, lib/editor/requests.ts).
  *
- * ⚠️ WHAT THIS CHANGED, EXACTLY: LITE and FREE **with** an assignment. They
- * used to pass on the assignment arm alone. Nothing else moved — PRO / MAX /
- * ADMIN are unlocked, LITE / FREE without an assignment were already refused,
- * and an UNRESOLVED plan (`null` / `undefined`) is deliberately still governed
- * by the arms below, because `isLiteEditingLocked(null)` is false by design
- * (the nav must not flash a lock before the plan loads) and the pool arm
- * already fails closed on it.
+ * The /editing page lock (`isLiteEditingLocked`) takes the same assignment
+ * fact, so the page and this gate still give one answer. FAILS CLOSED: no
+ * assignment and an unresolved plan gets nothing.
  */
 export function canUseEditing(
   plan: Plan | null | undefined,
   hasAssignedEditor: boolean,
 ): boolean {
-  // (3) THE FLOOR. A plan the /editing page locks out cannot hand clips to an
-  // editor on ANY rail — named or pool.
-  if (isLiteEditingLocked(plan)) return false;
   return hasAssignedEditor || isPoolEligiblePlan(plan);
 }
 

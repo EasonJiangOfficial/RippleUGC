@@ -1,5 +1,10 @@
 /**
- * THE TRIAL GRANT ITSELF — 30 credits, once per account, ever.
+ * THE TRIAL GRANT ITSELF — 20 credits (five edits), once per account, ever.
+ *
+ * ⛔ SPEC CHANGE 2026-10-21. Owner: *"disable the credits system except for
+ * editing"*; *"trial 20"*. The 30-credit five-edits-plus-boosted-posts grant
+ * below is history; the figures in this file now pin 20, and the spend case
+ * spends edits only. The idempotency properties are unchanged.
  *
  * Owner ruling, 2026-09-06, verbatim: *"trial is 7 days and 5 posts worth of
  * credits"* / *"5 boosted posts across 4 platforms"* / *"they should get that
@@ -43,8 +48,6 @@ import { CREDIT_RATE_VERSION, priceCredits } from "@/lib/credits/rates";
 import {
   TRIAL_CREDIT_GRANT,
   TRIAL_GRANT_EDITS,
-  TRIAL_GRANT_PLATFORMS_PER_VIDEO,
-  TRIAL_GRANT_VIDEOS,
 } from "@/lib/credits/trial-grant";
 
 beforeEach(() => {
@@ -64,16 +67,16 @@ function seedTrialer(id = "u_trial") {
   return id;
 }
 
-describe("a new trial receives 30 credits, exactly once", () => {
+describe("a new trial receives 20 credits, exactly once", () => {
   it("grants the derived amount and materialises the account", async () => {
     const id = seedTrialer();
 
     const res = await grantTrialCredits(id);
 
     expect(res.creditedNow).toBe(TRIAL_CREDIT_GRANT);
-    expect(res.creditedNow).toBe(30);
+    expect(res.creditedNow).toBe(20);
     expect(res.duplicate).toBe(false);
-    expect(res.balanceCredits).toBe(30);
+    expect(res.balanceCredits).toBe(20);
     expect(fp.accounts.size).toBe(1);
     expect(fp.ledgerEntries.size).toBe(1);
   });
@@ -86,7 +89,7 @@ describe("a new trial receives 30 credits, exactly once", () => {
 
     expect(again.duplicate).toBe(true);
     expect(again.creditedNow).toBe(0);
-    expect(again.balanceCredits).toBe(30);
+    expect(again.balanceCredits).toBe(20);
     expect(fp.ledgerEntries.size).toBe(1);
   });
 
@@ -97,7 +100,7 @@ describe("a new trial receives 30 credits, exactly once", () => {
     const id = seedTrialer();
     await grantTrialCredits(id);
 
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < 4; i += 1) {
       await debitCredits({
         userId: id,
         plan: "MAX",
@@ -107,10 +110,10 @@ describe("a new trial receives 30 credits, exactly once", () => {
         idempotencyKey: `ke${i}`,
       });
     }
-    // 30 granted - 5 x EDIT(4) = 10 left. Derived, so a rate change moves it.
+    // 20 granted - 4 x EDIT(4) = 4 left. Derived, so a rate change moves it.
     const afterEdits =
-      TRIAL_CREDIT_GRANT - priceCredits("EDIT", TRIAL_GRANT_EDITS, CREDIT_RATE_VERSION);
-    expect(afterEdits).toBe(10);
+      TRIAL_CREDIT_GRANT - priceCredits("EDIT", TRIAL_GRANT_EDITS - 1, CREDIT_RATE_VERSION);
+    expect(afterEdits).toBe(4);
     expect([...fp.accounts.values()][0].balanceCredits).toBe(afterEdits);
 
     const again = await grantTrialCredits(id);
@@ -118,7 +121,7 @@ describe("a new trial receives 30 credits, exactly once", () => {
     expect(again.balanceCredits).toBe(afterEdits);
   });
 
-  it("⛔ an EXISTING trialist funded at the OLD 27.5 gets NO second, larger grant", async () => {
+  it("⛔ an EXISTING trialist funded at an OLD amount (27.5 / 30) gets NO re-grant", async () => {
     // ═══ THE ONE WAY THIS CORRECTION COULD BE A MONEY LEAK ═══════════════
     // Owner, 2026-09-06: "5 boosted posts across 4 platforms" raised the grant
     // from 27.5 to 30. Every account already on a trial carries a 27.5 GRANT
@@ -180,18 +183,12 @@ describe("a new trial receives 30 credits, exactly once", () => {
     expect(entry.refType).toBe("TRIAL");
     expect(entry.refId).toBe(id);
     expect(entry.cycleKey ?? null).toBeNull();
-    expect(Number(entry.amountCredits)).toBe(30);
+    expect(Number(entry.amountCredits)).toBe(20);
   });
 });
 
 describe("the grant is the money the trial then spends", () => {
-  it("funds exactly 5 edits and 20 boosted platform-posts, and no more", async () => {
-    // TRIAL_CREDIT_GRANT is DERIVED as 5 x EDIT(4) + 20 x PREMIUM_POST(0.5).
-    // Owner, 2026-09-06: "5 boosted posts across 4 platforms". The loops below
-    // read the constants rather than re-typing 5 and 4, so the SHAPE of the
-    // spend follows the ruling instead of a literal that can go stale.
-    // Spending that shape must land on zero — which is what makes the number a
-    // description of the owner's ruling rather than a figure someone picked.
+  it("funds exactly 5 edits, and no more", async () => {
     const id = seedTrialer();
     await grantTrialCredits(id);
 
@@ -206,30 +203,17 @@ describe("the grant is the money the trial then spends", () => {
       });
       expect(r.ok, `edit ${i}`).toBe(true);
     }
-    for (let i = 0; i < TRIAL_GRANT_VIDEOS; i += 1) {
-      const r = await debitCredits({
-        userId: id,
-        plan: "MAX",
-        action: "PREMIUM_POST",
-        unitCount: TRIAL_GRANT_PLATFORMS_PER_VIDEO,
-        refType: "SCHEDULED_POST_GROUP",
-        refId: `g${i}`,
-        idempotencyKey: `kg${i}`,
-      });
-      expect(r.ok, `post ${i}`).toBe(true);
-    }
 
     expect([...fp.accounts.values()][0].balanceCredits).toBe(0);
 
-    // "and no more": the very next platform-post has nothing left to pay with.
+    // "and no more": a sixth edit has nothing left to pay with.
     const overrun = await debitCredits({
       userId: id,
       plan: "MAX",
-      action: "PREMIUM_POST",
-      unitCount: 1,
-      refType: "SCHEDULED_POST_GROUP",
-      refId: "g-overrun",
-      idempotencyKey: "kg-overrun",
+      action: "EDIT",
+      refType: "EDIT_REQUEST",
+      refId: "e-overrun",
+      idempotencyKey: "ke-overrun",
     });
     expect(overrun.ok).toBe(false);
     expect([...fp.accounts.values()][0].balanceCredits).toBe(0);

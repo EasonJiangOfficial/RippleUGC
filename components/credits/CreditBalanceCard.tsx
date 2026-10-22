@@ -178,8 +178,7 @@ export function CreditBalanceCard({
               Unlimited
             </p>
             <p className="mt-1 text-body-sm text-themed-muted">
-              {INCLUDED_FOR_ADMINS}. Posting and editing here never spend
-              credits.
+              {INCLUDED_FOR_ADMINS}. Editing here never spends credits.
             </p>
           </div>
         </div>
@@ -248,30 +247,21 @@ export function CreditBalanceCard({
                 This account is on hold, so nothing can be scheduled right now.
                 Contact support to lift it.
               </>
-            ) : balance.balanceCredits < balance.postCostCredits ? (
+            ) : balance.balanceCredits < balance.editCostCredits ? (
+              /* EDITING ONLY since 2026-10-21: credits pay for edits from
+                 Ripple editors and nothing else. Posting is free. */
               <>
-                You&apos;re out of credits. A post costs{" "}
-                {credits(balance.postCostCredits)} per platform. Top up to keep
-                scheduling.
+                You&apos;re out of credits for edits. An edit costs{" "}
+                {credits(balance.editCostCredits)}. Posting is free.
               </>
             ) : balance.lowBalance ? (
               <>
-                Running low. A post costs {credits(balance.postCostCredits)} per
-                platform and an edit costs {credits(balance.editCostCredits)}.
+                Running low. An edit costs {credits(balance.editCostCredits)}.
+                Posting is free.
               </>
             ) : (
-              /* ⛳ "PER PLATFORM", NOT "ACROSS EVERY PLATFORM" (fixed
-                 2026-08-28). This sentence said the exact OPPOSITE of the rate
-                 table: `PREMIUM_POST` has been priced PER PLATFORM TARGET
-                 since v3 (owner, 2026-08-12: "0.5 credits for each platform so
-                 when they de-select platforms to post on, it charges them
-                 less"), so "0.5 credits across every platform" quoted a
-                 four-platform post at a quarter of what it is charged. The
-                 wire field is the UNIT — see the balance route's docblock and
-                 components/credits/ActionCostNote.tsx. */
               <>
-                A post costs {credits(balance.postCostCredits)} per platform,
-                and an edit costs {credits(balance.editCostCredits)}.
+                Credits pay for edits from Ripple editors. Posting is free.
               </>
             )}
           </p>
@@ -280,7 +270,7 @@ export function CreditBalanceCard({
 
       {/*
         `justify-between` on each tile, not just `grid`: at 390px "Monthly
-        allotment" wraps to two lines and "One post" does not, so top-aligned
+        allotment" wraps to two lines and "One edit" does not, so top-aligned
         values landed on different baselines in the two tiles. Pinning the value
         to the bottom of the (grid-equalised) tile height keeps the two numbers
         on one line at every width. Caught in the 390px capture, not in review.
@@ -293,12 +283,10 @@ export function CreditBalanceCard({
           </p>
         </div>
         <div className="flex h-full flex-col justify-between rounded-xl border border-themed bg-black/5 p-3 dark:bg-white/5">
-          {/* The tile label names the UNIT the number is in. "One post" beside
-              the per-platform rate was the same misquote as the sentence
-              above — a post to four platforms costs four times this. */}
-          <p className="text-themed-muted">One post, per platform</p>
+          {/* The one thing a credit buys since 2026-10-21. */}
+          <p className="text-themed-muted">One edit</p>
           <p className="mt-0.5 font-semibold text-themed">
-            {credits(balance.postCostCredits)}
+            {credits(balance.editCostCredits)}
           </p>
         </div>
       </div>

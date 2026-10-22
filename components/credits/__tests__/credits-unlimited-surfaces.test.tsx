@@ -138,42 +138,21 @@ describe("cost notes", () => {
     expect((await screen.findByTestId("edit-cost-note")).textContent).toContain("Costs 4 credits");
   });
 
-  it("PremiumPostCostNote — admin on the partner rail: Included for admins, no figure", async () => {
-    stubBalance(ADMIN);
-    render(<PremiumPostCostNote partnerRail boostLive platformCount={3} />);
-    const note = await screen.findByTestId("premium-post-cost-note");
-    expect(note.textContent).toContain(INCLUDED_FOR_ADMINS);
-    expect(note.textContent).not.toMatch(/\d/);
-  });
-
-  it("PremiumPostCostNote — admin on a normal deal: nothing, like everyone else", async () => {
-    stubBalance(ADMIN);
-    const { container } = render(
-      <PremiumPostCostNote partnerRail={false} boostLive={false} platformCount={3} />,
-    );
-    await new Promise((r) => setTimeout(r, 0));
-    expect(container.textContent).toBe("");
-  });
-
-  it("PremiumPostCostNote — creator: the per-platform price", async () => {
-    stubBalance(CREATOR);
-    render(<PremiumPostCostNote partnerRail boostLive platformCount={3} />);
-    const note = await screen.findByTestId("premium-post-cost-note");
-    expect(note.textContent).toContain("0.5 credits per platform");
-    expect(note.textContent).not.toContain(INCLUDED_FOR_ADMINS);
-  });
-
-  it("PremiumPostCostSuffix — admin: '· Included' with the full words on hover; creator: a price", async () => {
-    stubBalance(ADMIN);
-    const first = render(<PremiumPostCostSuffix partnerRail boostLive platformCount={2} />);
-    const label = await screen.findByTestId("premium-post-cost-label");
-    expect(label.textContent).toBe("· Included");
-    expect(label.getAttribute("title")).toBe(INCLUDED_FOR_ADMINS);
-    first.unmount();
-
-    stubBalance(CREATOR);
-    render(<PremiumPostCostSuffix partnerRail boostLive platformCount={2} />);
-    expect((await screen.findByTestId("premium-post-cost-label")).textContent).toContain("1 credit");
+  // Posting costs no credits since 2026-10-21 (editing only), so the posting
+  // notes are silent for admins and creators alike.
+  it("posting notes render nothing for an admin or a creator", async () => {
+    for (const balance of [ADMIN, CREATOR]) {
+      stubBalance(balance);
+      const { container, unmount } = render(
+        <>
+          <PremiumPostCostNote partnerRail boostLive platformCount={3} />
+          <PremiumPostCostSuffix partnerRail boostLive platformCount={2} />
+        </>,
+      );
+      await new Promise((r) => setTimeout(r, 0));
+      expect(container.textContent).toBe("");
+      unmount();
+    }
   });
 
   it("LITE creator: every note stays silent", async () => {

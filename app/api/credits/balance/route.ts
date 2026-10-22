@@ -59,24 +59,13 @@ export type CreditBalanceResponse =
       metered: true;
       plan: string;
       balanceCredits: number;
-      /** Owner 2026-08-08: PRO 90, MAX 190. */
+      /** Owner 2026-10-21: PRO 56, MAX 80; a trial's one-off 20. */
       monthlyAllotmentCredits: number;
       /**
-       * What ONE **premium** post PLATFORM TARGET costs — the partner rail's
-       * coupled warmup+post, 0.5 credits PER PLATFORM (owner 2026-08-12; was
-       * 2 credits flat regardless of platform count, rate table v2).
-       *
-       * ⚠️ THIS IS A PER-PLATFORM UNIT PRICE, NOT A POST'S TOTAL. A whole
-       * post's cost is this number times the selected platform count (up to
-       * 4) — a client that renders it alone is showing the 1-platform floor.
-       *
-       * ⚠️ THE FIELD NAME IS UNCHANGED ON PURPOSE. It is the wire contract that
-       * `components/credits/use-credit-balance.ts`, both credit cards and the
-       * visual-regression fixtures already read; renaming it would be a
-       * client/server break in the same commit as a price change, and the two
-       * would be indistinguishable in a bug report. What it MEANS is documented
-       * here and in the copy that renders it: API posting is FREE on every plan
-       * and is bounded by `PLAN_LIMITS[plan].postsPerDay`, not by this number.
+       * ⛔ RETIRED 2026-10-21, ALWAYS 0. Posting costs no credits (owner:
+       * *"disable the credits system except for editing"*). Kept on the wire
+       * for ONE release only because the batch panel still reads it; drop it
+       * once no client does. Never render it.
        */
       postCostCredits: number;
       /** Owner spec Q1: 4 credits per edit. */
@@ -101,11 +90,11 @@ export async function GET(): Promise<NextResponse> {
   // right at the time and it is now spent: the grant, the debit and this
   // display all landed together, which is exactly the condition it set.
   //
-  //   · GRANTED — `grantTrialCredits` (lib/credits/activation.ts) posts 27.5
-  //     credits from every path that stamps a fresh `User.trialEndsAt`.
-  //   · SPENT — `debitCreditsInTx` charges EDIT and PREMIUM_POST for real; its
-  //     check (0b) is a tombstone comment now, not a branch.
-  //   · SHOWN — this route, and `PremiumPostCostSuffix` downstream of it.
+  //   · GRANTED — `grantTrialCredits` (lib/credits/activation.ts) posts 20
+  //     credits (five edits) from every path that stamps `User.trialEndsAt`.
+  //   · SPENT — `debitCreditsInTx` charges EDIT for real (editing only since
+  //     2026-10-21); its check (0b) is a tombstone comment now, not a branch.
+  //   · SHOWN — this route.
   //
   // `creditMetered` is `isCreditMeteredUser` (lib/credits/plans.ts), which
   // since that ruling agrees with `isCreditMeteredPlan` again — so a trialing
@@ -147,19 +136,18 @@ export async function GET(): Promise<NextResponse> {
   }
 
   const balance = await getCreditBalance(userId);
-  const postCostCredits = priceCredits("PREMIUM_POST", 1);
 
   return NextResponse.json({
     metered: true,
     plan,
     balanceCredits: balance.balanceCredits,
-    // ⚠️ A TRIAL'S ALLOTMENT IS ITS ONE-OFF GRANT, NOT MAX'S MONTHLY 190.
+    // ⚠️ A TRIAL'S ALLOTMENT IS ITS ONE-OFF GRANT, NOT MAX'S MONTHLY 80.
     // A trialing creator resolves to MAX, so `monthlyCreditAllotment(plan)`
-    // would answer 190 — and that is a promise nothing keeps: the nightly cron
+    // would answer 80 — and that is a promise nothing keeps: the nightly cron
     // grants a trial NOTHING (`rollUserCycle`'s `isTrialFunded` early return,
     // lib/credits/cycle-driver.ts), because MAX's monthly allowance belongs to
     // a paying subscriber. The trial is funded ONCE, with `TRIAL_CREDIT_GRANT`.
-    // Reporting 190 would render "27.5 of 190" on the balance card and imply a
+    // Reporting 80 would render "20 of 80" on the balance card and imply a
     // refill that never arrives.
     //
     // Non-null otherwise: `creditMetered` is only true for PRO | MAX, the two
@@ -169,12 +157,11 @@ export async function GET(): Promise<NextResponse> {
     monthlyAllotmentCredits: trialFunded
       ? TRIAL_CREDIT_GRANT
       : (monthlyCreditAllotment(plan) ?? 0),
-    postCostCredits,
+    postCostCredits: 0,
     editCostCredits: priceCredits("EDIT", 1),
     accountStatus: balance.status,
     currentCycleKey: balance.currentCycleKey,
-    // "Low" is relative to what a post costs, not to an arbitrary number: a
-    // balance under one post's price is not low, it is spent.
+    // "Low" is the shared threshold (lib/credits/low-balance.ts).
     lowBalance: balance.balanceCredits <= LOW_BALANCE_THRESHOLD_CREDITS,
   } satisfies CreditBalanceResponse);
 }

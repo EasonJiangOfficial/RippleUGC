@@ -1,9 +1,10 @@
 /**
  * Server page guard for the creator Editing destination.
  *
- * Same signal as the Boosted radio: `isExternalHandoffPlan` (PRO/MAX) unlocks.
- * A live boosted campaign (`fulfilment === BOOSTED` via BOOSTED_CAMPAIGN_WHERE)
- * also unlocks. Lite / FREE with only normal deals redirect to billing.
+ * Owner, 2026-10-21: *"only availbe on max and pro plan unless assigned an
+ * editor"*. PRO / MAX / ADMIN unlock; so does an EditorAssignment row on any
+ * plan. LITE / FREE with no assigned editor redirect to billing. The rule is
+ * `isLiteEditingLocked` (lib/editor/lite-editing-lock.ts).
  */
 import { getServerSession } from "next-auth";
 import { redirect } from "next/navigation";
@@ -40,16 +41,14 @@ export async function redirectIfLiteEditingLocked(): Promise<void> {
     return;
   }
 
-  // ⛳ PLAN TIER ONLY, SO THERE IS NOTHING LEFT TO COUNT. Owner, 2026-08-27:
-  // *"the auto editing isnt restricted to boosted campaigns … its restricted to
-  // plan tier"*.
-  //
-  // This used to fall through to a `campaign.count({ ...BOOSTED_CAMPAIGN_WHERE })`
-  // and unlock editing for anyone holding a live boosted deal. That arm is gone
-  // (see `lib/editor/lite-editing-lock.ts`), which also removes a database
-  // round-trip from every render of a gated page.
   const plan = effectivePlan(user as EffectivePlanUser);
-  if (isLiteEditingLocked(plan)) {
+  if (!isLiteEditingLocked(plan)) return;
+  // Only a locked plan pays for the assignment lookup.
+  const assignment = await prisma.editorAssignment.findFirst({
+    where: { creatorUserId: userId },
+    select: { id: true },
+  });
+  if (isLiteEditingLocked(plan, assignment !== null)) {
     redirect(PLAN_BILLING_HREF);
   }
 }

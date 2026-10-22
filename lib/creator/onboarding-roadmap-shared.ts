@@ -138,20 +138,12 @@ export type CreatorOnboardingStepId =
   // no step to hang on, so this is that step.
   //
   // ⛳ SECOND IN THE UNION SINCE 2026-09-05, AND THE MOVE IS THE RULING.
-  // Owner, walking their own onboarding and pointing at this row: *"For this
-  // step rename it to How boosted versus normal UGC deals and credits work:
-  // have both the credits video and the boosted video under that. Move this
-  // step above the campaign creation thing."* It stood between `editing` and
-  // `finances` until then. It teaches what a UGC deal IS before the checklist
-  // asks the creator to set one up, so it has to come first.
+  // Owner moved it above the campaign step that day. It stood between
+  // `editing` and `finances` until then. Its boosted-versus-normal half went
+  // with boosted posting on 2026-10-21; credits now pay for editing only.
   //
-  // ⛔ AND IT IS NO LONGER PLAN-KEYED. It was `skipped` on every plan outside
-  // the credit system (owner spec Q8: *"LITE isn't credit-metered at all"*),
-  // which was right while the step was only about credits. It now also carries
-  // the boosted-versus-normal lesson, which is plan-neutral and is the SECOND
-  // thing every creator meets — skipping the step would hide that video from
-  // LITE entirely. So the step applies to every plan and only its COMPLETION
-  // predicate is plan-keyed: see the draft in `buildCreatorOnboardingRoadmap`.
+  // It applies to every plan and only its COMPLETION predicate is plan-keyed:
+  // see the draft in `buildCreatorOnboardingRoadmap`.
   //
   // ⛳ IT GATES NO ROUTE. `NAV_RULES` names only "discord", "campaign" and
   // "accounts", and "/credits" is not a key in it, so moving this step could
@@ -231,10 +223,11 @@ export type CreatorOnboardingStepId =
   // GOING AND LOOKING, stamped once on the first open of /editing.
   //
   // ⚠️ THE ONE PLAN-KEYED STEP ON THIS CHECKLIST, and it is `skipped`, not
-  // `optional`. Editing IS a plan feature — `isLiteEditingLocked` (PRO / MAX /
-  // ADMIN) is the SAME predicate the page guard `redirectIfLiteEditingLocked`
-  // and the greyed sidebar row already read — so on LITE and FREE the step is
-  // not "encouraged but unmet", it does not apply at all. `skipped` is the flag
+  // `optional`. Editing IS a plan feature unless an editor is assigned —
+  // `isLiteEditingLocked` (PRO / MAX / ADMIN, or an EditorAssignment on any
+  // plan) is the SAME predicate the greyed sidebar row reads — so on LITE and
+  // FREE with no editor the step is not "encouraged but unmet", it does not
+  // apply at all. `skipped` is the flag
   // that means that, and it also keeps the percentage honest: a LITE creator's
   // denominator is unchanged and they still reach 100%.
   //
@@ -682,6 +675,12 @@ export interface CreatorOnboardingSignals {
    */
   editingVisited?: boolean;
   /**
+   * Does an org have this creator assigned to an editor (an EditorAssignment
+   * row)? Unlocks the editing step on ANY plan (owner, 2026-10-21). Absent ⇒
+   * false, so the step stays plan-keyed rather than appearing unearned.
+   */
+  hasAssignedEditor?: boolean;
+  /**
    * Has the creator OPENED `/credits` at least once? Derived from
    * `User.creditsVisitedAt`, stamped first-wins by `markCreditsVisited` from
    * the `/credits` server layout. Absent ⇒ not yet, the same fail-open
@@ -916,15 +915,12 @@ export function buildCreatorOnboardingRoadmap(
     },
     {
       id: "credits",
-      // ⛳ RENAMED AND MOVED 2026-09-05, BOTH IN ONE OWNER MESSAGE. Verbatim,
-      // pointing at the row that then read "See how credits work": *"For this
-      // step rename it to How boosted versus normal UGC deals and credits
-      // work: have both the credits video and the boosted video under that.
-      // Move this step above the campaign creation thing."*
-      //
-      title: "How boosted versus normal UGC deals and credits work",
-      description:
-        "How a boosted deal differs from a normal one, and what your credits pay for.",
+      // ⛳ MOVED ABOVE THE DEAL STEP 2026-09-05 (owner). The boosted half of
+      // this lesson went with boosted posting on 2026-10-21 (owner: *"disable
+      // the credits system except for editing"*): credits now pay for editing
+      // only, so the step teaches that and nothing else.
+      title: "See how credits work",
+      description: "Credits pay for edits from Ripple editors. Posting is free.",
       href: "/credits",
       // ⛳ PLAN-KEYED COMPLETION, NOT PLAN-KEYED PRESENCE (2026-09-05). This
       // step used to be `skipped: !isCreditMeteredPlan(effectivePlan)` — owner
@@ -932,10 +928,8 @@ export function buildCreatorOnboardingRoadmap(
       // the step was only about credits: pointing a required row at a page
       // whose nav link a creator cannot see is a dead end.
       //
-      // ⛔ SKIPPING IT NOW WOULD HIDE THE BOOSTED VIDEO FROM EVERY LITE
-      // CREATOR, and that video is the second thing anyone meets. Half the
-      // step is plan-neutral, so the step applies to every plan and the
-      // credit-metered half moved into the PREDICATE instead:
+      // The step applies to every plan and the credit-metered half lives in
+      // the PREDICATE:
       //   · metered (PRO, MAX, and a TRIAL, which resolves to MAX here) — the
       //     creator must open /credits, exactly as before;
       //   · not metered (LITE, FREE, ADMIN, ULTRA) — there is nothing on
@@ -1032,15 +1026,19 @@ export function buildCreatorOnboardingRoadmap(
       href: LITE_EDITING_NAV_HREF,
       // "Just checking out" is the whole predicate — opening the page ticks it.
       completed: signals.editingVisited === true,
-      // ⛳ PLAN-KEYED PRESENCE. `isLiteEditingLocked` is PRO / MAX / ADMIN; on
-      // LITE and FREE the step is absent, not merely unticked. See the step id's
-      // own comment for why `skipped` and not `optional`.
+      // ⛳ PLAN-KEYED PRESENCE, UNLESS AN EDITOR IS ASSIGNED (owner, 2026-10-21:
+      // *"only availbe on max and pro plan unless assigned an editor"*).
+      // `isLiteEditingLocked` is PRO / MAX / ADMIN or an EditorAssignment on any
+      // plan; otherwise the step is absent, not merely unticked. See the step
+      // id's own comment for why `skipped` and not `optional`.
       //
       // The second arm is the dead-end guard, NOT a second opinion about the
       // plan: a creator who switched auto-editing off is redirected off
       // /editing, so the step must not be a required row pointing at a page
       // that bounces them. See `editingAutoEnabled`.
-      skipped: isLiteEditingLocked(effectivePlan) || signals.editingAutoEnabled === false,
+      skipped:
+        isLiteEditingLocked(effectivePlan, signals.hasAssignedEditor === true) ||
+        signals.editingAutoEnabled === false,
     },
     {
       id: "finances",
@@ -1279,7 +1277,7 @@ export function buildCreatorOnboardingRoadmap(
     //
     // ⛔ IT DOES NOT WEAKEN ANY REAL ENFORCEMENT. Nav rules are a NUDGE — the
     // refusals that matter live at the actions (`isAdminControlledConnect` on
-    // an OAuth bind, `redirectIfLiteEditingLocked` on /editing, the plan gates
+    // an OAuth bind, `requireEditingAccess` on /editing, the plan gates
     // in the sidebar, which are applied AFTER the onboarding lock and win).
     // None of them reads this table.
     navRules: mode === "MANUAL" ? {} : resolvedNavRules,

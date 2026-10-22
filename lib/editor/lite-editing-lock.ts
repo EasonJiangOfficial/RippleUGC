@@ -1,32 +1,40 @@
 /**
  * Editing lock — present in the nav, greyed, not clickable.
  *
- * ⛳ PLAN TIER, AND ONLY PLAN TIER. Owner, 2026-08-27: *"the auto editing isnt
- * restricted to boosted campaigns … its restricted to plan tier"*. Editing is
- * `isExternalHandoffPlan` (Pro / Max) and nothing else.
+ * ⛳ THE RULE (owner, 2026-10-21, verbatim): *"keep everythign about editors the
+ * same only availbe on max and pro plan unless assigned an editor"*.
  *
- * ⛔ THE OLD RULE, AND WHY IT IS GONE. Owner, 2026-08-17: "a Boosted deal
- * includes editing … Lite cannot pick Boosted, so Lite stays gated." That
- * carried a second arm: a live `fulfilment === BOOSTED` campaign also unlocked
- * editing, whatever the plan.
+ *   unlocked  = an assigned editor (EditorAssignment row), on ANY plan
+ *             OR a plan in EDITING_UNLOCKED_PLANS (PRO / MAX / ADMIN)
+ *   null plan = unlocked, so the nav does not flash a false lock before the
+ *               plan loads.
  *
- * Its premise died on 2026-08-27, when joined UGC Deals became boostable and
- * `allowBoosted` was deleted from the wizard. "Lite cannot pick Boosted" is no
- * longer true, so the arm that assumed it had become a way for a Lite creator
- * to buy a 30-credit boost and get a Pro-tier feature with it. The owner's
- * correction closes that, and the boosted card no longer advertises editing.
+ * ⛔ IT NO LONGER READS lib/plan/publish-routing.ts. The old rule rode
+ * `isExternalHandoffPlan`, which is the boosted-posting rail table. Boosted
+ * posting ended on 2026-10-21, so editing access must not depend on it.
  *
  * ⚠️ THIS IS NOT `proOnly`. `proOnly` HIDES the item and also excludes a
- * trial-funded account. Auto-editing is one of the trial's promised
- * capabilities (trial resolves to MAX, which is a handoff plan).
+ * trial-funded account. Editing is one of the trial's capabilities (the trial
+ * resolves to MAX).
  *
  * A leaf: no Prisma, no `next/*`. The sidebar (client) and the page guard
- * (server) both read these so the tooltip and the predicate cannot drift.
+ * (server) both read it, so the tooltip and the predicate cannot drift.
  */
 import type { Plan as PrismaPlan } from "@prisma/client";
-import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 
-/** Native `title` / aria copy. Matches the Boosted-card upgrade tone. */
+/**
+ * Plans that include editing without an assignment. The SAME list as
+ * `EDIT_REQUEST_ELIGIBLE_PLANS` (lib/editor/requests.ts, the Ripple editor
+ * pool). It is restated here only because that module imports Prisma and this
+ * leaf ships to the client; `lite-editing-lock.test.ts` fails if they drift.
+ */
+export const EDITING_UNLOCKED_PLANS: readonly PrismaPlan[] = Object.freeze([
+  "PRO",
+  "MAX",
+  "ADMIN",
+]);
+
+/** Native `title` / aria copy. */
 export const LITE_EDITING_UPGRADE_TOOLTIP = "Upgrade to Pro or Max";
 
 /**
@@ -42,24 +50,16 @@ export const LITE_EDITING_UPGRADE_TOOLTIP = "Upgrade to Pro or Max";
 export const LITE_EDITING_NAV_HREF = "/editing";
 
 /**
- * Locked when the creator's PLAN does not include editing.
- *
- * ADMIN stays open (they run the marketplace). Unknown / missing plan stays
- * unlocked so the nav does not flash a false lock before plan loads.
- *
- * ⚠️ `hasActiveBoostedCampaign` IS ACCEPTED AND DELIBERATELY IGNORED. Owning a
- * boosted deal no longer unlocks editing (see the module docblock). The
- * parameter is kept so the ~6 call sites and the sidebar's client/server pair
- * stay one signature while the rule settles; it must never become an arm of
- * this predicate again without a newer owner instruction than 2026-08-27.
+ * Locked when the creator has no assigned editor AND their plan does not
+ * include editing. See the module docblock for the rule.
  */
 export function isLiteEditingLocked(
   plan: string | null | undefined,
-  _hasActiveBoostedCampaign = false,
+  hasAssignedEditor = false,
 ): boolean {
+  if (hasAssignedEditor) return false;
   if (!plan) return false;
-  if (plan === "ADMIN") return false;
-  return !isExternalHandoffPlan(plan as PrismaPlan);
+  return !(EDITING_UNLOCKED_PLANS as readonly string[]).includes(plan);
 }
 
 export function applyLiteEditingLock<
@@ -68,10 +68,10 @@ export function applyLiteEditingLock<
   item: T,
   plan: string | null | undefined,
   planLoaded: boolean,
-  hasActiveBoostedCampaign = false,
+  hasAssignedEditor = false,
 ): T {
   if (!planLoaded) return item;
   if (item.href !== LITE_EDITING_NAV_HREF) return item;
-  if (!isLiteEditingLocked(plan, hasActiveBoostedCampaign)) return item;
+  if (!isLiteEditingLocked(plan, hasAssignedEditor)) return item;
   return { ...item, locked: true, lockReason: LITE_EDITING_UPGRADE_TOOLTIP };
 }

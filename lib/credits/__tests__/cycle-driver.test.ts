@@ -45,7 +45,7 @@ holder.current = fp.client;
 const PRO_CREDITS = MONTHLY_CREDIT_ALLOTMENT.PRO;
 const MAX_CREDITS = MONTHLY_CREDIT_ALLOTMENT.MAX;
 /** One premium (partner warmup+post) charge — 2 credits at rate table v2. */
-const PREMIUM_POST = priceCredits("PREMIUM_POST");
+const EDIT = priceCredits("EDIT");
 
 import { runCreditCycle, CREDIT_CYCLE_PAGE_SIZE } from "@/lib/credits/cycle-driver";
 import { billingCycleKey } from "@/lib/credits/billing-cycle";
@@ -475,14 +475,15 @@ describe("A BOUNDARY RUN EXPIRES UNUSED PLAN CREDITS AND KEEPS PACKS", () => {
     fp.seedUser({ id: "u_pro", plan: "PRO", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: FIRST_ANCHOR });
 
-    const POSTS_SPENT = 10;
-    const spent = POSTS_SPENT * PREMIUM_POST;
-    for (let i = 0; i < POSTS_SPENT; i += 1) {
+    // Edits since 2026-10-21 (the only action credits pay for).
+    const EDITS_SPENT = 10;
+    const spent = EDITS_SPENT * EDIT;
+    for (let i = 0; i < EDITS_SPENT; i += 1) {
       await debitCredits({
         userId: "u_pro",
         plan: "PRO",
-        action: "PREMIUM_POST",
-        refType: "SCHEDULED_POST",
+        action: "EDIT",
+        refType: "EDIT_REQUEST",
         refId: `p${i}`,
         idempotencyKey: `k${i}`,
       });
@@ -636,14 +637,14 @@ describe("LITE IS OUTSIDE THE CREDIT SYSTEM, AND ROLLOVER DID NOT CHANGE THAT (Q
     fp.seedUser({ id: "u_lite", plan: "LITE", createdAt: ANCHOR_15 });
     await runCreditCycle({ now: MID_CYCLE });
 
-    const q = await quoteCredits("u_lite", "LITE", "PREMIUM_POST", 1);
+    const q = await quoteCredits("u_lite", "LITE", "EDIT", 1);
     expect(q.metered).toBe(false);
     expect(q.affordable).toBe(true); // NEVER an insufficient-credits block
 
     const res = await debitCredits({
       userId: "u_lite",
       plan: "LITE",
-      action: "PREMIUM_POST",
+      action: "EDIT",
       refType: "SCHEDULED_POST_GROUP",
       refId: "g1",
       idempotencyKey: "lite-1",

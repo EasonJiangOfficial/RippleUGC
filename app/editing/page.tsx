@@ -16,7 +16,6 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { markEditingVisited } from "@/lib/creator/editing-visit";
 import { requireEditingAccess } from "@/app/editing/require-editing-access";
-import { redirectIfLiteEditingLocked } from "@/lib/editor/require-lite-editing";
 import { EditingQueueView } from "@/components/creator-editing/EditingQueueView";
 
 // `requireEditingAccess` reads the signed-in creator's row from Postgres, so
@@ -30,17 +29,19 @@ export const metadata: Metadata = {
 };
 
 export default async function EditingPage() {
-  // V2 Editing opens without first creating a UGC deal. Keep plan access and
-  // the creator's editing preference checked before recording a real visit.
-  await redirectIfLiteEditingLocked();
+  // ONE guard (owner, 2026-10-21: *"only availbe on max and pro plan unless
+  // assigned an editor"*). `requireEditingAccess` admits an assigned editor on
+  // any plan, a PRO / MAX / ADMIN plan, or a job already in flight, and checks
+  // the creator's own editing switch. The old plan-only lock that ran first
+  // refused LITE / FREE creators who HAD an assigned editor; it is gone.
   await requireEditingAccess();
 
   // ⛳ THE "CHECK OUT THE EDITING PAGE" ONBOARDING STEP'S ONLY SIGNAL (owner,
   // 2026-09-04: *"I need to add, chekc out editing page to it for pro and max
   // plan"*). See `markEditingVisited` for why it is first-wins and never throws.
   //
-  // ⚠️ AFTER BOTH ACCESS GUARDS, and that ordering is the whole honesty of the
-  // step. Any of them can `redirect()`, and a redirect throws — so stamping
+  // ⚠️ AFTER THE ACCESS GUARD, and that ordering is the whole honesty of the
+  // step. It can `redirect()`, and a redirect throws — so stamping
   // above them would credit a creator who was bounced straight back off the
   // page with having looked at it. /inspiration and /finances state the same
   // rule; both keep their guard and their stamp in ONE module, in this order,

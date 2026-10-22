@@ -19,7 +19,6 @@ import {
 import { getPartnerCallBookingUrl, getSiteSettings } from "@/lib/site-settings";
 import { parseCreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
 import { resolvePartnerCallState } from "@/lib/creator/partner-call";
-import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
 import { platformCourseOrgId } from "@/lib/editor/course-access";
 import { discordChannelUrl } from "@/lib/discord/support-link";
 import { createSignedDownloadUrl } from "@/lib/storage";
@@ -37,11 +36,8 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     // Deals the creator JOINED (a connected account bound to someone else's
     // campaign) — production counts these toward the campaign step too, so the
     // roadmap does not tell a creator with five joined deals to "create a
-    // campaign". Merged in alongside V2's boosted counters.
+    // campaign".
     joinedDealCount,
-    boostedCampaignCount,
-    boostedCampaignsMissingAccountCount,
-    boostedCampaignsAwaitingCallCount,
     linkedDriveCount,
     accountCount,
     plannedPostCount,
@@ -56,94 +52,8 @@ export async function loadCreatorOnboardingSignals(userId: string) {
       prisma.connectedAccount.count({
         where: { userId, campaignId: { not: null }, disconnectedAt: null },
       }),
-      // ⚠️ FAILS CLOSED TO ZERO ⇒ NOT REQUIRED. `BOOSTED_CAMPAIGN_WHERE` selects
-      // `fulfilment`, which is a WRITTEN-BUT-UNAPPLIED migration in every
-      // environment today (prisma/migrations/20260809120000_v2_pricing_ladder)
-      // — selecting it throws P2022 at the database. The `.catch` — not a
-      // narrow P2022 check — is deliberate: this signal only ever LOOSENS the
-      // gate (see the module header's 2026-08-14 note), so treating an
-      // ARBITRARY failure the same as "column missing" cannot lock anyone out;
-      // it can only, in the worst case, skip a call that should have fired.
-      // That is the same fail-open direction `resolveCampaignConnectMode` and
-      // `creatorBindableCampaignId` already use for the CONNECT action (never
-      // the CONNECT REFUSAL's own database read, which fails closed the other
-      // way because a false ADMIN_CONTROLLED would block a paying creator).
-      //
-      // ⚠️ THIS FAIL DIRECTION IS SAFE PRECISELY BECAUSE IT NEVER REACHES REAL
-      // ENFORCEMENT. `hasBoostedCampaign` (derived below) only ever gates a UX
-      // NUDGE — the roadmap card and the accounts-modal nav lock. The ACTUAL
-      // per-campaign refusal (a creator's own OAuth bind refused on a
-      // genuinely boosted campaign) lives entirely in
-      // `isAdminControlledConnect` / `campaignConnectMode`
-      // (lib/connected-account/admin-connect-policy.ts), which independently
-      // re-reads `Campaign.fulfilment` at CONNECT time and has its OWN
-      // fail-closed-to-CREATOR_CONNECTED catch. A false `hasBoostedCampaign
-      // === false` here can only skip a nudge; it can never let a self-serve
-      // bind land on a campaign that is actually boosted. See
-      // partner-call.ts's `resolvePartnerCallState` docblock for the
-      // side-by-side contrast with the OPPOSITE fail direction just below.
-      prisma.campaign.count({ where: { userId, ...BOOSTED_CAMPAIGN_WHERE } }).catch(() => 0),
-      // ⚠️⚠️⚠️ THE ESCAPE HATCH, CORRECTED 2026-08-14 SECOND PASS. Counts
-      // boosted campaigns MISSING a live account — NOT accounts present (that
-      // was the FIRST correction, and it was STILL wrong: "any boosted
-      // campaign of mine has an account" let a brand-new boosted campaign
-      // borrow an ALREADY-SET-UP campaign's account as false evidence it too
-      // was done). See partner-call.ts's `resolvePartnerCallState` docblock
-      // for the full two-bug history and the owner quote this now honours
-      // ("the one they choose they'll need to reset up the account
-      // connections on the call").
-      //
-      // ⚠️ `.catch(() => 1)` — NOT `0` — AND THAT DIRECTION IS LOAD-BEARING.
-      // `0` is the value that GRANTS the escape hatch (nothing missing ⇒
-      // satisfied), so it is the one value a failure must never silently
-      // produce. `1` says "assume at least one boosted campaign is still
-      // unset up", which can only make the gate MORE likely to hold — the
-      // OPPOSITE fail direction from `hasBoostedCampaign` just above, and
-      // correctly so: that signal's `0`/`false` SKIPS the whole gate (safe,
-      // because skipping never bypasses real enforcement), while THIS
-      // signal's `0` would falsely SATISFY an already-active gate.
-      prisma.campaign
-        .count({
-          where: {
-            userId,
-            ...BOOSTED_CAMPAIGN_WHERE,
-            connectedAccounts: { none: { disconnectedAt: null } },
-          },
-        })
-        .catch(() => 1),
-      // ⚠️⚠️⚠️ THE CALL GATE, RE-KEYED 2026-08-15 FROM THE USER TO THE CAMPAIGN.
-      // Owner, verbatim: *"Also require a booked meeting for each new boosted
-      // campaigns set up, book a call each time to connect accounts on boosted
-      // campaigns"*.
-      //
-      // This REPLACES `selfAttestedBooked: onboardingUser.partnerCallBookedAt
-      // != null` — one booking per USER, for life. That was BUG 3 of the same
-      // root cause the two queries above already fixed twice (an aggregate
-      // answering "ANY campaign of mine" when the question is "THIS campaign"),
-      // and the worst of the three: a creator who attested once satisfied the
-      // gate for every boosted campaign they would ever create, so a campaign
-      // boosted months later, with nothing attached and never mentioned to the
-      // partner, was silently covered. See partner-call.ts's
-      // `resolvePartnerCallState` docblock for the full three-bug history.
-      //
-      // Deliberately the query DIRECTLY ABOVE plus `partnerCallBookedAt: null`,
-      // so it cannot count a campaign that already has an account and the two
-      // signals cannot drift apart about what "set up" means.
-      //
-      // ⚠️ `.catch(() => 1)` — NOT `0` — for exactly the reason its sibling
-      // gives: `0` is the value that SATISFIES the gate, so it is the one value
-      // a database error must never silently produce. Opposite direction from
-      // `hasBoostedCampaign` above, and both are correct.
-      prisma.campaign
-        .count({
-          where: {
-            userId,
-            ...BOOSTED_CAMPAIGN_WHERE,
-            connectedAccounts: { none: { disconnectedAt: null } },
-            partnerCallBookedAt: null,
-          },
-        })
-        .catch(() => 1),
+      // Boosted posting ended 2026-10-21, so the three boosted-deal counts that
+      // stood here (the partner-call gate) are gone.
       prisma.driveWatchFolder.count({ where: { userId, driveTokenExpiry: { not: null } } }),
       // A DISCONNECTED account (disconnectedAt set) no longer backs a live
       // platform connection — only a live one should satisfy the "accounts"
@@ -151,11 +61,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
       // convention used everywhere else a "live account" is counted (e.g.
       // lib/brand-inspiration.ts, lib/token-refresh.ts).
       //
-      // ⚠️ THIS IS THE GLOBAL COUNT, DELIBERATELY UNSCOPED — it feeds the
-      // "accounts" roadmap step (any live account, any campaign) and is a
-      // DIFFERENT question from the partner-call gate's
-      // `boostedCampaignsMissingAccountCount` above. Do not fold these back
-      // into one variable; that fold is exactly the 2026-08-14 bug this fixes.
+      // THE GLOBAL COUNT, DELIBERATELY UNSCOPED: any live account, any campaign.
       prisma.connectedAccount.count({ where: { userId, disconnectedAt: null } }),
       prisma.scheduledPost.count({
         where: {
@@ -205,8 +111,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
       // `GET /api/creator/onboarding-roadmap` AND `redirectIfCreatorNavLocked`,
       // which guards whole pages. A caught sibling is not a caught path.
       //
-      // NULL IS THE RIGHT FAILURE VALUE, for the same reason the boosted-campaign
-      // count fails to 0: null makes the partner-call step ABSENT (see
+      // NULL IS THE RIGHT FAILURE VALUE: null makes the partner-call step ABSENT (see
       // `resolvePartnerCallState`), and absent is a skipped NUDGE. It cannot
       // bypass real enforcement — the per-campaign refusal lives at the connect
       // ACTION in `isAdminControlledConnect`, which re-reads its own state and
@@ -253,6 +158,11 @@ export async function loadCreatorOnboardingSignals(userId: string) {
             // must be SKIPPED for them rather than required and unreachable.
             // See `CreatorOnboardingSignals.editingAutoEnabled`.
             autoEditingEnabled: true,
+            // ⛳ An EditorAssignment row unlocks the editing step on ANY plan
+            // (owner, 2026-10-21: *"only availbe on max and pro plan unless
+            // assigned an editor"*). Rides this read instead of a new query;
+            // a failed read is 0, which leaves the step plan-keyed.
+            _count: { select: { managedByEditor: true } },
             roadmapCelebratedAt: true,
             roadmapDismissedAt: true,
             // ⛳ DISPLAY ONLY: the first-visit welcome popup was closed once.
@@ -304,19 +214,13 @@ export async function loadCreatorOnboardingSignals(userId: string) {
         .catch(() => []) ?? []),
     ]);
 
+  // No boosted deal can exist any more (2026-10-21), so the partner-call gate
+  // is never required. The call stays so the signal keeps its shape.
   const partnerCall = resolvePartnerCallState({
-    // Re-keyed 2026-08-14: was `plan: planTierFromDb(plan)`. See
-    // lib/creator/partner-call.ts's module header for why plan tier was the
-    // wrong signal and boosted-campaign existence is the right one.
-    hasBoostedCampaign: boostedCampaignCount > 0,
+    hasBoostedCampaign: false,
     bookingUrlConfigured: partnerCallBookingUrl !== null,
-    // The already-set-up escape hatch — counts MISSING boosted campaigns, not
-    // present accounts. See the query's own comment for the two-bug history.
-    boostedCampaignsMissingAccountCount,
-    // Re-keyed 2026-08-15 from `selfAttestedBooked: onboardingUser?.
-    // partnerCallBookedAt != null`. `User.partnerCallBookedAt` is a tombstone
-    // — this loader no longer reads it at all. See the query's own comment.
-    boostedCampaignsAwaitingCallCount,
+    boostedCampaignsMissingAccountCount: 0,
+    boostedCampaignsAwaitingCallCount: 0,
   });
 
   return {
@@ -327,6 +231,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     publishedPostCount,
     inspirationVisited: roadmapUser?.inspirationVisitedAt != null,
     editingVisited: roadmapUser?.editingVisitedAt != null,
+    hasAssignedEditor: (roadmapUser?._count?.managedByEditor ?? 0) > 0,
     // `!= null`, so a failed read (undefined) reads as NOT visited. Every one
     // of these is a completion, so losing the row must leave a step unticked
     // and never tick one nobody earned.

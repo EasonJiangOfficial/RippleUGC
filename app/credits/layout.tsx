@@ -1,8 +1,8 @@
 /**
  * The server half of `/credits`, and it exists for exactly one reason: the page
  * itself is a client component, so there is no server render of it to stamp the
- * "How boosted versus normal UGC deals and credits work" onboarding step on
- * (renamed and moved above the deal step by the owner, 2026-09-05).
+ * "See how credits work" onboarding step on (moved above the deal step by the
+ * owner, 2026-09-05).
  *
  * ⛔ IT ADDS NO GATE. `/credits` is where a creator BUYS credits, which puts it
  * in the same class as `/pricing` — a surface a creator locked out of cannot

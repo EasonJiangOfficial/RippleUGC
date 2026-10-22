@@ -166,3 +166,15 @@ export class CreditAmountTooLargeError extends CreditError {
     );
   }
 }
+
+/**
+ * A NEW debit for an action credits no longer pay for. Owner, 2026-10-21:
+ * *"disable the credits system except for editing"*. `debitCreditsInTx`
+ * throws this for anything other than `EDIT`, before any read or ledger
+ * write. Past ledger rows for the retired actions stay and still render.
+ */
+export class CreditActionRetiredError extends CreditError {
+  constructor(readonly action: string) {
+    super(`Credits pay for editing only; "${action}" is no longer charged`);
+  }
+}

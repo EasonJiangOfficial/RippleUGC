@@ -309,12 +309,9 @@ export function CreatorOnboardingRoadmapCard({
                     if (locked) return;
                     setOpenId(open ? null : step.id);
                   }}
-                  // ⛳ `min-h-14 py-3`, NOT `h-14` (2026-09-05). The owner
-                  // renamed one step to "How boosted versus normal UGC deals
-                  // and credits work"; at 390px a fixed-height row with a
-                  // truncating title rendered that as "How boosted versus
-                  // normal U…", which hides the half of the name that says
-                  // what the step is for. The row grows instead.
+                  // ⛳ `min-h-14 py-3`, NOT `h-14` (2026-09-05). At 390px a
+                  // fixed-height row truncates a long step title and hides the
+                  // half that says what the step is for. The row grows instead.
                   className="group flex min-h-14 w-full items-center gap-3 py-3 text-left"
                 >
                   {state === "done" ? (
@@ -407,9 +404,6 @@ export function CreatorOnboardingRoadmapCard({
                           status glyph. */}
                       <div className="space-y-3 pb-4 pl-7">
                         <p className="text-sm text-themed-muted">{step.description}</p>
-                        {step.id === "credits" && (
-                          <p className="text-sm text-themed-muted">Boosted posts go out from real phones, with gradual account warm-up before posting. Your content and audience response still determine reach.</p>
-                        )}
 
                         {/* ── THE JOIN STEP'S ARGUMENT, IN ITS OWN ROW ──────
                             Owner, 2026-09-05, on a /roadmap screenshot: *"There
