@@ -2,10 +2,11 @@
 
 import { notFound, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
-import { ChevronLeft, Instagram, Pencil, Plus, Youtube } from "lucide-react";
+import { AlertOctagon, CalendarClock, CheckCircle2, ChevronLeft, DollarSign, Instagram, Pencil, Plus, Youtube } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { DealSettingsCard } from "@/components/campaigns/DealSettingsCard";
 import { DealStatusControl } from "@/components/campaigns/DealStatusControl";
+import { SegmentedTabs } from "@/components/dashboard/RangeControls";
 import { FacebookIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   DEAL_PAY_TALL,
@@ -27,8 +28,9 @@ import {
  * `?edit=hashtags|target` — open the hashtags or posting-target editor.
  * `?brand=1`             — a brand-controlled deal (read-only pay, no Edit controls).
  * `?hashtags=empty`      — no default hashtags set.
- * `?page=1`              — frame the card the way the page does: platform cards
- *                          above (STAND-INS with the page's classes, the real
+ * `?page=1`              — frame the card the way the page does: the stat
+ *                          tiles (Earnings defaulting to This month) and platform
+ *                          cards above (STAND-INS with the page's classes, the real
  *                          grid is inline in app/campaigns/[id]/page.tsx) and
  *                          the Post Activity card below (also a stand-in), so
  *                          a capture shows the order and that nothing follows
@@ -93,6 +95,7 @@ function Inner() {
         </div>
       </div>
 
+      {framed && <StatsStandIn earning={earning} />}
       {framed && <AccountsStandIn />}
 
       <DealSettingsCard
@@ -140,6 +143,51 @@ function Inner() {
       />
 
       {framed && <ActivityStandIn />}
+    </div>
+  );
+}
+
+/** Stand-in for the page's inline stat tiles — same classes and the same
+ *  SegmentedTabs as app/campaigns/[id]/page.tsx, defaulting to "This month"
+ *  like the page's earningsScope. Fixture figures: this month $124.50 of the
+ *  $374.50 lifetime the breakdown's Total Earned shows. */
+function StatsStandIn({ earning }: { earning: boolean }) {
+  const [scope, setScope] = useState<"day" | "month" | "all">("month");
+  const earned = earning ? { day: 0, month: 124.5, all: 374.5 }[scope] : 0;
+  const tiles = [
+    { label: "Published", value: earning ? "12" : "0", icon: CheckCircle2 },
+    { label: "Scheduled", value: "3", icon: CalendarClock },
+    { label: "Failed", value: "0", icon: AlertOctagon },
+    { label: "Earnings", value: `$${earned.toFixed(2)}`, icon: DollarSign },
+  ];
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch" data-testid="stats-stand-in">
+      {tiles.map(({ label, value, icon: Icon }) => (
+        <Card key={label} className="flex items-start gap-3 p-4 min-w-0 h-full">
+          <div className="p-2 rounded-md bg-[var(--surface-secondary)] border border-themed shrink-0">
+            <Icon className="w-4 h-4 text-themed-muted" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs text-themed-dim truncate">{label}</p>
+            <p className="text-2xl font-bold text-themed truncate tabular-nums">{value}</p>
+            {label === "Earnings" && (
+              <SegmentedTabs
+                ariaLabel="Earnings range"
+                className="mt-2"
+                fill
+                size="xs"
+                value={scope}
+                onChange={setScope}
+                options={[
+                  { value: "day", label: "Today" },
+                  { value: "month", label: "This month" },
+                  { value: "all", label: "All time" },
+                ]}
+              />
+            )}
+          </div>
+        </Card>
+      ))}
     </div>
   );
 }

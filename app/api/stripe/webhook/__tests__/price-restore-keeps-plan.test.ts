@@ -106,7 +106,7 @@ describe("customer.subscription.updated after the price restore swap", () => {
     expect(res.status).toBe(200);
     expect(mockUserUpdate).toHaveBeenCalledTimes(1);
     expect(mockUserUpdate).toHaveBeenCalledWith({
-      where: { id: "user_1" },
+      where: { id: "user_1", plan: { not: "ADMIN" } },
       data: expect.objectContaining({
         plan: tier,
         stripePriceId: priceId,
@@ -133,7 +133,7 @@ describe("customer.subscription.updated after the price restore swap", () => {
     await POST(makeReq());
 
     expect(mockUserUpdate).toHaveBeenCalledWith({
-      where: { id: "user_1" },
+      where: { id: "user_1", plan: { not: "ADMIN" } },
       data: expect.objectContaining({ plan: "PRO", stripePriceId: "price_v2_pro_149" }),
     });
   });

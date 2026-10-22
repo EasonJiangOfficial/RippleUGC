@@ -53,12 +53,14 @@ export async function persistLitePlanChange(
   userId: string,
   data: Prisma.UserUpdateInput,
   completeCreatorTrial = false,
+  /** Optional stored-plan pin, as in persistCreatorTrialPlanChoice. */
+  plan?: Prisma.UserWhereUniqueInput["plan"],
 ): Promise<void> {
   await prisma.$transaction(async (tx) => {
     if (completeCreatorTrial) {
-      await persistCreatorTrialPlanChoiceInTx(tx, userId, data);
+      await persistCreatorTrialPlanChoiceInTx(tx, userId, data, plan);
     } else {
-      await tx.user.update({ where: { id: userId }, data });
+      await tx.user.update({ where: { id: userId, plan }, data });
     }
     await resetPlanCreditsForLiteInTx(tx, userId);
   }, CREDIT_TX_OPTIONS);

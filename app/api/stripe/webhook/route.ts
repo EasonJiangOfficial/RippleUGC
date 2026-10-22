@@ -251,6 +251,12 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   // $228/yr Pro price, which maps to PRO). The subscription fields below still
   // update; only `plan` stays. deactivatePro already skips ADMIN.
   const storedPlan = user.plan === "ADMIN" ? ("ADMIN" as const) : plan;
+  // The write pins the ADMIN state read above. An operator who grants or
+  // removes ADMIN between that read and this write makes the update miss
+  // (P2025); the handler throws, the event is retry-on-failure, and Stripe
+  // redelivers it against the fresh row.
+  const adminGuard =
+    user.plan === "ADMIN" ? ("ADMIN" as const) : { not: "ADMIN" as const };
 
   const planData = {
       plan: storedPlan,
@@ -301,11 +307,12 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
       user.id,
       planData,
       subscription.metadata?.[CREATOR_TRIAL_CHOICE_METADATA_KEY] === "1",
+      adminGuard,
     );
   } else if (subscription.metadata?.[CREATOR_TRIAL_CHOICE_METADATA_KEY] === "1") {
-    await persistCreatorTrialPlanChoice(user.id, planData);
+    await persistCreatorTrialPlanChoice(user.id, planData, adminGuard);
   } else {
-    await prisma.user.update({ where: { id: user.id }, data: planData });
+    await prisma.user.update({ where: { id: user.id, plan: adminGuard }, data: planData });
   }
 
   // ═══ HYPER CREDITS — GRANT ON THE DAY THEY PAY, NOT THE NEXT MORNING ════
@@ -440,7 +447,26 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
     },
   });
 
-  if (count === 0) {
+  // ADMIN keeps its plan (operator-granted) but not a dead subscription: the
+  // retained price amount would keep booking revenue for it in
+  // lib/admin/costs-per-user.ts. Same sub-id guard, plan left alone.
+  const adminCleared =
+    count === 0
+      ? (
+          await prisma.user.updateMany({
+            where: { id: users[0].id, stripeSubscriptionId: subscriptionId, plan: "ADMIN" },
+            data: {
+              stripeSubscriptionId: null,
+              stripePriceId: null,
+              stripePriceAmountCents: null,
+              stripePriceInterval: null,
+              planExpiresAt: null,
+            },
+          })
+        ).count
+      : 0;
+
+  if (count === 0 && adminCleared === 0) {
     // Either the canceled subscription is not the user's current one (a
     // different, still-active sub is live) or the user is already on a
     // non-sold plan (FREE/ADMIN). Both are no-ops. Do NOT read this as
@@ -449,7 +475,7 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
     console.warn(
       `[stripe/webhook] deactivatePro skipped — sub ${subscriptionId} is not the current subscription for customer ${customerId}, or the user is already on FREE/ADMIN`,
     );
-  } else {
+  } else if (count > 0) {
     notifyHeldCreditsOnUnmeteredPlan(users[0].id, "FREE", subscriptionId).catch(
       () => undefined,
     );

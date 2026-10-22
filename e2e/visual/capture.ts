@@ -90,6 +90,42 @@ async function pickDriveDealAndShowTikTok(page: Page) {
   await page.getByRole("heading", { name: "TikTok settings" }).first().scrollIntoViewIfNeeded();
 }
 
+/** The deal page's income outlook, fed by the REAL month function for a deal
+ *  like the owner's (created the 7th of this month, 5/day) at the harness
+ *  card's $25 base pay. The harness has no session, so /api/finances is
+ *  stubbed; without it the outlook renders its 401 error. */
+async function stubDealOutlook(page: Page): Promise<void> {
+  const now = new Date();
+  const period = {
+    start: new Date(now.getFullYear(), now.getMonth(), 1),
+    end: new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0, -1),
+  };
+  const maxPosts = maxPostsForMonth({
+    dailyVideos: 5,
+    period,
+    campaignCreatedAt: new Date(now.getFullYear(), now.getMonth(), 7, 15),
+  });
+  await page.route("**/api/finances**", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        projection: {
+          byCampaign: [
+            {
+              campaignId: "harness-deal",
+              maxPosts,
+              basePayPerPost: 25,
+              projected: projectedEarnings(25, maxPosts).toNumber(),
+            },
+          ],
+        },
+      }),
+    }),
+  );
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByText(`${maxPosts} posts max × $25.00`).waitFor();
+}
+
 const SURFACES: Surface[] = [
   // ═══ Deal page: the Boosted Facebook cross-post switch ═══════════════════
   // Four states of the real BoostedAccountCards Facebook card. ON is a saved
@@ -1235,9 +1271,12 @@ const SURFACES: Surface[] = [
   // (nothing follows the activity chart any more). The editors are opened by
   // clicking the real Edit controls, not by a fixture flag.
   {
+    // The stat tiles stand in above, Earnings on its default "This month",
+    // so the tile and the breakdown are seen side by side.
     slug: "deal-settings-card",
     path: "/review/harness/deal-revenue-gap?page=1&earnings=some",
     settleMs: 600,
+    action: (page) => stubDealOutlook(page),
   },
   {
     slug: "deal-settings-card-edit-hashtags",
@@ -3521,35 +3560,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/deal-revenue-gap?earnings=some",
     settleMs: 300,
     action: async (page) => {
-      const now = new Date();
-      const period = {
-        start: new Date(now.getFullYear(), now.getMonth(), 1),
-        end: new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0, -1),
-      };
-      const maxPosts = maxPostsForMonth({
-        dailyVideos: 5,
-        period,
-        campaignCreatedAt: new Date(now.getFullYear(), now.getMonth(), 7, 15),
-      });
-      await page.route("**/api/finances**", (route) =>
-        route.fulfill({
-          contentType: "application/json",
-          body: JSON.stringify({
-            projection: {
-              byCampaign: [
-                {
-                  campaignId: "harness-deal",
-                  maxPosts,
-                  basePayPerPost: 25,
-                  projected: projectedEarnings(25, maxPosts).toNumber(),
-                },
-              ],
-            },
-          }),
-        }),
-      );
-      await page.reload({ waitUntil: "networkidle" });
-      await page.getByText(`${maxPosts} posts max × $25.00`).waitFor();
+      await stubDealOutlook(page);
       await page.getByTestId("campaign-income-outlook").scrollIntoViewIfNeeded();
     },
   },

@@ -24,11 +24,13 @@ vi.mock("@/lib/stripe", async (importOriginal) => ({
 
 const mockUserFindMany = vi.fn();
 const mockUserUpdate = vi.fn();
+const mockUserUpdateMany = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
       findMany: (...a: unknown[]) => mockUserFindMany(...a),
       update: (...a: unknown[]) => mockUserUpdate(...a),
+      updateMany: (...a: unknown[]) => mockUserUpdateMany(...a),
     },
     stripeEvent: {
       upsert: vi.fn(async () => ({ id: "ledger_1", succeeded: false })),
@@ -92,7 +94,7 @@ describe("activatePro on a mapped Pro price", () => {
     expect(res.status).toBe(200);
     expect(mockUserUpdate).toHaveBeenCalledTimes(1);
     expect(mockUserUpdate).toHaveBeenCalledWith({
-      where: { id: "user_1" },
+      where: { id: "user_1", plan: "ADMIN" },
       data: expect.objectContaining({
         plan: "ADMIN",
         stripeSubscriptionId: "sub_admin",
@@ -112,8 +114,58 @@ describe("activatePro on a mapped Pro price", () => {
     await POST(makeReq());
 
     expect(mockUserUpdate).toHaveBeenCalledWith({
-      where: { id: "user_1" },
+      where: { id: "user_1", plan: { not: "ADMIN" } },
       data: expect.objectContaining({ plan: "PRO", stripePriceId: "price_pro_228" }),
     });
+  });
+
+  it("asks Stripe to redeliver when ADMIN was granted between the read and the write", async () => {
+    // Read as LITE; an operator grants ADMIN mid-flight, so the pinned write
+    // misses (Prisma P2025). It must not land PRO over the fresh ADMIN.
+    mockUserFindMany.mockResolvedValue([{ id: "user_1", plan: "LITE", v2LoyaltyClaimedAt: null }]);
+    mockUserUpdate.mockRejectedValue(
+      Object.assign(new Error("No record was found for an update."), { code: "P2025" }),
+    );
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(500);
+  });
+});
+
+describe("deactivatePro on an ADMIN", () => {
+  const deleted = { ...renewal, status: "canceled" };
+  beforeEach(() => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_deleted",
+      type: "customer.subscription.deleted",
+      data: { object: deleted },
+    });
+    mockSubRetrieve.mockResolvedValue(deleted);
+  });
+
+  it("keeps plan ADMIN and clears the dead subscription fields", async () => {
+    mockUserFindMany.mockResolvedValue([{ id: "user_1", plan: "ADMIN" }]);
+    mockUserUpdateMany
+      .mockResolvedValueOnce({ count: 0 }) // the sold-tier downgrade skips ADMIN
+      .mockResolvedValueOnce({ count: 1 });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    expect(mockUserUpdateMany).toHaveBeenLastCalledWith({
+      where: { id: "user_1", stripeSubscriptionId: "sub_admin", plan: "ADMIN" },
+      data: {
+        stripeSubscriptionId: null,
+        stripePriceId: null,
+        stripePriceAmountCents: null,
+        stripePriceInterval: null,
+        planExpiresAt: null,
+      },
+    });
+    for (const [arg] of mockUserUpdateMany.mock.calls) {
+      expect((arg as { data: { plan?: string } }).data.plan).not.toBe("ADMIN");
+    }
+    expect(mockNotifyHeld).not.toHaveBeenCalled();
   });
 });
