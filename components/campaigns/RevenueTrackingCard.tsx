@@ -1,13 +1,18 @@
 "use client";
 
 /**
- * RevenueTrackingCard — the UGC deal page's Revenue Tracking panel.
+ * RevenueTrackingSection — the UGC deal page's Revenue Tracking panel.
  *
  * Lifted out of app/campaigns/[id]/page.tsx unchanged in behaviour so the
  * no-database harness (/review/harness/deal-revenue-gap) can render the REAL
- * card and e2e/visual/tools/dealgap.mjs can MEASURE its dead space rather
+ * section and e2e/visual/tools/dealgap.mjs can MEASURE its dead space rather
  * than anyone eyeballing it. The page and the harness render this same file,
  * so a measured number is a number about the shipped layout.
+ *
+ * It carries no card chrome of its own: since 2026-10-21 it is the top
+ * section of DealSettingsCard (with the hashtags and posting target). The
+ * `revenue-tracking-card` test id stays on it because the e2e specs and the
+ * dealgap tool address the Revenue Tracking block by that name.
  *
  * Layout note (the thing being measured): heights are never equalised here —
  * the standing rule from components/settings/SettingsLayout.tsx — so instead
@@ -16,7 +21,6 @@
  */
 import type { ComponentProps } from "react";
 import { DollarSign, Pencil } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
 import { PayStructureForm } from "@/components/campaigns/PayStructureForm";
 import { CampaignIncomeOutlook } from "@/components/creator/CampaignIncomeOutlook";
 import { formatCompactCount } from "@/lib/format-views";
@@ -37,7 +41,7 @@ export interface RevenueTierSummary {
   cpmTotal: number;
 }
 
-export interface RevenueTrackingCardProps {
+export interface RevenueTrackingSectionProps {
   campaignId: string;
   /** Brand-sponsored deals cannot edit the pay structure here. */
   brandControlled: boolean;
@@ -59,7 +63,7 @@ export interface RevenueTrackingCardProps {
   retainerPerCycle: number;
 }
 
-export function RevenueTrackingCard({
+export function RevenueTrackingSection({
   campaignId,
   brandControlled,
   brandLabel,
@@ -77,9 +81,9 @@ export function RevenueTrackingCard({
   cpmViewUnitVal,
   grandTotal,
   retainerPerCycle,
-}: RevenueTrackingCardProps) {
+}: RevenueTrackingSectionProps) {
   return (
-    <Card className="p-5" data-testid="revenue-tracking-card">
+    <section data-testid="revenue-tracking-card">
       <div className="flex items-center justify-between mb-5">
         <div className="flex items-center gap-3">
           {/* Semantic success green, taken from --color-success (the token the
@@ -231,6 +235,6 @@ export function RevenueTrackingCard({
       {(!editingRevenue || brandControlled) && (
         <CampaignIncomeOutlook campaignId={campaignId} />
       )}
-    </Card>
+    </section>
   );
 }

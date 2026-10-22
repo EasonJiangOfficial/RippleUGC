@@ -2,9 +2,11 @@
 
 import { notFound, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
-import { ChevronLeft, Pencil } from "lucide-react";
-import { RevenueTrackingCard } from "@/components/campaigns/RevenueTrackingCard";
+import { ChevronLeft, Instagram, Pencil, Plus, Youtube } from "lucide-react";
+import { Card } from "@/components/shadcn/card";
+import { DealSettingsCard } from "@/components/campaigns/DealSettingsCard";
 import { DealStatusControl } from "@/components/campaigns/DealStatusControl";
+import { FacebookIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   DEAL_PAY_TALL,
   TIER_SUMMARY_EARNING,
@@ -12,8 +14,9 @@ import {
 } from "@/e2e/visual/fixtures/deal-revenue";
 
 /**
- * Visual-MEASUREMENT harness — the REAL Revenue Tracking card from the UGC
- * deal page, against fixtures instead of a database. `/campaigns/[id]` is
+ * Visual-MEASUREMENT harness — the REAL deal settings card (Revenue Tracking +
+ * Default Hashtags & @mentions + Posting Target) from the UGC deal page,
+ * against fixtures instead of a database. `/campaigns/[id]` is
  * behind auth and behind a database this checkout does not have, so the dead
  * space in the card could only ever be eyeballed; e2e/visual/tools/dealgap.mjs
  * drives this route and prints the largest empty rectangle as a number.
@@ -21,6 +24,15 @@ import {
  * `?mode=view|edit`     — pay form read-only (default) or in its tall edit state.
  * `?archived=1`          — the deal already deactivated (header control's other state).
  * `?earnings=empty|some` — the summary column with nothing earned (default) or with rows.
+ * `?edit=hashtags|target` — open the hashtags or posting-target editor.
+ * `?brand=1`             — a brand-controlled deal (read-only pay, no Edit controls).
+ * `?hashtags=empty`      — no default hashtags set.
+ * `?page=1`              — frame the card the way the page does: platform cards
+ *                          above (STAND-INS with the page's classes, the real
+ *                          grid is inline in app/campaigns/[id]/page.tsx) and
+ *                          the Post Activity card below (also a stand-in), so
+ *                          a capture shows the order and that nothing follows
+ *                          the activity chart any more.
  *
  * Gated out of production builds, like every other harness route here.
  */
@@ -40,6 +52,16 @@ function Inner() {
   const [editing, setEditing] = useState(raw("mode") === "edit");
   const earning = raw("earnings") === "some";
   const [archived, setArchived] = useState(raw("archived") === "1");
+  const brand = raw("brand") === "1";
+  const framed = raw("page") === "1";
+  const [hashtags, setHashtags] = useState<string | null>(
+    raw("hashtags") === "empty" ? null : "#skincare #summerglow #ugc @glowlab",
+  );
+  const [hashtagDraft, setHashtagDraft] = useState(hashtags ?? "");
+  const [editingHashtags, setEditingHashtags] = useState(raw("edit") === "hashtags");
+  const [dailyVideos, setDailyVideos] = useState(2);
+  const [targetDraft, setTargetDraft] = useState<number | string>(2);
+  const [editingTarget, setEditingTarget] = useState(raw("edit") === "target");
 
   return (
     <div className="mx-auto max-w-7xl space-y-8 p-6" data-testid="deal-page-harness">
@@ -71,25 +93,100 @@ function Inner() {
         </div>
       </div>
 
-      <RevenueTrackingCard
-        campaignId="harness-deal"
-        brandControlled={false}
-        brandLabel="brand"
-        editingRevenue={editing}
-        onStartEditing={() => setEditing(true)}
-        onCancelEditing={() => setEditing(false)}
-        savingRevenue={false}
-        onSubmit={() => {}}
-        payFormKey={editing ? "edit" : "view"}
-        payFormInitial={DEAL_PAY_TALL}
-        videoCount={earning ? 12 : 0}
-        tierSummary={earning ? TIER_SUMMARY_EARNING : TIER_SUMMARY_EMPTY}
-        payPerVideo={25}
-        cpmRateVal={2}
-        cpmViewUnitVal={1000}
-        grandTotal={earning ? 374.5 : 0}
-        retainerPerCycle={200}
+      {framed && <AccountsStandIn />}
+
+      <DealSettingsCard
+        revenue={{
+          campaignId: "harness-deal",
+          brandControlled: brand,
+          brandLabel: "Glow Lab",
+          editingRevenue: editing,
+          onStartEditing: () => setEditing(true),
+          onCancelEditing: () => setEditing(false),
+          savingRevenue: false,
+          onSubmit: () => {},
+          payFormKey: editing ? "edit" : "view",
+          payFormInitial: DEAL_PAY_TALL,
+          videoCount: earning ? 12 : 0,
+          tierSummary: earning ? TIER_SUMMARY_EARNING : TIER_SUMMARY_EMPTY,
+          payPerVideo: 25,
+          cpmRateVal: 2,
+          cpmViewUnitVal: 1000,
+          grandTotal: earning ? 374.5 : 0,
+          retainerPerCycle: 200,
+        }}
+        hashtags={{
+          value: hashtags,
+          readOnly: brand,
+          editing: editingHashtags,
+          saving: false,
+          draft: hashtagDraft,
+          onDraftChange: setHashtagDraft,
+          onStartEditing: () => { setHashtagDraft(hashtags ?? ""); setEditingHashtags(true); },
+          onCancel: () => setEditingHashtags(false),
+          onSave: () => { setHashtags(hashtagDraft.trim() || null); setEditingHashtags(false); },
+        }}
+        postingTarget={{
+          dailyVideos,
+          readOnly: brand,
+          editing: editingTarget,
+          saving: false,
+          draft: targetDraft,
+          onDraftChange: setTargetDraft,
+          onStartEditing: () => { setTargetDraft(dailyVideos); setEditingTarget(true); },
+          onCancel: () => setEditingTarget(false),
+          onSave: () => { setDailyVideos(Number(targetDraft) || 1); setEditingTarget(false); },
+        }}
       />
+
+      {framed && <ActivityStandIn />}
     </div>
+  );
+}
+
+/** Stand-in for the page's inline platform grid — same classes as
+ *  app/campaigns/[id]/page.tsx (data-tutorial="campaign-accounts"), empty state. */
+function AccountsStandIn() {
+  const platforms = [
+    { name: "Instagram", icon: <Instagram className="w-4 h-4 text-[var(--color-instagram)]" /> },
+    { name: "TikTok", icon: <TikTokIcon className="w-4 h-4 text-[var(--color-tiktok)]" /> },
+    { name: "YouTube", icon: <Youtube className="w-4 h-4 text-[var(--chart-youtube)]" /> },
+    { name: "Facebook", icon: <FacebookIcon className="w-4 h-4 text-[var(--chart-facebook)]" /> },
+  ];
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
+      {platforms.map((p) => (
+        <Card key={p.name} className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-md bg-[var(--surface-hover)] border border-themed">{p.icon}</div>
+              <h3 className="text-[15px] font-medium tracking-[-0.011em] text-themed">{p.name}</h3>
+            </div>
+            <span className="flex items-center gap-1.5 text-xs text-themed-muted border border-themed rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </span>
+          </div>
+          <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+            <p className="text-sm text-themed-dim">No {p.name} accounts linked</p>
+            <span className="mt-2 inline-block text-xs text-[var(--link)]">Connect {p.name} →</span>
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+/** Stand-in for the page's Post Activity card — the section the old Revenue
+ *  Tracking card used to follow. Nothing renders after it here any more. */
+function ActivityStandIn() {
+  return (
+    <Card className="p-5 space-y-5" data-testid="activity-stand-in">
+      <div>
+        <h2 className="text-base font-semibold text-themed">Post Activity</h2>
+        <p className="text-xs text-themed-dim mt-0.5">Schedule posts to see real data</p>
+      </div>
+      <div className="h-52 rounded-xl border border-dashed border-themed" />
+    </Card>
   );
 }
