@@ -67,7 +67,7 @@ describe("buildDriveTargetSeeds", () => {
   it("seeds Snapchat with no settings on a Boosted folder and refuses it on a normal one", () => {
     const snap = [{ id: "sc", platform: "SNAPCHAT", username: "kenthustles" }];
     expect(buildDriveTargetSeeds({ ...folder, premiumRail: true }, snap, "SCHEDULED", "Title", "test")).toEqual([{ connectedAccountId: "sc", status: "SCHEDULED" }]);
-    expect(() => buildDriveTargetSeeds({ ...folder, premiumRail: false }, snap, "SCHEDULED", "Title", "test")).toThrow(/Snapchat posts only through Boosted posting/);
+    expect(() => buildDriveTargetSeeds({ ...folder, premiumRail: false }, snap, "SCHEDULED", "Title", "test")).toThrow(/Boosted posting has ended, and Snapchat only posted through it/);
   });
 
   it.each([null, false, undefined])("never infers consent from native defaults (%s)", consent => {

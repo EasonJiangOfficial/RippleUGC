@@ -106,14 +106,15 @@ describe("LITE never reaches a credit check (spec Q8)", () => {
     expect(allotment).not.toBe(0);
   });
 
-  it("PRO and MAX ARE metered, at the owner's 2026-08-08 numbers", () => {
+  it("PRO and MAX ARE metered, at the owner's 2026-10-21 numbers", () => {
     // ⬅️ Q7's 100/500 were RE-DERIVED to 90/190 by the pricing ladder — see the
     // arithmetic on MONTHLY_CREDIT_ALLOTMENT (lib/credits/plans.ts) and the
     // ratchet in lib/__tests__/plan-pro-max-feature-parity.test.ts.
     expect(isCreditMeteredPlan("PRO")).toBe(true);
     expect(isCreditMeteredPlan("MAX")).toBe(true);
-    expect(monthlyCreditAllotment("PRO")).toBe(90);
-    expect(monthlyCreditAllotment("MAX")).toBe(190);
+    // ⬅️ 90/190 until 2026-10-21; owner: "Pro 56 / Max 80" (editing only).
+    expect(monthlyCreditAllotment("PRO")).toBe(56);
+    expect(monthlyCreditAllotment("MAX")).toBe(80);
   });
 
   it("every non-metered tier resolves to null, not 0", () => {

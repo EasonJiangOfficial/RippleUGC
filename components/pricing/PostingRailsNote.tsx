@@ -1,5 +1,7 @@
 "use client";
 
+import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
+
 /**
  * The one-sentence posting note under a price.
  *
@@ -7,8 +9,8 @@
  * 2026-10-21: *"boosted posting no longer exists"*). There is one way to post
  * now, and it is free on every plan; credits are for editing only.
  */
-export const DECIDE_POSTING_OPTIONS_SUMMARY =
-  "Posting is free on every plan. Credits are only for editing.";
+// ONE sentence, ONE source: the same string every pricing surface states.
+export const DECIDE_POSTING_OPTIONS_SUMMARY = PLAN_RAILS_SUMMARY;
 
 /** The posting sentence, as a paragraph. */
 export function PostingRailsNote({

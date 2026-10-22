@@ -27,27 +27,19 @@ import {
 import { priceCredits } from "@/lib/credits/rates";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 
+// SPEC CHANGE 2026-10-21. Owner: "disable the credits system except for
+// editing" — posting (the old PREMIUM_POST per platform) costs nothing, so a
+// video's whole credit price is its one edit.
 describe("the per-video prices come from the ledger's own rate table", () => {
-  it("a boosted-only video is one PREMIUM_POST per platform, and nothing else", () => {
+  it("posting a video costs nothing, on any platform count", () => {
     for (let p = 1; p <= MAX_PLATFORMS_PER_POST; p++) {
-      expect(creditsPerBoostedVideo(p)).toBe(priceCredits("PREMIUM_POST", p));
+      expect(creditsPerBoostedVideo(p)).toBe(0);
     }
   });
 
-  it("a full video adds ONE edit, never one per platform", () => {
+  it("a full video is ONE edit, never one per platform", () => {
     for (let p = 1; p <= MAX_PLATFORMS_PER_POST; p++) {
-      expect(creditsPerFullVideo(p)).toBe(
-        priceCredits("EDIT") + priceCredits("PREMIUM_POST", p),
-      );
-      // The failure this pins: EDIT multiplied by fan-out. At 3 platforms that
-      // would be 12 + 1.5 rather than 4 + 1.5. ⚠️ ONLY ABOVE ONE PLATFORM —
-      // at p = 1 the two expressions are the same number by definition, so
-      // asserting a strict inequality there would be asserting nothing.
-      if (p > 1) {
-        expect(creditsPerFullVideo(p)).toBeLessThan(
-          priceCredits("EDIT") * p + priceCredits("PREMIUM_POST", p),
-        );
-      }
+      expect(creditsPerFullVideo(p)).toBe(priceCredits("EDIT"));
     }
   });
 
@@ -111,9 +103,8 @@ describe("a plan's allotment, said in videos", () => {
       expect(b.fullVideos).toBe(
         Math.floor(b.credits / creditsPerFullVideo(b.platforms)),
       );
-      expect(b.boostOnlyVideos).toBe(
-        Math.floor(b.credits / creditsPerBoostedVideo(b.platforms)),
-      );
+      // No boost-only video exists to buy any more (2026-10-21).
+      expect(b.boostOnlyVideos).toBe(0);
     },
   );
 
@@ -130,18 +121,13 @@ describe("a plan's allotment, said in videos", () => {
     },
   );
 
-  it("editing is the expensive half, so boost-only always buys more videos", () => {
-    for (const plan of CREDIT_METERED_PLANS) {
-      const b = creditBreakdown(plan);
-      expect(b.boostOnlyVideos).toBeGreaterThan(b.fullVideos);
-    }
-  });
-
-  it("MAX buys more of both than PRO, because it is the bigger allotment", () => {
+  it("MAX buys more edited videos than PRO, because it is the bigger allotment", () => {
     const pro = creditBreakdown("PRO");
     const max = creditBreakdown("MAX");
+    // 56 / 4 = 14 edits on PRO, 80 / 4 = 20 on MAX (owner, 2026-10-21).
+    expect(pro.fullVideos).toBe(14);
+    expect(max.fullVideos).toBe(20);
     expect(max.fullVideos).toBeGreaterThan(pro.fullVideos);
-    expect(max.boostOnlyVideos).toBeGreaterThan(pro.boostOnlyVideos);
   });
 
   it.each(CREDIT_METERED_PLANS)(

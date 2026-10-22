@@ -327,11 +327,14 @@ it("shows Benson's existing booking URL on accounts without a duplicate Start ac
   const user = userEvent.setup();
   const roadmap = sequence({ currentIndex: 0, selfServe: true });
   roadmap.partnerCallBookingUrl = "https://example.com/existing-booking";
-  roadmap.steps[0] = { ...roadmap.steps[0], id: "credits", title: "Boosted UGC deals and credits" };
+  roadmap.steps[0] = { ...roadmap.steps[0], id: "credits", title: "See how credits work" };
   roadmap.nextStep = roadmap.steps[0];
   mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
   render(<CreatorOnboardingRoadmapCard alwaysShow />);
-  expect(await screen.findByText(/Boosted posts go out from real phones/)).toHaveTextContent("Your content and audience response still determine reach.");
+  // ⬅️ 2026-10-21: the credits step lost its boosted lesson with boosted
+  // posting (owner: "boosted posting no longer exists").
+  expect(await screen.findByTestId("onboarding-step-credits")).toBeTruthy();
+  expect(screen.queryByText(/Boosted posts go out from real phones/)).toBeNull();
   expect(within(screen.getByTestId("onboarding-step-credits")).queryByRole("link", { name: "Book a call with Benson" })).toBeNull();
   expect(screen.getByTestId("onboarding-step-check-credits")).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "Connect your accounts" }));

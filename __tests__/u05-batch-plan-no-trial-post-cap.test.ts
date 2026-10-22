@@ -38,6 +38,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { PLAN_LIMITS } from "@/lib/plan-features";
 import type { FakeBatchOperationDelegate } from "@/lib/idempotency/__tests__/fake-batch-operation";
 
 const store = vi.hoisted(() => ({
@@ -202,9 +203,19 @@ function planReq(body: Record<string, unknown>) {
   });
 }
 
-/** 50 items, every one carrying an already-uploaded video. */
+/**
+ * A full day of items, every one carrying an already-uploaded video.
+ *
+ * ⬅️ WAS 50 until 2026-10-21. Fifty was picked to dwarf the old five-post
+ * trial budget while staying under MAX's 100-a-day cap (a trialing creator
+ * resolves to MAX). The pre-V2 caps are back (owner: "Old plans exactly"), so
+ * MAX is 40 a day and fifty now trips the DAY cap — a different rule from the
+ * one this file pins. The batch is the day cap itself: still eight times the
+ * old trial budget, and read from the table rather than typed.
+ */
+const BATCH = PLAN_LIMITS.max.postsPerDay;
 const fiftyVideoedItems = () =>
-  Array.from({ length: 50 }, (_, i) => ({
+  Array.from({ length: BATCH }, (_, i) => ({
     ref: `r${i}`,
     videoId: `vid-${i}`,
     scheduledAt: soon(),
@@ -230,7 +241,7 @@ describe("POST /api/posts/batch-plan — no trial post cap", () => {
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
     expect(res.status).toBe(200);
-    expect(store.rows).toHaveLength(50);
+    expect(store.rows).toHaveLength(BATCH);
   });
 
   /**
@@ -247,23 +258,23 @@ describe("POST /api/posts/batch-plan — no trial post cap", () => {
    * re-added anywhere on this path would have to reintroduce that field or a
    * 403/409, and both are pinned against below.
    */
-  it("at 4/5 used, a 50-item batch is planned WHOLE, with no shortfall", async () => {
+  it("at 4/5 used, a full day's batch is planned WHOLE, with no shortfall", async () => {
     store.trialPostsPublished = 4;
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
     expect(res.status).toBe(200);
-    expect(store.rows).toHaveLength(50);
+    expect(store.rows).toHaveLength(BATCH);
     expect((await res.json()).shortfallPosts).toBeUndefined();
   });
 
-  it("at a fresh trial, a 50-item batch is planned WHOLE", async () => {
+  it("at a fresh trial, a full day's batch is planned WHOLE", async () => {
     store.trialPostsPublished = 0;
 
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
     expect(res.status).toBe(200);
-    expect(store.rows).toHaveLength(50);
+    expect(store.rows).toHaveLength(BATCH);
   });
 
   it("already-planned replays are still not double-minted", async () => {
@@ -287,8 +298,8 @@ describe("POST /api/posts/batch-plan — no trial post cap", () => {
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
     expect(res.status).toBe(200);
-    // 50 staged, 2 already committed => 48 new rows.
-    expect(store.rows).toHaveLength(48);
+    // BATCH staged, 2 already committed => BATCH - 2 new rows.
+    expect(store.rows).toHaveLength(BATCH - 2);
   });
 
   it("a QUEUED post does not block the batch either — 3 published + 2 scheduled", async () => {
@@ -300,7 +311,7 @@ describe("POST /api/posts/batch-plan — no trial post cap", () => {
     const res = await route.POST(planReq({ items: fiftyVideoedItems() }));
 
     expect(res.status).toBe(200);
-    expect(store.rows).toHaveLength(50);
+    expect(store.rows).toHaveLength(BATCH);
   });
 
   it("⛳ a LAPSED trial is REFUSED 403 — the gap this file filed is closed", async () => {

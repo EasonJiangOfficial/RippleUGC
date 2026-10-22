@@ -125,12 +125,13 @@ function creditsCell(tier: "LITE" | "PRO" | "MAX"): string | boolean {
  * The UGC deal wizard renders it to a creator outside the credit system (LITE),
  * who must never be shown credit copy.
  */
-export const PLAN_RAILS_SUMMARY_NO_CREDITS =
-  "Auto-posting to your own accounts is included on every plan and never " +
-  "costs credits. It does not warm an account up, so connect accounts that " +
-  "are already warmed up.";
+export const PLAN_RAILS_SUMMARY_NO_CREDITS = "Posting is free on every plan.";
 
-/** The full sentence: posting is free, credits are for editing only. */
+/**
+ * The full sentence: posting is free, credits are for editing only. The
+ * landing catalogue (`plan.railsSummary`, all five locales) carries this exact
+ * English string — lib/i18n/__tests__/landing-pricing-copy-matches-source.test.ts.
+ */
 export const PLAN_RAILS_SUMMARY = `${PLAN_RAILS_SUMMARY_NO_CREDITS} Credits are only for editing.`;
 
 /** Hover copy on the `i` next to the posts-per-day row. */

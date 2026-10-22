@@ -310,7 +310,7 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
   });
 
-  it("⬅️ RE-INVERTED 2026-09-02 — LITE and PRO CAN be over cap again; MAX still cannot", () => {
+  it("⬅️ RE-INVERTED 2026-09-02, RESTORED 2026-10-21 — LITE, PRO and MAX can all be over cap; only ADMIN cannot", () => {
     // This assertion was added on 2026-08-08 in the opposite form ("A SOLD TIER
     // CAN NEVER BE OVER CAP"), with the warning that if a sold tier ever
     // regained a finite cap, "a downgrade starts silently archiving live
@@ -321,10 +321,12 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
     // chooser, where THEY pick what to keep; the rest are soft-archived with
     // every post and video intact and auto-restored on upgrade.
     return (async () => {
-      // LITE holds 50 and is capped at 3; PRO holds 50 and is capped at 5.
+      // SPEC CHANGE 2026-10-21 (owner: "Old plans exactly"): the pre-V2 caps
+      // are back — PRO 3, MAX 10. LITE keeps 3 for its existing subscribers.
       for (const [user, cap] of [
         [LITE_USER, 3],
-        [PRO_USER, 5],
+        [PRO_USER, 3],
+        [MAX_USER, 10],
       ] as const) {
         const d = makeDb();
         d.user.findUnique.mockResolvedValue(user);
@@ -344,9 +346,9 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
         }
       }
 
-      // MAX is untouched — the owner did not ask, so 50 deals stay live.
+      // A full admin is the only uncapped account left (campaignCapFor rule).
       const d = makeDb();
-      d.user.findUnique.mockResolvedValue(MAX_USER);
+      d.user.findUnique.mockResolvedValue({ ...MAX_USER, adminRole: "ADMIN" });
       d.campaign.count.mockResolvedValue(50);
       const status = await getReconcileStatus("u1", asDb(d));
       expect(status!.campaignLimit).toBe(Infinity);
@@ -546,7 +548,9 @@ describe("restoreCampaignsOnUpgrade — re-upgrade auto-restore", () => {
     // the unlimited tier that exercises this branch. It is the happy ending of
     // the whole feature: a creator who had to archive deals on a downgrade gets
     // ALL of them back on upgrading to MAX, not "up to 3".
-    db.user.findUnique.mockResolvedValue(MAX_USER);
+    // ⬅️ RE-POINTED MAX → full ADMIN on 2026-10-21: MAX is capped at 10 again,
+    // so a full admin is the only unlimited account that exercises this branch.
+    db.user.findUnique.mockResolvedValue({ ...MAX_USER, adminRole: "ADMIN" });
     db.campaign.count.mockResolvedValue(40);
     db.campaign.findMany.mockResolvedValue([{ id: "a" }, { id: "b" }, { id: "c" }]);
     db.campaign.updateMany.mockResolvedValue({ count: 3 });
@@ -612,7 +616,10 @@ describe("restoreCampaignsOnUpgrade — concurrency never over-restores", () => 
     userId: string;
   }
 
-  function makeTxDb(initial: Row[], plan: { plan: string; trialEndsAt: null }) {
+  function makeTxDb(
+    initial: Row[],
+    plan: { plan: string; trialEndsAt: null; adminRole?: string },
+  ) {
     // Shared mutable store — every tx operates on the SAME array.
     const store: Row[] = initial.map((r) => ({ ...r }));
 
@@ -739,8 +746,10 @@ describe("restoreCampaignsOnUpgrade — concurrency never over-restores", () => 
         userId: "u1",
       })),
     ];
+    // ⬅️ 2026-10-21: MAX is capped at 10 again; a full admin is unlimited.
     const { client, activeCount } = makeTxDb(initial, {
       plan: "MAX",
+      adminRole: "ADMIN",
       trialEndsAt: null,
     });
     const db = asDb(client as unknown as MockDb);

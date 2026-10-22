@@ -207,12 +207,14 @@ describe("the plan ceilings", () => {
     expect(PLAN_AUTOMATED_LEGS.max).toEqual(AUTOMATED_LEGS);
   });
 
-  it("publishes $500 / $5,250 / $5,825 — recomputed, not the old figures", () => {
+  it("publishes $500 / $750 / $5,825 — recomputed, not the old figures", () => {
     // The OLD published headlines were $500 / $1,500 / $5,000, from a model
     // with 15 min saved a video, 54 min to make one and $20 a video. All three
     // constants changed; two of these three numbers therefore had to move.
     expect(computePlanCeiling("lite").monthlyEarnings).toBe(500);
-    expect(computePlanCeiling("pro").monthlyEarnings).toBe(5_250);
+    // ⬅️ $5,250 until 2026-10-21. PRO's restored cap is 10 a day, so the 9 a
+    // day it is modelled at leaves 1 a day of posting headroom: $750.
+    expect(computePlanCeiling("pro").monthlyEarnings).toBe(750);
     expect(computePlanCeiling("max").monthlyEarnings).toBe(5_825);
     expect(computePlanCeiling("pro").monthlyEarnings).not.toBe(1_500);
     expect(computePlanCeiling("max").monthlyEarnings).not.toBe(5_000);
@@ -621,9 +623,12 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
      * still bites — a busier day — so this stays a test of the ceiling and not
      * of one answer set.
      */
+    // ⬅️ 2026-10-21: MAX's restored cap is 40 a day, so it bites on this set
+    // too (the uncapped day is far past 40).
     const maxDay = computePlanVideoDay(heavy, "max", paid);
-    expect(maxDay.cappedByPlan).toBe(false);
-    expect(maxDay.videosPerDay).toBe(
+    expect(maxDay.cappedByPlan).toBe(true);
+    expect(maxDay.videosPerDay).toBe(PLAN_LIMITS.max.postsPerDay);
+    expect(maxDay.uncappedVideosPerDay).toBe(
       Math.floor(
         (heavy.videosPerDay * 20) /
           (even.minutesPerLeg.film +
@@ -696,7 +701,7 @@ describe("deal-scaled income — pay × videos per deal × future deals", () => 
   /**
    * Owner, 2026-09-19: the potential money figure is
    * `amount made per vid × vids per deal × potential future deals`.
-   * Pro is 5 deals; Max is the 10-deal illustration. They must never print
+   * Pro is 3 deals (5 until 2026-10-21); Max is the 10-deal illustration. They must never print
    * the same income or the same videos pumped out.
    */
   const pay = 25;
@@ -707,7 +712,10 @@ describe("deal-scaled income — pay × videos per deal × future deals", () => 
     expect(videosPerDealPerDay(videosPerDay, deals)).toBe(2);
     expect(potentialDealsForPlan("pro", deals)).toBe(PLAN_LIMITS.pro.campaigns);
     expect(potentialDealsForPlan("max", deals)).toBe(MODELLED_BRANDS.max);
-    expect(dealScaledVideosPerDay(videosPerDay, deals, "pro")).toBe(10);
+    // ⬅️ 10 at PRO's old 5 deals; 2 × 3 deals since 2026-10-21.
+    expect(dealScaledVideosPerDay(videosPerDay, deals, "pro")).toBe(
+      2 * PLAN_LIMITS.pro.campaigns,
+    );
     expect(dealScaledVideosPerDay(videosPerDay, deals, "max")).toBe(20);
     expect(dealScaledMonthlyIncome(pay, videosPerDay, deals, "pro")).toBe(
       pay * 2 * PLAN_LIMITS.pro.campaigns * DAYS_PER_MONTH,

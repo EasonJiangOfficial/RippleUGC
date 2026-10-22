@@ -426,61 +426,12 @@ describe("usage — REPORTING, never a gate", () => {
   });
 });
 
-describe("⛳ THE LADDER'S ARITHMETIC — bundled campaigns are cost, not decoration", () => {
-  it("the included campaigns are what the plan price carries before a credit is spent", () => {
-    // This is the subtraction that appears FIRST in the margin derivation on
-    // MONTHLY_CREDIT_ALLOTMENT (lib/credits/plans.ts). Encoded here so the
-    // inclusion count and the arithmetic can never drift apart.
-    const bundled = (tier: "PRO" | "MAX") =>
-      (INCLUDED_BOOSTED_CAMPAIGNS[tier] * BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH) / 100;
-    // ⛔ THE **INCLUSION** IS THE BUNDLE, NEVER THE CEILING. Owner,
-    // 2026-08-31: *"no for pro it's 1 boosted campaign included, with a
-    // ceiling of 3"*. Pro's 2nd and 3rd deals are SOLD at 30 credits ($30)
-    // against $25 of partner cost, so they are revenue and must not appear
-    // here as cost.
-    expect(bundled("PRO")).toBe(25);
-    // ⛳ MAX IS 3 x $25 = $75, NOT `Infinity`. Before 2026-08-31 MAX's
-    // inclusion WAS `Infinity`, so this line read `Infinity` and the floor
-    // below was `-Infinity`: a tier whose bundled cost had no upper bound.
-    expect(bundled("MAX")).toBe(75);
-
-    // Worst case: every credit spent on editing at $0.875 (4 credits buys an
-    // edit that pays a human $3.50).
-    const editCostPerCredit = 350 / (priceCredits("EDIT") * CREDIT_CENTS);
-    const floor = (tier: "pro" | "max", TIER: "PRO" | "MAX") =>
-      MONTHLY_LIST_PRICE[tier] -
-      bundled(TIER) -
-      MONTHLY_CREDIT_ALLOTMENT[TIER] * editCostPerCredit;
-
-    // ⛳ $149 − $25 of bundled partner cost − $78.75 of editor pay (90 credits,
-    // all spent on edits at $0.875/credit) = $45.25/month, a 30% floor. A
-    // revision that bundled all THREE put this at −$4.75, i.e. a LOSS on every
-    // Pro subscriber; the number is pinned here so that cannot happen quietly.
-    expect(floor("pro", "PRO")).toBe(45.25);
-    expect(Math.round((floor("pro", "PRO") / MONTHLY_LIST_PRICE.pro) * 100)).toBe(30);
-
-    // ⛳ $349 − $75 of bundled partner cost (3 x $25) − $166.25 of editor pay
-    // (190 credits, all spent on edits at $0.875/credit) = $107.75/month, a
-    // 31% floor — BETTER than Pro's 30%, which is the shape a top tier should
-    // have. A revision that made MAX's inclusion unlimited put this at
-    // −Infinity: unbounded cost against a fixed price.
-    //
-    // ⛳ AND EVERY DEAL PAST THE 3rd IMPROVES IT. Those are sold at 30 credits
-    // ($30) against $25 of partner cost, so growth past the inclusion is
-    // margin, not leak. That is what makes "no cap" affordable.
-    expect(floor("max", "MAX")).toBe(107.75);
-    expect(Math.round((floor("max", "MAX") / MONTHLY_LIST_PRICE.max) * 100)).toBe(31);
-  });
-
-  it("un-bundling PRO's one included campaign would move its floor by ~17 points", () => {
-    // Stated as arithmetic rather than prose so "just make it an add-on" is a
-    // decision somebody has to argue with a number, in either direction.
-    // ONE bundled campaign, so the swing is 1 × $25.
-    const withBundle = 45.25;
-    const withoutBundle = withBundle + 25;
-    expect(Math.round((withoutBundle / MONTHLY_LIST_PRICE.pro) * 100)).toBe(47);
-  });
-});
+// ⬅️ "THE LADDER'S ARITHMETIC — bundled campaigns are cost" stood here. It
+// subtracted the bundled boosted campaigns from the $149 / $349 V2 prices.
+// Retired 2026-10-21 with boosted deals (owner: "boosted campaigns no longer
+// exist") and the return to $69 / $99: nothing is bundled any more, and the
+// plan floor (price − editor pay, ~29% on both tiers) is pinned in
+// lib/editor/__tests__/pay-rate.test.ts.
 
 
 // ══════════════════════════════════════════════════════════════════════════

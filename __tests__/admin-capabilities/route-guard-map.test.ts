@@ -26,7 +26,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { ADMIN_GRANTS } from "@/lib/admin/surfaces";
+import { ADMIN_GRANTS, RETIRED_ADMIN_SURFACES } from "@/lib/admin/surfaces";
 
 const ROOT = process.cwd();
 
@@ -66,8 +66,8 @@ const ROUTE_GRANTS: Record<string, string[]> = {
   "app/api/admin/users/route.ts": ["manage.destructive"],
   "app/api/admin/brands/route.ts": ["manage.destructive"],
   "app/api/admin/credits/[userId]/route.ts": ["manage.credits"],
-  // Returns one Boosted post's Snapchat share (limited reach): a money action.
-  "app/api/admin/posts/[id]/snapchat-refund/route.ts": ["manage.credits"],
+  // Was the Boosted Snapchat refund. Retired 2026-10-21: answers 410 to everyone.
+  "app/api/admin/posts/[id]/snapchat-refund/route.ts": [] /* 410 BOOSTED_RETIRED stub (2026-10-21): no grant, no data */,
   // One read route, two views: creator money requires the credit grant;
   // editor work/pay requires the editor page grant.
   "app/api/admin/people/[userId]/route.ts": ["manage.credits", "page:editors"],
@@ -89,16 +89,17 @@ const ROUTE_GRANTS: Record<string, string[]> = {
   "app/api/admin/niches/route.ts": ["page:campaigns", "page:inspiration-content"],
 
   // ── boosted accounts ─────────────────────────────────────────────────────
-  "app/api/admin/campaigns/boosted/route.ts": ["page:boosted-accounts"],
+  // ⛔ Retired 2026-10-21 with boosted posting: these answer 410 to everyone.
+  "app/api/admin/campaigns/boosted/route.ts": [] /* 410 BOOSTED_RETIRED stub (2026-10-21): no grant, no data */,
   "app/api/admin/campaigns/[id]/connected-accounts/route.ts": [
     "boosted-accounts.attach",
   ],
-  "app/api/admin/campaigns/[id]/swello-mapping/route.ts": ["boosted-accounts.attach"],
-  "app/api/campaigns/[id]/boost/route.ts": ["boosted-accounts.unboost"],
+  "app/api/admin/campaigns/[id]/swello-mapping/route.ts": [] /* 410 BOOSTED_RETIRED stub (2026-10-21): no grant, no data */,
+  "app/api/campaigns/[id]/boost/route.ts": [] /* 410 BOOSTED_RETIRED stub (2026-10-21): no grant, no data */,
 
   // ── partner calls ────────────────────────────────────────────────────────
-  "app/api/admin/partner-calls/route.ts": ["page:partner-calls"],
-  "app/api/creator/partner-call/route.ts": ["page:partner-calls"],
+  "app/api/admin/partner-calls/route.ts": [] /* 410 BOOSTED_RETIRED stub (2026-10-21): no grant, no data */,
+  "app/api/creator/partner-call/route.ts": [] /* 410 BOOSTED_RETIRED stub (2026-10-21): no grant, no data */,
 
   // ── settings ─────────────────────────────────────────────────────────────
   // Reaching the route is any-of; WHICH FIELDS you may write is decided per key
@@ -361,7 +362,14 @@ describe("no grant is a lie — something enforces every one of them", () => {
     const haystack = enforcers
       .map((f) => fs.readFileSync(path.join(ROOT, f), "utf8"))
       .join("\n");
-    for (const g of ADMIN_GRANTS) {
+    // A grant of a RETIRED surface (boosted accounts, partner calls —
+    // 2026-10-21) stays a valid string for stored rows, but its routes are 410
+    // stubs, so nothing is expected to enforce it any more.
+    const retired = (g: string) =>
+      [...RETIRED_ADMIN_SURFACES].some(
+        (id) => g === `page:${id}` || g.startsWith(`${id}.`),
+      );
+    for (const g of ADMIN_GRANTS.filter((x) => !retired(x))) {
       expect(haystack.includes(`"${g}"`), `nothing enforces ${g}`).toBe(true);
     }
   });

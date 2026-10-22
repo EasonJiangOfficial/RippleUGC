@@ -350,6 +350,14 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
     expect(PLAN_CARD_TAGLINES.pro.toLowerCase()).toContain("inspiration");
   });
 
+  it("no tagline restates a figure — the card's rows are its one home (owner, 2026-10-20)", () => {
+    // Max's tagline read "10 UGC Deals, 40 posts a day, …" directly above
+    // rows saying "UGC Deals: 10" and "Posts per day: 40".
+    for (const [tier, tagline] of Object.entries(PLAN_CARD_TAGLINES)) {
+      expect(tagline, tier).not.toMatch(/\d/);
+    }
+  });
+
   it("the research agent row is MAX-only, and no card claims it below MAX", () => {
     // ⬅️ NEW 2026-08-31, and it is the drift guard for the whole ruling. Owner,
     // verbatim: *"Allow the new pro plan to have the inspiration page but don't

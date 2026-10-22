@@ -67,6 +67,9 @@ describe("POST /retry-target on a post the posting partner owns", () => {
     expect(body.code).toBe("POST_TRANSPORT_OWNED");
     expect(body.error).toBe(TRANSPORT_OWNED_RETRY_COPY);
     expect(body.error).toMatch(/can't be retried from here/i);
+    // 2026-10-21: no "pick a new time" — there is no boosted posting to send it to.
+    expect(body.error).toMatch(/^Boosted posting has ended/);
+    expect(body.error).not.toMatch(/pick a new time/i);
     expect(body.error).not.toMatch(/transport/i);
     expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
     expect(store.targetReads).toBe(0);

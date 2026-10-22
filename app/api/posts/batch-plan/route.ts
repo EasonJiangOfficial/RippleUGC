@@ -1429,9 +1429,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         // product. Refuse instead; un-marking is one click.
         return NextResponse.json(
           {
+            // 2026-10-21: the rail is offered to nobody now, so this is the
+            // only answer a stale client marking rows Boosted can get.
             error:
-              "Boosted posting isn't available on your plan right now. " +
-              "Un-mark these and plan them the normal way, or upgrade to use Boosted posting.",
+              "Boosted posting has ended. Un-mark these rows to plan them the normal way.",
             code: offer.reason,
           },
           { status: 400 },
@@ -1441,8 +1442,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json(
           {
             error:
-              "Boosted posting is only on boosted UGC deals. Boost this UGC deal, or " +
-              "un-mark these rows to plan them the normal way.",
+              "Boosted posting has ended. Un-mark these rows to plan them the normal way.",
             code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
           },
           { status: 400 },

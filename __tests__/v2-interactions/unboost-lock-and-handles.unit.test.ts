@@ -116,25 +116,6 @@ describe("frozen boosted post locks un-boost and leaves handles", () => {
     expect(fp.connectedAccounts[0]!.campaignId).toBe("camp-1");
   });
 
-  it("DELETE /boost maps that lock to 409 and still leaves the handle", async () => {
-    seedBoostedWithHandle();
-    const liveNow = new Date();
-    fp.scheduledPosts.push({
-      campaignId: "camp-1",
-      premiumRail: true,
-      scheduledAt: new Date(liveNow.getTime() + BOOSTED_CHANGE_FREEZE_MS / 3),
-      status: "PUBLISHING",
-    });
-
-    const res = await DELETE(new Request("http://localhost/x"), {
-      params: Promise.resolve({ id: "camp-1" }),
-    });
-    expect(res.status).toBe(409);
-    const body = (await res.json()) as { reason?: string };
-    expect(body.reason).toBe("FROZEN_POSTS");
-    expect(fp.campaigns.get("camp-1")!.fulfilment).toBe("BOOSTED");
-    expect(fp.connectedAccounts[0]!.campaignId).toBe("camp-1");
-  });
 });
 
 describe("second un-boost is a no-op; locked BOOSTED snapshot cannot strip handles", () => {

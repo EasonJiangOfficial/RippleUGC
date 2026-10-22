@@ -38,7 +38,7 @@ describe("POST creator trial acceptance", () => {
     expect((await POST()).status).toBe(200);
     expect((await POST()).status).toBe(200);
     expect(mocks.grant).toHaveBeenCalledTimes(1);
-    expect(mocks.grant.mock.calls[0][1]).toMatchObject({ amountCredits: 30, idempotencyKey: "creator-rollout-trial:creator" });
+    expect(mocks.grant.mock.calls[0][1]).toMatchObject({ amountCredits: 20, idempotencyKey: "creator-rollout-trial:creator" });
     expect(mocks.user.stripeSubscriptionId).toBeNull();
     expect(mocks.user.plan).toBe("FREE");
   });
@@ -72,7 +72,7 @@ describe("POST creator trial acceptance", () => {
     expect((await response.json()).trialEndsAt).toBe(endsAt.toISOString());
     expect(mocks.grant.mock.calls[0][1].idempotencyKey).toBe("credit-trial-grant:credit-account");
   });
-  it("preserves a native 27.5-credit grant without replaying today's 30-credit amount", async () => {
+  it("preserves a native 27.5-credit grant without replaying today's 20-credit amount", async () => {
     const endsAt = new Date(Date.now() + 2 * 86400000);
     Object.assign(mocks.user, { stripeSubscriptionId: null, trialEndsAt: endsAt, trialDecisionMade: false });
     mocks.priorGrant = { amountCredits: 27.5 };

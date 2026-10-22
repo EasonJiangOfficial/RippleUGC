@@ -41,10 +41,6 @@ import { CREDIT_CENTS, formatCredits } from "@/lib/credits/cash-value";
 import { CREDIT_RATE_VERSION, priceCredits } from "@/lib/credits/rates";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
-import {
-  BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH,
-  INCLUDED_BOOSTED_CAMPAIGNS,
-} from "@/lib/plan/boosted-campaigns";
 
 /**
  * Spec Q7 — the monthly credit allotments the arithmetic rests on. READ FROM
@@ -168,16 +164,18 @@ describe("Ripple's 0.50 is a SUBTRACTION, never a transfer", () => {
 });
 
 describe("the Q16 arithmetic that forced the rate down", () => {
-  it("⬅️ RE-RUN 2026-08-08: PRO = 22.5 edits/month and MAX = 47.5 edits/month", () => {
+  it("⬅️ RE-RUN 2026-10-21: PRO = 14 edits/month and MAX = 20 edits/month", () => {
+    // ⬅️ RE-RUN AGAIN 2026-10-21 (owner: "Pro 56 / Max 80", editing only).
+    // Was 22.5 / 47.5 at the 90 / 190 allotments.
     // Q16 said explicitly that a future allotment change must RE-OPEN this
     // arithmetic, and the pricing ladder did exactly that (PRO 100→55, MAX
     // 500→190). Fractional now, and deliberately not rounded: the ceiling is a
     // COST bound, and rounding it down would understate worst-case exposure.
-    expect(maxEditsPerMonth(CREDITS_PER_MONTH.PRO)).toBe(22.5);
-    expect(maxEditsPerMonth(CREDITS_PER_MONTH.MAX)).toBe(47.5);
+    expect(maxEditsPerMonth(CREDITS_PER_MONTH.PRO)).toBe(14);
+    expect(maxEditsPerMonth(CREDITS_PER_MONTH.MAX)).toBe(20);
   });
 
-  it("shows why $15/job could not stand: $375 and $1,875 per seat per month", () => {
+  it("shows why $15/job could not stand: $210 and $300 per seat per month", () => {
     // Q16's own figures, encoded so a future allotment or edit-price change
     // re-opens this test rather than quietly invalidating a comment.
     const proCostV1 =
@@ -188,20 +186,23 @@ describe("the Q16 arithmetic that forced the rate down", () => {
     // 100/500 credits). The CONCLUSION is unchanged and is what the test is
     // really for: $15/job exceeds the whole plan price on both tiers ($149 and
     // $349), so it could never have stood.
-    expect(proCostV1).toBe(337.5);
-    expect(maxCostV1).toBe(712.5);
+    // ⬅️ RE-COMPUTED 2026-10-21 against 56 / 80 credits and $69 / $99 (was
+    // $337.50 / $712.50). Same conclusion: $15/job exceeds both plan prices.
+    expect(proCostV1).toBe(210);
+    expect(maxCostV1).toBe(300);
     expect(proCostV1).toBeGreaterThan(MONTHLY_LIST_PRICE.pro);
     expect(maxCostV1).toBeGreaterThan(MONTHLY_LIST_PRICE.max);
   });
 
-  it("v2 caps worst-case editor cost at $45 (PRO) and $95 (MAX) per seat per month", () => {
+  it("v2 caps worst-case editor cost at $28 (PRO) and $40 (MAX) per seat per month", () => {
     const proCostV2 =
       (maxEditsPerMonth(CREDITS_PER_MONTH.PRO) * EDITOR_PAY_RATE_CENTS_V2) / 100;
     const maxCostV2 =
       (maxEditsPerMonth(CREDITS_PER_MONTH.MAX) * EDITOR_PAY_RATE_CENTS_V2) / 100;
     // ⬅️ RE-COMPUTED against the 2026-08-08 allotments (was $50 / $250).
-    expect(proCostV2).toBe(45);
-    expect(maxCostV2).toBe(95);
+    // ⬅️ RE-COMPUTED 2026-10-21 against 56 / 80 credits (was $45 / $95).
+    expect(proCostV2).toBe(28);
+    expect(maxCostV2).toBe(40);
 
     // A 7.5× reduction. ⚠️ This is NOT a margin claim: Q16 is explicit that any
     // margin claim is unverified until plan pricing exists. It only bounds the
@@ -243,62 +244,32 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
   const editorCostDollars = (credits: number) =>
     (maxEditsPerMonth(credits) * EDITOR_PAY_RATE_CENTS_V3) / 100;
 
-  it("⛳ worst-case editor cost at v3 is $78.75 (PRO) and $166.25 (MAX) per seat per month", () => {
+  it("⛳ worst-case editor cost at v3 is $49 (PRO) and $70 (MAX) per seat per month", () => {
+    // ⬅️ 2026-10-21: the allotments were re-sized against this number again —
+    // 70% of the restored $69 / $99 at $0.875 a credit, rounded up to whole
+    // edits (lib/credits/plans.ts MONTHLY_CREDIT_ALLOTMENT).
     // ⬅️ THE NUMBER THE 2026-08-08 ALLOTMENTS WERE SIZED AGAINST. This is not a
     // consequence of the ladder, it is the INPUT to it: 90 and 190 credits were
     // chosen so that a customer spending EVERY credit on edits still leaves a
     // ~30% floor. Was $87.50 / $437.50 — the MAX figure exceeded the entire
     // $349 plan price at the old 500-credit allotment.
-    expect(editorCostDollars(CREDITS_PER_MONTH.PRO)).toBe(78.75);
-    expect(editorCostDollars(CREDITS_PER_MONTH.MAX)).toBe(166.25);
+    expect(editorCostDollars(CREDITS_PER_MONTH.PRO)).toBe(49);
+    expect(editorCostDollars(CREDITS_PER_MONTH.MAX)).toBe(70);
   });
 
-  it("⛔ BOTH FLOORS ARE ABOVE WATER — PRO 30%, MAX 31% (owner, 2026-08-31)", () => {
-    // ⬅️ ADDED 2026-08-08. Q16's constraint was "rate < plan price ÷ max edits",
-    // which only bounded the LOSS. The owner's ladder set a TARGET instead, and
-    // this is it — computed from the real plan prices and the real bundled-campaign
-    // cost rather than asserted as prose.
-    //
-    // ⚠️ THE BUNDLED BOOSTED CAMPAIGNS ARE SUBTRACTED FIRST, and that ordering is
-    // the arithmetic rather than presentation: at $25/month of partner cost EACH,
-    // carried whether or not the customer spends a single credit.
-    //
-    // ⛳⛳ IT IS THE **INCLUSION** THAT IS SUBTRACTED, NEVER THE CEILING. Owner,
-    // 2026-08-31: *"no for pro it's 1 boosted campaign included, with a ceiling
-    // of 3"*. A revision that briefly made all THREE free put this figure at
-    // −$4.75 (a LOSS on every Pro subscriber). With one included it is
-    // $149 − $25 − $78.75 = $45.25, a 30% floor, and Pro's 2nd and 3rd deals
-    // are REVENUE (30 credits = $30 against $25 of partner cost) rather than
-    // cost. Do not re-point this at BOOSTED_CAMPAIGN_CEILING.
-    //
-    // ⛳⛳ MAX IS THE SAME LESSON, LEARNED TWICE. Later on 2026-08-31 MAX's
-    // INCLUSION was briefly `Infinity` too, which put its worst case at
-    // −Infinity: unbounded partner cost against a fixed $349. The owner's
-    // actual model is *"3 boosted ugc deals are included in the subscription,
-    // and the user can spend credits to do new ones for unlimited amount after
-    // that theres no cap of how many they can pay for"* — so 3 x $25 = $75 is
-    // bundled and everything above it is SOLD. Only the CEILING is unbounded,
-    // and an unbounded ceiling costs nothing: those deals are revenue.
-    //
-    // This is the WORST case (every credit on editing). Realistic usage is a mix,
-    // which the owner modelled at ~46% and ~45%.
-    const bundledCost = (tier: "pro" | "max") =>
-      (INCLUDED_BOOSTED_CAMPAIGNS[tier === "pro" ? "PRO" : "MAX"] *
-        BOOSTED_CAMPAIGN_COST_CENTS_PER_MONTH) /
-      100;
-    const proMargin =
-      MONTHLY_LIST_PRICE.pro - bundledCost("pro") - editorCostDollars(CREDITS_PER_MONTH.PRO);
-    const maxMargin =
-      MONTHLY_LIST_PRICE.max - bundledCost("max") - editorCostDollars(CREDITS_PER_MONTH.MAX);
-    expect(bundledCost("pro")).toBe(25);
-    expect(bundledCost("max")).toBe(75);
-    expect(proMargin).toBe(45.25);
-    expect(Math.round((proMargin / MONTHLY_LIST_PRICE.pro) * 100)).toBe(30);
-    // $349 − $75 bundled − $166.25 of editor pay = $107.75, a 31% floor: the
-    // top tier is the better one, which is the shape it should have had all
-    // along. Every deal past the included 3 improves it further.
-    expect(maxMargin).toBe(107.75);
-    expect(Math.round((maxMargin / MONTHLY_LIST_PRICE.max) * 100)).toBe(31);
+  it("⛔ BOTH FLOORS ARE ABOVE WATER — PRO 29%, MAX 29% (owner, 2026-10-21)", () => {
+    // ⬅️ RE-DERIVED 2026-10-21. Until then this subtracted the bundled boosted
+    // campaigns ($25 each of partner cost) before editor pay, at $149 / $349.
+    // Boosted posting ended (owner: "boosted campaigns no longer exist") and
+    // the prices went back to $69 / $99, so nothing is bundled any more: the
+    // worst case (every credit on editing) is price − editor pay, and that is
+    // the ~29% floor the 56 / 80 allotments were sized to.
+    const proMargin = MONTHLY_LIST_PRICE.pro - editorCostDollars(CREDITS_PER_MONTH.PRO);
+    const maxMargin = MONTHLY_LIST_PRICE.max - editorCostDollars(CREDITS_PER_MONTH.MAX);
+    expect(proMargin).toBe(20);
+    expect(Math.round((proMargin / MONTHLY_LIST_PRICE.pro) * 100)).toBe(29);
+    expect(maxMargin).toBe(29);
+    expect(Math.round((maxMargin / MONTHLY_LIST_PRICE.max) * 100)).toBe(29);
   });
 
   it("📌 HISTORY: v2's UNTAKEN LEVER — a 3-credit flat premium post would have lifted PRO's floor to ~36%", () => {
@@ -322,9 +293,10 @@ describe("the Q16 constraint, RE-RUN with a credit finally worth something", () 
     expect(priceCredits("PREMIUM_POST", 1, 2)).toBe(2);
   });
 
-  it("a month of credits has a FACE VALUE of $90 (PRO) and $190 (MAX)", () => {
-    expect(faceValueDollars(CREDITS_PER_MONTH.PRO)).toBe(90);
-    expect(faceValueDollars(CREDITS_PER_MONTH.MAX)).toBe(190);
+  it("a month of credits has a FACE VALUE of $56 (PRO) and $80 (MAX)", () => {
+    // ⬅️ Was $90 / $190 until the 2026-10-21 allotments.
+    expect(faceValueDollars(CREDITS_PER_MONTH.PRO)).toBe(56);
+    expect(faceValueDollars(CREDITS_PER_MONTH.MAX)).toBe(80);
   });
 
   it("the margin is 12.5% OF CREDITS SPENT ON EDITING — and only if credits are SOLD at face value", () => {

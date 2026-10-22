@@ -30,7 +30,6 @@ export const landing = {
   // ─── Nav ────────────────────────────────────────────────────────────────
   "nav.autoPosting": "Awtomatikong pag-post",
   "nav.inspiration": "Inspirasyon",
-  "nav.autoWarmup": "Awtomatikong warmup",
   "nav.editing": "Pag-edit",
   "nav.pricing": "Presyo",
   "nav.forEditors": "Para sa mga editor",

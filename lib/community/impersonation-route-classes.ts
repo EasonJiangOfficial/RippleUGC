@@ -57,6 +57,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   Record<string, ImpersonationRouteClass>
 > = {
   "app/api/cron/worker-observer/route.ts": "exempt: exact service-only CRON_SECRET authentication; no session or account data",
+  "app/api/cron/subscription-price-restore/route.ts": "exempt: exact service-only CRON_SECRET authentication; no session or account data",
   "app/api/accounts/[id]/cookies/route.ts": "exempt: session-user's OWN connected accounts (requireSession self-scope; not resolveActingUserId)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/accounts/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/accounts/[id]/sync/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie

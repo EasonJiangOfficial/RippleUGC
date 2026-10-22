@@ -120,14 +120,14 @@ describe("the premium-rail pre-check (POST /api/posts/batch-plan)", () => {
     return evaluateBatchPremium(gate, 4, null, true);
   }
 
-  it("a full admin at 0 balance is offered the rail, unblocked", async () => {
-    expect(await offer(ADMIN.id)).toMatchObject({ offered: true, blocked: null });
+  // SPEC CHANGE 2026-10-21: boosted posting ended, so the premium rail is
+  // offered to nobody — a full admin and a scoped admin alike. These two cases
+  // used to pin "offered, unblocked" and "offered, blocked on credits".
+  it("a full admin is NOT offered the retired rail", async () => {
+    expect(await offer(ADMIN.id)).toMatchObject({ offered: false });
   });
 
-  it("a scoped admin at 0 balance is blocked INSUFFICIENT_CREDITS", async () => {
-    expect(await offer(SCOPED.id)).toMatchObject({
-      offered: true,
-      blocked: { reason: "INSUFFICIENT_CREDITS" },
-    });
+  it("a scoped admin is NOT offered the retired rail either", async () => {
+    expect(await offer(SCOPED.id)).toMatchObject({ offered: false });
   });
 });

@@ -56,11 +56,11 @@ describe("PlanUpgradePrompt targets the tier above the reader", () => {
     expect(
       screen.getByTestId("plan-upgrade-prompt-reasons"),
     ).toHaveTextContent("Video inspiration scraper");
+    // ⬅️ 2026-10-21: PRO's restored 10 a day is BELOW LITE's 40, so the
+    // posts line is no longer a gain and must not be printed as one.
     expect(
       screen.getByTestId("plan-upgrade-prompt-reasons"),
-    ).toHaveTextContent(
-      `${PLAN_LIMITS.pro.postsPerDay} API posts a day, up from ${PLAN_LIMITS.lite.postsPerDay}`,
-    );
+    ).not.toHaveTextContent(/posts a day/);
   });
 
   it("sells MAX to a PRO creator, and never sells PRO to them", () => {
@@ -71,7 +71,7 @@ describe("PlanUpgradePrompt targets the tier above the reader", () => {
     expect(
       screen.getByTestId("plan-upgrade-prompt-reasons"),
     ).toHaveTextContent(
-      `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month, up from ${MONTHLY_CREDIT_ALLOTMENT.PRO}`,
+      `${MONTHLY_CREDIT_ALLOTMENT.MAX} editing credits a month, up from ${MONTHLY_CREDIT_ALLOTMENT.PRO}`,
     );
   });
 
@@ -80,7 +80,10 @@ describe("PlanUpgradePrompt targets the tier above the reader", () => {
     const reasons = screen.getByTestId("plan-upgrade-prompt-reasons");
     // The one genuine MAX-only capability is deliberately not sold here.
     expect(reasons).not.toHaveTextContent(/research agent/i);
-    expect(reasons).not.toHaveTextContent(/editing/i);
+    // Editing is on both tiers. The credits line says what credits are for
+    // ("editing credits", 2026-10-21) — volume — but no line sells editing as
+    // a feature Pro lacks.
+    expect(reasons).not.toHaveTextContent(/video editing|editors/i);
     expect(reasons).not.toHaveTextContent(/inspiration/i);
   });
 

@@ -303,7 +303,12 @@ async function resolvePlanLimit(
   });
   if (!user) return null;
   const plan = effectiveCreatorPlan(user);
-  return { plan, campaignLimit: PLAN_LIMITS[plan].campaigns };
+  // A full admin resolves to MAX, whose deal cap is finite again (10) since the
+  // 2026-10-21 restore. Same rule as campaignCapFor in lib/plan.ts: ADMIN is
+  // never capped, so /reconcile never asks an admin to archive.
+  const campaignLimit =
+    user.adminRole === "ADMIN" ? Infinity : PLAN_LIMITS[plan].campaigns;
+  return { plan, campaignLimit };
 }
 
 export interface ReconcileStatus {

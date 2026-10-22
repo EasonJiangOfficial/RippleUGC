@@ -68,12 +68,13 @@ vi.mock("@/lib/stripe", () => ({
     },
   },
   PLANS: {
-    LITE: {
-      monthlyPriceId: "price_lite_month",
-      yearlyPriceId: "price_lite_year",
+    PRO: {
+      monthlyPriceId: "price_pro_restored_month",
+      yearlyPriceId: "price_pro_restored_year",
     },
   },
-  planForPriceId: (id: string) => (id === "price_lite_month" ? "LITE" : null),
+  planForPriceId: (id: string) =>
+    id === "price_pro_restored_month" ? "PRO" : null,
 }));
 
 vi.mock("@/lib/stripe-customer", () => ({
@@ -98,7 +99,10 @@ vi.mock("@/lib/admin/impersonation", () => ({
   guardAdminImpersonation: async () => null,
 }));
 
-import { POST } from "../lite/route";
+// Retargeted from ../lite/route on 2026-10-21: LITE is off sale, so the
+// both-paths loyalty invariant is pinned on the PRO route, which shares the
+// same Checkout + applyLivePlanChange shape line for line.
+import { POST } from "../pro/route";
 
 const COUPON = "coupon_v2_loyalty_test";
 const originalCoupon = process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID;
@@ -109,7 +113,7 @@ afterAll(() => {
 });
 
 function makeReq(body: unknown): NextRequest {
-  return new NextRequest("https://example.com/api/pricing/decision/lite", {
+  return new NextRequest("https://example.com/api/pricing/decision/pro", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -160,11 +164,11 @@ beforeEach(() => {
   process.env.NEXTAUTH_URL = "https://app.test";
   mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
   mockUserUpdate.mockResolvedValue({});
-  mockCheckoutCreate.mockResolvedValue({ url: "https://checkout.stripe/lite" });
+  mockCheckoutCreate.mockResolvedValue({ url: "https://checkout.stripe/pro" });
   mockSubRetrieve.mockResolvedValue(LIVE_SUB);
   mockSubUpdate.mockResolvedValue({
     id: "sub_live_pro",
-    items: { data: [{ price: { id: "price_lite_month" } }] },
+    items: { data: [{ price: { id: "price_pro_restored_month" } }] },
     cancel_at: null,
   });
 });
@@ -258,7 +262,7 @@ describe("the holes", () => {
     mockSubRetrieve.mockResolvedValue(LIVE_SUB);
     mockSubUpdate.mockResolvedValue({
       id: "sub_live_pro",
-      items: { data: [{ price: { id: "price_lite_month" } }] },
+      items: { data: [{ price: { id: "price_pro_restored_month" } }] },
       cancel_at: null,
     });
     mockUserFindUnique.mockResolvedValue({
@@ -324,7 +328,7 @@ describe("explicit trial plan purchase", () => {
   it("preserves the existing subscription and credits unused time when a legacy creator chooses a new plan", async () => {
     mockUserFindUnique.mockResolvedValue({ ...PRE_V2, creatorTrialOfferAt: new Date("2020-01-01Z"), stripeSubscriptionId: LIVE_SUB.id });
     mockSubRetrieve.mockResolvedValue(LIVE_SUB);
-    mockSubUpdate.mockResolvedValue({ ...LIVE_SUB, cancel_at: null, items: { data: [{ id: "si_1", price: { id: "price_lite_month" } }] } });
+    mockSubUpdate.mockResolvedValue({ ...LIVE_SUB, cancel_at: null, items: { data: [{ id: "si_1", price: { id: "price_pro_restored_month" } }] } });
     const response = await POST(makeReq({ interval: "monthly" }));
     expect(response.status).toBe(200);
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
@@ -334,22 +338,22 @@ describe("explicit trial plan purchase", () => {
     expect(params).not.toHaveProperty("cancel_at");
     expect(params).not.toHaveProperty("cancel_at_period_end");
     expect(params.discounts).toEqual([{ coupon: COUPON }]);
-    expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id, expect.objectContaining({ plan: "LITE" }));
+    expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id, expect.objectContaining({ plan: "PRO" }));
   });
 });
 
 describe("same-price renewal choice", () => {
   it("replaces Catalyst funding and removes scheduled cancellation even if the current price already matches", async () => {
     mockUserFindUnique.mockResolvedValue({ ...PRE_V2, creatorTrialOfferAt: new Date("2020-01-01Z"), stripeSubscriptionId: LIVE_SUB.id });
-    mockSubRetrieve.mockResolvedValue({ ...LIVE_SUB, items: { data: [{ id: "si_current", price: { id: "price_lite_month", recurring: { interval: "month" } } }] } });
-    mockSubUpdate.mockResolvedValue({ ...LIVE_SUB, cancel_at: null, items: { data: [{ id: "si_current", price: { id: "price_lite_month" } }] } });
+    mockSubRetrieve.mockResolvedValue({ ...LIVE_SUB, items: { data: [{ id: "si_current", price: { id: "price_pro_restored_month", recurring: { interval: "month" } } }] } });
+    mockSubUpdate.mockResolvedValue({ ...LIVE_SUB, cancel_at: null, items: { data: [{ id: "si_current", price: { id: "price_pro_restored_month" } }] } });
     const response = await POST(makeReq({ interval: "monthly" }));
     expect(response.status).toBe(200);
     expect(mockSubUpdate).toHaveBeenCalledTimes(1);
     expect(mockSubUpdate.mock.calls[0][1]).toMatchObject({ discounts: [{ coupon: COUPON }] });
     expect(mockSubUpdate.mock.calls[0][1]).not.toHaveProperty("cancel_at");
     expect(mockSubUpdate.mock.calls[0][1]).not.toHaveProperty("cancel_at_period_end");
-    expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id, expect.objectContaining({ plan: "LITE" }));
+    expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id, expect.objectContaining({ plan: "PRO" }));
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 });

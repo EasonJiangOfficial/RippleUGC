@@ -68,7 +68,8 @@ export function buildDriveTargetSeeds(
     throw new Error("Boosted Facebook posting uses the Instagram cross-post setting. Replace the separate Facebook account in this Drive folder with its Instagram account before importing.");
   }
   if (!folder.premiumRail && accounts.some(account => account.platform === "SNAPCHAT")) {
-    throw new Error("Snapchat posts only through Boosted posting. Remove the Snapchat account from this Drive folder, or switch the folder to Boosted posting.");
+    // 2026-10-21: there is no Boosted posting to switch to any more.
+    throw new Error("Boosted posting has ended, and Snapchat only posted through it. Remove the Snapchat account from this Drive folder.");
   }
   const seeds: DriveTargetSeed[] = [];
   for (const account of accounts) {

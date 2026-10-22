@@ -38,12 +38,14 @@ afterEach(() => vi.useRealTimers());
 
 describe("remainingPostsToday", () => {
   it("reports the plan's cap and today's headroom", async () => {
-    prismaMock.user.findUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
-    prismaMock.scheduledPost.count.mockResolvedValue(43);
+    // ⬅️ Was PRO at 60/day until 2026-10-21; the pre-V2 ladder puts MAX at 40
+    // and PRO at 10, so MAX keeps a real headroom figure to assert.
+    prismaMock.user.findUnique.mockResolvedValue({ plan: "MAX", trialEndsAt: null });
+    prismaMock.scheduledPost.count.mockResolvedValue(23);
 
     await expect(remainingPostsToday("u1")).resolves.toEqual({
-      limit: 60,
-      usedToday: 43,
+      limit: 40,
+      usedToday: 23,
       remaining: 17,
     });
   });

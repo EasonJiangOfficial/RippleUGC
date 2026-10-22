@@ -176,10 +176,14 @@ describe("the hero copy is the owner's, verbatim", () => {
   // warmup your acctions... ect'"* — "acctions" is his typo for "accounts",
   // which is what ships. Everything else, "shi" and "ur" and the "*whip
   // sounds*" included, is untouched brand voice.
+  // ⬅️ 2026-10-04, owner: "in the paragraph mention how Ripple is the first
+  // and only autoposter using real phones and won't fuck up your views".
+  // SUPERSEDED 2026-10-21: real-phone posting and warm-up WERE boosted
+  // posting, which ended (owner: "turn off boosted posting across the board").
+  // The middle sentence now claims only what ships; the opening, the closing
+  // and the brand voice ("papa", "shi", "ur", "*whip sounds*") are untouched.
   const PARAGRAPH =
-    "Tired of being a slave to UGC? Let papa help u. Ripple is the first and only autoposter using real phones, so it won't fuck up your views. It'll warmup your accounts, post across all platforms, and even handle the editing. If ur doing all this shi urself ur cooked *whip sounds*";
-  // 2026-10-04, owner: "in the paragraph mention how Ripple is the first and
-  // only autoposter using real phones and won't fuck up your views".
+    "Tired of being a slave to UGC? Let papa help u. Ripple auto-posts your videos across all platforms, finds you viral ideas, and even handles the editing. If ur doing all this shi urself ur cooked *whip sounds*";
 
   it("keeps the heading and the paragraph in the catalogue, unedited", () => {
     expect(en.landing["hero.heading"]).toBe("10x your UGC workflow");

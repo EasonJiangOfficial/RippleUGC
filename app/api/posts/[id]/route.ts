@@ -2944,9 +2944,10 @@ async function patchHandler(
   ) {
     return NextResponse.json(
       {
+        // 2026-10-21: only a stale client can still send premiumRail: true,
+        // and "boost this UGC deal" is no longer something anyone can do.
         error:
-          "Boosted posting is only on boosted UGC deals. Boost this UGC deal, or " +
-          "turn off Boosted posting to post the normal way.",
+          "Boosted posting has ended. Turn off Boosted posting to post the normal way.",
         code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
       },
       { status: 400 },

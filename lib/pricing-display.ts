@@ -360,7 +360,10 @@ function campaignLabel(count: number): string {
 export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
   lite: "Auto-posting and Google Drive batch import.",
   pro: "Auto-posting, the inspiration library, and video editing done for you.",
-  max: `${campaignLabel(PLAN_LIMITS.max.campaigns)}, ${PLAN_LIMITS.max.postsPerDay} posts a day, and the AI research agent.`,
+  // ⛔ NO FIGURES IN A TAGLINE (owner, 2026-10-20: "dont have ui repeating
+  // same info multiple times"). The card's own rows state the deal cap and
+  // posts a day; a number here was the same figure twice on one card.
+  max: "More UGC deals, more posts a day, and the AI research agent.",
 };
 
 /**
@@ -485,7 +488,7 @@ export const PLAN_CARD_LINES: Readonly<
       `${PLAN_LIMITS.pro.postsPerDay} posts a day`,
       `${PLAN_LIMITS.pro.campaigns} UGC deals`,
       "Video editing done for you",
-      `${MONTHLY_CREDIT_ALLOTMENT.PRO} editing credits a month`,
+      `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month`,
       "Inspiration library",
     ],
     not: ["AI research agent"],
@@ -495,7 +498,7 @@ export const PLAN_CARD_LINES: Readonly<
       `${PLAN_LIMITS.max.postsPerDay} posts a day`,
       `${PLAN_LIMITS.max.campaigns} UGC deals`,
       "Video editing done for you",
-      `${MONTHLY_CREDIT_ALLOTMENT.MAX} editing credits a month`,
+      `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month`,
       "AI research agent",
     ],
     not: [],

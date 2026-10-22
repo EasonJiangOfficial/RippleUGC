@@ -45,7 +45,6 @@ export const landing = {
   // ─── Nav ────────────────────────────────────────────────────────────────
   "nav.autoPosting": "ऑटो पोस्टिंग",
   "nav.inspiration": "इंस्पिरेशन",
-  "nav.autoWarmup": "ऑटो वॉर्मअप",
   "nav.editing": "एडिटिंग",
   "nav.pricing": "कीमत",
   "nav.forEditors": "एडिटर्स के लिए",
