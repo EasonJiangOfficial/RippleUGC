@@ -781,6 +781,19 @@ describe("stored transport mutation ownership", () => {
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(chargeCalls.intents).toEqual([]);
   });
+  // The never-sent reschedule (lib/swello/reschedule-never-sent.ts) is deleted:
+  // a new time on a SWELLO_PENDING row that never reached Swello is refused
+  // here, before any write, and nothing submits it to Swello.
+  it.each(["FAILED", "SCHEDULED", "PENDING_APPROVAL"])("a never-sent SWELLO_PENDING %s row given only a new time answers 410", async status => {
+    currentRow.publishTransport = "SWELLO_PENDING";
+    currentRow.status = status;
+    const res = await PATCH(makeReq({ scheduledAt: new Date(Date.now() + 5 * 3_600_000).toISOString() }), { params });
+    expect(res.status).toBe(410);
+    expect(await res.json()).toEqual({ code: "BOOSTED_RETIRED", error: "Boosted posting has ended" });
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(chargeCalls.intents).toEqual([]);
+  });
   it.each(["FUTURE_TRANSPORT", undefined])("refuses delete for non-null/missing ownership %s before cleanup", async transport => {
     currentRow.publishTransport = transport;
     const req = new NextRequest(`http://localhost/api/posts/${POST_ID}`, { method: "DELETE" });

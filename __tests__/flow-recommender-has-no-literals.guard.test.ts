@@ -11,13 +11,12 @@
  * So `components/pricing/flow/recommend.ts` must derive EVERY rate and EVERY
  * limit from the modules the product actually bills and routes from:
  *
- *   lib/credits/rates.ts          EDIT, PREMIUM_POST, BOOSTED_CAMPAIGN
- *                                 (reached through packs.ts and
- *                                 boosted-campaigns.ts, never called raw)
+ *   lib/credits/rates.ts          EDIT (reached through packs.ts, never
+ *                                 called raw)
  *   lib/plan-features.ts          deal caps and posts/day
- *   lib/plan/boosted-campaigns.ts included / ceiling / credits per month
  *   lib/credits/plans.ts          monthly included credits
- *   lib/plan/publish-routing.ts   who may hand a video to the editors
+ *   lib/editor/lite-editing-lock.ts  which plans include editing
+ *                                 (`EDITING_UNLOCKED_PLANS`)
  *   lib/credits/packs.ts          the estimator and the top-up ladder
  *
  * ⚠️ THIS IS A GUARD ON ONE FILE, ON PURPOSE. Scanning the whole flow for
@@ -59,8 +58,12 @@ describe("the recommender derives every rate and limit", () => {
   it("imports each canonical module rather than restating it", () => {
     // `@/lib/plan/boosted-campaigns` left this list 2026-10-21: boosted deals
     // no longer exist, so the recommender has no boosted figure to read.
+    // `@/lib/plan/publish-routing` gave way to the editing-plans module the
+    // same day: with boosted posting gone, publish routing no longer decides
+    // who may use the editors; EDITING_UNLOCKED_PLANS does (owner: editors
+    // "only availbe on max and pro plan unless assigned an editor").
     for (const module of [
-      "@/lib/plan/publish-routing",
+      "@/lib/editor/lite-editing-lock",
       "@/lib/plan-features",
       "@/lib/credits/plans",
       "@/lib/credits/packs",
