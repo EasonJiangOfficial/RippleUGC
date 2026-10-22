@@ -51,6 +51,7 @@
  */
 import { NextResponse } from "next/server";
 import { sellablePacks, toPublicPack, type PublicCreditPack } from "@/lib/credits/packs";
+import { packPriceLosesMoney } from "@/lib/credits/pack-floor";
 import { packPriceCents } from "@/lib/stripe/pack-prices";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { isCreditExempt } from "@/lib/credits/debit";
@@ -142,8 +143,16 @@ export async function GET(): Promise<NextResponse> {
   // entry rung from THIS number, so the badge is always the discount Stripe
   // will actually charge. `packPriceCents` fails open: an unresolvable amount
   // simply omits `priceCents`, and the pack is still sold with no badge.
-  const sellable = sellablePacks();
-  const amounts = await packPriceCents(sellable);
+  const configured = sellablePacks();
+  const amounts = await packPriceCents(configured);
+  // A pack whose Stripe price is below the editing floor is never offered:
+  // checkout refuses it (POST /api/credits/topup) and the webhook would not
+  // credit it. An amount this runtime could not read stays listed, and the
+  // checkout check is what decides.
+  const sellable = configured.filter((pack) => {
+    const cents = amounts.get(pack.id);
+    return cents === undefined || !packPriceLosesMoney(pack.credits, cents);
+  });
 
   return NextResponse.json({
     purchasable,

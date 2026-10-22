@@ -52,8 +52,13 @@ vi.mock("@/lib/admin/impersonation", () => ({
 }));
 
 const mockSessionsCreate = vi.fn(async (..._a: unknown[]) => ({ id: "cs_1", url: "https://stripe.test/cs_1" }));
+/** The Stripe Price's fixed amount. Default: well above every pack's floor. */
+const mockPriceRetrieve = vi.fn(async (..._a: unknown[]): Promise<{ unit_amount: number | null }> => ({ unit_amount: 1_000_000 }));
 vi.mock("@/lib/stripe", () => ({
-  stripe: { checkout: { sessions: { create: (...a: unknown[]) => mockSessionsCreate(...a) } } },
+  stripe: {
+    checkout: { sessions: { create: (...a: unknown[]) => mockSessionsCreate(...a) } },
+    prices: { retrieve: (...a: unknown[]) => mockPriceRetrieve(...a) },
+  },
 }));
 
 vi.mock("@/lib/stripe-customer", () => ({
@@ -78,6 +83,7 @@ vi.mock("@/lib/alerts/record", () => ({
 import { POST } from "../topup/route";
 import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
+import { minimumSellablePackCents } from "@/lib/credits/pack-floor";
 import { CREDIT_TOPUP_KIND, CREDIT_TOPUP_PACK_CREDITS } from "@/lib/stripe/credit-topup";
 
 const PREV_PRICE = process.env.STRIPE_CREDIT_TOPUP_PRICE_ID;
@@ -92,6 +98,7 @@ beforeEach(() => {
   process.env.NEXTAUTH_URL = "http://localhost:3000";
   process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_topup";
   mockSessionsCreate.mockClear();
+  mockPriceRetrieve.mockClear();
   mockRecordAlert.mockClear();
 });
 
@@ -446,5 +453,67 @@ describe("a named pack is fulfilled EXACTLY, or not at all", () => {
     const { status, body } = await call({ pack: null });
     expect(status).toBe(200);
     expect(body.credits).toBe(CREDIT_TOPUP_PACK_CREDITS);
+  });
+});
+
+/**
+ * ═══ A PACK THE WEBHOOK WOULD NOT CREDIT IS NEVER SOLD (2026-10-22) ═══════
+ *
+ * The paid webhook refuses any amount below the editing floor
+ * (lib/credits/pack-floor.ts), AFTER the money is taken. So checkout reads the
+ * Stripe Price first and refuses a price under that floor, and a price with no
+ * fixed amount. Quantity 1 and no promotion code means the charge is the
+ * price's unit_amount, so a pack this route sells always clears the floor.
+ */
+describe("checkout never sells a pack below the editing floor", () => {
+  it.each(CREDIT_PACKS.map((p) => [p.id, p.credits] as const))(
+    "%s (%i credits): one cent under the floor 503s, the floor itself sells",
+    async (id, credits) => {
+      const env = CREDIT_PACKS.find((p) => p.id === id)!.priceEnvVar;
+      const prev = process.env[env];
+      process.env[env] = `price_${id}`;
+      const floor = minimumSellablePackCents(credits);
+
+      mockUserFindUnique.mockClear();
+      mockPriceRetrieve.mockResolvedValueOnce({ unit_amount: floor - 1 });
+      const refused = await call({ pack: id });
+      expect(refused.status).toBe(503);
+      expect(mockSessionsCreate).not.toHaveBeenCalled();
+      // Refused before the buyer is looked up or a Stripe customer is made.
+      expect(mockUserFindUnique).not.toHaveBeenCalled();
+      expect(mockRecordAlert.mock.calls[0][0]).toMatchObject({
+        severity: "CRITICAL",
+        context: { packCredits: credits, amountCents: floor - 1, floorCents: floor },
+      });
+
+      mockPriceRetrieve.mockResolvedValueOnce({ unit_amount: floor });
+      const sold = await call({ pack: id });
+      expect(sold.status).toBe(200);
+      expect(mockPriceRetrieve).toHaveBeenLastCalledWith(`price_${id}`);
+      // ⛔ The charge IS the unit amount: one unit, no discount of any kind,
+      // so amount_total can never fall under the floor the webhook checks.
+      const params = mockSessionsCreate.mock.calls[0][0] as Record<string, unknown>;
+      expect(params.line_items).toEqual([{ price: `price_${id}`, quantity: 1 }]);
+      expect(params).not.toHaveProperty("allow_promotion_codes");
+      expect(params).not.toHaveProperty("discounts");
+      expect(params.metadata).toMatchObject({ credits: String(credits) });
+
+      if (prev === undefined) delete process.env[env];
+      else process.env[env] = prev;
+    },
+  );
+
+  it("refuses a price with no fixed amount: it cannot be checked before the charge", async () => {
+    mockPriceRetrieve.mockResolvedValueOnce({ unit_amount: null });
+    const { status } = await call();
+    expect(status).toBe(503);
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it("502s when Stripe cannot say what the price is", async () => {
+    mockPriceRetrieve.mockRejectedValueOnce(new Error("stripe down"));
+    const { status } = await call();
+    expect(status).toBe(502);
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
   });
 });
