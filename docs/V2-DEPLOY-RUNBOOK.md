@@ -144,8 +144,9 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 198 migration
-   directories and 1 pending** against the 2026-10-19 22:40:26 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 199 migration
+   directories and 2 pending** against the 2026-10-19 22:40:26 UTC read-only refresh, plus the Boosted retirement data
+   migration added 2026-10-22 (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -154,7 +155,9 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migration in §1** (1 as of the 2026-09-27 21:32:17 UTC read-only refresh).
+2. **The current pending migrations in §1** (2 as of 2026-10-22: `20261019120000_campaign_boost_unpaid_at`, then
+   `20261022100000_boosted_retirement_data`, which writes the column the first one adds. Run §1's Boosted retirement
+   pre-flight counts before the deploy).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -443,16 +446,87 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-19 22:40:26 UTC read-only refresh
+### Current production snapshot — 2026-10-19 22:40:26 UTC read-only refresh, plus one migration added 2026-10-22
 
-`prisma/migrations/` has **198** migration directories in this branch. A fresh
-read-only production query verified all 197 older local names applied and zero
-unresolved migrations.
-**1 is pending** in the local candidate:
+`prisma/migrations/` has **199** migration directories in this branch. A fresh
+read-only production query on 2026-10-19 verified all 197 older local names applied and zero
+unresolved migrations. `20261022100000_boosted_retirement_data` was added after that read, and no
+`_prisma_migrations` read was made from this branch, so repeat §6 before the deploy.
+**2 are pending** in the local candidate:
 
 ```text
 20261019120000_campaign_boost_unpaid_at
+20261022100000_boosted_retirement_data
 ```
+
+`20261022100000_boosted_retirement_data` is data only (owner 2026-10-21: "revert all boosted camapigns to normal";
+answers: boosted deals = "Convert + in-app prompt", credits = "Editing only, no refund"). No DDL, no enum change, no
+new column. It must sort after `20261019120000_campaign_boost_unpaid_at`, because it sets `boostUnpaidAt`. Every
+statement is guarded, so a second run changes 0 rows. In file order it:
+
+1. cancels every unsent boosted-shaped post (`SCHEDULED` or `PENDING_APPROVAL`, and `premiumRail` or a `SWELLO` /
+   `SWELLO_PENDING` transport), clears its `publishJobId`, cancels its `SCHEDULED` / `PENDING_APPROVAL` targets and
+   writes one `INFO` post log, `Boosted posting has ended`;
+2. clears the Swello intent columns (`igFacebookCrosspost`, `swelloUseAccountDefaults`, `swelloTrialReel`,
+   `tiktokSoundUrl`) on unsent targets of open posts (`igTrialReelType` stays);
+3. clears the same columns and `premiumRail` on every Drive watch folder;
+4. detaches `PARTNER` and tokenless accounts from BOOSTED deals (`campaignId = NULL`, no `disconnectedAt`);
+5. converts every BOOSTED deal to NORMAL, archived ones included, clears `boostUnpaidAt`, and keeps `boostedAt`
+   (filled from `updatedAt` where null) as the converted-deal marker for the in-app prompt;
+6. revokes every unrevoked `SwelloCreatorMapping` (rows kept).
+
+It does not touch PUBLISHED, PARTIALLY_PUBLISHED, FAILED or CANCELLED posts, views, `SwelloOperation`, credit
+balances or ledgers, `User.plan`, or subscriptions. Ship it in the same PR as the code that refuses BOOSTED.
+
+**Boosted retirement pre-flight (read-only, before the deploy).** Expected production figures are from the
+2026-10-22 02:33 UTC read-only read; a figure marked "record" was not read, so write it down before the deploy.
+After the deploy, every query below must return 0 (the post log query returns the step-1 total instead).
+
+```sql
+-- 1. Unsent boosted-shaped posts. Expect 65 SCHEDULED + 8 PENDING_APPROVAL = 73,
+--    0 with a job, 0 in the future, 71 with no target.
+SELECT p.status, count(*) AS posts,
+       count(*) FILTER (WHERE p."publishJobId" IS NOT NULL) AS with_job,
+       count(*) FILTER (WHERE p."scheduledAt" > now()) AS future,
+       count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM "PostTarget" t WHERE t."scheduledPostId" = p.id)) AS no_target
+FROM "ScheduledPost" p
+WHERE p.status IN ('SCHEDULED', 'PENDING_APPROVAL')
+  AND (p."premiumRail" = true OR p."publishTransport" IN ('SWELLO', 'SWELLO_PENDING'))
+GROUP BY p.status;
+-- 1b. Their targets that step 1 cancels (record).
+SELECT count(*) FROM "PostTarget" t JOIN "ScheduledPost" p ON p.id = t."scheduledPostId"
+WHERE t.status IN ('SCHEDULED', 'PENDING_APPROVAL')
+  AND p.status IN ('SCHEDULED', 'PENDING_APPROVAL')
+  AND (p."premiumRail" = true OR p."publishTransport" IN ('SWELLO', 'SWELLO_PENDING'));
+-- 2. Targets whose Swello intent step 2 clears (record). Count AFTER step 1's
+--    posts are excluded, as the migration does.
+SELECT count(*) FROM "PostTarget" t JOIN "ScheduledPost" p ON p.id = t."scheduledPostId"
+WHERE t.status NOT IN ('PUBLISHED', 'FAILED', 'CANCELLED')
+  AND p.status NOT IN ('PUBLISHED', 'PARTIALLY_PUBLISHED', 'FAILED', 'CANCELLED')
+  AND NOT (p.status IN ('SCHEDULED', 'PENDING_APPROVAL')
+           AND (p."premiumRail" = true OR p."publishTransport" IN ('SWELLO', 'SWELLO_PENDING')))
+  AND (t."igFacebookCrosspost" IS NOT NULL OR t."swelloUseAccountDefaults" IS NOT NULL
+       OR t."swelloTrialReel" IS NOT NULL OR t."tiktokSoundUrl" IS NOT NULL);
+-- 3. Drive folders with Swello intent (record).
+SELECT count(*) FROM "DriveWatchFolder"
+WHERE "premiumRail" IS NOT NULL OR "igFacebookCrosspost" IS NOT NULL OR "swelloUseAccountDefaults" IS NOT NULL
+   OR "swelloTrialReel" IS NOT NULL OR "tiktokSoundUrl" IS NOT NULL;
+-- 4. Accounts step 4 detaches (record), and the token-bearing ones it keeps bound.
+SELECT ("provider" = 'PARTNER' OR btrim("accessToken", E' \t\r\n') = '') AS detached, count(*)
+FROM "ConnectedAccount"
+WHERE "campaignId" IN (SELECT id FROM "Campaign" WHERE fulfilment = 'BOOSTED')
+GROUP BY 1;
+-- 5. BOOSTED deals. Expect 11: 6 active, 5 archived.
+SELECT count(*) AS boosted, count(*) FILTER (WHERE "archivedAt" IS NULL) AS active,
+       count(*) FILTER (WHERE "boostedAt" IS NULL) AS no_boosted_at
+FROM "Campaign" WHERE fulfilment = 'BOOSTED';
+-- 6. Unrevoked Swello creator mappings. Expect 12.
+SELECT count(*) FROM "SwelloCreatorMapping" WHERE "revokedAt" IS NULL;
+-- After the deploy only: the post log rows step 1 wrote (expect the step-1 total).
+SELECT count(*) FROM "PostLog" WHERE message = 'Boosted posting has ended';
+```
+
+Stop if step 1 shows a post with a job or in the future and nobody has looked at it, or if step 5 is not 11.
 
 `20261019120000_campaign_boost_unpaid_at` adds one nullable column, `Campaign.boostUnpaidAt TIMESTAMP(3)`, with
 `ADD COLUMN IF NOT EXISTS`, no default and no backfill. The daily boosted charge sweep stamps it instead of switching an

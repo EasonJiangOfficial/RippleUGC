@@ -499,11 +499,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // nullable column, no backfill). Read-only preflight at 22:40:26 UTC: all 197
 // applied (the Kent Snapchat attach landed with #1817 at 12:59:18), this one
 // pending, zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 198;
+// 198 -> 199 on 2026-10-22: 20261022100000_boosted_retirement_data (data only:
+// Boosted posting ends, owner 2026-10-21). No production read from this branch;
+// listed after boost_unpaid_at, whose column its boostUnpaidAt write needs.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 199;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
   "20261019120000_campaign_boost_unpaid_at",
+  "20261022100000_boosted_retirement_data",
 ];
 
 function migrationDirs(): string[] {
