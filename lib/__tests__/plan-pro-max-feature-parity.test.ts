@@ -78,7 +78,6 @@ import {
 import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
 import { PLAN_LANDING_INCLUDED } from "@/lib/pricing-display";
 import { MONTHLY_CREDIT_ALLOTMENT, isCreditMeteredPlan } from "@/lib/credits/plans";
-import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 import { MAX_ONLY_BENEFITS } from "@/lib/plan/max-benefits";
 import { isEditRequestEligiblePlan } from "@/lib/editor/requests";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
@@ -654,25 +653,17 @@ describe("VOLUME still differs — equalising it is a money change, not a parity
     expect(MONTHLY_CREDIT_ALLOTMENT.PRO).not.toBe(MONTHLY_CREDIT_ALLOTMENT.MAX);
   });
 
-  it("⬅️ INVERTED — MAX still out-volumes PRO, but on FEWER axes than it used to", () => {
-    // ⬅️ `campaigns` IS BACK ON THIS LIST (2026-09-02). It left on 2026-08-08
-    // when both tiers went `Infinity` and was pinned as EQUAL instead of
-    // dropped, precisely so "nothing would notice a tier silently regaining a
-    // cap" — and one did. The owner capped PRO at 5 (*"limit the pro UGC deals
-    // to Just Five total, boosted or normal"*) and left MAX unlimited, so this
-    // is a real MAX-over-PRO volume axis again.
-    expect(PLAN_LIMITS.pro.campaigns).toBe(5);
-    expect(PLAN_LIMITS.max.campaigns).toBe(Infinity);
+  it("⬅️ RESTORED 2026-10-21 — MAX out-volumes PRO on every quota axis", () => {
+    // Owner: "Old plans exactly" (commit 5280b18a0): PRO 3 deals / 10 posts /
+    // 3 refreshes, MAX 10 / 40 / 5. The bundled-boosted-campaign axis that
+    // stood here went with boosted posting, so the three quota axes are the
+    // whole volume gap again — and each of them must still be a real step up.
+    expect(PLAN_LIMITS.pro.campaigns).toBe(3);
+    expect(PLAN_LIMITS.max.campaigns).toBe(10);
     expect(PLAN_LIMITS.max.campaigns).toBeGreaterThan(PLAN_LIMITS.pro.campaigns);
-    // The axes that DO still separate the tiers.
     expect(PLAN_LIMITS.max.postsPerDay).toBeGreaterThan(PLAN_LIMITS.pro.postsPerDay);
     expect(PLAN_LIMITS.max.refreshesPerDay).toBeGreaterThan(
       PLAN_LIMITS.pro.refreshesPerDay,
-    );
-    // …and the NEW one, which is where campaign volume actually went: MAX
-    // bundles 3 partner-run campaigns to PRO's 1.
-    expect(INCLUDED_BOOSTED_CAMPAIGNS.MAX).toBeGreaterThan(
-      INCLUDED_BOOSTED_CAMPAIGNS.PRO,
     );
   });
 });

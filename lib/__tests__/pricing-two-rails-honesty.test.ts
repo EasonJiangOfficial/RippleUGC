@@ -1,39 +1,35 @@
 /**
- * THE PRICING SURFACES MUST TELL THE TRUTH ABOUT THE TWO RAILS.
+ * THE PRICING SURFACES MUST TELL THE TRUTH ABOUT POSTING AND CREDITS.
  *
- * ═══ THE LIE THIS GUARD EXISTS TO PREVENT ══════════════════════════════════
- * V2 sells two fulfilment rails and only one of them costs credits:
+ * ⬅️ 2026-10-21 — THERE IS ONE RAIL NOW. Boosted (phone) posting has ended
+ * (owner: "boosted posting no longer exists"), and credits are for editing
+ * only (owner: "Editing only, no refund"). This file used to pin the TWO-rail
+ * story (a free API rail and a credit-spending phone rail, with the boosted
+ * benefit headline imported into the summary). Those assertions encoded a
+ * product the owner retired, so they were rewritten, not loosened:
  *
- *   API RAIL      Post-for-Me. On EVERY plan including LITE. Bounded by
- *                 `PLAN_LIMITS[plan].postsPerDay` and priced at ZERO credits —
- *                 the `POST` action was REMOVED from rate-table v2, not zeroed
- *                 (lib/credits/rates.ts), so there is literally no price to
- *                 charge and no top-up that can raise the cap.
- *   PREMIUM RAIL  The partner's phone farm — warm the account up, then post by
- *                 hand. Opt-in per post, PRO/MAX only, and the only posting
- *                 that spends credits.
+ *   POSTING   On EVERY plan, bounded by `PLAN_LIMITS[plan].postsPerDay`, and
+ *             priced at ZERO credits — `POST` is not a current billable action
+ *             (lib/credits/rates.ts), so no top-up can raise the cap.
+ *   CREDITS   Pay for editing, and nothing else.
  *
- * Until 2026-08-08 no pricing surface said any of that, and two of them did not
- * mention credits AT ALL. The default reading of "90 credits / month" beside
- * "60 posts / day" is that credits fund posting — on which reading MAX's 190
- * credits look like the entire difference between the tiers, and the tier looks
- * like a bad deal. That is exactly the conclusion the owner reached
- * independently ("MAX is dominated by Pro plus top-ups at every level of
- * usage"), and half of it was the pricing page's fault.
+ * The failure this still guards against is the same one: a buyer reading
+ * "N credits / month" beside "N posts / day" as a posting budget.
  *
  * ═══ WHY IT SCANS FILES RATHER THAN RENDERING ══════════════════════════════
- * The three surfaces are heavy client pages (framer-motion, next/navigation,
- * Stripe checkout). Their own suites already render them; this guard pins the
- * audited source each surface uses so none can quietly re-type a partial version
- * of the two-rail promise.
+ * The three surfaces are heavy client pages. Their own suites render them;
+ * this guard pins the audited source each surface uses so none can quietly
+ * re-type a partial version of the promise.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
+  NON_PHONE_POSTING_FEATURE,
   PLAN_FEATURES,
   PLAN_RAILS_SUMMARY,
+  PLAN_RAILS_TIP,
   PLAN_LIMITS,
   type PlanFeature,
 } from "@/lib/plan-features";
@@ -45,11 +41,8 @@ import {
   SOLD_TIERS,
   tierDeltaFeatures,
 } from "@/lib/pricing-display";
-import { BOOSTED_BENEFIT_HEADLINE } from "@/lib/plan/boosted-campaigns";
-import { landingPricing } from "@/lib/i18n/en/landing/pricing";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
-import { CURRENT_BILLABLE_ACTIONS } from "@/lib/credits/rates";
-import { DECIDE_POSTING_OPTIONS_SUMMARY } from "@/components/pricing/PostingRailsNote";
+import { CURRENT_BILLABLE_ACTIONS, priceCredits } from "@/lib/credits/rates";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
@@ -85,7 +78,7 @@ describe("the scan is not vacuous", () => {
   });
 });
 
-describe("every pricing surface states the two-rail rule", () => {
+describe("every pricing surface states the posting and credits rule", () => {
   // ⚠️ `app/page.tsx` NO LONGER RENDERS THE CONSTANT, and that is correct.
   // The landing page was translated into hi/tl/ur/id on 2026-08-31, so its
   // copy has to come from the catalogue - a hard-coded English constant in a
@@ -118,7 +111,7 @@ describe("every pricing surface states the two-rail rule", () => {
   const ROWS_SOURCED = new Set(["app/pricing/page.tsx"]);
   const DECIDE_SOURCED = new Set(["app/pricing/decide/page.tsx"]);
 
-  it.each(PRICING_SURFACES)("%s states the two-rail fact", (file) => {
+  it.each(PRICING_SURFACES)("%s states the posting and credits fact", (file) => {
     const code = SURFACE_CODE.get(file)!;
     if (I18N_SOURCED.has(file)) {
       expect(code).toMatch(/\{t\("plan\.railsSummary"\)\}/);
@@ -152,34 +145,32 @@ describe("every pricing surface states the two-rail rule", () => {
 
   it("PLAN_FEATURES really does state both halves, on every sold tier", () => {
     // This is what a row-sourced surface is leaning on. If either row loses its
-    // promise, or the API row is ever switched off for a tier, that surface
+    // promise, or the posts row is ever switched off for a tier, that surface
     // silently stops telling the truth — so it fails here instead.
-    const api = PLAN_FEATURES.find((r) => /non-phone posting/i.test(r.name))!;
+    const posts = PLAN_FEATURES.find((r) => r.name === NON_PHONE_POSTING_FEATURE)!;
     const credits = PLAN_FEATURES.find((r) => /^Credits for/i.test(r.name))!;
-    expect(api.name.toLowerCase()).toContain("no credits");
-    expect(credits.name.toLowerCase()).toMatch(/premium posting/);
+    expect(posts).toBeDefined();
     expect(credits.name.toLowerCase()).toMatch(/editing/);
+    expect(credits.name.toLowerCase()).not.toMatch(/premium|boost|phone/);
     for (const tier of SOLD_TIERS) {
-      // The API row must be INCLUDED (a ✓ with its cap) on every tier — a
-      // `false` here would render "no credits, ever" as an excluded feature.
-      expect(api[tier], tier).not.toBe(false);
+      // The posts row must be INCLUDED (a ✓ with its cap) on every tier.
+      expect(posts[tier], tier).not.toBe(false);
     }
-    // The credits row renders on every card whatever its cell says: Lite shows
-    // it as a ✗ and still reads "Credits for premium posting & editing".
+    // The credits row renders on every card whatever its cell says.
     expect(PLAN_FEATURES).toContain(credits);
   });
 
   /**
-   * ⚠️ THE DELTA MAY NOT SWALLOW EITHER RAIL (2026-09-03).
+   * ⚠️ THE DELTA MAY NOT SWALLOW EITHER ROW (2026-09-03).
    *
-   * `/pricing` cards now print only the rows that DIFFER from the tier below,
-   * so a row that stopped differing would silently leave a card — and the two
-   * rows above are the ones a card is not allowed to lose. They differ today
-   * on every tier (40/60/100 a day; none/90/190 credits), so the delta keeps
-   * them; the day a limit is flattened between two tiers this fails rather
-   * than quietly dropping the fact from a card.
+   * `/pricing` cards print only the rows that DIFFER from the tier below, so a
+   * row that stopped differing would silently leave a card — and the two rows
+   * above are the ones a card is not allowed to lose. Pro lists in full and
+   * Max differs from it on both (10 vs 40 a day; its own allotment), so the
+   * delta keeps them; the day a limit is flattened between the two tiers this
+   * fails rather than quietly dropping the fact from a card.
    */
-  it("every /pricing card still carries BOTH rails after the delta", () => {
+  it("every /pricing card still carries BOTH rows after the delta", () => {
     const includedTierCount = (f: PlanFeature) =>
       SOLD_TIERS.filter((t) => f[t] !== false).length;
     const ordered = [...PLAN_FEATURES].sort(
@@ -187,62 +178,44 @@ describe("every pricing surface states the two-rail rule", () => {
     );
     for (const tier of SOLD_TIERS) {
       const shown = tierDeltaFeatures(ordered, tier).map((f) => f.name);
-      expect(shown.some((n) => /non-phone posting/i.test(n)), tier).toBe(true);
+      expect(shown.includes(NON_PHONE_POSTING_FEATURE), tier).toBe(true);
       expect(shown.some((n) => /^Credits for/i.test(n)), tier).toBe(true);
     }
   });
 
-  it("the catalogue mirror is byte-identical to the constant", () => {
-    // The whole point. If someone softens one and not the other, the landing
-    // page and /pricing start telling customers different things about what
-    // credits buy - which is the exact lie this file was written to stop.
-    expect(landingPricing["plan.railsSummary"]).toBe(PLAN_RAILS_SUMMARY);
-  });
+  // ⬅️ "the catalogue mirror is byte-identical to the constant" stood here.
+  // It duplicated lib/i18n/__tests__/landing-pricing-copy-matches-source.test.ts
+  // ("the two-rails sentence matches PLAN_RAILS_SUMMARY"), which still owns that
+  // guard next to the catalogue it reads.
 
   it("no surface re-types the sentence as a literal", () => {
     // A hand-copied twin is how one surface ends up saying something softer
     // after a later edit. The phrase below is distinctive enough that an
     // inlined copy is unmistakable.
-    // ⚠️ KEEP THIS FRAGMENT IN STEP WITH `PLAN_RAILS_SUMMARY`. It was pinned to
-    // the pre-2026-08-15 "credits are only for the phone-farm" wording, which
-    // the customer-language rewrite deleted — leaving this assertion true of
-    // every file in the repo and therefore proving nothing.
+    // ⚠️ KEEP THIS FRAGMENT IN STEP WITH `PLAN_RAILS_SUMMARY`.
+    expect(PLAN_RAILS_SUMMARY).toContain("is included on every plan and never costs credits");
     for (const [file, code] of SURFACE_CODE) {
-      expect(code, file).not.toContain("credits are only for hands-on posting");
+      expect(code, file).not.toContain("is included on every plan and never costs credits");
     }
   });
 
   it("the sentence itself says the load-bearing things", () => {
     const s = PLAN_RAILS_SUMMARY.toLowerCase();
-    expect(s).toContain("free on every plan");
-    expect(s).toContain("non-phone posting");
+    expect(s).toContain("every plan");
+    expect(s).toContain("never costs credits");
+    expect(s).toContain("credits are only for editing");
     expect(s).not.toMatch(/\bapi\b/);
-    expect(s).toContain("credits");
-    expect(s).toMatch(/edit/);
     // Same object, not a copy — pricing-display re-exports it.
     expect(REEXPORTED_SUMMARY).toBe(PLAN_RAILS_SUMMARY);
   });
 
-  it("the Decide explanation introduces the two posting options in order", () => {
-    expect(DECIDE_POSTING_OPTIONS_SUMMARY).toBe(
-      "You have two posting options. Normal posting does not use phones and is free on every plan, but it requires accounts that are already warmed up. Ripple phone posting is the hands-on option: our team warms up your accounts and posts for you on real phones. Credits apply only to phone posting and editing.",
-    );
-  });
-
-  it("it speaks CUSTOMER language, not SUPPLIER vocabulary", () => {
-    // ⛳ 2026-08-15. This sentence used to tell a paying customer their credits
-    // were "only for the phone-farm rail (warm up + post by hand)". "Phone farm"
-    // is how we describe our own SUPPLY internally — it is not a thing a
-    // customer should read about their own account, and it renders on
-    // app/page.tsx and every pricing surface.
-    const s = PLAN_RAILS_SUMMARY.toLowerCase();
-    expect(s).not.toMatch(/phone[\s-]?farm/);
-
-    // And it must not merely DELETE the words — the benefit still has to be
-    // stated, and stated by IMPORTING the one canonical customer phrasing
-    // rather than re-typing it, so this surface and the campaign wizard can
-    // never drift into two wordings of the same promise.
-    expect(PLAN_RAILS_SUMMARY).toContain(BOOSTED_BENEFIT_HEADLINE);
+  it("no boosted, phone or premium copy survives in the sentence or its tip", () => {
+    // Owner, 2026-10-21: boosted posting no longer exists, and "premium" is
+    // never the owner's vocabulary.
+    for (const text of [PLAN_RAILS_SUMMARY, PLAN_RAILS_TIP]) {
+      expect(text.toLowerCase()).not.toMatch(/boost|phone|premium|warm(s|ed)? (it )?up for you/);
+    }
+    expect(PLAN_RAILS_TIP.toLowerCase()).toContain("never costs credits");
   });
 
   it("the plan CARDS carry no supplier vocabulary either", () => {
@@ -253,36 +226,36 @@ describe("every pricing surface states the two-rail rule", () => {
     // copy states outright (lib/plan/boosted-campaigns.ts).
     for (const [tier, tagline] of Object.entries(PLAN_CARD_TAGLINES)) {
       expect(tagline.toLowerCase(), tier).not.toMatch(
-        /phone[\s-]?farm|partner rail|fulfilment/,
+        /phone[\s-]?farm|partner rail|fulfilment|boost|premium/,
       );
     }
     for (const tier of SOLD_TIERS) {
-      const bullets = PLAN_CARD_HIGHLIGHTS[tier].join(" | ").toLowerCase();
+      const bullets = [
+        ...PLAN_CARD_HIGHLIGHTS[tier],
+        ...PLAN_LANDING_INCLUDED[tier],
+      ]
+        .join(" | ")
+        .toLowerCase();
       expect(bullets, tier).not.toMatch(
-        /phone[\s-]?farm|partner rail|fulfilment/,
+        /phone[\s-]?farm|partner rail|fulfilment|boost|premium/,
       );
     }
   });
 });
 
-describe("the comparison table names the rail each row governs", () => {
-  it("the posts row is explicitly the API rail and explicitly credit-free", () => {
-    const row = PLAN_FEATURES.find((r) => /non-phone posting/i.test(r.name));
-    expect(row, "no non-phone posting row in PLAN_FEATURES").toBeDefined();
-    expect(row!.name.toLowerCase()).toContain("no credits");
-    // And it still quotes the enforced caps rather than prose.
+describe("the comparison table names what each row governs", () => {
+  it("the posts row quotes the enforced caps", () => {
+    const row = PLAN_FEATURES.find((r) => r.name === NON_PHONE_POSTING_FEATURE);
+    expect(row, "no posts-per-day row in PLAN_FEATURES").toBeDefined();
     for (const tier of SOLD_TIERS) {
       expect(row![tier]).toBe(`${PLAN_LIMITS[tier].postsPerDay} / day`);
     }
   });
 
-  it("there IS a credits row, and it says what credits buy", () => {
-    // It did not exist at all before 2026-08-08 — the single biggest per-month
-    // difference between PRO and MAX was absent from the comparison table.
+  it("there IS a credits row, and it says credits buy editing — at the rate table's price", () => {
     const row = PLAN_FEATURES.find((r) => /^Credits for/i.test(r.name));
     expect(row, "no credits row in PLAN_FEATURES").toBeDefined();
-    expect(row!.name.toLowerCase()).toMatch(/premium posting/);
-    expect(row!.name.toLowerCase()).toMatch(/editing/);
+    expect(row!.name).toBe(`Credits for editing (${priceCredits("EDIT")} per video)`);
     expect(row!.pro).toBe(`${MONTHLY_CREDIT_ALLOTMENT.PRO} credits / month`);
     expect(row!.max).toBe(`${MONTHLY_CREDIT_ALLOTMENT.MAX} credits / month`);
   });
@@ -312,7 +285,7 @@ describe("the cards quote the credit allotments they are selling", () => {
       const allotment = MONTHLY_CREDIT_ALLOTMENT[
         tier.toUpperCase() as "PRO" | "MAX"
       ];
-      expect(bullets, tier).toContain(`${allotment} credits`);
+      expect(bullets, tier).toContain(`${allotment} editing credits`);
     }
   });
 

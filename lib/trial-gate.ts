@@ -19,10 +19,10 @@ import { isExplicitPlanGrant } from "@/lib/plan/grant-markers";
  * thirty call sites; keep it.
  *
  * ⛔ FIVE POSTS ENDS NOTHING. {@link TRIAL_FREE_POSTS} survives, and it is a
- * DESCRIPTION, not a bound: 27.5 credits (`TRIAL_CREDIT_GRANT`,
- * lib/credits/plans.ts) is what five videos edited and posted on the boosted
- * rail costs. Posting through the API is free on every plan, so publishing can
- * never end a trial and nothing may refuse a post because five have gone out.
+ * DESCRIPTION, not a bound: the trial credit grant (`TRIAL_CREDIT_GRANT`,
+ * lib/credits/trial-grant.ts) is sized to five edits. Posting is free on every
+ * plan, so publishing can never end a trial and nothing may refuse a post
+ * because five have gone out.
  * A creator who publishes fifty inside the week is still trialing on day six.
  *
  * ═══ SUPERSEDED RULING #1 (owner, 2026-08-15) ══════════════════════════════
@@ -75,14 +75,13 @@ import type { PostStatus } from "@prisma/client";
  * Owner, 2026-08-31: *"theres no 5 posts and the trial is over, the person can
  * use normal api posting, they have enough credits for 5 boosted posts"*.
  *
- * So five is a SIZE, not a LIMIT. `TRIAL_CREDIT_GRANT` (27.5 credits,
- * lib/credits/plans.ts) is sized to exactly five videos edited and posted
- * across three platforms each on the BOOSTED rail. Normal API posting is free
- * on every plan, so a trialing creator can publish as many videos as they like
- * and the trial still runs for its seven days.
+ * So five is a SIZE, not a LIMIT. `TRIAL_CREDIT_GRANT` (lib/credits/trial-grant.ts)
+ * is sized to five edits; credits are for editing only (owner, 2026-10-21).
+ * Posting is free on every plan, so a trialing creator can publish as many
+ * videos as they like and the trial still runs for its seven days.
  *
  * WHAT MAY STILL READ IT:
- *   · copy that describes the grant ("enough for 5 videos edited and posted"),
+ *   · copy that describes the grant ("enough for 5 edited videos"),
  *   · the informational counters — the admin roster's "N posts left"
  *     (app/api/admin/route.ts) and the worker's trial nudge — both of which
  *     merely REPORT. ⚠️ `trial.postsUsed` on GET /api/user/plan was on this
@@ -531,39 +530,32 @@ export function unpaidTrialOverAt(user: TrialFundedUser, at: Date): boolean {
 }
 
 /**
- * The machine-readable code the boosted schedule-time refusal answers with,
- * alongside `BOOSTED_MIN_LEAD_TIME` on the same route.
+ * The machine-readable code of the schedule-time refusal for a slot booked
+ * after the trial ends. The VALUE is a wire code clients already match on, so
+ * it keeps its historical spelling.
+ *
+ * ⛔ RETIRED WITH BOOSTED POSTING (2026-10-21). Its only callers were the
+ * boosted schedule paths, which are removed in their own change; kept so those
+ * importers compile until then.
  */
 export const BOOSTED_BEYOND_TRIAL_CODE = "BOOSTED_BEYOND_TRIAL";
 
 /**
- * ═══ THE SENTENCE A CREATOR SEES WHEN THEY BOOK BOOSTED PAST THEIR TRIAL ═══
- *
- * Owner, 2026-09-06: *"for boosted posting it should know if a person is
- * scheudlign a post outside of their trial period and prevent them from doing
- * that"*.
- *
- * ⛳ IT TELLS THEM WHAT TO DO, TWICE, BECAUSE THERE ARE GENUINELY TWO EXITS —
- * move the post inside the trial, or buy a plan. A refusal that named only the
- * upsell would be a paywall on a creator who merely picked the wrong Tuesday.
- *
- * ⚠️ IT DELIBERATELY NAMES NO DATE. Rendering "your trial ends on the 14th"
- * server-side requires a timezone, and this app does not know the creator's
- * (see {@link unpaidTrialOverAt}). The route returns `trialEndsAt` as an ISO
- * instant beside this sentence so the BROWSER renders the date in the viewer's
- * own zone — the same split the neighbouring lead-time refusal already uses for
- * `earliestAt`.
+ * The sentence for a slot booked after the trial ends. It names both exits
+ * (move the post inside the trial, or choose a plan) and no date: the route
+ * sends `trialEndsAt` as an instant so the browser renders it in the viewer's
+ * own zone (see {@link unpaidTrialOverAt}).
  *
  * ⛔ NOT `trialEndedReason()` (lib/plan.ts). That sentence says the trial HAS
- * ended, and here it typically has NOT — a creator on day two booking a slot
- * for next month gets this. Telling them their live trial is over would be a
- * false statement at the exact moment they are deciding whether to pay.
+ * ended, and here it typically has NOT.
+ *
+ * ⛔ RETIRED WITH BOOSTED POSTING, like {@link BOOSTED_BEYOND_TRIAL_CODE}; the
+ * copy no longer names boosted posting.
  */
 export function boostedBeyondTrialReason(): string {
   return (
-    "Boosted posting is covered by your free trial, and this time falls after " +
-    "your trial ends. Pick a time inside your trial, or choose a plan to book " +
-    "boosted posts beyond it."
+    "This time falls after your free trial ends. Pick a time inside your " +
+    "trial, or choose a plan to keep posting after it."
   );
 }
 

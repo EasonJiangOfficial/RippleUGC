@@ -54,15 +54,20 @@ describe("computePlanEarnings", () => {
     expect(e.monthlyEarnings).toBe(500); // 20 × $25
   });
 
-  it("computes Pro: 9 videos/day, 35 min automated → $5,250/mo", () => {
+  it("⬅️ 2026-10-21 — computes Pro: 9 videos/day, but the restored 10/day cap leaves room for 1 more → $750/mo", () => {
+    // The model is unchanged; its INPUT moved. Owner, 2026-10-21: "Old plans
+    // exactly" puts PRO back at 10 posts a day (was 60), so the extra videos
+    // the saved time could film are capped by the 1 post a day of headroom
+    // left after the base 9: 30 a month, not 210. The headline falls from
+    // $5,250 to $750 and is pinned so it cannot move silently again.
     const e = computePlanEarnings("pro");
     expect(e.brands).toBe(3);
     expect(e.videosPerDay).toBe(9);
     expect(e.minutesSavedPerVideo).toBe(35); // edit 15 + post 10 + ideate 10
     expect(e.hoursSavedPerMonth).toBe(157.5); // 9 × 35 × 30 / 60
-    expect(e.extraVideosPerMonth).toBe(210); // floor(9450 / 45)
-    expect(e.monthlyEarnings).toBe(5250);
-    expect(e.monthlyEarnings).not.toBe(1500); // the stale headline
+    expect(e.extraVideosPerMonth).toBe(30); // (10 − 9) × 30
+    expect(e.monthlyEarnings).toBe(750);
+    expect(e.monthlyEarnings).not.toBe(5250); // the V2 headline
   });
 
   it("computes Max: 10 videos/day — the 8-hour day, not 30 → $5,825/mo", () => {
@@ -77,16 +82,16 @@ describe("computePlanEarnings", () => {
     expect(e.monthlyEarnings).not.toBe(5000); // the stale headline
   });
 
-  it("puts Max above Pro, but only just — and that is the honest gap", () => {
-    // MAX's differentiator is a 100/day posting cap. Filming time binds long
-    // before 60/day does, so the cap buys almost nothing at any credible
-    // working day. Reported as a finding rather than papered over.
+  it("⬅️ 2026-10-21 — puts Max well above Pro: the restored posting caps are a real gap again", () => {
+    // Under V2 (60 vs 100 a day) filming time bound long before either cap,
+    // so MAX earned barely more than PRO. With the pre-V2 caps (10 vs 40 a
+    // day) PRO's cap binds and MAX's does not, so the gap is large. Pinned as
+    // a direction, with Max still bound by the working day.
     const pro = computePlanEarnings("pro").monthlyEarnings;
     const max = computePlanEarnings("max").monthlyEarnings;
     expect(max).toBeGreaterThan(pro);
-    expect(max / pro).toBeLessThan(1.3);
-    expect(computePlanEarnings("pro").boundBy).not.toBe("plan-posting-cap");
-    expect(computePlanEarnings("max").boundBy).not.toBe("plan-posting-cap");
+    expect(max / pro).toBeGreaterThan(5);
+    expect(computePlanEarnings("max").boundBy).toBe("working-day");
   });
 
   it("formats USD with thousands separators and no cents", () => {
@@ -122,9 +127,11 @@ describe("the price framing", () => {
       expect(PRICING[tier].yearlyMonthly).toBe(YEARLY_MONTHLY_PRICE[tier]);
       expect(PRICING[tier].yearlyTotal).toBe(YEARLY_MONTHLY_PRICE[tier] * 12);
     }
+    // ⬅️ 2026-10-21: the pre-V2 prices are back (owner: "Old plans exactly").
+    // LITE is off sale; 49 is what its existing subscribers pay.
     expect(PRICING.lite.monthly).toBe(49);
-    expect(PRICING.pro.monthly).toBe(149);
-    expect(PRICING.max.monthly).toBe(349);
+    expect(PRICING.pro.monthly).toBe(69);
+    expect(PRICING.max.monthly).toBe(99);
   });
 
   it("⬅️ INVERTED 2026-09-10 — the headline figure is the PRICE, and it is exact", () => {
@@ -149,7 +156,7 @@ describe("the price framing", () => {
         String(PRICING[tier].monthly),
       );
     }
-    expect(formatPrice(PRICING.max.monthly)).toBe("349");
+    expect(formatPrice(PRICING.max.monthly)).toBe("99");
 
     // And the arithmetic that was being asserted as true is measurably false —
     // in all six tier x interval cases, never off by zero.

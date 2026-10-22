@@ -84,7 +84,6 @@ import {
   communityWindDownPending,
   hasCatalystMembership,
 } from "@/lib/credits/effective-plan";
-import { offerBoostedSlotPickerIfNewlyEntitled } from "@/lib/plan/boosted-slot-picker";
 import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 
@@ -165,35 +164,8 @@ const ADMIN_LIMIT: PlanLimit = {
 export const PLAN_LIMITS = {
   FREE: MARKETED_PLAN_LIMITS.free,
   /**
-   * LITE has a REAL, INDEPENDENT canonical row (lib/plan-features.ts), not the
-   * `MARKETED_PLAN_LIMITS.free` alias the credit-ledger unit left here as a
-   * fail-closed placeholder.
-   *
-   * ⬅️ ITS CAPS ARE NOW OWNER NUMBERS (2026-08-08): 40 posts/day and unlimited
-   * normal campaigns, so `LITE_LIMITS_ARE_PROVISIONAL` is `false`. Two fields on
-   * that row — `campaigns`… no longer a cap at all, and `refreshesPerDay` — are
-   * the remaining agent-chosen ones; see the per-field notes there.
-   *
-   * ═══ WHAT MAKES LITE REACHABLE, AND WHAT STILL DOES NOT ═══════════════════
-   * The three blockers this comment used to list have gone from three to ONE:
-   *   1. ✅ RESOLVED. `planForPriceId` (lib/stripe.ts) returns
-   *      `LITE | PRO | MAX | null` and reads `STRIPE_LITE_PRICE_MONTHLY` /
-   *      `_YEARLY` — PRO and MAX are matched FIRST so a misconfigured id can
-   *      never be captured by the cheaper tier.
-   *   2. ✅ RESOLVED. The admin PATCH route's `z.enum` offers LITE
-   *      (app/api/admin/route.ts).
-   *   3. ⚠️ STILL TRUE, AND IT IS THE ONE THAT MATTERS. `LITE` IS NOT IN THE
-   *      PRODUCTION DATABASE'S `Plan` ENUM (verified read-only against pg_enum
-   *      on 2026-07-31: the physical type holds exactly FREE, PRO, ULTRA, MAX,
-   *      ADMIN). Writing `plan = 'LITE'` against production TODAY still fails at
-   *      the database. The migration that adds it is WRITTEN and committed —
-   *      `prisma/migrations/20260730000000_hyper_credits`, which runs
-   *      `ALTER TYPE "Plan" ADD VALUE IF NOT EXISTS 'LITE' BEFORE 'PRO'` — and
-   *      has NOT been applied. It must land before any of this is reachable.
-   *
-   * ⚠️ AND A FOURTH THING THAT IS NOT A BLOCKER BUT IS A PREREQUISITE: no LITE
-   * price exists IN STRIPE. The env vars are read, but the owner has to create
-   * the product before a checkout can produce one.
+   * LITE is OFF SALE (owner, 2026-10-21) and keeps its own unchanged row for
+   * existing subscribers; see lib/plan-features.ts.
    */
   LITE: MARKETED_PLAN_LIMITS.lite,
   PRO: MARKETED_PLAN_LIMITS.pro,
@@ -239,6 +211,16 @@ export {
   SOFTWARE_FEATURE_PLANS,
 };
 export type { EffectivePlanUser };
+
+/**
+ * The UGC deal cap for a creator. A real full admin (`adminRole` ADMIN) is
+ * never capped: the role resolves to MAX for FEATURES, and MAX's deal cap went
+ * back to 10 on 2026-10-21, but staff accounts had unlimited deals before
+ * that change and the restore was not meant to take them away.
+ */
+function campaignCapFor(plan: Plan, adminRole: string | null | undefined): number {
+  return adminRole === "ADMIN" ? Infinity : PLAN_LIMITS[plan].campaigns;
+}
 
 function formatLimit(limit: number): string {
   return limit === Infinity ? "unlimited" : String(limit);
@@ -289,11 +271,11 @@ async function countPostsCreatedToday(userId: string): Promise<number> {
  * payload numbers (`trialPostsUsed` / `trialPostsLimit` / `postsUsed` /
  * `postsLimit`, plus the derived `postsRemaining`) that no client read.
  *
- * ⚠️ {@link TRIAL_FREE_POSTS} ITSELF SURVIVES and is not affected: it is the
- * SIZE of the 27.5-credit grant (five videos edited and posted on the boosted
- * rail) and it is still rendered by the FAQ, the help bot, the admin roster and
- * the landing card. What is deleted is only the per-request query that fed
- * counters nothing rendered.
+ * ⚠️ {@link TRIAL_FREE_POSTS} ITSELF SURVIVES and is not affected: it sizes
+ * the trial's credit grant (lib/credits/trial-grant.ts) and it is still
+ * rendered by the FAQ, the help bot, the admin roster and the landing card.
+ * What is deleted is only the per-request query that fed counters nothing
+ * rendered.
  */
 
 /**
@@ -583,7 +565,7 @@ export async function canCreateCampaign(
   if (!user) return { allowed: false, reason: "User not found" };
 
   const plan = effectiveCreatorPlan(user);
-  const limit = PLAN_LIMITS[plan].campaigns;
+  const limit = campaignCapFor(plan, user.adminRole);
   if (limit === Infinity) return { allowed: true };
 
   // Only the creator's OWN active campaigns count toward the plan cap. Archived
@@ -592,18 +574,9 @@ export async function canCreateCampaign(
   // creator's own campaigns — neither may block creating a new one (owner bug
   // 2026-07-02: joining open programs must never eat the campaign quota).
   //
-  // ⛳⛳ THIS IS THE ENFORCEMENT POINT FOR THE OWNER'S 2026-09-02 CAPS — LITE 3,
-  // PRO 5, MAX unlimited (*"limit the pro UGC deals to Just Five total, boosted
-  // or normal. Also for the light plan, limited to three"*). Between 2026-08-08
-  // and that date every sold tier was `Infinity` and this count was reachable
-  // only by FREE; it is live for LITE and PRO again.
-  //
-  // ⛔ ONE COUNTER, NOT TWO. This counts a creator's OWN active deals whatever
-  // their fulfilment — a BOOSTED deal is one of these rows with
-  // `fulfilment = BOOSTED`, so it is already inside this number. The boosted
-  // constants (`INCLUDED_BOOSTED_CAMPAIGNS`, `BOOSTED_CAMPAIGN_CEILING`) slice
-  // this total; they never extend it. PRO is 5 deals of which up to 3 may be
-  // boosted, never 5 + 3. Do not add a second count here.
+  // ⛔ CREATION-TIME ONLY (owner, 2026-10-21: existing deals stay; only NEW
+  // creation beyond the cap is refused). This counts a creator's OWN active
+  // deals and refuses the next one at the cap. It never archives anything.
   const { getActiveCampaignCount } = await import("@/lib/campaign-archive");
   const campaignCount = await getActiveCampaignCount(userId, db);
   if (campaignCount >= limit) {
@@ -620,7 +593,7 @@ export async function canCreateCampaign(
       // and payment, and comes back automatically on upgrade.
       reason:
         `${PLAN_TIER_LABELS[plan]} includes ${formatLimit(limit)} UGC Deal${limit === 1 ? "" : "s"}, ` +
-        `boosted or normal, and you have ${campaignCount}. Archive one you have finished, ` +
+        `and you have ${campaignCount}. Archive one you have finished, ` +
         `or upgrade for more. Archiving keeps all of its posts and data.`,
     };
   }
@@ -640,8 +613,7 @@ export async function canCreateCampaign(
  * `ADMIN_LIMIT` above. It had ZERO consumers after this function went, and was
  * left behind only because a concurrent lane owned lib/plan-features.ts at the
  * time. Read the tombstone on `PlanLimit` before adding a warmup counter back:
- * the partner's phone-farm warmup is billed per post on the credit rail and per
- * bundled BOOSTED campaign, neither of which is a per-day cap.
+ * there is no warmup product left to cap.
  */
 
 /**
@@ -686,7 +658,7 @@ export async function getCampaignLimit(
   if (!user) return { used: 0, limit: 0 };
 
   const plan = effectiveCreatorPlan(user);
-  const rawLimit = PLAN_LIMITS[plan].campaigns;
+  const rawLimit = campaignCapFor(plan, user.adminRole);
   // Count only the creator's OWN active campaigns — archived ones and joined
   // brand/community program replicas (masterCampaignId set) don't consume a
   // slot toward the personal cap.
@@ -1485,9 +1457,7 @@ export async function getPlanStatus(userId: string) {
   // would render a cap the API does not enforce.
   const limits = {
     ...PLAN_LIMITS[plan],
-    campaigns: isAdmin
-      ? PLAN_LIMITS[plan].campaigns
-      : PLAN_LIMITS[storedTierPlan].campaigns,
+    campaigns: isAdmin ? Infinity : PLAN_LIMITS[storedTierPlan].campaigns,
   };
   const postsToday = await countPostsCreatedToday(userId);
   // Self-heal joined programs the old downgrade bug wrongly archived, BEFORE we
@@ -1507,40 +1477,31 @@ export async function getPlanStatus(userId: string) {
   const campaignCount = await getActiveCampaignCount(userId);
 
   // Forced downgrade reconcile: if the user has MORE active campaigns than
-  // their effective plan allows (a trial-end or Stripe downgrade left them
-  // over-limit), they must pick which to keep before using the app. This is
-  // the choke point the ReconcileGate reads, mirroring `needsDecision`.
-  // ⚠️⚠️ THIS FLAG IS LIVE FOR PAYING CUSTOMERS AGAIN (2026-09-02). From
-  // 2026-08-08 to that date every SOLD tier's cap was `Infinity`, the guard
-  // below short-circuited, and this paragraph said "a paying customer is NEVER
-  // dragged into the downgrade-reconcile flow. Only FREE (cap 1) can still
-  // need it." The owner re-capped LITE at 3 and PRO at 5 (*"limit the pro UGC
-  // deals to Just Five total, boosted or normal. Also for the light plan,
-  // limited to three"*), so a Max→Pro or Pro→Lite move can now leave a real
-  // subscriber over the cap and route them to /reconcile. MAX and ADMIN are
-  // still `Infinity` and still short-circuit.
+  // their plan allows, they must pick which to keep before using the app. This
+  // is the choke point the ReconcileGate reads, mirroring `needsDecision`.
   //
-  // ⛔ THAT IS THE ONLY THING A WEBHOOK-DRIVEN DOWNGRADE NEEDS, and it is why
-  // no archiving happens in the Stripe handler. A webhook cannot show a screen;
-  // it only writes the new plan. The over-cap state is then discovered LAZILY,
-  // here, on the creator's next `/api/user/plan` fetch, and `ReconcileGate`
-  // holds them on the chooser. Nothing is archived until THEY pick. Do not
-  // "fix" this by archiving inside `deactivatePro` — that would take the choice
-  // away from the creator and archive by an arbitrary rule.
+  // ⛔ PRO AND MAX NEVER GET THE FORCED CHOOSER (owner, 2026-10-21). Their caps
+  // went back to the pre-V2 3 and 10, and the ruling is that existing deals
+  // STAY: only NEW creation beyond the cap is refused, by `canCreateCampaign`.
+  // A PRO creator holding 5 deals keeps all 5 and cannot add a 6th. LITE and
+  // FREE keep the chooser exactly as before; their caps did not move.
+  //
+  // ⛔ No archiving ever happens in the Stripe handler. A webhook only writes
+  // the new plan; the over-cap state is discovered here, lazily, and nothing is
+  // archived until the creator picks.
   //
   //   · `campaignsLimit` / `campaigns.limit` below serialise to `null` through
-  //     `JSON.stringify` (that is what it does with Infinity), which happens to
-  //     be exactly the "unlimited" convention `/api/campaigns/limit` already
-  //     uses and the campaigns UI already renders. No client ever receives the
-  //     string "Infinity".
-  // ⛔ THE PRE-OVERRIDE TIER, ON PURPOSE — see `storedTierPlan` above. LITE's
-  // cap is 3 and MAX's is Infinity, so reading `limits.campaigns` here would
-  // drag all 55 wound-down members straight into /reconcile and make them
-  // archive campaigns to use the app. Nothing about that takes cost off the
-  // books, and it is not reversible by the member buying a plan mid-flow.
+  //     `JSON.stringify` (that is what it does with Infinity), which is the
+  //     "unlimited" convention `/api/campaigns/limit` already uses.
+  // ⛔ THE PRE-OVERRIDE TIER, ON PURPOSE — see `storedTierPlan` above, so the
+  // wound-down Catalyst members are never dragged into /reconcile.
   const campaignLimit = limits.campaigns;
+  const capPlan = isAdmin ? plan : storedTierPlan;
   const needsReconcile =
-    campaignLimit !== Infinity && campaignCount > campaignLimit;
+    capPlan !== "PRO" &&
+    capPlan !== "MAX" &&
+    campaignLimit !== Infinity &&
+    campaignCount > campaignLimit;
 
   // Has this row's recorded paid access run out? See lib/plan-expiry.ts for
   // why the subscription id is deliberately not part of the question.
@@ -1752,22 +1713,6 @@ export async function getPlanStatus(userId: string) {
   );
 
   const creditMetered = isCreditMeteredUser({ ...user, plan });
-
-  // Best-effort, one-time "you have free boosted campaign slots" nudge — see
-  // lib/plan/boosted-slot-picker.ts for the three trigger cases (legacy
-  // upgrade, legacy trial grant, new trial signup) this single call covers.
-  // Never throws; a hiccup here must not break plan status.
-  //
-  // ⚠️ `!isTrialFunded(...)`, NOT `creditMetered`, SINCE 2026-08-31 — the two
-  // used to be the same value and are not any more. This argument feeds
-  // `boostedCampaignEntitlement`'s TRIAL CAP, so passing `creditMetered` (now
-  // true for a trialing MAX) would tell a trialing creator they have THREE
-  // free boosted slots when the trial includes one.
-  await offerBoostedSlotPickerIfNewlyEntitled(
-    userId,
-    plan,
-    !isTrialFunded({ ...user, plan }),
-  );
 
   return {
     plan,

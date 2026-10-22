@@ -368,9 +368,9 @@ describe("getPlanStatus", () => {
     // `trialDaysLeft(trialEndsAt, now)` (app/trial-copy.ts).
     expect(trialDaysLeft(status!.trial.trialEndsAt, NOW)).toBe(3);
     // limits should be MAX limits (effective plan), not FREE.
-    // ⬅️ 2026-08-08: MAX's daily cap is 100 (owner: "for max do 100").
-    expect(status!.limits.postsPerDay).toBe(100);
-    expect(status!.posts.limit).toBe(100);
+    // ⬅️ 2026-10-21: MAX's daily cap is the pre-V2 40 (owner: "Old plans exactly").
+    expect(status!.limits.postsPerDay).toBe(40);
+    expect(status!.posts.limit).toBe(40);
   });
 
   it("ceil-rounds a sub-24h remaining trial to 1 day left", async () => {
@@ -526,12 +526,11 @@ describe("getPlanStatus", () => {
     const status = await getPlanStatus("u1");
 
     expect(status!.posts.today).toBe(4);
-    expect(status!.posts.limit).toBe(60); // PRO postsPerDay (owner, 2026-08-08)
+    expect(status!.posts.limit).toBe(10); // PRO postsPerDay (owner, 2026-10-21: "Old plans exactly")
     expect(status!.campaigns.used).toBe(2);
-    // ⬅️ 2026-09-02: PRO is capped at 5 UGC Deals again (owner: *"Just Five
-    // total, boosted or normal"*), so this is a finite number the dashboard
-    // renders as "2 of 5". MAX and ADMIN are still `Infinity`.
-    expect(status!.campaigns.limit).toBe(5);
+    // ⬅️ 2026-10-21: PRO is capped at the pre-V2 3 UGC Deals, so this is a
+    // finite number the dashboard renders as "2 of 3".
+    expect(status!.campaigns.limit).toBe(3);
     // uploads mirror posts (legacy alias).
     expect(status!.uploads.today).toBe(4);
   });

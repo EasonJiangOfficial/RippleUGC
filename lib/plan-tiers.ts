@@ -212,7 +212,11 @@ export const PLAN_TIER_LABELS: Readonly<Record<PlanTier, string>> =
  * different question ("is money expected from this tier?") and must not be
  * merged with it either.
  *
- * Ascending by price, so `SELLABLE_PLANS[0]` is the entry tier.
+ * ⚠️ "MONEY IS EXPECTED", NOT "ON SALE". LITE went off sale on 2026-10-21 but
+ * its existing subscribers still pay, so it stays here for revenue and MRR.
+ * What a customer may CHOOSE today is `SOLD_TIERS` (lib/pricing-display.ts).
+ *
+ * Ascending by price, so `SELLABLE_PLANS[0]` is the lowest billed tier.
  */
 export const SELLABLE_PLANS = [
   "LITE",

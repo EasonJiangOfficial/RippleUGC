@@ -44,20 +44,17 @@ describe("PLAN_LIMITS", () => {
       // routes; the marketed number mirrors that (see plan-features.ts).
       refreshesPerDay: 0,
     });
-    // ⬅️ 2026-08-08 pricing ladder for `postsPerDay` (owner: "for pro do 60 and
-    // for max do 100"); `refreshesPerDay` is UNCHANGED.
-    //
-    // ⬅️ `campaigns` 2026-09-02: PRO went Infinity → 5 (owner: *"limit the pro
-    // UGC deals to Just Five total, boosted or normal"*). MAX stays unlimited —
-    // he did not ask, so it did not move.
+    // ⬅️ 2026-10-21: the pre-V2 limits are back (owner: "Old plans exactly",
+    // commit 5280b18a0). This replaces the V2 numbers (PRO 5/60, MAX
+    // unlimited/100), which the owner withdrew with boosted posting.
     expect(PLAN_LIMITS.PRO).toEqual({
-      campaigns: 5,
-      postsPerDay: 60,
+      campaigns: 3,
+      postsPerDay: 10,
       refreshesPerDay: 3,
     });
     expect(PLAN_LIMITS.MAX).toEqual({
-      campaigns: Infinity,
-      postsPerDay: 100,
+      campaigns: 10,
+      postsPerDay: 40,
       refreshesPerDay: 5,
     });
   });
@@ -229,23 +226,18 @@ describe("canCreateCampaign", () => {
     vi.clearAllMocks();
   });
 
-  it("⬅️ INVERTED 2026-08-08 — MAX has NO campaign cap, so nothing blocks", async () => {
-    // Was "blocks MAX exactly at the campaign cap" with a cap of 10. Normal
-    // campaigns are API posting only and cost Ripple $0, so every SOLD tier is
-    // uncapped now. INVERTED rather than deleted: if a sold tier ever regains a
-    // finite cap, a paying customer starts getting refused at a number nobody
-    // decided, and this is what catches it.
+  it("⬅️ RESTORED 2026-10-21 — blocks MAX exactly at its campaign cap of 10", async () => {
+    // Back to the pre-V2 "blocks MAX exactly at the campaign cap" with a cap
+    // of 10 (owner: "Old plans exactly"). Existing deals above it stay; only
+    // the next one is refused.
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "MAX",
       trialEndsAt: null,
     });
-    prismaMock.campaign.count.mockResolvedValue(500);
+    prismaMock.campaign.count.mockResolvedValue(10);
 
     const result = await canCreateCampaign("u1");
-    expect(result.allowed).toBe(true);
-    // …and it did not even need to COUNT: the Infinity short-circuit returns
-    // before the query, which is what keeps an unlimited tier off a hot path.
-    expect(prismaMock.campaign.count).not.toHaveBeenCalled();
+    expect(result.allowed).toBe(false);
   });
 
   it("still blocks FREE at its cap of 1", async () => {
