@@ -86,11 +86,26 @@ export { TRIAL_DURATION_MS } from "@/lib/trial-duration";
 /**
  * Stripe price IDs come from env ONLY (no hardcoded IDs). Required in every
  * runtime that runs checkout / the webhook / Stripe reconcile:
- *   STRIPE_LITE_PRICE_MONTHLY, STRIPE_LITE_PRICE_YEARLY  (Lite — added 2026-07-31)
  *   STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY            (Pro)
  *   STRIPE_PRICE_MAX_MONTHLY, STRIPE_PRICE_MAX_YEARLY    (Max)
+ *   STRIPE_LITE_PRICE_MONTHLY, STRIPE_LITE_PRICE_YEARLY  (Lite — OFF SALE)
  * Empty-string fallback keeps types as string and avoids an import-time
  * crash; checkout/webhook surface a clear error if a price id is missing.
+ *
+ * ═══ THE 2026-10-21 PRICE RESTORE (owner: "Old plans exactly") ═══════════
+ * At deploy the four sold vars hold the RESTORED pre-V2 prices:
+ *   STRIPE_PRICE_MONTHLY      Pro  $69 / month
+ *   STRIPE_PRICE_YEARLY       Pro  $588 / year
+ *   STRIPE_PRICE_MAX_MONTHLY  Max  $99 / month
+ *   STRIPE_PRICE_MAX_YEARLY   Max  $948 / year
+ * and the RETIRED V2 Pro/Max ids ($149, $1,428, $349, $3,108) move into
+ * `STRIPE_PRICE_LEGACY_PRO` / `STRIPE_PRICE_LEGACY_MAX`, so `planForPriceId`
+ * keeps mapping a not-yet-swapped subscriber to the right tier until
+ * lib/stripe/subscription-price-restore.ts moves them at their next renewal.
+ *
+ * LITE is OFF SALE: checkout and the live plan change refuse it
+ * (lib/stripe/live-plan-change.ts), but its ids STAY here so an existing LITE
+ * subscriber still resolves to LITE.
  *
  * ⚠️ The Pro env vars are UNPREFIXED (`STRIPE_PRICE_MONTHLY`) for historical
  * reasons — Pro was the only paid tier when they were introduced. Lite follows
@@ -147,19 +162,17 @@ export type Plan = import("@/lib/plan-tiers").PlanTier;
 export type SellablePlan = "LITE" | "PRO" | "MAX";
 
 /**
- * LEGACY price ids — when prices rotate (e.g. the 2026-07 raise, and the
- * 2026-07-31 V2 restructure, now $49/$149/$349 — see MONTHLY_LIST_PRICE in
- * lib/pricing-display.ts), existing subscribers keep
- * renewing on the OLD Stripe prices. Move the retired ids into these
- * comma-separated env vars so webhooks/plan-sync keep mapping those renewals to
- * the right tier instead of alerting "unmapped price id".
+ * LEGACY price ids — when prices rotate (the 2026-07 raise, the 2026-07-31 V2
+ * restructure, and the 2026-10-21 restore of the pre-V2 prices — see
+ * MONTHLY_LIST_PRICE in lib/pricing-display.ts), existing subscribers keep
+ * renewing on the OLD Stripe prices until they are moved. Move the retired ids
+ * into these comma-separated env vars so webhooks/plan-sync keep mapping those
+ * renewals to the right tier instead of alerting "unmapped price id".
  *
- * ⚠️ THIS IS THE MECHANISM THAT PROTECTS EXISTING SUBSCRIBERS ACROSS THE V2
- * PRICE CHANGE. The owner's decision was explicitly "no migration of existing
- * users": nobody is re-billed and nobody is moved. A creator still renewing on
- * the retired $69 Pro price or the $99 Max price MUST keep resolving to PRO /
- * MAX. Two independent things make that true, and both are tested in
- * lib/__tests__/stripe-legacy-price-ids.test.ts:
+ * ⚠️ THIS IS THE MECHANISM THAT PROTECTS EXISTING SUBSCRIBERS ACROSS A PRICE
+ * CHANGE. A creator still renewing on a retired Pro or Max price MUST keep
+ * resolving to PRO / MAX. Two independent things make that true, and both are
+ * tested in lib/__tests__/stripe-legacy-price-ids.test.ts:
  *   1. the retired ids listed in STRIPE_PRICE_LEGACY_PRO / _MAX still match
  *      here, and
  *   2. `planForPriceId` checks PRO and MAX **before** LITE, so introducing a
@@ -195,9 +208,7 @@ const LEGACY_MAX_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_MAX);
  * plan-price routing, not warmup, and rewriting eight mock factories to prove
  * a deleted symbol stays deleted is the guard's job, not theirs.
  *
- * Warming is now the partner's phone farm, billed WITH the post as one action
- * on the premium credit rail — no separate subscription. See
- * lib/posts/warmup-gate.ts and lib/credits/rates.ts.
+ * There is no warmup product left; credits are for editing only.
  */
 
 /**

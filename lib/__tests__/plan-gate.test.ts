@@ -70,14 +70,14 @@ describe("canCreatePost daily plan gate", () => {
       plan: "PRO",
       trialEndsAt: null,
     });
-    // ⬅️ 2026-08-08: PRO's daily cap is 60 (owner: "for pro do 60"), up from 10.
-    prismaMock.scheduledPost.count.mockResolvedValue(60);
+    // ⬅️ 2026-10-21: PRO's daily cap is the pre-V2 10 again (owner: "Old plans exactly").
+    prismaMock.scheduledPost.count.mockResolvedValue(10);
 
     const result = await canCreatePost("u1");
 
     expect(result.allowed).toBe(false);
     if (!result.allowed) {
-      expect(result.reason).toContain("Daily post limit reached (60/60)");
+      expect(result.reason).toContain("Daily post limit reached (10/10)");
     }
   });
 
@@ -86,14 +86,14 @@ describe("canCreatePost daily plan gate", () => {
       plan: "MAX",
       trialEndsAt: null,
     });
-    // ⬅️ 2026-08-08: MAX's daily cap is 100 (owner: "for max do 100"), up from 40.
-    prismaMock.scheduledPost.count.mockResolvedValue(100);
+    // ⬅️ 2026-10-21: MAX's daily cap is the pre-V2 40 again (owner: "Old plans exactly").
+    prismaMock.scheduledPost.count.mockResolvedValue(40);
 
     const result = await canCreatePost("u1");
 
     expect(result.allowed).toBe(false);
     if (!result.allowed) {
-      expect(result.reason).toContain("Daily post limit reached (100/100)");
+      expect(result.reason).toContain("Daily post limit reached (40/40)");
     }
   });
 

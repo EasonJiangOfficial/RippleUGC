@@ -69,6 +69,7 @@ import {
   isProTierPlan,
 } from "@/lib/plan";
 import { PLAN_LIMITS as MARKETED_LIMITS } from "@/lib/plan-features";
+import { SOLD_TIERS } from "@/lib/pricing-display";
 import {
   PLAN_PUBLISH_ROUTING,
   isExternalHandoffPlan,
@@ -226,17 +227,15 @@ describe("LITE's limits are an INDEPENDENT row, not an alias of FREE", () => {
     expect(PLAN_LIMITS.LITE).toBe(MARKETED_LIMITS.lite);
   });
 
-  it("sits at or below PRO on every dimension (LITE is the entry tier)", () => {
-    // DERIVED from the row rather than hand-listed — `warmupsPerDay` used to be
-    // the fourth entry in a literal array here, and a literal array is exactly
-    // the shape that silently stops covering a field somebody adds later.
-    const dimensions = Object.keys(PLAN_LIMITS.LITE) as Array<
-      keyof typeof PLAN_LIMITS.LITE
-    >;
-    expect(dimensions.length).toBeGreaterThanOrEqual(3);
-    for (const key of dimensions) {
-      expect(PLAN_LIMITS.LITE[key]).toBeLessThanOrEqual(PLAN_LIMITS.PRO[key]);
-    }
+  it("⬅️ 2026-10-21 — LITE is OFF SALE and keeps its own unchanged row", () => {
+    // This was "sits at or below PRO on every dimension (LITE is the entry
+    // tier)". The owner restored the pre-V2 PRO/MAX plans ("Old plans
+    // exactly") and took LITE off sale, with existing LITE subscribers keeping
+    // their limits until they switch. PRO's restored 10 posts a day is below
+    // LITE's 40, so the ladder invariant no longer holds by owner decision;
+    // what must hold instead is that LITE's row did NOT move.
+    expect(PLAN_LIMITS.LITE).toEqual({ campaigns: 3, postsPerDay: 40, refreshesPerDay: 1 });
+    expect(SOLD_TIERS as readonly string[]).not.toContain("lite");
   });
 });
 

@@ -93,13 +93,12 @@ describe("getCampaignLimit — archive-aware", () => {
     prismaMock.campaign.count.mockResolvedValue(2);
     const { used, limit } = await getCampaignLimit("u1");
     expect(used).toBe(2);
-    // ⬅️ 2026-09-02: PRO is capped at 5 again (owner: *"Just Five total,
-    // boosted or normal"*), so the UI renders a real "2 of 5". `null` remains
-    // the wire spelling of UNLIMITED and is still what MAX/ADMIN report — the
-    // point being that no tier may ever render "2 of Infinity". The USED count
-    // is what this test is really about and it is unchanged — still the
+    // ⬅️ 2026-10-21: PRO is capped at 3, the pre-V2 number (owner: "Old plans
+    // exactly"), so the UI renders a real "2 of 3". `null` remains the wire
+    // spelling of UNLIMITED and is still what a full admin reports. The USED
+    // count is what this test is really about and it is unchanged — still the
     // archive-aware, own-campaigns-only count below.
-    expect(limit).toBe(5);
+    expect(limit).toBe(3);
     expect(prismaMock.campaign.count).toHaveBeenCalledWith({
       where: expect.objectContaining({ userId: "u1", archivedAt: null, masterCampaignId: null }),
     });
@@ -184,5 +183,78 @@ describe("getPlanStatus — needsReconcile flag", () => {
     const status = await getPlanStatus("u1");
     expect(status?.campaigns.used).toBe(3);
     expect(status?.needsReconcile).toBe(false);
+  });
+});
+
+describe("owner 2026-10-21 — over the restored cap: existing deals STAY, only the next one is refused", () => {
+  function subscriber(plan: "PRO" | "MAX") {
+    prismaMock.user.findUnique.mockResolvedValue({
+      plan,
+      planExpiresAt: null,
+      trialEndsAt: null,
+      trialPostsPublished: 0,
+      trialCampaignsUsed: 0,
+      trialDecisionMade: true,
+      stripeSubscriptionId: "sub_1",
+    });
+    prismaMock.scheduledPost.count.mockResolvedValue(0);
+  }
+
+  it("refuses a PRO creator's 4th deal at the cap of 3", async () => {
+    subscriber("PRO");
+    prismaMock.campaign.count.mockResolvedValue(3);
+
+    const result = await canCreateCampaign("u1");
+
+    expect(result.allowed).toBe(false);
+    if (!result.allowed) expect(result.reason).toContain("3 UGC Deals");
+    // The refusal reads the count; it never archives or rewrites a deal.
+    expect(prismaMock.campaign.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("still allows the 3rd PRO deal (2 held)", async () => {
+    subscriber("PRO");
+    prismaMock.campaign.count.mockResolvedValue(2);
+    await expect(canCreateCampaign("u1")).resolves.toEqual({ allowed: true });
+  });
+
+  it("a PRO creator already holding 5 deals is NOT sent to the reconcile chooser", async () => {
+    subscriber("PRO");
+    prismaMock.campaign.count.mockResolvedValue(5);
+
+    const status = await getPlanStatus("u1");
+
+    expect(status?.campaigns.used).toBe(5);
+    expect(status?.campaigns.limit).toBe(3);
+    expect(status?.needsReconcile).toBe(false);
+    await expect(canCreateCampaign("u1")).resolves.toMatchObject({ allowed: false });
+  });
+
+  it("a MAX creator holding 14 deals keeps them all and is refused the 15th", async () => {
+    subscriber("MAX");
+    prismaMock.campaign.count.mockResolvedValue(14);
+
+    const status = await getPlanStatus("u1");
+
+    expect(status?.campaigns.limit).toBe(10);
+    expect(status?.needsReconcile).toBe(false);
+    await expect(canCreateCampaign("u1")).resolves.toMatchObject({ allowed: false });
+  });
+
+  it("LITE keeps the forced chooser exactly as before: its cap did not move", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({
+      plan: "LITE",
+      planExpiresAt: null,
+      trialEndsAt: null,
+      trialPostsPublished: 0,
+      trialCampaignsUsed: 0,
+      trialDecisionMade: true,
+      stripeSubscriptionId: "sub_1",
+    });
+    prismaMock.scheduledPost.count.mockResolvedValue(0);
+    prismaMock.campaign.count.mockResolvedValue(5);
+
+    const status = await getPlanStatus("u1");
+    expect(status?.needsReconcile).toBe(true);
   });
 });

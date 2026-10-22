@@ -1,12 +1,11 @@
 /**
  * POST /api/stripe/checkout
- * Body: { tier: "LITE" | "PRO" | "MAX", interval: "monthly" | "yearly" }
+ * Body: { tier: "PRO" | "MAX", interval: "monthly" | "yearly" }
  * Creates a Stripe Checkout session and returns the URL.
  *
- * LITE joined the enum on 2026-07-31 with the V2 tier restructure. The default
- * stays "PRO" — it is the historical default for callers that omit `tier`, and
- * defaulting to the CHEAPEST tier instead would silently under-bill any such
- * caller.
+ * ⛔ LITE IS OFF SALE (owner, 2026-10-21: "Old plans exactly"). A LITE request
+ * gets a 400 with the shared sentence, never a checkout. The default stays
+ * "PRO" — the historical default for callers that omit `tier`.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -32,12 +31,13 @@ import {
 import {
   applyLivePlanChange,
   isYearlyCommitment,
+  liteOffSaleRefusal,
   moneyDownRefusal,
 } from "@/lib/stripe/live-plan-change";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 const schema = z.object({
-  tier: z.enum(["LITE", "PRO", "MAX"]).default("PRO"),
+  tier: z.enum(["PRO", "MAX"]).default("PRO"),
   interval: z.enum(["monthly", "yearly"]),
 });
 
@@ -53,6 +53,9 @@ export async function POST(req: NextRequest) {
   // A malformed JSON body throws inside req.json(). Treat an unparseable
   // body as a validation failure (400), not a Stripe failure.
   const body = await req.json().catch(() => null);
+  if ((body as { tier?: unknown } | null)?.tier === "LITE") {
+    return liteOffSaleRefusal();
+  }
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid interval" }, { status: 400 });

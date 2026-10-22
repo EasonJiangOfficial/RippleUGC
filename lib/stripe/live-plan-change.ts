@@ -48,6 +48,21 @@ export type SoldTierName = "LITE" | "PRO" | "MAX";
 export type BillingInterval = "monthly" | "yearly";
 
 /**
+ * ⛔ LITE IS OFF SALE (owner, 2026-10-21: "Old plans exactly" — Pro and Max).
+ * One sentence for every route that refuses it, so they cannot drift.
+ */
+export const LITE_OFF_SALE_ERROR =
+  "Lite is no longer available. Choose Pro or Max.";
+
+/** The 400 every selling route answers a LITE request with. */
+export function liteOffSaleRefusal(): NextResponse {
+  return NextResponse.json(
+    { error: LITE_OFF_SALE_ERROR, code: "LITE_OFF_SALE" },
+    { status: 400 },
+  );
+}
+
+/**
  * The COMMITMENT refusal — yearly → monthly. Still a refusal after the
  * 2026-08-31 ruling that unblocked the tier step down: swapping a yearly item
  * to monthly mid-year throws away months already paid for, and the Stripe
@@ -128,6 +143,10 @@ type LivePlanChangeUser = {
  * Stripe work in a try/catch that returns its own 502 and records its own
  * alert; swallowing here would hide a real outage behind a fall-through that
  * creates a DUPLICATE subscription.
+ *
+ * ⛔ IT NEVER MOVES ANYONE TO LITE. A LITE target is refused with a 400 before
+ * Stripe is called, whichever route asked. An existing LITE subscriber keeps
+ * LITE simply by not changing plan.
  */
 export async function applyLivePlanChange(opts: {
   user: LivePlanChangeUser;
@@ -141,6 +160,9 @@ export async function applyLivePlanChange(opts: {
   logLabel: string;
 }): Promise<NextResponse | null> {
   const { user, priceId, interval, fallbackTier, successUrl, logLabel } = opts;
+  if (fallbackTier === "LITE" || planForPriceId(priceId) === "LITE") {
+    return liteOffSaleRefusal();
+  }
   // ⚠️ `sub_` PREFIX, NOT TRUTHINESS. `admin-override` / `dual-account-max`
   // are SENTINEL ids, not Stripe objects — handing one to
   // `subscriptions.retrieve` throws and would strand a comped account.

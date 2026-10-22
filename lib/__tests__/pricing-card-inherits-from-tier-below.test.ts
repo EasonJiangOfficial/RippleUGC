@@ -17,10 +17,20 @@
  * Both are properties of `tierDeltaFeatures` / `tierDeltaBulletIndexes`, and
  * both are asserted here against the REAL tier data rather than a fixture, so
  * the day a limit stops differing the card stops repeating it on its own.
+ *
+ * ⬅️ 2026-10-21: the tiers on sale are PRO and MAX again (owner: "Old plans
+ * exactly"), so PRO is the entry tier — it lists in full — and MAX is the one
+ * card that says "Everything in Pro, plus:". The Lite→Pro cases that stood
+ * here were rewritten one rung up; the delta rule itself is unchanged.
  */
 import { describe, expect, it } from "vitest";
 
-import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import {
+  NON_PHONE_POSTING_FEATURE,
+  PLAN_FEATURES,
+  type PlanFeature,
+} from "@/lib/plan-features";
 import {
   PLAN_LANDING_INCLUDED,
   SOLD_TIERS,
@@ -39,18 +49,19 @@ const CARD_FEATURES = [...PLAN_FEATURES].sort(
   (a, b) => includedTierCount(b) - includedTierCount(a),
 );
 
-/** The tiers that inherit from one below them. LITE inherits from nothing. */
+/** The tiers that inherit from one below them. PRO (the entry tier) inherits from nothing. */
 const INHERITING_TIERS = SOLD_TIERS.filter(
   (t) => TIER_BELOW[t] !== null,
 ) as readonly Exclude<SoldTier, "lite">[];
 
 describe("the inheritance line", () => {
-  it("Lite has none — it lists in full", () => {
+  it("Pro (the entry tier on sale) has none — it lists in full; so does off-sale Lite", () => {
+    expect(INHERITING_TIERS).toEqual(["max"]);
+    expect(tierInheritLine("pro")).toBeNull();
     expect(tierInheritLine("lite")).toBeNull();
   });
 
   it("names the tier BELOW, in the owner's words", () => {
-    expect(tierInheritLine("pro")).toBe("Everything in Lite, plus:");
     expect(tierInheritLine("max")).toBe("Everything in Pro, plus:");
   });
 
@@ -68,8 +79,8 @@ describe("the inheritance line", () => {
 });
 
 describe("/pricing card rows are the delta from the tier below", () => {
-  it("Lite keeps every row — it inherits from nothing", () => {
-    expect(tierDeltaFeatures(CARD_FEATURES, "lite")).toEqual(CARD_FEATURES);
+  it("Pro keeps every row — it inherits from nothing", () => {
+    expect(tierDeltaFeatures(CARD_FEATURES, "pro")).toEqual(CARD_FEATURES);
   });
 
   it.each(INHERITING_TIERS)(
@@ -103,15 +114,15 @@ describe("/pricing card rows are the delta from the tier below", () => {
     },
   );
 
-  it("Pro states its own numbers for the rows Lite also has", () => {
+  it("Max states its own numbers for the rows Pro also has", () => {
     // The regression this whole change could have introduced: "everything in
-    // Lite" silently implying Lite's caps.
-    const names = tierDeltaFeatures(CARD_FEATURES, "pro").map((f) => f.name);
+    // Pro" silently implying Pro's caps.
+    const names = tierDeltaFeatures(CARD_FEATURES, "max").map((f) => f.name);
     for (const row of PLAN_FEATURES) {
-      if (row.pro !== row.lite) expect(names).toContain(row.name);
+      if (row.max !== row.pro) expect(names).toContain(row.name);
     }
     expect(names).toContain("UGC Deals");
-    expect(names).toContain("Non-phone posting: no credits, ever");
+    expect(names).toContain(NON_PHONE_POSTING_FEATURE);
     expect(names).toContain("Daily view refreshes");
   });
 
@@ -151,8 +162,8 @@ describe("landing card bullets are the delta from the tier below", () => {
       (i) => PLAN_LANDING_INCLUDED[tier][i],
     );
 
-  it("Lite keeps every bullet", () => {
-    expect(bullets("lite")).toEqual([...PLAN_LANDING_INCLUDED.lite]);
+  it("Pro keeps every bullet", () => {
+    expect(bullets("pro")).toEqual([...PLAN_LANDING_INCLUDED.pro]);
   });
 
   it.each(INHERITING_TIERS)("%s: repeats no bullet from the tier below", (tier) => {
@@ -177,58 +188,43 @@ describe("landing card bullets are the delta from the tier below", () => {
     },
   );
 
-  it("Pro keeps its own numbers", () => {
+  it("Pro states the restored pre-V2 numbers (owner, 2026-10-21)", () => {
     const joined = bullets("pro").join(" | ");
-    expect(joined).toContain("60 API posts per day");
-    expect(joined).toContain("5 UGC Deals");
+    expect(joined).toContain("10 posts per day");
+    expect(joined).toContain("3 UGC Deals");
     expect(joined).toContain("3 view refreshes per day");
-    expect(joined).toContain("90 credits a month");
+    expect(joined).toContain(`${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month for editing`);
   });
 
   it("Max keeps its own numbers and its MAX-only features", () => {
     const joined = bullets("max").join(" | ");
-    expect(joined).toContain("100 API posts per day");
-    expect(joined).toContain("Unlimited UGC Deals");
+    expect(joined).toContain("40 posts per day");
+    expect(joined).toContain("10 UGC Deals");
     expect(joined).toContain("5 view refreshes per day");
-    expect(joined).toContain("190 credits a month");
+    expect(joined).toContain(`${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month for editing`);
     expect(joined).toContain("AI research agent");
   });
 
-  it("the shared software bullets are stated ONCE, on Lite", () => {
-    // The bullets that made Pro and Max walls of repetition. Not vacuous:
-    // assert they are genuinely on Lite before asserting they are gone above.
-    //
-    // ⬅️ "Video inspiration scraper" LEFT THIS LIST 2026-09-03 — it is no
-    // longer SHARED. Owner: *"limit the inspiration page to pro and max plan no
-    // lite"*. Its new behaviour is asserted in its own case just below, which
-    // is the more interesting half of the delta rule anyway: a bullet that
-    // appears on Pro and NOT on Lite must be PRINTED on the Pro card.
-    for (const shared of ["Google Drive batch import"]) {
-      expect(PLAN_LANDING_INCLUDED.lite).toContain(shared);
-      expect(bullets("pro")).not.toContain(shared);
+  it("the shared software bullets are stated ONCE, on Pro", () => {
+    // Not vacuous: assert they are genuinely on Pro before asserting Max does
+    // not repeat them.
+    for (const shared of [
+      "Google Drive batch import",
+      "Video inspiration scraper",
+      "Video editing done for you (auto-editing and editor requests)",
+    ]) {
+      expect(PLAN_LANDING_INCLUDED.pro).toContain(shared);
+      expect(PLAN_LANDING_INCLUDED.max).toContain(shared);
       expect(bullets("max")).not.toContain(shared);
     }
   });
 
-  it("a bullet Pro has and Lite does NOT is printed in Pro's delta", () => {
-    // ⬅️ NEW 2026-09-03, and it is the visible half of the owner's request:
-    // *"limit the inspiration page to pro and max plan no lite, adjust the
-    // pricing cards throughout the interface to reflect this"*.
-    //
-    // The delta machinery is what makes the second clause automatic — nothing
-    // hand-authored the Pro card's new line. Dropping the row from
-    // `PLAN_LANDING_INCLUDED.lite` is the whole edit; `tierDeltaBulletIndexes`
-    // then promotes it under "Everything in Lite, plus:". This pins that
-    // promotion actually happened, because the failure mode is silent: a Lite
-    // bullet deleted WITHOUT the Pro card gaining it just loses the feature
-    // from the pricing page entirely.
-    const scraper = "Video inspiration scraper";
-    expect(PLAN_LANDING_INCLUDED.lite).not.toContain(scraper);
-    expect(PLAN_LANDING_INCLUDED.pro).toContain(scraper);
-    expect(bullets("pro")).toContain(scraper);
-    // MAX inherits it from Pro, so it is NOT restated there — the same delta
-    // rule, one rung up.
-    expect(PLAN_LANDING_INCLUDED.max).toContain(scraper);
-    expect(bullets("max")).not.toContain(scraper);
+  it("a bullet Max has and Pro does NOT is printed in Max's delta", () => {
+    // The failure mode is silent: a bullet added to one list and not the
+    // other just changes what "Everything in Pro, plus:" promises.
+    const agent = "AI research agent";
+    expect(PLAN_LANDING_INCLUDED.pro).not.toContain(agent);
+    expect(PLAN_LANDING_INCLUDED.max).toContain(agent);
+    expect(bullets("max")).toContain(agent);
   });
 });
