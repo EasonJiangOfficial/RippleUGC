@@ -47,10 +47,12 @@ const T = {
   ScheduledPost: [
     id("p-sched-past"), id("p-sched-future"), id("p-held"), id("p-published"), id("p-failed"), id("p-cancelled"), id("p-normal"),
     id("p-intent"), id("p-partner"), id("p-blank-boosted"), id("p-deauth"), id("p-rejected"), id("p-pub-none"), id("p-pub-target"), id("p-pub-op"),
+    id("p-mixed"), id("p-allpub"),
   ],
   PostTarget: [
     id("t-sched-past"), id("t-held"), id("t-published"), id("t-failed"), id("t-cancelled"), id("t-normal"),
     id("t-intent"), id("t-partner"), id("t-blank-boosted"), id("t-deauth"), id("t-rejected"), id("t-pub-none"), id("t-pub-target"), id("t-pub-op"),
+    id("t-mixed-pub"), id("t-mixed-unsent"), id("t-allpub"),
   ],
   DriveWatchFolder: [id("f-boosted"), id("f-archived-chose-normal"), id("f-normal")],
   SwelloCreatorMapping: [id("m-boosted"), id("m-normal"), id("m-archived")],
@@ -66,9 +68,15 @@ const CLOSED = [
   // Review finding F3: a resubmittable REJECTED row, and a PUBLISHING row with no sign it went out.
   id("p-rejected"), id("p-pub-none"),
 ];
+// Close-out concern a (2026-10-22): an open boosted post that already published
+// a target is never marked CANCELLED. It settles like derivePublishStatus.
+const SETTLED: Record<string, { status: string; creativePhase: string }> = {
+  [id("p-mixed")]: { status: "PARTIALLY_PUBLISHED", creativePhase: "ERROR" },
+  [id("p-allpub")]: { status: "PUBLISHED", creativePhase: "POSTED" },
+};
 const UNTOUCHED: Partial<Record<keyof typeof T, string[]>> = {
   ScheduledPost: [id("p-published"), id("p-failed"), id("p-cancelled"), id("p-deauth"), id("p-pub-target"), id("p-pub-op")],
-  PostTarget: [id("t-published"), id("t-failed"), id("t-cancelled"), id("t-deauth"), id("t-pub-target"), id("t-pub-op")],
+  PostTarget: [id("t-published"), id("t-failed"), id("t-cancelled"), id("t-deauth"), id("t-pub-target"), id("t-pub-op"), id("t-mixed-pub"), id("t-allpub")],
   ConnectedAccount: [id("acc-own"), id("acc-normal-partner"), id("acc-normal-own"), id("acc-normal-deauth")],
   DriveWatchFolder: [id("f-normal")],
   SwelloCreatorMapping: [id("m-archived")],
@@ -134,6 +142,10 @@ async function seed() {
     post("p-pub-none", "boosted", "PUBLISHING", past, { premiumRail: true, publishTransport: "SWELLO" }),
     post("p-pub-target", "boosted", "PUBLISHING", past, { premiumRail: true, publishTransport: "SWELLO" }),
     post("p-pub-op", "boosted", "PUBLISHING", past, { premiumRail: true, publishTransport: "SWELLO" }),
+    // Concern a: one target already PUBLISHED, one still unsent, a live job.
+    post("p-mixed", "boosted", "SCHEDULED", past, { premiumRail: true, publishJobId: `${R}-job-mixed`, creativePhase: "FILMING" }),
+    // Every target published but the post never settled.
+    post("p-allpub", "boosted", "PENDING_APPROVAL", past, { publishTransport: "SWELLO", creativePhase: "EDITING" }),
   ] });
   const intent = { igFacebookCrosspost: false, swelloUseAccountDefaults: true, swelloTrialReel: true, tiktokSoundUrl: "https://sound.example.invalid/1" };
   /** The columns (b) clears that do NOT make the normal rail refuse a post. */
@@ -155,6 +167,9 @@ async function seed() {
     target("t-pub-none", "p-pub-none", "acc-partner", "PUBLISHING"),
     target("t-pub-target", "p-pub-target", "acc-partner", "PUBLISHING", { providerPostId: "remote-2" }),
     target("t-pub-op", "p-pub-op", "acc-partner", "PUBLISHING"),
+    target("t-mixed-pub", "p-mixed", "acc-own", "PUBLISHED", { platformPostId: "remote-3", publishedAt: past }),
+    target("t-mixed-unsent", "p-mixed", "acc-partner", "SCHEDULED"),
+    target("t-allpub", "p-allpub", "acc-own", "PUBLISHED", { platformPostId: "remote-4", publishedAt: past }),
   ] });
   await db.driveWatchFolder.createMany({ data: [
     { id: id("f-boosted"), userId: u, campaignId: id("boosted"), folderId: `${R}-fb`, folderName: "Boosted", premiumRail: true, igFacebookCrosspost: true, swelloUseAccountDefaults: true, swelloTrialReel: false, tiktokSoundUrl: "https://sound.example.invalid/2", igTrialReelType: "SHARE", postToAccountIds: [id("acc-own"), id("acc-partner")] },
@@ -216,8 +231,20 @@ describe("boosted_retirement_data on Postgres", () => {
     expect(byId[id("p-pub-op")].status).toBe("PUBLISHING");
 
     const logs = await db.postLog.findMany({ where: { scheduledPostId: { in: T.ScheduledPost } }, select: { scheduledPostId: true, level: true, message: true } });
-    expect(logs.map((l) => l.scheduledPostId).sort()).toEqual([...CLOSED].sort());
+    expect(logs.map((l) => l.scheduledPostId).sort()).toEqual([...CLOSED, ...Object.keys(SETTLED)].sort());
     for (const l of logs) expect(l).toMatchObject({ level: "INFO", message: COPY });
+  });
+
+  it("never marks a post that published a target CANCELLED: it settles PARTIALLY_PUBLISHED or PUBLISHED, its unsent target cancelled", async () => {
+    const posts = await db.scheduledPost.findMany({ where: { id: { in: Object.keys(SETTLED) } }, select: { id: true, status: true, creativePhase: true, publishJobId: true } });
+    expect(posts).toHaveLength(2);
+    for (const p of posts) expect(p, p.id).toMatchObject({ ...SETTLED[p.id], publishJobId: null });
+    const t = await db.postTarget.findMany({ where: { id: { in: [id("t-mixed-pub"), id("t-mixed-unsent"), id("t-allpub")] } }, select: { id: true, status: true } });
+    expect(Object.fromEntries(t.map((x) => [x.id, x.status]))).toEqual({
+      [id("t-mixed-pub")]: "PUBLISHED",
+      [id("t-mixed-unsent")]: "CANCELLED",
+      [id("t-allpub")]: "PUBLISHED",
+    });
   });
 
   it("cancels the unsent targets of those posts and keeps their intent as history", async () => {

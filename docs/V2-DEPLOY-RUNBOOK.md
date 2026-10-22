@@ -464,10 +464,13 @@ answers: boosted deals = "Convert + in-app prompt", credits = "Editing only, no 
 new column. It must sort after `20261019120000_campaign_boost_unpaid_at`, because it sets `boostUnpaidAt`. Every
 statement is guarded, so a second run changes 0 rows. In file order it:
 
-1. cancels every unsent boosted-shaped post, clears its `publishJobId`, cancels its `SCHEDULED` /
-   `PENDING_APPROVAL` / `PUBLISHING` / `REJECTED` targets and writes one `INFO` post log, `Boosted posting has ended`.
-   UNSENT is `SCHEDULED`, `PENDING_APPROVAL`, `REJECTED` (a creator can resubmit it), or `PUBLISHING` with no target
-   published or carrying a remote id and no Swello operation that saw it post. BOOSTED-SHAPED is `premiumRail`, a
+1. moves every open boosted-shaped post: clears its `publishJobId`, cancels its `SCHEDULED` / `PENDING_APPROVAL` /
+   `PUBLISHING` / `REJECTED` targets and writes one `INFO` post log, `Boosted posting has ended`. A post that
+   published nothing ends `CANCELLED`. A post with a `PUBLISHED` target is NEVER marked `CANCELLED`: it settles as
+   `derivePublishStatus` settles a mixed outcome, `PARTIALLY_PUBLISHED` (or `PUBLISHED` when every target is
+   published), with the `creativePhase` that transition writes (`ERROR` / `POSTED`). OPEN is `SCHEDULED`,
+   `PENDING_APPROVAL`, `REJECTED` (a creator can resubmit it), or `PUBLISHING` with no target published or carrying
+   a remote id and no Swello operation that saw it post. BOOSTED-SHAPED is `premiumRail`, a
    `SWELLO` / `SWELLO_PENDING` transport, or a target only the boosted rail could send: explicit Swello intent
    (`swelloUseAccountDefaults = true` or `igFacebookCrosspost` set), a `PARTNER` account, or a tokenless account on a
    BOOSTED deal. Clearing that intent instead would make the post sendable, and its partner target would fail at
@@ -483,7 +486,7 @@ statement is guarded, so a second run changes 0 rows. In file order it:
    (filled from `updatedAt` where null) as the converted-deal marker for the in-app prompt;
 7. revokes every unrevoked `SwelloCreatorMapping` (rows kept).
 
-It does not touch PUBLISHED, PARTIALLY_PUBLISHED, FAILED or CANCELLED posts, views, `SwelloOperation`, credit
+It does not touch PUBLISHED, PARTIALLY_PUBLISHED, FAILED or CANCELLED posts, or any PUBLISHED target, views, `SwelloOperation`, credit
 balances or ledgers, `User.plan`, or subscriptions. Ship it in the same PR as the code that refuses BOOSTED.
 
 ⚠️ **ORDER, AND THE WINDOW IT LEAVES.** `prisma migrate deploy` runs INSIDE the Vercel production build
@@ -510,39 +513,59 @@ After the deploy, every query below must return 0 (1c is a record, query 4 retur
 query returns the step-1 total instead).
 
 ```sql
--- STEP1 is step 1's own predicate, copied from the migration. Queries 1, 1b, 1c,
--- 1d and 2 start with it: paste this CTE in front of each.
-WITH step1 AS (
-  SELECT p.id FROM "ScheduledPost" p
-  WHERE (p.status IN ('SCHEDULED', 'PENDING_APPROVAL', 'REJECTED')
-      OR (p.status = 'PUBLISHING'
-        AND NOT EXISTS (SELECT 1 FROM "PostTarget" s WHERE s."scheduledPostId" = p.id
-                          AND (s.status = 'PUBLISHED' OR s."providerPostId" IS NOT NULL
-                            OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL))
-        AND NOT EXISTS (SELECT 1 FROM "SwelloOperation" o WHERE o."scheduledPostId" = p.id
-                          AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted'))))
+-- STEP1 is step 1's own predicate, copied VERBATIM from the migration (the
+-- static test prisma/__tests__/boosted-retirement-data-migration.test.ts fails
+-- when the two drift). `next` is the status step 1 writes: CANCELLED, or
+-- PUBLISHED / PARTIALLY_PUBLISHED for a post with a PUBLISHED target, which is
+-- never cancelled. Queries 1, 1b, 1c, 1d and 2 start with it: paste the three
+-- CTEs in front of each.
+WITH shaped AS (
+  SELECT p."id", p."status",
+    EXISTS (SELECT 1 FROM "PostTarget" s
+            WHERE s."scheduledPostId" = p."id" AND s."status" = 'PUBLISHED') AS published,
+    NOT EXISTS (SELECT 1 FROM "PostTarget" s
+                WHERE s."scheduledPostId" = p."id" AND s."status" <> 'PUBLISHED') AS all_published,
+    (EXISTS (SELECT 1 FROM "PostTarget" s
+             WHERE s."scheduledPostId" = p."id"
+               AND (s."status" = 'PUBLISHED' OR s."providerPostId" IS NOT NULL
+                 OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL))
+      OR EXISTS (SELECT 1 FROM "SwelloOperation" o
+                 WHERE o."scheduledPostId" = p."id"
+                   AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted'))) AS went_out
+  FROM "ScheduledPost" p
+  WHERE p."status" IN ('SCHEDULED', 'PENDING_APPROVAL', 'REJECTED', 'PUBLISHING')
     AND (p."premiumRail" = true
       OR p."publishTransport" IN ('SWELLO', 'SWELLO_PENDING')
-      OR EXISTS (SELECT 1 FROM "PostTarget" s JOIN "ConnectedAccount" a ON a.id = s."connectedAccountId"
-                 WHERE s."scheduledPostId" = p.id
-                   AND (s."swelloUseAccountDefaults" = true OR s."igFacebookCrosspost" IS NOT NULL
-                     OR a.provider = 'PARTNER'
+      OR EXISTS (SELECT 1 FROM "PostTarget" s JOIN "ConnectedAccount" a ON a."id" = s."connectedAccountId"
+                 WHERE s."scheduledPostId" = p."id"
+                   AND (s."swelloUseAccountDefaults" = true
+                     OR s."igFacebookCrosspost" IS NOT NULL
+                     OR a."provider" = 'PARTNER'
                      OR (btrim(a."accessToken", E' \t\r\n') = ''
-                       AND a."campaignId" IN (SELECT id FROM "Campaign" WHERE fulfilment = 'BOOSTED')))))
+                       AND a."campaignId" IN (SELECT "id" FROM "Campaign" WHERE "fulfilment" = 'BOOSTED')))))
+), moved AS (
+  SELECT "id",
+    CASE WHEN NOT published THEN 'CANCELLED' WHEN all_published THEN 'PUBLISHED' ELSE 'PARTIALLY_PUBLISHED' END AS next
+  FROM shaped
+  WHERE "status" <> 'PUBLISHING' OR NOT went_out
+), step1 AS (
+  SELECT "id", next FROM moved
 )
--- 1. Unsent boosted-shaped posts. The 2026-10-22 read (on the narrower first
---    predicate) found 65 SCHEDULED + 8 PENDING_APPROVAL = 73, 0 with a job, 0 in
---    the future, 71 with no target. Record the REJECTED, PUBLISHING and the
---    target-only rows this predicate adds.
-SELECT p.status, count(*) AS posts,
+-- 1. Open boosted-shaped posts step 1 moves, by the status it writes. The
+--    2026-10-22 read (on the narrower first predicate) found 65 SCHEDULED + 8
+--    PENDING_APPROVAL = 73, 0 with a job, 0 in the future, 71 with no target.
+--    Record the REJECTED, PUBLISHING and the target-only rows this predicate
+--    adds, and every row whose next is PUBLISHED or PARTIALLY_PUBLISHED (a post
+--    that published a target; expect 0).
+SELECT p.status, s1.next, count(*) AS posts,
        count(*) FILTER (WHERE p."publishJobId" IS NOT NULL) AS with_job,
        count(*) FILTER (WHERE p."scheduledAt" > now()) AS future,
        count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM "PostTarget" t WHERE t."scheduledPostId" = p.id)) AS no_target,
        count(*) FILTER (WHERE p."premiumRail" IS NOT TRUE
                           AND p."publishTransport" IS DISTINCT FROM 'SWELLO'
                           AND p."publishTransport" IS DISTINCT FROM 'SWELLO_PENDING') AS target_only
-FROM "ScheduledPost" p WHERE p.id IN (SELECT id FROM step1)
-GROUP BY p.status;
+FROM "ScheduledPost" p JOIN step1 s1 ON s1."id" = p.id
+GROUP BY p.status, s1.next;
 -- 1b. Their targets that step 1 cancels (record).
 SELECT count(*) FROM "PostTarget" t
 WHERE t."scheduledPostId" IN (SELECT id FROM step1)
@@ -620,7 +643,8 @@ WHERE o.action IN ('SCHEDULE', 'PATCH')
 SELECT count(*) FROM "PostLog" WHERE message = 'Boosted posting has ended';
 ```
 
-Stop if step 1 shows a post with a job or in the future and nobody has looked at it, if step 5 is not 11, if
+Stop if step 1 shows a post with a job or in the future and nobody has looked at it, if step 1 shows a post whose
+`next` is PUBLISHED or PARTIALLY_PUBLISHED and nobody has checked its live target, if step 5 is not 11, if
 query 1c returns a row nobody has looked up at Swello, if query 1d returns a row whose edit or Sheet row is still
 out, or if query 7 returns a row nobody has cancelled at Swello.
 

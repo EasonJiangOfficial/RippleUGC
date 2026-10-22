@@ -81,16 +81,33 @@ describe("boosted_retirement_data — shape", () => {
 });
 
 describe("(a) close out unsent boosted-shaped posts", () => {
-  const closes = inList(CANCEL.sql, 'WHERE (p."status"');
+  const opens = inList(CANCEL.sql, 'WHERE p."status"');
   // SPEC CHANGE (review F3): REJECTED is resubmittable, so it is open too.
-  it("closes SCHEDULED, PENDING_APPROVAL and REJECTED outright, and no settled status", () => {
-    expect(POST_STATUSES.filter((s) => closes.includes(s))).toEqual(["PENDING_APPROVAL", "SCHEDULED", "REJECTED"]);
+  it("moves SCHEDULED, PENDING_APPROVAL and REJECTED outright, PUBLISHING conditionally, and no settled status", () => {
+    expect(POST_STATUSES.filter((s) => opens.includes(s))).toEqual(["PENDING_APPROVAL", "SCHEDULED", "PUBLISHING", "REJECTED"]);
+    expect(CANCEL.sql).toContain(`FROM shaped WHERE "status" <> 'PUBLISHING' OR NOT went_out`);
   });
 
-  it("closes a PUBLISHING row only when nothing says it went out", () => {
-    expect(CANCEL.sql).toContain(`OR (p."status" = 'PUBLISHING' AND NOT EXISTS (SELECT 1 FROM "PostTarget" s`);
-    expect(CANCEL.sql).toContain(`(s."status" = 'PUBLISHED' OR s."providerPostId" IS NOT NULL OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL)`);
-    expect(CANCEL.sql).toContain(`AND NOT EXISTS (SELECT 1 FROM "SwelloOperation" o WHERE o."scheduledPostId" = p."id" AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted'))`);
+  it("moves a PUBLISHING row only when nothing says it went out", () => {
+    expect(CANCEL.sql).toContain(`(EXISTS (SELECT 1 FROM "PostTarget" s WHERE s."scheduledPostId" = p."id" AND (s."status" = 'PUBLISHED' OR s."providerPostId" IS NOT NULL OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL))`);
+    expect(CANCEL.sql).toContain(`OR EXISTS (SELECT 1 FROM "SwelloOperation" o WHERE o."scheduledPostId" = p."id" AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted'))) AS went_out`);
+  });
+
+  // SPEC CHANGE (close-out concern a, 2026-10-22): a post with a PUBLISHED
+  // target is never marked CANCELLED. It settles like derivePublishStatus.
+  it("never cancels a post with a PUBLISHED target: it settles PUBLISHED or PARTIALLY_PUBLISHED", () => {
+    expect(CANCEL.sql).toContain(`EXISTS (SELECT 1 FROM "PostTarget" s WHERE s."scheduledPostId" = p."id" AND s."status" = 'PUBLISHED') AS published`);
+    expect(CANCEL.sql).toContain(`NOT EXISTS (SELECT 1 FROM "PostTarget" s WHERE s."scheduledPostId" = p."id" AND s."status" <> 'PUBLISHED') AS all_published`);
+    expect(CANCEL.sql).toContain(`CASE WHEN NOT published THEN 'CANCELLED' WHEN all_published THEN 'PUBLISHED' ELSE 'PARTIALLY_PUBLISHED' END AS next`);
+    // The creativePhase writeSettledPostStatus writes on the same transition.
+    expect(CANCEL.sql).toContain(`"creativePhase" = CASE m.next WHEN 'PUBLISHED' THEN 'POSTED'::"CreativePhase" WHEN 'PARTIALLY_PUBLISHED' THEN 'ERROR'::"CreativePhase" ELSE p."creativePhase" END`);
+  });
+
+  it("the runbook's pre-flight step1 is a verbatim copy of the migration's predicate", () => {
+    const norm = (t: string) => t.replace(/\s+/g, " ");
+    const predicate = norm(SQL.slice(SQL.indexOf("WITH shaped AS ("), SQL.indexOf("), closed AS (")));
+    expect(predicate.length).toBeGreaterThan(500);
+    expect(norm(readFileSync(join(process.cwd(), "docs/V2-DEPLOY-RUNBOOK.md"), "utf8"))).toContain(predicate);
   });
 
   it("matches premiumRail, a Swello transport, or a target only the boosted rail could send", () => {
@@ -105,8 +122,8 @@ describe("(a) close out unsent boosted-shaped posts", () => {
     expect(CANCEL.i).toBeLessThan(CONVERT.i);
   });
 
-  it("cancels, clears the job, and logs the exact copy once per cancelled post", () => {
-    expect(CANCEL.sql).toContain(`SET "status" = 'CANCELLED', "publishJobId" = NULL`);
+  it("writes the settled status, clears the job, and logs the exact copy once per moved post", () => {
+    expect(CANCEL.sql).toContain(`SET "status" = m.next::"PostStatus", "publishJobId" = NULL`);
     expect(CANCEL.sql).toContain(`'INFO', 'Boosted posting has ended'`);
     expect(CANCEL.sql).toMatch(/INSERT INTO "PostLog" .* FROM closed c$/);
   });

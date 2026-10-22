@@ -32,11 +32,11 @@
 -- row the old code writes in that window is not moved: runbook §1 has the
 -- post-deploy re-check and the follow-up-migration rule.
 
--- (a) Close out every unsent boosted-shaped post. Swello cannot send them any
+-- (a) Close out every open boosted-shaped post. Swello cannot send them any
 -- more, and the normal rail must never send an old Boosted row to a creator's
--- own accounts. Each one ends CANCELLED with one readable line in its post log.
--- The data-modifying CTEs run once each, so the targets and the log row move
--- with exactly the posts this statement cancels, and a second run finds none.
+-- own accounts. Each one gets one readable line in its post log. The
+-- data-modifying CTEs run once each, so the targets and the log row move with
+-- exactly the posts this statement moves, and a second run finds none.
 --
 -- BOOSTED-SHAPED is the post's own marker (premiumRail, a Swello transport) OR
 -- any target that only the boosted rail could send: explicit Swello intent
@@ -46,24 +46,32 @@
 -- target would then fail at publish and email the creator. A tokenless own
 -- account on a NORMAL deal (a deauthorised Instagram) is not boosted: it stays.
 --
--- OPEN means SCHEDULED, PENDING_APPROVAL, REJECTED (a creator can resubmit
--- it), or PUBLISHING with nothing that says it went out: no target published
--- or carrying a remote id, and no Swello operation that saw it post. The
--- Swello status sync is gone, so nothing else would ever finish that row. A
--- PUBLISHING row WITH such evidence is left alone (runbook §1 query 1c).
-WITH closed AS (
-  UPDATE "ScheduledPost" p
-  SET "status" = 'CANCELLED',
-      "publishJobId" = NULL
-  WHERE (p."status" IN ('SCHEDULED', 'PENDING_APPROVAL', 'REJECTED')
-      OR (p."status" = 'PUBLISHING'
-        AND NOT EXISTS (SELECT 1 FROM "PostTarget" s
-                        WHERE s."scheduledPostId" = p."id"
-                          AND (s."status" = 'PUBLISHED' OR s."providerPostId" IS NOT NULL
-                            OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL))
-        AND NOT EXISTS (SELECT 1 FROM "SwelloOperation" o
-                        WHERE o."scheduledPostId" = p."id"
-                          AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted'))))
+-- OPEN is SCHEDULED, PENDING_APPROVAL, REJECTED (a creator can resubmit it) or
+-- PUBLISHING. An open post that published nothing ends CANCELLED. A post with
+-- a PUBLISHED target is never marked CANCELLED (close-out concern a): its
+-- unsent targets are CANCELLED and the post settles the way derivePublishStatus
+-- (lib/posts/publish-summary.ts) settles a mixed outcome: PUBLISHED when every
+-- target is published, else PARTIALLY_PUBLISHED, with the creativePhase that
+-- writeSettledPostStatus writes on that transition (POSTED / ERROR).
+-- A PUBLISHING post moves only when nothing says it went out: no target
+-- published or carrying a remote id, and no Swello operation that saw it post.
+-- The Swello status sync is gone, so nothing else would ever finish that row.
+-- A PUBLISHING row WITH such evidence is left alone (runbook §1 query 1c).
+WITH shaped AS (
+  SELECT p."id", p."status",
+    EXISTS (SELECT 1 FROM "PostTarget" s
+            WHERE s."scheduledPostId" = p."id" AND s."status" = 'PUBLISHED') AS published,
+    NOT EXISTS (SELECT 1 FROM "PostTarget" s
+                WHERE s."scheduledPostId" = p."id" AND s."status" <> 'PUBLISHED') AS all_published,
+    (EXISTS (SELECT 1 FROM "PostTarget" s
+             WHERE s."scheduledPostId" = p."id"
+               AND (s."status" = 'PUBLISHED' OR s."providerPostId" IS NOT NULL
+                 OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL))
+      OR EXISTS (SELECT 1 FROM "SwelloOperation" o
+                 WHERE o."scheduledPostId" = p."id"
+                   AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted'))) AS went_out
+  FROM "ScheduledPost" p
+  WHERE p."status" IN ('SCHEDULED', 'PENDING_APPROVAL', 'REJECTED', 'PUBLISHING')
     AND (p."premiumRail" = true
       OR p."publishTransport" IN ('SWELLO', 'SWELLO_PENDING')
       OR EXISTS (SELECT 1 FROM "PostTarget" s JOIN "ConnectedAccount" a ON a."id" = s."connectedAccountId"
@@ -73,6 +81,20 @@ WITH closed AS (
                      OR a."provider" = 'PARTNER'
                      OR (btrim(a."accessToken", E' \t\r\n') = ''
                        AND a."campaignId" IN (SELECT "id" FROM "Campaign" WHERE "fulfilment" = 'BOOSTED')))))
+), moved AS (
+  SELECT "id",
+    CASE WHEN NOT published THEN 'CANCELLED' WHEN all_published THEN 'PUBLISHED' ELSE 'PARTIALLY_PUBLISHED' END AS next
+  FROM shaped
+  WHERE "status" <> 'PUBLISHING' OR NOT went_out
+), closed AS (
+  UPDATE "ScheduledPost" p
+  SET "status" = m.next::"PostStatus",
+      "publishJobId" = NULL,
+      "creativePhase" = CASE m.next WHEN 'PUBLISHED' THEN 'POSTED'::"CreativePhase"
+                                    WHEN 'PARTIALLY_PUBLISHED' THEN 'ERROR'::"CreativePhase"
+                                    ELSE p."creativePhase" END
+  FROM moved m
+  WHERE p."id" = m."id"
   RETURNING p."id"
 ), closed_targets AS (
   UPDATE "PostTarget" t
@@ -91,7 +113,7 @@ FROM closed c;
 -- explicit intent, so what is left here is the inert columns (a false
 -- swelloUseAccountDefaults, swelloTrialReel, tiktokSoundUrl) and the targets
 -- of a PUBLISHING row (a) kept. igTrialReelType stays: it is the normal-rail
--- setting. Targets of the posts (a) just cancelled keep theirs as history.
+-- setting. Targets of the posts (a) just moved keep theirs as history.
 UPDATE "PostTarget" t
 SET "igFacebookCrosspost" = NULL,
     "swelloUseAccountDefaults" = NULL,
