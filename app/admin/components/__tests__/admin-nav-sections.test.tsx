@@ -19,10 +19,10 @@ it("keeps keyboard focus and selection within the five primary sections", () => 
 });
 
 it("shows only granted destinations inside the selected section", () => {
-  render(<AdminNav sections={visibleAdminSections(["partner-calls", "boosted-accounts"], false)} activeTab="partner-calls" onSelect={() => {}} />);
-  expect(screen.getByRole("tab", { name: "Work" })).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByRole("tab", { name: "Partner calls" })).toHaveAttribute("aria-selected", "true");
-  expect(screen.queryByRole("tab", { name: "Edit jobs" })).toBeNull();
+  render(<AdminNav sections={visibleAdminSections(["costs", "invoices"], false)} activeTab="invoices" onSelect={() => {}} />);
+  expect(screen.getByRole("tab", { name: "Money" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Invoices" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("tab", { name: "Escrow" })).toBeNull();
 });
 
 it("omits the local strip when a section has one destination", () => {

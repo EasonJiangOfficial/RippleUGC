@@ -11,10 +11,6 @@ import { buildSupportFaqs } from "@/lib/support/faqs";
 import { priceCredits } from "@/lib/credits/rates";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { TRIAL_DURATION_MS } from "@/lib/stripe";
-import {
-  BOOSTED_BENEFIT_HEADLINE,
-  BOOSTED_BENEFIT_POINTS,
-} from "@/lib/plan/boosted-campaigns";
 
 function answerText(id: string): string {
   const faq = buildSupportFaqs()
@@ -25,33 +21,25 @@ function answerText(id: string): string {
 }
 
 describe("support FAQs — every number is read, never typed", () => {
-  it("quotes the live rate table for editing, boosted posts and boosted campaigns", () => {
+  // SPEC CHANGE 2026-10-21 (owner: "disable the credits system except for
+  // editing"; "boosted posting no longer exists"). The answer used to quote
+  // PREMIUM_POST and BOOSTED_CAMPAIGN prices; it now quotes the edit price only.
+  it("quotes the live rate table for editing, and says posting is free", () => {
     const text = answerText("what-costs-credits");
-    expect(text).toContain(`${priceCredits("EDIT")} credits ($4.00)`);
-    expect(text).toContain(`${priceCredits("PREMIUM_POST")} credits ($0.50)`);
-    // ⚠️ DERIVE BOTH HALVES. This line took the credit count from the rate
-    // table but wrote the DOLLARS out as "$50.00", so when the owner moved the
-    // price to 30 on 2026-08-26 it started demanding "30 credits ($50.00)" —
-    // a figure the product never renders. Half-derived is worse than
-    // hard-coded: it looks safe. One credit is exactly $1.00
-    // (lib/credits/cash-value.ts), which is the whole conversion.
-    const boosted = priceCredits("BOOSTED_CAMPAIGN");
-    expect(text).toContain(
-      `${boosted} credits ($${boosted.toFixed(2)})`,
-    );
-    // Standard posting is free, and the answer says so.
-    expect(text).toMatch(/Normal auto-posting is free on every plan/);
+    // One credit is exactly $1.00 (lib/credits/cash-value.ts): derive both halves.
+    const edit = priceCredits("EDIT");
+    expect(text).toContain(`${edit} credits ($${edit.toFixed(2)})`);
+    expect(text).toMatch(/Auto-posting is free on every plan/);
+    expect(text).not.toMatch(/boost|premium/i);
   });
 
-  it("uses the ONE canonical boosted benefit copy, not a fourth phrasing", () => {
-    const faq = buildSupportFaqs()
-      .flatMap((s) => s.items)
-      .find((f) => f.id === "normal-vs-boosted");
-    if (faq === undefined) throw new Error("no FAQ with id \"normal-vs-boosted\"");
-    expect(faq.answer).toContain(`Boosted: ${BOOSTED_BENEFIT_HEADLINE}`);
-    for (const point of BOOSTED_BENEFIT_POINTS) {
-      expect(faq.answer).toContain(point);
-    }
+  it("answers the boosted question with the retirement, not a benefit pitch", () => {
+    const text = answerText("boosted-ended");
+    expect(text).toContain("Boosted posting has ended.");
+    expect(text).toMatch(/connect your own accounts/i);
+    // No FAQ still sells the retired rail.
+    const ids = buildSupportFaqs().flatMap((s) => s.items).map((f) => f.id);
+    expect(ids).not.toContain("normal-vs-boosted");
   });
 
   it("never uses internal vocabulary on the most customer-facing page we have", () => {

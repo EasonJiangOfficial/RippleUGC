@@ -90,6 +90,42 @@ async function pickDriveDealAndShowTikTok(page: Page) {
   await page.getByRole("heading", { name: "TikTok settings" }).first().scrollIntoViewIfNeeded();
 }
 
+/** The deal page's income outlook, fed by the REAL month function for a deal
+ *  like the owner's (created the 7th of this month, 5/day) at the harness
+ *  card's $25 base pay. The harness has no session, so /api/finances is
+ *  stubbed; without it the outlook renders its 401 error. */
+async function stubDealOutlook(page: Page): Promise<void> {
+  const now = new Date();
+  const period = {
+    start: new Date(now.getFullYear(), now.getMonth(), 1),
+    end: new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0, -1),
+  };
+  const maxPosts = maxPostsForMonth({
+    dailyVideos: 5,
+    period,
+    campaignCreatedAt: new Date(now.getFullYear(), now.getMonth(), 7, 15),
+  });
+  await page.route("**/api/finances**", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        projection: {
+          byCampaign: [
+            {
+              campaignId: "harness-deal",
+              maxPosts,
+              basePayPerPost: 25,
+              projected: projectedEarnings(25, maxPosts).toNumber(),
+            },
+          ],
+        },
+      }),
+    }),
+  );
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByText(`${maxPosts} posts max × $25.00`).waitFor();
+}
+
 const SURFACES: Surface[] = [
   // ═══ Deal page: the Boosted Facebook cross-post switch ═══════════════════
   // Four states of the real BoostedAccountCards Facebook card. ON is a saved
@@ -140,18 +176,6 @@ const SURFACES: Surface[] = [
       await page.getByRole("checkbox").first().click();
       await page.getByRole("button", { name: "Confirm and schedule" }).click();
       await page.waitForTimeout(1200);
-    },
-  },
-  {
-    // D10: a saved trial reel on a post Swello already holds, Edit card open.
-    slug: "planner-trial-reel-sent",
-    path: "/review/harness/planner-trial-reel-sent",
-    settleMs: 1200,
-    action: async (page: Page) => {
-      await page.getByTestId("instagram-settings-edit").click();
-      const trial = page.getByRole("switch", { name: "Boosted trial reel" });
-      await trial.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
-      await page.waitForTimeout(300);
     },
   },
   // ═══ Snapchat card always shown + admin Snapchat/trial reels (2026-10-19) ══
@@ -262,30 +286,6 @@ const SURFACES: Surface[] = [
   },
   { slug: "boosted-snapchat-live-email", path: "/review/harness/boosted-snapchat-live-email", settleMs: 600 },
   { slug: "boosted-deal-cost-snapchat", path: "/review/harness/boosted-deal-cost-snapchat", settleMs: 800 },
-  {
-    slug: "planner-trial-reel-create",
-    path: "/review/harness/planner-trial-reel",
-    settleMs: 1200,
-    action: async (page: Page) => {
-      const trial = page.getByRole("switch", { name: "Boosted trial reel" });
-      await trial.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
-      await trial.first().click();
-      await page.waitForTimeout(300);
-    },
-  },
-  {
-    slug: "drive-trial-reel",
-    path: "/review/harness/drive-trial-reel",
-    settleMs: 700,
-    action: async (page: Page) => {
-      await page.getByTestId("drive-campaign-select").click();
-      await page.getByRole("option", { name: /Kent Invests/ }).click();
-      await page.getByRole("button", { name: /Save Settings/ }).waitFor();
-      await page.waitForTimeout(500);
-      await page.getByRole("switch", { name: "Boosted trial reel" }).first().evaluate((el) => el.scrollIntoView({ block: "center" }));
-      await page.waitForTimeout(300);
-    },
-  },
   {
     slug: "drive-snapchat",
     path: "/review/harness/drive-snapchat",
@@ -1271,9 +1271,12 @@ const SURFACES: Surface[] = [
   // (nothing follows the activity chart any more). The editors are opened by
   // clicking the real Edit controls, not by a fixture flag.
   {
+    // The stat tiles stand in above, Earnings on its default "This month",
+    // so the tile and the breakdown are seen side by side.
     slug: "deal-settings-card",
     path: "/review/harness/deal-revenue-gap?page=1&earnings=some",
     settleMs: 600,
+    action: (page) => stubDealOutlook(page),
   },
   {
     slug: "deal-settings-card-edit-hashtags",
@@ -3557,37 +3560,7 @@ const SURFACES: Surface[] = [
     path: "/review/harness/deal-revenue-gap?earnings=some",
     settleMs: 300,
     action: async (page) => {
-      const now = new Date();
-      const period = {
-        start: new Date(now.getFullYear(), now.getMonth(), 1),
-        end: new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0, -1),
-      };
-      const maxPosts = maxPostsForMonth({
-        dailyVideos: 5,
-        period,
-        campaignCreatedAt: new Date(now.getFullYear(), now.getMonth(), 7, 15),
-      });
-      await page.route("**/api/finances**", (route) =>
-        route.fulfill({
-          contentType: "application/json",
-          body: JSON.stringify({
-            // The same $374.50 the harness breakdown shows (?earnings=some).
-            summary: { totalEarned: 374.5 },
-            projection: {
-              byCampaign: [
-                {
-                  campaignId: "harness-deal",
-                  maxPosts,
-                  basePayPerPost: 25,
-                  projected: projectedEarnings(25, maxPosts).toNumber(),
-                },
-              ],
-            },
-          }),
-        }),
-      );
-      await page.reload({ waitUntil: "networkidle" });
-      await page.getByText(`${maxPosts} posts max × $25.00`).waitFor();
+      await stubDealOutlook(page);
       await page.getByTestId("campaign-income-outlook").scrollIntoViewIfNeeded();
     },
   },
@@ -3809,11 +3782,41 @@ async function stageBatchClips(page: Page, count: number): Promise<void> {
  * Optional slug filter: `npx tsx e2e/visual/capture.ts alert-groups` captures
  * just that surface. No arguments captures everything (the original behaviour).
  */
+/**
+ * Harness pages deleted with boosted posting (2026-10-21). Their SURFACES rows
+ * are dropped here rather than hand-deleted one by one; a capture of one would
+ * only be a 404.
+ */
+const RETIRED_HARNESSES: ReadonlySet<string> = new Set([
+  "accounts-boosted-mark",
+  "admin-boosted-by-creator",
+  "boosted-crosspost-toggle",
+  "boosted-deal-cost-snapchat",
+  "boosted-facebook-crosspost-card",
+  "boosted-facebook-crosspost-wizard",
+  "boosted-inclusion-cap",
+  "boosted-plan-lapse",
+  "boosted-snapchat-admin",
+  "boosted-snapchat-live-email",
+  "boosted-snapchat-not-landed",
+  "boosted-snapchat-surfaces",
+  "boosted-snapchat-trial-reel",
+  "boosted-trial-reel-refused",
+  "drive-autopost-rail",
+  "drive-rail-choice",
+  "drive-snapchat",
+  "planner-boosted-delete-lock",
+  "planner-held-boosted",
+]);
+const LIVE_SURFACES = SURFACES.filter(
+  (s) => !RETIRED_HARNESSES.has(s.path.split("/review/harness/")[1]?.split(/[?/]/)[0] ?? ""),
+);
+
 const SLUG_FILTER = process.argv.slice(2).filter((a) => !a.startsWith("-"));
 const SELECTED_SURFACES =
   SLUG_FILTER.length > 0
-    ? SURFACES.filter((s) => SLUG_FILTER.includes(s.slug))
-    : SURFACES;
+    ? LIVE_SURFACES.filter((s) => SLUG_FILTER.includes(s.slug))
+    : LIVE_SURFACES;
 
 const VIEWPORTS = [
   { name: "desktop", width: 1440, height: 900 },

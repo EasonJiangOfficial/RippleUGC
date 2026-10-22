@@ -1,15 +1,10 @@
 import type { WorkerRole } from './roles';
 
-/** Finite active fleet roster; each schedule/name pair is checked against actual registrations. */
+/** Finite active fleet roster; each schedule/name pair is checked against actual registrations.
+ * ⛔ The Swello, boosted-charge and boosted-refresh crons were removed 2026-10-21
+ * (owner: "turn off boosted posting across the board for everyone, swello is
+ * disconinuiign services"), so the operational probe never pages on their gap. */
 export const CRON_REGISTRY = {
-  "swello-status-sync": { schedule: "*/15 * * * *", role: "housekeeping", maxGapMs: 2700000 },
-  // Two-minute cadence plus the ten-minute grace used by fast publish sweeps.
-  "swello-intent-recovery": { schedule: "*/2 * * * *", role: "publish", maxGapMs: 720000 },
-  // Bounded Drive retries share the fast publish-sweep cadence and grace.
-  "swello-drive-pending-retry": { schedule: "*/2 * * * *", role: "publish", maxGapMs: 720000 },
-  "swello-account-sync": { schedule: "*/5 * * * *", role: "housekeeping", maxGapMs: 900000 },
-  // B4 (2026-10-16): receipts confirm on their own cadence, independent of the creators import.
-  "swello-receipt-reconciliation": { schedule: "*/5 * * * *", role: "housekeeping", maxGapMs: 900000 },
   "publish-stuck-recovery": {
     "schedule": "* * * * *",
     "role": "publish",
@@ -77,11 +72,6 @@ export const CRON_REGISTRY = {
   },
   "credit-cycle-rollover": {
     "schedule": "0 3 * * *",
-    "role": "housekeeping",
-    "maxGapMs": 97200000
-  },
-  "boosted-campaign-charges": {
-    "schedule": "20 3 * * *",
     "role": "housekeeping",
     "maxGapMs": 97200000
   },
@@ -242,31 +232,6 @@ export const CRON_REGISTRY = {
     // budget +15m lease slack +1h recovery tick +45m margin. The legacy
     // last-completed heartbeat still alerts independently after 30h.
     "maxGapMs": 21600000
-  },
-  "partner-analytics-refresh": {
-    "schedule": "0 */6 * * *",
-    "role": "enrich",
-    "maxGapMs": 64800000
-  },
-  "boosted-youtube-refresh": {
-    "schedule": "*/15 * * * *",
-    "role": "enrich",
-    "maxGapMs": 7500000
-  },
-  "boosted-instagram-refresh": {
-    "schedule": "*/15 * * * *",
-    "role": "enrich",
-    "maxGapMs": 7500000
-  },
-  "boosted-tiktok-refresh": {
-    "schedule": "*/15 * * * *",
-    "role": "enrich",
-    "maxGapMs": 7500000
-  },
-  "boosted-facebook-refresh": {
-    "schedule": "*/15 * * * *",
-    "role": "enrich",
-    "maxGapMs": 2700000
   },
   "popular-creator-metric-refresh": {
     "schedule": "0 6 * * *",

@@ -49,7 +49,6 @@ import {
   Save,
   Type,
   Unlink,
-  Zap,
 } from "lucide-react";
 
 /** 0-23, for the daily posting-window pickers. Built once, not per render. */
@@ -87,14 +86,9 @@ import {
   type DriveCaptionMode,
 } from "@/lib/drive/auto-caption";
 import { DriveReadyFolderField } from "@/components/posts/DriveReadyFolderField";
-import {
-  PostRailChoice,
-  emptyRailNotice,
-  railSwitchNotice,
-} from "@/components/posts/PostRailChoice";
+import { railSwitchNotice } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
-import { SNAPCHAT_WARNING } from "@/components/posts/snapchat-warning";
 import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
@@ -135,9 +129,7 @@ import {
 } from "@/lib/api/failure-reason";
 import { formatHandle } from "@/lib/platform-display";
 import { TimeField } from "@/components/ui/TimeField";
-import { SwelloTikTokSettings } from "@/components/posts/SwelloTikTokSettings";
 import { tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
-import { SwelloInstagramSettings } from "@/components/posts/SwelloInstagramSettings";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -684,7 +676,10 @@ export function DriveAutoPostSettings({
    * with (`stampPremiumRail`): the campaign GATES, the folder CHOOSES, and null
    * follows the campaign. A NORMAL deal is never boosted whatever is stored.
    */
-  const driveCampaignBoosted = driveCampaign?.fulfilment === "BOOSTED";
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). Every folder is on the
+  // normal rail, whatever its deal or its saved `premiumRail` says, the same
+  // as the worker's `driveFolderRail`. So no Boosted setting below can render.
+  const driveCampaignBoosted = false as boolean;
   const driveRail: PostRail =
     driveCampaignBoosted && (drivePremiumRail ?? true) ? "BOOSTED" : "NORMAL";
   const driveAccountsOnCampaign = (
@@ -733,7 +728,10 @@ export function DriveAutoPostSettings({
       : Array.from(driveSelectedAccounts);
 
   const selectedTikTokAccounts = driveAccountsOnCampaign.filter(account => account.platform === "TIKTOK" && driveSelectedAccounts.has(account.id));
-  const driveSwelloIntent = driveSwelloConsent || driveSwelloReconfirmationRequired || driveWatch?.swelloUseAccountDefaults === true || selectedTikTokAccounts.some(account => account.swelloTikTokDefaultsAvailable === true);
+  // Boosted posting (Swello) ended 2026-10-21: a folder never takes the
+  // account-defaults TikTok mode again, whatever an account or an old folder
+  // row still says. Stale folder intent is cleared by the retirement migration.
+  const driveSwelloIntent = false;
   // Boosted posting sends TikTok only with the account's own posting settings,
   // so on the Boosted rail that choice is the ONLY TikTok choice: native
   // settings saved there import posts that can never be sent (the route refuses
@@ -742,12 +740,12 @@ export function DriveAutoPostSettings({
   const driveBoostedTikTokRequired = driveRail === "BOOSTED" && driveCampaignAccounts.some(account => account.platform === "TIKTOK" && driveSelectedAccounts.has(account.id));
   const driveSwelloMode = driveSwelloIntent || driveBoostedTikTokRequired;
   const driveSwelloAvailable = driveRail === "BOOSTED" && selectedTikTokAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => driveAccountsOnCampaign.some(account => account.id === id)) && selectedTikTokAccounts.every(account => account.swelloTikTokDefaultsAvailable === true && selectableDriveAccountIds.has(account.id));
-  const driveSwelloUnavailableCopy = "Boosted posting defaults require eligible accounts for every selected TikTok account. Native and Boosted TikTok accounts cannot share these folder settings.";
+  const driveSwelloUnavailableCopy = "Boosted posting has ended, so these TikTok folder settings can't be used. Turn them off to save.";
   // The save refuses these two states, so the button shows it before the click
   // (it used to look enabled and only refuse on press). One guard, two readers:
   // handleSaveDriveSettings toasts `toast`, the Save button shows `reason`.
   const driveSwelloSaveBlock = !driveSwelloMode ? null
-    : !driveSwelloAvailable ? { toast: driveSwelloUnavailableCopy, reason: "These TikTok accounts aren’t ready for Boosted posting yet." }
+    : !driveSwelloAvailable ? { toast: driveSwelloUnavailableCopy, reason: "Boosted posting has ended." }
     : !driveSwelloConsent ? { toast: "Confirm the TikTok accounts’ posting defaults before saving.", reason: "Turn on “Use this account’s posting defaults” to save." }
     : null;
   const resetTikTokConsent = () => {
@@ -1184,15 +1182,15 @@ export function DriveAutoPostSettings({
         premiumRail: next === "BOOSTED",
       });
     }
-    toast.info(railSwitchNotice(next));
+    toast.info(railSwitchNotice());
   };
 
   const handleSaveDriveSettings = async () => {
     if (!driveCampaignId) return;
     if (driveWatchLoading) return;
     if (legacyFacebookSelections.length) { toast.error("Remove the legacy Facebook selection and choose Instagram crossposting before saving."); return; }
-    if (driveInstagramIntent && !driveInstagramAvailable) { toast.error("Boosted Instagram posting requires eligible selected accounts. Review your accounts before saving."); return; }
-    if (driveInstagramReconfirmationRequired) { toast.error("Confirm the Boosted Instagram settings again for the selected accounts and folder before saving."); return; }
+    if (driveInstagramIntent && !driveInstagramAvailable) { toast.error("Boosted posting has ended, so these Instagram folder settings can't be used. Turn them off to save."); return; }
+    if (driveInstagramReconfirmationRequired) { toast.error("Boosted posting has ended, so these Instagram folder settings can't be used. Turn them off to save."); return; }
     if (driveSwelloInstagram === true && !driveFacebookAvailable) { toast.error("Facebook crossposting is unavailable for a selected account. Your saved choice has not changed."); return; }
     if (driveSwelloTrialReel && !driveTrialReelAvailable) { toast.error("Trial reels aren't available for every selected Instagram account. Turn it off to continue."); return; }
     if (!selectedFolderId) {
@@ -1338,10 +1336,10 @@ export function DriveAutoPostSettings({
       const hasInstagram = driveCampaignAccounts.some(
         (a) => a.platform === "INSTAGRAM" && driveSelectedAccounts.has(a.id),
       );
-      if (driveSwelloTrialReel) {
+      if (driveRail === "BOOSTED" && driveSwelloTrialReel) {
         // A trial reel needs the explicit Facebook value the card shows (C1).
         body.instagramSettings = { mode: "SWELLO", facebookCrosspost: driveSwelloInstagram ?? (driveDefaultFacebook && driveFacebookAvailable), trialReel: true };
-      } else if (driveSwelloInstagram !== null) {
+      } else if (driveRail === "BOOSTED" && driveSwelloInstagram !== null) {
         body.instagramSettings = { mode: "SWELLO", facebookCrosspost: driveSwelloInstagram };
       } else if (hasInstagram) {
         body.igTrialReelType =
@@ -1743,62 +1741,6 @@ export function DriveAutoPostSettings({
                     `stampPremiumRail`'s contract is untouched: the campaign
                     GATES, the folder CHOOSES, null follows the campaign, and a
                     NORMAL deal is never boosted whatever is stored. */}
-                {driveCampaignBoosted && !readOnlyTrialView && (
-                  <div
-                    className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4 space-y-2"
-                    data-testid="drive-premium-rail-block"
-                  >
-                    <h3 className="text-sm font-medium text-themed-muted flex items-center gap-2">
-                      <Zap className="w-4 h-4" />
-                      Posting rail
-                    </h3>
-                    <PostRailChoice
-                      boostLive={driveCampaignBoosted}
-                      rail={driveRail}
-                      onRailChange={handleDriveRailChange}
-                      testId="drive-premium-rail-toggle"
-                    />
-                    {/* ⛳ ONE SCHEDULER, ONE RULE DIFFERENCE (owner ruling,
-                        2026-09-02). Boosted and normal share every scheduling
-                        control; the only difference is the lead time, and that
-                        is already ONE predicate — `scheduleLeadTime`, which
-                        lib/drive/schedule-time.ts already calls for the folder's
-                        resolved rail. So this line READS the label off that same
-                        function rather than writing "3 hours" out a second time,
-                        and it reacts to the toggle above because `driveRail`
-                        does. The shared control's copy is written for ONE post;
-                        this is a folder default charged for every import, so the
-                        scope has to be said here too. */}
-                    {driveRail === "BOOSTED" && (
-                      <p
-                        className="text-xs text-themed-dim"
-                        data-testid="drive-rail-scope-note"
-                      >
-                        {driveImportsHeld ? (
-                          <>
-                            This is the default for every video this folder
-                            auto-posts. This deal needs approval, and approval
-                            closes 3 hours before a boosted post goes out, so
-                            its posts are scheduled at least{" "}
-                            {scheduleLeadTime({ boosted: true, needsApproval: true }).label} ahead.
-                          </>
-                        ) : (
-                          <>
-                            This is the default for every video this folder
-                            auto-posts, and boosted posts are scheduled at least{" "}
-                            {scheduleLeadTime({ boosted: true }).label} ahead so the
-                            partner can deliver them.
-                          </>
-                        )}
-                      </p>
-                    )}
-                    {driveChoicesArePending && (
-                      <p className="text-xs text-themed-dim">
-                        Saved with the folder when you connect Drive below.
-                      </p>
-                    )}
-                  </div>
-                )}
 
                 {/* ⛳ CAPTION — HOISTED TO THE TOP OF THE SECTION AND NO LONGER
                     HIDDEN UNTIL A FOLDER IS CONNECTED. Owner, 2026-09-02: *"I
@@ -2259,9 +2201,7 @@ export function DriveAutoPostSettings({
                           data-testid="drive-empty-rail"
                         >
                           <p className="text-sm text-themed-dim">
-                            {driveCampaignBoosted
-                              ? emptyRailNotice(driveRail)
-                              : "No connected accounts."}
+                            No connected accounts.
                           </p>
                           {driveRail === "NORMAL" && (
                             <a
@@ -2318,19 +2258,10 @@ export function DriveAutoPostSettings({
                           ))}
                         </div>
                       )}
-                      {driveCampaignAccounts.some(acc => acc.platform === "SNAPCHAT" && driveSelectedAccounts.has(acc.id)) && (
-                        <p
-                          role="note"
-                          data-testid="drive-snapchat-warning"
-                          className="mt-2 rounded-xl border border-[var(--color-warning)] px-4 py-3 text-caption leading-relaxed text-themed"
-                        >
-                          {SNAPCHAT_WARNING}
-                        </p>
-                      )}
                       {legacyFacebookSelections.map(account => (
                         <div key={account.id} role="alert" className="mt-2 rounded-lg border border-themed p-3 text-xs text-themed-muted">
-                          Legacy Facebook target @{account.username} is not supported for new Boosted posts. Use Instagram crossposting instead.
-                          <button type="button" className="ml-2 text-[var(--link)] underline" onClick={() => handleToggleDriveAccount(account.id)}>Remove legacy Facebook selection</button>
+                          @{account.username} can no longer be posted to from this folder.
+                          <button type="button" className="ml-2 text-[var(--link)] underline" onClick={() => handleToggleDriveAccount(account.id)}>Remove it</button>
                         </div>
                       ))}
                       {driveCampaignAccounts.length > 0 && (
@@ -2396,12 +2327,7 @@ export function DriveAutoPostSettings({
                               ? ` (shared across all ${ttAccounts.length} selected TikTok accounts).`
                               : "."}
                           </p>
-                          {driveSwelloMode ? <>
-                            <SwelloTikTokSettings accountId={rep?.id ?? "saved-folder"} username={rep?.username ?? "Saved TikTok accounts"} checked={driveSwelloConsent} onChange={checked => { setDriveSwelloConsent(checked); if (!checked) setDriveTikTokSound(""); }} disabled={driveSaving || !driveSwelloAvailable} soundUrl={driveTikTokSound} onSoundUrlChange={setDriveTikTokSound} />
-                            {driveBoostedTikTokRequired && !driveSwelloConsent && <p data-testid="drive-boosted-tiktok-required" className="text-xs font-medium text-themed">Required for Boosted posting: TikTok goes out with the account&apos;s own posting settings.</p>}
-                            <p className="text-xs text-themed-muted">This optional sound applies to future TikTok videos imported from this folder.</p>
-                            {!driveSwelloAvailable && <p role="alert" className="text-xs text-themed-muted">{driveSwelloUnavailableCopy}</p>}
-                          </> : <TikTokPostSettings
+                          {<TikTokPostSettings
                             key={rep.id}
                             accountId={rep.id}
                             username={rep.username}
@@ -2452,7 +2378,6 @@ export function DriveAutoPostSettings({
                             showTitle={false}
                             showCategory={rep.provider === "YOUTUBE_DIRECT"}
                           />
-                          {driveRail === "BOOSTED" && (driveYoutube.privacy !== "public" || driveYoutube.madeForKids !== false) && <p data-testid="drive-boosted-youtube-note" className="text-xs text-themed-muted">Boosted posting needs YouTube set to Public and not made for kids. Until then, YouTube is skipped for this folder.</p>}
                         </div>
                       );
                     })()}
@@ -2489,23 +2414,7 @@ export function DriveAutoPostSettings({
                               ? ` (shared across all ${igAccounts.length} selected Instagram accounts).`
                               : "."}
                           </p>
-                          {(driveInstagramIntent || selectedInstagramAccounts.some(account => account.swelloInstagramAvailable === true)) && <SwelloInstagramSettings
-                            accountId={rep?.id ?? "saved-folder"}
-                            username={rep?.username ?? "Saved Instagram accounts"}
-                            value={driveSwelloInstagram}
-                            available={driveInstagramAvailable}
-                            facebookAvailable={driveFacebookAvailable}
-                            defaultFacebook={driveDefaultFacebook}
-                            disabled={driveSaving}
-                            onChange={value => { setDriveSwelloInstagramChoice(value); setDriveInstagramReconfirmationRequired(false); }}
-                            trialReelAvailable={driveTrialReelAvailable}
-                            trialReel={driveSwelloTrialReel}
-                            onTrialReelChange={value => { setDriveSwelloTrialReel(value); setDriveInstagramReconfirmationRequired(false); }}
-                          />}
-                          {driveInstagramReconfirmationRequired && <p role="alert" className="text-xs text-themed-muted">Confirm the Boosted Instagram settings again for the selected accounts and folder before saving.</p>}
-                          {!driveInstagramIntent &&
-                            driveRail !== "BOOSTED" &&
-                            rep && <InstagramPostSettings
+                          {rep && <InstagramPostSettings
                             key={rep.id}
                             accountId={rep.id}
                             username={rep.username}

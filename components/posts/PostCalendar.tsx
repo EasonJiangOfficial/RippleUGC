@@ -44,7 +44,6 @@ import { displayStatusLabel } from "@/lib/posts/targetless-status";
 import { formatHandle } from "@/lib/platform-display";
 import { PLANNER_REFRESH_EVENT } from "@/lib/planner/refresh";
 import { boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
-import { BoostedMark } from "@/components/posts/BoostedMark";
 import { ProviderScheduleTimes, providerScheduleLabel } from "@/components/posts/ProviderScheduleTimes";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -89,9 +88,8 @@ function CalendarPostDetails({ post }: { post: CalendarPost }) {
     facebookCrosspost: target.connectedAccount.platform === "INSTAGRAM" && target.igFacebookCrosspost === true,
   }] : []);
   const reason = post.status === "SCHEDULED" ? boostedFreezeLockReason(post) : null;
-  if (!post.premiumRail && !times.length && !reason) return null;
+  if (!times.length && !reason) return null;
   return <div className="min-w-0 space-y-1 whitespace-normal">
-    {post.premiumRail && <BoostedMark />}
     {times.length > 0 && <ProviderScheduleTimes times={times} compact />}
     {reason && <p className="text-micro text-themed-muted" data-testid={`calendar-freeze-${post.id}`}>{reason}</p>}
   </div>;

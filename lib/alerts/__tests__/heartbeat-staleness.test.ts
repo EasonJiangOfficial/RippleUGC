@@ -391,7 +391,6 @@ describe("checkHeartbeatStaleness — expected services that have NEVER written"
     Object.assign(mockStaleThresholds, {
       "edit-request-timeout-sweep": 30 * 60_000,
       "credit-cycle-rollover": 27 * 60 * 60_000,
-      "boosted-campaign-charges": 27 * 60 * 60_000,
     });
     mockReadAllHeartbeats.mockResolvedValue({
       services: {},
@@ -402,7 +401,6 @@ describe("checkHeartbeatStaleness — expected services that have NEVER written"
 
     expect(report.absentServices).toContain("edit-request-timeout-sweep");
     expect(report.absentServices).not.toContain("credit-cycle-rollover");
-    expect(report.absentServices).not.toContain("boosted-campaign-charges");
   });
 
   it("reports a daily cron that is still absent after a full cadence", async () => {
@@ -490,12 +488,12 @@ describe("normal heartbeat error recovery", () => {
 
   it("closes only an older open error for a fresh completed success", async () => {
     mockReadAllHeartbeats.mockResolvedValue({ services: {
-      "swello-account-sync": { service: "swello-account-sync", status: "ok", message: "4 accounts checked", lastRunAt: completedAt, stale: false },
+      "stripe-reconciliation": { service: "stripe-reconciliation", status: "ok", message: "4 accounts checked", lastRunAt: completedAt, stale: false },
     }, workerStartedAt: null });
     await checkHeartbeatStaleness();
     expect(mockUpdateMany).toHaveBeenCalledWith({
       where: { source: ALERT_SOURCES.INTERNAL_ALERTS, code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
-        entityType: "ServiceHeartbeat", entityId: "swello-account-sync", resolvedAt: null,
+        entityType: "ServiceHeartbeat", entityId: "stripe-reconciliation", resolvedAt: null,
         lastSeenAt: { lt: new Date(completedAt) } },
       data: { resolvedAt: expect.any(Date), resolvedBy: "auto/heartbeat-error-recovery" },
     });
@@ -511,7 +509,7 @@ describe("normal heartbeat error recovery", () => {
     { status: "ok", message: "4 accounts checked", stale: false, time: "invalid" },
   ] as { status: string; message: string; stale: boolean; time?: string }[])("does not close on error, running, skipped, stale, or invalid completion", async ({ status, message, stale, time }) => {
     mockReadAllHeartbeats.mockResolvedValue({ services: {
-      "swello-account-sync": { service: "swello-account-sync", status, message, lastRunAt: time ?? completedAt, stale },
+      "stripe-reconciliation": { service: "stripe-reconciliation", status, message, lastRunAt: time ?? completedAt, stale },
     }, workerStartedAt: null });
     await checkHeartbeatStaleness();
     expect(mockUpdateMany).not.toHaveBeenCalled();
@@ -542,12 +540,12 @@ describe("normal heartbeat error recovery", () => {
     mockUpdateMany.mockResolvedValue({ count: 0 }); // newer failure or another resolver won
     mockGetSiteSettings.mockResolvedValue({ autoRefreshEnabled: true });
     mockReadAllHeartbeats.mockResolvedValue({ services: {
-      "swello-account-sync": { service: "swello-account-sync", status: "ok", lastRunAt: completedAt, stale: false },
+      "stripe-reconciliation": { service: "stripe-reconciliation", status: "ok", lastRunAt: completedAt, stale: false },
       "auto-refresh-views": { service: "auto-refresh-views", status: "ok", message: "old arbitrary success", lastRunAt: completedAt, stale: false },
     }, workerStartedAt: null });
     await expect(checkHeartbeatStaleness()).resolves.toBeDefined();
     expect(mockUpdateMany).toHaveBeenCalledTimes(1);
-    expect(mockUpdateMany.mock.calls[0][0].where.entityId).toBe("swello-account-sync");
+    expect(mockUpdateMany.mock.calls[0][0].where.entityId).toBe("stripe-reconciliation");
     expect(mockUpdateMany.mock.calls[0][0].where.lastSeenAt).toEqual({ lt: new Date(completedAt) });
   });
 });

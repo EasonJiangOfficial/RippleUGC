@@ -21,11 +21,9 @@
  *     create wizard. The joiner owns their own hashtags / daily limit / pay.
  *
  * This module deliberately REUSES the create wizard's step registry
- * (CREATE_WIZARD_STEPS) and the shared WizardCampaign shape. The fulfilment
- * step (1) is always shown, for both cases (owner, 2026-08-14: "same with
- * the create your campaign flow" — the normal-vs-boosted choice leads here
- * too). BASICS_STEP (name & color, step 2) is handled differently per case
- * (fix round, queued owner item):
+ * (CREATE_WIZARD_STEPS) and the shared WizardCampaign shape. BASICS_STEP
+ * (name & color, step 1) is handled differently per case (fix round, queued
+ * owner item):
  *   - CASE A: brand-owned, server-stripped on PATCH — the wizard skips it
  *     entirely (isStepSkipped) and lands straight on hashtags, exactly as
  *     the create wizard's StepBasics-POST seam is replaced wholesale by the
@@ -71,21 +69,17 @@ export const PREVIEW_LOAD_TIMEOUT_MS = 20000;
 // ─── Where the join wizard starts ───────────────────────────────────────────
 
 /**
- * First VISIBLE step of the join wizard, for BOTH cases. The normal-vs-boosted
- * choice (fulfilment, step 1) is never brand-owned and never skipped — it is
- * always the joiner's first screen, exactly like the create wizard's. What
- * USED to vary by case was step 1; now it is BASICS_STEP (name & color, step
- * 2) — see isStepSkipped.
+ * The join wizard's starting step before the case is known. CASE A skips
+ * BASICS_STEP (step 1), so it is always routed through resolveVisibleStep,
+ * which lands a brand-sponsored joiner on hashtags. (The 2026-08-14 "Normal or
+ * boosted" step 1 was removed on 2026-10-21 when boosted posting ended.)
  */
 export const JOIN_FIRST_STEP = 1;
 
 /**
  * True when `step` is the join wizard's ONE case-dependent skip: the name &
  * color screen (BASICS_STEP) on a brand-SPONSORED replica, whose name/color
- * are brand-owned and server-stripped on commit (isStepReadOnly's step 1
- * used to encode this as a floor; now it sits in the MIDDLE of the range,
- * between the always-shown fulfilment step and the always-shown hashtags
- * step, so it needs an explicit skip check rather than a simple floor).
+ * are brand-owned and server-stripped on commit.
  */
 export function isStepSkipped(brandSponsored: boolean, step: number): boolean {
   return brandSponsored && step === BASICS_STEP;
@@ -96,6 +90,8 @@ export function isStepSkipped(brandSponsored: boolean, step: number): boolean {
  * `direction` (+1 forward / -1 backward) over any skipped step. Used by both
  * the initial-load routing and goToStep so a Continue/Back click — or a
  * resumed/restored step — never lands on a step this campaign never shows.
+ * A walk that runs off either end turns around: the skipped name & color
+ * screen is step 1, so "Back" from hashtags on a brand replica stays put.
  */
 export function resolveVisibleStep(
   step: number,
@@ -103,10 +99,10 @@ export function resolveVisibleStep(
   direction: 1 | -1,
 ): number {
   let s = clampCreateStep(step);
+  let dir: number = direction;
   while (isStepSkipped(brandSponsored, s)) {
-    const next = s + direction;
-    if (next < 1 || next > TOTAL_CREATE_STEPS) break; // never skip past both ends
-    s = next;
+    if (s + dir < 1 || s + dir > TOTAL_CREATE_STEPS) dir = -dir;
+    s += dir;
   }
   return s;
 }
@@ -115,7 +111,7 @@ export function resolveVisibleStep(
  * A brand-SPONSORED replica's name/color (BASICS_STEP) plus hashtags /
  * daily-limit / pay (the steps between BASICS_STEP and CONNECT_ACCOUNTS_STEP)
  * are brand-controlled. Name/color is SKIPPED entirely (isStepSkipped); the
- * rest render READ-ONLY. The fulfilment step (1), connect-accounts step, and
+ * rest render READ-ONLY. The connect-accounts step and the
  * review/notes step stay editable for BOTH campaign types. A NOT-sponsored
  * replica (standalone OR a COMMUNITY-org master) has nothing read-only —
  * every step is the creator's own.

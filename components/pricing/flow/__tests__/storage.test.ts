@@ -63,7 +63,7 @@ describe("a round trip", () => {
      * fresh `readAnswers()` after a write IS the reload: nothing in the module
      * caches, by design.
      */
-    const needs = { posted: 210, edited: 90, boosted: 45, deals: 4 };
+    const needs = { posted: 210, edited: 90, deals: 4 };
     writeAnswers(FLOW_DEFAULTS, needs, "2026-08-31T00:00:00.000Z");
     const restored = readAnswers();
     expect(restored?.needs).toEqual(needs);

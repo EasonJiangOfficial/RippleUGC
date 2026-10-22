@@ -203,8 +203,7 @@ export default function ReconcilePage() {
           <p className="mt-3 text-base text-themed-muted max-w-xl mx-auto leading-relaxed">
             You&apos;re now on{" "}
             <span className="text-themed font-medium">{planLabel}</span>, which
-            includes {limit} active UGC Deal{limit === 1 ? "" : "s"}, boosted or
-            normal. You have{" "}
+            includes {limit} active UGC Deal{limit === 1 ? "" : "s"}. You have{" "}
             {data.activeCount}. Pick the {limit} to keep. The rest are{" "}
             <span className="text-themed font-medium">archived, not deleted</span>
             . Nothing is lost: archived UGC Deals keep all their posts and data,

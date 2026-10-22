@@ -29,11 +29,13 @@ import {
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
+import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 
 // Spelled here, not imported: lib/posts/retry-publish.ts drags the publishers,
 // storage and redis into the request. The worker path refuses with the same
 // sentence (TRANSPORT_OWNED_RETRY_COPY there); a test pins the two together.
-const TRANSPORT_OWNED_RETRY_COPY = "This Boosted post is handled by the posting partner, so it can't be retried from here. Pick a new time to send it again.";
+const TRANSPORT_OWNED_RETRY_COPY = "Boosted posting has ended, so this post can't be retried from here.";
+const CANCELLED_RETRY_COPY = "This post was cancelled, so it can't be retried.";
 
 const schema = z.object({
   targetId: z.string().min(1),
@@ -63,7 +65,7 @@ async function postHandler(
   // existence of someone else's post.
   const post = await prisma.scheduledPost.findFirst({
     where: { id: postId, userId: userId! },
-    select: { id: true, publishTransport: true },
+    select: { id: true, status: true, publishTransport: true, premiumRail: true },
   });
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
 
@@ -72,15 +74,20 @@ async function postHandler(
   // transport", so enqueueing only toasted "Posting…" and did nothing. Say so
   // here, before anything is queued. A plain `!= null` (not the fail-closed
   // helper) so a mock row without the column still reads as a legacy post.
-  if (post.publishTransport != null) {
+  if (post.publishTransport != null || post.premiumRail === true) {
     return NextResponse.json({ error: TRANSPORT_OWNED_RETRY_COPY, code: POST_TRANSPORT_OWNED_CODE }, { status: 409 });
+  }
+  // Review F5: the engine refuses these too; saying so here keeps the UI from
+  // toasting "Posting…" for a retry that can never run.
+  if (post.status === "CANCELLED") {
+    return NextResponse.json({ error: CANCELLED_RETRY_COPY }, { status: 409 });
   }
 
   // Light pre-validation for immediate feedback — the worker re-checks every
   // guard authoritatively (atomic claim, campaign-intact, cap, video present).
   const target = await prisma.postTarget.findFirst({
     where: { id: targetId, scheduledPostId: postId },
-    select: { status: true },
+    select: { status: true, swelloUseAccountDefaults: true, igFacebookCrosspost: true },
   });
   if (!target) {
     return NextResponse.json({ error: "Target not found" }, { status: 404 });
@@ -94,6 +101,9 @@ async function postHandler(
       },
       { status: 409 },
     );
+  }
+  if (hasExplicitSwelloIntent(target)) {
+    return NextResponse.json({ error: TRANSPORT_OWNED_RETRY_COPY, code: POST_TRANSPORT_OWNED_CODE }, { status: 409 });
   }
 
   // POSTING MAINTENANCE MODE: refuse before enqueueing. Without this the

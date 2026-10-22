@@ -3,17 +3,10 @@
  * ON PRO.
  *
  * ═══ THE PROBLEM THIS MODULE ANSWERS ═══════════════════════════════════════
- * Owner, 2026-08-08, having modelled every usage volume against the shipped
- * ladder (LITE $49 · PRO $149 · MAX $349):
- *
- *   *"MAX IS DOMINATED BY 'PRO PLUS TOP-UPS' AT EVERY LEVEL OF USAGE."*
- *
- * The arithmetic is right, and the reason is structural: MAX's step-up over PRO
- * was almost entirely MORE FULFILMENT — 190 credits vs 90
- * (lib/credits/plans.ts) and 3 bundled boosted campaigns vs 1
- * (lib/plan/boosted-campaigns.ts). Both are CREDIT-DENOMINATED, and credits are
- * a fungible thing a PRO customer can simply buy more of. A tier whose entire
- * advantage is purchasable at the tier below it is a tier nobody should buy.
+ * A tier whose entire advantage is purchasable at the tier below it is a tier
+ * nobody should buy. Credits are fungible (a PRO customer can buy a pack), so
+ * MAX's larger credit allotment (lib/credits/plans.ts) is not, on its own, a
+ * reason to pay for MAX.
  *
  * ═══ WHAT THIS MODULE IS ═══════════════════════════════════════════════════
  * The single, enumerable, TESTABLE registry of MAX's entitlements that are
@@ -30,8 +23,7 @@
  *                     to serve".
  *   `purchasable`     ALWAYS false, and PROVEN rather than asserted: the guard
  *                     cross-checks every entry against `CURRENT_BILLABLE_ACTIONS`
- *                     (lib/credits/rates.ts v3 = EDIT, PREMIUM_POST,
- *                     BOOSTED_CAMPAIGN). If a future rate table ever prices one
+ *                     (lib/credits/rates.ts). If a rate table ever prices one
  *                     of these axes, the entry stops being a differentiator and
  *                     the guard says so.
  *   `takenFrom`       what LITE/PRO lost to make this exist. `"nothing"` for
@@ -70,9 +62,8 @@
  * `lib/__tests__/plan-pro-max-feature-parity.test.ts` forbade every MAX-only
  * gate in the tree. Its stated premise was: *"every account currently on PRO or
  * MAX sits on the SAME pre-V2 legacy plan at $49/mo. They pay the same, so they
- * must get the same."* The V2 ladder makes them $149 and $349 — the premise is
- * void for anyone who buys the new prices, and the owner has now directed the
- * opposite for MAX specifically.
+ * must get the same."* PRO and MAX are priced apart ($69 and $99), and the
+ * owner has directed the opposite for MAX specifically.
  *
  * The ratchet is INVERTED, not deleted. Its remaining invariant is now: **no
  * capability PRO has today may become MAX-only WITHOUT a dated owner ruling
@@ -83,6 +74,7 @@
  */
 import { priceCredits } from "@/lib/credits/rates";
 import { isMaxTierPlan, type Plan } from "@/lib/plan-entitlement";
+import { PLAN_LIMITS } from "@/lib/plan-features";
 
 /** What one more unit of a benefit costs RIPPLE. */
 export type MarginalCost =
@@ -131,46 +123,32 @@ export interface MaxBenefit {
 }
 
 /**
- * What one PREMIUM post PLATFORM TARGET costs, in credits — re-exported from
- * the live rate table (`priceCredits("PREMIUM_POST")`, lib/credits/rates.ts
- * v3) so the marketing surfaces can state the two rails truthfully without
- * importing the pricing engine into a client bundle, and without ever
- * re-typing the number.
- *
- * ⚠️ THIS IS A PER-PLATFORM UNIT PRICE SINCE 2026-08-12, NOT A POST'S TOTAL.
- * The owner's rate table prices `PREMIUM_POST` at 0.5 credits PER PLATFORM
- * (was 2 credits flat, regardless of platform count), so a whole post's cost
- * is `PREMIUM_POST_CREDITS * targetCount` — a marketing surface that shows
- * this number alone is showing the 1-platform floor ($0.50), not what a
- * multi-platform post costs (up to $2.00 at the 4-platform ceiling). The rate
- * is a margin choice either way: the partner bills $0.20 PER PLATFORM, and a
- * credit sells for $1.00, for a constant 60% margin at every fan-out.
- *
- * ⚠️ THIS MODULE DOES NOT SET IT AND MUST NEVER APPEAR TO. Read through,
- * never hard-code.
+ * ⛔ RETIRED (2026-10-21): boosted posting has ended and credits are for
+ * editing only. Kept as an inert re-export of the rate table's historical
+ * per-platform price only because files outside this unit still import it
+ * (they drop it in their own change). No pricing surface may render it.
  */
 export const PREMIUM_POST_CREDITS = priceCredits("PREMIUM_POST");
 
 /**
- * THE REGISTRY. Ordered by how much of the $200/month gap each one actually
+ * THE REGISTRY. Ordered by how much of the PRO→MAX gap each one actually
  * carries, largest first — which is deliberately NOT the order of how impressive
- * they sound.
+ * they sound. The quota labels are DERIVED from PLAN_LIMITS, so a cap change
+ * moves them.
  */
 export const MAX_ONLY_BENEFITS: readonly MaxBenefit[] = Object.freeze([
   {
     id: "api-post-headroom",
-    label:
-      "100 API posts a day, 40 more than Pro, and not buyable with credits",
+    label: `${PLAN_LIMITS.max.postsPerDay} posts a day, ${PLAN_LIMITS.max.postsPerDay - PLAN_LIMITS.pro.postsPerDay} more than Pro, and not buyable with credits`,
     enforcedAt: "lib/plan.ts (canCreatePost → PLAN_LIMITS[plan].postsPerDay)",
     // ⚠️ HONEST: this one is NOT free to serve. Post-for-Me bills per post.
     // It is on the list because it is the single biggest NON-PURCHASABLE axis
-    // MAX already had — the owner's domination model priced only the PREMIUM
-    // rail, and the API rail is where the 40/day difference lives.
+    // MAX has: no credit price exists for a post.
     marginalCost: "provider",
     purchasable: false,
     takenFrom: "nothing",
     costNote:
-      "Post-for-Me bills Ripple per API post, so the extra 40/day is real cost, but it is already shipped, already owner-settled, and no credit price exists for it.",
+      "Post-for-Me bills Ripple per post, so the extra posts a day are real cost, but they are owner-settled limits and no credit price exists for them.",
   },
   {
     // ⛔ THE ONE ENTRY THAT WAS TAKEN, NOT ADDED. Owner, 2026-08-31: *"Allow the
@@ -194,13 +172,13 @@ export const MAX_ONLY_BENEFITS: readonly MaxBenefit[] = Object.freeze([
   },
   {
     id: "view-refresh-headroom",
-    label: "5 daily view refreshes, 2 more than Pro",
+    label: `${PLAN_LIMITS.max.refreshesPerDay} daily view refreshes, ${PLAN_LIMITS.max.refreshesPerDay - PLAN_LIMITS.pro.refreshesPerDay} more than Pro`,
     enforcedAt: "lib/refresh-cap.ts (claimDailyRefresh, both refresh routes)",
     marginalCost: "provider",
     purchasable: false,
     takenFrom: "nothing",
     costNote:
-      "Each refresh spends metered RapidAPI provider budget (lib/scrape/*-budget.ts); the extra 2/day is real cost, but no credit price exists for it either.",
+      "Each refresh spends metered RapidAPI provider budget (lib/scrape/*-budget.ts); the extra refreshes are real cost, but no credit price exists for them either.",
   },
 ]);
 

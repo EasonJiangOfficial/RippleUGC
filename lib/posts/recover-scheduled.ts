@@ -40,10 +40,7 @@
  * and aborts. Only the job whose id matches the current `publishJobId` can ever
  * publish — re-enqueuing can therefore never cause a duplicate post.
  */
-import {
-  NOT_HANDED_OFF_WHERE,
-  resolvePublishDestination,
-} from "@/lib/scheduling/destination";
+import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
 import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
 import { notTrialLapsedWhere } from "@/lib/posts/trial-hold";
 import {
@@ -541,19 +538,14 @@ export async function recoverOverdueScheduledPosts(
     // its first line for anything that did not opt in, so asking for the rest
     // would put a user + campaign read on every overdue post to re-derive a
     // constant.
+    //
+    // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). The rail now always
+    // resolves to the API rail, so a Boosted row is never re-enqueued at all:
+    // it would publish to whatever accounts its targets name. The retirement
+    // migration closed every unsent one out.
     if (post.premiumRail) {
-      const destination = await resolvePublishDestination({
-        origin: "RECOVERY_SWEEP",
-        userId: post.userId,
-        hasVideo: Boolean(post.videoId),
-        willPublish: true,
-        premiumRail: post.premiumRail,
-        campaignId: post.campaignId,
-      });
-      if (destination === "EXTERNAL_SHEET") {
-        leftToThePartner.push(post.id);
-        continue;
-      }
+      leftToThePartner.push(post.id);
+      continue;
     }
 
     // ⛳ THE SAME QUESTION, ASKED AGAIN AT CLAIM TIME. `publishableWhere`
@@ -594,8 +586,7 @@ export async function recoverOverdueScheduledPosts(
     // alert, so a code here would fire twice on one post under two names.
     console.warn(
       `[scheduled-recovery] left ${leftToThePartner.length} overdue BOOSTED post(s) ` +
-        `alone — they still resolve to the partner rail and must not be published ` +
-        `on the API rail after the creator paid for hand-posting: ` +
+        `alone — boosted posting has ended, so they are never published on the API rail: ` +
         `${leftToThePartner.join(", ")}`,
     );
   }

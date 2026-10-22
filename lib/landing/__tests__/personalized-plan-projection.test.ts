@@ -93,41 +93,50 @@ describe("50 a day — the volume that clips, and the defect that made this rule
     expect(lite.boundBy).toBe("posting-cap");
   });
 
-  it("PRO's headroom binds and MAX's does not", () => {
+  // ⬅️ RE-DERIVED 2026-10-21. With the pre-V2 caps back (PRO 10, MAX 40 a
+  // day — owner: "Old plans exactly"), 50 a day is past BOTH sold caps, so PRO
+  // and MAX go flat exactly like LITE: never DOWN, the overflow stays manual
+  // and still earns. Was "PRO's headroom binds and MAX's does not" at 60 / 100.
+  it("PRO and MAX both hit the posting cap, and go FLAT, never DOWN", () => {
     const pro = computePersonalizedPlanProjection(fifty, "pro");
     const max = computePersonalizedPlanProjection(fifty, "max");
-    expect(pro.uncappedExtraVideos).toBe(1_166);
-    expect(pro.postingHeadroom).toBe(300);
-    expect(pro.extraVideosPerMonth).toBe(300);
-    expect(pro.totalMonthlyEarnings).toBe(45_000);
-    expect(pro.boundBy).toBe("posting-headroom");
+    expect(pro.videosAutomatedPerDay).toBe(PLAN_LIMITS.pro.postsPerDay);
+    expect(pro.videosManualPerDay).toBe(50 - PLAN_LIMITS.pro.postsPerDay);
+    expect(pro.postingHeadroom).toBe(0);
+    expect(pro.extraVideosPerMonth).toBe(0);
+    expect(pro.totalMonthlyEarnings).toBe(basePay);
+    expect(pro.boundBy).toBe("posting-cap");
 
-    expect(max.postingHeadroom).toBe(1_500);
-    expect(max.extraVideosPerMonth).toBe(1_166);
-    expect(max.totalMonthlyEarnings).toBe(66_650);
-    expect(max.boundBy).toBe("none");
+    expect(max.videosAutomatedPerDay).toBe(PLAN_LIMITS.max.postsPerDay);
+    expect(max.videosManualPerDay).toBe(50 - PLAN_LIMITS.max.postsPerDay);
+    expect(max.postingHeadroom).toBe(0);
+    expect(max.totalMonthlyEarnings).toBe(basePay);
+    expect(max.boundBy).toBe("posting-cap");
   });
 });
 
 describe("no threshold may be hard-coded in copy — the crossover moves", () => {
-  it("PRO and MAX are EQUAL at 33 a day and PRO first binds at 34", () => {
+  // ⬅️ 33 / 34 at PRO's old 60-a-day cap; 5 / 6 at the restored 10 a day.
+  it("PRO and MAX are EQUAL at 5 a day and PRO first binds at 6", () => {
     // Three drafts of the plan printed a different wrong threshold here. The
     // rule is now: compute the leader at the visitor's own volume. This test
     // is what makes a hard-coded number in copy indefensible.
     const at = (n: number, plan: "pro" | "max") =>
       computePersonalizedPlanProjection(answers({ videosPerDay: n }), plan)
         .extraVideosPerMonth;
-    expect(at(33, "pro")).toBe(at(33, "max"));
-    expect(at(34, "pro")).toBeLessThan(at(34, "max"));
+    expect(at(5, "pro")).toBe(at(5, "max"));
+    expect(at(6, "pro")).toBeLessThan(at(6, "max"));
   });
 });
 
 describe("the leader is decided NET of the subscription price", () => {
-  it("does not recommend MAX for a $13 gain against a $200 price rise", () => {
+  // ⬅️ Was "a $13 gain against a $200 price rise" at 34 a day and $149/$349.
+  // Restored prices are $69 / $99, and PRO first binds at 6 a day.
+  it("does not recommend MAX for a $20 gain against a $30 price rise", () => {
     // PRO and MAX automate identically; MAX buys posting capacity alone. At a
     // volume where MAX earns only marginally more, the cheaper plan is the
     // better buy and the page has to say so.
-    const low = answers({ videosPerDay: 34, basePayPerVideo: 1 });
+    const low = answers({ videosPerDay: 6, basePayPerVideo: 1 });
     const pro = computePersonalizedPlanProjection(low, "pro").totalMonthlyEarnings;
     const max = computePersonalizedPlanProjection(low, "max").totalMonthlyEarnings;
     expect(max).toBeGreaterThan(pro); // MAX wins GROSS…
@@ -140,7 +149,9 @@ describe("the leader is decided NET of the subscription price", () => {
   });
 
   it("recommends MAX when MAX genuinely clears its own price", () => {
-    const heavy = answers({ videosPerDay: 50 });
+    // ⬅️ Was 50 a day; at 50 both sold tiers are now posting-capped and tie,
+    // so the case moved to 20 a day, where PRO is capped and MAX is not.
+    const heavy = answers({ videosPerDay: 20 });
     expect(
       pickBestPlanNetOfPrice(heavy, SOLD_TIERS, MONTHLY_LIST_PRICE).plan,
     ).toBe("max");

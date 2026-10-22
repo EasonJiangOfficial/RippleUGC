@@ -16,8 +16,8 @@
  *   · a PRO creator out of their 3 daily refreshes is told *"Upgrade to Pro to
  *     refresh metrics"* (app/dashboard/page.tsx:784) — sold the tier they are
  *     already paying for;
- *   · a PRO creator past their bundled boosted allowance is told *"Upgrade to
- *     Pro or Max"*, half of which is a no-op;
+ *   · a PRO creator at their UGC deal cap is told *"Upgrade to Pro or Max"*,
+ *     half of which is a no-op;
  *   · a MAX creator has nothing left to buy and must never be shown an upgrade
  *     prompt at all.
  *
@@ -62,9 +62,13 @@
  *    credit line states what PRO *gains* and says LITE does not use credits at
  *    all; it never prints a LITE allotment, because there is not one.
  *
- * VOCABULARY: "boosted UGC deal" / "boosted posting" only. Never "premium"
- * anything — the strings below come from `PLAN_FEATURES`, which already obeys
- * this, which is another reason not to retype them.
+ * 3. ⛔ **A REASON IS ONLY EVER AN INCREASE.** LITE is off sale (2026-10-21)
+ *    and keeps its own limits, some of which are HIGHER than PRO's restored
+ *    pre-V2 ones (LITE 40 posts a day, PRO 10). A line reading "10 posts a
+ *    day, up from 40" would be a lie, so {@link gain} drops any number that
+ *    does not actually go up.
+ *
+ * VOCABULARY: never "premium" anything. Credits are for editing only.
  */
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
@@ -127,30 +131,11 @@ function count(n: number): string {
  *
  * ⚠️ THE PREDICATE IS `pro !== false`, NOT `max !== false`. That is what keeps
  * the Inspiration research agent (`lite: false, pro: false, max: true`) out of
- * a LITE→PRO sell: buying PRO does not get it, so promising it would be a
- * mis-sell of exactly the kind `PlanUpgradePrompt`'s `onboardingReason` was
- * added to prevent.
+ * a LITE→PRO sell: buying PRO does not get it.
  *
- * ⛔ THE HYPER CREDITS ROW IS EXCLUDED, FOR TWO INDEPENDENT REASONS, EITHER OF
- * WHICH ALONE WOULD BE ENOUGH. It qualifies for the filter — `creditsCell("LITE")`
- * evaluates to `false`, because LITE is outside the credit system — but:
- *
- *   1. AN ALLOTMENT IS NOT A CAPABILITY. It is stated below in its own line,
- *      in the LITE-safe wording owner ruling 2 requires. Left in the filter it
- *      would also be printed twice.
- *   2. ⚠️ ITS MARKETED NAME BREAKS THE VOCABULARY RULE. As of this SHA the row
- *      is literally *"credits for premium posting & editing (0.5 per platform
- *      posted)"* (lib/plan-features.ts), and the owner's standing ruling is
- *      "boosted UGC deal" / "boosted posting" only, never "premium" anything.
- *      That string is rendered by the pricing table and by every surface that
- *      maps `PLAN_FEATURES`, so RENAMING IT IS A SEPARATE, WIDER CHANGE than
- *      this one and is NOT made here — it is reported instead. This exclusion
- *      keeps the defect out of the upgrade prompts without pretending to have
- *      fixed it everywhere.
- *
- * The match is on the word "credits" rather than the full sentence on purpose:
- * the sentence is marketing copy that moves, and a filter pinned to it would
- * silently stop excluding the row the next time somebody edits it.
+ * ⛔ THE CREDITS ROW IS EXCLUDED: an allotment is not a capability, and it is
+ * stated below in its own LITE-safe line (ruling 2). The match is on the word
+ * "credits" rather than the full row name, which is copy that moves.
  */
 export const LITE_TO_PRO_FEATURE_GAINS: readonly string[] = Object.freeze(
   PLAN_FEATURES.filter(
@@ -158,18 +143,43 @@ export const LITE_TO_PRO_FEATURE_GAINS: readonly string[] = Object.freeze(
   ).map((f) => f.feature),
 );
 
+/** One "N thing, up from M" line, or nothing when the number does not go up (ruling 3). */
+function gain(thing: string, to: number, from: number): string[] {
+  return to > from ? [`${count(to)} ${thing}, up from ${count(from)}`] : [];
+}
+
+/** The mirror of {@link gain}: one "N thing, down from M" line when it goes DOWN. */
+function loss(thing: string, to: number, from: number): string[] {
+  return to < from ? [`${count(to)} ${thing}, down from ${count(from)}`] : [];
+}
+
+/**
+ * ⛔ WHAT GOES DOWN ON THE WAY UP (review m3). LITE keeps its own limits and
+ * one of them is HIGHER than restored PRO's (40 posts a day against 10), so
+ * "Upgrade to Pro" cuts a LITE creator's daily posts. Ruling 3 keeps the false
+ * "up from" line out of the reasons; this states the cut plainly, before the
+ * click. Keyed by the plan the creator is ON. Derived, never typed.
+ */
+const LOSSES_BY_PLAN: Readonly<Partial<Record<PlanTier, readonly string[]>>> = Object.freeze({
+  LITE: Object.freeze([
+    ...loss("posts a day", PLAN_LIMITS.pro.postsPerDay, PLAN_LIMITS.lite.postsPerDay),
+    ...loss("UGC Deals", PLAN_LIMITS.pro.campaigns, PLAN_LIMITS.lite.campaigns),
+    ...loss("view refreshes a day", PLAN_LIMITS.pro.refreshesPerDay, PLAN_LIMITS.lite.refreshesPerDay),
+  ]),
+});
+
 /**
  * LITE → PRO. Capabilities first, because they are what LITE actually cannot
- * do; the numbers follow.
+ * do; then only the numbers that genuinely go up.
  */
 export const PRO_UPGRADE_REASONS: readonly string[] = Object.freeze([
   ...LITE_TO_PRO_FEATURE_GAINS,
-  `${PLAN_LIMITS.pro.postsPerDay} API posts a day, up from ${PLAN_LIMITS.lite.postsPerDay}`,
-  `${count(PLAN_LIMITS.pro.campaigns)} UGC Deals, up from ${count(PLAN_LIMITS.lite.campaigns)}`,
-  `${PLAN_LIMITS.pro.refreshesPerDay} view refreshes a day, up from ${PLAN_LIMITS.lite.refreshesPerDay}`,
-  // ⛔ Owner ruling 2: never render LITE as "0 credits". LITE is outside the
-  // credit system, so this line states what PRO gains and says so plainly.
-  `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month for editing and boosted posting — Lite does not use credits at all`,
+  ...gain("posts a day", PLAN_LIMITS.pro.postsPerDay, PLAN_LIMITS.lite.postsPerDay),
+  ...gain("UGC Deals", PLAN_LIMITS.pro.campaigns, PLAN_LIMITS.lite.campaigns),
+  ...gain("view refreshes a day", PLAN_LIMITS.pro.refreshesPerDay, PLAN_LIMITS.lite.refreshesPerDay),
+  // ⛔ Ruling 2: never render LITE as "0 credits". LITE is outside the credit
+  // system, so this line states what PRO gains and says so plainly.
+  `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month for editing. Lite does not use credits at all`,
 ]);
 
 /**
@@ -177,10 +187,10 @@ export const PRO_UPGRADE_REASONS: readonly string[] = Object.freeze([
  * a headroom delta between two numbers this repo already enforces.
  */
 export const MAX_UPGRADE_REASONS: readonly string[] = Object.freeze([
-  `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month, up from ${MONTHLY_CREDIT_ALLOTMENT.PRO}`,
-  `${PLAN_LIMITS.max.postsPerDay} API posts a day, up from ${PLAN_LIMITS.pro.postsPerDay}`,
-  `${count(PLAN_LIMITS.max.campaigns)} UGC Deals, up from ${count(PLAN_LIMITS.pro.campaigns)}`,
-  `${PLAN_LIMITS.max.refreshesPerDay} view refreshes a day, up from ${PLAN_LIMITS.pro.refreshesPerDay}`,
+  ...gain("editing credits a month", MONTHLY_CREDIT_ALLOTMENT.MAX, MONTHLY_CREDIT_ALLOTMENT.PRO),
+  ...gain("posts a day", PLAN_LIMITS.max.postsPerDay, PLAN_LIMITS.pro.postsPerDay),
+  ...gain("UGC Deals", PLAN_LIMITS.max.campaigns, PLAN_LIMITS.pro.campaigns),
+  ...gain("view refreshes a day", PLAN_LIMITS.max.refreshesPerDay, PLAN_LIMITS.pro.refreshesPerDay),
 ]);
 
 const REASONS: Readonly<Record<UpgradeTier, readonly string[]>> = Object.freeze({
@@ -214,6 +224,8 @@ export interface PlanUpgradeOffer {
   readonly action: PlanRefusalAction;
   /** True, derived, tier-correct sales lines. Never empty. */
   readonly reasons: readonly string[];
+  /** Limits that go DOWN on this tier for the creator's current plan. Usually empty. */
+  readonly losses: readonly string[];
 }
 
 /**
@@ -241,5 +253,6 @@ export function planUpgradeOffer(plan: PlanTier): PlanUpgradeOffer | null {
     cta: `Upgrade to ${TIER_LABEL[tier]}`,
     action: PLAN_UPGRADE_ACTION,
     reasons: REASONS[tier],
+    losses: LOSSES_BY_PLAN[plan] ?? [],
   };
 }

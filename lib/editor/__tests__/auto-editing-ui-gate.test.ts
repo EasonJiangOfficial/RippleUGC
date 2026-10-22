@@ -126,16 +126,16 @@ describe("the UI rule is STRICTLY NARROWER than the server rule", () => {
   // admitted by the HAND_OFF API). MOVED, not deleted — the assignment arm is
   // still asserted to unlock BOTH rules, and the plans it does not unlock are
   // now asserted beside it rather than left unstated.
-  it("an assigned editor unlocks both — on a plan that includes editing", () => {
-    for (const plan of EDITING_PLANS) {
+  // ⬅️ SUPERSEDED AGAIN 2026-10-21. Owner: *"keep everythign about editors the
+  // same only availbe on max and pro plan unless assigned an editor"* — the
+  // assignment is the exception to the plan floor, so it unlocks both rules on
+  // EVERY plan, LITE and FREE included. The Ripple editor pool stays PRO / MAX
+  // only (lib/editor/__tests__/editing-access-pool-plans.test.ts).
+  it("an assigned editor unlocks both — on every plan, LITE and FREE included", () => {
+    for (const plan of [...EDITING_PLANS, "FREE", "LITE"] as const) {
       const allowed = canUseEditing(plan, true);
       expect(allowed).toBe(true);
       expect(canSeeAutoEditingUi(allowed)).toBe(true);
-    }
-    for (const plan of ["FREE", "LITE"] as const) {
-      const allowed = canUseEditing(plan, true);
-      expect(allowed).toBe(false);
-      expect(canSeeAutoEditingUi(allowed)).toBe(false);
     }
   });
 });

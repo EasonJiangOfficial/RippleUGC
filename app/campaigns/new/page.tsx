@@ -16,13 +16,12 @@
  * name & color step, so a creator who typed a name and walked away left a
  * real, listed, allowance-consuming UGC Deal behind that looked finished.
  *
- * Steps 1-5 (fulfilment → name & color → hashtags → daily limit → pay) now
+ * Steps 1-4 (name & color → hashtags → daily limit → pay) now
  * write to a client-side buffer (`pending`, mirrored into the localStorage
  * draft so a refresh keeps the answers) and render off an in-memory
  * `draftWizardCampaign` that has no id. The row is POSTed exactly once, when
  * the creator leaves the pay step for the connect step — the first step that
- * genuinely cannot work without one (OAuth binds to `?campaignId=`, and the
- * partner-call / boost routes are keyed by campaign id). Everything after that
+ * genuinely cannot work without one (OAuth binds to `?campaignId=`). Everything after that
  * point PATCHes the real row, exactly as before.
  *
  * There is therefore no draft state in the database and nothing to sweep: an
@@ -39,14 +38,12 @@
  *    the user fill a name into a guaranteed 403.
  */
 
-import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { CreateWizardShell } from "@/components/campaigns/wizard/CreateWizardChrome";
-import { StepFulfilment } from "@/components/campaigns/wizard/StepFulfilment";
 import { StepError } from "@/components/onboarding/WizardChrome";
 import { StepBasics } from "@/components/campaigns/wizard/StepBasics";
 import { StepReview } from "@/components/campaigns/wizard/StepReview";
@@ -54,7 +51,6 @@ import { StepHashtags } from "@/components/onboarding/StepHashtags";
 import { StepDailyLimit } from "@/components/onboarding/StepDailyLimit";
 import { StepPay } from "@/components/onboarding/StepPay";
 import { StepAccounts } from "@/components/onboarding/StepAccounts";
-import { StepPartnerCall } from "@/components/campaigns/wizard/StepPartnerCall";
 import {
   CAMPAIGN_COLORS,
   parseWizardCampaign,
@@ -62,7 +58,6 @@ import {
 } from "@/components/onboarding/wizard-core";
 import {
   BASICS_STEP,
-  CONNECT_ACCOUNTS_STEP,
   LAST_CLIENT_ONLY_STEP,
   TOTAL_CREATE_STEPS,
   clampCreateStep,
@@ -74,9 +69,7 @@ import {
   resolveResumeStep,
   type PendingCampaignFields,
   type StepDraft,
-  boostFailureMessage,
 } from "@/components/campaigns/wizard/create-wizard-core";
-import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 
 /** Pull a human-readable message out of an API error payload. */
 function apiErrorMessage(data: unknown, fallback: string): string {
@@ -104,13 +97,8 @@ export default function CreateCampaignWizardPage() {
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [discardError, setDiscardError] = useState<string | null>(null);
-  // Normal-vs-boosted, chosen on Step 1 (StepFulfilment). `null` until the
-  // creator picks — Step 1's Continue is disabled until then, so by the time
-  // Review is reached this is always set; Finish stays defensively gated on
-  // it too (see StepReview's primaryDisabled).
-  const [fulfilment, setFulfilment] = useState<FulfilmentValue | null>(null);
-  // Step 2 (StepBasics) draft, lifted here so a pre-creation Back-to-Step-1-
-  // then-Forward round trip doesn't lose a typed name/color on remount (once
+  // Step 1 (StepBasics) draft, lifted here so a pre-creation Back-then-Forward
+  // round trip doesn't lose a typed name/color on remount (once
   // the campaign exists, `campaign` itself is the source of truth instead).
   const [basicsDraft, setBasicsDraft] = useState<{ name: string; color: string }>(
     { name: "", color: CAMPAIGN_COLORS[0] },
@@ -120,7 +108,7 @@ export default function CreateCampaignWizardPage() {
   // cleared on every step transition — see create-wizard-core.ts's StepDraft
   // doc for why this can never go stale.
   const [resumedStepDraft, setResumedStepDraft] = useState<StepDraft>({});
-  // Steps 3-5's answers while no row exists. Merged into the one POST (+ a
+  // Steps 2-4's answers while no row exists. Merged into the one POST (+ a
   // follow-up PATCH for the fields POST's schema doesn't take) at the
   // persistence boundary, and emptied once they are safely on the row.
   const [pending, setPending] = useState<PendingCampaignFields>({});
@@ -141,10 +129,6 @@ export default function CreateCampaignWizardPage() {
     pendingRef.current = next;
     setPending(next);
   }, []);
-  // A finish-time boost-charge failure. The campaign itself already exists
-  // (created at Step 1) — this never blocks navigating to it, only reports
-  // that the BOOST specifically didn't take, with a way to retry or skip it.
-  const [boostError, setBoostError] = useState<string | null>(null);
 
   // Mount: resume a saved draft if one exists AND still belongs to the user;
   // otherwise gate a fresh start behind the plan cap (same predicate the
@@ -197,10 +181,6 @@ export default function CreateCampaignWizardPage() {
           const resumeStep = resolveResumeStep(draft.step, hasConnectedAccount);
           commitCampaign(parsed);
           setStep(resumeStep);
-          // Restore the Step-1 choice too — without this, a resume landing
-          // past Step 1 (the only place it's set) would show Finish
-          // permanently disabled with no picker in sight to fix it.
-          setFulfilment(draft.fulfilment ?? null);
           if (draft.basicsDraft) setBasicsDraft(draft.basicsDraft);
           // A buffered bag alongside an EXISTING row means the create's
           // follow-up config PATCH failed. Carry it so the next Continue
@@ -216,7 +196,7 @@ export default function CreateCampaignWizardPage() {
           // Persist the advance so a later refresh doesn't drop back to the
           // connect step.
           if (resumeStep !== clampCreateStep(draft.step)) {
-            storeCreateDraft(parsed.id, resumeStep, draft.fulfilment, {
+            storeCreateDraft(parsed.id, resumeStep, {
               basicsDraft: draft.basicsDraft,
             });
           }
@@ -229,15 +209,14 @@ export default function CreateCampaignWizardPage() {
       }
 
       if (draft && draft.campaignId === null) {
-        // Pre-creation resume (Step 1 fulfilment or Step 2 basics, never
+        // Pre-creation resume (basics through pay, never
         // submitted) — nothing exists yet, so there's no ownership/existence
         // check to run; just restore the answers and re-gate behind the cap
         // exactly like a genuinely fresh visit. Clamp to LAST_CLIENT_ONLY_STEP:
-        // steps 1-5 render off the buffered draft, but the connect and review
+        // steps 1-4 render off the buffered draft, but the connect and review
         // steps need a real row, so a corrupted/hand-edited draft claiming one
         // of those must never blank the wizard body.
         setStep(Math.min(clampCreateStep(draft.step), LAST_CLIENT_ONLY_STEP));
-        setFulfilment(draft.fulfilment ?? null);
         if (draft.basicsDraft) setBasicsDraft(draft.basicsDraft);
         if (draft.stepDraft) setResumedStepDraft(draft.stepDraft);
         if (draft.pending) commitPending(draft.pending);
@@ -271,23 +250,12 @@ export default function CreateCampaignWizardPage() {
       // a stale stepDraft must never survive the transition (never applies
       // to the WRONG step, never leaks past a refresh it wasn't part of).
       setResumedStepDraft({});
-      storeCreateDraft(row?.id ?? null, clamped, fulfilment, {
+      storeCreateDraft(row?.id ?? null, clamped, {
         basicsDraft,
         pending: pendingRef.current,
       });
     },
-    [fulfilment, basicsDraft],
-  );
-
-  // Step 1's onChange: set the choice AND persist it immediately (works both
-  // pre- and post-creation) so a refresh right after choosing, before any
-  // further navigation, doesn't lose it.
-  const handleFulfilmentChange = useCallback(
-    (next: FulfilmentValue) => {
-      setFulfilment(next);
-      storeCreateDraft(campaign?.id ?? null, step, next, { basicsDraft, pending });
-    },
-    [campaign, step, basicsDraft, pending],
+    [basicsDraft],
   );
 
   // Live edits on whichever of hashtags/daily-limit is CURRENTLY showing —
@@ -298,13 +266,13 @@ export default function CreateCampaignWizardPage() {
   // before; everything ELSE here is now covered.
   const persistStepDraft = useCallback(
     (patch: StepDraft) => {
-      storeCreateDraft(campaign?.id ?? null, step, fulfilment, {
+      storeCreateDraft(campaign?.id ?? null, step, {
         basicsDraft,
         pending,
         stepDraft: patch,
       });
     },
-    [campaign, step, fulfilment, basicsDraft, pending],
+    [campaign, step, basicsDraft, pending],
   );
 
   // PATCH one field bag onto the REAL row. Used both by the post-creation
@@ -392,7 +360,7 @@ export default function CreateCampaignWizardPage() {
       // id in the wizard and no resume path.
       commitCampaign(row);
       commitPending(patch);
-      storeCreateDraft(row.id, step, fulfilment, { basicsDraft, pending: patch });
+      storeCreateDraft(row.id, step, { basicsDraft, pending: patch });
 
       if (Object.keys(patch).length === 0) return null;
 
@@ -400,10 +368,10 @@ export default function CreateCampaignWizardPage() {
       if (!patched.ok) return patched.error;
       commitCampaign(patched.campaign);
       commitPending({});
-      storeCreateDraft(patched.campaign.id, step, fulfilment, { basicsDraft });
+      storeCreateDraft(patched.campaign.id, step, { basicsDraft });
       return null;
     },
-    [basicsDraft, step, fulfilment, patchCampaign, commitCampaign, commitPending, goToStep],
+    [basicsDraft, step, patchCampaign, commitCampaign, commitPending, goToStep],
   );
 
   /**
@@ -422,7 +390,7 @@ export default function CreateCampaignWizardPage() {
           return createCampaignFromDraft(next);
         }
         commitPending(next);
-        storeCreateDraft(null, step, fulfilment, { basicsDraft, pending: next });
+        storeCreateDraft(null, step, { basicsDraft, pending: next });
         return null;
       }
       // Anything still buffered from a half-failed create rides along, so the
@@ -434,7 +402,7 @@ export default function CreateCampaignWizardPage() {
       commitCampaign(res.campaign);
       if (Object.keys(pending).length > 0) {
         commitPending({});
-        storeCreateDraft(campaign.id, step, fulfilment, { basicsDraft });
+        storeCreateDraft(campaign.id, step, { basicsDraft });
       }
       return null;
     },
@@ -442,7 +410,6 @@ export default function CreateCampaignWizardPage() {
       campaign,
       pending,
       step,
-      fulfilment,
       basicsDraft,
       patchCampaign,
       createCampaignFromDraft,
@@ -451,79 +418,16 @@ export default function CreateCampaignWizardPage() {
     ],
   );
 
-  // Step 6's Facebook cross-post switch. The row exists by then, so this
-  // PATCHes through saveCampaign; the switch shows the SAVED value (not
-  // optimistic) and a refusal shows under it.
-  const [facebookCrosspostError, setFacebookCrosspostError] = useState<string | null>(null);
-  const [savingFacebookCrosspost, setSavingFacebookCrosspost] = useState(false);
-  const handleFacebookCrosspostChange = useCallback(
-    (next: boolean) => {
-      setSavingFacebookCrosspost(true);
-      setFacebookCrosspostError(null);
-      void saveCampaign({ boostedFacebookCrosspost: next })
-        .then((error) => setFacebookCrosspostError(error))
-        .finally(() => setSavingFacebookCrosspost(false));
-    },
-    [saveCampaign],
-  );
-
-  const handleFinish = useCallback((maxChargeCredits?: number) => {
-    if (finishing || !campaign || !fulfilment) return;
+  const handleFinish = useCallback(() => {
+    if (finishing || !campaign) return;
     setFinishing(true);
-    setBoostError(null);
-    void (async () => {
-      // BOOSTED chosen → apply it through the SAME route BoostCampaignPanel
-      // uses (POST /api/campaigns/[id]/boost) so this reuses the one place
-      // that actually charges credits, rather than re-deriving the charge
-      // here. A failure never strands the campaign: it already exists as
-      // NORMAL, so we surface the error and let the creator retry from here
-      // or finish anyway (boosting stays available later from the campaign
-      // page's BoostCampaignPanel).
-      if (fulfilment === "BOOSTED") {
-        try {
-          const res = await fetch(`/api/campaigns/${campaign.id}/boost`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ maxChargeCredits }),
-          });
-          const body: unknown = await res.json().catch(() => null);
-          // ⛳ EVERY REFUSAL IS A REAL FAILURE AGAIN (2026-08-31). There used
-          // to be a `!isBoostPendingRefusal(body)` escape here, because a
-          // missing partner call refused the boost while still recording the
-          // intent. Boosting is no longer refused for a call, so a non-ok
-          // response now means the deal genuinely is NOT boosted and the
-          // creator must see it, with the "Finish without boosting" way out.
-          if (!res.ok) {
-            setFinishing(false);
-            setBoostError(boostFailureMessage(body));
-            return;
-          }
-        } catch {
-          setFinishing(false);
-          setBoostError(
-            "Couldn't reach the server to boost this campaign. Check your connection and try again.",
-          );
-          return;
-        }
-      }
-      if (fulfilment === "BOOSTED") notifyCreditsChanged();
-      clearCreateDraft();
-      router.push(`/campaigns/${campaign.id}`);
-    })();
-  }, [finishing, campaign, fulfilment, router]);
-
-  // "Finish anyway" from the boost-failure state: keep the campaign NORMAL
-  // and navigate — boosting stays reachable later from the campaign page.
-  const handleSkipBoostAndFinish = useCallback(() => {
-    if (!campaign) return;
-    setBoostError(null);
     clearCreateDraft();
     router.push(`/campaigns/${campaign.id}`);
-  }, [campaign, router]);
+  }, [finishing, campaign, router]);
 
-  // Cancel is an explicit choice ONLY once a draft row exists; before Step 1
-  // creates anything there is nothing to keep or discard, so just leave —
-  // but a pre-creation draft (Step 1 choice / Step 2 typed name) DOES exist
+  // Cancel is an explicit choice ONLY once a draft row exists; before the
+  // connect step creates anything there is nothing to keep or discard, so just
+  // leave — but a pre-creation draft (a typed name, buffered answers) DOES exist
   // in localStorage by now, and must not ghost the next visit.
   const requestExit = useCallback(() => {
     if (!campaign) {
@@ -541,7 +445,7 @@ export default function CreateCampaignWizardPage() {
     router.push("/campaigns");
   }, [router]);
 
-  // Discard: delete the Step-1 row so it stops counting against the plan cap,
+  // Discard: delete the draft row so it stops counting against the plan cap,
   // clear the draft marker, then leave. DELETE detaches (not deletes) any
   // connected accounts (lib/campaign-delete dissolveCampaign) and refuses only
   // brand / active-post campaigns — neither applies to a fresh own draft.
@@ -612,7 +516,7 @@ export default function CreateCampaignWizardPage() {
     );
   }
 
-  // Steps 3-5 render off the real row once it exists, and off the in-memory
+  // Steps 2-4 render off the real row once it exists, and off the in-memory
   // buffer before that. The buffer has NO id — every step that needs one is
   // gated on `campaign` below.
   const stepCampaign = campaign ?? draftWizardCampaign(basicsDraft, pending);
@@ -628,14 +532,13 @@ export default function CreateCampaignWizardPage() {
         if (name !== basicsDraft.name) setNameRefusal(null);
         const next = { name, color };
         setBasicsDraft(next);
-        storeCreateDraft(campaign?.id ?? null, step, fulfilment, {
+        storeCreateDraft(campaign?.id ?? null, step, {
           basicsDraft: next,
           pending,
         });
       }}
       onSave={saveCampaign}
-      onNext={() => goToStep(3)}
-      onBack={() => goToStep(1)}
+      onNext={() => goToStep(2)}
     />
     </>
   );
@@ -644,78 +547,55 @@ export default function CreateCampaignWizardPage() {
     <>
       <CreateWizardShell
         step={step}
-        fulfilment={fulfilment}
         onExit={requestExit}
         onStepClick={finishing ? undefined : goToStep}
       >
-        {step === 1 && (
-          <StepFulfilment
-            value={fulfilment}
-            onChange={handleFulfilmentChange}
-            onNext={() => goToStep(2)}
+        {step === 1 && basicsStep}
+        {step === 2 && (
+          <StepHashtags
+            campaign={stepCampaign}
+            onSave={saveCampaign}
+            onNext={() => goToStep(3)}
+            onBack={() => goToStep(1)}
+            stepNumber={2}
+            draftValue={resumedStepDraft.defaultHashtags}
+            onDraftChange={(value) => persistStepDraft({ defaultHashtags: value })}
           />
         )}
-        {step === 2 && basicsStep}
         {step === 3 && (
-          <StepHashtags
+          <StepDailyLimit
             campaign={stepCampaign}
             onSave={saveCampaign}
             onNext={() => goToStep(4)}
             onBack={() => goToStep(2)}
             stepNumber={3}
-            draftValue={resumedStepDraft.defaultHashtags}
-            onDraftChange={(value) => persistStepDraft({ defaultHashtags: value })}
+            draftValue={resumedStepDraft.dailyVideos}
+            onDraftChange={(value) => persistStepDraft({ dailyVideos: value })}
           />
         )}
         {step === 4 && (
-          <StepDailyLimit
+          <StepPay
             campaign={stepCampaign}
             onSave={saveCampaign}
             onNext={() => goToStep(5)}
             onBack={() => goToStep(3)}
             stepNumber={4}
-            draftValue={resumedStepDraft.dailyVideos}
-            onDraftChange={(value) => persistStepDraft({ dailyVideos: value })}
           />
         )}
-        {step === 5 && (
-          <StepPay
-            campaign={stepCampaign}
-            onSave={saveCampaign}
+        {step === 5 && campaign && (
+          <StepAccounts
+            campaign={campaign}
             onNext={() => goToStep(6)}
             onBack={() => goToStep(4)}
             stepNumber={5}
           />
         )}
-        {step === 6 && campaign && fulfilment === "BOOSTED" && (
-          <StepPartnerCall
-            campaign={campaign}
-            facebookCrosspost={campaign.boostedFacebookCrosspost}
-            onFacebookCrosspostChange={handleFacebookCrosspostChange}
-            facebookCrosspostError={facebookCrosspostError}
-            savingFacebookCrosspost={savingFacebookCrosspost}
-            onNext={() => goToStep(7)}
-            onBack={() => goToStep(5)}
-            stepNumber={6}
-          />
-        )}
-        {step === 6 && campaign && fulfilment !== "BOOSTED" && (
-          <StepAccounts
-            campaign={campaign}
-            onNext={() => goToStep(7)}
-            onBack={() => goToStep(5)}
-            stepNumber={6}
-          />
-        )}
-        {step === 7 && campaign && (
+        {step === 6 && campaign && (
           <StepReview
             campaign={campaign}
             onFinish={handleFinish}
-            onBack={() => goToStep(6)}
+            onBack={() => goToStep(5)}
             finishing={finishing}
-            fulfilment={fulfilment}
-            boostError={boostError}
-            onSkipBoost={handleSkipBoostAndFinish}
           />
         )}
       </CreateWizardShell>

@@ -130,8 +130,4 @@ describe("inlineRescheduleMinLeadMinutes", () => {
     expect(inlineRescheduleMinLeadMinutes({ ...failed({ creatorRequireApproval: true }), premiumRail: false }, own)).toBe(0);
   });
 
-  it("the never-sent reschedule reads the same predicate", () => {
-    const src = readFileSync(join(process.cwd(), "lib/swello/reschedule-never-sent.ts"), "utf8");
-    expect(src).toMatch(/const held = rescheduleLeavesHeld\(gate\.campaign, gate\);/);
-  });
 });

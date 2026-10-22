@@ -147,7 +147,9 @@ describe("leftover folder stamp cannot flip the live rail", () => {
     ).toBe("AUTO_PUBLISH");
   });
 
-  it("BOOSTED + no folder choice still hands off — the default is boosted", () => {
+  it("BOOSTED + no folder choice posts normally — boosted retired 2026-10-21", () => {
+    // SPEC CHANGE 2026-10-21: boosted posting ended, so a BOOSTED deal routes
+    // to the normal API rail whatever the post or folder says.
     expect(
       resolvePublishRouting({
         plan: "MAX",
@@ -155,7 +157,7 @@ describe("leftover folder stamp cannot flip the live rail", () => {
         campaignBoosted: true,
         premiumRailAvailable: true,
       }),
-    ).toBe("EXTERNAL_HANDOFF");
+    ).toBe("AUTO_PUBLISH");
   });
 
   it("NORMAL + leftover true stays on the machine rail", () => {
@@ -169,7 +171,7 @@ describe("leftover folder stamp cannot flip the live rail", () => {
     ).toBe("AUTO_PUBLISH");
   });
 
-  it("Drive watch destination: fulfilment gates, the folder chooses", async () => {
+  it("Drive watch destination: every folder goes to the publish queue (boosted retired 2026-10-21)", async () => {
     expect(
       await resolvePublishDestination(
         driveWatchIntent({ premiumRail: false }),
@@ -178,7 +180,7 @@ describe("leftover folder stamp cannot flip the live rail", () => {
     ).toBe("PUBLISH_QUEUE");
     expect(
       await resolvePublishDestination(driveWatchIntent(), boostedClient),
-    ).toBe("EXTERNAL_SHEET");
+    ).toBe("PUBLISH_QUEUE");
     expect(
       await resolvePublishDestination(
         driveWatchIntent({ premiumRail: true, campaignId: "campaign-normal" }),

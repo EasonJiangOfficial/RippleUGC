@@ -59,7 +59,9 @@ describe("ADMIN_TABS allowlist", () => {
     // simply not there — exactly the symptom that was reported.
     expect(ADMIN_TABS).toContain("editor-roadmap");
     expect(ADMIN_TABS).toContain("creator-roadmap");
-    expect(ADMIN_TABS).toContain("partner-calls");
+    // "partner-calls" went with boosted posting on 2026-10-21 (tombstoned in
+    // lib/admin/admin-tabs.ts), so the slug must stay out of the tab list.
+    expect(ADMIN_TABS).not.toContain("partner-calls");
     expect(resolveAdminTab("creator-roadmap")).toBe("creator-roadmap");
     expect(isAdminTab("creator-roadmap")).toBe(true);
   });

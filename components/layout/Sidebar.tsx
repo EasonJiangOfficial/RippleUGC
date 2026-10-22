@@ -297,9 +297,8 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // assigned editor. (`proOnly` no longer HIDES anything either - since
   // 2026-09-04 it greys, like this row - but it is still the wrong question.)
   //
-  // Authorization is never this row: app/editing/page.tsx re-decides both
-  // rules server-side (`redirectIfLiteEditingLocked`, then
-  // `requireEditingAccess`).
+  // Authorization is never this row: app/editing/page.tsx re-decides the rule
+  // server-side (`requireEditingAccess`).
   { name: "Editing", href: "/editing", icon: Scissors },
   // Owner 2026-08-24: *"rename dashboard to analytics"*. The label read
   // "Analytics" once before and was changed to "Dashboard" because /analytics
@@ -654,11 +653,18 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // a failed or pending fetch leaves the row GREYED — never a live link that the
   // page guard would immediately bounce.
   const [showEditingNav, setShowEditingNav] = useState(false);
+  // An assigned editor unlocks editing on ANY plan (owner, 2026-10-21: *"only
+  // availbe on max and pro plan unless assigned an editor"*), so the plan lock
+  // below must know it too, or a LITE creator with an editor reads "Upgrade".
+  const [hasAssignedEditor, setHasAssignedEditor] = useState(false);
   useEffect(() => {
     if (sessionRole === "BRAND") return;
     fetch("/api/creator/editing-queue")
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => { if (data?.visible === true) setShowEditingNav(true); })
+      .then((data) => {
+        if (data?.visible === true) setShowEditingNav(true);
+        if (data?.hasAssignedEditor === true) setHasAssignedEditor(true);
+      })
       .catch(() => { });
   }, [sessionRole]);
 
@@ -768,8 +774,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
   const showCredits = hasProAccess || planData.creditUnlimited === true;
-  // ⚠️ SEPARATE FROM `hasProAccess` ABOVE, ON PURPOSE (owner, 2026-08-15:
-  // "give LITE everything except boosted"). `hasProAccess` is a TIER test;
+  // ⚠️ SEPARATE FROM `hasProAccess` ABOVE, ON PURPOSE. `hasProAccess` is a TIER test;
   // the SOFTWARE feature set — Drive batch import, AI Video Feedback,
   // Discord/Slack auto-feedback, daily view refreshes — is sold on every paid
   // tier INCLUDING LITE, and gating one of those on `hasProAccess` greys the
@@ -995,8 +1000,8 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     // pending or failed fetch must never render a live link that the page guard
     // then bounces.
     //
-    // Authorization is never this row: app/editing/page.tsx re-decides both
-    // rules server-side (`redirectIfLiteEditingLocked`, `requireEditingAccess`).
+    // Authorization is never this row: app/editing/page.tsx re-decides the
+    // rule server-side (`requireEditingAccess`).
     .map((item) => {
       if (item.href !== LITE_EDITING_NAV_HREF) return item;
       if (showEditingNav) return item;
@@ -1012,7 +1017,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       // tier. A changed reference is the only honest signal that the PLAN is
       // what locked it.
       const onboardingReason = strippedNavLockReason(item);
-      const liteLocked = applyLiteEditingLock(item, planData.plan, planLoaded);
+      const liteLocked = applyLiteEditingLock(item, planData.plan, planLoaded, hasAssignedEditor);
       if (liteLocked !== item)
         return { ...liteLocked, planLocked: true, onboardingReason };
       if (item.locked) return item;
@@ -1375,14 +1380,9 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const userPlan = planData.plan;
   const isTrialUser = planData.trialUser ?? false;
   const trialExpired = planData.trial?.trialExpired ?? false;
-  // ⚠️ DAYS ONLY (owner, 2026-08-31, narrowing the ruling this block carried a
-  // few hours earlier). It read POSTS **AND** DAYS while the trial ended at
-  // "whichever comes first"; the owner then struck the post half: *"it should
-  // be 7 days, theres no 5 posts and the trial is over, the person can use
-  // normal api posting, they have enough credits for 5 boosted posts"*. The
-  // widget's own instruction still stands — *"It should be a credits bar not
-  // like a videos left bar. Also it should show the bar counting down seven
-  // days as well"* — and with one bound left it is simply the day countdown.
+  // ⚠️ DAYS ONLY (owner, 2026-08-31). The trial ends on its 7-day clock and on
+  // nothing else, so the bar is the day countdown. The trial's credits (20,
+  // five edits) are shown by the credits widget, not by this bar.
 
   // Pro expiry countdown — bar fills up as expiry approaches (more filled = less time left)
   const planExpiresAt = planData.planExpiresAt ? new Date(planData.planExpiresAt) : null;

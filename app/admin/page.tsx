@@ -22,8 +22,6 @@ import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
 import AdminEditJobQueue from "./components/AdminEditJobQueue";
-import AdminBoostedAccountsTab from "./components/AdminBoostedAccountsTab";
-import AdminPartnerCallsTab from "./components/AdminPartnerCallsTab";
 import { AdminAdminsTab } from "./components/AdminAdminsTab";
 import {
   sanitizeGrants,
@@ -753,11 +751,11 @@ export default function AdminPage() {
           </p>
         )}
 
-        {/* A partner admin sees a short strip and should know why, rather than
+        {/* A scoped admin sees a short strip and should know why, rather than
             wondering what happened to the other fifteen screens. */}
         {!isFullAdmin && (
           <p className="text-caption text-themed-muted">
-            Partner admin: you see the screens you have permission for.
+            Scoped admin: you see the screens you have permission for.
           </p>
         )}
 
@@ -802,7 +800,6 @@ export default function AdminPage() {
               systemAlertCounts={can("page:system-health") ? systemAlertCounts : null}
               canViewSystemHealth={can("page:system-health")}
               canViewEditors={can("page:editors")}
-              canViewPartnerCalls={can("page:partner-calls")}
               onSelectTab={handleSelectTab}
               onDetailsOpen={() => setStatsDetailsOpen(true)}
               renderDetails={() => <AdminStatsTab
@@ -834,10 +831,6 @@ export default function AdminPage() {
             <AdminCreatorRoadmapTab />
           ) : effectiveTab === "editor-resources" ? (
             <AdminEditorResourcesTab />
-          ) : effectiveTab === "boosted-accounts" ? (
-            <AdminBoostedAccountsTab />
-          ) : effectiveTab === "partner-calls" ? (
-            <AdminPartnerCallsTab />
           ) : effectiveTab === "admins" ? (
             <AdminAdminsTab />
           ) : effectiveTab === "settings" ? (

@@ -246,8 +246,20 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   // (spec P4 leaves them on retired prices forever). See lib/pricing-revenue.ts.
   const billed = subscriptionBilledAmount(subscription);
 
+  // ⛔ ADMIN IS OPERATOR-GRANTED. A billing event never demotes it, even when
+  // the row also pays on a sold price (production has an ADMIN on the old
+  // $228/yr Pro price, which maps to PRO). The subscription fields below still
+  // update; only `plan` stays. deactivatePro already skips ADMIN.
+  const storedPlan = user.plan === "ADMIN" ? ("ADMIN" as const) : plan;
+  // The write pins the ADMIN state read above. An operator who grants or
+  // removes ADMIN between that read and this write makes the update miss
+  // (P2025); the handler throws, the event is retry-on-failure, and Stripe
+  // redelivers it against the fresh row.
+  const adminGuard =
+    user.plan === "ADMIN" ? ("ADMIN" as const) : { not: "ADMIN" as const };
+
   const planData = {
-      plan,
+      plan: storedPlan,
       stripeSubscriptionId: subscription.id,
       stripePriceId: priceId,
       stripePriceAmountCents: billed.amountCents,
@@ -275,17 +287,32 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
     };
   // Only explicit rollout checkout metadata can complete the trial. The paid
   // entitlement and completion marker commit together; old renewals do neither.
-  if (plan === "LITE") {
+  if (storedPlan === "LITE") {
+    // ⛔ LITE IS OFF SALE (owner 2026-10-21) and nothing in Ripple sells it, so
+    // a move ONTO Lite from another plan came through the Stripe Customer
+    // Portal's catalog (runbook §4 step 6). Stripe already made the change, so
+    // it is persisted as sold, and an operator is told. Lite to Lite (an
+    // existing subscriber's renewal or interval change) is not a sale.
+    if (user.plan !== "LITE") {
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.STRIPE_LITE_OFF_SALE_SWITCH,
+        message: `Subscription ${subscription.id} moved onto Lite (off sale) from ${user.plan}. Remove Lite from the Customer Portal catalog.`,
+        context: { customerId, subscriptionId: subscription.id, priceId, fromPlan: user.plan },
+      });
+    }
     const { persistLitePlanChange } = await import("@/lib/credits/lite-reset");
     await persistLitePlanChange(
       user.id,
       planData,
       subscription.metadata?.[CREATOR_TRIAL_CHOICE_METADATA_KEY] === "1",
+      adminGuard,
     );
   } else if (subscription.metadata?.[CREATOR_TRIAL_CHOICE_METADATA_KEY] === "1") {
-    await persistCreatorTrialPlanChoice(user.id, planData);
+    await persistCreatorTrialPlanChoice(user.id, planData, adminGuard);
   } else {
-    await prisma.user.update({ where: { id: user.id }, data: planData });
+    await prisma.user.update({ where: { id: user.id, plan: adminGuard }, data: planData });
   }
 
   // ═══ HYPER CREDITS — GRANT ON THE DAY THEY PAY, NOT THE NEXT MORNING ════
@@ -301,7 +328,8 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   // been applied, and the nightly cron re-grants the same (user, cycle)
   // idempotently anyway — so a grant failure costs a day, while failing the
   // activation costs the subscription. Alerted, never silent.
-  if (!isCreditMeteredPlan(plan)) {
+  // ADMIN is unmetered but its credits are not "held" — never tell it so.
+  if (storedPlan !== "ADMIN" && !isCreditMeteredPlan(plan)) {
     notifyHeldCreditsOnUnmeteredPlan(user.id, plan, subscription.id).catch(
       () => undefined,
     );
@@ -419,6 +447,9 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
     },
   });
 
+  // ponytail: an ADMIN's cancelled subscription keeps its stale price fields
+  // (pre-existing behaviour pinned by __tests__/u02-stripe-lite-downgrade.test.ts);
+  // clearing them is a separate change if admin revenue booking ever matters.
   if (count === 0) {
     // Either the canceled subscription is not the user's current one (a
     // different, still-active sub is live) or the user is already on a

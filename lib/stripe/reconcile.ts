@@ -124,6 +124,10 @@ export async function runStripeReconciliation(): Promise<ReconciliationReport> {
     if (!isStripeSubscriptionId(user.stripeSubscriptionId)) {
       continue;
     }
+    // ADMIN is operator-granted and never follows Stripe (activatePro and
+    // syncPlanFromStripe keep it), so an ADMIN paying a sold price is not a
+    // divergence. Without this it raised an ERROR every day.
+    if (user.plan === "ADMIN") continue;
     report.scanned += 1;
 
     let subscription: Stripe.Subscription;

@@ -381,11 +381,16 @@ describe("boosted-rail-10 — a post the partner already posted cannot be cancel
     if (failure === "token-failure") tokenMock.mockResolvedValue({ ok: false, kind: "AUTH" });
     if (failure === "row-failure") fetchRowsMock.mockResolvedValue({ ok: false, kind: "HTTP" });
     if (failure === "thrown-error") fetchRowsMock.mockRejectedValue(new Error("temporary outage"));
-    for (const mutate of [() => patch({ status: "CANCELLED" }), () => patch({ scheduledAt: "2026-10-01T12:00:00Z" }), () => patch({ postToAccountIds: ["acct-1"] }), del]) {
+    for (const mutate of [() => patch({ status: "CANCELLED" }), () => patch({ postToAccountIds: ["acct-1"] }), del]) {
       const response = await mutate();
       expect(response.status).toBe(503);
       expect(await response.json()).toMatchObject({ reason: "boosted-publish-state-unknown" });
     }
+    // SPEC CHANGE (2026-10-21, boosted posting ended): a reschedule of a
+    // Boosted row is refused as retired before the Sheet is read.
+    const reschedule = await patch({ scheduledAt: "2026-10-01T12:00:00Z" });
+    expect(reschedule.status).toBe(410);
+    expect(await reschedule.json()).toMatchObject({ code: "BOOSTED_RETIRED" });
     expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(prismaMock.scheduledPost.delete).not.toHaveBeenCalled();
@@ -432,24 +437,14 @@ describe("boosted-rail-11 — a retarget after staff answered is refused BEFORE 
     const res = await patch({
       scheduledAt: new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString(),
     });
-    const body = (await res.json()) as { reason?: string; error?: string };
+    const body = (await res.json()) as { code?: string };
 
-    expect(res.status).toBe(409);
-    expect(body.reason).toBe("boosted-already-posted");
-    expect(body.error).toContain("moved to a different time");
+    // SPEC CHANGE (2026-10-21): refused as retired, and still nothing is written.
+    expect(res.status).toBe(410);
+    expect(body.code).toBe("BOOSTED_RETIRED");
     expect(currentRow.scheduledAt).toBe(wasScheduledAt);
   });
 
-  it("an un-boost after staff answered is refused too — the rail is not the way out either", async () => {
-    fetchRowsMock.mockResolvedValue({ ok: true, value: [sheetRow(LIVE_LINK)] });
-
-    const res = await patch({ premiumRail: false });
-    const body = (await res.json()) as { reason?: string };
-
-    expect(res.status).toBe(409);
-    expect(body.reason).toBe("boosted-already-posted");
-    expect(currentRow.premiumRail).toBe(true);
-  });
 
   /**
    * ⛳ RACE 1 — TWO AT ONCE. A double-click, or two tabs, fires two cancels at a
@@ -506,8 +501,9 @@ describe.each([7, 23])("manual reschedule %i hours after a missed slot", hours =
     if (failure === "thrown-error") fetchRowsMock.mockRejectedValue(new Error("temporary outage"));
     const original = currentRow.scheduledAt;
     const response = await patch({ scheduledAt: new Date(Date.now() + 6 * 3_600_000).toISOString() });
-    expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ reason: "boosted-publish-state-unknown" });
+    // SPEC CHANGE (2026-10-21): refused as retired before the Sheet is read.
+    expect(response.status).toBe(410);
+    expect(await response.json()).toMatchObject({ code: "BOOSTED_RETIRED" });
     expect(currentRow.scheduledAt).toBe(original);
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
     expect(reconcileMock).not.toHaveBeenCalled();
@@ -516,23 +512,17 @@ describe.each([7, 23])("manual reschedule %i hours after a missed slot", hours =
   it("refuses an answered row instead of refunding or rescheduling it", async () => {
     fetchRowsMock.mockResolvedValue({ ok: true, value: [sheetRow(LIVE_LINK)] });
     const response = await patch({ scheduledAt: new Date(Date.now() + 6 * 3_600_000).toISOString() });
-    expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ reason: "boosted-already-posted" });
+    expect(response.status).toBe(410);
+    expect(await response.json()).toMatchObject({ code: "BOOSTED_RETIRED" });
     expect(reconcileMock).not.toHaveBeenCalled();
     expect(retractRowsMock).not.toHaveBeenCalled();
   });
-  it("still refuses a replacement slot less than three hours away", async () => {
+  // SPEC CHANGE (2026-10-21, boosted posting ended): an unanswered Boosted
+  // row is never rescheduled back onto a rail either.
+  it("refuses to reschedule a confirmed unanswered row too", async () => {
     const original = currentRow.scheduledAt;
-    const response = await patch({ scheduledAt: new Date(Date.now() + 2 * 3_600_000).toISOString() });
-    expect(response.status).toBe(400);
+    const response = await patch({ scheduledAt: new Date(Date.now() + 6 * 3_600_000).toISOString() });
+    expect(response.status).toBe(410);
     expect(currentRow.scheduledAt).toBe(original);
-    expect(reconcileMock).not.toHaveBeenCalled();
-  });
-  it("allows the creator to reschedule a confirmed unanswered row with fresh lead time", async () => {
-    const next = new Date(Date.now() + 6 * 3_600_000);
-    const response = await patch({ scheduledAt: next.toISOString() });
-    expect(response.status).toBe(200);
-    expect(new Date(currentRow.scheduledAt as Date).getTime()).toBe(next.getTime());
-    expect(fetchRowsMock).toHaveBeenCalled();
   });
 });

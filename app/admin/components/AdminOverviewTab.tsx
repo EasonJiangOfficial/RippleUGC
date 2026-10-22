@@ -20,7 +20,6 @@ interface Props {
   systemAlertCounts: AlertCounts | null;
   canViewSystemHealth: boolean;
   canViewEditors: boolean;
-  canViewPartnerCalls: boolean;
   onSelectTab: (tab: AdminTab) => void;
   renderDetails: () => ReactNode;
   onDetailsOpen?: () => void;
@@ -34,11 +33,10 @@ const unknown: QueueState = { loading: true, error: false, count: null };
 
 export default function AdminOverviewTab({
   stats, statsError = false, onRetryStats, systemAlertCounts,
-  canViewSystemHealth, canViewEditors, canViewPartnerCalls,
+  canViewSystemHealth, canViewEditors,
   onSelectTab, renderDetails, onDetailsOpen,
 }: Props) {
   const [withdrawals, setWithdrawals] = useState<QueueState>(unknown);
-  const [boosted, setBoosted] = useState<QueueState>(unknown);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const requestId = useRef(0);
 
@@ -56,23 +54,7 @@ export default function AdminOverviewTab({
         })
         .catch(() => { if (id === requestId.current) setWithdrawals({ loading: false, error: true, count: null }); });
     }
-    if (canViewPartnerCalls) {
-      setBoosted(unknown);
-      void fetch("/api/admin/partner-calls")
-        .then(async (response) => {
-          if (!response.ok) throw new Error("partner queue unavailable");
-          const data: unknown = await response.json();
-          const queue = data as { available?: boolean; queue?: unknown; pending?: unknown; truncated?: boolean; pendingTruncated?: boolean };
-          if (queue.available === false) {
-            if (id === requestId.current) setBoosted({ loading: false, error: false, count: null, secondary: null });
-            return;
-          }
-          if (!Array.isArray(queue.queue) || !Array.isArray(queue.pending)) throw new Error("invalid partner queue response");
-          if (id === requestId.current) setBoosted({ loading: false, error: false, count: queue.queue.length, secondary: queue.pending.length, truncated: Boolean(queue.truncated || queue.pendingTruncated) });
-        })
-        .catch(() => { if (id === requestId.current) setBoosted({ loading: false, error: true, count: null }); });
-    }
-  }, [canViewEditors, canViewPartnerCalls]);
+  }, [canViewEditors]);
 
   useEffect(() => {
     refreshQueues();
@@ -109,14 +91,8 @@ export default function AdminOverviewTab({
         {canViewEditors && (withdrawals.loading
           ? <p className="border-t border-themed px-3 py-3 text-caption text-themed-muted">Loading payout requests…</p>
           : queueRow("payout request", withdrawals.count, "editors", withdrawals.error ? "Retry below or open queue →" : undefined))}
-        {canViewPartnerCalls && (boosted.loading
-          ? <p className="border-t border-themed px-3 py-3 text-caption text-themed-muted">Loading boosted setup…</p>
-          : <>
-              {queueRow("boosted setup", boosted.count, "partner-calls", boosted.truncated ? "At least this many · Open queue →" : undefined)}
-              {queueRow("boost request", boosted.secondary ?? null, "partner-calls", boosted.truncated ? "At least this many · Open queue →" : undefined)}
-            </>)}
-        {!canViewSystemHealth && !canViewEditors && !canViewPartnerCalls && <p className="border-t border-themed px-3 py-3 text-caption text-themed-muted">No attention queues are available with your permissions.</p>}
-        {(withdrawals.error && canViewEditors || boosted.error && canViewPartnerCalls) &&
+        {!canViewSystemHealth && !canViewEditors && <p className="border-t border-themed px-3 py-3 text-caption text-themed-muted">No attention queues are available with your permissions.</p>}
+        {withdrawals.error && canViewEditors &&
           <div className="border-t border-themed px-3 py-2"><button type="button" onClick={refreshQueues} className="min-h-11 text-caption text-[var(--color-primary)] underline underline-offset-2">Retry queue counts</button></div>}
       </section>
 

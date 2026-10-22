@@ -200,7 +200,8 @@ describe("admin revenue MRR calculation", () => {
     // CONTRADICTORY evidence (this row demonstrably is not on a plain legacy
     // monthly price), so it must not collect the confident $49 answer.
     expect(weekly.basis).toBe("list-price-estimate");
-    expect(weekly.amount).toBe(349);
+    // ⬅️ $349 until 2026-10-21; MAX's list price is the restored $99.
+    expect(weekly.amount).toBe(99);
   });
 
   // ═══ LEGACY PLAN PRICE (owner, 2026-08-08) ═════════════════════════════════
@@ -301,14 +302,16 @@ describe("once V2 pricing goes live", () => {
     // THE GUARD IN THE OTHER DIRECTION. Under-reporting a real $349 customer as
     // $49 is as much a bug as the one this lane fixes.
     expect(detail({ plan: "MAX", stripePriceId: MAX_M, subscriberSince: AFTER_CUTOVER })).toEqual({
-      amount: 349,
+      amount: 99,
       basis: "list-price",
     });
     expect(detail({ plan: "PRO", stripePriceId: PRO_M, subscriberSince: AFTER_CUTOVER })).toEqual({
-      // ⬅️ 2026-08-08: PRO's list price is $149 (owner: "im willing to increase
-      // price to 149 and 349"). Read as a literal here on purpose — this suite
-      // exists to catch a marketing price change silently re-stating revenue.
-      amount: 149,
+      // ⬅️ 2026-08-08: PRO's list price was $149 (owner: "im willing to increase
+      // price to 149 and 349"). ⬅️ 2026-10-21: back to the pre-V2 $69 / $99
+      // (owner: "revert the prices to the previous versions"). Read as a
+      // literal on purpose — this suite exists to catch a marketing price
+      // change silently re-stating revenue.
+      amount: 69,
       basis: "list-price",
     });
   });
@@ -317,7 +320,7 @@ describe("once V2 pricing goes live", () => {
     // An old account that moves onto a V2 price is no longer legacy-priced,
     // even though its `subscriberSince` predates the cutover.
     expect(detail({ plan: "MAX", stripePriceId: MAX_M, subscriberSince: BEFORE_CUTOVER })).toEqual({
-      amount: 349,
+      amount: 99,
       basis: "list-price",
     });
   });
@@ -335,7 +338,7 @@ describe("once V2 pricing goes live", () => {
     // A dropped webhook on a brand-new subscriber. We do not know the amount —
     // and we must not pretend they are a legacy customer.
     expect(detail({ plan: "MAX", stripePriceId: null, subscriberSince: AFTER_CUTOVER })).toEqual({
-      amount: 349,
+      amount: 99,
       basis: "list-price-estimate",
     });
     // An UNKNOWN date fails closed the same way.

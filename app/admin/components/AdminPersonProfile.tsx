@@ -15,7 +15,10 @@ const number = (value: number) => new Intl.NumberFormat("en-US", { maximumFracti
 const dollars = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
 const creditMoney = (cents: number) => `${number(cents / 100)} credits · ${dollars(cents)}`;
 const date = (value: string) => new Date(value).toLocaleDateString();
-const purposeLabel = (purpose: string) => ({ EDITING: "Editing", PREMIUM_POST: "Posting", POSTING: "Posting", BOOSTED_CAMPAIGN: "Boosted setup" }[purpose] || purpose.toLowerCase().replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase()));
+// Boosted posting ended 2026-10-21; old ledger rows keep their BOOSTED_CAMPAIGN
+// purpose (no refunds, history untouched), so history reads as ended, with no
+// Boosted wording on a live surface (review UI-4).
+const purposeLabel = (purpose: string) => ({ EDITING: "Editing", PREMIUM_POST: "Posting", POSTING: "Posting", BOOSTED_CAMPAIGN: "Deal setup (ended)" }[purpose] || purpose.toLowerCase().replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase()));
 
 function Figure({ label, value, note }: { label: string; value: string; note?: string }) {
   return <div className="min-w-0 rounded-md border border-themed bg-[var(--surface-secondary)] p-2.5">
@@ -144,17 +147,15 @@ export function AdminPersonProfile({ userId, view }: { userId: string; view: "cr
           : editorTab === "jobs" ? <div id="profile-panel-jobs" role="tabpanel" aria-labelledby="profile-tab-jobs"><Section title="Job history" meta={`${number(visible.totals.jobsAll)} jobs · ${number(visible.totals.marketplaceJobs)} marketplace · ${number(visible.totals.orgVideos)} org · ${number(visible.totals.legacyJobs)} legacy`} page={visible.jobs} pageKey="jobs" setPage={setPage}>{visible.jobs.rows.map((job) => <Row key={job.id} title={job.title || "Untitled job"} subdetail={`Creator: ${job.creatorName || "Unavailable"}`} detail={`${job.source} · ${job.status} · ${date(job.at)}`} amount={job.earningCents === null ? "—" : creditMoney(job.earningCents)} aside={job.earningStatus || undefined} />)}</Section></div>
           : <div id="profile-panel-requests" role="tabpanel" aria-labelledby="profile-tab-requests"><Section title="Payout requests" page={visible.withdrawals} pageKey="requests" setPage={setPage}>{visible.withdrawals.rows.map((request) => <Row key={request.id} title={request.status} detail={`${request.payoutMethod} · ${date(request.requestedAt)}`} amount={creditMoney(request.amountCents)} aside={request.paypalEmailMasked} />)}</Section></div>}
       </> : <>
-        <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-2">
           <Figure label="Balance" value={`${number(visible.credits.balanceCredits)} credits`} />
           <Figure label="Credits used" value={number(visible.credits.netUsedCredits)} note={`${number(visible.credits.grossUsedCredits)} gross · ${number(visible.credits.refundedCredits)} refunded`} />
-          <Figure label="Boosted deals" value={number(visible.boosted.dealCount)} />
-          <Figure label="Active partner accounts" value={number(visible.boosted.activeAccountCount)} />
         </dl>
         {!visible.credits.inSync && <Card role="alert" className="border-[var(--color-danger)] p-4 text-sm text-[var(--color-danger)]">Credit balance and ledger disagree. Review the ledger before adjusting credits.</Card>}
         <LocalTabs label="Creator profile sections" options={[{ id: "usage", text: "Usage" }, { id: "ledger", text: "Ledger" }, { id: "deals", text: "UGC deals" }]} active={creatorTab} onChange={setCreatorTab} />
         {creatorTab === "usage" ? <div id="profile-panel-usage" role="tabpanel" aria-labelledby="profile-tab-usage" className="space-y-3"><Card className="space-y-2 p-4"><h3 className="text-sm font-semibold text-themed">Credit usage</h3>{visible.credits.byPurpose.length ? <div className="grid gap-2 sm:grid-cols-2">{visible.credits.byPurpose.map((purpose) => <Figure key={purpose.purpose} label={purposeLabel(purpose.purpose)} value={`${number(purpose.netUsedCredits)} credits`} note={`${number(purpose.grossUsedCredits)} gross · ${number(purpose.refundedCredits)} refunded`} />)}</div> : <p className="text-sm text-themed-muted">No credit usage.</p>}</Card><Card className="space-y-3 p-4"><Button size="compact" variant="outline" aria-expanded={adjustOpen} onClick={() => setAdjustOpen((open) => !open)}>Adjust credits</Button>{adjustOpen && <><p className="text-xs text-themed-muted">After an adjustment, refresh this profile to see the updated totals.</p><AdminUserCreditsPanel key={userId} userId={userId} /><Button size="compact" variant="outline" onClick={refresh}>Refresh profile after adjustment</Button></>}</Card></div>
           : creatorTab === "ledger" ? <div id="profile-panel-ledger" role="tabpanel" aria-labelledby="profile-tab-ledger"><Section title="Credit ledger" page={visible.ledger} pageKey="ledger" setPage={setPage}>{visible.ledger.rows.map((entry) => <Row key={entry.id} title={entry.action || entry.type} detail={`${date(entry.createdAt)} · ${entry.refType ? `${entry.refType}${entry.refId ? `: ${entry.refId}` : ""}` : "No reference"}`} amount={`${entry.amountCredits > 0 ? "+" : ""}${number(entry.amountCredits)} credits`} aside={`Balance ${number(entry.balanceAfterCredits)}`} />)}</Section></div>
-          : <div id="profile-panel-deals" role="tabpanel" aria-labelledby="profile-tab-deals"><Section title="UGC deals" page={visible.deals} pageKey="deals" setPage={setPage}>{visible.deals.rows.map((deal) => <Row key={deal.id} title={deal.name} detail={`${deal.fulfilment} · ${deal.archived ? "Archived" : "Active"}`} amount={`${number(deal.activeAccountCount)} ${deal.fulfilment === "BOOSTED" ? "partner" : "connected"} ${deal.activeAccountCount === 1 ? "account" : "accounts"}`} />)}</Section></div>}
+          : <div id="profile-panel-deals" role="tabpanel" aria-labelledby="profile-tab-deals"><Section title="UGC deals" page={visible.deals} pageKey="deals" setPage={setPage}>{visible.deals.rows.map((deal) => <Row key={deal.id} title={deal.name} detail={`${deal.fulfilment} · ${deal.archived ? "Archived" : "Active"}`} amount={`${number(deal.activeAccountCount)} connected ${deal.activeAccountCount === 1 ? "account" : "accounts"}`} />)}</Section></div>}
       </>}
     </>}
   </div>;

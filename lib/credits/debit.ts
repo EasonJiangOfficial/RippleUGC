@@ -50,7 +50,11 @@ import { isCreditExemptUser, isCreditMeteredPlan } from "./plans";
 // and `cycle-driver.ts` take — the module is pure (zero imports), so it carries
 // nothing across the Railway worker boundary. See __tests__/boundary.test.ts.
 import { creditSpendRefusal } from "./kill-switch";
-import { IdempotencyPayloadMismatchError, InsufficientCreditsError } from "./errors";
+import {
+  CreditActionRetiredError,
+  IdempotencyPayloadMismatchError,
+  InsufficientCreditsError,
+} from "./errors";
 import { postCreditEntryInTx } from "./ledger";
 import { priceCredits, type CurrentBillableAction } from "./rates";
 import { acquireCreditAccountLock, CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
@@ -178,6 +182,14 @@ export async function debitCreditsInTx(
   tx: PrismaTx,
   input: DebitCreditsInput,
 ): Promise<DebitCreditsResult> {
+  // ⛔ (−1) EDITING ONLY (owner, 2026-10-21: *"disable the credits system
+  // except for editing"*). Any other action is refused by a THROW, before any
+  // read and before any ledger write, on every plan. Boosted posting and
+  // boosted deals have no live caller; a stale one fails loud here instead of
+  // charging. PREMIUM_POST / BOOSTED_CAMPAIGN stay in BILLABLE_ACTIONS so past
+  // ledger rows still render and still refund.
+  if (input.action !== "EDIT") throw new CreditActionRetiredError(input.action);
+
   // ══════════════════════════════════════════════════════════════════════════
   // (0) NOT CREDIT-METERED — THE VERY FIRST CHECK, BEFORE EVERYTHING.
   //
@@ -219,13 +231,13 @@ export async function debitCreditsInTx(
   // `isTrialFunded` account before any write — the trial was credit-INVISIBLE.
   // The owner reversed that half: the seven-day clock is still the ONLY thing
   // that ends a trial (`isTrialOver`, lib/trial-gate.ts), and inside that
-  // window the 30 credits `grantTrialCredits` issues at trial start are REAL
-  // currency that EDIT and PREMIUM_POST actually deduct.
+  // window the `TRIAL_CREDIT_GRANT` credits `grantTrialCredits` issues at trial
+  // start are REAL currency that EDIT deducts. PREMIUM_POST no longer debits at
+  // all (credits are "Editing only" since 2026-10-21).
   //
   // ⛔ DO NOT RE-ADD THE BYPASS, AND DO NOT ADD ANYTHING THAT ENDS A TRIAL ON
   // AN EMPTY BALANCE. A trialing account at zero credits is refused
-  // INSUFFICIENT_CREDITS for the PAID actions (editing, boosted posting) and
-  // nothing else: normal API posting is free on every plan and never reaches
+  // INSUFFICIENT_CREDITS for the one PAID action (editing) and nothing else: normal API posting is free on every plan and never reaches
   // this function, so a spent trial keeps posting until its clock runs out.
   // "Zero credits" and "trial over" are different facts and only the second
   // one is a date.
@@ -494,6 +506,9 @@ export async function quoteCredits(
   | { metered: false; unlimited: true; requiredCredits: number; balanceCredits: 0; affordable: true; shortfallCredits: 0 }
   | { metered: true; requiredCredits: number; balanceCredits: number; affordable: boolean; shortfallCredits: number }
 > {
+  // EDITING ONLY (2026-10-21): every other action costs nothing, so it quotes
+  // the same free, always-affordable answer an unmetered plan gets.
+  //
   // Same LITE-first rule as debitCreditsInTx: a non-metered plan is ALWAYS
   // affordable, so a UI that disables the Schedule button on `!affordable`
   // never disables it for a LITE user.
@@ -504,7 +519,7 @@ export async function quoteCredits(
   // the cost on the Schedule button from this, and the owner asked three times
   // to see it. This must keep agreeing with `debitCreditsInTx` (check 0b there)
   // or the trial is blocked by presentation instead of by policy.
-  if (!isCreditMeteredPlan(plan)) {
+  if (action !== "EDIT" || !isCreditMeteredPlan(plan)) {
     return {
       metered: false,
       requiredCredits: 0,

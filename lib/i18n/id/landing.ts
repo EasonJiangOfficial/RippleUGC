@@ -22,7 +22,7 @@
  *   · Hashtags (`#skincare`) and the format acronym GRWM.
  *   · Creator loanwords that are the ordinary Indonesian word in this niche:
  *     video, konten, platform, caption, skincare, fashion, unboxing, haul,
- *     hook, vlog, views, boosted, trial, brand, GRWM, CSV, AI.
+ *     hook, vlog, views, trial, brand, GRWM, CSV, AI.
  *   · Month abbreviations that are identical in Indonesian (Nov, Jan, Feb,
  *     Mar, Apr) and the month-year label "April 2026".
  *
@@ -39,7 +39,7 @@ import type { Namespace } from "../catalogue";
 export const landing = {
   // ─── Nav ────────────────────────────────────────────────────────────────
   "nav.autoPosting": "Posting Otomatis",
-  "nav.autoWarmup": "Pemanasan Otomatis",
+  "nav.inspiration": "Inspirasi",
   "nav.editing": "Editing",
   "nav.pricing": "Harga",
   "nav.forEditors": "Untuk Editor",
@@ -49,14 +49,13 @@ export const landing = {
 
   // ─── Hero ──────────────────────────────────────────────────────────────────
   "hero.heading": "10x alur kerja UGC kamu",
-  "hero.paragraph":
-    "Capek jadi budak UGC? Biar papa yang urus. Ripple adalah autoposter pertama dan satu-satunya yang pakai HP asli, jadi views kamu nggak bakal rusak. Ripple bakal warmup akun kamu, posting ke semua platform, bahkan mengurus editing. Kalau kamu masih mengerjakan semua ini sendiri, ya sudah tamat *whip sounds*",
+  "hero.paragraph": "Capek jadi budak UGC? Biar papa yang urus. Ripple bakal auto-posting video kamu ke semua platform, cariin ide viral, bahkan mengurus editing. Kalau kamu masih mengerjakan semua ini sendiri, ya sudah tamat *whip sounds*",
   "hero.cta": "Mulai trial gratis kamu",
 
   // ─── The word stack (the second section) ────────────────────────────────
   "wordStack.heading": "Empat hal yang dikerjakan Ripple sementara kamu syuting",
   "wordStack.editing": "editing",
-  "wordStack.warmup": "warmup",
+  "wordStack.views": "views",
   "wordStack.posting": "posting",
   "wordStack.inspo": "inspo",
   "statement.heading": "Kamu urus syuting, sisanya kami…",
@@ -85,8 +84,8 @@ export const landing = {
   "wordStack.interlude.ideation.body": "Mau berhenti doomscrolling cuma buat cari ide? Ripple punya library format UGC viral, video, dan kreator yang di-refresh setiap hari dengan skrip yang dibuat otomatis, jadi gampang nemuin video viral buat deal UGC kamu, niche kamu, atau nyoba format yang beda.",
   "wordStack.interlude.editing.heading": "Ripple Auto Editing",
   "wordStack.interlude.editing.body": "Aku tahu kamu rebahan di kasur sambil ngedit video dan akhirnya makan waktu berjam-jam. Itu literally aku 4 bulan lalu. Kamu tahu kamu buang banyak banget waktu tapi tetap aja dilakuin. Ucapkan selamat tinggal sama itu. Ripple punya jaringan editor yang spesialis UGC. Tinggal kirim klip kamu, bahan lainnya, dan satu video referensi, dan mereka kirim hasilnya dalam 24 jam.",
-  "wordStack.interlude.warmupPosting.heading": "Ripple Auto Warmup + Posting",
-  "wordStack.interlude.warmupPosting.body": "Boleh aku tendang kamu? Oh.. nggak? Terus kenapa kamu biarin UGC ngelakuin itu ke kamu. Aku tahu kamu habisin banyak banget waktu buat warmup dan posting tiap hari. TikTok, Instagram, YouTube, dan sekarang Facebook jugaaa? Kenapa sih aku harus posting brainrot buat para boomer ini?? Pokoknya, Ripple adalah software pertama dan satu-satunya yang ngurus auto warmup dan posting dari phone farm buat UGC tanpa efek ke views, beda sama platform lain yang pakai API. Ini lebih aman dan performanya lebih bagus daripada posting lewat API, karena semuanya terjadi di ponsel fisik.",
+  "wordStack.interlude.posting.heading": "Ripple Auto Posting",
+  "wordStack.interlude.posting.body": "Boleh aku tendang kamu? Oh.. nggak? Terus kenapa kamu biarin UGC ngelakuin itu ke kamu. Aku tahu kamu habisin banyak banget waktu buat posting tiap hari. TikTok, Instagram, YouTube, dan sekarang Facebook jugaaa? Kenapa sih aku harus posting brainrot buat para boomer ini?? Pokoknya, Ripple menjadwalkan video kamu dan auto-posting ke semua platform buat kamu, jadi kamu bisa balik syuting.",
 
   // ─── The brand ribbon (section three) ───────────────────────────────────
   "brandRibbon.label": "dipakai kreator di:",
@@ -95,8 +94,7 @@ export const landing = {
   "pricing.costEyebrow": "Dan berapa biayanya",
   "pricing.trialCtaMax": "Mulai uji coba gratismu",
   "pricing.trialNoCard": "Tanpa perlu kartu.",
-  "pricing.trialFinePrint":
-    "Gratis selama {days} hari. Termasuk 5 video beserta pengeditan, pemanasan akun, dan posting.",
+  "pricing.trialFinePrint": "Gratis {days} hari, dengan kredit untuk {edits} video yang diedit.",
   "pricing.badgeMostPopular": "PALING POPULER",
   "pricing.badgePowerCreator": "KREATOR SERIUS",
   "pricing.perMonthUnit": "/bln",
@@ -314,13 +312,9 @@ export const landing = {
 
   "flow.capability.edit": "Edit otomatis",
   "flow.capability.post": "Posting otomatis",
-  "flow.capability.warmup": "Pemanasan akun otomatis",
   "flow.capability.ideate": "Pencarian ide",
   "flow.capability.saved": "−{minutes} mnt",
-  "flow.capability.warmupSaved": "−{minutes} mnt / akun",
 
-  "flow.filming":
-    "Syuting tetap urusan kamu: {minutes} menit per video. Memanaskan satu akun secara manual makan waktu sekitar {warmup} menit; Ripple yang mengerjakannya, jadi waktu itu tidak pernah kamu keluarkan.",
 
   "flow.stat.hoursBack": "jam kembali / bulan",
   "flow.stat.moreVideos": "video tambahan yang bisa kamu buat",
@@ -352,10 +346,6 @@ export const landing = {
     "Berapa video sebulan yang mau diedit untuk kamu?",
   "flow.hint.edited":
     "Potongan, teks, suara, ekspor. Diserahkan ke kami, bukan kamu yang mengerjakan.",
-  "flow.question.boosted":
-    "Berapa video sebulan yang mau dipanaskan lalu diposting untuk kamu?",
-  "flow.hint.boosted":
-    "Tim kami memanaskan akun kamu di ponsel sungguhan, lalu memposting untuk kamu.",
   "flow.question.deals": "Berapa deal UGC yang kamu jalankan sekaligus?",
   "flow.hint.deals": "Brand yang sedang terikat kontrak dengan kamu sekarang.",
   "flow.field.videos.suffix": "video sebulan",
@@ -369,20 +359,16 @@ export const landing = {
     "Kamu akan posting lebih dari {proPosts} sehari, batas Pro, jadi Max.",
   "flow.plan.whyMaxDeals":
     "Kamu menjalankan {deals} deal UGC dan Pro berhenti di {proDeals}, jadi Max.",
-  "flow.plan.whyMaxBoosted":
-    "Kamu menjalankan {deals} boosted deal. Max sudah termasuk {maxIncluded}, Pro termasuk {proIncluded} dan menagih {credits} kredit sebulan untuk tiap tambahan, dari kredit yang sama yang membayar editing kamu.",
   "flow.plan.whyMaxCredits":
     "Bulan kamu butuh {needed} kredit dan Pro hanya termasuk {proIncluded}, jadi pilihannya Max.",
-  "flow.plan.whyMaxEdits":
-    "Pro cukup untuk bulan kamu, tapi Max membawa kamu ke {maxVideos} video sehari, bukan {proVideos}.",
+  "flow.plan.whyMaxIdeas":
+    "Pro cukup untuk bulan kamu, tapi Max mencarikan lebih banyak ide video untuk kamu, jadi jam yang sama menghasilkan lebih banyak video.",
   "flow.plan.fig.posts": "video sebulan",
   "flow.plan.fig.edited": "diedit untukmu",
-  "flow.plan.fig.boosted": "boosted",
   "flow.plan.fig.deals": "deal",
   "flow.plan.fig.credits": "kredit",
   "flow.plan.col.deals": "Maks. deal UGC",
   "flow.plan.col.posts": "Posting sehari",
-  "flow.plan.col.boosted": "Deal boosted yang termasuk",
   "flow.plan.col.editing": "Editing dikerjakan untuk kamu",
   "flow.plan.col.credits": "Kredit sebulan",
   "flow.plan.dealsRoom": "Muat {possible}, kamu jalankan {asked}",
@@ -392,30 +378,15 @@ export const landing = {
   "flow.plan.unlimited": "Tanpa batas",
   "flow.plan.none": "Tidak ada di paket ini",
   "flow.plan.yes": "Termasuk",
-  "flow.plan.boostedTipLabel": "Apa itu deal boosted?",
-  "flow.plan.boostedTip":
-    "Deal boosted adalah deal UGC yang dijalankan Ripple untuk kamu: tim kami memanaskan akun kamu di ponsel asli dan memposting videomu, jadi kamu cukup syuting. Editing terpisah — ikut di Pro dan Max, bukan di boost.",
   // 2026-09-04, owner: "next to the credits have an i that breaks down how
   // many videos those credits will get you". Every {token} is derived by
   // lib/pricing/credit-breakdown.ts; no percent, because pack prices live in
   // Stripe. See en/landing/pricing.ts.
   "flow.plan.creditsTipLabel": "Kredit kamu bisa apa",
-  "flow.plan.creditsTip.full":
-    "{full} video diedit, dihangatkan dan diposting ke {platforms} platform",
-  "flow.plan.creditsTip.boostOnly":
-    "{boostOnly} video dihangatkan dan diposting, tanpa editing",
-  "flow.plan.creditsTip.free":
-    "Posting biasa gratis, sampai {posts} sehari",
+  "flow.plan.creditsTip.edits": "{edits} video diedit untukmu",
   "flow.plan.recommended": "Direkomendasikan",
   "flow.plan.fits": "Cukup untuk sebulan kamu",
   "flow.plan.doesNotFit": "Tidak cukup untuk sebulan kamu",
-  "flow.plan.boostedHeading":
-    "Apa itu boosted deal",
-  "flow.plan.boosted.what":
-    "Tim kami menghangatkan HP asli lalu menayangkan video kamu di {platforms} platform sekaligus.",
-  "flow.plan.boosted.notYours":
-    "HP kami menghangatkan lalu menayangkan videomu di {platforms} platform, {credits} kredit per video. Untuk sekarang kamu tidak memilihnya.",
-  "flow.plan.boosted.yours": "{boosted} boosted sebulan, {credits} kredit",
   "flow.plan.creditsHeading":
     "Kredit dipakai untuk apa",
   "flow.plan.credits.edits":
@@ -425,8 +396,7 @@ export const landing = {
   "flow.plan.credits.packs":
     "Butuh lagi? Paket kredit makin besar, makin murah per kreditnya.",
 
-  "flow.plan.credits.nothing":
-    "Bulanmu tidak memakai kredit. Posting biasa gratis.",
+  "flow.plan.credits.nothing": "Bulanmu tidak memakai kredit. Kredit hanya untuk editing.",
   "flow.reveal.withEyebrow": "Yang kamu hasilkan dengan Ripple, di {plan}",
   "flow.reveal.delta": "{amount} lebih setiap bulan",
   "flow.reveal.eyebrow": "Yang kamu hasilkan hari ini, sebelum Ripple",
@@ -445,16 +415,6 @@ export const landing = {
   "flow.result.plan":
     "Paket kamu",
   "flow.result.cards": "Berapa biayanya",
-  "flow.plan.vaHeading": "VA lawan Ripple",
-  "flow.plan.va.other": "VA / API",
-  "flow.plan.va.ripple": "Ripple",
-  "flow.plan.va.row.post": "Per postingan",
-  "flow.plan.va.other.post": "{rate} / platform",
-  "flow.plan.va.ripple.post": "{rate} semua {platforms}",
-  "flow.plan.va.row.month": "Bulan kamu",
-  "flow.plan.va.row.vpn": "VPN drop",
-  "flow.plan.va.other.vpn": "Shadowban",
-  "flow.plan.va.ripple.vpn": "Aman",
 
   "flow.result.next.plan":
     "Paket mana yang pas",
@@ -462,50 +422,24 @@ export const landing = {
     "Lihat semua paket",
   "flow.jump.cap":
     "{cap} sehari adalah batas posting {plan}, dan kami tidak akan menjanjikan angka yang tidak bisa diposting paket mana pun.",
-  "flow.plan.diagram.video":
-    "Video kamu",
-  "flow.plan.diagram.phones":
-    "HP Ripple",
-  "flow.plan.diagram.instagram":
-    "Instagram",
-  "flow.plan.diagram.tiktok":
-    "TikTok",
-  "flow.plan.diagram.youtube":
-    "YouTube",
-  "flow.plan.diagram.facebook":
-    "Facebook",
-  "flow.plan.diagram.perPlatform":
-    "{credits} kredit",
-  "flow.plan.diagram.perVideo":
-    "{credits} kredit per video",
   "flow.plan.tile.edit":
     "Satu editan",
   "flow.plan.tile.editCost":
     "{credits} kredit per video",
-  "flow.plan.tile.boost":
-    "Satu boosted post",
-  "flow.plan.tile.boostCost":
-    "{credits} kredit per platform",
   "flow.plan.bar.edits":
     "{count} editan",
-  "flow.plan.bar.boosted":
-    "{count} video boosted",
-  "flow.plan.bar.deals": "{count} deal boosted tambahan",
-  "flow.plan.bar.left":
-    "Sisa: {edits} editan lagi atau {boosted} video boosted lagi",
+  "flow.plan.bar.left": "Sisa: {edits} edit lagi",
   "flow.plan.bar.topUp":
     "{credits} dari paket kredit",
   "flow.plan.bar.topUpVideos":
     "{credits} dari paket kredit, {videos} lagi per hari",
   "flow.plan.bar.included":
     "{credits} sudah termasuk",
-  "flow.plan.freePosting":
-    "Posting biasa gratis, sampai {posts} sehari.",
   "flow.jump.checkMinutes":
     "Cek lagi menitmu.",
-  "flow.capacity.scenario": "Volume yang sama: {same}/bulan. Dengan {deals} Deal aktif ({videos} video/hari), jumlah video per Deal, bayaran, dan waktu per video tetap sama: skenario {scenario}/bulan. {limit}",
-  "flow.capacity.proLimit": "Pro dibatasi hingga 5 Deal.",
-  "flow.capacity.maxLimit": "Max tidak membatasi jumlah Deal; 10 Deal hanya ilustrasi, bukan jaminan.",
+  "flow.capacity.scenario": "Dengan {deals} Deal aktif ({videos} video/hari), jumlah video per Deal, bayaran, dan waktu per video tetap sama: skenario {scenario}/bulan. {limit}",
+  "flow.capacity.limit": "Itu batas UGC Deal di {plan}.",
+  "flow.capacity.manual": "Melewati batas posting harian {plan}, {manual} per hari tetap manual.",
   "flow.jump.timeHeading":
     "Ke mana waktu satu video pergi",
   "flow.jump.leg.ideate":
@@ -514,8 +448,7 @@ export const landing = {
     "Syuting",
   "flow.jump.leg.edit":
     "Edit",
-  "flow.jump.leg.post":
-    "Warm-up dan posting",
+  "flow.jump.leg.post": "Posting",
   "flow.jump.minutes":
     "{minutes} mnt",
   "flow.jump.rowToday":
@@ -528,8 +461,7 @@ export const landing = {
     "Sekarang satu video makan {today} menit. Di {plan} jadi {planMinutes}.",
   "flow.jump.videosHeading":
     "Video sehari",
-  "flow.jump.capMark":
-    "Dibatasi di {cap}",
+  "flow.jump.capMark": "Di batas posting",
   "flow.jump.hoursBack":
     "{hours} jam kembali sebulan.",
   "flow.jump.dealsHeading": "Deal UGC yang bisa kamu jalankan",
@@ -541,10 +473,9 @@ export const landing = {
   "flow.jump.dealsMoreTiles": "+{count} lagi",
   "flow.jump.editedOf": "{covered} dari {requested} diedit untuk kamu.",
   "flow.jump.editedNone":
-    "Kamu tidak minta editing, jadi itu tetap punyamu. {plan} mengedit untukmu kapan pun kamu mau.",
+    "{plan} mengedit untukmu kapan pun kamu mau.",
   "flow.jump.asked": "{count} diminta",
-  "flow.cards.lead":
-    "{plan} yang kami pilih untuk sebulan kamu. Ini ketiganya.",
+  "flow.cards.lead": "{plan} adalah pilihan kami untuk bulanmu. Ini kedua paketnya.",
   "flow.cards.billedYearly":
     "Ditagih tahunan, ${total} setahun, hemat {percent}%",
   "flow.cards.monthly":
@@ -589,8 +520,6 @@ export const landing = {
     "{plan} mengotomatiskan {saved} dari {minutes} menit kamu. Sisanya tetap kamu kerjakan, dan paket di atasnya juga mengambil editing dan pencarian ide.",
   "badge.personal.caveat":
     "Ini perkiraan kasar: kamu tetap butuh kampanye untuk mengisi jam-jam itu.",
-  "badge.personal.warmup":
-    "Pemanasan akun otomatis menghemat sekitar {minutes} menit per bulan lagi, dan itu belum dihitung di atas.",
 
   "plan.clip.postingCap":
     "{plan} memposting {postsPerDay} per hari. Kamu bilang {videosPerDay}, jadi {manual} per hari tetap manual.",
@@ -602,8 +531,7 @@ export const landing = {
     "Dengan {videosPerDay} per hari, {plan} sudah penuh. Waktu yang dihemat tidak punya tempat untuk dipakai.",
   "plan.clip.upgrade": "{plan} memposting {postsPerDay} per hari.",
   "plan.clip.ceiling": "Max adalah batas tertinggi kami, {postsPerDay} per hari.",
-  "plan.sameAsPro":
-    "Sama seperti Pro di volume ini. Max menambah {extraPosts} posting per hari untuk saat kamu melewatinya, dan memanaskan {maxAccounts} set akun dibanding {proAccounts} milik Pro.",
+  "plan.sameAsPro": "Sama dengan Pro di volume ini. Max memberi {extraPosts} postingan lagi per hari saat kamu berkembang.",
 
 
   // ⛳ THE INHERITANCE LINE (2026-09-03). Pro and Max stopped restating
@@ -611,40 +539,26 @@ export const landing = {
   // below, which is the same word in every language. Mirrors
   // `plan.inherit` in lib/i18n/en/landing/pricing.ts.
 
-  // ⛳ 2026-09-02: the TOTAL deal count and its BOOSTED slice are adjacent now
-  // (owner: put the two next to each other), and LITE/PRO carry a real `{deals}`
-  // number instead of "unlimited". Indices shifted; values follow en/landing/pricing.ts.
-
-
-
-
+  // ⛳ 2026-10-21: the card lines are Pro and Max only (Lite is off sale), and
+  // values follow en/landing/pricing.ts.
 
   // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
   // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
-  "plan.line.lite.0": "{posts} unggahan sehari",
-  "plan.line.lite.1": "{deals} deal UGC",
-  "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
-  "plan.line.lite.3": "{refreshes} refresh tayangan sehari",
-  "plan.line.lite.4": "Impor batch Google Drive",
-  "plan.line.pro.0": "{posts} posting API sehari",
-  "plan.line.pro.1": "{deals} deal UGC, {boosted} posting telepon Boosted termasuk",
+  "plan.line.pro.0": "{posts} postingan per hari",
+  "plan.line.pro.1": "{deals} deal UGC",
   "plan.line.pro.2": "Editing video dikerjakan untukmu",
   "plan.line.pro.3": "{credits} kredit sebulan",
   "plan.line.pro.4": "Pustaka inspirasi",
-  "plan.line.max.0": "{posts} posting API sehari",
-  "plan.line.max.1": "Deal UGC tanpa batas, {boosted} posting telepon Boosted",
+  "plan.line.max.0": "{posts} postingan per hari",
+  "plan.line.max.1": "{deals} deal UGC",
   "plan.line.max.2": "Editing video dikerjakan untukmu",
   "plan.line.max.3": "{credits} kredit sebulan",
   "plan.line.max.4": "Agen riset AI",
-  "plan.not.lite.0": "Editing video",
-  "plan.not.lite.1": "Posting telepon Boosted",
   "plan.not.pro.0": "Agen riset AI",
   "plan.getHeading": "Yang kamu dapat",
   "plan.notHeading": "Tidak termasuk",
   "plan.recommendedForYou": "Direkomendasikan untukmu",
-  "plan.railsTipLabel": "Tentang posting dengan dan tanpa ponsel",
-  "plan.railsSummary":
-    "Posting otomatis gratis di semua paket, dan butuh akun yang sudah dipanaskan, karena fitur ini tidak memanaskan akun untuk kamu. Tim Ripple memanaskan akun kamu di HP sungguhan dan memposting untuk kamu. Kredit hanya untuk posting yang dikerjakan tim dan untuk editing.",
+  "plan.railsSummary": "Posting gratis di semua paket. Kredit hanya untuk editing.",
 
   "trial.limitSentence": "Trial kamu berakhir setelah {days} hari.",
   "trial.shortLabel": "Trial gratis {days} hari",
@@ -723,16 +637,13 @@ export const landing = {
   // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
   "compare.heading": "VA dan scheduler lawan Ripple",
   "compare.row.edit": "Edit",
-  "compare.row.warmup": "Warmup",
-  "compare.row.vpn": "VPN drop",
+  "compare.row.ideas": "Ide",
+  "compare.row.deals": "Deal UGC",
   "compare.va.edit": "Biaya tambahan",
-  "compare.va.warmup": "Manual",
-  "compare.va.vpn": "Risiko VPN",
+  "compare.va.ideas": "Manual",
+  "compare.va.deals": "Manual",
   "compare.no": "Tidak",
   "compare.yes": "Ya",
-  "compare.buffer.vpn": "Risiko API",
-  "compare.repurpose.vpn": "Risiko API",
-  "compare.ripple.vpn": "Aman",
   "testimonials.heading": "Kreator yang jalan pakai Ripple",
   "testimonials.role": "Kreator UGC",
   "testimonials.readMore": "Baca selengkapnya",
@@ -740,9 +651,9 @@ export const landing = {
   // ─── FAQ (above the floor): see lib/i18n/en/landing/faq.ts ───────────
   "faq.eyebrow": "FAQ",
   "faq.heading": "Pertanyaan, terjawab.",
-  "faq.lede": "Cara kerja posting, warmup, dan editing, serta biayanya. Untuk hal lain, gunakan Contact di bawah.",
+  "faq.lede": "Cara kerja posting dan editing, serta biayanya. Untuk hal lain, gunakan Contact di bawah.",
   "faq.group.start": "Memulai",
-  "faq.group.posting": "Posting dan warmup",
+  "faq.group.posting": "Posting",
   "faq.group.editing": "Editing",
   "faq.group.plans": "Paket dan kredit",
   "faq.group.accounts": "Akun dan bantuan",
@@ -751,19 +662,17 @@ export const landing = {
   "faq.start.platforms.q": "Ripple bisa posting ke platform apa saja?",
   "faq.start.platforms.a": "Instagram, TikTok, YouTube, dan Facebook. Kamu menghubungkan masing-masing di panel Accounts, lewat login milik platform itu sendiri.",
   "faq.posting.how.q": "Bagaimana cara kerja posting?",
-  "faq.posting.how.a": "Unggah video, tulis caption, pilih akun dan waktunya. Ripple akan mempostingnya untukmu pada waktu itu. Posting normal ada di semua paket dan tidak pernah memakai kredit, sampai batas harian paketmu.",
-  "faq.posting.warmup.q": "Bagaimana cara kerja warmup?",
-  "faq.posting.warmup.a": "Warmup datang bersama boosted posting. Tim Ripple melakukan warmup akunmu di ponsel sungguhan dan memposting untukmu, jadi tidak ada yang perlu kamu jadwalkan atau publikasikan sendiri. Boosted UGC deal adalah deal yang berjalan dengan boosted posting. Pro sudah termasuk {proBoosted} boosted UGC deal dan Max {maxBoosted}. Posting normal tidak memakai warmup, jadi butuh akun yang sudah di-warmup.",
+  "faq.posting.how.a": "Unggah video, tulis caption, pilih akun dan waktunya. Ripple akan mempostingnya untukmu pada waktu itu. Posting ada di semua paket dan tidak pernah memakai kredit, sampai batas harian paketmu.",
   "faq.editing.how.q": "Bagaimana cara kerja editing?",
   "faq.editing.how.a": "Lampirkan klip mentahmu ke sebuah postingan lalu kirim ke editor Ripple, atau ke editor yang ditugaskan untukmu. Kirim satu video, atau banyak sekaligus. Video jadi kembali ke postingan itu, dan revisi gratis tanpa batas. Editor Ripple memakai {editCredits} kredit per video, dipotong saat kamu mengirim job. Editor yang ditugaskan untukmu tidak memakai kredit.",
   "faq.editing.time.q": "Berapa lama satu edit?",
   "faq.editing.time.a": "Setelah seorang editor mengambil job-mu, video jadi kembali dalam {deliveryHours} jam. Kalau tidak ada editor yang mengambilnya dalam {claimHours} jam, job dibatalkan dan kreditmu kembali.",
   "faq.plans.price.q": "Berapa biaya Ripple?",
-  "faq.plans.price.a": "Lite {lite} per bulan, Pro {pro}, dan Max {max}. Setiap paket sudah termasuk posting normal ke keempat platform. Pro dan Max menambahkan editing dan boosted posting. Tidak ada paket gratis.",
+  "faq.plans.price.a": "Ada dua paket, Pro dan Max, ditagih bulanan atau tahunan. Keduanya sudah termasuk posting ke keempat platform dan editing. Max menambahkan lebih banyak deal UGC, lebih banyak postingan per hari, dan agen riset AI. Jawab pertanyaan di Pricing di atas untuk melihat biaya masing-masing. Tidak ada paket gratis.",
   "faq.plans.credits.q": "Apa itu kredit?",
-  "faq.plans.credits.a": "Satu kredit sama dengan satu dolar AS. Kredit hanya untuk dua hal: editor Ripple, {editCredits} kredit per video, dan boosted posting, {boostedCredits} kredit untuk setiap platform tujuan video. Pro mendapat {proCredits} kredit per bulan dan Max {maxCredits}. Kredit tidak pernah kedaluwarsa. Lite tidak memiliki kredit.",
+  "faq.plans.credits.a": "Satu kredit sama dengan satu dolar AS. Kredit hanya untuk satu hal: editor Ripple, {editCredits} kredit per video. Pro dan Max mendapat kredit setiap bulan, dan kamu bisa membeli lebih banyak lewat paket kredit.",
   "faq.plans.trial.q": "Apakah ada uji coba gratis?",
-  "faq.plans.trial.a": "Ada. {days} hari akses Max penuh, tanpa kartu. Kamu mendapat kredit yang cukup untuk {posts} video yang diedit dan diposting dengan boosted posting. Setelah {days} hari selesai, kamu memilih paket untuk melanjutkan. Tidak ada tagihan otomatis.",
+  "faq.plans.trial.a": "Ada. {days} hari akses Max penuh, tanpa kartu. Kamu mendapat kredit untuk {edits} video yang diedit. Setelah {days} hari selesai, kamu memilih paket untuk melanjutkan. Tidak ada tagihan otomatis.",
   "faq.plans.cancel.q": "Bisakah saya berhenti kapan saja?",
   "faq.plans.cancel.a": "Bisa. Buka Billing, tekan Cancel subscription, lalu konfirmasi di halaman Stripe yang terbuka. Kamu juga bisa mengganti atau menurunkan paket dari tempat yang sama.",
   "faq.accounts.safe.q": "Apakah akun saya aman?",

@@ -322,19 +322,19 @@ describe("the Stripe amount rides along, and its absence is survivable", () => {
   it("sends what Stripe charges, per pack, in cents", async () => {
     for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
     stripeMock.amounts.set("price_refill", 2_500);
-    stripeMock.amounts.set("price_agency", 140_000);
+    stripeMock.amounts.set("price_agency", 165_600);
 
     const { body } = await call();
     const byId = new Map(
       body.packs.map((p: { id: string; priceCents?: number }) => [p.id, p.priceCents]),
     );
     expect(byId.get("refill")).toBe(2_500);
-    expect(byId.get("agency")).toBe(140_000);
+    expect(byId.get("agency")).toBe(165_600);
   });
 
   it("⛔ OMITS the key for a pack Stripe could not answer for — never guesses", async () => {
     for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
-    stripeMock.amounts.set("price_agency", 140_000);
+    stripeMock.amounts.set("price_agency", 165_600);
 
     const { body } = await call();
     for (const pack of body.packs) {
@@ -356,7 +356,7 @@ describe("the Stripe amount rides along, and its absence is survivable", () => {
 
   it("Q8: a non-purchasable plan is not even PRICED — no Stripe call, no number", async () => {
     for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
-    stripeMock.amounts.set("price_agency", 140_000);
+    stripeMock.amounts.set("price_agency", 165_600);
     session.plan = "LITE";
 
     const { body } = await call();
@@ -366,9 +366,30 @@ describe("the Stripe amount rides along, and its absence is survivable", () => {
 
   it("asks Stripe ONCE per price id, however many times the page asks", async () => {
     process.env.STRIPE_CREDIT_PACK_AGENCY_PRICE_ID = "price_agency";
-    stripeMock.amounts.set("price_agency", 140_000);
+    stripeMock.amounts.set("price_agency", 165_600);
     await call();
     await call();
     expect(stripeMock.retrieved).toEqual(["price_agency"]);
+  });
+});
+
+/**
+ * ═══ A PACK PRICED UNDER THE EDITING FLOOR IS NEVER OFFERED (2026-10-22) ══
+ * The webhook would not credit it and checkout refuses it, so the list must
+ * not show it. An amount this runtime could not read stays listed: checkout
+ * is the gate that decides.
+ */
+describe("never offers a pack below the editing floor", () => {
+  it("drops a configured pack whose Stripe price loses money on editing", async () => {
+    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
+    // The live-on-the-day Creator price, which lost money (pack-floor.test.ts).
+    stripeMock.amounts.set("price_creator", 27_000);
+    stripeMock.amounts.set("price_agency", 165_600);
+
+    const { body } = await call();
+    const ids = body.packs.map((p: { id: string }) => p.id);
+    expect(ids).not.toContain("creator");
+    expect(ids).toContain("agency");
+    expect(ids).toHaveLength(CREDIT_PACKS.length - 1);
   });
 });

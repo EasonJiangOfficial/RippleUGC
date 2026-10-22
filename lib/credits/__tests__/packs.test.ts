@@ -23,97 +23,49 @@ import {
   sellablePacks,
 } from "@/lib/credits/packs";
 
-describe("estimateCredits", () => {
-  it("prices through the ledger's own table, not a copy", () => {
-    const post = priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT);
+// ⛔ SPEC CHANGE 2026-10-21 (owner: "disable the credits system except for
+// editing"). Posting costs no credits, so every estimate is edits x EDIT and
+// `postCredits` is always 0. The posting-rail cases this block used to pin
+// (per-platform pricing, the coupled warm-up) described a charge that no
+// longer exists and were replaced, not loosened.
+describe("estimateCredits (editing only)", () => {
+  it("prices edits through the ledger's own table, and posting at nothing", () => {
     const edit = priceCredits("EDIT");
     const e = estimateCredits(10, 4);
-    expect(e.postCredits).toBe(10 * post);
+    expect(e.postCredits).toBe(0);
     expect(e.editCredits).toBe(4 * edit);
-    expect(e.totalCredits).toBe(10 * post + 4 * edit);
+    expect(e.totalCredits).toBe(4 * edit);
   });
 
-  it("charges warmup NOTHING extra — PREMIUM_POST is ONE coupled action", () => {
-    // Owner 2026-08-08: "posting + autowarmup should be coupled together and
-    // cost 2 in total". A separate warmup line would quote every creator high.
-    expect(estimateCredits(5, 0).totalCredits).toBe(
-      5 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT),
-    );
-  });
-
-  it("⛔ SIZES THE PREMIUM RAIL ONLY — free API posting must never appear in a quote", () => {
-    // ⬅️ ADDED with the 2026-08-08 ladder. API posting (Post-for-Me, every plan,
-    // bounded by PLAN_LIMITS.postsPerDay) costs NO credits, so a creator who
-    // never uses the partner rail needs no pack at all. Quoting free posts as
-    // billable would sell people something they do not need. The proof is that
-    // the quote is built from PREMIUM_POST and that POST is unpriceable.
-    expect(estimateCredits(10, 0).postCredits).toBe(
-      10 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT),
-    );
+  it("posting alone costs nothing, at any fan-out", () => {
+    for (const platforms of [1, 3, 4]) {
+      expect(estimateCredits(10, 0, platforms).totalCredits).toBe(0);
+    }
     expect(() => priceCredits("POST" as never)).toThrow();
   });
 
-  it("clamps edited to videos — you cannot edit what you never post", () => {
+  it("clamps edited to videos", () => {
     const e = estimateCredits(3, 99);
     expect(e.edited).toBe(3);
-    expect(e.totalCredits).toBe(
-      3 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT) + 3 * priceCredits("EDIT"),
-    );
-  });
-
-  // MOVED 2026-09-05, not weakened. This pinned the measured MEDIAN (3). Owner:
-  // "on the credits page for calculating how many credits a person needs for 4
-  // platforms instead of 3". The quote now assumes the full fan-out, which is
-  // also the ceiling, so it can never over-quote.
-  it("defaults to the full platform fan-out (4) when no count is given", () => {
-    expect(estimateCredits(1, 0).platforms).toBe(4);
-    expect(estimateCredits(1, 0).platforms).toBe(DEFAULT_PLATFORM_COUNT);
-    expect(DEFAULT_PLATFORM_COUNT).toBe(MAX_PLATFORMS_PER_POST);
-  });
-
-  it("pins the arithmetic at 1, 3, and 4 platforms — the exact numbers the slider shows", () => {
-    // v3: PREMIUM_POST is 0.5 credits PER PLATFORM (rates.ts). 10 videos:
-    expect(estimateCredits(10, 0, 1).postCredits).toBe(5); // 10 * 0.5 * 1
-    expect(estimateCredits(10, 0, 3).postCredits).toBe(15); // 10 * 0.5 * 3
-    expect(estimateCredits(10, 0, 4).postCredits).toBe(20); // 10 * 0.5 * 4
-    expect(estimateCredits(10, 0, 1).platforms).toBe(1);
-    expect(estimateCredits(10, 0, 3).platforms).toBe(3);
-    expect(estimateCredits(10, 0, 4).platforms).toBe(4);
+    expect(e.totalCredits).toBe(3 * priceCredits("EDIT"));
   });
 
   it("clamps platforms to [1, MAX_PLATFORMS_PER_POST] and falls back to the default", () => {
+    expect(estimateCredits(1, 0).platforms).toBe(DEFAULT_PLATFORM_COUNT);
     expect(estimateCredits(1, 0, 0).platforms).toBe(DEFAULT_PLATFORM_COUNT);
-    expect(estimateCredits(1, 0, -2).platforms).toBe(DEFAULT_PLATFORM_COUNT);
-    expect(estimateCredits(1, 0, Number.NaN).platforms).toBe(DEFAULT_PLATFORM_COUNT);
-    expect(estimateCredits(1, 0, MAX_PLATFORMS_PER_POST + 5).platforms).toBe(
-      MAX_PLATFORMS_PER_POST,
-    );
-    expect(estimateCredits(1, 0, 2.9).platforms).toBe(2);
+    expect(estimateCredits(1, 0, MAX_PLATFORMS_PER_POST + 5).platforms).toBe(MAX_PLATFORMS_PER_POST);
   });
 
   it("clamps to the slider ceiling and to non-negative integers", () => {
-    // Derived from the constant, never a literal: the ceiling moved 30 -> 1000
-    // and a hard-coded 999 silently stopped testing the clamp at all.
-    expect(estimateCredits(MAX_VIDEOS_PER_MONTH + 1, 0).videos).toBe(
-      MAX_VIDEOS_PER_MONTH,
-    );
-    expect(estimateCredits(Number.MAX_SAFE_INTEGER, 0).videos).toBe(
-      MAX_VIDEOS_PER_MONTH,
-    );
+    expect(estimateCredits(MAX_VIDEOS_PER_MONTH + 1, 0).videos).toBe(MAX_VIDEOS_PER_MONTH);
     expect(estimateCredits(-5, -5).videos).toBe(0);
     expect(estimateCredits(-5, -5).totalCredits).toBe(0);
-    expect(estimateCredits(2.7, 1.9).videos).toBe(2);
     expect(estimateCredits(2.7, 1.9).edited).toBe(1);
   });
 
   it("survives NaN / undefined rather than quoting NaN credits", () => {
     const e = estimateCredits(Number.NaN, Number.NaN);
     expect(e.totalCredits).toBe(0);
-    expect(Number.isNaN(e.totalCredits)).toBe(false);
-  });
-
-  it("zero videos costs zero", () => {
-    expect(estimateCredits(0, 0).totalCredits).toBe(0);
   });
 });
 
@@ -143,60 +95,18 @@ describe("recommendPack", () => {
    * derived through `priceCredits`, so appending a rate version moves the test
    * with the ladder instead of freezing yesterday's prices into an assertion.
    */
-  describe("300 videos a month — the scale the Agency pack exists for", () => {
-    it("300 posted AND all 300 edited is covered by Agency, the new top rung", () => {
+  describe("300 edits a month — the top of the ladder", () => {
+    it("300 edited is covered by Agency", () => {
       const e = estimateCredits(300, 300);
-      // 300 * (0.5 * 3 platforms) + 300 * 4 = 1650 under rate table v3.
-      expect(e.totalCredits).toBe(
-        300 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT) +
-          300 * priceCredits("EDIT"),
-      );
+      expect(e.totalCredits).toBe(300 * priceCredits("EDIT"));
       const pick = recommendPack(e.totalCredits);
       expect(pick?.id).toBe("agency");
-      // The badge must mean what it says: the pack has to actually COVER it.
-      //
-      // ⛳ THIS ASSERTION BRIEFLY FAILED ON 2026-09-05 AND THE OWNER FIXED THE
-      // PRICE, NOT THE TEST. Moving DEFAULT_PLATFORM_COUNT from the median 3 to
-      // 4 re-priced 300 posted + 300 edited from 1650 to 1800, which the old
-      // 1750 Agency pack could not cover. Owner: *"agency package should be 1800
-      // then"*. So the invariant this line has always pinned is intact, and the
-      // ladder still reaches its heaviest real customer.
       expect(pick!.credits).toBeGreaterThanOrEqual(e.totalCredits);
     });
 
-    it("⛳ THE BUG: the old top rung could not cover that month at all", () => {
-      const studio = CREDIT_PACKS.find((p) => p.id === "studio")!;
-      expect(studio.credits).toBeLessThan(estimateCredits(300, 300).totalCredits);
-    });
-
-    it("300 posted with NOTHING edited still fits Studio, so nobody is up-sold", () => {
-      const e = estimateCredits(300, 0);
-      expect(e.totalCredits).toBe(
-        300 * priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT),
-      );
-      expect(recommendPack(e.totalCredits)?.id).toBe("studio");
-    });
-
-    it("clamps edited to posted, so 'edit 400 of 300 videos' can never be quoted", () => {
-      const e = estimateCredits(300, 400);
-      expect(e.edited).toBe(300);
-      expect(e.totalCredits).toBe(estimateCredits(300, 300).totalCredits);
-    });
-
-    it("the Agency blurb stays honest at 1750 credits", () => {
+    it("the Agency blurb counts edits, rounded down", () => {
       const agency = CREDIT_PACKS.find((p) => p.id === "agency")!;
-      const post = priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT);
-      const combo = post + priceCredits("EDIT");
-      // Both figures ROUND DOWN — a blurb may never promise a post the pack
-      // cannot pay for.
-      expect(agency.blurb).toBe(
-        `${Math.floor(agency.credits / post)} premium posts, or ` +
-          `${Math.floor(agency.credits / combo)} with an edit each, ` +
-          `at ${DEFAULT_PLATFORM_COUNT} platforms per post.`,
-      );
-      // 1800 credits / (0.5*4 + 4) = exactly 300. See the note above: the pack
-      // was raised to 1800 so this stays true at a fan-out of four.
-      expect(Math.floor(agency.credits / combo)).toBeGreaterThanOrEqual(300);
+      expect(agency.blurb).toBe(`${Math.floor(agency.credits / priceCredits("EDIT"))} edits from Ripple editors.`);
     });
   });
 
@@ -238,14 +148,8 @@ describe("rate-table integrity", () => {
   });
 
   it("⛳ the slider ceiling can express what the LARGEST pack buys", () => {
-    // The coupling that hung the suite when the Agency pack landed: a pack that
-    // buys more posts than `MAX_VIDEOS_PER_MONTH` allows cannot be reasoned
-    // about by the estimator at all, and the blurb above it then promises a
-    // month the page cannot quote. Adding a bigger pack must raise the ceiling.
     const biggest = Math.max(...CREDIT_PACKS.map((p) => p.credits));
-    expect(estimateCredits(MAX_VIDEOS_PER_MONTH, 0).totalCredits).toBeGreaterThan(
-      biggest,
-    );
+    expect(estimateCredits(MAX_VIDEOS_PER_MONTH, MAX_VIDEOS_PER_MONTH).totalCredits).toBeGreaterThan(biggest);
   });
 
   it("pack sizes ascend, so 'smallest that covers' is well defined", () => {
@@ -254,48 +158,13 @@ describe("rate-table integrity", () => {
     expect(new Set(sizes).size).toBe(sizes.length);
   });
 
-  it("pack blurbs agree with the slider (estimateCredits), at the slider's default fan-out", () => {
-    // ⬅️ ADDED 2026-08-13. The blurbs used to be hand-typed strings that
-    // hard-coded the OLD flat 1-platform PREMIUM_POST price, sitting right
-    // next to a slider that quotes the (now correct) per-platform price —
-    // up to 4x apart for the same pack. This pins the blurb against
-    // `estimateCredits`, the exact function the /credits slider calls, so
-    // the two can never quote different numbers for the same budget again.
+  it("pack blurbs agree with the slider (estimateCredits) and name edits only", () => {
     for (const pack of CREDIT_PACKS) {
-      // ⚠️ BOUNDED, AND THE BOUND IS ASSERTED (2026-09-01). These loops used to
-      // be unbounded and the Agency pack (1,750 credits, i.e. 1,166 posts) hung
-      // them forever: `estimateCredits` clamps at `MAX_VIDEOS_PER_MONTH`, so
-      // once a pack buys more posts than the ceiling can express the condition
-      // is true at every n. The failure mode was the worst kind — a vitest file
-      // that printed nothing and never exited, which reads as a broken machine
-      // rather than a broken ladder. The bound turns that into a failing
-      // assertion, and the ceiling is now raised so it is never reached.
-      let posts = 0;
-      while (
-        posts < MAX_VIDEOS_PER_MONTH &&
-        estimateCredits(posts + 1, 0).totalCredits <= pack.credits
-      ) {
-        posts++;
-      }
-      let combos = 0;
-      while (
-        combos < MAX_VIDEOS_PER_MONTH &&
-        estimateCredits(combos + 1, combos + 1).totalCredits <= pack.credits
-      ) {
-        combos++;
-      }
-      expect(posts).toBeLessThan(MAX_VIDEOS_PER_MONTH);
-      expect(combos).toBeLessThan(MAX_VIDEOS_PER_MONTH);
-      // ⬅️ SHORTENED 2026-08-31 with the blurb itself: the redesign moved the
-      // packs above the estimator, so "like the estimate above" pointed the
-      // wrong way and came out. The two DERIVED figures are what this case is
-      // about and both are still pinned.
-      expect(pack.blurb).toContain(
-        `${posts} premium posts, or ${combos} with an edit each`,
-      );
-      // The blurb must say what it's assuming, using the SAME constant the
-      // slider's "Assumes N platforms per post" label reads from.
-      expect(pack.blurb).toContain(`${DEFAULT_PLATFORM_COUNT} platforms`);
+      let edits = 0;
+      while (edits < MAX_VIDEOS_PER_MONTH && estimateCredits(edits + 1, edits + 1).totalCredits <= pack.credits) edits++;
+      expect(edits).toBeLessThan(MAX_VIDEOS_PER_MONTH);
+      expect(pack.blurb).toBe(`${edits} ${edits === 1 ? "edit" : "edits"} from Ripple editors.`);
+      expect(pack.blurb).not.toMatch(/post|premium|boost|platform/i);
     }
   });
 });

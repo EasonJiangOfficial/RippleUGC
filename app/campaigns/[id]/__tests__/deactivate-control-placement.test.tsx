@@ -74,9 +74,6 @@ vi.mock("@/components/campaigns/InspirationSection", () => ({
 vi.mock("@/components/campaigns/CampaignStatsCard", () => ({
   CampaignStatsCard: () => null,
 }));
-vi.mock("@/components/campaigns/BoostCampaignPanel", () => ({
-  BoostCampaignPanel: () => null,
-}));
 vi.mock("@/components/brand/DocumentList", () => ({
   DocumentList: () => null,
 }));

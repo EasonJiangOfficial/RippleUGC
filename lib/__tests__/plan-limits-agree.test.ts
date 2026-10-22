@@ -44,43 +44,23 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     expect(BACKEND.MAX).toBe(MARKETED.max);
   });
 
-  it("matches the values MARKETED on the pricing surfaces (deals: Lite 3, Pro 5, Max unlimited)", () => {
+  it("matches the values MARKETED on the pricing surfaces (owner 2026-10-21: Pro 3/10/3, Max 10/40/5)", () => {
     // These literals are duplicated intentionally: if a future edit changes a
     // marketed limit, this assertion forces the pricing cards / decide page /
     // competitor table to be updated in lockstep (they're reviewed together).
     //
-    // ⬅️ 2026-08-08 PRICING LADDER. `postsPerDay` is now the owner's number on
-    // every sold tier — *"for lite keep it at 40 posts a day on api posting for
-    // pro do 60 and for max do 100"* — and `LITE_LIMITS_ARE_PROVISIONAL` is
-    // `false` accordingly. `campaigns` went UNLIMITED on all three: a NORMAL
-    // campaign is API posting only and costs Ripple $0, so there was nothing to
-    // ration; the cost that DOES exist moved to BOOSTED campaigns, which is a
-    // separate axis (lib/plan/boosted-campaigns.ts) and is NOT in PLAN_LIMITS.
+    // ⬅️ 2026-10-21 — THE PRE-V2 LIMITS ARE BACK. Owner: "Old plans exactly"
+    // (commit 5280b18a0): PRO 3 UGC deals, 10 posts a day, 3 view refreshes;
+    // MAX 10, 40, 5. This REPLACES the 2026-08-08/09-02 V2 numbers (PRO 5/60,
+    // MAX unlimited/100), which the owner withdrew with boosted posting.
     //
-    // ⬅️ 2026-09-02 — `campaigns` IS CAPPED AGAIN ON LITE AND PRO, and the
-    // paragraph above no longer describes them. Owner: *"limit the pro UGC
-    // deals to Just Five total, boosted or normal. Also for the light plan,
-    // limited to three"*. It is a PACKAGING decision, not a cost one — the $0
-    // argument above still holds and was overruled. MAX is untouched.
-    //
-    // ⛔ ONE COUNTER. The boosted numbers slice these totals; they never extend
-    // them (lib/__tests__/deal-cap-lite-pro.test.ts asserts ceiling <= total).
-    //
-    // Pinning them is not endorsement, it is making a change to them impossible
-    // to land without also touching the pricing surfaces.
-    expect(MARKETED.lite.postsPerDay).toBe(40);
-    expect(MARKETED.lite.campaigns).toBe(3);
-    // ⬅️ WAS 0 (2026-08-15). LITE is a paid tier and daily view refresh is a
-    // plain software feature, so the owner's "give LITE everything except
-    // boosted" ruling made a hard 0 the last place LITE was denied one. Pinned
-    // to the exact number because BOTH refresh entry points now enforce it from
-    // this very constant (there is no `maxLiteRefreshes` SiteSettings column),
-    // so a change here silently changes what the server allows.
-    expect(MARKETED.lite.refreshesPerDay).toBe(1);
-    expect(MARKETED.pro.postsPerDay).toBe(60);
-    expect(MARKETED.pro.campaigns).toBe(5);
-    expect(MARKETED.max.postsPerDay).toBe(100);
-    expect(MARKETED.max.campaigns).toBe(Infinity);
+    // LITE is OFF SALE and deliberately UNCHANGED: an existing LITE subscriber
+    // keeps 3 deals, 40 posts and 1 refresh a day until they switch. Its
+    // refresh cap is enforced straight from this constant (there is no
+    // `maxLiteRefreshes` SiteSettings column), so it stays pinned exactly.
+    expect(MARKETED.pro).toEqual({ campaigns: 3, postsPerDay: 10, refreshesPerDay: 3 });
+    expect(MARKETED.max).toEqual({ campaigns: 10, postsPerDay: 40, refreshesPerDay: 5 });
+    expect(MARKETED.lite).toEqual({ campaigns: 3, postsPerDay: 40, refreshesPerDay: 1 });
     // FREE is no longer marketed, but is still enforced (lapsed trials).
     expect(MARKETED.free.postsPerDay).toBe(3);
     expect(MARKETED.free.campaigns).toBe(1);

@@ -242,7 +242,7 @@ describe("V1 migration email", () => {
     expect(built).not.toBeNull();
     expect(built!.subject).toBe(V1_MIGRATION_PAYER_COPY.subject);
     expect(built!.html).toContain(V1_MIGRATION_PAYER_COPY.intro);
-    expect(built!.html).not.toContain("A trial of 5 videos");
+    expect(built!.html).not.toContain("A 7 day trial");
   });
 
   it("renders NOTHING for a non-legacy user", () => {
@@ -306,12 +306,12 @@ describe("V1 migration email copy honesty · trial cohort", () => {
 
   it("still names the gains, so it is honest rather than merely bleak", () => {
     expect(html).toContain("What you keep");
-    expect(html).toContain("Every Lite feature, at no extra charge for now.");
+    expect(html).toContain("Your account, your UGC deals and your posts.");
   });
 
-  it("frames the trial in VIDEOS, not days", () => {
+  it("frames the trial as the 7 day trial (owner 2026-10-21: \"Trial: 7 days, unchanged\")", () => {
     expect(html).toContain("What you have now");
-    expect(html).toContain("A trial of 5 videos");
+    expect(html).toContain("A 7 day trial");
   });
 
   it("puts the losses BEFORE the gains, because the order is the honesty", () => {
@@ -321,10 +321,19 @@ describe("V1 migration email copy honesty · trial cohort", () => {
     );
   });
 
+  it("quotes only the tiers on sale, at the prices /pricing shows (one price source)", async () => {
+    const { PRICING, SOLD_TIERS } = await import("@/lib/pricing-display");
+    const { V1_MIGRATION_PLANS } = await import("@/lib/plan/v1-migration-notice");
+    expect(V1_MIGRATION_PLANS.map((p) => p.name)).toEqual(["Pro", "Max"]);
+    expect(V1_MIGRATION_PLANS.map((p) => [p.monthly, p.yearly])).toEqual(
+      SOLD_TIERS.map((t) => [`$${PRICING[t].monthly} per month`, `$${PRICING[t].yearlyTotal} per year`]),
+    );
+  });
+
   it("quotes every plan price exactly once, with both terms", () => {
-    expect(html).toContain("Lite: $49 per month, or $528 per year.");
-    expect(html).toContain("Pro: $149 per month, or $1,428 per year.");
-    expect(html).toContain("Max: $349 per month, or $3,108 per year.");
+    expect(html).not.toContain("Lite:");
+    expect(html).toContain("Pro: $69 per month, or $588 per year.");
+    expect(html).toContain("Max: $99 per month, or $948 per year.");
     expect(html).toContain("Credits come with Pro and Max only.");
   });
 });
@@ -342,8 +351,8 @@ describe("V1 migration email copy honesty · payer cohort", () => {
   it("does not render the trial or loss deck", () => {
     expect(html).not.toContain("What you lost");
     expect(html).not.toContain("What you have now");
-    expect(html).not.toContain("A trial of 5 videos");
-    expect(html).not.toContain("Every Lite feature, at no extra charge for now.");
+    expect(html).not.toContain("A 7 day trial");
+    expect(html).not.toContain("Your account, your UGC deals and your posts.");
     expect(html).not.toContain("some things are gone");
     expect(html).not.toContain("Refreshes are gone.");
     expect(html).not.toContain(
@@ -352,9 +361,9 @@ describe("V1 migration email copy honesty · payer cohort", () => {
   });
 
   it("still quotes the plan lineup if they ever want to move", () => {
-    expect(html).toContain("Lite: $49 per month, or $528 per year.");
-    expect(html).toContain("Pro: $149 per month, or $1,428 per year.");
-    expect(html).toContain("Max: $349 per month, or $3,108 per year.");
+    expect(html).not.toContain("Lite:");
+    expect(html).toContain("Pro: $69 per month, or $588 per year.");
+    expect(html).toContain("Max: $99 per month, or $948 per year.");
     expect(html).toContain(
       "These are the plans if you ever want to move. Your current plan and price stay as they are.",
     );

@@ -261,15 +261,16 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
         ?.getAttribute("data-flow-result"),
     ).toBe("cards");
 
-    // All three cards mounted, each with its ACTUAL PRICE as the big number
+    // Both cards mounted (Pro and Max — LITE went off sale 2026-10-21, owner:
+    // "Old plans exactly"), each with its ACTUAL PRICE as the big number
     // (owner, 2026-09-04: *"just use the actual price"*), and no inheritance
     // preamble anywhere.
-    expect(await screen.findAllByTestId("plan-card")).toHaveLength(3);
-    expect(plansSection()).toContain(`$${PRICING.lite.monthly}`);
+    expect(await screen.findAllByTestId("plan-card")).toHaveLength(2);
     expect(plansSection()).toContain(`$${PRICING.pro.monthly}`);
     expect(plansSection()).toContain(`$${PRICING.max.monthly}`);
     expect(document.body.textContent).not.toMatch(/Everything in (Lite|Pro)/);
-    expect(document.body.textContent).toMatch(/Choose Lite/);
+    // LITE is off sale (2026-10-21): no card offers it.
+    expect(document.body.textContent).not.toMatch(/Choose Lite/);
 
     // ⚠️ THE HALF THAT WAS ACTUALLY BROKEN once: the cards unlocked correctly
     // and the form beside them still opened on QUESTION ONE, so the section
@@ -313,7 +314,7 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
       expect(screen.queryAllByTestId("plan-card")).toHaveLength(0);
       expect(plansSection()).not.toMatch(PRICE_TEXT);
       fireEvent.click(screen.getByRole("button", { name: /See all plans/i }));
-      expect(screen.queryAllByTestId("plan-card")).toHaveLength(3);
+      expect(screen.queryAllByTestId("plan-card")).toHaveLength(2);
     });
   });
 

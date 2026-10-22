@@ -98,9 +98,6 @@ export interface WizardCampaign {
   /** Brand-set required platforms (owner request 2026-07-22). Always an
    *  array — [] = no requirement (today's default). */
   readonly requiredPlatforms: readonly string[];
-  /** Boosted only: cross-post boosted Instagram posts to the linked Facebook
-   *  Page (Campaign.boostedFacebookCrosspost). ON by default. */
-  readonly boostedFacebookCrosspost: boolean;
 }
 
 /**
@@ -182,8 +179,6 @@ export function parseWizardCampaign(raw: unknown): WizardCampaign | null {
     requiredPlatforms: Array.isArray(r.requiredPlatforms)
       ? r.requiredPlatforms.filter((p): p is string => typeof p === "string")
       : [],
-    // Missing key = the column default (ON). Only an explicit false is off.
-    boostedFacebookCrosspost: r.boostedFacebookCrosspost !== false,
   };
 }
 

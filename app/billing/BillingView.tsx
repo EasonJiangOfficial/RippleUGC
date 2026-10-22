@@ -73,7 +73,6 @@ export function BillingView({
   expiry,
   spendableCredits,
   creditUnlimited = false,
-  knownPlanCredits = 0,
   strandedCredits,
   upgrades,
   yearlySwitch,
@@ -82,6 +81,14 @@ export function BillingView({
 }: BillingViewProps) {
   // `null` on MAX and ADMIN — there is nothing above them, so nothing renders.
   const offer = planUpgradeOffer(plan);
+  // ⛔ EVERY UPGRADE BUTTON IS DESCRIBED (review UI-4, 2026-10-22). A Lite
+  // subscriber gets "Move to Pro" AND "Move to Max", but the offer sells Pro
+  // only. The Max button gets what Max adds OVER Pro, so nothing in the Pro
+  // list is said twice (owner 2026-10-20: "dont have ui repeating same info
+  // multiple times"). The delta is the same derived Pro-to-Max sell a Pro
+  // subscriber sees.
+  const above = offer ? planUpgradeOffer(offer.tier) : null;
+  const nextOffer = above && upgrades.some((u) => u.tier === above.tier) ? above : null;
   return (
     <div className="mx-auto max-w-2xl px-4 py-10">
       <PageHeader
@@ -160,22 +167,8 @@ export function BillingView({
         </dl>
       </section>
 
-      {/* ── The disclosure, ABOVE the button that causes it ─────────────────
-          Placement is the whole point: a warning underneath the control it
-          warns about is read after the click, which is not a warning. */}
-      {spendableCredits !== null && spendableCredits > 0 && (
-        <p
-          data-testid="billing-downgrade-credit-warning"
-          className="mt-4 border border-themed bg-black/[0.03] px-4 py-3 text-body-sm text-themed-muted dark:bg-white/[0.04]"
-        >
-          <span className="font-medium text-themed">Before you move to Lite:</span>{" "}
-          Lite does not use credits. The{" "}
-          <span className="font-mono tabular-nums">{knownPlanCredits}</span>{" "}
-          unused credits identified as part of your plan will reset when the
-          change takes effect. Credits you bought remain on your account but
-          cannot be spent on Lite. Older and trial credits may need support review.
-        </p>
-      )}
+      {/* ⬅️ The "Before you move to Lite" credit warning is gone with Lite
+          (off sale 2026-10-21): no plan this page offers loses credits. */}
 
       {strandedCredits > 0 && (
         <p
@@ -220,6 +213,48 @@ export function BillingView({
               </li>
             ))}
           </ul>
+          {/* Lite keeps its own limits, and one is higher than Pro's, so the
+              cut is said here, above the buttons, not discovered after. */}
+          {offer.losses.length > 0 && (
+            <div
+              data-testid="billing-upgrade-losses"
+              className="mt-4 border-t border-themed pt-4"
+            >
+              <h3 className="text-body-sm font-medium text-themed">
+                What goes down on {offer.tierLabel}
+              </h3>
+              <ul className="mt-2 space-y-1.5 text-body-sm text-themed">
+                {offer.losses.map((line) => (
+                  <li key={line} className="flex gap-2">
+                    <span aria-hidden className="text-[var(--color-warning)]">
+                      &middot;
+                    </span>
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {offer && nextOffer && (
+            <div
+              data-testid="billing-upgrade-next"
+              className="mt-4 border-t border-themed pt-4"
+            >
+              <h3 className="text-body-sm font-medium text-themed">
+                What {nextOffer.tierLabel} adds over {offer.tierLabel}
+              </h3>
+              <ul className="mt-2 space-y-1.5 text-body-sm text-themed-muted">
+                {nextOffer.reasons.map((reason) => (
+                  <li key={reason} className="flex gap-2">
+                    <span aria-hidden className="text-themed-dim">
+                      &middot;
+                    </span>
+                    <span>{reason}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       )}
 

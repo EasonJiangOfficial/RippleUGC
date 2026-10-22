@@ -56,8 +56,12 @@ beforeAll(async () => {
       idempotencyKey: `qa-cpb05-seed:${acct.id}`, memo: "seed",
     });
   });
+  // ⬅️ Was a 4-platform PREMIUM_POST debit. Credits pay for editing only
+  // since 2026-10-21, so a PREMIUM_POST debit now throws; the refund-replay
+  // rule under test is the same for the EDIT charge (lib/editor/requests.ts
+  // refunds through this path), so the fixture spends one edit instead.
   await debitCredits({
-    userId: UID, plan: "PRO", action: "PREMIUM_POST", unitCount: 4,
+    userId: UID, plan: "PRO", action: "EDIT", unitCount: 1,
     refType: "SCHEDULED_POST", refId: "cpb05", idempotencyKey: "cpb05-charge",
   });
 });

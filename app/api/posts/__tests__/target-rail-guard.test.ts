@@ -133,6 +133,11 @@ import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 
 // Not a posting-window suite (lib/scheduling/__tests__/boosted-window.test.ts is), and its
 // times are relative to the wall clock, so Swello's window is held open all day here.
+// Every Swello entry point the old boosted POST could reach. None may be called.
+const swello = vi.hoisted(() => ({ select: vi.fn(async () => true), slot: vi.fn() }));
+// lib/swello/ready-post is unreachable from live code (__tests__/boosted-retired-guard.test.ts), so it needs no mock.
+vi.mock("@/lib/swello/transport-selection", () => ({ selectSwelloTransportInTx: swello.select, SWELLO_PENDING_TRANSPORT: "SWELLO_PENDING" }));
+vi.mock("@/lib/swello/boosted-slot-guard", async (orig) => ({ ...(await orig<typeof import("@/lib/swello/boosted-slot-guard")>()), assertBoostedSlotInTx: swello.slot }));
 vi.mock("@/lib/swello/capabilities", () => ({
   getBoostedLimits: async () => ({ spacingHours: 6, windowOpen: "00:00", windowClose: "24:00", timezone: "America/New_York", minLeadHours: 2, maxDaysOut: 100_000, source: "fallback" }),
 }));
@@ -238,24 +243,28 @@ afterEach(() => {
 });
 
 describe("POST /api/posts — the target rail guard", () => {
-  it("REFUSES a boosted-stamped post that targets the creator's own API accounts", async () => {
+  // SPEC CHANGE (owner 2026-10-21, verbatim): "turn off boosted posting across
+  // the board for everyone". A request that asks for the boosted rail on a
+  // boosted deal is posted on the NORMAL rail: the creator's own API accounts
+  // are accepted, and the partner handles (the boosted rail's accounts) are
+  // refused. These replace the two boosted-stamped cases.
+  it("posts a premiumRail:true request on a boosted deal to the creator's own API accounts, stamped normal", async () => {
     const res = await POST(req(["acct-api"], true));
-    const body = (await res.json()) as Record<string, unknown>;
-
-    expect(res.status).toBe(400);
-    expect(body.code).toBe(RAIL_MISMATCH_CODE);
-    // Names the mismatch, not a generic "bad request".
-    expect(String(body.error)).toContain("@creator_ig");
-    expect(String(body.error)).toContain("boosted");
-    // Refused BEFORE anything was written or handed to the partner.
-    expect(db.scheduledPost.create).not.toHaveBeenCalled();
-    expect(sheetWriteMock).not.toHaveBeenCalled();
-  });
-
-  it("ALLOWS a boosted-stamped post that targets the partner handles", async () => {
-    const res = await POST(req(["acct-partner"], true));
     expect(res.status).toBe(201);
     expect(db.scheduledPost.create).toHaveBeenCalled();
+    expect(db.scheduledPost.create.mock.calls[0][0].data).toMatchObject({ premiumRail: false });
+    expect(db.scheduledPost.create.mock.calls[0][0].data).not.toHaveProperty("publishTransport");
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    for (const fn of Object.values(swello)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("REFUSES a premiumRail:true request that targets the partner handles", async () => {
+    const res = await POST(req(["acct-partner"], true));
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(res.status).toBe(400);
+    expect(body.code).toBe(RAIL_MISMATCH_CODE);
+    expect(String(body.error)).toContain("@partner_ig");
+    expect(db.scheduledPost.create).not.toHaveBeenCalled();
   });
 
   it("uses MAX's charged creator rail for a real ADMIN role even on LITE", async () => {
@@ -266,7 +275,10 @@ describe("POST /api/posts — the target rail guard", () => {
       stripeSubscriptionId: null,
     });
 
-    const res = await POST(req(["acct-partner"], true));
+    // SPEC CHANGE (owner 2026-10-21): boosted posting ended, so the plan
+    // resolution is pinned on an ordinary API-rail post (partner handles are
+    // refused on the normal rail now).
+    const res = await POST(req(["acct-api"], false));
 
     expect(res.status).toBe(201);
     expect(recordScheduledPostsCreatedMock).toHaveBeenCalledWith(
@@ -285,7 +297,10 @@ describe("POST /api/posts — the target rail guard", () => {
       trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
     });
 
-    const res = await POST(req(["acct-partner"], true));
+    // SPEC CHANGE (owner 2026-10-21): boosted posting ended, so the plan
+    // resolution is pinned on an ordinary API-rail post (partner handles are
+    // refused on the normal rail now).
+    const res = await POST(req(["acct-api"], false));
 
     expect(res.status).toBe(201);
     expect(recordScheduledPostsCreatedMock).toHaveBeenCalledWith(
@@ -315,13 +330,15 @@ describe("POST /api/posts — the target rail guard", () => {
     // request is refused, NOT silently narrowed to the on-rail accounts. A
     // silent drop publishes to fewer places than the creator chose — its own
     // bug, and a quieter one.
+    // SPEC CHANGE (owner 2026-10-21): the rail is always the normal one, so
+    // the off-rail half is now the partner handle.
     const res = await POST(req(["acct-partner", "acct-api"], true));
     const body = (await res.json()) as Record<string, unknown>;
 
     expect(res.status).toBe(400);
     expect(body.code).toBe(RAIL_MISMATCH_CODE);
-    expect(String(body.error)).toContain("@creator_ig");
-    expect(String(body.error)).not.toContain("@partner_ig");
+    expect(String(body.error)).toContain("@partner_ig");
+    expect(String(body.error)).not.toContain("@creator_ig");
     expect(db.scheduledPost.create).not.toHaveBeenCalled();
   });
 });

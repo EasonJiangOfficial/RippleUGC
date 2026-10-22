@@ -52,7 +52,6 @@ const KNOWN_UNREFLOWED = [
      attribute, and spending that on a dev harness would be the wrong trade.
      They still cannot rot here: "the allowlist has no stale entries" below
      removes any of them the moment its table is fixed or deleted. */
-  "app/admin/components/AdminBoostedAccountsTab.tsx",
   "app/admin/components/AdminEditorsTab.tsx",
   "app/review/harness/design-language/DesignLanguageClient.tsx",
   "app/admin/components/AdminEditJobQueue.tsx",

@@ -6,7 +6,7 @@
  * Owner, 2026-09-04, reading the first build of the chapter: *"all this is too
  * wordy it needs to be expressed with graphics and ui better"* and *"and
  * more"*. What he was pointing at was a beat made of bullet lists: six lines
- * about boosted deals, three about where the extra videos come from, two boxes
+ * about one explainer, three about where the extra videos come from, two boxes
  * of "what each plan saves you". Every fact in them was true and derived; the
  * form of it was a paragraph wearing a tick.
  *
@@ -41,28 +41,7 @@
  * kills this too. ⛔ Do not add a transition here: "one water move per Next"
  * (DESIGN.md, "The typeform is the floor") is a budget, not a default.
  */
-/*
- * ⛔ `YouTubeIcon` FROM components/ui/PlatformIcon IS DELIBERATELY NOT USED
- * HERE, and it is the one place in this file that reaches past a token. That
- * component hard-codes `fill="#FF0000"` on purpose (its own comment says so:
- * "so the badge always renders correctly on any background"), which is right
- * for a connected-account badge and wrong on the Klein plate, where a brand
- * red is the only non-token colour on the screen. lucide's `Youtube` and
- * `Instagram` are stroked and take `currentColor`, so the three marks read as
- * one set. `TikTokIcon` has no lucide equivalent and IS `currentColor`; it is
- * drawn a size smaller because a filled glyph carries more optical weight than
- * a stroked one at the same box.
- */
-import {
-  Check,
-  ArrowRight,
-  Scissors,
-  Radio,
-  Play,
-  Instagram,
-  Youtube,
-} from "lucide-react";
-import { TikTokIcon, FacebookIcon } from "@/components/ui/PlatformIcon";
+import { Check, Scissors } from "lucide-react";
 import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 import type { VideoLeg } from "@/lib/landing/earnings-flow";
 
@@ -740,9 +719,9 @@ export interface DayColumn {
 }
 
 /**
- * Today against each plan, as four figures on one axis.
+ * Today against each plan on sale (Pro and Max), as three figures on one axis.
  *
- * ⚠️ THE BAR IS SCALED ACROSS ALL FOUR COLUMNS, so the recommended plan's lead
+ * ⚠️ THE BAR IS SCALED ACROSS ALL THREE COLUMNS, so the recommended plan's lead
  * is a LENGTH and not a number the reader has to subtract. The cap marker is a
  * dashed rule at that plan's own ceiling, drawn only where the ceiling
  * actually bit — an ungrounded line on a column that never reached it would
@@ -759,7 +738,7 @@ export function VideosADay({
   return (
     <div
       data-flow-videos=""
-      className="mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4"
+      className="mt-5 grid grid-cols-3 gap-x-4 gap-y-6"
     >
       {columns.map((c) => {
         const height = Math.max(
@@ -832,7 +811,7 @@ export function VideosADay({
             </div>
             {c.capped && c.cap ? (
               <p className="nums mt-2 text-micro uppercase tracking-[0.12em] text-[var(--loud-muted)]">
-                {t("flow.jump.capMark", { cap: c.cap })}
+                {t("flow.jump.capMark")}
               </p>
             ) : null}
           </div>
@@ -875,7 +854,7 @@ const MAX_DEAL_TILES = 12;
  * So the question now pays for itself: their videos a day divided by their
  * deals is what ONE deal costs them, and each plan's day divided by that is
  * how many deals of the same size it could carry. Drawn as tiles rather than
- * as four more numerals because the claim is "more of these", and a count of
+ * as more numerals because the claim is "more of these", and a count of
  * objects says that in one look; the tiles past TODAY's count are the accent,
  * so the extra ones are the thing the eye lands on.
  *
@@ -895,7 +874,7 @@ export function DealsPossible({
   return (
     <div
       data-flow-deals=""
-      className="mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4"
+      className="mt-5 grid grid-cols-3 gap-x-4 gap-y-6"
     >
       {columns.map((c) => {
         const drawn = Math.min(c.deals, MAX_DEAL_TILES);
@@ -972,15 +951,11 @@ export interface AnswerFigure {
 }
 
 /**
- * The five answers, as five figures.
+ * The answers, as figures.
  *
- * ⬅️ WAS FIVE BORDERED CHIPS, EACH A WHOLE SENTENCE (2026-09-04): "You post
- * 150 videos a month, about 5 a day", "75 of them edited for you by Ripple",
- * "No boosted deals needed", "UGC deals (brand campaigns you post for): 2",
- * "About 300 credits a month (credits pay for editing and boosted deals)". At
- * 1440 that is a paragraph cut into boxes; at 390 it is five stacked
- * paragraphs, one of them three lines long, above the thing the reader came
- * for. Owner, 2026-09-04: *"everything should be understandable to the
+ * ⬅️ WAS BORDERED CHIPS, EACH A WHOLE SENTENCE (2026-09-04). At 1440 that is
+ * a paragraph cut into boxes; at 390 it is stacked paragraphs above the thing
+ * the reader came for. Owner, 2026-09-04: *"everything should be understandable to the
  * creator, the graphics and everything, dont overwhelm them, it should be easy
  * to understand and intuitive"*.
  *
@@ -989,14 +964,12 @@ export interface AnswerFigure {
  * whole point of the strip is that they are recognisable at a glance rather
  * than read. Same idiom as {@link VideosADay} one beat earlier, deliberately.
  *
- * ⛔ NO EXPLANATIONS IN THE STRIP. What a boosted deal is, what a UGC deal is
- * and what credits pay for were all just explained on the beat before this
- * one, as pictures. Repeating them in a parenthesis is the reiteration the
+ * ⛔ NO EXPLANATIONS IN THE STRIP. What a UGC deal is and what credits pay
+ * for were explained on the beat before this one. Repeating them in a parenthesis is the reiteration the
  * owner keeps cutting.
  *
- * ⚠️ THREE ACROSS AT 390, FIVE AT `sm`. Five figures on a phone row is a 78px
- * column, in which "videos a month" wraps to three lines; three across is
- * 110px and two rows, which is what the strip was asked to do.
+ * ⚠️ TWO ACROSS AT 390, FOUR AT `sm`. Four figures on a phone row is a narrow
+ * column in which "videos a month" wraps; two across is two even rows.
  */
 export function AnswerFigures({
   figures,
@@ -1006,7 +979,7 @@ export function AnswerFigures({
   return (
     <ul
       data-flow-answers=""
-      className="mt-7 grid grid-cols-3 gap-x-4 gap-y-5 sm:grid-cols-5"
+      className="mt-7 grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-4"
     >
       {figures.map((f) => (
         <li key={f.key} data-answer-figure={f.key}>
@@ -1045,164 +1018,12 @@ export function AnswerFigures({
    ══════════════════════════════════════════════════════════════════════════ */
 
 /* ══════════════════════════════════════════════════════════════════════════
-   BEAT TWO (a) — WHAT A BOOSTED DEAL IS
-   ══════════════════════════════════════════════════════════════════════════ */
-
-/** One node of the boosted diagram: a glyph in a box, with a caption under it. */
-function Node({
-  children,
-  caption,
-  badge,
-}: {
-  children: React.ReactNode;
-  caption: string;
-  badge?: string;
-}) {
-  return (
-    <div className="flex w-[5.5rem] shrink-0 flex-col items-center gap-2 text-center">
-      <div
-        className="flex h-14 w-14 items-center justify-center rounded-xl text-[var(--loud-text)]"
-        style={{
-          border: `1px solid var(--loud-hairline)`,
-          background: ink(8),
-        }}
-      >
-        {children}
-      </div>
-      <p className="text-body-sm leading-tight text-[var(--loud-muted)]">
-        {caption}
-      </p>
-      {badge ? (
-        <p
-          className="nums rounded-full px-2 py-0.5 text-micro font-semibold text-[var(--loud-text)]"
-          style={{ background: ink(14) }}
-          dir="ltr"
-        >
-          {badge}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function Arrow() {
-  return (
-    <ArrowRight
-      className="h-4 w-4 shrink-0 text-[var(--loud-muted)] rtl:-scale-x-100"
-      aria-hidden="true"
-    />
-  );
-}
-
-/**
- * Your video → Ripple's phones → every platform Ripple posts to, with the
- * per-platform price under each mark and the per-video total at the end.
- *
- * ⛳ FACEBOOK IS ON IT, AND IN THE ARITHMETIC (2026-09-04). Owner, reading a
- * diagram that drew three marks and priced a video across three: *"have
- * facebook on there an include it in calculations"*. The count is not a prop
- * decision — `BOOSTED_PLATFORMS` (lib/pricing/credit-breakdown.ts) is what the
- * cards, the credit bar and the recommender all read, so the marks drawn here
- * and the credits quoted under them can never be a different number.
- *
- * That is the whole of the owner's *"explain stuff like boosted campaigns:
- * what they mean, how many credits it costs per video"*, in one look. The six
- * sentences it replaced said the same thing in the order a lawyer would.
- *
- * ⚠️ THE PLATFORM MARKS ARE THE PRODUCT'S OWN. `components/ui/PlatformIcon`
- * is what the dashboard draws; a second set of brand glyphs on the marketing
- * surface is how two surfaces start disagreeing about which platforms exist.
- *
- * ⚠️ MOBILE WRAPS TO TWO ROWS by design (`flex-wrap`): at 390 the six nodes
- * and their arrows do not fit on one line, and shrinking the glyphs to make
- * them fit would put a 28px brand mark on a phone.
- */
-export function BoostedDiagram({
-  t,
-  perPlatform,
-  perVideo,
-}: {
-  t: Translator<"landing">;
-  /** Credits ONE boosted post costs on ONE platform. */
-  perPlatform: string;
-  /** Credits one boosted video costs across all of them. */
-  perVideo: string;
-}) {
-  /**
-   * ⚠️ THE CAPTION KEY IS A LITERAL PER ROW, not `\`flow.plan.diagram.${key}\``.
-   * A template-literal message key is unchecked against the catalogue and
-   * invisible to `__tests__/design/editor-surface-is-translated.test.ts`, which
-   * is how a missing translation ships as raw braces.
-   */
-  const marks: readonly {
-    key: string;
-    label: MessageKey<"landing">;
-    Icon: React.ComponentType<{ className?: string }>;
-  }[] = [
-    { key: "instagram", label: "flow.plan.diagram.instagram", Icon: Instagram },
-    { key: "tiktok", label: "flow.plan.diagram.tiktok", Icon: TikTokIcon },
-    { key: "youtube", label: "flow.plan.diagram.youtube", Icon: Youtube },
-    { key: "facebook", label: "flow.plan.diagram.facebook", Icon: FacebookIcon },
-  ];
-  return (
-    <div
-      data-flow-boosted-diagram=""
-      className="mt-5 flex flex-wrap items-start gap-x-3 gap-y-5"
-    >
-      <Node caption={t("flow.plan.diagram.video")}>
-        <Play className="h-6 w-6" aria-hidden="true" />
-      </Node>
-      <div className="flex h-14 items-center">
-        <Arrow />
-      </div>
-      <Node caption={t("flow.plan.diagram.phones")}>
-        <Radio className="h-6 w-6" aria-hidden="true" />
-      </Node>
-      <div className="flex h-14 items-center">
-        <Arrow />
-      </div>
-      {marks.map(({ key, label, Icon }) => (
-        <Node
-          key={key}
-          caption={t(label)}
-          badge={t("flow.plan.diagram.perPlatform", { credits: perPlatform })}
-        >
-          {/* ⚠️ THE FILLED GLYPHS GO A SIZE DOWN. TikTok's and Facebook's
-              marks are solid paths; at the same box as a stroked lucide icon
-              they carry visibly more optical weight and the row stops reading
-              as one set. */}
-          <Icon
-            className={
-              key === "tiktok" || key === "facebook" ? "h-5 w-5" : "h-6 w-6"
-            }
-          />
-        </Node>
-      ))}
-      <div className="flex min-h-14 items-center">
-        <p
-          className="nums rounded-full px-3 py-1.5 text-body-sm font-semibold text-[var(--loud-text)]"
-          style={{ border: `1px solid var(--loud-border)` }}
-          dir="ltr"
-        >
-          {t("flow.plan.diagram.perVideo", { credits: perVideo })}
-        </p>
-      </div>
-    </div>
-  );
-}
-
-/* ══════════════════════════════════════════════════════════════════════════
    BEAT TWO (b) — WHAT CREDITS BUY, AND WHERE THEIRS GO
    ══════════════════════════════════════════════════════════════════════════ */
 
 export interface CreditSegment {
-  /**
-   * ⛳ `"deals"` ADDED 2026-09-04. A boosted DEAL past the tier's included
-   * count is charged monthly, and it is inside the one figure the cards beat
-   * prints as "what your month uses" — so a bar without it drew a month
-   * visibly cheaper than the number one beat later.
-   */
-  key: "edits" | "boosted" | "deals" | "left";
+  /** Credits pay for editing only (owner, 2026-10-21), so: edits, and what is left. */
+  key: "edits" | "left";
   credits: number;
   label: string;
 }
@@ -1210,16 +1031,13 @@ export interface CreditSegment {
 /** The one place a segment's ink is decided. Used by the bar and its key. */
 function segmentInk(key: CreditSegment["key"]): string {
   if (key === "left") return ink(24);
-  if (key === "edits") return "var(--loud-link)";
-  if (key === "boosted") return ink(56);
-  return ink(38);
+  return "var(--loud-link)";
 }
 
 /**
- * Two price tiles, then one bar of THEIR month.
+ * The price tile, then one bar of THEIR month.
  *
- * The tiles are the unit prices — an edit and a boosted post, the only two
- * things credits pay for. The bar under them is the plan's whole monthly
+ * The tile is the unit price of an edit, the one thing credits pay for. The bar under them is the plan's whole monthly
  * allotment split by what the visitor's own answers spend, with the leftover
  * said in what it could still buy. A segment they asked for none of is ABSENT
  * rather than drawn at zero width: a zero-width segment with a label is a
@@ -1262,7 +1080,6 @@ export function CreditSpend({
 }) {
   const TILE_ICON: Record<string, typeof Scissors> = {
     edit: Scissors,
-    boost: Radio,
   };
   const shown = segments.filter((s) => s.credits > 0);
   const spent = shown.reduce((n, s) => n + s.credits, 0);
@@ -1270,7 +1087,9 @@ export function CreditSpend({
   const overspends = allotment > 0 && spent > allotment;
   return (
     <div data-flow-credit-spend="">
-      <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div
+        className={`mt-5 grid grid-cols-1 gap-3 ${tiles.length > 1 ? "sm:grid-cols-2" : "sm:max-w-sm"}`}
+      >
         {tiles.map((tile) => {
           const Icon = TILE_ICON[tile.key] ?? Scissors;
           return (
@@ -1390,124 +1209,3 @@ export function CreditSpend({
     </div>
   );
 }
-
-/* ══════════════════════════════════════════════════════════════════════════
-   PLAN BEAT — VA vs Ripple
-   ══════════════════════════════════════════════════════════════════════════ */
-
-export interface VaCompareRow {
-  key: string;
-  label: string;
-  other: string;
-  ripple: string;
-}
-
-/**
- * Two columns, checks on Ripple. Numbers arrive as props.
- *
- * Owner, 2026-09-18: subscription vs a VA at $2 / post / platform, Ripple at
- * $2 across all four, and safer than VA / API (VPN drop = shadowban). Not a
- * paragraph — a table with ticks.
- */
-export function VaCompare({
-  otherLabel,
-  rippleLabel,
-  otherHero,
-  rippleHero,
-  rows,
-}: {
-  otherLabel: string;
-  rippleLabel: string;
-  otherHero?: string;
-  rippleHero?: string;
-  rows: VaCompareRow[];
-}) {
-  return (
-    <div
-      data-flow-va-compare=""
-      role="table"
-      className="mt-4 w-full max-w-[34rem]"
-    >
-      {otherHero && rippleHero ? (
-        <div className="mb-6 grid grid-cols-2 gap-3">
-          <div>
-            <p className="font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-muted)]">
-              {otherLabel}
-            </p>
-            <p
-              data-flow-va-hero="other"
-              className="nums mt-1 text-[clamp(1.75rem,5vw,3rem)] font-[700] leading-none tracking-[-0.02em] text-[var(--loud-muted)]"
-              dir="ltr"
-            >
-              {otherHero}
-            </p>
-          </div>
-          <div>
-            <p className="font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-text)]">
-              {rippleLabel}
-            </p>
-            <p
-              data-flow-va-hero="ripple"
-              className="nums mt-1 text-[clamp(1.75rem,5vw,3rem)] font-[700] leading-none tracking-[-0.02em] text-[var(--loud-text)]"
-              dir="ltr"
-            >
-              {rippleHero}
-            </p>
-          </div>
-        </div>
-      ) : null}
-      <div
-        role="row"
-        className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)] gap-2 border-b border-[var(--loud-hairline)] pb-2"
-      >
-        <div role="columnheader" />
-        <div
-          role="columnheader"
-          className="text-end font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-muted)]"
-        >
-          {otherLabel}
-        </div>
-        <div
-          role="columnheader"
-          className="text-end font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-text)]"
-        >
-          {rippleLabel}
-        </div>
-      </div>
-      {rows.map((row) => (
-        <div
-          key={row.key}
-          role="row"
-          data-flow-va-row={row.key}
-          className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)] items-center gap-2 border-b border-[var(--loud-hairline)] py-3 last:border-b-0"
-        >
-          <div
-            role="rowheader"
-            className="text-body-sm text-[var(--loud-muted)]"
-          >
-            {row.label}
-          </div>
-          <div
-            role="cell"
-            className="nums text-end text-body text-[var(--loud-muted)]"
-          >
-            {row.other}
-          </div>
-          <div
-            role="cell"
-            className="flex items-center justify-end gap-1.5 text-end"
-          >
-            <Check
-              className="h-4 w-4 shrink-0 text-[var(--loud-link)]"
-              aria-hidden="true"
-            />
-            <span className="nums text-body font-semibold text-[var(--loud-text)]">
-              {row.ripple}
-            </span>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-

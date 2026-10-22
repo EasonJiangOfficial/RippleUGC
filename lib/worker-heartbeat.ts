@@ -14,7 +14,14 @@ const HEARTBEAT_TTL_SECONDS = 48 * 60 * 60; // 48 hours
 
 // Explicit retirements only: unknown services must retain outage visibility.
 // Remove a name here before reintroducing its task and heartbeat writer.
-export const RETIRED_HEARTBEAT_SERVICES: ReadonlySet<string> = new Set(["va-trend-alerts"]);
+// 2026-10-21: boosted posting ended (Swello discontinued), so the Swello
+// account sync and the boosted-campaign charge cron no longer run. Their last
+// Redis entries live up to 48h and would otherwise read stale and page.
+export const RETIRED_HEARTBEAT_SERVICES: ReadonlySet<string> = new Set([
+  "va-trend-alerts",
+  "swello-account-sync",
+  "boosted-campaign-charges",
+]);
 
 // Services that report heartbeats
 export type ServiceName =
@@ -31,7 +38,6 @@ export type ServiceName =
   | "popular-creator-metric-refresh"
   | "health-alert-digest"
   | "capacity-check"
-  | "swello-account-sync"
   | "runtime-capacity-scheduler"
   | "runtime-capacity-inspiration"
   | "heartbeat-monitor-scheduler"
@@ -54,13 +60,13 @@ export type ServiceName =
   | "escrow-disburse"
   | "escrow-wise-reconcile"
   | "clip-retention-sweep"
-  // The two daily MONEY crons. They ran with a console digest line and an
-  // ERROR alert and nothing else, so "the role never booted" and "it ran and
-  // found nothing to do" were indistinguishable — and on ~29 days of every 30
-  // both of them legitimately write nothing, which is exactly the state a
-  // silent outage imitates. See worker/index.ts.
+  // The daily MONEY cron. It ran with a console digest line and an ERROR
+  // alert and nothing else, so "the role never booted" and "it ran and found
+  // nothing to do" were indistinguishable — and on ~29 days of every 30 it
+  // legitimately writes nothing, which is exactly the state a silent outage
+  // imitates. See worker/index.ts. (Its sibling boosted-campaign-charges was
+  // retired 2026-10-21.)
   | "credit-cycle-rollover"
-  | "boosted-campaign-charges"
   // The THIRD money cron, and the one nobody decided (QA G8).
   // `sweepEditRequestTimeouts` REFUNDS CREDITS to creators whose edit nobody
   // claimed. It had no heartbeat and no ServiceName, so a housekeeping replica
@@ -136,7 +142,6 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "health-alert-digest":   20 * 60 * 1000,
   // Provider capacity check — runs daily at 07:00 UTC.
   "capacity-check":        25 * 60 * 60 * 1000,
-  "swello-account-sync": 15 * 60 * 1000,
   "runtime-capacity-scheduler": 15 * 60 * 1000,
   "runtime-capacity-inspiration": 15 * 60 * 1000,
   // Creator trend alerts — runs daily at 05:30 UTC.
@@ -206,7 +211,6 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // rather than the 25h that left ~1h of slack and tripped the false CRITICALs
   // health-sweep finding 4 fixed. Do not narrow these to 25h.
   "credit-cycle-rollover": 27 * 60 * 60 * 1000,
-  "boosted-campaign-charges": 27 * 60 * 60 * 1000,
   // The edit-request refund sweep — every 5 min behind
   // `safeWithCronLock("edit-request-timeout-sweep")`. 30 min = the 5-minute
   // cadence plus five missed ticks, which covers a Railway redeploy and lock

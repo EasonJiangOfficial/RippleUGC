@@ -125,7 +125,7 @@ describe("at-activation credit grant", () => {
     });
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
-    expect(mockPersistLite).toHaveBeenCalledWith("user_1", expect.objectContaining({ plan: "LITE" }), false);
+    expect(mockPersistLite).toHaveBeenCalledWith("user_1", expect.objectContaining({ plan: "LITE" }), false, { not: "ADMIN" });
   });
 
   it("grants for the activated user on checkout.session.completed", async () => {

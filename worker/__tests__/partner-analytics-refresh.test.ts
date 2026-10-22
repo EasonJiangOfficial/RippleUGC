@@ -615,13 +615,10 @@ describe("cost-dashboard metering (lib/usage/meter.ts, partner scrape)", () => {
 describe("cron wiring — static source contract", () => {
   const src = readFileSync(resolve(__dirname, "..", "index.ts"), "utf8");
 
-  it("registers partner-analytics-refresh on a 6-hourly cron behind the enrich role gate", () => {
-    const marker = "// ─── Partner analytics refresh";
-    const idx = src.indexOf(marker);
-    expect(idx).toBeGreaterThan(-1);
-    const block = src.slice(idx, idx + 900);
-    expect(block).toContain('if (roles.has("enrich")) cron.schedule("0 */6 * * *"');
-    expect(block).toContain('safeWithCronLock("partner-analytics-refresh"');
-    expect(block).toContain("runPartnerAnalyticsRefresh()");
+  // SPEC CHANGE (owner 2026-10-21: "turn off boosted posting across the board
+  // for everyone"): the boosted handles' partner analytics no longer refresh.
+  it("no longer registers partner-analytics-refresh", () => {
+    expect(src).not.toContain('safeWithCronLock("partner-analytics-refresh"');
+    expect(src).not.toContain("runPartnerAnalyticsRefresh()");
   });
 });

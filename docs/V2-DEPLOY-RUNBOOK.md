@@ -144,8 +144,9 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 198 migration
-   directories and 1 pending** against the 2026-10-19 22:40:26 UTC read-only refresh (the figures §1 states, and the
+   both move. **The current local candidate carries 199 migration
+   directories and 2 pending** against the 2026-10-19 22:40:26 UTC read-only refresh, plus the Boosted retirement data
+   migration added 2026-10-22 (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -154,7 +155,9 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migration in §1** (1 as of the 2026-09-27 21:32:17 UTC read-only refresh).
+2. **The current pending migrations in §1** (2 as of 2026-10-22: `20261019120000_campaign_boost_unpaid_at`, then
+   `20261022100000_boosted_retirement_data`, which writes the column the first one adds. Run §1's Boosted retirement
+   pre-flight counts before the deploy).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -443,16 +446,243 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-19 22:40:26 UTC read-only refresh
+### Current production snapshot — 2026-10-19 22:40:26 UTC read-only refresh, plus one migration added 2026-10-22
 
-`prisma/migrations/` has **198** migration directories in this branch. A fresh
-read-only production query verified all 197 older local names applied and zero
-unresolved migrations.
-**1 is pending** in the local candidate:
+`prisma/migrations/` has **199** migration directories in this branch. A fresh
+read-only production query on 2026-10-19 verified all 197 older local names applied and zero
+unresolved migrations. `20261022100000_boosted_retirement_data` was added after that read, and no
+`_prisma_migrations` read was made from this branch, so repeat §6 before the deploy.
+**2 are pending** in the local candidate:
 
 ```text
 20261019120000_campaign_boost_unpaid_at
+20261022100000_boosted_retirement_data
 ```
+
+`20261022100000_boosted_retirement_data` is data only (owner 2026-10-21: "revert all boosted camapigns to normal";
+answers: boosted deals = "Convert + in-app prompt", credits = "Editing only, no refund"). No DDL, no enum change, no
+new column. It must sort after `20261019120000_campaign_boost_unpaid_at`, because it sets `boostUnpaidAt`. Every
+statement is guarded, so a second run changes 0 rows. In file order it:
+
+1. moves every open boosted-shaped post: clears its `publishJobId`, cancels its `SCHEDULED` / `PENDING_APPROVAL` /
+   `PUBLISHING` / `REJECTED` targets and writes one `INFO` post log, `Boosted posting has ended`. A post that
+   published nothing ends `CANCELLED`. A post with a `PUBLISHED` target is NEVER marked `CANCELLED`: it settles as
+   `derivePublishStatus` settles a mixed outcome, `PARTIALLY_PUBLISHED` (or `PUBLISHED` when every target is
+   published), with the `creativePhase` that transition writes (`ERROR` / `POSTED`). OPEN is `SCHEDULED`,
+   `PENDING_APPROVAL`, `REJECTED` (a creator can resubmit it) or `PUBLISHING`. Any open post that is AT SWELLO stays as
+   it is: a Swello operation saw it post, or a schedule Swello may still publish (a `SCHEDULE` / `PATCH`, not refused,
+   whose remote status is non-terminal, or never observed with a future time, and with no confirmed `CANCEL` for the
+   same account mapping made after it). A `PUBLISHING` post also stays when a target published or carries a remote
+   id. Query 1c lists every post step 1 keeps. BOOSTED-SHAPED is `premiumRail`, a
+   `SWELLO` / `SWELLO_PENDING` transport, or a target only the boosted rail could send: explicit Swello intent
+   (`swelloUseAccountDefaults = true` or `igFacebookCrosspost` set), a `PARTNER` account, or a tokenless account on a
+   BOOSTED deal. Clearing that intent instead would make the post sendable, and its partner target would fail at
+   publish and email the creator. A deauthorised own account on a NORMAL deal is not boosted and stays;
+2. clears the leftover Swello columns (`igFacebookCrosspost`, `swelloUseAccountDefaults`, `swelloTrialReel`,
+   `tiktokSoundUrl`) on unsent targets of posts still open after step 1 (`igTrialReelType` stays);
+3. empties `postToAccountIds` on every Drive folder that posted on the boosted rail (a BOOSTED deal whose folder
+   `premiumRail` is not `false`), so a converted deal's import never posts to the creator's own accounts without
+   a fresh choice; the import skips until the creator re-saves the Drive settings;
+4. clears the same intent columns and `premiumRail` on every Drive watch folder;
+5. detaches `PARTNER` and tokenless accounts from BOOSTED deals (`campaignId = NULL`, no `disconnectedAt`);
+6. converts every BOOSTED deal to NORMAL, archived ones included, clears `boostUnpaidAt`, and keeps `boostedAt`
+   (filled from `updatedAt` where null) as the converted-deal marker for the in-app prompt;
+7. revokes every unrevoked `SwelloCreatorMapping` (rows kept).
+
+It does not touch PUBLISHED, PARTIALLY_PUBLISHED, FAILED or CANCELLED posts, or any PUBLISHED target, views, `SwelloOperation`, credit
+balances or ledgers, `User.plan`, or subscriptions. Ship it in the same PR as the code that refuses BOOSTED.
+
+⚠️ **ORDER, AND THE WINDOW IT LEAVES.** `prisma migrate deploy` runs INSIDE the Vercel production build
+(`package.json` `build`) and as every Railway worker's `releaseCommand`, so this file lands while the OLD app and
+the OLD workers are still serving. Rows the old code writes in that window (a Boosted post saved, a Swello send
+selected) are not closed out, and `migrate deploy` never reruns an applied migration. So:
+
+1. Before merging, run the pre-flight below, including query 1d (editor and Sheet work on step-1 posts) and query 7
+   (live Swello schedules).
+2. Merge. Wait until the new commit is live on Vercel production AND on all three Railway services (read each
+   service's deployment commit, not just its status).
+3. Then rerun EVERY query below, 1 through 7, with three exceptions. 1c is a record. Query 2 and query 3 count
+   `swelloUseAccountDefaults IS NOT NULL`, and the new code itself writes `false` there for native TikTok and
+   YouTube settings (`lib/swello/tiktok-settings.ts`, `youtube-settings.ts`, `drive-settings.ts`), so both go
+   non-zero on ordinary use: skip query 2 (query 1 already catches a target with REAL intent, which makes its post
+   boosted-shaped) and run 3r in place of query 3. Each query run must return 0, and query 4 must
+   return no rows. Any row is one the old code wrote in the window, and the new code cannot undo it by itself
+   (`/boost` is 410 and the boost/unboost paths are gone): ship a follow-up migration that repeats the matching
+   steps of this file (every step is idempotent). A post (queries 1, 1b): steps 1-2. A Drive folder (3r, 3a):
+   steps 3-4. A BOOSTED deal, a deal-bound partner account or an unrevoked mapping (4, 5, 6): steps 1 and 5-7, in
+   that order, because step 1 keys on the deal still being BOOSTED. Never fix it with a hand write. The new code
+   refuses every such row meanwhile (enqueue, reschedule, retry, the overdue sweep and the worker's publish claim
+   all refuse `premiumRail`, and create/update refuse BOOSTED), so nothing is sent while you do.
+
+**Boosted retirement pre-flight (read-only, before the deploy).** Expected production figures are from the
+2026-10-22 02:33 UTC read-only read; a figure marked "record" was not read, so write it down before the deploy.
+After the deploy, every query below must return 0 (1c is a record, query 2 is skipped, 3r replaces 3, query 4
+returns no rows, and the post log query returns the step-1 total instead).
+
+```sql
+-- STEP1 is step 1's own predicate, copied VERBATIM from the migration (the
+-- static test prisma/__tests__/boosted-retirement-data-migration.test.ts fails
+-- when the two drift). `next` is the status step 1 writes: CANCELLED, or
+-- PUBLISHED / PARTIALLY_PUBLISHED for a post with a PUBLISHED target, which is
+-- never cancelled. Queries 1, 1b, 1c, 1d and 2 start with it: paste the three
+-- CTEs in front of each.
+WITH shaped AS (
+  SELECT p."id", p."status",
+    EXISTS (SELECT 1 FROM "PostTarget" s
+            WHERE s."scheduledPostId" = p."id" AND s."status" = 'PUBLISHED') AS published,
+    NOT EXISTS (SELECT 1 FROM "PostTarget" s
+                WHERE s."scheduledPostId" = p."id" AND s."status" <> 'PUBLISHED') AS all_published,
+    EXISTS (SELECT 1 FROM "PostTarget" s
+            WHERE s."scheduledPostId" = p."id"
+              AND (s."status" = 'PUBLISHED' OR s."providerPostId" IS NOT NULL
+                OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL)) AS went_out,
+    EXISTS (SELECT 1 FROM "SwelloOperation" o
+            WHERE o."scheduledPostId" = p."id"
+              AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted'
+                OR (o."action" IN ('SCHEDULE', 'PATCH')
+                  AND o."state" NOT IN ('REFUSED', 'CANCEL_CONFIRMED')
+                  AND (o."remoteStatus" IN ('scheduled', 'queued', 'assigned', 'in progress')
+                    OR (o."remoteStatus" IS NULL AND o."remoteScheduledFor" > now()))
+                  AND NOT EXISTS (SELECT 1 FROM "SwelloOperation" c
+                                  WHERE c."scheduledPostId" = o."scheduledPostId"
+                                    AND c."accountMappingId" = o."accountMappingId"
+                                    AND c."action" = 'CANCEL' AND c."state" = 'CANCEL_CONFIRMED'
+                                    AND c."createdAt" >= o."createdAt")))) AS at_swello
+  FROM "ScheduledPost" p
+  WHERE p."status" IN ('SCHEDULED', 'PENDING_APPROVAL', 'REJECTED', 'PUBLISHING')
+    AND (p."premiumRail" = true
+      OR p."publishTransport" IN ('SWELLO', 'SWELLO_PENDING')
+      OR EXISTS (SELECT 1 FROM "PostTarget" s JOIN "ConnectedAccount" a ON a."id" = s."connectedAccountId"
+                 WHERE s."scheduledPostId" = p."id"
+                   AND (s."swelloUseAccountDefaults" = true
+                     OR s."igFacebookCrosspost" IS NOT NULL
+                     OR a."provider" = 'PARTNER'
+                     OR (btrim(a."accessToken", E' \t\r\n') = ''
+                       AND a."campaignId" IN (SELECT "id" FROM "Campaign" WHERE "fulfilment" = 'BOOSTED')))))
+), moved AS (
+  SELECT "id",
+    CASE WHEN NOT published THEN 'CANCELLED' WHEN all_published THEN 'PUBLISHED' ELSE 'PARTIALLY_PUBLISHED' END AS next
+  FROM shaped
+  WHERE NOT at_swello AND ("status" <> 'PUBLISHING' OR NOT went_out)
+), step1 AS (
+  SELECT "id", next FROM moved
+)
+-- 1. Open boosted-shaped posts step 1 moves, by the status it writes. The
+--    2026-10-22 read (on the narrower first predicate) found 65 SCHEDULED + 8
+--    PENDING_APPROVAL = 73, 0 with a job, 0 in the future, 71 with no target.
+--    Record the REJECTED, PUBLISHING and the target-only rows this predicate
+--    adds, and every row whose next is PUBLISHED or PARTIALLY_PUBLISHED (a post
+--    that published a target; expect 0).
+SELECT p.status, s1.next, count(*) AS posts,
+       count(*) FILTER (WHERE p."publishJobId" IS NOT NULL) AS with_job,
+       count(*) FILTER (WHERE p."scheduledAt" > now()) AS future,
+       count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM "PostTarget" t WHERE t."scheduledPostId" = p.id)) AS no_target,
+       count(*) FILTER (WHERE p."premiumRail" IS NOT TRUE
+                          AND p."publishTransport" IS DISTINCT FROM 'SWELLO'
+                          AND p."publishTransport" IS DISTINCT FROM 'SWELLO_PENDING') AS target_only
+FROM "ScheduledPost" p JOIN step1 s1 ON s1."id" = p.id
+GROUP BY p.status, s1.next;
+-- 1b. Their targets that step 1 cancels (record).
+SELECT count(*) FROM "PostTarget" t
+WHERE t."scheduledPostId" IN (SELECT id FROM step1)
+  AND t.status IN ('SCHEDULED', 'PENDING_APPROVAL', 'PUBLISHING', 'REJECTED');
+-- 1c. Boosted-shaped open posts step 1 KEEPS (record; expect 0): any row AT SWELLO
+--     (a Swello operation saw it post, or Swello may still publish it), and a
+--     PUBLISHING row whose target published or carries a remote id (went_out).
+--     Built from step 1's own `shaped`, so it holds every row step 1 leaves alone,
+--     the target-only shapes included. Nothing finishes them any more: look each
+--     one up at Swello by remotePostId and report it. Not part of the post-deploy
+--     re-check.
+SELECT s.id, s.status, s.went_out, s.at_swello, p."publishTransport", p."premiumRail"
+FROM shaped s JOIN "ScheduledPost" p ON p.id = s.id
+WHERE s.id NOT IN (SELECT id FROM step1);
+-- 1d. Step-1 posts with work still out (expect 0). An open paid edit (planned or
+--     batch EditRequest AVAILABLE / CLAIMED): the runtime cancel refuses these
+--     (EDITOR_ACTIVE), so let the editor finish or settle the request first. A
+--     Sheet handoff (SHEET_PENDING / SHEET_WRITTEN): staff may still post it by
+--     hand, and the write-back sweep alerts on a CANCELLED SHEET_WRITTEN row, so
+--     have staff strike the Sheet row first.
+SELECT p.id, p."publishHandoff",
+       EXISTS (SELECT 1 FROM "EditRequest" e WHERE e."scheduledPostId" = p.id
+                 AND e.status IN ('AVAILABLE', 'CLAIMED')) AS planned_edit_open,
+       EXISTS (SELECT 1 FROM "EditRequest" e WHERE e.id = p."batchEditRequestId"
+                 AND e.status IN ('AVAILABLE', 'CLAIMED')) AS batch_edit_open
+FROM "ScheduledPost" p
+WHERE p.id IN (SELECT id FROM step1)
+  AND (p."publishHandoff" IN ('SHEET_PENDING', 'SHEET_WRITTEN')
+    OR EXISTS (SELECT 1 FROM "EditRequest" e WHERE e."scheduledPostId" = p.id AND e.status IN ('AVAILABLE', 'CLAIMED'))
+    OR EXISTS (SELECT 1 FROM "EditRequest" e WHERE e.id = p."batchEditRequestId" AND e.status IN ('AVAILABLE', 'CLAIMED')));
+-- 2. Targets whose leftover Swello columns step 2 clears (record), with step 1's
+--    posts excluded, as the migration does.
+SELECT count(*) FROM "PostTarget" t JOIN "ScheduledPost" p ON p.id = t."scheduledPostId"
+WHERE t.status NOT IN ('PUBLISHED', 'FAILED', 'CANCELLED')
+  AND p.status NOT IN ('PUBLISHED', 'PARTIALLY_PUBLISHED', 'FAILED', 'CANCELLED')
+  AND p.id NOT IN (SELECT id FROM step1)
+  AND (t."igFacebookCrosspost" IS NOT NULL OR t."swelloUseAccountDefaults" IS NOT NULL
+       OR t."swelloTrialReel" IS NOT NULL OR t."tiktokSoundUrl" IS NOT NULL);
+-- 3a. Boosted-rail Drive folders whose posting accounts step 3 empties (record). Run
+--     it BEFORE query 3's step: it keys on premiumRail and fulfilment, which steps 4
+--     and 6 clear.
+SELECT count(*) FROM "DriveWatchFolder" f JOIN "Campaign" c ON c.id = f."campaignId"
+WHERE c.fulfilment = 'BOOSTED' AND f."premiumRail" IS DISTINCT FROM false
+  AND cardinality(f."postToAccountIds") > 0;
+-- 3. Drive folders with Swello intent (record).
+SELECT count(*) FROM "DriveWatchFolder"
+WHERE "premiumRail" IS NOT NULL OR "igFacebookCrosspost" IS NOT NULL OR "swelloUseAccountDefaults" IS NOT NULL
+   OR "swelloTrialReel" IS NOT NULL OR "tiktokSoundUrl" IS NOT NULL;
+-- 3r. After the deploy only, IN PLACE OF query 3: Drive folders with REAL Swello
+--     intent (expect 0). The new code itself writes "swelloUseAccountDefaults" =
+--     false on every native TikTok save (lib/swello/drive-settings.ts), so query 3
+--     goes non-zero on ordinary use and is not a re-check.
+SELECT count(*) FROM "DriveWatchFolder"
+WHERE "premiumRail" IS NOT NULL OR "igFacebookCrosspost" IS NOT NULL OR "swelloUseAccountDefaults" = true
+   OR "swelloTrialReel" IS NOT NULL OR "tiktokSoundUrl" IS NOT NULL;
+-- 4. Accounts step 4 detaches (record), and the token-bearing ones it keeps bound.
+SELECT ("provider" = 'PARTNER' OR btrim("accessToken", E' \t\r\n') = '') AS detached, count(*)
+FROM "ConnectedAccount"
+WHERE "campaignId" IN (SELECT id FROM "Campaign" WHERE fulfilment = 'BOOSTED')
+GROUP BY 1;
+-- 5. BOOSTED deals. Expect 11: 6 active, 5 archived.
+SELECT count(*) AS boosted, count(*) FILTER (WHERE "archivedAt" IS NULL) AS active,
+       count(*) FILTER (WHERE "boostedAt" IS NULL) AS no_boosted_at
+FROM "Campaign" WHERE fulfilment = 'BOOSTED';
+-- 6. Unrevoked Swello creator mappings. Expect 12.
+SELECT count(*) FROM "SwelloCreatorMapping" WHERE "revokedAt" IS NULL;
+-- 7. Swello schedules still live at Swello. Step 1 leaves such a post as it is,
+--    and the runtime close-out refuses it (lib/swello/cancel-pending.ts, the same
+--    rule), so a schedule Swello accepted never hides under a local CANCELLED. But
+--    nothing cancels it at Swello either. Expect 0 (the 2026-10-22 read, on the
+--    narrower future-time-only rule, found the 2 future schedules already
+--    cancelled at Swello; record what this one finds). Any row: cancel it at
+--    Swello first, then rerun this query.
+--    LIVE is a non-terminal remote status ('scheduled', 'queued', 'assigned',
+--    'in progress') whatever remoteScheduledFor says, or a never-observed schedule
+--    still in the future. A terminal status ('posted', 'failed', 'cancelled') is
+--    not live, so once the old status sync (still running until the deploy)
+--    observes your Swello-side cancel, the row drops out. A schedule counts as
+--    cancelled by Ripple only when a CANCEL for the SAME account mapping, made
+--    after it, reached CANCEL_CONFIRMED: operations are per account, so one
+--    account's cancel never hides another's live schedule.
+SELECT o."scheduledPostId", p.status, o."accountMappingId", o.state, o."remoteStatus", o."remotePostId", o."remoteScheduledFor"
+FROM "SwelloOperation" o JOIN "ScheduledPost" p ON p.id = o."scheduledPostId"
+WHERE o.action IN ('SCHEDULE', 'PATCH')
+  AND o."remotePostedAt" IS NULL
+  AND o.state NOT IN ('REFUSED', 'CANCEL_CONFIRMED')
+  AND (o."remoteStatus" IN ('scheduled', 'queued', 'assigned', 'in progress')
+    OR (o."remoteStatus" IS NULL AND o."remoteScheduledFor" > now()))
+  AND NOT EXISTS (SELECT 1 FROM "SwelloOperation" c
+                  WHERE c."scheduledPostId" = o."scheduledPostId"
+                    AND c."accountMappingId" = o."accountMappingId"
+                    AND c.action = 'CANCEL' AND c.state = 'CANCEL_CONFIRMED'
+                    AND c."createdAt" >= o."createdAt");
+-- After the deploy only: the post log rows step 1 wrote (expect the step-1 total).
+SELECT count(*) FROM "PostLog" WHERE message = 'Boosted posting has ended';
+```
+
+Stop if step 1 shows a post with a job or in the future and nobody has looked at it, if step 1 shows a post whose
+`next` is PUBLISHED or PARTIALLY_PUBLISHED and nobody has checked its live target, if step 5 is not 11, if
+query 1c returns a row nobody has looked up at Swello, if query 1d returns a row whose edit or Sheet row is still
+out, or if query 7 returns a row nobody has cancelled at Swello.
 
 `20261019120000_campaign_boost_unpaid_at` adds one nullable column, `Campaign.boostUnpaidAt TIMESTAMP(3)`, with
 `ADD COLUMN IF NOT EXISTS`, no default and no backfill. The daily boosted charge sweep stamps it instead of switching an
@@ -1291,18 +1521,52 @@ three Railway services (`railway variables --service <name> --kv`, names only �
 were never printed to any log this document is derived from**). Per repo convention,
 values are never included below; get them from Stripe/Vercel/Railway dashboards directly.
 
-### Stripe — subscription tiers
+### Stripe — subscription tiers (the 2026-10-21 restore)
 
-| Var | Today | Must become |
+⛔ **SUPERSEDED.** This table used to point the sold vars at the V2 prices ($149 / $1,428 / $349 / $3,108).
+Owner, 2026-10-21: plans are *"Old plans exactly"* and existing subscribers are *"Lower at next renewal"*.
+The sold vars go BACK to the pre-V2 prices, and the retired V2 ids become legacy ids. Do all of the vars below
+in ONE change, on Vercel production AND on every Railway service that runs `housekeeping` (they call
+`planForPriceId` too), then redeploy. Price ids come from Stripe, never from this file.
+
+| Var | Must hold | Why it must change in the same step |
 |---|---|---|
-| `STRIPE_PRICE_MONTHLY` (Pro, unprefixed — historical, do not rename, see `lib/stripe.ts`) | **Verified live**: $69.00/mo, ACTIVE | New Pro price. **Verified exists in Stripe**, created 2026-08-15, product "Ripple Pro": $149.00/mo |
-| `STRIPE_PRICE_YEARLY` (Pro) | **Verified live**: $588.00/yr | New Pro yearly. **Verified exists**: $1,428.00/yr |
-| `STRIPE_PRICE_MAX_MONTHLY` | **Verified live**: $99.00/mo | New Max price. **Verified exists**, product "Ripple Max": $349.00/mo |
-| `STRIPE_PRICE_MAX_YEARLY` | **Verified live**: $948.00/yr | New Max yearly. **Verified exists**: $3,108.00/yr |
-| `STRIPE_PRICE_LEGACY_PRO` | Set on Vercel + Scheduler-Poster (comma-separated) | **Add the current $69/$588 ids** to this list before flipping `STRIPE_PRICE_MONTHLY`/`_YEARLY` — existing Pro subscribers renewing on the old price must keep resolving to PRO (`lib/stripe.ts` — owner decision: no forced migration of existing subscribers). |
-| `STRIPE_PRICE_LEGACY_MAX` | Set on Vercel + Scheduler-Poster | Same pattern: add the current $99/$948 ids before flipping. |
-| `STRIPE_LITE_PRICE_MONTHLY` / `STRIPE_LITE_PRICE_YEARLY` | **Already set on Vercel** (added ~6h before this verification). **Verified exists in Stripe**: $49.00/mo, product "Ripple Lite". **NOT SET on any of the 3 Railway services checked** (Scheduler-Poster, Inspiration-Scraper, Portfolio-builder). | Set on Vercel already; **add to Railway too** — see gap below. |
-| `STRIPE_PRICE_LEGACY_LITE` | Absent everywhere | Correctly absent — Lite is new in V2, there is no prior Lite subscriber to grandfather. Not a gap. |
+| `STRIPE_PRICE_MONTHLY` (Pro, unprefixed, historical name, see `lib/stripe.ts`) | the restored **$69.00/mo** Pro id | Checkout charges whatever this id is. `lib/pricing-display.ts` shows $69, and checkout has no amount check, so a stale $149 id here charges $149 under a $69 label. |
+| `STRIPE_PRICE_YEARLY` (Pro) | the restored **$588.00/yr** Pro id | Same. |
+| `STRIPE_PRICE_MAX_MONTHLY` | the restored **$99.00/mo** Max id | Same. |
+| `STRIPE_PRICE_MAX_YEARLY` | the restored **$948.00/yr** Max id | Same. |
+| `STRIPE_PRICE_LEGACY_PRO` | keep every id it holds, and **add the retired $149/mo and $1,428/yr Pro ids** | The 5 live $149 subscribers must keep resolving to PRO until the restore job moves them. Without this, `planForPriceId` returns null for them and every webhook raises `STRIPE_UNMAPPED_PRICE_ID` (§7). |
+| `STRIPE_PRICE_LEGACY_MAX` | keep every id it holds, and **add the retired $349/mo and $3,108/yr Max ids** | Same, for the $3,108/yr Max subscriber. |
+| `STRIPE_LITE_PRICE_MONTHLY` / `STRIPE_LITE_PRICE_YEARLY` | unchanged ($49/mo, $528/yr) | Lite is off sale, but its existing subscribers keep it, so the ids must still resolve to LITE. Nothing sells them. |
+| `SUBSCRIPTION_PRICE_RESTORE_ENABLED` | **unset** at first; `true` only after the dry run below | The restore job (`/api/cron/subscription-price-restore`, `vercel.json`, daily 15:00 UTC) is a DRY RUN unless this is exactly `true`. |
+
+**Then, in this order:**
+
+1. Deploy with the vars above and `SUBSCRIPTION_PRICE_RESTORE_ENABLED` unset.
+2. Let the cron tick once (or call the route with the cron secret). Read the Vercel log lines that start with
+   `[subscription-price-restore]`: one `DRY-RUN would swap …` line per retired subscriber, and one `skip …` line
+   for each subscription left alone (Lite, legacy, unknown, multi-item, a subscription schedule). An `ABORTED`
+   line means a restored id is wrong: fix the var, do not enable. A `NEEDS MANUAL` line (and the
+   `STRIPE_PRICE_RESTORE_NEEDS_MANUAL` alert; the route body counts them as `needsManual`) is a subscription on a
+   RETIRED price that the job never touches, on any run. The line names one of two causes, and each has its own
+   fix in the Stripe Dashboard, always to the restored price of the same tier and interval, with no proration:
+   - `has a subscription schedule`: the schedule owns the next phase's price. Change the schedule's next phase.
+   - `has N items`: the subscription carries the retired price beside other items, a shape the job does not swap.
+     Change only the retired item's price on the subscription, and leave the other items as they are.
+3. Check the list against the expected set (5 x Pro $149/mo, 1 x Max $3,108/yr as of 2026-10-22).
+4. Set `SUBSCRIPTION_PRICE_RESTORE_ENABLED=true`. The next tick swaps each one with
+   `proration_behavior: "none"`: no refund, no credit, the new price from the next renewal. A rerun is a no-op.
+5. Until a subscriber is swapped, an in-place plan change from a retired price also uses no proration
+   (`lib/stripe/live-plan-change.ts`), so no credit lands on their balance from a button click.
+6. **The Customer Portal catalog (Stripe Dashboard, before the deploy).** `/billing` "Change plan" opens the
+   Stripe Customer Portal (`/api/stripe/portal`, `flow: "update"`), and the code passes no `configuration`, so the
+   portal offers whatever the DEFAULT portal configuration lists. Stripe Dashboard → Settings → Billing → Customer
+   portal → Subscriptions → "Customers can switch plans": list only the Pro and Max products, with only the four
+   restored prices ($69/mo, $588/yr, $99/mo, $948/yr). Remove Lite ($49/mo, $528/yr) and the four retired V2
+   prices ($149/mo, $1,428/yr, $349/mo, $3,108/yr). Otherwise any subscriber can move onto Lite, or onto a retired
+   price, from the portal, and the webhook accepts it (`planForPriceId` still maps both). The webhook files a
+   `STRIPE_LITE_OFF_SALE_SWITCH` alert when a subscription moves onto Lite from another plan, so a missed step
+   shows up in the alerts, but it cannot undo the move.
 
 **Gap found, not in the old runbook:** `worker/referral-withdrawal-reconcile.ts` and
 `worker/escrow-reconcile.ts` import `lib/stripe.ts` (`planForPriceId`), and Scheduler-Poster

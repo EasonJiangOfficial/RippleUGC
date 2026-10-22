@@ -43,7 +43,12 @@ describe("a visit stamp sits behind its own route guard, in one module", () => {
   it("Editing still records a visit only after its current access guards", () => {
     const src = read("app/editing/page.tsx");
     const stamp = src.indexOf("await markEditingVisited(");
-    for (const guard of ["redirectIfLiteEditingLocked", "requireEditingAccess"]) {
+    // `redirectIfLiteEditingLocked` left this list 2026-10-21: the plan-only
+    // lock refused LITE/FREE creators with an assigned editor, so
+    // requireEditingAccess is now the page's one guard (owner: "only availbe
+    // on max and pro plan unless assigned an editor").
+    expect(src).not.toContain("await redirectIfLiteEditingLocked()");
+    for (const guard of ["requireEditingAccess"]) {
       const at = src.indexOf(`await ${guard}()`);
       expect(at).toBeGreaterThanOrEqual(0);
       expect(at).toBeLessThan(stamp);

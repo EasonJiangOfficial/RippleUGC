@@ -45,7 +45,9 @@ describe("the default stamp is OFF — the campaign still owns the rail", () => 
   // follows the campaign, so that is what this asserts. See the constant's own
   // docblock: a surface that types it as a boosted deal's initial toggle state
   // would opt every post out of the rail the deal is billed $25/month for.
-  it.each(PLAN_TIERS)("%s + NO choice + boosted follows the campaign", (plan) => {
+  it.each(PLAN_TIERS)("%s + NO choice + boosted posts normally (boosted retired 2026-10-21)", (plan) => {
+    // SPEC CHANGE 2026-10-21: boosted posting ended, so a BOOSTED deal routes
+    // to the normal API rail whatever the post or folder says.
     expect(
       resolvePublishRouting({
         plan,
@@ -53,7 +55,7 @@ describe("the default stamp is OFF — the campaign still owns the rail", () => 
         premiumRailAvailable: true,
         campaignBoosted: true,
       }),
-    ).toBe(isExternalHandoffPlan(plan) ? "EXTERNAL_HANDOFF" : "AUTO_PUBLISH");
+    ).toBe("AUTO_PUBLISH");
   });
 
   it.each(PLAN_TIERS)("%s + an EXPLICIT opt-out posts normally, for free", (plan) => {
@@ -80,7 +82,9 @@ describe("campaign owns the rail — no crossover", () => {
     ).toBe("AUTO_PUBLISH");
   });
 
-  it("opt-in on a BOOSTED campaign hands off only for handoff plans", () => {
+  it("opt-in on a BOOSTED campaign hands off for NO plan (boosted retired 2026-10-21)", () => {
+    // SPEC CHANGE 2026-10-21: boosted posting ended, so a BOOSTED deal routes
+    // to the normal API rail whatever the post or folder says.
     for (const plan of PLAN_TIERS) {
       const routed = resolvePublishRouting({
         plan,
@@ -88,7 +92,7 @@ describe("campaign owns the rail — no crossover", () => {
         premiumRailAvailable: true,
         campaignBoosted: true,
       });
-      expect(routed).toBe(isExternalHandoffPlan(plan) ? "EXTERNAL_HANDOFF" : "AUTO_PUBLISH");
+      expect(routed).toBe("AUTO_PUBLISH");
     }
   });
 

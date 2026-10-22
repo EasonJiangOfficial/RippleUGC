@@ -66,6 +66,7 @@ vi.mock("../BillingActions", () => ({
 }));
 
 import BillingPage from "../page";
+import { MAX_UPGRADE_REASONS, PRO_UPGRADE_REASONS } from "@/lib/plan/upgrade-offer";
 
 const REPO_ROOT = join(__dirname, "..", "..", "..");
 
@@ -240,6 +241,55 @@ describe("the page tells a customer where they stand", () => {
     ]);
   });
 
+  // ⛔ LITE IS NEVER OFFERED (owner, 2026-10-21: *"Old plans exactly"*).
+  it("a FREE account is offered Pro and Max, never Lite", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      user({ plan: "FREE", stripeSubscriptionId: null, stripePriceId: null }),
+    );
+    await renderPage();
+    expect(actionProps().upgrades).toEqual([
+      { tier: "PRO", label: "Move to Pro" },
+      { tier: "MAX", label: "Move to Max" },
+    ]);
+  });
+
+  it("an existing LITE subscriber sees their plan and can switch to Pro or Max, never to Lite again", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      user({ plan: "LITE", stripePriceId: "price_lite_month", stripePriceAmountCents: 4900 }),
+    );
+    await renderPage();
+    expect(screen.getByTestId("billing-plan-name")).toHaveTextContent("Lite");
+    expect(screen.getByText(/\$49\.00 a month/)).toBeInTheDocument();
+    expect(actionProps().upgrades).toEqual([
+      { tier: "PRO", label: "Move to Pro" },
+      { tier: "MAX", label: "Move to Max" },
+    ]);
+    // No Lite interval switch: that would be a new Lite purchase.
+    expect(actionProps().yearlySwitch).toBeNull();
+  });
+
+  // Review UI-4 (2026-10-22): the LITE page offered "Move to Max" beside a
+  // block that only described Pro. Each button is described now, and the Max
+  // block is what Max adds OVER Pro, so no Pro line is said twice.
+  it("a LITE subscriber's Max button is described too: what Max adds over Pro, said once", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      user({ plan: "LITE", stripePriceId: "price_lite_month", stripePriceAmountCents: 4900 }),
+    );
+    await renderPage();
+    const offer = screen.getByTestId("billing-upgrade-offer");
+    expect(offer).toHaveTextContent("What you get on Pro");
+    const next = screen.getByTestId("billing-upgrade-next");
+    expect(next).toHaveTextContent("What Max adds over Pro");
+    for (const reason of MAX_UPGRADE_REASONS) expect(next).toHaveTextContent(reason);
+    for (const reason of PRO_UPGRADE_REASONS) expect(next).not.toHaveTextContent(reason);
+  });
+
+  it("a PRO subscriber sees one block: the Max sell, with no 'adds over' repeat", async () => {
+    await renderPage();
+    expect(screen.getByTestId("billing-upgrade-offer")).toHaveTextContent("What you get on Max");
+    expect(screen.queryByTestId("billing-upgrade-next")).toBeNull();
+  });
+
   it("a MAX subscriber is offered no in-app tier change at all", async () => {
     mockUserFindUnique.mockResolvedValue(
       user({ plan: "MAX", stripePriceId: "price_max_month" }),
@@ -263,14 +313,16 @@ describe("the page tells a customer where they stand", () => {
 });
 
 describe("credits at a downgrade — the disclosure", () => {
-  it("warns a credit-holding subscriber BEFORE they step down to Lite", async () => {
+  // ⬅️ REWRITTEN 2026-10-21. This warned a credit holder before a step down
+  // to Lite. Lite is off sale (owner: *"Old plans exactly"*), so no plan this
+  // page offers loses credits and the warning has nothing left to warn about.
+  it("shows no step-down-to-Lite warning, even to a credit holder", async () => {
     mockCreditView.mockResolvedValue({ hasAccount: true, balanceCredits: 300, planBalanceCredits: 90 });
     await renderPage();
-
-    const warning = screen.getByTestId("billing-downgrade-credit-warning");
-    expect(warning).toHaveTextContent("90");
-    expect(warning).toHaveTextContent(/will reset/i);
-    expect(warning).toHaveTextContent(/credits you bought remain/i);
+    expect(
+      screen.queryByTestId("billing-downgrade-credit-warning"),
+    ).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\bLite\b/);
   });
 
   it("does not warn a subscriber with nothing to lose", async () => {

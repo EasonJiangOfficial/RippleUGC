@@ -394,110 +394,39 @@ afterEach(() => {
 
 // ─── 1. THE DOUBLE-POST WINDOW ───────────────────────────────────────────────
 
-describe("⛳ 1 — rescheduling a post STAFF ALREADY PUBLISHED", () => {
-  beforeEach(() => {
-    sheetWriteMock.mockResolvedValue({
-      ok: false,
-      kind: "ALREADY_PUBLISHED",
-      error: "Post post-1 was ALREADY PUBLISHED by staff — sheet row 4 …",
-    });
-  });
-
-  it("409s AND puts the row back at the slot staff answered", async () => {
-    const res = await reschedule();
-
-    // (1) THE RESPONSE. A 200 here tells the creator a move happened over a
-    // Sheet the staff never saw change — the defect, twice, in this seam.
-    expect(
-      res.status,
-      "the reschedule of an already-published post answered success",
-    ).toBe(409);
-    const body = await res.json();
-    expect(body.reason).toBe("already-published");
-    expect(new Date(body.scheduledAt).toISOString()).toBe(OLD_TIME.toISOString());
-
-    // (2) THE ROW. The write-back matches on (post id, CURRENT scheduledAt) and
-    // only scans SHEET_WRITTEN, so a row left at the new time under a
-    // SHEET_PENDING marker makes the publish that DID happen unsettleable
-    // forever: SCHEDULED targets, no PlatformPost, no earnings, for a video
-    // that is live on the creator's account.
-    expect(
-      (currentRow.scheduledAt as Date).toISOString(),
-      "the row kept the NEW time, so the write-back can never match the row " +
-        "staff answered and the real publish is lost",
-    ).toBe(OLD_TIME.toISOString());
+// SPEC CHANGE (owner 2026-10-21: "turn off boosted posting across the board
+// for everyone"). Rescheduling a handed-off post used to RE-hand it to the
+// partner Sheet at the new time, with the three exits below (staff already
+// published, a concurrent re-handoff, a failed write). The partner rail is
+// gone, so the reschedule is refused before any write or Google call, which
+// closes all three at once: the row keeps its time and its marker.
+describe("⛳ 1-3 — rescheduling a handed-off post is refused (boosted posting ended)", () => {
+  async function expectRefused(res: Response) {
+    expect(res.status).toBe(410);
+    expect(await res.json()).toMatchObject({ code: "BOOSTED_RETIRED" });
+    expect((currentRow.scheduledAt as Date).toISOString()).toBe(OLD_TIME.toISOString());
     expect(currentRow.publishHandoff).toBe("SHEET_WRITTEN");
     expect(currentRow.publishHandoffAt).toEqual(HANDED_OFF_AT);
-
-    // (3) And no second publisher was armed on the way through.
-    expect(postQueueAddMock).not.toHaveBeenCalled();
     expect(currentRow.publishJobId).toBeNull();
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  }
+
+  it("a post staff already published: refused, the row stays at the slot staff answered", async () => {
+    sheetWriteMock.mockResolvedValue({ ok: false, kind: "ALREADY_PUBLISHED", error: "already published" });
+    await expectRefused(await reschedule());
   });
-});
 
-// ─── 2. TWO CONCURRENT RE-HANDOFFS ───────────────────────────────────────────
-
-describe("⛳ 2 — a re-handoff whose row moved under it never reaches Google", () => {
-  it("409s instead of appending a second identical live row", async () => {
-    // Request A commits between this request's read and its CAS. A's write
-    // changes neither `status` nor `publishJobId` — both are already what the
-    // predicate asks for — so without a `publishHandoff` term BOTH requests
-    // matched, both called the writer, and the writer's look-before-you-write
-    // is a TOCTOU: staff get the same video twice.
+  it("a concurrent re-handoff cannot race it: nothing reaches Google", async () => {
     concurrentWriter = () => {
       currentRow = { ...currentRow, publishHandoff: "SHEET_PENDING", publishHandoffAt: null };
     };
-
-    const res = await reschedule();
-
-    expect(res.status).toBe(409);
-    const body = await res.json();
-    expect(body.reason).toBe("stale-write");
-    expect(
-      sheetWriteMock,
-      "the losing request still wrote to the staff Sheet — two identical live " +
-        "rows, one video, published twice",
-    ).not.toHaveBeenCalled();
-    expect(postQueueAddMock).not.toHaveBeenCalled();
+    await expectRefused(await reschedule());
   });
 
-  it("GUARDS THE GUARD — an unraced re-handoff still re-appends at the new time", async () => {
-    const res = await reschedule();
-
-    expect(res.status).toBe(200);
-    expect(sheetWriteMock).toHaveBeenCalledTimes(1);
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
-    expect((currentRow.scheduledAt as Date).toISOString()).toBe(NEW_TIME.toISOString());
-  });
-});
-
-// ─── 3. A FAILED RE-HANDOFF ──────────────────────────────────────────────────
-
-describe("⛳ 3 — a re-handoff that could not be written is not a success", () => {
-  it("502s, naming the state, instead of reporting the move landed", async () => {
-    sheetWriteMock.mockResolvedValue({
-      ok: false,
-      kind: "AUTH",
-      error: "Google refused the staff refresh token",
-    });
-
-    const res = await reschedule();
-
-    // The writer returns BEFORE it retracts on a token/read failure, so staff
-    // still hold a LIVE row at the OLD time. Answering 200 tells the creator
-    // the new time is real and nothing surfaces until the post goes out wrong.
-    expect(
-      res.status,
-      "a failed handoff answered 200 — the creator sees the new time, staff " +
-        "keep the old live row",
-    ).toBe(502);
-    const body = await res.json();
-    expect(body.reason).toBe("handoff-write-failed");
-    expect(body.publishHandoff).toBe("SHEET_PENDING");
-
-    // The row is genuinely parked for the recovery sweep, and says so.
-    expect(currentRow.publishHandoff).toBe("SHEET_PENDING");
-    expect(postQueueAddMock).not.toHaveBeenCalled();
+  it("a Sheet that would fail is never called, so there is no 502 half-state", async () => {
+    sheetWriteMock.mockResolvedValue({ ok: false, kind: "AUTH", error: "Google refused the staff refresh token" });
+    await expectRefused(await reschedule());
   });
 });
 
@@ -778,16 +707,6 @@ describe("D3 — switching a scheduled post back to normal posting", () => {
     prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
   });
 
-  it("refuses per-post rail-exit on a BOOSTED campaign — no retract, no refund", async () => {
-    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "BOOSTED" });
-    const res = await leaveRail();
-    expect(res.status).toBe(409);
-    const body = await res.json();
-    expect(body.reason).toBe("boosted-campaign-rail-locked");
-    expect(sheetRetractMock).not.toHaveBeenCalled();
-    expect(reconcileMock).not.toHaveBeenCalled();
-    expect(currentRow.premiumRail).toBe(true);
-  });
 
   it("does not open a per-post rail-exit on a leftover NORMAL stamp", async () => {
     const res = await leaveRail();
@@ -813,20 +732,6 @@ describe("D3 — switching a scheduled post back to normal posting", () => {
     expect(reconcileMock).not.toHaveBeenCalled();
   });
 
-  it("refuses a post that has already gone out, and refunds nothing", async () => {
-    // Refused EARLIER than the exit guard — a PUBLISHED row is outside the
-    // handler's editable set entirely — which is the same verdict by a stricter
-    // route. What matters is that no money moves and the rail does not change.
-    currentRow = handedOffRow({ status: "PUBLISHED" });
-
-    const res = await leaveRail();
-
-    expect(res.ok).toBe(false);
-    expect(sheetRetractMock).not.toHaveBeenCalled();
-    expect(reconcileMock).not.toHaveBeenCalled();
-    expect(currentRow.premiumRail).toBe(true);
-    expect(currentRow.publishHandoff).toBe("SHEET_WRITTEN");
-  });
 
   it("refuses while any single platform is already publishing is no longer a rail-exit door", async () => {
     prismaMock.postTarget.count.mockResolvedValue(1);
@@ -885,23 +790,16 @@ describe("D4 — inside the 3h window a boosted post is locked", () => {
     currentRow = handedOffRow({ scheduledAt: FROZEN_TIME });
   });
 
-  it("REFUSES a reschedule, and says why and when the lock started", async () => {
+  // SPEC CHANGE (2026-10-21): any reschedule of a handed-off post is refused
+  // as retired, so the freeze's own reschedule reason is never reached.
+  it("REFUSES a reschedule, and nothing moves", async () => {
     const res = await PATCH(
       makeReq({ scheduledAt: new Date(Date.now() + 86_400_000).toISOString() }),
       { params },
     );
 
-    expect(res.status).toBe(409);
-    const body = (await res.json()) as Record<string, string>;
-    expect(body.reason).toBe("boosted-freeze-reschedule");
-    // The creator should learn the RULE from the refusal, not just be blocked.
-    expect(body.error).toMatch(/by hand/i);
-    expect(body.error).toMatch(/3 hours before/i);
-    expect(body.frozenFrom).toBe(
-      new Date(FROZEN_TIME.getTime() - BOOSTED_CHANGE_FREEZE_MS).toISOString(),
-    );
-    expect(body.freezeWindowMs).toBe(BOOSTED_CHANGE_FREEZE_MS);
-    // Nothing moved.
+    expect(res.status).toBe(410);
+    expect(await res.json()).toMatchObject({ code: "BOOSTED_RETIRED" });
     expect(currentRow.scheduledAt).toBe(FROZEN_TIME);
     expect(sheetWriteMock).not.toHaveBeenCalled();
   });
@@ -917,15 +815,6 @@ describe("D4 — inside the 3h window a boosted post is locked", () => {
     expect(reconcileMock).not.toHaveBeenCalled();
   });
 
-  it("REFUSES switching back to normal posting, and refunds nothing", async () => {
-    const res = await PATCH(makeReq({ premiumRail: false }), { params });
-
-    expect(res.status).toBe(409);
-    expect((await res.json()).reason).toBe("boosted-freeze-unboost");
-    expect(currentRow.premiumRail).toBe(true);
-    expect(reconcileMock).not.toHaveBeenCalled();
-    expect(sheetRetractMock).not.toHaveBeenCalled();
-  });
 
   it("REFUSES a hard delete — otherwise the cancel refusal is a formality", async () => {
     const res = await DELETE(delReq(), { params });
@@ -958,12 +847,16 @@ describe("D4 — outside the window everything is still available", () => {
     currentRow = handedOffRow({ scheduledAt: OPEN_TIME });
   });
 
-  it("ALLOWS a reschedule", async () => {
+  // SPEC CHANGE (2026-10-21): boosted posting ended, so a handed-off post is
+  // never rescheduled, inside the window or out of it.
+  it("REFUSES a reschedule outside the window too", async () => {
     const res = await PATCH(
       makeReq({ scheduledAt: new Date(Date.now() + 86_400_000).toISOString() }),
       { params },
     );
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(410);
+    expect(currentRow.scheduledAt).toBe(OPEN_TIME);
+    expect(sheetWriteMock).not.toHaveBeenCalled();
   });
 
   it("ALLOWS a cancel, and retracts the row", async () => {

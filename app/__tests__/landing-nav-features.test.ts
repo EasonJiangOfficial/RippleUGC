@@ -63,18 +63,19 @@ const nav = pageCode.slice(pageCode.indexOf("<nav "), pageCode.indexOf("</nav>")
 const sheet = pageCode.slice(pageCode.indexOf("landing-nav-sheet"));
 
 describe("the nav's feature links", () => {
-  it("names auto-posting, auto-warmup and editing, in that order", () => {
-    // ⚠️ THE ORDER IS THE OWNER'S SENTENCE, not alphabetical and not the order
-    // the words land in the stack. He listed them "auto-posting, auto-warm-up,
-    // editing"; the run reads left to right in the same order.
+  // ⬅️ SPEC CHANGE 2026-10-21. Auto-warmup WAS boosted posting (partner
+  // phones), which ended (owner: "turn off boosted posting across the board"),
+  // so its link went. The owner's order is kept around the gap: posting first,
+  // editing last, and Inspiration — a real, shipped interlude — in the middle.
+  it("names auto-posting, inspiration and editing, in that order", () => {
     expect(WORD_STACK_NAV_ANCHORS.map((a) => a.id)).toEqual([
       "auto-posting",
-      "auto-warmup",
+      "inspiration",
       "editing",
     ]);
     expect(WORD_STACK_NAV_ANCHORS.map((a) => a.labelKey)).toEqual([
       "autoPosting",
-      "autoWarmup",
+      "inspiration",
       "editing",
     ]);
   });
@@ -83,16 +84,14 @@ describe("the nav's feature links", () => {
     for (const a of WORD_STACK_NAV_ANCHORS) {
       expect(WORD_STACK_INTERLUDES[a.interlude]).toBeDefined();
     }
-    // Editing has its own paragraph; warmup and posting share the third one,
-    // which is headed "Ripple Auto Warmup + Posting" and explains both. That
-    // sharing is deliberate — see the block in word-stack-motion.ts — so it is
-    // asserted rather than left to look like a copy-paste slip.
+    // ⬅️ 2026-10-21: the third paragraph is plain posting now (it was the
+    // shared "Ripple Auto Warmup + Posting"), and every link has its own.
     const byId = Object.fromEntries(
       WORD_STACK_NAV_ANCHORS.map((a) => [a.id, WORD_STACK_INTERLUDES[a.interlude].key]),
     );
     expect(byId["editing"]).toBe("editing");
-    expect(byId["auto-warmup"]).toBe("warmupPosting");
-    expect(byId["auto-posting"]).toBe("warmupPosting");
+    expect(byId["inspiration"]).toBe("ideation");
+    expect(byId["auto-posting"]).toBe("posting");
   });
 
   it("the ids are typed ONCE, and the nav and the sheet both spend that array", () => {
@@ -254,16 +253,15 @@ describe("interludeAnchorVh", () => {
     }
   });
 
-  it("the two links that share interlude 2 land at DIFFERENT offsets", () => {
-    // Two anchors cannot share one id, and two links landing on the same pixel
-    // would make the active mark ambiguous. They sit at two beats of the same
-    // plateau instead — far enough apart to hand off, close enough that both
-    // show the same paragraph at full strength.
-    const shared = WORD_STACK_NAV_ANCHORS.filter((a) => a.interlude === 2);
-    expect(shared).toHaveLength(2);
-    const [x, y] = shared.map((a) => interludeAnchorVh(a.interlude, a.q));
-    expect(Math.abs(x - y)).toBeGreaterThan(1);
-    expect(Math.abs(x - y)).toBeLessThan(WORD_STACK_TRACK_VH * 0.02);
+  // ⬅️ Was "the two links that share interlude 2 land at DIFFERENT offsets".
+  // Auto-warmup left with boosted posting (2026-10-21), so no two links share
+  // an interlude any more — and two links on one pixel would still make the
+  // active mark ambiguous, so distinct offsets stay pinned.
+  it("every link lands on its own interlude, at its own offset", () => {
+    const interludes = WORD_STACK_NAV_ANCHORS.map((a) => a.interlude);
+    expect(new Set(interludes).size).toBe(interludes.length);
+    const offsets = WORD_STACK_NAV_ANCHORS.map((a) => interludeAnchorVh(a.interlude, a.q));
+    expect(new Set(offsets).size).toBe(offsets.length);
   });
 
   it("is monotone in q and ordered across the interludes", () => {
@@ -328,7 +326,10 @@ describe("the labels", () => {
       expect(landingPage[k as keyof typeof landingPage], k).toBeTruthy();
     }
     expect(landingPage["nav.autoPosting"]).toBe("Auto-posting");
-    expect(landingPage["nav.autoWarmup"]).toBe("Auto-warmup");
+    expect(landingPage["nav.inspiration"]).toBeTruthy();
+    // Retired with boosted posting (2026-10-21), and deleted from every
+    // locale rather than left as an unrendered key.
+    expect("nav.autoWarmup" in landingPage).toBe(false);
     expect(landingPage["nav.editing"]).toBe("Editing");
   });
 

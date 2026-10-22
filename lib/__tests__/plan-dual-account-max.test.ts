@@ -65,13 +65,11 @@ describe("dual-account permanent MAX — trial gate never fires", () => {
 });
 
 describe("dual-account permanent MAX — campaign limit is the MAX limit", () => {
-  it("⬅️ 2026-08-08: MAX's campaign cap is UNLIMITED, and that is what a placed account resolves to", () => {
-    // Was `toBe(10)`. Normal campaigns cost Ripple nothing, so every sold tier
-    // is uncapped; the cost that DOES exist moved to BOOSTED campaigns, a
-    // separate axis (lib/plan/boosted-campaigns.ts). What this test is FOR is
-    // unchanged and is the second assertion: a dual-account placement resolves
-    // to the MAX limit, whatever that limit happens to be.
-    expect(PLAN_LIMITS.MAX.campaigns).toBe(Infinity);
+  it("⬅️ 2026-10-21: MAX's campaign cap is 10 again, and that is what a placed account resolves to", () => {
+    // Back to the pre-V2 `toBe(10)` (owner: "Old plans exactly"). What this
+    // test is FOR is unchanged and is the second assertion: a dual-account
+    // placement resolves to the MAX limit, whatever that limit happens to be.
+    expect(PLAN_LIMITS.MAX.campaigns).toBe(10);
     const plan = effectivePlan(placed);
     expect(PLAN_LIMITS[plan].campaigns).toBe(PLAN_LIMITS.MAX.campaigns);
   });

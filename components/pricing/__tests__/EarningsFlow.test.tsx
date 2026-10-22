@@ -132,6 +132,17 @@ function activeBeat(container: HTMLElement): string | null {
 }
 
 /** The visible question on the screen currently shown. */
+/**
+ * The screen on show. Every screen stays mounted, and since 2026-10-21 the
+ * deals screen offers a "10" chip (MAX's restored 10-deal cap) beside the
+ * videos screen's "10", so a click must be scoped to the active screen.
+ */
+function activeScreen(container: HTMLElement): HTMLElement {
+  return container.querySelector<HTMLElement>(
+    '[data-flow-screen][data-active="true"]',
+  )!;
+}
+
 function activeQuestion(container: HTMLElement): string {
   const fs = container.querySelector<HTMLElement>(
     '[data-flow-screen][data-active="true"]',
@@ -139,7 +150,7 @@ function activeQuestion(container: HTMLElement): string {
   return fs?.textContent ?? "";
 }
 
-describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
+describe("EIGHT screens for TWO chapters, and it opens on the defaults", () => {
   /*
    * ⬅️ WAS SIX (2026-09-03). The owner's three earnings questions are
    * untouched; four PLAN questions joined them so a plan can be recommended
@@ -147,7 +158,7 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
    * descendant here — the defaults are still pre-filled, the price is still
    * absent before the reveal, and the reveal still agrees with the module.
    */
-  it("has ten question screens plus a THREE-BEAT result chapter", () => {
+  it("has eight question screens plus a THREE-BEAT result chapter", () => {
     /*
      * ⬅️ WAS "plus the reveal" (one screen). Owner, 2026-09-04, on the
      * reveal's top-right button: *"Why is there a button to go to the prices
@@ -167,9 +178,11 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
      * boosting postina and warmup come hand and hand"*. `posted` is derived
      * from the volume answer (`derivePosted`) and is never asked.
      */
-    expect(FLOW_SCREENS).toHaveLength(9);
+    // ⛳ EIGHT, NOT NINE, SINCE 2026-10-21: the boosted question ("warmed up
+    // and posted for you") went with boosted posting.
+    expect(FLOW_SCREENS).toHaveLength(8);
     expect(RESULT_BEATS).toEqual(["jump", "plan", "cards"]);
-    expect(TOTAL_SCREENS).toBe(12);
+    expect(TOTAL_SCREENS).toBe(11);
   });
 
   it("walks the three result beats forward and back, one Next each", () => {
@@ -225,7 +238,7 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
     }
   });
 
-  it("⛳ THE PLAN CHAPTER IS THREE QUESTIONS, and posting is not one of them", () => {
+  it("⛳ THE PLAN CHAPTER IS TWO QUESTIONS, and neither is posting nor boosting", () => {
     /*
      * ⬅️ WAS FOUR. Owner, 2026-09-04: *"why are there 2 steps with this when
      * it's suppoesd to be just 1, boosting postina and warmup come hand and
@@ -234,7 +247,8 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
      * question — and the volume it duplicated is already screen one's.
      */
     const plan = FLOW_SCREENS.filter((s) => s.inPlanChapter);
-    expect(plan.map((s) => s.id)).toEqual(["edited", "boosted", "deals"]);
+    // ⬅️ 2026-10-21: "boosted" is gone with boosted posting.
+    expect(plan.map((s) => s.id)).toEqual(["edited", "deals"]);
     expect(plan.map((s) => s.id)).not.toContain("posted");
     // ⛔ And they come AFTER the earnings questions. The earnings reveal is a
     // ruling the owner already made; the plan questions extend the form, they
@@ -334,10 +348,10 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
     for (const plan of seen.slice(6)) {
       expect(plan).toContain("What do you want Ripple to do for you?");
     }
-    // ⛳ THREE, NOT FOUR: the duplicate volume question is gone (see above).
+    // ⛳ TWO: the duplicate volume question and the boosted question are gone.
     expect(seen[6]).toContain("edited for you");
-    expect(seen[7]).toContain("warmed up and posted for you");
-    expect(seen[8]).toContain("UGC deals");
+    expect(seen[7]).toContain("UGC deals");
+    expect(seen.join(" ")).not.toMatch(/warmed up|boost/i);
   });
 
   it("keeps the four APPROVED leg labels as the four leg screens", () => {
@@ -385,7 +399,7 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
     // hit Next. Arrow keys still only select — see the change-without-click
     // test below.
     const { container } = render(<EarningsFlow />);
-    fireEvent.click(within(container).getByText("10"));
+    fireEvent.click(within(activeScreen(container)).getByText("10"));
     expect(activeQuestion(container)).toContain(
       "What's your base pay per video?",
     );
@@ -403,7 +417,7 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
   it("Back is disabled at the start, and keeps answers when you step backwards", () => {
     const { container } = render(<EarningsFlow />);
     expect(screen.getByRole("button", { name: /Back/i })).toBeDisabled();
-    fireEvent.click(within(container).getByText("10"));
+    fireEvent.click(within(activeScreen(container)).getByText("10"));
     fireEvent.click(screen.getByRole("button", { name: /Back/i }));
     const active = container.querySelector('[data-flow-screen][data-active="true"]')!;
     const checked = active.querySelector<HTMLInputElement>(
@@ -775,18 +789,20 @@ describe("the reveal", () => {
      * ⬅️ THIS IS WHERE "What each plan saves you" WENT. Two bordered boxes on
      * the plan beat, Pro and Max, each with an hours figure and a money
      * figure. Owner: *"all this is too wordy it needs to be expressed with
-     * graphics and ui better"*. One axis, four columns, Lite included — which
-     * the boxes never were — and the hours line under it.
+     * graphics and ui better"*. One axis: today, then the tiers on sale (Pro
+     * and Max; ⬅️ 2026-10-21 Lite is off sale and is not drawn), and the
+     * hours line under it.
      */
     const { container } = render(<EarningsFlow />);
     advanceToReveal();
     const rec = recommendPlan(NEED_DEFAULTS, FLOW_DEFAULTS);
     const graphic = container.querySelector("[data-flow-videos]")!;
-    expect(graphic.querySelectorAll("[data-day-column]")).toHaveLength(4);
+    expect(graphic.querySelectorAll("[data-day-column]")).toHaveLength(3);
+    expect(graphic.querySelector('[data-day-column="lite"]')).toBeNull();
     expect(
       graphic.querySelector('[data-day-column="today"]')?.textContent,
     ).toContain(String(FLOW_DEFAULTS.videosPerDay));
-    for (const tier of ["lite", "pro", "max"] as const) {
+    for (const tier of ["pro", "max"] as const) {
       expect(
         graphic.querySelector(`[data-day-column="${tier}"]`)?.textContent,
       ).toContain(
@@ -898,8 +914,11 @@ describe("the reveal", () => {
      * one anywhere on this beat: a pack's price lives in Stripe and is not
      * reachable from this surface at all (lib/credits/packs.ts).
      */
+    // ⬅️ 2026-10-21: no boosted block renders any more; the credits block
+    // carries no dollar amount either.
+    expect(container.querySelector("[data-flow-boosted]")).toBeNull();
     expect(
-      container.querySelector("[data-flow-boosted]")?.textContent,
+      container.querySelector("[data-flow-credit-spend]")?.textContent ?? "",
     ).not.toMatch(/\$\d/);
   });
   it("states the Pro/Max tie instead of inventing a difference", () => {
@@ -963,7 +982,7 @@ describe("the reveal", () => {
 
     // A month with a LITTLE editing, well inside PRO's credits: the two tiers
     // buy the same day and the difference is posting capacity alone.
-    const needs = { posted: 150, edited: 10, boosted: 0, deals: 1 };
+    const needs = { posted: 150, edited: 10, deals: 1 };
     const { container } = render(
       <EarningsFlow initialAnswers={noIdeas} initialNeeds={needs} />,
     );
@@ -1004,7 +1023,7 @@ describe("the reveal", () => {
       videosPerDay: 2,
       minutesPerLeg: { ideate: 5, film: 5, edit: 60, post: 5 },
     };
-    const needs = { posted: 60, edited: 60, boosted: 0, deals: 1 };
+    const needs = { posted: 60, edited: 60, deals: 1 };
     const { container, unmount } = render(
       <EarningsFlow initialAnswers={answers} initialNeeds={needs} />,
     );
@@ -1039,10 +1058,17 @@ describe("the reveal", () => {
      * the same 20-minute video with its ideation at zero; the credit ask is
      * untouched, which is what makes PRO the smallest fitting tier here.
      */
-    const proNeeds = { posted: 150, edited: 75, boosted: 30, deals: 2 };
+    // ⬅️ edited WAS 75 a month. At the 2026-10-21 allotments (Pro 56 credits =
+    // 14 edits, Max 80 = 20) no tier covers 75, so the set stopped being a PRO
+    // pick. 10 a month fits Pro, which keeps this the case it is named for.
+    const proNeeds = { posted: 150, edited: 10, deals: 2 };
+    // ⬅️ film WAS 5. With PRO's restored 10-a-day cap that video reached
+    // exactly 10 a day on Pro and a little more on Max, so the two days stopped
+    // tying and the slot this case reads went empty. Ten minutes of filming
+    // keeps both tiers under Pro's cap, which is the shape the case is about.
     const proAnswers = {
       ...FLOW_DEFAULTS,
-      minutesPerLeg: { ideate: 0, film: 5, edit: 5, post: 10 },
+      minutesPerLeg: { ideate: 0, film: 10, edit: 5, post: 10 },
     };
     const proRec = recommendPlan(proNeeds, proAnswers);
     expect(proRec.recommended).toBe("pro");
@@ -1095,43 +1121,6 @@ describe("the reveal", () => {
     }
   });
 
-  it("⛳ DRAWS FACEBOOK, AND PRICES THE VIDEO ACROSS ALL FOUR PLATFORMS", () => {
-    /*
-     * Owner, 2026-09-04, on a diagram that showed three marks and priced a
-     * boosted video across three: *"have facebook on there an include it in
-     * calculations"*.
-     *
-     * ⛔ THE COUNT IS NOT ASSERTED AS 4. `BOOSTED_PLATFORMS` is the one source
-     * the diagram, the credit tiles and the recommender all read; pinning a
-     * literal here would be the second platform list the constant exists to
-     * prevent.
-     *
-     * ⛳ THE ANSWER SET IS EXPLICIT NOW, AND THAT IS THE NEW RULING RATHER THAN
-     * a convenience: `NEED_DEFAULTS` asks for NO boosting, and the diagram is
-     * no longer drawn for a month that has none of it (owner, 2026-09-04:
-     * *"dont overwhelm them"*). Rendered at the defaults this asserted the
-     * marks of a graphic the visitor should never have been shown.
-     */
-    const needs: PlanNeeds = { posted: 150, edited: 10, boosted: 15, deals: 2 };
-    const { container } = render(<EarningsFlow initialNeeds={needs} />);
-    advanceToPlanBeat();
-    const diagram = container.querySelector("[data-flow-boosted-diagram]")!;
-    const text = diagram.textContent ?? "";
-    for (const mark of ["Instagram", "TikTok", "YouTube", "Facebook"]) {
-      expect(text).toContain(mark);
-    }
-    const credits = creditBreakdown("PRO");
-    expect(credits.platforms).toBe(BOOSTED_PLATFORMS);
-    // The per-video total is the per-platform price times every platform.
-    expect(credits.perBoostedVideo).toBe(
-      credits.perBoostedPlatform * BOOSTED_PLATFORMS,
-    );
-    expect(text).toContain(`${formatCredits(credits.perBoostedVideo)} credits a video`);
-    // …and the recommender prices the same month against the same count.
-    expect(recommendPlan(needs, FLOW_DEFAULTS).platforms).toBe(
-      BOOSTED_PLATFORMS,
-    );
-  });
   it("withholds the HOURS CLAIM when the answers describe an impossible day", () => {
     // 50 videos a day at 45 minutes each is a 37.5-hour day. The money is
     // still computed and shown; only the claim about their hours is withheld,
@@ -1145,7 +1134,7 @@ describe("the reveal", () => {
   });
   it("tracks a changed answer through to the reveal", () => {
     const { container } = render(<EarningsFlow />);
-    fireEvent.click(within(container).getByText("10"));
+    fireEvent.click(within(activeScreen(container)).getByText("10"));
     advanceToReveal();
     const doubled = computeEarningsFlow({ ...FLOW_DEFAULTS, videosPerDay: 10 });
     expect(container.textContent).toContain(formatMoney(doubled.monthlyBasePay));
@@ -1155,7 +1144,7 @@ describe("the reveal", () => {
   it("starts over back at screen 1 on the defaults, and calls onReset", () => {
     const onReset = vi.fn();
     const { container } = render(<EarningsFlow onReset={onReset} />);
-    fireEvent.click(within(container).getByText("10"));
+    fireEvent.click(within(activeScreen(container)).getByText("10"));
     advanceToReveal();
     fireEvent.click(screen.getByRole("button", { name: /Start over/i }));
     expect(onReset).toHaveBeenCalledOnce();
@@ -1174,7 +1163,7 @@ describe("the state contract with the page, and the one store", () => {
   it("hands the completed answers up, so the cards never reach into the flow", () => {
     const onComplete = vi.fn();
     const { container } = render(<EarningsFlow onComplete={onComplete} />);
-    fireEvent.click(within(container).getByText("10"));
+    fireEvent.click(within(activeScreen(container)).getByText("10"));
     advanceToReveal();
     expect(onComplete).toHaveBeenCalledOnce();
     expect(onComplete.mock.calls[0][0].videosPerDay).toBe(10);
@@ -1335,7 +1324,7 @@ describe("⛳ ROUND THREE: THE DEALS STORY AND THE EDIT LEG'S OWN LABEL", () => 
      * is THEIRS — their videos a day over their own deal count — and the four
      * columns are the same four the videos graphic already draws.
      */
-    const needs: PlanNeeds = { posted: 150, edited: 75, boosted: 0, deals: 2 };
+    const needs: PlanNeeds = { posted: 150, edited: 75, deals: 2 };
     const { container } = toJump(needs);
     const rec = recommendPlan(needs, FLOW_DEFAULTS);
     const graphic = container.querySelector("[data-flow-deals]");
@@ -1343,13 +1332,15 @@ describe("⛳ ROUND THREE: THE DEALS STORY AND THE EDIT LEG'S OWN LABEL", () => 
     const figure = (key: string) =>
       container.querySelector(`[data-deal-column="${key}"] p`)!.textContent;
     expect(figure("today")).toBe(String(rec.needs.deals));
-    for (const tier of ["lite", "pro", "max"] as const) {
+    for (const tier of ["pro", "max"] as const) {
       expect(figure(tier), tier).toBe(String(rec.dealsPossible[tier]));
     }
+    // ⬅️ 2026-10-21: Lite is off sale and is not drawn.
+    expect(container.querySelector('[data-deal-column="lite"]')).toBeNull();
   });
 
   it("⛳ ASKS FOR THE DEAL COUNT rather than dividing by zero", () => {
-    const { container } = toJump({ posted: 150, edited: 75, boosted: 0, deals: 0 });
+    const { container } = toJump({ posted: 150, edited: 75, deals: 0 });
     expect(container.querySelector("[data-flow-deals]")).toBeNull();
     expect(
       screen.getByText(/Tell us your deals to see how many more/i),
@@ -1364,7 +1355,7 @@ describe("⛳ ROUND THREE: THE DEALS STORY AND THE EDIT LEG'S OWN LABEL", () => 
      * OF. ⛔ THE GEOMETRY IS UNCHANGED — the two halves still sum to
      * `minutesPerVideoOnPlan` — this is the sentence that makes it readable.
      */
-    const needs: PlanNeeds = { posted: 150, edited: 150, boosted: 0, deals: 2 };
+    const needs: PlanNeeds = { posted: 150, edited: 150, deals: 2 };
     const { container } = toJump(needs);
     const rec = recommendPlan(needs, FLOW_DEFAULTS);
     const day = computePlanVideoDay(
@@ -1387,10 +1378,16 @@ describe("⛳ ROUND THREE: THE DEALS STORY AND THE EDIT LEG'S OWN LABEL", () => 
      * looking at when he asked *"why is editing not covered and chekced off
      * when max campaign allwos auto editing"*. The bar answers it in place.
      */
-    const { container } = toJump({ posted: 150, edited: 0, boosted: 0, deals: 2 });
+    // SPEC CHANGE (owner 2026-10-20, "dont have ui repeating same info
+    // multiple times"): "none asked" lives on the ask mark ("0 asked"), so the
+    // sentence keeps only what the mark cannot say. Still never silence.
+    const { container } = toJump({ posted: 150, edited: 0, deals: 2 });
     const label = container.querySelector("[data-flow-edited-label]");
-    expect(label?.textContent).toContain("You asked for no editing");
+    expect(label?.textContent).toMatch(/edits for you whenever you want it\./);
     expect(label?.textContent).not.toMatch(/0 of 0/);
+    expect(
+      container.querySelector('[data-flow-planmark="ask"]')?.textContent,
+    ).toBe("0 asked");
   });
 });
 
@@ -1410,7 +1407,7 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
   }
 
   it("names a tier, and it is the one the pure function picks", () => {
-    const needs: PlanNeeds = { posted: 150, edited: 60, boosted: 30, deals: 4 };
+    const needs: PlanNeeds = { posted: 150, edited: 60, deals: 4 };
     const { container } = runWith(needs);
     const expected = recommendPlan(needs, FLOW_DEFAULTS);
     const block = container.querySelector("[data-flow-recommendation]");
@@ -1418,39 +1415,6 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
     expect(
       container.querySelector("[data-flow-pick]")?.textContent?.toLowerCase(),
     ).toContain(expected.recommended);
-  });
-
-  it("compares a VA month to the subscription, with checks on Ripple", () => {
-    // Owner, 2026-09-18: $2 / post / platform vs $2 all 4, and safer
-    // than VA / API (VPN drop = shadowban). Decide ends on this beat.
-    // VA price is videos/day × 30 × 4 platforms × $2 — their input, not a
-    // stored posted slider.
-    const needs: PlanNeeds = { posted: 150, edited: 60, boosted: 30, deals: 4 };
-    const { container } = runWith(needs);
-    const table = container.querySelector("[data-flow-va-compare]");
-    expect(table).not.toBeNull();
-    const text = table?.textContent ?? "";
-    expect(text).toContain("$2 / platform");
-    expect(text).toContain("$2 all 4");
-    expect(text).toContain("$1,200");
-    expect(text).toContain("Shadowban");
-    expect(text).toContain("Safe");
-    expect(container.querySelectorAll("[data-flow-va-row]")).toHaveLength(3);
-    expect(table?.querySelectorAll("svg").length).toBeGreaterThanOrEqual(3);
-  });
-
-  it("loads the VA price from videos a day × 30, not a stale posted count", () => {
-    const needs: PlanNeeds = { posted: 60, edited: 60, boosted: 30, deals: 2 };
-    const { container } = render(
-      <EarningsFlow
-        initialNeeds={needs}
-        initialAnswers={{ ...FLOW_DEFAULTS, videosPerDay: 10 }}
-      />,
-    );
-    advanceToPlanBeat();
-    expect(
-      container.querySelector('[data-flow-va-hero="other"]')?.textContent,
-    ).toBe("$2,400");
   });
 
   it("SHOWS THE WORKING, on the CARDS beat where the three cards are", () => {
@@ -1464,7 +1428,7 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
      * the chips and the table are the introduction to the three cards
      * immediately below them, which is what they were always describing.
      */
-    const needs: PlanNeeds = { posted: 150, edited: 60, boosted: 30, deals: 4 };
+    const needs: PlanNeeds = { posted: 150, edited: 60, deals: 4 };
     const { container } = runToCards(needs);
     const rec = recommendPlan(needs, FLOW_DEFAULTS);
     const text = container.textContent ?? "";
@@ -1490,11 +1454,12 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
      * than lost: beat one's hero is that same day, in the largest type on the
      * chapter, two screens earlier.
      */
+    // ⬅️ FOUR SINCE 2026-10-21: the boosted figure went with boosted posting.
     const figures = container.querySelectorAll("[data-answer-figure]");
-    expect(figures).toHaveLength(5);
+    expect(figures).toHaveLength(4);
     expect(
       [...figures].map((f) => f.getAttribute("data-answer-figure")),
-    ).toEqual(["posts", "edited", "boosted", "deals", "credits"]);
+    ).toEqual(["posts", "edited", "deals", "credits"]);
     // Every value is the visitor's own answer, echoed back as a bare number.
     const figure = (key: string) =>
       container.querySelector(`[data-answer-figure="${key}"]`)!.textContent!;
@@ -1503,7 +1468,6 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
     // answers through `String`. Five figures in one row are one number format.
     expect(figure("posts")).toContain(rec.needs.posted.toLocaleString("en-US"));
     expect(figure("edited")).toContain(rec.needs.edited.toLocaleString("en-US"));
-    expect(figure("boosted")).toContain(rec.needs.boosted.toLocaleString("en-US"));
     expect(figure("deals")).toContain(rec.needs.deals.toLocaleString("en-US"));
     expect(figure("credits")).toContain(formatCredits(pick.creditsNeeded));
     /*
@@ -1523,7 +1487,7 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
      * 2026-09-04: *"all this is too wordy it needs to be expressed with
      * graphics and ui better"*. The pack is drawn where the shortfall is now.
      */
-    const needs: PlanNeeds = { posted: 300, edited: 300, boosted: 120, deals: 3 };
+    const needs: PlanNeeds = { posted: 300, edited: 300, deals: 3 };
     const rec = recommendPlan(needs, FLOW_DEFAULTS);
     expect(rec.shortfall).toBeGreaterThan(0);
     const { container } = runWith(needs);
@@ -1552,7 +1516,7 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
      * boosted explainer collapses to one line and the credit bar to one
      * sentence. Both are asserted elsewhere in this file.
      */
-    const { container } = runWith({ posted: 0, edited: 0, boosted: 0, deals: 0 });
+    const { container } = runWith({ posted: 0, edited: 0, deals: 0 });
     expect(container.querySelector("[data-flow-recommendation]")).not.toBeNull();
     expect(container.querySelector("[data-flow-pick]")?.textContent).toBeTruthy();
   });
@@ -1576,70 +1540,34 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
     expect(container.querySelector("[data-flow-jump]")).toBeNull();
   });
 
-  it("⛳ EXPLAINS A BOOSTED DEAL AND WHAT CREDITS BUY, as graphics carrying their numbers", () => {
+  it("⛳ EXPLAINS WHAT CREDITS BUY — editing, and nothing else", () => {
     /*
-     * Owner, 2026-09-04, on the sentence this first replaced ("Boosted deals
-     * are worked out from the share of your videos you want boosted, and each
-     * boosted post is priced across 3 platforms"): *"This doesn't make sense
-     * and doesn't mean anything to a UGC creator. You have to explain stuff
-     * like boosted campaigns: what they mean, how many credits it costs per
-     * video, how many videos they could get out with the amount of credits,
-     * etc."*
-     *
-     * ⬅️ AND THEN, ON THE SIX LINES THAT ANSWERED IT: *"all this is too wordy
-     * it needs to be expressed with graphics and ui better"*. So the same six
-     * facts are a diagram and a bar. Every one of them is asserted here, on
-     * the RENDERED text, priced through the ledger.
+     * ⬅️ REWRITTEN 2026-10-21. Owner: *"disable the credits system except for
+     * editing"*. The boosted diagram, the boosted tile and the boosted bar
+     * segment are gone; credits pay for edits and the bar says so.
      */
-    const needs: PlanNeeds = { posted: 150, edited: 10, boosted: 15, deals: 2 };
+    const needs: PlanNeeds = { posted: 150, edited: 10, deals: 2 };
     const { container } = runWith(needs);
     const rec = recommendPlan(needs, FLOW_DEFAULTS);
     const credits = creditBreakdown(rec.recommended === "max" ? "MAX" : "PRO");
-    const boosted = container.querySelector("[data-flow-boosted]")!.textContent!;
 
-    // ⛔ THE OLD SENTENCE IS GONE FROM THE DOM, not merely moved.
-    expect(container.textContent).not.toMatch(/worked out from the share/i);
-    // What it is, on how many platforms — one line, then the diagram.
-    expect(boosted).toContain(`${rec.platforms} platforms`);
-    expect(
-      container.querySelector("[data-flow-boosted-diagram]"),
-    ).not.toBeNull();
-    // What it costs, per platform AND per video, priced through the ledger.
-    expect(boosted).toContain(
-      `${formatCredits(credits.perBoostedPlatform)} credits`,
-    );
-    expect(boosted).toContain(
-      `${formatCredits(credits.perBoostedVideo)} credits a video`,
-    );
+    expect(container.querySelector("[data-flow-boosted]")).toBeNull();
+    expect(container.querySelector("[data-flow-boosted-diagram]")).toBeNull();
+    expect(container.textContent).not.toMatch(/boost/i);
 
-    // The two unit-price tiles.
     const spend = container.querySelector("[data-flow-credit-spend]")!;
+    expect(spend.querySelectorAll("[data-credit-tile]")).toHaveLength(1);
     expect(spend.querySelector('[data-credit-tile="edit"]')?.textContent)
       .toContain(`${formatCredits(credits.perEdit)} credits a video`);
-    expect(spend.querySelector('[data-credit-tile="boost"]')?.textContent)
-      .toContain(`${formatCredits(credits.perBoostedPlatform)} credits a platform`);
-
-    // …and THEIR month, split across the bar: what they asked for, and what is
-    // left, said in what it still buys.
     expect(spend.querySelector('[data-credit-segment="edits"]')?.textContent)
       .toContain(String(needs.edited));
-    expect(spend.querySelector('[data-credit-segment="boosted"]')?.textContent)
-      .toContain(String(needs.boosted));
-    const left =
-      credits.credits - needs.edited * credits.perEdit - rec.boostedCredits;
+    const left = credits.credits - needs.edited * credits.perEdit;
     expect(left).toBeGreaterThan(0);
     expect(spend.querySelector('[data-credit-segment="left"]')?.textContent)
       .toContain(String(Math.floor(left / credits.perEdit)));
-
-    // The pack ladder the owner asked for keeps its sentence: it has no number
-    // to draw (a pack's price lives in Stripe, not in this repo).
-    expect(container.textContent).toMatch(
-      /cheaper per credit the bigger the pack/i,
-    );
-    // And that the ordinary rail is free, as ONE line with a check.
-    expect(container.textContent).toMatch(/Normal posting is free/i);
-    expect(container.textContent).toContain(String(credits.freePostsPerDay));
+    expect(container.textContent).toMatch(/cheaper per credit the bigger the pack/i);
   });
+
   it("⛳ ONE NUMBER FOR WHAT THEIR MONTH USES, THE SAME ON BOTH BEATS", () => {
     /*
      * The plan beat draws their month as a credit bar; the cards beat prints
@@ -1648,7 +1576,7 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
      * charge at all — so the picture and the number could disagree about the
      * same month. `TierFit` carries the split now and both beats read it.
      */
-    const needs: PlanNeeds = { posted: 300, edited: 200, boosted: 90, deals: 4 };
+    const needs: PlanNeeds = { posted: 300, edited: 200, deals: 4 };
     const rec = recommendPlan(needs, FLOW_DEFAULTS);
     const pick = rec.tiers.find((row) => row.tier === rec.recommended)!;
     const { container } = runWith(needs);
@@ -1665,51 +1593,23 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
     expect(
       container.querySelector('[data-answer-figure="credits"]')?.textContent,
     ).toContain(formatCredits(pick.creditsNeeded));
-    // ⛔ THE SPLIT SUMS TO IT. A bar drawn from parts that do not add up to
-    // the printed figure is the defect in a different costume.
-    expect(
-      pick.creditsForEdits + pick.creditsForBoosted + pick.creditsForDeals,
-    ).toBe(pick.creditsNeeded);
+    // ⛔ AND IT IS THE EDITS, because editing is all credits pay for.
+    expect(pick.creditsNeeded).toBe(
+      rec.needs.edited * creditBreakdown(rec.recommended === "max" ? "MAX" : "PRO").perEdit,
+    );
   });
 
-  it("⛳ explains a boosted deal only when it is IN their month", () => {
-    /*
-     * Owner, 2026-09-04: *"dont overwhelm them, it should be easy to
-     * understand and intuitive"*. A visitor who answered "no boosted deals"
-     * was shown the whole diagram — six nodes, four brand marks, four credit
-     * badges and a total pill — explaining, in detail, a thing that is not in
-     * their month. It is one line with the `i` now, and the tooltip still
-     * holds the rest.
-     */
-    const none: PlanNeeds = { posted: 150, edited: 75, boosted: 0, deals: 2 };
-    const off = runWith(none);
-    expect(
-      off.container.querySelector("[data-flow-boosted-diagram]"),
-    ).toBeNull();
-    const line = off.container.querySelector("[data-flow-boosted]")!.textContent!;
-    // The one line still says what it is, what it costs, and that they said no.
-    expect(line).toContain(`${recommendPlan(none, FLOW_DEFAULTS).platforms} platforms`);
-    expect(line).toContain(
-      `${formatCredits(creditBreakdown("PRO").perBoostedVideo)} credits a video`,
-    );
-    expect(line).toMatch(/asked for none/i);
-    // ⛔ The `i` is NOT dropped with the diagram — it is what holds the rest.
-    expect(
-      off.container.querySelector(
-        '[data-flow-boosted] [data-testid="boosted-tip-trigger"]',
-      ),
-    ).not.toBeNull();
-    off.unmount();
-
-    // …and a month that DOES boost keeps the diagram, plus its own figure.
-    const some: PlanNeeds = { posted: 1500, edited: 750, boosted: 60, deals: 1 };
-    const on = runWith(some);
-    const rec = recommendPlan(some, FLOW_DEFAULTS);
-    expect(on.container.querySelector("[data-flow-boosted-diagram]")).not.toBeNull();
-    const yours = on.container.querySelector("[data-flow-boosted-yours]")!.textContent!;
-    expect(yours).toContain(String(some.boosted));
-    expect(yours).toContain(formatCredits(rec.boostedCredits));
-    expect(rec.boostedCredits).toBeGreaterThan(0);
+  it("⛳ shows no boosted explainer, whatever the month", () => {
+    for (const needs of [
+      { posted: 150, edited: 75, deals: 2 },
+      { posted: 1500, edited: 750, deals: 1 },
+    ] satisfies PlanNeeds[]) {
+      const r = runWith(needs);
+      expect(r.container.querySelector("[data-flow-boosted]")).toBeNull();
+      expect(r.container.querySelector('[data-testid="boosted-tip-trigger"]')).toBeNull();
+      expect(r.container.textContent).not.toMatch(/boost|warm/i);
+      r.unmount();
+    }
   });
 
   it("⛳ a month that spends no credits gets ONE LINE, not a full bar", () => {
@@ -1723,7 +1623,7 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
      * past the tier's included count also spends, and a condition written on
      * `edited === 0 && boosted === 0` would have missed it.
      */
-    const needs: PlanNeeds = { posted: 150, edited: 0, boosted: 0, deals: 1 };
+    const needs: PlanNeeds = { posted: 150, edited: 0, deals: 1 };
     const rec = recommendPlan(needs, FLOW_DEFAULTS);
     expect(rec.tiers.find((r) => r.tier === rec.recommended)!.creditsNeeded).toBe(0);
     const { container } = runWith(needs);
@@ -1736,7 +1636,7 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
   });
 
   it("names the PRICE of the tier it recommends, and only that tier's", () => {
-    const needs: PlanNeeds = { posted: 150, edited: 10, boosted: 15, deals: 2 };
+    const needs: PlanNeeds = { posted: 150, edited: 10, deals: 2 };
     const { container } = runWith(needs);
     const rec = recommendPlan(needs, FLOW_DEFAULTS);
     expect(container.querySelector("[data-flow-price]")?.textContent).toBe(
@@ -1763,7 +1663,7 @@ describe("the store carries BOTH halves, and the parent is handed both", () => {
   });
 
   it("writes the plan answers alongside the earnings ones on completion", () => {
-    const needs: PlanNeeds = { posted: 90, edited: 30, boosted: 0, deals: 2 };
+    const needs: PlanNeeds = { posted: 90, edited: 30, deals: 2 };
     render(<EarningsFlow initialNeeds={needs} />);
     expect(window.localStorage.getItem(ANSWERS_KEY)).toBeNull();
     advanceToReveal();
@@ -1774,14 +1674,14 @@ describe("the store carries BOTH halves, and the parent is handed both", () => {
 
   it("hands the parent both halves, so the cards never reach into the flow", () => {
     const onComplete = vi.fn();
-    const needs: PlanNeeds = { posted: 90, edited: 30, boosted: 0, deals: 2 };
+    const needs: PlanNeeds = { posted: 90, edited: 30, deals: 2 };
     render(<EarningsFlow initialNeeds={needs} onComplete={onComplete} />);
     advanceToReveal();
     expect(onComplete).toHaveBeenCalledWith(FLOW_DEFAULTS, derived(needs));
   });
 
   it("a RELOAD re-derives the same recommendation", () => {
-    const needs: PlanNeeds = { posted: 210, edited: 90, boosted: 45, deals: 4 };
+    const needs: PlanNeeds = { posted: 210, edited: 90, deals: 4 };
     render(<EarningsFlow initialNeeds={needs} />);
     advanceToReveal();
     // The reload: nothing in the module caches, so a fresh read IS the reload.
@@ -2152,7 +2052,7 @@ describe("⛳ THE FIND-IDEAS LEG IS A SHARE, AND THE BAR SAYS WHOSE HALF IS WHOS
   });
 
   it("prints the visitor's OWN asked count on the live beat", () => {
-    const needs = { posted: 150, edited: 75, boosted: 0, deals: 1 };
+    const needs = { posted: 150, edited: 75, deals: 1 };
     const { container } = render(<EarningsFlow initialNeeds={needs} />);
     advanceToReveal();
     const rec = recommendPlan(needs, FLOW_DEFAULTS);
@@ -2212,7 +2112,7 @@ describe("⛳ A TICK MEANS TIME TAKEN IFF — AND THE LEG SAYS WHY IT HAS NONE",
         planMinutes={28}
         editRequestedShare={0}
         askedLabel="0 asked"
-        editedLabel="You asked for no editing, so it stays yours."
+        editedLabel="Max edits for you whenever you want it."
       />,
     ).container;
 
@@ -2268,35 +2168,40 @@ describe("⛳ A TICK MEANS TIME TAKEN IFF — AND THE LEG SAYS WHY IT HAS NONE",
      */
     const none = render(
       <EarningsFlow
-        initialNeeds={{ posted: 150, edited: 0, boosted: 0, deals: 2 }}
+        initialNeeds={{ posted: 150, edited: 0, deals: 2 }}
       />,
     );
     advanceToReveal();
     expect(
       none.container.querySelector('[data-flow-planmark="ask"]')?.textContent,
     ).toBe("0 asked");
-    expect(
-      none.container.querySelector("[data-flow-edited-label]")?.textContent,
-    ).toContain("You asked for no editing");
+    // SPEC CHANGE (owner 2026-10-20, "dont have ui repeating same info
+    // multiple times"): the mark is the one home for "none asked", so the
+    // sentence under the bar says only what the mark cannot, and the bar
+    // never says "asked" twice.
+    const sentence = none.container.querySelector("[data-flow-edited-label]")?.textContent ?? "";
+    expect(sentence).toMatch(/edits for you whenever you want it\./);
+    expect(sentence).not.toMatch(/asked/i);
+    expect(none.container.textContent?.match(/asked for no editing/gi) ?? []).toHaveLength(0);
     // ⛔ AND STILL NO TICK: nothing came off, so nothing is claimed.
     expect(editParts(none.container as HTMLElement)).toHaveLength(1);
     none.unmount();
 
     const some = render(
       <EarningsFlow
-        initialNeeds={{ posted: 150, edited: 75, boosted: 0, deals: 2 }}
+        initialNeeds={{ posted: 150, edited: 75, deals: 2 }}
       />,
     );
     advanceToReveal();
     const rec = recommendPlan(
-      { posted: 150, edited: 75, boosted: 0, deals: 2 },
+      { posted: 150, edited: 75, deals: 2 },
       FLOW_DEFAULTS,
     );
     const day = computePlanVideoDay(
       FLOW_DEFAULTS,
       rec.recommended,
       planEditingBudget(
-        { posted: 150, edited: 75, boosted: 0, deals: 2 },
+        { posted: 150, edited: 75, deals: 2 },
         rec.recommended,
       ),
     );

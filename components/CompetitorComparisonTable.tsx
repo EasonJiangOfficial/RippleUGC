@@ -2,6 +2,7 @@
 
 import { Check, X } from "lucide-react";
 import { TRIAL_SHORT_LABEL } from "@/app/trial-copy";
+import { PRICING, formatPrice } from "@/lib/pricing-display";
 
 import { Table, type TableColumn } from "@/components/ui/Table";
 
@@ -9,18 +10,20 @@ const competitors = [
   {
     name: "RippleUGC",
     highlight: true,
-    // Keep pricing in sync with PRICING (lib/pricing-display.ts: Pro $29/mo,
-    // Max $49/mo). Monthly rates, to match the competitor columns' basis. The
-    // ✓ feature rows are all real Ripple capabilities — do not overclaim.
-    startingPrice: "$29/mo",
+    // READ FROM PRICING (lib/pricing-display.ts), never typed: Pro is the
+    // entry tier, Max the top one. Monthly rates, to match the competitor
+    // columns' basis. The ✓ feature rows are all real Ripple capabilities —
+    // do not overclaim. ⬅️ No account warm-up since boosted posting ended
+    // (2026-10-21).
+    startingPrice: `$${formatPrice(PRICING.pro.monthly)}/mo`,
     freePlan: true,
     freePlanDetail: `${TRIAL_SHORT_LABEL} free, no card`,
     ugcVideoFirst: true,
-    accountWarmup: true,
+    accountWarmup: false,
     creatorPayments: true,
     brandDeals: true,
     managedService: true,
-    teamSeats: "From $49/mo",
+    teamSeats: `From $${formatPrice(PRICING.max.monthly)}/mo`,
   },
   {
     name: "Repurpose.io",

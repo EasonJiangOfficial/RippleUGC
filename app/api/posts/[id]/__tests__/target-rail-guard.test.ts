@@ -418,28 +418,7 @@ beforeEach(() => {
 });
 
 describe("PATCH /api/posts/[id] — the target rail guard", () => {
-  it("REFUSES a boosted-stamped finalize onto the creator's own API accounts", async () => {
-    const res = await PATCH(makeReq(finalize(["acct-api"], true)), { params });
-    const body = (await res.json()) as Record<string, unknown>;
 
-    expect(res.status).toBe(400);
-    expect(body.code).toBe(RAIL_MISMATCH_CODE);
-    expect(String(body.error)).toContain("@creator_ig");
-    // ⛳ BEFORE THE MONEY. No charge, and no targets written.
-    expect(chargeCalls.intents).toHaveLength(0);
-    expect(prismaMock.postTarget.createMany).not.toHaveBeenCalled();
-  });
-
-  it("ALLOWS a boosted-stamped finalize onto the partner handles", async () => {
-    prismaMock.postTarget.findMany.mockImplementation(async ({ where }: { where: { status?: unknown; OR?: unknown; igFacebookCrosspost?: null } }) =>
-      where.status || where.OR || where.igFacebookCrosspost === null ? [] : targetStatuses.map((status, i) => ({ id: `target-${i}`, status, connectedAccountId: "acct-partner" })));
-    const res = await PATCH(makeReq(finalize(["acct-partner"], true)), { params });
-    expect(res.status).toBe(200);
-    expect(currentRow.premiumRail).toBe(true);
-    expect(prismaMock.postTarget.createMany).toHaveBeenCalled();
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-    expect(chargeCalls.intents).toHaveLength(0);
-  });
 
   it("ALLOWS the normal rail with API accounts — every post in the product today", async () => {
     const res = await PATCH(
@@ -461,20 +440,4 @@ describe("PATCH /api/posts/[id] — the target rail guard", () => {
     expect(chargeCalls.intents).toHaveLength(0);
   });
 
-  it("REFUSES A MIXED SELECTION WHOLE, and names only the off-rail half", async () => {
-    // ⛔ THE DECISION: refuse, never silently narrow to the on-rail accounts.
-    // A silent drop publishes to fewer places than the creator chose.
-    const res = await PATCH(
-      makeReq(finalize(["acct-partner", "acct-api"], true)),
-      { params },
-    );
-    const body = (await res.json()) as Record<string, unknown>;
-
-    expect(res.status).toBe(400);
-    expect(body.code).toBe(RAIL_MISMATCH_CODE);
-    expect(String(body.error)).toContain("@creator_ig");
-    expect(String(body.error)).not.toContain("@partner_ig");
-    expect(chargeCalls.intents).toHaveLength(0);
-    expect(prismaMock.postTarget.createMany).not.toHaveBeenCalled();
-  });
 });

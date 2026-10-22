@@ -45,11 +45,10 @@
  * translates.
  */
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
-import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
+import { TRIAL_GRANT_EDITS } from "@/lib/credits/trial-grant";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
-import { PLAN_CARD_LINES, type SoldTier } from "@/lib/pricing-display";
 import type { Translator, Vars } from "@/lib/i18n/catalogue";
 
 export const landingPricing = {
@@ -82,28 +81,12 @@ export const landingPricing = {
   // ⬅️ WAS "hours of work &mdash; {n} min a video". No em dashes in UI copy.
   "flow.earn.footnote": "for {hours} hours of work: {minutes} min a video",
 
-  // The four AUTOMATED_CAPABILITIES labels. They live in
-  // lib/landing/earnings-flow.ts (which this file does not own and must not
-  // edit), so they are keyed by the LEG the capability removes — `warmup` for
-  // the one whose leg is null.
+  // The AUTOMATED_CAPABILITIES labels (lib/landing/earnings-flow.ts), keyed by
+  // the LEG the capability removes.
   "flow.capability.edit": "Auto-editing",
   "flow.capability.post": "Auto-posting",
-  "flow.capability.warmup": "Auto-warm-up",
   "flow.capability.ideate": "Ideation",
   "flow.capability.saved": "−{minutes} min",
-  // ⬅️ WAS `flow.capability.included` ("included"), which said nothing. Owner,
-  // 2026-09-01: *"warmup is like 10 mins per account that itd usually take"*.
-  // The figure comes from `WARMUP_MINUTES_PER_ACCOUNT`, so the arithmetic
-  // stays honest if the input changes. ⚠️ THE UNIT IS AN ACCOUNT, NOT A VIDEO,
-  // and it says so: the other three chips are per video.
-  "flow.capability.warmupSaved": "−{minutes} min / account",
-
-  // ⬅️ WAS "Filming stays yours &mdash; {n} minutes a video." Colon reads best.
-  // ⬅️ 2026-09-01: the second sentence used to read "Auto-warm-up saves you no
-  // time because nobody was doing it by hand". The owner supplied a figure and
-  // that sentence is now false. `{warmup}` is `WARMUP_MINUTES_PER_ACCOUNT`.
-  "flow.filming":
-    "Filming stays yours: {minutes} minutes a video. Warming an account up by hand is about {warmup} minutes; Ripple does it, so that time is never yours to spend.",
 
   "flow.stat.hoursBack": "hours back / month",
   "flow.stat.moreVideos": "more videos you could make",
@@ -150,10 +133,10 @@ export const landingPricing = {
   "flow.graphic.filmStays": "stays yours",
 
   // ── The plan chapter, and the recommendation it feeds ───────────────────
-  // Owner: *"I want questions asking about how many videos these creators want
-  // edited for them and also posted and automatically warmed up for them. And
-  // then based on all this information on the form, obviously choose, suggest,
-  // recommend a plan for them."*
+  // Owner: *"based on all this information on the form, obviously choose,
+  // suggest, recommend a plan for them."* Two questions: videos edited a month,
+  // and UGC deals. ⬅️ The boosted question went with boosted posting
+  // (2026-10-21).
   //
   // ⛔ NOT ONE OF THESE NAMES A PRICE, A PLAN OR A CREDIT before the reveal.
   // The four question/hint pairs run BEFORE the result, and the rule that the
@@ -161,10 +144,8 @@ export const landingPricing = {
   // above. Everything under `flow.plan.` is REVEAL copy.
   "flow.question.plan": "What do you want Ripple to do for you?",
   // ⬅️ `flow.question.posted` AND `flow.hint.posted` DELETED 2026-09-04.
-  // Owner, on the two needs questions: *"why are there 2 steps with this when
-  // it's suppoesd to be just 1, boosting postina and warmup come hand and
-  // hand"*, and, reading his own result: *"initially in the form I said I can
-  // make 10 but its saying 5 without ripple? this is a bug"*.
+  // Owner, reading his own result: *"initially in the form I said I can make
+  // 10 but its saying 5 without ripple? this is a bug"*.
   // The screen asked the volume a SECOND time and opened on the DEFAULT day,
   // so a visitor who answered ten and left it alone had a form that believed
   // five. `posted` is derived from the volume answer now (`derivePosted`,
@@ -174,14 +155,6 @@ export const landingPricing = {
   "flow.question.edited":
     "How many videos a month do you want edited for you?",
   "flow.hint.edited": "Cuts, captions, sound, export. Handed over, not done by you.",
-  // ⛳ THE ONE BOOSTED QUESTION, AND IT IS THE WHOLE OF THE OWNER'S *"boosting
-  // postina and warmup come hand and hand"*. Warm-up and posting are one
-  // product (lib/plan/boosted-campaigns.ts: the partner warms the accounts and
-  // posts by hand), so they are one question, and the hint is what says it.
-  "flow.question.boosted":
-    "How many videos a month do you want warmed up and posted for you?",
-  "flow.hint.boosted":
-    "Our team warms your accounts on real phones, then posts for you.",
   "flow.question.deals": "How many UGC deals do you run at once?",
   "flow.hint.deals": "Brands you are under contract with right now.",
   "flow.field.videos.suffix": "videos a month",
@@ -249,17 +222,12 @@ export const landingPricing = {
     "You asked for no editing, so Pro and Max give you back the same time.",
   "flow.plan.whyMax":
     "You would be posting more than the {proPosts} a day Pro allows, so it is Max.",
-  // ⛳ THE OTHER TWO REASONS PRO CAN LOSE (2026-09-04). Owner: *"why is pro and
-  // max the same"* and *"is there a piece of information you dont have thats
-  // making max and pro posting the same"*. There were two, and both are hard
-  // facts in the limits tables rather than judgements: the DEAL CAP
-  // (`PLAN_LIMITS.pro.campaigns`, a refusal) and the BOOSTED DEAL SLOTS
-  // (`INCLUDED_BOOSTED_CAMPAIGNS`, a monthly bill out of the same credits that
-  // were going to buy the editing). Only one of the three ever renders.
+  // ⛳ THE DEAL CAP AS A REASON PRO CAN LOSE (2026-09-04). Owner: *"why is pro
+  // and max the same"*. A hard fact in the limits table
+  // (`PLAN_LIMITS.pro.campaigns`, a refusal), never a judgement. Only one
+  // reason ever renders.
   "flow.plan.whyMaxDeals":
     "You run {deals} UGC deals and Pro stops at {proDeals}, so it is Max.",
-  "flow.plan.whyMaxBoosted":
-    "You run {deals} boosted deals. Max includes {maxIncluded}, Pro includes {proIncluded} and charges {credits} credits a month for each extra, out of the same credits that pay for your editing.",
   // ⛳ AND THE TWO THAT WERE MISSING (2026-09-05). `maxReason` was three
   // reasons and a `null`, and the screen printed `whyMax` — the POSTING cap —
   // for the `null`. Two live paths through `recommendPlan` land there, and on
@@ -276,36 +244,26 @@ export const landingPricing = {
   // DAYS, never from a cap, so neither can claim a ceiling nobody hit.
   "flow.plan.whyMaxCredits":
     "Your month needs {needed} credits and Pro includes {proIncluded}, so it is Max.",
-  "flow.plan.whyMaxEdits":
-    "Pro fits your month, but Max gets you to {maxVideos} videos a day instead of {proVideos}.",
-  // ⛳ THE FIVE ANSWER LABELS, AND THEY ARE LABELS NOW RATHER THAN SENTENCES.
-  //
-  // ⬅️ REPLACES `flow.plan.need{Posts,Edits,Boosted,Deals,Credits}` AND THEIR
-  // THREE ZERO VARIANTS, eight keys, deleted 2026-09-04. They rendered as five
-  // bordered chips reading "You post 150 videos a month, about 5 a day / 75 of
-  // them edited for you by Ripple / No boosted deals needed / UGC deals (brand
-  // campaigns you post for): 2 / About 300 credits a month (credits pay for
-  // editing and boosted deals)" — a paragraph cut into boxes, and at 390 a
-  // wall of five stacked sentences. Owner, 2026-09-04: *"everything should be
-  // understandable to the creator, the graphics and everything, dont overwhelm
-  // them"*.
-  //
-  // They are one figure strip now: the visitor's own number, large, with the
-  // label under it. ⛔ NO PARENTHESES AND NO EXPLANATION IN THE STRIP. What a
-  // boosted deal is, what a UGC deal is and what credits pay for are all
-  // explained on the beat immediately before this one, which the reader has
-  // just come through; saying it again here is the reiteration the owner keeps
-  // cutting. ⛔ AND NO ZERO VARIANTS: a figure strip prints "0" and the label
-  // beside it, which is a fact rather than the arithmetic-shaped English
-  // ("0 of them edited for you") those three keys existed to avoid.
+  // ⛳ RENAMED FROM `whyMaxEdits` AND NO LONGER QUOTES TWO DAYS (2026-10-22,
+  // review UI-1). Both tiers edit without limit in the day model, so the
+  // uplift's only cause is Max's research agent finding more of their ideas.
+  // The old "{maxVideos} videos a day instead of {proVideos}" restated a
+  // second videos-a-day figure right after the jump graphic printed a
+  // different one (owner, 2026-10-20: "dont have ui repeating same info
+  // multiple times"), and the key named editing for a month with none.
+  "flow.plan.whyMaxIdeas":
+    "Pro fits your month, but Max finds more of your video ideas for you, so the same hours make more videos.",
+  // ⛳ THE ANSWER LABELS, AND THEY ARE LABELS NOW RATHER THAN SENTENCES. Owner,
+  // 2026-09-04: *"everything should be understandable to the creator, the
+  // graphics and everything, dont overwhelm them"*. One figure strip: the
+  // visitor's own number, large, with the label under it. ⛔ NO PARENTHESES
+  // AND NO EXPLANATION IN THE STRIP, and no zero variants.
   "flow.plan.fig.posts": "videos a month",
   "flow.plan.fig.edited": "edited for you",
-  "flow.plan.fig.boosted": "boosted",
   "flow.plan.fig.deals": "deals",
   "flow.plan.fig.credits": "credits",
   "flow.plan.col.deals": "Max UGC deals",
   "flow.plan.col.posts": "Posts a day",
-  "flow.plan.col.boosted": "Included boosted deals",
   "flow.plan.col.editing": "Editing done for you",
   "flow.plan.col.credits": "Credits a month",
   // ⛳ WHAT THE TIER'S CREDITS DO TO **THEIR** MONTH, ON THE ROW THAT QUOTES
@@ -336,160 +294,24 @@ export const landingPricing = {
   "flow.plan.none": "Not on this plan",
   "flow.plan.yes": "Included",
   "flow.plan.recommended": "Recommended",
-  // 2026-09-03, owner: *"for boosted deals you can say that but there should
-  // be an informational icon next to it that, when you hover over it, explains
-  // what a boosted deal is."* The model is lib/plan/boosted-campaigns.ts; the
-  // editing sentence names the plans that include it so Lite is not promised
-  // something it does not have.
-  "flow.plan.boostedTipLabel": "What is a boosted deal?",
-  // ⚠️ TWO SENTENCES, AND THE SECOND IS THERE TO STOP A MISREADING. The owner
-  // himself framed a boosted deal as *"auto posting, auto warm-up, and auto
-  // editing, right?"* — and the model says otherwise: a boost is the partner's
-  // warm-up + posting (lib/plan/boosted-campaigns.ts); editing is a PLAN
-  // entitlement (owner, 2026-08-27: *"its restricted to plan tier"*). So the
-  // tip names what a boost IS and then says where editing actually comes from.
-  "flow.plan.boostedTip":
-    "A boosted deal is a UGC deal Ripple runs for you: our team warms up your accounts on real phones and posts your videos, so you only film. Editing is separate: it comes with Pro and Max, not with a boost.",
-  // ── The credits `i` (owner, 2026-09-04) ────────────────────────────────
-  // *"next to the credits have an i that breaks down how many videos those
-  // credits will get you in terms of videos fully edited and posted to 3
-  // platforms and warmed up and only warmup and posting to 3 platforms, also
-  // mention how you can buy more credits at a discount"*, *"and how you can
-  // post normally to all platforms without warmup and editing for free up to
-  // posting limit"*, *"and it doesn't cost any credits"*.
-  //
-  // ⚠️ EVERY {token} IS PRICED THROUGH THE LEDGER'S RATE TABLE by
-  // lib/pricing/credit-breakdown.ts. `{platforms}` is `DEFAULT_PLATFORM_COUNT`
-  // (3) rather than a typed digit, so the sentence moves with the quote.
-  //
-  // ⛔ NO PERCENT IN THE PACKS LINE, AND THAT IS DELIBERATE. Pack PRICES live
-  // in Stripe (lib/stripe/pack-prices.ts) behind an authenticated route, so an
-  // anonymous landing visitor has no number to be shown. The ladder is stated
-  // by its shape; inventing "up to 20% off" here would advertise a saving the
-  // checkout has never agreed to.
-  // ⛳ 2026-09-04, AND IT IS A LIST NOW, NOT THREE PARAGRAPHS. Owner, holding
-  // the old tip: *"The informational icon and the paragraph that says how much
-  // the credits cover should not be a long-ass paragraph. It should just be a
-  // listing: How many videos are covered with editing and warm-up posting
-  // across three platforms; Warm-up posting without editing included. It
-  // should be a lot less wordy, literally just two or three lines with the
-  // information that makes sense."*
-  //
-  // So: three lines, each one fact, no sentence longer than it has to be. Each
-  // is its own key because they are three separate facts a translator must be
-  // free to phrase independently.
-  //
-  // ⬅️ WHAT WENT: `flow.plan.creditsTip.videos` (the two-clause paragraph,
-  // split into `.full` and `.boostOnly`) and `flow.plan.creditsTip.packs` (the
-  // discount ladder). The packs sentence is NOT lost — it moved WORD FOR WORD
-  // to `flow.plan.credits.packs` on the plan beat, where there is room for it,
-  // so the owner's earlier ruling (*"also mention how you can buy more credits
-  // at a discount"*) still renders. A tooltip that has to say three things
-  // cannot also be two or three short lines.
+  // ── The credits `i` (owner, 2026-09-04: *"next to the credits have an i
+  // that breaks down how many videos those credits will get you"*). Credits
+  // pay for editing only (owner, 2026-10-21), so it is one line: how many
+  // videos the month's credits edit, priced through lib/pricing/credit-breakdown.ts.
   "flow.plan.creditsTipLabel": "What your credits buy",
-  "flow.plan.creditsTip.full":
-    "{full} videos edited, warmed up and posted to {platforms} platforms",
-  "flow.plan.creditsTip.boostOnly":
-    "{boostOnly} videos warmed up and posted, no editing",
-  "flow.plan.creditsTip.free": "Normal posting is free, up to {posts} a day",
+  "flow.plan.creditsTip.edits": "{edits} videos edited for you",
   // Read out beside a tick or a cross. Colour is never the only signal, so
   // both glyphs carry one of these as their accessible name.
   "flow.plan.fits": "Covers your month",
   "flow.plan.doesNotFit": "Does not cover your month",
-  // ⬅️ `flow.plan.topUp` DELETED 2026-09-04 ("You are {short} credits short.
-  // The {pack} top-up adds {credits} and covers it."). ⛔ NOT the fact — the
-  // SENTENCE. The pack is drawn as a pill on the end of the credit-spend bar
-  // now, labelled `flow.plan.bar.topUp`, which is the same information where
-  // the shortfall actually is. A pack's price still lives in Stripe and
-  // nowhere else (lib/credits/packs.ts), so neither spelling quotes a dollar.
-  // ⬅️ `flow.plan.assumption` DELETED 2026-09-04. It read "Boosted deals are
-  // worked out from the share of your videos you want boosted, and each
-  // boosted post is priced across {platforms} platforms." Owner, verbatim:
-  // *"This doesn't make sense and doesn't mean anything to a UGC creator. You
-  // have to explain stuff like boosted campaigns: what they mean, how many
-  // credits it costs per video, how many videos they could get out with the
-  // amount of credits, etc."* It described our ARITHMETIC to somebody who has
-  // never heard the words. The six lines below are what replaced it, and every
-  // one of them answers a question he actually asked.
-  //
-  // ⚠️ LINES, NOT PROSE. The same shape the credits `i` was cut down to: one
-  // fact a line, in the order a stranger needs them — what it is, what it
-  // costs, what your month buys, what YOU asked for, what is free, how to get
-  // more.
-  "flow.plan.boostedHeading": "What a boosted deal is",
-  // ⛳ CUT TO ONE LINE (2026-09-04). It was three sentences; the diagram under
-  // it now shows the phones, the {platforms} marks and the price, so the copy
-  // only has to say the thing a picture cannot: that these are REAL phones and
-  // that Ripple, not the creator, is doing it.
-  "flow.plan.boosted.what":
-    "Our team warms up real phones and posts your video on {platforms} platforms at once.",
-  // ⛳ THE SAME EXPLAINER FOR SOMEBODY WHO ASKED FOR NONE OF IT (2026-09-04).
-  //
-  // Owner: *"dont overwhelm them, it should be easy to understand and
-  // intuitive"*. A visitor who answered "no boosted deals" was still shown the
-  // full diagram — their video, Ripple's phones, four platform marks, four
-  // credit badges and a per-video total — a picture explaining, in detail, a
-  // thing that is not in their month. So when they asked for none, the whole
-  // block is this ONE line. The `i` stays on the heading and the tooltip still
-  // holds what a boosted deal is, for the reader who wants it.
-  "flow.plan.boosted.notYours":
-    "Our phones warm up and post your video on {platforms} platforms, {credits} credits a video. You asked for none for now.",
-  // And when they DID ask: their own number, under the diagram that just
-  // explained what one costs. Both figures are derived — `needs.boosted` is
-  // their answer, `{credits}` is `recommendPlan(...).boostedCredits`, priced
-  // through the same table the ledger charges.
-  "flow.plan.boosted.yours": "{boosted} boosted a month, {credits} credits",
-  // ⬅️ `.cost`, `.budget`, `.yours`, `.yoursNone` AND `.free` DELETED
-  // 2026-09-04, ONE PASS AFTER THEY LANDED. Owner, reading the six-line block
-  // they made: *"all this is too wordy it needs to be expressed with graphics
-  // and ui better"* and *"and more"*. Every fact in them survives, drawn
-  // instead of written:
-  //   .cost              → the coin badge under each platform mark and the
-  //                        total pill at the end of `BoostedDiagram`
-  //   .budget / .yours   → `CreditSpend`'s bar of THEIR month, segment by
-  //                        segment, with the leftover said in what it buys
-  //   .yoursNone         → a segment they asked for none of is simply ABSENT
-  //   .free              → `flow.plan.freePosting`, one line with a check
-  // ── The boosted diagram's labels. Nouns, because they name a thing in a
-  // picture rather than making a claim about it.
-  // i18n note: the three platform names are BRAND names and are translated
-  // nowhere — they are the same word on the dashboard, in the Stripe receipt
-  // and in every locale — but they are catalogue keys anyway so the diagram
-  // never carries a bare string literal into a copy-bearing attribute.
-  "flow.plan.diagram.video": "Your video",
-  "flow.plan.diagram.phones": "Ripple's phones",
-  "flow.plan.diagram.instagram": "Instagram",
-  "flow.plan.diagram.tiktok": "TikTok",
-  "flow.plan.diagram.youtube": "YouTube",
-  // ⛳ FACEBOOK, ADDED 2026-09-04. Owner, on a diagram that drew three marks:
-  // *"have facebook on there an include it in calculations"*. It is the fourth
-  // platform every plan card already lists, and the credit figures beside the
-  // marks moved with it — see `BOOSTED_PLATFORMS` in
-  // lib/pricing/credit-breakdown.ts, which is the one count all of them read.
-  "flow.plan.diagram.facebook": "Facebook",
-  "flow.plan.diagram.perPlatform": "{credits} credits",
-  "flow.plan.diagram.perVideo": "{credits} credits a video",
   "flow.plan.creditsHeading": "What credits pay for",
-  // ⬅️ `flow.plan.credits.line` DELETED 2026-09-04 ("Two things and nothing
-  // else: an edit is {edit} credits a video, a boosted post is {perPlatform}
-  // credits a platform"). It is the two TILES now — a glyph, a name, a price —
-  // which is the same sentence with the grammar taken out.
+  // The edit price as a TILE: a glyph, a name, a price.
   "flow.plan.tile.edit": "One edit",
   "flow.plan.tile.editCost": "{credits} credits a video",
-  "flow.plan.tile.boost": "One boosted post",
-  "flow.plan.tile.boostCost": "{credits} credits a platform",
   // ── The spend bar's segment labels. Each one is a COUNT and a noun; the bar
   // carries the proportion, so the label must never repeat it.
   "flow.plan.bar.edits": "{count} edits",
-  "flow.plan.bar.boosted": "{count} boosted videos",
-  // ⛳ THE THIRD THING CREDITS PAY FOR, AND THE BAR NEVER DREW IT. A boosted
-  // DEAL past the tier's included count is charged monthly
-  // (`BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`), and it is inside the figure the
-  // cards beat prints — so a month with a 4th boosted deal on PRO drew a bar
-  // that was quietly shorter than the number one beat later. Absent at zero,
-  // like every other segment.
-  "flow.plan.bar.deals": "{count} extra boosted deals",
-  "flow.plan.bar.left": "Left over: {edits} more edits or {boosted} more boosted videos",
+  "flow.plan.bar.left": "Left over: {edits} more edits",
   // ⬅️ REPLACES `flow.plan.topUp` ("Add the {pack} pack ({credits} credits) to
   // cover the {short} you are short"), which was a sentence under the block.
   // The pack is a pill on the END of the bar now, so the label only has to say
@@ -537,18 +359,12 @@ export const landingPricing = {
   "flow.plan.credits.packs":
     "Need more? Credit packs get cheaper per credit the bigger the pack.",
   // ⛳ THE BAR, WHEN THERE IS NOTHING TO DRAW (2026-09-04). Somebody who asked
-  // for no editing and no boosting spends no credits, and the bar drew one
+  // for no editing spends no credits, and the bar drew one
   // full segment of leftovers with a label about edits they never asked for —
   // a picture of a budget being used, for a month that uses none. Owner:
   // *"dont overwhelm them"*. One line instead, and it says the thing that
-  // actually applies to their month: the rail they ARE on is free.
-  "flow.plan.credits.nothing":
-    "Your month uses no credits. Normal posting is free.",
-  // ⛳ THE FREE RAIL, AS ONE LINE WITH A CHECK. Owner: *"how you can post
-  // normally to all platforms without warmup and editing for free up to
-  // posting limit"*, *"and it doesn't cost any credits"*. `{posts}` is
-  // `PLAN_LIMITS[tier].postsPerDay`, read through `creditBreakdown`.
-  "flow.plan.freePosting": "Normal posting is free, up to {posts} a day.",
+  // actually applies to their month: credits are only for editing.
+  "flow.plan.credits.nothing": "Your month uses no credits. Credits are only for editing.",
 
   // ── The reveal ─────────────────────────────────────────────────────────
   // ⬅️ 2026-09-01. Owner on the old "Your month, as it stands" + "$3,750" +
@@ -648,21 +464,6 @@ export const landingPricing = {
   "flow.result.plan": "Your plan",
   "flow.result.cards": "What it costs",
 
-  // ⛳ VA vs Ripple, ON THE PLAN BEAT (2026-09-18). Owner: compare the
-  // subscription to a VA at $2 per post per platform, Ripple at $2 across
-  // all 4, and say it is safer than VA / API posting (VPN drop = shadowban).
-  // Short labels — the table carries the fact.
-  "flow.plan.vaHeading": "VA vs Ripple",
-  "flow.plan.va.other": "VA / API",
-  "flow.plan.va.ripple": "Ripple",
-  "flow.plan.va.row.post": "Per post",
-  "flow.plan.va.other.post": "{rate} / platform",
-  "flow.plan.va.ripple.post": "{rate} all {platforms}",
-  "flow.plan.va.row.month": "Your month",
-  "flow.plan.va.row.vpn": "VPN drop",
-  "flow.plan.va.other.vpn": "Shadowban",
-  "flow.plan.va.ripple.vpn": "Safe",
-
   // ── BEAT ONE: THE REALISATION ──────────────────────────────────────────
   // Owner, 2026-09-04: *"The goal of the typeform is to make the creator
   // realize how many more videos they could be pumping out if they just
@@ -699,9 +500,13 @@ export const landingPricing = {
   // the question requires a minute, so this is a hand-edited payload rather
   // than something a visitor can type. ⛔ Nothing is defaulted on their behalf.
   "flow.jump.checkMinutes": "Check your minutes.",
-  "flow.capacity.scenario": "Same volume: {same}/mo. At {deals} active Deals ({videos} videos/day), keeping your videos per Deal, pay, and time per video the same: {scenario}/mo scenario. {limit}",
-  "flow.capacity.proLimit": "Pro is capped at 5 Deals.",
-  "flow.capacity.maxLimit": "Max has no Deal cap; 10 Deals is an illustration, not a guarantee.",
+  "flow.capacity.scenario": "At {deals} active Deals ({videos} videos/day), keeping your videos per Deal, pay, and time per video the same: {scenario}/mo scenario. {limit}",
+  "flow.capacity.limit": "That is {plan}'s UGC Deal limit.",
+  // UI-2 (2026-10-22): the scenario can run past the plan's daily posting cap
+  // (Pro 3 Deals at 5 a Deal is 15 a day on a 10-a-day plan). Said, not hidden.
+  // No cap figure here: the card's own list already prints posts a day, and a
+  // figure gets one home (owner 2026-10-20).
+  "flow.capacity.manual": "Past {plan}'s daily posting limit, {manual} a day would stay manual.",
 
   // ── BEAT ONE, GRAPHIC (a): where a video's time goes ───────────────────
   // ⬅️ `flow.jump.fromHeading`, `.posting`, `.editing` AND `.ideas` DELETED
@@ -716,7 +521,7 @@ export const landingPricing = {
   "flow.jump.leg.ideate": "Find ideas",
   "flow.jump.leg.film": "Film",
   "flow.jump.leg.edit": "Edit",
-  "flow.jump.leg.post": "Warm up and post",
+  "flow.jump.leg.post": "Post",
   "flow.jump.minutes": "{minutes} min",
   "flow.jump.rowToday": "Today",
   "flow.jump.rowPlan": "With {plan}",
@@ -735,7 +540,7 @@ export const landingPricing = {
   // which is the form the owner asked us to leave behind.
   "flow.jump.videosHeading": "Amount of videos you make a day",
   // On a column whose figure was held down by that plan's own posting limit.
-  "flow.jump.capMark": "Capped at {cap}",
+  "flow.jump.capMark": "At the posting cap",
   "flow.jump.hoursBack": "{hours} hours back a month.",
   // ⛳ BEAT ONE, GRAPHIC (c): THE DEALS STORY (2026-09-04).
   // Owner, on the deals question: *"whats this info used for, the monthly
@@ -778,8 +583,12 @@ export const landingPricing = {
   // a refusal on a tier that plainly does edit. The owner asked exactly that,
   // so the bar answers it in place rather than leaving him to find the tie
   // sentence one beat later.
-  "flow.jump.editedNone":
-    "You asked for no editing, so it stays yours. {plan} edits for you whenever you want it.",
+  // ⛳ ONE HOME FOR "NONE ASKED" (2026-10-22). The ask mark already reads
+  // "0 asked" on the same bar, so this line no longer opens with "You asked
+  // for no editing, so it stays yours." (owner 2026-10-20: "dont have ui
+  // repeating same info multiple times"). It keeps the one thing the mark
+  // cannot say: the plan would edit.
+  "flow.jump.editedNone": "{plan} edits for you whenever you want it.",
   // ⛳ THE DASHED ASK BOUNDARY, NAMED (2026-09-05). The round before this one
   // split the inked remainder of the edit leg at the ask, so the hollow half
   // reads as covered-of-requested — and left the reader a hairline in the
@@ -813,8 +622,7 @@ export const landingPricing = {
   // chapter.
   // The cards beat's one line of copy. The eyebrow above it is
   // `pricing.costEyebrow` ("And what it costs"), which the cards already wore.
-  "flow.cards.lead":
-    "{plan} is the one we picked for your month. Here are all three.",
+  "flow.cards.lead": "{plan} is the one we picked for your month. Here are both plans.",
   // The yearly view's sub-line. ⚠️ A SECOND KEY RATHER THAN A REUSE OF
   // `pricing.yearlyBilling`: that one starts "or ${monthly}/mo billed
   // yearly...", which is what you say when the MONTHLY price is the big
@@ -881,8 +689,6 @@ export const landingPricing = {
   // all — never sees this half of the sentence.
   "badge.personal.caveat":
     "A rough estimate: you still need the campaigns to fill the hours.",
-  "badge.personal.warmup":
-    "Auto-warm-up saves about {minutes} minutes a month on top, which is not counted above.",
 
   // ── The clip lines on a card whose ceiling binds ────────────────────────
   // A silently shrunken number reads as the product being weak, so the ceiling
@@ -906,10 +712,8 @@ export const landingPricing = {
   // would be worse than the tie. But a card that only admits the tie argues
   // AGAINST itself on the tier it is trying to sell, and this is now also the
   // card carrying the free trial. So it states the tie AND what MAX actually
-  // buys: posting headroom, and warm-up on more account sets. Both figures are
-  // derived (`PLAN_LIMITS`, `warmupAccountsForPlan`), never typed.
-  "plan.sameAsPro":
-    "The same as Pro at this volume. Max buys {extraPosts} more posts a day for when you outgrow it, and warms up {maxAccounts} account sets to Pro's {proAccounts}.",
+  // buys: posting headroom, derived from `PLAN_LIMITS`, never typed.
+  "plan.sameAsPro": "The same as Pro at this volume. Max buys {extraPosts} more posts a day for when you outgrow it.",
 
   // ⬅️ `plan.bridge` DELETED 2026-09-01 ("You'd post {count} a day. Here's
   // what each plan actually gets you."). Owner: *"get rid of this sectoin
@@ -917,47 +721,27 @@ export const landingPricing = {
   // why deleting it does not leave the per-card figures without a stated
   // premise.
 
-  // ── The plan cards (2026-09-04) ──────────────────────────────────────────
-  // Owner, on the cards as they stood: *"there's just so much reiteration of
-  // everything. There are so many fucking words. It's so wordy. No one wants
-  // to read all this."* Each card is now the plan name, the price, at most
-  // five short noun lines, and for Lite and Pro two lines it does not have.
-  // The source is `PLAN_CARD_LINES` in lib/pricing-display.ts and the drift
-  // test pins every line; every number is a token, never typed.
-  //
-  // ⬅️ WHAT WENT WITH IT, from all five catalogues: plan.tagline.* (the
-  // sentence under the name: *"Get rid of the subtext under the subscription
-  // name"*), plan.inherit ("Everything in {plan}, plus:"), the long
-  // plan.included.* bullets, and plan.notIncludedLite.* / plan.notIncludedPro.*.
-  // PLAN_LANDING_INCLUDED itself stays in lib/pricing-display.ts as the
-  // long-form record the harnesses and the lib tests read; the landing no
-  // longer renders it.
-  "plan.line.lite.0": "{posts} uploads a day",
-  "plan.line.lite.1": "{deals} UGC deals",
-  "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
-  "plan.line.lite.3": "{refreshes} view refresh a day",
-  "plan.line.lite.4": "Google Drive batch import",
-  "plan.line.pro.0": "{posts} API posts a day",
-  // The one row on each card that says "boosted" carries the info icon.
-  "plan.line.pro.1": "{deals} UGC deals, {boosted} Boosted phone post included",
+  // ── The plan cards: Pro and Max (owner, 2026-10-21: *"Old plans exactly"*;
+  // Lite is off sale). At most five short noun lines a card, every number a
+  // token read from `PLAN_LIMITS` / `MONTHLY_CREDIT_ALLOTMENT`, never typed.
+  // The row holding `{credits}` carries the credits `i` (see
+  // `planCreditsLineIndex`).
+  "plan.line.pro.0": "{posts} posts a day",
+  "plan.line.pro.1": "{deals} UGC deals",
   "plan.line.pro.2": "Video editing done for you",
   "plan.line.pro.3": "{credits} credits a month",
   "plan.line.pro.4": "Inspiration library",
-  "plan.line.max.0": "{posts} API posts a day",
-  "plan.line.max.1": "Unlimited UGC deals, {boosted} Boosted phone posts",
+  "plan.line.max.0": "{posts} posts a day",
+  "plan.line.max.1": "{deals} UGC deals",
   "plan.line.max.2": "Video editing done for you",
   "plan.line.max.3": "{credits} credits a month",
   "plan.line.max.4": "AI research agent",
-  "plan.not.lite.0": "Video editing",
-  "plan.not.lite.1": "Boosted phone posting",
   "plan.not.pro.0": "AI research agent",
   "plan.getHeading": "What you get",
   "plan.notHeading": "Not included",
   "plan.recommendedForYou": "Recommended for you",
 
-  "plan.railsTipLabel": "About phone vs non-phone posting",
-  "plan.railsSummary":
-    "Non-phone posting is free on every plan, and it needs an account that is already warmed up, because it does not warm one up for you. The Ripple team warms your accounts up on real phones and posts for you. Credits are only for hands-on posting and for editing.",
+  "plan.railsSummary": "Posting is free on every plan. Credits are only for editing.",
 
   "trial.limitSentence": "Your trial ends after {days} days.",
   "trial.shortLabel": "{days}-day free trial",
@@ -967,47 +751,56 @@ export const landingPricing = {
 /**
  * ═══ THE HELPERS app/LandingClient.tsx CALLS ═══════════════════════════════
  *
- * The landing cards render PLAN_CARD_LINES[tier] from lib/pricing-display.ts.
- * These two are the translated stand-ins: same order, same count, same
- * English text, resolved through t. They take the translator as their first
- * argument because they are not hooks and the page already holds one.
+ * The landing cards are Pro and Max. Each card's lines are the
+ * `plan.line.<tier>.<n>` / `plan.not.<tier>.<n>` keys above, in order,
+ * resolved through `t` so every locale renders the same rows. They take the
+ * translator as their first argument because they are not hooks.
  */
 export type LandingT = Translator<"landing">;
 
-/** Every number the plan.line.* strings can interpolate, per tier. */
-const PLAN_LINE_VARS: Record<SoldTier, Vars> = {
-  lite: {
-    posts: PLAN_LIMITS.lite.postsPerDay,
-    refreshes: PLAN_LIMITS.lite.refreshesPerDay,
-    deals: PLAN_LIMITS.lite.campaigns,
-  },
-  pro: {
-    posts: PLAN_LIMITS.pro.postsPerDay,
-    credits: MONTHLY_CREDIT_ALLOTMENT.PRO,
-    boosted: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
-    deals: PLAN_LIMITS.pro.campaigns,
-  },
-  max: {
-    posts: PLAN_LIMITS.max.postsPerDay,
-    credits: MONTHLY_CREDIT_ALLOTMENT.MAX,
-    boosted: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
-  },
-};
+/** The tiers the landing cards show, in card order. */
+export const CARD_TIERS = ["pro", "max"] as const;
+export type CardTier = (typeof CARD_TIERS)[number];
 
-/** The card's "What you get" lines, translated, in card order. */
-export function planLines(t: LandingT, plan: SoldTier): string[] {
-  return PLAN_CARD_LINES[plan].get.map((_, i) =>
-    t(
-      `plan.line.${plan}.${i}` as keyof typeof landingPricing,
-      PLAN_LINE_VARS[plan],
-    ),
+type LandingKey = keyof typeof landingPricing;
+
+function cardKeys(prefix: "plan.line" | "plan.not", plan: CardTier): LandingKey[] {
+  const stem = `${prefix}.${plan}.`;
+  return (Object.keys(landingPricing) as LandingKey[]).filter((k) =>
+    k.startsWith(stem),
   );
 }
 
+/** Every number the plan.line.* strings can interpolate, for one tier. */
+function planLineVars(plan: CardTier): Vars {
+  const limits = PLAN_LIMITS[plan];
+  return {
+    posts: limits.postsPerDay,
+    deals: limits.campaigns,
+    refreshes: limits.refreshesPerDay,
+    credits: MONTHLY_CREDIT_ALLOTMENT[plan === "pro" ? "PRO" : "MAX"],
+  };
+}
+
+/** The card's "What you get" lines, translated, in card order. */
+export function planLines(t: LandingT, plan: CardTier): string[] {
+  const vars = planLineVars(plan);
+  return cardKeys("plan.line", plan).map((k) => t(k, vars));
+}
+
 /** The card's "Not included" lines, translated. Empty on Max. */
-export function planNotLines(t: LandingT, plan: SoldTier): string[] {
-  return PLAN_CARD_LINES[plan].not.map((_, i) =>
-    t(`plan.not.${plan}.${i}` as keyof typeof landingPricing),
+export function planNotLines(t: LandingT, plan: CardTier): string[] {
+  return cardKeys("plan.not", plan).map((k) => t(k));
+}
+
+/**
+ * Which "What you get" row carries the credits `i`: the one whose ENGLISH
+ * source holds `{credits}`. Matched on the key, not the rendered text, so it
+ * lands on the same row in every locale.
+ */
+export function planCreditsLineIndex(plan: CardTier): number {
+  return cardKeys("plan.line", plan).findIndex((k) =>
+    landingPricing[k].includes("{credits}"),
   );
 }
 
@@ -1021,6 +814,8 @@ export function planNotLines(t: LandingT, plan: SoldTier): string[] {
  */
 export const TRIAL_VARS: Vars = {
   posts: TRIAL_FREE_POSTS,
+  // The trial's credit grant, said as the edits it buys (lib/credits/trial-grant.ts).
+  edits: TRIAL_GRANT_EDITS,
   // ⚠️ `{days}` IS NOW THE ONLY BOUND THESE STRINGS NAME (owner, 2026-08-31,
   // later the same day: *"it should be 7 days, theres no 5 posts and the trial
   // is over"*). `{posts}` stays in the bag because `pricing.trial*` still

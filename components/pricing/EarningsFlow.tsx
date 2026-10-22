@@ -21,7 +21,7 @@
  *    figure for RippleUGC, not the word "credits". The only dollars on a
  *    question screen are the visitor's OWN base pay. A test asserts this on
  *    the RENDERED TEXT of every pre-reveal screen, not on a source grep,
- *    because one helpful "Pro starts at $149" in a hint would undo it
+ *    because one helpful "Pro starts at $X" in a hint would undo it
  *    silently.
  * 3. EVERY NUMBER COMES FROM lib/landing/earnings-flow.ts. No arithmetic in
  *    JSX, no magic minutes, no second month length.
@@ -74,10 +74,9 @@ import {
 import { InfoTip } from "@/components/ui/InfoTip";
 import { CreditsTip } from "./CreditsTip";
 /*
- * ⚠️ RE-EXPORTED ON PURPOSE. `app/LandingClient.tsx` already imports
- * `BoostedTip` from this module for the plan cards' boosted row; the credits
- * row wants the same treatment, and a second import path for a sibling
- * tooltip is how two surfaces start disagreeing about which `i` is which.
+ * ⚠️ RE-EXPORTED ON PURPOSE. `app/LandingClient.tsx` puts the same credits
+ * `i` on the plan cards, and a second import path for one tooltip is how two
+ * surfaces start disagreeing about which `i` is which.
  */
 export { CreditsTip };
 import { ArrowLeft, ArrowRight, Check, RotateCcw, X } from "lucide-react";
@@ -88,30 +87,15 @@ import {
   PLAN_AUTOMATED_LEGS,
   VIDEO_LEGS,
   computeEarningsFlow,
-  computeDealCapacityProjection,
   computePlanVideoDay,
   dealScaledMonthlyIncome,
   dealScaledVideosPerDay,
   exceedsPhysicalDay,
   formatHours,
   formatMoney,
-  vaWarmPostMonthUsd,
-  VA_WARM_POST_USD_PER_POST_PER_PLATFORM,
-  RIPPLE_WARM_POST_USD_PER_POST,
-  WARMUP_PLATFORMS_PER_ACCOUNT_SET,
   type EarningsFlowInput,
 } from "@/lib/landing/earnings-flow";
 import { PLAN_LIMITS } from "@/lib/plan-features";
-/*
- * ⛔ THE TWO BOOSTED FACTS ARE IMPORTED, NEVER TYPED. Beat two's why line names
- * how many boosted deals each tier includes and what an extra one costs a
- * month; a literal here would be a second price list beside the one the ledger
- * charges from (lib/plan/boosted-campaigns.ts).
- */
-import {
-  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
-  INCLUDED_BOOSTED_CAMPAIGNS,
-} from "@/lib/plan/boosted-campaigns";
 /*
  * ⚠️ A VALUE IMPORT, AND IT IS SAFE. The cycle the header of
  * lib/landing/earnings-flow.ts warns about is between THOSE TWO MODULES —
@@ -122,7 +106,7 @@ import {
  * are right under the thing"* — the recommendation has to say what it costs),
  * and the cards' step needs both prices for the interval toggle.
  */
-import { PRICING, SOLD_TIERS, formatPrice, type SoldTier } from "@/lib/pricing-display";
+import { PRICING, formatPrice, type SoldTier } from "@/lib/pricing-display";
 import { creditBreakdown, formatCredits } from "@/lib/pricing/credit-breakdown";
 import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
@@ -138,6 +122,7 @@ import {
 } from "./flow/screens";
 import { writeAnswers } from "./flow/storage";
 import {
+  RECOMMENDABLE_TIERS,
   derivePosted,
   planEditingBudget,
   recommendPlan,
@@ -146,13 +131,11 @@ import {
   type TierFit,
 } from "./flow/recommend";
 import {
-  BoostedDiagram,
   CreditSpend,
   AnswerFigures,
   DealsPossible,
   GraphicHeading,
   TimeSplit,
-  VaCompare,
   VideosADay,
   type CreditSegment,
   type DayColumn,
@@ -172,12 +155,11 @@ export const NAV_HEIGHT_PX = 56;
 /**
  * i18n-exempt: tier names are PRODUCT names, the same word on the card, on the
  * Stripe receipt and in every language. Translating them would invent tiers.
+ * Derived from the key ("pro" -> "Pro"), so no per-tier table can drift.
  */
-const TIER_NAME: Record<SoldTier, string> = {
-  lite: "Lite",
-  pro: "Pro",
-  max: "Max",
-};
+function tierName(tier: SoldTier): string {
+  return tier.charAt(0).toUpperCase() + tier.slice(1);
+}
 
 const CHIP =
   "inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border px-4 py-2.5 text-control transition-colors duration-state ease-state";
@@ -590,9 +572,8 @@ export function EarningsFlow({
 
   /*
    * ⬅️ THE THREE AMBIENCE DIALS ARE GONE (2026-09-04), and so is the
-   * `DirectionBackground` they fed. `fieldIntensity`, `editingDial` and
-   * `boostingDial` mapped the answers onto a comb-line field, a glyph drift and
-   * a particle field — the three directions the owner asked to see side by side
+   * `DirectionBackground` they fed. Three dials mapped the answers onto a
+   * comb-line field, a glyph drift and a particle field — the three directions the owner asked to see side by side
    * on 2026-09-03 and then rejected: *"For this typeform can you get rid of
    * these weird graphs?"* Nothing else read them. What replaces them is not
    * another ambience: it is a transition, so it is keyed on the STEP rather
@@ -899,8 +880,8 @@ export function EarningsFlow({
                       it is right for the reveal's HERO — which is six
                       characters of money and is set at exactly that below.
                       It is wrong here for a measurable reason, not a timid
-                      one: a question is a SENTENCE. "How many videos do you
-                      want warmed up and posted for you every month?" at 173px
+                      one: a question is a SENTENCE. "How many videos a month
+                      do you want edited for you?" at 173px
                       is five lines of 147px leading, i.e. ~735px of type, and
                       the stage is `100svh - 56px` with a progress bar and a
                       sticky Back/Next bar inside it. It would push Continue
@@ -1347,13 +1328,8 @@ export function EarningsFlow({
  *          rather than leading it. Three rows say where the extra videos come
  *          from, each with a figure out of their own answers.
  *   PLAN   the one plan that covers that, its price, one sentence of why, and
- *          then the two things a first-timer cannot be expected to know:
- *          what a boosted deal IS and what credits pay for. Owner on the line
- *          this replaces: *"This doesn't make sense and doesn't mean anything
- *          to a UGC creator. You have to explain stuff like boosted campaigns:
- *          what they mean, how many credits it costs per video, how many
- *          videos they could get out with the amount of credits, etc."*
- *   CARDS  all three plans. The step the owner asked for, which is what makes
+ *          what credits pay for (editing, and nothing else).
+ *   CARDS  both plans. The step the owner asked for, which is what makes
  *          the deleted button unnecessary rather than merely absent.
  *
  * ⚠️ WHAT MOVED, SO NOTHING IS ASSUMED LOST:
@@ -1480,14 +1456,10 @@ function JumpBeat({
   rec: Recommendation;
   result: ReturnType<typeof computeEarningsFlow>;
 }) {
-  const plan = TIER_NAME[rec.recommended];
+  const plan = tierName(rec.recommended);
   /**
-   * ⚠️ THE EDITING BUDGET IS PASSED, AND IT IS WHAT SEPARATES PRO FROM MAX.
-   * `planEditingBudget` (./flow/recommend) prices the visitor's own boosted
-   * ask against the tier's allotment and says how many videos a month its
-   * leftover credits can edit. Without it every credit-metered tier would
-   * claim the whole edit leg for free, which is the build the owner rejected:
-   * *"I swear pro and max are different"*.
+   * ⚠️ THE EDITING BUDGET IS PASSED. `planEditingBudget` (./flow/recommend)
+   * says how much of their month the tier's credits edit.
    */
   const day = computePlanVideoDay(
     answers,
@@ -1495,23 +1467,14 @@ function JumpBeat({
     planEditingBudget(rec.needs, rec.recommended),
   );
   const impossibleDay = exceedsPhysicalDay(answers);
-  const dealCapacity =
-    rec.needs.deals > 0 &&
-    (rec.recommended === "pro" || rec.recommended === "max")
-      ? computeDealCapacityProjection(answers, rec.recommended, rec.needs.deals)
-      : null;
-  /**
-   * Today first, then every sold tier — Lite included, because a comparison
-   * that hides the tier the reader can also buy is an argument, not a figure.
-   * ⛔ Lite is still never the RECOMMENDED one; it is simply drawn.
-   */
+  /** Today first, then every tier on sale (Pro and Max). Never Lite. */
   const columns: DayColumn[] = [
     {
       key: "today",
       label: t("flow.jump.rowToday"),
       videos: result.input.videosPerDay,
     },
-    ...SOLD_TIERS.map((tier) => {
+    ...RECOMMENDABLE_TIERS.map((tier) => {
       const d = computePlanVideoDay(answers, tier, planEditingBudget(rec.needs, tier));
       const videos = dealScaledVideosPerDay(
         answers.videosPerDay,
@@ -1520,7 +1483,7 @@ function JumpBeat({
       );
       return {
         key: tier,
-        label: TIER_NAME[tier],
+        label: tierName(tier),
         videos,
         exact: videos,
         cap: d.postsPerDay,
@@ -1545,9 +1508,9 @@ function JumpBeat({
       label: t("flow.jump.rowToday"),
       deals: rec.needs.deals,
     },
-    ...SOLD_TIERS.map((tier) => ({
+    ...RECOMMENDABLE_TIERS.map((tier) => ({
       key: tier,
-      label: TIER_NAME[tier],
+      label: tierName(tier),
       deals: rec.dealsPossible[tier],
       recommended: tier === rec.recommended,
     })),
@@ -1644,14 +1607,12 @@ function JumpBeat({
           {t("flow.jump.cap", { plan, cap: day.postsPerDay })}
         </p>
       ) : null}
-      {dealCapacity &&
-      !dealCapacity.capacityLimitedByInput &&
-      dealCapacity.capacityScenario.totalMonthlyEarnings >
-        dealCapacity.sameVolume.totalMonthlyEarnings ? (
-        <p className="nums mt-4 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
-          {t("flow.capacity.scenario", { same: formatMoney(dealCapacity.sameVolume.totalMonthlyEarnings), deals: dealCapacity.scenarioDeals, videos: dealCapacity.scenarioVideosPerDay.toLocaleString("en-US", { maximumFractionDigits: 1 }), scenario: formatMoney(dealCapacity.capacityScenario.totalMonthlyEarnings), limit: t(rec.recommended === "pro" ? "flow.capacity.proLimit" : "flow.capacity.maxLimit") })}
-        </p>
-      ) : null}
+      {/* ⬅️ THE DEAL-CAPACITY SCENARIO LINE IS GONE FROM THIS BEAT
+          (2026-10-21). The hero above IS the deal-scaled month and the deals
+          graphic below draws the plan's Deal cap; the line restated both, and
+          with Max capped again its uncapped scenario figure overshot the hero
+          it sat under (owner, 2026-10-20: *"dont have ui repeating same info
+          multiple times"*). It still explains itself on the plan badge. */}
 
       {/* ═══ GRAPHIC (a) — WHERE A VIDEO'S TIME GOES ════════════════════════
           This is what replaced the three "where the extra videos come from"
@@ -1791,24 +1752,17 @@ function JumpBeat({
 /**
  * BEAT TWO — THE PLAN, EXPLAINED THE WAY YOU WOULD EXPLAIN IT TO A FRIEND.
  *
- * Owner, 2026-09-04, on the sentence that used to close this block ("Boosted
- * deals are worked out from the share of your videos you want boosted, and
- * each boosted post is priced across 3 platforms"): *"This doesn't make sense
- * and doesn't mean anything to a UGC creator. You have to explain stuff like
- * boosted campaigns: what they mean, how many credits it costs per video, how
- * many videos they could get out with the amount of credits, etc."*
- *
- * The first answer to that was six bullet lines. Reading them back he ruled
- * again, on the same day: *"all this is too wordy it needs to be expressed
- * with graphics and ui better"* and *"and more"*. So both explainers are now
- * pictures that carry their own numbers (components/pricing/flow/graphics.tsx)
- * and the copy above each is ONE line at most.
+ * The plan, its price, one sentence of why, and what credits pay for: editing,
+ * and nothing else (owner, 2026-10-21: *"disable the credits system except for
+ * editing"*). The explainer is a picture that carries its own numbers
+ * (components/pricing/flow/graphics.tsx) with ONE line of copy at most.
  *
  * ⬅️ WHAT WENT, AND WHY:
- *   • the six boosted lines           → `BoostedDiagram`
- *   • the two "what credits pay for"  → `CreditSpend`: two price tiles and one
- *     lines + the top-up sentence       bar of THEIR month, with the top-up as
- *                                       a pill on the end of it
+ *   • the boosted explainer and the   → deleted with boosted posting
+ *     VA comparison                     (2026-10-21)
+ *   • the "what credits pay for"      → `CreditSpend`: the edit price tile and
+ *     lines + the top-up sentence       one bar of THEIR month, with the
+ *                                       top-up as a pill on the end of it
  *   • the "what each plan saves you"  → beat one's `VideosADay`, which shows
  *     boxes (Pro and Max, hours and     all three plans against today on one
  *     money)                            axis instead of two prose tiles
@@ -1832,77 +1786,36 @@ function PlanBeat({
   const pick = rec.tiers.find((row) => row.tier === rec.recommended);
   /** PRO's own row — the credits half of `maxReason` is quoted from it. */
   const proRow = rec.tiers.find((row) => row.tier === "pro");
-  // Nothing to recommend from: they asked for no posting, no editing, no
-  // boosting and no deals. Saying "we recommend Pro" to that is noise.
+  // Nothing to recommend from: they asked for no posting, no editing and no
+  // deals. Saying "we recommend Pro" to that is noise.
   if (!pick || (rec.needs.posted === 0 && rec.needs.deals === 0)) return null;
 
-  const plan = TIER_NAME[rec.recommended];
+  const plan = tierName(rec.recommended);
   const price = PRICING[rec.recommended];
-  // ⛔ Never LITE — `RECOMMENDABLE_TIERS` excludes it, and LITE is outside the
-  // credit system entirely, so this is the recommender's guarantee rather than
-  // an assumption about the tier order.
+  // ⛔ Never LITE — `RECOMMENDABLE_TIERS` excludes it.
   const credits = creditBreakdown(rec.recommended === "max" ? "MAX" : "PRO");
 
   /**
-   * THEIR MONTH, SPLIT ACROSS THE ALLOTMENT. Edits and boosted posts are the
-   * only two things credits pay for, so the third segment is simply what is
-   * left — said in what it could still buy, because "31 credits left" means
-   * nothing to somebody who has never spent one.
-   *
-   * ⚠️ `Math.max(0, …)`: a month bigger than the plan overspends, and a
-   * negative segment would draw backwards. When that happens `rec.topUp` is
-   * non-null and the pack pill on the end of the bar is the honest answer.
+   * THEIR MONTH, SPLIT ACROSS THE ALLOTMENT: what the edits spend, and what is
+   * left, said in what it could still buy. Every figure is `pick`'s own, so
+   * the bar and the cards beat's credits figure are one number.
    */
-  /**
-   * ⛳ EVERY FIGURE HERE IS `pick`'s OWN, AND THAT IS THE POINT (2026-09-04).
-   *
-   * The bar used to re-derive its segments from `creditBreakdown` and the
-   * visitor's raw answers, which is a SECOND arithmetic for a month the
-   * recommender had already priced. Two consequences, both shipped: the extra
-   * boosted DEALS were never drawn at all, so a month with a 4th boosted deal
-   * on PRO drew a bar quietly shorter than the credits figure the next beat
-   * printed; and "left over" was measured against a spend that did not include
-   * them. `TierFit` carries the split now, it sums to `creditsNeeded` by
-   * construction, and both beats read that one number.
-   */
-  const extraBoostedDeals = Math.max(0, rec.boostedDeals - pick.boostedIncluded);
   const leftCredits = pick.creditsLeft;
   const segments: CreditSegment[] = [
     {
       key: "edits",
-      credits: pick.creditsForEdits,
+      credits: pick.creditsNeeded,
       label: t("flow.plan.bar.edits", { count: rec.needs.edited }),
-    },
-    {
-      key: "boosted",
-      credits: pick.creditsForBoosted,
-      label: t("flow.plan.bar.boosted", { count: rec.needs.boosted }),
-    },
-    {
-      key: "deals",
-      credits: pick.creditsForDeals,
-      label: t("flow.plan.bar.deals", { count: extraBoostedDeals }),
     },
     {
       key: "left",
       credits: leftCredits,
       label: t("flow.plan.bar.left", {
         edits: Math.floor(leftCredits / credits.perEdit),
-        boosted: Math.floor(leftCredits / credits.perBoostedVideo),
       }),
     },
   ];
-  /**
-   * ⛳ AND THE MONTH THAT SPENDS NOTHING GETS ONE LINE INSTEAD OF A BAR.
-   *
-   * Somebody who asked for no editing and no boosting buys neither, so the bar
-   * drew a single full segment of LEFTOVERS labelled with edits they never
-   * asked for: a picture of a budget in use, for a month that uses none.
-   * Owner, 2026-09-04: *"dont overwhelm them, it should be easy to understand
-   * and intuitive"*. ⚠️ THE TEST IS `creditsNeeded`, NOT two answer fields: a
-   * boosted DEAL past the tier's included count also spends, and a condition
-   * written on `edited === 0 && boosted === 0` would have missed it.
-   */
+  /** A month that spends nothing gets one line instead of a bar. */
   const usesNoCredits = pick.creditsNeeded === 0;
 
   /**
@@ -1910,10 +1823,9 @@ function PlanBeat({
    *
    * Owner, 2026-09-04, on a build where both read the same day: *"I swear pro
    * and max are different, max has more features than pro that reduce time
-   * more doesnt it?"* They are, and the difference is CREDITS: MAX's bigger
-   * allotment edits more videos a month, and editing is the leg with the
-   * minutes in it. So the line says which of three true things is true here,
-   * and never more than one of them.
+   * more doesnt it?"* They are: posting caps, deal caps, ideation, and the
+   * editing their credits buy. So the line says which of the true things
+   * is true here, and never more than one of them.
    */
   const budget = planEditingBudget(rec.needs, rec.recommended);
   const day = computePlanVideoDay(answers, rec.recommended, budget);
@@ -1936,9 +1848,9 @@ function PlanBeat({
    * Pro and 8 on Max.
    *
    * ⛔ SO BOTH TIE LINES ARE GATED ON THE MODEL AGREEING, not on the ask.
-   * When ideation parts them the slot stays EMPTY and `flow.plan.whyMaxEdits`
-   * one line above has already named the difference in the two days — which is
-   * the fact, said once, where the reader is already looking.
+   * When ideation parts them the slot stays EMPTY and `flow.plan.whyMaxIdeas`
+   * one line above has already named the difference — which is the fact, said
+   * once, where the reader is already looking.
    */
   const sameDay = proDay.videosPerDayExact === maxDay.videosPerDayExact;
   /**
@@ -2046,14 +1958,7 @@ function PlanBeat({
                 deals: rec.needs.deals,
                 proDeals: PLAN_LIMITS.pro.campaigns,
               })
-            : rec.maxReason === "boosted"
-              ? t("flow.plan.whyMaxBoosted", {
-                  deals: rec.boostedDeals,
-                  maxIncluded: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
-                  proIncluded: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
-                  credits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
-                })
-              : /* ⛳ THE TWO SHAPES THAT WERE A FALSE SENTENCE (2026-09-05).
+            : /* ⛳ THE TWO SHAPES THAT WERE A FALSE SENTENCE (2026-09-05).
                    `maxReason` used to be three reasons and a `null`, and this
                    slot printed the POSTING cap for the `null` — so a month
                    that reached MAX on credits, or on the uplift, was told "you
@@ -2066,11 +1971,8 @@ function PlanBeat({
                     needed: proRow.creditsNeeded,
                     proIncluded: proRow.creditsIncluded,
                   })
-                : rec.maxReason === "edits"
-                  ? t("flow.plan.whyMaxEdits", {
-                      maxVideos: maxDay.videosPerDay,
-                      proVideos: proDay.videosPerDay,
-                    })
+                : rec.maxReason === "ideas"
+                  ? t("flow.plan.whyMaxIdeas")
                   : t("flow.plan.whyMax", {
                       proPosts: PLAN_LIMITS.pro.postsPerDay,
                     })
@@ -2116,68 +2018,9 @@ function PlanBeat({
         </p>
       ) : null}
 
-      {/* ═══ GRAPHIC (a) — WHAT A BOOSTED DEAL IS, IF IT IS IN THEIR MONTH ══
-          One line, then the diagram: your video, Ripple's phones, every
-          platform, the per-platform price under each mark and the per-video
-          total at the end. `BoostedTip` stays on the heading either way.
-
-          ⛳ AND IT COLLAPSES TO THAT ONE LINE WHEN THEY ASKED FOR NONE
-          (2026-09-04). A visitor who answered "no boosted deals" was still
-          shown six nodes, four brand marks, four credit badges and a total
-          pill — a detailed explanation of a thing that is not in their month,
-          on the beat the owner had just told us not to crowd: *"dont overwhelm
-          them, it should be easy to understand and intuitive"*. The line still
-          says what it is and what it costs, and the `i` still holds the rest
-          for the reader who wants it. ⛔ The diagram is not merely hidden: it
-          is not rendered, so it costs nothing to a month that never uses it. */}
-      <div
-        data-flow-boosted=""
-        className="mt-9 border-t border-[var(--loud-hairline)] pt-6"
-      >
-        <GraphicHeading>
-          {t("flow.plan.boostedHeading")}
-          <BoostedTip t={t} />
-        </GraphicHeading>
-        {rec.needs.boosted === 0 ? (
-          <p className="nums mt-3 max-w-[62ch] text-body text-[var(--loud-text)]">
-            {t("flow.plan.boosted.notYours", {
-              platforms: rec.platforms,
-              credits: formatCredits(credits.perBoostedVideo),
-            })}
-          </p>
-        ) : (
-          <>
-            <p className="mt-3 max-w-[52ch] text-body text-[var(--loud-text)]">
-              {t("flow.plan.boosted.what", { platforms: rec.platforms })}
-            </p>
-            <BoostedDiagram
-              t={t}
-              perPlatform={formatCredits(credits.perBoostedPlatform)}
-              perVideo={formatCredits(credits.perBoostedVideo)}
-            />
-            {/* ⛳ THEIR OWN NUMBER, ON THE DIAGRAM THAT JUST PRICED ONE. The
-                diagram says what a boosted video costs; this says what THEIR
-                month of them costs, in the same pill idiom the per-video total
-                already wears. Both figures derived: the count is their answer
-                and the credits are `recommendPlan(...).boostedCredits`. */}
-            <p
-              data-flow-boosted-yours=""
-              className="nums mt-5 inline-flex items-center rounded-full px-3 py-1.5 text-body-sm font-semibold text-[var(--loud-text)]"
-              style={{ border: `1px solid var(--loud-border)` }}
-              dir="ltr"
-            >
-              {t("flow.plan.boosted.yours", {
-                boosted: rec.needs.boosted,
-                credits: formatCredits(rec.boostedCredits),
-              })}
-            </p>
-          </>
-        )}
-      </div>
-
-      {/* ═══ GRAPHIC (b) — WHAT CREDITS BUY ════════════════════════════════
-          The two unit prices as tiles, then one bar of the plan's month split
-          by what THEIR answers spend. The pack ladder keeps its sentence —
+      {/* ═══ WHAT CREDITS BUY ═══════════════════════════════════════════════
+          The edit price as a tile, then one bar of the plan's month split by
+          what THEIR answers spend. The pack ladder keeps its sentence —
           owner asked for it (*"also mention how you can buy more credits at a
           discount"*) and it has no number to draw. */}
       <div
@@ -2200,13 +2043,6 @@ function PlanBeat({
               name: t("flow.plan.tile.edit"),
               cost: t("flow.plan.tile.editCost", {
                 credits: formatCredits(credits.perEdit),
-              }),
-            },
-            {
-              key: "boost",
-              name: t("flow.plan.tile.boost"),
-              cost: t("flow.plan.tile.boostCost", {
-                credits: formatCredits(credits.perBoostedPlatform),
               }),
             },
           ]}
@@ -2249,110 +2085,7 @@ function PlanBeat({
           {t("flow.plan.credits.packs")}
         </p>
       </div>
-
-      {/* ═══ AND THE ONE THING THAT COSTS NOTHING ═══════════════════════════
-          Owner: *"how you can post normally to all platforms without warmup
-          and editing for free up to posting limit"*, *"and it doesn't cost any
-          credits"*. One line with a check, and no more (the brief's own
-          instruction for this element). */}
-      {/* ⚠️ THE RULE IS ON THE BLOCK, NOT ON THE LINE. `border-t` on an
-          `inline-flex` paragraph draws a rule only as wide as the sentence,
-          which reads as an underline rather than as the section break every
-          other block on this beat carries. */}
-      <div className="mt-9 border-t border-[var(--loud-hairline)] pt-6">
-        <p className="nums inline-flex items-center gap-2.5 text-body text-[var(--loud-text)]">
-          {/* ⛔ NOT --color-success: #136c33 measures 2.92:1 on --loud in Day,
-              under the 3:1 floor for a glyph. --loud-link is this plate's
-              audited accent. */}
-          <Check
-            className="h-4 w-4 shrink-0 text-[var(--loud-link)]"
-            aria-hidden="true"
-          />
-          {t("flow.plan.freePosting", { posts: credits.freePostsPerDay })}
-        </p>
-      </div>
-
-      {/* ═══ VA vs Ripple — last fact on this beat (2026-09-18) ═══════════
-          Owner: compare the subscription to hiring a VA ($2 / post /
-          platform vs $2 all 4), and that it is safer than VA / API posting
-          because a VPN drop shadowbans. A table with checks, not a paragraph.
-          Decide ends on this beat, so the compare lives HERE, not on cards. */}
-      <div
-        data-flow-va=""
-        className="mt-9 border-t border-[var(--loud-hairline)] pt-6"
-      >
-        <GraphicHeading>{t("flow.plan.vaHeading")}</GraphicHeading>
-        <VaCompare
-          otherLabel={t("flow.plan.va.other")}
-          rippleLabel={t("flow.plan.va.ripple")}
-          otherHero={formatMoney(
-            vaWarmPostMonthUsd(
-              answers.videosPerDay,
-              WARMUP_PLATFORMS_PER_ACCOUNT_SET,
-            ),
-          )}
-          rippleHero={formatMoney(price.monthly)}
-          rows={[
-            {
-              key: "post",
-              label: t("flow.plan.va.row.post"),
-              other: t("flow.plan.va.other.post", {
-                rate: formatMoney(VA_WARM_POST_USD_PER_POST_PER_PLATFORM),
-              }),
-              ripple: t("flow.plan.va.ripple.post", {
-                rate: formatMoney(RIPPLE_WARM_POST_USD_PER_POST),
-                platforms: WARMUP_PLATFORMS_PER_ACCOUNT_SET,
-              }),
-            },
-            {
-              key: "month",
-              label: t("flow.plan.va.row.month"),
-              other: formatMoney(
-                vaWarmPostMonthUsd(
-                  answers.videosPerDay,
-                  WARMUP_PLATFORMS_PER_ACCOUNT_SET,
-                ),
-              ),
-              ripple: formatMoney(price.monthly),
-            },
-            {
-              key: "vpn",
-              label: t("flow.plan.va.row.vpn"),
-              other: t("flow.plan.va.other.vpn"),
-              ripple: t("flow.plan.va.ripple.vpn"),
-            },
-          ]}
-        />
-      </div>
     </div>
-  );
-}
-
-/**
- * The info icon beside every "boosted" mention. Owner, 2026-09-03: *"for
- * boosted deals you can say that but there should be an informational icon
- * next to it that, when you hover over it, explains what a boosted deal is."*
- * The wording is the model in lib/plan/boosted-campaigns.ts — the partner
- * warms the accounts up and posts by hand — said plainly; editing is named
- * with the plans that actually include it, so the tip never promises Lite
- * something it does not have.
- */
-export function BoostedTip({
-  t,
-  className = "text-[var(--loud-link)]",
-}: {
-  t: Translator<"landing">;
-  /** The icon's colour: the loud plate's link by default, the page blue on a card. */
-  className?: string;
-}) {
-  return (
-    <InfoTip
-      label={t("flow.plan.boostedTipLabel")}
-      testId="boosted-tip"
-      className={className}
-    >
-      {t("flow.plan.boostedTip")}
-    </InfoTip>
   );
 }
 
@@ -2372,8 +2105,8 @@ export function BoostedTip({
  * wordy"*. Here they are the introduction to the three cards directly below,
  * which is what they were always describing.
  *
- * ⛔ FIVE CHIPS, NEVER SIX. They are a restatement of the five plan questions;
- * a sixth would be a fact the visitor never gave us.
+ * ⛔ FOUR FIGURES: their volume, their edits, their deals, and what the edits
+ * cost in credits. Nothing they never gave us.
  */
 function CardsBeat({ t, rec }: { t: Translator<"landing">; rec: Recommendation }) {
   const pick = rec.tiers.find((row) => row.tier === rec.recommended);
@@ -2386,7 +2119,7 @@ function CardsBeat({ t, rec }: { t: Translator<"landing">; rec: Recommendation }
         {t("flow.result.cards")}
       </p>
       <p className="mt-4 max-w-[46ch] text-body-lg text-[var(--loud-text)]">
-        {t("flow.cards.lead", { plan: TIER_NAME[rec.recommended] })}
+        {t("flow.cards.lead", { plan: tierName(rec.recommended) })}
       </p>
 
       {pick ? (
@@ -2422,11 +2155,6 @@ function CardsBeat({ t, rec }: { t: Translator<"landing">; rec: Recommendation }
                 key: "edited",
                 value: rec.needs.edited.toLocaleString("en-US"),
                 label: t("flow.plan.fig.edited"),
-              },
-              {
-                key: "boosted",
-                value: rec.needs.boosted.toLocaleString("en-US"),
-                label: t("flow.plan.fig.boosted"),
               },
               {
                 key: "deals",

@@ -97,139 +97,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("pressing Boost boosts — no call, no pending state", () => {
-  it("charges and flips fulfilment with NO partner call booked", async () => {
-    await fundCreator("u1");
-    fp.seedCampaign({ id: "c1", userId: "u1" }); // partnerCallBookedAt is null
-
-    const res = await boostCampaign({
-      userId: "u1",
-      plan: "PRO",
-      campaignId: "c1",
-      now: MID_CYCLE,
-    });
-
-    // ⛳ THE WHOLE RULING, IN ONE ASSERTION. This returned
-    // `{ ok: false, reason: "PARTNER_CALL_REQUIRED" }` until 2026-08-31.
-    expect(res.ok).toBe(true);
-    const row = fp.campaigns.get("c1")!;
-    expect(row.fulfilment).toBe("BOOSTED");
-    expect(row.boostedAt).toEqual(MID_CYCLE);
-    // And the retired column is never written.
-    expect(row.boostRequestedAt).toBeNull();
-  });
-
-  it("still tells the creator the setup call is outstanding", async () => {
-    // ⛳ THE HALF OF THE 2026-08-15 DIRECTIVE THAT SURVIVES. The boost
-    // succeeded; `partnerCallRequired` rides along so the deal page can show
-    // "next: book your account setup call" WITHOUT implying the purchase is
-    // incomplete. Accounts on a BOOSTED deal are partner-attached
-    // (`isAdminControlledConnect`), which is what the call is for.
-    await fundCreator("u1");
-    fp.seedCampaign({ id: "c1", userId: "u1" });
-
-    const res = await boostCampaign({
-      userId: "u1",
-      plan: "PRO",
-      campaignId: "c1",
-      now: MID_CYCLE,
-    });
-
-    expect(res).toMatchObject({ ok: true, partnerCallRequired: true });
-  });
-
-  it("re-clicking Boost is idempotent and charges nothing twice", async () => {
-    await fundCreator("u1");
-    fp.seedCampaign({ id: "c1", userId: "u1" });
-
-    await boostCampaign({ userId: "u1", plan: "PRO", campaignId: "c1", now: MID_CYCLE });
-    const after = await balanceOf("u1");
-    const again = await boostCampaign({
-      userId: "u1",
-      plan: "PRO",
-      campaignId: "c1",
-      now: LATER,
-    });
-
-    expect(again).toMatchObject({ ok: true, alreadyBoosted: true, chargedCredits: 0 });
-    expect(await balanceOf("u1")).toBe(after);
-    // FIRST COME FIRST FREE is decided by `boostedAt`; a retry must not move it.
-    expect(fp.campaigns.get("c1")!.boostedAt).toEqual(MID_CYCLE);
-  });
-});
 
 describe("⛔ FREE-SLOT ACCOUNTING, WITH NO GATE IN BETWEEN", () => {
   it("BOOSTED_CAMPAIGN_WHERE is still keyed on fulfilment alone", () => {
     expect(Object.keys(BOOSTED_CAMPAIGN_WHERE).sort()).toEqual(["archivedAt", "fulfilment"]);
   });
 
-  it("the FIRST instant boost takes the PRO included slot; the SECOND pays", async () => {
-    await fundCreator("u1");
-    fp.seedCampaign({ id: "c1", userId: "u1" });
-    fp.seedCampaign({ id: "c2", userId: "u1" });
-
-    const start = await balanceOf("u1");
-    const first = await boostCampaign({
-      userId: "u1",
-      plan: "PRO",
-      campaignId: "c1",
-      now: MID_CYCLE,
-    });
-    const afterFirst = await balanceOf("u1");
-    const second = await boostCampaign({
-      userId: "u1",
-      plan: "PRO",
-      campaignId: "c2",
-      now: LATER,
-    });
-
-    // ⚠️ THE REGRESSION THIS CATCHES. Under the old flow the first boost was
-    // refused, so it never consumed the slot and the second boost was ALSO
-    // free. Boosting instantly means the slot is spent immediately — if the
-    // count were still read from anything but `fulfilment`, this second boost
-    // would wrongly come out free.
-    expect(first).toMatchObject({ ok: true, withinInclusion: true, chargedCredits: 0 });
-    expect(afterFirst).toBe(start);
-    expect(second).toMatchObject({ ok: true, withinInclusion: false });
-    expect(second.ok && second.chargedCredits).toBeGreaterThan(0);
-    expect(await balanceOf("u1")).toBeLessThan(afterFirst!);
-
-    // Earliest `boostedAt` wins the free slot, and c1 boosted first.
-    expect(fp.campaigns.get("c1")!.boostedAt).toEqual(MID_CYCLE);
-    expect(fp.campaigns.get("c2")!.boostedAt).toEqual(LATER);
-    expect(
-      await fp.client.campaign.count({ where: { userId: "u1", ...BOOSTED_CAMPAIGN_WHERE } }),
-    ).toBe(2);
-  });
 });
 
-describe("⛔ THE LEFTOVER PENDING ROWS ARE NOT CHARGED", () => {
-  it("a stranded boostRequestedAt row stays NORMAL, unbilled, and boostable", async () => {
-    // This is production's real leftover: a campaign whose creator chose
-    // boosted on 2026-08-27, was refused, and was never charged. Nothing may
-    // bill it on their behalf — they never completed a purchase.
-    await fundCreator("u1");
-    fp.seedCampaign({ id: "c1", userId: "u1", boostRequestedAt: MID_CYCLE });
-
-    const row = fp.campaigns.get("c1")!;
-    expect(row.fulfilment).toBe("NORMAL");
-    expect(
-      await fp.client.campaign.count({ where: { userId: "u1", ...BOOSTED_CAMPAIGN_WHERE } }),
-    ).toBe(0);
-
-    // …and it is an ordinary campaign the creator can boost themselves.
-    const res = await boostCampaign({
-      userId: "u1",
-      plan: "PRO",
-      campaignId: "c1",
-      now: LATER,
-    });
-    expect(res.ok).toBe(true);
-    expect(fp.campaigns.get("c1")!.fulfilment).toBe("BOOSTED");
-    // The stale marker is cleared so it cannot linger in the admin waiting list.
-    expect(fp.campaigns.get("c1")!.boostRequestedAt).toBeNull();
-  });
-});
 
 describe("isPartnerRailCampaign reads fulfilment and NOTHING else", () => {
   it("is true for BOOSTED and false for NORMAL, whatever else is set", () => {

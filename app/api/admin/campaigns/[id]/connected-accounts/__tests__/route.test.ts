@@ -94,59 +94,8 @@ const del = (body: unknown) =>
     headers: { "content-type": "application/json" },
   });
 
-describe("PATCH Instagram Facebook default", () => {
-  it("requires admin before saving", async () => {
-    requireAdminMock.mockResolvedValue({ error: NextResponse.json({ error: "No" }, { status: 403 }) });
-    expect((await PATCH(post({ connectedAccountId: "ig1", boostedFacebookCrosspost: true }), params("c1"))).status).toBe(403);
-    expect(saveCrosspostMock).not.toHaveBeenCalled();
-  });
-  it.each([true, false])("saves an explicit %s choice within the route campaign", async boostedFacebookCrosspost => {
-    saveCrosspostMock.mockResolvedValue({ ok: true, connectedAccountId: "ig1", boostedFacebookCrosspost });
-    expect((await PATCH(post({ connectedAccountId: "ig1", boostedFacebookCrosspost }), params("c1"))).status).toBe(200);
-    expect(saveCrosspostMock).toHaveBeenCalledWith({ campaignId: "c1", connectedAccountId: "ig1", boostedFacebookCrosspost });
-    expect(requireAdminMock).toHaveBeenCalledWith("boosted-accounts.attach");
-  });
-  it.each([null, "true", undefined])("refuses non-boolean intent %s", async boostedFacebookCrosspost => {
-    expect((await PATCH(post({ connectedAccountId: "ig1", boostedFacebookCrosspost }), params("c1"))).status).toBe(400);
-    expect(saveCrosspostMock).not.toHaveBeenCalled();
-  });
-});
 
-describe("PATCH Facebook analytics source", () => {
-  it.each([
-    { facebookScrapeUrl: "https://facebook.com/acme", facebookResourceKind: "PAGE" },
-    { facebookScrapeUrl: null, facebookResourceKind: "PROFILE" },
-  ])("saves or clears independently from cross-posting: %j", async source => {
-    saveScrapeSourceMock.mockResolvedValue({ ok: true, connectedAccountId: "ig1", ...source });
-    expect((await PATCH(post({ connectedAccountId: "ig1", ...source }), params("c1"))).status).toBe(200);
-    expect(saveScrapeSourceMock).toHaveBeenCalledWith({ campaignId: "c1", connectedAccountId: "ig1", ...source });
-    expect(saveCrosspostMock).not.toHaveBeenCalled();
-  });
 
-  it.each([
-    { facebookScrapeUrl: "https://facebook.com/acme", facebookResourceKind: "GROUP" },
-    { facebookScrapeUrl: "https://facebook.com/acme" },
-    { facebookScrapeUrl: "https://facebook.com/acme", facebookResourceKind: "PAGE", boostedFacebookCrosspost: true },
-  ])("rejects invalid or blended intent: %j", async body => {
-    expect((await PATCH(post({ connectedAccountId: "ig1", ...body }), params("c1"))).status).toBe(400);
-    expect(saveScrapeSourceMock).not.toHaveBeenCalled();
-    expect(saveCrosspostMock).not.toHaveBeenCalled();
-  });
-});
-
-describe("PATCH verified analytics identity", () => {
-  it("passes the exact target, source, platform and real admin to the verifier", async () => {
-    prismaMock.accountFindFirst.mockResolvedValue({ id: "partner" });
-    analyticsMock.verify.mockResolvedValue({ id: "link" });
-    expect((await PATCH(post({ analyticsTargetAccountId: "partner", analyticsSourceAccountId: "pfm", metricPlatform: "YOUTUBE" }), params("c1"))).status).toBe(200);
-    expect(analyticsMock.verify).toHaveBeenCalledWith({ targetAccountId: "partner", sourceAccountId: "pfm", metricPlatform: "YOUTUBE", adminUserId: "admin_1" });
-  });
-  it("refuses a target outside the route campaign before verification", async () => {
-    prismaMock.accountFindFirst.mockResolvedValue(null);
-    expect((await PATCH(post({ analyticsTargetAccountId: "other", analyticsSourceAccountId: "pfm", metricPlatform: "INSTAGRAM" }), params("c1"))).status).toBe(409);
-    expect(analyticsMock.verify).not.toHaveBeenCalled();
-  });
-});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -183,20 +132,7 @@ beforeEach(() => {
   analyticsMock.list.mockResolvedValue([]);
 });
 
-it("returns an advisory without undoing a saved partner attachment", async () => {
-  const response = await POST(post({ platform: "INSTAGRAM", handle: "jamie" }), params("c1"));
-  expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ ok: true, readability: { status: "unknown" } });
-  expect(probeMock).toHaveBeenCalledWith("INSTAGRAM", "jamie", undefined);
-});
 
-it("attaches a SNAPCHAT partner handle without probing a feed that does not exist", async () => {
-  const response = await POST(post({ platform: "SNAPCHAT", handle: "kenthustles" }), params("c1"));
-  expect(response.status).toBe(200);
-  expect(driver.attachPartner).toHaveBeenCalledWith(expect.objectContaining({ platform: "SNAPCHAT", handle: "kenthustles" }));
-  expect(await response.json()).toMatchObject({ ok: true, readability: { status: "unknown", message: "Saved. Snapchat views are not tracked yet." } });
-  expect(probeMock).not.toHaveBeenCalled();
-});
 
 it("surfaces Swello trial reel eligibility read-only next to the Facebook link", async () => {
   prismaMock.accountFindMany.mockResolvedValue([
@@ -209,47 +145,10 @@ it("surfaces Swello trial reel eligibility read-only next to the Facebook link",
   expect(prismaMock.accountFindMany.mock.calls[0][0].select.swelloAccountMapping).toEqual({ select: { facebookLinked: true, trialReelEligible: true } });
 });
 
-it("never probes refused attachments or ordinary OAuth bindings", async () => {
-  driver.attachPartner.mockResolvedValueOnce({ ok: false, reason: "NOT_BOOSTED" });
-  expect((await POST(post({ platform: "INSTAGRAM", handle: "jamie" }), params("c1"))).status).toBe(409);
-  expect((await POST(post({ accountId: "a1" }), params("c1"))).status).toBe(200);
-  expect(probeMock).not.toHaveBeenCalled();
-});
 
 describe("authorisation — a creator cannot escalate into this path", () => {
-  it("⛔ a NON-admin is rejected BEFORE the driver is touched", async () => {
-    requireAdminMock.mockResolvedValue({
-      userId: null,
-      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
-    });
-    const res = await POST(post({ accountId: "a1" }), params("c1"));
-    expect(res.status).toBe(403);
-    expect(driver.connect).not.toHaveBeenCalled();
-  });
 
-  it("⛔ an unauthenticated caller is rejected before the driver", async () => {
-    requireAdminMock.mockResolvedValue({
-      userId: null,
-      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
-    });
-    expect((await POST(post({ accountId: "a1" }), params("c1"))).status).toBe(401);
-    expect((await GET(undefined as never, params("c1"))).status).toBe(401);
-    expect(driver.connect).not.toHaveBeenCalled();
-    expect(driver.resolveMode).not.toHaveBeenCalled();
-  });
 
-  it("⛔ the ATTRIBUTED actor is requireAdmin's id — never an effective/act-as one", async () => {
-    // requireAdmin is the guard that does NOT resolve an impersonation swap
-    // (lib/admin/effective-user.ts says so explicitly). Asserting the id the
-    // route forwards is what pins that: if someone re-wires this to
-    // requireSession, `adminUserId` becomes the impersonated creator and this
-    // test is the only thing that notices.
-    requireAdminMock.mockResolvedValue({ userId: "real_admin", error: null });
-    await POST(post({ accountId: "a1" }), params("c1"));
-    expect(driver.connect).toHaveBeenCalledWith(
-      expect.objectContaining({ adminUserId: "real_admin" }),
-    );
-  });
 
   it("the route imports the ADMIN guard, not the session guard", async () => {
     // A structural backstop for the same claim, asserted on the CALL rather
@@ -259,98 +158,21 @@ describe("authorisation — a creator cannot escalate into this path", () => {
   });
 });
 
-describe("refusals map to statuses that mean something", () => {
+// SPEC CHANGE (owner 2026-10-21, verbatim): "turn off boosted posting across
+// the board for everyone, swello is disconinuiign services". The partner-attach
+// verbs (POST existing account / partner handle, PATCH sideband) are retired:
+// both answer 410 BOOSTED_RETIRED before any driver is reached. GET and DELETE
+// (seeing and detaching stale bindings) are unchanged and still pinned below.
+describe("the partner-attach verbs are retired", () => {
   it.each([
-    ["NOT_BOOSTED", 409],
-    ["CAMPAIGN_NOT_FOUND", 404],
-    ["ACCOUNT_NOT_FOUND", 404],
-    ["ACCOUNT_DISCONNECTED", 409],
-    ["PLATFORM_SLOT_TAKEN", 409],
-    // 2026-08-14 staleness fix: a Serializable write-conflict caught inside
-    // the driver's transaction — the campaign/account/slot moved underneath
-    // the request. 409, not 500: well-formed request, wrong-state world.
-    ["CONFLICT", 409],
-  ])("%s → %i", async (reason, status) => {
-    driver.connect.mockResolvedValue({ ok: false, reason, message: "nope" });
-    const res = await POST(post({ accountId: "a1" }), params("c1"));
-    expect(res.status).toBe(status);
-    expect((await res.json()).reason).toBe(reason);
-  });
-
-  it("a malformed body is a 400 and never reaches the driver", async () => {
-    const res = await POST(post({ accountId: "" }), params("c1"));
-    expect(res.status).toBe(400);
+    ["POST existing account", () => POST(post({ accountId: "a1" }), params("c1"))],
+    ["POST partner handle", () => POST(post({ platform: "INSTAGRAM", handle: "jamie" }), params("c1"))],
+  ])("%s → 410 and no driver call", async (_label, call) => {
+    const res = await call();
+    expect(res.status).toBe(410);
+    expect(await res.json()).toEqual({ code: "BOOSTED_RETIRED", error: "Boosted posting has ended" });
     expect(driver.connect).not.toHaveBeenCalled();
-  });
-
-  it("⛔ an extra key on the existing-account body is a 400 (strict)", async () => {
-    const res = await POST(post({ accountId: "a1", password: "hunter2" }), params("c1"));
-    expect(res.status).toBe(400);
-    expect(driver.connect).not.toHaveBeenCalled();
-  });
-});
-
-describe("POST partner handle", () => {
-  const handleBody = {
-    platform: "INSTAGRAM",
-    handle: "jamie",
-    note: "onboarding call",
-  };
-
-  // ⚠️ ONE handle field only (owner, 2026-08-29: *"I shouldnt have to enter
-  // the handle 2x"*). `handleConfirm` is gone from the schema, so a body that
-  // still sends it is a 400 under `.strict()` — pinned below.
-  it("forwards the REAL admin id and the single handle to the partner driver", async () => {
-    requireAdminMock.mockResolvedValue({ userId: "real_admin", error: null });
-    const res = await POST(post(handleBody), params("c1"));
-    expect(res.status).toBe(200);
-    expect(driver.attachPartner).toHaveBeenCalledWith({
-      adminUserId: "real_admin",
-      campaignId: "c1",
-      platform: "INSTAGRAM",
-      handle: "jamie",
-      note: "onboarding call",
-    });
-    expect(driver.connect).not.toHaveBeenCalled();
-  });
-
-  it("⛔ a leftover handleConfirm key is a 400 (strict) — the confirm field is gone", async () => {
-    const res = await POST(
-      post({ ...handleBody, handleConfirm: "jamie" }),
-      params("c1"),
-    );
-    expect(res.status).toBe(400);
     expect(driver.attachPartner).not.toHaveBeenCalled();
-  });
-
-  it("⛔ a password extra key is a 400 and never reaches either driver", async () => {
-    const res = await POST(
-      post({ ...handleBody, password: "hunter2" }),
-      params("c1"),
-    );
-    expect(res.status).toBe(400);
-    expect(driver.attachPartner).not.toHaveBeenCalled();
-    expect(driver.connect).not.toHaveBeenCalled();
-  });
-
-  it("⛔ accountId + handle together is a 400", async () => {
-    const res = await POST(post({ ...handleBody, accountId: "a1" }), params("c1"));
-    expect(res.status).toBe(400);
-    expect(driver.attachPartner).not.toHaveBeenCalled();
-    expect(driver.connect).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["INVALID_HANDLE", 400],
-    ["INVALID_PLATFORM", 400],
-    ["NOT_BOOSTED", 409],
-    ["PLATFORM_SLOT_TAKEN", 409],
-    ["HANDLE_ON_ANOTHER_CAMPAIGN", 409],
-  ])("%s → %i", async (reason, status) => {
-    driver.attachPartner.mockResolvedValue({ ok: false, reason, message: "nope" });
-    const res = await POST(post(handleBody), params("c1"));
-    expect(res.status).toBe(status);
-    expect((await res.json()).reason).toBe(reason);
   });
 });
 

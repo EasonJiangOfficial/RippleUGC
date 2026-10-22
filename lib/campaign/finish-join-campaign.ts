@@ -166,9 +166,6 @@ export interface JoinEdits {
   readonly flatRateEnabled?: boolean;
   readonly flatRateAmount?: number | null;
   readonly notes?: string | null;
-  /** Deal-level Facebook cross-post default. The creator's own cost, so it is
-   * honoured for BOTH cases, like notes. Omitted → the column default (true). */
-  readonly boostedFacebookCrosspost?: boolean;
 }
 
 export interface FinishJoinInput {
@@ -287,8 +284,6 @@ function buildReplicaData(
     dailyVideos: master.dailyVideos,
     // notes is the creator's OWN field — honoured for BOTH cases.
     notes: normalizeNotes(edits.notes),
-    // Also the creator's own choice, honoured for BOTH cases. Absent → DB default.
-    ...(edits.boostedFacebookCrosspost !== undefined ? { boostedFacebookCrosspost: edits.boostedFacebookCrosspost } : {}),
     // Brand-approval carry (task #53, owner 2026-07-18): requireApproval /
     // approvalMode / postIntervalMin travel from a brand-sponsored master
     // onto every NEW replica — never from JoinEdits (that type has no such
@@ -799,11 +794,6 @@ export async function finishJoinOpenCampaign(
               : {}),
             ...(edits.notes !== undefined
               ? { notes: normalizeNotes(edits.notes) }
-              : {}),
-            // The joiner's Facebook cross-post choice, honoured for BOTH cases
-            // like notes, so a link never drops what the wizard showed.
-            ...(edits.boostedFacebookCrosspost !== undefined
-              ? { boostedFacebookCrosspost: edits.boostedFacebookCrosspost }
               : {}),
             // Brand-approval carry: a re-link is a fresh join event, so brand
             // rules travel here too. requireApproval/approvalMode ALWAYS

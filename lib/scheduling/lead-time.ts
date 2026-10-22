@@ -146,7 +146,7 @@ export function earliestScheduleMs(lead: LeadTime, nowMs: number): number {
  * `formatInstant` is how the caller renders the earliest valid time. A browser
  * passes a local-timezone formatter, because it knows the creator's zone. The
  * server does not, so it omits the argument and gets Eastern wall time with
- * "ET" (`easternInstant`), the zone Boosted posting runs in. Never a UTC ISO
+ * "ET" (`easternInstant`). Never a UTC ISO
  * instant: creators read this sentence (K20, 2026-10-17).
  */
 export function leadTimeRefusal(
@@ -155,17 +155,13 @@ export function leadTimeRefusal(
   formatInstant: (ms: number) => string = easternInstant,
 ): string {
   const when = formatInstant(earliestScheduleMs(lead, nowMs));
-  if (lead.heldBoosted) return HELD_BOOSTED_LEAD_RULE + ` Pick ${when} or later.`;
-  return lead.ms >= BOOSTED_MIN_LEAD_MS
-    ? `Boosted posts are delivered by a partner, so they need ${lead.label} of ` +
-        `lead time. Pick ${when} or later.`
-    : `Posts must be scheduled at least ${lead.label} in the future. ` +
-        `Pick ${when} or later.`;
+  // ⛔ ONE SENTENCE, NEVER "BOOSTED" (review UI-5). Boosted posting ended on
+  // 2026-10-21 and `stampPremiumRail` is hard false, so no live door reaches
+  // a boosted lead; the boosted sentences that used to be here could only
+  // ever reappear as a stale-copy bug.
+  return `Posts must be scheduled at least ${lead.label} in the future. ` +
+    `Pick ${when} or later.`;
 }
-
-/** The rule, in the creator's words. Never names the posting partner. */
-export const HELD_BOOSTED_LEAD_RULE =
-  "Approval closes 3 hours before a Boosted post goes out, so a post that needs approval must be at least 4 hours away.";
 
 /** An instant as Eastern wall time, e.g. "Oct 17, 4:10 PM ET". Intl only. */
 export const easternInstant = (ms: number) =>

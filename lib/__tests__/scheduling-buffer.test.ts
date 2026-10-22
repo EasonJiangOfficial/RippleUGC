@@ -246,7 +246,8 @@ describe("held Boosted post: 4-hour minimum lead time", () => {
     const refused = heldBoostedLeadRefusal(now + HELD_BOOSTED_MIN_LEAD_MS - 1, now);
     expect(refused).toEqual({
       // 16:10 UTC on 2026-10-17 is 12:10 PM EDT: the server names it in ET.
-      error: "Approval closes 3 hours before a Boosted post goes out, so a post that needs approval must be at least 4 hours away. Pick Oct 17, 12:10 PM ET or later.",
+      // SPEC CHANGE 2026-10-22 (review UI-5): the plain sentence, never Boosted.
+      error: "Posts must be scheduled at least 4 hours in the future. Pick Oct 17, 12:10 PM ET or later.",
       code: BOOSTED_HELD_MIN_LEAD_CODE,
       earliestAt: "2026-10-17T16:10:00.000Z",
     });
@@ -259,10 +260,12 @@ describe("held Boosted post: 4-hour minimum lead time", () => {
     expect(heldBoostedLeadRefusal(now - 1, now)).not.toBeNull();
   });
 
-  it("the copy names the rule and the earliest time, never the posting partner", () => {
+  // SPEC CHANGE 2026-10-22 (owner 2026-10-21: "boosted posting no longer
+  // exists"; review UI-5): the refusal is the one plain sentence, never Boosted.
+  it("the copy names the rule and the earliest time, never Boosted or the posting partner", () => {
     const msg = leadTimeRefusal(scheduleLeadTime({ boosted: true, needsApproval: true }), now, () => "Sat 4:00 PM");
-    expect(msg).toBe("Approval closes 3 hours before a Boosted post goes out, so a post that needs approval must be at least 4 hours away. Pick Sat 4:00 PM or later.");
-    expect(msg).not.toMatch(/swello/i);
+    expect(msg).toBe("Posts must be scheduled at least 4 hours in the future. Pick Sat 4:00 PM or later.");
+    expect(msg).not.toMatch(/swello|boosted|partner/i);
   });
 
   it("at the floor the approval deadline of a never-sent post is still 10 minutes away", () => {

@@ -80,11 +80,13 @@ describe("PRO → MAX sells volume, never features", () => {
    * auto editing, auto posting, all the features"*. The gap is allotment.
    */
   it("every MAX reason is a headroom delta between two enforced numbers", () => {
+    // ⬅️ 2026-10-21: credits are for editing only, so the line says so; and
+    // the posts line no longer says "API" (there is no other posting rail).
     expect(MAX_UPGRADE_REASONS).toContain(
-      `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month, up from ${MONTHLY_CREDIT_ALLOTMENT.PRO}`,
+      `${MONTHLY_CREDIT_ALLOTMENT.MAX} editing credits a month, up from ${MONTHLY_CREDIT_ALLOTMENT.PRO}`,
     );
     expect(MAX_UPGRADE_REASONS).toContain(
-      `${PLAN_LIMITS.max.postsPerDay} API posts a day, up from ${PLAN_LIMITS.pro.postsPerDay}`,
+      `${PLAN_LIMITS.max.postsPerDay} posts a day, up from ${PLAN_LIMITS.pro.postsPerDay}`,
     );
     // Every line states a movement between two quantities.
     for (const reason of MAX_UPGRADE_REASONS) {
@@ -154,12 +156,39 @@ describe("LITE → PRO sells what LITE genuinely cannot do", () => {
     }
   });
 
-  it("states the API-post and refresh headroom from the enforced limits", () => {
-    expect(PRO_UPGRADE_REASONS).toContain(
-      `${PLAN_LIMITS.pro.postsPerDay} API posts a day, up from ${PLAN_LIMITS.lite.postsPerDay}`,
-    );
-    expect(PRO_UPGRADE_REASONS).toContain(
-      `${PLAN_LIMITS.pro.refreshesPerDay} view refreshes a day, up from ${PLAN_LIMITS.lite.refreshesPerDay}`,
-    );
+  // ⬅️ SPEC CHANGE 2026-10-21. The pre-V2 ladder put PRO back at 10 posts a
+  // day while existing LITE subscribers keep 40, so "10 API posts a day, up
+  // from 40" would be a false line. A reason may only name a number that goes
+  // UP; one that goes down is left out rather than misstated.
+  it("states only the headroom PRO really adds over LITE", () => {
+    expect(PLAN_LIMITS.pro.postsPerDay).toBeLessThan(PLAN_LIMITS.lite.postsPerDay);
+    expect(PRO_UPGRADE_REASONS.some((r) => /posts a day/.test(r))).toBe(false);
+    for (const reason of PRO_UPGRADE_REASONS) {
+      const m = /^(\d+) .*, up from (\d+)$/.exec(reason);
+      if (m) expect(Number(m[1])).toBeGreaterThan(Number(m[2]));
+    }
+    if (PLAN_LIMITS.pro.refreshesPerDay > PLAN_LIMITS.lite.refreshesPerDay) {
+      expect(PRO_UPGRADE_REASONS).toContain(
+        `${PLAN_LIMITS.pro.refreshesPerDay} view refreshes a day, up from ${PLAN_LIMITS.lite.refreshesPerDay}`,
+      );
+    }
+  });
+});
+
+/**
+ * Review m3. LITE is off sale and keeps 40 posts a day; restored PRO has 10.
+ * The PRO offer a LITE creator sees must say so before the click, and no other
+ * plan's offer may carry a loss line.
+ */
+describe("what goes DOWN on the tier being sold", () => {
+  it("tells a LITE creator that Pro posts fewer a day", () => {
+    expect(PLAN_LIMITS.pro.postsPerDay).toBeLessThan(PLAN_LIMITS.lite.postsPerDay);
+    expect(planUpgradeOffer("LITE")?.losses).toEqual([
+      `${PLAN_LIMITS.pro.postsPerDay} posts a day, down from ${PLAN_LIMITS.lite.postsPerDay}`,
+    ]);
+  });
+
+  it.each(["FREE", "PRO"] as const)("a %s creator's offer loses nothing", (plan) => {
+    expect(planUpgradeOffer(plan)?.losses).toEqual([]);
   });
 });

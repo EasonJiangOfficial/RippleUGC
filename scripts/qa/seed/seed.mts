@@ -324,15 +324,18 @@ async function seedEditorProfiles() {
 // ── campaigns, memberships (the deals), connected accounts ──────────────────
 
 async function seedCampaignsAndAccounts() {
-  // BOOSTED — the partner rail. `fulfilment` is the ONLY column that means
-  // "this is billed".
+  // A CONVERTED boosted deal. Boosted posting ended 2026-10-21 (owner: "revert
+  // all boosted camapigns to normal"), so nothing seeds BOOSTED any more. This
+  // is the shape 20261022100000_boosted_retirement_data leaves: NORMAL with
+  // boostedAt kept, which is what shows the "Boosted posting has ended" prompt.
   await prisma.campaign.create({
     data: {
       id: "qa-campaign-boosted",
       userId: "qa-user-brand",
       brandId: "qa-user-brand",
       name: "QA Boosted Campaign",
-      fulfilment: "BOOSTED",
+      fulfilment: "NORMAL",
+      boostedAt: NOW,
       inviteCode: "qa-boosted",
     },
   });

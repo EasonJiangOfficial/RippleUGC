@@ -40,6 +40,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { resolveEditingPageAccess } from "@/lib/editor/editing-page-access";
+import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 
 /** Where a creator with no way into editing goes. Their planner, not a dead end. */
 export const EDITING_FALLBACK_HREF = "/posts/create";
@@ -70,5 +71,9 @@ export async function requireEditingAccess(): Promise<void> {
   // unmigrated account on today's behaviour instead of silently locking it out.
   if (access.visible && user?.autoEditingEnabled !== false) return;
 
-  redirect(EDITING_FALLBACK_HREF);
+  // Not visible means no assigned editor, no job in flight AND a plan that does
+  // not reach Ripple's editors (PRO / MAX / ADMIN are always visible). That is
+  // the Lite / Free upsell the old plan lock sent to billing (owner 2026-10-21:
+  // "only availbe on max and pro plan unless assigned an editor").
+  redirect(access.visible ? EDITING_FALLBACK_HREF : PLAN_BILLING_HREF);
 }

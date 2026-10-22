@@ -68,14 +68,12 @@ describe("the staff-Sheet write-back sweep is actually registered", () => {
     expect(nearestLock).toBe(lockOpen);
   });
 
-  it("runs AFTER the pending-handoff recovery sweep — deliver before you read back", () => {
-    // The recovery sweep can flip a row SHEET_PENDING -> SHEET_WRITTEN on this
-    // very tick. Reading back first would make that row wait a whole minute for
-    // no reason; more importantly the ordering documents the two legs of one
-    // handoff rather than two unrelated crons that happen to share a lock.
-    expect(at("syncStaffPublishedHandoffs()")).toBeGreaterThan(
-      at("recoverPendingSheetHandoffs()"),
-    );
+  // SPEC CHANGE (owner 2026-10-21: "turn off boosted posting across the board
+  // for everyone"). The staff-Sheet PLACEMENT sweep used to run first here; no
+  // row is handed to a partner Sheet any more, so it is not run at all. The
+  // write-back stays: it only reads staff results back.
+  it("no longer runs the pending-handoff placement sweep", () => {
+    expect(code).not.toMatch(/recoverPendingSheetHandoffs\s*\(/);
   });
 
   it("is isolated with .catch — a malformed staff cell cannot stop the Drive sweep", () => {
@@ -93,5 +91,15 @@ describe("the write-back can never hand a staff-published post back to the publi
     // auto-publish path for posts a human already posted — a double post.
     expect(code).toMatch(/if\s*\(post\.publishHandoff\)\s*\{/);
     expect(code).not.toMatch(/publishHandoff\s*===\s*["']SHEET_/);
+  });
+
+  // F1 (boosted posting ended 2026-10-21): every queue path ends at this claim,
+  // so it refuses a Boosted row too, before the job-id checks that let a row
+  // with a stale job through.
+  it("the worker's publish claim refuses a Boosted (premiumRail) row before the job-id check", () => {
+    const refusal = code.search(/if\s*\(post\.premiumRail\)\s*\{[\s\S]{0,300}?return;/);
+    expect(refusal).toBeGreaterThan(-1);
+    expect(refusal).toBeGreaterThan(code.search(/if\s*\(post\.publishHandoff\)\s*\{/));
+    expect(refusal).toBeLessThan(code.search(/if\s*\(!post\.publishJobId\)/));
   });
 });

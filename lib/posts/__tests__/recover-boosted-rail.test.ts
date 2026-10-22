@@ -123,53 +123,33 @@ function row(over: Partial<Overdue> & { id: string }): Overdue {
   };
 }
 
-describe("⛔ M4 — the sweep asks which rail a post belongs on before publishing it", () => {
+describe("⛔ M4 — the sweep never re-enqueues a Boosted row (boosted posting ended 2026-10-21)", () => {
   it("does NOT re-enqueue a boosted post that still resolves to the partner rail", async () => {
     recoverable = [row({ id: "p-boosted", premiumRail: true })];
     mocks.resolvePublishDestination.mockResolvedValue("EXTERNAL_SHEET");
 
     const res = await recoverOverdueScheduledPosts();
 
-    expect(
-      mocks.postQueue.add,
-      "the creator paid for a hand-posted video; the Sheet write failed, and this " +
-        "sweep publishes it free on the API rail two minutes later",
-    ).not.toHaveBeenCalled();
+    expect(mocks.postQueue.add).not.toHaveBeenCalled();
     expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(res.reEnqueued).toBe(0);
     expect(res.recoveredIds).toEqual([]);
   });
 
-  it("asks the SHARED predicate, with the row's real rail and campaign", async () => {
-    recoverable = [
-      row({ id: "p-boosted", premiumRail: true, userId: "u9", campaignId: "camp-9" }),
-    ];
-    mocks.resolvePublishDestination.mockResolvedValue("EXTERNAL_SHEET");
-
-    await recoverOverdueScheduledPosts();
-
-    expect(mocks.resolvePublishDestination).toHaveBeenCalledTimes(1);
-    expect(mocks.resolvePublishDestination.mock.calls[0][0]).toMatchObject({
-      userId: "u9",
-      premiumRail: true,
-      campaignId: "camp-9",
-      hasVideo: true,
-      willPublish: true,
-    });
-  });
-
-  it("STILL recovers a boosted row that legitimately downgraded — no silent loss", async () => {
-    // Plan lapsed / campaign un-boosted / Sheet unconfigured. The post belongs
-    // on the API rail and was never charged for the partner; stranding it would
-    // trade one bug for a worse one.
+  // SPEC CHANGE (owner 2026-10-21: "turn off boosted posting across the board
+  // for everyone"). The rail now ALWAYS resolves to the API rail, so the old
+  // "a downgraded premium row is recovered" rule would publish every Boosted
+  // row to whatever accounts its targets name. A Boosted row is never sent.
+  it("does NOT re-enqueue a boosted row even when the rail resolves to the publish queue", async () => {
     recoverable = [row({ id: "p-downgraded", premiumRail: true })];
     mocks.resolvePublishDestination.mockResolvedValue("PUBLISH_QUEUE");
 
     const res = await recoverOverdueScheduledPosts();
 
-    expect(res.reEnqueued).toBe(1);
-    expect(res.recoveredIds).toEqual(["p-downgraded"]);
-    expect(mocks.postQueue.add).toHaveBeenCalledTimes(1);
+    expect(res.reEnqueued).toBe(0);
+    expect(res.recoveredIds).toEqual([]);
+    expect(mocks.postQueue.add).not.toHaveBeenCalled();
+    expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 
   it("costs an ORDINARY post nothing — no destination read for a non-premium row", async () => {
@@ -178,20 +158,16 @@ describe("⛔ M4 — the sweep asks which rail a post belongs on before publishi
     const res = await recoverOverdueScheduledPosts();
 
     expect(res.reEnqueued).toBe(2);
-    expect(
-      mocks.resolvePublishDestination,
-      "every row in production today is premiumRail:false — the sweep must not " +
-        "grow a per-row user+campaign read for a question whose answer cannot change",
-    ).not.toHaveBeenCalled();
+    expect(mocks.resolvePublishDestination).not.toHaveBeenCalled();
   });
 
-  it("mixes: the boosted-and-still-partner row is skipped, its neighbours are not", async () => {
+  it("mixes: the boosted row is skipped, its neighbours are not", async () => {
     recoverable = [
       row({ id: "p1" }),
       row({ id: "p-boosted", premiumRail: true }),
       row({ id: "p2" }),
     ];
-    mocks.resolvePublishDestination.mockResolvedValue("EXTERNAL_SHEET");
+    mocks.resolvePublishDestination.mockResolvedValue("PUBLISH_QUEUE");
 
     const res = await recoverOverdueScheduledPosts();
 

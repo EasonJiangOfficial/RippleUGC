@@ -38,12 +38,14 @@ afterEach(() => vi.useRealTimers());
 
 describe("remainingPostsToday", () => {
   it("reports the plan's cap and today's headroom", async () => {
-    prismaMock.user.findUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
-    prismaMock.scheduledPost.count.mockResolvedValue(43);
+    // ⬅️ Was PRO at 60/day until 2026-10-21; the pre-V2 ladder puts MAX at 40
+    // and PRO at 10, so MAX keeps a real headroom figure to assert.
+    prismaMock.user.findUnique.mockResolvedValue({ plan: "MAX", trialEndsAt: null });
+    prismaMock.scheduledPost.count.mockResolvedValue(23);
 
     await expect(remainingPostsToday("u1")).resolves.toEqual({
-      limit: 60,
-      usedToday: 43,
+      limit: 40,
+      usedToday: 23,
       remaining: 17,
     });
   });
@@ -217,5 +219,29 @@ describe("the trial no longer caps posting — the clock does", () => {
   it("fails CLOSED for a missing user", async () => {
     prismaMock.user.findUnique.mockResolvedValue(null);
     expect((await canCreatePost("ghost")).allowed).toBe(false);
+  });
+});
+
+/**
+ * Review m1. A full admin (`adminRole` ADMIN) resolves to MAX for features,
+ * and MAX is back to 40 posts a day (2026-10-21). Before V2 a staff account was
+ * the ADMIN plan, unlimited, and the deal cap already keeps that exemption
+ * (`campaignCapFor`), so the posting cap keeps it too, in BOTH meters.
+ */
+describe("a full admin is never posting-capped", () => {
+  it.each(["PRO", "MAX", "FREE"])("stored plan %s, 500 posts today: allowed, and unlimited headroom", async (plan) => {
+    prismaMock.user.findUnique.mockResolvedValue({ plan, adminRole: "ADMIN", trialEndsAt: null, trialDecisionMade: true });
+    prismaMock.scheduledPost.count.mockResolvedValue(500);
+
+    expect(await canCreatePost("admin")).toEqual({ allowed: true });
+    expect(await remainingPostsToday("admin")).toEqual({ limit: Infinity, usedToday: 0, remaining: Infinity });
+  });
+
+  it("a non-admin MAX creator is still capped at 40", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ plan: "MAX", adminRole: null, trialEndsAt: null });
+    prismaMock.scheduledPost.count.mockResolvedValue(40);
+
+    expect((await canCreatePost("u1")).allowed).toBe(false);
+    expect((await remainingPostsToday("u1")).remaining).toBe(0);
   });
 });

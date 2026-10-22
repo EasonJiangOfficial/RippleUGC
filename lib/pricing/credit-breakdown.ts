@@ -1,6 +1,13 @@
 /**
  * WHAT A PLAN'S CREDITS ACTUALLY BUY, IN VIDEOS.
  *
+ * ⛔ EDITING ONLY SINCE 2026-10-21. Owner: *"disable the credits system except
+ * for editing"* / *"boosted posting no longer exists"*. Credits buy edits and
+ * nothing else; posting is free on every plan. So every boosted figure below
+ * is 0, a "full" video is one edit, and `boostOnlyVideos` is 0. The exports
+ * keep their names so the pricing surfaces keep compiling while they drop
+ * their boosted rows. The notes further down describe the boosted era.
+ *
  * Owner, 2026-09-04: *"next to the credits have an i that breaks down how many
  * videos those credits will get you in terms of videos fully edited and posted
  * to 3 platforms and warmed up and only warmup and posting to 3 platforms, also
@@ -100,7 +107,9 @@ function platformsOrDefault(platforms: number): number {
 export function creditsPerBoostedVideo(
   platforms: number = BOOSTED_PLATFORMS,
 ): number {
-  return priceCredits("PREMIUM_POST", platformsOrDefault(platforms));
+  void platforms;
+  // Boosted posting has ended (2026-10-21); posting costs no credits.
+  return 0;
 }
 
 /**
@@ -114,6 +123,7 @@ export function creditsPerBoostedVideo(
 export function creditsPerFullVideo(
   platforms: number = BOOSTED_PLATFORMS,
 ): number {
+  // Editing only (2026-10-21): the edit is the whole charge.
   return priceCredits("EDIT") + creditsPerBoostedVideo(platforms);
 }
 
@@ -131,7 +141,8 @@ export function creditsPerEdit(): number {
  * "{n} credits a video" can mean anything to a reader.
  */
 export function creditsPerBoostedPlatform(): number {
-  return priceCredits("PREMIUM_POST", 1);
+  // Boosted posting has ended (2026-10-21).
+  return 0;
 }
 
 /**
@@ -202,7 +213,8 @@ export function creditBreakdown(
     credits,
     platforms: p,
     fullVideos: Math.floor(credits / creditsPerFullVideo(p)),
-    boostOnlyVideos: Math.floor(credits / creditsPerBoostedVideo(p)),
+    // Boosted posting has ended (2026-10-21): credits buy no posting.
+    boostOnlyVideos: 0,
     editOnlyVideos: Math.floor(credits / creditsPerEdit()),
     perEdit: creditsPerEdit(),
     perBoostedPlatform: creditsPerBoostedPlatform(),

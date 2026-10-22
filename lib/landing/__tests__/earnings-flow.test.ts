@@ -31,10 +31,6 @@ import {
   potentialDealsForPlan,
   videosPerDealPerDay,
   formatMoney,
-  vaWarmPostMonthUsd,
-  VA_WARM_POST_USD_PER_POST_PER_PLATFORM,
-  RIPPLE_WARM_POST_USD_PER_POST,
-  WARMUP_PLATFORMS_PER_ACCOUNT_SET,
   type EarningsFlowInput,
 } from "@/lib/landing/earnings-flow";
 import { SOLD_TIERS } from "@/lib/pricing-display";
@@ -64,23 +60,15 @@ describe("the owner's defaults, verbatim", () => {
     expect(AUTOMATED_LEGS).not.toContain("film");
   });
 
-  it("names auto-warm-up on the page while counting ZERO minutes for it", () => {
+  // ⬅️ 2026-10-21: "Auto-warm-up" left the list with boosted posting. Every
+  // capability the page names is now a leg it actually automates.
+  it("names only capabilities whose leg is automated — no warm-up", () => {
     const labels = AUTOMATED_CAPABILITIES.map((c) => c.label);
-    expect(labels).toEqual([
-      "Auto-editing",
-      "Auto-posting",
-      "Auto-warm-up",
-      "Ideation",
-    ]);
-    // It is the one capability with no leg, i.e. no saved minutes: the visitor
-    // was never asked how long they spend warming accounts up.
-    const warmup = AUTOMATED_CAPABILITIES.find(
-      (c) => c.label === "Auto-warm-up",
-    );
-    expect(warmup?.leg).toBeNull();
+    expect(labels).toEqual(["Auto-editing", "Auto-posting", "Ideation"]);
+    expect(labels.some((l) => /warm/i.test(l))).toBe(false);
     // ...and every OTHER capability maps to a leg that is actually automated.
     for (const cap of AUTOMATED_CAPABILITIES) {
-      if (cap.leg) expect(AUTOMATED_LEGS).toContain(cap.leg);
+      expect(AUTOMATED_LEGS).toContain(cap.leg);
     }
   });
 });
@@ -219,12 +207,14 @@ describe("the plan ceilings", () => {
     expect(PLAN_AUTOMATED_LEGS.max).toEqual(AUTOMATED_LEGS);
   });
 
-  it("publishes $500 / $5,250 / $5,825 — recomputed, not the old figures", () => {
+  it("publishes $500 / $750 / $5,825 — recomputed, not the old figures", () => {
     // The OLD published headlines were $500 / $1,500 / $5,000, from a model
     // with 15 min saved a video, 54 min to make one and $20 a video. All three
     // constants changed; two of these three numbers therefore had to move.
     expect(computePlanCeiling("lite").monthlyEarnings).toBe(500);
-    expect(computePlanCeiling("pro").monthlyEarnings).toBe(5_250);
+    // ⬅️ $5,250 until 2026-10-21. PRO's restored cap is 10 a day, so the 9 a
+    // day it is modelled at leaves 1 a day of posting headroom: $750.
+    expect(computePlanCeiling("pro").monthlyEarnings).toBe(750);
     expect(computePlanCeiling("max").monthlyEarnings).toBe(5_825);
     expect(computePlanCeiling("pro").monthlyEarnings).not.toBe(1_500);
     expect(computePlanCeiling("max").monthlyEarnings).not.toBe(5_000);
@@ -242,6 +232,20 @@ describe("the plan ceilings", () => {
     expect(computePlanCeiling("lite").boundBy).toBe("demand");
     expect(computePlanCeiling("pro").videosPerDay).toBe(9);
     expect(computePlanCeiling("pro").boundBy).toBe("demand");
+  });
+
+  // UI-1 (2026-10-22): the "why" panel prints hours back and minutes a video,
+  // so the headline must be that arithmetic, or the stated cap that cut it.
+  it("the headline is the panel's own arithmetic, and a posting-headroom cut is carried, not hidden", () => {
+    const minutesPerVideo = computeEarningsFlow(FLOW_DEFAULTS).minutesPerVideoToday;
+    for (const tier of ["lite", "pro", "max"] as const) {
+      const c = computePlanCeiling(tier);
+      expect(c.uncappedExtraVideosPerMonth, tier).toBe(Math.floor((c.hoursSavedPerMonth * 60) / minutesPerVideo));
+      expect(c.extraVideosPerMonth, tier).toBe(Math.min(c.uncappedExtraVideosPerMonth, (PLAN_LIMITS[tier].postsPerDay - c.videosPerDay) * DAYS_PER_MONTH));
+      expect(c.monthlyEarnings, tier).toBe(c.extraVideosPerMonth * FLOW_DEFAULTS.basePayPerVideo);
+    }
+    // PRO: 157.5 hours buy 210 videos; 9 of its 10 a day leave room for 30.
+    expect(computePlanCeiling("pro")).toMatchObject({ uncappedExtraVideosPerMonth: 210, extraVideosPerMonth: 30, monthlyEarnings: 750 });
   });
 
   it("never advertises more videos than the plan lets you post", () => {
@@ -483,7 +487,7 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
       minutesPerLeg: { ideate: 5, film: 5, edit: 60, post: 5 },
     };
     // Every video edited, so the credits are the binding constraint on both.
-    const needs = { posted: 60, edited: 60, boosted: 0, deals: 1 };
+    const needs = { posted: 60, edited: 60, deals: 1 };
     const pro = computePlanVideoDay(slowEdit, "pro", planEditingBudget(needs, "pro"));
     const max = computePlanVideoDay(slowEdit, "max", planEditingBudget(needs, "max"));
     expect(pro.editedPerMonth).toBe(pro.editsRequestedPerMonth);
@@ -491,19 +495,17 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
     expect(max.videosPerDay).toBeGreaterThan(pro.videosPerDay);
   });
 
-  it("counts Max editing for the videos they asked for, even when boosting spent leftover credits", () => {
+  it("counts Max editing for every video they asked to have edited", () => {
     /**
      * Owner, 2026-09-19, on a Max result that printed "0 of 120 edited for
      * you": *"max covers editing im not sure why it's not being counted"*.
-     * Boosted posts used to be paid first; leftover credits landed on 0 and
-     * the time bar treated Max like a plan with no editing.
      */
     const asked: EarningsFlowInput = {
       videosPerDay: 4,
       basePayPerVideo: 25,
       minutesPerLeg: { ideate: 20, film: 45, edit: 30, post: 30 },
     };
-    const needs = { posted: 120, edited: 120, boosted: 120, deals: 10 };
+    const needs = { posted: 120, edited: 120, deals: 10 };
     const max = computePlanVideoDay(
       asked,
       "max",
@@ -517,7 +519,7 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
   it("ties PRO and MAX when the visitor asked for no editing at all", () => {
     // The honest tie the plan beat states in one line. Nothing bought, nothing
     // saved, and the screen says so instead of inventing a gap.
-    const none = { posted: 150, edited: 0, boosted: 0, deals: 1 };
+    const none = { posted: 150, edited: 0, deals: 1 };
     const pro = computePlanVideoDay(even, "pro", planEditingBudget(none, "pro"));
     const max = computePlanVideoDay(even, "max", planEditingBudget(none, "max"));
     expect(pro.editCoverage).toBe(0);
@@ -635,9 +637,12 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
      * still bites — a busier day — so this stays a test of the ceiling and not
      * of one answer set.
      */
+    // ⬅️ 2026-10-21: MAX's restored cap is 40 a day, so it bites on this set
+    // too (the uncapped day is far past 40).
     const maxDay = computePlanVideoDay(heavy, "max", paid);
-    expect(maxDay.cappedByPlan).toBe(false);
-    expect(maxDay.videosPerDay).toBe(
+    expect(maxDay.cappedByPlan).toBe(true);
+    expect(maxDay.videosPerDay).toBe(PLAN_LIMITS.max.postsPerDay);
+    expect(maxDay.uncappedVideosPerDay).toBe(
       Math.floor(
         (heavy.videosPerDay * 20) /
           (even.minutesPerLeg.film +
@@ -710,7 +715,7 @@ describe("deal-scaled income — pay × videos per deal × future deals", () => 
   /**
    * Owner, 2026-09-19: the potential money figure is
    * `amount made per vid × vids per deal × potential future deals`.
-   * Pro is 5 deals; Max is the 10-deal illustration. They must never print
+   * Pro is 3 deals (5 until 2026-10-21); Max is the 10-deal illustration. They must never print
    * the same income or the same videos pumped out.
    */
   const pay = 25;
@@ -721,7 +726,10 @@ describe("deal-scaled income — pay × videos per deal × future deals", () => 
     expect(videosPerDealPerDay(videosPerDay, deals)).toBe(2);
     expect(potentialDealsForPlan("pro", deals)).toBe(PLAN_LIMITS.pro.campaigns);
     expect(potentialDealsForPlan("max", deals)).toBe(MODELLED_BRANDS.max);
-    expect(dealScaledVideosPerDay(videosPerDay, deals, "pro")).toBe(10);
+    // ⬅️ 10 at PRO's old 5 deals; 2 × 3 deals since 2026-10-21.
+    expect(dealScaledVideosPerDay(videosPerDay, deals, "pro")).toBe(
+      2 * PLAN_LIMITS.pro.campaigns,
+    );
     expect(dealScaledVideosPerDay(videosPerDay, deals, "max")).toBe(20);
     expect(dealScaledMonthlyIncome(pay, videosPerDay, deals, "pro")).toBe(
       pay * 2 * PLAN_LIMITS.pro.campaigns * DAYS_PER_MONTH,
@@ -749,17 +757,5 @@ describe("deal-scaled income — pay × videos per deal × future deals", () => 
   it("caps each plan at its own posts-per-day limit", () => {
     expect(dealScaledVideosPerDay(50, 1, "pro")).toBe(PLAN_LIMITS.pro.postsPerDay);
     expect(dealScaledVideosPerDay(50, 1, "max")).toBe(PLAN_LIMITS.max.postsPerDay);
-  });
-});
-
-describe("VA warm-up and post vs Ripple", () => {
-  it("is $2 per post per platform, $2 all four on Ripple", () => {
-    expect(VA_WARM_POST_USD_PER_POST_PER_PLATFORM).toBe(2);
-    expect(RIPPLE_WARM_POST_USD_PER_POST).toBe(2);
-    expect(WARMUP_PLATFORMS_PER_ACCOUNT_SET).toBe(4);
-    // 5 a day × 30 days × 4 platforms × $2
-    expect(vaWarmPostMonthUsd(5)).toBe(5 * DAYS_PER_MONTH * 4 * 2);
-    expect(vaWarmPostMonthUsd(10)).toBe(2_400);
-    expect(vaWarmPostMonthUsd(0)).toBe(0);
   });
 });

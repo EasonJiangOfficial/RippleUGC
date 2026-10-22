@@ -14,7 +14,7 @@ import {
   clearCreateDraft,
 } from "@/components/campaigns/wizard/create-wizard-core";
 
-const CREATE_KEY = "ripple-create-campaign-progress";
+const CREATE_KEY = "ripple-create-campaign-progress-v2";
 const ONBOARDING_KEY = "ripple-onboarding-progress";
 
 describe("create-wizard draft persistence", () => {
@@ -43,7 +43,7 @@ describe("create-wizard draft persistence", () => {
 
   it("clamps the step on write and on read", () => {
     storeCreateDraft("camp1", 99);
-    expect(readCreateDraft()?.step).toBe(7);
+    expect(readCreateDraft()?.step).toBe(6);
 
     // Injected out-of-range step is clamped when read too.
     window.localStorage.setItem(
@@ -72,56 +72,54 @@ describe("create-wizard draft persistence", () => {
     expect(readCreateDraft()).toBeNull();
   });
 
-  // Owner, 2026-08-14: "the first step should be choosing whether it's
-  // boosted or normal" — Step 1 is the ONLY place this is set, so a resume
-  // (page refresh, not just in-session Back/Forward) landing past Step 1
-  // without carrying it forward would strand the creator at Review: Finish
-  // permanently disabled, no picker in sight to fix it.
-  it("round-trips the Step-1 fulfilment choice", () => {
-    storeCreateDraft("camp1", 7, "BOOSTED");
-    expect(readCreateDraft()).toEqual({ campaignId: "camp1", step: 7, fulfilment: "BOOSTED" });
-  });
-
-  it("omits fulfilment entirely while unset — never a default", () => {
+  // Owner 2026-10-21: boosted posting ended and the Step-1 fulfilment choice
+  // with it. A draft never carries one, and an old one is not read back.
+  it("never stores or returns a fulfilment choice", () => {
     storeCreateDraft("camp1", 3);
     expect(readCreateDraft()).toEqual({ campaignId: "camp1", step: 3 });
-    expect(readCreateDraft()?.fulfilment).toBeUndefined();
-  });
-
-  it("rejects a tampered/invalid fulfilment value rather than trusting it", () => {
     window.localStorage.setItem(
       CREATE_KEY,
-      JSON.stringify({ campaignId: "camp1", step: 3, fulfilment: "FREE" }),
+      JSON.stringify({ campaignId: "camp1", step: 3, fulfilment: "BOOSTED" }),
     );
-    expect(readCreateDraft()?.fulfilment).toBeUndefined();
+    expect(readCreateDraft()).toEqual({ campaignId: "camp1", step: 3 });
+  });
+
+  // The step indices moved down by one when that step went, so a draft
+  // written under the pre-2026-10-21 key is ignored rather than resumed one
+  // screen late.
+  it("ignores a draft stored under the pre-retirement key", () => {
+    window.localStorage.setItem(
+      "ripple-create-campaign-progress",
+      JSON.stringify({ campaignId: "camp1", step: 6 }),
+    );
+    expect(readCreateDraft()).toBeNull();
   });
 
   // Owner, 2026-08-14: "if I refresh mid creating campaign it should store my
   // answers and remember which step i was at" — including BEFORE the
-  // campaign exists (Step 1 fulfilment / Step 2 name & color, never
+  // campaign exists (Step 1 name & color, never
   // submitted). `campaignId: null` is the pre-creation marker: there is
   // nothing to re-fetch or validate ownership of yet.
   it("round-trips a PRE-creation draft (campaignId: null)", () => {
-    storeCreateDraft(null, 2, "NORMAL", { basicsDraft: { name: "Draft Name", color: "#111111" } });
+    storeCreateDraft(null, 2, { basicsDraft: { name: "Draft Name", color: "#111111" } });
     expect(readCreateDraft()).toEqual({
       campaignId: null,
       step: 2,
-      fulfilment: "NORMAL",
       basicsDraft: { name: "Draft Name", color: "#111111" },
     });
   });
 
   it("round-trips the current-step live draft (hashtags/daily-limit), and omits it when absent", () => {
-    storeCreateDraft("camp1", 3, "NORMAL", { stepDraft: { defaultHashtags: "#a #b" } });
+    storeCreateDraft("camp1", 3, { stepDraft: { defaultHashtags: "#a #b" } });
     expect(readCreateDraft()?.stepDraft).toEqual({ defaultHashtags: "#a #b" });
 
-    storeCreateDraft("camp1", 4, "NORMAL", { stepDraft: { dailyVideos: 5 } });
+    storeCreateDraft("camp1", 4, { stepDraft: { dailyVideos: 5 } });
     expect(readCreateDraft()?.stepDraft).toEqual({ dailyVideos: 5 });
 
     // A later call with no stepDraft (e.g. goToStep leaving the step behind)
     // must not leave the PREVIOUS step's stale value sitting in storage —
     // every write REPLACES the whole record.
-    storeCreateDraft("camp1", 5, "NORMAL");
+    storeCreateDraft("camp1", 5);
     expect(readCreateDraft()?.stepDraft).toBeUndefined();
   });
 
@@ -141,7 +139,7 @@ describe("create-wizard draft persistence", () => {
   });
 
   it("an empty stepDraft object round-trips as absent (never a phantom key)", () => {
-    storeCreateDraft("camp1", 3, "NORMAL", { stepDraft: {} });
+    storeCreateDraft("camp1", 3, { stepDraft: {} });
     expect(readCreateDraft()?.stepDraft).toBeUndefined();
   });
 
@@ -150,23 +148,22 @@ describe("create-wizard draft persistence", () => {
   // reaches the connect step — a refresh must not lose them, and a tampered
   // bag must not be trusted.
   it("round-trips the buffered pre-creation answers, and omits them when empty", () => {
-    storeCreateDraft(null, 5, "NORMAL", {
+    storeCreateDraft(null, 5, {
       basicsDraft: { name: "Buffered", color: "#111111" },
       pending: { defaultHashtags: "#a", dailyVideos: 6 },
     });
     expect(readCreateDraft()).toEqual({
       campaignId: null,
       step: 5,
-      fulfilment: "NORMAL",
       basicsDraft: { name: "Buffered", color: "#111111" },
       pending: { defaultHashtags: "#a", dailyVideos: 6 },
     });
 
-    storeCreateDraft(null, 5, "NORMAL", { pending: {} });
+    storeCreateDraft(null, 5, { pending: {} });
     expect(readCreateDraft()?.pending).toBeUndefined();
 
     // Once the row exists the buffer is empty and must not linger.
-    storeCreateDraft("camp1", 6, "NORMAL");
+    storeCreateDraft("camp1", 6);
     expect(readCreateDraft()?.pending).toBeUndefined();
   });
 

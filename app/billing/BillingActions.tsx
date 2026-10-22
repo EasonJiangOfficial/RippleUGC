@@ -28,9 +28,10 @@ import { useToast } from "@/lib/toast-context";
 
 export interface BillingActionsProps {
   /** Tier to buy/switch to, when the row offers an in-place change. */
-  readonly upgrades: readonly { tier: "LITE" | "PRO" | "MAX"; label: string }[];
-  /** Offer the same-tier monthly→yearly switch, and what to call it. */
-  readonly yearlySwitch: { tier: "LITE" | "PRO" | "MAX"; label: string } | null;
+  readonly upgrades: readonly { tier: "PRO" | "MAX"; label: string }[];
+  /** Offer the same-tier monthly→yearly switch, and what to call it. Never
+   *  Lite: it is off sale (2026-10-21). */
+  readonly yearlySwitch: { tier: "PRO" | "MAX"; label: string } | null;
   /**
    * Interval to send with an in-app UPGRADE. A yearly subscriber moving to a
    * higher tier must stay yearly — hard-coding `monthly` here would silently

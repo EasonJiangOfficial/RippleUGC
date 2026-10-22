@@ -114,9 +114,12 @@ describe("⛳⛳ THE CREDIT CHARGE PATH resolves LITE — not just the UI", () =
     expect(isEditRequestEligiblePlan("LITE")).toBe(false);
   });
 
-  it("the posting cap drops 100 → 40, and 40 is a CREATION-time meter", () => {
-    expect(PLAN_LIMITS.max.postsPerDay).toBe(100);
-    expect(PLAN_LIMITS.pro.postsPerDay).toBe(60);
+  it("the posting cap is 40 on both sides of the wind-down, and 40 is a CREATION-time meter", () => {
+    // ⬅️ Was "drops 100 → 40" until 2026-10-21. The pre-V2 ladder is back
+    // (owner: "Old plans exactly"): MAX 40, PRO 10. LITE keeps 40, so a wound-
+    // down member moving MAX → LITE keeps the same daily cap.
+    expect(PLAN_LIMITS.max.postsPerDay).toBe(40);
+    expect(PLAN_LIMITS.pro.postsPerDay).toBe(10);
     expect(PLAN_LIMITS.lite.postsPerDay).toBe(40);
   });
 

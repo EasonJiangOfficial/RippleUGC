@@ -94,96 +94,12 @@ describe("THE CREDIT CYCLE CRON IS REGISTERED — the engine has a caller", () =
   });
 });
 
-describe("THE BOOSTED-CAMPAIGN CHARGE CRON IS REGISTERED — the CHARGE has a caller", () => {
-  const block = cronBlock("boosted-campaign-charges");
-
-  it("exists at all", () => {
-    // ⚠️ THE SENTINEL, POINTING THE OTHER WAY FROM THE ONE ABOVE. The grant
-    // engine shipped with zero callers and every metered creator sat at 0
-    // credits. A CHARGE driver with zero callers is the mirror failure: every
-    // boosted campaign runs at $25/month of partner cost, forever, unbilled —
-    // which is precisely the leak `Campaign.fulfilment` was added to close.
-    // Delete the registration and every unit test in lib/plan still passes;
-    // this is what fails.
-    expect(block, "no `boosted-campaign-charges` cron in worker/index.ts").not.toBe("");
-    expect(SRC).toContain("runBoostedCampaignCharges");
-    expect(SRC).toContain('from "@/lib/plan/boosted-campaign-billing"');
-  });
-
-  it("runs DAILY, and AFTER the 03:00 grant", () => {
-    // Daily for the same reason the grant is: the key is the creator's BILLING
-    // PERIOD, so a non-anniversary day re-derives an already-charged key and
-    // writes nothing, and a missed tick self-heals instead of skipping a month
-    // — which for a CHARGE would be a month of partner cost nobody paid for.
-    //
-    // The 03:20 slot is belt only. The braces are the GRANT-FIRST INVARIANT in
-    // the driver (a creator whose period grant has not landed is DEFERRED), so
-    // the ORDER of the two crons is deliberately not load-bearing.
-    expect(block).toMatch(/cron\.schedule\(\s*"20 3 \* \* \*"/);
-  });
-
-  it("is gated on the `housekeeping` role", () => {
-    // Without the gate every Railway replica bills the same campaigns
-    // concurrently. The ledger's unique idempotencyKey means they cannot
-    // double-charge, but they would fight for the same rows every night.
-    expect(block).toMatch(/roles\.has\("housekeeping"\)/);
-  });
-
-  it("holds a cron lock", () => {
-    expect(block).toMatch(/safeWithCronLock\(\s*"boosted-campaign-charges",\s*30 \* 60 \* 1000/);
-  });
-
-  it("⛔ ALERTS on a suspension — a creator's boost stopping is not a silent event", () => {
-    // Every suspension is $25/month of partner cost switched off AND a creator
-    // told their campaign left the partner rail. A `failed` creator may be
-    // running a boosted campaign UNBILLED until the next tick. Both must reach
-    // an operator, and the driver deliberately swallows per-creator errors, so
-    // this alert is the only signal.
-    expect(block).toMatch(/s\.suspended > 0/);
-    expect(block).toMatch(/s\.failed > 0/);
-    expect(block).toMatch(/recordAlert/);
-    expect(block).toMatch(/severity: "ERROR"/);
-  });
-
-  it("⛔ a suspend-notification FAILURE also reaches the alert path, not console-only", () => {
-    // `suspendBoost` (lib/plan/boosted-campaign-billing.ts) writes the
-    // un-boost FIRST and notifies second; until this fix a notification that
-    // threw was console.error-only — invisible to ops, and a creator whose
-    // boost stopped had no way to ever learn why. `notifyFailed` is the
-    // counter that carries the failure out of the per-creator try/catch
-    // (which deliberately swallows it to protect the rest of the sweep) into
-    // this cron's own end-of-run alert.
-    expect(block).toMatch(/s\.notifyFailed > 0/);
-    expect(block).toMatch(/notifyFailed/);
-  });
-
-  it("⚠️ ALERT-LIFECYCLE VERDICT (Codex review of c3835129): notifyFailed does NOT share the auto-resolve defect", () => {
-    // Reviewed alongside SHEET_WRITEBACK_PUBLISHED_UNTRACKED's fix (which
-    // auto-resolved a durable incident from a transient per-tick set — see
-    // lib/sheets/__tests__/handoff-writeback.test.ts). `notifyFailed` is
-    // ALSO a per-run counter, so it was checked for the same class of bug.
-    // Verdict: it is FINE, for a different reason — this cron block never
-    // calls `resolveAlert` for its code at all (WORKER_UNHANDLED_ERROR is a
-    // fire-and-a-human-clears-it code shared across ~30 unrelated worker
-    // crons in this file, none of which auto-resolve it either). A clean
-    // run with notifyFailed back at 0 therefore does NOT clear a PRIOR run's
-    // alert — the human who has to act on it still sees it. That is exactly
-    // the "raise it as non-auto-resolving, a human clears it explicitly"
-    // option, already the safe shape. This pins that shape so a future edit
-    // adding a same-code `resolveAlert` here would need to re-litigate this,
-    // not slip in silently.
-    expect(block).not.toMatch(/resolveAlert/);
-  });
-
-  it("⛔ an UNDEPLOYED migration is logged, NOT alerted", () => {
-    // `Campaign.fulfilment` / `Campaign.boostedAt` are written-and-unapplied
-    // migrations. Alerting on that would page every night until the deploy, and
-    // an alert nobody can act on is an alert everybody learns to ignore.
-    expect(block).toMatch(/!s\.available/);
-  });
-
-  it("logs a digest line even on a clean run (proof-of-run)", () => {
-    expect(block).toMatch(/boosted-campaign-charges: \$\{s\.scanned\} creators scanned/);
+// SPEC CHANGE (owner 2026-10-21, verbatim): "disable the credits system except
+// for editing". This block used to demand the boosted-campaign charge cron.
+describe("THE BOOSTED-CAMPAIGN CHARGE CRON IS GONE — nothing renews a boost", () => {
+  it("is not registered and its driver is not called", () => {
+    expect(SRC).not.toMatch(/name: "boosted-campaign-charges"/);
+    expect(SRC).not.toMatch(/runBoostedCampaignCharges\s*\(/);
   });
 });
 

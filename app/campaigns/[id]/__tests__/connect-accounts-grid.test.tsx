@@ -239,25 +239,6 @@ describe("CampaignDetailPage — connect-accounts grid layout", () => {
    * survives verbatim below, and is now joined by the four cards the owner
    * asked for.
    */
-  it("a boosted deal keeps all five platform cards (Snapchat always shown) and never says Connect", async () => {
-    mockFetchWithCampaign(campaignFixture({ fulfilment: "BOOSTED" }));
-    await renderPage();
-
-    const wrapper = await screen.findByTestId("boosted-accounts-cards");
-    expect(Array.from(wrapper.querySelectorAll("h3")).map((h) => h.textContent)).toEqual([
-      "Instagram",
-      "TikTok",
-      "YouTube",
-      "Facebook",
-      // Owner 2026-10-19: "dont hide the card how would the user know how to
-      // connect with snapchat if the card to connect is hidden".
-      "Snapchat",
-    ]);
-    // The property the old banner test protected, unchanged.
-    expect(screen.queryByRole("button", { name: /^Connect$/ })).toBeNull();
-    expect(screen.queryByText(/Connect Instagram/i)).toBeNull();
-  });
-
   /**
    * ⛳⛳ INVERTED 2026-08-31. This asserted that a NORMAL deal with
    * `boostRequestedAt` set got the PARTNER-RAIL cards instead of the connect

@@ -54,19 +54,6 @@ vi.mock("@/components/settings/DiscordConnectionCard", () => ({
   DiscordConnectionCard: () => <div data-testid="discord-connection-card" />,
 }));
 
-// Mocked for the same reason as the Discord card above: it owns a fetch and a
-// toast of its own, and this suite is about WHICH facet groups appear, not
-// about the partner call. Its real behaviour — including that it SELF-HIDES
-// when the gate does not apply — is covered by
-// components/creator/__tests__/PartnerCallCard.test.tsx.
-//
-// This mock was lost in the V2 catch-up merge, which kept production's setup
-// block underneath V2's partner-call assertions. Without it the unmocked
-// component pulls in useToast, which throws outside a ToastProvider and takes
-// every test in this file down, not just the partner-call ones.
-vi.mock("@/components/creator/PartnerCallCard", () => ({
-  PartnerCallCard: () => <div data-testid="partner-call-card" />,
-}));
 
 import SettingsPage from "@/app/settings/page";
 
@@ -474,19 +461,9 @@ describe("/settings — the Discord identity-link card is NOT a facet", () => {
   });
 });
 
-describe("/settings — the partner-call card is mounted ONCE, ungated", () => {
-  /**
-   * The forced partner-call step's href is /settings, so the card has to be
-   * reachable from the same session shapes the Discord card is — and it must
-   * never render twice on a dual account (the duplicate-heading class of bug
-   * that has bitten this repo before).
-   *
-   * It is SELF-HIDING rather than facet-gated: the component itself returns
-   * null unless the API says the gate applies, which is the only place that
-   * knows the session's effective plan. Gating the MOUNT on `showCreator`
-   * would be a second, weaker copy of that rule in a place that cannot see
-   * the plan.
-   */
+// Spec change 2026-10-21: boosted posting ended and the partner call with it,
+// so /settings no longer mounts the partner-call card for anyone.
+describe("/settings — the partner-call card is gone", () => {
   const partnerCallCards = () =>
     screen.queryAllByTestId("partner-call-card").length;
 
@@ -495,24 +472,18 @@ describe("/settings — the partner-call card is mounted ONCE, ungated", () => {
     sessionState = { status: "authenticated", data: null };
   });
 
-  it("renders for a pure creator", () => {
+  it("does not render for a pure creator", () => {
     sessionState = authed({ role: "CREATOR", teamMemberships: [] });
     render(<SettingsPage />);
-    expect(partnerCallCards()).toBe(1);
+    expect(partnerCallCards()).toBe(0);
   });
 
-  it("renders EXACTLY ONCE on a dual account (never twice)", () => {
+  it("does not render on a dual account", () => {
     sessionState = authed({
       role: "CREATOR",
       isCreatorEnabled: true,
       teamMemberships: [ownsBrand, ownsCommunity],
     });
-    render(<SettingsPage />);
-    expect(partnerCallCards()).toBe(1);
-  });
-
-  it("does NOT render while the session is loading", () => {
-    sessionState = { status: "loading", data: null };
     render(<SettingsPage />);
     expect(partnerCallCards()).toBe(0);
   });

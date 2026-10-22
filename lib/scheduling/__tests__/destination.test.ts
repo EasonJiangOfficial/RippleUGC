@@ -128,26 +128,6 @@ function clientReturning(user: unknown) {
 }
 
 describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the rail is a per-post CHOICE", () => {
-  it.each([
-    // An OPTED-IN post from an eligible tier is the ONLY thing that reaches the
-    // partner. Each of these costs the owner ~$0.53 and the creator 2 credits.
-    ["PRO", "EXTERNAL_SHEET"],
-    ["MAX", "EXTERNAL_SHEET"],
-    // Owner 2026-08-08: "lite is only limited to api posting". LITE also holds
-    // zero credits, so it could not pay for the rail even if it were offered.
-    ["LITE", "PUBLISH_QUEUE"],
-    // Not a V2 tier — lapsed trials / coaching accounts. Routing them to a
-    // STAFF queue would commit staff and a paid partner to posting for
-    // non-paying users.
-    ["FREE", "PUBLISH_QUEUE"],
-    // Operators keep an end-to-end testable publish path.
-    ["ADMIN", "PUBLISH_QUEUE"],
-  ] as const)("routes an OPTED-IN %s post to %s", async (plan, expected) => {
-    const { client } = clientReturning(settledUser(plan));
-    await expect(
-      resolvePublishDestination(premiumIntent(), client),
-    ).resolves.toBe(expected);
-  });
 
   it.each(["LITE", "FREE", "ADMIN"] as const)(
     "⛳ routes a DEFAULT %s post on a boosted campaign to the API rail — ineligible tiers",
@@ -159,17 +139,6 @@ describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the r
     },
   );
 
-  it.each(["PRO", "MAX"] as const)(
-    "⛳ routes a DEFAULT (no stamp) %s post on a BOOSTED campaign to the Sheet — the rail is the campaign",
-    async (plan) => {
-      const { client } = clientReturning(settledUser(plan));
-      const noFlag = intent({ plan });
-      expect(noFlag).not.toHaveProperty("premiumRail");
-      await expect(resolvePublishDestination(noFlag, client)).resolves.toBe(
-        "EXTERNAL_SHEET",
-      );
-    },
-  );
 
   it("an INELIGIBLE tier that asks for the premium rail is DOWNGRADED, never refused", async () => {
     // Fail-safe direction: the post still publishes (LITE's whole product is
@@ -195,12 +164,6 @@ describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the r
    * enum (production held zero such rows), so `planTierFromDb("ULTRA")` is a
    * compile error rather than a case to cover.
    */
-  it("a migrated ULTRA user lands on EXTERNAL_SHEET, as the MAX they became", async () => {
-    const { client } = clientReturning(settledUser(planTierFromDb("MAX")));
-    await expect(
-      resolvePublishDestination(premiumIntent(), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-  });
 
   it("covers EVERY tier in PLAN_TIERS — no tier is left undecided", async () => {
     // Adding a tier to the Plan enum without deciding its routing must not slip
@@ -237,30 +200,7 @@ describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the r
     ).resolves.toBe("PUBLISH_QUEUE");
   });
 
-  it("an ACTIVE trial resolves to MAX and IS handed off when it opts in", async () => {
-    const { client } = clientReturning({
-      plan: "FREE",
-      trialEndsAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-      stripeSubscriptionId: null,
-      trialDecisionMade: false,
-    });
-    await expect(
-      resolvePublishDestination(premiumIntent(), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-  });
 
-  it("routes a real full admin on stored LITE as MAX when the intent has no threaded plan", async () => {
-    const { client } = clientReturning({
-      ...settledUser("LITE"),
-      adminRole: "ADMIN",
-      planExpiresAt: null,
-      isCoachingAccount: false,
-    });
-
-    await expect(
-      resolvePublishDestination(intent({ plan: undefined }), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-  });
 
   it("selects every EFFECTIVE_PLAN_SELECT column, plus the wind-down pair", async () => {
     const { client, findUnique } = clientReturning(settledUser("PRO"));
@@ -316,14 +256,6 @@ describe("resolvePublishDestination — only diverts what would actually publish
     expect(findUnique).not.toHaveBeenCalled();
   });
 
-  it("diverts an OPTED-IN PRO/MAX row for EVERY origin that does publish with a video", async () => {
-    for (const origin of ORIGINS) {
-      const { client } = clientReturning(settledUser("PRO"));
-      await expect(
-        resolvePublishDestination(premiumIntent({ origin }), client),
-      ).resolves.toBe("EXTERNAL_SHEET");
-    }
-  });
 
   it("FAILS SAFE to the publish queue when the owner cannot be read", async () => {
     // Unreachable in practice (`userId` is a non-null FK with onDelete: Cascade),
@@ -348,42 +280,7 @@ describe("resolvePublishDestination — only diverts what would actually publish
  * The handoff therefore ACTIVATES WITH ITS CONFIGURATION.
  */
 describe("resolvePublishDestination — activation is gated on the Sheet existing", () => {
-  it("keeps the Boosted price/destination when the legacy Sheet is not configured", async () => {
-    unprovisionSheet();
-    for (const plan of ["PRO", "MAX"] as const) {
-      const { client } = clientReturning(settledUser(plan));
-      await expect(
-        resolvePublishDestination(premiumIntent({ plan }), client),
-      ).resolves.toBe("EXTERNAL_SHEET");
-    }
-  });
 
-  it("⛳ AND THE CHARGE FOLLOWS IT — availability is an input to the rail, not a layer above it", async () => {
-    // ⬅️ ADDED 2026-08-08. `lib/scheduling/hooks.ts` charges 2 PREMIUM_POST
-    // credits by calling the SAME `resolvePublishRouting` with the SAME three
-    // inputs. If availability were checked only here, the charge would still
-    // see "PREMIUM" and the creator would pay for a partner post that quietly
-    // auto-published. This asserts the shared predicate agrees with what the
-    // resolver above just did.
-    unprovisionSheet();
-    expect(
-      resolvePublishRouting({
-        plan: "PRO",
-        premiumRail: true,
-        premiumRailAvailable: false,
-        campaignBoosted: true,
-      }),
-    ).toBe("AUTO_PUBLISH");
-    provisionSheet();
-    expect(
-      resolvePublishRouting({
-        plan: "PRO",
-        premiumRail: true,
-        premiumRailAvailable: true,
-        campaignBoosted: true,
-      }),
-    ).toBe("EXTERNAL_HANDOFF");
-  });
 
   it("SAYS SO LOUDLY — the fallback is never silent", async () => {
     unprovisionSheet();
@@ -406,38 +303,8 @@ describe("resolvePublishDestination — activation is gated on the Sheet existin
     warn.mockRestore();
   });
 
-  it("a boosted campaign with no stamp still WARNS and falls back when the Sheet is missing", async () => {
-    unprovisionSheet();
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { client } = clientReturning(settledUser("MAX"));
-    await expect(
-      resolvePublishDestination(intent({ plan: "MAX" }), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-    expect(warn).not.toHaveBeenCalled();
-    warn.mockRestore();
-  });
 
-  it("a PARTIALLY configured Sheet is NOT configured", async () => {
-    delete process.env.HANDOFF_SHEET_REFRESH_TOKEN;
-    const { client } = clientReturning(settledUser("MAX"));
-    await expect(
-      resolvePublishDestination(premiumIntent(), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-  });
 
-  it("activates the instant the Sheet IS configured — no deploy needed", async () => {
-    unprovisionSheet();
-    const { client: before } = clientReturning(settledUser("MAX"));
-    expect(await resolvePublishDestination(premiumIntent(), before)).toBe(
-      "EXTERNAL_SHEET",
-    );
-
-    provisionSheet();
-    const { client: after } = clientReturning(settledUser("MAX"));
-    expect(await resolvePublishDestination(premiumIntent({ plan: "MAX" }), after)).toBe(
-      "EXTERNAL_SHEET",
-    );
-  });
 });
 
 describe("NOT_HANDED_OFF_WHERE — the shared sweep-exclusion fragment", () => {
@@ -539,71 +406,8 @@ describe("effectivePlanForHandoff mirrors the real effectivePlan", () => {
 // The fix is to carry ONE immutable decision through debit, destination and
 // compensation. `plan` on the intent is that decision.
 describe("⛳ the routing decision is resolved ONCE, not re-read per layer", () => {
-  it("a plan on the intent DECIDES, and the PLAN is never re-read", async () => {
-    vi.useFakeTimers();
-    try {
-      vi.setSystemTime(new Date(COMMUNITY_FUNDING_ENDS_AT.getTime() - 1));
-      const { client, findUnique } = clientReturning(settledUser("FREE"));
-      await expect(
-        resolvePublishDestination(premiumIntent({ plan: "MAX" }), client),
-      ).resolves.toBe("EXTERNAL_SHEET");
-    // ⬅️ MOVED TO THE NEW RULING (2026-09-06), NOT WEAKENED. This asserted
-    // `expect(findUnique).not.toHaveBeenCalled()` — "it never asked". The
-    // Creator Catalyst wind-down override (owner: *"Force LITE anyway — I want
-    // the cost off my books"*) has to be able to REFUSE the partner rail to a
-    // THREADED PRO/MAX plan, because both Vercel post routes thread
-    // `effectivePlan(planUser)` from the arity-1 form and would otherwise go on
-    // saying MAX for that cohort. Answering that needs one row.
-    //
-    // ⚠️ THE INVARIANT THE OLD ASSERTION PROTECTED IS PINNED HERE INSTEAD, AND
-    // IT IS THE ONE THAT MATTERS: the PLAN decision is still not re-read. The
-    // only read taken is the wind-down gate's own three columns — no trial
-    // columns, no `HANDOFF_PLAN_SELECT` — so a plan or trial transition landing
-    // mid-request still cannot split the charge from the destination, which is
-    // the three-way money failure this describe block exists for. A FREE row
-    // with a threaded MAX still routes to EXTERNAL_SHEET, exactly as before.
-    //
-    // ⛳ AND IT SELF-DISARMS: `isCommunityWoundDown` opens with a clock
-    // comparison against COMMUNITY_FUNDING_ENDS_AT, so after the cutoff the
-    // read is not taken at all — the case immediately below.
-      expect(findUnique).toHaveBeenCalledTimes(1);
-      expect(findUnique.mock.calls[0][0].select).toEqual({
-        plan: true,
-        planExpiresAt: true,
-        isCoachingAccount: true,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 
-  it("⛳ after the cutoff a threaded plan consults NOTHING at all", async () => {
-    // The wind-down is a nine-day window, not a permanent cost on the publish
-    // path. Past COMMUNITY_FUNDING_ENDS_AT the gate is a clock comparison and
-    // the original "never consulted" property is restored with no code change.
-    vi.useFakeTimers();
-    try {
-      vi.setSystemTime(new Date(COMMUNITY_FUNDING_ENDS_AT.getTime() + 1));
-      const { client, findUnique } = clientReturning(settledUser("FREE"));
-      await expect(
-        resolvePublishDestination(premiumIntent({ plan: "MAX" }), client),
-      ).resolves.toBe("EXTERNAL_SHEET");
-      expect(findUnique).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 
-  it("⛳ a downgrade landing AFTER the charge cannot split the decision", async () => {
-    // The charge seam resolved MAX and debited 2 credits for the partner rail.
-    // The trial then lapses. Re-reading here returns FREE → PUBLISH_QUEUE, and
-    // the creator has paid for a rail they did not get with nothing to refund
-    // them from — the first of the three failures above.
-    const { client } = clientReturning(settledUser("FREE"));
-    await expect(
-      resolvePublishDestination(premiumIntent({ plan: "MAX" }), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-  });
 
   it("⛳ an UPGRADE landing after the charge cannot smuggle a post onto the paid rail", async () => {
     // The mirror failure, and the one that costs the OWNER rather than the
@@ -615,40 +419,8 @@ describe("⛳ the routing decision is resolved ONCE, not re-read per layer", () 
     ).resolves.toBe("PUBLISH_QUEUE");
   });
 
-  it("reloads when the intent carries NO plan — the worker's documented fallback", async () => {
-    // `worker/index.ts`'s Drive watch poller has no session and cannot import
-    // `lib/plan.ts`. Resolving from the database is the fail-CLOSED option and
-    // must stay reachable; see lib/credits/effective-plan.ts's header.
-    const { client, findUnique } = clientReturning(settledUser("MAX"));
-    await expect(
-      resolvePublishDestination(premiumIntent(), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-    expect(findUnique).toHaveBeenCalledTimes(1);
-  });
 
-  it("`plan: null` means NOT SUPPLIED, exactly as `intent.plan ?? load(…)` does in hooks.ts", async () => {
-    // The two layers have to agree about the sentinel or a caller that passes
-    // `planUser ? effectivePlan(planUser) : null` gets a charge resolved one
-    // way and a destination resolved the other.
-    const { client, findUnique } = clientReturning(settledUser("MAX"));
-    await expect(
-      resolvePublishDestination(premiumIntent({ plan: null }), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-    expect(findUnique).toHaveBeenCalledTimes(1);
-  });
 
-  it("a threaded plan still respects the rollout gate; the campaign is the rail", async () => {
-    unprovisionSheet();
-    const { client } = clientReturning(settledUser("MAX"));
-    await expect(
-      resolvePublishDestination(premiumIntent({ plan: "MAX" }), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-    provisionSheet();
-    // No stamp, boosted campaign ⇒ Sheet. The per-post opt-in is gone.
-    await expect(
-      resolvePublishDestination(intent({ plan: "MAX" }), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-  });
 });
 
 describe("⛳ a THREADED plan and a RELOADED one resolve identically", () => {
@@ -663,43 +435,6 @@ describe("⛳ a THREADED plan and a RELOADED one resolve identically", () => {
   // is gone from the Prisma enum (production held zero such rows), so the
   // property is exercised on MAX — the tier those rows were migrated to, and
   // the one that actually routes to EXTERNAL_SHEET.
-  it("a paid MAX row routes the same threaded or reloaded", async () => {
-    vi.useFakeTimers();
-    try {
-      vi.setSystemTime(new Date(COMMUNITY_FUNDING_ENDS_AT.getTime() - 1));
-      const reloaded = clientReturning({
-        plan: "MAX",
-        trialEndsAt: null,
-        stripeSubscriptionId: "sub_live",
-        trialDecisionMade: true,
-      });
-      await expect(
-        resolvePublishDestination(premiumIntent(), reloaded.client),
-      ).resolves.toBe("EXTERNAL_SHEET");
-      expect(reloaded.findUnique).toHaveBeenCalledTimes(1);
-
-      const threaded = clientReturning(null);
-      await expect(
-        resolvePublishDestination(
-          premiumIntent({ plan: "MAX" }),
-          threaded.client,
-        ),
-      ).resolves.toBe("EXTERNAL_SHEET");
-    // ⬅️ MOVED TO THE NEW RULING (2026-09-06) — see the long note on "a plan on
-    // the intent DECIDES" above. The threaded branch now takes exactly ONE
-    // read, and it is the Creator Catalyst wind-down gate's three columns, not
-    // the plan. `clientReturning(null)` is still safe to hand it: a row that
-    // does not exist is not a wound-down member, so the rail is unchanged.
-      expect(threaded.findUnique).toHaveBeenCalledTimes(1);
-      expect(threaded.findUnique.mock.calls[0][0].select).toEqual({
-        plan: true,
-        planExpiresAt: true,
-        isCoachingAccount: true,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 
   it.each(PLAN_TIERS)(
     "agree on %s — threaded and reloaded pick the same rail",
@@ -760,54 +495,6 @@ describe("resolvePublishDestination — the CAMPAIGN gate", () => {
     ).resolves.toBe("PUBLISH_QUEUE");
   });
 
-  it("outranks nothing and is outranked by nothing — still downgraded on an ineligible tier or an unconfigured Sheet even if `campaignBoosted` were (wrongly) true", async () => {
-    for (const plan of ["LITE", "FREE", "ADMIN"] as const) {
-      const { client } = clientReturning(settledUser(plan));
-      await expect(
-        resolvePublishDestination(premiumIntent({ campaignBoosted: true }), client),
-      ).resolves.toBe("PUBLISH_QUEUE");
-    }
-    unprovisionSheet();
-    const { client } = clientReturning(settledUser("PRO"));
-    await expect(
-      resolvePublishDestination(premiumIntent({ campaignBoosted: true, plan: "PRO" }), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-  });
 
-  it("re-reads `campaign.fulfilment` fresh when the intent omits `campaignBoosted` — the DB fallback", async () => {
-    const boosted = clientReturningWithCampaign(settledUser("PRO"), {
-      fulfilment: "BOOSTED",
-    });
-    await expect(
-      resolvePublishDestination(
-        intent({ premiumRail: true, campaignBoosted: undefined }),
-        boosted.client,
-      ),
-    ).resolves.toBe("EXTERNAL_SHEET");
-    expect(boosted.campaignFindUnique).toHaveBeenCalledWith({
-      where: { id: "camp-1" },
-      select: { fulfilment: true },
-    });
 
-    const normal = clientReturningWithCampaign(settledUser("PRO"), {
-      fulfilment: "NORMAL",
-    });
-    await expect(
-      resolvePublishDestination(
-        intent({ premiumRail: true, campaignBoosted: undefined }),
-        normal.client,
-      ),
-    ).resolves.toBe("PUBLISH_QUEUE");
-  });
-
-  it("a THREADED campaignBoosted is never re-read — the fallback is a fallback, not a double-check", async () => {
-    const { client, campaignFindUnique } = clientReturningWithCampaign(
-      settledUser("PRO"),
-      { fulfilment: "NORMAL" }, // would downgrade if it were ever consulted
-    );
-    await expect(
-      resolvePublishDestination(premiumIntent({ campaignBoosted: true }), client),
-    ).resolves.toBe("EXTERNAL_SHEET");
-    expect(campaignFindUnique).not.toHaveBeenCalled();
-  });
 });

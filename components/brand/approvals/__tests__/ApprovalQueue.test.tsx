@@ -171,14 +171,16 @@ describe("ApprovalQueue", () => {
     expect(card.className).not.toMatch(/(^|\s)bg-white($|\s)/);
   });
 
-  it("a boosted post says Approve spends the creator's credits", async () => {
+  // Spec change 2026-10-21: credits are for editing only, so approving an old
+  // boosted post no longer says it spends the creator's credits.
+  it("an old boosted post says nothing about credits on Approve", async () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,
       json: async () => [makePost({ premiumRail: true })],
     });
     renderQueue();
-    const note = await screen.findByTestId("approve-spends-credits");
-    expect(note.textContent).toMatch(/spends/i);
-    expect(note.textContent).toMatch(/credit/i);
+    await screen.findAllByRole("button", { name: /approve/i });
+    expect(screen.queryByTestId("approve-spends-credits")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/spends/i);
   });
 });

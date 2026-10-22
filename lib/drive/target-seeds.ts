@@ -45,6 +45,11 @@ export type DriveFolderPlatformDefaults = {
 };
 
 /**
+ * ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "swello is disconinuiign
+ * services"). Seeds are NATIVE only: a folder's saved Swello choices (TikTok or
+ * YouTube account defaults, the Instagram cross-post, a Swello trial reel) are
+ * ignored and never stamped, so no imported target carries Swello intent.
+ *
  * Build PostTarget seeds with the per-platform settings stored on the watch
  * folder. The publish worker guards throw for YouTube targets with null
  * youtubePrivacy/youtubeMadeForKids, and for TikTok targets with null
@@ -63,21 +68,12 @@ export function buildDriveTargetSeeds(
     throw new Error("Boosted Facebook posting uses the Instagram cross-post setting. Replace the separate Facebook account in this Drive folder with its Instagram account before importing.");
   }
   if (!folder.premiumRail && accounts.some(account => account.platform === "SNAPCHAT")) {
-    throw new Error("Snapchat posts only through Boosted posting. Remove the Snapchat account from this Drive folder, or switch the folder to Boosted posting.");
+    // 2026-10-21: there is no Boosted posting to switch to any more.
+    throw new Error("Boosted posting has ended, and Snapchat only posted through it. Remove the Snapchat account from this Drive folder.");
   }
   const seeds: DriveTargetSeed[] = [];
   for (const account of accounts) {
     if (account.platform === "YOUTUBE") {
-      if (folder.premiumRail) {
-        // Boosted posting is always public and not made for kids. The title
-        // follows the caption, so no title, privacy or category is stamped.
-        if (folder.youtubePrivacy === "public" && folder.youtubeMadeForKids === false) {
-          seeds.push({ connectedAccountId: account.id, status, swelloUseAccountDefaults: true, youtubeMadeForKids: false });
-        } else {
-          console.warn(`${label} Skipping YouTube @${account.username}: boosted posting is public and not made for kids. Set that in the Drive folder settings.`);
-        }
-        continue;
-      }
       if (
         !folder.youtubePrivacy ||
         folder.youtubeMadeForKids === null ||
@@ -97,10 +93,6 @@ export function buildDriveTargetSeeds(
         youtubeMadeForKids: folder.youtubeMadeForKids,
       });
     } else if (account.platform === "TIKTOK") {
-      if (folder.swelloUseAccountDefaults === true) {
-        seeds.push({ connectedAccountId: account.id, status, swelloUseAccountDefaults: true, ...(folder.tiktokSoundUrl ? { tiktokSoundUrl: folder.tiktokSoundUrl } : {}) });
-        continue;
-      }
       if (!folder.tiktokPrivacyLevel) {
         console.warn(
           `${label} Skipping TikTok @${account.username}: folder has no TikTok privacy level configured. Configure it in the Drive watch folder settings.`,
@@ -118,19 +110,10 @@ export function buildDriveTargetSeeds(
         tiktokIsBrandedContent: folder.tiktokIsBrandedContent,
       });
     } else if (account.platform === "INSTAGRAM") {
-      if (typeof folder.igFacebookCrosspost === "boolean") {
-        // Trial reels are a Boosted-only (Swello) choice; never on a normal folder.
-        seeds.push({ connectedAccountId: account.id, status, igFacebookCrosspost: folder.igFacebookCrosspost, ...(folder.premiumRail && folder.swelloTrialReel === true ? { swelloTrialReel: true as const } : {}) });
-        continue;
-      }
       seeds.push({
         connectedAccountId: account.id,
         status,
-        ...(folder.premiumRail
-          ? {}
-          : folder.igTrialReelType
-            ? { igTrialReelType: folder.igTrialReelType }
-            : {}),
+        ...(folder.igTrialReelType ? { igTrialReelType: folder.igTrialReelType } : {}),
       });
     } else {
       seeds.push({

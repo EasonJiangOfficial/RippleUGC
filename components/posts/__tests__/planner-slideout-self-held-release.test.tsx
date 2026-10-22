@@ -170,12 +170,14 @@ describe("PlannerSlideout — a SELF-held post can be released", () => {
     expect(screen.getByTestId("self-held-banner").textContent).not.toMatch(/spends/i);
   });
 
-  it("a boosted self-held post says Approve spends credits", async () => {
+  // Spec change 2026-10-21: credits are for editing only, so even an old
+  // boosted self-held post no longer says approving spends credits.
+  it("an old boosted self-held post says nothing about credits", async () => {
     stubFetch(makeHeldPost({ premiumRail: true }));
     render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
     const banner = await screen.findByTestId("self-held-banner");
-    expect(banner.textContent).toMatch(/spends/i);
-    expect(banner.textContent).toMatch(/credit/i);
+    expect(banner.textContent).not.toMatch(/spends/i);
+    expect(banner.textContent).not.toMatch(/credit/i);
   });
 
   it("the release button POSTs to /self-approve", async () => {

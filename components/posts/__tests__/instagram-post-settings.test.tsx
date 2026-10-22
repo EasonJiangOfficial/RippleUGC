@@ -65,14 +65,6 @@ describe("shouldShowInstagramSettings — the only-for-IG filter", () => {
     expect(shouldShowInstagramSettings("INSTAGRAM_REELS")).toBe(false);
   });
 
-  it("hides Trial Reels on boosted / phone posting", () => {
-    expect(
-      shouldShowInstagramSettings("INSTAGRAM", { boosted: true }),
-    ).toBe(false);
-    expect(
-      shouldShowInstagramSettings("INSTAGRAM", { boosted: false }),
-    ).toBe(true);
-  });
 });
 
 describe("InstagramPostSettings — render (trial off)", () => {

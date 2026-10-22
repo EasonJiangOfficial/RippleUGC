@@ -38,9 +38,6 @@ import type { Plan } from "@prisma/client";
 
 import { getCreditBalance } from "@/lib/credits/account";
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
-import { swelloScheduleDispatchConfig } from "@/lib/swello/config";
-
-import { isExternalHandoffPlan } from "./publish-routing";
 import { PREMIUM_RAIL_CREDIT_COST, type PremiumRailGate } from "./premium-rail";
 
 /**
@@ -67,11 +64,12 @@ export async function resolvePremiumRailGate(
    */
   creditMetered = isCreditMeteredPlan(plan),
 ): Promise<PremiumRailGate> {
-  const planEligible = isExternalHandoffPlan(plan);
-  // Read even when the tier is ineligible: it is a pure env check with no I/O,
-  // and reporting both downgrade conditions honestly keeps the client's two
-  // hide-reasons distinguishable in a bug report.
-  const railAvailable = swelloScheduleDispatchConfig() !== null;
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21): "turn off boosted posting
+  // across the board for everyone". No plan is eligible and the rail is never
+  // available, whatever the Swello env says, so every composer rail control
+  // hides. The shape is kept for the clients that still read it.
+  const planEligible = false;
+  const railAvailable = false;
 
   if (!creditMetered) {
     return {

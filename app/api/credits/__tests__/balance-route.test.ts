@@ -198,7 +198,7 @@ describe("a FULL admin (adminRole ADMIN) is unlimited, on MAX (2026-10-12)", () 
 });
 
 describe("a metered creator", () => {
-  it("returns the balance, the allotment, and both prices", async () => {
+  it("returns the balance, the allotment, and the edit price (editing only, 2026-10-21)", async () => {
     session.plan = "PRO";
     const { body } = await call();
 
@@ -212,20 +212,22 @@ describe("a metered creator", () => {
     // cards and the visual fixtures already read); what it MEANS is documented
     // on the route.
     expect(body.monthlyAllotmentCredits).toBe(MONTHLY_CREDIT_ALLOTMENT.PRO);
-    expect(body.monthlyAllotmentCredits).toBe(90);
-    expect(body.postCostCredits).toBe(priceCredits("PREMIUM_POST"));
-    // ⬅️ 0.5 credits per platform since rate table v3 (2026-08-12) — was 2 flat.
-    expect(body.postCostCredits).toBe(0.5);
+    // ⬅️ 2026-10-21 (owner: "Pro 56 / Max 80", credits for editing only).
+    // `postCostCredits` stays on the wire for one release at 0: posting costs
+    // no credits.
+    expect(body.monthlyAllotmentCredits).toBe(56);
+    expect(body.postCostCredits).toBe(0);
+    expect(body.editCostCredits).toBe(priceCredits("EDIT"));
     expect(body.editCostCredits).toBe(4);
     expect(body.accountStatus).toBe("ACTIVE");
     expect(body.currentCycleKey).toBe("2026-07");
   });
 
-  it("uses MAX's allotment for a MAX creator (2026-08-08: 190)", async () => {
+  it("uses MAX's allotment for a MAX creator (2026-10-21: 80)", async () => {
     session.plan = "MAX";
     const { body } = await call();
     expect(body.monthlyAllotmentCredits).toBe(MONTHLY_CREDIT_ALLOTMENT.MAX);
-    expect(body.monthlyAllotmentCredits).toBe(190);
+    expect(body.monthlyAllotmentCredits).toBe(80);
   });
 
   it("does not flag a healthy balance as low", async () => {

@@ -48,7 +48,7 @@ export function AdminOverviewHarness({ state, dark, view, restricted }: { state:
         stats={state === "error" || state === "loading" ? null : state === "empty" ? { users: { total: 0, active7d: 0 }, brands: { total: 0 }, posts: { published: 0 } } as AdminStats : totals}
         statsError={state === "error"} onRetryStats={() => {}}
         systemAlertCounts={state === "error" || state === "loading" ? null : { info: 0, warn: 0, error: state === "empty" ? 0 : 2, critical: state === "empty" ? 0 : 1, total: state === "empty" ? 0 : 3 }}
-        canViewSystemHealth={!restricted} canViewEditors={!restricted} canViewPartnerCalls={!restricted}
+        canViewSystemHealth={!restricted} canViewEditors={!restricted}
         onSelectTab={setActiveTab} renderDetails={() => <p className="text-caption">Detailed statistics are mounted on demand.</p>}
       /> : activeTab === "manage" ? <CompactManageFixture /> : activeTab === "settings" ? <CompactSettingsFixture /> : <section className="rounded-xl border border-themed p-4"><h2>{sections.flatMap((section) => section.tabs).find((tab) => tab.id === activeTab)?.label}</h2><p className="mt-2 text-caption text-themed-muted">Navigation destination preview. No live data or actions.</p></section>)}
     </div>

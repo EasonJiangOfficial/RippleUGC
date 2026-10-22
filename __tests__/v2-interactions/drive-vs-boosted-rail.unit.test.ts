@@ -116,7 +116,9 @@ describe("leftover folder.premiumRail=false is ignored on a BOOSTED campaign", (
     ).toBe("AUTO_PUBLISH");
   });
 
-  it("BOOSTED + leftover null (never chose) still hands off", () => {
+  it("BOOSTED + leftover null (never chose) posts normally — boosted retired 2026-10-21", () => {
+    // SPEC CHANGE 2026-10-21: boosted posting ended, so a BOOSTED deal routes
+    // to the normal API rail whatever the post or folder says.
     expect(
       resolvePublishRouting({
         plan: "PRO",
@@ -124,10 +126,10 @@ describe("leftover folder.premiumRail=false is ignored on a BOOSTED campaign", (
         campaignBoosted: true,
         premiumRailAvailable: true,
       }),
-    ).toBe("EXTERNAL_HANDOFF");
+    ).toBe("AUTO_PUBLISH");
   });
 
-  it("BOOSTED + folder true and folder NULL agree — the default is boosted", () => {
+  it("BOOSTED + folder true and folder NULL agree — both post normally since 2026-10-21", () => {
     const chosen = resolvePublishRouting({
       plan: "MAX",
       premiumRail: true,
@@ -141,17 +143,17 @@ describe("leftover folder.premiumRail=false is ignored on a BOOSTED campaign", (
       premiumRailAvailable: true,
     });
     expect(chosen).toBe(neverChose);
-    expect(chosen).toBe("EXTERNAL_HANDOFF");
+    expect(chosen).toBe("AUTO_PUBLISH");
   });
 
-  it("the Drive watch destination honours the choice, and defaults to boosted", async () => {
+  it("the Drive watch destination is the publish queue, whatever the folder chose (boosted retired 2026-10-21)", async () => {
     // Explicit opt-out → the free API rail (2026-08-29).
     expect(
       await resolvePublishDestination(driveWatchIntent({ premiumRail: false }), boostedClient),
     ).toBe("PUBLISH_QUEUE");
-    // No choice → follows the boosted campaign, exactly as before.
+    // No choice → the publish queue too: there is no boosted rail to follow.
     expect(await resolvePublishDestination(driveWatchIntent(), boostedClient)).toBe(
-      "EXTERNAL_SHEET",
+      "PUBLISH_QUEUE",
     );
   });
 });

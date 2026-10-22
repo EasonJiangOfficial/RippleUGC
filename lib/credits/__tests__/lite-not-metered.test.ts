@@ -55,9 +55,10 @@ beforeEach(() => {
  * on which action it is — the whole point is that a non-metered plan never gets
  * as far as pricing one.
  */
+// EDIT since 2026-10-21: it is the only action a new debit may charge.
 const POST = {
-  action: "PREMIUM_POST" as const,
-  refType: "SCHEDULED_POST_GROUP",
+  action: "EDIT" as const,
+  refType: "EDIT_REQUEST",
   refId: "g1",
 };
 
@@ -76,7 +77,10 @@ describe("the credit policy table (owner spec Q7/Q8)", () => {
     expect([...CREDIT_METERED_PLANS].sort()).toEqual(["MAX", "PRO"]);
   });
 
-  it("⬅️ INVERTED 2026-08-08 — uses the owner's RE-DERIVED allotments: PRO 90, MAX 190", () => {
+  it("uses the owner's 2026-10-21 editing-only allotments: PRO 56, MAX 80", () => {
+    // ⬅️ MOVED 2026-10-21. Owner: credit amounts *"Pro 56 / Max 80"*, credits
+    // for editing only: 70% of $69 / $0.875 = 55.2 → 56 (14 edits); 70% of
+    // $99 / $0.875 = 79.2 → 80 (20 edits). The history below is kept.
     // ═══ WHAT THIS PINNED BEFORE, AND WHY IT MOVED ═════════════════════════
     // It pinned spec Q7's "lite is 0, pro 100, max 500" (2026-07-30). Q7 was
     // written before a credit had a cash value, before the partner's costs were
@@ -97,8 +101,7 @@ describe("the credit policy table (owner spec Q7/Q8)", () => {
     // so it still names both numbers explicitly and still fails loudly if either
     // moves. The arithmetic that produced them is re-run against these constants
     // in lib/editor/__tests__/pay-rate.test.ts.
-    expect(MONTHLY_CREDIT_ALLOTMENT.PRO).toBe(90);
-    expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBe(190);
+    expect(MONTHLY_CREDIT_ALLOTMENT).toEqual({ PRO: 56, MAX: 80 });
     // The relationship the tiers are sold on, pinned independently of the values.
     expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBeGreaterThan(MONTHLY_CREDIT_ALLOTMENT.PRO);
   });
@@ -194,7 +197,7 @@ describe("debitCredits — a LITE user is NEVER blocked and NEVER charged", () =
     expect(res.ok).toBe(true);
     if (!res.ok) throw new Error("unreachable");
     expect(res.metered).toBe(true);
-    expect(res.chargedCredits).toBe(priceCredits("PREMIUM_POST"));
+    expect(res.chargedCredits).toBe(priceCredits("EDIT"));
   });
 });
 

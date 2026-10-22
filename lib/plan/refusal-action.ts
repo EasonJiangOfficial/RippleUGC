@@ -54,14 +54,12 @@ export interface PlanRefusalAction {
  * The upgrade action, for a surface that already KNOWS its refusal is an
  * entitlement one and has no server body to inspect.
  *
- * WHY IT IS EXPORTED. Three boosted upsells decide client-side, from
- * `useCreditBalance` / the boost preview, that this plan cannot boost — there
- * is no `{ error, upgradeRequired }` body for them to pass through
- * `planRefusalAction`. Before this they hard-coded the SENTENCE ("Upgrade to
- * Pro or Max") and shipped no link at all. Handing them the same object the
- * function returns is what keeps a client-side refusal and a server-side one
- * pointing at the same place with the same words; the alternative is three
- * hand-typed hrefs that drift the first time `/pricing` moves.
+ * WHY IT IS EXPORTED. Some upsells decide client-side that this plan lacks a
+ * feature — there is no `{ error, upgradeRequired }` body for them to pass
+ * through `planRefusalAction`. Handing them the same object the function
+ * returns keeps a client-side refusal and a server-side one pointing at the
+ * same place with the same words, instead of hand-typed hrefs that drift the
+ * first time `/pricing` moves.
  *
  * ⚠️ STILL PRESENTATION, NEVER ENTITLEMENT — see the module header. Rendering
  * this grants nothing.

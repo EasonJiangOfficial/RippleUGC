@@ -1,29 +1,22 @@
 /**
- * V2 pricing decision (owner, 2026-07-31, discount scheme revised 2026-08-14) —
- * the invariants, not the pixels.
+ * The pricing decision — the invariants, not the pixels.
  *
- * Two things are pinned here, and they fail for different reasons:
+ * ⬅️ 2026-10-21: owner, "Old plans exactly". Boosted posting has ended, the
+ * tiers on sale are PRO and MAX again, and the prices are the pre-V2 ones
+ * (commit 5280b18a0): PRO $69 or $49/mo yearly ($588), MAX $99 or $79/mo
+ * yearly ($948). LITE is OFF SALE; its price keys stay at $49 / $44 for its
+ * existing subscribers. This REPLACES the V2 pins (LITE/PRO/MAX on sale at
+ * $49/$149/$349 with strictly ascending annual discounts): the restored prices
+ * imply PRO 29% and MAX 20% off, and they are restored as they were.
  *
- *   1. ⬅️ INVERTED 2026-08-14. The annual discount used to be ONE shared rule
- *      (yearly = monthly × 10 ÷ 12, "2 months free" on every tier). The owner
- *      retired that: yearly per-month prices are now hand-entered PER TIER
- *      ({@link YEARLY_MONTHLY_PRICE}) and the discount they imply is
- *      DELIBERATELY UNEQUAL and ASCENDING — lite < pro < max, so a higher
- *      tier earns a bigger annual incentive. This is what the pre-2026-07-31
- *      scheme broke on by ACCIDENT (Pro ~29% off, Max only ~20% — unranked,
- *      nobody chose that order, nothing caught it because there was no rule
- *      to violate). The guard now is two-part: `annualise()` in
- *      pricing-display.ts throws at import time if a tier's declared discount
- *      doesn't match what its price actually implies, and THIS test pins the
- *      ascending-order product decision, since that is a relationship, not a
- *      single number, and relationships are exactly what silently inverts
- *      when someone edits one tier without checking the other two.
- *
- *   2. **FREE is never SOLD, but is still a valid INTERNAL state.** Both halves
- *      matter. Asserting only "no free tier" would pass just as well if someone
- *      deleted FREE from `PLAN_LIMITS`, which would crash every limit lookup for
- *      a lapsed trial (`effectivePlan` returns FREE) and for provisioned
- *      coaching accounts. So each half is asserted explicitly.
+ * Pinned here:
+ *   1. The sold tiers and the prices, literally, so a price move can never
+ *      land silently on the marketing surfaces.
+ *   2. Each declared annual discount is exactly what its prices imply
+ *      (`annualise()` also throws at import time if one drifts).
+ *   3. **FREE is never SOLD, but is still a valid INTERNAL state.** Both halves
+ *      matter: deleting FREE from `PLAN_LIMITS` would crash every limit lookup
+ *      for a lapsed trial and for provisioned coaching accounts.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -45,25 +38,24 @@ import {
 import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
 import { PLAN_TIERS, isPlanTier } from "@/lib/plan-tiers";
 
-describe("V2 sold tiers", () => {
-  it("sells exactly lite / pro / max, in ascending order", () => {
-    expect(SOLD_TIERS).toEqual(["lite", "pro", "max"]);
+describe("sold tiers (owner, 2026-10-21: \"Old plans exactly\")", () => {
+  it("sells exactly pro / max, in ascending order — LITE is off sale", () => {
+    expect([...SOLD_TIERS]).toEqual(["pro", "max"]);
+    expect(SOLD_TIERS as readonly string[]).not.toContain("lite");
   });
 
-  it("⬅️ INVERTED 2026-08-08 — carries the owner's monthly list prices: 49 / 149 / 349", () => {
-    // Owner, verbatim: *"im willing to increase price to 149 and 349"*. PRO went
-    // UP ($129 → $149); MAX is unchanged at $349. One half of the pricing-ladder
-    // change — the other half is the credit allotments, re-derived from the
-    // partner's and the editor's real costs (lib/credits/plans.ts). At $129 with
-    // 1 bundled $25/month boosted campaign, PRO's worst-case floor was under
-    // 20%; $149 puts it at 30%.
-    // INVERTED, NOT DELETED: this is still the ratchet that says the prices are
-    // the OWNER's, so it still names all three explicitly.
+  it("carries the restored pre-V2 prices: Pro $69 / $49 yearly, Max $99 / $79 yearly", () => {
+    expect(MONTHLY_LIST_PRICE.pro).toBe(69);
+    expect(MONTHLY_LIST_PRICE.max).toBe(99);
+    expect(YEARLY_MONTHLY_PRICE.pro).toBe(49);
+    expect(YEARLY_MONTHLY_PRICE.max).toBe(79);
+    // What Stripe must bill once a year.
+    expect(PRICING.pro.yearlyTotal).toBe(588);
+    expect(PRICING.max.yearlyTotal).toBe(948);
+    // LITE keeps what its existing subscribers pay.
     expect(MONTHLY_LIST_PRICE.lite).toBe(49);
-    expect(MONTHLY_LIST_PRICE.pro).toBe(149);
-    expect(MONTHLY_LIST_PRICE.max).toBe(349);
+    expect(YEARLY_MONTHLY_PRICE.lite).toBe(44);
     // The ladder must stay a ladder.
-    expect(MONTHLY_LIST_PRICE.lite).toBeLessThan(MONTHLY_LIST_PRICE.pro);
     expect(MONTHLY_LIST_PRICE.pro).toBeLessThan(MONTHLY_LIST_PRICE.max);
   });
 });
@@ -98,35 +90,22 @@ describe("annual pricing is per-tier and self-consistent", () => {
     },
   );
 
-  it("⬅️ INVERTED 2026-08-14 — discounts are UNEQUAL and STRICTLY ASCENDING by tier, not identical", () => {
-    // The old version of this test asserted all three discounts were equal
-    // (the shared-rule scheme). The owner retired that: higher tiers now earn
-    // a deliberately bigger annual incentive. Asserting "ascending" instead of
-    // "equal" is the whole point of the rewrite — a relationship, not a
-    // number, so it is exactly what would silently invert if a later edit
-    // touched one tier's figures without checking the other two.
-    expect(ANNUAL_DISCOUNT_PERCENT.lite).toBeLessThan(
-      ANNUAL_DISCOUNT_PERCENT.pro,
-    );
-    expect(ANNUAL_DISCOUNT_PERCENT.pro).toBeLessThan(
-      ANNUAL_DISCOUNT_PERCENT.max,
-    );
-    // Not equal, unlike the pre-2026-08-14 scheme.
-    expect(
-      new Set(SOLD_TIERS.map((t) => ANNUAL_DISCOUNT_PERCENT[t])).size,
-    ).toBe(3);
+  it("⬅️ 2026-10-21 — the declared discounts are what the restored prices imply: Pro 29, Max 20", () => {
+    // This was "STRICTLY ASCENDING by tier" (the V2 scheme). The owner restored
+    // the old plans as they were, and their prices imply Pro (69-49)/69 = 29%
+    // and Max (99-79)/99 = 20%. Pinned as numbers, so neither can move alone.
+    expect(ANNUAL_DISCOUNT_PERCENT.pro).toBe(29);
+    expect(ANNUAL_DISCOUNT_PERCENT.max).toBe(20);
+    expect(ANNUAL_DISCOUNT_PERCENT.lite).toBe(10);
   });
 
-  it("ANNUAL_DISCOUNT_PERCENT_MAX is the biggest of the three declared discounts", () => {
-    // This is what shared copy ("save up to N%") is now allowed to claim —
-    // never a single flat number implying every tier gets the same cut.
-    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBe(ANNUAL_DISCOUNT_PERCENT.max);
-    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBeGreaterThanOrEqual(
-      ANNUAL_DISCOUNT_PERCENT.lite,
+  it("ANNUAL_DISCOUNT_PERCENT_MAX is the biggest declared discount on a tier on sale", () => {
+    // This is what shared copy ("save up to N%") is allowed to claim — never a
+    // single flat number implying every tier gets the same cut.
+    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBe(
+      Math.max(...SOLD_TIERS.map((t) => ANNUAL_DISCOUNT_PERCENT[t])),
     );
-    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBeGreaterThanOrEqual(
-      ANNUAL_DISCOUNT_PERCENT.pro,
-    );
+    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBe(ANNUAL_DISCOUNT_PERCENT.pro);
   });
 
   it("renders cents without dropping a trailing zero", () => {
@@ -157,12 +136,11 @@ describe("annual pricing is per-tier and self-consistent", () => {
     // the actual price"*, so the surfaces print `PRICING` and the helper is
     // gone (lib/pricing-display.ts).
     //
-    // What replaces it is the OTHER number those cards state about money and
-    // the one that was also wrong on two of the three surfaces: the "Save up to
-    // N%" badge said 29 when the true maximum is 26 (Pro's 29% dated from Pro
-    // costing $129). `ANNUAL_DISCOUNT_PERCENT_MAX` is now what they render, so
-    // this pins that it really is the ceiling and that no tier beats it.
-    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBe(26);
+    // What replaces it is the OTHER number those cards state about money: the
+    // "Save up to N%" badge. `ANNUAL_DISCOUNT_PERCENT_MAX` is what they render,
+    // so this pins that it really is the ceiling and that no tier beats it.
+    // ⬅️ 2026-10-21: with the restored prices that ceiling is Pro's 29%.
+    expect(ANNUAL_DISCOUNT_PERCENT_MAX).toBe(29);
     for (const tier of SOLD_TIERS) {
       expect(PRICING[tier].annualDiscountPercent).toBeLessThanOrEqual(
         ANNUAL_DISCOUNT_PERCENT_MAX,
@@ -173,8 +151,6 @@ describe("annual pricing is per-tier and self-consistent", () => {
         (t) => PRICING[t].annualDiscountPercent === ANNUAL_DISCOUNT_PERCENT_MAX,
       ),
     ).toBe(true);
-    // ⛔ 29 IS NOT A DISCOUNT ANY TIER CARRIES. The literal the two pages had.
-    expect(SOLD_TIERS.map((t) => PRICING[t].annualDiscountPercent)).not.toContain(29);
   });
 
   it("⛔ the video-count helpers are GONE from this module, not merely unused", () => {
@@ -205,8 +181,10 @@ describe("FREE is never displayed as a purchasable tier", () => {
     ["PLAN_CARD_TAGLINES", PLAN_CARD_TAGLINES],
     ["PLAN_CARD_HIGHLIGHTS", PLAN_CARD_HIGHLIGHTS],
     ["PLAN_LANDING_INCLUDED", PLAN_LANDING_INCLUDED],
-  ])("%s is keyed by exactly the sold tiers — no free key", (_name, record) => {
-    expect(Object.keys(record).sort()).toEqual([...SOLD_TIERS].sort());
+  ])("%s is keyed by the priced tiers (the sold ones plus off-sale LITE) — no free key", (_name, record) => {
+    // LITE keeps its key so an existing LITE subscriber still renders.
+    expect(Object.keys(record).sort()).toEqual(["lite", "max", "pro"]);
+    for (const tier of SOLD_TIERS) expect(record).toHaveProperty(tier);
   });
 
   it("the marketed comparison table has a lite column and no free column", () => {
@@ -372,6 +350,14 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
     expect(PLAN_CARD_TAGLINES.pro.toLowerCase()).toContain("inspiration");
   });
 
+  it("no tagline restates a figure — the card's rows are its one home (owner, 2026-10-20)", () => {
+    // Max's tagline read "10 UGC Deals, 40 posts a day, …" directly above
+    // rows saying "UGC Deals: 10" and "Posts per day: 40".
+    for (const [tier, tagline] of Object.entries(PLAN_CARD_TAGLINES)) {
+      expect(tagline, tier).not.toMatch(/\d/);
+    }
+  });
+
   it("the research agent row is MAX-only, and no card claims it below MAX", () => {
     // ⬅️ NEW 2026-08-31, and it is the drift guard for the whole ruling. Owner,
     // verbatim: *"Allow the new pro plan to have the inspiration page but don't
@@ -423,19 +409,13 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
     ).toBe(true);
   });
 
-  it("the two genuine LITE exclusions stay excluded", () => {
-    // The other half of the ruling, and the half that costs real money if it
-    // ever loosens. Boosted is a PERSON warming accounts up and posting by
-    // hand; credits are what editing (4) and premium posting (0.5/platform)
-    // spend, and LITE is outside the credit system entirely.
-    for (const name of PLAN_FEATURES.map((f) => f.name)) {
-      // ⬅️ Row renamed to "Boosted UGC Deals" on 2026-09-02 (copy rule).
-      if (name.startsWith("Boosted UGC Deals")) {
-        expect(PLAN_FEATURES.find((f) => f.name === name)!.lite).toBe(false);
-      }
-      if (name.startsWith("Credits for")) {
-        expect(PLAN_FEATURES.find((f) => f.name === name)!.lite).toBe(false);
-      }
-    }
+  it("the credits row stays excluded for LITE, and no row sells boosted any more", () => {
+    // Credits are what editing (4 per video) spends, and LITE is outside the
+    // credit system entirely. ⬅️ 2026-10-21: the boosted row is gone with
+    // boosted posting, so it is asserted ABSENT rather than lite-false.
+    const credits = PLAN_FEATURES.filter((f) => f.name.startsWith("Credits for"));
+    expect(credits).toHaveLength(1);
+    expect(credits[0].lite).toBe(false);
+    for (const f of PLAN_FEATURES) expect(f.name).not.toMatch(/boost/i);
   });
 });

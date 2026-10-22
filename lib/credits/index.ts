@@ -224,6 +224,7 @@ export {
   CreditAccountFrozenError,
   CreditAccountNotFoundError,
   CreditAmountTooLargeError,
+  CreditActionRetiredError,
   CreditError,
   CreditInvariantViolationError,
   IdempotencyPayloadMismatchError,

@@ -77,12 +77,11 @@ function read(...parts: string[]): string {
 }
 
 describe("TRIAL_CREDIT_GRANT — derived, and WIRED", () => {
-  it("is still the derived 30 — the wiring changed, the arithmetic did not", () => {
-    // 5 x EDIT(4) + 20 x PREMIUM_POST(0.5), per the owner on 2026-09-06: "5
-    // boosted posts across 4 platforms". ⛔ Do not type this number into
+  it("is the derived 20 — five edits (owner, 2026-10-21: trial 20)", () => {
+    // 5 x EDIT(4); the boosted-post half ended 2026-10-21. ⛔ Do not type this number into
     // lib/credits/trial-grant.ts; it is computed from the rate table on
     // purpose, so it moves with a new table version by construction.
-    expect(TRIAL_CREDIT_GRANT).toBe(30);
+    expect(TRIAL_CREDIT_GRANT).toBe(20);
   });
 
   it("HAS a production consumer — the applier lives in lib/credits/activation.ts", () => {

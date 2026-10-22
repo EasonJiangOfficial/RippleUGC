@@ -33,12 +33,7 @@ import {
   computePersonalizedPlanProjection,
   type EarningsFlowInput,
 } from "@/lib/landing/earnings-flow";
-import {
-  NON_PHONE_POSTING_FEATURE,
-  PLAN_FEATURES,
-  type PlanFeature,
-} from "@/lib/plan-features";
-import { NonPhonePostingTip } from "@/components/pricing/NonPhonePostingTip";
+import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
 import {
   DECIDE_POSTING_OPTIONS_SUMMARY,
   PostingRailsNote,
@@ -50,7 +45,6 @@ import {
   formatPrice,
   ANNUAL_DISCOUNT_PERCENT_MAX,
   type SoldTier,
-  phonePostingLineIndex,
 } from "@/lib/pricing-display";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
@@ -64,7 +58,8 @@ type Action = SoldTier | null;
  * Forced pricing decision page (post-trial, and now post-free-plan-retirement).
  *
  * Trial users are on MAX during the trial. When it ends they must choose:
- * Keep Max (checkout), Downgrade to Pro (checkout), or step down to Lite.
+ * Keep Max (checkout) or Downgrade to Pro (checkout). ⬅️ Lite is off sale
+ * (owner, 2026-10-21: *"Old plans exactly"*), so it is no longer a choice here.
  * The card is never charged until they pick a paid tier. TrialGate routes
  * expired-trial users here and blocks the rest of the app until they decide.
  *
@@ -72,7 +67,7 @@ type Action = SoldTier | null;
  * Three filled blue buttons stood side by side here, which is spec §6 broken
  * three times over. Only ONE choice is being recommended — Max, the plan the
  * user is already on and the one the badge calls out — so Max keeps the filled
- * accent and Pro and Lite become neutral ghosts. Every button still fires the
+ * accent and Pro becomes a neutral ghost. Every button still fires the
  * same handler it did before.
  *
  * ⚠️ A REAL COPY DEFECT, not a restyle: this page hand-wrote its own
@@ -625,7 +620,7 @@ export default function PricingDecidePage() {
         <div className="mx-auto w-full max-w-[1080px] px-6">
           <h1 className="text-[32px] font-normal leading-tight text-[var(--text-primary)]">{trialEndsAt ? "Continue your free trial" : "Try Ripple free for 7 days"}</h1>
           <p className="mt-3 max-w-[620px] text-[15px] leading-relaxed text-[var(--text-muted)]">
-            {trialEndsAt ? `Your trial runs until ${new Date(trialEndsAt).toLocaleDateString()}. Keep exploring Max with your remaining trial credits.` : "Explore Max with 30 credits for editing and boosted posting. No card is needed to start. Choose a plan when your trial ends."}
+            {trialEndsAt ? `Your trial runs until ${new Date(trialEndsAt).toLocaleDateString()}. Keep exploring Max with your remaining trial credits.` : `Explore Max with ${TRIAL_CREDIT_GRANT} credits for editing. No card is needed to start. Choose a plan when your trial ends.`}
           </p>
           {loyaltyPercentOff !== null && loyaltyPercentOff > 0 && (
             <div className="mt-5 inline-block max-w-full rounded-md border border-[var(--glass-border)] bg-[var(--surface)] px-3 py-2">
@@ -648,20 +643,10 @@ export default function PricingDecidePage() {
     );
   }
 
-  // Order: Lite (left) · Pro (middle) · Max (right) — ascending, matching
-  // SOLD_TIERS. Every card is a real checkout; the decline path is the link
-  // rendered under the grid, not a card.
+  // Order: Pro (left) · Max (right) — ascending. Every card is a real
+  // checkout; the decline path is the link rendered under the grid, not a
+  // card. ⬅️ Lite is off sale (2026-10-21) and is not offered here.
   const cards = [
-    {
-      key: "lite" as const,
-      label: "Lite",
-      price: PRICING.lite,
-      badge: "",
-      cta: hadTrial ? "Continue with Lite" : "Choose Lite",
-      onClick: () => choosePaid("lite"),
-      /** The ONE filled accent on this view (spec §6). */
-      primary: false,
-    },
     {
       key: "pro" as const,
       label: "Pro",
@@ -678,6 +663,7 @@ export default function PricingDecidePage() {
       badge: hadTrial ? "Your trial plan" : "",
       cta: hadTrial ? "Keep Max" : "Choose Max",
       onClick: () => choosePaid("max"),
+      /** The ONE filled accent on this view (spec §6). */
       primary: true,
     },
   ] satisfies ReadonlyArray<{ key: SoldTier; [k: string]: unknown }>;
@@ -725,16 +711,15 @@ export default function PricingDecidePage() {
               : hadTrial
                 ? trialEndsAt
                   ? trialEndingBody(new Date(trialEndsAt))
-                  : "You've been on Max during your trial. Keep it, step down to Pro, or step down to Lite."
-                : "Pick the plan you want to post on. Lite, Pro and Max all post to your accounts."}{" "}
+                  : "You've been on Max during your trial. Keep it, or step down to Pro."
+                : "Pick the plan you want to post on. Pro and Max both post to your accounts."}{" "}
             <span className="text-[var(--text-body)]">
               No charge until you pick a paid plan.
             </span>
           </p>
-          {/* THE TWO RAILS. Without this explanation a buyer reads the credit
-            numbers below as their entire posting budget. This Decide-specific
-            wording introduces the normal option before the phone option; its
-            exact copy and source are pinned by pricing-two-rails-honesty.test. */}
+          {/* THE POSTING FACT. Without it a buyer reads the credit numbers
+            below as their posting budget: posting is free, credits are for
+            editing only. */}
           <PostingRailsNote
             summary={DECIDE_POSTING_OPTIONS_SUMMARY}
             className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]"
@@ -863,18 +848,15 @@ export default function PricingDecidePage() {
             {/* Neutral, not the success token: a discount label is a LABEL, not
             state (spec §2). The single "money goes up" signal on this view is
             PlanEarningsBadge. */}
-            {/* ⚠️ IT SAID "29%" AND THE REAL MAXIMUM IS 26%. The three declared
-            annual discounts are 10 / 20 / 26 (ANNUAL_DISCOUNT_PERCENT in
-            lib/pricing-display.ts); 29 was Pro's discount back when Pro cost
-            $129 and nothing moved this literal when the price did. It reads
-            off the exported max now, so it cannot drift again. */}
+            {/* Reads off the exported max (ANNUAL_DISCOUNT_PERCENT in
+            lib/pricing-display.ts), never a literal, so it cannot drift. */}
             <span className="text-[13px] text-[var(--text-faint)]">
               Save up to {ANNUAL_DISCOUNT_PERCENT_MAX}%
             </span>
           </div>
 
-          {/* ── The three choices ───────────────────────────────────────── */}
-          <div className="mt-8 grid grid-cols-1 items-stretch gap-4 md:grid-cols-3">
+          {/* ── The two choices ─────────────────────────────────────────── */}
+          <div className="mt-8 grid max-w-[860px] grid-cols-1 items-stretch gap-4 md:grid-cols-2">
             {cards.map((c) => {
               const monthly = c.price
                 ? yearly
@@ -985,22 +967,10 @@ export default function PricingDecidePage() {
                     What you get
                   </p>
                   <ul className="mt-2 flex flex-col gap-2.5 text-[13px] leading-[1.45] text-[var(--text-body)]">
-                    {PLAN_CARD_LINES[c.key].get.map((item, i) => (
+                    {PLAN_CARD_LINES[c.key].get.map((item) => (
                       <li key={item} className="flex items-start gap-2.5">
-                        <Check
-                          className={cn(
-                            "mt-px h-3.5 w-3.5 shrink-0",
-                            c.key === "lite"
-                              ? "text-[var(--text-faint)]"
-                              : "text-[var(--color-primary)]",
-                          )}
-                        />
-                        <span className="inline-flex items-start gap-1">
-                          {item}
-                          {i === phonePostingLineIndex(c.key, "get") ? (
-                            <NonPhonePostingTip />
-                          ) : null}
-                        </span>
+                        <Check className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
+                        <span>{item}</span>
                       </li>
                     ))}
                   </ul>
@@ -1011,15 +981,10 @@ export default function PricingDecidePage() {
                         Not included
                       </p>
                       <ul className="mt-2 flex flex-col gap-2.5 text-[13px] leading-[1.45] text-[var(--text-muted)]">
-                        {PLAN_CARD_LINES[c.key].not.map((item, i) => (
+                        {PLAN_CARD_LINES[c.key].not.map((item) => (
                           <li key={item} className="flex items-start gap-2.5">
                             <X className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" />
-                            <span className="inline-flex items-start gap-1">
-                              {item}
-                              {i === phonePostingLineIndex(c.key, "not") ? (
-                                <NonPhonePostingTip />
-                              ) : null}
-                            </span>
+                            <span>{item}</span>
                           </li>
                         ))}
                       </ul>
@@ -1072,88 +1037,15 @@ export default function PricingDecidePage() {
             </p>
           )}
 
-          {/* ── Full comparison ─────────────────────────────────────────── */}
-          <div className="mt-10 overflow-hidden rounded-xl border border-[var(--glass-border)] bg-[var(--surface)]">
-            <div className="grid grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
-              <div className="border-b border-[var(--glass-border)] px-5 py-3 text-[12px] text-[var(--text-faint)]">
-                Compare plans
-              </div>
-              {(["Lite", "Pro", "Max"] as const).map((label) => (
-                <div
-                  key={label}
-                  className="border-b border-l border-[var(--glass-border)] px-3 py-3 text-center text-[12px] font-medium text-[var(--text-body)]"
-                >
-                  {label}
-                </div>
-              ))}
-
-              {PLAN_FEATURES.map((feature, i) => (
-                <FeatureRow
-                  key={feature.name}
-                  feature={feature}
-                  last={i === PLAN_FEATURES.length - 1}
-                />
-              ))}
-            </div>
-          </div>
-
+          {/* ⬅️ THE FULL COMPARISON GRID IS GONE (2026-10-21). It restated
+              every figure the two cards above already print (owner,
+              2026-10-20: *"dont have ui repeating same info multiple
+              times"*), and with two tiers the cards ARE the comparison. */}
           <p className="mt-4 text-[13px] text-[var(--text-faint)]">
             You can upgrade or downgrade anytime from Settings.
           </p>
         </div>
       )}
     </div>
-  );
-}
-
-function Cell({ value, last }: { value: string | boolean; last: boolean }) {
-  return (
-    <div
-      className={cn(
-        "flex items-center justify-center border-l border-[var(--glass-border)] px-3 py-3 text-center",
-        last ? "" : "border-b",
-      )}
-    >
-      {value === false ? (
-        /* "Not in this plan" is a LABEL, not a failure — neutral, never the
-           danger token (spec §2). */
-        <X className="h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" />
-      ) : value === true ? (
-        <Check className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
-      ) : (
-        <span className="text-[12px] leading-tight text-[var(--text-body)]">
-          {value}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function FeatureRow({
-  feature,
-  last,
-}: {
-  feature: PlanFeature;
-  last: boolean;
-}) {
-  return (
-    <>
-      <div
-        className={cn(
-          "px-5 py-3 text-[13px] leading-[1.45] text-[var(--text-muted)]",
-          last ? "" : "border-b border-[var(--glass-border)]",
-        )}
-      >
-        <span className="inline-flex items-start gap-1">
-          {feature.name}
-          {feature.name === NON_PHONE_POSTING_FEATURE ? (
-            <NonPhonePostingTip />
-          ) : null}
-        </span>
-      </div>
-      <Cell value={feature.lite} last={last} />
-      <Cell value={feature.pro} last={last} />
-      <Cell value={feature.max} last={last} />
-    </>
   );
 }

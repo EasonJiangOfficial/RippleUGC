@@ -13,8 +13,6 @@ import { TRIAL_END_REMINDER_WHERE, trialEndReminderDaysLeft } from "@/lib/plan/t
  */
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
-import { runSwelloIntentRecovery } from "./swello-intent-recovery";
-import { createSwelloStatusObserver } from "./swello-status-sync";
 import { startAccountRefreshRetryWorker } from "./account-refresh-retry";
 import { installRetryShutdown } from "./retry-shutdown";
 import { prisma } from "@/lib/prisma";
@@ -112,10 +110,7 @@ import {
 import { lockDriveImportSettingsInTx, DriveSwelloSettingsRefusal } from "@/lib/swello/drive-settings";
 import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 import { recoverDriveTargetlessShells } from "@/lib/drive/recover-targetless-shells";
-import {
-  recoverPendingSheetHandoffs,
-  retractArchivedCampaignHandoffs,
-} from "@/lib/sheets/handoff-recovery";
+import { retractArchivedCampaignHandoffs } from "@/lib/sheets/handoff-recovery";
 import { syncStaffPublishedHandoffs } from "@/lib/sheets/handoff-writeback";
 import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
 import { isVideoFile } from "@/lib/drive/video-file";
@@ -175,9 +170,6 @@ import {
 // lib/scheduling/__tests__/import-boundary.test.ts), so importing it here does
 // NOT widen the worker/Next.js boundary violation.
 import { createScheduledPostRow } from "@/lib/scheduling/create";
-import { retryPendingDriveSwelloPosts } from "@/lib/swello/retry-pending-drive";
-import { getBoostedLimits } from "@/lib/swello/capabilities";
-import { moveBoostedSlotInTx } from "@/lib/swello/boosted-slot-guard";
 import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
 import { runDiscordHealthSweep } from "./discord-health";
 import {
@@ -206,8 +198,6 @@ import {
 import { capRetryPendingMessage } from "@/lib/posts/cap-retry";
 import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { runCreditCycle } from "@/lib/credits/cycle-driver";
-import { BOOST_SUSPENDED_NOTIFICATION_TYPE, runBoostedCampaignCharges } from "@/lib/plan/boosted-campaign-billing";
-import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import { logDrivePublishOutcome } from "./drive-publish-outcome";
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
@@ -267,7 +257,7 @@ import { isPostingPaused } from "@/lib/posting/maintenance";
 import { postNeedsApproval } from "@/lib/approval/gate";
 // Read-only: the campaign fulfilment enum the Drive new-row create stamps its
 // rail default from. Same constant `lib/scheduling/destination.ts` routes on.
-import { CAMPAIGN_FULFILMENT, boostedDealUncoveredMessage, type BoostedUncoveredReason } from "@/lib/plan/boosted-campaigns";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { sameRailWhere } from "@/lib/connected-account/rails";
 import { generateHashes } from "@/lib/matching/hash";
@@ -287,8 +277,6 @@ import { monitoredCron as cron, markCronsDisabled } from "@/lib/worker/monitored
 // every worker replica runs the same cron tick concurrently. `withCronLock`
 // ensures exactly one replica runs each tick across the whole deployment.
 import { withCronLock } from "@/lib/cron-lock";
-import { runSwelloAccountSync } from "@/lib/swello/account-sync";
-import { runSwelloReceiptReconciliation } from "@/lib/swello/receipt-reconciliation";
 import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/lib/worker-heartbeat";
 import { heartbeatMonitorService, runHeartbeatMonitor } from "@/lib/alerts/heartbeat-monitor";
 import type { ServiceName } from "@/lib/worker-heartbeat";
@@ -325,11 +313,6 @@ import { runHealthAlertDigest } from "@/lib/health/digest";
 import { runCapacityCheck } from "@/lib/capacity/run";
 import { runResourceCapacity } from "./resource-capacity";
 import { sweepEditGateHeldPosts } from "@/lib/posts/edit-gate-sweep";
-import { runPartnerAnalyticsRefresh } from "./partner-analytics-refresh";
-import { runBoostedYouTubeRefresh } from "./boosted-youtube-refresh";
-import { runBoostedInstagramRefresh } from "./boosted-instagram-refresh";
-import { runBoostedTikTokRefresh } from "./boosted-tiktok-refresh";
-import { runBoostedFacebookRefresh } from "./boosted-facebook-refresh";
 import {
   runStripeConnectFundJob,
   runStripeConnectFundingReconciliation,
@@ -362,8 +345,6 @@ if (roles.has("scrape")) {
   const retryWorker = startAccountRefreshRetryWorker();
   installRetryShutdown({ close: () => retryWorker.shutdown() });
 }
-const swelloStatusObserver = roles.has("housekeeping") ? createSwelloStatusObserver() : null;
-if (swelloStatusObserver) installRetryShutdown({ close: () => swelloStatusObserver.shutdown() });
 
 const rolesFromEnv =
   process.env.WORKER_ROLES !== undefined &&
@@ -772,6 +753,13 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         `[worker] Post ${scheduledPostId} was handed off to the staff Sheet ` +
           `(${post.publishHandoff}) — refusing to publish; a human owns this post`,
       );
+      return;
+    }
+    // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). Every queue path ends
+    // here, so this one refusal keeps a Boosted row off the normal rail and off
+    // the creator's own accounts, whichever path queued it.
+    if (post.premiumRail) {
+      console.log(`[worker] Post ${scheduledPostId} is a Boosted post — boosted posting has ended, refusing to publish`);
       return;
     }
 
@@ -2083,31 +2071,10 @@ if (publishActive) {
           e instanceof Error ? e.message : e,
         ),
       );
-      // ⛔ Ripple V2 (spec Q4/Q10, owner decision D6): the ONE owner of a
-      // `SHEET_PENDING` row. That state is excluded from the sweep above by
-      // `NOT_HANDED_OFF_WHERE` and blocked at this worker's publish claim, so
-      // nothing else in the system will ever look at it — a post whose Sheet
-      // write failed was in NO queue at all. This retries the append
-      // IDEMPOTENTLY (it reads the sheet's identity columns first, so a lost
-      // response can never become a second row a human posts twice) and alerts
-      // on whatever it cannot place, which is the internal-alerting half of the
-      // trade spec Q10 made when it decided the customer is never told.
-      //
-      // Inside the SAME `scheduled-overdue-recovery` cron lock as the sweep
-      // above, so it is fleet-wide single-flight: two replicas appending the
-      // same pending row concurrently is exactly the duplicate the identity read
-      // exists to prevent, and the read cannot see a peer's in-flight append.
-      //
-      // Makes ZERO Google calls when nothing is pending — which is every tick in
-      // every environment until the four handoff variables are set AND a handoff
-      // has actually failed. Isolated so a Sheets outage can never stop the
-      // Drive sweep below from running.
-      await recoverPendingSheetHandoffs().catch((e) =>
-        console.error(
-          "[sheet-handoff-recovery] sweep failed:",
-          e instanceof Error ? e.message : e,
-        ),
-      );
+      // ⛔ The staff-Sheet PLACEMENT sweep (`recoverPendingSheetHandoffs`) is
+      // no longer run: boosted posting has ended (owner 2026-10-21), so no row
+      // is ever handed to a partner Sheet again. The retraction and write-back
+      // sweeps below stay; they only take rows out and read results back.
       // ⛳ THE EXIT THE ARCHIVE PATH COULD NOT TAKE ITSELF (owner 2026-09-06:
       // "it should notify the partner if the boosted campaign was archived").
       // Archiving a UGC deal writes `archivedAt` and stops new posts, but every
@@ -3109,161 +3076,9 @@ if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
   });
 }, { name: "credit-cycle-rollover" });
 
-// ─── BOOSTED CAMPAIGNS: the recurring 50-credit charge — daily at 03:20 UTC ──
-//
-// THE REPO'S FIRST RECURRING PER-RESOURCE CHARGE. Every other credit debit is a
-// one-shot event (a premium post, an edit); a boosted campaign falls due EVERY
-// MONTH for as long as it exists, because the partner bills the owner $25/month
-// for as long as it exists. Until this cron, `Campaign.fulfilment` had a price,
-// an entitlement table and an admin cost roll-up and nothing that charged it —
-// lib/plan/boosted-campaigns.ts said so in its own header.
-//
-// ⚠️ DAILY, NOT MONTHLY, for the same reason the grant above is: the key is the
-// creator's BILLING PERIOD (lib/credits/billing-cycle.ts), not the clock, so on
-// the ~29 days that are not a given creator's anniversary every charge key is
-// already spent and the run writes NOTHING. On the one day that is, the period
-// renews. A missed tick self-heals on the next one instead of skipping a month
-// — which for a CHARGE means a month of partner cost nobody paid for.
-//
-// ⚠️ 03:20, AFTER THE 03:00 GRANT — BUT THE ORDER IS NOT LOAD-BEARING, AND
-// THAT IS DELIBERATE. The driver refuses to bill a creator for a period whose
-// GRANT has not landed yet (the GRANT-FIRST INVARIANT; see the module header)
-// and defers them to the next tick instead. Without it, a bill that ran before
-// the grant would find nearly every renewing creator short and SUSPEND the
-// entire boosted population on their renewal morning. The 20-minute gap is
-// belt; the invariant is braces, and it also covers the case a schedule tweak
-// never could — a grant that FAILED and is retrying.
-//
-// ⚠️ THIS MOVES MONEY:
-//   - idempotency is STRUCTURAL — `CreditLedgerEntry.idempotencyKey` is UNIQUE
-//     and `boostedCampaignChargeKey(campaignId, cycleKey)` derives it, so a
-//     redelivered / overlapping / hand-re-run tick charges nothing twice;
-//   - the run is BOUNDED — cursor-paged, capped concurrency, hard user ceiling;
-//   - each creator is isolated and fail-softs, so one poisoned account cannot
-//     cost every later creator's campaigns their renewal.
-//
-// ⚠️ `available: false` IS NOT AN INCIDENT. `Campaign.fulfilment` and
-// `Campaign.boostedAt` are both WRITTEN and deliberately UNAPPLIED migrations,
-// so on any database where an operator has not deployed them the sweep reports
-// itself unavailable and does nothing. That is logged at INFO, not alerted —
-// otherwise this would page every night until the deploy.
-if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
-  void safeWithCronLock("boosted-campaign-charges", 30 * 60 * 1000, async () => {
-    console.log("[cron] Running boosted-campaign recurring charges...");
-    const start = Date.now();
-    let s: Awaited<ReturnType<typeof runBoostedCampaignCharges>>;
-    try {
-      s = await runBoostedCampaignCharges();
-    } catch (err) {
-      await heartbeat(
-        "boosted-campaign-charges",
-        "error",
-        err instanceof Error ? err.message : "Unknown error",
-        Date.now() - start,
-      );
-      throw err;
-    }
-
-    if (!s.available) {
-      console.log(
-        "[cron] boosted-campaign-charges: SKIPPED — Campaign.fulfilment / " +
-          "Campaign.boostedAt are not deployed on this database yet.",
-      );
-      // ⛳ THE SKIP STILL STAMPS, AND STAMPS "ok". Same rule the
-      // payday-view-refresh feature-flag skip follows: an unapplied migration
-      // is a deliberate, documented state (see the `available: false` note
-      // above — it is logged at INFO precisely so it does not page), and it is
-      // the cron REPORTING that state, which is proof it ran. Returning
-      // without a stamp would make the one database where the migration is
-      // pending indistinguishable from a dead housekeeping role.
-      await heartbeat(
-        "boosted-campaign-charges",
-        "ok",
-        "Skipped — Campaign.fulfilment / Campaign.boostedAt not deployed",
-        Date.now() - start,
-      );
-      return;
-    }
-
-    // Proof-of-run for the ordinary night, which is nearly every night: the
-    // charge key is the creator's billing anniversary, so on ~29 days in 30
-    // this run correctly writes NOTHING. Without a stamp that is exactly what
-    // a housekeeping role that never booted also looks like.
-    await heartbeat(
-      "boosted-campaign-charges",
-      s.failed > 0 || s.truncated ? "error" : "ok",
-      `${s.scanned} scanned, ${s.charged} charged, ${s.suspended} paused, ` +
-        `${s.deferred} deferred, ${s.failed} failed` +
-        `${s.truncated ? ", TRUNCATED" : ""}`,
-      Date.now() - start,
-    );
-
-    // Digest line even when nothing changed (proof-of-run) — mirrors every
-    // other daily money cron in this file.
-    console.log(
-      `[cron] boosted-campaign-charges: ${s.scanned} creators scanned, ` +
-        `${s.charged} charged (-${s.chargedCredits} credits), ${s.alreadyCharged} already-charged, ` +
-        `${s.included} inside inclusion, ${s.suspended} paused (short balance), ` +
-        `${s.suspendedIneligible} paused (plan no longer covers it), ${s.overCeiling} past the plan ceiling, ${s.blocked} blocked, ` +
-        `${s.deferred} deferred (grant not landed), ${s.failed} failed, ` +
-        `${s.notifyFailed} pause notification(s) failed` +
-        `${s.truncated ? ", TRUNCATED at the user ceiling" : ""} in ${s.durationMs}ms`,
-    );
-
-    // A SUSPENSION is a customer-visible event the owner should know happened
-    // (each one is $25/month of partner cost switched off and a creator told
-    // their boost stopped), and a `failed` creator is a campaign that may be
-    // running UNBILLED. Both deserve the same ERROR the grant driver raises —
-    // the driver deliberately swallows each per-creator error to protect the
-    // rest of the run, so this alert is the only signal it happened.
-    // `notifyFailed` is its OWN trigger: the un-boost still committed (the
-    // campaign IS off the partner rail) but `createNotification` threw, so a
-    // creator may never learn why their boost stopped — previously
-    // console.error-only inside suspendBoost (lib/plan/boosted-campaign-billing.ts),
-    // invisible to ops. See audit "can follow" §3.
-    // ⛳ `deferred` IS A TRIGGER TOO. The grant-first gate defers a creator
-    // whose period grant has not landed, which is normal ONCE — and permanent
-    // when the 03:00 grant cron itself is not running. A campaign deferred
-    // every night keeps running on the partner rail at the owner's cost and is
-    // NEVER CHARGED, and the only trace was a console digest line.
-    // (This used to add "that cron writes no heartbeat, so its absence is
-    // silent". As of 2026-09-06 it does write one — `credit-cycle-rollover` —
-    // so a stale heartbeat now names the cause directly and this alert is the
-    // second signal rather than the only one.)
-    if (
-      s.failed > 0 ||
-      s.truncated ||
-      s.suspended > 0 ||
-      s.suspendedIneligible > 0 ||
-      s.blocked > 0 ||
-      s.notifyFailed > 0 ||
-      s.deferred > 0
-    ) {
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.WORKER_PROCESS,
-        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
-        message:
-          `Boosted-campaign charges: Boosted posting paused on ${s.suspended} deal(s) for a short balance ` +
-          `and ${s.suspendedIneligible} for a plan that no longer covers it (each stays boosted at the partner's $25/month), ${s.blocked} blocked by the kill switch ` +
-          `or a frozen account, ${s.failed} creator(s) failed` +
-          `${s.truncated ? ` and the run was TRUNCATED at the ${s.scanned}-creator ceiling` : ""}. ` +
-          (s.notifyFailed > 0
-            ? `${s.notifyFailed} creator(s) could NOT be told Boosted posting is paused — ` +
-              `they need a manual follow-up. `
-            : `Every affected creator was notified. `) +
-          `A FAILED creator may be running a boosted campaign UNBILLED until the next daily ` +
-          `tick retries them.` +
-          (s.deferred > 0
-            ? ` ${s.deferred} creator(s) were DEFERRED because this period's credit grant has not ` +
-              `landed — their boosted campaigns are running UNBILLED. One night is normal; the same ` +
-              `deferral every night means the 03:00 credit-cycle-rollover is not running.`
-            : ""),
-        context: { ...s },
-      });
-    }
-  });
-}, { name: "boosted-campaign-charges" });
+// ⛔ BOOSTED CAMPAIGNS: the recurring charge (boosted-campaign-charges) — UNREGISTERED 2026-10-21. Owner: "turn off boosted posting across
+// the board for everyone, swello is disconinuiign services". Its CRON_REGISTRY
+// key is gone too, so the operational probe does not page on the missing gap.
 
 // ─── Escrow reconciliation — runs daily at 03:00 UTC (U7) ─────────────────
 // Read-only: internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-
@@ -4248,30 +4063,9 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
   });
 }, { name: "health-alert-digest" });
 
-// Account import only. This never switches the publishing rail or writes Sheets.
-if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
-  void safeWithCronLock("swello-account-sync", 5 * 60 * 1000, async () => {
-    const start = Date.now();
-    try {
-      const result = await runSwelloAccountSync();
-      const message = "skipped" in result
-        ? `Skipped: ${result.skipped}; no Swello requests`
-        : `${Object.values(result.counts).reduce<number>((sum, n) => sum + (n ?? 0), 0)} accounts checked${result.capped ? "; remaining work deferred" : ""}`;
-      await heartbeat("swello-account-sync", "ok", message, Date.now() - start);
-    } catch (error) {
-      await heartbeat("swello-account-sync", "error", "Swello account import failed", Date.now() - start);
-      throw error;
-    }
-  });
-}, { name: "swello-account-sync" });
-
-// Receipts and uncertain sends, on their own cron: GET-only, never behind the
-// creators import (a creators failure used to skip both). Default-off unless
-// its own switch or Swello dispatch is on.
-if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
-  // A failed tick is filed as an alert by safeWithCronLock.
-  void safeWithCronLock("swello-receipt-reconciliation", 5 * 60 * 1000, () => runSwelloReceiptReconciliation());
-}, { name: "swello-receipt-reconciliation" });
+// ⛔ swello-account-sync and swello-receipt-reconciliation — UNREGISTERED 2026-10-21. Owner: "turn off boosted posting across
+// the board for everyone, swello is disconinuiign services". Its CRON_REGISTRY
+// key is gone too, so the operational probe does not page on the missing gap.
 
 // Each deployed service samples its own cgroup. Shared queue/database pressure
 // is sampled only by housekeeping; the stable service lock spans rolling deploys.
@@ -4469,26 +4263,9 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
   });
 }, { name: "anomaly-check" });
 
-// Recovery owns its renewable lease and durable cursor; default-off returns
-// before Redis, database or provider calls. Never dispatch uncertain attempts.
-if (roles.has("publish")) cron.schedule("*/2 * * * *", () => {
-  void runSwelloIntentRecovery().catch(() => {
-    console.error("[swello-intent-recovery] recovery tick failed");
-  });
-}, { name: "swello-intent-recovery" });
-
-if (roles.has("publish")) cron.schedule("*/2 * * * *", () => {
-  void safeWithCronLock("swello-drive-pending-retry", 90_000, async () => {
-    await retryPendingDriveSwelloPosts({ limit: 10 });
-  });
-}, { name: "swello-drive-pending-retry" });
-
-// Independently default-off; no creator-import dependency and no remote writes.
-if (roles.has("housekeeping")) cron.schedule("*/15 * * * *", () => {
-  void swelloStatusObserver!.run().catch(() => {
-    console.error("[swello-status-sync] observation tick failed");
-  });
-}, { name: "swello-status-sync" });
+// ⛔ swello-intent-recovery, swello-drive-pending-retry and swello-status-sync — UNREGISTERED 2026-10-21. Owner: "turn off boosted posting across
+// the board for everyone, swello is disconinuiign services". Its CRON_REGISTRY
+// key is gone too, so the operational probe does not page on the missing gap.
 
 // ─── Refresh crons — TWO INDEPENDENT LANES ──────────────────────────────────
 //
@@ -4532,49 +4309,9 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 // behind APIFY_SOCIAL_METRICS_ENABLED). The Facebook job DID run, so Facebook
 // view metrics now come from the Post for Me feed sync ALONE.
 
-// ─── Partner analytics refresh (boosted / partner-managed handles) ──────────
-// Same 6-hourly enrich cadence as facebook-metrics-refresh. The partner API
-// shape is a guess isolated in lib/partner-analytics/client.ts; the job
-// no-ops with skipped-no-token when the env is unset. Never writes 0 on miss.
-if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
-  void safeWithCronLock("partner-analytics-refresh", 55 * 60 * 1000, async () => {
-    await runPartnerAnalyticsRefresh();
-  });
-}, { name: "partner-analytics-refresh" });
-
-// ─── Boosted YouTube public history and metrics ──────────────────────────
-// Checkpoints resume bounded uploads pages every 15 minutes; a completed
-// history scan refreshes the campaign's resolved view-freeze window every six
-// hours. Old videos remain attributed and frozen. The shared writer locks the
-// account/campaign and post rows before updating metrics and the checkpoint.
-// Keep the 55-minute lock lease: the pass has up to 60 bounded HTTP calls,
-// thumbnail work and database writes, so a 14-minute lease could expire while
-// the pass still runs. The lock releases on completion; TTL is crash recovery,
-// not the cadence. Checkpoint CAS also rejects overlapping stale writes.
-if (roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
-  void safeWithCronLock("boosted-youtube-refresh", 55 * 60 * 1000, async () => {
-    await runBoostedYouTubeRefresh();
-  });
-}, { name: "boosted-youtube-refresh" });
-
-// Instagram and TikTok use the same bounded pass and 55-minute crash lease.
-if (roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
-  void safeWithCronLock("boosted-instagram-refresh", 55 * 60 * 1000, async () => {
-    console.log("[boosted-instagram]", await runBoostedInstagramRefresh());
-  });
-}, { name: "boosted-instagram-refresh" });
-if (roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
-  void safeWithCronLock("boosted-tiktok-refresh", 55 * 60 * 1000, async () => {
-    console.log("[boosted-tiktok]", await runBoostedTikTokRefresh());
-  });
-}, { name: "boosted-tiktok-refresh" });
-
-// Facebook history resumes across bounded passes; completed scans refresh every six hours.
-if (roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
-  void safeWithCronLock("boosted-facebook-refresh", 14 * 60 * 1000, async () => {
-    console.log("[boosted-facebook]", await runBoostedFacebookRefresh());
-  });
-}, { name: "boosted-facebook-refresh" });
+// ⛔ partner-analytics-refresh and boosted-{youtube,instagram,tiktok,facebook}-refresh — UNREGISTERED 2026-10-21. Owner: "turn off boosted posting across
+// the board for everyone, swello is disconinuiign services". Its CRON_REGISTRY
+// key is gone too, so the operational probe does not page on the missing gap.
 
 // ─── Popular-creator metric refresh — daily at 06:00 UTC (post-mortem #4) ───
 // Tiered, capped refresh of PublicCreatorVideo view/like/comment counts.
@@ -4919,10 +4656,10 @@ type DriveWatchFolderWithRelations = Awaited<
  * copies that can disagree about which rail this folder is on.
  */
 function driveFolderRail(folder: DriveWatchFolderWithRelations): boolean {
-  return stampPremiumRail(
-    folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
-    folder.premiumRail,
-  );
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). Every Drive folder is on
+  // the normal rail, whatever its campaign or its saved `premiumRail` says.
+  void folder;
+  return false;
 }
 
 function resolveDriveNextScheduleTime(args: {
@@ -4978,35 +4715,6 @@ function trackDriveScheduledTime(args: {
     scheduledTodayCount++;
   }
   return { lastScheduledAt: nextLast, scheduledTodayCount };
-}
-
-/**
- * ⛳ Tell the creator their Drive videos are waiting on a deal whose Boosted
- * posting is paused (owner, 2026-10-19). Inbox only (the daily charge sweep
- * already emails once a period), once per deal per UTC month. Best effort: a
- * lost notice must not break the poll.
- */
-async function notifyDriveImportPaused(
-  userId: string,
-  campaignId: string,
-  dealName: string,
-  reason: BoostedUncoveredReason | null,
-): Promise<void> {
-  try {
-    await createNotification({
-      userId,
-      type: BOOST_SUSPENDED_NOTIFICATION_TYPE,
-      title: `Drive videos are waiting on ${dealName}`,
-      body:
-        `${boostedDealUncoveredMessage(reason)} New videos in this UGC deal's Google Drive folder ` +
-        `stay in Drive and are not imported until then.`,
-      linkUrl: `/campaigns/${campaignId}`,
-      dedupeKey: `boosted-drive-paused:${campaignId}:${new Date().toISOString().slice(0, 7)}`,
-      skipEmail: true,
-    });
-  } catch (err) {
-    console.error(`[drive-watch] could not tell the creator Drive import is paused on ${campaignId}`, err);
-  }
 }
 
 async function processDriveWatchFolder(
@@ -5075,23 +4783,6 @@ async function processDriveWatchFolder(
   if (folder.campaign.archivedAt) {
     console.log(`${label} Campaign is archived — skipping import`);
     return;
-  }
-
-  // ⛳ A BOOSTED FOLDER ON A DEAL THE PLAN NO LONGER COVERS IMPORTS NOTHING
-  // (owner, 2026-10-19: *"u cant post more vids unless u switch it back to
-  // normal campaign"*). Skipped BEFORE any Drive I/O, so no Boosted row is
-  // created for the Swello send to refuse and the pending-Drive retry to loop
-  // on. The files stay in Drive: once the deal is covered again, or the creator
-  // switches it to normal posting, the next tick imports them.
-  // The creator is TOLD (ruling 4: say why, with the ways out): one inbox
-  // notice per deal per month, deduped, so a 2-minute poll cannot spam.
-  if (driveFolderRail(folder)) {
-    const coverage = await loadBoostedDealCoverage(folder.campaignId);
-    if (!coverage.covered) {
-      console.warn(`${label} Boosted posting is not covered by the owner's plan on this UGC deal — skipping import`);
-      await notifyDriveImportPaused(folder.userId, folder.campaignId, folder.campaign.name, coverage.reason);
-      return;
-    }
   }
 
   // Dual-account F1 (task #75 D5): NEVER auto-import into a brand org's ROOT
@@ -5552,7 +5243,7 @@ async function processDriveWatchFolder(
       // Empty-targets check BEFORE creating the post — previously we created
       // the ScheduledPost first and relied on Video-cascade delete to clean it
       // up, which opened a crash window with a target-less shell (#42).
-      if (targetSeeds.length === 0 && !hasExplicitSwelloIntent(folder)) {
+      if (targetSeeds.length === 0) {
         // No marker has been claimed yet, so a later poll can already retry.
         // Reclaim the exact unreferenced DB row first, then its bytes.
         const cleanup = await cleanupUncommittedDriveVideo(
@@ -5589,22 +5280,12 @@ async function processDriveWatchFolder(
       // here so the next poll can re-import cleanly. F13: explicit
       // maxWait/timeout so this never relies on Prisma's 2s default maxWait
       // under pool pressure.
-      // ⛳ SWELLO'S POSTING WINDOW AND SPACING (incident 2026-10-04). Refusing
-      // here would strand the imported file, so a boosted slot Swello would
-      // refuse MOVES to the next slot it accepts. BOOSTED_SLOT_LOCK is the first
-      // lock in the transaction, the same order every API writer uses.
-      const driveBoostedLimits = driveFolderRail(folder) ? await getBoostedLimits() : null;
-      const plannedScheduleTime = scheduleTime;
-      const slot = { at: plannedScheduleTime };
+      // ⛔ The Swello posting-window slot move is gone with boosted posting
+      // (owner 2026-10-21); the folder's own schedule is the slot.
+      const slot = { at: scheduleTime };
       const post = await prisma
         .$transaction(
           async (tx) => {
-            // Shadows the planned time for the create below; `slot.at` carries it out.
-            const slotMove = driveBoostedLimits
-              ? await moveBoostedSlotInTx(tx, { connectedAccountIds: targetSeeds.map((seed) => seed.connectedAccountId), scheduledAt: plannedScheduleTime, limits: driveBoostedLimits })
-              : null;
-            const scheduleTime = slotMove?.at ?? plannedScheduleTime;
-            slot.at = scheduleTime;
             const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
             const marker = await tx.video.updateMany({
               where: {
@@ -5666,7 +5347,7 @@ async function processDriveWatchFolder(
                 campaignId: folder.campaignId,
                 hasVideo: true,
                 hasTargets: lockedTargetSeeds.length > 0,
-                willPublish: !needsApproval && !(hasExplicitSwelloIntent(folder) && !lockedTargetSeeds.some(hasExplicitSwelloIntent)),
+                willPublish: !needsApproval,
                 premiumRail: driveStampedPremiumRail,
                 campaignBoosted: driveCampaignBoosted,
                 tx,
@@ -5713,14 +5394,11 @@ async function processDriveWatchFolder(
                     // follow the campaign, so every existing folder keeps
                     // stamping exactly what it stamps today.
                     premiumRail: driveStampedPremiumRail,
-                    ...(hasExplicitSwelloIntent(folder) && (!needsApproval || !lockedTargetSeeds.some(hasExplicitSwelloIntent)) ? { publishTransport: "SWELLO_PENDING" } : {}),
                     targets: { create: lockedTargetSeeds },
                     sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
                   },
                 }),
             );
-            // Say why the slot is not the one the folder's schedule produced.
-            if (slotMove?.log) await tx.postLog.create({ data: { scheduledPostId: created.id, level: "INFO", message: slotMove.log } });
             return created;
           },
           { maxWait: 5_000, timeout: 10_000 },
@@ -6118,7 +5796,7 @@ async function fillPlannedSlot(args: {
   // back to the pre-claim state and rethrow (the per-file catch in
   // processDriveWatchFolder keeps the sweep fail-soft).
   try {
-    if (!hasOwnTargets && args.targetSeeds.length === 0 && !hasExplicitSwelloIntent(folder)) {
+    if (!hasOwnTargets && args.targetSeeds.length === 0) {
       // Neither the row nor the folder config yields a publishable target.
       // Release the claim untouched so the new-row path runs and its existing
       // empty-targets cleanup deletes the Video (clearing the dedup marker for
@@ -6199,24 +5877,7 @@ async function fillPlannedSlot(args: {
     // maxWait/timeout (this path already has proper failure cleanup via the
     // outer try/catch's rollbackDriveSlotFill — this addition is ONLY about
     // not relying on Prisma's 2s default maxWait under pool pressure).
-    // ⛳ SWELLO'S POSTING WINDOW AND SPACING — same rule as new-row ingest: a
-    // boosted fill Swello would refuse moves to the next slot it accepts.
-    const fillBoostedLimits = driveFolderRail(folder) ? await getBoostedLimits() : null;
-    const fillAccountIds = fillBoostedLimits
-      ? hasOwnTargets
-        ? (await prisma.postTarget.findMany({ where: { scheduledPostId: claimed.id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId)
-        : args.targetSeeds.map((seed) => seed.connectedAccountId)
-      : [];
     const updated = await prisma.$transaction(async (tx) => {
-      // `moved` already true means Drive picked this time (the planned slot had
-      // passed); false means it is the time the creator set in the planner.
-      const fillMove = fillBoostedLimits
-        ? await moveBoostedSlotInTx(tx, { connectedAccountIds: fillAccountIds, scheduledAt, excludePostId: claimed.id, limits: fillBoostedLimits, planned: !moved })
-        : null;
-      if (fillMove?.log) {
-        scheduledAt = fillMove.at;
-        moved = true;
-      }
       const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
       const lockedTargetSeeds = buildDriveTargetSeeds({ ...folder, premiumRail: driveFolderRail(folder) }, lockedAccounts, rowStatus, args.fileName.replace(/\.[^/.]+$/, "").slice(0, 100), label);
       await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${claimed.id} FOR UPDATE`;
@@ -6275,7 +5936,6 @@ async function fillPlannedSlot(args: {
           `planned row ${claimed.id} changed under the fill (cancelled or re-pointed) — aborting before dispatch`,
         );
       }
-      if (fillMove?.log) await tx.postLog.create({ data: { scheduledPostId: claimed.id, level: "INFO", message: fillMove.log } });
       const row = await tx.scheduledPost.findUnique({
         where: { id: claimed.id },
       });
@@ -6305,13 +5965,8 @@ async function fillPlannedSlot(args: {
           })),
         });
       }
-      const hasPersistedConsent = (hasOwnTargets ? currentTargets : lockedTargetSeeds).some(hasExplicitSwelloIntent);
-      // Spec §2.1 (owner, 2026-10-16: "Even without approval, it should still
-      // schedule it with Swello"): a HELD Boosted row reserves the transport
-      // too, so the pending sweep sends it now and approval only gates posting.
-      if (needsApproval ? driveFolderRail(folder) : hasExplicitSwelloIntent(folder) || hasPersistedConsent) {
-        await tx.scheduledPost.update({ where: { id: row.id, publishTransport: null }, data: { publishTransport: "SWELLO_PENDING" } });
-      }
+      // ⛔ No Drive row is ever reserved for Swello (SWELLO_PENDING) again:
+      // boosted posting has ended (owner 2026-10-21).
       return row;
     }, { maxWait: 5_000, timeout: 10_000 });
 

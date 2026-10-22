@@ -25,6 +25,11 @@
  * does not end their trial (only the seven-day clock does, `isTrialOver`), and
  * it does not stop them posting: normal API posting is free on every plan and
  * never reaches this function at all.
+ *
+ * ⛔ SPEC CHANGE 2026-10-21 (owner: *"disable the credits system except for
+ * editing"*, *"trial 20"*). The trial is funded with 20 credits = five edits,
+ * and EDIT is the only action a new debit may charge. The cases that charged a
+ * boosted post now charge an edit; their meaning is unchanged.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
@@ -42,12 +47,7 @@ const fp = createFakePrisma();
 holder.current = fp.client;
 
 import { debitCredits, quoteCredits } from "@/lib/credits/debit";
-import {
-  TRIAL_CREDIT_GRANT,
-  TRIAL_GRANT_EDITS,
-  TRIAL_GRANT_PLATFORMS_PER_VIDEO,
-  TRIAL_GRANT_VIDEOS,
-} from "@/lib/credits/trial-grant";
+import { TRIAL_CREDIT_GRANT, TRIAL_GRANT_EDITS } from "@/lib/credits/trial-grant";
 
 beforeEach(() => {
   fp.reset();
@@ -57,8 +57,8 @@ const FUTURE = new Date(Date.now() + 5 * 86_400_000);
 const PAST = new Date(Date.now() - 5 * 86_400_000);
 
 const POST = {
-  action: "PREMIUM_POST" as const,
-  refType: "SCHEDULED_POST_GROUP",
+  action: "EDIT" as const,
+  refType: "EDIT_REQUEST",
   refId: "g1",
 };
 
@@ -77,38 +77,14 @@ function seedTrialer(id = "u_trial") {
 describe("the trial SPENDS — a real balance, really debited", () => {
   /**
    * Fund a trialer the way `grantTrialCredits` does: one GRANT of the derived
-   * {@link TRIAL_CREDIT_GRANT} (30 at rate table v3, after the owner's
-   * 2026-09-06 *"5 boosted posts across 4 platforms"*). ⛔ Not a literal — a
-   * re-typed 30 rots the same way the 27.5 that used to sit here did.
+   * {@link TRIAL_CREDIT_GRANT} (20 at rate table v3, five edits). ⛔ Not a
+   * literal — a re-typed figure rots the way 27.5 and 30 did.
    */
   async function fund(id: string, credits: number = TRIAL_CREDIT_GRANT) {
     await fp.client.creditAccount.create({
       data: { userId: id, balanceCredits: credits, status: "ACTIVE" },
     });
   }
-
-  it("charges a funded trial for a boosted post and moves the balance", async () => {
-    // ⚠️ THE INVERSION. This used to assert `{ metered: false, chargedCredits: 0 }`
-    // — the trial's first post was a no-op SUCCESS. It is a real charge now.
-    const id = seedTrialer();
-    await fund(id);
-
-    const res = await debitCredits({
-      userId: id,
-      plan: "MAX",
-      ...POST,
-      unitCount: 3, // three platforms
-      idempotencyKey: "k1",
-    });
-
-    expect(res).toMatchObject({
-      ok: true,
-      metered: true,
-      chargedCredits: 1.5, // 3 platforms x PREMIUM_POST(0.5)
-      balanceCredits: TRIAL_CREDIT_GRANT - 1.5, // 28.5
-    });
-    expect([...fp.ledgerEntries.values()]).toHaveLength(1);
-  });
 
   it("charges a funded trial for an EDIT — 4 credits, the rate table's price", async () => {
     const id = seedTrialer();
@@ -127,15 +103,13 @@ describe("the trial SPENDS — a real balance, really debited", () => {
       ok: true,
       metered: true,
       chargedCredits: 4,
-      balanceCredits: TRIAL_CREDIT_GRANT - 4, // 26
+      balanceCredits: TRIAL_CREDIT_GRANT - 4, // 16
     });
   });
 
-  it("spends the whole 30 across the shape it was sized for, then stops", async () => {
-    // TRIAL_CREDIT_GRANT is DERIVED as 5 x EDIT(4) + 20 x PREMIUM_POST(0.5),
-    // per the owner on 2026-09-06: "5 boosted posts across 4 platforms".
-    // Spending exactly that shape must land on zero with no refusal, and the
-    // NEXT paid action must be refused. Both halves matter: the first proves
+  it("spends the whole 20 across the five edits it was sized for, then stops", async () => {
+    // TRIAL_CREDIT_GRANT is DERIVED as 5 x EDIT(4). Spending exactly that must
+    // land on zero with no refusal, and the NEXT paid action must be refused. Both halves matter: the first proves
     // the grant is the right size, the second proves the meter is real.
     const id = seedTrialer();
     await fund(id);
@@ -151,25 +125,12 @@ describe("the trial SPENDS — a real balance, really debited", () => {
       });
       expect(res.ok, `edit ${i}`).toBe(true);
     }
-    for (let i = 0; i < TRIAL_GRANT_VIDEOS; i += 1) {
-      const res = await debitCredits({
-        userId: id,
-        plan: "MAX",
-        ...POST,
-        unitCount: TRIAL_GRANT_PLATFORMS_PER_VIDEO,
-        refId: `g${i}`,
-        idempotencyKey: `k${i}`,
-      });
-      expect(res.ok, `post ${i}`).toBe(true);
-    }
-
     expect([...fp.accounts.values()][0].balanceCredits).toBe(0);
 
     const overdraft = await debitCredits({
       userId: id,
       plan: "MAX",
       ...POST,
-      unitCount: 1,
       refId: "g_over",
       idempotencyKey: "k_over",
     });
@@ -209,12 +170,12 @@ describe("the trial SPENDS — a real balance, really debited", () => {
     const id = seedTrialer();
     await fund(id);
 
-    const q = await quoteCredits(id, "MAX", "PREMIUM_POST", 3);
+    const q = await quoteCredits(id, "MAX", "EDIT", 3);
 
     expect(q).toMatchObject({
       metered: true,
-      requiredCredits: 1.5,
-      balanceCredits: TRIAL_CREDIT_GRANT, // 30
+      requiredCredits: 12,
+      balanceCredits: TRIAL_CREDIT_GRANT, // 20
       affordable: true,
       shortfallCredits: 0,
     });
@@ -349,7 +310,7 @@ describe("⛔ LITE IS UNTOUCHED — it never reaches the credit account at all",
     expect([...fp.accounts.values()]).toHaveLength(0);
     expect([...fp.ledgerEntries.values()]).toHaveLength(0);
 
-    const q = await quoteCredits("u_lite", "LITE", "PREMIUM_POST", 4);
+    const q = await quoteCredits("u_lite", "LITE", "EDIT", 4);
     expect(q).toMatchObject({ metered: false, affordable: true, requiredCredits: 0 });
   });
 

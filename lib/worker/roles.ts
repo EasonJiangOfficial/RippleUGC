@@ -254,7 +254,6 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole | "vercel-cron"> = 
   "stripe-reconciliation": "housekeeping",
   "health-alert-digest": "housekeeping",
   "capacity-check": "housekeeping",
-  "swello-account-sync": "housekeeping",
   "runtime-capacity-scheduler": "housekeeping",
   "runtime-capacity-inspiration": "enrich",
   "heartbeat-monitor-scheduler": "housekeeping",
@@ -282,7 +281,6 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole | "vercel-cron"> = 
   // Both daily money crons are registered under `roles.has("housekeeping")`
   // in worker/index.ts, so that is the role whose absence makes them stale.
   "credit-cycle-rollover": "housekeeping",
-  "boosted-campaign-charges": "housekeeping",
   // The third money cron — the 5-minute edit-request refund sweep, registered
   // under `roles.has("housekeeping")` in worker/index.ts.
   "edit-request-timeout-sweep": "housekeeping",

@@ -87,9 +87,10 @@ export const CREDIT_TOPUP_KIND = "credit-topup";
  *
  * ⚠️ SIZING RATIONALE IS STALE (found 2026-08-15). This was originally sized
  * to equal "one month of Pro" so a creator could reason about it without a
- * calculator. PRO's monthly allotment moved to 90 (`MONTHLY_CREDIT_ALLOTMENT.PRO`,
- * lib/credits/plans.ts) and this constant was never re-derived, so a pack is
- * now 100/90 ≈ 1.11 months of Pro, not exactly one. Not a bug — nothing here
+ * calculator. PRO's monthly allotment is now 56 (`MONTHLY_CREDIT_ALLOTMENT.PRO`,
+ * lib/credits/plans.ts — 90 from 2026-08-08, 56 since the 2026-10-21 move to
+ * editing-only credits) and this constant was never re-derived, so a pack is
+ * now 100/56 ≈ 1.8 months of Pro (25 edits), not exactly one. Not a bug — nothing here
  * asserts the two are equal — but the "reason about it without a calculator"
  * framing is no longer literally true. Left unchanged pending an owner call on
  * whether the pack should be re-sized to 90 (see the report that flagged this).

@@ -394,46 +394,7 @@ afterEach(() => {
 });
 
 describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD platform set", () => {
-  it("retains all FOUR requested targets for Swello authorization, not the one replaced", async () => {
-    // The shell already had ONE target; the composer attaches the video and
-    // picks FOUR accounts in the same request.
-    expect(targets).toHaveLength(1);
 
-    const res = await PATCH(
-      makeReq({
-        videoId: "vid-1",
-        postToAccountIds: ["acct-1", "acct-2", "acct-3", "acct-4"],
-      }),
-      { params },
-    );
-
-    expect(res.status).toBe(200);
-    // The actual new target set is retained for Swello authorization, which owns pricing.
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-    expect(currentRow.publishHandoff).toBeNull();
-    expect(targets).toHaveLength(4);
-    expect(sheetWriteMock).not.toHaveBeenCalled();
-
-    expect(entriesFor("DEBIT")).toHaveLength(0);
-    expect(netCharged()).toBe(0);
-    expect(await creditBalance()).toBe(MAX_CREDITS);
-  });
-
-  it.each([undefined, null, false])("consent %s still selects Swello and retains all targets without a preauthorization debit", async (consent) => {
-    // The `targetCount`-less branch: no request set to price from, so the count
-    // must come from the row, read inside the charge's own transaction.
-    seedTargets(3);
-    for (const target of targets) target.swelloUseAccountDefaults = consent;
-
-    const res = await PATCH(makeReq({ videoId: "vid-1" }), { params });
-
-    expect(res.status).toBe(200);
-    expect(currentRow.publishHandoff).toBeNull();
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-    expect(targets).toHaveLength(3);
-    expect(entriesFor("DEBIT")).toHaveLength(0);
-    expect(netCharged()).toBe(0);
-  });
 
   it("the persisted-consent lookup includes only true, never null or false native targets", async () => {
     seedTargets(3);
@@ -454,36 +415,7 @@ describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD
       .toEqual([targets[1], targets[2], targets[3]]);
   });
 
-  it("draft-finalize retains the request's owned set for Swello authorization, without charging early", async () => {
-    // The branch that was already correct. Without this, "price from the owned
-    // accounts" could be implemented in a way that only the gains-video case
-    // exercises.
-    seedTargets(0);
 
-    const res = await PATCH(
-      makeReq({ videoId: "vid-1", postToAccountIds: ["acct-1", "acct-2"] }),
-      { params },
-    );
-
-    expect(res.status).toBe(200);
-    expect(targets.map(target => target.connectedAccountId)).toEqual(["acct-1", "acct-2"]);
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-    expect(entriesFor("DEBIT")).toHaveLength(0);
-    expect(netCharged()).toBe(0);
-  });
-
-  it("a blank draft's first boosted Instagram targets stay NULL: they follow the UGC deal until Swello authorization", async () => {
-    seedTargets(0);
-    const res = await PATCH(
-      makeReq({ videoId: "vid-1", postToAccountIds: ["acct-1", "acct-2"] }),
-      { params },
-    );
-    expect(res.status).toBe(200);
-    expect(inheritMock).not.toHaveBeenCalled();
-    const rows = postTarget.createMany.mock.calls[0][0].data as Array<Record<string, unknown>>;
-    expect(rows.map(row => row.igFacebookCrosspost ?? null)).toEqual([null, null]);
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-  });
 });
 
 /**
@@ -501,67 +433,34 @@ describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD
  * No time was sent and no time changed. The refusal must describe what the
  * creator actually did (METHOD §4), so the noun now comes from the request body.
  */
-describe("boosted-rail-15 — the re-handoff refusal names the field the request carried", () => {
-  it("a RETARGET refused by a Sheet failure talks about accounts, never about a time", async () => {
+// SPEC CHANGE (owner 2026-10-21: "turn off boosted posting across the board
+// for everyone"). A retarget or a reschedule of a handed-off post used to land
+// in the Sheet re-handoff arm. The partner rail is gone: a reschedule is
+// refused before any write, and a retarget is refused at the re-arm, so
+// neither reaches Google or the queue.
+describe("boosted-rail-15 — a handed-off post's retarget and reschedule are refused", () => {
+  it("a RESCHEDULE answers 410 BOOSTED_RETIRED and writes nothing", async () => {
     currentRow = shellRow({ videoId: "vid-1", publishHandoff: "SHEET_WRITTEN" });
     seedTargets(1);
-    sheetWriteMock.mockResolvedValue({
-      ok: false,
-      kind: "SCHEMA_MISMATCH",
-      error: 'column K reads "posted_link", expected "post_link"',
-    });
+    const before = currentRow.scheduledAt;
 
-    const res = await PATCH(
-      makeReq({ postToAccountIds: ["acct-1", "acct-2"] }),
-      { params },
-    );
-    const body = (await res.json()) as { error?: string; reason?: string };
+    const res = await PATCH(makeReq({ scheduledAt: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString() }), { params });
 
-    expect(res.status).toBe(502);
-    expect(body.reason).toBe("handoff-write-failed");
-    expect(body.error).toContain("The new accounts were saved");
-    expect(
-      body.error,
-      "the creator sent no time and no time changed; saying one was saved is the defect",
-    ).not.toContain("new time");
+    expect(res.status).toBe(410);
+    expect(await res.json()).toMatchObject({ code: "BOOSTED_RETIRED", error: "Boosted posting has ended" });
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(currentRow.scheduledAt).toBe(before);
   });
 
-  it("a RETARGET refused because staff already published talks about accounts too", async () => {
+  it("a RETARGET is never re-handed to the Sheet or queued", async () => {
     currentRow = shellRow({ videoId: "vid-1", publishHandoff: "SHEET_WRITTEN" });
     seedTargets(1);
-    sheetWriteMock.mockResolvedValue({
-      ok: false,
-      kind: "ALREADY_PUBLISHED",
-      error: 'row 7 carries "post_link"',
-    });
 
-    const res = await PATCH(makeReq({ postToAccountIds: ["acct-1"] }), { params });
-    const body = (await res.json()) as { error?: string; reason?: string };
+    const res = await PATCH(makeReq({ postToAccountIds: ["acct-1", "acct-2"] }), { params });
 
     expect(res.status).toBe(409);
-    expect(body.reason).toBe("already-published");
-    expect(body.error).toContain("the accounts it goes to cannot be changed");
-    expect(body.error).not.toContain("its time cannot be changed");
-  });
-
-  it("CONTROL — a real reschedule still says 'The new time was saved'", async () => {
-    currentRow = shellRow({ videoId: "vid-1", publishHandoff: "SHEET_WRITTEN" });
-    seedTargets(1);
-    sheetWriteMock.mockResolvedValue({
-      ok: false,
-      kind: "TRANSIENT",
-      error: "Google 503",
-    });
-
-    const res = await PATCH(
-      makeReq({
-        scheduledAt: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
-      }),
-      { params },
-    );
-    const body = (await res.json()) as { error?: string };
-
-    expect(res.status).toBe(502);
-    expect(body.error).toContain("The new time was saved");
+    expect(sheetWriteMock).not.toHaveBeenCalled();
+    expect(currentRow.publishHandoff).toBe("SHEET_WRITTEN");
+    expect(currentRow.publishJobId ?? null).toBeNull();
   });
 });

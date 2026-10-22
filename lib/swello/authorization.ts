@@ -57,6 +57,12 @@ export class SwelloAuthorizationRefusal extends Error {
 }
 const refuse = (reason: SwelloAuthorizationRefusal["reason"]): never => { throw new SwelloAuthorizationRefusal(reason); };
 
+/** ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "disable the credits system
+ * except for editing"). The PREMIUM_POST debit below is never reached again:
+ * this refuses before any read, write or debit, whatever SWELLO_* env says, so
+ * turning dispatch back on cannot re-arm a charge. */
+const SWELLO_POSTING_RETIRED: boolean = true;
+
 /** The producer and lease guard must agree on every provider payload field. */
 export function buildAuthorizedSwelloScheduleBody(source: Pick<Source, "caption" | "scheduledAt">, target: Source["targets"][number], videoUrl: string) {
   const { client_reference: _reference, ...body } = validateSwelloScheduleInput({
@@ -117,7 +123,7 @@ export function parseSwelloScheduleAuthorization(value: unknown): SwelloSchedule
 export async function authorizeSwelloSchedule(input: {
   userId: string; scheduledPostId: string; revision: number; transport: "SWELLO";
 }): Promise<{ operationIds: string[]; groupId: string; replayed: boolean; refused?: Array<{ operationId: string; code: string; creditsBack: boolean }> }> {
-  if (!swelloScheduleDispatchConfig()) return refuse("DISABLED");
+  if (SWELLO_POSTING_RETIRED || !swelloScheduleDispatchConfig()) return refuse("DISABLED");
   if (input.transport !== "SWELLO" || !input.userId || !input.scheduledPostId || !Number.isSafeInteger(input.revision) || input.revision < 1) return refuse("INVALID_INPUT");
 
   // Signing uses a server-read, owner-bound storage object, never a caller URL.

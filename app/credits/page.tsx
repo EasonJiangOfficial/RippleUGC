@@ -8,6 +8,14 @@
  * choose a package based on how many videos they need edited and auto-posted
  * and auto-warmed up."*
  *
+ * ═══ ⛔ EDITING ONLY SINCE 2026-10-21 ════════════════════════════════════
+ * Owner: *"disable the credits system except for editing, still allow it for
+ * that"*. Credits pay for edits from Ripple editors and nothing else; posting
+ * is free on every plan. So the page prices edits only, the sizing aid asks
+ * only for edits, and no posting or boosted cost appears anywhere on it. Packs
+ * stay purchasable. The notes below on warm-up and posting describe the
+ * boosted era.
+ *
  * ═══ THE 2026-08-31 REDESIGN ═══════════════════════════════════════════════
  * Owner, on a screenshot of the previous layout: *"this page looks awful do a
  * redesign with the new images of the credits and buy buttons"*. Four concrete
@@ -84,7 +92,6 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/lib/toast-context";
 import { priceCredits } from "@/lib/credits/rates";
 import {
-  DEFAULT_PLATFORM_COUNT,
   MAX_VIDEOS_PER_MONTH,
   centsPerCredit,
   estimateCredits,
@@ -99,7 +106,6 @@ import {
   isUnlimitedCredits,
   useCreditBalance,
 } from "@/components/credits/use-credit-balance";
-import { premiumPostTotalCredits } from "@/components/credits/ActionCostNote";
 import { CreditStatement } from "@/components/credits/CreditStatement";
 import { rememberTopup } from "@/components/credits/topup-return";
 import type { CreditPacksRefusal } from "@/app/api/credits/packs/route";
@@ -311,7 +317,6 @@ function CreditsPageInner() {
   const toast = useToast();
   const searchParams = useSearchParams();
   const { balance } = useCreditBalance();
-  const [videos, setVideos] = useState(8);
   const [edited, setEdited] = useState(4);
   const [busyPack, setBusyPack] = useState<CreditPack["id"] | null>(null);
 
@@ -365,7 +370,7 @@ function CreditsPageInner() {
     };
   }, []);
 
-  const estimate = useMemo(() => estimateCredits(videos, edited), [videos, edited]);
+  const estimate = useMemo(() => estimateCredits(edited, edited), [edited]);
   // Recommend from the packs that can actually be BOUGHT, never from the full
   // declared table: recommending a pack whose Buy button 503s is worse than
   // recommending nothing.
@@ -407,18 +412,8 @@ function CreditsPageInner() {
     [packs],
   );
 
-  // ONE source for both figures — the versioned table the ledger charges
-  // against. See the header: these used to be prose literals and one was wrong.
-  const postCost = priceCredits("PREMIUM_POST");
+  // ONE source — the versioned table the ledger charges against.
   const editCost = priceCredits("EDIT");
-
-  // The slider is the source of truth for `edited`; clamping here as well as in
-  // estimateCredits keeps the DISPLAYED number honest when videos drops below
-  // it, rather than showing "edit 9 of 3 videos" until the next render.
-  const setVideosClamped = (n: number) => {
-    setVideos(n);
-    if (edited > n) setEdited(n);
-  };
 
   const buy = useCallback(
     async (pack: PublicCreditPack) => {
@@ -485,17 +480,8 @@ function CreditsPageInner() {
   const outsideCreditSystem =
     balance !== null && !balance.metered && !unlimited;
 
-  /**
-   * WHAT ONE PREMIUM POST COSTS — the total, at this page's own platform
-   * assumption. `postCostCredits` is the PER-PLATFORM unit price, so the
-   * balance readout must multiply it exactly the way the point of spend does.
-   * The `?? postUnitCredits` arm is unreachable: `premiumPostTotalCredits`
-   * returns null only for a null platform count, and this one is a constant.
-   */
-  const postUnitCredits = metered ? balance.postCostCredits : postCost;
-  const postTotalCredits =
-    premiumPostTotalCredits(postUnitCredits, DEFAULT_PLATFORM_COUNT) ??
-    postUnitCredits;
+  /** What the balance buys: edits, the only thing a credit pays for. */
+  const editUnitCredits = metered ? balance.editCostCredits : editCost;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 space-y-8">
@@ -509,10 +495,8 @@ function CreditsPageInner() {
         </Link>
         <h1 className="mt-3 text-heading-2 text-themed">Credits</h1>
         <p className="mt-2 max-w-2xl text-body-sm text-themed-muted">
-          Credits buy the premium rail. A post plus its auto-warmup costs{" "}
-          {credits(postCost)} per platform you publish to, and having an editor
-          cut a video costs {credits(editCost)}. Non-phone posting is free
-          on every plan.
+          Credits pay for edits from Ripple editors. One edit costs{" "}
+          {credits(editCost)}. Posting is free on every plan.
         </p>
       </header>
 
@@ -540,38 +524,15 @@ function CreditsPageInner() {
                 {credits(balance.balanceCredits)}
               </p>
             </Stat>
-            {/* ⛳ THE POST TOTAL, NOT THE PER-PLATFORM UNIT (fixed 2026-08-28).
-                `postCostCredits` on the wire is the PER-PLATFORM rate — the
-                balance route's own docblock says so, and
-                components/credits/ActionCostNote.tsx makes the argument in
-                full. Dividing a balance by it quoted the ONE-PLATFORM FLOOR as
-                the number of posts: 10 credits read as "About 20 more premium
-                posts", while the estimator further down THIS SAME SCREEN
-                priced a month of posting at `DEFAULT_PLATFORM_COUNT`. One
-                page, two prices for one action, and the bigger one was the
-                sales pitch. `premiumPostTotalCredits` is the shared formula
-                the point of spend uses, and the platform assumption is
-                LABELLED rather than baked in. */}
             <Stat label="That buys">
-              {balance.balanceCredits < postTotalCredits ? (
+              {balance.balanceCredits < editUnitCredits ? (
                 <p className="text-body-sm text-themed-muted">
-                  Not enough for another premium post across{" "}
-                  {DEFAULT_PLATFORM_COUNT} platforms. A pack below unblocks you.
+                  Not enough for another edit. A pack below unblocks you.
                 </p>
               ) : (
-                <>
-                  <p className="font-mono text-[22px] leading-none nums text-themed">
-                    {Math.floor(balance.balanceCredits / postTotalCredits)} posts
-                  </p>
-                  <p className="mt-2 text-label text-themed-muted">
-                    at {DEFAULT_PLATFORM_COUNT} platforms each, or{" "}
-                    {Math.floor(
-                      balance.balanceCredits /
-                        (postTotalCredits + balance.editCostCredits),
-                    )}{" "}
-                    posted and edited.
-                  </p>
-                </>
+                <p className="font-mono text-[22px] leading-none nums text-themed">
+                  {Math.floor(balance.balanceCredits / editUnitCredits)} edits
+                </p>
               )}
             </Stat>
             {/* ⛳ A TRIAL IS FUNDED ONCE, SO IT IS NEVER LABELLED "Every month"
@@ -628,8 +589,7 @@ function CreditsPageInner() {
               Unlimited
             </p>
             <p className="mt-2 text-label text-themed-muted">
-              {INCLUDED_FOR_ADMINS}. You don&apos;t need credits to post or edit
-              here. Packs are still yours to buy, and the credits land on this
+              {INCLUDED_FOR_ADMINS}. You don&apos;t need credits to edit here. Packs are still yours to buy, and the credits land on this
               account.
             </p>
           </Stat>
@@ -642,9 +602,8 @@ function CreditsPageInner() {
           data-testid="credits-page-not-metered"
         >
           <p className="text-body-sm text-themed">
-            Your plan uses non-phone posting, which costs nothing and never
-            touches credits. Credits buy phone posting and warmup plus the
-            editor pool, which comes with Pro and Max.
+            Posting is free on your plan and never touches credits. Credits
+            pay for edits from Ripple editors, which come with Pro and Max.
           </p>
           <Link
             href="/pricing"
@@ -915,22 +874,14 @@ function CreditsPageInner() {
       <section className="surface-card p-5">
         <h2 className="text-heading-3 text-themed">Not sure which size?</h2>
         <p className="mt-1 text-body-sm text-themed-muted">
-          Say how much you post and the pack that covers it gets the badge.
+          Say how many edits you need and the pack that covers them gets the badge.
         </p>
         <div className="mt-5 grid gap-6 md:grid-cols-2">
           <Row
-            label="Videos a month"
-            value={estimate.videos}
+            label="Edits a month"
+            value={estimate.edited}
             max={MAX_VIDEOS_PER_MONTH}
             sliderMax={SLIDER_MAX_VIDEOS}
-            onChange={setVideosClamped}
-            hint="Each one is posted and warmed up automatically."
-          />
-          <Row
-            label="…of those, edited for you"
-            value={estimate.edited}
-            max={estimate.videos}
-            sliderMax={Math.min(estimate.videos, SLIDER_MAX_VIDEOS)}
             onChange={setEdited}
             hint="Sent to Ripple's editor pool and returned as a finished cut."
           />
@@ -938,17 +889,9 @@ function CreditsPageInner() {
 
         <div className="mt-6 flex flex-wrap items-baseline justify-between gap-3 border-t border-themed pt-4">
           <div className="text-body-sm text-themed-muted">
-            {estimate.videos} posted
+            {estimate.edited} edited
             <span className="text-themed-dim"> · </span>
-            {estimate.postCredits} credits
-            {estimate.edited > 0 && (
-              <>
-                <span className="text-themed-dim"> + </span>
-                {estimate.edited} edited
-                <span className="text-themed-dim"> · </span>
-                {estimate.editCredits} credits
-              </>
-            )}
+            {credits(editCost)} each
           </div>
           <div
             className="font-mono text-body nums text-themed"
@@ -957,14 +900,6 @@ function CreditsPageInner() {
             {estimate.totalCredits} credits / month
           </div>
         </div>
-        <p
-          className="mt-2 text-label text-themed-dim"
-          data-testid="credits-estimate-assumption"
-        >
-          Assumes {estimate.platforms} platform{estimate.platforms === 1 ? "" : "s"}{" "}
-          per post, the typical fan-out. Posting to fewer platforms costs less;
-          your real charge is based on the platforms you actually select.
-        </p>
       </section>
 
       {/* ─── WHERE THE CREDITS WENT ──────────────────────────────────────

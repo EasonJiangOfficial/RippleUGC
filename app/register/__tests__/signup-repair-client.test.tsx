@@ -103,10 +103,12 @@ describe("S3 — the chosen tier is carried through registration", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).plan).toBe("lite");
   });
 
-  it("names the chosen tier so 'Choose Lite' does not silently become Max", async () => {
-    window.history.replaceState({}, "", "/register?plan=lite");
+  // ⬅️ ?plan=lite → ?plan=pro on 2026-10-21: LITE is off sale (owner: "Old
+  // plans exactly"), so the cheapest card a visitor can choose is Pro.
+  it("names the chosen tier so 'Choose Pro' does not silently become Max", async () => {
+    window.history.replaceState({}, "", "/register?plan=pro");
     render(<RegisterPage />);
-    expect(screen.getByText(/Lite it is/i)).toBeInTheDocument();
+    expect(screen.getByText(/Pro it is/i)).toBeInTheDocument();
     // ⬅️ DAYS, NOT VIDEOS (2026-08-31). The line read "Your first 5 videos are
     // free on full Max", which named a bound the trial no longer has.
     expect(screen.getByText(/first 7 days/i)).toBeInTheDocument();
@@ -142,15 +144,21 @@ describe("S3 — the chosen tier is carried through registration", () => {
   });
 
   it("Google signup from a pricing card also carries the tier", async () => {
-    window.history.replaceState({}, "", "/register?plan=lite");
+    window.history.replaceState({}, "", "/register?plan=pro");
     const user = userEvent.setup();
     render(<RegisterPage />);
     await user.click(screen.getByRole("button", { name: /sign up with google/i }));
     await waitFor(() =>
       expect(mockSignIn).toHaveBeenCalledWith("google", {
-        callbackUrl: "/auth/continue?next=%2Fpricing%3Fplan%3Dlite",
+        callbackUrl: "/auth/continue?next=%2Fpricing%3Fplan%3Dpro",
       }),
     );
+  });
+
+  it("a ?plan=lite link from an old page is not carried — Lite is off sale", async () => {
+    window.history.replaceState({}, "", "/register?plan=lite");
+    render(<RegisterPage />);
+    expect(screen.queryByText(/Lite it is/i)).toBeNull();
   });
 
   it("a plain /register signup still goes to /dashboard", async () => {

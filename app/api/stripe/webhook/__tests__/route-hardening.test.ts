@@ -131,7 +131,7 @@ describe("POST /api/stripe/webhook — hardening", () => {
     mockSubRetrieve.mockResolvedValue(subscription);
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
-    if (explicitChoice) expect(mockCompleteTrial).toHaveBeenCalledWith("user_1", expect.objectContaining({ plan: "PRO" }));
+    if (explicitChoice) expect(mockCompleteTrial).toHaveBeenCalledWith("user_1", expect.objectContaining({ plan: "PRO" }), { not: "ADMIN" });
     else expect(mockCompleteTrial).not.toHaveBeenCalled();
   });
 

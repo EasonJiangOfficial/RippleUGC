@@ -108,9 +108,8 @@ export function postNeedsApproval(
  * refusal (lead-time.ts heldBoostedLeadRefusal) read one predicate:
  *   - PENDING_APPROVAL stays held;
  *   - FAILED re-derives its hold from its own creator flag and its campaign:
- *     the PATCH re-queue (`isReschedule` -> `reHoldForApproval`), the dead
- *     Swello group (`holdDeadSwelloGroupForApproval`) and the never-sent
- *     reschedule (lib/swello/reschedule-never-sent.ts, which calls this);
+ *     the PATCH re-queue (`isReschedule` -> `reHoldForApproval`) and the dead
+ *     Swello group (`holdDeadSwelloGroupForApproval`);
  *   - every other status keeps its state. A new time never adds a hold by
  *     itself, and a REJECTED post given only a time is not re-queued.
  */

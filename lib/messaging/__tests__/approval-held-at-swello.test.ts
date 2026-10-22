@@ -14,7 +14,7 @@ const coverage = vi.hoisted(() => ({ load: vi.fn(async () => ({ boosted: true, c
 vi.mock("@/lib/plan/boosted-coverage", () => ({ loadBoostedDealCoverage: coverage.load, loadBoostedCoverageForUser: async () => null }));
 
 const store = vi.hoisted(() => ({ post: null as any, targets: [] as any[], ops: [] as any[], logs: [] as any[] }));
-const m = vi.hoisted(() => ({ submit: vi.fn(), cancelGroup: vi.fn(), event: vi.fn(), email: vi.fn(), feedback: vi.fn(), queueAdd: vi.fn(), select: vi.fn() }));
+const m = vi.hoisted(() => ({ cancelGroup: vi.fn(), event: vi.fn(), email: vi.fn(), feedback: vi.fn(), queueAdd: vi.fn(), select: vi.fn() }));
 
 vi.mock("@/lib/prisma", () => {
   const match = (row: any, where: any): boolean => Object.entries(where ?? {}).every(([k, v]: [string, any]) => {
@@ -42,7 +42,7 @@ vi.mock("@/lib/prisma", () => {
   };
   return { prisma };
 });
-vi.mock("@/lib/swello/ready-post", () => ({ submitReadySwelloPost: m.submit }));
+// lib/swello/ready-post is unreachable from live code (__tests__/boosted-retired-guard.test.ts), so it needs no mock.
 vi.mock("@/lib/swello/transport-selection", () => ({ selectSwelloTransportInTx: m.select }));
 vi.mock("@/lib/swello/remote-cancellation", async (orig) => ({ ...(await orig<typeof import("@/lib/swello/remote-cancellation")>()), cancelSwelloGroupAndRefund: m.cancelGroup }));
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: m.event }));
@@ -71,7 +71,6 @@ function seed(over: Record<string, unknown> = {}, swelloAt = at(6 * H)) {
 beforeEach(() => {
   vi.clearAllMocks();
   delete process.env.POSTING_PAUSED;
-  m.submit.mockResolvedValue({ status: "RECEIPT_PENDING", groupId: "g", operations: [] });
   m.cancelGroup.mockResolvedValue({ status: "CANCELLED", refundedCredits: 1 });
   coverage.load.mockResolvedValue({ boosted: true, covered: true, reason: null });
   seed();
@@ -81,93 +80,8 @@ beforeEach(() => {
 // campaign". Decided on the owner's behalf: a held post Swello ALREADY holds was
 // authorized and paid before the plan changed, so approving it releases it. A
 // held post NOT yet with Swello would be a new Boosted send, so it is refused.
-describe("APPROVE on a boosted UGC deal the plan no longer covers", () => {
-  it("releases a held post the posting partner already holds", async () => {
-    coverage.load.mockResolvedValue({ boosted: true, covered: false, reason: "PLAN" });
-    expect(await handleApprovalDecision("held", null, "APPROVED", "creator", "Creator")).toEqual({ success: true, swello: "AT_SWELLO" });
-    expect(store.post.status).toBe("SCHEDULED");
-  });
-
-  it("refuses a held post not yet with the posting partner, with the unpaid reason's own sentence", async () => {
-    coverage.load.mockResolvedValue({ boosted: true, covered: false, reason: "UNPAID" });
-    seed({ publishTransport: "SWELLO_PENDING" });
-    const res = await handleApprovalDecision("held", null, "APPROVED", "creator", "Creator");
-    expect(res).toMatchObject({ success: false });
-    expect((res as { error: string }).error).toMatch(/monthly charge of 30 credits/);
-    expect(store.post.status).toBe("PENDING_APPROVAL");
-  });
-});
 
 describe("APPROVE a held Boosted post that is at Swello", () => {
-  it("flips the row and its targets to SCHEDULED, keeps the time, and sends NOTHING new", async () => {
-    const before = store.post.scheduledAt;
-    expect(await handleApprovalDecision("held", null, "APPROVED", "creator", "Creator")).toEqual({ success: true, swello: "AT_SWELLO" });
-    expect(store.post).toMatchObject({ status: "SCHEDULED", publishTransport: "SWELLO", reviewDecidedVideoId: "vid" });
-    expect(store.post.publishJobId).toBeUndefined();
-    expect(store.post.scheduledAt).toBe(before);
-    expect(store.targets[0].status).toBe("SCHEDULED");
-    expect(m.submit).not.toHaveBeenCalled();
-    expect(m.select).not.toHaveBeenCalled();
-    expect(m.queueAdd).not.toHaveBeenCalled();
-    expect(m.event).toHaveBeenCalledWith("held", { status: "SCHEDULED" });
-    expect(m.email).toHaveBeenCalledOnce();
-  });
-  it("approves through the public review link the same way (no 30-minute re-time)", async () => {
-    const before = store.post.scheduledAt;
-    expect(await handleApprovalDecision("held", null, "APPROVED", "PUBLIC_LINK", "Reviewer", undefined, { viaPublicLink: true })).toMatchObject({ success: true, swello: "AT_SWELLO" });
-    expect(store.post.scheduledAt).toBe(before);
-  });
-  it("refuses after the deadline with BOOSTED_APPROVAL_TOO_LATE and the spec's sentence; the post stays held", async () => {
-    // Swello's jittered time is 2h10m out: the 3h deadline already passed.
-    seed({}, at(2 * H + 10 * 60_000));
-    const res = await handleApprovalDecision("held", null, "APPROVED", "creator", "Creator");
-    expect(res).toEqual({ success: false, error: "Approval came after the deadline, so this post was taken off the schedule. Pick a new time.", code: "BOOSTED_APPROVAL_TOO_LATE" });
-    expect(store.post.status).toBe("PENDING_APPROVAL");
-    expect(store.targets[0].status).toBe("PENDING_APPROVAL");
-    expect(m.email).not.toHaveBeenCalled();
-  });
-  it("approves just before the deadline", async () => {
-    seed({}, at(APPROVAL_DEADLINE_LEAD_MS + 60_000));
-    expect((await handleApprovalDecision("held", null, "APPROVED", "creator", "Creator")).success).toBe(true);
-  });
-  it("refuses once the deadline sweep took it off the schedule (nothing left at Swello)", async () => {
-    store.ops.push({ id: "c1", action: "CANCEL", state: "CANCEL_CONFIRMED", revision: 1, accountMappingId: "m1", remoteContentId: 7, remotePostId: "p7", receiptObservedAt: null, receiptConfirmedAt: new Date(), requestBody: { scheduleOperationId: "s1" }, remoteScheduledFor: null });
-    store.targets[0].status = "CANCELLED";
-    expect(await handleApprovalDecision("held", null, "APPROVED", "creator", "Creator")).toMatchObject({ success: false, code: "BOOSTED_APPROVAL_TOO_LATE" });
-  });
-  it("a selected post not at Swello yet keeps the 3-hour rule (B1), then is submitted now", async () => {
-    seed({ publishTransport: "SWELLO_PENDING", scheduledAt: at(H) });
-    store.ops = [];
-    expect(await handleApprovalDecision("held", null, "APPROVED", "creator", "Creator")).toMatchObject({ success: false, code: "BOOSTED_MIN_LEAD_TIME" });
-    expect(store.post.status).toBe("PENDING_APPROVAL");
-    seed({ publishTransport: "SWELLO_PENDING" });
-    store.ops = [];
-    expect(await handleApprovalDecision("held", null, "APPROVED", "creator", "Creator")).toEqual({ success: true, swello: "RECEIPT_PENDING" });
-    expect(store.post.status).toBe("SCHEDULED");
-    expect(m.submit).toHaveBeenCalledWith({ userId: "creator", scheduledPostId: "held" });
-  });
-  it("finding (3): a send that asked for confirmation says the creator must confirm in Ripple, never 'waiting for them'", async () => {
-    const approveWith = async (results: Array<Record<string, unknown>>) => {
-      seed({ publishTransport: "SWELLO_PENDING" });
-      store.ops = [];
-      m.submit.mockResolvedValueOnce({ status: "PENDING_CONFIRMATION", groupId: "g", operations: results.map((result, i) => ({ operationId: `op${i}`, result })) });
-      return handleApprovalDecision("held", null, "APPROVED", "creator", "Creator");
-    };
-    const asked = { status: "CONFIRMATION_REQUIRED" };
-    const blocked = { status: "SKIPPED", reason: "NOT_AUTHORIZED", detail: "INVALID_AUTHORIZATION" };
-    // The siblings were never sent: nothing posts until the creator confirms.
-    const none = await approveWith([asked, blocked, blocked]);
-    expect(none).toMatchObject({ success: true, swello: "PENDING_CONFIRMATION" });
-    expect(none.scheduleWarning).toBe("Approved. The posting partner asked you to confirm this post first. Open the post in Ripple to review it and confirm, or pick a new time. Nothing posts until you confirm.");
-    // An account already accepted will post on its own: never claim nothing posts.
-    const some = await approveWith([{ status: "RECEIPT_PENDING" }, asked, blocked]);
-    expect(some.scheduleWarning).toContain("Open the post in Ripple to review it and confirm");
-    expect(some.scheduleWarning).toContain("The accounts waiting on your confirmation do not post until you confirm.");
-    expect(some.scheduleWarning).not.toContain("Nothing posts");
-    for (const res of [none, some]) expect(res.scheduleWarning).not.toMatch(/waiting for them|swello/i);
-    // No confirmation asked (a timed-out send): the old sentence is still true.
-    expect((await approveWith([{ status: "RECEIPT_PENDING" }, { status: "UNKNOWN" }])).scheduleWarning).toBe("Approved and sent to the posting partner. Waiting for them to confirm.");
-  });
   it("a cut swapped since the read is never approved", async () => {
     const original = store.post;
     vi.mocked((await import("@/lib/prisma")).prisma.scheduledPost.findUnique).mockResolvedValueOnce({ ...original, videoId: "old-cut" } as never);
@@ -176,51 +90,26 @@ describe("APPROVE a held Boosted post that is at Swello", () => {
   });
 });
 
-describe("DENY a held Boosted post that is at Swello (spec §2.5)", () => {
-  it("cancels at Swello first, refunds, then records the denial", async () => {
-    m.cancelGroup.mockImplementation(async () => {
-      // The cancellation needs the held status; the denial lands after it.
-      expect(store.post.status).toBe("PENDING_APPROVAL");
-      store.post.status = "CANCELLED"; store.targets[0].status = "CANCELLED";
-      return { status: "CANCELLED", refundedCredits: 1 };
-    });
-    expect(await handleApprovalDecision("held", null, "REJECTED", "brand", "Acme", undefined, { reason: "Off brief" })).toEqual({ success: true, swello: "CANCELLED" });
-    expect(m.cancelGroup).toHaveBeenCalledWith({ userId: "creator", scheduledPostId: "held" });
-    expect(store.post).toMatchObject({ status: "REJECTED", rejectionReason: "Off brief", reviewDecidedVideoId: "vid" });
+
+// SPEC CHANGE (owner 2026-10-21, verbatim): "turn off boosted posting across
+// the board for everyone, swello is disconinuiign services". A held Swello post
+// is never released or sent again, and Swello is never called: approval is
+// refused (it must not go out, nor to the creator's own accounts) and a denial
+// is recorded locally. These replace the at-Swello approve/deny tests above.
+describe("boosted posting has ended — a held Swello post is decided locally", () => {
+  it.each(["SWELLO", "SWELLO_PENDING"])("APPROVE of a held %s post is refused and changes nothing", async (publishTransport) => {
+    seed({ publishTransport });
+    expect(await handleApprovalDecision("held", null, "APPROVED", "creator", "Creator")).toEqual({ success: false, error: "Boosted posting has ended" });
+    expect(store.post).toMatchObject({ status: "PENDING_APPROVAL", publishTransport });
+    expect(store.targets[0].status).toBe("PENDING_APPROVAL");
+    for (const fn of [m.select, m.cancelGroup, m.queueAdd]) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it.each(["SWELLO", "SWELLO_PENDING"])("DENY of a held %s post is recorded locally, keeps its transport, and calls no Swello", async (publishTransport) => {
+    seed({ publishTransport });
+    expect(await handleApprovalDecision("held", null, "REJECTED", "brand", "Acme", undefined, { reason: "Off brief" })).toMatchObject({ success: true });
+    expect(store.post).toMatchObject({ status: "REJECTED", rejectionReason: "Off brief", reviewDecidedVideoId: "vid", publishTransport });
     expect(store.targets[0].status).toBe("REJECTED");
-    expect(store.logs.at(-1).message).toMatch(/1 credits were returned/);
-    expect(m.event).toHaveBeenCalledWith("held", { status: "REJECTED" });
-  });
-  it("a never-sent selected post is denied locally and hands back its marker, so it can be resubmitted", async () => {
-    seed({ publishTransport: "SWELLO_PENDING" });
-    store.ops = [];
-    expect(await handleApprovalDecision("held", null, "REJECTED", "brand", "Acme", undefined, { reason: "Off brief" })).toEqual({ success: true, swello: "NOT_SENT" });
-    expect(store.post).toMatchObject({ status: "REJECTED", publishTransport: null, rejectionReason: "Off brief", reviewDecidedVideoId: "vid" });
-    expect(store.targets[0].status).toBe("REJECTED");
-    expect(m.cancelGroup).not.toHaveBeenCalled();
-  });
-  it("a selected post that reached Swello meanwhile is cancelled there", async () => {
-    seed({ publishTransport: "SWELLO_PENDING" });
-    const { prisma } = await import("@/lib/prisma");
-    vi.mocked(prisma.swelloOperation.count).mockImplementationOnce((async () => { store.post.publishTransport = "SWELLO"; return 1; }) as never);
-    expect(await handleApprovalDecision("held", null, "REJECTED", "brand", "Acme")).toMatchObject({ success: true, swello: "CANCELLED" });
-    expect(m.cancelGroup).toHaveBeenCalledOnce();
-  });
-  it("a refused cancellation denies nothing and gives the ticket back, in plain words", async () => {
-    m.cancelGroup.mockRejectedValue(new SwelloCancellationRefusal("MUTATION_PENDING"));
-    const res = await handleApprovalDecision("held", null, "REJECTED", "brand", "Acme", undefined, { reason: "x" });
-    expect(res).toMatchObject({ success: false, code: "MUTATION_PENDING" });
-    expect(res.error).not.toMatch(/[A-Z]{3,}_[A-Z]+/);
-    expect(store.post).toMatchObject({ status: "PENDING_APPROVAL", rejectionReason: null });
-  });
-  it("exactly one of two concurrent denials runs the cancel", async () => {
-    const stale = { ...store.post };
-    vi.mocked((await import("@/lib/prisma")).prisma.scheduledPost.findUnique).mockImplementation((async () => ({ ...stale })) as never);
-    const [a, b] = await Promise.all([
-      handleApprovalDecision("held", null, "REJECTED", "brand", "Acme"),
-      handleApprovalDecision("held", null, "REJECTED", "brand", "Acme"),
-    ]);
-    expect([a.success, b.success].filter(Boolean)).toHaveLength(1);
-    expect(m.cancelGroup).toHaveBeenCalledOnce();
+    for (const fn of [m.select, m.cancelGroup, m.queueAdd]) expect(fn).not.toHaveBeenCalled();
   });
 });

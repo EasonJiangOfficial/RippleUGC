@@ -201,36 +201,25 @@ export const FLOW_SCREENS: readonly FlowScreen[] = [
   },
 
   /* ══ THE PLAN CHAPTER — what they want RIPPLE to do ══════════════════════
-     Owner: *"I want questions asking about how many videos these creators
-     want edited for them and also posted and automatically warmed up for
-     them."* Four screens, one question each, same rule as the chapter above.
+     Two screens, one question each: how many videos they want edited, and
+     how many UGC deals they run. ⬅️ The boosted question ("warmed up and
+     posted for you") is deleted with boosted posting (owner, 2026-10-21:
+     *"boosted posting no longer exists"*).
 
      ⛔ THEY LEAK NO PRICE. Not a plan name, not a credit, not a dollar — the
      recommendation is the REVEAL's job and a hint that says "Pro covers this"
      would undo the whole flow. `EarningsFlow.test.tsx` asserts that on the
      rendered text of every pre-reveal screen.
 
-     ⚠️ THREE SLIDERS, ONE CHIP SET, and the split is the question's shape:
+     ⚠️ ONE SLIDER, ONE CHIP SET, and the split is the question's shape:
      a monthly video count is a continuum from 0 to 300 and chips would anchor
      it, while a deal count is three or four real answers and a slider you
      have to aim at "5" is worse than a button that says 5. The deal chips are
      DERIVED from the tier caps themselves, so a cap change moves them. */
-  /* ⬅️ THE "posted" SCREEN IS DELETED (2026-09-04), AND IT IS THE SAME FIX AS
-     THE ONE ABOVE. Owner, on the two needs questions: *"why are there 2 steps
-     with this when it's suppoesd to be just 1, boosting postina and warmup come
-     hand and hand"*, and, reading his own result: *"initially in the form I
-     said I can make 10 but its saying 5 without ripple? this is a bug"*.
-
-     It asked the volume a SECOND time, nine screens after screen one asked it,
-     and it opened on `NEED_DEFAULTS.posted` (5 a day x 30). Leaving that slider
-     alone — which is the whole "Next, Next, Next is a complete run" property —
-     told the recommender 150 a month while screen one had been told 300. The
-     answer is `derivePosted` in ./recommend: one volume, theirs.
-
-     ⚠️ `NeedKey` STILL CARRIES "posted" and `parseNeeds` still reads it, so an
-     answer set stored before today parses unchanged; `recommendPlan` simply
-     overwrites the field from the earnings half. ⛔ Do not delete it from the
-     shape — that would make every stored payload corrupt and re-run the form. */
+  /* ⬅️ THE "posted" SCREEN IS DELETED (2026-09-04). It asked the volume a
+     second time and opened on a default. `posted` is derived from screen one
+     (`derivePosted` in ./recommend) and stays in `NeedKey` so stored answer
+     sets still parse. */
   {
     id: "edited",
     field: { kind: "need", need: "edited" },
@@ -246,33 +235,20 @@ export const FLOW_SCREENS: readonly FlowScreen[] = [
     inPlanChapter: true,
   },
   {
-    id: "boosted",
-    field: { kind: "need", need: "boosted" },
-    questionKey: "flow.question.boosted",
-    hintKey: "flow.hint.boosted",
-    chips: [],
-    control: "slider",
-    sliderMax: NEED_SLIDER_MAX,
-    min: NEED_LIMITS.boosted.min,
-    max: NEED_LIMITS.boosted.max,
-    suffixKey: "flow.field.videos.suffix",
-    inTimeChapter: false,
-    inPlanChapter: true,
-  },
-  {
     id: "deals",
     field: { kind: "need", need: "deals" },
     questionKey: "flow.question.deals",
     hintKey: "flow.hint.deals",
-    // ⛔ NOT [1, 3, 5, 10]. Every one of these is READ from the tier caps, so
-    // the presets cannot advertise a shape the product no longer sells. The
-    // top chip is the two capped tiers added together — the "more than any
-    // capped tier" answer, expressed without typing a number of its own.
+    // ⛔ NOT typed. The two caps are READ from the tiers on sale, so the
+    // presets cannot advertise a shape the product no longer sells: none, one,
+    // Pro's cap (the default) and Max's cap.
     chips: [
       NEED_LIMITS.deals.min,
-      PLAN_LIMITS.lite.campaigns,
+      NEED_LIMITS.deals.min + 1,
       PLAN_LIMITS.pro.campaigns,
-      PLAN_LIMITS.lite.campaigns + PLAN_LIMITS.pro.campaigns,
+      // Never past the input's own bound, so an uncapped tier cannot print
+      // "Infinity" on a chip.
+      Math.min(PLAN_LIMITS.max.campaigns, NEED_LIMITS.deals.max),
     ],
     control: "chips",
     // ⛔ NOT "Minutes" — see `otherLabelKey`. Reuses the reveal's own label for
@@ -302,9 +278,9 @@ export const REVEAL_STEP = FLOW_SCREENS.length;
  * nothing left to shortcut to. The chapter reads
  *
  *   jump   the realisation — how many more videos, in their own numbers
- *   plan   the one plan that covers it, its price, and what boosting and
- *          credits actually mean
- *   cards  all three plans, with the billing toggle
+ *   plan   the one plan that covers it, its price, and what credits pay
+ *          for (editing)
+ *   cards  both plans, with the billing toggle
  *
  * and each is reached with the same water move as every question
  * (./water.ts), so the result is paced like the rest of the form instead of
@@ -318,7 +294,7 @@ export const REVEAL_STEP = FLOW_SCREENS.length;
 export const RESULT_BEATS = ["jump", "plan", "cards"] as const;
 export type ResultBeat = (typeof RESULT_BEATS)[number];
 
-/** Every screen the LANDING shows: ten questions and the three result beats. */
+/** Every screen the LANDING shows: the questions and the three result beats. */
 export const TOTAL_SCREENS = FLOW_SCREENS.length + RESULT_BEATS.length;
 
 /** Read one screen's current answer out of the answer set. */

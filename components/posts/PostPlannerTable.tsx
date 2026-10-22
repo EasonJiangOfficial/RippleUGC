@@ -90,7 +90,6 @@ import {
 import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
 import { PlannerColumnHeaders } from "@/components/posts/PlannerColumnHeaders";
-import { BoostedMark } from "@/components/posts/BoostedMark";
 import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
@@ -3675,18 +3674,7 @@ function Row({
       className={`group relative grid grid-cols-[28px_minmax(0,1fr)_auto] gap-x-2.5 gap-y-1 sm:grid-cols-[28px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-2.5 py-2 text-xs items-center transition-colors border-b ${
         isPlaceholder
           ? "border-dashed border-themed bg-transparent text-themed-muted hover:bg-[var(--surface-hover)] cursor-pointer"
-          : `border-themed ${
-              // ⛳ A BOOSTED ROW IS A DIFFERENT KIND OF ROW (owner, 2026-08-14:
-              // "when a creator shows boosted it should change the color, or
-              // show some kind of effect"). A tag alone made it a LABELLED
-              // version of the same thing; a tinted ground makes the boosted
-              // rows a visibly separate population on the board. It is never
-              // the only signal — the mark on the title line carries the same
-              // fact in shape and in words.
-              rowBoosted
-                ? "bg-[color-mix(in_srgb,var(--color-primary)_6%,var(--surface))] hover:bg-[color-mix(in_srgb,var(--color-primary)_11%,var(--surface))]"
-                : "bg-[var(--surface)] hover:bg-[var(--surface-hover)]"
-            } ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
+          : `border-themed bg-[var(--surface)] hover:bg-[var(--surface-hover)] ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
       } ${isDragging ? "overlay-shadow rounded-md border-b-0" : ""}`}
     >
       {/* Drag-handle visual cue. The actual drag listeners live on the
@@ -3863,9 +3851,6 @@ function Row({
           />
         )}
         </div>
-        {rowBoosted && !isPlaceholder && (
-          <BoostedMark className="shrink-0" />
-        )}
       </div>
 
       <div

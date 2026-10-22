@@ -7,10 +7,8 @@
  * of these"*. `credits.mp4` had no step, so one was made for it, and OPENING
  * the page is the whole predicate — not buying a pack, not spending a credit.
  *
- * ⛳ THE STEP IT STAMPS WAS RENAMED AND MOVED LATER THE SAME DAY, to *"How
- * boosted versus normal UGC deals and credits work"*, sitting above the deal
- * step and carrying the boosted lesson as well. Nothing here changed: this is
- * still the credit half's predicate.
+ * ⛳ THE STEP IT STAMPS ("See how credits work") sits above the deal step.
+ * Credits pay for editing only since 2026-10-21.
  *
  * ⛳ THE THIRD OF AN IDENTICAL FAMILY (`markInspirationVisited`,
  * `markEditingVisited`, this). Same step shape, same first-wins nullable

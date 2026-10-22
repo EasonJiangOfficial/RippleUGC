@@ -157,9 +157,12 @@ describe("the three paragraphs are the owner's, verbatim", () => {
       "Ripple Auto Editing",
       "I know you’re lying on your bed editing videos and then it ends up taking you hours. That was literally me 4 months ago. You know you’re wasting hella time but you keep doing it. Say goodbye to that shi. Ripple has a network of editors that specialize in UGC. Just send them your clips, other resources, and a reference video and they’ll get it to you within 24 hours.",
     ],
-    warmupPosting: [
-      "Ripple Auto Warmup + Posting",
-      "Can I kick you in the balls? Oh.. no? Well why are you letting UGC do that to you then. I know you’re spending hella time warming up and posting everyday. TikTok, instagram, YouTube, and now Facebook toooo? Why tf do I have to post brainrot to these boomers?? Anyways, Ripple is the first and only software that handles auto warmup and posting from phone farms for UGC with no effect on views unlike other platforms that use API. It's safer and performs better than posting from an API because it all happens on physical phones.",
+    // ⬅️ 2026-10-21: was "Ripple Auto Warmup + Posting". Boosted (phone)
+    // posting has ended, so the owner's opening stays and the phone-farm and
+    // warm-up claims are gone.
+    posting: [
+      "Ripple Auto Posting",
+      "Can I kick you in the balls? Oh.. no? Well why are you letting UGC do that to you then. I know you’re spending hella time posting everyday. TikTok, instagram, YouTube, and now Facebook toooo? Why tf do I have to post brainrot to these boomers?? Anyways, Ripple schedules your videos and auto-posts them to every platform for you, so you can get back to filming.",
     ],
   };
 

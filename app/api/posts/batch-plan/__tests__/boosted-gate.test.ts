@@ -168,51 +168,8 @@ beforeEach(() => {
 });
 
 describe("⛔ M3 — premium marks on a NORMAL campaign are refused, not downgraded", () => {
-  it("400 PREMIUM_REQUIRES_BOOSTED_CAMPAIGN, and nothing is created", async () => {
-    const res = await POST(
-      req({
-        campaignId: NORMAL,
-        items: [item(1, { premiumRail: true }), item(2, { premiumRail: true })],
-      }),
-    );
 
-    expect(
-      res.status,
-      "the batch door has no boosted gate at all, so twenty rows are stored " +
-        "premiumRail:true and silently downgraded to the free API rail later",
-    ).toBe(400);
-    expect((await res.json()).code).toBe("PREMIUM_REQUIRES_BOOSTED_CAMPAIGN");
-    expect(mockCreateRow).not.toHaveBeenCalled();
-  });
 
-  it("refuses the WHOLE batch when even one row's own deal is a normal campaign", async () => {
-    // Per-item `campaignId` overrides the batch's (resolveRowDeal). A single
-    // un-boosted row is enough: half-selling the batch is what this route's
-    // "refused whole, nothing created" rule exists to prevent.
-    const res = await POST(
-      req({
-        campaignId: BOOSTED,
-        items: [
-          item(1, { premiumRail: true }),
-          item(2, { premiumRail: true, campaignId: NORMAL }),
-        ],
-      }),
-    );
-
-    expect(res.status).toBe(400);
-    expect((await res.json()).code).toBe("PREMIUM_REQUIRES_BOOSTED_CAMPAIGN");
-    expect(mockCreateRow).not.toHaveBeenCalled();
-  });
-
-  it("a premium row with NO campaign at all is refused — nothing backs a boost", async () => {
-    const res = await POST(
-      req({ items: [item(1, { premiumRail: true })] }),
-    );
-
-    expect(res.status).toBe(400);
-    expect((await res.json()).code).toBe("PREMIUM_REQUIRES_BOOSTED_CAMPAIGN");
-    expect(mockCreateRow).not.toHaveBeenCalled();
-  });
 
   it("GUARDS THE GUARD — a BOOSTED campaign still plans every premium row", async () => {
     const res = await POST(
@@ -229,41 +186,7 @@ describe("⛔ M3 — premium marks on a NORMAL campaign are refused, not downgra
   // ⛔ INVERTED 2026-10-12: a real ADMIN keeps MAX features but is never
   // charged (lib/credits/debit.ts check 0a), so the gate gets
   // `creditMetered: false` and offers the rail with no balance pre-check.
-  it("authorizes a real ADMIN role through the MAX gate, unmetered", async () => {
-    mockPrisma.user.findUnique.mockResolvedValue({
-      id: "u1",
-      plan: "LITE",
-      adminRole: "ADMIN",
-    });
 
-    const res = await POST(req({
-      campaignId: BOOSTED,
-      items: [item(1, { premiumRail: true })],
-    }));
-
-    expect(res.status).toBe(200);
-    expect(mockResolveGate).toHaveBeenCalledWith("u1", "MAX", false);
-    expect(mockCreateRow).toHaveBeenCalledOnce();
-  });
-
-  it("does not apply the expired-trial decide wall to a real ADMIN role", async () => {
-    mockPrisma.user.findUnique.mockResolvedValue({
-      id: "u1",
-      plan: "FREE",
-      adminRole: "ADMIN",
-      trialEndsAt: new Date(Date.now() - 86_400_000),
-      trialDecisionMade: false,
-      stripeSubscriptionId: null,
-    });
-
-    const res = await POST(req({
-      campaignId: BOOSTED,
-      items: [item(1, { premiumRail: true })],
-    }));
-
-    expect(res.status).toBe(200);
-    expect(mockResolveGate).toHaveBeenCalledWith("u1", "MAX", false);
-  });
 
   it("GUARDS THE GUARD — an UNMARKED batch on a normal campaign is untouched", async () => {
     const res = await POST(req({ campaignId: NORMAL, items: [item(1), item(2)] }));
@@ -274,62 +197,7 @@ describe("⛔ M3 — premium marks on a NORMAL campaign are refused, not downgra
     expect(mockResolveGate).not.toHaveBeenCalled();
   });
 
-  it("keeps explicit Normal and Boosted rows distinct on the same Boosted deal", async () => {
-    const res = await POST(req({
-      campaignId: BOOSTED,
-      items: [
-        item(1, { premiumRail: false }),
-        item(2, { premiumRail: true }),
-      ],
-    }));
 
-    expect(res.status).toBe(200);
-    expect(
-      mockPrisma.scheduledPost.create.mock.calls.map(
-        ([arg]) => arg.data.premiumRail,
-      ),
-    ).toEqual([false, true]);
-  });
 
-  it("preserves the legacy campaign default when premiumRail is omitted", async () => {
-    const res = await POST(req({ campaignId: BOOSTED, items: [item(1)] }));
 
-    expect(res.status).toBe(200);
-    expect(mockPrisma.scheduledPost.create.mock.calls[0]?.[0].data.premiumRail).toBe(true);
-    expect(mockResolveGate).toHaveBeenCalledOnce();
-  });
-
-  it("applies the 3-hour lead only to the row whose resolved rail is Boosted", async () => {
-    const soon = new Date(Date.now() + 10 * 60_000).toISOString();
-    const res = await POST(req({
-      campaignId: BOOSTED,
-      items: [
-        item(1, { premiumRail: false, scheduledAt: soon }),
-        item(2, { premiumRail: true }),
-      ],
-    }));
-
-    expect(res.status).toBe(200);
-    expect(mockPrisma.scheduledPost.create.mock.calls[0]?.[0].data.premiumRail).toBe(false);
-    expect(mockPrisma.scheduledPost.create.mock.calls[1]?.[0].data.premiumRail).toBe(true);
-  });
-
-  it("allows a Normal row on another owned normal deal beside a Boosted row", async () => {
-    const res = await POST(req({
-      campaignId: BOOSTED,
-      items: [
-        item(1, { premiumRail: true }),
-        item(2, { campaignId: NORMAL, premiumRail: false }),
-      ],
-    }));
-
-    expect(res.status).toBe(200);
-    expect(mockPrisma.scheduledPost.create.mock.calls.map(([arg]) => ({
-      campaignId: arg.data.campaignId,
-      premiumRail: arg.data.premiumRail,
-    }))).toEqual([
-      { campaignId: BOOSTED, premiumRail: true },
-      { campaignId: NORMAL, premiumRail: false },
-    ]);
-  });
 });

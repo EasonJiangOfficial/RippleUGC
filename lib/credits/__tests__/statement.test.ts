@@ -179,15 +179,18 @@ describe("describeCreditEntry stays TOTAL over an open action set", () => {
     expect(describeCreditEntry({ type: "DEBIT", action: "EDIT", unitCount: 1 })).toBe(
       "Video edit",
     );
+    // SPEC CHANGE (review UI-5, 2026-10-22; owner 2026-10-21: "boosted posting
+    // no longer exists"): the retired purposes keep their rows as history and
+    // read the way the admin ledger reads them, with no Boosted copy.
     expect(
       describeCreditEntry({ type: "DEBIT", action: "PREMIUM_POST", unitCount: 3 }),
-    ).toBe("Boosted post to 3 platforms");
+    ).toBe("Posting to 3 platforms (ended)");
     expect(
       describeCreditEntry({ type: "DEBIT", action: "PREMIUM_POST", unitCount: 1 }),
-    ).toBe("Boosted post");
+    ).toBe("Posting (ended)");
     expect(
       describeCreditEntry({ type: "DEBIT", action: "BOOSTED_CAMPAIGN", unitCount: 1 }),
-    ).toBe("Boosted campaign");
+    ).toBe("Deal setup (ended)");
   });
 
   it("⚠️ falls back rather than crashing on an action the rate table adds later", () => {

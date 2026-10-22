@@ -287,7 +287,7 @@ export function SwelloSubmissionStatus({ targets, onConfirm }: { targets: readon
   const orphanRefusals = Object.entries(attempts).flatMap(([key, attempt]) => attempt.result && typeof attempt.result !== "string" && attempt.result.status === "REFUSED" && !shownKeys.has(key) ? [{ key, label: labels.current.get(key), copy: refusedCopy(attempt.result) }] : []);
   if (!targets.length && !orphanRefusals.length) return null;
   return (
-    <div className="space-y-2" aria-label="Boosted posting status">
+    <div className="space-y-2" aria-label="Scheduling status">
       <p className="text-xs font-medium text-themed-muted">Scheduling status</p>
       <div className="space-y-2">
         {orphanRefusals.map(refusal => (

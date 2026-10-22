@@ -54,9 +54,11 @@ export type AdminCapability = (typeof ADMIN_CAPABILITIES)[number];
 
 /** Human copy for the grant screen. Product term is "UGC Deal", not "campaign". */
 export const ADMIN_CAPABILITY_LABELS: Record<AdminCapability, string> = {
-  BOOSTED_CAMPAIGNS: "Manage boosted UGC Deals",
+  // Retired with boosted posting (2026-10-21). The strings stay valid for
+  // stored rows; nothing offers them.
+  BOOSTED_CAMPAIGNS: "Retired: boosted UGC Deals",
   SOCIAL_ACCOUNTS: "Attach social accounts",
-  PARTNER_CALLS: "Mark partner calls as booked",
+  PARTNER_CALLS: "Retired: partner calls",
 };
 
 /**

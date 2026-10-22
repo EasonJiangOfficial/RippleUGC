@@ -77,6 +77,8 @@ const PLAN_VARS: Record<SoldTier, Record<string, string | number>> = {
     posts: PLAN_LIMITS.max.postsPerDay,
     credits: MONTHLY_CREDIT_ALLOTMENT.MAX,
     boosted: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
+    // MAX has a finite deal cap again (10) since 2026-10-21, so its card names it.
+    deals: PLAN_LIMITS.max.campaigns,
   },
 };
 

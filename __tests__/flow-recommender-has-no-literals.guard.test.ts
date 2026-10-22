@@ -11,13 +11,12 @@
  * So `components/pricing/flow/recommend.ts` must derive EVERY rate and EVERY
  * limit from the modules the product actually bills and routes from:
  *
- *   lib/credits/rates.ts          EDIT, PREMIUM_POST, BOOSTED_CAMPAIGN
- *                                 (reached through packs.ts and
- *                                 boosted-campaigns.ts, never called raw)
+ *   lib/credits/rates.ts          EDIT (reached through packs.ts, never
+ *                                 called raw)
  *   lib/plan-features.ts          deal caps and posts/day
- *   lib/plan/boosted-campaigns.ts included / ceiling / credits per month
  *   lib/credits/plans.ts          monthly included credits
- *   lib/plan/publish-routing.ts   who may hand a video to the editors
+ *   lib/editor/lite-editing-lock.ts  which plans include editing
+ *                                 (`EDITING_UNLOCKED_PLANS`)
  *   lib/credits/packs.ts          the estimator and the top-up ladder
  *
  * ⚠️ THIS IS A GUARD ON ONE FILE, ON PURPOSE. Scanning the whole flow for
@@ -38,11 +37,6 @@ import { join } from "node:path";
 import { stripComments } from "./design/strip-comments";
 
 import { PLAN_LIMITS } from "@/lib/plan-features";
-import {
-  BOOSTED_CAMPAIGN_CEILING,
-  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
-  INCLUDED_BOOSTED_CAMPAIGNS,
-} from "@/lib/plan/boosted-campaigns";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
 
@@ -62,9 +56,14 @@ describe("the recommender derives every rate and limit", () => {
   const source = read(RECOMMENDER);
 
   it("imports each canonical module rather than restating it", () => {
+    // `@/lib/plan/boosted-campaigns` left this list 2026-10-21: boosted deals
+    // no longer exist, so the recommender has no boosted figure to read.
+    // `@/lib/plan/publish-routing` gave way to the editing-plans module the
+    // same day: with boosted posting gone, publish routing no longer decides
+    // who may use the editors; EDITING_UNLOCKED_PLANS does (owner: editors
+    // "only availbe on max and pro plan unless assigned an editor").
     for (const module of [
-      "@/lib/plan/boosted-campaigns",
-      "@/lib/plan/publish-routing",
+      "@/lib/editor/lite-editing-lock",
       "@/lib/plan-features",
       "@/lib/credits/plans",
       "@/lib/credits/packs",
@@ -109,15 +108,13 @@ describe("the values it would have typed are the ones the product bills", () => 
    * these ever changes, nothing here fails: they are read, not typed.
    */
   it("names the live rates and caps in one place, for the record", () => {
+    // 2026-10-21: credits are for editing only and the sold tiers are Pro and
+    // Max again, so the record names EDIT and the two sold tiers' caps.
     expect(priceCredits("EDIT")).toBeGreaterThan(0);
-    expect(priceCredits("PREMIUM_POST")).toBeGreaterThan(0);
-    expect(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH).toBeGreaterThan(0);
-    expect(PLAN_LIMITS.lite.postsPerDay).toBeGreaterThan(0);
-    expect(PLAN_LIMITS.pro.campaigns).toBeGreaterThan(
-      PLAN_LIMITS.lite.campaigns,
+    expect(PLAN_LIMITS.pro.postsPerDay).toBeGreaterThan(0);
+    expect(PLAN_LIMITS.max.campaigns).toBeGreaterThan(
+      PLAN_LIMITS.pro.campaigns,
     );
-    expect(INCLUDED_BOOSTED_CAMPAIGNS.LITE).toBe(0);
-    expect(BOOSTED_CAMPAIGN_CEILING.LITE).toBe(0);
     expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBeGreaterThan(
       MONTHLY_CREDIT_ALLOTMENT.PRO,
     );
@@ -133,8 +130,9 @@ describe("the plan chapter's own presets are read, not typed", () => {
       source.indexOf('id: "deals"'),
       source.indexOf('id: "deals"') + 900,
     );
-    expect(dealsScreen).toContain("PLAN_LIMITS.lite.campaigns");
+    // 2026-10-21: LITE is off sale, so the chips read the two sold caps.
     expect(dealsScreen).toContain("PLAN_LIMITS.pro.campaigns");
+    expect(dealsScreen).toContain("PLAN_LIMITS.max.campaigns");
   });
 
   it("derives the plan chapter's slider bounds from NEED_LIMITS", () => {
@@ -148,7 +146,8 @@ describe("the plan chapter's own presets are read, not typed", () => {
      * bound that matters for it is asserted there instead.
      */
     const source = read("components/pricing/flow/screens.tsx");
-    for (const need of ["edited", "boosted"]) {
+    // `boosted` left this list 2026-10-21 with its screen.
+    for (const need of ["edited"]) {
       expect(source).toContain(`NEED_LIMITS.${need}.min`);
       expect(source).toContain(`NEED_LIMITS.${need}.max`);
     }

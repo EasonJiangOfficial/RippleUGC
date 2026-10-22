@@ -111,10 +111,13 @@ export const ADMIN_SURFACES = {
     actions: [],
     grantable: true,
   },
+  // ⛔ RETIRED 2026-10-21 with boosted posting. Kept (grant strings are never
+  // removed — see TOMBSTONES) but with no tab and never offered: see
+  // RETIRED_ADMIN_SURFACES.
   "boosted-accounts": {
     label: "Boosted Accounts",
     group: "ops",
-    tabs: ["boosted-accounts"],
+    tabs: [],
     paths: [],
     actions: ["attach", "unboost"],
     grantable: true,
@@ -122,7 +125,7 @@ export const ADMIN_SURFACES = {
   "partner-calls": {
     label: "Partner Calls",
     group: "ops",
-    tabs: ["partner-calls"],
+    tabs: [],
     paths: [],
     actions: [],
     grantable: true,
@@ -449,12 +452,21 @@ export const CONTENT_PRESET: readonly AdminGrant[] = [
   "page:editor-training",
 ];
 
+/**
+ * Surfaces that went with boosted posting (2026-10-21). Their grant strings
+ * stay valid so stored rows and the retired routes still parse, but the grant
+ * screen never offers them and no preset hands them out.
+ */
+export const RETIRED_ADMIN_SURFACES: ReadonlySet<AdminSurfaceId> = new Set<AdminSurfaceId>([
+  "boosted-accounts",
+  "partner-calls",
+]);
+
 export const ADMIN_GRANT_PRESETS: readonly {
   readonly id: string;
   readonly label: string;
   readonly grants: readonly AdminGrant[];
 }[] = [
-  { id: "partner", label: "Partner", grants: PARTNER_PRESET },
   { id: "support", label: "Support", grants: SUPPORT_PRESET },
   { id: "content", label: "Content", grants: CONTENT_PRESET },
 ];

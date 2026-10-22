@@ -165,7 +165,10 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(screen.queryByText("Set up your deal")).toBeNull();
   });
 
-  it("uses the booking link instead of Start when accounts is current in compact mode", () => {
+  // SPEC CHANGE (owner 2026-10-21: "boosted posting no longer exists"). The
+  // Benson call was the Boosted partner's account-connection call, so the
+  // accounts step goes back to the creator's own Start link, on every plan.
+  it("uses Start, never the Benson booking link, when accounts is current in compact mode", () => {
     mockHook.mockReturnValue({
       roadmap: {
         ...roadmap,
@@ -177,13 +180,9 @@ describe("CreatorOnboardingRoadmapCard", () => {
     });
     render(<CreatorOnboardingRoadmapCard compact />);
     const current = within(screen.getByTestId("roadmap-compact-current"));
-    expect(current.getByRole("link", { name: "Book a call with Benson" })).toHaveAttribute(
-      "href",
-      "https://calendly.com/swello-ai/onboarding",
-    );
-    expect(current.queryByRole("link", { name: "Start" })).toBeNull();
-    // Owner, 2026-09-30: the call is only for Pro and Max, and the step says so.
-    expect(current.getByText("Only for Pro and Max plans.")).toBeInTheDocument();
+    expect(current.queryByRole("link", { name: "Book a call with Benson" })).toBeNull();
+    expect(current.getByRole("link", { name: "Start" })).toHaveAttribute("href", roadmap.steps[1].href);
+    expect(current.queryByText("Only for Pro and Max plans.")).toBeNull();
   });
 
   /**
@@ -239,7 +238,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
    * SPOTLIGHT_TARGETS for a step in this fixture turns it red.
    */
   it("NO checklist CTA carries a ?spotlight= param any more (SPOTLIGHT_TARGETS is empty)", () => {
-    for (const step of roadmap.steps.filter((candidate) => candidate.id !== "accounts")) {
+    for (const step of roadmap.steps) {
       mockHook.mockReturnValue({
         roadmap: { ...roadmap, nextStep: step },
         loading: false,
@@ -252,7 +251,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
     }
   });
 
-  it("'Connect your accounts' uses booking instead of a duplicate Start CTA", () => {
+  it("'Connect your accounts' uses the creator's own Start link, even with a booking URL set", () => {
     const accountsNext = {
       ...roadmap,
       nextStep: roadmap.steps[1], // accounts
@@ -261,9 +260,9 @@ describe("CreatorOnboardingRoadmapCard", () => {
     mockHook.mockReturnValue({ roadmap: accountsNext, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
     const row = within(screen.getByTestId("onboarding-step-accounts"));
-    expect(row.queryByRole("link", { name: "Start" })).toBeNull();
-    expect(row.getByRole("link", { name: "Book a call with Benson" })).toHaveAttribute("href", accountsNext.partnerCallBookingUrl);
-    expect(row.getByText("Only for Pro and Max plans.")).toBeInTheDocument();
+    expect(row.getByRole("link", { name: "Start" })).toHaveAttribute("href", roadmap.steps[1].href);
+    expect(row.queryByRole("link", { name: "Book a call with Benson" })).toBeNull();
+    expect(row.queryByText("Only for Pro and Max plans.")).toBeNull();
   });
 
   it("shows no Benson link and no plan note when the booking URL is absent (LITE)", () => {

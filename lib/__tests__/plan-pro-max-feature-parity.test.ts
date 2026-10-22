@@ -78,7 +78,6 @@ import {
 import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
 import { PLAN_LANDING_INCLUDED } from "@/lib/pricing-display";
 import { MONTHLY_CREDIT_ALLOTMENT, isCreditMeteredPlan } from "@/lib/credits/plans";
-import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 import { MAX_ONLY_BENEFITS } from "@/lib/plan/max-benefits";
 import { isEditRequestEligiblePlan } from "@/lib/editor/requests";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
@@ -631,7 +630,7 @@ describe("the pricing table does not advertise a difference that no longer exist
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("VOLUME still differs — equalising it is a money change, not a parity fix", () => {
-  it("⬅️ INVERTED 2026-08-08 — the monthly credit allotment is PRO 90 / MAX 190", () => {
+  it("⬅️ INVERTED 2026-08-08, MOVED 2026-10-21 — the monthly credit allotment is PRO 56 / MAX 80", () => {
     // ═══ WHAT THIS RATCHET PINNED, AND WHY IT MOVED ════════════════════════
     // It pinned spec Q7's "lite is 0, pro 100, max 500" (2026-07-30) with the
     // note "handing every PRO account 5x its credits is real money and was NOT
@@ -649,30 +648,27 @@ describe("VOLUME still differs — equalising it is a money change, not a parity
     //
     // INVERTED, NOT DELETED: the ratchet's job — make an allotment change
     // impossible to land silently — is exactly as necessary at 90/190.
-    expect(MONTHLY_CREDIT_ALLOTMENT.PRO).toBe(90);
-    expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBe(190);
+    //
+    // ⬅️ MOVED AGAIN 2026-10-21, by the owner: credits are for editing only
+    // and the prices are back to $69 / $99 ("Pro 56 / Max 80 / trial 20").
+    // Re-derived on MONTHLY_CREDIT_ALLOTMENT: 70% of the list price at $0.875
+    // per credit, rounded up to whole edits — PRO 14 edits, MAX 20.
+    expect(MONTHLY_CREDIT_ALLOTMENT.PRO).toBe(56);
+    expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBe(80);
     expect(MONTHLY_CREDIT_ALLOTMENT.PRO).not.toBe(MONTHLY_CREDIT_ALLOTMENT.MAX);
   });
 
-  it("⬅️ INVERTED — MAX still out-volumes PRO, but on FEWER axes than it used to", () => {
-    // ⬅️ `campaigns` IS BACK ON THIS LIST (2026-09-02). It left on 2026-08-08
-    // when both tiers went `Infinity` and was pinned as EQUAL instead of
-    // dropped, precisely so "nothing would notice a tier silently regaining a
-    // cap" — and one did. The owner capped PRO at 5 (*"limit the pro UGC deals
-    // to Just Five total, boosted or normal"*) and left MAX unlimited, so this
-    // is a real MAX-over-PRO volume axis again.
-    expect(PLAN_LIMITS.pro.campaigns).toBe(5);
-    expect(PLAN_LIMITS.max.campaigns).toBe(Infinity);
+  it("⬅️ RESTORED 2026-10-21 — MAX out-volumes PRO on every quota axis", () => {
+    // Owner: "Old plans exactly" (commit 5280b18a0): PRO 3 deals / 10 posts /
+    // 3 refreshes, MAX 10 / 40 / 5. The bundled-boosted-campaign axis that
+    // stood here went with boosted posting, so the three quota axes are the
+    // whole volume gap again — and each of them must still be a real step up.
+    expect(PLAN_LIMITS.pro.campaigns).toBe(3);
+    expect(PLAN_LIMITS.max.campaigns).toBe(10);
     expect(PLAN_LIMITS.max.campaigns).toBeGreaterThan(PLAN_LIMITS.pro.campaigns);
-    // The axes that DO still separate the tiers.
     expect(PLAN_LIMITS.max.postsPerDay).toBeGreaterThan(PLAN_LIMITS.pro.postsPerDay);
     expect(PLAN_LIMITS.max.refreshesPerDay).toBeGreaterThan(
       PLAN_LIMITS.pro.refreshesPerDay,
-    );
-    // …and the NEW one, which is where campaign volume actually went: MAX
-    // bundles 3 partner-run campaigns to PRO's 1.
-    expect(INCLUDED_BOOSTED_CAMPAIGNS.MAX).toBeGreaterThan(
-      INCLUDED_BOOSTED_CAMPAIGNS.PRO,
     );
   });
 });

@@ -91,23 +91,6 @@ const client = {
 } as never;
 
 describe("campaign-owned rail", () => {
-  it("a boosted PRO campaign hands off when the creator made NO choice", async () => {
-    // ⛳ THE DEFAULT-PRESERVING ARM (ruling 2). An absent choice — which is what
-    // every row written before 2026-08-29 and every un-taught caller passes —
-    // still boost-posts. If this ever flips, every queued boosted post silently
-    // moves to the free rail and stops being charged.
-    expect(await resolvePublishDestination(intent(), client)).toBe("EXTERNAL_SHEET");
-    for (const notChosen of [undefined, null] as const) {
-      expect(
-        resolvePublishRouting({
-          plan: "PRO",
-          premiumRail: notChosen,
-          premiumRailAvailable: true,
-          campaignBoosted: true,
-        }),
-      ).toBe("EXTERNAL_HANDOFF");
-    }
-  });
 
   it("a boosted PRO campaign posts NORMALLY when the creator explicitly opts out", () => {
     // Ruling 2. Before 2026-08-29 this returned EXTERNAL_HANDOFF — the flag was
@@ -123,16 +106,6 @@ describe("campaign-owned rail", () => {
     ).toBe("AUTO_PUBLISH");
   });
 
-  it("an explicit true on a boosted campaign still hands off", () => {
-    expect(
-      resolvePublishRouting({
-        plan: "PRO",
-        premiumRail: true,
-        premiumRailAvailable: true,
-        campaignBoosted: true,
-      }),
-    ).toBe("EXTERNAL_HANDOFF");
-  });
 
   it("a normal campaign stays on the API rail even if the stamp is on", async () => {
     expect(
@@ -152,19 +125,6 @@ describe("campaign-owned rail", () => {
     ).toBe("PUBLISH_QUEUE");
   });
 
-  it("an unconfigured Sheet does not downgrade Boosted intent to the native queue", async () => {
-    for (const name of [
-      "GOOGLE_CLIENT_ID",
-      "GOOGLE_CLIENT_SECRET",
-      "HANDOFF_SHEET_REFRESH_TOKEN",
-      "HANDOFF_SHEET_ID",
-    ]) {
-      delete process.env[name];
-    }
-    await expect(resolvePublishDestination(intent(), client)).resolves.toBe(
-      "EXTERNAL_SHEET",
-    );
-  });
 });
 
 describe("premiumRail stays a stamp for the 3-hour freeze", () => {
@@ -189,20 +149,6 @@ describe("create-time stamp: ONE derivation, shared by both writers", () => {
   // once, in `stampPremiumRail`, so these test the BEHAVIOUR directly and use
   // source only to prove neither writer re-derives it locally.
 
-  it("stampPremiumRail: the campaign gates, the request chooses, absent follows", () => {
-    // NORMAL campaign — the half of ruling 1 that ruling 2 did NOT overturn.
-    expect(stampPremiumRail(false)).toBe(false);
-    expect(stampPremiumRail(false, true)).toBe(false);
-    expect(stampPremiumRail(false, false)).toBe(false);
-    expect(stampPremiumRail(false, null)).toBe(false);
-    // BOOSTED campaign — absent/null means "never chose" and follows the deal.
-    expect(stampPremiumRail(true)).toBe(true);
-    expect(stampPremiumRail(true, null)).toBe(true);
-    expect(stampPremiumRail(true, undefined)).toBe(true);
-    // BOOSTED campaign — an EXPLICIT choice wins. This is ruling 2.
-    expect(stampPremiumRail(true, true)).toBe(true);
-    expect(stampPremiumRail(true, false)).toBe(false);
-  });
 
   it("both writers call the shared helper — neither re-derives the stamp", () => {
     for (const rel of ["../../../app/api/posts/route.ts", "../../../worker/index.ts"]) {
@@ -269,16 +215,6 @@ describe("create-time stamp: ONE derivation, shared by both writers", () => {
    * read. That column is non-nullable `@default(false)`, so a videoless shell
    * cannot tell "chose normal" from "nobody ever set this".
    */
-  it("slot FILL stamps the FOLDER's rail — a shell carries no choice of its own", () => {
-    const src = readFileSync(
-      fileURLToPath(new URL("../../../worker/index.ts", import.meta.url)),
-      "utf8",
-    );
-    expect(src).toMatch(/premiumRail: driveFolderRail\(folder\)/);
-    expect(src).toMatch(
-      /function driveFolderRail\([\s\S]{0,400}?stampPremiumRail\(/,
-    );
-  });
 });
 
 describe("inverted campaign fast path", () => {

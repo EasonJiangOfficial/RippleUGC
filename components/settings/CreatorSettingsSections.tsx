@@ -908,10 +908,9 @@ export function CreatorSettingsSections() {
               {planIsAdmin
                 ? "Admin: unlimited access to all features."
                 : planIsLite
-                  ? // LITE has every software feature and no credits. Saying
-                    // both is the only honest sentence — "full access" would
-                    // over-promise boosted campaigns and editing it cannot buy.
-                    "Lite: every feature except boosted campaigns. Upgrade for credits to run editing and premium posting."
+                  ? // LITE posts like any plan but has no Ripple editing pool.
+                    // "Full access" would over-promise editing it cannot buy.
+                    "Lite: every posting feature. Ripple editors are on Pro and Max, or with an editor assigned to you."
                   : shownPlan === "PRO" && softwareFeaturesAvailable
                     ? // ⚠️ PRO IS SPLIT OUT FROM MAX ON PURPOSE. PRO used to
                       // share MAX's "You have full access to all features.",

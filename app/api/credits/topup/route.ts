@@ -45,6 +45,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
+import { minimumSellablePackCents, packPriceLosesMoney } from "@/lib/credits/pack-floor";
 import { isCreditExempt } from "@/lib/credits/debit";
 import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
@@ -256,6 +257,33 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const packPriceId = picked.kind === "RESOLVED" ? picked.priceId : (defaultPriceId as string);
 
   try {
+    // ⛔ NEVER SELL A PACK THE WEBHOOK WILL REFUSE TO CREDIT. The paid webhook
+    // (lib/stripe/credit-topup.ts) refuses an amount below the editing floor
+    // (lib/credits/pack-floor.ts), and by then the money is taken. Quantity is
+    // 1 and the session allows no promotion code, so the charge IS this
+    // price's unit_amount: checking it here means a paid pack always clears
+    // the webhook's floor. A price with no fixed amount (customer-chosen or
+    // tiered) cannot be checked up front, so it is refused too.
+    const price = await stripe.prices.retrieve(packPriceId);
+    const amount = typeof price.unit_amount === "number" ? price.unit_amount : null;
+    if (amount === null || packPriceLosesMoney(packCredits, amount)) {
+      const floorCents = minimumSellablePackCents(packCredits);
+      await recordAlert({
+        severity: "CRITICAL",
+        source: ALERT_SOURCES.API_CREDITS_TOPUP,
+        code: ALERT_CODES.STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED,
+        message:
+          `Credit pack price ${packPriceId} charges ${amount ?? "no fixed amount"}c for ` +
+          `${packCredits} credits, below the ${floorCents}c editing floor — the webhook ` +
+          `would not credit it, so it is not sold`,
+        context: { packPriceId, packCredits, amountCents: amount, floorCents },
+      }).catch(() => {});
+      return NextResponse.json(
+        { error: "Credit top-ups aren't available yet. Please contact support." },
+        { status: 503 },
+      );
+    }
+
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: { id: true, email: true, name: true, stripeCustomerId: true },

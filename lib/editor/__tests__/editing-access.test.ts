@@ -40,6 +40,10 @@ function row(editorUserId: string, name: string | null, brandId: string) {
  *    videos to either your assigned editor or to Ripple editors"*. The plan
  *    arm is back, as POOL eligibility (`EDIT_REQUEST_ELIGIBLE_PLANS`).
  *
+ * 4. 2026-09-04: a Pro/Max plan FLOOR under both arms.
+ * 5. ⚠️ 2026-10-21, CURRENT: *"only availbe on max and pro plan unless assigned
+ *    an editor"*. The floor is gone; an assignment admits any plan.
+ *
  * The (2) cases below are RE-EXPRESSED onto (3), not deleted: each one that
  * asserted "a plan never opens this" now asserts WHICH plans open it and, just
  * as importantly, which still do not. Nothing is weakened — the FREE/LITE
@@ -65,62 +69,36 @@ describe("canUseEditing", () => {
   });
 
   /**
-   * ⚠️ RULING (4), 2026-09-04, AND THE SECOND HALF OF THIS CASE'S LIFE.
-   *
-   * It used to be titled "allows FREE when an org assigned an editor" and to
-   * expect `true`. Owner, verbatim: *"Editing is only included in the Pro and
-   * Max plans."* That is a FLOOR under both arms of ruling (3), and it is what
-   * editing-intake-01 measured: `/editing` bounced a LITE creator to /billing
-   * (`isLiteEditingLocked`) while this predicate's assignment arm let the same
-   * creator hand clips off through `PATCH /api/posts/[id]` HAND_OFF — the row
-   * went to EDITING, the editor was notified, and the queue listed the job.
-   * One rule, two answers.
-   *
-   * MOVED, NOT DELETED: the property under test is still "what does an
-   * assignment do for a plan that does not include editing", with the answer
-   * the current ruling gives. LITE is asserted beside FREE because LITE is the
-   * plan the finding was reproduced on.
+   * ⚠️ RULING (5), 2026-10-21, AND THE THIRD LIFE OF THIS CASE. Owner,
+   * verbatim: *"keep everythign about editors the same only availbe on max and
+   * pro plan unless assigned an editor"*. It supersedes the 2026-09-04 plan
+   * floor (which made this case expect `false`): an assigned editor now
+   * admits ANY plan. The /editing page lock takes the same assignment fact,
+   * so editing-intake-01's "one rule, two answers" stays closed.
    */
-  it("REFUSES FREE and LITE even with an org-assigned editor (owner, 2026-09-04)", () => {
-    expect(canUseEditing("FREE", true)).toBe(false);
-    expect(canUseEditing("LITE", true)).toBe(false);
+  it("ADMITS FREE and LITE with an org-assigned editor (owner, 2026-10-21)", () => {
+    expect(canUseEditing("FREE", true)).toBe(true);
+    expect(canUseEditing("LITE", true)).toBe(true);
   });
 
-  // RE-EXPRESSED from "reads the assignment and NOTHING else — every plan
-  // agrees". That property is DEAD: ruling (3) makes the plan matter again,
-  // and saying so plainly is better than quietly dropping the case. What
-  // replaces it is the exact shape of the new rule — an OR **under a plan
-  // floor** (ruling 4), with the pool arm enumerated and every non-eligible
-  // plan still refused on both arms.
-  it("is an OR under a plan floor: an assignment, or a pool-eligible plan — never a locked plan", () => {
-    // The assignment arm opens it for every plan the /editing page admits.
-    for (const plan of ["PRO", "MAX", "ADMIN"] as const) {
+  it("is an OR: an assignment, or a pool-eligible plan", () => {
+    for (const plan of ["FREE", "LITE", "PRO", "MAX", "ADMIN"] as const) {
       expect(canUseEditing(plan, true)).toBe(true);
-    }
-    // ...and for no plan the page locks out. This is the floor.
-    for (const plan of ["FREE", "LITE"] as const) {
-      expect(canUseEditing(plan, true)).toBe(false);
     }
     // The plan arm alone opens it for exactly the pool-eligible list.
     expect(canUseEditing("PRO", false)).toBe(true);
     expect(canUseEditing("MAX", false)).toBe(true);
     expect(canUseEditing("ADMIN", false)).toBe(true);
-    // ...and for nobody else. LITE is excluded by the owner's own
-    // "Do not include LITE" on the pool list.
+    // ...and for nobody else. LITE stays out of the pool.
     expect(canUseEditing("FREE", false)).toBe(false);
     expect(canUseEditing("LITE", false)).toBe(false);
   });
 
-  /**
-   * THE FLOOR AND THE PAGE ARE THE SAME PREDICATE, not two that agree.
-   * editing-intake-01 was exactly a disagreement between them, so the
-   * agreement is asserted directly rather than restated as two constants.
-   */
-  it("never admits a plan the /editing page redirects to billing", () => {
+  /** The page lock and this gate give one answer for every plan and fact. */
+  it("agrees with the /editing page lock for every plan, with and without an editor", () => {
     for (const plan of ["FREE", "LITE", "PRO", "MAX", "ADMIN"] as const) {
-      if (isLiteEditingLocked(plan)) {
-        expect(canUseEditing(plan, true)).toBe(false);
-        expect(canUseEditing(plan, false)).toBe(false);
+      for (const assigned of [true, false]) {
+        expect(canUseEditing(plan, assigned)).toBe(!isLiteEditingLocked(plan, assigned));
       }
     }
   });
@@ -153,15 +131,13 @@ describe("resolveSendClipsAccess", () => {
     expect(access.label).toBe("Upload clips to your editor");
   });
 
-  // ⚠️ WAS "unlocks FREE with a named assigned editor" (`allowed: true`).
-  // MOVED onto the 2026-09-04 plan floor — see `canUseEditing` above. The
-  // assignment FACTS are unchanged and still asserted: the editor is found,
-  // named and labelled; what changed is that a plan the /editing page locks
-  // out is no longer authorised to hand clips over (editing-intake-01).
-  it("reports the assignment but still REFUSES a FREE creator (owner, 2026-09-04)", async () => {
+  // Back to `allowed: true` on the 2026-10-21 ruling: an assigned editor
+  // admits any plan. The pool stays closed to FREE (`poolEligible: false`).
+  it("unlocks FREE with a named assigned editor (owner, 2026-10-21)", async () => {
     mockFindMany.mockResolvedValue([row("ed-sam", "Sam", "brand-a")]);
     const access = await resolveSendClipsAccess("c1");
-    expect(access.allowed).toBe(false);
+    expect(access.allowed).toBe(true);
+    expect(access.poolEligible).toBe(false);
     expect(access.hasAssignedEditor).toBe(true);
     expect(access.label).toBe("Send clips to Sam");
   });
@@ -259,12 +235,8 @@ describe("resolveSendClipsAccess — several orgs at once", () => {
   it("a campaign-less post gets the most recent assignment too", async () => {
     const access = await resolveSendClipsAccess("c1");
     expect(access.defaultEditorUserId).toBe("ed-riley");
-    // ⚠️ WAS `allowed: true`. This describe seeds plan FREE, and the
-    // 2026-09-04 plan floor refuses it whatever the assignment says
-    // (editing-intake-01). The DEFAULTING property this case is about — the
-    // most recent assignment wins when the post names no org — is unchanged
-    // and is the assertion above.
-    expect(access.allowed).toBe(false);
+    // FREE with an assignment is admitted again (owner, 2026-10-21).
+    expect(access.allowed).toBe(true);
   });
 });
 

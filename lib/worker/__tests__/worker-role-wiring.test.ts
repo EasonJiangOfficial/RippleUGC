@@ -304,7 +304,11 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // +1: bounded default-off Swello terminal status observer.
     // +1: bounded publish-role retry for credit-blocked Drive posts.
     // 60 -> 61: swello-receipt-reconciliation (B4, 2026-10-16).
-    expect(cronLineIdxs.length).toBe(61);
+    // 61 -> 50 (SPEC CHANGE, owner 2026-10-21: "turn off boosted posting across
+    // the board for everyone, swello is disconinuiign services"): the five
+    // Swello crons, boosted-campaign-charges, partner-analytics-refresh and the
+    // four boosted-{youtube,instagram,tiktok,facebook}-refresh crons are gone.
+    expect(cronLineIdxs.length).toBe(50);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {

@@ -44,7 +44,7 @@ import type { Namespace } from "../catalogue";
 export const landing = {
   // ─── Nav ────────────────────────────────────────────────────────────────
   "nav.autoPosting": "ऑटो पोस्टिंग",
-  "nav.autoWarmup": "ऑटो वॉर्मअप",
+  "nav.inspiration": "इंस्पिरेशन",
   "nav.editing": "एडिटिंग",
   "nav.pricing": "कीमत",
   "nav.forEditors": "एडिटर्स के लिए",
@@ -54,14 +54,13 @@ export const landing = {
 
   // ─── Hero ──────────────────────────────────────────────────────────────────
   "hero.heading": "अपना UGC वर्कफ़्लो 10x करें",
-  "hero.paragraph":
-    "UGC का गुलाम बनकर थक गए? पापा को करने दीजिए. Ripple पहला और इकलौता autoposter है जो असली फ़ोन से पोस्ट करता है, इसलिए आपके व्यूज़ खराब नहीं होंगे. Ripple आपके अकाउंट वॉर्मअप करेगा, हर प्लेटफ़ॉर्म पर पोस्ट करेगा, और एडिटिंग भी संभाल लेगा. अगर आप ये सब खुद कर रहे हैं तो आप गए काम से *whip sounds*",
+  "hero.paragraph": "UGC का गुलाम बनकर थक गए? पापा को करने दीजिए. Ripple हर प्लेटफ़ॉर्म पर आपके वीडियो ऑटो-पोस्ट करेगा, आपको वायरल आइडिया देगा, और एडिटिंग भी संभाल लेगा. अगर आप ये सब खुद कर रहे हैं तो आप गए काम से *whip sounds*",
   "hero.cta": "अपना फ़्री ट्रायल शुरू करें",
 
   // ─── The word stack (the second section) ────────────────────────────────
   "wordStack.heading": "आप शूट करते हैं, Ripple ये चार काम करता है",
   "wordStack.editing": "एडिटिंग",
-  "wordStack.warmup": "वॉर्मअप",
+  "wordStack.views": "व्यूज़",
   "wordStack.posting": "पोस्टिंग",
   "wordStack.inspo": "इंस्पो",
   "statement.heading": "फ़िल्मिंग आप संभालो, बाकी हम…",
@@ -90,8 +89,8 @@ export const landing = {
   "wordStack.interlude.ideation.body": "आइडिया ढूंढने के लिए doomscrolling बंद करना चाहते हो? Ripple के पास वायरल UGC फ़ॉर्मैट्स, वीडियो और क्रिएटर्स की लाइब्रेरी है जो हर दिन रिफ्रेश होती है, साथ में ऑटो-जनरेटेड स्क्रिप्ट्स, जिससे अपनी UGC डील या niche में वायरल वीडियो ढूंढना, या अलग-अलग फ़ॉर्मैट आज़माना आसान हो जाता है।",
   "wordStack.interlude.editing.heading": "Ripple ऑटो एडिटिंग",
   "wordStack.interlude.editing.body": "मुझे पता है तुम बिस्तर पर लेटे-लेटे वीडियो एडिट कर रहे हो और फिर उसमें घंटों लग जाते हैं। 4 महीने पहले सच में मैं भी यही करता था। तुम्हें पता है कि बहुत सारा टाइम बर्बाद हो रहा है, फिर भी करते रहते हो। अब उस बकवास को अलविदा कहो। Ripple के पास UGC में माहिर एडिटर्स का नेटवर्क है। बस उन्हें अपनी क्लिप्स, बाकी मटीरियल और एक रेफ़रेंस वीडियो भेजो, और 24 घंटे के अंदर वे तुम्हें तैयार वीडियो दे देंगे।",
-  "wordStack.interlude.warmupPosting.heading": "Ripple ऑटो वॉर्मअप + पोस्टिंग",
-  "wordStack.interlude.warmupPosting.body": "क्या मैं तुम्हें एक लात मार दूं? ओह.. नहीं? तो फिर UGC को अपने साथ ऐसा क्यों करने दे रहे हो। मुझे पता है तुम हर दिन वॉर्मअप और पोस्टिंग में बहुत टाइम लगा रहे हो। TikTok, Instagram, YouTube, और अब Facebook भीईई? इन boomers के लिए मुझे brainrot क्यों पोस्ट करना पड़े?? खैर, Ripple पहला और इकलौता सॉफ़्टवेयर है जो UGC के लिए फ़ोन फ़ार्म्स से ऑटो वॉर्मअप और पोस्टिंग संभालता है, और API इस्तेमाल करने वाले बाकी प्लेटफ़ॉर्म्स के उलट व्यूज़ पर कोई असर नहीं पड़ता। यह API से पोस्ट करने के मुकाबले ज़्यादा सुरक्षित है और बेहतर परफ़ॉर्म करता है, क्योंकि सब कुछ असली फ़ोनों पर होता है।",
+  "wordStack.interlude.posting.heading": "Ripple ऑटो पोस्टिंग",
+  "wordStack.interlude.posting.body": "क्या मैं तुम्हें एक लात मार दूं? ओह.. नहीं? तो फिर UGC को अपने साथ ऐसा क्यों करने दे रहे हो। मुझे पता है तुम हर दिन पोस्टिंग में बहुत टाइम लगा रहे हो। TikTok, Instagram, YouTube, और अब Facebook भीईई? इन boomers के लिए मुझे brainrot क्यों पोस्ट करना पड़े?? खैर, Ripple आपके वीडियो शेड्यूल करता है और हर प्लेटफ़ॉर्म पर आपके लिए ऑटो-पोस्ट करता है, ताकि आप वापस फ़िल्मिंग पर लौट सकें।",
 
   // ─── The brand ribbon (section three) ───────────────────────────────────
   "brandRibbon.label": "इन ब्रांड्स के क्रिएटर्स इस्तेमाल करते हैं:",
@@ -100,8 +99,7 @@ export const landing = {
   "pricing.costEyebrow": "और इसकी कीमत क्या है",
   "pricing.trialCtaMax": "अपना फ़्री ट्रायल शुरू करें",
   "pricing.trialNoCard": "कार्ड की ज़रूरत नहीं.",
-  "pricing.trialFinePrint":
-    "{days} दिन मुफ़्त। 5 वीडियो की एडिटिंग, अकाउंट वार्म-अप और पोस्टिंग शामिल हैं।",
+  "pricing.trialFinePrint": "{days} दिन फ़्री, {edits} एडिट किए गए वीडियो के क्रेडिट के साथ।",
   "pricing.badgeMostPopular": "सबसे लोकप्रिय",
   "pricing.badgePowerCreator": "पावर क्रिएटर",
   "pricing.perMonthUnit": "/माह",
@@ -332,13 +330,9 @@ export const landing = {
 
   "flow.capability.edit": "ऑटो एडिटिंग",
   "flow.capability.post": "ऑटो पोस्टिंग",
-  "flow.capability.warmup": "ऑटो वॉर्म अप",
   "flow.capability.ideate": "आइडिया",
   "flow.capability.saved": "−{minutes} मिनट",
-  "flow.capability.warmupSaved": "−{minutes} मिनट / अकाउंट",
 
-  "flow.filming":
-    "शूटिंग आपकी ही रहती है: हर वीडियो {minutes} मिनट. एक अकाउंट को हाथ से वॉर्म अप करने में करीब {warmup} मिनट लगते हैं; यह काम Ripple करता है, इसलिए वह समय आपको कभी लगाना ही नहीं पड़ता.",
 
   "flow.stat.hoursBack": "घंटे वापस / महीना",
   "flow.stat.moreVideos": "और वीडियो जो आप बना सकते हैं",
@@ -370,10 +364,6 @@ export const landing = {
   "flow.question.edited": "महीने में कितने वीडियो आपके लिए एडिट हों?",
   "flow.hint.edited":
     "कट्स, कैप्शन, साउंड, एक्सपोर्ट. यह काम आप नहीं करते, हमें सौंप देते हैं.",
-  "flow.question.boosted":
-    "महीने में कितने वीडियो वॉर्म अप करके आपके लिए पोस्ट किए जाएँ?",
-  "flow.hint.boosted":
-    "हमारी टीम असली फ़ोन पर आपके अकाउंट वॉर्म अप करती है, फिर आपके लिए पोस्ट करती है.",
   "flow.question.deals": "आप एक साथ कितनी UGC डील चलाते हैं?",
   "flow.hint.deals": "वे ब्रांड जिनके साथ अभी आपका कॉन्ट्रैक्ट है.",
   "flow.field.videos.suffix": "वीडियो / महीना",
@@ -387,20 +377,16 @@ export const landing = {
     "आप रोज़ {proPosts} से ज़्यादा पोस्ट करेंगे, जो Pro की सीमा है, इसलिए Max.",
   "flow.plan.whyMaxDeals":
     "आप {deals} UGC डील चलाते हैं और Pro {proDeals} पर रुक जाता है, इसलिए Max.",
-  "flow.plan.whyMaxBoosted":
-    "आप {deals} बूस्टेड डील चलाते हैं. Max में {maxIncluded} शामिल हैं, Pro में {proIncluded} और हर अतिरिक्त के लिए महीने के {credits} क्रेडिट लगते हैं, उन्हीं क्रेडिट में से जो आपकी एडिटिंग के लिए हैं.",
   "flow.plan.whyMaxCredits":
     "आपके महीने के लिए {needed} क्रेडिट चाहिए और Pro में {proIncluded} शामिल हैं, इसलिए यह Max है.",
-  "flow.plan.whyMaxEdits":
-    "Pro आपके महीने के लिए काफी है, लेकिन Max आपको {proVideos} की जगह {maxVideos} वीडियो हर दिन तक ले जाता है.",
+  "flow.plan.whyMaxIdeas":
+    "Pro आपके महीने के लिए काफी है, लेकिन Max आपके लिए ज़्यादा वीडियो आइडिया ढूंढता है, इसलिए उतने ही घंटों में ज़्यादा वीडियो बनते हैं.",
   "flow.plan.fig.posts": "वीडियो हर महीने",
   "flow.plan.fig.edited": "आपके लिए एडिट",
-  "flow.plan.fig.boosted": "बूस्टेड",
   "flow.plan.fig.deals": "डील",
   "flow.plan.fig.credits": "क्रेडिट",
   "flow.plan.col.deals": "अधिकतम UGC डील",
   "flow.plan.col.posts": "दिन में पोस्ट",
-  "flow.plan.col.boosted": "शामिल बूस्टेड डील",
   "flow.plan.col.editing": "आपके लिए एडिटिंग",
   "flow.plan.col.credits": "महीने के क्रेडिट",
   "flow.plan.dealsRoom": "{possible} के लिए जगह, आप {asked} चलाते हैं",
@@ -410,30 +396,15 @@ export const landing = {
   "flow.plan.unlimited": "अनलिमिटेड",
   "flow.plan.none": "इस प्लान में नहीं",
   "flow.plan.yes": "शामिल है",
-  "flow.plan.boostedTipLabel": "बूस्टेड डील क्या है?",
-  "flow.plan.boostedTip":
-    "बूस्टेड डील वह UGC डील है जिसे Ripple आपके लिए चलाता है: हमारी टीम असली फ़ोन पर आपके अकाउंट वॉर्म अप करती है और आपके वीडियो पोस्ट करती है, आप सिर्फ़ फ़िल्म करते हैं। एडिटिंग अलग है — यह Pro और Max के साथ आती है, बूस्ट के साथ नहीं।",
   // 2026-09-04, owner: "next to the credits have an i that breaks down how
   // many videos those credits will get you". Every {token} is derived by
   // lib/pricing/credit-breakdown.ts; no percent, because pack prices live in
   // Stripe. See en/landing/pricing.ts.
   "flow.plan.creditsTipLabel": "आपके क्रेडिट क्या खरीदते हैं",
-  "flow.plan.creditsTip.full":
-    "{full} वीडियो एडिट, वॉर्म अप और {platforms} प्लेटफ़ॉर्म पर पोस्ट",
-  "flow.plan.creditsTip.boostOnly":
-    "{boostOnly} वीडियो वॉर्म अप और पोस्ट, बिना एडिटिंग",
-  "flow.plan.creditsTip.free":
-    "सामान्य पोस्टिंग मुफ़्त है, रोज़ {posts} तक",
+  "flow.plan.creditsTip.edits": "{edits} वीडियो आपके लिए एडिट",
   "flow.plan.recommended": "सुझाया गया",
   "flow.plan.fits": "आपका महीना कवर करता है",
   "flow.plan.doesNotFit": "आपका महीना कवर नहीं करता",
-  "flow.plan.boostedHeading":
-    "बूस्टेड डील क्या होती है",
-  "flow.plan.boosted.what":
-    "हमारी टीम असली फ़ोन वॉर्म अप करती है और आपका वीडियो एक साथ {platforms} प्लेटफ़ॉर्म पर डालती है.",
-  "flow.plan.boosted.notYours":
-    "हमारे फ़ोन आपका वीडियो वॉर्म अप करके {platforms} प्लेटफ़ॉर्म पर डालते हैं, {credits} क्रेडिट प्रति वीडियो. आपने फ़िलहाल कोई नहीं चुनी.",
-  "flow.plan.boosted.yours": "महीने में {boosted} बूस्टेड, {credits} क्रेडिट",
   "flow.plan.creditsHeading":
     "क्रेडिट किन चीज़ों में लगते हैं",
   "flow.plan.credits.edits":
@@ -443,8 +414,7 @@ export const landing = {
   "flow.plan.credits.packs":
     "और चाहिए? क्रेडिट पैक जितना बड़ा होगा, प्रति क्रेडिट उतना ही सस्ता पड़ेगा.",
 
-  "flow.plan.credits.nothing":
-    "आपके महीने में कोई क्रेडिट नहीं लगता. सामान्य पोस्टिंग मुफ़्त है.",
+  "flow.plan.credits.nothing": "आपके महीने में कोई क्रेडिट नहीं लगता। क्रेडिट सिर्फ़ एडिटिंग के लिए हैं।",
   "flow.reveal.withEyebrow": "Ripple के साथ आप {plan} पर जो कमाएँगे",
   "flow.reveal.delta": "हर महीने {amount} ज़्यादा",
   "flow.reveal.eyebrow": "आज आप जो कमाते हैं, Ripple से पहले",
@@ -463,16 +433,6 @@ export const landing = {
   "flow.result.plan":
     "आपका प्लान",
   "flow.result.cards": "इसकी कीमत",
-  "flow.plan.vaHeading": "VA बनाम Ripple",
-  "flow.plan.va.other": "VA / API",
-  "flow.plan.va.ripple": "Ripple",
-  "flow.plan.va.row.post": "हर पोस्ट",
-  "flow.plan.va.other.post": "{rate} / प्लेटफ़ॉर्म",
-  "flow.plan.va.ripple.post": "{rate} सभी {platforms}",
-  "flow.plan.va.row.month": "आपका महीना",
-  "flow.plan.va.row.vpn": "VPN ड्रॉप",
-  "flow.plan.va.other.vpn": "शैडोबैन",
-  "flow.plan.va.ripple.vpn": "सेफ़",
 
   "flow.result.next.plan":
     "कौन सा प्लान फिट है",
@@ -480,50 +440,24 @@ export const landing = {
     "सभी प्लान देखें",
   "flow.jump.cap":
     "रोज़ {cap} {plan} की पोस्टिंग सीमा है, और हम ऐसा कोई नंबर नहीं बताएँगे जो कोई प्लान पोस्ट न कर सके.",
-  "flow.plan.diagram.video":
-    "आपका वीडियो",
-  "flow.plan.diagram.phones":
-    "Ripple के फ़ोन",
-  "flow.plan.diagram.instagram":
-    "Instagram",
-  "flow.plan.diagram.tiktok":
-    "TikTok",
-  "flow.plan.diagram.youtube":
-    "YouTube",
-  "flow.plan.diagram.facebook":
-    "Facebook",
-  "flow.plan.diagram.perPlatform":
-    "{credits} क्रेडिट",
-  "flow.plan.diagram.perVideo":
-    "हर वीडियो पर {credits} क्रेडिट",
   "flow.plan.tile.edit":
     "एक एडिट",
   "flow.plan.tile.editCost":
     "हर वीडियो पर {credits} क्रेडिट",
-  "flow.plan.tile.boost":
-    "एक बूस्टेड पोस्ट",
-  "flow.plan.tile.boostCost":
-    "हर प्लेटफ़ॉर्म पर {credits} क्रेडिट",
   "flow.plan.bar.edits":
     "{count} एडिट",
-  "flow.plan.bar.boosted":
-    "{count} बूस्टेड वीडियो",
-  "flow.plan.bar.deals": "{count} अतिरिक्त बूस्टेड डील",
-  "flow.plan.bar.left":
-    "बचे हुए: {edits} और एडिट या {boosted} और बूस्टेड वीडियो",
+  "flow.plan.bar.left": "बचे हुए: {edits} और एडिट",
   "flow.plan.bar.topUp":
     "क्रेडिट पैक से {credits}",
   "flow.plan.bar.topUpVideos":
     "क्रेडिट पैक से {credits}, रोज़ {videos} और",
   "flow.plan.bar.included":
     "{credits} शामिल",
-  "flow.plan.freePosting":
-    "सामान्य पोस्टिंग मुफ़्त है, रोज़ {posts} तक.",
   "flow.jump.checkMinutes":
     "अपने मिनट देख लीजिए.",
-  "flow.capacity.scenario": "उतने ही वीडियो पर: {same}/माह। {deals} सक्रिय डील ({videos} वीडियो/दिन) पर, हर डील के वीडियो, भुगतान और प्रति वीडियो समय समान रखने पर: {scenario}/माह का उदाहरण। {limit}",
-  "flow.capacity.proLimit": "Pro में अधिकतम 5 डील हैं।",
-  "flow.capacity.maxLimit": "Max में डील की सीमा नहीं है; 10 डील केवल उदाहरण हैं, गारंटी नहीं।",
+  "flow.capacity.scenario": "{deals} सक्रिय डील ({videos} वीडियो/दिन) पर, हर डील के वीडियो, भुगतान और प्रति वीडियो समय समान रखने पर: {scenario}/माह का उदाहरण। {limit}",
+  "flow.capacity.limit": "यह {plan} की UGC डील सीमा है।",
+  "flow.capacity.manual": "{plan} की रोज़ की पोस्टिंग सीमा से ऊपर, हर दिन {manual} हाथ से ही करने होंगे।",
   "flow.jump.timeHeading":
     "एक वीडियो का समय कहाँ जाता है",
   "flow.jump.leg.ideate":
@@ -532,8 +466,7 @@ export const landing = {
     "शूट करना",
   "flow.jump.leg.edit":
     "एडिट करना",
-  "flow.jump.leg.post":
-    "वॉर्म अप और पोस्ट",
+  "flow.jump.leg.post": "पोस्ट",
   "flow.jump.minutes":
     "{minutes} मिनट",
   "flow.jump.rowToday":
@@ -546,8 +479,7 @@ export const landing = {
     "आज एक वीडियो में आपके {today} मिनट लगते हैं. {plan} पर {planMinutes} लगते हैं.",
   "flow.jump.videosHeading":
     "रोज़ के वीडियो",
-  "flow.jump.capMark":
-    "{cap} पर सीमा",
+  "flow.jump.capMark": "पोस्टिंग सीमा पर",
   "flow.jump.hoursBack":
     "हर महीने {hours} घंटे वापस.",
   "flow.jump.dealsHeading": "आप कितनी UGC डील चला सकते हैं",
@@ -559,10 +491,9 @@ export const landing = {
   "flow.jump.dealsMoreTiles": "+{count} और",
   "flow.jump.editedOf": "{requested} में से {covered} आपके लिए एडिट.",
   "flow.jump.editedNone":
-    "आपने एडिटिंग नहीं माँगी, इसलिए यह आपके पास रहती है. जब चाहें, {plan} आपके लिए एडिट करता है.",
+    "जब चाहें, {plan} आपके लिए एडिट करता है.",
   "flow.jump.asked": "{count} माँगे",
-  "flow.cards.lead":
-    "आपके महीने के लिए हमने {plan} चुना है. यहाँ तीनों हैं.",
+  "flow.cards.lead": "{plan} आपके महीने के लिए हमारी पसंद है। ये रहे दोनों प्लान।",
   "flow.cards.billedYearly":
     "सालाना बिल, ${total} एक साल का, {percent}% छूट",
   "flow.cards.monthly":
@@ -609,8 +540,6 @@ export const landing = {
     "{plan} आपके {minutes} मिनटों में से {saved} ऑटोमेट करता है. बाकी आपके ही पास रहता है, और इससे ऊपर के प्लान एडिटिंग और आइडिया सोचना भी ले लेते हैं.",
   "badge.personal.caveat":
     "यह मोटा अंदाज़ा है: उन घंटों को भरने के लिए कैंपेन तो आपको चाहिए ही होंगे.",
-  "badge.personal.warmup":
-    "ऑटो वॉर्म अप इसके ऊपर हर महीने करीब {minutes} मिनट और बचाता है, जो ऊपर गिने नहीं गए हैं.",
 
   // ── The clip lines on a card whose ceiling binds ────────────────────────
   "plan.clip.postingCap":
@@ -623,8 +552,7 @@ export const landing = {
     "हर दिन {videosPerDay} पर {plan} पहले ही भर जाता है. इससे बचने वाले समय को लगाने की कोई जगह नहीं बचती.",
   "plan.clip.upgrade": "{plan} हर दिन {postsPerDay} पोस्ट करता है.",
   "plan.clip.ceiling": "Max हमारी छत है, हर दिन {postsPerDay}.",
-  "plan.sameAsPro":
-    "इस वॉल्यूम पर Pro जितना ही. Max आपको रोज़ {extraPosts} पोस्ट और देता है, उस दिन के लिए जब यह कम पड़ने लगे, और Pro के {proAccounts} के मुक़ाबले {maxAccounts} अकाउंट सेट वॉर्म अप करता है.",
+  "plan.sameAsPro": "इस वॉल्यूम पर Pro जैसा ही। जब आप आगे बढ़ें, Max आपको रोज़ {extraPosts} और पोस्ट देता है।",
 
   // ── The shared pricing prose ────────────────────────────────────────────
   // ⬅️ BOTH RETRANSLATED 2026-09-03: the inspiration library moved from Lite to
@@ -636,42 +564,28 @@ export const landing = {
   // below, which is the same word in every language. Mirrors
   // `plan.inherit` in lib/i18n/en/landing/pricing.ts.
 
-  // ⛳ 2026-09-02: the TOTAL deal count and its BOOSTED slice are adjacent now
-  // (owner: put the two next to each other), and LITE/PRO carry a real `{deals}`
-  // number instead of "unlimited". Indices shifted; values follow en/landing/pricing.ts.
+  // ⛳ 2026-10-21: the card lines are Pro and Max only (Lite is off sale), and
+  // values follow en/landing/pricing.ts.
   // ⛔ `lite.5` DELETED 2026-09-03, mirroring the English source: the video
   // inspiration scraper is PRO+ now. `pro.6` keeps it.
 
-
-
-
-
   // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
   // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
-  "plan.line.lite.0": "हर दिन {posts} अपलोड",
-  "plan.line.lite.1": "{deals} UGC डील",
-  "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
-  "plan.line.lite.3": "हर दिन {refreshes} व्यू रिफ़्रेश",
-  "plan.line.lite.4": "Google Drive से बैच इम्पोर्ट",
-  "plan.line.pro.0": "हर दिन {posts} API पोस्ट",
-  "plan.line.pro.1": "{deals} UGC डील, {boosted} बूस्टेड फोन पोस्ट शामिल",
+  "plan.line.pro.0": "रोज़ {posts} पोस्ट",
+  "plan.line.pro.1": "{deals} UGC डील",
   "plan.line.pro.2": "वीडियो एडिटिंग आपके लिए",
   "plan.line.pro.3": "हर महीने {credits} क्रेडिट",
   "plan.line.pro.4": "इंस्पिरेशन लाइब्रेरी",
-  "plan.line.max.0": "हर दिन {posts} API पोस्ट",
-  "plan.line.max.1": "अनलिमिटेड UGC डील, {boosted} बूस्टेड फोन पोस्ट",
+  "plan.line.max.0": "रोज़ {posts} पोस्ट",
+  "plan.line.max.1": "{deals} UGC डील",
   "plan.line.max.2": "वीडियो एडिटिंग आपके लिए",
   "plan.line.max.3": "हर महीने {credits} क्रेडिट",
   "plan.line.max.4": "AI रिसर्च एजेंट",
-  "plan.not.lite.0": "वीडियो एडिटिंग",
-  "plan.not.lite.1": "बूस्टेड फोन पोस्टिंग",
   "plan.not.pro.0": "AI रिसर्च एजेंट",
   "plan.getHeading": "आपको क्या मिलता है",
   "plan.notHeading": "शामिल नहीं",
   "plan.recommendedForYou": "आपके लिए सुझाया गया",
-  "plan.railsTipLabel": "फ़ोन से और बिना फ़ोन के पोस्ट करने के बारे में",
-  "plan.railsSummary":
-    "ऑटोमैटिक पोस्टिंग हर प्लान पर फ़्री है, और इसके लिए अकाउंट पहले से वॉर्म अप होना चाहिए, क्योंकि यह आपके लिए अकाउंट वॉर्म अप नहीं करती. Ripple की टीम असली फ़ोन पर आपके अकाउंट वॉर्म अप करती है और आपके लिए पोस्ट करती है. क्रेडिट सिर्फ़ हाथों-हाथ पोस्टिंग और एडिटिंग के लिए हैं.",
+  "plan.railsSummary": "हर प्लान पर पोस्टिंग फ़्री है। क्रेडिट सिर्फ़ एडिटिंग के लिए हैं।",
 
   "trial.limitSentence": "आपका ट्रायल {days} दिन बाद ख़त्म होता है.",
   "trial.shortLabel": "{days} दिन का फ़्री ट्रायल",
@@ -750,16 +664,13 @@ export const landing = {
   // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
   "compare.heading": "VA और शेड्यूलर बनाम Ripple",
   "compare.row.edit": "एडिट",
-  "compare.row.warmup": "वार्मअप",
-  "compare.row.vpn": "VPN ड्रॉप",
+  "compare.row.ideas": "आइडिया",
+  "compare.row.deals": "UGC डील",
   "compare.va.edit": "अलग खर्च",
-  "compare.va.warmup": "हाथ से",
-  "compare.va.vpn": "VPN रिस्क",
+  "compare.va.ideas": "हाथ से",
+  "compare.va.deals": "हाथ से",
   "compare.no": "नहीं",
   "compare.yes": "हाँ",
-  "compare.buffer.vpn": "API रिस्क",
-  "compare.repurpose.vpn": "API रिस्क",
-  "compare.ripple.vpn": "सेफ़",
   "testimonials.heading": "क्रिएटर्स जो Ripple पर चलते हैं",
   "testimonials.role": "UGC क्रिएटर",
   "testimonials.readMore": "बाकी पढ़ें",
@@ -767,9 +678,9 @@ export const landing = {
   // ─── FAQ (above the floor): see lib/i18n/en/landing/faq.ts ───────────
   "faq.eyebrow": "FAQ",
   "faq.heading": "आपके सवाल, हमारे जवाब.",
-  "faq.lede": "पोस्टिंग, वार्मअप और एडिटिंग कैसे काम करते हैं, और इनकी कीमत क्या है. कुछ और पूछना हो तो नीचे Contact इस्तेमाल करें.",
+  "faq.lede": "पोस्टिंग और एडिटिंग कैसे काम करते हैं, और इनकी कीमत क्या है. कुछ और पूछना हो तो नीचे Contact इस्तेमाल करें.",
   "faq.group.start": "शुरुआत",
-  "faq.group.posting": "पोस्टिंग और वार्मअप",
+  "faq.group.posting": "पोस्टिंग",
   "faq.group.editing": "एडिटिंग",
   "faq.group.plans": "प्लान और क्रेडिट",
   "faq.group.accounts": "अकाउंट और सपोर्ट",
@@ -778,19 +689,17 @@ export const landing = {
   "faq.start.platforms.q": "Ripple किन प्लेटफ़ॉर्म्स पर पोस्ट करता है?",
   "faq.start.platforms.a": "Instagram, TikTok, YouTube और Facebook. हर प्लेटफ़ॉर्म को आप Accounts पैनल में, उसी प्लेटफ़ॉर्म के अपने लॉगिन से कनेक्ट करते हैं.",
   "faq.posting.how.q": "पोस्टिंग कैसे काम करती है?",
-  "faq.posting.how.a": "वीडियो अपलोड करें, कैप्शन लिखें, अपने अकाउंट्स और टाइम चुनें. Ripple उसी टाइम पर आपके लिए पोस्ट कर देता है. नॉर्मल पोस्टिंग हर प्लान में है और इसमें कभी क्रेडिट नहीं लगता, आपके प्लान की रोज़ की लिमिट तक.",
-  "faq.posting.warmup.q": "वार्मअप कैसे काम करता है?",
-  "faq.posting.warmup.a": "वार्मअप बूस्टेड पोस्टिंग के साथ आता है. Ripple टीम असली फ़ोन्स पर आपके अकाउंट्स वार्म अप करती है और आपके लिए पोस्ट करती है, तो आपको खुद कुछ शेड्यूल या पब्लिश नहीं करना पड़ता. बूस्टेड UGC डील वह डील है जो बूस्टेड पोस्टिंग पर चलती है. Pro में {proBoosted} बूस्टेड UGC डील शामिल है और Max में {maxBoosted}. नॉर्मल पोस्टिंग में वार्मअप नहीं होता, इसलिए उसके लिए पहले से वार्म अप अकाउंट चाहिए.",
+  "faq.posting.how.a": "वीडियो अपलोड करें, कैप्शन लिखें, अपने अकाउंट्स और टाइम चुनें. Ripple उसी टाइम पर आपके लिए पोस्ट कर देता है. पोस्टिंग हर प्लान में है और इसमें कभी क्रेडिट नहीं लगता, आपके प्लान की रोज़ की लिमिट तक.",
   "faq.editing.how.q": "एडिटिंग कैसे काम करती है?",
   "faq.editing.how.a": "अपनी रॉ क्लिप्स किसी पोस्ट में जोड़ें और उन्हें Ripple एडिटर्स को, या अपने असाइन किए गए एडिटर को भेजें. एक वीडियो भेजें, या कई एक साथ. तैयार वीडियो उसी पोस्ट पर वापस आता है, और रिविज़न फ़्री और अनलिमिटेड हैं. Ripple एडिटर्स का खर्च हर वीडियो {editCredits} क्रेडिट है, जो जॉब भेजते समय कटता है. आपके असाइन किए गए एडिटर में कोई क्रेडिट नहीं लगता.",
   "faq.editing.time.q": "एक एडिट में कितना टाइम लगता है?",
   "faq.editing.time.a": "जब कोई एडिटर आपका जॉब ले लेता है, तो तैयार वीडियो {deliveryHours} घंटे के अंदर वापस आ जाता है. अगर {claimHours} घंटे में कोई एडिटर जॉब नहीं लेता, तो वह कैंसल हो जाता है और आपके क्रेडिट वापस आ जाते हैं.",
   "faq.plans.price.q": "Ripple की कीमत क्या है?",
-  "faq.plans.price.a": "Lite {lite} महीना है, Pro {pro} और Max {max}. हर प्लान में चारों प्लेटफ़ॉर्म्स पर नॉर्मल पोस्टिंग शामिल है. Pro और Max में एडिटिंग और बूस्टेड पोस्टिंग भी मिलती है. कोई फ़्री प्लान नहीं है.",
+  "faq.plans.price.a": "दो प्लान हैं, Pro और Max, जिनका बिल मंथली या सालाना आता है. दोनों में चारों प्लेटफ़ॉर्म्स पर पोस्टिंग और एडिटिंग शामिल है. Max में ज़्यादा UGC डील, रोज़ ज़्यादा पोस्ट और AI रिसर्च एजेंट मिलते हैं. हर प्लान की कीमत देखने के लिए ऊपर Pricing में सवालों के जवाब दें. कोई फ़्री प्लान नहीं है.",
   "faq.plans.credits.q": "क्रेडिट क्या हैं?",
-  "faq.plans.credits.a": "एक क्रेडिट एक US डॉलर है. क्रेडिट सिर्फ़ दो चीज़ों के लिए हैं: Ripple एडिटर्स, हर वीडियो {editCredits} क्रेडिट, और बूस्टेड पोस्टिंग, वीडियो जिस हर प्लेटफ़ॉर्म पर जाता है उसके लिए {boostedCredits} क्रेडिट. Pro में हर महीने {proCredits} क्रेडिट मिलते हैं और Max में {maxCredits}. क्रेडिट कभी एक्सपायर नहीं होते. Lite में क्रेडिट नहीं होते.",
+  "faq.plans.credits.a": "एक क्रेडिट एक US डॉलर है. क्रेडिट सिर्फ़ एक चीज़ के लिए हैं: Ripple एडिटर्स, हर वीडियो {editCredits} क्रेडिट. Pro और Max में हर महीने क्रेडिट मिलते हैं, और आप क्रेडिट पैक में और खरीद सकते हैं.",
   "faq.plans.trial.q": "क्या फ़्री ट्रायल है?",
-  "faq.plans.trial.a": "हाँ. {days} दिन का पूरा Max एक्सेस, कार्ड की ज़रूरत नहीं. इसमें इतने क्रेडिट मिलते हैं कि {posts} वीडियो एडिट होकर बूस्टेड पोस्टिंग से पोस्ट हो सकें. {days} दिन पूरे होने पर आगे चलने के लिए आप एक प्लान चुनते हैं. अपने आप कुछ चार्ज नहीं होता.",
+  "faq.plans.trial.a": "हाँ. {days} दिन का पूरा Max एक्सेस, कार्ड की ज़रूरत नहीं. इसमें {edits} एडिट किए गए वीडियो के क्रेडिट मिलते हैं. {days} दिन पूरे होने पर आगे चलने के लिए आप एक प्लान चुनते हैं. अपने आप कुछ चार्ज नहीं होता.",
   "faq.plans.cancel.q": "क्या मैं कभी भी कैंसल कर सकता हूँ?",
   "faq.plans.cancel.a": "हाँ. Billing खोलें, Cancel subscription दबाएँ और जो Stripe पेज खुले उस पर कन्फ़र्म करें. वहीं से आप अपना प्लान बदल या डाउनग्रेड भी कर सकते हैं.",
   "faq.accounts.safe.q": "क्या मेरा अकाउंट सुरक्षित है?",

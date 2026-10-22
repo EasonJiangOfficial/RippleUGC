@@ -85,19 +85,10 @@ describe("brand approval card while posting is paused", () => {
   });
 });
 
-describe("brand approval card price (Snapchat billed, owner 2026-10-19)", () => {
-  it("a Boosted Instagram + Snapchat post prices both platforms", () => {
-    render(
-      <PostingPausedProvider paused={false}>
-        <ApprovalCard post={{ ...POST, premiumRail: true, targets: [
-          { id: "t-1", connectedAccount: { id: "acc-1", platform: "INSTAGRAM", username: "@a" } },
-          { id: "t-2", connectedAccount: { id: "acc-2", platform: "SNAPCHAT", username: "@b" } },
-        ] } as ApprovalQueuePost} onApprove={vi.fn()} onReject={vi.fn()} />
-      </PostingPausedProvider>,
-    );
-    expect(screen.getByText(/Approving spends 1 credit\b/)).toBeInTheDocument();
-  });
-  it("M2: an Instagram -> Facebook crosspost adds its unit, as the debit charges it", () => {
+// Spec change 2026-10-21: boosted posting ended and approval never spends
+// credits, so the card quotes no price, even for an old boosted post.
+describe("brand approval card price", () => {
+  it("an old boosted Instagram + Snapchat post shows no credit price", () => {
     render(
       <PostingPausedProvider paused={false}>
         <ApprovalCard post={{ ...POST, premiumRail: true, facebookCrosspostUnits: 1, targets: [
@@ -106,6 +97,7 @@ describe("brand approval card price (Snapchat billed, owner 2026-10-19)", () => 
         ] } as ApprovalQueuePost} onApprove={vi.fn()} onReject={vi.fn()} />
       </PostingPausedProvider>,
     );
-    expect(screen.getByText(/Approving spends 1\.5 credits\b/)).toBeInTheDocument();
+    expect(screen.queryByText(/Approving spends/)).toBeNull();
+    expect(screen.queryByTestId("approve-spends-credits")).toBeNull();
   });
 });

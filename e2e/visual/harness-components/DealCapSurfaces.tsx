@@ -29,6 +29,7 @@ import { useLayoutEffect, useState } from "react";
 import { AlertTriangle, Check } from "lucide-react";
 
 import ReconcilePage from "@/app/reconcile/page";
+import { PLAN_LIMITS } from "@/lib/plan-features";
 import {
   PLAN_CARD_TAGLINES,
   PLAN_LANDING_INCLUDED,
@@ -38,9 +39,9 @@ import {
 const RECONCILE_FIXTURE = {
   needsReconcile: true,
   plan: "PRO",
-  campaignLimit: 5,
+  campaignLimit: PLAN_LIMITS.pro.campaigns,
   activeCount: 8,
-  mustArchive: 3,
+  mustArchive: 8 - PLAN_LIMITS.pro.campaigns,
   campaigns: [
     { id: "c1", name: "Hydrate Skincare", color: "#6366f1", description: null, createdAt: "2026-03-02T10:00:00Z", accountCount: 3, accounts: [], postCount: 142, lastPostAt: "2026-09-01T09:00:00Z" },
     { id: "c2", name: "Northwind Coffee", color: "#10b981", description: null, createdAt: "2026-03-18T10:00:00Z", accountCount: 2, accounts: [], postCount: 88, lastPostAt: "2026-08-30T09:00:00Z" },
@@ -53,9 +54,9 @@ const RECONCILE_FIXTURE = {
   ],
 };
 
-/** The exact sentence `canCreateCampaign` returns for a PRO creator at 5. */
+/** The exact sentence `canCreateCampaign` returns for a PRO creator at the cap. */
 const REFUSAL =
-  "Creator Pro includes 5 UGC Deals, boosted or normal, and you have 5. " +
+  `Creator Pro includes ${PLAN_LIMITS.pro.campaigns} UGC Deals, and you have ${PLAN_LIMITS.pro.campaigns}. ` +
   "Archive one you have finished, or upgrade for more. Archiving keeps all of " +
   "its posts and data.";
 
@@ -131,7 +132,7 @@ export function DealCapSurfaces() {
 
       <section className="space-y-3">
         <h2 className="text-heading-3 text-themed">
-          The refusal at the cap (Creator Pro, holding 5)
+          The refusal at the cap (Creator Pro, holding {PLAN_LIMITS.pro.campaigns})
         </h2>
         <div className="max-w-2xl border border-[color-mix(in_srgb,var(--color-warning)_25%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-3 flex gap-3">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-warning)]" />

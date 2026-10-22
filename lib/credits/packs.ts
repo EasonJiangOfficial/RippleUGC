@@ -14,7 +14,13 @@
  * is appended — the creator would be sold a pack sized against last year's
  * prices. Sizing must read the same table the meter does.
  *
- * ⚠️ THE SLIDER SIZES THE **PREMIUM** RAIL, AND ONLY THAT (2026-08-08).
+ * ⛔ EDITING ONLY SINCE 2026-10-21. Owner: *"disable the credits system except
+ * for editing"*. Boosted posting has ended and posting costs no credits on any
+ * plan, so `postCredits` is always 0 and the estimate is edits x EDIT. The
+ * `videos` / `platforms` inputs are kept so callers keep compiling; they no
+ * longer move the total. The notes below describe the boosted era.
+ *
+ * ⚠️ THE SLIDER SIZED THE **PREMIUM** RAIL, AND ONLY THAT (2026-08-08).
  * API posting — Post-for-Me, every plan, bounded by `PLAN_LIMITS.postsPerDay` —
  * costs NO credits at all, so a creator who never uses the partner rail needs
  * NO pack. The owner framed the slider as *"how many videos they need edited and
@@ -180,7 +186,8 @@ export function estimateCreditsFor({
   const p =
     rawPlatforms > 0 ? Math.min(MAX_PLATFORMS_PER_POST, rawPlatforms) : DEFAULT_PLATFORM_COUNT;
 
-  const postCredits = v * priceCredits("PREMIUM_POST", p);
+  // Posting costs no credits since 2026-10-21 (editing only).
+  const postCredits = 0;
   const editCredits = e * priceCredits("EDIT");
 
   return {
@@ -355,19 +362,9 @@ export function packSavingPercent(
  * typed string did.
  */
 function packBlurb(creditsAmount: number): string {
-  const postCost = priceCredits("PREMIUM_POST", DEFAULT_PLATFORM_COUNT);
-  const comboCost = postCost + priceCredits("EDIT");
-  const posts = Math.floor(creditsAmount / postCost);
-  const combos = Math.floor(creditsAmount / comboCost);
-  // ⛳ "like the estimate above" WAS A DANGLING DIRECTION (fixed 2026-08-31).
-  // The 2026-08-31 /credits redesign moved the packs ABOVE the estimator, so
-  // the parenthetical pointed at a card that is now below it. Copy that names
-  // its own neighbour breaks the moment the neighbour moves; this states the
-  // assumption instead, which is true wherever the blurb is rendered.
-  return (
-    `${posts} premium posts, or ${combos} with an edit each, ` +
-    `at ${DEFAULT_PLATFORM_COUNT} platforms per post.`
-  );
+  // Editing only since 2026-10-21: a pack buys edits and nothing else.
+  const edits = Math.floor(creditsAmount / priceCredits("EDIT"));
+  return `${edits} ${edits === 1 ? "edit" : "edits"} from Ripple editors.`;
 }
 
 const RAW_CREDIT_PACKS: readonly Omit<CreditPack, "blurb">[] = [

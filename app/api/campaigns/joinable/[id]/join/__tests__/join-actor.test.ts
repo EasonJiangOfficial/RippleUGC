@@ -122,17 +122,14 @@ describe("finish-commit route — actor + edit forwarding (T9)", () => {
     );
   });
 
-  it.each([false, true])("accepts boostedFacebookCrosspost: %s and forwards it as an edit", async value => {
+  // SPEC CHANGE (owner 2026-10-21: "boosted campaigns no longer exist"): the
+  // deal-level boosted cross-post is no longer accepted. zod strips it, so an
+  // old client's join still succeeds and the value never reaches the edits.
+  it.each([false, true, "false"])("strips boostedFacebookCrosspost: %s and still joins", async value => {
     finishJoinOpenCampaignMock.mockResolvedValue({ ok: true, status: "created", campaign: { id: "replica-1", name: "Solo Run" } });
     const res = await POST(req({ boostedFacebookCrosspost: value }), params());
     expect(res.status).toBe(201);
-    expect(finishJoinOpenCampaignMock).toHaveBeenCalledWith(expect.objectContaining({ edits: { boostedFacebookCrosspost: value } }));
-  });
-
-  it("refuses a non-boolean boostedFacebookCrosspost with 400 and never commits", async () => {
-    const res = await POST(req({ boostedFacebookCrosspost: "false" }), params());
-    expect(res.status).toBe(400);
-    expect(finishJoinOpenCampaignMock).not.toHaveBeenCalled();
+    expect(finishJoinOpenCampaignMock.mock.calls[0][0].edits).not.toHaveProperty("boostedFacebookCrosspost");
   });
 });
 

@@ -31,11 +31,9 @@ import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import { BOOSTED_MIN_LEAD_MINUTES, boostedFreezeLockReason, HELD_BOOSTED_MIN_LEAD_MINUTES } from "@/lib/scheduling/lead-time";
 import { isSwelloEditUnconfirmed, SWELLO_EDIT_LOCKED, SWELLO_EDIT_UNCONFIRMED } from "@/lib/swello/edit-response";
-import { BoostedMark } from "@/components/posts/BoostedMark";
-import { SnapchatTargetNote } from "@/components/posts/SnapchatTargetNote";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
 import { ProviderScheduleTimes } from "@/components/posts/ProviderScheduleTimes";
-import { boostedSaveNotice, heldApproval, SwelloSubmissionStatus, swelloSubmissionLabel, WaitingForApprovalChip, type SwelloConfirmOutcome } from "@/components/posts/SwelloSubmissionStatus";
+import { boostedSaveNotice, heldApproval, swelloSubmissionLabel, WaitingForApprovalChip } from "@/components/posts/SwelloSubmissionStatus";
 import type { SwelloSubmissionState } from "@/lib/swello/target-schedule";
 import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
@@ -1039,7 +1037,6 @@ export default function PostDetailPage() {
                 : postStatusLabel(post.status)}
             </Badge>
           )}
-          {post.premiumRail && <BoostedMark className="shrink-0" />}
           {(() => {
             const held = heldApproval(post);
             return held ? <WaitingForApprovalChip held={held} /> : null;
@@ -1350,21 +1347,6 @@ export default function PostDetailPage() {
               </div>
 
               <ProviderScheduleTimes times={post.targets.flatMap(target => target.remoteScheduledFor ? [{ time: target.remoteScheduledFor, label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, status: target.providerStatus, permalink: target.providerPermalink }] : [])} />
-              {post.publishTransport?.startsWith("SWELLO") && !["CANCELLED", "FAILED", "PUBLISHED"].includes(post.status) && (
-                <SwelloSubmissionStatus key={post.id} onConfirm={async action => {
-                  let status: SwelloConfirmOutcome = "UNKNOWN";
-                  try {
-                    const response = await fetch(`/api/posts/${id}/swello/confirm`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...action, acknowledged: true }) });
-                    if (response.ok) {
-                      const body = await response.json();
-                      if (["RECEIPT_PENDING", "IN_PROGRESS"].includes(body.status)) status = body.status;
-                      else if (body.status === "REFUSED") status = { status: "REFUSED", code: typeof body.code === "string" ? body.code : null, ...(typeof body.creditsBack === "boolean" ? { creditsBack: body.creditsBack } : {}) };
-                    }
-                  } catch { /* An uncertain response never authorizes another send. */ }
-                  if (confirmationPostIdRef.current === id) await fetchPost();
-                  return status;
-                }} targets={post.targets.filter(target => !["CANCELLED", "FAILED", "PUBLISHED"].includes(target.status)).map(target => ({ label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, submissionStatus: target.submissionStatus, confirmationWarningCodes: target.confirmationWarningCodes, confirmationAction: target.confirmationAction }))} />
-              )}
 
               {/* Reschedule panel */}
               {showReschedule && canReschedule && (
@@ -1858,12 +1840,6 @@ export default function PostDetailPage() {
                   />
                 )}
 
-                {/* Snapchat (Boosted): Ripple's "didn't post" sentence, and the
-                    admin-only refund for a post Snapchat hides. Last, so it
-                    takes its own full-width line under the row. */}
-                {target.connectedAccount.platform.toUpperCase() === "SNAPCHAT" && post.publishTransport === "SWELLO" && target.shareRefunded !== undefined && (
-                  <SnapchatTargetNote postId={post.id} target={target} onRefunded={() => fetchPost().catch(() => {})} />
-                )}
               </div>
             );
           })}

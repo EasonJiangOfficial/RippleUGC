@@ -47,7 +47,11 @@ it("covers every actual active cron registration, including delegated and per-se
   // 61 -> 62: the default-off, 15-minute Swello terminal-status observer.
   // 62 -> 63: bounded publish-role retry for credit-blocked Drive posts.
   // 63 -> 64: Swello receipt reconciliation on its own housekeeping cron (B4, 2026-10-16).
-  expect(found).toHaveLength(64);
+  // 64 -> 53 (SPEC CHANGE, owner 2026-10-21: "turn off boosted posting across
+  // the board for everyone, swello is disconinuiign services"): the five Swello
+  // crons, boosted-campaign-charges, partner-analytics-refresh and the four
+  // boosted-{youtube,instagram,tiktok,facebook}-refresh crons are unregistered.
+  expect(found).toHaveLength(53);
   expect(found).not.toContain("portfolio-lifecycle-sweep"); // Explicitly unhosted product.
 });
 

@@ -18,14 +18,6 @@ import type {
 } from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
- * Shown beside every "Book a call with Benson" link (owner, 2026-09-30:
- * *"specify in the book call with benson step that it's only for max and pro
- * users"*). The roadmap builder also drops the booking URL for every other
- * plan, so this sentence is never shown to someone it excludes.
- */
-export const PARTNER_CALL_PLAN_NOTE = "Only for Pro and Max plans.";
-
-/**
  * Destination overrides for checklist CTAs that should spotlight a specific
  * control on the page they land on (owner directive 2026-07-22). Only steps
  * with a clear, single destination control ever get an entry.
@@ -252,29 +244,13 @@ export function CreatorOnboardingRoadmapCard({
       {compact && !complete && currentStep && (
         <div data-testid="roadmap-compact-current" className="mt-4 flex items-start gap-2 text-sm">
           <span className="min-w-0 flex-1 text-themed">{currentStep.title}</span>
-          {currentStep.id === "accounts" ? (
-            roadmap.partnerCallBookingUrl ? (
-              <span className="flex shrink-0 flex-col items-end gap-0.5">
-                <a
-                  href={roadmap.partnerCallBookingUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
-                >
-                  Book a call with Benson
-                </a>
-                <span className="text-xs text-themed-muted">{PARTNER_CALL_PLAN_NOTE}</span>
-              </span>
-            ) : null
-          ) : (
-            <StepActionLink
-              step={currentStep}
-              roadmap={roadmap}
-              className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
-            >
-              Start
-            </StepActionLink>
-          )}
+          <StepActionLink
+            step={currentStep}
+            roadmap={roadmap}
+            className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
+          >
+            Start
+          </StepActionLink>
         </div>
       )}
 
@@ -309,12 +285,9 @@ export function CreatorOnboardingRoadmapCard({
                     if (locked) return;
                     setOpenId(open ? null : step.id);
                   }}
-                  // ⛳ `min-h-14 py-3`, NOT `h-14` (2026-09-05). The owner
-                  // renamed one step to "How boosted versus normal UGC deals
-                  // and credits work"; at 390px a fixed-height row with a
-                  // truncating title rendered that as "How boosted versus
-                  // normal U…", which hides the half of the name that says
-                  // what the step is for. The row grows instead.
+                  // ⛳ `min-h-14 py-3`, NOT `h-14` (2026-09-05). At 390px a
+                  // fixed-height row truncates a long step title and hides the
+                  // half that says what the step is for. The row grows instead.
                   className="group flex min-h-14 w-full items-center gap-3 py-3 text-left"
                 >
                   {state === "done" ? (
@@ -407,9 +380,6 @@ export function CreatorOnboardingRoadmapCard({
                           status glyph. */}
                       <div className="space-y-3 pb-4 pl-7">
                         <p className="text-sm text-themed-muted">{step.description}</p>
-                        {step.id === "credits" && (
-                          <p className="text-sm text-themed-muted">Boosted posts go out from real phones, with gradual account warm-up before posting. Your content and audience response still determine reach.</p>
-                        )}
 
                         {/* ── THE JOIN STEP'S ARGUMENT, IN ITS OWN ROW ──────
                             Owner, 2026-09-05, on a /roadmap screenshot: *"There
@@ -436,18 +406,11 @@ export function CreatorOnboardingRoadmapCard({
                         )}
 
                         <div className="flex flex-wrap items-center gap-3">
-                          {step.id === "accounts" && roadmap.partnerCallBookingUrl && (
-                            <>
-                              <a href={roadmap.partnerCallBookingUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-[var(--color-primary)] hover:opacity-80">
-                                Book a call with Benson
-                              </a>
-                              <span className="text-xs text-themed-muted">{PARTNER_CALL_PLAN_NOTE}</span>
-                            </>
-                          )}
-                          {/* Account connection is handled by the booking CTA
-                              beside this slot; a second generic Start link asks
-                              the creator to take two different actions. */}
-                          {state !== "done" && step.id !== "credits" && step.id !== "accounts" && !(step.id === "discord" && roadmap.discord) && (
+                          {/* ⛔ The "Book a call with Benson" link that sat here was
+                              the Boosted partner's account-connection call
+                              (boosted posting ended 2026-10-21). A creator
+                              connects their own accounts from the Start link. */}
+                          {state !== "done" && step.id !== "credits" && !(step.id === "discord" && roadmap.discord) && (
                             <StepActionLink
                               step={step}
                               roadmap={roadmap}

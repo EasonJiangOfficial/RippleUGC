@@ -1,14 +1,18 @@
 "use client";
 
-import { InfoTip } from "@/components/ui/InfoTip";
-import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
 
-export const DECIDE_POSTING_OPTIONS_SUMMARY =
-  "You have two posting options. Normal posting does not use phones and is free on every plan, but it requires accounts that are already warmed up. " +
-  "Ripple phone posting is the hands-on option: our team warms up your accounts and posts for you on real phones. " +
-  "Credits apply only to phone posting and editing.";
+/**
+ * The one-sentence posting note under a price.
+ *
+ * ⬅️ The "phone vs non-phone posting" `i` is gone with boosted posting (owner,
+ * 2026-10-21: *"boosted posting no longer exists"*). There is one way to post
+ * now, and it is free on every plan; credits are for editing only.
+ */
+// ONE sentence, ONE source: the same string every pricing surface states.
+export const DECIDE_POSTING_OPTIONS_SUMMARY = PLAN_RAILS_SUMMARY;
 
-/** Rails sentence plus the hover that names phone vs non-phone posting. */
+/** The posting sentence, as a paragraph. */
 export function PostingRailsNote({
   summary,
   className,
@@ -16,11 +20,5 @@ export function PostingRailsNote({
   readonly summary: string;
   readonly className?: string;
 }) {
-  const t = useEditorT("landing");
-  return (
-    <p className={className}>
-      <span>{summary}</span>{" "}
-      <InfoTip label={t("plan.railsTipLabel")}>{t("plan.railsSummary")}</InfoTip>
-    </p>
-  );
+  return <p className={className}>{summary}</p>;
 }

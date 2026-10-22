@@ -48,7 +48,25 @@ import { z } from "zod";
 import type { DriveWatchFolder, Prisma } from "@prisma/client";
 import { manualTikTokSettingsSchema as tikTokSettingsSchema } from "@/lib/swello/tiktok-sound-settings";
 import { driveTikTokFields, driveInstagramFields, DriveSwelloSettingsRefusal, refuseBoostedNativeTikTok, validateDriveSwelloSettingsInTx } from "@/lib/swello/drive-settings";
-import { hasExplicitSwelloIntent, instagramSettingsSchema } from "@/lib/swello/instagram-settings";
+import { hasExplicitSwelloIntent, instagramSettingsSchema, usesSwelloInstagram } from "@/lib/swello/instagram-settings";
+
+/**
+ * ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21, verbatim): "turn off boosted
+ * posting across the board for everyone, swello is disconinuiign services".
+ * The folder's rail choice and its Swello-only TikTok / Instagram settings are
+ * stripped, never saved, so no folder can regain Swello intent. Native TikTok
+ * settings and native Instagram Trial Reels still save as before.
+ */
+function stripRetiredSwelloChoices(data: {
+  premiumRail?: boolean | null;
+  tiktokSettings?: unknown;
+  instagramSettings?: unknown;
+}): void {
+  data.premiumRail = undefined;
+  const tiktok = data.tiktokSettings as { mode?: unknown } | undefined;
+  if (tiktok?.mode === "SWELLO_ACCOUNT_DEFAULTS") data.tiktokSettings = undefined;
+  if (usesSwelloInstagram(data.instagramSettings)) data.instagramSettings = undefined;
+}
 
 async function withDriveConsentValidation<T>(existing: DriveWatchFolder | null, userId: string, campaign: { id: string; fulfilment: string }, data: Record<string, unknown>, write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   const campaignId = campaign.id;
@@ -468,6 +486,7 @@ export async function POST(
       { status: 400 },
     );
   }
+  stripRetiredSwelloChoices(parsed.data);
 
   const captionSaveError = driveCustomCaptionSaveError(
     parsed.data.captionMode,
@@ -944,6 +963,7 @@ export async function PATCH(
       extra: `rejected=${Object.keys(parsed.error.flatten().fieldErrors).join(",") || "form"}`,
     });
   }
+  stripRetiredSwelloChoices(parsed.data);
 
   if (
     parsed.data.captionMode !== undefined ||

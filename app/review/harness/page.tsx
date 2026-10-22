@@ -12,21 +12,6 @@ export default function HarnessIndex() {
 
   const pages = [
     {
-      href: "/review/harness/boosted-snapchat-not-landed/harness-not-landed",
-      label:
-        "Boosted Snapchat not landed — the post page with Snapchat settled FAILED and its credits back (creator view); /harness-admin-limited is the admin's Refund Snapchat credits control",
-    },
-    {
-      href: "/review/harness/boosted-snapchat-admin",
-      label:
-        "Boosted Snapchat + trial reels — deal cards with Snapchat empty (dashed) and attached, Admin > Boosted accounts with and without a Snapchat row, and the credit calculator (?state=cards-empty|cards-attached|admin-empty|admin-attached|calculator)",
-    },
-    {
-      href: "/review/harness/accounts-boosted-mark",
-      label:
-        "Your Accounts — a partner (boosted) card wearing the shared BoostedMark instead of the old grey “Managed by the Ripple team” pill, beside an ordinary OAuth card that keeps its green Active pill",
-    },
-    {
       href: "/review/harness/activity-log-summary",
       label:
         "Activity Log — humanised publish failures (YouTube upload quota, TikTok's app-wide creator cap, a dead credential) beside the raw rows that shipped before, with the full payload behind Technical details",
@@ -352,11 +337,6 @@ export default function HarnessIndex() {
         "PlannerSlideout — defect-2 fix: Remove uploaded video actually detaches + clears the review link",
     },
     {
-      href: "/review/harness/planner-held-boosted?state=board",
-      label:
-        "Boosted posts under the approval model: planner rows + slideout for HELD (Waiting for approval · approve by <ET>), at Swello, refused, taken off the schedule; Change Time toasts (?state=board|held|too-late|closing|at-swello|refused|held-resave|blocked-resave|refused-resave)",
-    },
-    {
       href: "/review/harness/planner-ugc-deal-picker",
       label:
         "PlannerSlideout — UGC Deal dropdown: the portalled menu must paint ABOVE the slide-out panel (click it)",
@@ -392,41 +372,6 @@ export default function HarnessIndex() {
       href: "/review/harness/creator-editor-roster",
       label:
         "Settings — creator editor roster (real CreatorEditorRoster, stubbed GET)",
-    },
-    {
-      href: "/review/harness/boosted-differentiation",
-      label:
-        "Boosted vs normal: planner, cards, rail picker (eligible / ineligible / rail locked / credit short), boost panel",
-    },
-    {
-      href: "/review/harness/boosted-slideout?state=create-boosted",
-      label: "Planner slideout: create on a boosted campaign (eligible gate)",
-    },
-    {
-      href: "/review/harness/boosted-slideout?state=create-boosted-ineligible",
-      label: "Planner slideout: boosted campaign, ineligible plan (rail hidden)",
-    },
-    {
-      href: "/review/harness/boosted-slideout?state=create-boosted-rail-locked",
-      label: "Planner slideout: boosted campaign, rail locked (rail hidden)",
-    },
-    {
-      href: "/review/harness/boosted-slideout?state=create-boosted-credit-short",
-      label: "Planner slideout: boosted campaign, credit short (rail greyed)",
-    },
-    {
-      href: "/review/harness/boosted-upgrade-cta?state=ineligible",
-      label:
-        "Boosted refusals: wizard + boost panel (plan / trial cap) + the picker's ineligible page, each with its upgrade link",
-    },
-    {
-      href: "/review/harness/boosted-upgrade-cta?state=spent",
-      label:
-        "Boosted refusals: the picker's SPENT-inclusion page (a way back, deliberately no upsell)",
-    },
-    {
-      href: "/review/harness/drive-rail-choice?world=boosted",
-      label: "Drive rail choice: boosted / normal / ineligible / railLocked / creditShort",
     },
   ];
 

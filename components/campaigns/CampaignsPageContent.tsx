@@ -39,8 +39,6 @@ import { readableForeground } from "@/lib/brand-theme";
 import { campaignEdgeColors } from "@/lib/campaign-edge-color";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { formatCompactCount } from "@/lib/format-views";
-import { BoostedMark } from "@/components/posts/BoostedMark";
-import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
 
 /** The New-UGC-Deal modal's two tabs. Module-level so the array identity is
  *  stable across renders (the primitive is controlled and takes it as a prop). */
@@ -83,25 +81,6 @@ interface Campaign {
     orgType?: "BRAND" | "COMMUNITY" | null;
   } | null;
   isSponsored?: boolean;
-  /**
-   * ⛳ IS THIS DEAL ON THE PARTNER RAIL? (owner, 2026-08-27: *"on the right of
-   * the row of boosted deals it should have the boosted tab"*.)
-   *
-   * ⚠️ THIS PAGE HAS ITS OWN CARD. `components/campaigns/CampaignCard.tsx`
-   * carries the same mark but nothing imports it any more (its only consumer,
-   * `CampaignSection.tsx`, has no importers either) — so converting THAT file
-   * alone would have left the live grid mark-less. Both are kept in step.
-   *
-   * Optional: `fulfilment` is a WRITTEN, UNAPPLIED migration, so on a database
-   * where it is not deployed the list payload carries no such key and the card
-   * shows no tag, which is right.
-   */
-  fulfilment?: "NORMAL" | "BOOSTED" | null;
-  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
-  // Nothing displays a pending boost any more (owner: *"what is pending
-  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
-  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
-  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
   connectedAccounts: ConnectedAccount[];
   _count: {
     scheduledPosts: number;
@@ -223,16 +202,6 @@ function CampaignCard({
                 <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]">
                   Sponsored
                 </span>
-              )}
-              {/* ⛳ THE ONE BOOSTED MARK (components/posts/BoostedMark.tsx).
-                  Do not re-fork it into a local badge — that fork is exactly
-                  what put a green tag here and a Klein one on the planner row
-                  for the same fact. Read through `isPartnerRailCampaign`, so a
-                  deal picked as Boosted and still awaiting its partner call
-                  wears the tag too. Presentational only: nothing on this card
-                  is billed or counted. */}
-              {isPartnerRailCampaign(campaign) && (
-                <BoostedMark className="shrink-0" />
               )}
             </div>
             {campaign.description && (
