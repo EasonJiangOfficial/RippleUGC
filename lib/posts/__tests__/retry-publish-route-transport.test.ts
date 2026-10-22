@@ -31,6 +31,7 @@ vi.mock("@/lib/providers/post-for-me", () => ({
 
 const store = vi.hoisted(() => ({
   post: null as Record<string, unknown> | null,
+  target: { status: "FAILED" } as Record<string, unknown>,
   targetReads: 0,
 }));
 vi.mock("@/lib/prisma", () => ({
@@ -39,14 +40,14 @@ vi.mock("@/lib/prisma", () => ({
     postTarget: {
       findFirst: async () => {
         store.targetReads += 1;
-        return { status: "FAILED" };
+        return store.target;
       },
     },
   },
 }));
 
 import { POST } from "@/app/api/posts/[id]/retry-target/route";
-import { retryPublishTarget, TRANSPORT_OWNED_RETRY_COPY } from "@/lib/posts/retry-publish";
+import { retryPublishTarget, TRANSPORT_OWNED_RETRY_COPY, CANCELLED_RETRY_COPY } from "@/lib/posts/retry-publish";
 
 const req = () => new NextRequest("http://localhost/api/posts/sp_1/retry-target", { method: "POST", body: JSON.stringify({ targetId: "pt_1" }) });
 const params = Promise.resolve({ id: "sp_1" });
@@ -54,6 +55,7 @@ const params = Promise.resolve({ id: "sp_1" });
 beforeEach(() => {
   vi.clearAllMocks();
   store.targetReads = 0;
+  store.target = { status: "FAILED" };
   mockRequireSession.mockResolvedValue({ userId: "user-1", error: null });
   store.post = { id: "sp_1", publishTransport: null };
 });
@@ -82,6 +84,23 @@ describe("POST /retry-target on a post the posting partner owns", () => {
     expect((await res.json()).error).toBe(TRANSPORT_OWNED_RETRY_COPY);
     expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
     expect(store.targetReads).toBe(0);
+  });
+
+  // Review F5: the same refusals as the engine, before anything is queued.
+  it("a CANCELLED post: 409 and nothing is enqueued", async () => {
+    store.post = { id: "sp_1", status: "CANCELLED", publishTransport: null, premiumRail: false };
+    const res = await POST(req(), { params });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe(CANCELLED_RETRY_COPY);
+    expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
+  });
+
+  it("a FAILED target with explicit Swello intent: 409 and nothing is enqueued", async () => {
+    store.target = { status: "FAILED", swelloUseAccountDefaults: true, igFacebookCrosspost: null };
+    const res = await POST(req(), { params });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe(TRANSPORT_OWNED_RETRY_COPY);
+    expect(mockEnqueueRetryTarget).not.toHaveBeenCalled();
   });
 
   it("a legacy (null transport) post is still enqueued", async () => {

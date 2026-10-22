@@ -1,4 +1,5 @@
 import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
+import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 
 /**
  * Shown wherever a retry of a posting-partner (Boosted) post is refused.
@@ -6,6 +7,8 @@ import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
  * anyone can follow; the sentence says why the retry is refused instead.
  */
 export const TRANSPORT_OWNED_RETRY_COPY = "Boosted posting has ended, so this post can't be retried from here.";
+/** Shown when the post itself was cancelled: nothing on it may go out again. */
+export const CANCELLED_RETRY_COPY = "This post was cancelled, so it can't be retried.";
 /**
  * Shared core for retrying a single FAILED PostTarget.
  *
@@ -162,6 +165,13 @@ export async function retryPublishTarget(params: {
   // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). A Boosted row is never
   // republished on the normal rail, to whatever accounts its targets name.
   if (post.premiumRail) return { ok: false, status: 409, error: TRANSPORT_OWNED_RETRY_COPY };
+  // ⛔ A CANCELLED POST NEVER GOES OUT AGAIN (review F5, 2026-10-22). The
+  // retirement migration cancels open boosted-shaped posts whose premiumRail
+  // is false (the target-only shapes) and leaves their FAILED targets FAILED,
+  // autoRetryAt included. Every retry path ends here ("Post again", the retry
+  // link, the auto-retry sweep), so this one refusal covers them all, and it
+  // holds for a post a creator cancelled too.
+  if (post.status === "CANCELLED") return { ok: false, status: 409, error: CANCELLED_RETRY_COPY };
 
   // ⛔ Ripple V2 (spec Q4) — HANDED OFF TO STAFF, NEVER AUTO-PUBLISH.
   //
@@ -237,6 +247,11 @@ export async function retryPublishTarget(params: {
       status: 409,
       error: `Target is ${target.status}. Only FAILED targets can be retried`,
     };
+  }
+  // ⛔ Explicit Swello intent is a Boosted target (review F5): the enqueue and
+  // approval refusals read the same predicate. Never replayed on the normal rail.
+  if (hasExplicitSwelloIntent(target)) {
+    return { ok: false, status: 409, error: TRANSPORT_OWNED_RETRY_COPY };
   }
 
   const account = target.connectedAccount;

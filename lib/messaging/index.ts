@@ -45,11 +45,6 @@ import {
   resolvePublishDestination,
   SHEET_HANDOFF_CLAIM_DATA,
 } from "@/lib/scheduling/destination";
-import {
-  isScheduleCreditsRefusedError,
-  recordScheduledPostPublishable,
-} from "@/lib/scheduling/hooks";
-import { loadEffectivePlan } from "@/lib/credits/effective-plan";
 import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
@@ -57,18 +52,6 @@ import * as discord from "./discord";
 import * as slack from "./slack";
 import { normalizeRejectReason } from "./decision";
 
-/**
- * The atomic approval claim matched no row — a concurrent approval won the
- * FOR UPDATE lock, or the post had already left PENDING_APPROVAL. Thrown from
- * INSIDE the charge transaction so the debit rolls back with it, then caught
- * immediately outside and mapped to the ordinary "already {status}" answer.
- */
-class ApprovalClaimLostError extends Error {
-  constructor() {
-    super("approval claim lost");
-    this.name = "ApprovalClaimLostError";
-  }
-}
 import { resolveMessagingSourceCampaignId } from "./source-campaign";
 import { postSharedRejectionFeedback } from "./feedback";
 import type { ApprovalPostInfo } from "./discord";
@@ -338,7 +321,8 @@ const TRANSPORT_DECISION_REFUSAL = "This post cannot be changed through this app
 /** lib/swello/transport-selection.ts's marker, spelled here so a test that
  * mocks that module still loads this one. */
 const SWELLO_PENDING_TRANSPORT = "SWELLO_PENDING";
-class ApprovalTransportRefusal extends Error {}
+/** Boosted posting ended 2026-10-21: a Boosted row is never approved out. */
+const BOOSTED_ENDED_REFUSAL = "Boosted posting has ended";
 
 /**
  * What a decision did. `success`/`error` are unchanged for every caller.
@@ -553,6 +537,8 @@ export async function handleApprovalDecision(
       // no `ScheduleIntent` to carry the choice — see the
       // `resolvePublishDestination` call in the APPROVED branch.
       premiumRail: true,
+      // Explicit Swello intent on any target: a Boosted post (review F8).
+      targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 },
       user: { select: MANAGED_FULFILMENT_SELECT },
     },
   });
@@ -680,24 +666,18 @@ export async function handleApprovalDecision(
     // `hasTargets` is not asked for — see PublishDestinationIntent. `hasVideo`
     // comes from the row we already read.
     //
-    // ⛳ ONE PLAN READ FOR BOTH ANSWERS (Codex gpt-5.6, 2026-08, HIGH). The
-    // destination and the charge are the same decision seen from two sides, so
-    // they are computed from ONE snapshot rather than each reloading the plan.
-    // Threading it is what makes "went to the partner" and "paid for the
-    // partner" impossible to disagree, even across a mid-approval plan change.
-    //
-    // ⚠️ AND IT IS ONLY READ WHEN IT CAN CHANGE AN ANSWER. `resolvePublishRouting`
-    // returns AUTO_PUBLISH on its FIRST line for any post that did not opt in,
-    // and `resolvePublishDestination` returns PUBLISH_QUEUE for any row with no
-    // video — so for every other post both the rail and its price are the
-    // default no matter what the plan says. Reading it anyway would put a user
-    // query (and, below, the whole credit path) on every approval in the product
-    // to re-derive a constant.
-    const railMatters = Boolean(post.videoId) && post.premiumRail === true;
-    // ⛔ A stored boosted row is never released (boosted posting ended
-    // 2026-10-21): it must not go out, and never on the creator's own accounts.
-    if (railMatters) return { success: false, error: "Boosted posting has ended" };
-    const approvalPlan = railMatters ? await loadEffectivePlan(post.userId) : null;
+    // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). A stored Boosted row
+    // (premiumRail) or a target with explicit Swello intent is never released:
+    // it must not go out, and never on the creator's own accounts. Refused on
+    // the row itself, video or not (review F8: this used to be `videoId &&
+    // premiumRail`, which let an intent-only row through to a bare claim and a
+    // publish job, and left the in-transaction refusal unreachable). Nothing
+    // in the new code writes premiumRail or Swello intent onto a held post, so
+    // the read is the gate. With no Boosted rail left, no approval is charged,
+    // so the claim is the bare atomic one for every post.
+    if (post.premiumRail === true || post.targets?.some(hasExplicitSwelloIntent)) {
+      return { success: false, error: BOOSTED_ENDED_REFUSAL };
+    }
     const railIntent = {
       origin: "BRAND_APPROVAL",
       userId: post.userId,
@@ -713,64 +693,11 @@ export async function handleApprovalDecision(
       // campaign un-boosted between schedule and approval would still be
       // handed off here.
       campaignId: post.campaignId,
-      ...(approvalPlan ? { plan: approvalPlan } : {}),
     } as const;
 
     const handOffToSheet =
       (await resolvePublishDestination(railIntent)) === "EXTERNAL_SHEET";
 
-    // ⛳ AND THIS IS WHERE IT IS PAID FOR.
-    //
-    // A held post is NOT charged at creation any more — it had no rail then, and
-    // `resolvePublishDestination` says exactly that by returning PUBLISH_QUEUE
-    // for every `willPublish: false` intent. THIS call is the moment the rail is
-    // chosen and persisted, so it is the moment the premium price falls due.
-    //
-    // BEFORE the claim, deliberately: a refusal throws and the post is left
-    // exactly as unpublishable as it already was — still PENDING_APPROVAL, no
-    // job, no Sheet row, re-approvable once the creator tops up.
-    //
-    // It cannot double-charge: `scheduledPostChargeKey` is a function of the post
-    // id, so a post that DID pay at creation (an unheld one later sent back for
-    // approval) replay-acks here instead of paying twice.
-    //
-    // `origin` is the SEAM's name, not the row's birth origin, which this handler
-    // does not know — the publish seam ignores origin entirely (its docblock,
-    // point 1) and it reaches only the ledger memo. `campaignId`/`hasTargets` are
-    // likewise supplied only to satisfy `ScheduleIntent`.
-    //
-    // ⛳ THE `railMatters` GUARD IS NOT AN OPTIMISATION. The seam's own rail gate
-    // (`isPremiumRailIntent` → `resolvePublishRouting`) is GUARANTEED to answer
-    // "free" for a post that did not opt in — that is the function's first line —
-    // so skipping it changes no outcome, it only keeps the credit path off every
-    // approval in the product. ⛔ IF THE API RAIL EVER COSTS CREDITS THIS GUARD
-    // BECOMES A FREE RAIL: delete it and let the seam decide.
-    // ⛳ THE CHARGE AND THE CLAIM COMMIT TOGETHER (2026-08-12).
-    //
-    // Two things moved into this transaction, and each closes a hole:
-    //
-    //   · THE PLATFORM COUNT. The charge is priced per platform, and the seam
-    //     reads that count itself when the caller has none to give (this path
-    //     holds no `ScheduleIntent`). Read outside a transaction it was not
-    //     fenced to the delivery: a retarget committing between the count and
-    //     the claim meant N platforms handed to the partner at an (N−1)-platform
-    //     price. The `FOR UPDATE` below takes the same row lock the retarget
-    //     path takes, so one lands entirely before the other.
-    //   · THE ROLLBACK. A refusal used to leave the post un-claimed because the
-    //     charge ran first; now it leaves it un-claimed because the whole
-    //     transaction unwinds. Same guarantee, obtained structurally.
-    //
-    // `handOffToSheet` — the destination resolved above — is PASSED to the
-    // charge rather than re-derived by it. That is what makes "handed to the
-    // partner" and "billed for the partner" the same fact: this path and the
-    // seam used to each read `Campaign.fulfilment` independently, so a campaign
-    // un-boosted in between routed one way and billed the other.
-    //
-    // ⛳ AND, LIKE THE CHARGE ITSELF, THE TRANSACTION IS SCOPED BY `railMatters`.
-    // A post that never opted in cannot be billed, so wrapping EVERY approval in
-    // the product in a locked transaction would buy nothing and put a row lock
-    // on the hottest path here. Free approvals keep the bare atomic claim they
-    // have always used, byte for byte.
     // POSTING MAINTENANCE MODE: refuse an APPROVE before the atomic
     // PENDING_APPROVAL → SCHEDULED claim. The post stays PENDING_APPROVAL and
     // fully decidable — nothing is cancelled, rejected or lost — so the brand
@@ -779,8 +706,8 @@ export async function handleApprovalDecision(
     // this is a legible refusal, not a silent no-op. REJECT is unaffected.
     //
     // It sits BEFORE the claim on purpose: refusing after the claim would have
-    // already flipped the row to SCHEDULED (and, on the boosted rail, already
-    // taken the credit debit). Pinned by lib/posting/__tests__/maintenance.ts.
+    // already flipped the row to SCHEDULED. Pinned by
+    // lib/posting/__tests__/maintenance.ts.
     if (isPostingPaused()) {
       return { success: false, error: POSTING_PAUSED_MESSAGE };
     }
@@ -829,68 +756,7 @@ export async function handleApprovalDecision(
           ...(deferTransport ? {} : handOffToSheet ? SHEET_HANDOFF_CLAIM_DATA : { publishJobId: jobId }),
         },
       });
-    const claim = await (railMatters
-      ? prisma.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${post.userId} FOR UPDATE`;
-          if (post.campaignId) await tx.$queryRaw`SELECT "id" FROM "Campaign" WHERE "id" = ${post.campaignId} FOR UPDATE`;
-          await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
-          const currentOwner = await tx.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, premiumRail: true, targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 } } });
-          if (!currentOwner) throw new ApprovalClaimLostError();
-          if (!isLegacyPublishTransport(currentOwner)) throw new ApprovalTransportRefusal();
-          // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). A stored boosted row
-          // or explicit Swello intent is refused, never selected for Swello and
-          // never released onto the creator's own accounts.
-          if (currentOwner.premiumRail || currentOwner.targets?.some(hasExplicitSwelloIntent)) throw new ApprovalTransportRefusal();
-          await recordScheduledPostPublishable(
-            {
-              ...railIntent,
-              origin: "CREATOR_API",
-              campaignId: post.campaignId,
-              hasTargets: true,
-              tx,
-            },
-            postId,
-            handOffToSheet ? "EXTERNAL_SHEET" : "PUBLISH_QUEUE",
-          );
-          const claimed = await claimPost(tx);
-          // ⛳ THE CLAIM MUST DECIDE THE CHARGE, NOT FOLLOW IT.
-          // `updateMany` matching zero rows is NOT an error, so without this
-          // throw the transaction COMMITS the debit above and then reports
-          // "already SCHEDULED" — the creator pays for a post nobody released.
-          // Reachable two ways: a concurrent approval that won the FOR UPDATE
-          // lock first, and an approval arriving for a post that had already
-          // left PENDING_APPROVAL (rejected, cancelled, approved elsewhere).
-          // Throwing rolls the debit back with the claim — the same rule the
-          // release-from-hold seam follows: a refusal leaves no charge behind.
-          if (claimed.count === 0) throw new ApprovalClaimLostError();
-          return { count: claimed.count, refusal: null as null | string };
-        })
-      : claimPost(prisma).then((claimed) => ({
-          count: claimed.count,
-          refusal: null as null | string,
-        }))
-    )
-      .catch((err: unknown) => {
-        // The claim lost its race (or the post was no longer pending). The
-        // debit rolled back with it; fall through to the same "already X"
-        // answer an unclaimed post has always produced.
-        if (err instanceof ApprovalTransportRefusal) return { count: 0, refusal: TRANSPORT_DECISION_REFUSAL };
-        if (err instanceof ApprovalClaimLostError) {
-          return { count: 0, refusal: null as null | string };
-        }
-        if (isScheduleCreditsRefusedError(err)) {
-          // The creator's balance, not the brand's problem — but the brand is who
-          // is looking at the button, so they get the sentence that says why the
-          // approval did not take and that it can be retried.
-          console.warn(
-            `[messaging] approval of ${postId} refused for credits (${err.reason}); post stays PENDING_APPROVAL`,
-          );
-          return { count: 0, refusal: err.message };
-        }
-        throw err;
-      });
-
-    if (claim.refusal) return { success: false, error: claim.refusal };
+    const claim = await claimPost(prisma);
 
     if (claim.count === 0) {
       const fresh = await prisma.scheduledPost.findUnique({

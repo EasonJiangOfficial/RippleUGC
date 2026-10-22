@@ -6,9 +6,10 @@
  */
 import { beforeEach, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => ({ post: {} as any, targets: [] as any[], ops: [] as any[], refund: vi.fn(), writes: [] as any[] }));
-/** Just enough of Prisma's where for the operation counts: equals, in, notIn, gt, null. */
-const matches = (row: any, where: any) => Object.entries(where).every(([key, want]: [string, any]) =>
-  want === null ? row[key] == null
+/** Just enough of Prisma's where for the operation reads: equals, in, notIn, gt, null, OR. */
+const matches = (row: any, where: any): boolean => Object.entries(where).every(([key, want]: [string, any]) =>
+  key === "OR" ? want.some((alt: any) => matches(row, alt))
+    : want === null ? row[key] == null
     : typeof want !== "object" ? row[key] === want
     : ("in" in want ? want.in.includes(row[key]) : true) &&
       ("notIn" in want ? !want.notIn.includes(row[key]) : true) &&
@@ -17,7 +18,10 @@ vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: async (fn: (tx: unknown
   $queryRaw: async () => [],
   scheduledPost: { findUnique: async () => f.post, update: async (args: any) => { f.writes.push(["post", args.data]); return {}; } },
   postEditAsset: { count: async () => 0 },
-  swelloOperation: { count: async ({ where }: any) => f.ops.filter(op => matches(op, where)).length },
+  swelloOperation: {
+    count: async ({ where }: any) => f.ops.filter(op => matches(op, where)).length,
+    findMany: async ({ where }: any) => f.ops.filter(op => matches(op, where)),
+  },
   postTarget: { findMany: async () => f.targets, updateMany: async (args: any) => { f.writes.push(["targets", args.data]); return { count: f.targets.length }; } },
   editRequest: { findMany: async () => [], findUnique: async () => null },
 }) } }));
@@ -56,8 +60,11 @@ it("cancels a HELD never-sent post too", async () => {
 // SPEC CHANGE (owner 2026-10-21: "swello is disconinuiign services"). An
 // operation journal no longer blocks the LOCAL close-out: nothing reads it any
 // more, so the row could otherwise never leave the planner.
-const op = (extra: Record<string, unknown>) => ({ scheduledPostId: "post", action: "SCHEDULE", state: "RECEIPT_CONFIRMED", remoteScheduledFor: null, remotePostedAt: null, ...extra });
+// One account mapping, the schedule made two hours ago, unless a case says otherwise.
+const op = (extra: Record<string, unknown>) => ({ scheduledPostId: "post", accountMappingId: "am-1", createdAt: new Date(Date.now() - 2 * 3_600_000), action: "SCHEDULE", state: "RECEIPT_CONFIRMED", remoteStatus: null, remoteScheduledFor: null, remotePostedAt: null, ...extra });
 const future = () => new Date(Date.now() + 48 * 3_600_000);
+const past = () => new Date(Date.now() - 2 * 3_600_000);
+const cancelledNow = (extra: Record<string, unknown> = {}) => op({ action: "CANCEL", state: "CANCEL_CONFIRMED", createdAt: new Date(), ...extra });
 it("closes out locally even with a Swello operation journal", async () => {
   f.ops = [op({ state: "REFUSED", remoteScheduledFor: future() }), op({ remoteScheduledFor: new Date(Date.now() - 3_600_000) }), op({ action: "CANCEL", state: "CANCEL_LOCKED" })];
   expect(await cancelPendingSwelloPost(input)).toMatchObject({ status: "CANCELLED", duplicate: false });
@@ -72,9 +79,31 @@ it.each([
   expect(await cancelPendingSwelloPost(input)).toEqual({ status: "BLOCKED", reason: "OPERATIONS_EXIST" });
   expect(f.writes).toEqual([]);
 });
-it("closes out once a CANCEL for that post was confirmed at Swello", async () => {
-  f.ops = [op({ remoteScheduledFor: future() }), op({ action: "CANCEL", state: "CANCEL_CONFIRMED" })];
+// SPEC CHANGE (review F4, 2026-10-22): the CANCEL must be for the same account
+// mapping and made after the schedule. The fixture now says which account.
+it("closes out once a CANCEL for that schedule's account was confirmed at Swello", async () => {
+  f.ops = [op({ remoteScheduledFor: future() }), cancelledNow()];
   expect(await cancelPendingSwelloPost(input)).toMatchObject({ status: "CANCELLED" });
+});
+// Review F2: Swello's own non-terminal status is live whatever remoteScheduledFor says.
+it.each(["scheduled", "queued", "assigned", "in progress"])("refuses while Swello reports %s, even past the slot", async (remoteStatus) => {
+  f.ops = [op({ remoteStatus, remoteScheduledFor: past() })];
+  expect(await cancelPendingSwelloPost(input)).toEqual({ status: "BLOCKED", reason: "OPERATIONS_EXIST" });
+  expect(f.writes).toEqual([]);
+});
+it.each(["failed", "cancelled"])("a schedule Swello reports %s does not block, even with a future slot", async (remoteStatus) => {
+  f.ops = [op({ remoteStatus, remoteScheduledFor: future() })];
+  expect(await cancelPendingSwelloPost(input)).toMatchObject({ status: "CANCELLED" });
+});
+// Review F4: operations are per account mapping.
+it("refuses when only ANOTHER account's schedule was cancelled", async () => {
+  f.ops = [op({ remoteScheduledFor: future() }), op({ accountMappingId: "am-2", remoteScheduledFor: future() }), cancelledNow()];
+  expect(await cancelPendingSwelloPost(input)).toEqual({ status: "BLOCKED", reason: "OPERATIONS_EXIST" });
+  expect(f.writes).toEqual([]);
+});
+it("refuses when the confirmed CANCEL is older than the live schedule", async () => {
+  f.ops = [cancelledNow({ createdAt: new Date(Date.now() - 5 * 3_600_000) }), op({ remoteScheduledFor: future() })];
+  expect(await cancelPendingSwelloPost(input)).toEqual({ status: "BLOCKED", reason: "OPERATIONS_EXIST" });
 });
 it("a future schedule that already posted does not block", async () => {
   f.ops = [op({ remoteScheduledFor: future(), remotePostedAt: new Date() })];

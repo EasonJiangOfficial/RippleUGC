@@ -469,8 +469,11 @@ statement is guarded, so a second run changes 0 rows. In file order it:
    published nothing ends `CANCELLED`. A post with a `PUBLISHED` target is NEVER marked `CANCELLED`: it settles as
    `derivePublishStatus` settles a mixed outcome, `PARTIALLY_PUBLISHED` (or `PUBLISHED` when every target is
    published), with the `creativePhase` that transition writes (`ERROR` / `POSTED`). OPEN is `SCHEDULED`,
-   `PENDING_APPROVAL`, `REJECTED` (a creator can resubmit it), or `PUBLISHING` with no target published or carrying
-   a remote id and no Swello operation that saw it post. BOOSTED-SHAPED is `premiumRail`, a
+   `PENDING_APPROVAL`, `REJECTED` (a creator can resubmit it) or `PUBLISHING`. Any open post that is AT SWELLO stays as
+   it is: a Swello operation saw it post, or a schedule Swello may still publish (a `SCHEDULE` / `PATCH`, not refused,
+   whose remote status is non-terminal, or never observed with a future time, and with no confirmed `CANCEL` for the
+   same account mapping made after it). A `PUBLISHING` post also stays when a target published or carries a remote
+   id. Query 1c lists every post step 1 keeps. BOOSTED-SHAPED is `premiumRail`, a
    `SWELLO` / `SWELLO_PENDING` transport, or a target only the boosted rail could send: explicit Swello intent
    (`swelloUseAccountDefaults = true` or `igFacebookCrosspost` set), a `PARTNER` account, or a tokenless account on a
    BOOSTED deal. Clearing that intent instead would make the post sendable, and its partner target would fail at
@@ -498,10 +501,14 @@ selected) are not closed out, and `migrate deploy` never reruns an applied migra
    (live Swello schedules).
 2. Merge. Wait until the new commit is live on Vercel production AND on all three Railway services (read each
    service's deployment commit, not just its status).
-3. Then rerun EVERY query below, 1 through 7 (1c excepted: it is a record). Each must return 0, and query 4 must
+3. Then rerun EVERY query below, 1 through 7, with three exceptions. 1c is a record. Query 2 and query 3 count
+   `swelloUseAccountDefaults IS NOT NULL`, and the new code itself writes `false` there for native TikTok and
+   YouTube settings (`lib/swello/tiktok-settings.ts`, `youtube-settings.ts`, `drive-settings.ts`), so both go
+   non-zero on ordinary use: skip query 2 (query 1 already catches a target with REAL intent, which makes its post
+   boosted-shaped) and run 3r in place of query 3. Each query run must return 0, and query 4 must
    return no rows. Any row is one the old code wrote in the window, and the new code cannot undo it by itself
    (`/boost` is 410 and the boost/unboost paths are gone): ship a follow-up migration that repeats the matching
-   steps of this file (every step is idempotent). A post (queries 1, 1b, 2): steps 1-2. A Drive folder (3, 3a):
+   steps of this file (every step is idempotent). A post (queries 1, 1b): steps 1-2. A Drive folder (3r, 3a):
    steps 3-4. A BOOSTED deal, a deal-bound partner account or an unrevoked mapping (4, 5, 6): steps 1 and 5-7, in
    that order, because step 1 keys on the deal still being BOOSTED. Never fix it with a hand write. The new code
    refuses every such row meanwhile (enqueue, reschedule, retry, the overdue sweep and the worker's publish claim
@@ -509,8 +516,8 @@ selected) are not closed out, and `migrate deploy` never reruns an applied migra
 
 **Boosted retirement pre-flight (read-only, before the deploy).** Expected production figures are from the
 2026-10-22 02:33 UTC read-only read; a figure marked "record" was not read, so write it down before the deploy.
-After the deploy, every query below must return 0 (1c is a record, query 4 returns no rows, and the post log
-query returns the step-1 total instead).
+After the deploy, every query below must return 0 (1c is a record, query 2 is skipped, 3r replaces 3, query 4
+returns no rows, and the post log query returns the step-1 total instead).
 
 ```sql
 -- STEP1 is step 1's own predicate, copied VERBATIM from the migration (the
@@ -525,13 +532,22 @@ WITH shaped AS (
             WHERE s."scheduledPostId" = p."id" AND s."status" = 'PUBLISHED') AS published,
     NOT EXISTS (SELECT 1 FROM "PostTarget" s
                 WHERE s."scheduledPostId" = p."id" AND s."status" <> 'PUBLISHED') AS all_published,
-    (EXISTS (SELECT 1 FROM "PostTarget" s
-             WHERE s."scheduledPostId" = p."id"
-               AND (s."status" = 'PUBLISHED' OR s."providerPostId" IS NOT NULL
-                 OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL))
-      OR EXISTS (SELECT 1 FROM "SwelloOperation" o
-                 WHERE o."scheduledPostId" = p."id"
-                   AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted'))) AS went_out
+    EXISTS (SELECT 1 FROM "PostTarget" s
+            WHERE s."scheduledPostId" = p."id"
+              AND (s."status" = 'PUBLISHED' OR s."providerPostId" IS NOT NULL
+                OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL)) AS went_out,
+    EXISTS (SELECT 1 FROM "SwelloOperation" o
+            WHERE o."scheduledPostId" = p."id"
+              AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted'
+                OR (o."action" IN ('SCHEDULE', 'PATCH')
+                  AND o."state" NOT IN ('REFUSED', 'CANCEL_CONFIRMED')
+                  AND (o."remoteStatus" IN ('scheduled', 'queued', 'assigned', 'in progress')
+                    OR (o."remoteStatus" IS NULL AND o."remoteScheduledFor" > now()))
+                  AND NOT EXISTS (SELECT 1 FROM "SwelloOperation" c
+                                  WHERE c."scheduledPostId" = o."scheduledPostId"
+                                    AND c."accountMappingId" = o."accountMappingId"
+                                    AND c."action" = 'CANCEL' AND c."state" = 'CANCEL_CONFIRMED'
+                                    AND c."createdAt" >= o."createdAt")))) AS at_swello
   FROM "ScheduledPost" p
   WHERE p."status" IN ('SCHEDULED', 'PENDING_APPROVAL', 'REJECTED', 'PUBLISHING')
     AND (p."premiumRail" = true
@@ -547,7 +563,7 @@ WITH shaped AS (
   SELECT "id",
     CASE WHEN NOT published THEN 'CANCELLED' WHEN all_published THEN 'PUBLISHED' ELSE 'PARTIALLY_PUBLISHED' END AS next
   FROM shaped
-  WHERE "status" <> 'PUBLISHING' OR NOT went_out
+  WHERE NOT at_swello AND ("status" <> 'PUBLISHING' OR NOT went_out)
 ), step1 AS (
   SELECT "id", next FROM moved
 )
@@ -570,14 +586,16 @@ GROUP BY p.status, s1.next;
 SELECT count(*) FROM "PostTarget" t
 WHERE t."scheduledPostId" IN (SELECT id FROM step1)
   AND t.status IN ('SCHEDULED', 'PENDING_APPROVAL', 'PUBLISHING', 'REJECTED');
--- 1c. Boosted-shaped PUBLISHING posts step 1 KEEPS, because something says they
---     went out (record; expect 0). Nothing finishes them any more: look each one up
---     at Swello by remotePostId and report it. Not part of the post-deploy re-check.
-SELECT p.id, p."publishTransport", p."premiumRail"
-FROM "ScheduledPost" p
-WHERE p.status = 'PUBLISHING'
-  AND (p."premiumRail" = true OR p."publishTransport" IN ('SWELLO', 'SWELLO_PENDING'))
-  AND p.id NOT IN (SELECT id FROM step1);
+-- 1c. Boosted-shaped open posts step 1 KEEPS (record; expect 0): any row AT SWELLO
+--     (a Swello operation saw it post, or Swello may still publish it), and a
+--     PUBLISHING row whose target published or carries a remote id (went_out).
+--     Built from step 1's own `shaped`, so it holds every row step 1 leaves alone,
+--     the target-only shapes included. Nothing finishes them any more: look each
+--     one up at Swello by remotePostId and report it. Not part of the post-deploy
+--     re-check.
+SELECT s.id, s.status, s.went_out, s.at_swello, p."publishTransport", p."premiumRail"
+FROM shaped s JOIN "ScheduledPost" p ON p.id = s.id
+WHERE s.id NOT IN (SELECT id FROM step1);
 -- 1d. Step-1 posts with work still out (expect 0). An open paid edit (planned or
 --     batch EditRequest AVAILABLE / CLAIMED): the runtime cancel refuses these
 --     (EDITOR_ACTIVE), so let the editor finish or settle the request first. A
@@ -612,6 +630,13 @@ WHERE c.fulfilment = 'BOOSTED' AND f."premiumRail" IS DISTINCT FROM false
 SELECT count(*) FROM "DriveWatchFolder"
 WHERE "premiumRail" IS NOT NULL OR "igFacebookCrosspost" IS NOT NULL OR "swelloUseAccountDefaults" IS NOT NULL
    OR "swelloTrialReel" IS NOT NULL OR "tiktokSoundUrl" IS NOT NULL;
+-- 3r. After the deploy only, IN PLACE OF query 3: Drive folders with REAL Swello
+--     intent (expect 0). The new code itself writes "swelloUseAccountDefaults" =
+--     false on every native TikTok save (lib/swello/drive-settings.ts), so query 3
+--     goes non-zero on ordinary use and is not a re-check.
+SELECT count(*) FROM "DriveWatchFolder"
+WHERE "premiumRail" IS NOT NULL OR "igFacebookCrosspost" IS NOT NULL OR "swelloUseAccountDefaults" = true
+   OR "swelloTrialReel" IS NOT NULL OR "tiktokSoundUrl" IS NOT NULL;
 -- 4. Accounts step 4 detaches (record), and the token-bearing ones it keeps bound.
 SELECT ("provider" = 'PARTNER' OR btrim("accessToken", E' \t\r\n') = '') AS detached, count(*)
 FROM "ConnectedAccount"
@@ -623,22 +648,33 @@ SELECT count(*) AS boosted, count(*) FILTER (WHERE "archivedAt" IS NULL) AS acti
 FROM "Campaign" WHERE fulfilment = 'BOOSTED';
 -- 6. Unrevoked Swello creator mappings. Expect 12.
 SELECT count(*) FROM "SwelloCreatorMapping" WHERE "revokedAt" IS NULL;
--- 7. Swello schedules still live at Swello. Step 1 cancels a SWELLO post LOCALLY:
---    there is no Swello call, so a schedule Swello accepted would still publish while
---    Ripple shows CANCELLED. Expect 0 (the 2026-10-22 read found the 2 future
---    schedules already cancelled at Swello). Any row: cancel it at Swello first, then
---    rerun this query.
---    A schedule operation counts as cancelled only when a CANCEL operation for the
---    same post reached CANCEL_CONFIRMED; confirm the rest at Swello by remotePostId.
-SELECT o."scheduledPostId", p.status, o.state, o."remotePostId", o."remoteScheduledFor"
+-- 7. Swello schedules still live at Swello. Step 1 leaves such a post as it is,
+--    and the runtime close-out refuses it (lib/swello/cancel-pending.ts, the same
+--    rule), so a schedule Swello accepted never hides under a local CANCELLED. But
+--    nothing cancels it at Swello either. Expect 0 (the 2026-10-22 read, on the
+--    narrower future-time-only rule, found the 2 future schedules already
+--    cancelled at Swello; record what this one finds). Any row: cancel it at
+--    Swello first, then rerun this query.
+--    LIVE is a non-terminal remote status ('scheduled', 'queued', 'assigned',
+--    'in progress') whatever remoteScheduledFor says, or a never-observed schedule
+--    still in the future. A terminal status ('posted', 'failed', 'cancelled') is
+--    not live, so once the old status sync (still running until the deploy)
+--    observes your Swello-side cancel, the row drops out. A schedule counts as
+--    cancelled by Ripple only when a CANCEL for the SAME account mapping, made
+--    after it, reached CANCEL_CONFIRMED: operations are per account, so one
+--    account's cancel never hides another's live schedule.
+SELECT o."scheduledPostId", p.status, o."accountMappingId", o.state, o."remoteStatus", o."remotePostId", o."remoteScheduledFor"
 FROM "SwelloOperation" o JOIN "ScheduledPost" p ON p.id = o."scheduledPostId"
 WHERE o.action IN ('SCHEDULE', 'PATCH')
-  AND o."remoteScheduledFor" > now()
   AND o."remotePostedAt" IS NULL
   AND o.state NOT IN ('REFUSED', 'CANCEL_CONFIRMED')
+  AND (o."remoteStatus" IN ('scheduled', 'queued', 'assigned', 'in progress')
+    OR (o."remoteStatus" IS NULL AND o."remoteScheduledFor" > now()))
   AND NOT EXISTS (SELECT 1 FROM "SwelloOperation" c
-                  WHERE c."scheduledPostId" = o."scheduledPostId" AND c.action = 'CANCEL'
-                    AND c.state = 'CANCEL_CONFIRMED');
+                  WHERE c."scheduledPostId" = o."scheduledPostId"
+                    AND c."accountMappingId" = o."accountMappingId"
+                    AND c.action = 'CANCEL' AND c.state = 'CANCEL_CONFIRMED'
+                    AND c."createdAt" >= o."createdAt");
 -- After the deploy only: the post log rows step 1 wrote (expect the step-1 total).
 SELECT count(*) FROM "PostLog" WHERE message = 'Boosted posting has ended';
 ```
@@ -1512,8 +1548,11 @@ in ONE change, on Vercel production AND on every Railway service that runs `hous
    for each subscription left alone (Lite, legacy, unknown, multi-item, a subscription schedule). An `ABORTED`
    line means a restored id is wrong: fix the var, do not enable. A `NEEDS MANUAL` line (and the
    `STRIPE_PRICE_RESTORE_NEEDS_MANUAL` alert; the route body counts them as `needsManual`) is a subscription on a
-   RETIRED price that has a subscription schedule: the job never touches it, on any run. Change the schedule's
-   next phase to the restored price of the same tier and interval in the Stripe Dashboard, with no proration.
+   RETIRED price that the job never touches, on any run. The line names one of two causes, and each has its own
+   fix in the Stripe Dashboard, always to the restored price of the same tier and interval, with no proration:
+   - `has a subscription schedule`: the schedule owns the next phase's price. Change the schedule's next phase.
+   - `has N items`: the subscription carries the retired price beside other items, a shape the job does not swap.
+     Change only the retired item's price on the subscription, and leave the other items as they are.
 3. Check the list against the expected set (5 x Pro $149/mo, 1 x Max $3,108/yr as of 2026-10-22).
 4. Set `SUBSCRIPTION_PRICE_RESTORE_ENABLED=true`. The next tick swaps each one with
    `proration_behavior: "none"`: no refund, no credit, the new price from the next renewal. A rerun is a no-op.

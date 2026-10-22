@@ -83,14 +83,40 @@ describe("boosted_retirement_data — shape", () => {
 describe("(a) close out unsent boosted-shaped posts", () => {
   const opens = inList(CANCEL.sql, 'WHERE p."status"');
   // SPEC CHANGE (review F3): REJECTED is resubmittable, so it is open too.
-  it("moves SCHEDULED, PENDING_APPROVAL and REJECTED outright, PUBLISHING conditionally, and no settled status", () => {
+  // SPEC CHANGE (review F1, 2026-10-22): the Swello evidence now holds back
+  // EVERY open status, not only PUBLISHING. A SCHEDULED Swello post whose
+  // operation saw it post was being marked CANCELLED.
+  it("moves SCHEDULED, PENDING_APPROVAL and REJECTED unless Swello has it, PUBLISHING conditionally, and no settled status", () => {
     expect(POST_STATUSES.filter((s) => opens.includes(s))).toEqual(["PENDING_APPROVAL", "SCHEDULED", "PUBLISHING", "REJECTED"]);
-    expect(CANCEL.sql).toContain(`FROM shaped WHERE "status" <> 'PUBLISHING' OR NOT went_out`);
+    expect(CANCEL.sql).toContain(`FROM shaped WHERE NOT at_swello AND ("status" <> 'PUBLISHING' OR NOT went_out)`);
   });
 
-  it("moves a PUBLISHING row only when nothing says it went out", () => {
-    expect(CANCEL.sql).toContain(`(EXISTS (SELECT 1 FROM "PostTarget" s WHERE s."scheduledPostId" = p."id" AND (s."status" = 'PUBLISHED' OR s."providerPostId" IS NOT NULL OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL))`);
-    expect(CANCEL.sql).toContain(`OR EXISTS (SELECT 1 FROM "SwelloOperation" o WHERE o."scheduledPostId" = p."id" AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted'))) AS went_out`);
+  it("moves a PUBLISHING row only when no target says it went out", () => {
+    expect(CANCEL.sql).toContain(`EXISTS (SELECT 1 FROM "PostTarget" s WHERE s."scheduledPostId" = p."id" AND (s."status" = 'PUBLISHED' OR s."providerPostId" IS NOT NULL OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL)) AS went_out`);
+  });
+
+  // Review F1, F2 and F4: posted, or a schedule Swello may still publish. A
+  // non-terminal remote status is live whatever remoteScheduledFor says, and a
+  // CANCEL only clears the SAME account mapping's schedule, made before it.
+  it("holds back any open post AT SWELLO: posted, or a live schedule with no later confirmed CANCEL for its own account", () => {
+    expect(CANCEL.sql).toContain(`EXISTS (SELECT 1 FROM "SwelloOperation" o WHERE o."scheduledPostId" = p."id" AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted' OR (`);
+    expect(CANCEL.sql).toContain(`o."action" IN ('SCHEDULE', 'PATCH') AND o."state" NOT IN ('REFUSED', 'CANCEL_CONFIRMED')`);
+    expect(CANCEL.sql).toContain(`AND (o."remoteStatus" IN ('scheduled', 'queued', 'assigned', 'in progress') OR (o."remoteStatus" IS NULL AND o."remoteScheduledFor" > now()))`);
+    expect(CANCEL.sql).toContain(`AND NOT EXISTS (SELECT 1 FROM "SwelloOperation" c WHERE c."scheduledPostId" = o."scheduledPostId" AND c."accountMappingId" = o."accountMappingId" AND c."action" = 'CANCEL' AND c."state" = 'CANCEL_CONFIRMED' AND c."createdAt" >= o."createdAt")))) AS at_swello`);
+  });
+
+  it("the runbook's query 7 uses the same live rule, paired per account mapping", () => {
+    const norm = (t: string) => t.replace(/\s+/g, " ");
+    const runbook = norm(readFileSync(join(process.cwd(), "docs/V2-DEPLOY-RUNBOOK.md"), "utf8"));
+    const q7 = runbook.slice(runbook.indexOf("-- 7. Swello schedules still live at Swello."), runbook.indexOf("-- After the deploy only: the post log rows"));
+    expect(q7).toContain(`AND (o."remoteStatus" IN ('scheduled', 'queued', 'assigned', 'in progress') OR (o."remoteStatus" IS NULL AND o."remoteScheduledFor" > now()))`);
+    expect(q7).toContain(`AND c."accountMappingId" = o."accountMappingId" AND c.action = 'CANCEL' AND c.state = 'CANCEL_CONFIRMED' AND c."createdAt" >= o."createdAt"`);
+  });
+
+  // Review F6: 1c is built from step 1's own `shaped`, so a target-only row it keeps is listed too.
+  it("the runbook's query 1c lists every shaped row step 1 keeps", () => {
+    const runbook = readFileSync(join(process.cwd(), "docs/V2-DEPLOY-RUNBOOK.md"), "utf8").replace(/\s+/g, " ");
+    expect(runbook).toContain(`FROM shaped s JOIN "ScheduledPost" p ON p.id = s.id WHERE s.id NOT IN (SELECT id FROM step1);`);
   });
 
   // SPEC CHANGE (close-out concern a, 2026-10-22): a post with a PUBLISHED

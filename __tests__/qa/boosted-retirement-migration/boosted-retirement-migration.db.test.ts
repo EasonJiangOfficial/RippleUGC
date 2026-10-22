@@ -48,16 +48,21 @@ const T = {
     id("p-sched-past"), id("p-sched-future"), id("p-held"), id("p-published"), id("p-failed"), id("p-cancelled"), id("p-normal"),
     id("p-intent"), id("p-partner"), id("p-blank-boosted"), id("p-deauth"), id("p-rejected"), id("p-pub-none"), id("p-pub-target"), id("p-pub-op"),
     id("p-mixed"), id("p-allpub"),
+    id("p-sched-posted"), id("p-pub-live"), id("p-multi"), id("p-swello-cancelled"),
   ],
   PostTarget: [
     id("t-sched-past"), id("t-held"), id("t-published"), id("t-failed"), id("t-cancelled"), id("t-normal"),
     id("t-intent"), id("t-partner"), id("t-blank-boosted"), id("t-deauth"), id("t-rejected"), id("t-pub-none"), id("t-pub-target"), id("t-pub-op"),
     id("t-mixed-pub"), id("t-mixed-unsent"), id("t-allpub"),
+    id("t-sched-posted"), id("t-pub-live"), id("t-multi-a"), id("t-multi-b"), id("t-swello-cancelled"),
   ],
   DriveWatchFolder: [id("f-boosted"), id("f-archived-chose-normal"), id("f-normal")],
   SwelloCreatorMapping: [id("m-boosted"), id("m-normal"), id("m-archived")],
-  SwelloAccountMapping: [id("am-boosted")],
-  SwelloOperation: [id("op-posted")],
+  SwelloAccountMapping: [id("am-boosted"), id("am-boosted-2")],
+  SwelloOperation: [
+    id("op-posted"), id("op-sched-posted"), id("op-pub-live"),
+    id("op-multi-a"), id("op-multi-a-cancel"), id("op-multi-b"), id("op-cancelled"), id("op-cancelled-cancel"),
+  ],
   CreditAccount: [id("credits")],
   CreditLedgerEntry: [id("ledger")],
 };
@@ -67,6 +72,8 @@ const CLOSED = [
   id("p-intent"), id("p-partner"), id("p-blank-boosted"),
   // Review finding F3: a resubmittable REJECTED row, and a PUBLISHING row with no sign it went out.
   id("p-rejected"), id("p-pub-none"),
+  // Review F4 (2026-10-22): a future schedule whose OWN account's CANCEL was confirmed after it.
+  id("p-swello-cancelled"),
 ];
 // Close-out concern a (2026-10-22): an open boosted post that already published
 // a target is never marked CANCELLED. It settles like derivePublishStatus.
@@ -75,8 +82,15 @@ const SETTLED: Record<string, { status: string; creativePhase: string }> = {
   [id("p-allpub")]: { status: "PUBLISHED", creativePhase: "POSTED" },
 };
 const UNTOUCHED: Partial<Record<keyof typeof T, string[]>> = {
-  ScheduledPost: [id("p-published"), id("p-failed"), id("p-cancelled"), id("p-deauth"), id("p-pub-target"), id("p-pub-op")],
-  PostTarget: [id("t-published"), id("t-failed"), id("t-cancelled"), id("t-deauth"), id("t-pub-target"), id("t-pub-op"), id("t-mixed-pub"), id("t-allpub")],
+  ScheduledPost: [
+    id("p-published"), id("p-failed"), id("p-cancelled"), id("p-deauth"), id("p-pub-target"), id("p-pub-op"),
+    // Review F1, F2, F4 (2026-10-22): open posts Swello posted or may still publish.
+    id("p-sched-posted"), id("p-pub-live"), id("p-multi"),
+  ],
+  PostTarget: [
+    id("t-published"), id("t-failed"), id("t-cancelled"), id("t-deauth"), id("t-pub-target"), id("t-pub-op"), id("t-mixed-pub"), id("t-allpub"),
+    id("t-sched-posted"), id("t-pub-live"), id("t-multi-a"), id("t-multi-b"),
+  ],
   ConnectedAccount: [id("acc-own"), id("acc-normal-partner"), id("acc-normal-own"), id("acc-normal-deauth")],
   DriveWatchFolder: [id("f-normal")],
   SwelloCreatorMapping: [id("m-archived")],
@@ -146,6 +160,15 @@ async function seed() {
     post("p-mixed", "boosted", "SCHEDULED", past, { premiumRail: true, publishJobId: `${R}-job-mixed`, creativePhase: "FILMING" }),
     // Every target published but the post never settled.
     post("p-allpub", "boosted", "PENDING_APPROVAL", past, { publishTransport: "SWELLO", creativePhase: "EDITING" }),
+    // F1: SCHEDULED, but its Swello operation saw it post (the status sync that
+    // would have settled it is gone). It must never read CANCELLED.
+    post("p-sched-posted", "boosted", "SCHEDULED", past, { premiumRail: true, publishTransport: "SWELLO" }),
+    // F2: PUBLISHING, Swello still "in progress" two hours after its slot.
+    post("p-pub-live", "boosted", "PUBLISHING", past, { premiumRail: true, publishTransport: "SWELLO" }),
+    // F4: two accounts; account A's schedule was cancelled, account B's is still live.
+    post("p-multi", "boosted", "SCHEDULED", future, { premiumRail: true, publishTransport: "SWELLO" }),
+    // F4 control: the one account's live schedule has a later confirmed CANCEL.
+    post("p-swello-cancelled", "boosted", "SCHEDULED", future, { premiumRail: true, publishTransport: "SWELLO" }),
   ] });
   const intent = { igFacebookCrosspost: false, swelloUseAccountDefaults: true, swelloTrialReel: true, tiktokSoundUrl: "https://sound.example.invalid/1" };
   /** The columns (b) clears that do NOT make the normal rail refuse a post. */
@@ -170,6 +193,12 @@ async function seed() {
     target("t-mixed-pub", "p-mixed", "acc-own", "PUBLISHED", { platformPostId: "remote-3", publishedAt: past }),
     target("t-mixed-unsent", "p-mixed", "acc-partner", "SCHEDULED"),
     target("t-allpub", "p-allpub", "acc-own", "PUBLISHED", { platformPostId: "remote-4", publishedAt: past }),
+    // Own token accounts: what holds these back is the Swello journal alone.
+    target("t-sched-posted", "p-sched-posted", "acc-own", "SCHEDULED"),
+    target("t-pub-live", "p-pub-live", "acc-own", "PUBLISHING"),
+    target("t-multi-a", "p-multi", "acc-own", "SCHEDULED"),
+    target("t-multi-b", "p-multi", "acc-normal-own", "SCHEDULED"),
+    target("t-swello-cancelled", "p-swello-cancelled", "acc-partner", "SCHEDULED"),
   ] });
   await db.driveWatchFolder.createMany({ data: [
     { id: id("f-boosted"), userId: u, campaignId: id("boosted"), folderId: `${R}-fb`, folderName: "Boosted", premiumRail: true, igFacebookCrosspost: true, swelloUseAccountDefaults: true, swelloTrialReel: false, tiktokSoundUrl: "https://sound.example.invalid/2", igTrialReelType: "SHARE", postToAccountIds: [id("acc-own"), id("acc-partner")] },
@@ -188,11 +217,27 @@ async function seed() {
   await db.swelloAccountMapping.create({ data: {
     id: id("am-boosted"), remoteAccountId: 9_200_001, creatorMappingId: id("m-boosted"), platform: "INSTAGRAM", schedulable: true, observedAt: past,
   } });
-  await db.swelloOperation.create({ data: {
-    id: id("op-posted"), scheduledPostId: id("p-pub-op"), accountMappingId: id("am-boosted"), action: "SCHEDULE", revision: 1,
-    requestHash: "h", requestBody: {}, clientReference: `${R}-ref`, idempotencyKey: `${R}-idem`, remoteAccountId: 9_200_001,
-    state: "RECEIPT_CONFIRMED", remoteStatus: "posted", remotePostedAt: past,
+  await db.swelloAccountMapping.create({ data: {
+    id: id("am-boosted-2"), remoteAccountId: 9_200_002, creatorMappingId: id("m-boosted"), platform: "INSTAGRAM", schedulable: true, observedAt: past,
   } });
+  const op = (name: string, postName: string, mapping: string, action: string, data: Record<string, unknown>) => ({
+    id: id(name), scheduledPostId: id(postName), accountMappingId: id(mapping), action, revision: 1,
+    requestHash: "h", requestBody: {}, clientReference: `${R}-ref-${name}`, idempotencyKey: `${R}-idem-${name}`,
+    remoteAccountId: mapping === "am-boosted" ? 9_200_001 : 9_200_002, ...data,
+  });
+  const earlier = new Date(now - 2 * H);
+  const later = new Date(now - H);
+  // createMany keeps the explicit createdAt, so "CANCEL made after the schedule" is exact.
+  await db.swelloOperation.createMany({ data: [
+    op("op-posted", "p-pub-op", "am-boosted", "SCHEDULE", { state: "RECEIPT_CONFIRMED", remoteStatus: "posted", remotePostedAt: past }),
+    op("op-sched-posted", "p-sched-posted", "am-boosted", "SCHEDULE", { state: "RECEIPT_CONFIRMED", remoteStatus: "posted", remotePostedAt: new Date(now - 3 * H) }),
+    op("op-pub-live", "p-pub-live", "am-boosted", "SCHEDULE", { state: "RECEIPT_CONFIRMED", remoteStatus: "in progress", remoteScheduledFor: new Date(now - 2 * H) }),
+    op("op-multi-a", "p-multi", "am-boosted", "SCHEDULE", { state: "RECEIPT_CONFIRMED", remoteStatus: "scheduled", remoteScheduledFor: future, createdAt: earlier }),
+    op("op-multi-a-cancel", "p-multi", "am-boosted", "CANCEL", { state: "CANCEL_CONFIRMED", createdAt: later }),
+    op("op-multi-b", "p-multi", "am-boosted-2", "SCHEDULE", { state: "RECEIPT_CONFIRMED", remoteStatus: "scheduled", remoteScheduledFor: future, createdAt: earlier }),
+    op("op-cancelled", "p-swello-cancelled", "am-boosted", "SCHEDULE", { state: "RECEIPT_CONFIRMED", remoteScheduledFor: future, createdAt: earlier }),
+    op("op-cancelled-cancel", "p-swello-cancelled", "am-boosted", "CANCEL", { state: "CANCEL_CONFIRMED", createdAt: later }),
+  ] });
   await db.creditAccount.create({ data: { id: id("credits"), userId: u, balanceCredits: 40, planBalanceCredits: 40 } });
   await db.creditLedgerEntry.create({ data: {
     id: id("ledger"), creditAccountId: id("credits"), userId: u, type: "DEBIT", amountCredits: -60, balanceAfterCredits: 40,
@@ -229,6 +274,10 @@ describe("boosted_retirement_data on Postgres", () => {
     expect(byId[id("p-deauth")].status).toBe("SCHEDULED");
     expect(byId[id("p-pub-target")].status).toBe("PUBLISHING");
     expect(byId[id("p-pub-op")].status).toBe("PUBLISHING");
+    // Review F1, F2, F4: Swello posted it, or may still publish it.
+    expect(byId[id("p-sched-posted")].status).toBe("SCHEDULED");
+    expect(byId[id("p-pub-live")].status).toBe("PUBLISHING");
+    expect(byId[id("p-multi")].status).toBe("SCHEDULED");
 
     const logs = await db.postLog.findMany({ where: { scheduledPostId: { in: T.ScheduledPost } }, select: { scheduledPostId: true, level: true, message: true } });
     expect(logs.map((l) => l.scheduledPostId).sort()).toEqual([...CLOSED, ...Object.keys(SETTLED)].sort());
@@ -248,7 +297,7 @@ describe("boosted_retirement_data on Postgres", () => {
   });
 
   it("cancels the unsent targets of those posts and keeps their intent as history", async () => {
-    const closedTargets = [id("t-sched-past"), id("t-held"), id("t-intent"), id("t-partner"), id("t-blank-boosted"), id("t-rejected"), id("t-pub-none")];
+    const closedTargets = [id("t-sched-past"), id("t-held"), id("t-intent"), id("t-partner"), id("t-blank-boosted"), id("t-rejected"), id("t-pub-none"), id("t-swello-cancelled")];
     const t = await db.postTarget.findMany({ where: { id: { in: closedTargets } }, select: { id: true, status: true, swelloUseAccountDefaults: true, igFacebookCrosspost: true } });
     expect(t).toHaveLength(closedTargets.length);
     for (const x of t) expect(x.status, x.id).toBe("CANCELLED");

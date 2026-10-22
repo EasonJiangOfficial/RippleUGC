@@ -17,22 +17,33 @@ const CANCELLABLE = new Set(["SCHEDULED", "PENDING_APPROVAL", "FAILED", "REJECTE
  * release to legacy transport: the row keeps SWELLO_PENDING, so nothing can
  * ever send it to the creator's own accounts.
  *
- * ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). Two consequences here:
+ * ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). Three consequences here:
  *  · No refund (owner: "Editing only, no refund").
  *  · A Swello operation journal no longer blocks the close-out by itself.
  *    Swello is gone and no sweep reads the journal, so the row could
  *    otherwise never leave the planner. Closing it locally sends nothing.
- *  · EXCEPT a schedule Swello may still publish: a SCHEDULE or PATCH that
- *    is still in the future, not posted, not refused, with no confirmed
- *    CANCEL. There is no remote cancel any more, so a local CANCELLED would
- *    hide a post that still goes out. Same rule as runbook §1 query 7. */
-const LIVE_SWELLO_SCHEDULE_WHERE = (scheduledPostId: string, now: Date) => ({
+ *  · EXCEPT a schedule Swello may still publish. There is no remote cancel
+ *    any more, so a local CANCELLED would hide a post that still goes out.
+ *    Same rule as the retirement migration's AT SWELLO and runbook §1 query 7:
+ *    a SCHEDULE or PATCH, not posted, not refused, whose remote status is
+ *    non-terminal (whatever remoteScheduledFor says, review F2), or that was
+ *    never observed and is still in the future. A confirmed CANCEL clears only
+ *    the schedule of its OWN account mapping made before it (review F4):
+ *    operations are per account, so one account's cancel never hides another's. */
+const LIVE_REMOTE_STATUSES = ["scheduled", "queued", "assigned", "in progress"];
+const liveSwelloScheduleWhere = (scheduledPostId: string, now: Date) => ({
   scheduledPostId,
   action: { in: ["SCHEDULE", "PATCH"] },
-  remoteScheduledFor: { gt: now },
   remotePostedAt: null,
   state: { notIn: ["REFUSED", "CANCEL_CONFIRMED"] },
+  OR: [{ remoteStatus: { in: LIVE_REMOTE_STATUSES } }, { remoteStatus: null, remoteScheduledFor: { gt: now } }],
 }) satisfies Prisma.SwelloOperationWhereInput;
+async function hasLiveSwelloSchedule(tx: Prisma.TransactionClient, scheduledPostId: string): Promise<boolean> {
+  const live = await tx.swelloOperation.findMany({ where: liveSwelloScheduleWhere(scheduledPostId, new Date()), select: { accountMappingId: true, createdAt: true } });
+  if (!live.length) return false;
+  const cancels = await tx.swelloOperation.findMany({ where: { scheduledPostId, action: "CANCEL", state: "CANCEL_CONFIRMED" }, select: { accountMappingId: true, createdAt: true } });
+  return live.some(op => !cancels.some(c => c.accountMappingId === op.accountMappingId && c.createdAt >= op.createdAt));
+}
 export async function cancelPendingSwelloPost(input: { userId: string; scheduledPostId: string; emptyOnly?: boolean }): Promise<CancelPendingSwelloResult> {
   return prisma.$transaction(async tx => {
     const initial = await tx.scheduledPost.findUnique({ where: { id: input.scheduledPostId }, select: { userId: true, campaignId: true } });
@@ -48,10 +59,7 @@ export async function cancelPendingSwelloPost(input: { userId: string; scheduled
     if (input.emptyOnly && (post.videoId || await tx.postEditAsset.count({ where: { scheduledPostId: post.id } }) > 0)) {
       return { status: "BLOCKED", reason: "HAS_FOOTAGE" };
     }
-    if (
-      await tx.swelloOperation.count({ where: LIVE_SWELLO_SCHEDULE_WHERE(post.id, new Date()) }) &&
-      !(await tx.swelloOperation.count({ where: { scheduledPostId: post.id, action: "CANCEL", state: "CANCEL_CONFIRMED" } }))
-    ) return { status: "BLOCKED", reason: "OPERATIONS_EXIST" };
+    if (await hasLiveSwelloSchedule(tx, post.id)) return { status: "BLOCKED", reason: "OPERATIONS_EXIST" };
     if (post.status === "CANCELLED") return { status: "CANCELLED", duplicate: true, refundedCredits: 0 };
     if (!CANCELLABLE.has(post.status)) return { status: "BLOCKED", reason: "STATE_CHANGED" };
     await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;

@@ -325,4 +325,22 @@ describe("boosted posting has ended — a held boosted-rail post is not released
     expect(row.publishTransport).toBeNull();
     for (const fn of [chargeMock, selectSwello, queueAdd, sheetWrite]) expect(fn).not.toHaveBeenCalled();
   });
+  // Review F8 (2026-10-22): the refusal keyed on `videoId && premiumRail`, so a
+  // held post whose only Boosted mark is a target's explicit Swello intent went
+  // through the bare claim and got a publish job onto the normal rail.
+  it.each([
+    ["swelloUseAccountDefaults true", { swelloUseAccountDefaults: true, igFacebookCrosspost: null }],
+    ["igFacebookCrosspost false", { swelloUseAccountDefaults: null, igFacebookCrosspost: false }],
+  ])("refuses an intent-only held post too (%s), and enqueues nothing", async (_label, intent) => {
+    configureSheet();
+    store.users.set(CREATOR, PAID);
+    seedHeldPost("post-intent", { premiumRail: false, targets: [{ ...intent, connectedAccount: { platform: "INSTAGRAM" } }] });
+
+    expect(await handleApprovalDecision("post-intent", null, "APPROVED", "brand-1", "Acme")).toEqual({ success: false, error: "Boosted posting has ended" });
+
+    const row = store.posts.get("post-intent");
+    expect(row.status).toBe("PENDING_APPROVAL");
+    expect(row.publishJobId).toBeNull();
+    for (const fn of [chargeMock, selectSwello, queueAdd, sheetWrite]) expect(fn).not.toHaveBeenCalled();
+  });
 });

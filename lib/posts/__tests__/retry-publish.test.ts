@@ -236,7 +236,7 @@ vi.mock("@/lib/prisma", () => {
   return { prisma };
 });
 
-import { retryPublishTarget } from "@/lib/posts/retry-publish";
+import { retryPublishTarget, CANCELLED_RETRY_COPY, TRANSPORT_OWNED_RETRY_COPY } from "@/lib/posts/retry-publish";
 import {
   MAX_CAP_AUTO_RETRIES,
   CAP_RETRY_BASE_DELAY_MS,
@@ -432,6 +432,29 @@ describe("retryPublishTarget — result mapping", () => {
     const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
     expect(r).toMatchObject({ ok: false, status: 409 });
     if (!r.ok) expect(r.error).toMatch(/Boosted posting has ended/);
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+    expect(store.target.status).toBe("FAILED");
+  });
+
+  // Review F5 (2026-10-22): the retirement migration cancels the target-only
+  // boosted shapes (premiumRail false) and leaves their FAILED targets FAILED
+  // with autoRetryAt set. "Post again", the retry link and the sweep all land
+  // here, so a cancelled post must be refused here.
+  it("409 — a CANCELLED post is never republished, whichever path asked", async () => {
+    store.post = { ...store.post, status: "CANCELLED", premiumRail: false, publishTransport: null };
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toEqual({ ok: false, status: 409, error: CANCELLED_RETRY_COPY });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+    expect(store.target.status).toBe("FAILED");
+  });
+
+  it.each([
+    ["swelloUseAccountDefaults true", { swelloUseAccountDefaults: true }],
+    ["igFacebookCrosspost false", { igFacebookCrosspost: false }],
+  ])("409 — a FAILED target with explicit Swello intent (%s) is never replayed on the normal rail", async (_label, intent) => {
+    store.target = makeTarget(intent);
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toEqual({ ok: false, status: 409, error: TRANSPORT_OWNED_RETRY_COPY });
     expect(mockPublishForAccount).not.toHaveBeenCalled();
     expect(store.target.status).toBe("FAILED");
   });
