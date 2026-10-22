@@ -205,6 +205,28 @@ export function BillingView({
               </li>
             ))}
           </ul>
+          {/* Lite keeps its own limits, and one is higher than Pro's, so the
+              cut is said here, above the buttons, not discovered after. */}
+          {offer.losses.length > 0 && (
+            <div
+              data-testid="billing-upgrade-losses"
+              className="mt-4 border-t border-themed pt-4"
+            >
+              <h3 className="text-body-sm font-medium text-themed">
+                What goes down on {offer.tierLabel}
+              </h3>
+              <ul className="mt-2 space-y-1.5 text-body-sm text-themed">
+                {offer.losses.map((line) => (
+                  <li key={line} className="flex gap-2">
+                    <span aria-hidden className="text-[var(--color-warning)]">
+                      &middot;
+                    </span>
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       )}
 

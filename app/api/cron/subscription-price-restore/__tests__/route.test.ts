@@ -25,6 +25,9 @@ vi.mock("@/lib/stripe", async (importOriginal) => ({
   }),
 }));
 
+const alerts = vi.hoisted(() => ({ record: vi.fn(async (..._a: unknown[]) => {}) }));
+vi.mock("@/lib/alerts/record", () => ({ recordAlert: (...a: unknown[]) => alerts.record(...a) }));
+
 import { GET } from "../route";
 
 const secret = "synthetic-cron-secret-for-tests-only";
@@ -98,6 +101,38 @@ it("authorized with SUBSCRIPTION_PRICE_RESTORE_ENABLED unset is a dry run: it co
   expect(stripe.update).not.toHaveBeenCalled();
   // Counts only: no customer id leaves through the body.
   expect(JSON.stringify(body)).not.toContain("cus_1");
+});
+
+it("a retired-price subscription the job can never move is counted apart and alerted (review m4)", async () => {
+  stripe.list.mockImplementation(async ({ status }: { status: string }) => ({
+    data:
+      status === "active"
+        ? [{
+            id: "sub_sched", customer: "cus_9", status: "active", schedule: "sub_sched_1",
+            items: { data: [{ id: "si_9", price: { id: "price_v2_pro_149", unit_amount: 14900, recurring: { interval: "month" } } }] },
+          }]
+        : [],
+    has_more: false,
+  }));
+  vi.spyOn(console, "error").mockImplementation(() => {});
+
+  const response = await GET(request(`Bearer ${secret}`));
+  const body = await response.json();
+
+  expect(response.status).toBe(200);
+  expect(body).toMatchObject({ toSwap: 0, skipped: 1, needsManual: 1 });
+  expect(alerts.record).toHaveBeenCalledTimes(1);
+  expect(alerts.record.mock.calls[0][0]).toMatchObject({
+    severity: "WARN",
+    code: "STRIPE_PRICE_RESTORE_NEEDS_MANUAL",
+    context: { subscriptions: [{ subscriptionId: "sub_sched", reason: "has a subscription schedule" }] },
+  });
+  expect(JSON.stringify(body)).not.toContain("cus_9");
+});
+
+it("no stuck subscription, no alert", async () => {
+  await GET(request(`Bearer ${secret}`));
+  expect(alerts.record).not.toHaveBeenCalled();
 });
 
 it("authorized and enabled applies the swap", async () => {

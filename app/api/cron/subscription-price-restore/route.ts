@@ -11,6 +11,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorizedCronObserver } from "@/lib/auth/cron-observer";
 import { runSubscriptionPriceRestore } from "@/lib/stripe/subscription-price-restore";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,6 +25,18 @@ export async function GET(request: NextRequest) {
   }
   try {
     const r = await runSubscriptionPriceRestore();
+    // Retired-price subscriptions this job will NEVER move (a schedule, or
+    // several items): every run would skip them quietly, so a person is told.
+    // Ids only, no customer data. recordAlert dedupes the daily repeat.
+    if (r.needsManual.length > 0) {
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.CRON_SUBSCRIPTION_PRICE_RESTORE,
+        code: ALERT_CODES.STRIPE_PRICE_RESTORE_NEEDS_MANUAL,
+        message: `${r.needsManual.length} subscription(s) on a retired V2 price cannot be moved by the restore job. Move each one by hand in Stripe (runbook §4).`,
+        context: { subscriptions: r.needsManual },
+      });
+    }
     const body = {
       status: r.aborted ? "aborted" : r.failed > 0 ? "partial" : "completed",
       mode: r.mode,
@@ -32,6 +46,7 @@ export async function GET(request: NextRequest) {
       swapped: r.swapped,
       failed: r.failed,
       skipped: r.skipped.length,
+      needsManual: r.needsManual.length,
     };
     return NextResponse.json(body, { status: r.aborted || r.failed > 0 ? 503 : 200, headers });
   } catch (err) {

@@ -179,14 +179,12 @@ export async function grantCycleCreditsInTx(
   // Derived from the owner's table unless an operator overrode it. Non-null here
   // because isCreditMeteredPlan already narrowed the plan.
   //
-  // ⚠️ NOT NECESSARILY A WHOLE NUMBER SINCE RATE TABLE V3 (2026-08-12). The
-  // trial grant now sums a per-platform PREMIUM_POST subsidy (0.5/platform)
-  // with a whole-number EDIT subsidy, so TRIAL_GRANT_CREDITS is genuinely
-  // fractional (22.5) — a half-credit multiple, not an integer. The monthly
-  // cycle allotments (PRO/MAX) remain whole because MONTHLY_CREDIT_ALLOTMENT
-  // is not derived from PREMIUM_POST at all, but this guard must accept
-  // BOTH: it validates the AMOUNT, not a stricter "whole credits only" rule
-  // this table no longer promises.
+  // ⚠️ A HALF-CREDIT MULTIPLE, NOT NECESSARILY A WHOLE NUMBER. Rate table V3
+  // (2026-08-12) priced some actions in half credits, so an operator override
+  // or a past grant can be fractional. Today's derived grants are whole: the
+  // trial is five EDITs (credits are "Editing only" since 2026-10-21) and the
+  // PRO/MAX allotments are whole. This guard validates the AMOUNT, not a
+  // stricter "whole credits only" rule the table never promised.
   const credits = input.credits ?? monthlyCreditAllotment(input.plan)!;
   if (!isHalfCreditMultiple(credits) || credits <= 0) {
     throw new InvalidCreditEntryError(

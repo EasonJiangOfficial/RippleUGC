@@ -54,6 +54,7 @@ import {
   effectivePlan,
   effectiveCreatorPlan,
   EFFECTIVE_PLAN_SELECT,
+  needsDealReconcile,
   PLAN_LIMITS,
   type EffectivePlanUser,
   type Plan,
@@ -351,13 +352,15 @@ export async function getReconcileStatus(
     };
   }
 
-  const mustArchive = Math.max(0, activeCount - campaignLimit);
+  // ⛔ PRO / MAX keep every existing deal (owner 2026-10-21): the same
+  // predicate the ReconcileGate reads through getPlanStatus.
+  const needsReconcile = needsDealReconcile(plan, activeCount, campaignLimit);
   return {
-    needsReconcile: mustArchive > 0,
+    needsReconcile,
     plan,
     campaignLimit,
     activeCount,
-    mustArchive,
+    mustArchive: needsReconcile ? activeCount - campaignLimit : 0,
   };
 }
 
@@ -404,7 +407,7 @@ export async function reconcileDowngrade(
 ): Promise<ReconcileResult> {
   const resolved = await resolvePlanLimit(userId, db);
   if (!resolved) return { ok: false, error: "User not found" };
-  const { campaignLimit } = resolved;
+  const { plan, campaignLimit } = resolved;
 
   // Dedup defensively — a client could send the same id twice.
   const uniqueKeep = Array.from(new Set(keepIds));
@@ -423,7 +426,8 @@ export async function reconcileDowngrade(
   // GATE: only over-cap users may reconcile. ADMIN/unlimited and any user
   // at/under the cap have no downgrade to resolve — reject without archiving so
   // a signed-in user can't archive (+ DOWNGRADE-stamp) their campaigns at will.
-  if (campaignLimit === Infinity || activeCount <= campaignLimit) {
+  // PRO / MAX over the cap keep their deals too (needsDealReconcile).
+  if (!needsDealReconcile(plan, activeCount, campaignLimit)) {
     return {
       ok: false,
       error:

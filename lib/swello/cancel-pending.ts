@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { hasOpenPaidEditRequest, isOutAtEditor, EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
 import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
@@ -18,9 +19,20 @@ const CANCELLABLE = new Set(["SCHEDULED", "PENDING_APPROVAL", "FAILED", "REJECTE
  *
  * ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). Two consequences here:
  *  · No refund (owner: "Editing only, no refund").
- *  · A Swello operation journal no longer blocks the close-out. Swello is
- *    gone and no sweep reads the journal, so the row could otherwise never
- *    leave the planner. Closing it locally sends nothing anywhere. */
+ *  · A Swello operation journal no longer blocks the close-out by itself.
+ *    Swello is gone and no sweep reads the journal, so the row could
+ *    otherwise never leave the planner. Closing it locally sends nothing.
+ *  · EXCEPT a schedule Swello may still publish: a SCHEDULE or PATCH that
+ *    is still in the future, not posted, not refused, with no confirmed
+ *    CANCEL. There is no remote cancel any more, so a local CANCELLED would
+ *    hide a post that still goes out. Same rule as runbook §1 query 7. */
+const LIVE_SWELLO_SCHEDULE_WHERE = (scheduledPostId: string, now: Date) => ({
+  scheduledPostId,
+  action: { in: ["SCHEDULE", "PATCH"] },
+  remoteScheduledFor: { gt: now },
+  remotePostedAt: null,
+  state: { notIn: ["REFUSED", "CANCEL_CONFIRMED"] },
+}) satisfies Prisma.SwelloOperationWhereInput;
 export async function cancelPendingSwelloPost(input: { userId: string; scheduledPostId: string; emptyOnly?: boolean }): Promise<CancelPendingSwelloResult> {
   return prisma.$transaction(async tx => {
     const initial = await tx.scheduledPost.findUnique({ where: { id: input.scheduledPostId }, select: { userId: true, campaignId: true } });
@@ -36,6 +48,10 @@ export async function cancelPendingSwelloPost(input: { userId: string; scheduled
     if (input.emptyOnly && (post.videoId || await tx.postEditAsset.count({ where: { scheduledPostId: post.id } }) > 0)) {
       return { status: "BLOCKED", reason: "HAS_FOOTAGE" };
     }
+    if (
+      await tx.swelloOperation.count({ where: LIVE_SWELLO_SCHEDULE_WHERE(post.id, new Date()) }) &&
+      !(await tx.swelloOperation.count({ where: { scheduledPostId: post.id, action: "CANCEL", state: "CANCEL_CONFIRMED" } }))
+    ) return { status: "BLOCKED", reason: "OPERATIONS_EXIST" };
     if (post.status === "CANCELLED") return { status: "CANCELLED", duplicate: true, refundedCredits: 0 };
     if (!CANCELLABLE.has(post.status)) return { status: "BLOCKED", reason: "STATE_CHANGED" };
     await tx.$queryRaw`SELECT id FROM "PostTarget" WHERE "scheduledPostId"=${post.id} ORDER BY id FOR UPDATE`;

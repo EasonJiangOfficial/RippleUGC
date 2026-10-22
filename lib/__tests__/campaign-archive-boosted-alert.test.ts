@@ -180,8 +180,10 @@ describe("races (docs/METHOD.md)", () => {
 
 describe("the downgrade reconcile alerts too — it is the same write", () => {
   it("archiving over-cap deals alerts for the BOOSTED ones only", async () => {
-    // PRO caps at 3 (restored 2026-10-21; was 5); four active deals forces a
-    // reconcile, and the creator keeps three. The one archived here is boosted.
+    // SPEC CHANGE 2026-10-21 (owner: existing deals STAY on PRO / MAX; only a
+    // NEW one past the cap is refused), so the over-cap creator here is LITE:
+    // cap 3, four active deals forces a reconcile, and the creator keeps
+    // three. The one archived here is boosted.
     const rows = [
       normal("k1", "Keep 1"),
       normal("k2", "Keep 2"),
@@ -189,6 +191,7 @@ describe("the downgrade reconcile alerts too — it is the same write", () => {
       boosted("drop", "Dropped boosted deal"),
     ];
     const db = makeDb(rows);
+    db.user.findUnique.mockResolvedValue({ plan: "LITE", trialEndsAt: null });
 
     const res = await reconcileDowngrade(
       "u1",

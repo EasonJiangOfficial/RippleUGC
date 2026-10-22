@@ -39,7 +39,6 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import EditingPage from "@/app/editing/page";
-import { redirectIfLiteEditingLocked } from "@/lib/editor/require-lite-editing";
 
 const LITE_USER = {
   plan: "LITE",
@@ -74,21 +73,6 @@ describe("/editing for a LITE creator", () => {
   });
 });
 
-describe("redirectIfLiteEditingLocked takes the assignment into account", () => {
-  it("does not redirect a LITE creator with an assigned editor", async () => {
-    m.assignmentFindFirst.mockResolvedValue({ id: "assign-1" });
-    await expect(redirectIfLiteEditingLocked()).resolves.toBeUndefined();
-    expect(m.assignmentFindFirst).toHaveBeenCalledWith({ where: { creatorUserId: "lite-1" }, select: { id: true } });
-  });
-
-  it("redirects a LITE creator with no editor to /billing", async () => {
-    m.assignmentFindFirst.mockResolvedValue(null);
-    await expect(redirectIfLiteEditingLocked()).rejects.toThrow("NEXT_REDIRECT:/billing");
-  });
-
-  it("never looks up an assignment for a PRO creator", async () => {
-    m.userFindUnique.mockResolvedValue({ ...LITE_USER, plan: "PRO", stripeSubscriptionId: "sub_pro" });
-    await expect(redirectIfLiteEditingLocked()).resolves.toBeUndefined();
-    expect(m.assignmentFindFirst).not.toHaveBeenCalled();
-  });
-});
+// `redirectIfLiteEditingLocked` (lib/editor/require-lite-editing.ts) was
+// deleted 2026-10-22 (review n3): the page stopped calling it on 2026-10-21
+// and nothing else did. `requireEditingAccess` is the page's one gate.

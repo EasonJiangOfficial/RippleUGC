@@ -244,8 +244,15 @@ export const landingPricing = {
   // DAYS, never from a cap, so neither can claim a ceiling nobody hit.
   "flow.plan.whyMaxCredits":
     "Your month needs {needed} credits and Pro includes {proIncluded}, so it is Max.",
-  "flow.plan.whyMaxEdits":
-    "Pro fits your month, but Max gets you to {maxVideos} videos a day instead of {proVideos}.",
+  // ⛳ RENAMED FROM `whyMaxEdits` AND NO LONGER QUOTES TWO DAYS (2026-10-22,
+  // review UI-1). Both tiers edit without limit in the day model, so the
+  // uplift's only cause is Max's research agent finding more of their ideas.
+  // The old "{maxVideos} videos a day instead of {proVideos}" restated a
+  // second videos-a-day figure right after the jump graphic printed a
+  // different one (owner, 2026-10-20: "dont have ui repeating same info
+  // multiple times"), and the key named editing for a month with none.
+  "flow.plan.whyMaxIdeas":
+    "Pro fits your month, but Max finds more of your video ideas for you, so the same hours make more videos.",
   // ⛳ THE ANSWER LABELS, AND THEY ARE LABELS NOW RATHER THAN SENTENCES. Owner,
   // 2026-09-04: *"everything should be understandable to the creator, the
   // graphics and everything, dont overwhelm them"*. One figure strip: the

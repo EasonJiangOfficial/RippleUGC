@@ -15,14 +15,14 @@
  *   EDIT                                  lib/credits/packs.ts `estimateCreditsFor`
  *   deal caps, posts/day                  lib/plan-features.ts `PLAN_LIMITS`
  *   monthly included credits              lib/credits/plans.ts
- *   who may be handed off for editing     lib/plan/publish-routing.ts
+ *   which tiers include editing           lib/editor/lite-editing-lock.ts `EDITING_UNLOCKED_PLANS`
  *   the top-up that closes a gap          lib/credits/packs.ts `recommendPack`
  *   the tiers on sale                     lib/pricing-display.ts `SOLD_TIERS`
  *
  * `__tests__/flow-recommender-has-no-literals.guard.test.ts` asserts this file
  * carries no bare numeric literal past 0/1/2.
  */
-import { PLAN_PUBLISH_ROUTING } from "@/lib/plan/publish-routing";
+import { EDITING_UNLOCKED_PLANS } from "@/lib/editor/lite-editing-lock";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import { monthlyCreditAllotment } from "@/lib/credits/plans";
 import {
@@ -221,10 +221,12 @@ export interface Recommendation {
   /**
    * WHY THE PICK IS MAX, when it is. `null` on a PRO pick, and ⛔ NEVER null
    * on a MAX pick: deals (Pro's deal cap), posts (Pro's posting cap), credits
-   * (Pro's included credits do not cover the editing), or edits (Pro fits, and
-   * Max's editing buys a meaningfully bigger day).
+   * (Pro's included credits do not cover the editing), or ideas (Pro fits,
+   * and the uplift fired). Both tiers edit without limit in the day model
+   * (`planEditingBudget`), so the uplift's only cause is Max finding more of
+   * their ideas (`IDEATION_COVERED_SHARE`), never editing (review UI-1).
    */
-  maxReason: "deals" | "posts" | "credits" | "edits" | null;
+  maxReason: "deals" | "posts" | "credits" | "ideas" | null;
   /** One row per tier on sale, in ascending order. */
   tiers: readonly TierFit[];
   /** The pick. Pro or Max, never Lite. */
@@ -292,7 +294,9 @@ export function recommendPlan(
     const key = tierKey(tier);
     const limits = PLAN_LIMITS[tier];
     const creditsIncluded = monthlyCreditAllotment(key as PrismaPlan) ?? 0;
-    const editingIncluded = PLAN_PUBLISH_ROUTING[key] === "EXTERNAL_HANDOFF";
+    // The editing rule itself (owner 2026-10-21: "only availbe on max and pro"),
+    // never the retired boosted routing table (review n2).
+    const editingIncluded = EDITING_UNLOCKED_PLANS.includes(key as PrismaPlan);
     const editingFit = needs.edited === 0 || editingIncluded;
     const dealsFit = needs.deals <= limits.campaigns;
     const postsFit = uncappedVideosPerDay[tier] <= limits.postsPerDay;
@@ -341,7 +345,7 @@ export function recommendPlan(
           ? "posts"
           : !proRow.creditsFit
             ? "credits"
-            : "edits";
+            : "ideas";
 
   return {
     needs,

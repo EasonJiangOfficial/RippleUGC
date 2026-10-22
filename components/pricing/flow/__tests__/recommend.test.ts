@@ -15,6 +15,8 @@
  * allotments `PLAN_LIMITS` and `MONTHLY_CREDIT_ALLOTMENT` carry.
  */
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import {
   NEED_DEFAULTS,
@@ -242,7 +244,8 @@ describe("the uplift", () => {
     const max = out.videosPerDay.max;
     const upliftFires = pro > 0 && max >= pro * (1 + MAX_UPLIFT_SHARE);
     expect(out.recommended).toBe(upliftFires ? "max" : "pro");
-    if (upliftFires) expect(out.maxReason).toBe("edits");
+    // Review UI-1: the uplift is ideation, never editing (0 edits asked here).
+    if (upliftFires) expect(out.maxReason).toBe("ideas");
   });
 
   it("⛔ does not hand the dearer plan to answers that model to zero", () => {
@@ -286,5 +289,16 @@ describe("the deals story", () => {
     const out = recommendPlan({ ...NEED_DEFAULTS, deals: 0 }, FLOW_DEFAULTS);
     expect(out.perDealRate).toBe(0);
     for (const tier of RECOMMENDABLE_TIERS) expect(out.dealsPossible[tier]).toBe(0);
+  });
+});
+
+// Review n2: "does this tier include editing" is the editing rule
+// (EDITING_UNLOCKED_PLANS), never the retired boosted publish-routing table.
+describe("editing is read from the editing rule", () => {
+  it("PRO and MAX include editing, and recommend.ts never reads publish routing", () => {
+    const out = recommendPlan(NEED_DEFAULTS, FLOW_DEFAULTS);
+    for (const row of out.tiers) expect(row.editingIncluded, row.tier).toBe(true);
+    const src = readFileSync(join(process.cwd(), "components/pricing/flow/recommend.ts"), "utf8");
+    expect(src).not.toMatch(/publish-routing|PLAN_PUBLISH_ROUTING/);
   });
 });

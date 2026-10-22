@@ -231,13 +231,13 @@ export async function debitCreditsInTx(
   // `isTrialFunded` account before any write — the trial was credit-INVISIBLE.
   // The owner reversed that half: the seven-day clock is still the ONLY thing
   // that ends a trial (`isTrialOver`, lib/trial-gate.ts), and inside that
-  // window the 30 credits `grantTrialCredits` issues at trial start are REAL
-  // currency that EDIT and PREMIUM_POST actually deduct.
+  // window the `TRIAL_CREDIT_GRANT` credits `grantTrialCredits` issues at trial
+  // start are REAL currency that EDIT deducts. PREMIUM_POST no longer debits at
+  // all (credits are "Editing only" since 2026-10-21).
   //
   // ⛔ DO NOT RE-ADD THE BYPASS, AND DO NOT ADD ANYTHING THAT ENDS A TRIAL ON
   // AN EMPTY BALANCE. A trialing account at zero credits is refused
-  // INSUFFICIENT_CREDITS for the PAID actions (editing, boosted posting) and
-  // nothing else: normal API posting is free on every plan and never reaches
+  // INSUFFICIENT_CREDITS for the one PAID action (editing) and nothing else: normal API posting is free on every plan and never reaches
   // this function, so a spent trial keeps posting until its clock runs out.
   // "Zero credits" and "trial over" are different facts and only the second
   // one is a date.

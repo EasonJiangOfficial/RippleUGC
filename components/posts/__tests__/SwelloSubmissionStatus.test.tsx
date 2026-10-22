@@ -59,7 +59,9 @@ it("the post page renders no Swello confirm and no boosted mark for an old Swell
   vi.stubGlobal("fetch", fetcher); render(<PostDetailPage />);
   await screen.findByText("Synthetic post");
   expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
-  expect(screen.queryByLabelText("Boosted posting status")).toBeNull();
+  // The status block's label never says Boosted (review UI-6); it is not mounted here at all.
+  expect(screen.queryByLabelText("Scheduling status")).toBeNull();
+  expect(screen.queryByLabelText(/boosted/i)).toBeNull();
   expect(screen.queryByTestId("boosted-mark")).toBeNull();
   expect(fetcher.mock.calls.some(([u]) => String(u).includes("/swello/"))).toBe(false);
 });
@@ -107,4 +109,11 @@ it.each([
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(copy));
   expect(screen.getByRole("status")).not.toHaveTextContent("not confirmed");
   expect(screen.queryByRole("button", { name: "Confirm and schedule" })).toBeNull();
+});
+// Review UI-6: an old Swello row's status block is labelled the way it reads,
+// never "Boosted".
+it("labels the status block 'Scheduling status', never Boosted", () => {
+  render(<SwelloSubmissionStatus targets={[{ submissionStatus: "ACCEPTED" }]} />);
+  expect(screen.getByLabelText("Scheduling status")).toBeInTheDocument();
+  expect(screen.queryByLabelText(/boosted/i)).toBeNull();
 });

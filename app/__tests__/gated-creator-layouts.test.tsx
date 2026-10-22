@@ -3,7 +3,6 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { redirectIfCreatorNavLocked } from "@/lib/creator/require-onboarding-nav";
-import { redirectIfLiteEditingLocked } from "@/lib/editor/require-lite-editing";
 import { requireEditingAccess } from "@/app/editing/require-editing-access";
 
 /** Records the ORDER the /editing gates run in. See that case below. */
@@ -13,11 +12,6 @@ vi.mock("@/lib/creator/require-onboarding-nav", () => ({
   redirectIfCreatorNavLocked: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/editor/require-lite-editing", () => ({
-  redirectIfLiteEditingLocked: vi.fn(async () => {
-    gateOrder.push("lite-lock");
-  }),
-}));
 
 // The RELATIONSHIP half of /editing's access rule (assigned editor, or a job
 // in flight). Its own behaviour is covered by
@@ -152,7 +146,8 @@ describe("gated creator layouts call redirectIfCreatorNavLocked", () => {
     const { default: Page } = await import("@/app/editing/page");
     await Page();
 
-    expect(redirectIfLiteEditingLocked).not.toHaveBeenCalled();
+    // The plan-only lock module is deleted (2026-10-22, review n3), so the
+    // order below is the whole chain.
     expect(requireEditingAccess).toHaveBeenCalledTimes(1);
     expect(gateOrder).toEqual(["editing-access", "visit-stamp"]);
   });

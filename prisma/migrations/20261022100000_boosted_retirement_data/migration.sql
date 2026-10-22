@@ -25,38 +25,72 @@
 --
 -- ⚠️ ORDER IS LOAD-BEARING. (a) runs first, so no boosted row is ever sendable.
 -- (c1) keys on fulfilment = 'BOOSTED' and the folder's premiumRail, so it must
--- run before (c2) clears premiumRail and (e) flips fulfilment. (d) keys on
--- fulfilment = 'BOOSTED', so it must run before (e) flips it.
--- The app code refuses every Boosted row too, so this file must run only after
--- the new code is live on Vercel and on every Railway worker (runbook §1).
+-- run before (c2) clears premiumRail and (e) flips fulfilment. (a) and (d) key
+-- on fulfilment = 'BOOSTED', so they must run before (e) flips it.
+-- `prisma migrate deploy` runs this INSIDE the Vercel build and the Railway
+-- release, so the OLD code still serves for a few minutes after it lands. A
+-- row the old code writes in that window is not moved: runbook §1 has the
+-- post-deploy re-check and the follow-up-migration rule.
 
 -- (a) Close out every unsent boosted-shaped post. Swello cannot send them any
 -- more, and the normal rail must never send an old Boosted row to a creator's
 -- own accounts. Each one ends CANCELLED with one readable line in its post log.
 -- The data-modifying CTEs run once each, so the targets and the log row move
 -- with exactly the posts this statement cancels, and a second run finds none.
+--
+-- BOOSTED-SHAPED is the post's own marker (premiumRail, a Swello transport) OR
+-- any target that only the boosted rail could send: explicit Swello intent
+-- (the enqueue refusal, lib/swello/instagram-settings.ts), a PARTNER account,
+-- or a tokenless account on a BOOSTED deal (the rows (d) detaches). Clearing
+-- that intent in (b) instead would make the post sendable, and its PARTNER
+-- target would then fail at publish and email the creator. A tokenless own
+-- account on a NORMAL deal (a deauthorised Instagram) is not boosted: it stays.
+--
+-- OPEN means SCHEDULED, PENDING_APPROVAL, REJECTED (a creator can resubmit
+-- it), or PUBLISHING with nothing that says it went out: no target published
+-- or carrying a remote id, and no Swello operation that saw it post. The
+-- Swello status sync is gone, so nothing else would ever finish that row. A
+-- PUBLISHING row WITH such evidence is left alone (runbook §1 query 1c).
 WITH closed AS (
-  UPDATE "ScheduledPost"
+  UPDATE "ScheduledPost" p
   SET "status" = 'CANCELLED',
       "publishJobId" = NULL
-  WHERE "status" IN ('SCHEDULED', 'PENDING_APPROVAL')
-    AND ("premiumRail" = true OR "publishTransport" IN ('SWELLO', 'SWELLO_PENDING'))
-  RETURNING "id"
+  WHERE (p."status" IN ('SCHEDULED', 'PENDING_APPROVAL', 'REJECTED')
+      OR (p."status" = 'PUBLISHING'
+        AND NOT EXISTS (SELECT 1 FROM "PostTarget" s
+                        WHERE s."scheduledPostId" = p."id"
+                          AND (s."status" = 'PUBLISHED' OR s."providerPostId" IS NOT NULL
+                            OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL))
+        AND NOT EXISTS (SELECT 1 FROM "SwelloOperation" o
+                        WHERE o."scheduledPostId" = p."id"
+                          AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted'))))
+    AND (p."premiumRail" = true
+      OR p."publishTransport" IN ('SWELLO', 'SWELLO_PENDING')
+      OR EXISTS (SELECT 1 FROM "PostTarget" s JOIN "ConnectedAccount" a ON a."id" = s."connectedAccountId"
+                 WHERE s."scheduledPostId" = p."id"
+                   AND (s."swelloUseAccountDefaults" = true
+                     OR s."igFacebookCrosspost" IS NOT NULL
+                     OR a."provider" = 'PARTNER'
+                     OR (btrim(a."accessToken", E' \t\r\n') = ''
+                       AND a."campaignId" IN (SELECT "id" FROM "Campaign" WHERE "fulfilment" = 'BOOSTED')))))
+  RETURNING p."id"
 ), closed_targets AS (
   UPDATE "PostTarget" t
   SET "status" = 'CANCELLED'
   FROM closed c
   WHERE t."scheduledPostId" = c."id"
-    AND t."status" IN ('SCHEDULED', 'PENDING_APPROVAL')
+    AND t."status" IN ('SCHEDULED', 'PENDING_APPROVAL', 'PUBLISHING', 'REJECTED')
   RETURNING t."id"
 )
 INSERT INTO "PostLog" ("id", "scheduledPostId", "level", "message", "createdAt")
 SELECT gen_random_uuid()::text, c."id", 'INFO', 'Boosted posting has ended', CURRENT_TIMESTAMP
 FROM closed c;
 
--- (b) Clear Swello intent on unsent targets of posts that are still open. A
--- set value makes the normal rail refuse the post (lib/scheduling/enqueue.ts,
--- hasExplicitSwelloIntent). igTrialReelType stays: it is the normal-rail
+-- (b) Clear the leftover Swello columns on unsent targets of posts that are
+-- still open. (a) already closed every open post whose target carries
+-- explicit intent, so what is left here is the inert columns (a false
+-- swelloUseAccountDefaults, swelloTrialReel, tiktokSoundUrl) and the targets
+-- of a PUBLISHING row (a) kept. igTrialReelType stays: it is the normal-rail
 -- setting. Targets of the posts (a) just cancelled keep theirs as history.
 UPDATE "PostTarget" t
 SET "igFacebookCrosspost" = NULL,

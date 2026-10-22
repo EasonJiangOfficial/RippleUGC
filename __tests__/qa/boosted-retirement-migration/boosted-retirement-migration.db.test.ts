@@ -43,21 +43,37 @@ async function snap(table: string, ids: string[]): Promise<Record<string, string
 const T = {
   User: [id("creator"), id("verifier")],
   Campaign: [id("boosted"), id("boosted-archived"), id("normal")],
-  ConnectedAccount: [id("acc-partner"), id("acc-blank"), id("acc-own"), id("acc-archived-partner"), id("acc-normal-partner"), id("acc-normal-own")],
-  ScheduledPost: [id("p-sched-past"), id("p-sched-future"), id("p-held"), id("p-published"), id("p-failed"), id("p-cancelled"), id("p-normal")],
-  PostTarget: [id("t-sched-past"), id("t-held"), id("t-published"), id("t-failed"), id("t-cancelled"), id("t-normal")],
+  ConnectedAccount: [id("acc-partner"), id("acc-blank"), id("acc-own"), id("acc-archived-partner"), id("acc-normal-partner"), id("acc-normal-own"), id("acc-normal-deauth")],
+  ScheduledPost: [
+    id("p-sched-past"), id("p-sched-future"), id("p-held"), id("p-published"), id("p-failed"), id("p-cancelled"), id("p-normal"),
+    id("p-intent"), id("p-partner"), id("p-blank-boosted"), id("p-deauth"), id("p-rejected"), id("p-pub-none"), id("p-pub-target"), id("p-pub-op"),
+  ],
+  PostTarget: [
+    id("t-sched-past"), id("t-held"), id("t-published"), id("t-failed"), id("t-cancelled"), id("t-normal"),
+    id("t-intent"), id("t-partner"), id("t-blank-boosted"), id("t-deauth"), id("t-rejected"), id("t-pub-none"), id("t-pub-target"), id("t-pub-op"),
+  ],
   DriveWatchFolder: [id("f-boosted"), id("f-archived-chose-normal"), id("f-normal")],
   SwelloCreatorMapping: [id("m-boosted"), id("m-normal"), id("m-archived")],
+  SwelloAccountMapping: [id("am-boosted")],
+  SwelloOperation: [id("op-posted")],
   CreditAccount: [id("credits")],
   CreditLedgerEntry: [id("ledger")],
 };
-const CLOSED = [id("p-sched-past"), id("p-sched-future"), id("p-held")];
+const CLOSED = [
+  id("p-sched-past"), id("p-sched-future"), id("p-held"),
+  // Review finding F2: open posts whose TARGETS only the boosted rail could send.
+  id("p-intent"), id("p-partner"), id("p-blank-boosted"),
+  // Review finding F3: a resubmittable REJECTED row, and a PUBLISHING row with no sign it went out.
+  id("p-rejected"), id("p-pub-none"),
+];
 const UNTOUCHED: Partial<Record<keyof typeof T, string[]>> = {
-  ScheduledPost: [id("p-published"), id("p-failed"), id("p-cancelled")],
-  PostTarget: [id("t-published"), id("t-failed"), id("t-cancelled")],
-  ConnectedAccount: [id("acc-own"), id("acc-normal-partner"), id("acc-normal-own")],
+  ScheduledPost: [id("p-published"), id("p-failed"), id("p-cancelled"), id("p-deauth"), id("p-pub-target"), id("p-pub-op")],
+  PostTarget: [id("t-published"), id("t-failed"), id("t-cancelled"), id("t-deauth"), id("t-pub-target"), id("t-pub-op")],
+  ConnectedAccount: [id("acc-own"), id("acc-normal-partner"), id("acc-normal-own"), id("acc-normal-deauth")],
   DriveWatchFolder: [id("f-normal")],
   SwelloCreatorMapping: [id("m-archived")],
+  SwelloAccountMapping: T.SwelloAccountMapping,
+  SwelloOperation: T.SwelloOperation,
   CreditAccount: T.CreditAccount,
   CreditLedgerEntry: T.CreditLedgerEntry,
 };
@@ -92,8 +108,11 @@ async function seed() {
     acc("acc-archived-partner", id("boosted-archived"), "INSTAGRAM", "PARTNER", ""),
     acc("acc-normal-partner", id("normal"), "FACEBOOK", "PARTNER", ""),
     acc("acc-normal-own", id("normal"), "INSTAGRAM", "META_DIRECT", "enc:normal-token"),
+    // A creator's own Instagram on a NORMAL deal whose token a deauthorisation
+    // blanked: tokenless, but not boosted, so its post must stay.
+    acc("acc-normal-deauth", id("normal"), "INSTAGRAM", "META_DIRECT", ""),
   ] });
-  const post = (name: string, campaign: string, status: "SCHEDULED" | "PENDING_APPROVAL" | "PUBLISHED" | "FAILED" | "CANCELLED", at: Date, extra: Record<string, unknown> = {}) =>
+  const post = (name: string, campaign: string, status: "SCHEDULED" | "PENDING_APPROVAL" | "PUBLISHING" | "PUBLISHED" | "FAILED" | "CANCELLED" | "REJECTED", at: Date, extra: Record<string, unknown> = {}) =>
     ({ id: id(name), userId: u, campaignId: id(campaign), description: name, scheduledAt: at, status, ...extra });
   await db.scheduledPost.createMany({ data: [
     post("p-sched-past", "boosted", "SCHEDULED", past, { premiumRail: true }),
@@ -103,9 +122,23 @@ async function seed() {
     post("p-failed", "boosted", "FAILED", past, { premiumRail: true, publishTransport: "SWELLO" }),
     post("p-cancelled", "boosted", "CANCELLED", past, { premiumRail: true }),
     post("p-normal", "normal", "SCHEDULED", future),
+    // F2: the reviewer's shape. premiumRail false, no transport, a live job, and
+    // a target with explicit Swello intent (here on the creator's OWN account,
+    // so only the intent clause can match it).
+    post("p-intent", "normal", "SCHEDULED", future, { publishJobId: "j1" }),
+    post("p-partner", "normal", "SCHEDULED", future),
+    post("p-blank-boosted", "boosted", "SCHEDULED", future),
+    post("p-deauth", "normal", "SCHEDULED", future),
+    // F3.
+    post("p-rejected", "boosted", "REJECTED", future, { premiumRail: true }),
+    post("p-pub-none", "boosted", "PUBLISHING", past, { premiumRail: true, publishTransport: "SWELLO" }),
+    post("p-pub-target", "boosted", "PUBLISHING", past, { premiumRail: true, publishTransport: "SWELLO" }),
+    post("p-pub-op", "boosted", "PUBLISHING", past, { premiumRail: true, publishTransport: "SWELLO" }),
   ] });
   const intent = { igFacebookCrosspost: false, swelloUseAccountDefaults: true, swelloTrialReel: true, tiktokSoundUrl: "https://sound.example.invalid/1" };
-  const target = (name: string, postName: string, account: string, status: "SCHEDULED" | "PENDING_APPROVAL" | "PUBLISHED" | "FAILED", extra: Record<string, unknown> = {}) =>
+  /** The columns (b) clears that do NOT make the normal rail refuse a post. */
+  const inert = { swelloUseAccountDefaults: false, swelloTrialReel: true, tiktokSoundUrl: "https://sound.example.invalid/1" };
+  const target = (name: string, postName: string, account: string, status: "SCHEDULED" | "PENDING_APPROVAL" | "PUBLISHING" | "PUBLISHED" | "FAILED" | "REJECTED", extra: Record<string, unknown> = {}) =>
     ({ id: id(name), scheduledPostId: id(postName), connectedAccountId: id(account), status, ...extra });
   await db.postTarget.createMany({ data: [
     target("t-sched-past", "p-sched-past", "acc-partner", "SCHEDULED", { swelloUseAccountDefaults: true }),
@@ -113,7 +146,15 @@ async function seed() {
     target("t-published", "p-published", "acc-partner", "PUBLISHED", { ...intent, platformPostId: "remote-1", publishedAt: past }),
     target("t-failed", "p-failed", "acc-partner", "FAILED", intent),
     target("t-cancelled", "p-cancelled", "acc-partner", "SCHEDULED", intent),
-    target("t-normal", "p-normal", "acc-normal-own", "SCHEDULED", { ...intent, igTrialReelType: "SHARE" }),
+    target("t-normal", "p-normal", "acc-normal-own", "SCHEDULED", { ...inert, igTrialReelType: "SHARE" }),
+    target("t-intent", "p-intent", "acc-normal-own", "SCHEDULED", { igFacebookCrosspost: false }),
+    target("t-partner", "p-partner", "acc-normal-partner", "SCHEDULED"),
+    target("t-blank-boosted", "p-blank-boosted", "acc-blank", "SCHEDULED"),
+    target("t-deauth", "p-deauth", "acc-normal-deauth", "SCHEDULED"),
+    target("t-rejected", "p-rejected", "acc-partner", "REJECTED"),
+    target("t-pub-none", "p-pub-none", "acc-partner", "PUBLISHING"),
+    target("t-pub-target", "p-pub-target", "acc-partner", "PUBLISHING", { providerPostId: "remote-2" }),
+    target("t-pub-op", "p-pub-op", "acc-partner", "PUBLISHING"),
   ] });
   await db.driveWatchFolder.createMany({ data: [
     { id: id("f-boosted"), userId: u, campaignId: id("boosted"), folderId: `${R}-fb`, folderName: "Boosted", premiumRail: true, igFacebookCrosspost: true, swelloUseAccountDefaults: true, swelloTrialReel: false, tiktokSoundUrl: "https://sound.example.invalid/2", igTrialReelType: "SHARE", postToAccountIds: [id("acc-own"), id("acc-partner")] },
@@ -127,6 +168,16 @@ async function seed() {
     mapping("m-normal", "normal", 9_100_002, null),
     mapping("m-archived", "boosted-archived", 9_100_003, new Date("2026-09-15T00:00:00Z")),
   ] });
+  // F3: a PUBLISHING row whose only sign it went out is a Swello operation
+  // that saw it post. It must stay as it is.
+  await db.swelloAccountMapping.create({ data: {
+    id: id("am-boosted"), remoteAccountId: 9_200_001, creatorMappingId: id("m-boosted"), platform: "INSTAGRAM", schedulable: true, observedAt: past,
+  } });
+  await db.swelloOperation.create({ data: {
+    id: id("op-posted"), scheduledPostId: id("p-pub-op"), accountMappingId: id("am-boosted"), action: "SCHEDULE", revision: 1,
+    requestHash: "h", requestBody: {}, clientReference: `${R}-ref`, idempotencyKey: `${R}-idem`, remoteAccountId: 9_200_001,
+    state: "RECEIPT_CONFIRMED", remoteStatus: "posted", remotePostedAt: past,
+  } });
   await db.creditAccount.create({ data: { id: id("credits"), userId: u, balanceCredits: 40, planBalanceCredits: 40 } });
   await db.creditLedgerEntry.create({ data: {
     id: id("ledger"), creditAccountId: id("credits"), userId: u, type: "DEBIT", amountCredits: -60, balanceAfterCredits: 40,
@@ -145,6 +196,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await db.swelloOperation.deleteMany({ where: { id: { in: T.SwelloOperation } } });
+  await db.swelloAccountMapping.deleteMany({ where: { id: { in: T.SwelloAccountMapping } } });
   await db.swelloCreatorMapping.deleteMany({ where: { id: { in: T.SwelloCreatorMapping } } });
   await db.creditLedgerEntry.deleteMany({ where: { id: { in: T.CreditLedgerEntry } } });
   await db.creditAccount.deleteMany({ where: { id: { in: T.CreditAccount } } });
@@ -158,6 +211,9 @@ describe("boosted_retirement_data on Postgres", () => {
     const byId = Object.fromEntries(posts.map((p) => [p.id, p]));
     for (const pid of CLOSED) expect(byId[pid], pid).toMatchObject({ status: "CANCELLED", publishJobId: null });
     expect(byId[id("p-normal")].status).toBe("SCHEDULED");
+    expect(byId[id("p-deauth")].status).toBe("SCHEDULED");
+    expect(byId[id("p-pub-target")].status).toBe("PUBLISHING");
+    expect(byId[id("p-pub-op")].status).toBe("PUBLISHING");
 
     const logs = await db.postLog.findMany({ where: { scheduledPostId: { in: T.ScheduledPost } }, select: { scheduledPostId: true, level: true, message: true } });
     expect(logs.map((l) => l.scheduledPostId).sort()).toEqual([...CLOSED].sort());
@@ -165,14 +221,28 @@ describe("boosted_retirement_data on Postgres", () => {
   });
 
   it("cancels the unsent targets of those posts and keeps their intent as history", async () => {
-    const t = await db.postTarget.findMany({ where: { id: { in: [id("t-sched-past"), id("t-held")] } }, select: { id: true, status: true, swelloUseAccountDefaults: true } });
-    expect(t.map((x) => x.status)).toEqual(["CANCELLED", "CANCELLED"]);
+    const closedTargets = [id("t-sched-past"), id("t-held"), id("t-intent"), id("t-partner"), id("t-blank-boosted"), id("t-rejected"), id("t-pub-none")];
+    const t = await db.postTarget.findMany({ where: { id: { in: closedTargets } }, select: { id: true, status: true, swelloUseAccountDefaults: true, igFacebookCrosspost: true } });
+    expect(t).toHaveLength(closedTargets.length);
+    for (const x of t) expect(x.status, x.id).toBe("CANCELLED");
     expect(t.find((x) => x.id === id("t-sched-past"))?.swelloUseAccountDefaults).toBe(true);
+    expect(t.find((x) => x.id === id("t-intent"))?.igFacebookCrosspost).toBe(false);
   });
 
-  it("clears Swello intent on an open normal post's target, keeps igTrialReelType and the status", async () => {
+  // SPEC CHANGE (review F2): an open post whose target carries EXPLICIT intent
+  // is closed out by (a) now, so (b) only ever clears the inert columns.
+  it("clears the inert Swello columns on an open normal post's target, keeps igTrialReelType and the status", async () => {
     const t = await db.postTarget.findUniqueOrThrow({ where: { id: id("t-normal") } });
     expect(t).toMatchObject({ status: "SCHEDULED", igFacebookCrosspost: null, swelloUseAccountDefaults: null, swelloTrialReel: null, tiktokSoundUrl: null, igTrialReelType: "SHARE" });
+  });
+
+  it("never leaves an open post that the normal rail would send to a partner or with Swello intent", async () => {
+    const open = await db.postTarget.count({ where: {
+      scheduledPostId: { in: T.ScheduledPost },
+      scheduledPost: { status: { in: ["SCHEDULED", "PENDING_APPROVAL", "REJECTED"] } },
+      OR: [{ swelloUseAccountDefaults: true }, { igFacebookCrosspost: { not: null } }, { connectedAccount: { provider: "PARTNER" } }],
+    } });
+    expect(open).toBe(0);
   });
 
   it("clears every Swello intent column on the Drive folder, keeps igTrialReelType", async () => {
@@ -198,6 +268,7 @@ describe("boosted_retirement_data on Postgres", () => {
       [id("acc-own")]: id("boosted"),
       [id("acc-normal-partner")]: id("normal"),
       [id("acc-normal-own")]: id("normal"),
+      [id("acc-normal-deauth")]: id("normal"),
     });
     for (const r of rows) expect(r.disconnectedAt).toBeNull();
   });
@@ -220,7 +291,7 @@ describe("boosted_retirement_data on Postgres", () => {
     expect(m.find((x) => x.id === id("m-archived"))?.revokedAt?.toISOString()).toBe("2026-09-15T00:00:00.000Z");
   });
 
-  it("leaves PUBLISHED, FAILED and CANCELLED rows, kept accounts, the normal folder, and the ledger byte-identical", () => {
+  it("leaves PUBLISHED, FAILED and CANCELLED rows, a PUBLISHING row that went out, a deauthorised own account's post, kept accounts, the normal folder, Swello journals and the ledger byte-identical", () => {
     for (const [table, ids] of Object.entries(UNTOUCHED)) {
       for (const rid of ids!) {
         expect(before[table][rid], `${table} ${rid} was seeded`).toBeDefined();

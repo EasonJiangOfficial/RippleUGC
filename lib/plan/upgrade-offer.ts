@@ -148,6 +148,26 @@ function gain(thing: string, to: number, from: number): string[] {
   return to > from ? [`${count(to)} ${thing}, up from ${count(from)}`] : [];
 }
 
+/** The mirror of {@link gain}: one "N thing, down from M" line when it goes DOWN. */
+function loss(thing: string, to: number, from: number): string[] {
+  return to < from ? [`${count(to)} ${thing}, down from ${count(from)}`] : [];
+}
+
+/**
+ * ⛔ WHAT GOES DOWN ON THE WAY UP (review m3). LITE keeps its own limits and
+ * one of them is HIGHER than restored PRO's (40 posts a day against 10), so
+ * "Upgrade to Pro" cuts a LITE creator's daily posts. Ruling 3 keeps the false
+ * "up from" line out of the reasons; this states the cut plainly, before the
+ * click. Keyed by the plan the creator is ON. Derived, never typed.
+ */
+const LOSSES_BY_PLAN: Readonly<Partial<Record<PlanTier, readonly string[]>>> = Object.freeze({
+  LITE: Object.freeze([
+    ...loss("posts a day", PLAN_LIMITS.pro.postsPerDay, PLAN_LIMITS.lite.postsPerDay),
+    ...loss("UGC Deals", PLAN_LIMITS.pro.campaigns, PLAN_LIMITS.lite.campaigns),
+    ...loss("view refreshes a day", PLAN_LIMITS.pro.refreshesPerDay, PLAN_LIMITS.lite.refreshesPerDay),
+  ]),
+});
+
 /**
  * LITE → PRO. Capabilities first, because they are what LITE actually cannot
  * do; then only the numbers that genuinely go up.
@@ -204,6 +224,8 @@ export interface PlanUpgradeOffer {
   readonly action: PlanRefusalAction;
   /** True, derived, tier-correct sales lines. Never empty. */
   readonly reasons: readonly string[];
+  /** Limits that go DOWN on this tier for the creator's current plan. Usually empty. */
+  readonly losses: readonly string[];
 }
 
 /**
@@ -231,5 +253,6 @@ export function planUpgradeOffer(plan: PlanTier): PlanUpgradeOffer | null {
     cta: `Upgrade to ${TIER_LABEL[tier]}`,
     action: PLAN_UPGRADE_ACTION,
     reasons: REASONS[tier],
+    losses: LOSSES_BY_PLAN[plan] ?? [],
   };
 }

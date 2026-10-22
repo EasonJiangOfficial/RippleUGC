@@ -222,6 +222,31 @@ function campaignCapFor(plan: Plan, adminRole: string | null | undefined): numbe
   return adminRole === "ADMIN" ? Infinity : PLAN_LIMITS[plan].campaigns;
 }
 
+/**
+ * The posts-a-day cap, same rule. Before V2 a staff account was the ADMIN plan
+ * (unlimited posts a day); the role now resolves to MAX, whose cap went back
+ * to 40 on 2026-10-21. `canCreatePost`, `remainingPostsToday` and
+ * `getPlanStatus` all read this, so the gate, the batch quantity and the
+ * displayed cap agree. View refreshes already exempt a full admin at the route.
+ */
+function postsCapFor(plan: Plan, adminRole: string | null | undefined): number {
+  return adminRole === "ADMIN" ? Infinity : PLAN_LIMITS[plan].postsPerDay;
+}
+
+/**
+ * Does an over-cap creator have to pick which UGC deals to keep (/reconcile)?
+ *
+ * ⛔ PRO AND MAX NEVER (owner, 2026-10-21). Their caps went back to the pre-V2
+ * 3 and 10, and the ruling is that existing deals STAY: only NEW creation past
+ * the cap is refused, by `canCreateCampaign`. LITE and FREE keep the chooser.
+ * The ONE predicate: `getPlanStatus` (the ReconcileGate) and
+ * `getReconcileStatus` / `reconcileDowngrade` (lib/campaign-archive.ts, the
+ * /reconcile page and its POST) all call it.
+ */
+export function needsDealReconcile(plan: Plan, activeCount: number, campaignLimit: number): boolean {
+  return plan !== "PRO" && plan !== "MAX" && campaignLimit !== Infinity && activeCount > campaignLimit;
+}
+
 function formatLimit(limit: number): string {
   return limit === Infinity ? "unlimited" : String(limit);
 }
@@ -324,9 +349,9 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   if (!user) return { allowed: false, reason: "User not found" };
 
   // ⛳ THE CREATOR CATALYST WIND-DOWN. A member inside the window resolves to
-  // LITE, so `PLAN_LIMITS[plan].postsPerDay` below is 40 rather than MAX's 100
-  // or PRO's 60 (owner, 2026-09-06: *"Force LITE anyway — I want the cost off my
-  // books"*). It degrades cleanly: the refusal is `postsToday >= limit`, a
+  // LITE (owner, 2026-09-06: *"Force LITE anyway — I want the cost off my
+  // books"*). The window closed on 2026-09-15 (COMMUNITY_FUNDING_ENDS_AT), so
+  // `communityWindDownPending` is false for everyone now and this is inert. It degrades cleanly: the refusal is `postsToday >= limit`, a
   // CREATION-time meter only, so nothing already scheduled is touched and a
   // member who is at 50 today simply cannot create a 51st.
   const plan = effectiveCreatorPlan(user as EffectivePlanUser & { adminRole?: string | null }, {
@@ -419,7 +444,7 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
     return { allowed: false, reason: planDecisionRequiredReason() };
   }
 
-  const limit = PLAN_LIMITS[plan].postsPerDay;
+  const limit = postsCapFor(plan, user.adminRole);
   if (limit === Infinity) return { allowed: true };
 
   const postsToday = await countPostsCreatedToday(userId);
@@ -534,7 +559,7 @@ export async function remainingPostsToday(
   const plan = effectiveCreatorPlan(user as EffectivePlanUser & { adminRole?: string | null }, {
     communityWoundDown: await communityWoundDownFor(userId, user),
   });
-  const limit = PLAN_LIMITS[plan].postsPerDay;
+  const limit = postsCapFor(plan, user.adminRole);
   if (limit === Infinity) {
     return { limit: Infinity, usedToday: 0, remaining: Infinity };
   }
@@ -1458,6 +1483,8 @@ export async function getPlanStatus(userId: string) {
   const limits = {
     ...PLAN_LIMITS[plan],
     campaigns: isAdmin ? Infinity : PLAN_LIMITS[storedTierPlan].campaigns,
+    // The same exemption `canCreatePost` applies (postsCapFor).
+    postsPerDay: isAdmin ? Infinity : PLAN_LIMITS[plan].postsPerDay,
   };
   const postsToday = await countPostsCreatedToday(userId);
   // Self-heal joined programs the old downgrade bug wrongly archived, BEFORE we
@@ -1497,11 +1524,7 @@ export async function getPlanStatus(userId: string) {
   // wound-down Catalyst members are never dragged into /reconcile.
   const campaignLimit = limits.campaigns;
   const capPlan = isAdmin ? plan : storedTierPlan;
-  const needsReconcile =
-    capPlan !== "PRO" &&
-    capPlan !== "MAX" &&
-    campaignLimit !== Infinity &&
-    campaignCount > campaignLimit;
+  const needsReconcile = needsDealReconcile(capPlan, campaignCount, campaignLimit);
 
   // Has this row's recorded paid access run out? See lib/plan-expiry.ts for
   // why the subscription id is deliberately not part of the question.

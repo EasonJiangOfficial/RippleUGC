@@ -275,6 +275,9 @@ describe("enabled", () => {
       unknown: expect.stringContaining("not a retired V2 price"),
       multi: "has 2 items",
     });
+    // Review m4: of those, only the multi-item one is still on a RETIRED price,
+    // and no rerun will ever move it.
+    expect(r.needsManual).toEqual([{ subscriptionId: "multi", reason: "has 2 items" }]);
   });
 
   it("one failed swap is counted, the others complete, and a rerun swaps ONLY the failed one", async () => {
@@ -327,6 +330,25 @@ describe("partial-failure resume edges", () => {
 
     expect(f.update).not.toHaveBeenCalled();
     expect(r.skipped).toEqual([{ subscriptionId: "scheduled", reason: "has a subscription schedule" }]);
+  });
+
+  // Review m4: skipped on EVERY run, so it would renew at $149 for good. It is
+  // reported apart from Lite / legacy skips, every run, dry or enabled.
+  it("a retired-price subscription with a schedule is flagged for a manual move, on every run", async () => {
+    const f = fakeStripe([
+      { ...sub("scheduled", ["price_v2_pro_149"]), schedule: "sub_sched_1" },
+      { ...sub("lite-scheduled", ["price_lite_49"]), schedule: "sub_sched_2" },
+    ]);
+
+    const dry = await runSubscriptionPriceRestore(f.client, NOW);
+    enable();
+    const live = await runSubscriptionPriceRestore(f.client, NOW);
+
+    for (const r of [dry, live]) {
+      expect(r.needsManual).toEqual([{ subscriptionId: "scheduled", reason: "has a subscription schedule" }]);
+      expect(r.skipped).toHaveLength(2);
+    }
+    expect(f.update).not.toHaveBeenCalled();
   });
 });
 

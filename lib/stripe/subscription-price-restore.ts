@@ -26,6 +26,8 @@
  * amount that is not a retired V2 Pro/Max amount (the legacy $69/$99/$948/$468
  * /$49 prices and anything unknown), an item already on its target, a
  * subscription with more than one item, and one with a subscription schedule.
+ * The last two, when a retired price is on them, are also `needsManual`: no
+ * rerun will ever move them, so the cron route alerts instead of going quiet.
  *
  * ⛔ THE TARGETS ARE VERIFIED BEFORE ANY WRITE. Each restored price is
  * retrieved and must be active, at the restored amount and interval. One
@@ -117,6 +119,12 @@ export interface PriceRestoreResult {
   swapped: number;
   failed: number;
   skipped: { subscriptionId: string; reason: string }[];
+  /**
+   * The subset of `skipped` still billed at a RETIRED price that this job will
+   * never move on any run (a subscription schedule, or more than one item).
+   * Someone must move these by hand; the cron route alerts on them.
+   */
+  needsManual: { subscriptionId: string; reason: string }[];
 }
 
 function targetPriceId(tier: RestoreTier, interval: RecurringInterval): string {
@@ -181,13 +189,17 @@ async function listLiveSubscriptions(
 /** The planned swap for one subscription, or the reason it is left alone. */
 function classify(
   sub: Stripe.Subscription,
-): { change: PriceRestoreChange } | { skip: string } {
-  // A subscription schedule (e.g. a portal step-down at period end) owns the
-  // next phase's price: a direct item update can be refused, or the schedule
-  // puts its own price back afterwards. Left alone and logged, every run.
-  if (sub.schedule) return { skip: "has a subscription schedule" };
+): { change: PriceRestoreChange } | { skip: string; manual?: true } {
   const items = sub.items?.data ?? [];
-  if (items.length !== 1) return { skip: `has ${items.length} items` };
+  // ⛔ SKIPPED ON EVERY RUN, so a retired price here is renewed FOREVER unless
+  // a person moves it: `manual` flags it (review m4). A subscription schedule
+  // (e.g. a portal step-down at period end) owns the next phase's price: a
+  // direct item update can be refused, or the schedule puts its own price back
+  // afterwards. A multi-item subscription is not a shape this job swaps.
+  const stuck = (skip: string) =>
+    items.some((i) => isRetiredV2Price(i.price)) ? { skip, manual: true as const } : { skip };
+  if (sub.schedule) return stuck("has a subscription schedule");
+  if (items.length !== 1) return stuck(`has ${items.length} items`);
   const item = items[0];
   const price = item.price;
   if (planForPriceId(price.id) === "LITE") return { skip: "LITE keeps its price" };
@@ -245,6 +257,7 @@ export async function runSubscriptionPriceRestore(
     swapped: 0,
     failed: 0,
     skipped: [],
+    needsManual: [],
   };
 
   const misconfigured = await verifyTargets(client);
@@ -260,7 +273,12 @@ export async function runSubscriptionPriceRestore(
     const verdict = classify(sub);
     if ("skip" in verdict) {
       result.skipped.push({ subscriptionId: sub.id, reason: verdict.skip });
-      console.log(`${LOG} skip ${sub.id}: ${verdict.skip}`);
+      if (verdict.manual) {
+        result.needsManual.push({ subscriptionId: sub.id, reason: verdict.skip });
+        console.error(`${LOG} NEEDS MANUAL ${sub.id}: on a retired price, ${verdict.skip}; this job will never move it`);
+      } else {
+        console.log(`${LOG} skip ${sub.id}: ${verdict.skip}`);
+      }
     } else {
       result.changes.push(verdict.change);
     }

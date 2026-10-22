@@ -310,7 +310,7 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
   });
 
-  it("⬅️ RE-INVERTED 2026-09-02, RESTORED 2026-10-21 — LITE, PRO and MAX can all be over cap; only ADMIN cannot", () => {
+  it("⬅️ RE-INVERTED 2026-09-02, RESTORED 2026-10-21 — LITE can be forced to reconcile; PRO, MAX and ADMIN cannot", () => {
     // This assertion was added on 2026-08-08 in the opposite form ("A SOLD TIER
     // CAN NEVER BE OVER CAP"), with the warning that if a sold tier ever
     // regained a finite cap, "a downgrade starts silently archiving live
@@ -323,10 +323,14 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
     return (async () => {
       // SPEC CHANGE 2026-10-21 (owner: "Old plans exactly"): the pre-V2 caps
       // are back — PRO 3, MAX 10. LITE keeps 3 for its existing subscribers.
-      for (const [user, cap] of [
-        [LITE_USER, 3],
-        [PRO_USER, 3],
-        [MAX_USER, 10],
+      // SPEC CHANGE 2026-10-21, second half (owner: existing deals STAY; only a
+      // NEW deal past the cap is refused; review m2): PRO and MAX report their
+      // cap but are never sent to the chooser, the same answer getPlanStatus
+      // gives the ReconcileGate.
+      for (const [user, cap, forced] of [
+        [LITE_USER, 3, true],
+        [PRO_USER, 3, false],
+        [MAX_USER, 10, false],
       ] as const) {
         const d = makeDb();
         d.user.findUnique.mockResolvedValue(user);
@@ -334,8 +338,8 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
         const status = await getReconcileStatus("u1", asDb(d));
         expect(status).not.toBeNull();
         expect(status!.campaignLimit).toBe(cap);
-        expect(status!.needsReconcile).toBe(true);
-        expect(status!.mustArchive).toBe(50 - cap);
+        expect(status!.needsReconcile).toBe(forced);
+        expect(status!.mustArchive).toBe(forced ? 50 - cap : 0);
         expect(status!.activeCount).toBe(50);
         // ⛔ READING THE STATUS ARCHIVES NOTHING. The creator has not chosen
         // yet. (It DOES run `healMisarchivedJoinedCampaigns`, whose updateMany

@@ -174,3 +174,21 @@ describe("LITE → PRO sells what LITE genuinely cannot do", () => {
     }
   });
 });
+
+/**
+ * Review m3. LITE is off sale and keeps 40 posts a day; restored PRO has 10.
+ * The PRO offer a LITE creator sees must say so before the click, and no other
+ * plan's offer may carry a loss line.
+ */
+describe("what goes DOWN on the tier being sold", () => {
+  it("tells a LITE creator that Pro posts fewer a day", () => {
+    expect(PLAN_LIMITS.pro.postsPerDay).toBeLessThan(PLAN_LIMITS.lite.postsPerDay);
+    expect(planUpgradeOffer("LITE")?.losses).toEqual([
+      `${PLAN_LIMITS.pro.postsPerDay} posts a day, down from ${PLAN_LIMITS.lite.postsPerDay}`,
+    ]);
+  });
+
+  it.each(["FREE", "PRO"] as const)("a %s creator's offer loses nothing", (plan) => {
+    expect(planUpgradeOffer(plan)?.losses).toEqual([]);
+  });
+});

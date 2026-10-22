@@ -146,13 +146,15 @@ describe("4. an over-cap creator keeps every deal", () => {
     expect(prismaMock.campaign.deleteMany).not.toHaveBeenCalled();
   });
 
+  // SPEC CHANGE 2026-10-21 (owner: existing deals stay on PRO / MAX; review
+  // m2): reconcile is a LITE / FREE path now, so the over-cap creator is LITE.
   it("reconciling a downgrade ARCHIVES the overflow — it never deletes", async () => {
-    // The creator picks 3 of their 8 (PRO's cap since 2026-10-21); the other 5
+    // The creator picks 3 of their 8 (LITE's cap); the other 5
     // are soft-archived with
     // `DOWNGRADE`, which is the reason `restoreCampaignsOnUpgrade` looks for.
     // A MANUAL archive is deliberately NOT auto-restored, so a forced archive
     // must never be stamped MANUAL.
-    prismaMock.user.findUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
+    prismaMock.user.findUnique.mockResolvedValue({ plan: "LITE", trialEndsAt: null });
     const ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
     prismaMock.campaign.findMany.mockResolvedValue(ids.map((id) => ({ id })));
     prismaMock.campaign.updateMany.mockResolvedValue({ count: 5 });
@@ -173,6 +175,20 @@ describe("4. an over-cap creator keeps every deal", () => {
     // ⛔ Nothing but the two archive columns is written. Posts, videos,
     // accounts, payments and earnings are untouched by construction.
     expect(Object.keys(call.data).sort()).toEqual(["archiveReason", "archivedAt"]);
+  });
+
+  it.each(["PRO", "MAX"])("a %s creator OVER the restored cap keeps every deal: reconcile refuses and archives nothing", async (plan) => {
+    prismaMock.user.findUnique.mockResolvedValue({ plan, trialEndsAt: null });
+    const ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+    prismaMock.campaign.findMany.mockResolvedValue(ids.map((id) => ({ id })));
+
+    const result = await reconcileDowngrade("u1", ids.slice(0, plan === "PRO" ? 3 : 10), {
+      user: prismaMock.user,
+      campaign: prismaMock.campaign,
+    } as never);
+
+    expect(result.ok).toBe(false);
+    expect(prismaMock.campaign.updateMany).not.toHaveBeenCalled();
   });
 
   it("a creator already UNDER the cap cannot reconcile, so nobody can self-archive by accident", async () => {

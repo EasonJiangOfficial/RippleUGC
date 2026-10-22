@@ -81,13 +81,28 @@ describe("boosted_retirement_data — shape", () => {
 });
 
 describe("(a) close out unsent boosted-shaped posts", () => {
-  const closes = inList(CANCEL.sql, 'WHERE "status"');
-  it("closes SCHEDULED and PENDING_APPROVAL, and no other status", () => {
-    expect(POST_STATUSES.filter((s) => closes.includes(s))).toEqual(["PENDING_APPROVAL", "SCHEDULED"]);
+  const closes = inList(CANCEL.sql, 'WHERE (p."status"');
+  // SPEC CHANGE (review F3): REJECTED is resubmittable, so it is open too.
+  it("closes SCHEDULED, PENDING_APPROVAL and REJECTED outright, and no settled status", () => {
+    expect(POST_STATUSES.filter((s) => closes.includes(s))).toEqual(["PENDING_APPROVAL", "SCHEDULED", "REJECTED"]);
   });
 
-  it("matches premiumRail OR a Swello transport", () => {
-    expect(CANCEL.sql).toContain(`("premiumRail" = true OR "publishTransport" IN ('SWELLO', 'SWELLO_PENDING'))`);
+  it("closes a PUBLISHING row only when nothing says it went out", () => {
+    expect(CANCEL.sql).toContain(`OR (p."status" = 'PUBLISHING' AND NOT EXISTS (SELECT 1 FROM "PostTarget" s`);
+    expect(CANCEL.sql).toContain(`(s."status" = 'PUBLISHED' OR s."providerPostId" IS NOT NULL OR s."platformPostId" IS NOT NULL OR s."publishedAt" IS NOT NULL)`);
+    expect(CANCEL.sql).toContain(`AND NOT EXISTS (SELECT 1 FROM "SwelloOperation" o WHERE o."scheduledPostId" = p."id" AND (o."remotePostedAt" IS NOT NULL OR o."remoteStatus" = 'posted'))`);
+  });
+
+  it("matches premiumRail, a Swello transport, or a target only the boosted rail could send", () => {
+    expect(CANCEL.sql).toContain(`AND (p."premiumRail" = true OR p."publishTransport" IN ('SWELLO', 'SWELLO_PENDING') OR EXISTS (`);
+    // Review F2: the enqueue refusal's own predicate (explicitSwelloIntentWhere).
+    expect(CANCEL.sql).toContain(`(s."swelloUseAccountDefaults" = true OR s."igFacebookCrosspost" IS NOT NULL OR a."provider" = 'PARTNER'`);
+    // Tokenless only on a BOOSTED deal: a deauthorised own account is not boosted.
+    expect(CANCEL.sql).toContain(`OR (btrim(a."accessToken", E' \\t\\r\\n') = '' AND a."campaignId" IN (SELECT "id" FROM "Campaign" WHERE "fulfilment" = 'BOOSTED'))`);
+  });
+
+  it("runs before the fulfilment flip it keys on", () => {
+    expect(CANCEL.i).toBeLessThan(CONVERT.i);
   });
 
   it("cancels, clears the job, and logs the exact copy once per cancelled post", () => {
@@ -98,7 +113,7 @@ describe("(a) close out unsent boosted-shaped posts", () => {
 
   it("cancels only the unsent targets of the posts it cancelled", () => {
     expect(CANCEL.sql).toContain(`FROM closed c WHERE t."scheduledPostId" = c."id"`);
-    expect(POST_STATUSES.filter((s) => inList(CANCEL.sql, 'AND t."status"').includes(s))).toEqual(["PENDING_APPROVAL", "SCHEDULED"]);
+    expect(POST_STATUSES.filter((s) => inList(CANCEL.sql, 'AND t."status"').includes(s))).toEqual(["PENDING_APPROVAL", "SCHEDULED", "PUBLISHING", "REJECTED"]);
   });
 });
 

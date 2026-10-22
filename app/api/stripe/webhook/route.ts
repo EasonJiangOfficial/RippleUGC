@@ -276,6 +276,20 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   // Only explicit rollout checkout metadata can complete the trial. The paid
   // entitlement and completion marker commit together; old renewals do neither.
   if (plan === "LITE") {
+    // ⛔ LITE IS OFF SALE (owner 2026-10-21) and nothing in Ripple sells it, so
+    // a move ONTO Lite from another plan came through the Stripe Customer
+    // Portal's catalog (runbook §4 step 6). Stripe already made the change, so
+    // it is persisted as sold, and an operator is told. Lite to Lite (an
+    // existing subscriber's renewal or interval change) is not a sale.
+    if (user.plan !== "LITE") {
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.STRIPE_LITE_OFF_SALE_SWITCH,
+        message: `Subscription ${subscription.id} moved onto Lite (off sale) from ${user.plan}. Remove Lite from the Customer Portal catalog.`,
+        context: { customerId, subscriptionId: subscription.id, priceId, fromPlan: user.plan },
+      });
+    }
     const { persistLitePlanChange } = await import("@/lib/credits/lite-reset");
     await persistLitePlanChange(
       user.id,

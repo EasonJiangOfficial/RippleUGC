@@ -1122,14 +1122,11 @@ async function patchHandler(req: NextRequest) {
   // entitlement with no money in it, and the creator is refused on their first
   // edit.
   //
-  // ⚠️ THIS SENTENCE SAID "27.5 credits" AND WAS WRONG (measured 2026-09-10).
-  // `TRIAL_CREDIT_GRANT` is 30: it is DERIVED from the rate table
-  // (`5 × EDIT(4) + 5 × 4 platforms × PREMIUM_POST(0.5)`, lib/credits/trial-grant.ts)
-  // and moved from 27.5 to 30 when the owner corrected the platform count from
-  // three to four on 2026-09-06 — the literal in this comment did not move with
-  // it, which is the whole reason the figure is never written as a literal.
-  // Naming the constant is the fix; ~13 other comments across the tree still
-  // carry the stale number and are not this lane's files.
+  // ⚠️ THE FIGURE IS NEVER WRITTEN AS A LITERAL HERE. `TRIAL_CREDIT_GRANT` is
+  // DERIVED from the rate table (lib/credits/trial-grant.ts): since 2026-10-21
+  // (owner: credits are "Editing only") it is `TRIAL_GRANT_EDITS × EDIT`, five
+  // edits, with no posting subsidy. It moved 27.5 → 30 → 20 over three rulings
+  // and a typed number went stale each time; naming the constant is the fix.
   //
   // ⚠️ ONCE PER ACCOUNT, EVER. The key inside `grantTrialCredits` is the credit
   // ACCOUNT id with no window in it, so toggling this control off and on again

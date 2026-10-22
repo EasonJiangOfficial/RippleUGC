@@ -17,7 +17,7 @@ const editor = (name: string) => ({
 });
 const creator = () => ({
   view: "creator", user: { id: "c", name: "Creator", email: "c@example.com" },
-  credits: { balanceCredits: 8, derivedBalanceCredits: 8, inSync: true, grossUsedCredits: 5, refundedCredits: 1, netUsedCredits: 4, byPurpose: [{ purpose: "EDITING", grossUsedCredits: 3, refundedCredits: 0, netUsedCredits: 3 }, { purpose: "PREMIUM_POST", grossUsedCredits: 2, refundedCredits: 1, netUsedCredits: 1 }] },
+  credits: { balanceCredits: 8, derivedBalanceCredits: 8, inSync: true, grossUsedCredits: 5, refundedCredits: 1, netUsedCredits: 4, byPurpose: [{ purpose: "EDITING", grossUsedCredits: 3, refundedCredits: 0, netUsedCredits: 3 }, { purpose: "PREMIUM_POST", grossUsedCredits: 2, refundedCredits: 1, netUsedCredits: 1 }, { purpose: "BOOSTED_CAMPAIGN", grossUsedCredits: 60, refundedCredits: 0, netUsedCredits: 60 }] },
   ledger: page([{ id: "e", type: "SPEND", action: "PREMIUM_POST", amountCredits: -1, balanceAfterCredits: 8, refType: "POST", refId: "post_123", createdAt: "2026-09-01T00:00:00Z" }]), boosted: { dealCount: 1, activeAccountCount: 2 }, deals: page([{ id: "d", name: "Deal", fulfilment: "BOOSTED", archived: false, boostedAt: null, activeAccountCount: 2 }, { id: "n", name: "Normal deal", fulfilment: "NORMAL", archived: false, boostedAt: null, activeAccountCount: 1 }]),
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -63,13 +63,19 @@ it("shows creator usage, deals, and guarded adjustment on demand", async () => {
   expect(await screen.findByText("c@example.com")).toBeInTheDocument();
   expect(screen.getByText("Editing")).toBeInTheDocument();
   expect(screen.getByText("Posting")).toBeInTheDocument();
+  // SPEC CHANGE 2026-10-22 (review UI-4): history of a retired boosted deal
+  // reads as ended, never "Boosted".
+  expect(screen.getByText("Deal setup (ended)")).toBeInTheDocument();
+  expect(screen.queryByText(/boosted/i)).toBeNull();
   expect(screen.queryByText("Deal")).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "Ledger" }));
   expect(screen.getByText(/post_123/)).toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole("tab", { name: "Ledger" }), { key: "ArrowRight" });
   expect(screen.getByRole("tab", { name: "UGC deals" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByText("Deal")).toBeInTheDocument();
-  expect(screen.getByText("2 partner accounts")).toBeInTheDocument();
+  // SPEC CHANGE 2026-10-22 (review UI-4): no "partner" accounts any more.
+  expect(screen.getByText("2 connected accounts")).toBeInTheDocument();
+  expect(screen.queryByText(/partner/i)).toBeNull();
   expect(screen.getByText("1 connected account")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("tab", { name: "Usage" }));
   fireEvent.click(screen.getByText("Adjust credits"));

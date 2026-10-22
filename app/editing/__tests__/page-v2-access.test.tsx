@@ -1,6 +1,5 @@
 import {beforeEach,expect,it,vi} from 'vitest';
-const f=vi.hoisted(()=>({plan:vi.fn(),access:vi.fn(),nav:vi.fn(),stamp:vi.fn(),session:vi.fn()}));
-vi.mock('@/lib/editor/require-lite-editing',()=>({redirectIfLiteEditingLocked:f.plan}));
+const f=vi.hoisted(()=>({access:vi.fn(),nav:vi.fn(),stamp:vi.fn(),session:vi.fn()}));
 vi.mock('@/app/editing/require-editing-access',()=>({requireEditingAccess:f.access}));
 vi.mock('@/lib/creator/require-onboarding-nav',()=>({redirectIfCreatorNavLocked:f.nav}));
 vi.mock('@/lib/creator/editing-visit',()=>({markEditingVisited:f.stamp}));
@@ -12,8 +11,8 @@ beforeEach(()=>{vi.resetAllMocks();f.session.mockResolvedValue({user:{id:'trial-
 it('opens the actual page without invoking the obsolete campaign prerequisite',async()=>{
  expect(await EditingPage()).toBeTruthy();expect(f.nav).not.toHaveBeenCalled();
  // 2026-10-21: the plan-only Lite lock left this page (an assigned editor
- // unlocks editing on any plan); requireEditingAccess is the one gate.
- expect(f.plan).not.toHaveBeenCalled();expect(f.access).toHaveBeenCalledOnce();expect(f.stamp).toHaveBeenCalledWith('trial-creator');
+ // unlocks editing on any plan) and was deleted 2026-10-22; requireEditingAccess is the one gate.
+ expect(f.access).toHaveBeenCalledOnce();expect(f.stamp).toHaveBeenCalledWith('trial-creator');
 });
 it('an access refusal still stops the page before recording any visit',async()=>{
  f.access.mockRejectedValue(new Error('NEXT_REDIRECT:/posts/create'));await expect(EditingPage()).rejects.toThrow('NEXT_REDIRECT:/posts/create');expect(f.stamp).not.toHaveBeenCalled();

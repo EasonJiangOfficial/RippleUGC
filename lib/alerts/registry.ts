@@ -59,6 +59,7 @@ export const ALERT_SOURCES = {
   // URL, so a provider outage is ONE row no matter how many users paste.
   API_REFERENCE_ATTACH: "api/reference-attach",
   CRON_STRIPE_RECONCILIATION: "cron/stripe-reconciliation",
+  CRON_SUBSCRIPTION_PRICE_RESTORE: "cron/subscription-price-restore",
   // Discord trending-drops (tmp/PLAN-discord-trending-drops.md, U7) — the
   // scheduled sweep, the resume sweep, and the per-delivery send job all
   // share this one source; `code` + `context` carry the specifics.
@@ -444,6 +445,12 @@ export const ALERT_CODES = {
   STRIPE_MULTIPLE_USERS_PER_CUSTOMER: "STRIPE_MULTIPLE_USERS_PER_CUSTOMER",
   STRIPE_INVOICE_PAID_NO_SUBSCRIPTION: "STRIPE_INVOICE_PAID_NO_SUBSCRIPTION",
   STRIPE_UNMAPPED_PRICE_ID: "STRIPE_UNMAPPED_PRICE_ID",
+  // Lite is off sale (2026-10-21): a subscription moved ONTO Lite from another
+  // plan, which only the Customer Portal's catalog can still do.
+  STRIPE_LITE_OFF_SALE_SWITCH: "STRIPE_LITE_OFF_SALE_SWITCH",
+  // The 2026-10-21 price restore found a subscription on a RETIRED V2 price
+  // that it will never move by itself (it has a subscription schedule).
+  STRIPE_PRICE_RESTORE_NEEDS_MANUAL: "STRIPE_PRICE_RESTORE_NEEDS_MANUAL",
   // B2 (refund/dispute visibility): a PLATFORM plan/portfolio charge was
   // refunded or disputed. Alert-first — no auto-downgrade — so an operator
   // reviews whether the user's paid access should be revoked. Entity-scoped

@@ -1848,9 +1848,9 @@ function PlanBeat({
    * Pro and 8 on Max.
    *
    * ⛔ SO BOTH TIE LINES ARE GATED ON THE MODEL AGREEING, not on the ask.
-   * When ideation parts them the slot stays EMPTY and `flow.plan.whyMaxEdits`
-   * one line above has already named the difference in the two days — which is
-   * the fact, said once, where the reader is already looking.
+   * When ideation parts them the slot stays EMPTY and `flow.plan.whyMaxIdeas`
+   * one line above has already named the difference — which is the fact, said
+   * once, where the reader is already looking.
    */
   const sameDay = proDay.videosPerDayExact === maxDay.videosPerDayExact;
   /**
@@ -1971,11 +1971,8 @@ function PlanBeat({
                     needed: proRow.creditsNeeded,
                     proIncluded: proRow.creditsIncluded,
                   })
-                : rec.maxReason === "edits"
-                  ? t("flow.plan.whyMaxEdits", {
-                      maxVideos: maxDay.videosPerDay,
-                      proVideos: proDay.videosPerDay,
-                    })
+                : rec.maxReason === "ideas"
+                  ? t("flow.plan.whyMaxIdeas")
                   : t("flow.plan.whyMax", {
                       proPosts: PLAN_LIMITS.pro.postsPerDay,
                     })
