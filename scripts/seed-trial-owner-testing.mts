@@ -20,8 +20,8 @@
  *                membership check against Discord's API. Needs a real
  *                snowflake that is really in the guild; see THE DISCORD
  *                COMPROMISE below. Nothing is created in Discord.
- *   campaign     `campaignCount > 0` — one BOOSTED campaign (the trial
- *                includes exactly `TRIAL_INCLUDED_BOOSTED_CAMPAIGNS` = 1).
+ *   campaign     `campaignCount > 0` — one converted boosted deal: NORMAL
+ *                with boostedAt kept (Boosted posting ended 2026-10-21).
  *   partner-call `boostedCampaignsMissingAccountCount === 0` — satisfied by
  *                the escape hatch ("accounts-already-attached"), because the
  *                boosted deal below is created WITH its accounts attached.
@@ -195,13 +195,14 @@ if (process.env.TRIAL_SKIP_DISCORD === "1") {
   }
 }
 
-// ── 3. THE BOOSTED DEAL ───────────────────────────────────────────────────
-// One, because `TRIAL_INCLUDED_BOOSTED_CAMPAIGNS` is 1. Created directly and
-// NOT through `boostCampaign` on purpose: the trial INCLUDES this one, so
-// there is no `BOOSTED_CAMPAIGN` charge to put through, and putting one
-// through would spend the grant the owner wants to test.
+// ── 3. THE CONVERTED BOOSTED DEAL ─────────────────────────────────────────
+// Boosted posting ended 2026-10-21 (owner: "revert all boosted camapigns to
+// normal"), so this seeds NORMAL, never BOOSTED. boostedAt stays set: it is the
+// converted-deal marker (20261022100000_boosted_retirement_data keeps it), so
+// the deal shows the "Boosted posting has ended" prompt. A re-run repairs an
+// older seed that still says BOOSTED.
 const wantCampaign = {
-  fulfilment: "BOOSTED" as const,
+  fulfilment: "NORMAL" as const,
   archivedAt: null,
   boostedAt: now,
   // The escape hatch this deal relies on is "accounts-already-attached", NOT
@@ -238,7 +239,7 @@ if (!foundCampaign) {
 } else {
   campaignId = foundCampaign.id;
   if (
-    foundCampaign.fulfilment !== "BOOSTED" ||
+    foundCampaign.fulfilment !== "NORMAL" ||
     foundCampaign.archivedAt !== null ||
     (foundCampaign.description ?? "") !== ""
   ) {
