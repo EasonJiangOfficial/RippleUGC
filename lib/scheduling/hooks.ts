@@ -806,110 +806,12 @@ export async function recordScheduledPostsCreated(
   intent: ScheduleIntent,
   postIds: readonly string[],
 ): Promise<void> {
-  // (1) Free by shape or by origin — no read, no write, no credit table touched.
-  if (!isChargeableScheduleIntent(intent)) return;
-
-  if (postIds.length === 0) return;
-
-  // (2) The EFFECTIVE plan. `intent.tx` is passed when present so the plan is
-  // read in the same snapshot as the row being charged for.
-  const plan =
-    intent.plan ??
-    (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
-  if (plan === null) {
-    throw new ScheduleChargeUnroutableError(
-      intent.origin,
-      intent.userId,
-      "the row owner has no User record, so no effective plan could be resolved",
-    );
-  }
-
-  // (3) OWNER SPEC Q8 — LITE (and FREE / ADMIN / ULTRA) are OUTSIDE the credit
-  // system, not short of credits. Return before the transaction requirement
-  // below, before any balance read, and before any write.
-  if (!isCreditMeteredPlan(plan)) return;
-
-  // (3b) ⛳ THE RAIL. The API rail is FREE on every plan (owner 2026-08-08), so
-  // a post that is not on the PREMIUM rail costs nothing and must not touch the
-  // credit tables — and must not hit the `tx` requirement below either, for the
-  // same reason LITE must not: a free post can never be blocked by our own
-  // plumbing. Every post that did not opt in takes this branch — and, while no
-  // deployment has the handoff Sheet configured, so does every post that DID.
-  if (!isPremiumRailIntent(intent, plan, await resolveCampaignBoosted(intent)))
-    return;
-
-  // (4) Fail closed rather than create an uncharged post.
-  const tx = intent.tx;
-  if (!tx) {
-    throw new ScheduleChargeUnroutableError(
-      intent.origin,
-      intent.userId,
-      "the intent carries no `tx`, so the debit cannot commit with the row",
-    );
-  }
-
-  // (5) Charge. Same transaction as the insert (lib/credits/debit.ts:31).
-  // `unitCount` is resolved PER ROW: with no explicit `targetCount` it is the
-  // row's own `PostTarget` count, and two rows in one create need not agree.
-  for (const postId of postIds) {
-    // Read refund state while holding the same account lock as ledger writes.
-    // A paid attempt replays its existing debit, retaining the ledger's payload
-    // checks. A fully refunded attempt uses the next refund-aware key.
-    const account = await tx.creditAccount.findUnique({ where: { userId: intent.userId }, select: { id: true } });
-    if (account) await acquireCreditAccountLock(tx, account.id);
-    const charge = await premiumPostChargeState(intent.userId, postId, tx);
-    let chargeKey = charge.idempotencyKey;
-    if (charge.paid) {
-      const baseKey = scheduledPostChargeKey(postId);
-      const entries = account ? await tx.creditLedgerEntry.findMany({
-        where: {
-          creditAccountId: account.id, refType: SCHEDULED_POST_REF_TYPE, refId: postId, type: "DEBIT",
-          OR: [{ idempotencyKey: baseKey }, { idempotencyKey: { startsWith: `${baseKey}@r` } }],
-        },
-        select: { idempotencyKey: true },
-      }) : [];
-      // Retarget adjustments use :sync@ keys and are not posting attempts.
-      // The cumulative refund suffix names the attempt monotonically, unlike
-      // timestamps (which may tie or reflect an earlier transaction start).
-      let paidEntry: { key: string; refunded: number } | undefined;
-      for (const entry of entries) {
-        if (!entry.idempotencyKey.startsWith(baseKey)) continue;
-        const suffix = entry.idempotencyKey.slice(baseKey.length);
-        if (suffix !== "" && !/^@r(?:0|[1-9]\d*)(?:\.5)?$/.test(suffix)) continue;
-        const refunded = suffix === "" ? 0 : Number(suffix.slice(2));
-        if (Number.isFinite(refunded) && (!paidEntry || refunded > paidEntry.refunded)) {
-          paidEntry = { key: entry.idempotencyKey, refunded };
-        }
-      }
-      // Outside-credit users can be "paid" without any debit. For real paid
-      // attempts, reusing their exact key also validates duplicate payloads.
-      if (!paidEntry) continue;
-      chargeKey = paidEntry.key;
-    }
-    const unitCount = await premiumPostUnitCount(intent, postId);
-    const debit = await debitCreditsInTx(tx, {
-      userId: intent.userId,
-      plan,
-      action: SCHEDULED_POST_BILLABLE_ACTION,
-      unitCount,
-      refType: SCHEDULED_POST_REF_TYPE,
-      refId: postId,
-      idempotencyKey: chargeKey,
-      memo: `Premium (partner warmup + post), ${unitCount} platform(s) — ${intent.origin}`,
-    });
-
-    if (!debit.ok) {
-      throw new ScheduleCreditsRefusedError({
-        reason: debit.reason,
-        requiredCredits: debit.requiredCredits,
-        balanceCredits: debit.balanceCredits,
-        shortfallCredits: debit.shortfallCredits,
-        userId: intent.userId,
-        origin: intent.origin,
-        message: debit.message,
-      });
-    }
-  }
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "disable the credits system
+  // except for editing ... for posting boosted posting no longer exists").
+  // Every post is on the free API rail, so no PREMIUM_POST charge is ever
+  // posted at creation. Signature kept for its six call sites.
+  void intent;
+  void postIds;
 }
 
 /**
@@ -964,164 +866,13 @@ export async function refundUnplaceableScheduledPost(
   postId: string,
   destination: PublishDestination,
 ): Promise<void> {
-  try {
-    // Mirror the charge's own gates EXACTLY — anything the charge skipped was
-    // never billed, and refunding it would mint credits from nothing.
-    //
-    // ⛳ INCLUDING THE RAIL, AND FROM THE SAME SOURCE. This takes the caller's
-    // already-resolved `destination` for the identical reason
-    // `recordScheduledPostPublishable` does: re-deriving premium-ness here
-    // could decline to refund a charge that DID commit (the campaign was
-    // un-boosted in between), which is the third split
-    // `resolvePublishDestination`'s docblock enumerates. Pass the SAME value
-    // the charge was posted against. `refundCredits` is additionally bounded by
-    // Σ DEBIT for the (refType, refId) pair, but that bound is the backstop,
-    // not the argument.
-    if (destination !== "EXTERNAL_SHEET") return;
-    if (!intent.hasVideo) return;
-    const plan =
-      intent.plan ??
-      (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
-    if (plan === null || !isCreditMeteredPlan(plan)) return;
-
-    // ⛳ DID THE POST ACTUALLY REACH THE RAIL? THE ROW ANSWERS — NOT THE ERROR.
-    // ⛔ THIS IS THE FREE-FULFILMENT FIX (2026-08-13). DO NOT DROP IT.
-    //
-    // `handOffToExternalSheet` writes `SHEET_PENDING` BEFORE the append, on
-    // purpose, so a failed append leaves a RECOVERABLE row rather than a lost
-    // post. Refunding on that failure compensated for something that had not
-    // happened: `recoverPendingSheetHandoffs` (lib/sheets/handoff-recovery.ts)
-    // later placed the very same row, the partner did the warmup and the post,
-    // and NOTHING re-charged — `scheduledPostChargeKey(postId)` is claimed by
-    // the refunded debit, so every re-entry replay-acks (see
-    // `alreadyChargedForPost`). The creator got a premium post for free.
-    //
-    // So the gate is this function's own stated contract, enforced instead of
-    // merely documented: the ONE compensating case is a post that reached NO
-    // rail. `publishHandoff` is the column the schema defines as "where the post
-    // actually got to" — NULL is the only value that means "nowhere".
-    //   · SHEET_PENDING → the sweep owns it and retries idempotently; a human is
-    //     alerted for whatever it cannot place. Delivery is still coming.
-    //   · SHEET_WRITTEN → it is in the Sheet, in front of staff. (Reached here
-    //     when `afterEnqueue` throws after a confirmed append.)
-    //   · row GONE → nothing can deliver it; refund, exactly as before.
-    //
-    // ⚠️ THE ERROR IS THE WRONG DISCRIMINATOR, which is why this is a READ.
-    // An `ExternalSheetHandoffError` can mean either side of the marker write
-    // succeeding, and a plain Prisma error from the marker write itself means
-    // no rail at all. Only the row distinguishes them.
-    //
-    // ⚠️ READ THROUGH `prisma`, NEVER `intent.tx`. The marker is written with
-    // the global client, outside any caller transaction, so an open caller
-    // snapshot can be too old to see it — and a stale "no marker" here is
-    // precisely the free post this guard exists to prevent. This is the one gate
-    // that must see COMMITTED state rather than the charge's snapshot.
-    //
-    // ⚠️ A post stranded SHEET_PENDING forever (a permanently failing append) is
-    // therefore CHARGED AND UNDELIVERED. That is deliberate and it is owned, not
-    // ignored: the sweep retries every tick and alerts
-    // SHEET_HANDOFF_PENDING_STALE naming the held credits, so the terminal
-    // decision — place it, or cancel it AND refund — belongs to the human that
-    // alert brings in. An automatic give-up would have to guess a deadline the
-    // sweep does not have, and refunding at hour 24 for a row the sweep places
-    // at hour 25 re-opens this exact hole. A later refund is always available:
-    // `refundCredits` carries its OWN idempotency key and is bounded by Σ DEBIT
-    // for (refType, refId), so the claimed DEBIT key blocks re-charging, never
-    // giving back.
-    const row = await prisma.scheduledPost.findUnique({
-      where: { id: postId },
-      select: { publishHandoff: true },
-    });
-    if (row && row.publishHandoff !== null) return;
-
-    // ⛳ THE REFUND KEY MUST MOVE IN STEP WITH THE CHARGE KEY (2026-08-13).
-    //
-    // It used to be a pure function of the post id alone. That was correct while
-    // a post could only ever be charged ONCE — the debit key was claimed forever,
-    // so there was never a second charge to give back. Now that a REFUNDED post
-    // is re-chargeable (see `scheduledPostChargeState`), a fixed refund key
-    // silently strands the second cycle: the charge posts, the give-back
-    // replay-acks as a duplicate of the FIRST refund, and the creator is left
-    // paying for a post that reached no rail — the exact overcharge this
-    // function exists to prevent, just one cycle later.
-    //
-    // Deriving both from the same ledger state keeps them paired: retrying the
-    // SAME failure still collapses to one refund (the state has not moved), while
-    // a genuinely new charge cycle gets a genuinely new give-back. The first
-    // cycle's key is byte-identical to the one this always used.
-    const { idempotencyKey } = await premiumPostChargeState(
-      intent.userId,
-      postId,
-      intent.tx ?? prisma,
-    );
-
-    const result = await refundCredits({
-      userId: intent.userId,
-      refType: SCHEDULED_POST_REF_TYPE,
-      refId: postId,
-      // Distinct from the DEBIT's key (that one is claimed on the ledger), but
-      // still a pure function of the ledger, so a retry is a no-op duplicate.
-      idempotencyKey: `${idempotencyKey}:unplaceable-refund`,
-      memo: `Refund: post could not be placed on any publish rail (${intent.origin})`,
-    });
-
-    if (result.ok && result.refundedCredits > 0 && !result.duplicate) {
-      console.warn(
-        `[scheduling] refunded ${result.refundedCredits} credit(s) for post ${postId} ` +
-          `(${intent.origin}) — it was charged but reached neither the publish queue nor the Sheet`,
-      );
-      createNotification({
-        userId: intent.userId,
-        type: "CREDITS_REFUNDED",
-        title: "Credits returned: post never reached a publish rail",
-        body:
-          `${result.refundedCredits} credit${result.refundedCredits === 1 ? "" : "s"} went back to ` +
-          `your balance. This post was charged and then could not be placed, so the charge was reversed.`,
-        linkUrl: `/posts/${postId}`,
-        dedupeKey: `unplaceable-refund:${postId}:${idempotencyKey}`,
-      }).catch(() => undefined);
-    }
-  } catch (refundErr) {
-    // Loud, because the ledger and the world have now disagreed and only a
-    // human can settle it. Still swallowed — see the docblock.
-    console.error(
-      `[scheduling] FAILED to refund the PREMIUM_POST credits for ${postId} after a scheduling failure. ` +
-        `The creator has been charged for a post that was never placed:`,
-      refundErr,
-    );
-    // ⛳ CODEX FINDING (2026-08): a failed refund is money the creator is
-    // owed, and until this call it was ONLY `console.error`'d — a log line
-    // nobody queries and nothing persists. `recordAlert` is the SAME durable
-    // pattern `lib/stripe/credit-topup.ts` already uses for
-    // `CREDIT_TOPUP_UNCREDITED` (a paid top-up that didn't credit): file a
-    // `SystemAlert` row an operator can find and query, and hand-post the
-    // REFUND once the underlying cause is understood. `recordAlert` itself
-    // never throws, so this cannot turn a swallowed refund failure into an
-    // unhandled one.
-    await recordAlert({
-      severity: "CRITICAL",
-      source: ALERT_SOURCES.SCHEDULING_REFUND,
-      code: ALERT_CODES.SCHEDULING_REFUND_FAILED,
-      message:
-        `Refund FAILED for post ${postId} (${intent.origin}) after a scheduling failure — ` +
-        `the creator was charged for a post that was never placed and has NOT been given ` +
-        `the credits back. Post a manual REFUND.`,
-      error: refundErr,
-      entityType: "scheduled-post",
-      entityId: postId,
-      context: { userId: intent.userId, origin: intent.origin, destination },
-    });
-    createNotification({
-      userId: intent.userId,
-      type: "CREDITS_REFUND_FAILED",
-      title: "We couldn't return your credits",
-      body:
-        "This post was charged and never placed, and the automatic refund failed. " +
-        "We're looking at it. Reply if you do not see the credits back in a day.",
-      linkUrl: `/posts/${postId}`,
-      dedupeKey: `unplaceable-refund-failed:${postId}`,
-    }).catch(() => undefined);
-  }
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "disable the credits system
+  // except for editing ... for posting boosted posting no longer exists").
+  // Nothing is charged at the enqueue seam any more, so there is nothing to
+  // give back here. Past debits stay as history (no refunds, owner ruling).
+  void intent;
+  void postId;
+  void destination;
 }
 
 /**
@@ -1207,116 +958,12 @@ export async function reconcilePremiumPostCharge(args: {
   onPremiumRail: boolean;
   origin: ScheduleOrigin;
 }): Promise<PremiumPostReconciliation> {
-  const { tx, userId, plan, postId, targetCount, onPremiumRail, origin } = args;
-
-
-  // No account ⇒ no ledger ⇒ the post has net-paid nothing. Identical to an
-  // account whose sum is 0, so the two stopped being two branches — the same
-  // simplification `premiumPostChargeState` already made.
-  const account = await tx.creditAccount.findUnique({ where: { userId } });
-  const { chargedCredits, alreadyRefundedCredits } = account
-    ? await refundableCredits(tx, account.id, SCHEDULED_POST_REF_TYPE, postId)
-    : { chargedCredits: 0, alreadyRefundedCredits: 0 };
-  const net = chargedCredits - alreadyRefundedCredits;
-
-  // ⛔ THIS CORRECTS A CHARGE. IT NEVER CREATES THE FIRST ONE. (2026-08-15)
-  //
-  // A post that has net-paid NOTHING is not a post that underpaid — it is a post
-  // whose charge has not fallen yet, or is deliberately not falling at all, and
-  // both belong to `recordScheduledPostPublishable`, which knows the difference.
-  // Charging here instead broke the approval defer: a premium finalize that
-  // re-enters PENDING_APPROVAL resolves to `PUBLISH_QUEUE` and is deliberately
-  // NOT billed (see `PromotionChargeReceipt`'s `legitimatelyDeferred` list in
-  // `app/api/posts/[id]/route.ts` — it pays later, at `handleApprovalDecision`,
-  // against the rail that is real THEN). A retarget in that same request found
-  // `premiumRail = true` with targets and billed it early, against a rail the
-  // post might never reach.
-  //
-  // It also keeps a NOT-CREDIT-METERED account (a trial-funded MAX, the dominant
-  // population) out of here entirely: their ledger is empty by design, so there
-  // is nothing to correct in either direction.
-  if (net === 0) return { charged: 0, refunded: 0, netCredits: 0 };
-
-  // Every Boosted platform is billed, Snapchat included (owner 2026-10-19).
-  const desired = onPremiumRail
-    ? PREMIUM_POST_CREDITS * Math.max(0, targetCount)
-    : 0;
-
-  if (desired === net) return { charged: 0, refunded: 0, netCredits: net };
-
-  // A PURE FUNCTION OF THE LEDGER, and it costs no extra query — both halves
-  // were already read above. It is the same idiom `scheduledPostChargeState`
-  // uses for `@r${alreadyRefundedCredits}`, widened to both sums because a
-  // CHARGE moves one and a REFUND moves the other.
-  //
-  // Monotonic where it matters: every adjustment this function makes changes one
-  // of the two, so the next genuine adjustment always gets a fresh key, while a
-  // RETRY (which finds the ledger already moved) never reaches here at all — the
-  // `desired === net` fixpoint above returns first. Two CONCURRENT copies of one
-  // request read identical sums, mint identical keys, and collapse onto one
-  // entry, which is the only thing the key still has to do.
-  const idempotencyKey =
-    `${scheduledPostChargeKey(postId)}:sync@` +
-    `${chargedCredits}/${alreadyRefundedCredits}`;
-
-  if (desired > net) {
-    // No owner ⇒ nobody to bill. Never a reason to fail the edit: the row is
-    // already unreachable and the enqueue paths gate on the post, not on this.
-    if (plan == null) return { charged: 0, refunded: 0, netCredits: net };
-    // Expressed in UNITS, never in credits: the rate table prices the action, so
-    // a hardcoded credit amount here would silently diverge from it at the next
-    // repricing. Both sides are multiples of the unit price, so this is integral.
-    const unitCount = Math.round((desired - net) / PREMIUM_POST_CREDITS);
-    const debit = await debitCreditsInTx(tx, {
-      userId,
-      plan,
-      action: SCHEDULED_POST_BILLABLE_ACTION,
-      unitCount,
-      refType: SCHEDULED_POST_REF_TYPE,
-      refId: postId,
-      idempotencyKey,
-      memo:
-        `Premium post adjustment: +${unitCount} platform(s) — ${origin} ` +
-        `(now ${targetCount} platform(s))`,
-    });
-    if (!debit.ok) {
-      // Thrown, not returned: this runs INSIDE the caller's transaction and the
-      // target swap must roll back with it. The route turns it into a 402 with
-      // the buy-top-ups numbers, exactly as the release-from-hold path does.
-      throw new ScheduleCreditsRefusedError({
-        reason: debit.reason,
-        requiredCredits: debit.requiredCredits,
-        balanceCredits: debit.balanceCredits,
-        shortfallCredits: debit.shortfallCredits,
-        userId,
-        origin,
-        message: debit.message,
-      });
-    }
-    // A no-op debit (a full admin, lib/credits/debit.ts check 0a) moved no
-    // money, so the receipt must not claim it did.
-    if (!debit.metered) return { charged: 0, refunded: 0, netCredits: net };
-    return {
-      charged: desired - net,
-      refunded: 0,
-      netCredits: desired,
-    };
-  }
-
-  const refund = await refundCreditsInTx(tx, {
-    userId,
-    refType: SCHEDULED_POST_REF_TYPE,
-    refId: postId,
-    idempotencyKey,
-    credits: net - desired,
-    memo: onPremiumRail
-      ? `Premium post adjustment: now ${targetCount} platform(s) — ${origin}`
-      : `Premium post refund: moved off the partner rail — ${origin}`,
-  });
-  // `NOTHING_TO_REFUND` is not an error — it means the ledger says this post
-  // never paid, which is the honest answer and never a reason to fail an edit.
-  const refunded = refund.ok ? refund.refundedCredits : 0;
-  return { charged: 0, refunded, netCredits: net - refunded };
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "disable the credits system
+  // except for editing ... for posting boosted posting no longer exists").
+  // A retarget or a rail switch no longer charges or refunds anything; past
+  // PREMIUM_POST debits stay as history (owner: "Editing only, no refund").
+  void args;
+  return { charged: 0, refunded: 0, netCredits: 0 };
 }
 
 /**
@@ -1403,75 +1050,12 @@ export async function recordScheduledPostPublishable(
   postId: string,
   destination: PublishDestination,
 ): Promise<{ charged: boolean }> {
-  // (1) ⛳ THE RAIL, AS DECIDED — never as re-derived. The API rail is free on
-  // every plan (owner 2026-08-08), so a post going to the publish queue costs
-  // nothing and must not touch the credit tables at all.
-  if (destination !== "EXTERNAL_SHEET") return { charged: false };
-
-  // (2) Nothing to publish → free, and no credit table is touched. Deliberately
-  // NOT an origin check — see the docblock. (`resolvePublishDestination` cannot
-  // return EXTERNAL_SHEET without `hasVideo` either; this is the independent
-  // second line, kept because it is the shape check this seam owns.)
-  if (!intent.hasVideo) return { charged: false };
-
-  // (3) The EFFECTIVE plan, fail-CLOSED on a missing user.
-  const plan =
-    intent.plan ??
-    (await loadEffectivePlan(intent.userId, intent.tx ?? undefined));
-  if (plan === null) {
-    throw new ScheduleChargeUnroutableError(
-      intent.origin,
-      intent.userId,
-      "the row owner has no User record, so no effective plan could be resolved",
-    );
-  }
-
-  // (4) OWNER SPEC Q8 — LITE/FREE/ADMIN/ULTRA are outside the credit system.
-  if (!isCreditMeteredPlan(plan)) return { charged: false };
-
-  // (5) ALREADY PAID → nothing to do, and nothing to re-price. See
-  // `scheduledPostChargeState` for the policy, its precedent, and why the
-  // question is NET rather than "has the key been claimed" — a REFUNDED post
-  // has paid nothing, and answering otherwise shipped it premium for free.
-  const charge = await scheduledPostChargeState(intent, postId);
-  if (charge.paid) return { charged: false };
-
-  // (6) Charge. Uses the caller's transaction when there is one; otherwise its
-  // own. `unitCount` comes from the caller's validated set or from a read
-  // fenced inside that transaction — never an unfenced count.
-  const unitCount = await premiumPostUnitCount(intent, postId);
-  const input = {
-    userId: intent.userId,
-    plan,
-    action: SCHEDULED_POST_BILLABLE_ACTION,
-    unitCount,
-    refType: SCHEDULED_POST_REF_TYPE,
-    refId: postId,
-    // ⛳ NOT `scheduledPostChargeKey(postId)` UNCONDITIONALLY — see
-    // `scheduledPostChargeState`. After a refund the original key is still
-    // claimed on the append-only ledger, and `debitCredits` replay-acks a
-    // claimed key without moving money, so re-charging under it would report
-    // success and bill nothing.
-    idempotencyKey: charge.idempotencyKey,
-    memo: `Premium (partner warmup + post), ${unitCount} platform(s) — ${intent.origin}`,
-  };
-  const debit = intent.tx
-    ? await debitCreditsInTx(intent.tx, input)
-    : await debitCredits(input);
-
-  if (!debit.ok) {
-    throw new ScheduleCreditsRefusedError({
-      reason: debit.reason,
-      requiredCredits: debit.requiredCredits,
-      balanceCredits: debit.balanceCredits,
-      shortfallCredits: debit.shortfallCredits,
-      userId: intent.userId,
-      origin: intent.origin,
-      message: debit.message,
-    });
-  }
-
-  // ⛳ THE DEBIT COMMITTED (or, with a caller `tx`, is committing with it). This
-  // is the ONE return that licenses a compensating refund — see point 5.
-  return { charged: true };
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "disable the credits system
+  // except for editing ... for posting boosted posting no longer exists").
+  // Promotion to publishable is free on every rail. `{ charged: false }` is the
+  // caller's licence not to compensate anything.
+  void intent;
+  void postId;
+  void destination;
+  return { charged: false };
 }

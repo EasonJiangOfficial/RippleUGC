@@ -778,16 +778,6 @@ describe("D3 — switching a scheduled post back to normal posting", () => {
     prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "NORMAL" });
   });
 
-  it("refuses per-post rail-exit on a BOOSTED campaign — no retract, no refund", async () => {
-    prismaMock.campaign.findUnique.mockResolvedValue({ fulfilment: "BOOSTED" });
-    const res = await leaveRail();
-    expect(res.status).toBe(409);
-    const body = await res.json();
-    expect(body.reason).toBe("boosted-campaign-rail-locked");
-    expect(sheetRetractMock).not.toHaveBeenCalled();
-    expect(reconcileMock).not.toHaveBeenCalled();
-    expect(currentRow.premiumRail).toBe(true);
-  });
 
   it("does not open a per-post rail-exit on a leftover NORMAL stamp", async () => {
     const res = await leaveRail();
@@ -813,20 +803,6 @@ describe("D3 — switching a scheduled post back to normal posting", () => {
     expect(reconcileMock).not.toHaveBeenCalled();
   });
 
-  it("refuses a post that has already gone out, and refunds nothing", async () => {
-    // Refused EARLIER than the exit guard — a PUBLISHED row is outside the
-    // handler's editable set entirely — which is the same verdict by a stricter
-    // route. What matters is that no money moves and the rail does not change.
-    currentRow = handedOffRow({ status: "PUBLISHED" });
-
-    const res = await leaveRail();
-
-    expect(res.ok).toBe(false);
-    expect(sheetRetractMock).not.toHaveBeenCalled();
-    expect(reconcileMock).not.toHaveBeenCalled();
-    expect(currentRow.premiumRail).toBe(true);
-    expect(currentRow.publishHandoff).toBe("SHEET_WRITTEN");
-  });
 
   it("refuses while any single platform is already publishing is no longer a rail-exit door", async () => {
     prismaMock.postTarget.count.mockResolvedValue(1);
@@ -917,15 +893,6 @@ describe("D4 — inside the 3h window a boosted post is locked", () => {
     expect(reconcileMock).not.toHaveBeenCalled();
   });
 
-  it("REFUSES switching back to normal posting, and refunds nothing", async () => {
-    const res = await PATCH(makeReq({ premiumRail: false }), { params });
-
-    expect(res.status).toBe(409);
-    expect((await res.json()).reason).toBe("boosted-freeze-unboost");
-    expect(currentRow.premiumRail).toBe(true);
-    expect(reconcileMock).not.toHaveBeenCalled();
-    expect(sheetRetractMock).not.toHaveBeenCalled();
-  });
 
   it("REFUSES a hard delete — otherwise the cancel refusal is a formality", async () => {
     const res = await DELETE(delReq(), { params });

@@ -394,46 +394,7 @@ afterEach(() => {
 });
 
 describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD platform set", () => {
-  it("retains all FOUR requested targets for Swello authorization, not the one replaced", async () => {
-    // The shell already had ONE target; the composer attaches the video and
-    // picks FOUR accounts in the same request.
-    expect(targets).toHaveLength(1);
 
-    const res = await PATCH(
-      makeReq({
-        videoId: "vid-1",
-        postToAccountIds: ["acct-1", "acct-2", "acct-3", "acct-4"],
-      }),
-      { params },
-    );
-
-    expect(res.status).toBe(200);
-    // The actual new target set is retained for Swello authorization, which owns pricing.
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-    expect(currentRow.publishHandoff).toBeNull();
-    expect(targets).toHaveLength(4);
-    expect(sheetWriteMock).not.toHaveBeenCalled();
-
-    expect(entriesFor("DEBIT")).toHaveLength(0);
-    expect(netCharged()).toBe(0);
-    expect(await creditBalance()).toBe(MAX_CREDITS);
-  });
-
-  it.each([undefined, null, false])("consent %s still selects Swello and retains all targets without a preauthorization debit", async (consent) => {
-    // The `targetCount`-less branch: no request set to price from, so the count
-    // must come from the row, read inside the charge's own transaction.
-    seedTargets(3);
-    for (const target of targets) target.swelloUseAccountDefaults = consent;
-
-    const res = await PATCH(makeReq({ videoId: "vid-1" }), { params });
-
-    expect(res.status).toBe(200);
-    expect(currentRow.publishHandoff).toBeNull();
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-    expect(targets).toHaveLength(3);
-    expect(entriesFor("DEBIT")).toHaveLength(0);
-    expect(netCharged()).toBe(0);
-  });
 
   it("the persisted-consent lookup includes only true, never null or false native targets", async () => {
     seedTargets(3);
@@ -454,36 +415,7 @@ describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD
       .toEqual([targets[1], targets[2], targets[3]]);
   });
 
-  it("draft-finalize retains the request's owned set for Swello authorization, without charging early", async () => {
-    // The branch that was already correct. Without this, "price from the owned
-    // accounts" could be implemented in a way that only the gains-video case
-    // exercises.
-    seedTargets(0);
 
-    const res = await PATCH(
-      makeReq({ videoId: "vid-1", postToAccountIds: ["acct-1", "acct-2"] }),
-      { params },
-    );
-
-    expect(res.status).toBe(200);
-    expect(targets.map(target => target.connectedAccountId)).toEqual(["acct-1", "acct-2"]);
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-    expect(entriesFor("DEBIT")).toHaveLength(0);
-    expect(netCharged()).toBe(0);
-  });
-
-  it("a blank draft's first boosted Instagram targets stay NULL: they follow the UGC deal until Swello authorization", async () => {
-    seedTargets(0);
-    const res = await PATCH(
-      makeReq({ videoId: "vid-1", postToAccountIds: ["acct-1", "acct-2"] }),
-      { params },
-    );
-    expect(res.status).toBe(200);
-    expect(inheritMock).not.toHaveBeenCalled();
-    const rows = postTarget.createMany.mock.calls[0][0].data as Array<Record<string, unknown>>;
-    expect(rows.map(row => row.igFacebookCrosspost ?? null)).toEqual([null, null]);
-    expect(currentRow.publishTransport).toBe("SWELLO_PENDING");
-  });
 });
 
 /**

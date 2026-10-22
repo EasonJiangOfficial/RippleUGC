@@ -54,9 +54,10 @@ function cronBody(name: string): string {
   return SRC.slice(i, j < 0 ? undefined : j);
 }
 
+// SPEC CHANGE (owner 2026-10-21: "disable the credits system except for
+// editing"): boosted-campaign-charges is unregistered, so it left the list.
 const MONEY_CRONS = [
   "credit-cycle-rollover",
-  "boosted-campaign-charges",
   "edit-request-timeout-sweep",
 ];
 

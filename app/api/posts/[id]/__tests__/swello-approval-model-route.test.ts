@@ -57,92 +57,10 @@ beforeEach(() => {
   f.toggleLink.mockResolvedValue(undefined);
 });
 
-describe("the 'Require approval' toggle on a Swello-owned Boosted post (spec §2.8)", () => {
-  it("OFF on a held post at Swello releases it exactly like Approve: nothing new sent, never the transport-owned 409", async () => {
-    const res = await patch({ creatorRequireApproval: false });
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body).toMatchObject({ held: false, swello: "AT_SWELLO", creatorRequireApproval: false, status: "SCHEDULED" });
-    expect(body.code).not.toBe("POST_TRANSPORT_OWNED");
-    expect(f.decide).toHaveBeenCalledWith("p1", null, "APPROVED", "owner", "Creator");
-    expect(f.edit).not.toHaveBeenCalled();
-    expect(f.toggleLink).toHaveBeenCalledWith("p1", false);
-  });
-  it("OFF after the approval deadline is refused with BOOSTED_APPROVAL_TOO_LATE and leaves the flag on", async () => {
-    f.decide.mockResolvedValue({ success: false, error: "Approval came after the deadline, so this post was taken off the schedule. Pick a new time.", code: "BOOSTED_APPROVAL_TOO_LATE" });
-    const res = await patch({ creatorRequireApproval: false });
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "BOOSTED_APPROVAL_TOO_LATE" });
-    expect(row.creatorRequireApproval).toBe(true);
-  });
-  it("OFF while a brand still gates the post only saves the flag", async () => {
-    row.campaignId = "c1";
-    f.campaign.mockResolvedValue({ id: "c1", brandId: "b1", requireApproval: true, approvalMode: "ON_SITE", brand: { orgType: "AGENCY" } });
-    const res = await patch({ creatorRequireApproval: false });
-    expect(res.status).toBe(200);
-    expect(f.decide).not.toHaveBeenCalled();
-    expect(await res.json()).toMatchObject({ held: true, creatorRequireApproval: false });
-  });
-  it("ON on a SCHEDULED post at Swello holds it without touching Swello", async () => {
-    Object.assign(row, { status: "SCHEDULED", creatorRequireApproval: false });
-    const res = await patch({ creatorRequireApproval: true });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ held: true, status: "PENDING_APPROVAL", creatorRequireApproval: true });
-    expect(f.targets).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "SCHEDULED" }), data: { status: "PENDING_APPROVAL" } }));
-    expect(f.edit).not.toHaveBeenCalled();
-    expect(f.decide).not.toHaveBeenCalled();
-    expect(f.event).toHaveBeenCalledWith("p1", { status: "PENDING_APPROVAL" });
-  });
-  it("ON inside the approval deadline is refused with an honest sentence and stays scheduled", async () => {
-    Object.assign(row, { status: "SCHEDULED", creatorRequireApproval: false });
-    f.ops.mockResolvedValue(atSwello(new Date(Date.now() + APPROVAL_DEADLINE_LEAD_MS - 60_000)));
-    const res = await patch({ creatorRequireApproval: true });
-    expect(res.status).toBe(409);
-    const body = await res.json();
-    expect(body).toMatchObject({ code: "BOOSTED_APPROVAL_TOO_LATE" });
-    expect(body.error).toMatch(/stays scheduled/);
-    expect(row).toMatchObject({ status: "SCHEDULED", creatorRequireApproval: false });
-  });
-  it("on a never-sent (SWELLO_PENDING) post the toggle is a Ripple setting too", async () => {
-    Object.assign(row, { status: "SCHEDULED", publishTransport: "SWELLO_PENDING", creatorRequireApproval: false });
-    f.ops.mockResolvedValue([]);
-    const res = await patch({ creatorRequireApproval: true });
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body).toMatchObject({ held: true, status: "PENDING_APPROVAL" });
-    expect(body.code).toBeUndefined();
-  });
-});
 
-describe("the toggle keeps the legacy editable-status rule", () => {
-  it("a published post answers the editable-status 409, not the transport-owned one", async () => {
-    Object.assign(row, { status: "PUBLISHED", creatorRequireApproval: false });
-    const res = await patch({ creatorRequireApproval: true });
-    expect(res.status).toBe(409);
-    const body = await res.json();
-    expect(body.error).toMatch(/Only scheduled, pending, failed, or rejected posts/);
-    expect(body.code).toBeUndefined();
-  });
-});
 
 // B5: a held post is selected for Swello at save now, so its caption must stay
 // editable while nothing has been sent.
-describe("the caption of a never-sent (SWELLO_PENDING) post", () => {
-  beforeEach(() => Object.assign(row, { status: "PENDING_APPROVAL", publishTransport: "SWELLO_PENDING" }));
-  it("is saved under the lock while no Swello operation exists", async () => {
-    const res = await patch({ description: "new caption" });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ description: "new caption", held: true });
-  });
-  it("is refused in words once Swello has an operation", async () => {
-    const { prisma } = await import("@/lib/prisma");
-    vi.mocked(prisma.swelloOperation.count).mockResolvedValueOnce(1 as never);
-    const res = await patch({ description: "new caption" });
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "OPERATIONS_EXIST" });
-    expect(row.description).toBe("c");
-  });
-});
 
 describe("B6: cancel or delete a FAILED never-sent Boosted post", () => {
   beforeEach(() => Object.assign(row, { status: "FAILED", publishTransport: "SWELLO_PENDING" }));
@@ -169,33 +87,3 @@ describe("B6: cancel or delete a FAILED never-sent Boosted post", () => {
   });
 });
 
-describe("a reschedule of a Swello post", () => {
-  it("refuses a denied post instead of sending the denied cut again", async () => {
-    Object.assign(row, { status: "REJECTED" });
-    const res = await patch({ scheduledAt: new Date(Date.now() + 8 * H).toISOString() });
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "POST_REJECTED" });
-    expect(f.edit).not.toHaveBeenCalled();
-  });
-  it("holds a FAILED post that needs approval BEFORE its dead group is re-sent, so it stays behind the gate", async () => {
-    Object.assign(row, { status: "FAILED", creatorRequireApproval: true });
-    f.ops.mockResolvedValue([{ ...atSwello(new Date())[0], state: "REFUSED", remoteContentId: null, remotePostId: null, receiptConfirmedAt: null, receiptObservedAt: null, remoteScheduledFor: null }]);
-    f.edit.mockImplementation(async () => {
-      expect(row.status).toBe("PENDING_APPROVAL");
-      return { status: "RESULTS", rescheduled: true, groupId: "g2", results: [{ operationId: "s2", status: "RECEIPT_PENDING" }] };
-    });
-    const res = await patch({ scheduledAt: new Date(Date.now() + 8 * H).toISOString() });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ held: true, swello: "RESULTS" });
-  });
-  it("gives the hold back when the re-send is refused", async () => {
-    const { SwelloEditRefusal } = await import("@/lib/swello/remote-edit");
-    Object.assign(row, { status: "FAILED", creatorRequireApproval: true });
-    f.ops.mockResolvedValue([{ ...atSwello(new Date())[0], state: "REFUSED", remoteContentId: null, remotePostId: null, receiptConfirmedAt: null, receiptObservedAt: null, remoteScheduledFor: null }]);
-    f.edit.mockRejectedValue(new SwelloEditRefusal("CREDIT_REFUSED"));
-    const res = await patch({ scheduledAt: new Date(Date.now() + 8 * H).toISOString() });
-    expect(res.status).toBe(409);
-    expect((await res.json()).error).toMatch(/credits/);
-    expect(row.status).toBe("FAILED");
-  });
-});

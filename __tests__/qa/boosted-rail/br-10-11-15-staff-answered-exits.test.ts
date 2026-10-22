@@ -151,6 +151,9 @@ function staleRow(over: Partial<Row> = {}): Row {
     videoId: "qa-br-video",
     creativePhase: "READY",
     publishJobId: null,
+    // A Sheet-era row: never Swello-owned, so its stored transport is NULL
+    // (the column is nullable and every pre-Swello row reads null).
+    publishTransport: null,
     premiumRail: true,
     publishHandoff: "SHEET_WRITTEN",
     publishHandoffAt: new Date(Date.now() - 31 * 24 * 3600e3),

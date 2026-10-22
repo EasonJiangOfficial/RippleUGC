@@ -54,8 +54,11 @@ function walk(dir: string, out: string[]): void {
   }
 }
 
-describe("⛳⛳ exactly one write site sets a campaign BOOSTED", () => {
-  it("only lib/plan/boosted-campaign-billing.ts writes `fulfilment: ...BOOSTED`", () => {
+// SPEC CHANGE (owner 2026-10-21, verbatim): "prevent peopel from using boosted
+// or making boosted campaigns". `boostCampaign` was the one writer; it now
+// refuses with RETIRED before any write, so the count of write sites is ZERO.
+describe("⛔ no write site sets a campaign BOOSTED any more", () => {
+  it("nothing writes `fulfilment: ...BOOSTED` (boostCampaign was the last)", () => {
     const files: string[] = [];
     for (const dir of SCAN_DIRS) walk(join(ROOT, dir), files);
 
@@ -63,6 +66,6 @@ describe("⛳⛳ exactly one write site sets a campaign BOOSTED", () => {
       .filter((f) => WRITE_PATTERN.test(stripComments(readFileSync(f, "utf8"))))
       .map((f) => relative(ROOT, f).split("\\").join("/"));
 
-    expect(hits).toEqual(["lib/plan/boosted-campaign-billing.ts"]);
+    expect(hits).toEqual([]);
   });
 });

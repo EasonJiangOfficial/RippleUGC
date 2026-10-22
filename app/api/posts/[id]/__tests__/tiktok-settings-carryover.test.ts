@@ -225,21 +225,7 @@ describe("PATCH /api/posts/[id] — a boosted YouTube target's NULL title carrie
   );
   const youtubeRow = () => (createManyMock.mock.calls[0][0].data as Array<Record<string, unknown>>).find(r => r.connectedAccountId === YT_ID);
 
-  it("an accounts-only edit keeps consent with a NULL title instead of refusing", async () => {
-    withPriorYouTube(priorYouTube(null));
-    prismaMock.video.findFirst.mockResolvedValue({ filename: "clip-3.mp4" });
-    const res = await PATCH(makeReq({ postToAccountIds: [TT_ID, YT_ID] }), { params });
-    expect(res.status).toBe(200);
-    expect(youtubeRow()).toMatchObject({ swelloUseAccountDefaults: true, youtubeTitle: null, youtubeMadeForKids: false });
-  });
 
-  it("a stored title of its own is still carried", async () => {
-    withPriorYouTube(priorYouTube("My own title"));
-    prismaMock.video.findFirst.mockResolvedValue({ filename: "clip-3.mp4" });
-    const res = await PATCH(makeReq({ postToAccountIds: [TT_ID, YT_ID] }), { params });
-    expect(res.status).toBe(200);
-    expect(youtubeRow()).toMatchObject({ swelloUseAccountDefaults: true, youtubeTitle: "My own title" });
-  });
 
   it("a carried title equal to the caption-derived one is stored NULL, so it follows again", async () => {
     withPriorYouTube(priorYouTube("a real post"));

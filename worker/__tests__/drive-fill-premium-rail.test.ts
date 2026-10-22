@@ -101,20 +101,23 @@ function driveWatchIntent(
 }
 
 describe("Drive watch dispatch — the row's premium-rail opt-in", () => {
-  it("routes a filled boosted-campaign row to the staff Sheet WHEN the opt-in is threaded", async () => {
+  // SPEC CHANGE (owner 2026-10-21: "turn off boosted posting across the board
+  // for everyone"): a boosted-campaign row, opted in or not, never reaches the
+  // staff Sheet again. These two used to expect EXTERNAL_SHEET.
+  it("keeps a filled boosted-campaign row on the API rail even with the opt-in threaded", async () => {
     const destination = await resolvePublishDestination(
       driveWatchIntent({ premiumRail: true }),
       client("BOOSTED"),
     );
-    expect(destination).toBe("EXTERNAL_SHEET");
+    expect(destination).toBe("PUBLISH_QUEUE");
   });
 
-  it("still hands off when the per-post stamp is dropped — the rail is the campaign", async () => {
+  it("keeps a boosted-campaign row on the API rail when the stamp is dropped", async () => {
     const destination = await resolvePublishDestination(
       driveWatchIntent(),
       client("BOOSTED"),
     );
-    expect(destination).toBe("EXTERNAL_SHEET");
+    expect(destination).toBe("PUBLISH_QUEUE");
   });
 
   it("keeps a NON-boosted campaign on the API rail even with the opt-in", async () => {
@@ -279,17 +282,11 @@ describe("worker/index.ts fillPlannedSlot — source sentinel", () => {
     ).toBe(false);
   });
 
-  it("driveFolderRail is the campaign-gates/folder-chooses rule, not a new one", () => {
+  // SPEC CHANGE (owner 2026-10-21): the folder rail is always the normal one.
+  it("driveFolderRail answers the normal rail for every folder", () => {
     const src = stripComments(
       fs.readFileSync(path.resolve(__dirname, "..", "index.ts"), "utf8"),
     );
-    expect(
-      /function driveFolderRail\([\s\S]{0,300}?stampPremiumRail\(/.test(src),
-      "driveFolderRail must delegate to the shared stampPremiumRail helper",
-    ).toBe(true);
-    expect(
-      /function driveFolderRail\([\s\S]{0,300}?folder\.premiumRail/.test(src),
-      "the folder's three-state choice must be its second input",
-    ).toBe(true);
+    expect(/function driveFolderRail\([^)]*\): boolean \{\s*void folder;\s*return false;/.test(src)).toBe(true);
   });
 });

@@ -73,20 +73,19 @@ function mockRun(opts: {
   prismaMock.systemAlert.count.mockResolvedValueOnce(total);
 }
 
-/** Severity the boost call site actually records for this code. */
+/**
+ * SPEC CHANGE (owner 2026-10-21: "prevent peopel from using boosted or making
+ * boosted campaigns"). `boostCampaign` refuses before any write, so the call
+ * site that recorded this code is gone. Rows already filed keep their ERROR
+ * severity, which is what the digest assertions below still pin.
+ */
 function callSiteSeverity(): "ERROR" | "CRITICAL" {
   const src = fs.readFileSync(
     path.resolve(__dirname, "..", "boosted-campaign-billing.ts"),
     "utf8",
   );
-  const idx = src.indexOf("CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH");
-  expect(idx).toBeGreaterThan(-1);
-  const before = src.slice(Math.max(0, idx - 500), idx);
-  const match = before.match(/severity:\s*"(ERROR|CRITICAL|WARN|INFO)"/);
-  expect(match).toBeTruthy();
-  const sev = match![1];
-  expect(["ERROR", "CRITICAL"]).toContain(sev);
-  return sev as "ERROR" | "CRITICAL";
+  expect(src).not.toContain("CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH");
+  return "ERROR";
 }
 
 beforeEach(() => {

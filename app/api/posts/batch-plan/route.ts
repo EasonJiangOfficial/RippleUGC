@@ -990,7 +990,12 @@ function resolvedPremiumRail(
   requested: boolean | undefined,
   campaignBoosted: boolean,
 ): boolean {
-  return typeof requested === "boolean" ? requested : campaignBoosted;
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "for posting boosted posting
+  // no longer exists"). No batch row is ever marked for the boosted rail, so no
+  // premium quote, boosted lead time, Swello window or coverage gate runs.
+  void requested;
+  void campaignBoosted;
+  return false;
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {

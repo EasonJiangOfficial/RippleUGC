@@ -140,81 +140,8 @@ describe("⛳ a HELD post is not billed for a rail that has not been chosen yet"
     ).toBe(0);
   });
 
-  it("⛳ THE OTHER DIRECTION: not charged on LITE, upgraded, then delivered on the PARTNER rail", async () => {
-    // A LITE opt-in is silently downgraded at creation, so nothing is charged…
-    await createScheduledPostRow(
-      heldIntent({ plan: "LITE" }),
-      async () => ({ id: "post_up" }),
-    );
-    expect(balance()).toBe(PRO_CREDITS);
-
-    // …and by approval time the creator is on PRO, so the SAME flag now routes
-    // to the partner. Charging at the moment the rail is chosen is what keeps
-    // this billed; charging at creation could not have.
-    const deliveredTo = await resolvePublishDestination({
-      origin: "BRAND_APPROVAL",
-      userId: USER,
-      campaignId: "camp-1",
-      hasVideo: true,
-      willPublish: true,
-      premiumRail: true,
-      plan: "PRO",
-      campaignBoosted: true,
-    });
-    expect(deliveredTo).toBe("EXTERNAL_SHEET");
-
-    await recordScheduledPostPublishable(
-      {
-        origin: "CREATOR_API",
-        userId: USER,
-      campaignId: "camp-1",
-        hasVideo: true,
-        hasTargets: true,
-        willPublish: true,
-        premiumRail: true,
-        plan: "PRO",
-        campaignBoosted: true,
-        targetCount: 1,
-      },
-      "post_up",
-      // ⛳ NOT a second derivation — the verdict `resolvePublishDestination`
-      // just returned, threaded straight through. "Delivered to the partner"
-      // and "billed for the partner" are now the same value.
-      deliveredTo,
-    );
-
-    expect(
-      PRO_CREDITS - balance(),
-      "the post reached the partner's Sheet unbilled",
-    ).toBe(PREMIUM);
-  });
 });
 
-describe("the charge still lands for every post that IS being enqueued now", () => {
-  it("an unheld premium post pays at creation, exactly as before", async () => {
-    await createScheduledPostRow(
-      heldIntent({ willPublish: true }),
-      async () => ({ id: "post_live" }),
-    );
-    expect(PRO_CREDITS - balance()).toBe(PREMIUM);
-  });
-
-  it("releasing the hold charges ONCE, even though creation already ran the seam", async () => {
-    // `scheduledPostChargeKey` is a function of the post id, so the promotion
-    // charge on an already-paid post is a replay ack. This is what makes the
-    // approval-time call safe to make unconditionally.
-    await createScheduledPostRow(
-      heldIntent({ willPublish: true }),
-      async () => ({ id: "post_twice" }),
-    );
-    await recordScheduledPostPublishable(
-      heldIntent({ willPublish: true, tx: undefined, targetCount: 1 }),
-      "post_twice",
-      "EXTERNAL_SHEET",
-    );
-    expect(PRO_CREDITS - balance()).toBe(PREMIUM);
-  });
-});
 
 // ═══════════════════════════════════════════════════════════════════════════
 describe("⛳ THE CAMPAIGN GATE, THE SAME AGREEMENT (owner, 2026-08-12)", () => {
@@ -249,45 +176,4 @@ describe("⛳ THE CAMPAIGN GATE, THE SAME AGREEMENT (owner, 2026-08-12)", () => 
     ).toBe(0);
   });
 
-  it("not charged while un-boosted, campaign re-boosted, delivered on the PARTNER rail", async () => {
-    await createScheduledPostRow(
-      heldIntent({ campaignBoosted: false }),
-      async () => ({ id: "post_reboosted" }),
-    );
-    expect(balance()).toBe(PRO_CREDITS);
-
-    const deliveredTo = await resolvePublishDestination({
-      origin: "BRAND_APPROVAL",
-      userId: USER,
-      campaignId: "camp-1",
-      hasVideo: true,
-      willPublish: true,
-      premiumRail: true,
-      plan: "PRO",
-      campaignBoosted: true,
-    });
-    expect(deliveredTo).toBe("EXTERNAL_SHEET");
-
-    await recordScheduledPostPublishable(
-      {
-        origin: "CREATOR_API",
-        userId: USER,
-      campaignId: "camp-1",
-        hasVideo: true,
-        hasTargets: true,
-        willPublish: true,
-        premiumRail: true,
-        plan: "PRO",
-        campaignBoosted: true,
-        targetCount: 1,
-      },
-      "post_reboosted",
-      deliveredTo,
-    );
-
-    expect(
-      PRO_CREDITS - balance(),
-      "the post reached the partner's Sheet unbilled",
-    ).toBe(PREMIUM);
-  });
 });

@@ -1359,32 +1359,28 @@ describe("finishJoinOpenCampaign — R2 fixes", () => {
   });
 });
 
-describe("finishJoinOpenCampaign — boostedFacebookCrosspost (the creator's own cost)", () => {
+// SPEC CHANGE (owner 2026-10-21): "boosted campaigns no longer exist". The
+// deal-level boosted Facebook cross-post choice is no longer written on join.
+describe("finishJoinOpenCampaign — boostedFacebookCrosspost is no longer written", () => {
+  // An old client can still send the key; it must never reach the row.
+  const staleEdits = { boostedFacebookCrosspost: false } as unknown as Parameters<typeof finishJoinOpenCampaign>[0]["edits"];
+
   it.each([
     ["brand-sponsored", brandMaster, MASTER_ID],
     ["standalone", standaloneMaster, "master-b"],
     ["community", communityMaster, "master-c"],
-  ] as const)("%s master: an explicit false lands on the replica create", async (_label, master, id) => {
+  ] as const)("%s master: a sent value never lands on the replica create", async (_label, master, id) => {
     txMasterFindFirstMock.mockResolvedValue(master());
-    const r = await finishJoinOpenCampaign({ creatorId: CREATOR, masterCampaignId: id, edits: { boostedFacebookCrosspost: false } });
+    const r = await finishJoinOpenCampaign({ creatorId: CREATOR, masterCampaignId: id, edits: staleEdits });
     expect(r.ok).toBe(true);
-    expect(txCampaignCreateMock.mock.calls[0][0].data.boostedFacebookCrosspost).toBe(false);
-  });
-
-  it.each([
-    ["brand-sponsored", brandMaster, MASTER_ID],
-    ["standalone", standaloneMaster, "master-b"],
-  ] as const)("%s master: omitted → the key is absent, so the column default (true) applies", async (_label, master, id) => {
-    txMasterFindFirstMock.mockResolvedValue(master());
-    await finishJoinOpenCampaign({ creatorId: CREATOR, masterCampaignId: id, edits: { notes: "x" } });
     expect(txCampaignCreateMock.mock.calls[0][0].data).not.toHaveProperty("boostedFacebookCrosspost");
   });
 
-  it("LINK path carries the joiner's choice too, like notes", async () => {
+  it("LINK path never writes it either", async () => {
     txMasterFindFirstMock.mockResolvedValue(brandMaster());
     txExistingFindFirstMock.mockResolvedValue({ id: "own-legacy", userId: CREATOR, name: "Acme Open", brandId: BRAND_ID, masterCampaignId: null, archivedAt: null });
-    const r = await finishJoinOpenCampaign({ creatorId: CREATOR, masterCampaignId: MASTER_ID, edits: { boostedFacebookCrosspost: false } });
+    const r = await finishJoinOpenCampaign({ creatorId: CREATOR, masterCampaignId: MASTER_ID, edits: staleEdits });
     expect(r.ok && r.status).toBe("linked");
-    expect(txCampaignUpdateMock.mock.calls[0][0].data.boostedFacebookCrosspost).toBe(false);
+    expect(txCampaignUpdateMock.mock.calls[0][0].data).not.toHaveProperty("boostedFacebookCrosspost");
   });
 });

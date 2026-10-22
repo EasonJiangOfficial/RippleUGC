@@ -2,6 +2,7 @@
  * GET  /api/campaigns — list all campaigns with their linked accounts (for sidebar)
  * POST /api/campaigns — create a new campaign
  */
+import { loadBoostEndedIds } from "@/lib/campaign/boost-ended";
 import { boostedUncoveredReason, loadBoostedCoverageForUser } from "@/lib/plan/boosted-coverage";
 import { NextRequest, NextResponse } from "next/server";
 import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
@@ -185,9 +186,13 @@ export async function GET(req: NextRequest) {
   const boostedCoverage = scopedCampaigns.some((c) => c.fulfilment === "BOOSTED")
     ? await loadBoostedCoverageForUser(userId!)
     : null;
+  // ⛳ S4: a converted deal (boosted before 2026-10-21, NORMAL now) shows the
+  // "Boosted posting has ended" prompt until it has an account of its own.
+  const boostEndedIds = await loadBoostEndedIds(scopedCampaigns);
   const serialized = await Promise.all(
     scopedCampaigns.map(async (c) => ({
       ...c,
+      boostEnded: boostEndedIds.has(c.id),
       boostedPostingCovered:
         c.fulfilment === "BOOSTED" ? (boostedCoverage?.covered.has(c.id) ?? false) : null,
       // Why not (the plan, or an unpaid monthly charge): picks the sentence.

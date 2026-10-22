@@ -191,11 +191,13 @@ describe("a boosted YouTube title follows the caption", () => {
     const f = fixture("YOUTUBE", {}, {}, undefined, { description: "Hello world" });
     expect((await f.read()).targets[0]).not.toHaveProperty("title");
   });
-  it("a boosted Drive seed passes the snapshot and follows the caption", async () => {
+  // SPEC CHANGE (owner 2026-10-21: "swello is disconinuiign services"): a Drive
+  // seed is native-only now, so a boosted folder no longer produces a Swello
+  // YouTube seed; the snapshot refuses the native seed as Swello settings.
+  it("a Drive seed on a boosted folder is native and never a Swello seed", async () => {
     const [seed] = buildDriveTargetSeeds({ youtubePrivacy: "public", youtubeCategoryId: "24", youtubeMadeForKids: false, tiktokPrivacyLevel: null, tiktokAllowComment: false, tiktokAllowDuet: false, tiktokAllowStitch: false, tiktokIsBrandOrganic: false, tiktokIsBrandedContent: false, igTrialReelType: null, premiumRail: true }, [{ id: "account", platform: "YOUTUBE", username: "creator" }], "SCHEDULED", "drive-file", "[test]");
-    // The row Prisma writes from the seed: every column the seed omits is NULL.
-    const f = withVideoName(fixture("YOUTUBE", { ...seed, youtubeTitle: null, youtubePrivacy: null, youtubeCategoryId: null }, {}, undefined, { description: "Drive caption" }), "drive-file.mp4");
-    expect((await f.read()).targets[0]).toMatchObject({ swelloUseAccountDefaults: true, title: "Drive caption" });
+    expect(seed).not.toHaveProperty("swelloUseAccountDefaults");
+    expect(seed).toMatchObject({ youtubePrivacy: "public", youtubeTitle: "drive-file" });
   });
 });
 it("retains the YouTube title in immutable publishing facts", async () => {

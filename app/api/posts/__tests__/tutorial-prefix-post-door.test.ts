@@ -279,10 +279,12 @@ describe("the PATCH-only guard left this door open", () => {
     expect(acct!.balanceCredits.toNumber()).toBe(PRO_CREDITS);
   });
 
-  it("NON-VACUITY: an ordinary caption on the identical request still creates AND charges", async () => {
+  // SPEC CHANGE (owner 2026-10-21: "for posting boosted posting no longer
+  // exists"): the identical request still creates, and now charges nothing.
+  it("NON-VACUITY: an ordinary caption on the identical request still creates (and is free)", async () => {
     const res = await POST(req("my editing walkthrough"));
     expect(res.status).toBe(201);
-    expect(netCharged()).toBe(PREMIUM);
+    expect(netCharged()).toBe(0);
   });
 
   it("a caption that merely CONTAINS the word, not the prefix, is still allowed", async () => {

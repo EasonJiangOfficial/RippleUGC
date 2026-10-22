@@ -3,6 +3,7 @@
  * PATCH  /api/campaigns/[id] — rename / recolor a campaign
  * DELETE /api/campaigns/[id] — delete a campaign (accounts become unassigned)
  */
+import { loadBoostEndedIds } from "@/lib/campaign/boost-ended";
 import { NextRequest, NextResponse } from "next/server";
 import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import {
@@ -180,10 +181,8 @@ const patchSchema = z.object({
     { message: "Maximum 5 hashtags allowed" }
   ),
   notes: z.string().max(10_000).nullable().optional(),
-  // Deal-level Facebook cross-post default for boosted Instagram targets. The
-  // creator's own cost, so NOT stripped on brand-sponsored replicas, and no
-  // fulfilment gate: the create wizard saves it while the row is still NORMAL.
-  boostedFacebookCrosspost: z.boolean().optional(),
+  // ⛔ `boostedFacebookCrosspost` is no longer accepted (boosted posting ended
+  // 2026-10-21). zod strips it, so an old client's save still succeeds.
 });
 
 type Params = { params: Promise<{ id: string }> };
@@ -507,8 +506,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const { budgetCap: rawBudgetCap, ...campaignWithoutBudgetCap } = campaign;
   const sponsored = isBrandSponsoredReplica(campaign);
   const isOrgOwnedRow = campaign.isMaster === true;
+  // ⛳ S4: the converted-deal prompt ("Boosted posting has ended. Connect your
+  // own accounts to keep posting.") shows until this deal has its own account.
+  const boostEnded = (await loadBoostEndedIds([campaign])).has(campaign.id);
   const enrichedCampaign = {
     ...campaignWithoutBudgetCap,
+    boostEnded,
     campaignLogoUrl,
     brandLogoUrl,
     brandLogoName,

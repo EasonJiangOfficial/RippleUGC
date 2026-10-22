@@ -4,10 +4,11 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
-import { usesSwelloTikTokDefaults, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal } from "@/lib/swello/tiktok-settings";
+import { usesSwelloTikTokDefaults } from "@/lib/swello/tiktok-settings";
 import { manualTikTokSettingsSchema as tikTokSettingsSchema, manualTikTokTargetFields as tikTokTargetFields } from "@/lib/swello/tiktok-sound-settings";
-import { youtubeCreateSettingsSchema, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
-import { instagramSettingsSchema, instagramTargetFields, swelloInstagramAccountIds, lockSwelloInstagramInTx } from "@/lib/swello/instagram-settings";
+import { youtubeCreateSettingsSchema, youtubeTargetFields } from "@/lib/swello/youtube-settings";
+import { instagramSettingsSchema, instagramTargetFields } from "@/lib/swello/instagram-settings";
+import { withoutSwelloModes, withoutSwelloTargetIntent } from "@/lib/posts/boosted-retired";
 import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
 import {
   EDIT_HOLD_REQUEST_SELECT,
@@ -22,10 +23,6 @@ import {
   leadTimeRefusal,
   scheduleLeadTime,
 } from "@/lib/scheduling/lead-time";
-import { getBoostedLimits } from "@/lib/swello/capabilities";
-import { assertBoostedSlotInTx, BoostedSlotRefusal } from "@/lib/swello/boosted-slot-guard";
-import { submitReadySwelloPost, type SwelloReadyPostResult } from "@/lib/swello/ready-post";
-import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
 
 import { resolveActingUserId } from "@/lib/community";
 import {
@@ -70,8 +67,7 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { effectiveCreatorPlan } from "@/lib/plan-entitlement";
 import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
-import { CAMPAIGN_FULFILMENT, boostedDealUncoveredBody } from "@/lib/plan/boosted-campaigns";
-import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { sameRailWhere } from "@/lib/connected-account/rails";
 import { railMismatchRefusal } from "@/lib/connected-account/rail-mismatch";
@@ -493,35 +489,17 @@ export async function POST(req: NextRequest) {
   // stamped true), and an ABSENT choice still follows the campaign, so nothing
   // that does not send the field changes behaviour. Shared with the Drive
   // worker so the two paths cannot disagree — see `stampPremiumRail`.
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "turn off boosted posting
+  // across the board for everyone"). The body's `premiumRail` is ignored, never
+  // refused, so an old client on a converted deal still posts; the shared stamp
+  // returns false for every post (lib/plan/publish-routing.ts).
   const stampedPremiumRail = stampPremiumRail(postCampaignBoosted, premiumRail);
-  if (premiumRail && !postCampaignBoosted) {
-    return NextResponse.json(
-      {
-        error:
-          "Boosted posting is only on boosted UGC deals. Boost this UGC deal, or " +
-          "turn off Boosted posting to post the normal way.",
-        code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
-      },
-      { status: 400 },
-    );
-  }
 
-  // ⛳ THE PLAN MUST STILL COVER BOOSTED POSTING ON THIS DEAL (owner,
-  // 2026-10-19: *"naw it'll just be there but u cant post more vids unless u
-  // switch it back to normal campaign"*). Refused BEFORE any write, with both
-  // ways out. Without this the row was SAVED and the Swello send refused it
-  // afterwards, leaving a stuck post the creator had to clean up.
-  if (stampedPremiumRail && postCampaign) {
-    const coverage = await loadBoostedDealCoverage(postCampaign.id);
-    if (!coverage.covered) {
-      return NextResponse.json(boostedDealUncoveredBody(postCampaign.id, coverage.reason), { status: 403 });
-    }
-  }
-
-  // Snapchat posts only through Boosted posting (D1); never on the normal rail.
+  // Snapchat posted only through Boosted posting (D1), which has ended, so no
+  // Snapchat target is ever accepted on the normal rail.
   if (!stampedPremiumRail && accounts.some((a) => a.platform === "SNAPCHAT")) {
     return NextResponse.json(
-      { error: "Snapchat posts only through Boosted posting. Remove the Snapchat account, or post this with Boosted posting.", code: "SNAPCHAT_BOOSTED_ONLY" },
+      { error: "Boosted posting has ended, and Snapchat only posted through it. Remove the Snapchat account to post.", code: "SNAPCHAT_BOOSTED_ONLY" },
       { status: 400 },
     );
   }
@@ -674,8 +652,9 @@ export async function POST(req: NextRequest) {
   // requires the user to select privacy + opt-in to comment/duet/stitch
   // individually, then sends the per-account settings here.
   const tiktokAccounts = accounts.filter((a) => a.platform === "TIKTOK");
-  const tiktokSettingsMap = parsed.data.tiktokSettings ?? {};
-  const swelloDefaultsIds = swelloTikTokDefaultsAccountIds(tiktokSettingsMap, accounts.filter(a => a.platform === "TIKTOK").map(a => a.id));
+  // ⛔ Swello-mode entries are dropped (boosted posting ended), so every
+  // target is validated and built from its NATIVE settings only.
+  const tiktokSettingsMap = withoutSwelloModes(parsed.data.tiktokSettings) ?? {};
   for (const a of tiktokAccounts) {
     const s = tiktokSettingsMap[a.id];
     if (!s) {
@@ -686,6 +665,7 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
+    // Type guard only: Swello-mode entries were dropped above.
     if (usesSwelloTikTokDefaults(s)) continue;
     if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
       return NextResponse.json(
@@ -715,12 +695,10 @@ export async function POST(req: NextRequest) {
   // Instagram settings need NO required-per-account validation loop (unlike
   // TikTok/YouTube above): every field is optional and absence = a normal
   // reel, so there is nothing that can be "missing" for an IG target.
-  const instagramSettingsMap = parsed.data.instagramSettings ?? {};
-  const swelloInstagramIds = swelloInstagramAccountIds(instagramSettingsMap, accounts.filter(a => a.platform === "INSTAGRAM").map(a => a.id));
+  const instagramSettingsMap = withoutSwelloModes(parsed.data.instagramSettings) ?? {};
 
   const youtubeAccounts = accounts.filter((a) => a.platform === "YOUTUBE");
-  const youtubeSettingsMap = parsed.data.youtubeSettings ?? {};
-  const swelloYouTubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettingsMap, youtubeAccounts.map(a => a.id));
+  const youtubeSettingsMap = withoutSwelloModes(parsed.data.youtubeSettings) ?? {};
   for (const a of youtubeAccounts) {
     const s = youtubeSettingsMap[a.id];
     if (!s) {
@@ -777,7 +755,8 @@ export async function POST(req: NextRequest) {
           // a standard Reel with a separately recorded Facebook choice.
           const instagram =
             a.platform === "INSTAGRAM" ? instagramSettingsMap[a.id] : null;
-          return {
+          // ⛔ No Swello intent column is ever written on a new target.
+          return withoutSwelloTargetIntent<Prisma.PostTargetUncheckedCreateWithoutScheduledPostInput>({
             connectedAccountId: a.id,
             status: initialStatus,
             ...(tiktok
@@ -787,7 +766,7 @@ export async function POST(req: NextRequest) {
               ? youtubeTargetFields(youtube, { caption: description, videoName: video.filename })
               : {}),
             ...(instagram ? instagramTargetFields(instagram, { boosted: stampedPremiumRail }) : {}),
-          };
+          });
         }),
       },
   });
@@ -813,9 +792,6 @@ export async function POST(req: NextRequest) {
   // `plan` is the EFFECTIVE plan, never the stored column — a lapsed trial
   // still STORES `MAX` (see lib/plan.ts:150), and metering those users would
   // charge people the product treats as FREE.
-  // ⛳ SWELLO'S POSTING WINDOW AND SPACING (incident 2026-10-04). Read before
-  // the transaction (network), enforced inside it under BOOSTED_SLOT_LOCK.
-  const boostedLimits = stampedPremiumRail ? await getBoostedLimits() : null;
   const createScheduledPost = (
     db: typeof prisma | Prisma.TransactionClient,
     scheduledAt: Date,
@@ -849,12 +825,6 @@ export async function POST(req: NextRequest) {
         plan: requestEffectivePlan,
       },
       async () => {
-        if (boostedLimits) {
-          await assertBoostedSlotInTx(db as Prisma.TransactionClient, { connectedAccountIds: accountIds, scheduledAt, limits: boostedLimits });
-        }
-        await lockSwelloTikTokDefaultsInTx(db, { userId: userId!, campaignId: campaignId ?? null, premiumRail: stampedPremiumRail, accountIds: swelloDefaultsIds });
-        await lockSwelloYouTubeDefaultsInTx(db, { userId: userId!, campaignId: campaignId ?? null, premiumRail: stampedPremiumRail, accountIds: swelloYouTubeDefaultsIds });
-        await lockSwelloInstagramInTx(db, { userId: userId!, campaignId: campaignId ?? null, premiumRail: stampedPremiumRail, accountIds: swelloInstagramIds, settings: instagramSettingsMap });
         const created = await db.scheduledPost.create({
           data: buildCreateData(scheduledAt),
           include: createInclude,
@@ -950,11 +920,6 @@ export async function POST(req: NextRequest) {
         { status: 409 },
       );
     }
-    // Swello would refuse or question this slot. Nothing committed.
-    if (err instanceof BoostedSlotRefusal) {
-      await releaseOpKey();
-      return NextResponse.json(err.body(), { status: err.status });
-    }
     // A credit refusal is an ORDINARY, EXPECTED outcome, not a server fault, so
     // it gets 402 and the exact numbers the upsell needs. The debit and the
     // insert shared a transaction and both unwound, so this is a
@@ -1000,20 +965,6 @@ export async function POST(req: NextRequest) {
   // exists but its schedule is unconfirmed. Null on every ordinary create, so
   // the response body is byte-identical to before for every non-handoff post.
   let scheduleWarning: string | null = null;
-  // ⛳ B8: the boosted outcome the composer branches on, documented at the
-  // response below. `swello` is the Swello submit status; `held` is true when
-  // the post waits for approval (it is scheduled with Swello either way).
-  let swelloOutcome: SwelloReadyPostResult["status"] | "ERROR" | null = null;
-  const swelloWarning = (result: SwelloReadyPostResult | { status: "ERROR" }): string =>
-    result.status === "REFUSED"
-      ? result.message
-      : result.status === "RECEIPT_PENDING"
-      ? "Your post was saved and is awaiting publishing confirmation. Check back before its scheduled time."
-      : result.status === "BLOCKED"
-      // B7: the real reason, never a promise to retry a lead-time block.
-      ? `Your post was saved, but it is not confirmed with the posting partner yet. ${swelloRefusalCopy(result.reason)}`
-      : "Your post was saved, but its publishing schedule is not confirmed. It will not be sent through another service. Please contact support before changing or resubmitting it.";
-
   // Enqueue jobs after post creation — failures here shouldn't return 500
   // since the post is already saved in the database.
   try {
@@ -1043,26 +994,6 @@ export async function POST(req: NextRequest) {
           console.error("[posts] notifyApprovalRequest failed (post still held):", err);
         });
       }
-      // ⛳ SPEC §2.1 (owner, 2026-10-16): "Even without approval, it should
-      // still schedule it with Swello, and then, obviously, if it's not
-      // approved, don't post it." Creation selected a held Boosted post for
-      // Swello (lib/scheduling/create.ts); it is scheduled there NOW, so a long
-      // approval can no longer run it past the 3-hour window. Approval later
-      // only flips the row. A BLOCKED submit is persisted and announced by the
-      // submit itself; the pending sweep retries it.
-      if (stampedPremiumRail) {
-        const owner = await prisma.scheduledPost.findUnique({ where: { id: post.id }, select: { publishTransport: true } });
-        if (owner?.publishTransport === "SWELLO_PENDING") {
-          let held: SwelloReadyPostResult | { status: "ERROR" };
-          try {
-            held = await submitReadySwelloPost({ userId: userId!, scheduledPostId: post.id });
-          } catch {
-            held = { status: "ERROR" };
-          }
-          swelloOutcome = held.status;
-          if (held.status !== "RECEIPT_PENDING") scheduleWarning = swelloWarning(held);
-        }
-      }
     } else if (isPostingPaused()) {
       // POSTING MAINTENANCE MODE. Deliberately placed AFTER the row is
       // created and BEFORE the publish job is minted: the creator keeps their
@@ -1084,7 +1015,7 @@ export async function POST(req: NextRequest) {
       // was unreachable. `enqueueScheduledPublish` mints the versioned
       // publishJobId, persists it, charges once and enqueues — see
       // lib/scheduling/enqueue.ts.
-      const delivery = await enqueueScheduledPublish({
+      await enqueueScheduledPublish({
         postId: post.id,
         scheduledAt: scheduledDate,
         intent: {
@@ -1109,13 +1040,6 @@ export async function POST(req: NextRequest) {
           plan: requestEffectivePlan,
         },
       });
-
-      if (delivery.destination === "SWELLO") {
-        // The saved post and local credit debit are not confirmed publication.
-        // Do not promise automatic retry of an unknown provider outcome.
-        swelloOutcome = delivery.swello?.status ?? "ERROR";
-        scheduleWarning = swelloWarning(delivery.swello ?? { status: "ERROR" });
-      }
 
       // ⛔ NO `enqueuePostReminder` HERE — `enqueueScheduledPublish` ALREADY
       // SENT IT. The merge restored the destination seam above but left
@@ -1214,25 +1138,14 @@ export async function POST(req: NextRequest) {
     // null — but stripping the raw link columns makes that a structural
     // guarantee rather than an ordering coincidence. The token reaches a client
     // only as the derived `reviewLink` URL on the post-detail GET.
-    //
-    // ⛳ B8 — THE BOOSTED OUTCOME (201), for every save the UI must not toast
-    // as plain success. Present only on a Boosted (Swello) save:
-    //   held     true: waiting for approval (still scheduled with Swello)
-    //   swello   RECEIPT_PENDING (Swello took it) | PENDING_CONFIRMATION |
-    //            REFUSED | BLOCKED | DISABLED | ERROR
-    //   scheduleWarning  the sentence to show instead of "Locked in"
     {
       ...serializedPost,
       ...REVIEW_LINK_RAW_COLUMNS,
-      ...(swelloOutcome ? { held: needsApproval, swello: swelloOutcome } : {}),
-      // A held save past its approval cutoff says so (approvalTooLate).
-      ...(swelloOutcome && needsApproval ? await heldApprovalSaveFields(post.id).catch(() => ({})) : {}),
       ...(scheduleWarning ? { scheduleWarning } : {}),
     },
     { status: 201 },
   );
   } catch (err: unknown) {
-    if (err instanceof SwelloTikTokSettingsRefusal) return NextResponse.json({ error: err.message, code: "SWELLO_TIKTOK_DEFAULTS_REFUSED" }, { status: 409 });
     console.error("[posts] POST error:", err);
     return NextResponse.json(
       { error: "Internal server error" },

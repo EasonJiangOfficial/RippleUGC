@@ -32,7 +32,6 @@
  */
 import { assertSchedulingAllowed, recordScheduledPostsCreated } from "./hooks";
 import type { ScheduleIntent } from "./types";
-import { selectSwelloTransportInTx } from "@/lib/swello/transport-selection";
 
 /**
  * Create ONE `ScheduledPost` row through the shared seam.
@@ -68,22 +67,8 @@ export async function createScheduledPostRow<R extends { id: string }>(
 ): Promise<R> {
   await assertSchedulingAllowed(intent);
   const row = await create();
-  // New Boosted posts select Swello before charging. Immutable authorization
-  // owns the debit; disabled sending or missing mappings cannot charge here.
-  // A HELD Boosted row (willPublish false, premiumRail true) selects too: it is
-  // scheduled with Swello at once and approval only gates posting (owner,
-  // 2026-10-16). The caller submits it; the pending sweep retries it. Native
-  // rows keep their existing behavior.
-  // A NULL Instagram cross-post follows the UGC deal; Swello authorization
-  // resolves it (authorizeSwelloSchedule), never creation.
-  const heldBoosted = !intent.willPublish && intent.premiumRail === true;
-  if (intent.tx && (intent.willPublish || heldBoosted) && intent.hasVideo && intent.hasTargets) {
-    if (await selectSwelloTransportInTx(intent.tx, { scheduledPostId: row.id, userId: intent.userId })) return row;
-    // Selection failed. "Explicit" means what the CALLER wrote: a NULL
-    // cross-post (follow the deal) is not consent and must not throw here.
-    const callerExplicit = intent.willPublish && await intent.tx.postTarget.findFirst({ where: { scheduledPostId: row.id, ...explicitSwelloIntentWhere }, select: { id: true } });
-    if (callerExplicit) throw new Error("Explicit Swello consent could not retain its publishing transport.");
-  }
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "swello is disconinuiign
+  // services"). No new row is ever selected for Swello (SWELLO_PENDING) here.
   await recordScheduledPostsCreated(intent, [row.id]);
   return row;
 }
@@ -108,4 +93,3 @@ export async function createScheduledPostRows(
   await recordScheduledPostsCreated(intent, []);
   return result;
 }
-import { explicitSwelloIntentWhere } from "@/lib/swello/instagram-settings";

@@ -234,18 +234,6 @@ afterEach(() => {
 });
 
 describe("Boosted Snapchat at the POST door", () => {
-  it("charges every platform of a mixed post, Snapchat included", async () => {
-    const res = await POST(req([ACCOUNT_ID, SNAP_ID]));
-    expect(res.status).toBe(201);
-    expect(netCharged()).toBe(2 * PREMIUM);
-    const data = scheduledPost.create.mock.calls[0][0].data as { targets: { create: Record<string, unknown>[] } };
-    expect(data.targets.create.find(t => t.connectedAccountId === SNAP_ID)).toEqual({ connectedAccountId: SNAP_ID, status: "SCHEDULED" });
-  });
-  it("creates a Snapchat-only post and charges one unit", async () => {
-    const res = await POST(req([SNAP_ID]));
-    expect(res.status).toBe(201);
-    expect(netCharged()).toBe(PREMIUM);
-  });
   it("refuses Snapchat on the normal rail before any write", async () => {
     const res = await POST(req([ACCOUNT_ID, SNAP_ID], false));
     expect(res.status).toBe(400);
@@ -254,19 +242,3 @@ describe("Boosted Snapchat at the POST door", () => {
   });
 });
 
-describe("Boosted Instagram trial reel at the POST door", () => {
-  it("writes swelloTrialReel and asks the lock to check trial-reel eligibility", async () => {
-    const res = await POST(req([ACCOUNT_ID], true, { instagramSettings: { [ACCOUNT_ID]: { mode: "SWELLO", facebookCrosspost: false, trialReel: true } } }));
-    expect(res.status).toBe(201);
-    const data = scheduledPost.create.mock.calls[0][0].data as { targets: { create: Record<string, unknown>[] } };
-    expect(data.targets.create[0]).toMatchObject({ connectedAccountId: ACCOUNT_ID, igFacebookCrosspost: false, swelloTrialReel: true });
-    expect(lockInstagram).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ accountIds: [ACCOUNT_ID], settings: { [ACCOUNT_ID]: { mode: "SWELLO", facebookCrosspost: false, trialReel: true } } }));
-  });
-  it("refuses (409) when the lock says the account is not eligible, before any charge", async () => {
-    const { SwelloTikTokSettingsRefusal } = await import("@/lib/swello/tiktok-settings");
-    lockInstagram.mockRejectedValueOnce(new SwelloTikTokSettingsRefusal());
-    const res = await POST(req([ACCOUNT_ID], true, { instagramSettings: { [ACCOUNT_ID]: { mode: "SWELLO", facebookCrosspost: false, trialReel: true } } }));
-    expect(res.status).toBeGreaterThanOrEqual(400);
-    expect(netCharged()).toBe(0);
-  });
-});
