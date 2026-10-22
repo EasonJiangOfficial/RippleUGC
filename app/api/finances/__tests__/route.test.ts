@@ -1324,10 +1324,11 @@ describe("GET /api/finances", () => {
       expect(line.maxPosts).toBe(90); // 3/day × 30
       expect(line.projected).toBe(900);
       expect(body.projection.totals.projected).toBe(900);
-      // June's 30 days tile 7/7/7/7/2 → $900 × days/30.
+      // Spread over the 2/7/2 whole days the deal existed in each week (11):
+      // no bar before Jun 20, and the bars still sum to the $900 headline.
       expect(
         body.projection.buckets.map((b: { projected: number }) => b.projected),
-      ).toEqual([210, 210, 210, 210, 60]);
+      ).toEqual([0, 0, 163.64, 572.72, 163.64]);
     });
 
     it("buckets prorate a campaign created mid-period (Jun 20 08:30, 3/day, $10 → 0/0/60/210/60)", async () => {

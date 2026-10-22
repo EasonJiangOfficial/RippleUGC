@@ -21,7 +21,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { readPaintedGround } from "../../lib/design/painted-ground";
-import { maxPostsForMonth } from "../../lib/finances/projection";
+import { maxPostsForMonth, projectedEarnings } from "../../lib/finances/projection";
 
 /**
  * Arbitrary, unlikely to collide with a dev server on 3000.
@@ -3511,7 +3511,7 @@ const SURFACES: Surface[] = [
     // owner's (created the 7th of this month, 5/day) at the harness card's
     // $25 base pay: "150 posts max × $25.00".
     slug: "deal-income-outlook-month",
-    path: "/review/harness/deal-revenue-gap",
+    path: "/review/harness/deal-revenue-gap?earnings=some",
     settleMs: 300,
     action: async (page) => {
       const now = new Date();
@@ -3528,10 +3528,16 @@ const SURFACES: Surface[] = [
         route.fulfill({
           contentType: "application/json",
           body: JSON.stringify({
+            // The same $374.50 the harness breakdown shows (?earnings=some).
             summary: { totalEarned: 374.5 },
             projection: {
               byCampaign: [
-                { campaignId: "harness-deal", maxPosts, basePayPerPost: 25, projected: maxPosts * 25 },
+                {
+                  campaignId: "harness-deal",
+                  maxPosts,
+                  basePayPerPost: 25,
+                  projected: projectedEarnings(25, maxPosts).toNumber(),
+                },
               ],
             },
           }),

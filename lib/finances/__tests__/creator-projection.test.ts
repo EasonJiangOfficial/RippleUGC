@@ -105,6 +105,18 @@ describe("projectCreatorIncome", () => {
     expect(await projectCreatorIncome(CID, NOW)).toEqual({ monthly: 900, daily: 30 });
   });
 
+  it("never projects a master template, like the calendar's active-deal scope", async () => {
+    prismaMock.campaign.findMany.mockResolvedValue([
+      campaign(),
+      campaign({ id: "master", name: "Template", isMaster: true, dailyVideos: 51 }),
+    ]);
+    expect(await projectCreatorIncome(CID, NOW)).toEqual({ monthly: 900, daily: 30 });
+    // The digest selects the flag it filters on.
+    expect(prismaMock.campaign.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ select: expect.objectContaining({ isMaster: true }) }),
+    );
+  });
+
   it("never asks the database for archived campaigns", async () => {
     prismaMock.campaign.findMany.mockResolvedValue([]);
     await projectCreatorIncome(CID, NOW);
@@ -229,6 +241,33 @@ describe("buildProjection over a bounded month", () => {
     });
     expect(digest?.monthly).toBe(900);
     expect(calendar.totals.projected).toBe(digest?.monthly);
+  });
+
+  it("a month drops master templates; a week keeps today's scope", async () => {
+    const rows = [
+      campaign(),
+      campaign({ id: "master", name: "Template", isMaster: true, dailyVideos: 51 }),
+    ] as never;
+    const month = await buildProjection({
+      userId: CID,
+      campaigns: rows,
+      granularity: "month",
+      ...JUNE,
+      currentByCampaign: new Map(),
+      now: NOW,
+    });
+    expect(month.totals.projected).toBe(900);
+    expect(month.byCampaign.map((l) => l.campaignId)).toEqual(["camp1"]);
+    const week = await buildProjection({
+      userId: CID,
+      campaigns: rows,
+      granularity: "week",
+      projStart: new Date("2026-07-06T00:00:00.000Z"),
+      projEnd: new Date("2026-07-12T23:59:59.999Z"),
+      currentByCampaign: new Map(),
+      now: NOW,
+    });
+    expect(week.byCampaign).toHaveLength(2);
   });
 
   it("a deal created after the month ended is out of scope for it", async () => {

@@ -167,26 +167,41 @@ export function maxPostsForMonth(args: {
 }
 
 /**
- * Spread a MONTH's projected total over its chart buckets in proportion to
- * each bucket's days, so the weekly bars sum to the headline exactly. Each
- * value is the difference of cumulative cent-rounded shares, so rounding
- * never leaks a cent between the bars and the total.
+ * Spread a MONTH's flat-30 projection over its chart buckets so the weekly
+ * bars sum to the headline exactly. Each deal's own total is spread over the
+ * whole days it existed in each bucket (clampPeriodToCampaign), so no bar
+ * shows income for a week before a deal was created or after it was
+ * archived. A deal that existed for under a day weights the buckets it
+ * touches equally. Each value is the difference of cumulative cent-rounded
+ * shares, so rounding never leaks a cent between the bars and the total.
  */
 export function spreadMonthTotal(
-  total: Prisma.Decimal,
   buckets: readonly PeriodWindow[],
-  month: PeriodWindow,
+  lines: readonly {
+    projected: Prisma.Decimal;
+    campaignCreatedAt: Date;
+    campaignArchivedAt?: Date | null;
+  }[],
 ): Prisma.Decimal[] {
-  const monthDays = countPeriodDays(month.start, month.end);
-  if (monthDays === 0) return buckets.map(() => new Prisma.Decimal(0));
-  let days = 0;
+  const raw = buckets.map(() => new Prisma.Decimal(0));
+  for (const line of lines) {
+    if (line.projected.lte(0)) continue;
+    const spans = buckets.map((b) =>
+      clampPeriodToCampaign(b, line.campaignCreatedAt, line.campaignArchivedAt ?? null),
+    );
+    let weights = spans.map((c) => (c ? countPeriodDays(c.start, c.end) : 0));
+    if (weights.every((w) => w === 0)) weights = spans.map((c) => (c ? 1 : 0));
+    const total = weights.reduce((a, b) => a + b, 0);
+    if (total === 0) continue;
+    weights.forEach((w, i) => {
+      raw[i] = raw[i].plus(line.projected.times(w).div(total));
+    });
+  }
+  let cum = new Prisma.Decimal(0);
   let prev = new Prisma.Decimal(0);
-  return buckets.map((b) => {
-    days += countPeriodDays(b.start, b.end);
-    const upTo = total
-      .times(Math.min(days, monthDays))
-      .div(monthDays)
-      .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+  return raw.map((r) => {
+    cum = cum.plus(r);
+    const upTo = cum.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
     const share = upTo.minus(prev);
     prev = upTo;
     return share;

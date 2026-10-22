@@ -98,6 +98,8 @@ export interface ProjectionCampaignSource {
   /** Replica → master link; `resolveOverride` hops through it before the
    *  brand+name fallback, so every caller must select it. */
   masterCampaignId?: string | null;
+  /** A master is a template, never a deal: a MONTH never projects it. */
+  isMaster?: boolean;
   createdAt: Date;
   dailyVideos: number;
   archivedAt: Date | null;
@@ -146,10 +148,13 @@ export async function buildProjection(opts: {
   // days up to the archive, rounded to whole days (countPeriodDays).
   const boundedWindow =
     granularity !== "all" && projStart !== null && projEnd !== null;
+  // A MONTH also drops master templates (#1828), on every month surface, so
+  // /finances This Month, the calendar and the Discord digest share one scope.
   const campaigns = opts.campaigns.filter(
     (c) =>
-      c.archivedAt === null ||
-      (boundedWindow && c.archivedAt.getTime() > projStart!.getTime()),
+      !(granularity === "month" && c.isMaster) &&
+      (c.archivedAt === null ||
+        (boundedWindow && c.archivedAt.getTime() > projStart!.getTime())),
   );
 
   // Per-creator payment overrides — keyed brand-wide exactly like the
@@ -219,6 +224,8 @@ export async function buildProjection(opts: {
   // by the same loop that computes the headline lines so both use the SAME
   // override-resolved base pay.
   const bucketLines: BucketProjectionLine[] = [];
+  // A MONTH spreads each deal's own flat-30 total (spreadMonthTotal).
+  const monthLines: Parameters<typeof spreadMonthTotal>[1][number][] = [];
   let totalProjected = new Prisma.Decimal(0);
   let totalMaxPosts = 0;
 
@@ -265,6 +272,11 @@ export async function buildProjection(opts: {
       campaignCreatedAt: c.createdAt,
       campaignArchivedAt: c.archivedAt,
     });
+    monthLines.push({
+      projected: projectedDec,
+      campaignCreatedAt: c.createdAt,
+      campaignArchivedAt: c.archivedAt,
+    });
     byCampaign.push({
       campaignId: c.id,
       campaignName: c.name,
@@ -280,7 +292,8 @@ export async function buildProjection(opts: {
 
   // The chart's projected series: weekly windows tiling the bounded period,
   // each carrying the SAME formula prorated to its window. A MONTH spreads
-  // its flat-30 total over the weeks so the bars sum to the headline. "all"
+  // each deal's flat-30 total over the weeks that deal existed in, so the
+  // bars sum to the headline and never precede a deal's creation. "all"
   // has no period bound — no buckets, and the client omits the projected line.
   const bucketWindows =
     granularity === "all"
@@ -288,10 +301,7 @@ export async function buildProjection(opts: {
       : tileBucketWindows({ start: projStart!, end: projEnd! });
   const bucketValues =
     granularity === "month"
-      ? spreadMonthTotal(totalProjected, bucketWindows, {
-          start: projStart!,
-          end: projEnd!,
-        })
+      ? spreadMonthTotal(bucketWindows, monthLines)
       : projectedPerBucket(bucketWindows, bucketLines);
   const buckets: ProjectionBucket[] = bucketValues.map((dec, i) => ({
     start: bucketWindows[i].start.toISOString(),
@@ -319,6 +329,7 @@ export const PROJECTION_CAMPAIGN_SELECT = {
   name: true,
   brandId: true,
   masterCampaignId: true,
+  isMaster: true,
   createdAt: true,
   dailyVideos: true,
   archivedAt: true,
@@ -379,10 +390,13 @@ export async function projectCreatorIncome(
     select: PROJECTION_CAMPAIGN_SELECT,
     orderBy: { name: "asc" },
   });
-  // Same creator scope as the finances page: the org ROOT program row is the
-  // brand's own campaign, not the creator's, and must never be projected.
+  // Same creator scope as the calendar: the org ROOT program row is the
+  // brand's own campaign, and a master is a template (#1828). Neither is a
+  // deal the creator posts to, so neither is projected, month or day.
   const campaigns = rows.filter(
-    (c) => !isOrgRootBrandCampaign({ userId: creatorId, brandId: c.brandId }),
+    (c) =>
+      !c.isMaster &&
+      !isOrgRootBrandCampaign({ userId: creatorId, brandId: c.brandId }),
   );
   if (campaigns.length === 0) return null;
 

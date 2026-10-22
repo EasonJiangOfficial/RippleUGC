@@ -61,7 +61,7 @@ describe("EarningsCalendar stat row", () => {
     vi.setSystemTime(new Date("2026-08-25T18:00:00"));
     byMonth = {
       "2026-08": { earned: 120, projected: 840 },
-      "2026-07": { earned: 300, projected: 930 },
+      "2026-07": { earned: 300, projected: 900 },
     };
     fetchMock.mockReset();
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
@@ -127,7 +127,7 @@ describe("EarningsCalendar stat row", () => {
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
     expect(screen.queryByLabelText("Loading earnings calendar")).toBeNull();
 
-    await waitFor(() => expect(within(card("Projected for Jul 2026")).getByText("$930.00")).toBeTruthy());
+    await waitFor(() => expect(within(card("Projected for Jul 2026")).getByText("$900.00")).toBeTruthy());
     expect(within(card("Earned in Jul 2026")).getByText("$300.00")).toBeTruthy();
     expect(screen.getByText("Base pay × daily target × 30 days")).toBeTruthy();
     expect(screen.getByRole("grid")).toBe(grid);

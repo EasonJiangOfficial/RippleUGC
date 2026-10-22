@@ -442,16 +442,43 @@ describe("maxPostsForMonth — a flat 30 days", () => {
 });
 
 describe("spreadMonthTotal", () => {
+  const OLD = D("2026-01-01T00:00:00Z");
+  const line = (projected: number, createdAt = OLD, archivedAt: Date | null = null) => ({
+    projected: dec(projected),
+    campaignCreatedAt: createdAt,
+    campaignArchivedAt: archivedAt,
+  });
+
   it("June (30 days, 7/7/7/7/2) spreads $900 as 210/210/210/210/60", () => {
     const june = win("2026-06-01", "2026-06-30");
-    const out = spreadMonthTotal(dec(900), tileBucketWindows(june), june);
+    const out = spreadMonthTotal(tileBucketWindows(june), [line(900)]);
     expect(out.map((d) => d.toNumber())).toEqual([210, 210, 210, 210, 60]);
+  });
+
+  it("never puts a deal's projection in weeks before it was created or after it was archived", () => {
+    const june = win("2026-06-01", "2026-06-30");
+    // Created Jun 20: exists 2/7/2 whole days in the last three buckets (11).
+    const young = spreadMonthTotal(tileBucketWindows(june), [line(900, D("2026-06-20T08:30:00Z"))]);
+    expect(young.map((d) => d.toNumber())).toEqual([0, 0, 163.64, 572.72, 163.64]);
+    // Archived Jun 10 (00:00): Jun 1-7 (7 days) + Jun 8-9 (2 days, rounded).
+    const gone = spreadMonthTotal(tileBucketWindows(june), [line(900, OLD, D("2026-06-10T00:00:00Z"))]);
+    expect(gone.map((d) => d.toNumber())).toEqual([700, 200, 0, 0, 0]);
+    // Two deals: each spread over its own days, summed.
+    const both = spreadMonthTotal(tileBucketWindows(june), [line(900), line(900, D("2026-06-20T08:30:00Z"))]);
+    expect(both.reduce((s, d) => s.plus(d), dec(0)).toNumber()).toBe(1800);
+    expect(both[0].toNumber()).toBe(210);
+  });
+
+  it("a deal that existed for under a day still lands its whole total in the bars", () => {
+    const june = win("2026-06-01", "2026-06-30");
+    const out = spreadMonthTotal(tileBucketWindows(june), [line(900, D("2026-06-30T23:00:00Z"))]);
+    expect(out.map((d) => d.toNumber())).toEqual([0, 0, 0, 0, 900]);
   });
 
   it("sums to the total to the cent when shares are not whole cents", () => {
     // $100 over October's 31 days: 7/31 of $100 = $22.580645…
     const oct = win("2026-10-01", "2026-10-31");
-    const out = spreadMonthTotal(dec(100), tileBucketWindows(oct), oct);
+    const out = spreadMonthTotal(tileBucketWindows(oct), [line(100)]);
     // Cumulative: 22.58, 45.16, 67.74, 90.32, 100.00.
     expect(out.map((d) => d.toNumber())).toEqual([22.58, 22.58, 22.58, 22.58, 9.68]);
     expect(out.reduce((s, d) => s.plus(d), dec(0)).toNumber()).toBe(100);
