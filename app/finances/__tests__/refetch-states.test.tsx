@@ -184,6 +184,18 @@ describe("/finances refetch states", () => {
     await waitFor(() => expect(labels()).toContain("Projected · This Year"));
   });
 
+  it("a month's projection copy states the flat-30 formula; other periods keep the period wording", async () => {
+    await mounted();
+    const projected = () =>
+      within(screen.getByRole("group", { name: "Income view" })).getByRole("button", { name: "Projected" });
+    pick(/All Time/, "This Month");
+    await waitFor(() => expect(screen.getByTestId("summary-row").textContent).toContain("$3.33"));
+    expect(projected().getAttribute("title")).toBe("Base pay × daily target × 30 days (display only)");
+    pick(/This Month/, "This Year");
+    await waitFor(() => expect(screen.getByTestId("summary-row").textContent).toContain("$2.22"));
+    expect(projected().getAttribute("title")).toBe("Max posts × base pay for the selected period (display only)");
+  });
+
   it("N1: a pay edit landing after a period switch refetches the NEW period, never a false failure", async () => {
     pageRows = [ROW];
     await mounted();

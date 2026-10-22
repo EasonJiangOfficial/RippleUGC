@@ -16,6 +16,7 @@ import {
   localMonthKey,
   type CalendarEarningRow,
 } from "@/lib/finances/earnings-calendar";
+import { maxPostsForMonth, projectedEarnings } from "@/lib/finances/projection";
 
 declare global {
   interface Window {
@@ -112,16 +113,24 @@ function installStub() {
       })),
       summary: { totalEarned: total, avgPerVideo: rows.length ? total / rows.length : 0 },
       // The projection read (projGranularity=month): 2 deals x 1 video/day x
-      // $20 base pay x the month's days, as lib/finances/projection.ts would.
+      // $20 base pay, through the REAL month function (a flat 30 days).
       ...(url.searchParams.get("projGranularity") === "month"
-        ? {
-            projection: {
-              totals: {
-                projected: 2 * 20 * new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate(),
-                maxPosts: 0,
+        ? (() => {
+            const [y, mo] = m.split("-").map(Number);
+            const maxPosts = maxPostsForMonth({
+              dailyVideos: 1,
+              period: { start: new Date(y, mo - 1, 1), end: new Date(y, mo, 1, 0, 0, 0, -1) },
+              campaignCreatedAt: new Date("2026-01-01T09:00:00"),
+            });
+            return {
+              projection: {
+                totals: {
+                  projected: projectedEarnings(20, maxPosts).times(2).toNumber(),
+                  maxPosts: maxPosts * 2,
+                },
               },
-            },
-          }
+            };
+          })()
         : {}),
     };
     if (m === localMonthKey() || released) return Promise.resolve(reply(body));

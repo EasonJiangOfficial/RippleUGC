@@ -21,6 +21,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { readPaintedGround } from "../../lib/design/painted-ground";
+import { maxPostsForMonth, projectedEarnings } from "../../lib/finances/projection";
 
 /**
  * Arbitrary, unlikely to collide with a dev server on 3000.
@@ -1263,6 +1264,49 @@ const SURFACES: Surface[] = [
   {
     slug: "campaign-account-status",
     path: "/review/harness/campaign-account-status",
+  },
+  // ═══ Deal page: ONE deal settings card under the accounts (2026-10-21) ═══
+  // Revenue Tracking + Default Hashtags & @mentions + Posting Target, framed
+  // by stand-ins for the platform grid above and the Post Activity card below
+  // (nothing follows the activity chart any more). The editors are opened by
+  // clicking the real Edit controls, not by a fixture flag.
+  {
+    slug: "deal-settings-card",
+    path: "/review/harness/deal-revenue-gap?page=1&earnings=some",
+    settleMs: 600,
+  },
+  {
+    slug: "deal-settings-card-edit-hashtags",
+    path: "/review/harness/deal-revenue-gap?page=1&earnings=some",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("hashtags-section").getByRole("button", { name: "Edit" }).click();
+      await page.getByPlaceholder("#brand #marketing #ugc @yourbrand").waitFor();
+      await page.getByTestId("deal-settings-card").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    slug: "deal-settings-card-edit-target",
+    path: "/review/harness/deal-revenue-gap?page=1&earnings=some",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("budget-target-card").getByRole("button", { name: "Edit" }).click();
+      await page.getByLabel("Posting target").waitFor();
+    },
+  },
+  {
+    slug: "deal-settings-card-edit-revenue",
+    path: "/review/harness/deal-revenue-gap?page=1&earnings=some",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("revenue-tracking-card").getByRole("button", { name: "Edit" }).first().click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    slug: "deal-settings-card-brand",
+    path: "/review/harness/deal-revenue-gap?page=1&brand=1&earnings=some&hashtags=empty",
+    settleMs: 600,
   },
   { slug: "popular-creator-panel", path: "/review/harness/popular-creator-panel" },
   { slug: "popular-creator-card", path: "/review/harness/popular-creator-card" },
@@ -3500,8 +3544,51 @@ const SURFACES: Surface[] = [
     path: "/review/harness/finances-earnings-calendar?state=live",
     settleMs: 300,
     action: async (page) => {
-      await page.getByText("Base pay only, at your daily targets").waitFor();
+      await page.getByText("Base pay × daily target × 30 days").waitFor();
       await page.getByText("Projected income").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    // Owner, 2026-10-21: "base pay * vid target * 30 days". The deal page's
+    // income outlook, fed by the REAL month function for a deal like the
+    // owner's (created the 7th of this month, 5/day) at the harness card's
+    // $25 base pay: "150 posts max × $25.00".
+    slug: "deal-income-outlook-month",
+    path: "/review/harness/deal-revenue-gap?earnings=some",
+    settleMs: 300,
+    action: async (page) => {
+      const now = new Date();
+      const period = {
+        start: new Date(now.getFullYear(), now.getMonth(), 1),
+        end: new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0, -1),
+      };
+      const maxPosts = maxPostsForMonth({
+        dailyVideos: 5,
+        period,
+        campaignCreatedAt: new Date(now.getFullYear(), now.getMonth(), 7, 15),
+      });
+      await page.route("**/api/finances**", (route) =>
+        route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({
+            // The same $374.50 the harness breakdown shows (?earnings=some).
+            summary: { totalEarned: 374.5 },
+            projection: {
+              byCampaign: [
+                {
+                  campaignId: "harness-deal",
+                  maxPosts,
+                  basePayPerPost: 25,
+                  projected: projectedEarnings(25, maxPosts).toNumber(),
+                },
+              ],
+            },
+          }),
+        }),
+      );
+      await page.reload({ waitUntil: "networkidle" });
+      await page.getByText(`${maxPosts} posts max × $25.00`).waitFor();
+      await page.getByTestId("campaign-income-outlook").scrollIntoViewIfNeeded();
     },
   },
   {

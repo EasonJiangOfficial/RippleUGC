@@ -61,7 +61,7 @@ describe("EarningsCalendar stat row", () => {
     vi.setSystemTime(new Date("2026-08-25T18:00:00"));
     byMonth = {
       "2026-08": { earned: 120, projected: 840 },
-      "2026-07": { earned: 300, projected: 930 },
+      "2026-07": { earned: 300, projected: 900 },
     };
     fetchMock.mockReset();
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
@@ -94,7 +94,7 @@ describe("EarningsCalendar stat row", () => {
     expect(screen.getByText("Best day")).toBeTruthy();
     expect(screen.getByText("Best week")).toBeTruthy();
     expect(within(card("Income earned so far")).getByText("$120.00")).toBeTruthy();
-    expect(screen.getByText("Base pay only, at your daily targets")).toBeTruthy();
+    expect(screen.getByText("Base pay × daily target × 30 days")).toBeTruthy();
     // No hint that only restates "Income earned so far": its line is blank
     // (held so the card keeps its height).
     expect(card("Income earned so far").children[2].textContent).toBe("\u00a0");
@@ -127,9 +127,9 @@ describe("EarningsCalendar stat row", () => {
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
     expect(screen.queryByLabelText("Loading earnings calendar")).toBeNull();
 
-    await waitFor(() => expect(within(card("Projected for Jul 2026")).getByText("$930.00")).toBeTruthy());
+    await waitFor(() => expect(within(card("Projected for Jul 2026")).getByText("$900.00")).toBeTruthy());
     expect(within(card("Earned in Jul 2026")).getByText("$300.00")).toBeTruthy();
-    expect(screen.getByText("Base pay only, at your daily targets")).toBeTruthy();
+    expect(screen.getByText("Base pay × daily target × 30 days")).toBeTruthy();
     expect(screen.getByRole("grid")).toBe(grid);
   });
 
@@ -207,7 +207,7 @@ describe("EarningsCalendar stat row", () => {
     );
     expect(within(card("Projected income")).getByText("—")).toBeTruthy();
     // A dash carries no "if you hit..." under it (review B-F7).
-    expect(screen.queryByText("Base pay only, at your daily targets")).toBeNull();
+    expect(screen.queryByText("Base pay × daily target × 30 days")).toBeNull();
     expect(card("Projected income").children[2].textContent).toBe("\u00a0");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("grid")).toBeTruthy();

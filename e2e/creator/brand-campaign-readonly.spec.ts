@@ -61,10 +61,12 @@ test.describe("Creator: brand campaign is read-only", () => {
     ).toBeVisible({ timeout: 15_000 });
 
     // Was `/Daily Video Target|Daily target|Video target/i` then a silent
-    // `if (count > 0)`. The card is titled "Posting target"
+    // `if (count > 0)`. The card is titled "Posting Target"
     // (app/campaigns/[id]/page.tsx) — none of those strings render, so the
-    // assertion never ran. Seeded `dailyVideos` is 1.
-    await expect(page.getByText("Posting target", { exact: true })).toBeVisible({
+    // assertion never ran. Seeded `dailyVideos` is 1. Since 2026-10-21 the
+    // section heading "Posting Target" is the only title (the value row no
+    // longer repeats it).
+    await expect(page.getByText("Posting Target", { exact: true })).toBeVisible({
       timeout: 10_000,
     });
     await expect(page.getByText("1 video per day")).toBeVisible();

@@ -1304,6 +1304,33 @@ describe("GET /api/finances", () => {
       expect(sum).toBe(body.projection.totals.projected);
     });
 
+    // Owner, 2026-10-21: a MONTH is a flat 30 days, so creation proration is
+    // pinned on a custom window (same June bounds) and the month gets its own case.
+    const JUNE_CUSTOM = { ...JUNE, projGranularity: "custom" };
+
+    it("month: a campaign created mid-month projects 30 × daily × base, spread over the weeks", async () => {
+      authedSession();
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({
+          paymentPerVideo: 10,
+          dailyVideos: 3,
+          createdAt: new Date("2026-06-20T08:30:00Z"),
+        }),
+      ]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+
+      const body = await (await GET(getRequest(JUNE))).json();
+      const line = body.projection.byCampaign[0];
+      expect(line.maxPosts).toBe(90); // 3/day × 30
+      expect(line.projected).toBe(900);
+      expect(body.projection.totals.projected).toBe(900);
+      // Spread over the 2/7/2 whole days the deal existed in each week (11):
+      // no bar before Jun 20, and the bars still sum to the $900 headline.
+      expect(
+        body.projection.buckets.map((b: { projected: number }) => b.projected),
+      ).toEqual([0, 0, 163.64, 572.72, 163.64]);
+    });
+
     it("buckets prorate a campaign created mid-period (Jun 20 08:30, 3/day, $10 → 0/0/60/210/60)", async () => {
       authedSession();
       mocks.prisma.campaign.findMany.mockResolvedValue([
@@ -1315,7 +1342,7 @@ describe("GET /api/finances", () => {
       ]);
       mocks.prisma.platformPost.findMany.mockResolvedValue([]);
 
-      const res = await GET(getRequest(JUNE));
+      const res = await GET(getRequest(JUNE_CUSTOM));
       const body = await res.json();
       // Bucket 3 (Jun 15–21) clamps to creation → 2 inclusive days × 3 ×
       // $10 = $60; bucket 4 full ($210); bucket 5 (2 days) $60.
@@ -1336,7 +1363,7 @@ describe("GET /api/finances", () => {
       ]);
       mocks.prisma.platformPost.findMany.mockResolvedValue([]);
 
-      const res = await GET(getRequest(JUNE));
+      const res = await GET(getRequest(JUNE_CUSTOM));
       const body = await res.json();
       const line = body.projection.byCampaign[0];
       expect(line.maxPosts).toBe(33);

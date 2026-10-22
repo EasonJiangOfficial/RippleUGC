@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState, useMemo, useRef } from "react";
-import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
@@ -18,7 +17,7 @@ import { ColorPickerPanel, DEFAULT_COLOR } from "@/components/ui/ColorPicker";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
 import { BoostEndedNotice } from "@/components/campaigns/BoostEndedNotice";
-import { RevenueTrackingCard } from "@/components/campaigns/RevenueTrackingCard";
+import { DealSettingsCard } from "@/components/campaigns/DealSettingsCard";
 import { DealStatusControl } from "@/components/campaigns/DealStatusControl";
 import {
   SegmentedTabs,
@@ -122,7 +121,6 @@ import {
   X,
   RefreshCw,
 
-  Hash,
   ImagePlus,
   Sparkles,
   Youtube,
@@ -2765,161 +2763,83 @@ export default function CampaignDetailPage() {
         </Card>
       </div>
 
-      {/* Default Hashtags + Posting Target — same row (owner request: "put
-          these in the same row on the campaign page"). Formerly "Budget &
-          Target" — the budget-cap half was removed entirely for creator-side
-          surfaces (owner 2026-07-23: "budget cap is for brands"), leaving the
-          per-day posting-target control on its own. 1 column on mobile, 2 on
-          md+, matching #864's connect grid / #847's admin same-row cards.
-          items-stretch + h-full on each Card keeps both equal height so a
-          long hashtag list doesn't leave the neighbor floating short.
-
-          Relocated (owner-approved small-UI batch, 2026-07-24): moved from
-          above the Stats grid to directly under the accounts-connection
-          section (data-tutorial="campaign-accounts") — for every campaign,
-          not just a subset — so hashtags/posting-target sit right next to
-          the accounts they configure. */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch" data-testid="hashtags-daily-target-row">
-        {/* Default Hashtags */}
-        <Card className="p-4 h-full min-w-0">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Hash className="w-4 h-4 text-themed-dim" />
-              <span className="text-sm font-medium text-themed-muted">Default Hashtags &amp; @mentions</span>
-            </div>
-            {!editingHashtags && !brandControlled && (
-              <button
-                onClick={() => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); }}
-                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
-              >
-                <Pencil className="w-3 h-3" />
-                Edit
-              </button>
-            )}
-          </div>
-          {editingHashtags ? (
-            <div className="mt-3 space-y-2">
-              <textarea
-                value={draftHashtags}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (countHashtags(val) <= MAX_HASHTAGS) setDraftHashtags(val);
-                }}
-                placeholder="#brand #marketing #ugc @yourbrand"
-                rows={2}
-                className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
-              />
-              <div className="flex items-center justify-between">
-                <span className={`text-xs ${countHashtags(draftHashtags) >= MAX_HASHTAGS ? "text-[var(--color-warning)]" : "text-themed-dim"}`}>
-                  {countHashtags(draftHashtags)} / {MAX_HASHTAGS} hashtags · @mentions don&apos;t count
-                </span>
-                <div className="flex gap-2">
-                  <button onClick={() => setEditingHashtags(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
-                    Cancel
-                  </button>
-                  <button
-                    onClick={handleSaveHashtags}
-                    disabled={savingHashtags}
-                    className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
-                  >
-                    {savingHashtags ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
-                    Save
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-1 text-sm text-themed-dim break-words">
-              {campaign.defaultHashtags || "No default hashtags or @mentions set"}
-            </p>
-          )}
-        </Card>
-
-        {/* Posting Target — the per-day posting-target control. Formerly
-            "Budget & Target" (#958), merged with an ORG-only $ budget-cap
-            planning number. Owner 2026-07-23 (widening #981's brand-only
-            fix): "budget cap is a brand campaign type thing it shouldn't
-            appear on open campaigns or campaigns you create yourself...
-            budget cap is for brands" — the ENTIRE budget-cap sub-section
-            (value, usage bar, explainer, and its Edit affordance) is removed
-            from this creator-facing page outright, for every ownership case
-            (self-created, community replica, brand replica alike), not
-            merely hidden for brand-controlled campaigns as #981 first shipped
-            it. It lives only on ORG-side surfaces (brand/community org
-            campaign management) — never here. The API mirrors this: GET/PATCH
-            in app/api/campaigns/[id]/route.ts omit `budgetCap` from every
-            response this route can ever hand a creator-owned row, so even a
-            stale/cached client payload that somehow carried a value can't
-            leak it (this card no longer reads `campaign.budgetCap` at all).
-            Posting target itself stays visible read-only for a
-            brand-controlled campaign — informational for doing the work,
-            same as hashtags — with the Edit button gated off below exactly
-            as before. */}
-        <Card className="p-4 h-full min-w-0" data-testid="budget-target-card">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <VideoIcon className="w-4 h-4 text-themed-dim" />
-              <span className="text-sm font-medium text-themed-muted">Posting Target</span>
-            </div>
-            {!editingBudgetTarget && !brandControlled && (
-              <button
-                onClick={() => {
-                  setDraftDailyVideos(campaign.dailyVideos ?? 1);
-                  setEditingBudgetTarget(true);
-                }}
-                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
-              >
-                <Pencil className="w-3 h-3" />
-                Edit
-              </button>
-            )}
-          </div>
-          {editingBudgetTarget ? (
-            <div className="mt-3 space-y-3">
-              <div>
-                <label htmlFor="daily-target-input" className="text-xs text-themed-dim">
-                  Posting target
-                </label>
-                <div className="mt-1 flex items-center gap-3">
-                  <input
-                    id="daily-target-input"
-                    type="number"
-                    min={1}
-                    max={30}
-                    value={draftDailyVideos}
-                    onChange={(e) => setDraftDailyVideos(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
-                    onBlur={() => setDraftDailyVideos((v) => Math.min(30, Math.max(1, Number(v) || 1)))}
-                    className="w-20 bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  />
-                  <span className="text-xs text-themed-dim">videos per day</span>
-                </div>
-              </div>
-              <div className="flex gap-2 justify-end">
-                <button onClick={() => setEditingBudgetTarget(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
-                  Cancel
-                </button>
-                <button
-                  onClick={handleSaveBudgetTarget}
-                  disabled={savingBudgetTarget}
-                  className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
-                >
-                  {savingBudgetTarget ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
-                  Save
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="mt-3 space-y-2.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs text-themed-dim">Posting target</span>
-                <span className="text-sm text-themed font-medium">
-                  {campaign.dailyVideos ?? 1} video{(campaign.dailyVideos ?? 1) !== 1 ? "s" : ""} per day
-                </span>
-              </div>
-            </div>
-          )}
-        </Card>
-      </div>
+      {/* Deal settings — Revenue Tracking, Default Hashtags & @mentions and
+          the Posting Target in ONE card, directly under the accounts section
+          (owner 2026-10-21: "combine these and move the new combined
+          component to right below the account connection blocks on the ugc
+          deal page"). Each section keeps its own Edit and editor; saving one
+          never touches another. Layout lives in
+          components/campaigns/DealSettingsCard.tsx so the no-database harness
+          renders the same card. The deal's Active/Deactivate control is NOT
+          in here: it is a page-level action and sits in the page header. */}
+      <DealSettingsCard
+        revenue={{
+          campaignId: campaign.id,
+          brandControlled,
+          brandLabel: campaign.brand?.brandName ?? campaign.brand?.name ?? "brand",
+          editingRevenue,
+          onStartEditing: () => setEditingRevenue(true),
+          onCancelEditing: () => setEditingRevenue(false),
+          savingRevenue,
+          onSubmit: handlePayFormSubmit,
+          payFormKey: editingRevenue ? "edit" : "view",
+          payFormInitial: {
+            paymentPerVideo: campaign.paymentPerVideo,
+            basePayMinViews: campaign.basePayMinViews,
+            viewBonuses: campaign.viewBonuses ?? [],
+            viewBonusMode: campaign.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
+            cpmRate: campaign.cpmRate,
+            cpmViewUnit: campaign.cpmViewUnit,
+            cpmCapViews: campaign.cpmCapViews,
+            cpmMinViews: campaign.cpmMinViews,
+            cpmTiers: campaign.cpmTiers,
+            cpmMode: campaign.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
+            tierEvaluationMode:
+              campaign.tierEvaluationMode === "COMBINED_BRACKETED" ||
+              campaign.tierEvaluationMode === "COMBINED_FLAT"
+                ? campaign.tierEvaluationMode
+                : "PER_VIDEO",
+            viewAggregationMode:
+              campaign.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST",
+            viewFreezeDays: campaign.viewFreezeDays ?? null,
+            retainerEnabled: campaign.retainerEnabled ?? false,
+            retainerAmount:
+              campaign.retainerAmount != null ? Number(campaign.retainerAmount) : null,
+            flatRateEnabled: campaign.flatRateEnabled ?? false,
+            flatRateAmount:
+              campaign.flatRateAmount != null ? Number(campaign.flatRateAmount) : null,
+          },
+          videoCount: revenueByVideo.length,
+          tierSummary,
+          payPerVideo,
+          cpmRateVal,
+          cpmViewUnitVal,
+          grandTotal,
+          retainerPerCycle,
+        }}
+        hashtags={{
+          value: campaign.defaultHashtags,
+          readOnly: brandControlled,
+          editing: editingHashtags,
+          saving: savingHashtags,
+          draft: draftHashtags,
+          onDraftChange: setDraftHashtags,
+          onStartEditing: () => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); },
+          onCancel: () => setEditingHashtags(false),
+          onSave: handleSaveHashtags,
+        }}
+        postingTarget={{
+          dailyVideos: campaign.dailyVideos,
+          readOnly: brandControlled,
+          editing: editingBudgetTarget,
+          saving: savingBudgetTarget,
+          draft: draftDailyVideos,
+          onDraftChange: setDraftDailyVideos,
+          onStartEditing: () => { setDraftDailyVideos(campaign.dailyVideos ?? 1); setEditingBudgetTarget(true); },
+          onCancel: () => setEditingBudgetTarget(false),
+          onSave: handleSaveBudgetTarget,
+        }}
+      />
 
       {/* Campaign engagement metrics — aggregate views/likes/comments/
           shares/saved across the campaign's connected accounts, plus the
@@ -2991,56 +2911,6 @@ export default function CampaignDetailPage() {
           )}
         </div>
       </Card>
-
-      {/* Revenue Tracking — the card itself lives in
-          components/campaigns/RevenueTrackingCard.tsx so the no-database
-          harness can render the REAL thing and its dead space can be measured.
-          The deal's Active/Deactivate control is NOT here any more: it is a
-          page-level action and now sits in the page header. */}
-      <RevenueTrackingCard
-        campaignId={campaign.id}
-        brandControlled={brandControlled}
-        brandLabel={campaign.brand?.brandName ?? campaign.brand?.name ?? "brand"}
-        editingRevenue={editingRevenue}
-        onStartEditing={() => setEditingRevenue(true)}
-        onCancelEditing={() => setEditingRevenue(false)}
-        savingRevenue={savingRevenue}
-        onSubmit={handlePayFormSubmit}
-        payFormKey={editingRevenue ? "edit" : "view"}
-        payFormInitial={{
-          paymentPerVideo: campaign.paymentPerVideo,
-          basePayMinViews: campaign.basePayMinViews,
-          viewBonuses: campaign.viewBonuses ?? [],
-          viewBonusMode: campaign.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
-          cpmRate: campaign.cpmRate,
-          cpmViewUnit: campaign.cpmViewUnit,
-          cpmCapViews: campaign.cpmCapViews,
-          cpmMinViews: campaign.cpmMinViews,
-          cpmTiers: campaign.cpmTiers,
-          cpmMode: campaign.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
-          tierEvaluationMode:
-            campaign.tierEvaluationMode === "COMBINED_BRACKETED" ||
-            campaign.tierEvaluationMode === "COMBINED_FLAT"
-              ? campaign.tierEvaluationMode
-              : "PER_VIDEO",
-          viewAggregationMode:
-            campaign.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST",
-          viewFreezeDays: campaign.viewFreezeDays ?? null,
-          retainerEnabled: campaign.retainerEnabled ?? false,
-          retainerAmount:
-            campaign.retainerAmount != null ? Number(campaign.retainerAmount) : null,
-          flatRateEnabled: campaign.flatRateEnabled ?? false,
-          flatRateAmount:
-            campaign.flatRateAmount != null ? Number(campaign.flatRateAmount) : null,
-        }}
-        videoCount={revenueByVideo.length}
-        tierSummary={tierSummary}
-        payPerVideo={payPerVideo}
-        cpmRateVal={cpmRateVal}
-        cpmViewUnitVal={cpmViewUnitVal}
-        grandTotal={grandTotal}
-        retainerPerCycle={retainerPerCycle}
-      />
 
       {/* Video Inspiration — Pro only */}
       <div className="relative">

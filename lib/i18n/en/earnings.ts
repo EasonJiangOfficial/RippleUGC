@@ -279,7 +279,7 @@ export const earnings = {
   "calendar.bestWeek.range": "{start} to {end}",
   "calendar.projected.label": "Projected income",
   "calendar.projected.labelIn": "Projected for {month}",
-  "calendar.projected.hint": "Base pay only, at your daily targets",
+  "calendar.projected.hint": "Base pay × daily target × 30 days",
   "calendar.earned.label": "Income earned so far",
   "calendar.earned.labelIn": "Earned in {month}",
 
