@@ -56,7 +56,7 @@ describe("S4 — a logged-out buyer is sent to sign in, not alert()ed", () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse(401, { error: "Unauthorized" }),
     );
-    await clickBuy(/get ripple lite/i);
+    await clickBuy(/get creator pro/i);
     await waitFor(() => expect(mockPush).toHaveBeenCalled());
     expect(alertSpy).not.toHaveBeenCalled();
   });
@@ -65,7 +65,7 @@ describe("S4 — a logged-out buyer is sent to sign in, not alert()ed", () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse(401, { error: "Unauthorized" }),
     );
-    await clickBuy(/get ripple lite/i);
+    await clickBuy(/get creator pro/i);
 
     await waitFor(() => expect(mockPush).toHaveBeenCalled());
     const target = mockPush.mock.calls[0][0] as string;
@@ -76,7 +76,7 @@ describe("S4 — a logged-out buyer is sent to sign in, not alert()ed", () => {
     expect(cb.startsWith("/")).toBe(true);
     expect(cb.startsWith("//")).toBe(false);
     expect(cb).not.toMatch(/^https?:/);
-    expect(cb).toContain("plan=lite");
+    expect(cb).toContain("plan=pro");
     expect(cb).toContain("interval=yearly");
   });
 
@@ -113,7 +113,7 @@ describe("a downgrade refusal carries nextHref — follow it, do not paint a dea
         nextHref: "/billing",
       }),
     );
-    await clickBuy(/get ripple lite/i);
+    await clickBuy(/get creator pro/i);
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/billing"));
     expect(screen.queryByTestId("pricing-checkout-error")).not.toBeInTheDocument();
@@ -126,7 +126,7 @@ describe("a downgrade refusal carries nextHref — follow it, do not paint a dea
         nextHref: "https://evil.example/pay",
       }),
     );
-    await clickBuy(/get ripple lite/i);
+    await clickBuy(/get creator pro/i);
 
     expect(await screen.findByTestId("pricing-checkout-error")).toHaveTextContent(
       "Changing to a smaller plan happens in billing.",
@@ -147,17 +147,28 @@ describe("a downgrade refusal carries nextHref — follow it, do not paint a dea
 });
 
 describe("S3 (receiving half) — the carried tier preselects its card", () => {
-  it("?plan=lite selects Lite, not the hardcoded Pro", async () => {
-    window.history.replaceState({}, "", "/pricing?plan=lite");
+  it("?plan=max selects Max, not the hardcoded Pro", async () => {
+    window.history.replaceState({}, "", "/pricing?plan=max");
     render(<PricingPage />);
     const chosen = await screen.findByTestId("pricing-card-chosen");
-    expect(chosen).toHaveTextContent("Ripple Lite");
+    expect(chosen).toHaveTextContent("Ripple Max");
+  });
+
+  // ⬅️ 2026-10-21: Lite is off sale (owner: *"Old plans exactly"*). A stale
+  // `?plan=lite` link must neither select nor sell a Lite card.
+  it("a stale ?plan=lite selects nothing and no Lite card is sold", async () => {
+    window.history.replaceState({}, "", "/pricing?plan=lite");
+    render(<PricingPage />);
+    await screen.findByRole("button", { name: /get creator pro/i });
+    expect(screen.queryByTestId("pricing-card-chosen")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /lite/i })).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\bLite\b/);
   });
 
   it("a bogus tier selects nothing rather than guessing", async () => {
     window.history.replaceState({}, "", "/pricing?plan=enterprise");
     render(<PricingPage />);
-    await screen.findByRole("button", { name: /get ripple lite/i });
+    await screen.findByRole("button", { name: /get creator pro/i });
     expect(screen.queryByTestId("pricing-card-chosen")).not.toBeInTheDocument();
   });
 });

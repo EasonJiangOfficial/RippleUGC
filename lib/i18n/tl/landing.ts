@@ -29,6 +29,7 @@ import type { Namespace } from "../catalogue";
 export const landing = {
   // ─── Nav ────────────────────────────────────────────────────────────────
   "nav.autoPosting": "Awtomatikong pag-post",
+  "nav.inspiration": "Inspirasyon",
   "nav.autoWarmup": "Awtomatikong warmup",
   "nav.editing": "Pag-edit",
   "nav.pricing": "Presyo",
@@ -39,14 +40,13 @@ export const landing = {
 
   // ─── Hero ──────────────────────────────────────────────────────────────────
   "hero.heading": "10x ang UGC workflow mo",
-  "hero.paragraph":
-    "Pagod ka nang maging alipin ng UGC? Si papa na ang bahala. Ang Ripple ang una at nag-iisang autoposter na gumagamit ng totoong phone, kaya hindi masisira ang views mo. Wa-warm up ng Ripple ang mga account mo, magpo-post sa lahat ng platform, at kahit ang editing. Kung ginagawa mo pa rin lahat ng ito mag-isa, luto ka na *whip sounds*",
+  "hero.paragraph": "Pagod ka nang maging alipin ng UGC? Si papa na ang bahala. Ia-auto-post ng Ripple ang mga video mo sa lahat ng platform, hahanapan ka ng viral na ideya, at kahit ang editing. Kung ginagawa mo pa rin lahat ng ito mag-isa, luto ka na *whip sounds*",
   "hero.cta": "Simulan ang libreng trial mo",
 
   // ─── The word stack (the second section) ────────────────────────────────
   "wordStack.heading": "Apat na ginagawa ng Ripple habang nagshu-shoot ka",
   "wordStack.editing": "pag-edit",
-  "wordStack.warmup": "warmup",
+  "wordStack.views": "views",
   "wordStack.posting": "pag-post",
   "wordStack.inspo": "inspo",
   "statement.heading": "Ikaw ang bahala sa filming, kami na sa…",
@@ -78,8 +78,8 @@ export const landing = {
   "wordStack.interlude.ideation.body": "Gusto mo bang tumigil sa doomscrolling para lang makahanap ng ideas? May library ang Ripple ng viral na UGC formats, videos, at creators na nagre-refresh araw-araw, may auto generated scripts pa, kaya madaling makahanap ng viral videos para sa UGC deal mo, sa niche mo, o mag-test ng ibang formats.",
   "wordStack.interlude.editing.heading": "Ripple Auto Editing",
   "wordStack.interlude.editing.body": "Alam kong nakahiga ka sa kama mo habang nag-e-edit ng videos tapos inaabot ka ng ilang oras. Literal na ako 'yan 4 months ago. Alam mong sobrang sayang ng oras pero ginagawa mo pa rin. Paalam na sa ganung kalokohan. May network ang Ripple ng editors na specialized sa UGC. Ipadala mo lang ang clips mo, ibang resources, at isang reference video, at ibabalik nila sa'yo within 24 hours.",
-  "wordStack.interlude.warmupPosting.heading": "Ripple Auto Warmup + Posting",
-  "wordStack.interlude.warmupPosting.body": "Pwede ba kitang sipain? Oh.. hindi? E bakit mo hinahayaang gawin 'yan sa'yo ng UGC. Alam kong sobrang oras ang ginugugol mo sa warmup at posting araw-araw. TikTok, Instagram, YouTube, at ngayon Facebook pa rinnnn? Bakit ba kailangan kong mag-post ng brainrot para sa mga boomer na 'to?? Anyway, ang Ripple ang una at nag-iisang software na nag-a-auto warmup at posting mula sa phone farms para sa UGC na walang epekto sa views, hindi tulad ng ibang platforms na gumagamit ng API. Mas ligtas ito at mas maganda ang performance kaysa sa pag-post gamit ang API, dahil lahat ay nangyayari sa totoong mga telepono.",
+  "wordStack.interlude.posting.heading": "Ripple Auto Posting",
+  "wordStack.interlude.posting.body": "Pwede ba kitang sipain? Oh.. hindi? E bakit mo hinahayaang gawin 'yan sa'yo ng UGC. Alam kong sobrang oras ang ginugugol mo sa posting araw-araw. TikTok, Instagram, YouTube, at ngayon Facebook pa rinnnn? Bakit ba kailangan kong mag-post ng brainrot para sa mga boomer na 'to?? Anyway, sine-schedule ng Ripple ang mga video mo at ina-auto-post ito sa bawat platform para sa iyo, para makabalik ka sa pag-film.",
 
   // ─── The brand ribbon (section three) ───────────────────────────────────
   "brandRibbon.label": "ginagamit ng mga creator sa:",
@@ -88,8 +88,7 @@ export const landing = {
   "pricing.costEyebrow": "At kung magkano ang halaga",
   "pricing.trialCtaMax": "Simulan ang libreng trial mo",
   "pricing.trialNoCard": "Walang kailangang card.",
-  "pricing.trialFinePrint":
-    "Libre sa loob ng {days} araw. Kasama ang 5 video, editing, account warm-up, at pag-post.",
+  "pricing.trialFinePrint": "{days} araw na libre, may credits para sa {edits} na na-edit na video.",
   "pricing.badgeMostPopular": "PINAKASIKAT",
   "pricing.badgePowerCreator": "POWER CREATOR",
   "pricing.perMonthUnit": "/buwan",
@@ -327,13 +326,9 @@ export const landing = {
 
   "flow.capability.edit": "Auto-editing",
   "flow.capability.post": "Auto-posting",
-  "flow.capability.warmup": "Auto-warm-up",
   "flow.capability.ideate": "Pag-iisip ng ideya",
   "flow.capability.saved": "−{minutes} min",
-  "flow.capability.warmupSaved": "−{minutes} min / account",
 
-  "flow.filming":
-    "Sa iyo pa rin ang pag-film: {minutes} minuto kada video. Mga {warmup} minuto ang aabutin ng manu-manong pag-warm up ng isang account; ang Ripple ang gumagawa nito, kaya hindi na kailanman sa iyo mapupunta ang oras na iyon.",
 
   "flow.stat.hoursBack": "oras na nabawi / buwan",
   "flow.stat.moreVideos": "dagdag na video na kaya mong gawin",
@@ -367,10 +362,6 @@ export const landing = {
     "Ilang video kada buwan ang gusto mong i-edit para sa iyo?",
   "flow.hint.edited":
     "Mga cut, caption, tunog, export. Ipinapasa sa amin, hindi ikaw ang gagawa.",
-  "flow.question.boosted":
-    "Ilang video kada buwan ang gusto mong i-warm-up at i-post para sa iyo?",
-  "flow.hint.boosted":
-    "Pinapainit ng team namin ang mga account mo sa totoong telepono, tapos kami na ang nagpo-post para sa iyo.",
   "flow.question.deals": "Ilang UGC deal ang sabay mong hawak?",
   "flow.hint.deals": "Mga brand na may kontrata ka ngayon.",
   "flow.field.videos.suffix": "video kada buwan",
@@ -384,20 +375,16 @@ export const landing = {
     "Hihigit ka sa {proPosts} kada araw na limitasyon ng Pro, kaya Max.",
   "flow.plan.whyMaxDeals":
     "May {deals} kang UGC deal at humihinto ang Pro sa {proDeals}, kaya Max.",
-  "flow.plan.whyMaxBoosted":
-    "May {deals} kang boosted deal. Kasama na sa Max ang {maxIncluded}, kasama sa Pro ang {proIncluded} at may bayad na {credits} credit kada buwan sa bawat sobra, mula sa parehong credit na pambayad sa pag-edit mo.",
   "flow.plan.whyMaxCredits":
     "Kailangan ng buwan mo ng {needed} credit at {proIncluded} lang ang kasama sa Pro, kaya Max ito.",
   "flow.plan.whyMaxEdits":
     "Kasya ang buwan mo sa Pro, pero dadalhin ka ng Max sa {maxVideos} video kada araw, hindi {proVideos}.",
   "flow.plan.fig.posts": "video kada buwan",
   "flow.plan.fig.edited": "ie-edit para sa iyo",
-  "flow.plan.fig.boosted": "boosted",
   "flow.plan.fig.deals": "deal",
   "flow.plan.fig.credits": "credit",
   "flow.plan.col.deals": "Max na UGC deal",
   "flow.plan.col.posts": "Post kada araw",
-  "flow.plan.col.boosted": "Kasamang boosted deal",
   "flow.plan.col.editing": "Pag-edit na ginagawa para sa iyo",
   "flow.plan.col.credits": "Credit kada buwan",
   "flow.plan.dealsRoom": "Kasya ang {possible}, {asked} ang hawak mo",
@@ -407,30 +394,15 @@ export const landing = {
   "flow.plan.unlimited": "Walang limitasyon",
   "flow.plan.none": "Wala sa plan na ito",
   "flow.plan.yes": "Kasama",
-  "flow.plan.boostedTipLabel": "Ano ang boosted deal?",
-  "flow.plan.boostedTip":
-    "Ang boosted deal ay UGC deal na Ripple ang nagpapatakbo para sa iyo: ang team namin ang nagwa-warm up ng mga account mo sa totoong phone at nagpo-post ng mga video mo, kaya pag-film lang ang gagawin mo. Hiwalay ang pag-edit — kasama ito sa Pro at Max, hindi sa boost.",
   // 2026-09-04, owner: "next to the credits have an i that breaks down how
   // many videos those credits will get you". Every {token} is derived by
   // lib/pricing/credit-breakdown.ts; no percent, because pack prices live in
   // Stripe. See en/landing/pricing.ts.
   "flow.plan.creditsTipLabel": "Ano ang nabibili ng credits mo",
-  "flow.plan.creditsTip.full":
-    "{full} video na na-edit, na-warm up at na-post sa {platforms} platform",
-  "flow.plan.creditsTip.boostOnly":
-    "{boostOnly} video na na-warm up at na-post, walang editing",
-  "flow.plan.creditsTip.free":
-    "Libre ang normal na pag-post, hanggang {posts} kada araw",
+  "flow.plan.creditsTip.edits": "{edits} video na ie-edit para sa iyo",
   "flow.plan.recommended": "Rekomendado",
   "flow.plan.fits": "Kasya ang buwan mo",
   "flow.plan.doesNotFit": "Hindi kasya ang buwan mo",
-  "flow.plan.boostedHeading":
-    "Ano ang boosted deal",
-  "flow.plan.boosted.what":
-    "Ang team namin ang nagwa-warm up ng totoong mga telepono at inilalabas ang video mo sa {platforms} platform nang sabay.",
-  "flow.plan.boosted.notYours":
-    "Ang mga telepono namin ang nagwa-warm up at naglalabas ng video mo sa {platforms} platform, {credits} credit kada video. Wala kang hiniling sa ngayon.",
-  "flow.plan.boosted.yours": "{boosted} boosted kada buwan, {credits} credit",
   "flow.plan.creditsHeading":
     "Para saan ang credits",
   "flow.plan.credits.edits":
@@ -440,8 +412,7 @@ export const landing = {
   "flow.plan.credits.packs":
     "Kulang pa? Mas malaki ang credit pack, mas mura kada credit.",
 
-  "flow.plan.credits.nothing":
-    "Walang credit na nagagamit ang buwan mo. Libre ang normal na pag-post.",
+  "flow.plan.credits.nothing": "Walang credits na nagagamit ang buwan mo. Para lang sa pag-edit ang credits.",
   "flow.reveal.withEyebrow": "Ang kikitain mo sa Ripple, sa {plan}",
   "flow.reveal.delta": "{amount} na dagdag bawat buwan",
   "flow.reveal.eyebrow": "Ang kinikita mo ngayon, bago ang Ripple",
@@ -460,16 +431,6 @@ export const landing = {
   "flow.result.plan":
     "Ang plan mo",
   "flow.result.cards": "Magkano ito",
-  "flow.plan.vaHeading": "VA kontra Ripple",
-  "flow.plan.va.other": "VA / API",
-  "flow.plan.va.ripple": "Ripple",
-  "flow.plan.va.row.post": "Bawat post",
-  "flow.plan.va.other.post": "{rate} / platform",
-  "flow.plan.va.ripple.post": "{rate} lahat ng {platforms}",
-  "flow.plan.va.row.month": "Buwan mo",
-  "flow.plan.va.row.vpn": "VPN drop",
-  "flow.plan.va.other.vpn": "Shadowban",
-  "flow.plan.va.ripple.vpn": "Ligtas",
 
   "flow.result.next.plan":
     "Aling plan ang bagay",
@@ -477,50 +438,23 @@ export const landing = {
     "Tingnan lahat ng plan",
   "flow.jump.cap":
     "{cap} kada araw ang posting limit ng {plan}, at hindi kami mangangako ng bilang na walang plan na kayang ilabas.",
-  "flow.plan.diagram.video":
-    "Ang video mo",
-  "flow.plan.diagram.phones":
-    "Mga telepono ng Ripple",
-  "flow.plan.diagram.instagram":
-    "Instagram",
-  "flow.plan.diagram.tiktok":
-    "TikTok",
-  "flow.plan.diagram.youtube":
-    "YouTube",
-  "flow.plan.diagram.facebook":
-    "Facebook",
-  "flow.plan.diagram.perPlatform":
-    "{credits} credits",
-  "flow.plan.diagram.perVideo":
-    "{credits} credits kada video",
   "flow.plan.tile.edit":
     "Isang edit",
   "flow.plan.tile.editCost":
     "{credits} credits kada video",
-  "flow.plan.tile.boost":
-    "Isang boosted post",
-  "flow.plan.tile.boostCost":
-    "{credits} credits kada platform",
   "flow.plan.bar.edits":
     "{count} edit",
-  "flow.plan.bar.boosted":
-    "{count} boosted video",
-  "flow.plan.bar.deals": "{count} dagdag na boosted deal",
-  "flow.plan.bar.left":
-    "Natitira: {edits} pang edit o {boosted} pang boosted video",
+  "flow.plan.bar.left": "Natitira: {edits} pang edit",
   "flow.plan.bar.topUp":
     "{credits} mula sa credit pack",
   "flow.plan.bar.topUpVideos":
     "{credits} mula sa credit pack, {videos} pa kada araw",
   "flow.plan.bar.included":
     "{credits} kasama na",
-  "flow.plan.freePosting":
-    "Libre ang normal na pag-post, hanggang {posts} kada araw.",
   "flow.jump.checkMinutes":
     "Tingnan mo ulit ang minuto mo.",
-  "flow.capacity.scenario": "Sa parehong dami: {same}/buwan. Sa {deals} aktibong Deal ({videos} video/araw), kung pareho ang dami ng video bawat Deal, bayad, at oras bawat video: halimbawang {scenario}/buwan. {limit}",
-  "flow.capacity.proLimit": "Hanggang 5 Deal ang Pro.",
-  "flow.capacity.maxLimit": "Walang limitasyon sa Deal ang Max; halimbawa lang ang 10 Deal, hindi garantiya.",
+  "flow.capacity.scenario": "Sa {deals} aktibong Deal ({videos} video/araw), kung pareho ang dami ng video bawat Deal, bayad, at oras bawat video: halimbawang {scenario}/buwan. {limit}",
+  "flow.capacity.limit": "Iyan ang limit ng UGC Deal sa {plan}.",
   "flow.jump.timeHeading":
     "Saan napupunta ang oras ng isang video",
   "flow.jump.leg.ideate":
@@ -529,8 +463,7 @@ export const landing = {
     "Mag-film",
   "flow.jump.leg.edit":
     "Mag-edit",
-  "flow.jump.leg.post":
-    "Warm up at pag-post",
+  "flow.jump.leg.post": "I-post",
   "flow.jump.minutes":
     "{minutes} min",
   "flow.jump.rowToday":
@@ -543,8 +476,7 @@ export const landing = {
     "{today} minuto ang isang video sa iyo ngayon. Sa {plan}, {planMinutes} na lang.",
   "flow.jump.videosHeading":
     "Video kada araw",
-  "flow.jump.capMark":
-    "Hanggang {cap} lang",
+  "flow.jump.capMark": "Nasa posting cap",
   "flow.jump.hoursBack":
     "{hours} oras na bumabalik kada buwan.",
   "flow.jump.dealsHeading": "Mga UGC deal na kaya mong hawakan",
@@ -558,8 +490,7 @@ export const landing = {
   "flow.jump.editedNone":
     "Hindi ka humingi ng pag-edit, kaya sa iyo pa rin ito. Ie-edit ito ng {plan} para sa iyo kahit kailan mo gusto.",
   "flow.jump.asked": "{count} ang hiniling",
-  "flow.cards.lead":
-    "{plan} ang pinili namin para sa buwan mo. Narito ang tatlo.",
+  "flow.cards.lead": "{plan} ang pinili namin para sa buwan mo. Narito ang dalawang plan.",
   "flow.cards.billedYearly":
     "Taunang bayad, ${total} kada taon, {percent}% tipid",
   "flow.cards.monthly":
@@ -606,8 +537,6 @@ export const landing = {
     "Ina-automate ng {plan} ang {saved} sa {minutes} minuto mo. Sa iyo pa rin ang natitira, at kinukuha rin ng mga plan sa itaas ang pag-edit at pag-isip ng ideya.",
   "badge.personal.caveat":
     "Magaspang na tantiya: kailangan mo pa rin ng mga campaign na pupuno sa mga oras.",
-  "badge.personal.warmup":
-    "Nakakatipid pa ng mga {minutes} minuto kada buwan ang auto-warm-up, at hindi iyon kasama sa bilang sa itaas.",
 
   // ── Ang clip lines sa card na umabot na sa hangganan nito ──────────────
   "plan.clip.postingCap":
@@ -620,8 +549,7 @@ export const landing = {
     "Sa {videosPerDay} kada araw, puno na ang {plan}. Walang mapaglalagyan ang oras na naitipid nito.",
   "plan.clip.upgrade": "Nagpo-post ang {plan} ng {postsPerDay} kada araw.",
   "plan.clip.ceiling": "Ang Max ang hangganan namin, {postsPerDay} kada araw.",
-  "plan.sameAsPro":
-    "Pareho lang sa Pro sa dami na ito. Nagbibigay ang Max ng {extraPosts} pang post kada araw para sa araw na kulangin ka na, at nagwa-warm up ito ng {maxAccounts} account set kumpara sa {proAccounts} ng Pro.",
+  "plan.sameAsPro": "Pareho sa Pro sa dami na ito. Nagbibigay ang Max ng {extraPosts} pang post bawat araw kapag lumaki ka na.",
 
   // ── Ang pinagsasaluhang pricing prose ──────────────────────────────────
   // ⬅️ BOTH RETRANSLATED 2026-09-03: the inspiration library moved from Lite to
@@ -633,42 +561,28 @@ export const landing = {
   // below, which is the same word in every language. Mirrors
   // `plan.inherit` in lib/i18n/en/landing/pricing.ts.
 
-  // ⛳ 2026-09-02: the TOTAL deal count and its BOOSTED slice are adjacent now
-  // (owner: put the two next to each other), and LITE/PRO carry a real `{deals}`
-  // number instead of "unlimited". Indices shifted; values follow en/landing/pricing.ts.
+  // ⛳ 2026-10-21: the card lines are Pro and Max only (Lite is off sale), and
+  // values follow en/landing/pricing.ts.
   // ⛔ `lite.5` DELETED 2026-09-03, mirroring the English source: the video
   // inspiration scraper is PRO+ now. `pro.6` keeps it.
 
-
-
-
-
   // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
   // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
-  "plan.line.lite.0": "{posts} upload kada araw",
-  "plan.line.lite.1": "{deals} UGC deal",
-  "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
-  "plan.line.lite.3": "{refreshes} view refresh kada araw",
-  "plan.line.lite.4": "Batch import mula sa Google Drive",
-  "plan.line.pro.0": "{posts} API post kada araw",
-  "plan.line.pro.1": "{deals} UGC deal, {boosted} Boosted phone post kasama",
+  "plan.line.pro.0": "{posts} post bawat araw",
+  "plan.line.pro.1": "{deals} UGC deal",
   "plan.line.pro.2": "Video editing na gawa para sa iyo",
   "plan.line.pro.3": "{credits} credits kada buwan",
   "plan.line.pro.4": "Inspiration library",
-  "plan.line.max.0": "{posts} API post kada araw",
-  "plan.line.max.1": "Unlimited UGC deal, {boosted} Boosted phone post",
+  "plan.line.max.0": "{posts} post bawat araw",
+  "plan.line.max.1": "{deals} UGC deal",
   "plan.line.max.2": "Video editing na gawa para sa iyo",
   "plan.line.max.3": "{credits} credits kada buwan",
   "plan.line.max.4": "AI research agent",
-  "plan.not.lite.0": "Video editing",
-  "plan.not.lite.1": "Boosted phone posting",
   "plan.not.pro.0": "AI research agent",
   "plan.getHeading": "Ang makukuha mo",
   "plan.notHeading": "Hindi kasama",
   "plan.recommendedForYou": "Inirerekomenda para sa iyo",
-  "plan.railsTipLabel": "Tungkol sa pag-post gamit ang phone at walang phone",
-  "plan.railsSummary":
-    "Libre ang automatic na pag-post sa bawat plan, at kailangan nito ng account na naka-warm up na, dahil hindi nito wina-warm up ang account para sa iyo. Ang Ripple team ang nagwa-warm up ng mga account mo sa totoong mga telepono at nagpo-post para sa iyo. Para lang sa hands-on na pag-post at sa pag-edit ang credits.",
+  "plan.railsSummary": "Libre ang pag-post sa bawat plan. Para lang sa pag-edit ang credits.",
 
   "trial.limitSentence": "Matatapos ang trial mo pagkatapos ng {days} araw.",
   "trial.shortLabel": "{days}-araw na libreng trial",
@@ -747,16 +661,13 @@ export const landing = {
   // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
   "compare.heading": "Mga VA at scheduler kontra Ripple",
   "compare.row.edit": "Edit",
-  "compare.row.warmup": "Warmup",
-  "compare.row.vpn": "VPN drop",
+  "compare.row.ideas": "Ideya",
+  "compare.row.deals": "UGC deals",
   "compare.va.edit": "Dagdag na bayad",
-  "compare.va.warmup": "Mano-mano",
-  "compare.va.vpn": "Panganib sa VPN",
+  "compare.va.ideas": "Mano-mano",
+  "compare.va.deals": "Mano-mano",
   "compare.no": "Hindi",
   "compare.yes": "Oo",
-  "compare.buffer.vpn": "Panganib sa API",
-  "compare.repurpose.vpn": "Panganib sa API",
-  "compare.ripple.vpn": "Ligtas",
   "testimonials.heading": "Mga creator na umaandar sa Ripple",
   "testimonials.role": "Creator ng UGC",
   "testimonials.readMore": "Basahin ang iba pa",
@@ -764,9 +675,9 @@ export const landing = {
   // ─── FAQ (above the floor): see lib/i18n/en/landing/faq.ts ───────────
   "faq.eyebrow": "FAQ",
   "faq.heading": "Mga tanong, sinagot.",
-  "faq.lede": "Paano gumagana ang posting, warmup at editing, at magkano ang mga ito. Para sa iba pa, gamitin ang Contact sa ibaba.",
+  "faq.lede": "Paano gumagana ang posting at editing, at magkano ang mga ito. Para sa iba pa, gamitin ang Contact sa ibaba.",
   "faq.group.start": "Pagsisimula",
-  "faq.group.posting": "Posting at warmup",
+  "faq.group.posting": "Posting",
   "faq.group.editing": "Editing",
   "faq.group.plans": "Mga plan at credit",
   "faq.group.accounts": "Mga account at suporta",
@@ -775,19 +686,17 @@ export const landing = {
   "faq.start.platforms.q": "Saang mga platform nagpo-post ang Ripple?",
   "faq.start.platforms.a": "Instagram, TikTok, YouTube at Facebook. Ikinokonekta mo ang bawat isa sa Accounts panel, gamit ang sariling login ng platform na iyon.",
   "faq.posting.how.q": "Paano gumagana ang posting?",
-  "faq.posting.how.a": "Mag-upload ng video, isulat ang caption, piliin ang mga account at oras. Ipo-post ito ng Ripple para sa iyo sa oras na iyon. Kasama ang normal posting sa bawat plan at hindi ito kailanman gumagastos ng credit, hanggang sa daily limit ng plan mo.",
-  "faq.posting.warmup.q": "Paano gumagana ang warmup?",
-  "faq.posting.warmup.a": "Kasama ng boosted posting ang warmup. Ang Ripple team ang nagwa-warm up ng mga account mo sa totoong mga phone at nagpo-post para sa iyo, kaya wala kang kailangang iiskedyul o i-publish. Ang boosted UGC deal ay deal na tumatakbo sa boosted posting. Kasama sa Pro ang {proBoosted} boosted UGC deal at sa Max ang {maxBoosted}. Walang warmup ang normal posting, kaya kailangan nito ng account na naka-warm up na.",
+  "faq.posting.how.a": "Mag-upload ng video, isulat ang caption, piliin ang mga account at oras. Ipo-post ito ng Ripple para sa iyo sa oras na iyon. Kasama ang posting sa bawat plan at hindi ito kailanman gumagastos ng credit, hanggang sa daily limit ng plan mo.",
   "faq.editing.how.q": "Paano gumagana ang editing?",
   "faq.editing.how.a": "Ilagay ang raw clips mo sa isang post at ipadala sa mga Ripple editor, o sa sarili mong assigned editor. Magpadala ng isang video, o marami nang sabay. Babalik ang tapos na video sa post, at libre at walang limit ang revisions. Ang Ripple editors ay {editCredits} credit bawat video, na kinukuha pagpadala mo ng job. Walang credit ang assigned editor mo.",
   "faq.editing.time.q": "Gaano katagal ang isang edit?",
   "faq.editing.time.a": "Kapag may editor nang kumuha ng job mo, babalik ang tapos na video sa loob ng {deliveryHours} oras. Kung walang editor na kumuha nito sa loob ng {claimHours} oras, kakanselahin ito at babalik ang mga credit mo.",
   "faq.plans.price.q": "Magkano ang Ripple?",
-  "faq.plans.price.a": "Ang Lite ay {lite} kada buwan, ang Pro ay {pro} at ang Max ay {max}. Kasama sa bawat plan ang normal posting sa lahat ng apat na platform. Dagdag ng Pro at Max ang editing at boosted posting. Walang libreng plan.",
+  "faq.plans.price.a": "May dalawang plan, Pro at Max, sinisingil buwan-buwan o taun-taon. Kasama sa dalawa ang posting sa lahat ng apat na platform at editing. Dagdag ng Max ang mas maraming UGC deal, mas maraming post bawat araw at ang AI research agent. Sagutin ang mga tanong sa Pricing sa itaas para makita kung magkano ang bawat isa. Walang libreng plan.",
   "faq.plans.credits.q": "Ano ang mga credit?",
-  "faq.plans.credits.a": "Ang isang credit ay isang US dollar. Dalawang bagay lang ang binabayaran ng credits: ang Ripple editors, {editCredits} credit bawat video, at boosted posting, {boostedCredits} credit sa bawat platform na pupuntahan ng video. May {proCredits} credit kada buwan ang Pro at {maxCredits} ang Max. Hindi nag-e-expire ang credits. Walang credits ang Lite.",
+  "faq.plans.credits.a": "Ang isang credit ay isang US dollar. Isang bagay lang ang binabayaran ng credits: ang Ripple editors, {editCredits} credit bawat video. May kasamang credits bawat buwan ang Pro at Max, at puwede kang bumili pa sa credit packs.",
   "faq.plans.trial.q": "May libreng trial ba?",
-  "faq.plans.trial.a": "Oo. {days} araw ng buong Max access, hindi kailangan ng card. May kasama itong sapat na credits para sa {posts} video na na-edit at na-post gamit ang boosted posting. Pagkatapos ng {days} araw, pipili ka ng plan para magpatuloy. Walang awtomatikong singil.",
+  "faq.plans.trial.a": "Oo. {days} araw ng buong Max access, hindi kailangan ng card. May kasama itong credits para sa {edits} na na-edit na video. Pagkatapos ng {days} araw, pipili ka ng plan para magpatuloy. Walang awtomatikong singil.",
   "faq.plans.cancel.q": "Puwede ba akong mag-cancel kahit kailan?",
   "faq.plans.cancel.a": "Oo. Buksan ang Billing, pindutin ang Cancel subscription at kumpirmahin sa Stripe page na bubukas. Doon mo rin mapapalitan o mada-downgrade ang plan mo.",
   "faq.accounts.safe.q": "Ligtas ba ang account ko?",

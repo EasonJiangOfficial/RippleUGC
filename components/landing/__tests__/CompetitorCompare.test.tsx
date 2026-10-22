@@ -16,8 +16,15 @@ describe("CompetitorCompare", () => {
     // Owner, 2026-10-03: "get rid of price". No dollar figure, no month row.
     expect(text).not.toMatch(/\$\d/);
     expect(container.querySelector('[data-compare-row="month"]')).toBeNull();
-    const va = container.querySelector('[data-compare-row="vpn"]')?.textContent ?? "";
-    expect(va).toContain("VPN risk");
+    // ⬅️ 2026-10-21: the warm-up and VPN rows went with boosted (phone)
+    // posting. Ripple now posts like the schedulers, so it claims neither.
+    expect(container.querySelector('[data-compare-row="vpn"]')).toBeNull();
+    expect(container.querySelector('[data-compare-row="warmup"]')).toBeNull();
+    expect(text).not.toMatch(/VPN|warm|shadowban|phone/i);
+    const rows = [...container.querySelectorAll("[data-compare-row]")].map((r) =>
+      r.getAttribute("data-compare-row"),
+    );
+    expect(rows).toEqual(["edit", "ideas", "deals"]);
   });
 
   it("ticks only the Ripple column", () => {

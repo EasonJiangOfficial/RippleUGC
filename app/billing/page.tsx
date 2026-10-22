@@ -69,8 +69,17 @@ export const metadata: Metadata = {
   description: "Your plan, what it costs, and how to change it.",
 };
 
-/** Highest tier last — the order the upgrade buttons are offered in. */
+/** Every paid tier a subscriber can hold, lowest first. Lite stays here
+ *  because existing Lite subscribers keep it until they switch. */
 const TIER_ORDER: readonly SellablePlan[] = ["LITE", "PRO", "MAX"];
+
+/**
+ * The tiers this page OFFERS, highest last: Pro and Max (owner, 2026-10-21:
+ * *"Old plans exactly"*). ⛔ Never Lite: it is off sale, so no button here
+ * starts a Lite checkout, a Lite interval switch included.
+ */
+type OfferedTier = Exclude<SellablePlan, "LITE">;
+const OFFERED_TIERS: readonly OfferedTier[] = ["PRO", "MAX"];
 
 function isSellable(plan: string): plan is SellablePlan {
   return plan === "LITE" || plan === "PRO" || plan === "MAX";
@@ -152,12 +161,14 @@ export default async function BillingPage() {
   // Only tiers ABOVE the current one are offered in-app. A step down is the
   // portal's job (it has to show the new price and its date), so it is one
   // button rather than a row of cheaper-looking sells.
-  const upgrades = TIER_ORDER.filter(
+  const upgrades = OFFERED_TIERS.filter(
     (t) => TIER_ORDER.indexOf(t) > currentRank,
   ).map((tier) => ({ tier, label: `Move to ${PLANS[tier].name}` }));
 
   const yearlySwitch =
-    hasSubscription && isSellable(plan) && user.stripePriceInterval === "month"
+    hasSubscription &&
+    (plan === "PRO" || plan === "MAX") &&
+    user.stripePriceInterval === "month"
       ? { tier: plan, label: "Switch to yearly billing" }
       : null;
   // Fail closed: a missing interval on a live sub must not default to monthly

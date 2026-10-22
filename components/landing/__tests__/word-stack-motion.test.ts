@@ -69,7 +69,7 @@ const COUNT = WORD_STACK_WORDS.length;
 const SWEEP = Array.from({ length: 1001 }, (_, i) => i / 1000);
 
 describe("the four words are the four the owner named, in his order", () => {
-  it("lands inspo, editing, warmup, posting — so the pile READS posting-first", () => {
+  it("lands inspo, editing, views, posting — so the pile READS posting-first", () => {
     /*
      * ⚠️ THIS ARRAY IS THE REVERSE OF WHAT THE FINISHED STACK READS. The stack
      * piles UPWARD (`flex-col-reverse`), so index 0 lands first and sits
@@ -85,10 +85,12 @@ describe("the four words are the four the owner named, in his order", () => {
      * video, warm the account, post it — which is why it reads right and not
      * merely different.
      */
+    // ⬅️ 2026-10-21: the third word was "warmup". Warm-up was boosted
+    // posting's phone farm, which has ended, so it reads "views" now.
     expect(WORD_STACK_WORDS.map((w) => w.key)).toEqual([
       "inspo",
       "editing",
-      "warmup",
+      "views",
       "posting",
     ]);
   });
@@ -731,7 +733,7 @@ describe("the interludes: dark water between the steps, and the footage holds", 
     expect(WORD_STACK_INTERLUDES.map((i) => i.key)).toEqual([
       "ideation",
       "editing",
-      "warmupPosting",
+      "posting",
     ]);
     // After inspo's cross-out is exactly where editing lands, and so on.
     expect(WORD_STACK_INTERLUDES.map((i) => i.at)).toEqual([

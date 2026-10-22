@@ -26,20 +26,23 @@ import Testimonials from "@/components/landing/Testimonials";
 import LandingFaq from "@/components/landing/LandingFaq";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
-import { Sparkles, Zap, Rocket, Check, X, ArrowUp, Star } from "lucide-react";
+import { Sparkles, Rocket, Check, X, ArrowUp, Star } from "lucide-react";
 import {
   PRICING,
   computePlanEarnings,
-  creditsLineIndex,
   formatPrice,
-  phonePostingLineIndex,
 } from "@/lib/pricing-display";
 // The plan prose moved into the `landing` namespace (the `plan.*` / `trial.*`
 // fragment). These helpers read it through the SAME `t`, so there is still one
 // shared source per tier and no per-card literal can come back.
-import { planLines, planNotLines, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
+import {
+  CARD_TIERS,
+  planCreditsLineIndex,
+  planLines,
+  planNotLines,
+  TRIAL_VARS,
+} from "@/lib/i18n/en/landing/pricing";
 import { PostingRailsNote } from "@/components/pricing/PostingRailsNote";
-import { NonPhonePostingTip } from "@/components/pricing/NonPhonePostingTip";
 import {
   CreditsTip,
   EarningsFlow,
@@ -308,10 +311,9 @@ function LandingPageBody() {
    * The three feature anchors sit at three different offsets inside ONE
    * section, so observing the section could never tell them apart.
    *
-   * ⚠️ EXACTLY ONE LINK IS EVER MARKED. Auto-posting and Auto-warmup point at
-   * two beats of the SAME interlude paragraph and sit 58px apart in the
-   * document, so any band wide enough to be useful holds both at once for a
-   * moment. Two lit links read as a bug, so the callback picks the one nearest
+   * ⚠️ EXACTLY ONE LINK IS EVER MARKED. Two anchors can sit close together
+   * in the document, so any band wide enough to be useful can hold both at
+   * once for a moment. Two lit links read as a bug, so the callback picks the one nearest
    * the top edge and clears the rest: the hand-off between neighbours stays a
    * hand-off instead of a double.
    */
@@ -362,8 +364,7 @@ function LandingPageBody() {
           // parks the anchor, so "nearest to its own resting position" is the
           // only rule that answers "which one did you just click" correctly
           // when two anchors share a band. Against the raw top edge, clicking
-          // Auto-posting lit Auto-warmup, because warmup then sits 10px above
-          // posting's 68px. Read off the element so the 68 stays in the CSS
+          // one link lit its neighbour. Read off the element so the 68 stays in the CSS
           // (`[data-landing-anchor]` in app/globals.css) and nowhere else.
           const rest = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
           const d = Math.abs(target.getBoundingClientRect().top - rest);
@@ -1050,7 +1051,7 @@ function LandingPageBody() {
                it scrolls to the first of them — the section keeps its one
                anchor (`#pricing`); the cards' own ids are what the clip lines
                already target. */
-            plansHref="#plan-lite"
+            plansHref="#plan-pro"
             onComplete={(answers, needs) => {
               setFlowAnswers(answers);
               setFlowNeeds(needs);
@@ -1081,18 +1082,19 @@ function LandingPageBody() {
 
              A card is now: the small tag, the name, the monthly price as the
              big number, one line with the yearly price, "What you get" (at
-             most five noun lines from PLAN_CARD_LINES), "Not included" on Lite
-             and Pro, the button. The three cards span the section's content
-             width (.landing-container), three equal columns, 24px gap, no
-             max-w on the grid.
+             most five noun lines, `planLines`), "Not included" on Pro, the
+             button. Two cards, Pro and Max (owner, 2026-10-21: *"Old plans
+             exactly"*; Lite is off sale), spanning the section's content width
+             (.landing-container), two equal columns, 24px gap, no max-w on
+             the grid.
 
              ⬅️ WHAT WENT: the tagline under the name; the "N UGC videos /mo"
              headline and its "what N videos pay you, not a video limit"
              caption (vidsForPrice is no longer read here); the monthly/yearly
              toggle (both prices print on every card now); PlanEarningsBadge
              (the "You'd make $X/mo on Pro" badge, its tooltip, the orange
-             clip paragraph and the "Pro posts 60 a day" link); "Everything in
-             Lite, plus:"; the long PLAN_LANDING_INCLUDED bullets. The reveal
+             clip paragraph and the posting-cap link); "Everything in ...,
+             plus:"; the long PLAN_LANDING_INCLUDED bullets. The reveal
              above already says what each plan saves, so the card does not.
 
              ⚠️ THE GATE IS UNCHANGED: this is still a conditional render
@@ -1104,10 +1106,13 @@ function LandingPageBody() {
              raw source to still contain them — re-enabling those features is
              a revert, not archaeology. They are ABSENT from what renders:
 
-               "25 auto-warmups per day",                      (auto-warmup UI disabled)
                "AI Video Feedback — brain-response scoring",   (AI Video Feedback UI disabled, pending re-enable)
                "Free creator portfolio website",              (portfolio generation UI disabled, pending re-enable)
-          */
+
+             (A third row, the daily auto-warmups, is gone for good with
+             boosted posting, 2026-10-21. It is not restorable.)
+
+             */
           <div className="landing-container pb-[6vh] md:pb-[10vh]">
           {/* ⬅️ `pricing.costEyebrow` NO LONGER PRINTS HERE. The cards are a
               STEP of the result chapter now (owner, 2026-09-04: *"a separate
@@ -1140,15 +1145,15 @@ function LandingPageBody() {
               {t("flow.cards.yearly")}
             </span>
           </div>
-        <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
-          {([
+        <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+          {CARD_TIERS.map((key) =>
             // i18n-exempt: `name` is the tier's PRODUCT NAME, the same word on
             // every surface and in every language. The tag above it is copy,
             // so it is a catalogue key.
-            { key: "lite", name: "Lite", Icon: Zap, badgeKey: null, featured: false },
-            { key: "pro", name: "Pro", Icon: Sparkles, badgeKey: "pricing.badgeMostPopular", featured: true },
-            { key: "max", name: "Max", Icon: Rocket, badgeKey: "pricing.badgePowerCreator", featured: false },
-          ] as const).map((card) => (
+            key === "pro"
+              ? { key, name: "Pro", Icon: Sparkles, badgeKey: "pricing.badgeMostPopular" as const, featured: true }
+              : { key, name: "Max", Icon: Rocket, badgeKey: "pricing.badgePowerCreator" as const, featured: false },
+          ).map((card) => (
             <motion.div
               key={card.key}
               initial={mounted && !isMobile ? "hidden" : false}
@@ -1222,30 +1227,12 @@ function LandingPageBody() {
                     <Check className="h-4 w-4 shrink-0 text-[var(--landing-blue)]" />
                     <span className="inline-flex items-center gap-1.5">
                       {item}
-                      {/* Match the shared English source index so this stays
-                          attached in every locale. */}
-                      {i === phonePostingLineIndex(card.key, "get") ? (
-                        <NonPhonePostingTip />
-                      ) : null}
-                      {/* …AND THE ONE ROW THAT SAYS "credits", ON THE TWO
-                          CREDIT-METERED TIERS. Owner, 2026-09-04: *"next to
-                          the credits have an i that breaks down how many videos
-                          those credits will get you"*. The card is the surface
-                          the visitor buys from, so the same tip that sits on
-                          the reveal's comparison table sits here too.
-                          ⚠️ Matched by INDEX against the ENGLISH source row
-                          (`creditsLineIndex`), not by testing the rendered
-                          string: the `/boosted/i` test above finds nothing in
-                          the four non-English catalogues, and this row must not
-                          repeat that. Lite returns -1 and never matches.
-                          ⚠️ The tier is narrowed on `"pro"`, NOT on `"max"`:
-                          the trial guard in
-                          app/__tests__/landing-pricing-lite-tier.test.ts counts
-                          `card.key === "max"` as its tripwire for "something
-                          new got attached to the Max card", and this is not
-                          that. Writing it the other way round would have spent
-                          the tripwire on an unrelated change. */}
-                      {card.key !== "lite" && i === creditsLineIndex(card.key) ? (
+                      {/* THE ONE ROW THAT SAYS "credits" carries the credits
+                          `i` (owner, 2026-09-04: *"next to the credits have an
+                          i that breaks down how many videos those credits will
+                          get you"*). Matched by the catalogue KEY, so it lands
+                          on the right row in every locale. */}
+                      {i === planCreditsLineIndex(card.key) ? (
                         <CreditsTip
                           t={t}
                           plan={card.key === "pro" ? "PRO" : "MAX"}
@@ -1258,22 +1245,16 @@ function LandingPageBody() {
               </ul>
 
               {planNotLines(t, card.key).length > 0 ? (
-                /* Lite and Pro each have two real absences; Max has none and
-                   prints nothing. */
+                /* Pro has one real absence; Max has none and prints nothing. */
                 <div className="mt-4 border-t border-[var(--hairline)] pt-4">
                   <p className="text-sm font-semibold text-themed-dim">
                     {t("plan.notHeading")}
                   </p>
                   <ul className="mt-2 flex flex-col gap-2 text-sm text-themed-dim">
-                    {planNotLines(t, card.key).map((item, i) => (
+                    {planNotLines(t, card.key).map((item) => (
                       <li key={item} className="flex items-center gap-2.5">
                         <X className="w-4 h-4 shrink-0" />
-                        <span className="inline-flex items-center gap-1.5">
-                          {item}
-                          {i === phonePostingLineIndex(card.key, "not") ? (
-                            <NonPhonePostingTip />
-                          ) : null}
-                        </span>
+                        <span>{item}</span>
                       </li>
                     ))}
                   </ul>
@@ -1314,12 +1295,9 @@ function LandingPageBody() {
             </motion.div>
           ))}
           </div>
-          {/* THE TWO RAILS, as a footnote under the cards rather than a
-              paragraph above them. lib/plan-features.ts requires the fact on
-              every surface that quotes a price (posting is free on every plan;
-              credits are only for hands-on posting and editing), and
-              lib/__tests__/pricing-two-rails-honesty.test.ts pins this key
-              here. It is the one sentence-block left on the cards' side. */}
+          {/* THE POSTING FACT, as a footnote under the cards: posting is free
+              on every plan and credits are only for editing. It is the one
+              sentence-block left on the cards' side. */}
           <PostingRailsNote
             summary={t("plan.railsSummary")}
             className="mx-auto mt-8 max-w-2xl text-center text-xs text-[var(--loud-muted)]"

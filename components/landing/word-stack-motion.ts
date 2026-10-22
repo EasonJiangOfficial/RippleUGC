@@ -40,7 +40,7 @@
  * therefore:
  *
  *     posting        <- index 3, lands last
- *     warmup            index 2
+ *     views             index 2  (was "warmup" until 2026-10-21)
  *     editing           index 1
  *     inspo          <- index 0, lands first, sits lowest
  *
@@ -49,7 +49,7 @@
  *
  * ⚠️ AND THE NEW ORDER IS ALSO THE REAL WORKFLOW, which is why it reads
  * right rather than merely different: a creator finds the inspiration, cuts
- * the video, warms the account, then posts. The stack now builds in the order
+ * the video, watches the views, then posts. The stack now builds in the order
  * the work happens.
  *
  * ⚠️ THESE ARE INDICES INTO THE CATALOGUE, NOT COPY. The rendered text is
@@ -63,7 +63,7 @@
 export const WORD_STACK_WORDS = [
   { key: "inspo", tone: "blue" },
   { key: "editing", tone: "ink" },
-  { key: "warmup", tone: "blue" },
+  { key: "views", tone: "blue" },
   { key: "posting", tone: "ink" },
 ] as const;
 
@@ -199,7 +199,7 @@ export const WORD_STACK_LANDINGS = [0.22, 0.44, 0.66, 0.88] as const;
    sitting on a cue-sheet boundary (7.0s, 16.0s, 20.0s) — the frame between
    two steps of the footage, which is where the owner asked for it.
 
-   The third paragraph is "Auto Warmup + Posting", so it sits after warm-up's
+   The third paragraph is "Auto Posting", so it sits after the third word's
    cross-out and BEFORE the posting footage plays; posting then runs and the
    exit flood follows as before.
 
@@ -225,7 +225,7 @@ export const WORD_STACK_LANDINGS = [0.22, 0.44, 0.66, 0.88] as const;
 export const WORD_STACK_INTERLUDES = [
   { key: "ideation", at: WORD_STACK_LANDINGS[1] },
   { key: "editing", at: WORD_STACK_LANDINGS[2] },
-  { key: "warmupPosting", at: WORD_STACK_LANDINGS[3] },
+  { key: "posting", at: WORD_STACK_LANDINGS[3] },
 ] as const;
 
 /** Where interlude `k`'s window starts, in svh of the raw track. */
@@ -272,12 +272,10 @@ export function interludeProgress(p: number, k: number): number {
    scroll, and the only thing that decides whether it lands on a readable
    paragraph or on blank water is the OFFSET, which is what this block owns.
 
-   ⚠️ WARMUP AND POSTING SHARE ONE PARAGRAPH, AND THE TWO LINKS ARE HONEST
-   ABOUT IT. `wordStack.interlude.warmupPosting` is headed "Ripple Auto Warmup
-   + Posting" and its body explains both ("...handles auto warmup and posting
-   from phone farms..."). There is no separate posting paragraph to point at,
-   so both links land inside that one window, at two different beats of its
-   readable plateau rather than at the same pixel.
+   ⬅️ AUTO-WARMUP IS GONE (owner, 2026-10-21: *"boosted posting no longer
+   exists"*). Its nav link now points at the INSPIRATION interlude (index 0),
+   a feature the plans really include, and the posting paragraph
+   (`wordStack.interlude.posting`) is about posting alone.
 
    ⛔ DO NOT MOVE AN ANCHOR OUTSIDE `[textIn[1], textOut[0]]`. Outside that the
    paragraph is mid-fade or absent and the click reports success onto a blank
@@ -303,7 +301,7 @@ export const INTERLUDE_ANCHOR_Q_SECOND = 0.56;
  */
 export const WORD_STACK_NAV_ANCHORS = [
   { id: "auto-posting", labelKey: "autoPosting", interlude: 2, q: INTERLUDE_ANCHOR_Q_SECOND },
-  { id: "auto-warmup", labelKey: "autoWarmup", interlude: 2, q: INTERLUDE_ANCHOR_Q },
+  { id: "inspiration", labelKey: "inspiration", interlude: 0, q: INTERLUDE_ANCHOR_Q },
   { id: "editing", labelKey: "editing", interlude: 1, q: INTERLUDE_ANCHOR_Q },
 ] as const;
 
