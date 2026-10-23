@@ -135,3 +135,67 @@ describe("webviewOpenInBrowserInterstitial", () => {
     expect(body).toContain(`${WEBVIEW_ACK_PARAM}=1`);
   });
 });
+
+/** Text a user sees before opening any <details>: <summary> labels count,
+ * disclosure bodies and tags do not. */
+function visibleWords(html: string): string[] {
+  const body = /<body>([\s\S]*)<\/body>/.exec(html)?.[1] ?? "";
+  return body
+    .replace(/<details>\s*<summary>([\s\S]*?)<\/summary>[\s\S]*?<\/details>/g, " $1 ")
+    .replace(/<[^>]+>/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function detailsRow(html: string, label: string): string | null {
+  const re = new RegExp(
+    `<details>\\s*<summary>${label.replace(/[?]/g, "\\?")}</summary>([\\s\\S]*?)</details>`,
+  );
+  return re.exec(html)?.[1] ?? null;
+}
+
+describe("webviewOpenInBrowserInterstitial — less wordy, in terms of UI", () => {
+  const reqFor = (platform: string, ua: string) =>
+    new NextRequest(
+      `https://app.example.com/api/oauth/${platform}?campaignId=c1&transport=redirect`,
+      { headers: { "user-agent": ua } },
+    );
+
+  it.each([
+    ["instagram", "Instagram", INSTAGRAM_WEBVIEW],
+    ["tiktok", "TikTok", TIKTOK_WEBVIEW],
+  ])("%s: title, one line, three steps, under 30 visible words", async (platform, label, ua) => {
+    const html = await webviewOpenInBrowserInterstitial(reqFor(platform, ua), platform).text();
+    expect(/<h1>([\s\S]*?)<\/h1>/.exec(html)?.[1]).toBe("Open in your browser");
+    expect(html).toContain(`<p class="lede">${label} can't connect inside this app.</p>`);
+    expect(html.match(/<li>/g) ?? []).toHaveLength(3);
+    expect(visibleWords(html).length).toBeLessThanOrEqual(30);
+    expect(html).toContain("prefers-color-scheme: dark");
+    expect(html).not.toMatch(/<(form|input|img|script)\b/i);
+  });
+
+  it("shows Continue anyway as the one visible button; the copy link sits behind a closed row", async () => {
+    const html = await webviewOpenInBrowserInterstitial(reqFor("instagram", INSTAGRAM_WEBVIEW), "instagram").text();
+    expect(html).not.toMatch(/<details[^>]*\bopen\b/);
+    expect(detailsRow(html, "Copy the link instead")).toMatch(new RegExp(`<code>https?://[^<]+${ACCOUNTS_SURFACE_PATH.replace(/[?]/g, "\\?")}</code>`));
+    // Exactly one button, outside every <details> row, so it shows without a tap.
+    const outsideRows = html.replace(/<details>[\s\S]*?<\/details>/g, "");
+    const buttons = html.match(/<a\b/g) ?? [];
+    expect(buttons).toHaveLength(1);
+    expect(outsideRows).toMatch(
+      new RegExp(`<a class="secondary wide" href="[^"]*${WEBVIEW_ACK_PARAM}=1">Continue anyway</a>`),
+    );
+  });
+
+  it("HTML-encodes the continue href (no attribute breakout)", async () => {
+    const res = webviewOpenInBrowserInterstitial(
+      new NextRequest(`https://app.example.com/api/oauth/instagram?campaignId=c1&x='"><b>`, {
+        headers: { "user-agent": INSTAGRAM_WEBVIEW },
+      }),
+      "instagram",
+    );
+    const html = await res.text();
+    expect(html).not.toContain('"><b>');
+    expect(html).toContain("&amp;");
+  });
+});
