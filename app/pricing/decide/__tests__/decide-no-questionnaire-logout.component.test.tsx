@@ -246,3 +246,59 @@ describe("Log out is visible in every state and signs the user out", () => {
     expect(window.localStorage.getItem(ANSWERS_KEY)).toBeNull();
   });
 });
+
+/* Review findings F1, F2, F4 on the 2026-10-23 Log out. */
+describe("Log out keeps one place and one line, and survives a failed sign-out", () => {
+  const COLUMN = "max-w-[1080px]";
+
+  it("never wraps: it sits straight in the header row and does not break its text (F1)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      planFetch({ creatorTrialOfferAvailable: true, trial: { trialEndsAt: null } }),
+    );
+    render(<PricingDecidePage />);
+    await screen.findByRole("button", { name: "Start my free trial" });
+
+    const button = screen.getByRole("button", { name: "Log out" });
+    expect(button.className).toMatch(/\bwhitespace-nowrap\b/);
+    expect(button.className).toMatch(/\bshrink-0\b/);
+    expect(button.parentElement?.className).toMatch(/\bjustify-between\b/);
+  });
+
+  it("is in the same column, at the same inset, while loading and once loaded (F2)", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const loading = render(<PricingDecidePage />);
+    const early = await screen.findByRole("button", { name: "Log out" });
+    const earlyColumn = early.closest(`[class*="${COLUMN}"]`) as HTMLElement | null;
+    expect(earlyColumn).not.toBeNull();
+    expect(earlyColumn!.className).toMatch(/\bpx-6\b/);
+    expect(earlyColumn!.className).toMatch(/\bpt-12\b/);
+    expect(earlyColumn!.className).toMatch(/\bsm:pt-16\b/);
+    loading.unmount();
+
+    vi.stubGlobal("fetch", planFetch({ needsDecision: true }));
+    render(<PricingDecidePage />);
+    await screen.findByText("Keep Max");
+    const late = screen.getByRole("button", { name: "Log out" });
+    const lateColumn = late.closest(`[class*="${COLUMN}"]`) as HTMLElement | null;
+    expect(lateColumn).not.toBeNull();
+    expect(lateColumn!.className).toMatch(/\bpx-6\b/);
+    expect(lateColumn!.parentElement?.className).toMatch(/\bpy-12\b/);
+    expect(lateColumn!.parentElement?.className).toMatch(/\bsm:py-16\b/);
+  });
+
+  it("a sign-out that fails leaves Log out usable, so the walled user can try again (F4)", async () => {
+    mockSignOut.mockRejectedValueOnce(new Error("network"));
+    vi.stubGlobal("fetch", planFetch({ needsDecision: true }));
+    render(<PricingDecidePage />);
+    await screen.findByText("Keep Max");
+
+    const button = screen.getByRole("button", { name: "Log out" }) as HTMLButtonElement;
+    fireEvent.click(button);
+    await waitFor(() => expect(mockSignOut).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(button.disabled).toBe(false));
+
+    await clickLogOut();
+    expect(mockSignOut).toHaveBeenCalledTimes(2);
+  });
+});

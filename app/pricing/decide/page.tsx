@@ -316,7 +316,13 @@ export default function PricingDecidePage() {
     // would ask a returning creator on their own laptop to answer six questions
     // again for nothing.
     clearAnswers();
-    await signOut({ callbackUrl: "/login" });
+    try {
+      await signOut({ callbackUrl: "/login" });
+    } catch {
+      // This is the walled user's only exit, so a failed sign-out must leave
+      // it clickable rather than disabled until a reload.
+      setSigningOut(false);
+    }
   }, []);
 
   /**
@@ -329,7 +335,7 @@ export default function PricingDecidePage() {
       type="button"
       onClick={handleSignOut}
       disabled={signingOut}
-      className="shrink-0 rounded-sm text-[13px] text-[var(--text-muted)] transition-colors duration-state ease-state hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] disabled:opacity-60"
+      className="pointer-events-auto shrink-0 whitespace-nowrap rounded-sm text-[13px] text-[var(--text-muted)] transition-colors duration-state ease-state hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] disabled:opacity-60"
     >
       Log out
     </button>
@@ -340,12 +346,19 @@ export default function PricingDecidePage() {
    * <body> at z-index 60, above this page's own stacking context, so the
    * loading states portal their Log out to <body> at z-70. After mount only:
    * there is no <body> to portal into during the server render.
+   *
+   * Same column and inset as the loaded header (max-w-[1080px] px-6 under
+   * py-12 sm:py-16), so Log out does not jump when the cards arrive.
    */
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   const logOutOverLoader = mounted
     ? createPortal(
-        <div className="fixed end-6 top-6 z-[70]">{logOut}</div>,
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-[70]">
+          <div className="mx-auto flex w-full max-w-[1080px] justify-end px-6 pt-12 sm:pt-16">
+            {logOut}
+          </div>
+        </div>,
         document.body,
       )
     : null;
@@ -416,7 +429,7 @@ export default function PricingDecidePage() {
         <div className="mx-auto w-full max-w-[1080px] px-6">
           <div className="flex items-start justify-between gap-6">
             <h1 className="text-[32px] font-normal leading-tight text-[var(--text-primary)]">{trialEndsAt ? "Continue your free trial" : "Try Ripple free for 7 days"}</h1>
-            <div className="pt-2">{logOut}</div>
+            {logOut}
           </div>
           <p className="mt-3 max-w-[620px] text-[15px] leading-relaxed text-[var(--text-muted)]">
             {trialEndsAt ? `Your trial runs until ${new Date(trialEndsAt).toLocaleDateString()}. Keep exploring Max with your remaining trial credits.` : `Explore Max with ${TRIAL_CREDIT_GRANT} credits for editing. No card is needed to start. Choose a plan when your trial ends.`}

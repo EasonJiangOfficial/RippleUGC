@@ -29,7 +29,6 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Rocket, Check, X, ArrowUp } from "lucide-react";
 import {
   PRICING,
-  computePlanEarnings,
   formatPrice,
 } from "@/lib/pricing-display";
 // The plan prose moved into the `landing` namespace (the `plan.*` / `trial.*`
@@ -43,7 +42,7 @@ import {
   TRIAL_VARS,
 } from "@/lib/i18n/en/landing/pricing";
 import { PostingRailsNote } from "@/components/pricing/PostingRailsNote";
-import { CreditsTip } from "@/components/pricing/EarningsFlow";
+import { CreditsTip } from "@/components/pricing/CreditsTip";
 import { readInterval, writeInterval } from "@/components/pricing/flow/storage";
 import { Toggle } from "@/components/ui/Toggle";
 import {
@@ -395,8 +394,6 @@ function LandingPageBody() {
   // ⬅️ NO QUESTIONNAIRE STATE (owner, 2026-10-23: *"get rid of the typeform
   // thing and just show the pricing cards"*). The cards render for everyone.
   const [showContact, setShowContact] = useState(false);
-  // Earning-potential headline uses the Max plan (highest capacity).
-  const maxEarnings = computePlanEarnings("max");
   const [contactForm, setContactForm] = useState({ name: "", email: "", company: "", message: "" });
   const [contactStatus, setContactStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
 
@@ -835,8 +832,7 @@ function LandingPageBody() {
              toggle (both prices print on every card now); PlanEarningsBadge
              (the "You'd make $X/mo on Pro" badge, its tooltip, the orange
              clip paragraph and the posting-cap link); "Everything in ...,
-             plus:"; the long PLAN_LANDING_INCLUDED bullets. The reveal
-             above already says what each plan saves, so the card does not.
+             plus:"; the long PLAN_LANDING_INCLUDED bullets.
 
              ⚠️ THE DISABLED-FEATURE ROWS the old Max literal carried are
              PRESERVED HERE VERBATIM, because
@@ -852,12 +848,6 @@ function LandingPageBody() {
 
              */}
           <div className="landing-container pb-[6vh] md:pb-[10vh]">
-          {/* ⬅️ `pricing.costEyebrow` NO LONGER PRINTS HERE. The cards are a
-              STEP of the result chapter now (owner, 2026-09-04: *"a separate
-              step after the conclusion where the pricing cards reveal
-              themselves"*), and that step carries the eyebrow in the flow's own
-              column, immediately above this block. Two copies of "And what it
-              costs" is exactly the reiteration he keeps cutting. */}
           {/* ⛳ THE BILLING TOGGLE. Owner: *"Also I don't see the yearly toggle
               to get to the yearly prices."* `components/ui/Toggle` is the
               canonical switch for the whole app and its own docblock forbids a
@@ -865,7 +855,7 @@ function LandingPageBody() {
               uses, with the two labels either side of it. The labels are a
               real part of the control's meaning, so they are catalogue keys
               and the switch carries an `aria-label` of its own. */}
-          <div className="mt-10 flex items-center justify-center gap-3">
+          <div className="flex items-center justify-center gap-3">
             <span
               className={`text-control ${yearly ? "text-[var(--loud-muted)]" : "text-[var(--loud-text)]"}`}
             >

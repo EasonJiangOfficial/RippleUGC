@@ -16,6 +16,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { ANSWERS_KEY } from "@/components/pricing/flow/storage";
 import { FLOW_DEFAULTS } from "@/lib/landing/earnings-flow";
@@ -176,5 +178,26 @@ describe("the landing shows the plan cards directly (no questionnaire)", () => {
 
     expect(screen.getAllByTestId("plan-card")).toHaveLength(2);
     expect(document.querySelector("[data-flow-screen]")).toBeNull();
+  });
+});
+
+/* Review findings F5–F7 on the 2026-10-23 "remove the typeform from everywhere"
+ * hotfix: the landing must not keep the questionnaire's leftovers. */
+describe("the landing keeps no questionnaire leftovers", () => {
+  const source = readFileSync(join(process.cwd(), "app/LandingClient.tsx"), "utf8");
+
+  it("does not import the questionnaire module (CreditsTip comes from its own file)", () => {
+    expect(source).not.toMatch(/from "@\/components\/pricing\/EarningsFlow"/);
+    expect(source).toContain('from "@/components/pricing/CreditsTip"');
+  });
+
+  it("computes no earnings figure it never shows", () => {
+    expect(source).not.toMatch(/computePlanEarnings|maxEarnings/);
+  });
+
+  it("the billing toggle sits on the band's own top padding, with no extra margin", async () => {
+    await renderLanding();
+    const row = screen.getByText("Monthly").parentElement as HTMLElement;
+    expect(row.className).not.toMatch(/(^|\s)mt-/);
   });
 });
