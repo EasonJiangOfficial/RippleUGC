@@ -29,7 +29,11 @@ import {
   consumePfmPendingAttach,
   recordPfmLinkedAccount,
 } from "@/lib/oauth-pfm-pending-attach";
-import { decideCampaignAttach } from "@/lib/providers/pfm-reconcile";
+import {
+  countAttachableFacebookPages,
+  decideCampaignAttach,
+  listPfmSocialAccounts,
+} from "@/lib/providers/pfm-reconcile";
 import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 import { createNotification } from "@/lib/notification-service";
@@ -399,7 +403,30 @@ async function handleAccountEvent(
     // row is left where it is.
     const decision =
       camp && !boostedRefusal ? decideCampaignAttach(priorRow, camp.id) : null;
-    if (camp && !boostedRefusal && decision?.action === "attach") {
+    // ⛔ FACEBOOK: ONE EVENT PER PAGE, SEVERAL PAGES PER APPROVAL. The first
+    // Page's event used to take the intent and the deal — an arbitrary pick
+    // (owner 2026-10-22). Attach only when this is the ONLY Page the deal
+    // could take; otherwise the deal page asks. A failed PFM read refuses
+    // too: a missed auto-attach still leaves the Page in the picker.
+    let facebookPagePick = false;
+    if (camp && !boostedRefusal && decision?.action === "attach" && platform === "FACEBOOK") {
+      try {
+        const others = await countAttachableFacebookPages(
+          userId,
+          camp.id,
+          await listPfmSocialAccounts(userId),
+          platformUserId,
+        );
+        facebookPagePick = others > 0;
+      } catch (err) {
+        console.warn(
+          "[pfm-webhook] Facebook Page count failed — not auto-attaching:",
+          err instanceof Error ? err.message : err,
+        );
+        facebookPagePick = true;
+      }
+    }
+    if (camp && !boostedRefusal && decision?.action === "attach" && !facebookPagePick) {
       // The just-connected/reconnected pick wins the campaign's single
       // per-platform slot: move any OTHER active account on this
       // campaign+platform off it (it stays connected, just orphaned for

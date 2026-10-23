@@ -1,7 +1,12 @@
 /**
  * POST /api/campaigns/[id]/accounts
- * Body: { accountId: string }
+ * Body: { accountId: string, replace?: true }
  * Assigns an existing connected account to this campaign.
+ *
+ * `replace: true` is the SWITCH (the deal page's Facebook Page picker, owner
+ * 2026-10-22: "there should be a selector of which one for each ugc deal"):
+ * the account takes this platform's slot and the account holding it is
+ * unbound — still connected, just unassigned. Without it, a taken slot is 409.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -22,16 +27,163 @@ import {
   adminControlledCampaignWriteResponse,
 } from "@/lib/connected-account/campaign-bind-guard";
 import { sameRailAsWhere } from "@/lib/connected-account/rails";
+import { decideCampaignAttach } from "@/lib/providers/pfm-reconcile";
+import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
+import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
+import type { PostStatus } from "@prisma/client";
 
 const schema = z.object({
   accountId: z.string().min(1),
+  replace: z.literal(true).optional(),
 });
+
+/**
+ * Targets that have not gone out yet. A switch never re-routes them, so it is
+ * refused while any exist on the Page being unbound — they would publish to a
+ * Page the deal no longer shows.
+ */
+const PENDING_TARGET_STATUSES: PostStatus[] = [
+  "SCHEDULED",
+  "PUBLISHING",
+  "PENDING_APPROVAL",
+];
+
+type SwitchOutcome =
+  | {
+      kind: "noop" | "switched";
+      account: { id: string; platform: string; username: string; campaignId: string | null };
+      detachedId: string | null;
+    }
+  | { kind: "refused"; body: Record<string, unknown> };
+
+/**
+ * The switch, in ONE serializable transaction: decide through THE attach
+ * safety line (`decideCampaignAttach` — a Page live on another deal is never
+ * moved), refuse while the current holder has pending posts here, unbind the
+ * holder, bind the pick. Re-asking for the Page already on the deal is a no-op.
+ */
+async function switchAccountSlot(
+  userId: string,
+  campaignId: string,
+  accountId: string,
+): Promise<SwitchOutcome> {
+  try {
+    return await prisma.$transaction(
+      async (tx): Promise<SwitchOutcome> => {
+        const acc = await tx.connectedAccount.findFirst({
+          where: { id: accountId, userId },
+          select: {
+            id: true,
+            platform: true,
+            username: true,
+            provider: true,
+            accessToken: true,
+            campaignId: true,
+            disconnectedAt: true,
+          },
+        });
+        if (!acc || acc.disconnectedAt) {
+          return { kind: "refused", body: { error: "Reconnect this account first" } };
+        }
+        const view = (campaign: string | null) => ({
+          id: acc.id,
+          platform: acc.platform,
+          username: acc.username,
+          campaignId: campaign,
+        });
+        const decision = decideCampaignAttach(acc, campaignId);
+        if (decision.action === "noop") {
+          return { kind: "noop", account: view(campaignId), detachedId: null };
+        }
+        if (decision.action === "bound_elsewhere") {
+          const other = await tx.campaign.findFirst({
+            where: { id: decision.currentCampaignId, userId },
+            select: { name: true },
+          });
+          const name = other?.name ?? null;
+          return {
+            kind: "refused",
+            body: {
+              error: `This Page is on ${name ?? "another UGC deal"}`,
+              code: "bound_elsewhere",
+              campaignName: name,
+            },
+          };
+        }
+
+        const holder = await tx.connectedAccount.findFirst({
+          where: {
+            campaignId,
+            platform: acc.platform,
+            disconnectedAt: null,
+            id: { not: acc.id },
+            ...sameRailAsWhere(acc),
+          },
+          select: { id: true },
+        });
+        if (holder) {
+          const pendingCount = await tx.postTarget.count({
+            where: {
+              connectedAccountId: holder.id,
+              status: { in: PENDING_TARGET_STATUSES },
+              scheduledPost: { campaignId },
+            },
+          });
+          if (pendingCount > 0) {
+            return {
+              kind: "refused",
+              body: {
+                error:
+                  pendingCount === 1
+                    ? "1 scheduled post uses this Page"
+                    : `${pendingCount} scheduled posts use this Page`,
+                code: "pending_posts",
+                pendingCount,
+              },
+            };
+          }
+          // The holder is being DETACHED — the other end of the move.
+          const refusal = await refuseAdminControlledCampaignWrite(
+            [campaignId],
+            holder.id,
+          );
+          if (refusal) {
+            return {
+              kind: "refused",
+              body: { error: refusal.message, reason: "ADMIN_CONTROLLED" },
+            };
+          }
+          await tx.connectedAccount.update({
+            where: { id: holder.id },
+            data: { campaignId: null },
+          });
+        }
+        await tx.connectedAccount.update({
+          where: { id: acc.id },
+          data: { campaignId },
+        });
+        return { kind: "switched", account: view(campaignId), detachedId: holder?.id ?? null };
+      },
+      { isolationLevel: "Serializable" },
+    );
+  } catch (err) {
+    if (isRetryableTxConflict(err)) {
+      return { kind: "refused", body: { error: "Try again", code: "conflict" } };
+    }
+    throw err;
+  }
+}
 
 type Params = { params: Promise<{ id: string }> };
 
 async function postHandler(req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // Read-only View-as. middleware.ts walls every non-GET already; asked here
+  // too so this write's refusal does not depend on a file far away.
+  const viewAs = assertNotImpersonatingMutation(req);
+  if (viewAs) return viewAs;
 
   const impersonating = await guardAdminImpersonation();
   if (impersonating) return impersonating;
@@ -72,7 +224,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { accountId } = parsed.data;
+  const { accountId, replace } = parsed.data;
 
   // Verify account belongs to user
   const account = await prisma.connectedAccount.findFirst({
@@ -101,38 +253,51 @@ async function postHandler(req: NextRequest, { params }: Params) {
   );
   if (refusal) return adminControlledCampaignWriteResponse(refusal);
 
-  // Enforce 1 account per platform per campaign PER RAIL. On a boosted deal the
-  // partner's handle and the creator's own OAuth account for the SAME platform
-  // are two different slots — that is what lets the deal post both ways. See
-  // `sameRailWhere`. On a normal deal there are no partner handles, so this
-  // reads exactly as the old one-per-platform rule.
-  const existingSamePlatform = await prisma.connectedAccount.findFirst({
-    where: {
-      campaignId,
-      platform: account.platform,
-      disconnectedAt: null,
-      id: { not: accountId },
-      ...sameRailAsWhere(account),
-    },
-    select: { username: true },
-  });
-  if (existingSamePlatform) {
-    return NextResponse.json(
-      {
-        error: campaignPlatformTakenMessage(
-          account.platform,
-          existingSamePlatform.username,
-        ),
+  let updated: { id: string; platform: string; username: string; campaignId: string | null };
+  let detachedId: string | null = null;
+  if (replace) {
+    const outcome = await switchAccountSlot(userId!, campaignId, accountId);
+    if (outcome.kind === "refused") {
+      return NextResponse.json(outcome.body, { status: 409 });
+    }
+    // Idempotent: the Page is already this deal's — nothing moved, no side effects.
+    if (outcome.kind === "noop") return NextResponse.json(outcome.account);
+    updated = outcome.account;
+    detachedId = outcome.detachedId;
+  } else {
+    // Enforce 1 account per platform per campaign PER RAIL. On a boosted deal the
+    // partner's handle and the creator's own OAuth account for the SAME platform
+    // are two different slots — that is what lets the deal post both ways. See
+    // `sameRailWhere`. On a normal deal there are no partner handles, so this
+    // reads exactly as the old one-per-platform rule.
+    const existingSamePlatform = await prisma.connectedAccount.findFirst({
+      where: {
+        campaignId,
+        platform: account.platform,
+        disconnectedAt: null,
+        id: { not: accountId },
+        ...sameRailAsWhere(account),
       },
-      { status: 409 }
-    );
-  }
+      select: { username: true },
+    });
+    if (existingSamePlatform) {
+      return NextResponse.json(
+        {
+          error: campaignPlatformTakenMessage(
+            account.platform,
+            existingSamePlatform.username,
+          ),
+        },
+        { status: 409 }
+      );
+    }
 
-  const updated = await prisma.connectedAccount.update({
-    where: { id: accountId },
-    data: { campaignId },
-    select: { id: true, platform: true, username: true, campaignId: true },
-  });
+    updated = await prisma.connectedAccount.update({
+      where: { id: accountId },
+      data: { campaignId },
+      select: { id: true, platform: true, username: true, campaignId: true },
+    });
+  }
 
   // If this campaign now has both an IG and a TikTok account, kick off
   // cross-platform matching so the same video on both platforms groups.
@@ -153,6 +318,20 @@ async function postHandler(req: NextRequest, { params }: Params) {
   // even when both campaigns share a brand). An account that still has posts
   // targeting the old campaign keeps qualifying via PostTarget.
   const warnings: string[] = [];
+  // A switch also UNBOUND the Page that held this slot — drop it from this
+  // deal's peers' rows the way the detach route does.
+  if (detachedId) {
+    const result = campaign.brandId
+      ? await reconcileBrandInspiration(campaign.brandId)
+      : campaign.masterCampaignId
+        ? await reconcileGroupInspiration(campaign.masterCampaignId)
+        : { ok: true };
+    if (!result.ok) {
+      warnings.push(
+        "Inspiration cleanup failed. Stale Same-Campaign Creators may remain until the daily reconcile.",
+      );
+    }
+  }
   const previousCampaignId = account.campaignId;
   if (previousCampaignId && previousCampaignId !== campaignId) {
     const previousCampaign = await prisma.campaign.findUnique({

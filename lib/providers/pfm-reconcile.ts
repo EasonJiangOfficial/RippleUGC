@@ -215,6 +215,52 @@ export interface ReconcileResult {
    * The `slot_occupied` R3 outcome is NOT scope-gated (it fires in both modes).
    */
   boundElsewhere: BoundElsewhereOutcome[];
+  /**
+   * A campaign-scoped FACEBOOK connect left more than one Page free for the
+   * deal, so NO Page was attached and the deal page must ask which one.
+   * See {@link countAttachableFacebookPages}.
+   */
+  facebookPagePick: boolean;
+}
+
+/**
+ * FACEBOOK ONLY: how many of the creator's Pages in PFM's list this deal could
+ * take — `decideCampaignAttach` says "attach" (no row yet, orphaned, or
+ * soft-disconnected). A Page live on this deal or on another one is not free.
+ *
+ * Meta's login grants SEVERAL Pages in one approval and PFM mints one account
+ * per Page, so "attach the account that just connected" has no single answer
+ * on Facebook. Every automatic writer (this reconciler, the PFM webhook) asks
+ * this first: more than one free Page means nobody auto-attaches and the deal
+ * page asks "Which Page for this deal?" (owner 2026-10-22: "it just auto
+ * assigns it"). Exactly one free Page attaches as before.
+ *
+ * `excludePlatformUserId` lets the webhook count the OTHER Pages once it has
+ * judged its own (its row is already upserted, so the DB no longer holds the
+ * pre-state for it).
+ */
+export async function countAttachableFacebookPages(
+  userId: string,
+  campaignId: string,
+  pfmAccounts: ReadonlyArray<{ id: string; platform: string; user_id?: string | null }>,
+  excludePlatformUserId?: string,
+): Promise<number> {
+  const ids = [
+    ...new Set(
+      pfmAccounts
+        .filter((sa) => PLATFORM_SLUG_TO_ENUM[sa.platform] === "FACEBOOK")
+        .map((sa) => sa.user_id ?? sa.id),
+    ),
+  ].filter((id) => id !== excludePlatformUserId);
+  if (ids.length === 0) return 0;
+  const rows = await prisma.connectedAccount.findMany({
+    where: { userId, platform: "FACEBOOK", platformUserId: { in: ids } },
+    select: { platformUserId: true, campaignId: true, disconnectedAt: true },
+  });
+  const byId = new Map(rows.map((r) => [r.platformUserId, r]));
+  return ids.filter(
+    (id) => decideCampaignAttach(byId.get(id) ?? null, campaignId).action === "attach",
+  ).length;
 }
 
 /**
@@ -351,6 +397,19 @@ async function fetchPfmSocialAccountsWithRetry(
   }
 }
 
+/** Every connected PFM account for `userId` (external_id), one bounded retry. */
+export async function listPfmSocialAccounts(
+  userId: string,
+): Promise<PfmSocialAccount[]> {
+  const apiKey = process.env.POST_FOR_ME_API_KEY;
+  if (!apiKey) {
+    throw new Error("POST_FOR_ME_API_KEY is not configured");
+  }
+  const base = process.env.POST_FOR_ME_API_BASE ?? "https://api.postforme.dev";
+  const resData = await fetchPfmSocialAccountsWithRetry(base, apiKey, userId);
+  return resData?.data ?? [];
+}
+
 /**
  * Reconcile all of a user's PFM accounts into ConnectedAccount rows.
  *
@@ -480,18 +539,10 @@ export async function reconcilePfmAccounts(args: {
     return false;
   }
 
-  const apiKey = process.env.POST_FOR_ME_API_KEY;
-  if (!apiKey) {
-    throw new Error("POST_FOR_ME_API_KEY is not configured");
-  }
-  const base = process.env.POST_FOR_ME_API_BASE ?? "https://api.postforme.dev";
-
   // Pull ALL connected PFM accounts for this user. PFM filters server-side
   // by external_id; default page size (50) is ample per creator. Wrapped with
   // ONE bounded retry on 429/retryable-5xx — see fetchPfmSocialAccountsWithRetry.
-  const resData = await fetchPfmSocialAccountsWithRetry(base, apiKey, userId);
-
-  const allPfmAccounts = resData?.data ?? [];
+  const allPfmAccounts = await listPfmSocialAccounts(userId);
   const upsertFilter =
     providerAccountIds && providerAccountIds.length > 0
       ? new Set(providerAccountIds)
@@ -550,6 +601,18 @@ export async function reconcilePfmAccounts(args: {
   // claimed this run, so only the first new account per platform takes it.
   const claimedPlatforms = new Set<Platform>();
 
+  // ─── FACEBOOK: SEVERAL PAGES FROM ONE APPROVAL → ASK, NEVER GUESS ─────────
+  // Counted over the FULL list, not the scoped one: a Quickstart callback is
+  // scoped to the ONE Page the webhook marker names, which says nothing about
+  // the other Pages the same approval granted. The DB is read only when PFM
+  // returns two or more Pages, so every single-Page connect costs nothing.
+  const facebookPagePick =
+    requestedCampaignId !== null &&
+    connectedPlatform === "FACEBOOK" &&
+    allPfmAccounts.filter((sa) => PLATFORM_SLUG_TO_ENUM[sa.platform] === "FACEBOOK")
+      .length > 1 &&
+    (await countAttachableFacebookPages(userId, requestedCampaignId, allPfmAccounts)) > 1;
+
   for (const sa of pfmAccounts) {
     const platform = PLATFORM_SLUG_TO_ENUM[sa.platform];
     if (!platform) continue; // skip unsupported platforms
@@ -592,7 +655,9 @@ export async function reconcilePfmAccounts(args: {
     let canAttach =
       requestedCampaignId !== null &&
       connectedPlatform != null &&
-      platform === connectedPlatform;
+      platform === connectedPlatform &&
+      // No Page attaches, and no Page is evicted, until the creator picks.
+      !(facebookPagePick && platform === "FACEBOOK");
 
     // ─── THE BOOSTED INVARIANT, NOW ASKED WITH THE ROW IN HAND ────────────
     // Only reached when this account is actually a candidate to be bound, so
@@ -623,6 +688,15 @@ export async function reconcilePfmAccounts(args: {
     // which is what let a soft-disconnected row reactivate on its OLD
     // campaignId with zero signal (see the branch's comment).
     let attachCampaignData: { campaignId: string | null } | Record<string, never> = {};
+    // A soft-disconnected Page reconnected during a pick is one of the Pages
+    // to pick FROM: reactivate it orphaned, never back onto its stale deal.
+    if (
+      facebookPagePick &&
+      platform === "FACEBOOK" &&
+      existing?.disconnectedAt != null
+    ) {
+      attachCampaignData = { campaignId: null };
+    }
     if (canAttach && attachCampaignId) {
       // PER-RAIL SLOT (2026-08-29). Every account this reconciler places is a
       // Post-for-Me OAuth account — API-rail by construction (the upsert below
@@ -1031,5 +1105,6 @@ export async function reconcilePfmAccounts(args: {
     pfmCount: allPfmAccounts.length,
     requestedPlatformPresent,
     boundElsewhere,
+    facebookPagePick,
   };
 }

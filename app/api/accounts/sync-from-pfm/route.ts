@@ -90,8 +90,14 @@ export async function POST(req: NextRequest) {
     // All the upsert / adopt-only-campaign / conflict-guard logic lives in
     // the shared reconciler so this route and the OAuth callback can't
     // diverge. `attachCampaignId` is null in passive mode.
-    const { created, updated, pfmCount, requestedPlatformPresent, boundElsewhere } =
-      await reconcilePfmAccounts({
+    const {
+      created,
+      updated,
+      pfmCount,
+      requestedPlatformPresent,
+      boundElsewhere,
+      facebookPagePick,
+    } = await reconcilePfmAccounts({
         userId: userId!,
         attachCampaignId: writeCampaignId ? validCampaignId : null,
         connectedPlatform,
@@ -109,6 +115,9 @@ export async function POST(req: NextRequest) {
       // campaign → the client renders an explicit "already connected to
       // <campaign>" state instead of looping on a silent no-op.
       boundElsewhere,
+      // true → several Facebook Pages came back and none was attached: the
+      // deal page opens its Page picker instead of waiting for an account.
+      facebookPagePick,
     });
   } catch (err: unknown) {
     const detail =
