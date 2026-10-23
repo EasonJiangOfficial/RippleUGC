@@ -16,6 +16,7 @@ import {
   type SyncedVideoRow,
 } from "@/lib/targets/daily-target";
 import { dailyTargetKey, dueSlot, parseDailyTargetKey } from "@/lib/targets/daily-target-reminders";
+import { approxMoney } from "@/lib/email/daily-target";
 
 const DAY = { start: new Date("2026-10-22T04:00:00Z"), end: new Date("2026-10-23T04:00:00Z") }; // ET day
 const DEALS = [{ id: "deal-a", ...DAY }, { id: "deal-b", ...DAY }];
@@ -50,7 +51,9 @@ function ripple(over: Partial<RipplePostRow> = {}): RipplePostRow {
     ...over,
   };
 }
-const done = (s: SyncedVideoRow[], r: RipplePostRow[] = []) => Object.fromEntries(tallyDone(DEALS, s, r));
+/** 14:00 in New York, the CHECK_1 tick. */
+const NOW = new Date("2026-10-22T18:00:00Z");
+const done = (s: SyncedVideoRow[], r: RipplePostRow[] = [], now = NOW) => Object.fromEntries(tallyDone(DEALS, s, r, now));
 
 describe("tallyDone — what counts as a video done today", () => {
   it("counts a posted video and a Ripple post scheduled for later today", () => {
@@ -120,6 +123,16 @@ describe("tallyDone — what counts as a video done today", () => {
     expect(done([], [post])["deal-a"]).toBe(0);
   });
 
+  it("does not count a post stuck SCHEDULED / PUBLISHING well past its time", () => {
+    const at = (iso: string, status: RipplePostRow["status"] = "SCHEDULED") => ripple({ status, scheduledAt: new Date(iso) });
+    expect(done([], [at("2026-10-22T13:00:00Z")])["deal-a"]).toBe(0); // 09:00, still SCHEDULED at 14:00
+    expect(done([], [at("2026-10-22T13:00:00Z", "PUBLISHING")])["deal-a"]).toBe(0);
+    expect(done([], [at("2026-10-22T17:30:00Z")])["deal-a"]).toBe(1); // 13:30: inside the hour of grace
+    expect(done([], [at("2026-10-22T22:00:00Z")])["deal-a"]).toBe(1); // later today
+    // The same 09:00 post counted while it was still on time.
+    expect(done([], [at("2026-10-22T13:00:00Z")], new Date("2026-10-22T12:00:00Z"))["deal-a"]).toBe(1);
+  });
+
   it("keeps each deal to itself: over-delivery on one never offsets another", () => {
     expect(done([synced({}), synced({}), synced({})])).toEqual({ "deal-a": 3, "deal-b": 0 });
   });
@@ -168,6 +181,16 @@ describe("time zones", () => {
     expect(zonedClock(new Date("2026-11-02T13:00:00Z"), "America/New_York").hour).toBe(8);
     expect(zonedClock(new Date("2026-10-22T12:00:00Z"), "America/New_York").hour).toBe(8);
   });
+
+  it("starts a day whose midnight a DST jump skips at the end of the gap", () => {
+    // America/Santiago springs forward at 00:00 on 2026-09-06 (00:00 -> 01:00).
+    const w = zonedDayWindow("2026-09-06", "America/Santiago");
+    expect(w.start.toISOString()).toBe("2026-09-06T04:00:00.000Z");
+    expect(zonedClock(w.start, "America/Santiago")).toEqual({ day: "2026-09-06", hour: 1 });
+    expect(zonedClock(new Date(w.start.getTime() - 1), "America/Santiago").day).toBe("2026-09-05");
+    // The day before ends where this one starts: no hour counted twice.
+    expect(zonedDayWindow("2026-09-05", "America/Santiago").end.toISOString()).toBe(w.start.toISOString());
+  });
 });
 
 describe("slots", () => {
@@ -183,5 +206,13 @@ describe("slots", () => {
     expect(parseDailyTargetKey(key)).toEqual({ userId: "cuser1", day: "2026-10-22", slot: "CHECK_1" });
     expect(parseDailyTargetKey("daily-target:cuser1:2026-10-22:LUNCH")).toBeNull();
     expect(parseDailyTargetKey("warmup-reminder:x")).toBeNull();
+  });
+});
+
+describe("money copy", () => {
+  it("rounds to whole dollars, and shows cents under a dollar instead of inventing ~$1", () => {
+    expect(approxMoney(65.2)).toBe("~$65");
+    expect(approxMoney(1200)).toBe("~$1,200");
+    expect(approxMoney(0.4)).toBe("~$0.40");
   });
 });

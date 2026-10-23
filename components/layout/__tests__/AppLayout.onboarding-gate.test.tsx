@@ -153,6 +153,8 @@ vi.mock("@/components/AdminImpersonationBanner", () => ({
 vi.mock("@/components/PreviewRoleBanner", () => ({ PreviewRoleBanner: () => null }));
 vi.mock("@/components/StudentViewBanner", () => ({ StudentViewBanner: () => null }));
 vi.mock("@/components/help/HelpWidget", () => ({ HelpWidget: () => null }));
+const timezoneSync = vi.hoisted(() => vi.fn((_props: { userId: string }) => null));
+vi.mock("@/components/layout/TimezoneSync", () => ({ TimezoneSync: timezoneSync }));
 vi.mock("@/components/layout/GlobalNotificationBell", () => ({
   GlobalNotificationBell: () => null,
 }));
@@ -816,3 +818,47 @@ describe("AppLayout — onboarding-completion bounce", () => {
    render(<AppLayout>content</AppLayout>);
    await waitFor(() => expect(push).toHaveBeenCalledWith("/roadmap"));
  });
+
+describe("AppLayout — the browser time zone is saved only for the person's own session", () => {
+  /** Rendered with the user it would save for, or not at all. */
+  const mountedFor = () => timezoneSync.mock.calls.map((c) => c[0].userId);
+
+  it("mounts TimezoneSync for a signed-in creator once both act-as statuses resolve to no", async () => {
+    currentPathname.value = "/dashboard";
+    mockCreatorSession();
+    mockProfileAndRoadmap({ onboardingCompleted: true }, finishedRoadmap);
+    render(<AppLayout>content</AppLayout>);
+    await waitFor(() => expect(mountedFor()).toContain("u1"));
+  });
+
+  it("waits while either act-as status is still loading (both fail open)", async () => {
+    currentPathname.value = "/dashboard";
+    mockCreatorSession();
+    mockProfileAndRoadmap({ onboardingCompleted: true }, finishedRoadmap);
+    useAdminImpersonationStatus.mockReturnValue({ impersonating: false, target: null, loading: true });
+    const a = render(<AppLayout>content</AppLayout>);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mountedFor()).toEqual([]);
+    a.unmount();
+    notImpersonating();
+    useImpersonationStatus.mockReturnValue({ impersonating: false, loading: true });
+    render(<AppLayout>content</AppLayout>);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mountedFor()).toEqual([]);
+  });
+
+  it("never mounts it while acting as someone else, or on the community view", async () => {
+    mockCreatorSession();
+    mockProfileAndRoadmap({ onboardingCompleted: true }, finishedRoadmap);
+    currentPathname.value = "/dashboard";
+    useAdminImpersonationStatus.mockReturnValue({ impersonating: true, target: { id: "t1" }, loading: false });
+    const a = render(<AppLayout>content</AppLayout>);
+    await new Promise((r) => setTimeout(r, 20));
+    a.unmount();
+    notImpersonating();
+    currentPathname.value = "/community-view/brand-1";
+    render(<AppLayout>content</AppLayout>);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mountedFor()).toEqual([]);
+  });
+});

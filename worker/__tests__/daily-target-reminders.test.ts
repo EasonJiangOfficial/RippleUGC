@@ -14,6 +14,7 @@ const { prismaMock, enqueueEmailMock, inAppMock, outbox } = vi.hoisted(() => ({
     emailOutbox: { findMany: vi.fn() },
     platformPost: { findMany: vi.fn() },
     scheduledPost: { findMany: vi.fn() },
+    notification: { findMany: vi.fn(), deleteMany: vi.fn() },
   },
   enqueueEmailMock: vi.fn(),
   inAppMock: vi.fn(),
@@ -27,7 +28,8 @@ vi.mock("@/lib/finances/platform-rate", async (importOriginal) => ({
   getPlatformAvgPerVideo: vi.fn(async () => 20),
 }));
 
-import { runDailyTargetReminders } from "@/worker/daily-target-reminders";
+import { DAILY_TARGET_SENDS_PER_RUN_CAP, runDailyTargetReminders } from "@/worker/daily-target-reminders";
+import { renderDailyTargetForSend, resetDailyTargetRateMemo } from "@/lib/targets/daily-target-reminders";
 
 const PAID = {
   plan: "MAX",
@@ -60,10 +62,19 @@ const video = (id: string, campaignId: string, at: string) => ({
 let campaigns: ReturnType<typeof deal>[] = [];
 let users: ReturnType<typeof user>[] = [];
 let videos: ReturnType<typeof video>[] = [];
+let bell: { id: string; userId: string; dedupeKey: string | null }[] = [];
+const bellRow = (day: string, slot: string, userId = "u1") => ({ id: `n-${day}-${slot}`, userId, dedupeKey: `daily-target:${userId}:${day}:${slot}` });
+/** The money read is the platformPost read with no postedAt lower bound. */
+const moneyReads = () =>
+  prismaMock.platformPost.findMany.mock.calls.filter((c) => !(c[0] as { where: { postedAt: { gte?: Date } } }).where.postedAt.gte).length;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetDailyTargetRateMemo();
   outbox.clear();
+  bell = [];
+  prismaMock.notification.findMany.mockImplementation(async () => bell);
+  prismaMock.notification.deleteMany.mockResolvedValue({ count: 0 });
   campaigns = [deal("a", "u1", 2, 30), deal("b", "u1", 1, 0)];
   users = [user("u1", "America/New_York")];
   videos = [];
@@ -94,7 +105,7 @@ describe("08:00 local — one plan email for every UGC deal", () => {
     const [e] = emails();
     expect(e.messageKey).toBe("daily-target:u1:2026-10-22:MORNING");
     expect(e.to).toBe("u1@qa.local");
-    expect(e.subject).toBe("Today: 3 videos across 2 UGC deals");
+    expect(e.subject).toBe("2 UGC deals need videos today");
     expect(e.html).toContain("2 videos · worth ~$60"); // deal a: its own pay terms
     expect(e.html).toContain("1 video · worth ~$20"); // deal b: Ripple's average
     expect(e.html).toContain("Open Auto Poster");
@@ -121,12 +132,14 @@ describe("08:00 local — one plan email for every UGC deal", () => {
     expect(emails()).toHaveLength(0);
   });
 
-  it("lists only deals still owed, with what is already done", async () => {
+  it("lists only deals still owed, each with what is still to post", async () => {
     videos = [video("v1", "a", "2026-10-22T11:00:00Z"), video("v3", "b", "2026-10-22T11:40:00Z")];
     await runDailyTargetReminders(new Date("2026-10-22T12:00:00Z"));
     const [e] = emails();
-    expect(e.subject).toBe("Today: 1 video across 1 UGC deal");
-    expect(e.html).toContain("2 videos · 1 done · worth ~$60");
+    // One count per row, and the subject says only how many deals: no number twice.
+    expect(e.subject).toBe("1 UGC deal needs videos today");
+    expect(e.html).toContain("1 video · worth ~$30");
+    expect(e.html).not.toContain("done");
     expect(e.html).not.toContain("Deal b");
   });
 });
@@ -144,7 +157,7 @@ describe("14:00 / 19:00 local — one nudge when a deal is still short", () => {
       dedupeKey: "daily-target:u1:2026-10-22:CHECK_1",
       title: "2 UGC deals still need videos today",
     });
-    expect(row.body).toBe("Deal a: 1 of 2 · post 1 more or lose ~$30; Deal b: 0 of 1 · post 1 more or lose ~$20");
+    expect(row.body).toBe("Deal a: 1 more or lose ~$30 · Deal b: 1 more or lose ~$20");
     expect(emails().map((e) => e.messageKey)).toEqual(["daily-target:u1:2026-10-22:CHECK_1"]);
     expect(emails()[0].subject).toBe(row.title);
   });
@@ -168,6 +181,87 @@ describe("14:00 / 19:00 local — one nudge when a deal is still short", () => {
     ]);
     await runDailyTargetReminders(new Date("2026-10-22T18:00:00Z"));
     expect(emails()).toHaveLength(0);
+  });
+});
+
+describe("the bell holds one current row", () => {
+  it("the bell body names at most two deals, short names, then +N more", async () => {
+    campaigns = [
+      deal("a", "u1", 3, 40, { name: "Acme Hydration Super Long Deal Name" }),
+      deal("b", "u1", 1, 65),
+      deal("c", "u1", 1, 20),
+      deal("d", "u1", 1, 10),
+    ];
+    await runDailyTargetReminders(new Date("2026-10-22T18:00:00Z"));
+    const row = inAppMock.mock.calls[0][0];
+    expect(row.title).toBe("4 UGC deals still need videos today");
+    expect(row.body).toBe("Acme Hydration Supe…: 3 more or lose ~$120 · Deal b: 1 more or lose ~$65 · +2 more");
+    // The email still lists every deal, full names.
+    expect(emails()[0].html).toContain("Acme Hydration Super Long Deal Name");
+    expect(emails()[0].html).toContain("Deal d");
+  });
+
+  it("the 7 PM row replaces the 2 PM row", async () => {
+    bell = [bellRow("2026-10-22", "CHECK_1")];
+    await runDailyTargetReminders(new Date("2026-10-22T23:00:00Z")); // 19:00 EDT
+    expect(inAppMock.mock.calls[0][0].dedupeKey).toBe("daily-target:u1:2026-10-22:CHECK_2");
+    expect(prismaMock.notification.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["n-2026-10-22-CHECK_1"] } } });
+  });
+
+  it("clears the row within the hour once the creator catches up", async () => {
+    outbox.add("daily-target:u1:2026-10-22:CHECK_1"); // the 14:00 email already went
+    bell = [bellRow("2026-10-22", "CHECK_1")];
+    videos = [video("v1", "a", "2026-10-22T18:30:00Z"), video("v2", "a", "2026-10-22T18:40:00Z"), video("v3", "b", "2026-10-22T18:50:00Z")];
+    const summary = await runDailyTargetReminders(new Date("2026-10-22T20:00:00Z")); // 16:00 EDT, no slot due
+    expect(summary.cleared).toBe(1);
+    expect(prismaMock.notification.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["n-2026-10-22-CHECK_1"] } } });
+    expect(emails()).toHaveLength(0);
+  });
+
+  it("keeps today's row while the creator is still behind", async () => {
+    outbox.add("daily-target:u1:2026-10-22:CHECK_1");
+    bell = [bellRow("2026-10-22", "CHECK_1")];
+    await runDailyTargetReminders(new Date("2026-10-22T19:00:00Z")); // 15:00 EDT, grace tick, email already sent
+    expect(prismaMock.notification.deleteMany).not.toHaveBeenCalled();
+    expect(inAppMock).not.toHaveBeenCalled();
+  });
+
+  it("the morning clears yesterday's row (it said 'today')", async () => {
+    bell = [bellRow("2026-10-21", "CHECK_2")];
+    await runDailyTargetReminders(new Date("2026-10-22T12:00:00Z"));
+    expect(prismaMock.notification.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["n-2026-10-21-CHECK_2"] } } });
+  });
+});
+
+describe("send time", () => {
+  it("drops a retry that lands past the slot's grace hour", async () => {
+    const key = "daily-target:u1:2026-10-22:CHECK_1";
+    expect(await renderDailyTargetForSend(key, "u1@qa.local", new Date("2026-10-22T20:05:00Z"))).toEqual({ skip: "daily-target-stale" }); // 16:05 EDT
+    expect(await renderDailyTargetForSend(key, "u1@qa.local", new Date("2026-10-22T19:30:00Z"))).toHaveProperty("subject"); // 15:30 EDT
+  });
+
+  it("prices each deal-day once an hour, not once per email", async () => {
+    await runDailyTargetReminders(new Date("2026-10-22T18:00:00Z"));
+    expect(moneyReads()).toBe(1);
+    const key = "daily-target:u1:2026-10-22:CHECK_1";
+    const fresh = await renderDailyTargetForSend(key, "u1@qa.local", new Date("2026-10-22T18:01:00Z"));
+    expect(fresh).toHaveProperty("subject");
+    expect(moneyReads()).toBe(1); // the send-time render reused the sweep's rates
+    await renderDailyTargetForSend(key, "u1@qa.local", new Date("2026-10-22T19:30:00Z"));
+    expect(moneyReads()).toBe(2); // an hour on, priced again
+  });
+});
+
+describe("per-run cap", () => {
+  it("says how many creators it deferred instead of dropping them silently", async () => {
+    const n = DAILY_TARGET_SENDS_PER_RUN_CAP + 1;
+    users = Array.from({ length: n }, (_, i) => user(`c${i}`, "America/New_York"));
+    campaigns = users.map((u) => deal(`d-${u.id}`, u.id, 1, 10));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const summary = await runDailyTargetReminders(new Date("2026-10-22T12:00:00Z"));
+    expect(summary).toMatchObject({ due: n, emails: DAILY_TARGET_SENDS_PER_RUN_CAP, deferred: 1 });
+    expect(warn.mock.calls.flat().join(" ")).toMatch(/1 creator\(s\) deferred/);
+    warn.mockRestore();
   });
 });
 

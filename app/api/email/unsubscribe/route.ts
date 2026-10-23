@@ -9,7 +9,8 @@
  *
  * No session: the signed, expiring token (lib/email/unsubscribe.ts) is the
  * authority, and all it can do is turn one email type off for the user it
- * names. Turning it back on is the Settings checkbox.
+ * names. That switch also stops the Ripple inbox nudges; turning it back on
+ * is the "Daily video target reminders" checkbox in Settings.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -54,8 +55,8 @@ export async function GET(req: NextRequest) {
   // Same URL, POSTed: the token stays in the query string, as RFC 8058 wants.
   const action = `/api/email/unsubscribe?t=${encodeURIComponent(token!)}`;
   return page(
-    `<h1 style="font-size:20px;margin:0 0 8px;">Turn off daily video target emails?</h1>` +
-      `<p style="color:#52525b;margin:0 0 20px;">The morning plan and the 2 PM and 7 PM reminders.</p>` +
+    `<h1 style="font-size:20px;margin:0 0 8px;">Turn off daily video target reminders?</h1>` +
+      `<p style="color:#52525b;margin:0 0 20px;">Stops the morning email and the 2 PM and 7 PM nudges, by email and on Ripple.</p>` +
       `<form method="post" action="${action}"><input type="hidden" name="List-Unsubscribe" value="One-Click">` +
       `<button type="submit" style="${BUTTON}">Turn off</button></form>`,
   );
@@ -70,7 +71,7 @@ export async function POST(req: NextRequest) {
   });
   return page(
     `<h1 style="font-size:20px;margin:0 0 8px;">Done</h1>` +
-      `<p style="color:#52525b;margin:0 0 20px;">Daily video target emails are off.</p>` +
+      `<p style="color:#52525b;margin:0 0 20px;">Daily video target reminders are off. Turn them back on in Settings.</p>` +
       `<a href="${emailSettingsEmailsUrl()}" style="${BUTTON}">Email settings</a>`,
   );
 }

@@ -17,17 +17,16 @@ export interface DealLine {
   rate: number;
 }
 
-/** Whole dollars, never "$0": "~$65", "~$1,200". */
+/** Whole dollars ("~$65", "~$1,200"); cents under a dollar ("~$0.40"), never "$0". */
 export function approxMoney(amount: number): string {
-  return `~$${Math.max(1, Math.round(amount)).toLocaleString("en-US")}`;
+  if (amount < 1) return `~$${Math.max(0.01, amount).toFixed(2)}`;
+  return `~$${Math.round(amount).toLocaleString("en-US")}`;
 }
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** "Glow Serum: 1 of 2 · post 1 more or lose ~$65" */
-export function shortLine(l: DealLine): string {
-  return `${l.name}: ${l.done} of ${l.target} · post ${l.short} more or lose ${approxMoney(l.short * l.rate)}`;
-}
+/** "1 more or lose ~$65": the shortfall and its price (no "1 of 2": the shortfall already says it). */
+const moreOrLose = (l: DealLine) => `${l.short} more or lose ${approxMoney(l.short * l.rate)}`;
 
 function dealTable(rows: { name: string; detail: string }[]): string {
   const cells = rows
@@ -43,25 +42,39 @@ function dealTable(rows: { name: string; detail: string }[]): string {
 
 const openAutoPoster = () => emailButton(`${appUrl()}/posts/create`, "Open Auto Poster");
 
-/** 08:00 local. null when every deal is already done. */
+/** "2 UGC deals need" / "1 UGC deal needs". */
+const dealsNeed = (n: number) => `${count(n, "UGC deal")} need${n === 1 ? "s" : ""}`;
+
+/**
+ * 08:00 local. null when every deal is already done. Each row is what is
+ * still to post and what it is worth; the subject names only how many deals,
+ * so no number is said twice.
+ */
 export function buildDailyTargetMorning(
   lines: readonly DealLine[],
   unsubscribeUrl?: string,
 ): { subject: string; html: string } | null {
   const open = lines.filter((l) => l.short > 0);
   if (open.length === 0) return null;
-  const videos = open.reduce((n, l) => n + l.short, 0);
   const rows = open.map((l) => ({
     name: l.name,
-    detail: [count(l.target, "video"), l.done > 0 ? `${l.done} done` : null, `worth ${approxMoney(l.target * l.rate)}`]
-      .filter(Boolean)
-      .join(" · "),
+    detail: `${count(l.short, "video")} · worth ${approxMoney(l.short * l.rate)}`,
   }));
   return {
-    subject: `Today: ${count(videos, "video")} across ${count(open.length, "UGC deal")}`,
+    subject: `${dealsNeed(open.length)} videos today`,
     html: emailShell(emailHeading("Your videos for today") + dealTable(rows) + openAutoPoster(), 520, { unsubscribeUrl }),
   };
 }
+
+/**
+ * The bell clips its body at two lines (a 351px panel on a phone): two deals,
+ * short names, no "post" (the title already says it), then "+N more".
+ * "Glow Serum: 1 more or lose ~$65 · Frase: 2 more or lose ~$36 · +1 more"
+ */
+const BELL_DEALS = 2;
+const BELL_NAME_MAX = 20;
+const clipName = (name: string) =>
+  name.length > BELL_NAME_MAX ? `${name.slice(0, BELL_NAME_MAX - 1).trimEnd()}…` : name;
 
 /** 14:00 / 19:00 local. null when no deal is short. Biggest money first. */
 export function buildDailyTargetCheck(
@@ -71,12 +84,14 @@ export function buildDailyTargetCheck(
   const short = lines.filter((l) => l.short > 0).sort((a, b) => b.short * b.rate - a.short * a.rate);
   if (short.length === 0) return null;
   const title = `${count(short.length, "UGC deal")} still need${short.length === 1 ? "s" : ""} videos today`;
-  const top = short.slice(0, 3).map(shortLine);
-  if (short.length > 3) top.push(`+${short.length - 3} more`);
-  const rows = short.map((l) => ({ name: l.name, detail: shortLine(l).slice(l.name.length + 2) }));
+  const top = short
+    .slice(0, BELL_DEALS)
+    .map((l) => `${clipName(l.name)}: ${moreOrLose(l)}`);
+  if (short.length > BELL_DEALS) top.push(`+${short.length - BELL_DEALS} more`);
+  const rows = short.map((l) => ({ name: l.name, detail: `Post ${moreOrLose(l)}` }));
   return {
     title,
-    body: top.join("; "),
+    body: top.join(" · "),
     subject: title,
     html: emailShell(emailHeading("Still time to post today") + dealTable(rows) + openAutoPoster(), 520, { unsubscribeUrl }),
   };

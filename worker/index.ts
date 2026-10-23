@@ -2838,7 +2838,7 @@ if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
   void safeWithCronLock("daily-target-reminders", 30 * 60 * 1000, async () => {
     const summary = await runDailyTargetReminders();
     console.log(
-      `[cron] daily target reminders: ${summary.due} due, ${summary.emails} email(s), ${summary.inApp} inbox row(s)`,
+      `[cron] daily target reminders: ${summary.due} due, ${summary.emails} email(s), ${summary.inApp} inbox row(s), ${summary.cleared} cleared, ${summary.deferred} deferred`,
     );
   });
 }, { name: "daily-target-reminders" });

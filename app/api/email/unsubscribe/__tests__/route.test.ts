@@ -80,6 +80,9 @@ describe("/api/email/unsubscribe", () => {
     const html = await res.text();
     expect(html).toContain('<form method="post"');
     expect(html).toContain("Turn off");
+    // The switch also stops the inbox nudges, so the page says so.
+    expect(html).toContain("Turn off daily video target reminders?");
+    expect(html).toContain("by email and on Ripple");
     expect(prismaMock.user.updateMany).not.toHaveBeenCalled();
   });
 
@@ -87,6 +90,12 @@ describe("/api/email/unsubscribe", () => {
     const res = await POST(req("POST", createUnsubscribeToken("u1")!));
     expect(res.status).toBe(200);
     expect(prismaMock.user.updateMany).toHaveBeenCalledWith({ where: { id: "u1" }, data: { emailOnDailyTarget: false } });
+    expect(await res.text()).toContain("Daily video target reminders are off. Turn them back on in Settings.");
+  });
+
+  it("the email footer says the link opens a page (the turn-off is a second click)", async () => {
+    const { emailUnsubscribeBlock } = await import("@/lib/email/brand");
+    expect(emailUnsubscribeBlock("https://app.test/api/email/unsubscribe?t=x")).toContain("Opens a page to turn these reminders off.");
   });
 
   it("an expired or tampered link writes nothing", async () => {

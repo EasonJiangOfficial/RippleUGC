@@ -15,7 +15,7 @@
  * [04:00Z, next 04:00Z); every seeded "today" time also sits inside the UTC
  * day so the Discord rundown (UTC window) sees the same rows.
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { countDoneByDeal, zonedDayWindow } from "@/lib/targets/daily-target";
 import { loadCreatorDays } from "@/lib/targets/daily-target-reminders";
@@ -149,10 +149,13 @@ afterAll(async () => {
 
 describe("what counts as a video done today", () => {
   it("deal A: posted + cross-posted once + scheduled later + published-and-synced once = 4; deal B: 0", async () => {
-    const done = await countDoneByDeal([
-      { id: id("A"), ...NY },
-      { id: id("B"), ...NY },
-    ]);
+    const done = await countDoneByDeal(
+      [
+        { id: id("A"), ...NY },
+        { id: id("B"), ...NY },
+      ],
+      NOW,
+    );
     expect(Object.fromEntries(done)).toEqual({ [id("A")]: 4, [id("B")]: 0 });
   });
 });
@@ -179,7 +182,7 @@ describe("the 14:00 check, end to end", () => {
     const rows = await prisma.notification.findMany({ where: { userId: id("creator") } });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ type: "DAILY_TARGET_BEHIND", dedupeKey: key, linkUrl: "/posts/create", title: "1 UGC deal still needs videos today" });
-    expect(rows[0].body).toMatch(/^Deal B: 0 of 1 · post 1 more or lose ~\$\d/);
+    expect(rows[0].body).toMatch(/^Deal B: 1 more or lose ~\$\d/);
     const mail = await prisma.emailOutbox.findMany({ where: { messageKey: { startsWith: `daily-target:${P}` } } });
     expect(mail.map((m) => m.messageKey)).toEqual([key]);
     for (const u of ["off", "bounced", "walled"]) {
@@ -190,9 +193,23 @@ describe("the 14:00 check, end to end", () => {
   it("the outbox drops the email at send time once the creator has caught up", async () => {
     await synced("accB", TODAY(18, 30));
     const provider: EmailProvider = { name: "resend", send: async () => ({ status: "sent", providerMessageId: "x" }) };
-    await drainOutbox({ providers: [provider] });
+    // The outbox re-checks on the wall clock: pin it to 14:40 New York, inside
+    // CHECK_1's hour, or the row is (correctly) "daily-target-stale".
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-22T18:40:00Z"));
+    try {
+      await drainOutbox({ providers: [provider] });
+    } finally {
+      vi.useRealTimers();
+    }
     const [row] = await prisma.emailOutbox.findMany({ where: { messageKey: { startsWith: `daily-target:${P}` } } });
     expect({ status: row.status, lastError: row.lastError }).toEqual({ status: "FAILED", lastError: "target-met" });
+  });
+
+  it("the next tick takes the 2 PM row out of the bell: it is no longer true", async () => {
+    const summary = await runDailyTargetReminders(new Date("2026-10-22T19:00:00Z")); // 15:00 New York
+    expect(summary.cleared).toBe(1);
+    expect(await prisma.notification.count({ where: { userId: id("creator") } })).toBe(0);
   });
 });
 

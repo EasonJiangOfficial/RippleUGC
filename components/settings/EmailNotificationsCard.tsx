@@ -25,7 +25,8 @@ export type EmailPrefKey =
   | "emailOnPostSuccess"
   | "emailOnPostFailure"
   | "emailOnPostReminder"
-  | "emailOnPerformance";
+  | "emailOnPerformance"
+  | "emailOnDailyTarget";
 
 interface EmailNotificationsCardProps {
   prefs: Record<EmailPrefKey, boolean>;
@@ -118,6 +119,25 @@ export function EmailNotificationsCard({
             disabled={savingPref === "emailOnPerformance"}
             onChange={(e) => onToggle("emailOnPerformance", e.target.checked)}
             aria-label="Email performance check-ins and milestone celebrations"
+            className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--foreground)] disabled:opacity-50"
+          />
+        </div>
+
+        <div className="flex min-h-11 items-start justify-between gap-3 rounded-lg border border-themed px-2.5 py-2">
+          <div>
+            <p className="text-sm font-medium text-themed">
+              Daily video target reminders
+            </p>
+            <p className="text-xs text-themed-muted mt-0.5">
+              Morning email, then email and Ripple nudges at 2 PM and 7 PM if a UGC deal is behind.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={prefs.emailOnDailyTarget}
+            disabled={savingPref === "emailOnDailyTarget"}
+            onChange={(e) => onToggle("emailOnDailyTarget", e.target.checked)}
+            aria-label="Daily video target reminders"
             className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--foreground)] disabled:opacity-50"
           />
         </div>

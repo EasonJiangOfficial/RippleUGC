@@ -20,7 +20,7 @@ import {
   sumPayByKey,
   type RateRow,
 } from "@/lib/finances/platform-rate";
-import { lossRateLadder, type PayCell } from "@/lib/finances/earnings-calendar";
+import { MIN_LOSS_RATE_PER_VIDEO, lossRateLadder, type PayCell } from "@/lib/finances/earnings-calendar";
 import { POSTING_WALL_SELECT, postingWallReason } from "@/lib/plan";
 import { toNum, toNumOrNull } from "@/lib/money";
 import { countDoneByDeal, resolveTimeZone, zonedClock, zonedDayWindow } from "@/lib/targets/daily-target";
@@ -156,17 +156,43 @@ export async function loadCreatorDays(now: Date, userIds?: readonly string[]): P
   return out;
 }
 
+/** How long a priced deal-day is reused (the sweep, its grace tick, each send-time render). */
+const RATE_MEMO_MS = 60 * 60 * 1000;
+const rateMemo = new Map<string, { at: number; rate: number }>();
+const memoKey = (dealId: string, day: string) => `${dealId}|${day}`;
+
+/** Test hook. */
+export function resetDailyTargetRateMemo(): void {
+  rateMemo.clear();
+}
+
 /**
  * Each deal's $ per missed video on the creator's day: the earnings
  * calendar's own ladder (lossRateLadder), fed from the same per-video pricing
  * its prior-rates read uses (sumPayByKey), bucketed by the creator's zone.
- * One read for every creator passed.
+ *
+ * The ladder's levels 2 and 4 are ALL-TIME averages, so the read has no lower
+ * date bound (the calendar reads the same history via priorPayByDeal). It is
+ * paid once per deal-day per hour, not once per email: the outbox renders
+ * each email again at send time, in this same worker process.
+ * ponytail: per-process memo, 1h; a stale rate is display only.
  */
 async function ratesByDeal(creators: readonly CreatorDay[], now: Date): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
   const owner = new Map<string, CreatorDay>();
-  for (const c of creators) for (const d of c.deals) owner.set(d.id, c);
-  if (owner.size === 0) return new Map();
-  const until = new Date(Math.max(...creators.map((c) => c.end.getTime())));
+  const pricing: CreatorDay[] = [];
+  for (const c of creators) {
+    // Whole creators only: levels 4-5 average across ALL of a creator's deals.
+    const hits = c.deals.map((d) => rateMemo.get(memoKey(d.id, c.day)));
+    if (hits.every((h) => h && Math.abs(now.getTime() - h.at) < RATE_MEMO_MS)) {
+      c.deals.forEach((d, i) => out.set(d.id, hits[i]!.rate));
+    } else {
+      pricing.push(c);
+      for (const d of c.deals) owner.set(d.id, c);
+    }
+  }
+  if (pricing.length === 0) return out;
+  const until = new Date(Math.max(...pricing.map((c) => c.end.getTime())));
   const [rows, platformAvgPerVideo] = await Promise.all([
     prisma.platformPost.findMany({
       where: {
@@ -198,26 +224,27 @@ async function ratesByDeal(creators: readonly CreatorDay[], now: Date): Promise<
     all.set(day, { sum: cur.sum + cell.sum, n: cur.n + cell.n });
   }
 
-  const out = new Map<string, number>();
-  for (const c of creators) {
+  for (const c of pricing) {
     const rateFor = lossRateLadder({ byDeal, overall: overall.get(c.userId) ?? new Map(), platformAvgPerVideo });
     for (const d of c.deals) {
-      out.set(
-        d.id,
-        rateFor(
-          {
-            campaignId: d.id,
-            dailyVideos: d.dailyVideos,
-            createdAt: d.createdAt.toISOString(),
-            archivedAt: null,
-            paymentPerVideo: d.paymentPerVideo,
-            retainerEnabled: d.retainerEnabled,
-            retainerAmount: d.retainerAmount,
-          },
-          c.day,
-        ),
+      const rate = rateFor(
+        {
+          campaignId: d.id,
+          dailyVideos: d.dailyVideos,
+          createdAt: d.createdAt.toISOString(),
+          archivedAt: null,
+          paymentPerVideo: d.paymentPerVideo,
+          retainerEnabled: d.retainerEnabled,
+          retainerAmount: d.retainerAmount,
+        },
+        c.day,
       );
+      out.set(d.id, rate);
+      rateMemo.set(memoKey(d.id, c.day), { at: now.getTime(), rate });
     }
+  }
+  if (rateMemo.size > 10_000) {
+    for (const [k, v] of rateMemo) if (Math.abs(now.getTime() - v.at) >= RATE_MEMO_MS) rateMemo.delete(k);
   }
   return out;
 }
@@ -232,6 +259,7 @@ export async function dealLinesFor(
 ): Promise<Map<string, DealLine[]>> {
   const done = await countDoneByDeal(
     creators.flatMap((c) => c.deals.map((d) => ({ id: d.id, start: c.start, end: c.end }))),
+    now,
   );
   const behind = creators.filter((c) => c.deals.some((d) => (done.get(d.id) ?? 0) < d.dailyVideos));
   const rates = await ratesByDeal(behind, now);
@@ -240,7 +268,7 @@ export async function dealLinesFor(
       c.userId,
       c.deals.map((d) => {
         const n = done.get(d.id) ?? 0;
-        return { name: d.name, target: d.dailyVideos, done: n, short: Math.max(0, d.dailyVideos - n), rate: rates.get(d.id) ?? 1 };
+        return { name: d.name, target: d.dailyVideos, done: n, short: Math.max(0, d.dailyVideos - n), rate: rates.get(d.id) ?? MIN_LOSS_RATE_PER_VIDEO };
       }),
     ]),
   );
@@ -271,20 +299,25 @@ export function composeDailyTargetMessage(
   return c && { subject: c.subject, html: c.html, ...headers, inApp: { title: c.title, body: c.body } };
 }
 
+export type DailyTargetSkip = "target-met" | "daily-target-ineligible" | "daily-target-stale";
+
 /**
  * The outbox's send-time recheck for a `daily-target:*` row: the fresh email
- * (new counts, new link), or why it must not go out.
+ * (new counts, new link), or why it must not go out. A retry that lands past
+ * its slot's grace hour is "daily-target-stale": no "still time to post"
+ * at 23:30.
  */
 export async function renderDailyTargetForSend(
   messageKey: string,
   to: string,
   now: Date = new Date(),
-): Promise<{ subject: string; html: string; headers?: Record<string, string> } | { skip: "target-met" | "daily-target-ineligible" }> {
+): Promise<{ subject: string; html: string; headers?: Record<string, string> } | { skip: DailyTargetSkip }> {
   const key = parseDailyTargetKey(messageKey);
   if (!key) return { skip: "daily-target-ineligible" };
   const [creator] = await loadCreatorDays(now, [key.userId]);
   const sameAddress = creator?.email.trim().toLowerCase() === to.trim().toLowerCase();
   if (!creator || creator.day !== key.day || !sameAddress) return { skip: "daily-target-ineligible" };
+  if (dueSlot(creator.hour) !== key.slot) return { skip: "daily-target-stale" };
   const lines = (await dealLinesFor([creator], now)).get(creator.userId) ?? [];
   const message = composeDailyTargetMessage(creator.userId, key.slot, lines, now);
   if (!message) return { skip: "target-met" };

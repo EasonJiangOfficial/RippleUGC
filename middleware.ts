@@ -182,7 +182,19 @@ export async function middleware(req: NextRequest) {
   //    assertNotImpersonatingMutation) so a leader can always end the session.
   // Cookie *presence* is sufficient here (cheap, Edge-safe); the full
   // signature/leader/liveness checks happen in resolveActingUserId on reads.
-  if (pathname.startsWith("/api/") && !pathname.startsWith("/api/auth/")) {
+  // ── One-click email unsubscribe (daily video target reminders) ───────────
+  // app/api/email/unsubscribe/route.ts reads NO session: a signed, expiring
+  // token names the one user it can switch off, and all it does is turn that
+  // user's emailOnDailyTarget off. Any cookie-less client (Gmail's one-click
+  // POST included) can already do exactly this, so no role or read-only mode
+  // gates it. Without this, a signed-in editor or VA, or a browser holding a
+  // view-as cookie, got 403 from the edge before the route ran.
+  // WHOLE PATH, GET + POST only.
+  const isEmailUnsubscribe =
+    pathname === "/api/email/unsubscribe" &&
+    (req.method === "GET" || req.method === "POST");
+
+  if (pathname.startsWith("/api/") && !pathname.startsWith("/api/auth/") && !isEmailUnsubscribe) {
     const blocked = assertNotImpersonatingMutation(req);
     if (blocked) return blocked;
   }
@@ -780,6 +792,8 @@ export async function middleware(req: NextRequest) {
         // The editor's own inbox (see isOwnNotificationsSurface above): the
         // bell is mounted on their shell and every call it makes 403'd here.
         !isOwnNotificationsSurface &&
+        // A token-authed unsubscribe link (see isEmailUnsubscribe above).
+        !isEmailUnsubscribe &&
         // The reference video + its details (see isInspirationReadSurface
         // above). Without this the editor marketplace cannot show the one
         // thing a claim decision rests on.
@@ -888,6 +902,8 @@ export async function middleware(req: NextRequest) {
         !isTeamInviteAcceptSurface &&
         // Same identity-link exemption as the editor block above.
         !isDiscordLinkSurface &&
+        // Same unsubscribe-link exemption as the editor block above.
+        !isEmailUnsubscribe &&
         !vaCreatorExempt &&
         !isStaffOrgContentApi(pathname)
       ) {

@@ -156,13 +156,25 @@ export function zonedClock(instant: Date, timeZone: string): { day: string; hour
   return { day: `${p.year}-${pad(p.month)}-${pad(p.day)}`, hour: p.hour };
 }
 
+/**
+ * The first instant of local day `cal`: its midnight, or, where a DST jump
+ * skips midnight (America/Santiago 2026-09-06), the instant the gap ends.
+ */
+function startOfZonedDay(cal: CalendarDate, timeZone: string): Date {
+  const t = zonedWallTimeToUtc(cal, 0, 0, timeZone);
+  if (zoneParts(t, timeZone).day === cal.day) return t;
+  // t fell back into the previous day; step forward by the size of the jump.
+  const later = new Date(t.getTime() + 3 * 60 * 60 * 1000);
+  return new Date(t.getTime() + tzOffsetMs(later, timeZone) - tzOffsetMs(t, timeZone));
+}
+
 /** The [start, end) instants of local calendar day `day` ("yyyy-mm-dd") in `timeZone`. DST-correct: 23h / 25h days come out as such. */
 export function zonedDayWindow(day: string, timeZone: string): { start: Date; end: Date } {
   const [year, month, d] = day.split("-").map(Number);
   const cal = { year, month, day: d };
   return {
-    start: zonedWallTimeToUtc(cal, 0, 0, timeZone),
-    end: zonedWallTimeToUtc(addDays(cal, 1), 0, 0, timeZone),
+    start: startOfZonedDay(cal, timeZone),
+    end: startOfZonedDay(addDays(cal, 1), timeZone),
   };
 }
 

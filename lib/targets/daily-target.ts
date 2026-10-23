@@ -8,12 +8,20 @@
  *        one per UnifiedVideo group, cross-rail copies dropped, dated and owned
  *        by the group's most-viewed row)
  *      + Ripple posts WITH a video landing that local day that are not synced
- *        yet (SCHEDULED / PUBLISHING by scheduledAt; PUBLISHED /
- *        PARTIALLY_PUBLISHED with no PlatformPost yet, by publish time).
+ *        yet (SCHEDULED / PUBLISHING by scheduledAt, and only while that is
+ *        not more than OVERDUE_GRACE_MS in the past: a post stuck since 09:00
+ *        is not "scheduled for today"; PUBLISHED / PARTIALLY_PUBLISHED with no
+ *        PlatformPost yet, by publish time).
  * A Ripple post that published and synced counts once (its PlatformPost
  * group); a video cross-posted to several platforms counts once. Empty planner
  * rows, drafts, posts with no target, PENDING_APPROVAL, FAILED, CANCELLED and
  * REJECTED never count. Per deal: over-delivery on one never offsets another.
+ *
+ * Same grouping limits as the calendar (parity, on purpose): one video
+ * uploaded to two accounts of a deal with no UnifiedVideo link and no shared
+ * permalink counts twice until unification links it; and only rows posted
+ * inside the window are read, so a group whose most-viewed row is from an
+ * earlier day is dated by its in-window rows.
  *
  * Readers: lib/targets/daily-target-reminders.ts (the 08/14/19 local sends and
  * the outbox's send-time recheck) and lib/community/discord-digest.ts ("X of Y
@@ -33,6 +41,13 @@ export const VIDEO_MEDIA_TYPES = ["VIDEO", "REELS", "REEL"];
 
 const RIPPLE_STATUSES: PostStatus[] = ["SCHEDULED", "PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED"];
 const PUBLISHED_STATUSES: ReadonlySet<PostStatus> = new Set(["PUBLISHED", "PARTIALLY_PUBLISHED"]);
+
+/**
+ * How long a SCHEDULED / PUBLISHING post may sit past its time and still
+ * count. ponytail: one flat hour; read publish-recovery's state if stuck
+ * posts need a sharper line.
+ */
+export const OVERDUE_GRACE_MS = 60 * 60 * 1000;
 
 /** True for a zone name this runtime can format in (IANA names and aliases). */
 export function isValidTimeZone(tz: unknown): tz is string {
@@ -104,12 +119,14 @@ export interface RipplePostRow {
   }[];
 }
 
-/** Pure: done per deal from the two reads (exported for tests). */
+/** Pure: done per deal from the two reads, as of `now` (exported for tests). */
 export function tallyDone(
   deals: readonly DealWindow[],
   synced: readonly SyncedVideoRow[],
   ripple: readonly RipplePostRow[],
+  now: Date,
 ): Map<string, number> {
+  const overdueBefore = now.getTime() - OVERDUE_GRACE_MS;
   const windows = new Map(deals.map((d) => [d.id, d]));
   const out = new Map(deals.map((d) => [d.id, 0]));
   const inDay = (dealId: string | null | undefined, at: Date | null | undefined): dealId is string => {
@@ -177,7 +194,10 @@ export function tallyDone(
       .map((t) => t.publishedAt)
       .filter((d): d is Date => d instanceof Date)
       .sort((a, b) => a.getTime() - b.getTime())[0];
-    const at = PUBLISHED_STATUSES.has(post.status) ? (publishedAt ?? post.scheduledAt) : post.scheduledAt;
+    const published = PUBLISHED_STATUSES.has(post.status);
+    // Not published yet and long past its time: stuck, not "scheduled for today".
+    if (!published && post.scheduledAt.getTime() < overdueBefore) continue;
+    const at = published ? (publishedAt ?? post.scheduledAt) : post.scheduledAt;
     if (inDay(post.campaignId, at)) out.set(post.campaignId, out.get(post.campaignId)! + 1);
   }
 
@@ -198,10 +218,11 @@ export function tallyDone(
 }
 
 /**
- * Videos done per deal, each in its own local-day window. Two reads for any
- * number of deals and creators (the windows may differ per creator's zone).
+ * Videos done per deal as of `now`, each in its own local-day window. Two
+ * reads for any number of deals and creators (the windows may differ per
+ * creator's zone).
  */
-export async function countDoneByDeal(deals: readonly DealWindow[]): Promise<Map<string, number>> {
+export async function countDoneByDeal(deals: readonly DealWindow[], now: Date): Promise<Map<string, number>> {
   if (deals.length === 0) return new Map();
   const ids = [...new Set(deals.map((d) => d.id))];
   const from = new Date(Math.min(...deals.map((d) => d.start.getTime())));
@@ -242,5 +263,5 @@ export async function countDoneByDeal(deals: readonly DealWindow[]): Promise<Map
       },
     }),
   ]);
-  return tallyDone(deals, synced, ripple);
+  return tallyDone(deals, synced, ripple, now);
 }

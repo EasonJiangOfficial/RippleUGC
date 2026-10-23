@@ -260,6 +260,7 @@ async function getVideosDueTodayByBrand(
   // deal with a linked account however little had been filmed.
   const done = await countDoneByDeal(
     campaigns.map((c) => ({ id: c.id, start: window.startUtc, end: window.endUtc })),
+    now,
   );
   for (const c of campaigns) {
     const dueToday = Math.max(0, c.dailyVideos - (done.get(c.id) ?? 0));

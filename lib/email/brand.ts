@@ -69,7 +69,7 @@ export function emailUnsubscribeBlock(oneClickUrl?: string): string {
   // directly; it is already absolute and URL-safe. Without one, Settings.
   const url = oneClickUrl ?? emailSettingsEmailsUrl();
   const note = oneClickUrl
-    ? "Turns these emails off. You can turn them back on in Settings."
+    ? "Opens a page to turn these reminders off."
     : "Opens Email notifications in Settings, where you can turn these emails off.";
   return `<p style="margin:28px 0 0;text-align:center;"><a href="${url}" style="display:inline-block;padding:11px 22px;border:1px solid ${EMAIL_BRAND.border};background:${EMAIL_BRAND.surface};color:${EMAIL_BRAND.ink};text-decoration:none;border-radius:10px;font-weight:600;font-size:13px;">Unsubscribe</a></p><p style="color:${EMAIL_BRAND.faint};font-size:12px;margin:10px 0 0;text-align:center;line-height:1.5;">${note}</p>`;
 }
