@@ -1,5 +1,6 @@
 /**
  * `GET /api/credits/balance` never reports `unlimited` inside a "View as".
+ * Since 2026-10-23 it never reports `unlimited` at all.
  *
  * A full-admin community leader viewing a creator would otherwise see their
  * OWN "Unlimited / Included for admins" on the creator's render (sidebar, cost
@@ -25,9 +26,13 @@ beforeEach(() => {
 });
 
 describe("balance · unlimited is the session admin's own, never a viewed creator's", () => {
-  it("a plain full-admin session still reads unlimited", async () => {
-    expect(await (await GET()).json()).toEqual({ metered: false, unlimited: true, plan: "MAX" });
-    expect(acting).toHaveBeenCalledWith("admin");
+  // SPEC CHANGED 2026-10-23: the unlimited branch is deleted, so a full admin
+  // reads the plain unmetered shape and the view-as cookie is never needed.
+  it("a plain full-admin session reads the plain unmetered shape, no unlimited", async () => {
+    const body = await (await GET()).json();
+    expect(body).toEqual({ metered: false, plan: "MAX" });
+    expect(body).not.toHaveProperty("unlimited");
+    expect(acting).not.toHaveBeenCalled();
   });
 
   it("a full-admin leader viewing a creator gets NO unlimited flag", async () => {

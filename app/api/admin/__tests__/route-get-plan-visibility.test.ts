@@ -72,6 +72,10 @@ vi.mock("@/lib/plan", () => ({
     typeof id === "string" && id.startsWith("sub_"),
 }));
 vi.mock("@/lib/credits", () => ({ grantTrialCredits: vi.fn() }));
+const remainingTrialEditsMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/editor/trial-subsidy", () => ({
+  remainingTrialEdits: (...a: unknown[]) => remainingTrialEditsMock(...a),
+}));
 
 import { GET } from "../route";
 import { PLAN_TIERS } from "@/lib/plan-tiers";
@@ -121,6 +125,7 @@ beforeEach(() => {
   db.userGroupBy.mockResolvedValue([]);
   db.userFindMany.mockResolvedValue([]);
   db.creditAccountFindMany.mockResolvedValue([]);
+  remainingTrialEditsMock.mockResolvedValue(null);
   db.scheduledPostCount.mockResolvedValue(0);
   db.engagementSessionCount.mockResolvedValue(0);
   db.paymentCount.mockResolvedValue(0);
@@ -229,35 +234,43 @@ describe("the row fields the plan control and the trial pill read", () => {
     expect(body.posts.allUsers[0].hasRealSubscription).toBe(false);
   });
 
-  it("⛳ carries trialCreditsRemaining, and no trialPostsLeft at all", async () => {
+  // SPEC CHANGED 2026-10-23 (owner: "Don't offer any credits."): the row
+  // carried `trialCreditsRemaining` (a credit balance). It now carries
+  // `trialEditsRemaining` from `remainingTrialEdits` (pinned interface 4).
+  it("⛳ carries trialEditsRemaining, and no trialCreditsRemaining or trialPostsLeft", async () => {
     seedUsers([userRow()]);
-    db.creditAccountFindMany.mockResolvedValue([
-      { userId: "u-1", balanceCredits: { toNumber: () => 18.5 } },
-    ]);
+    remainingTrialEditsMock.mockResolvedValue(3);
     const body = await getJson();
     const row = body.posts.allUsers[0];
     expect(row.trialUser).toBe(true);
-    expect(row.trialCreditsRemaining).toBe(18.5);
+    expect(row.trialEditsRemaining).toBe(3);
     expect(row.trialEndsAt).toBeTypeOf("string");
+    expect(row).not.toHaveProperty("trialCreditsRemaining");
     expect(row).not.toHaveProperty("trialPostsLeft");
+    expect(db.creditAccountFindMany).not.toHaveBeenCalled();
   });
 
-  it("reads balances in ONE batched query, not one per row", async () => {
-    seedUsers([userRow({ id: "u-1" }), userRow({ id: "u-2" })]);
+  it("reads remaining edits once per TRIAL row, never for a non-trial row", async () => {
+    seedUsers([userRow({ id: "u-1" }), userRow({ id: "u-2", trialEndsAt: null })]);
     await getJson();
-    expect(db.creditAccountFindMany).toHaveBeenCalledTimes(1);
-    const where = db.creditAccountFindMany.mock.calls[0]?.[0]?.where;
-    expect(where.userId.in.sort()).toEqual(["u-1", "u-2"]);
+    expect(remainingTrialEditsMock).toHaveBeenCalledTimes(1);
+    expect(remainingTrialEditsMock.mock.calls[0]?.[0]).toBe("u-1");
   });
 
-  it("leaves trialCreditsRemaining null for a row with no live trial", async () => {
+  it("leaves trialEditsRemaining null for a row with no live trial", async () => {
     seedUsers([userRow({ trialEndsAt: null })]);
-    db.creditAccountFindMany.mockResolvedValue([
-      { userId: "u-1", balanceCredits: { toNumber: () => 40 } },
-    ]);
+    remainingTrialEditsMock.mockResolvedValue(5);
     const body = await getJson();
     expect(body.posts.allUsers[0].trialUser).toBe(false);
-    expect(body.posts.allUsers[0].trialCreditsRemaining).toBeNull();
+    expect(body.posts.allUsers[0].trialEditsRemaining).toBeNull();
+    expect(remainingTrialEditsMock).not.toHaveBeenCalled();
+  });
+
+  it("renders null, not a failed page, when the edit count cannot be read", async () => {
+    seedUsers([userRow()]);
+    remainingTrialEditsMock.mockRejectedValue(new Error("db hiccup"));
+    const body = await getJson();
+    expect(body.posts.allUsers[0].trialEditsRemaining).toBeNull();
   });
 
   it("never reads balances for an admin who may not see the rows", async () => {
@@ -268,5 +281,6 @@ describe("the row fields the plan control and the trial pill read", () => {
     const body = await getJson();
     expect(body.posts.allUsers).toEqual([]);
     expect(db.creditAccountFindMany).not.toHaveBeenCalled();
+    expect(remainingTrialEditsMock).not.toHaveBeenCalled();
   });
 });
