@@ -188,9 +188,12 @@ function account(platform: string) {
 // fixture that drives it connects Instagram + TikTok by default.
 const IG_TT = ["INSTAGRAM", "TIKTOK"];
 
+/** A platform name, or an account override (e.g. a partner row). */
+type AccountSpec = string | { platform: string; provider?: string; partnerManaged?: boolean };
+
 function campaignFixture(
   scheduledPosts: PostFixture[] = [],
-  platforms: string[] = IG_TT,
+  platforms: AccountSpec[] = IG_TT,
 ) {
   return {
     id: "camp-1",
@@ -211,7 +214,9 @@ function campaignFixture(
     defaultHashtags: null,
     notes: null,
     dailyVideos: 1,
-    connectedAccounts: platforms.map(account),
+    connectedAccounts: platforms.map((p) =>
+      typeof p === "string" ? account(p) : { ...account(p.platform), ...p },
+    ),
     scheduledPosts,
     _count: {
       scheduledPosts: scheduledPosts.length,
@@ -222,7 +227,7 @@ function campaignFixture(
 
 function mockFetch(
   scheduledPosts: PostFixture[] = [],
-  platforms: string[] = IG_TT,
+  platforms: AccountSpec[] = IG_TT,
 ) {
   const res = (ok: boolean, body: unknown, status = ok ? 200 : 404) =>
     Promise.resolve({
@@ -486,6 +491,29 @@ describe("CampaignDetailPage — Scheduled Posts platform strip", () => {
     expect(within(section).queryByRole("tablist", { name: "Post platform" })).toBeNull();
     expect(within(section).getByRole("tablist", { name: "Post order" })).toBeTruthy();
     expect(screen.getAllByTestId("post-card")).toHaveLength(1);
+  });
+
+  it("ignores a partner-managed account the page never shows", async () => {
+    // A creator YouTube account plus a leftover partner Instagram row: the
+    // page hides the partner card, so the strip must not offer Instagram.
+    mockFetch(
+      [makePost(1, { platform: "youtube" })],
+      ["YOUTUBE", { platform: "INSTAGRAM", provider: "PARTNER", partnerManaged: true }],
+    );
+    await renderPage();
+    const section = scheduledPostsSection();
+    expect(within(section).queryByRole("tablist", { name: "Post platform" })).toBeNull();
+    expect(within(section).getByRole("tablist", { name: "Post order" })).toBeTruthy();
+  });
+
+  it("ignores a partner row told apart only by its provider", async () => {
+    // A stale payload without the server marker falls back to the provider.
+    mockFetch(
+      [makePost(1, { platform: "youtube" })],
+      ["YOUTUBE", "TIKTOK", { platform: "INSTAGRAM", provider: "PARTNER" }],
+    );
+    await renderPage();
+    expect(platformTabs()).toEqual(["All Platforms", "TikTok", "YouTube"]);
   });
 
   it("falls back to All when the selected platform's account is removed", async () => {

@@ -12,6 +12,8 @@
  *                    Unmatched; strip is All | Instagram | TikTok | YouTube.
  *   multi-groups     the same three platforms with matched groups: opens on
  *                    Matched.
+ *   multi-four       all four platforms (Facebook too), nothing matched: the
+ *                    five-segment strip at phone width.
  *
  * The stub is installed in an effect and the page mounts only after it, so
  * nothing reaches the network or a database.
@@ -21,7 +23,7 @@ import { useParams } from "next/navigation";
 import { ToastProvider } from "@/lib/toast-context";
 import CampaignDetailPage from "@/app/campaigns/[id]/page";
 
-type Case = "single" | "multi-unmatched" | "multi-groups";
+type Case = "single" | "multi-unmatched" | "multi-groups" | "multi-four";
 
 const DAY = 24 * 60 * 60 * 1000;
 const daysAgo = (n: number) => new Date(Date.now() - n * DAY).toISOString();
@@ -110,11 +112,12 @@ function fixture(c: Case) {
           account("INSTAGRAM", "eason.creates"),
           account("TIKTOK", "eason.creates"),
           account("YOUTUBE", "easonjiang"),
+          ...(c === "multi-four" ? [account("FACEBOOK", "Eason Creates")] : []),
         ];
   const unmatched =
     c === "single"
       ? Array.from({ length: 10 }, (_, i) => unmatchedPost("YOUTUBE", i))
-      : c === "multi-unmatched"
+      : c === "multi-unmatched" || c === "multi-four"
         ? [
             ...Array.from({ length: 3 }, (_, i) => unmatchedPost("INSTAGRAM", i)),
             ...Array.from({ length: 3 }, (_, i) => unmatchedPost("TIKTOK", i + 3)),
@@ -125,7 +128,7 @@ function fixture(c: Case) {
   const scheduled =
     c === "single"
       ? []
-      : ["instagram", "tiktok", "youtube"].map((p, i) => ({
+      : ["instagram", "tiktok", "youtube", ...(c === "multi-four" ? ["facebook"] : [])].map((p, i) => ({
           id: `sp-${p}`,
           description: CAPTIONS[i + 4],
           status: "SCHEDULED",
@@ -140,10 +143,33 @@ function fixture(c: Case) {
             },
           ],
         }));
-  // The section heading counts videos (a group is one video).
+  // The section heading counts videos (a group is one video); each account
+  // card counts its platform's posts ("10 posts via YouTube").
+  const asPost = (p: { platform: string; platformPostId?: string; id?: string; username: string; caption: string; mediaUrl: null; viewCount: number; likeCount: number; commentCount: number; postedAt: string }) => ({
+    id: p.platformPostId ?? p.id ?? "",
+    platform: p.platform,
+    platformPostId: p.platformPostId ?? p.id ?? "",
+    caption: p.caption,
+    mediaUrl: null,
+    viewCount: p.viewCount,
+    likeCount: 0,
+    commentCount: 0,
+    postedAt: p.postedAt,
+    username: p.username,
+  });
+  const video = (id: string, posts: ReturnType<typeof asPost>[]) => ({
+    id,
+    posts,
+    totalViews: posts.reduce((n, p) => n + p.viewCount, 0),
+    totalLikes: 0,
+    totalComments: 0,
+    caption: posts[0]?.caption ?? null,
+    mediaUrl: null,
+    postedAt: posts[0]?.postedAt ?? null,
+  });
   const videos = [
-    ...matched.map((g) => ({ id: g.id, posts: [], totalViews: 0, totalLikes: 0, totalComments: 0, caption: null, mediaUrl: null, postedAt: null })),
-    ...unmatched.map((p) => ({ id: p.id, posts: [], totalViews: 0, totalLikes: 0, totalComments: 0, caption: null, mediaUrl: null, postedAt: null })),
+    ...matched.map((g) => video(g.id, g.platformPosts.map(asPost))),
+    ...unmatched.map((p) => video(p.id, [asPost(p)])),
   ];
   const deal = {
     id: c,
@@ -205,7 +231,8 @@ function json(body: unknown, status = 200): Response {
 
 export function DealVideosSurfaces() {
   const { id } = useParams<{ id: string }>();
-  const c: Case = id === "multi-unmatched" || id === "multi-groups" ? id : "single";
+  const c: Case =
+    id === "multi-unmatched" || id === "multi-groups" || id === "multi-four" ? id : "single";
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const f = fixture(c);

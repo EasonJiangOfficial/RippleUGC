@@ -140,6 +140,12 @@ import { format, isBefore, startOfDay, startOfMonth } from "date-fns";
 import { formatHandle } from "@/lib/platform-display";
 import { formatCompactCount } from "@/lib/format-views";
 
+/** A PARTNER handle (the old boosted rail's token-less row, told apart by the
+ *  server-computed `partnerManaged` marker). */
+function isPartnerAccount(a: ConnectedAccount): boolean {
+  return a.partnerManaged ?? a.provider === "PARTNER";
+}
+
 type SortOption = "recent" | "upcoming" | "oldest";
 type PlatformFilter = "ALL" | "instagram" | "tiktok" | "youtube" | "facebook";
 
@@ -552,7 +558,11 @@ export default function CampaignDetailPage() {
   useEffect(() => {
     setPostsPage(1);
   }, [platformFilter, sort]);
-  const postPlatformTabs = postPlatformTabsFor(campaign?.connectedAccounts ?? []);
+  // Partner rows are never shown (see THE DEAL'S ACCOUNTS), so they never earn
+  // a filter either.
+  const postPlatformTabs = postPlatformTabsFor(
+    (campaign?.connectedAccounts ?? []).filter((a) => !isPartnerAccount(a)),
+  );
   const postPlatformKey = postPlatformTabs.map((t) => t.id).join(",");
   // The selected platform's account went away (or the deal dropped below two
   // platforms and the strip hid): fall back to All rather than filter the list
@@ -1997,8 +2007,6 @@ export default function CampaignDetailPage() {
   // token-less row, told apart by the server-computed `partnerManaged` marker)
   // is never shown: the creator cannot post to it or disconnect it
   // (`refuseAdminControlledCampaignWrite`), so it would only be a dead card.
-  const isPartnerAccount = (a: ConnectedAccount) =>
-    a.partnerManaged ?? a.provider === "PARTNER";
   const normalAccounts = campaign.connectedAccounts.filter(
     (a) => !isPartnerAccount(a),
   );
@@ -3016,6 +3024,14 @@ export default function CampaignDetailPage() {
                     value={activePlatformFilter}
                     onChange={setPlatformFilter}
                     items={postPlatformTabs}
+                    // Five segments overflow a phone: the pill scrolls
+                    // sideways instead of wrapping a segment onto a second row,
+                    // and its right edge fades so the cut-off one reads as more.
+                    className={`max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none] [&>button]:shrink-0 [&>button]:whitespace-nowrap ${
+                      postPlatformTabs.length > 4
+                        ? "[mask-image:linear-gradient(to_right,black_80%,transparent)] sm:[mask-image:none]"
+                        : ""
+                    }`}
                   />
                 )}
                 <Tabs

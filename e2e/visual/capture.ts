@@ -131,7 +131,8 @@ const SURFACES: Surface[] = [
   // The REAL deal page over a stub. single = YouTube only (one list, no tabs,
   // no platform strip); multi-unmatched opens on Unmatched; multi-groups opens
   // on Matched. Both multi cases show All | Instagram | TikTok | YouTube.
-  ...(["single", "multi-unmatched", "multi-groups"] as const).map((c) => ({
+  // multi-four adds Facebook: the five-segment strip at phone width.
+  ...(["single", "multi-unmatched", "multi-groups", "multi-four"] as const).map((c) => ({
     slug: `deal-videos-${c}`,
     path: `/review/harness/deal-videos/${c}`,
     settleMs: 800,

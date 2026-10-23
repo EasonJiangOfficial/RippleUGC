@@ -12,6 +12,7 @@
  *  D4  The multi-platform empty Matched tab carries no instruction sentence.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { useState } from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 const state = vi.hoisted(() => ({
@@ -98,10 +99,16 @@ function installFetch(data: {
   matched: unknown[];
   unmatched: unknown[];
   earnings?: unknown;
+  /** Runs on a DELETE/PATCH (a mutation) before it answers 200. */
+  onMutate?: () => void;
 }) {
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const ok = (payload: unknown) => new Response(JSON.stringify(payload), { status: 200 });
+    if (init?.method === "DELETE" || init?.method === "PATCH") {
+      data.onMutate?.();
+      return ok({ groupRemoved: true });
+    }
     if (url.startsWith("/api/unified-videos/unmatched"))
       return ok({ items: data.unmatched, total: data.unmatched.length, page: 1, limit: 100 });
     if (url.startsWith("/api/unified-videos?"))
@@ -129,6 +136,39 @@ function Panel(props: { refreshToken?: number; readOnly?: boolean }) {
 }
 
 const tabButton = (name: RegExp) => screen.queryByRole("button", { name });
+
+/** The host the deal page is: onChanged re-reads the deal and bumps the
+ *  panel's refreshToken, so a mutation causes a second, silent refetch. */
+function Host({ onChanged }: { onChanged: () => void }) {
+  const [token, setToken] = useState(0);
+  return (
+    <ManualMatchPanel
+      open
+      variant="inline"
+      payoutAttributionLens="creator"
+      endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+      creatorIrrelevantUrl={(id) => `/api/posts/${id}/irrelevant`}
+      onClose={noop}
+      onMatched={noop}
+      refreshToken={token}
+      onChanged={() => {
+        onChanged();
+        setToken((t) => t + 1);
+      }}
+    />
+  );
+}
+
+/** Waits until every fetch the panel started has answered. */
+async function settled(fetchMock: ReturnType<typeof vi.fn>, atLeast: number) {
+  await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(atLeast));
+  await waitFor(() => expect(fetchMock.mock.results.length).toBe(fetchMock.mock.calls.length));
+  await Promise.all(fetchMock.mock.results.map((r) => r.value));
+}
+
+/** The bordered card around a row's handle. */
+const cardOf = (handle: string) =>
+  screen.getByText(handle).closest(".rounded-lg") as HTMLElement;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -168,6 +208,60 @@ describe("D1 — opens on the videos", () => {
     view.rerender(<Panel refreshToken={1} />);
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
     await waitFor(() => expect(fetchMock.mock.results.length).toBe(fetchMock.mock.calls.length));
+    expect(screen.getByText("No matched videos yet")).toBeInTheDocument();
+    expect(screen.queryByText("@instagram_1")).toBeNull();
+  });
+});
+
+describe("D1 — a mutation never moves the tab", () => {
+  it.each([
+    ["after a click on Matched", true],
+    ["with no click", false],
+  ])(
+    "a match removal that empties Matched keeps the panel on Matched (%s)",
+    async (_label, click) => {
+      const data = {
+        matched: [group()] as unknown[],
+        unmatched: [post("ig-1", "INSTAGRAM", 1), post("tt-1", "TIKTOK", 2)] as unknown[],
+        onMutate: () => {
+          // The 2-post group dissolves: nothing matched, all four unmatched.
+          data.matched = [];
+          data.unmatched = [
+            ...data.unmatched,
+            post("ig-g", "INSTAGRAM", 3),
+            post("tt-g", "TIKTOK", 4),
+          ];
+        },
+      };
+      const fetchMock = installFetch(data);
+      vi.stubGlobal("confirm", () => true);
+      const onChanged = vi.fn();
+      render(<Host onChanged={onChanged} />);
+      await screen.findByText("@instagram_grouped");
+      if (click) fireEvent.click(tabButton(/^matched \(1\)/i)!);
+
+      fireEvent.click(screen.getByRole("button", { name: "Remove INSTAGRAM post from match" }));
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      // fetchAll after the DELETE, then the host's refreshToken refetch.
+      await settled(fetchMock, 7);
+      expect(await screen.findByRole("button", { name: /unmatched \(4\)/i })).toBeInTheDocument();
+      expect(screen.getByText("No matched videos yet")).toBeInTheDocument();
+      expect(screen.queryByText("@instagram_1")).toBeNull();
+    },
+  );
+
+  it("a tab clicked before any video exists is kept when videos arrive", async () => {
+    const data = { matched: [] as unknown[], unmatched: [] as unknown[] };
+    const fetchMock = installFetch(data);
+    const view = render(<Panel refreshToken={0} />);
+    const matchedTab = await screen.findByRole("button", { name: /^matched \(0\)/i });
+    fireEvent.click(matchedTab);
+
+    data.unmatched = [post("ig-1", "INSTAGRAM", 1), post("tt-1", "TIKTOK", 2)];
+    const before = fetchMock.mock.calls.length;
+    view.rerender(<Panel refreshToken={1} />);
+    expect(await screen.findByRole("button", { name: /unmatched \(2\)/i })).toBeInTheDocument();
+    await settled(fetchMock, before + 1);
     expect(screen.getByText("No matched videos yet")).toBeInTheDocument();
     expect(screen.queryByText("@instagram_1")).toBeNull();
   });
@@ -214,6 +308,45 @@ describe("D2 — one platform is one list", () => {
     await screen.findByTestId("single-platform-list");
     expect(screen.queryByText("Mark Irrelevant")).toBeNull();
     expect(screen.getByText("@youtube_3")).toBeInTheDocument();
+  });
+
+  it("rows are plain: no hover highlight, and View-as does not dim them", async () => {
+    installFetch({ matched: [], unmatched: youtube10() });
+    render(<Panel readOnly />);
+    await screen.findByTestId("single-platform-list");
+    const card = cardOf("@youtube_0");
+    expect(card.className).not.toMatch(/hover:border/);
+    expect(card.className).not.toMatch(/opacity-40/);
+  });
+
+  it("selectable rows in the unmatched list keep their hover highlight", async () => {
+    installFetch({ matched: [], unmatched: [post("ig-1", "INSTAGRAM", 1), post("tt-1", "TIKTOK", 2)] });
+    render(<Panel />);
+    await screen.findByText("@instagram_1");
+    expect(cardOf("@instagram_1").className).toMatch(/hover:border/);
+  });
+
+  it("drops a match draft when the panel falls to one platform", async () => {
+    const data = {
+      matched: [] as unknown[],
+      unmatched: [post("ig-1", "INSTAGRAM", 1), post("tt-1", "TIKTOK", 2)] as unknown[],
+    };
+    installFetch(data);
+    const view = render(<Panel refreshToken={0} />);
+    await screen.findByText("@instagram_1");
+    fireEvent.click(screen.getByText("@instagram_1").closest("button")!);
+    expect(screen.getByRole("button", { name: "Remove Instagram from draft" })).toBeInTheDocument();
+
+    // The TikTok video goes away: one platform, one list.
+    data.unmatched = [post("ig-1", "INSTAGRAM", 1)];
+    view.rerender(<Panel refreshToken={1} />);
+    await screen.findByTestId("single-platform-list");
+
+    // It comes back: the tabs return with no stale draft.
+    data.unmatched = [post("ig-1", "INSTAGRAM", 1), post("tt-1", "TIKTOK", 2)];
+    view.rerender(<Panel refreshToken={2} />);
+    expect(await screen.findByRole("button", { name: /unmatched \(2\)/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove Instagram from draft" })).toBeNull();
   });
 
   it("brings the tabs back when a second platform's videos arrive", async () => {

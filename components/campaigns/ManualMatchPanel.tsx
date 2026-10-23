@@ -487,16 +487,18 @@ function SortSelect({
   value,
   onChange,
   ariaLabel,
+  className = "",
 }: {
   value: PanelSortOption;
   onChange: (opt: PanelSortOption) => void;
   ariaLabel: string;
+  className?: string;
 }) {
   return (
     <select
       value={value}
       onChange={(e) => onChange(e.target.value as PanelSortOption)}
-      className="shrink-0 text-xs bg-[var(--surface)] border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-[var(--color-primary)] cursor-pointer"
+      className={`${className} shrink-0 text-xs bg-[var(--surface)] border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-[var(--color-primary)] cursor-pointer`}
       aria-label={ariaLabel}
     >
       {PANEL_SORT_OPTIONS.map((opt) => (
@@ -1224,55 +1226,75 @@ export function ManualMatchPanel({
     matchedGroups.length === 0 &&
     unmatchedPosts.length > 0 &&
     new Set(unmatchedPosts.map((p) => p.platform)).size === 1;
+  // A selection made while a second platform was here would otherwise hide
+  // and come back pointing at posts that may be gone.
+  useEffect(() => {
+    if (singlePlatform) setSelection(emptySelection());
+  }, [singlePlatform]);
   // Until the first load lands we cannot know whether there is anything to
   // match, so the spinner shows alone (no tab bar that then vanishes).
   const showTabs =
     !singlePlatform &&
     !(loading && matchedGroups.length === 0 && unmatchedPosts.length === 0);
 
+  // Payout summary — the creator's canonical total for this scope, the same
+  // number on the brand and creator lenses (and the same number the pay cycle
+  // pays). Rendered only when the earnings endpoint loaded.
+  const payoutBar = earnings ? (
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <DollarSign className="w-4 h-4 text-themed-dim shrink-0" />
+          {/* ⛔ THE EXPLANATION IS A HOVER, NOT A LINE (owner, 2026-08-31:
+              *"move this subtext into an i icon"*). It states a rule people
+              query when the number surprises them, so it has to stay
+              reachable - it just does not need to sit under the label all
+              the time. A real <button> trigger, so Radix opens it on focus
+              as well as hover and a keyboard can reach it. */}
+          <div className="min-w-0">
+            <span className="inline-flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-themed whitespace-nowrap">Total payout</p>
+              <TooltipProvider delayDuration={0}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label="How total payout is worked out"
+                      data-testid="total-payout-info"
+                      className="inline-flex items-center justify-center rounded-sm text-themed-dim transition-colors hover:text-themed-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
+                    >
+                      <Info className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom" className="max-w-xs">
+                    Each video pays once on its best platform, including its
+                    share of any view bonus.
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            </span>
+          </div>
+        </div>
+        <span className="text-base font-medium text-themed tabular-nums shrink-0">
+          {fmtMoney(earnings.totalEarnings)}
+        </span>
+      </div>
+  ) : null;
+
   // The panel body is identical for both variants — only the wrapper differs.
   const panelBody = (
     <>
-      {/* Payout summary — the creator's canonical total for this scope, the
-          same number on the brand and creator lenses (and the same number the
-          pay cycle pays). Rendered only when the earnings endpoint loaded. */}
-      {earnings && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <DollarSign className="w-4 h-4 text-themed-dim shrink-0" />
-            {/* ⛔ THE EXPLANATION IS A HOVER, NOT A LINE (owner, 2026-08-31:
-                *"move this subtext into an i icon"*). It states a rule people
-                query when the number surprises them, so it has to stay
-                reachable - it just does not need to sit under the label all
-                the time. A real <button> trigger, so Radix opens it on focus
-                as well as hover and a keyboard can reach it. */}
-            <div className="min-w-0">
-              <span className="inline-flex items-center gap-1.5">
-                <p className="text-xs font-semibold text-themed">Total payout</p>
-                <TooltipProvider delayDuration={0}>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        aria-label="How total payout is worked out"
-                        data-testid="total-payout-info"
-                        className="inline-flex items-center justify-center rounded-sm text-themed-dim transition-colors hover:text-themed-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
-                      >
-                        <Info className="h-3 w-3" aria-hidden="true" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom" className="max-w-xs">
-                      Each video pays once on its best platform, including its
-                      share of any view bonus.
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              </span>
-            </div>
-          </div>
-          <span className="text-base font-medium text-themed tabular-nums shrink-0">
-            {fmtMoney(earnings.totalEarnings)}
-          </span>
+      {payoutBar && !singlePlatform && <div className="mb-4">{payoutBar}</div>}
+      {/* One list: the sort shares the payout row (no row of its own); on a
+          phone the bar needs the width, so the sort drops under it. */}
+      {singlePlatform && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          {payoutBar && <div className="min-w-[16rem] flex-1">{payoutBar}</div>}
+          <SortSelect
+            value={sortOption}
+            onChange={setSortOption}
+            ariaLabel="Sort videos"
+            className="ml-auto"
+          />
         </div>
       )}
 
@@ -1314,7 +1336,6 @@ export function ManualMatchPanel({
         <SinglePlatformList
           posts={unmatchedPosts}
           sortOption={sortOption}
-          onSortChange={setSortOption}
           getPayout={getPayout}
           healUrlFor={endpoints.thumbnailUrl}
           renderPayout={renderPayout}
@@ -2201,7 +2222,6 @@ function UnmatchedTab({
 function SinglePlatformList({
   posts,
   sortOption,
-  onSortChange,
   getPayout,
   healUrlFor,
   renderPayout,
@@ -2211,7 +2231,6 @@ function SinglePlatformList({
 }: {
   posts: UnmatchedPost[];
   sortOption: PanelSortOption;
-  onSortChange: (opt: PanelSortOption) => void;
   getPayout: PayoutLookup | null;
   healUrlFor?: (postId: string) => string;
   renderPayout: (
@@ -2224,9 +2243,6 @@ function SinglePlatformList({
 }) {
   return (
     <div data-testid="single-platform-list">
-      <div className="flex justify-end mb-3">
-        <SortSelect value={sortOption} onChange={onSortChange} ariaLabel="Sort videos" />
-      </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
         {sortUnmatchedPosts(posts, sortOption).map((post) => (
           <PostCard
@@ -2240,7 +2256,9 @@ function SinglePlatformList({
             viewFreezeDays={viewFreezeDays}
             healUrl={healUrlFor ? healUrlFor(post.id) : null}
             // Same dimming as the unmatched list for a flagged or
-            // off-campaign video; nothing here is selectable.
+            // off-campaign video. NOT for readOnly: the unmatched list dims
+            // under View-as because its cards stop being selectable, and
+            // nothing here is selectable in any mode.
             disabled={post.markedIrrelevant === true || post.onCampaign === false}
             onToggleIrrelevant={
               onToggleIrrelevant && post.onCampaign !== false
@@ -2571,7 +2589,10 @@ function PostCard({
         className={`w-full rounded-lg border transition-all duration-150 ${
           style
             ? `${style.border} ${style.bg} ring-1 ${style.ring}`
-            : "border-themed hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] bg-[var(--surface-secondary)]"
+            : `border-themed bg-[var(--surface-secondary)] ${
+                // Only a selectable card answers the pointer.
+                onSelect ? "hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)]" : ""
+              }`
         } ${disabled && !style ? "opacity-40" : ""} ${
           irrelevant ? "opacity-50" : ""
         }`}
