@@ -6,7 +6,7 @@
  * CreatorTracker/MemberStatusPicker (`orgKind`, `creatorId`, `readOnly` for
  * View-as).
  *
- * - A compact "Add a note…" composer at the top — the LEADER's write path
+ * - A one-line, auto-growing composer at the top — the LEADER's write path
  *   (POST /api/org/members/[id]/progress-log). Hidden under `readOnly`
  *   (View-as), same rule as MemberStatusPicker/CreatorTracker.
  * - Below: the timeline, newest first, with a "Load more" cursor. Each row:
@@ -30,13 +30,19 @@
  * pre-2026-08-10 LEADER row still holding the old `visibility: SHARED` default
  * must still read as private here, or the badge lies about which rows the
  * creator can see.
- * - Empty state: "No updates yet — nothing posted, and no notes added."
+ * - Empty state: "No updates yet."
+ *
+ * LAYOUT (2026-10-23): this card sits beside CreatorRemindersCard in a
+ * `lg:grid-cols-2` row, so it fills its grid cell (`h-full flex-col`) and the
+ * list scrolls inside `max-h-[24rem]` — both columns end on one line however
+ * long either list is. No subtitle (owner: no helper sentences); the privacy
+ * line moved into the composer itself, see the textarea below.
  *
  * There is deliberately NO leader-facing edit: a leader edits their own note
  * by deleting and reposting (mirrors the API's own PATCH-free surface).
  */
-import { useCallback, useEffect, useState } from "react";
-import { Lock, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { Lock, NotebookPen, Trash2 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 import type { ProgressLogEntryPayload } from "@/lib/org/progress-log";
 
@@ -51,6 +57,8 @@ interface Props {
 
 const PAGE_SIZE = 50;
 const BODY_MAX = 2000;
+/** The counter only appears once a note is within 200 characters of the cap. */
+const COUNTER_FROM = BODY_MAX - 200;
 
 function fmtRelativeDate(iso: string): string {
   // UTC: date-only values are stored at UTC midnight; format in UTC so the
@@ -170,121 +178,129 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
   );
 
   return (
-    <div className="surface-card p-6">
-      <h2 className="mb-1 text-body-sm text-themed">Progress log</h2>
-      <p className="mb-4 text-sm text-themed-muted">
-        A dated journal: the creator&apos;s own daily check-ins, plus any
-        notes you add.
-      </p>
+    <section
+      className="surface-card flex h-full flex-col p-4 sm:p-5"
+      data-testid="progress-log-card"
+    >
+      <div className="mb-3 flex shrink-0 items-center gap-2">
+        <NotebookPen className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+        <h2 className="text-body-sm text-themed">Progress log</h2>
+      </div>
 
       {!readOnly && (
-        <div className="mb-5 space-y-2 rounded-xl surface-secondary p-3">
-          <textarea
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            maxLength={BODY_MAX}
-            rows={2}
-            placeholder="Add a note…"
-            className="w-full resize-y rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none"
-          />
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-themed-dim tabular-nums">
-              {note.length}/{BODY_MAX}
-            </span>
+        <div className="mb-3 shrink-0">
+          <div className="flex items-end gap-2">
             {/* Say which way this composer writes. Notes posted HERE are
-                PRIVATE — org staff only, exactly like Discord's `/note`. The
-                line stays even though every leader note is private now: a
-                manager typing about a student should be able to see, without
-                testing it, that the student can't read it back. */}
-            <span className="text-xs text-themed-dim">
-              Notes posted here are private to your team
-            </span>
+                PRIVATE — org staff only, exactly like Discord's `/note`. Every
+                leader note is private now, and a manager typing about a
+                student should be able to see, without testing it, that the
+                student can't read it back: the placeholder says it, and the
+                accessible name says it to a screen reader. (It used to be a
+                separate line under the box; owner: no helper sentences.) */}
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              maxLength={BODY_MAX}
+              rows={1}
+              placeholder="Private note to your team…"
+              aria-label="Note, private to your team"
+              className="glass-input max-h-40 min-w-0 flex-1 resize-none px-3 py-[7px] text-sm leading-5"
+              // One line at rest, grows with the note (the house auto-grow —
+              // PostCommentThread / EditorNoteField), capped so a long note
+              // scrolls inside the box instead of pushing the list away.
+              style={{ fieldSizing: "content" } as CSSProperties}
+            />
             <button
               type="button"
               onClick={() => void post()}
               disabled={!note.trim() || posting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
+              className="inline-flex h-9 shrink-0 items-center rounded-control bg-[var(--color-primary)] px-3 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
             >
               Post
             </button>
           </div>
+          {note.length >= COUNTER_FROM && (
+            <p className="mt-1 text-right text-xs tabular-nums text-themed-dim">
+              {note.length}/{BODY_MAX}
+            </p>
+          )}
         </div>
       )}
 
-      {entries === null ? (
-        <p className="text-sm text-themed-muted">Loading…</p>
-      ) : entries.length === 0 ? (
-        <p className="text-sm text-themed-muted">
-          No updates yet: nothing posted, and no notes added.
-        </p>
-      ) : (
-        <>
-          <ul className="space-y-2">
-            {entries.map((entry) => (
-              <li
-                key={entry.id}
-                className="flex items-start justify-between gap-3 rounded-lg surface-secondary px-3 py-2.5"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-themed-dim">
-                    <span className="font-medium text-themed">
-                      {authorLabel(entry)}
-                    </span>
-                    <span aria-hidden>·</span>
-                    <span>{fmtRelativeDate(entry.entryDate)}</span>
-                    {/* Badge every LEADER entry, not just entry.visibility ===
-                        "PRIVATE". CREATOR_VISIBLE_ENTRY_SCOPE excludes the
-                        creator's read on authorRole alone (owner, 2026-08-10)
-                        — that half is deliberately RETROACTIVE, with no data
-                        backfill, so a LEADER row written before that fix can
-                        still be sitting in the DB with the old `visibility:
-                        SHARED` default even though it is already unreadable
-                        by the creator. Keying the badge off `visibility` alone
-                        left those legacy rows displayed unbadged next to
-                        identical post-fix rows that ARE badged — the "one
-                        note says Private, the other doesn't" report. authorRole
-                        is what the read scope actually enforces, so it is what
-                        the badge must key off too. Badged here so a manager
-                        can tell at a glance which rows the creator has read,
-                        and so nobody replies to a private note as though it
-                        were shared. */}
-                    {entry.authorRole === "LEADER" && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2 py-0.5 font-medium text-[var(--color-warning)]">
-                        <Lock className="h-3 w-3" aria-hidden />
-                        Private
+      <div className="-mr-1 max-h-[24rem] min-h-0 flex-1 overflow-y-auto pr-1">
+        {entries === null ? (
+          <p className="text-sm text-themed-muted">Loading…</p>
+        ) : entries.length === 0 ? (
+          <p className="text-sm text-themed-muted">No updates yet.</p>
+        ) : (
+          <>
+            <ul className="space-y-1.5">
+              {entries.map((entry) => (
+                <li
+                  key={entry.id}
+                  className="flex items-start justify-between gap-3 surface-secondary px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-themed-dim">
+                      <span className="font-medium text-themed">
+                        {authorLabel(entry)}
                       </span>
-                    )}
+                      <span aria-hidden>·</span>
+                      <span>{fmtRelativeDate(entry.entryDate)}</span>
+                      {/* Badge every LEADER entry, not just entry.visibility ===
+                          "PRIVATE". CREATOR_VISIBLE_ENTRY_SCOPE excludes the
+                          creator's read on authorRole alone (owner, 2026-08-10)
+                          — that half is deliberately RETROACTIVE, with no data
+                          backfill, so a LEADER row written before that fix can
+                          still be sitting in the DB with the old `visibility:
+                          SHARED` default even though it is already unreadable
+                          by the creator. Keying the badge off `visibility` alone
+                          left those legacy rows displayed unbadged next to
+                          identical post-fix rows that ARE badged — the "one
+                          note says Private, the other doesn't" report. authorRole
+                          is what the read scope actually enforces, so it is what
+                          the badge must key off too. Badged here so a manager
+                          can tell at a glance which rows the creator has read,
+                          and so nobody replies to a private note as though it
+                          were shared. */}
+                      {entry.authorRole === "LEADER" && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2 py-0.5 font-medium text-[var(--color-warning)]">
+                          <Lock className="h-3 w-3" aria-hidden />
+                          Private
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 whitespace-pre-wrap text-sm text-themed">
+                      {entry.body}
+                    </p>
                   </div>
-                  <p className="mt-1 whitespace-pre-wrap text-sm text-themed">
-                    {entry.body}
-                  </p>
-                </div>
-                {!readOnly && (
-                  <button
-                    type="button"
-                    onClick={() => void remove(entry.id)}
-                    disabled={deletingId === entry.id}
-                    className="shrink-0 rounded-md p-1.5 text-themed-dim transition hover:text-[var(--color-danger)] disabled:opacity-40"
-                    aria-label="Delete entry"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-          {hasMore && (
-            <button
-              type="button"
-              onClick={() => void loadMore()}
-              disabled={loadingMore}
-              className="mt-3 text-sm font-medium text-[var(--color-primary)] transition hover:underline disabled:opacity-40"
-            >
-              {loadingMore ? "Loading…" : "Load more"}
-            </button>
-          )}
-        </>
-      )}
-    </div>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      onClick={() => void remove(entry.id)}
+                      disabled={deletingId === entry.id}
+                      className="shrink-0 rounded-control p-1.5 text-themed-dim transition hover:text-[var(--color-danger)] disabled:opacity-40"
+                      aria-label="Delete entry"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {hasMore && (
+              <button
+                type="button"
+                onClick={() => void loadMore()}
+                disabled={loadingMore}
+                className="mt-2 text-sm font-medium text-[var(--color-primary)] transition hover:underline disabled:opacity-40"
+              >
+                {loadingMore ? "Loading…" : "Load more"}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </section>
   );
 }

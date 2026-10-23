@@ -41,11 +41,15 @@ import { isTodosAndWeeklyGoalsTabHidden } from "@/lib/org/todos-weekly-goals";
 
 type Tab = "roadmap" | "todos" | "weekly-goals" | "notes";
 
+// The "notes" tab is LABELLED "Info" (2026-10-23): it holds CreatorInfoCard's
+// contact and 1:1 details, and "Notes" collided with the Progress log beside
+// it on the same page. The id stays "notes" — lib/org/todos-weekly-goals.ts
+// and its structure test name tab ids, not labels.
 const ALL_TABS: { id: Tab; label: string; Icon: typeof MapIcon }[] = [
   { id: "roadmap", label: "Roadmap", Icon: MapIcon },
   { id: "todos", label: "To-dos", Icon: ListChecks },
   { id: "weekly-goals", label: "Weekly goals", Icon: Target },
-  { id: "notes", label: "Notes", Icon: IdCard },
+  { id: "notes", label: "Info", Icon: IdCard },
 ];
 
 /**
