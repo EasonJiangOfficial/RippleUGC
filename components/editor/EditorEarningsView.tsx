@@ -14,11 +14,12 @@
  * payment that was never scheduled — so every string here says the owner is
  * being ASKED, and the confirmation state says so again.
  *
- * ═══ ⚠️ BOTH UNITS, EVERY TIME ═════════════════════════════════════════════
- * 1 credit = $1.00, so "10.50" is ten dollars fifty — but an editor earns 3.5
- * CREDITS per edit and thinks in credits, while the payment arrives in dollars.
- * A bare number is read in whichever unit the reader already had in mind. Every
- * amount below is rendered `$10.50` with `10.50 credits` beside it.
+ * ═══ DOLLARS ONLY ══════════════════════════════════════════════════════════
+ * Owner, 2026-10-23: *"Just offer editing services for Pro and Max. Don't
+ * offer any credits."* An editor earns dollars and is paid dollars. Every
+ * amount below is rendered `$10.50`; the typed amount is dollars too. The
+ * stored field names (`availableCredits`, `amountCredits`) are the wire shape
+ * of an unchanged route and still carry the plain `"10.50"` figure.
  *
  * ═══ THE DISCORD GATE IS SHOWN, NOT HIDDEN (owner 2026-08-14) ══════════════
  * *"the editor should be forced to join the discord … only if theyre on the
@@ -180,7 +181,7 @@ const HISTORY_STATUS_DOT_CLASS: Record<string, string> = {
 export type { EditorTaxFormStatusDto } from "./EditorTaxFormCard";
 
 /** `1050 -> "10.50"`. Integer arithmetic — never `/100` into a float. */
-function credits(cents: number): string {
+function dollars(cents: number): string {
   const negative = cents < 0;
   const abs = Math.abs(cents);
   const fraction = abs % 100;
@@ -227,7 +228,7 @@ export function EditorEarningsView() {
   const [banner, setBanner] = useState<string | null>(null);
   const [requesting, setRequesting] = useState(false);
   /**
-   * What the editor typed, in CREDITS. `null` = untouched, which renders as the
+   * What the editor typed, in DOLLARS. `null` = untouched, which renders as the
    * whole available balance. Kept as the STRING they typed — not a number —
    * because a float round-trip is exactly what the server refuses to accept.
    */
@@ -419,29 +420,23 @@ export function EditorEarningsView() {
             </h2>
             {/* ⚠️ THE $10 FLOOR AND THE SHORTFALL SURVIVE THE TRIM. They are
                 the two facts that stop an editor pressing a button that
-                cannot work. Only the restatement of the floor in credits went
-                — the credits rate is on the line directly below. */}
+                cannot work. */}
             <p className="text-xs text-themed-muted">
               {summary.shortfallCents > 0
                 ? t("withdraw.minimum.shortfall", {
-                    minimum: credits(summary.minimumCents),
-                    shortfall: credits(summary.shortfallCents),
+                    minimum: dollars(summary.minimumCents),
+                    shortfall: dollars(summary.shortfallCents),
                   })
                 : t("withdraw.minimum.met", {
-                    minimum: credits(summary.minimumCents),
+                    minimum: dollars(summary.minimumCents),
                   })}
             </p>
           </div>
 
-          {/* BOTH units, always. Mono tabular figures for money. */}
+          {/* Dollars only. Mono tabular figures for money. */}
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
             <p className="font-mono text-3xl font-semibold tabular-nums text-themed">
               ${summary.availableCredits}
-            </p>
-            <p className="text-sm text-themed-dim">
-              {t("withdraw.available.rate", {
-                credits: summary.availableCredits,
-              })}
             </p>
           </div>
 
@@ -596,10 +591,10 @@ export function EditorEarningsView() {
                     minimum the only true statement is the floor itself. */}
                 {summary.shortfallCents > 0
                   ? t("withdraw.amount.hint.floor", {
-                      minimum: credits(summary.minimumCents),
+                      minimum: dollars(summary.minimumCents),
                     })
                   : t("withdraw.amount.hint.range", {
-                      minimum: credits(summary.minimumCents),
+                      minimum: dollars(summary.minimumCents),
                       available: summary.availableCredits,
                     })}
               </p>

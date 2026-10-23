@@ -123,33 +123,31 @@ describe("resolveOrgChargeVideoRate", () => {
   it("uses the default when there is no override", () => {
     expect(
       resolveOrgChargeVideoRate({
-        defaultCreditsCents: 500,
         defaultUsdCents: 4000,
         override: null,
       }),
-    ).toEqual({ creditsCents: 500, usdCents: 4000, usesDefault: true });
+    ).toEqual({ usdCents: 4000, usesDefault: true });
   });
 
   it("keeps an override of zero instead of falling back", () => {
     expect(
       resolveOrgChargeVideoRate({
-        defaultCreditsCents: 500,
         defaultUsdCents: 4000,
-        override: { creditsPerVideoCents: 0, usdCentsPerVideo: 0 },
+        override: { usdCentsPerVideo: 0 },
       }),
-    ).toEqual({ creditsCents: 0, usdCents: 0, usesDefault: false });
+    ).toEqual({ usdCents: 0, usesDefault: false });
   });
 });
 
 describe("parseOrgChargeAmount", () => {
-  it("stores two-decimal credits as cents", () => {
-    expect(parseOrgChargeAmount("5.00", "credits")).toEqual({ ok: true, cents: 500 });
-    expect(parseOrgChargeAmount("40", "usd")).toEqual({ ok: true, cents: 4000 });
-    expect(parseOrgChargeAmount("0", "credits")).toEqual({ ok: true, cents: 0 });
+  it("stores a two-decimal dollar amount as cents", () => {
+    expect(parseOrgChargeAmount("3.50")).toEqual({ ok: true, cents: 350 });
+    expect(parseOrgChargeAmount("40")).toEqual({ ok: true, cents: 4000 });
+    expect(parseOrgChargeAmount("0")).toEqual({ ok: true, cents: 0 });
   });
 
   it("refuses a third decimal place", () => {
-    const parsed = parseOrgChargeAmount("5.001", "credits");
+    const parsed = parseOrgChargeAmount("5.001");
     expect(parsed.ok).toBe(false);
   });
 });
@@ -217,8 +215,7 @@ describe("claim does not mint EditorEarning for an assigned org editor", () => {
     const saved = await saveEditorOrgChargeRates({
       editorUserId: "ed_org",
       brandId: ORG_A,
-      creditsPerVideoCents: 500,
-      usdCentsPerVideo: 0,
+      usdCentsPerVideo: 4000,
     });
     expect(saved.ok).toBe(true);
 
@@ -247,7 +244,7 @@ describe("listEditorOrgChargeOrgs", () => {
     fake.seedOrgChargeSettings({
       editorUserId: "ed_org",
       brandId: ORG_A,
-      creditsPerVideoCents: 500,
+      creditsPerVideoCents: 0,
       usdCentsPerVideo: 4000,
     });
     fake.seedScheduledPost("p1", new Date("2026-09-01T00:00:00Z"), [], {
@@ -274,9 +271,8 @@ describe("listEditorOrgChargeOrgs", () => {
     expect(orgs[0].creators).toHaveLength(1);
     expect(orgs[0].creators[0].creatorName).toBe("Ada");
     expect(orgs[0].creators[0].videosEdited).toBe(2);
-    expect(orgs[0].creators[0].creditsCents).toBe(1000);
     expect(orgs[0].creators[0].usdCents).toBe(8000);
-    expect(orgs[0].creators[0].creditsLabel).toBe("10.00");
+    expect(orgs[0].creators[0]).not.toHaveProperty("creditsCents");
     expect(orgs[0].creators[0].usdLabel).toBe("80.00");
     expect(orgs[0].totals.videosEdited).toBe(2);
     expect(orgs[0].creators[0].videos.map((v) => v.title)).toEqual(["Easy cut", "Hard cut"]);
@@ -291,7 +287,7 @@ describe("listEditorOrgChargeOrgs", () => {
     fake.seedOrgChargeSettings({
       editorUserId: "ed_org",
       brandId: ORG_A,
-      creditsPerVideoCents: 500,
+      creditsPerVideoCents: 0,
       usdCentsPerVideo: 4000,
     });
     fake.seedScheduledPost("p1", new Date("2026-09-01T00:00:00Z"), [], {
@@ -309,7 +305,6 @@ describe("listEditorOrgChargeOrgs", () => {
     const saved = await saveEditorOrgChargeVideoRate({
       editorUserId: "ed_org",
       scheduledPostId: "p1",
-      creditsPerVideoCents: 200,
       usdCentsPerVideo: 1000,
     });
     expect(saved.ok).toBe(true);
@@ -318,10 +313,9 @@ describe("listEditorOrgChargeOrgs", () => {
     const videos = orgs[0].creators[0].videos;
     expect(videos[0].title).toBe("Easy cut");
     expect(videos[0].usesDefault).toBe(false);
-    expect(videos[0].creditsCents).toBe(200);
+    expect(videos[0].usdCents).toBe(1000);
     expect(videos[1].usesDefault).toBe(true);
-    expect(videos[1].creditsCents).toBe(500);
-    expect(orgs[0].creators[0].creditsCents).toBe(700);
+    expect(videos[1].usdCents).toBe(4000);
     expect(orgs[0].creators[0].usdCents).toBe(5000);
   });
 
@@ -352,7 +346,6 @@ describe("saveEditorOrgChargeRates", () => {
     const saved = await saveEditorOrgChargeRates({
       editorUserId: "ed_inhouse",
       brandId: "org_platform",
-      creditsPerVideoCents: 100,
       usdCentsPerVideo: 0,
     });
     expect(saved.ok).toBe(false);
@@ -366,7 +359,6 @@ describe("saveEditorOrgChargeRates", () => {
     const saved = await saveEditorOrgChargeRates({
       editorUserId: "ed_1",
       brandId: ORG_A,
-      creditsPerVideoCents: 100,
       usdCentsPerVideo: 0,
     });
     expect(saved.ok).toBe(false);
@@ -391,7 +383,6 @@ describe("saveEditorOrgChargeVideoRate", () => {
     const saved = await saveEditorOrgChargeVideoRate({
       editorUserId: "ed_org",
       scheduledPostId: "p1",
-      creditsPerVideoCents: 200,
       usdCentsPerVideo: 1000,
     });
     expect(saved.ok).toBe(false);
@@ -407,7 +398,7 @@ describe("saveEditorOrgChargeVideoRate", () => {
     fake.seedOrgChargeSettings({
       editorUserId: "ed_org",
       brandId: ORG_A,
-      creditsPerVideoCents: 500,
+      creditsPerVideoCents: 0,
       usdCentsPerVideo: 4000,
     });
     fake.seedScheduledPost("p1", new Date("2026-09-01T00:00:00Z"), [], {
@@ -419,7 +410,6 @@ describe("saveEditorOrgChargeVideoRate", () => {
     await saveEditorOrgChargeVideoRate({
       editorUserId: "ed_org",
       scheduledPostId: "p1",
-      creditsPerVideoCents: 200,
       usdCentsPerVideo: 1000,
     });
     const cleared = await saveEditorOrgChargeVideoRate({
@@ -430,6 +420,6 @@ describe("saveEditorOrgChargeVideoRate", () => {
     expect(cleared.ok).toBe(true);
     const orgs = await listEditorOrgChargeOrgs("ed_org", fake.client as never);
     expect(orgs[0].creators[0].videos[0].usesDefault).toBe(true);
-    expect(orgs[0].creators[0].videos[0].creditsCents).toBe(500);
+    expect(orgs[0].creators[0].videos[0].usdCents).toBe(4000);
   });
 });

@@ -15,10 +15,9 @@
  * reasonably conclude Ripple lost it. So the copy is asserted here, as text,
  * not as a class name.
  *
- * ═══ THE SECOND CONTRACT: BOTH UNITS, EVERY TIME ═══════════════════════════
- * 1 credit = $1.00, so "10.50" is ten dollars fifty — but an editor earns 3.5
- * CREDITS per edit and is paid DOLLARS. A bare figure is read in whichever unit
- * the reader already had in mind.
+ * ═══ THE SECOND CONTRACT: DOLLARS ONLY ═════════════════════════════════════
+ * Owner, 2026-10-23: no credits. "10.50" is ten dollars fifty, shown as
+ * "$10.50", and the typed amount is labelled "How much ($)".
  *
  * ⚠️ NO NETWORK. `fetch` is stubbed; no route, no provider, no money.
  */
@@ -224,14 +223,14 @@ beforeEach(() => {
 });
 
 describe("the balance", () => {
-  it("shows the amount in DOLLARS and in CREDITS, and names the rate", async () => {
+  it("shows the amount in DOLLARS only, with no credits line", async () => {
     stubFetch({ summary: () => summary() });
-    render(<EditorEarningsView />);
+    const { container } = render(<EditorEarningsView />);
     expect(await screen.findByText("$14.00")).toBeTruthy();
-    expect(screen.getByText(/14\.00 credits · 1 credit = \$1\.00/)).toBeTruthy();
+    expect(container.textContent ?? "").not.toMatch(/credit/i);
   });
 
-  it("NAMES THE SHORTFALL when the editor is under 10 credits", async () => {
+  it("NAMES THE SHORTFALL when the editor is under $10", async () => {
     // "Below the minimum" makes the editor go and work out how much more they
     // need. The number is the whole content of the message.
     stubFetch({
@@ -805,7 +804,7 @@ describe("choosing the amount", () => {
     stubFetch({ summary: () => summary() });
     render(<EditorEarningsView />);
     const input = (await screen.findByLabelText(
-      "How much (credits)",
+      "How much ($)",
     )) as HTMLInputElement;
     expect(input.value).toBe("14.00");
     expect(screen.getByRole("button", { name: /Request \$14\.00/ })).toBeEnabled();
@@ -814,7 +813,7 @@ describe("choosing the amount", () => {
   it("the BUTTON LABEL follows the box — they can never disagree", async () => {
     stubFetch({ summary: () => summary() });
     render(<EditorEarningsView />);
-    const input = await screen.findByLabelText("How much (credits)");
+    const input = await screen.findByLabelText("How much ($)");
     fireEvent.change(input, { target: { value: "10.50" } });
     // A button that says one number while the box says another is how somebody
     // asks for the wrong amount.
@@ -841,7 +840,7 @@ describe("choosing the amount", () => {
       },
     });
     render(<EditorEarningsView />);
-    const input = await screen.findByLabelText("How much (credits)");
+    const input = await screen.findByLabelText("How much ($)");
     fireEvent.change(input, { target: { value: "10.50" } });
     fireEvent.click(screen.getByRole("button", { name: /Request \$10\.50/ }));
 
@@ -871,7 +870,7 @@ describe("choosing the amount", () => {
       },
     });
     render(<EditorEarningsView />);
-    const input = await screen.findByLabelText("How much (credits)");
+    const input = await screen.findByLabelText("How much ($)");
     fireEvent.change(input, { target: { value: "999" } });
     fireEvent.click(screen.getByRole("button", { name: /Request \$999/ }));
 
@@ -901,7 +900,7 @@ describe("choosing the amount", () => {
         }),
     });
     render(<EditorEarningsView />);
-    expect(await screen.findByLabelText("How much (credits)")).toBeDisabled();
+    expect(await screen.findByLabelText("How much ($)")).toBeDisabled();
   });
 });
 
@@ -996,7 +995,7 @@ describe("the pending request", () => {
     expect(panel).toHaveTextContent("only have one request open at a time");
     // The form is REPLACED, not disabled beside it: a greyed-out button with no
     // explanation reads as a broken product.
-    expect(screen.queryByLabelText("How much (credits)")).toBeNull();
+    expect(screen.queryByLabelText("How much ($)")).toBeNull();
     expect(screen.queryByRole("button", { name: /Request \$/ })).toBeNull();
   });
 });

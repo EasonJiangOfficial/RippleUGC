@@ -84,6 +84,7 @@ describe("PATCH /api/editor/org-charge", () => {
       patchRequest({
         userId: "ed_other",
         brandId: ORG_A,
+        // A stale client may still send this. It is IGNORED; the column is 0.
         creditsPerVideo: "5.00",
         usdPerVideo: "40.00",
       }),
@@ -91,8 +92,9 @@ describe("PATCH /api/editor/org-charge", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(true);
-    expect(body.orgs[0].creditsPerVideoCents).toBe(500);
     expect(body.orgs[0].usdCentsPerVideo).toBe(4000);
+    expect(body.orgs[0].usdPerVideoLabel).toBe("40.00");
+    expect(fake.getOrgChargeSettings("ed_org", ORG_A)?.creditsPerVideoCents).toBe(0);
 
     expect(fake.getOrgChargeSettings("ed_other", ORG_A)).toBeNull();
   });
@@ -117,14 +119,16 @@ describe("PATCH /api/editor/org-charge", () => {
       patchRequest({
         userId: "ed_other",
         scheduledPostId: "p1",
-        creditsPerVideo: "2.00",
-        usdPerVideo: "10.00",
+        usdPerVideo: "3.50",
       }),
     );
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.orgs[0].creators[0].videos[0].usesDefault).toBe(false);
-    expect(body.orgs[0].creators[0].videos[0].creditsCents).toBe(200);
+    // $3.50 typed -> 350 cents stored -> "3.50" shown.
+    expect(body.orgs[0].creators[0].videos[0].usdCents).toBe(350);
+    expect(body.orgs[0].creators[0].videos[0].usdLabel).toBe("3.50");
+    expect(body.orgs[0].creators[0].videos[0]).not.toHaveProperty("creditsCents");
   });
 
   it("refuses a stranger", async () => {
@@ -138,7 +142,6 @@ describe("PATCH /api/editor/org-charge", () => {
     const res = await PATCH(
       patchRequest({
         brandId: ORG_A,
-        creditsPerVideo: "5.00",
         usdPerVideo: "0",
       }),
     );

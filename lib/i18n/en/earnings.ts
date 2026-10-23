@@ -50,9 +50,6 @@ export const earnings = {
   "withdraw.loading": "Loading your earnings",
   "withdraw.loadFailed": "Could not load your earnings. Refresh to try again.",
   "withdraw.available.title": "Available to withdraw",
-  // ⚠️ BOTH UNITS, ALWAYS. A bare number is read in whichever unit the reader
-  // already had in mind, and an editor earns credits but is paid dollars.
-  "withdraw.available.rate": "{credits} credits · 1 credit = $1.00",
   // ⚠️ SAME SHAPE AS `tax.who` ABOVE. `statusLabel` arrives from the server
   // (lib/editor/withdrawal.ts `EDITOR_WITHDRAWAL_STATUS_LABELS`) so this card
   // and the admin queue can never call one row two things; the view re-keys it
@@ -63,7 +60,7 @@ export const earnings = {
   "withdraw.status.CANCELLED": "Cancelled",
   "withdraw.minimum.shortfall": "Minimum ${minimum}. ${shortfall} more to go.",
   "withdraw.minimum.met": "Over the ${minimum} minimum.",
-  "withdraw.amount.label": "How much (credits)",
+  "withdraw.amount.label": "How much ($)",
   "withdraw.amount.hint.floor": "At least ${minimum} to request.",
   "withdraw.amount.hint.range": "${minimum} to ${available}, two decimals max.",
   "withdraw.cta": "Request ${amount}",
@@ -287,8 +284,7 @@ export const earnings = {
   // Ripple does not pay these figures. They never enter EditorEarning.
   "orgCharge.title": "Organization charging",
   "orgCharge.blurb":
-    "Ripple does not pay you credits for organization work. Set a default rate, then change any video that cost more or less effort. Totals use each video's own rate.",
-  "orgCharge.creditsPerVideo": "Default credits",
+    "Ripple does not pay you for organization work. Set a default rate, then change any video that cost more or less effort. Totals use each video's own rate.",
   "orgCharge.usdPerVideo": "Default USD",
   "orgCharge.save": "Save rates",
   "orgCharge.saving": "Saving",
@@ -298,12 +294,11 @@ export const earnings = {
   "orgCharge.error.network": "network problem, nothing was saved.",
   "orgCharge.creator": "Creator",
   "orgCharge.videos": "Videos edited",
-  "orgCharge.creditsDue": "Credits",
   "orgCharge.usdDue": "USD",
   "orgCharge.emptyCreators": "No finished videos yet for this organization.",
   "orgCharge.totals": "Total",
   "orgCharge.rateHint":
-    "1 credit = $1.00. The default applies to every finished video until you set a different rate on that video.",
+    "The default applies to every finished video until you set a different rate on that video.",
   "orgCharge.defaultTitle": "Default per video",
   "orgCharge.perVideoTitle": "Per video",
   "orgCharge.perVideoHint":

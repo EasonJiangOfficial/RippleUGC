@@ -109,8 +109,8 @@ export const marketplace = {
   "request.ingredients.none": "no ingredients attached",
   "request.finishedVideos.one": "{count} finished video",
   "request.finishedVideos.many": "{count} finished videos",
-  "request.ripplePayEstimate": "For Ripple-paid work: {credits} credits",
-  "request.payEarned": "{credits} credits earned",
+  "request.ripplePayEstimate": "For Ripple-paid work: {amount}",
+  "request.payEarned": "{amount} earned",
 
   // ── The reference video ──────────────────────────────────────────────────
   "reference.title": "Reference video",
@@ -154,7 +154,7 @@ export const marketplace = {
   // automatically) and that the creator would be refunded (not if they
   // re-pool). Editor-facing copy has to match the money rule.
   "claimed.deadlineNote":
-    "Miss a deadline and the creator decides: reopen the job for another editor, or cancel it and take their credits back. Either way you lose the pay on it.",
+    "Miss a deadline and the creator decides: reopen the job for another editor, or cancel it. Either way you lose the pay on it.",
   "claimed.empty": "You have not claimed any marketplace jobs.",
   "claimed.emptyLink": "Browse the open pool",
   "claimed.handBack": "Hand back",

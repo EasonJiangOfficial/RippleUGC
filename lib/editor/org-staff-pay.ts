@@ -4,7 +4,9 @@
  *
  * Owner, 2026-09-18: editors on an organization do not get credits, but their
  * vids are still tracked per creator so they can calculate how much they made.
- * They set organization charging (credits and USD) on the editor side.
+ * They set organization charging (USD only) on the editor side. The
+ * `creditsPerVideoCents` columns stay in the schema (production holds zero
+ * rows) but nothing sets or shows them any more: every write stores 0.
  *
  * Skip Ripple mint when THIS job's brand is a non-platform org AND the editor
  * holds an EDITOR/HEAD_EDITOR seat there AND (they have an assignment on that
@@ -18,24 +20,24 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isPlatformOrgId } from "@/lib/platform-org";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
-import { CREDIT_CENTS, formatCredits } from "@/lib/credits/cash-value";
 import { orgDisplayName } from "@/lib/editor/outside-work";
 import { derivePostTitle } from "@/lib/planner/post-title";
 
 export const ORG_CHARGE_MAX_CENTS_PER_VIDEO = 1_000_000;
 
+const CENTS_PER_DOLLAR = 100;
+
 const ORG_CHARGE_AMOUNT_PATTERN = /^(\d{1,9})(?:\.(\d{1,2}))?$/;
 
 /**
- * Parse a credits-or-USD rate the editor typed. Same shape as a withdrawal
- * amount: digits, at most two decimals, integer cents. Never a float.
+ * Parse a USD rate the editor typed. Same shape as a withdrawal amount:
+ * digits, at most two decimals, integer cents. Never a float. "3.50" is 350.
  */
 export function parseOrgChargeAmount(
   raw: unknown,
-  unit: "credits" | "usd",
 ): { readonly ok: true; readonly cents: number } | { readonly ok: false; readonly error: string } {
-  const example = unit === "credits" ? "5.00" : "40.00";
-  const noun = unit === "credits" ? "credits" : "USD";
+  const example = "40.00";
+  const noun = "USD";
   if (typeof raw !== "string") {
     return {
       ok: false,
@@ -54,7 +56,7 @@ export function parseOrgChargeAmount(
   }
   const whole = Number(match[1]);
   const fraction = Number((match[2] ?? "0").padEnd(2, "0"));
-  const cents = whole * CREDIT_CENTS + fraction;
+  const cents = whole * CENTS_PER_DOLLAR + fraction;
   if (cents > ORG_CHARGE_MAX_CENTS_PER_VIDEO) {
     return { ok: false, error: `${noun} per video is out of range.` };
   }
@@ -101,22 +103,13 @@ export function orgChargeProduct(videoCount: number, centsPerVideo: number): num
 
 /** Pure. A missing override uses the default. An override of 0 is a real rate. */
 export function resolveOrgChargeVideoRate(input: {
-  defaultCreditsCents: number;
   defaultUsdCents: number;
-  override: { creditsPerVideoCents: number; usdCentsPerVideo: number } | null;
-}): { creditsCents: number; usdCents: number; usesDefault: boolean } {
+  override: { usdCentsPerVideo: number } | null;
+}): { usdCents: number; usesDefault: boolean } {
   if (!input.override) {
-    return {
-      creditsCents: input.defaultCreditsCents,
-      usdCents: input.defaultUsdCents,
-      usesDefault: true,
-    };
+    return { usdCents: input.defaultUsdCents, usesDefault: true };
   }
-  return {
-    creditsCents: input.override.creditsPerVideoCents,
-    usdCents: input.override.usdCentsPerVideo,
-    usesDefault: false,
-  };
+  return { usdCents: input.override.usdCentsPerVideo, usesDefault: false };
 }
 
 type Tx = Prisma.TransactionClient;
@@ -163,9 +156,7 @@ export interface OrgEditorVideoRow {
   scheduledPostId: string;
   title: string;
   scheduledAt: string | null;
-  creditsCents: number;
   usdCents: number;
-  creditsLabel: string;
   usdLabel: string;
   usesDefault: boolean;
 }
@@ -174,9 +165,7 @@ export interface OrgEditorCreatorRow {
   creatorUserId: string;
   creatorName: string;
   videosEdited: number;
-  creditsCents: number;
   usdCents: number;
-  creditsLabel: string;
   usdLabel: string;
   videos: OrgEditorVideoRow[];
 }
@@ -184,16 +173,12 @@ export interface OrgEditorCreatorRow {
 export interface OrgEditorChargeOrgRow {
   brandId: string;
   orgName: string;
-  creditsPerVideoCents: number;
   usdCentsPerVideo: number;
-  creditsPerVideoLabel: string;
   usdPerVideoLabel: string;
   creators: OrgEditorCreatorRow[];
   totals: {
     videosEdited: number;
-    creditsCents: number;
     usdCents: number;
-    creditsLabel: string;
     usdLabel: string;
   };
 }
@@ -253,7 +238,6 @@ export async function listEditorOrgChargeOrgs(
       where: { editorUserId },
       select: {
         scheduledPostId: true,
-        creditsPerVideoCents: true,
         usdCentsPerVideo: true,
       },
     }),
@@ -302,7 +286,6 @@ export async function listEditorOrgChargeOrgs(
 
   return orgs.map((org) => {
     const rate = settingsByOrg.get(org.id);
-    const creditsPerVideoCents = rate?.creditsPerVideoCents ?? 0;
     const usdCentsPerVideo = rate?.usdCentsPerVideo ?? 0;
     const creatorSet = creatorsByOrg.get(org.id) ?? new Set<string>();
     const creators: OrgEditorCreatorRow[] = [...creatorSet]
@@ -319,7 +302,6 @@ export async function listEditorOrgChargeOrgs(
         );
         const videos: OrgEditorVideoRow[] = posts.map((post) => {
           const resolved = resolveOrgChargeVideoRate({
-            defaultCreditsCents: creditsPerVideoCents,
             defaultUsdCents: usdCentsPerVideo,
             override: overrideByPost.get(post.id) ?? null,
           });
@@ -329,42 +311,32 @@ export async function listEditorOrgChargeOrgs(
             scheduledAt: post.scheduledAt
               ? new Date(post.scheduledAt).toISOString()
               : null,
-            creditsCents: resolved.creditsCents,
             usdCents: resolved.usdCents,
-            creditsLabel: formatCredits(resolved.creditsCents),
             usdLabel: usdLabel(resolved.usdCents),
             usesDefault: resolved.usesDefault,
           };
         });
-        const creditsCents = videos.reduce((n, v) => n + v.creditsCents, 0);
         const usdCents = videos.reduce((n, v) => n + v.usdCents, 0);
         return {
           creatorUserId,
           creatorName: creatorName.get(creatorUserId) ?? "Creator",
           videosEdited: videos.length,
-          creditsCents,
           usdCents,
-          creditsLabel: formatCredits(creditsCents),
           usdLabel: usdLabel(usdCents),
           videos,
         };
       });
     const totalsVideos = creators.reduce((n, c) => n + c.videosEdited, 0);
-    const totalsCredits = creators.reduce((n, c) => n + c.creditsCents, 0);
     const totalsUsd = creators.reduce((n, c) => n + c.usdCents, 0);
     return {
       brandId: org.id,
       orgName: orgDisplayName(org),
-      creditsPerVideoCents,
       usdCentsPerVideo,
-      creditsPerVideoLabel: formatCredits(creditsPerVideoCents),
       usdPerVideoLabel: usdLabel(usdCentsPerVideo),
       creators,
       totals: {
         videosEdited: totalsVideos,
-        creditsCents: totalsCredits,
         usdCents: totalsUsd,
-        creditsLabel: formatCredits(totalsCredits),
         usdLabel: usdLabel(totalsUsd),
       },
     };
@@ -375,18 +347,10 @@ export async function saveEditorOrgChargeRates(
   input: {
     editorUserId: string;
     brandId: string;
-    creditsPerVideoCents: number;
     usdCentsPerVideo: number;
   },
   client: Tx | typeof prisma = prisma,
 ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
-  if (
-    !Number.isSafeInteger(input.creditsPerVideoCents) ||
-    input.creditsPerVideoCents < 0 ||
-    input.creditsPerVideoCents > ORG_CHARGE_MAX_CENTS_PER_VIDEO
-  ) {
-    return { ok: false, status: 400, error: "Credits per video is out of range." };
-  }
   if (
     !Number.isSafeInteger(input.usdCentsPerVideo) ||
     input.usdCentsPerVideo < 0 ||
@@ -420,11 +384,11 @@ export async function saveEditorOrgChargeRates(
     create: {
       editorUserId: input.editorUserId,
       brandId: input.brandId,
-      creditsPerVideoCents: input.creditsPerVideoCents,
+      creditsPerVideoCents: 0,
       usdCentsPerVideo: input.usdCentsPerVideo,
     },
     update: {
-      creditsPerVideoCents: input.creditsPerVideoCents,
+      creditsPerVideoCents: 0,
       usdCentsPerVideo: input.usdCentsPerVideo,
     },
   });
@@ -436,7 +400,6 @@ export async function saveEditorOrgChargeVideoRate(
     editorUserId: string;
     scheduledPostId: string;
     clear?: boolean;
-    creditsPerVideoCents?: number;
     usdCentsPerVideo?: number;
   },
   client: Tx | typeof prisma = prisma,
@@ -490,15 +453,7 @@ export async function saveEditorOrgChargeVideoRate(
     return { ok: true };
   }
 
-  const credits = input.creditsPerVideoCents;
   const usd = input.usdCentsPerVideo;
-  if (
-    !Number.isSafeInteger(credits) ||
-    (credits ?? 0) < 0 ||
-    (credits ?? 0) > ORG_CHARGE_MAX_CENTS_PER_VIDEO
-  ) {
-    return { ok: false, status: 400, error: "Credits per video is out of range." };
-  }
   if (
     !Number.isSafeInteger(usd) ||
     (usd ?? 0) < 0 ||
@@ -517,11 +472,11 @@ export async function saveEditorOrgChargeVideoRate(
     create: {
       editorUserId: input.editorUserId,
       scheduledPostId: input.scheduledPostId,
-      creditsPerVideoCents: credits as number,
+      creditsPerVideoCents: 0,
       usdCentsPerVideo: usd as number,
     },
     update: {
-      creditsPerVideoCents: credits as number,
+      creditsPerVideoCents: 0,
       usdCentsPerVideo: usd as number,
     },
   });
