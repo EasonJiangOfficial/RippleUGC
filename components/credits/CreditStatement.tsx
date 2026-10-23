@@ -93,7 +93,7 @@ export function CreditStatement() {
           <CreditLedgerTable
             rows={rows}
             data-testid="credit-statement-table"
-            emptyLabel="Nothing yet. Your monthly credits and anything you spend will show up here."
+            emptyLabel="Nothing yet. Credit packs you buy and anything you spend will show up here."
           />
         )}
       </div>
