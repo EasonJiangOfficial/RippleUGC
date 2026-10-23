@@ -31,6 +31,7 @@ const mockPrisma = vi.hoisted(() => ({
   connectedAccount: { findMany: vi.fn() },
   portfolio: { findMany: vi.fn() },
   progressLogEntry: { findMany: vi.fn() },
+  creatorTrendAlert: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -112,6 +113,7 @@ beforeEach(() => {
   mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
   mockPrisma.portfolio.findMany.mockResolvedValue([]);
   mockPrisma.progressLogEntry.findMany.mockResolvedValue([]);
+  mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([]);
   mockRoadmap.mockResolvedValue(null);
 });
 
@@ -373,6 +375,9 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
       { creatorId: "creator-a", authorRole: "MEMBER", entryDate: new Date("2026-10-21T00:00:00.000Z"), body: "x" },
     ]);
     mockRoadmap.mockResolvedValue({ done: 3, total: 12, overdue: 2, steps: [] });
+    mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([
+      { id: "al-1", title: "Views dropped 40%" },
+    ]);
 
     const body = await (await GET(req(), params("creator-a"))).json();
 
@@ -385,10 +390,20 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
         notes: "Slow on editing",
         phase: { id: "ph-1", label: "Ramp", sortOrder: 1 },
       },
-      dayN: 10,
+      // 2026-10-23 ruling: Day N = the roster's days figure (join day = 0).
+      dayN: 9,
       roadmap: { done: 3, total: 12, overdue: 2 },
       lastCheckIn: "2026-10-21T00:00:00.000Z",
       videosLast7d: 2,
+      openAlerts: [{ id: "al-1", title: "Views dropped 40%" }],
+    });
+    // Open alerts: this community, this creator, gated on the Alerts toggle.
+    const alertWhere = mockPrisma.creatorTrendAlert.findMany.mock.calls[0][0].where;
+    expect(alertWhere).toMatchObject({
+      brandId: "community-1",
+      creatorId: "creator-a",
+      dismissedAt: null,
+      brand: { alertsEnabled: true },
     });
     // The check-in query is MEMBER-only, keyed on the leader's community.
     const where = mockPrisma.progressLogEntry.findMany.mock.calls[0][0].where;
@@ -427,6 +442,7 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
     const res = await GET(req(), params("creator-z"));
     expect(res.status).toBe(404);
     expect(mockPrisma.progressLogEntry.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.creatorTrendAlert.findMany).not.toHaveBeenCalled();
     expect(mockRoadmap).not.toHaveBeenCalled();
   });
 });

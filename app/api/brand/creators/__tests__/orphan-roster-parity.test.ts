@@ -42,12 +42,19 @@ const mocks = vi.hoisted(() => ({
     payment: { groupBy: vi.fn(), findMany: vi.fn(), aggregate: vi.fn() },
     portfolio: { findMany: vi.fn() },
     progressLogEntry: { findMany: vi.fn() },
+    // Detail "now" facts (lib/org/creator-now.ts) — not under test here.
+    creatorTrendAlert: { findMany: vi.fn() },
   },
 }));
 
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+// Detail "now" facts read the roadmap; not under test here.
+vi.mock("@/lib/community/roadmap", async (orig) => ({
+  ...(await orig<typeof import("@/lib/community/roadmap")>()),
+  getMemberRoadmapProgressForLeader: vi.fn(async () => null),
+}));
 vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: (v: string | null) => Promise.resolve(v),
 }));
@@ -245,6 +252,7 @@ beforeEach(() => {
   mocks.prisma.user.findMany.mockResolvedValue([]);
   mocks.prisma.portfolio.findMany.mockResolvedValue([]);
   mocks.prisma.progressLogEntry.findMany.mockResolvedValue([]);
+  mocks.prisma.creatorTrendAlert.findMany.mockResolvedValue([]);
   mocks.prisma.payment.groupBy.mockResolvedValue([]);
   mocks.prisma.payment.findMany.mockResolvedValue([]);
   mocks.prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });

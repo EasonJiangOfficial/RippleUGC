@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
     portfolio: { findMany: vi.fn() },
     // "Now" facts (lib/org/creator-now.ts) — not under test here.
     progressLogEntry: { findMany: vi.fn() },
+    creatorTrendAlert: { findMany: vi.fn() },
   },
   getOrCreateBrandCampaign: vi.fn(),
   createId: vi.fn(() => "abcdefghxyz"),
@@ -289,6 +290,7 @@ function seed(posts: readonly LensPost[] = POSTS) {
   mocks.prisma.user.findMany.mockResolvedValue([]);
   mocks.prisma.portfolio.findMany.mockResolvedValue([]);
   mocks.prisma.progressLogEntry.findMany.mockResolvedValue([]);
+  mocks.prisma.creatorTrendAlert.findMany.mockResolvedValue([]);
   mocks.prisma.payment.findMany.mockResolvedValue([]);
   mocks.prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
 

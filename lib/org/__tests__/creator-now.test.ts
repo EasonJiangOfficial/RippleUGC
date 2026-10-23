@@ -5,10 +5,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
+  alerts: vi.fn(),
   roadmap: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { progressLogEntry: { findMany: mocks.findMany } },
+  prisma: {
+    progressLogEntry: { findMany: mocks.findMany },
+    creatorTrendAlert: { findMany: mocks.alerts },
+  },
 }));
 vi.mock("@/lib/community/roadmap", () => ({
   getMemberRoadmapProgressForLeader: (...a: unknown[]) => mocks.roadmap(...a),
@@ -19,6 +23,7 @@ import {
   dayNFromJoinedAt,
   loadCreatorNowFacts,
 } from "@/lib/org/creator-now";
+import { daysSinceJoined } from "@/components/org/CreatorTracker";
 
 const NOW = new Date("2026-10-23T12:00:00.000Z");
 const DAY = 86_400_000;
@@ -27,6 +32,7 @@ const ago = (d: number) => new Date(NOW.getTime() - d * DAY);
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.findMany.mockResolvedValue([]);
+  mocks.alerts.mockResolvedValue([]);
   mocks.roadmap.mockResolvedValue(null);
 });
 
@@ -46,14 +52,23 @@ describe("countVideosInWindow", () => {
   });
 });
 
+// 2026-10-23 ruling: "Day N" uses the roster's days convention (join day = 0),
+// so the identity block and the roster's "days" column print the same figure.
 describe("dayNFromJoinedAt", () => {
-  it("is 1 on the join day, null for a missing or epoch join date", () => {
-    expect(dayNFromJoinedAt(NOW, NOW)).toBe(1);
-    expect(dayNFromJoinedAt(ago(9.5), NOW)).toBe(10);
+  it("is whole days since the join (0 on the join day), null for a missing or epoch join date", () => {
+    expect(dayNFromJoinedAt(NOW, NOW)).toBe(0);
+    expect(dayNFromJoinedAt(ago(9.5), NOW)).toBe(9);
     expect(dayNFromJoinedAt(null, NOW)).toBeNull();
     expect(dayNFromJoinedAt(new Date(0), NOW)).toBeNull();
-    // A future join clamps to Day 1, never negative.
-    expect(dayNFromJoinedAt(new Date(NOW.getTime() + DAY), NOW)).toBe(1);
+    // A future join clamps to 0, never negative.
+    expect(dayNFromJoinedAt(new Date(NOW.getTime() + DAY), NOW)).toBe(0);
+  });
+
+  it("matches the roster's daysSinceJoined for every case", () => {
+    for (const d of [new Date(0), NOW, ago(0.4), ago(1), ago(9.5), ago(400), new Date(NOW.getTime() + DAY)]) {
+      expect(dayNFromJoinedAt(d, NOW)).toBe(daysSinceJoined(d.toISOString(), NOW.getTime()));
+    }
+    expect(dayNFromJoinedAt(null, NOW)).toBe(daysSinceJoined(null, NOW.getTime()));
   });
 });
 
@@ -130,7 +145,7 @@ describe("loadCreatorNowFacts", () => {
       notes: "n",
       phase: { id: "p", label: "Ramp", sortOrder: 0 },
     });
-    expect(f.dayN).toBe(1);
+    expect(f.dayN).toBe(0);
 
     const empty = await loadCreatorNowFacts({
       orgId: "o", creatorId: "c", membership: null, posts: [], now: NOW,
@@ -140,5 +155,40 @@ describe("loadCreatorNowFacts", () => {
     expect(empty.tracker).toEqual({
       light: null, startDate: null, milestone: null, notes: null, phase: null,
     });
+  });
+});
+
+describe("openAlerts", () => {
+  it("reads up to 2 open (undismissed, 14-day window) alerts for THIS creator in THIS org, gated on the Alerts toggle", async () => {
+    mocks.alerts.mockResolvedValue([
+      { id: "a1", title: "Views dropped 40%" },
+      { id: "a2", title: "No posts in 5 days" },
+    ]);
+    const f = await loadCreatorNowFacts({
+      orgId: "org-1", creatorId: "c-1", membership: null, posts: [], now: NOW,
+    });
+    expect(f.openAlerts).toEqual([
+      { id: "a1", title: "Views dropped 40%" },
+      { id: "a2", title: "No posts in 5 days" },
+    ]);
+    const arg = mocks.alerts.mock.calls[0][0];
+    expect(arg.where).toEqual({
+      brandId: "org-1",
+      creatorId: "c-1",
+      dismissedAt: null,
+      lastTriggeredAt: { gte: ago(14) },
+      // Alerts off (Settings -> Features) -> the DB returns nothing.
+      brand: { alertsEnabled: true },
+    });
+    expect(arg.take).toBe(2);
+    expect(arg.orderBy).toEqual([{ lastTriggeredAt: "desc" }, { id: "asc" }]);
+    expect(arg.select).toEqual({ id: true, title: true });
+  });
+
+  it("is an empty list when nothing is open (or Alerts is off)", async () => {
+    const f = await loadCreatorNowFacts({
+      orgId: "o", creatorId: "c", membership: null, posts: [], now: NOW,
+    });
+    expect(f.openAlerts).toEqual([]);
   });
 });

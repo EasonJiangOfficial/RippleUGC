@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
     brandTeamMember: { findMany: vi.fn() },
     // "Now" facts (lib/org/creator-now.ts): MEMBER-authored check-ins.
     progressLogEntry: { findMany: vi.fn() },
+    // "Now" facts: up to 2 open creator trend alerts.
+    creatorTrendAlert: { findMany: vi.fn() },
   },
   roadmap: vi.fn(),
   getServerSession: vi.fn(),
@@ -69,6 +71,7 @@ function seedBaseline() {
   mocks.prisma.user.findMany.mockResolvedValue([]);
   mocks.prisma.portfolio.findMany.mockResolvedValue([]);
   mocks.prisma.progressLogEntry.findMany.mockResolvedValue([]);
+  mocks.prisma.creatorTrendAlert.findMany.mockResolvedValue([]);
   mocks.roadmap.mockResolvedValue(null);
   mocks.prisma.payment.findMany.mockResolvedValue([]);
   mocks.prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
@@ -612,6 +615,10 @@ describe("GET /api/brand/creators/[id] · now facts + needsReauth (parity)", () 
       { creatorId: "creator-A", authorRole: "MEMBER", entryDate: new Date("2026-10-22T00:00:00.000Z"), body: "x" },
     ]);
     mocks.roadmap.mockResolvedValue({ done: 1, total: 4, overdue: 0, steps: [] });
+    mocks.prisma.creatorTrendAlert.findMany.mockResolvedValue([
+      { id: "al-1", title: "Views dropped 40%" },
+      { id: "al-2", title: "No posts in 5 days" },
+    ]);
 
     const res = await GET(req(), params("creator-A"));
     expect(res.status).toBe(200);
@@ -620,10 +627,22 @@ describe("GET /api/brand/creators/[id] · now facts + needsReauth (parity)", () 
     expect(body.now).toEqual({
       status: { id: "st-1", label: "Active", color: "#00aa00" },
       tracker: { light: "GREEN", startDate: null, milestone: null, notes: null, phase: null },
-      dayN: 10,
+      // 2026-10-23 ruling: Day N = the roster's days figure (join day = 0).
+      dayN: 9,
       roadmap: { done: 1, total: 4, overdue: 0 },
       lastCheckIn: "2026-10-22T00:00:00.000Z",
       videosLast7d: 1,
+      openAlerts: [
+        { id: "al-1", title: "Views dropped 40%" },
+        { id: "al-2", title: "No posts in 5 days" },
+      ],
+    });
+    // Keyed on the session BRAND id (not a team member's userId), gated on Alerts.
+    expect(mocks.prisma.creatorTrendAlert.findMany.mock.calls[0][0].where).toMatchObject({
+      brandId: "brand-1",
+      creatorId: "creator-A",
+      dismissedAt: null,
+      brand: { alertsEnabled: true },
     });
     expect(mocks.prisma.progressLogEntry.findMany.mock.calls[0][0].where).toEqual({
       brandId: "brand-1",
@@ -642,6 +661,7 @@ describe("GET /api/brand/creators/[id] · now facts + needsReauth (parity)", () 
     const res = await GET(req(), params("creator-A"));
     expect(res.status).toBe(404);
     expect(mocks.prisma.progressLogEntry.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.creatorTrendAlert.findMany).not.toHaveBeenCalled();
     expect(mocks.roadmap).not.toHaveBeenCalled();
   });
 });
