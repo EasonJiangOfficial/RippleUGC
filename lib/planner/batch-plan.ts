@@ -69,6 +69,8 @@ import {
   type PremiumRailBlockedReason,
   type PremiumRailHiddenReason,
 } from "@/lib/plan/premium-rail";
+// PURE (no imports), safe in the browser bundle this module also ships in.
+import { MONTHLY_EDIT_LIMIT_MESSAGE, paidEditUnits } from "@/lib/editor/ingredients";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // BOUNDS
@@ -922,12 +924,18 @@ export interface BatchEditGate {
   readonly accountStatus: "ACTIVE" | "FROZEN" | null;
   /** The free trial's remaining SUBSIDISED edits, or null when not trial-funded. */
   readonly trialEditsRemaining?: number | null;
+  /**
+   * Included edits left this billing period (2026-10-23), or null when no
+   * monthly limit applies. Only clips OVER it cost credits. Absent = not known
+   * = nothing quoted; `createEditRequest` counts again under the lock.
+   */
+  readonly monthlyEditsRemaining?: number | null;
 }
 
 export type BatchEditBlockedReason =
   | "ACCOUNT_FROZEN"
   | "TRIAL_EDIT_LIMIT"
-  | "INSUFFICIENT_CREDITS"
+  | "MONTHLY_EDIT_LIMIT"
   | "TOO_MANY_EDITS"
   | "NO_REFERENCE_VIDEO";
 
@@ -967,7 +975,12 @@ export type BatchEditOffer =
       readonly perEditCredits: number;
       /** How many clips in this batch are marked for the editors. */
       readonly editCount: number;
-      /** ⛳ THE NUMBER THE CREATOR IS SHOWN. `perEditCredits × editCount`. */
+      /**
+       * ⛳ THE NUMBER THE CREATOR IS SHOWN. `perEditCredits × paid clips`, where
+       * the paid clips are the ones over the month's included edits. 0 when
+       * nothing is over the limit, the limit is unknown or null, or the plan is
+       * not metered.
+       */
       readonly totalCredits: number;
       readonly balanceCredits: number;
       /** `totalCredits - balanceCredits`, floored at 0. */
@@ -1034,19 +1047,19 @@ export function evaluateBatchEditAssign(
     return {
       offered: false,
       reason: "PLAN_NOT_ELIGIBLE",
-      // ⚠️ THIS NAMES CREDITS TO A CREATOR WHO HAS NONE, ON PURPOSE — it is the
-      // one place Q8's "no credit words for LITE" is overridden, by the owner's
-      // 2026-08-15 ruling that the reason must be stated in plain words. It is a
-      // statement about the PRICE OF THE FEATURE, not about a balance: it quotes
-      // no balance, offers no top-up, and points at a plan change instead.
-      detail: `Having editors cut your videos costs ${gate.requiredCredits} credits each, and your plan doesn't include credits. You can still plan and post these videos yourself.`,
+      // Plain words (owner, 2026-08-15), and no credit words (2026-10-23:
+      // editing is included with Pro and Max, not bought with credits).
+      detail: "Editing comes with Pro and Max.",
       upgradeRequired: true,
     };
 
   const count = Math.max(0, Math.trunc(editCount));
   const perEditCredits = gate.requiredCredits;
   const creditMetered = gate.creditMetered;
-  const totalCredits = creditMetered ? perEditCredits * count : 0;
+  // Only the clips over the month's included edits are paid (2026-10-23).
+  const totalCredits = creditMetered
+    ? perEditCredits * paidEditUnits(count, gate.monthlyEditsRemaining)
+    : 0;
   const balanceCredits = creditMetered ? gate.balanceCredits : 0;
   const shortfallCredits = Math.max(0, totalCredits - balanceCredits);
   const trialEditsRemaining = gate.trialEditsRemaining ?? null;
@@ -1093,16 +1106,11 @@ export function evaluateBatchEditAssign(
     };
   }
 
+  // The whole batch is refused here, before any post is minted.
   if (shortfallCredits > 0) {
     return {
       ...base,
-      blocked: {
-        reason: "INSUFFICIENT_CREDITS",
-        detail:
-          `${count} ${count === 1 ? "edit costs" : "edits cost"} ` +
-          `${premiumRailCredits(totalCredits)}. You have ` +
-          `${premiumRailCredits(balanceCredits)}. Top up, or unmark some.`,
-      },
+      blocked: { reason: "MONTHLY_EDIT_LIMIT", detail: MONTHLY_EDIT_LIMIT_MESSAGE },
     };
   }
 
@@ -1164,7 +1172,9 @@ export function batchEditCostNote(offer: BatchEditOffer): string | null {
   if (!offer.offered) return null;
   if (!offer.creditMetered) return null;
   if (offer.editCount === 0) return null;
-  if (offer.blocked?.reason === "INSUFFICIENT_CREDITS") return null;
+  // Included edits cost nothing, so there is no number to quote (2026-10-23).
+  if (offer.totalCredits <= 0) return null;
+  if (offer.blocked?.reason === "MONTHLY_EDIT_LIMIT") return null;
   return (
     `${offer.editCount} ${offer.editCount === 1 ? "clip goes" : "clips go"} to the editors, ` +
     `${premiumRailCredits(offer.totalCredits)} in total, charged when the batch commits.`

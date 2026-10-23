@@ -509,7 +509,12 @@ const RUNBOOK_PATH = fileURLToPath(
 // 200 -> 201 on 2026-10-22: 20261022180000_user_daily_target_reminders (two
 // additive User columns, emailOnDailyTarget + timezone, no backfill). No
 // production read from this branch.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 201;
+// 201 -> 203 on 2026-10-23: 20261023100000_monthly_edit_limits (two nullable
+// SiteSettings INTEGER columns with DEFAULT 7 / 11, the included monthly edits)
+// and 20261023110000_plan_credits_expiry (data only: plan credits expired,
+// owner chose "expire"). Production counts in §1 are from a 2026-10-23
+// read-only read; no _prisma_migrations read from this branch.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 203;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
@@ -517,6 +522,8 @@ const EXPECTED_PENDING: string[] = [
   "20261022100000_boosted_retirement_data",
   "20261022120000_discord_trending_feed_one_per_org",
   "20261022180000_user_daily_target_reminders",
+  "20261023100000_monthly_edit_limits",
+  "20261023110000_plan_credits_expiry",
 ];
 
 function migrationDirs(): string[] {

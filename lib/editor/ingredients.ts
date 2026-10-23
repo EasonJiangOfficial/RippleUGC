@@ -248,12 +248,46 @@ export function admitIngredientUpload(input: {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
+ * ═══ INCLUDED MONTHLY EDITS (owner, 2026-10-23) ════════════════════════════
+ * *"Just offer editing services for Pro and Max. Don't offer any credits."* /
+ * *"I want the credit packs live so people can buy editing if they want"*.
+ *
+ * Pro and Max include an admin-set number of edits per billing period
+ * (`SiteSettings.proMonthlyEditLimit` / `maxMonthlyEditLimit`). Only the
+ * videos OVER that number are paid, from purchased credits. This is the one
+ * sentence every surface shows when the creator has no credits for them.
+ */
+export const MONTHLY_EDIT_LIMIT_MESSAGE =
+  "This month's edits are used. Buy a credit pack for more.";
+
+/**
+ * How many of `videoCount` videos are over the included monthly edits and must
+ * be paid. `null` / `undefined` included edits = no monthly limit applies (an
+ * unlimited plan, an admin, a trial, or a caller that does not know) = 0 paid.
+ *
+ * PURE, so the browser, the routes and `createEditRequest` share one rule.
+ */
+export function paidEditUnits(
+  videoCount: number,
+  includedEditsRemaining: number | null | undefined,
+): number {
+  if (typeof includedEditsRemaining !== "number") return 0;
+  return Math.max(0, Math.trunc(videoCount) - Math.max(0, includedEditsRemaining));
+}
+
+/**
  * Why a request cannot be submitted. ORDERED BY THE ORDER THEY ARE CHECKED,
  * which is load-bearing — see `evaluateEditRequestReadiness`.
  */
 export type EditRequestBlocker =
   | "PLAN_NOT_ELIGIBLE"
   | "TRIAL_EDIT_LIMIT"
+  /** The month's included edits are used and the credits for the rest are short. */
+  | "MONTHLY_EDIT_LIMIT"
+  /**
+   * ⚠️ NO LONGER RAISED (2026-10-23) — `MONTHLY_EDIT_LIMIT` replaced it. Kept in
+   * the union so a surface that still switches on it compiles until it moves.
+   */
   | "INSUFFICIENT_CREDITS"
   | "NO_REFERENCE_VIDEO"
   /** The editor toggle is ON and the tray is empty. See {@link EditRequestReadinessInput.autoEdit}. */
@@ -279,7 +313,17 @@ export interface EditRequestReadinessInput {
    */
   creditMetered: boolean;
   balanceCredits: number;
+  /** Credits ONE paid video costs (`gate.requiredCredits`), NOT the request total. */
   requiredCredits: number;
+  /** Finished videos on this request. Defaults to 1. */
+  videoCount?: number;
+  /**
+   * `gate.monthlyEditsRemaining`: the included edits left this billing period.
+   * Only the videos over it are paid (`paidEditUnits`). `null` = no monthly
+   * limit applies. ABSENT = not known, so no credit blocker here; the server's
+   * own count inside `createEditRequest` is the authority either way.
+   */
+  monthlyEditsRemaining?: number | null;
   /**
    * How many of the FREE TRIAL's subsidised edits this creator has left, or
    * `null` when they are not trial-funded (a paying subscriber, a comped
@@ -405,11 +449,15 @@ export function evaluateEditRequestReadiness(
     blockers.push("TRIAL_EDIT_LIMIT");
   }
 
-  // Q8: only a metered plan is ever compared against a balance.
-  const shortfall = input.creditMetered
-    ? Math.max(0, input.requiredCredits - input.balanceCredits)
+  // Q8: only a metered plan is ever compared against a balance. And only the
+  // videos over the month's included edits cost anything (2026-10-23).
+  const paidUnits = input.creditMetered
+    ? paidEditUnits(input.videoCount ?? 1, input.monthlyEditsRemaining)
     : 0;
-  if (shortfall > 0) blockers.push("INSUFFICIENT_CREDITS");
+  const shortfall = paidUnits > 0
+    ? Math.max(0, paidUnits * input.requiredCredits - input.balanceCredits)
+    : 0;
+  if (shortfall > 0) blockers.push("MONTHLY_EDIT_LIMIT");
 
   if (!input.hasReferenceVideo) blockers.push("NO_REFERENCE_VIDEO");
 

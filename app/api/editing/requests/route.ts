@@ -3,7 +3,9 @@
  *
  *   GET  /api/editing/requests — the gate, the creator's own requests, and the
  *                                postable campaigns, in ONE response.
- *   POST /api/editing/requests — submit one request: charge 4 credits + create it.
+ *   POST /api/editing/requests — submit one request and create it. Edits inside
+ *                                the month's included limit are free; each one
+ *                                over it costs 4 purchased credits (2026-10-23).
  *
  * ⚠️ WHO DRIVES THIS CHANGED ON 2026-08-08, AND THE OLD REASONING IS RECORDED
  * RATHER THAN ERASED. It used to be `app/editing/page.tsx` — a SEPARATE page,
@@ -88,7 +90,9 @@ import {
 } from "@/lib/editor/ingredient-storage";
 import {
   MAX_INGREDIENTS_PER_REQUEST,
+  MONTHLY_EDIT_LIMIT_MESSAGE,
   evaluateEditRequestReadiness,
+  paidEditUnits,
 } from "@/lib/editor/ingredients";
 import { TRIAL_FREE_EDITS } from "@/lib/trial-gate";
 
@@ -255,7 +259,10 @@ async function postHandler(req: NextRequest) {
     planEligible: gate.planEligible,
     creditMetered: gate.creditMetered,
     balanceCredits: gate.balanceCredits,
-    requiredCredits: gate.requiredCredits * parsed.data.videoCount,
+    // Per video. Only the videos over the month's included edits are paid.
+    requiredCredits: gate.requiredCredits,
+    videoCount: parsed.data.videoCount,
+    monthlyEditsRemaining: gate.monthlyEditsRemaining,
     hasReferenceVideo: parsed.data.referenceVideoId.trim().length > 0,
     // The free trial's subsidised-edit budget, so a creator who has spent it is
     // refused HERE — before the HEAD calls, before the transaction — with the
@@ -301,7 +308,7 @@ async function postHandler(req: NextRequest) {
       // not unblock anything. Same status `createEditRequest` returns for it.
       blocker === "PLAN_NOT_ELIGIBLE" || blocker === "TRIAL_EDIT_LIMIT"
         ? 403
-        : blocker === "INSUFFICIENT_CREDITS"
+        : blocker === "MONTHLY_EDIT_LIMIT"
           ? 402
           : 400;
     return NextResponse.json(
@@ -316,9 +323,10 @@ async function postHandler(req: NextRequest) {
         // change fixes it — without this flag the client showed the sentence
         // and no way out.
         ...(blocker === "PLAN_NOT_ELIGIBLE" ? { upgradeRequired: true } : {}),
-        ...(blocker === "INSUFFICIENT_CREDITS"
+        ...(blocker === "MONTHLY_EDIT_LIMIT"
           ? {
-              requiredCredits: gate.requiredCredits * parsed.data.videoCount,
+              requiredCredits:
+                gate.requiredCredits * paidEditUnits(parsed.data.videoCount, gate.monthlyEditsRemaining),
               balanceCredits: gate.balanceCredits,
               shortfallCredits: readiness.shortfallCredits,
             }
@@ -463,14 +471,14 @@ async function recoverOrDiscardSubmission(userId: string, input: z.infer<typeof 
 function blockerMessage(blocker: string): string {
   switch (blocker) {
     case "PLAN_NOT_ELIGIBLE":
-      return "Editing requests are available on the Pro and Max plans.";
+      return "Editing comes with Pro and Max.";
     case "TRIAL_EDIT_LIMIT":
       return (
         `Your free trial includes ${TRIAL_FREE_EDITS} edited videos and you have used ` +
         `all ${TRIAL_FREE_EDITS}. Choose a plan to keep sending videos to the editors.`
       );
-    case "INSUFFICIENT_CREDITS":
-      return "You don't have enough credits to send this request.";
+    case "MONTHLY_EDIT_LIMIT":
+      return MONTHLY_EDIT_LIMIT_MESSAGE;
     case "NO_REFERENCE_VIDEO":
       return "Attach a reference video before sending this request to the editors.";
     case "AUTO_EDIT_WITHOUT_MATERIAL":

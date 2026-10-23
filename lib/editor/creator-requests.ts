@@ -28,6 +28,7 @@ import {
 import { headObject } from "@/lib/storage";
 import { defaultPlannerScheduledAt as defaultScheduledAt, creatorPlannerTimeZone as creatorTimeZone } from "@/lib/planner/default-time";
 import { remainingTrialEdits } from "@/lib/editor/trial-subsidy";
+import { remainingMonthlyEdits } from "@/lib/editor/monthly-edit-budget";
 import { excludeCommunityCampaigns } from "@/lib/campaign-categories";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
@@ -88,6 +89,19 @@ export interface CreatorEditRequestGate {
    * submit between this read and that one.
    */
   trialEditsRemaining: number | null;
+  /**
+   * Included edits left in this billing period (owner, 2026-10-23: editing
+   * comes with Pro and Max, an admin sets the limit), or `null` when no
+   * monthly limit applies: an unlimited setting, a non-metered plan (LITE,
+   * FREE, ADMIN, a full admin) or a trial (its own five-edit cap applies).
+   *
+   * Only videos OVER this number cost `requiredCredits` each, from purchased
+   * credits — so `balanceCredits` and `requiredCredits` stay on the gate.
+   *
+   * ⚠️ ADVISORY, like `trialEditsRemaining`. The authority is the count
+   * `createEditRequest` takes under the creator's advisory lock.
+   */
+  monthlyEditsRemaining: number | null;
 }
 
 /**
@@ -132,12 +146,14 @@ export async function resolveCreatorEditRequestGate(
       // columns down from the route to save the read would put a second copy of
       // the trial rule in every caller.
       trialEditsRemaining: await remainingTrialEdits(userId),
+      monthlyEditsRemaining: null,
     };
   }
 
-  const [balance, trialEditsRemaining] = await Promise.all([
+  const [balance, trialEditsRemaining, user] = await Promise.all([
     getCreditBalance(userId),
     remainingTrialEdits(userId),
+    prisma.user.findUnique({ where: { id: userId }, select: { id: true, createdAt: true, adminRole: true } }),
   ]);
   return {
     plan,
@@ -147,6 +163,12 @@ export async function resolveCreatorEditRequestGate(
     requiredCredits: EDIT_REQUEST_CREDIT_COST,
     accountStatus: balance.status,
     trialEditsRemaining,
+    // A trial is never debited (its five-edit cap is the bound), so the
+    // monthly limit does not apply to it.
+    monthlyEditsRemaining:
+      trialEditsRemaining === null && user
+        ? await remainingMonthlyEdits(prisma, user, plan)
+        : null,
   };
 }
 

@@ -25,6 +25,7 @@ import {
 
 /** 4 credits an edit — the rate-table figure the gate carries. */
 const PER_EDIT = 4;
+const LIMIT_MESSAGE = "This month's edits are used. Buy a credit pack for more.";
 
 function gate(over: Partial<BatchEditGate> = {}): BatchEditGate {
   return {
@@ -34,6 +35,9 @@ function gate(over: Partial<BatchEditGate> = {}): BatchEditGate {
     requiredCredits: PER_EDIT,
     accountStatus: "ACTIVE",
     trialEditsRemaining: null,
+    // 0 included edits left = every clip is over the month's limit and paid
+    // (owner, 2026-10-23). The included-edit cases set it explicitly below.
+    monthlyEditsRemaining: 0,
     ...over,
   };
 }
@@ -59,10 +63,10 @@ describe("⛳ the batch is priced against the BATCH, never against one edit", ()
     const o = offered(
       evaluateBatchEditAssign(gate({ balanceCredits: PER_EDIT }), 10, true),
     );
-    expect(o.blocked?.reason).toBe("INSUFFICIENT_CREDITS");
+    expect(o.blocked?.reason).toBe("MONTHLY_EDIT_LIMIT");
     expect(o.shortfallCredits).toBe(10 * PER_EDIT - PER_EDIT);
-    // The creator is told the REAL total, not the per-item price.
-    expect(o.blocked?.detail).toContain(`${10 * PER_EDIT} credits`);
+    expect(o.totalCredits).toBe(10 * PER_EDIT);
+    expect(o.blocked?.detail).toBe(LIMIT_MESSAGE);
   });
 
   it("an exactly-sufficient balance is not a shortfall", () => {
@@ -153,7 +157,7 @@ describe("the gates that are not about money", () => {
     const o = offered(
       evaluateBatchEditAssign(gate({ balanceCredits: 0 }), 3, false),
     );
-    expect(o.blocked?.reason).toBe("INSUFFICIENT_CREDITS");
+    expect(o.blocked?.reason).toBe("MONTHLY_EDIT_LIMIT");
   });
 });
 
@@ -224,5 +228,51 @@ describe("the results model reports the editor handoff per row", () => {
   it("⛳ a batch that marked nothing reads exactly as it always did", () => {
     const s = summarizeBatch([planned("a"), planned("b")]);
     expect(batchSummaryLine(s)).toBe("All 2 planned.");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// INCLUDED MONTHLY EDITS (owner, 2026-10-23): "Just offer editing services for
+// Pro and Max. Don't offer any credits." Only the clips over the month's
+// included edits cost credits, and an over-limit batch with too few credits is
+// refused WHOLE, before any post is minted.
+describe("included monthly edits price only the clips over the limit", () => {
+  it("a batch inside the limit costs 0, blocks nothing on a 0 balance, and quotes nothing", () => {
+    const o = offered(evaluateBatchEditAssign(gate({ monthlyEditsRemaining: 7, balanceCredits: 0 }), 5, true));
+    expect(o.totalCredits).toBe(0);
+    expect(o.shortfallCredits).toBe(0);
+    expect(o.blocked).toBeNull();
+    expect(batchEditCostNote(o)).toBeNull();
+  });
+
+  it("prices only the paid clips: 5 marked, 2 included left = 3 x 4", () => {
+    const o = offered(evaluateBatchEditAssign(gate({ monthlyEditsRemaining: 2 }), 5, true));
+    expect(o.totalCredits).toBe(3 * PER_EDIT);
+    expect(batchEditCostNote(o)).toContain(`${3 * PER_EDIT} credits`);
+  });
+
+  it("refuses the whole batch when the credits do not cover the paid clips", () => {
+    const o = offered(evaluateBatchEditAssign(gate({ monthlyEditsRemaining: 2, balanceCredits: 8 }), 5, true));
+    expect(o.blocked).toEqual({ reason: "MONTHLY_EDIT_LIMIT", detail: LIMIT_MESSAGE });
+    expect(o.shortfallCredits).toBe(3 * PER_EDIT - 8);
+  });
+
+  it("enough credits for the paid clips is not a shortfall", () => {
+    const o = offered(evaluateBatchEditAssign(gate({ monthlyEditsRemaining: 2, balanceCredits: 12 }), 5, true));
+    expect(o.blocked).toBeNull();
+  });
+
+  it("null (unlimited) and an unknown figure cost 0 and never block", () => {
+    for (const monthlyEditsRemaining of [null, undefined]) {
+      const o = offered(evaluateBatchEditAssign(gate({ monthlyEditsRemaining, balanceCredits: 0 }), 8, true));
+      expect(o.totalCredits).toBe(0);
+      expect(o.blocked).toBeNull();
+      expect(batchEditCostNote(o)).toBeNull();
+    }
+  });
+
+  it("an ineligible plan is told editing comes with Pro and Max, in no credit words", () => {
+    const o = evaluateBatchEditAssign(gate({ planEligible: false }), 3, true);
+    expect(o).toMatchObject({ offered: false, reason: "PLAN_NOT_ELIGIBLE", detail: "Editing comes with Pro and Max.", upgradeRequired: true });
   });
 });

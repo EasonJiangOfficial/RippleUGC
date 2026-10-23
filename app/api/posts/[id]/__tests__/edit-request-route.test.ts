@@ -73,6 +73,17 @@ vi.mock("@/lib/credits", async (importActual) => {
   };
 });
 
+// Included monthly edits (2026-10-23). The count itself is proven on Postgres
+// in lib/editor/__tests__/monthly-edit-budget.db.test.ts; this file proves the
+// route hands the gate's figure to the slideout.
+const monthlyEdits = vi.hoisted(() => ({ remaining: 5 as number | null, calls: [] as unknown[][] }));
+vi.mock("@/lib/editor/monthly-edit-budget", () => ({
+  remainingMonthlyEdits: vi.fn(async (...args: unknown[]) => {
+    monthlyEdits.calls.push(args);
+    return monthlyEdits.remaining;
+  }),
+}));
+
 const mockSession = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/editor/creator-session", () => ({
   requireCreatorWithPlan: () => mockSession(),
@@ -133,6 +144,8 @@ beforeEach(() => {
   db.requestCount = 0;
   db.countWhere = null;
   balance.read = 0;
+  monthlyEdits.remaining = 5;
+  monthlyEdits.calls = [];
   mockSession.mockResolvedValue({ userId: CREATOR, plan: "MAX", error: null });
 });
 
@@ -199,6 +212,37 @@ describe("the payload", () => {
   it("a metered creator's balance IS read (the guard above is not vacuous)", async () => {
     await GET(req(), ctx);
     expect(balance.read).toBe(1);
+  });
+});
+
+describe("the included monthly edits (owner, 2026-10-23)", () => {
+  it("a paying MAX creator's gate carries the edits left this month", async () => {
+    db.creatorUser = { id: CREATOR, createdAt: new Date("2026-01-05T00:00:00Z"), adminRole: null, stripeSubscriptionId: "sub_live_1", trialEndsAt: null };
+    const body = await (await GET(req(), ctx)).json();
+    expect(body.gate.monthlyEditsRemaining).toBe(5);
+    expect(monthlyEdits.calls[0]?.[2]).toBe("MAX");
+  });
+
+  it("null (unlimited) passes through as null", async () => {
+    db.creatorUser = { id: CREATOR, createdAt: new Date("2026-01-05T00:00:00Z"), adminRole: null, stripeSubscriptionId: "sub_live_1", trialEndsAt: null };
+    monthlyEdits.remaining = null;
+    const body = await (await GET(req(), ctx)).json();
+    expect(body.gate.monthlyEditsRemaining).toBeNull();
+  });
+
+  it("a LITE creator has no monthly figure and nothing is counted", async () => {
+    mockSession.mockResolvedValue({ userId: CREATOR, plan: "LITE", error: null });
+    const body = await (await GET(req(), ctx)).json();
+    expect(body.gate.monthlyEditsRemaining).toBeNull();
+    expect(monthlyEdits.calls).toHaveLength(0);
+  });
+
+  it("a TRIALING creator is not under the monthly limit (the trial cap applies)", async () => {
+    db.creatorUser = { stripeSubscriptionId: null, trialEndsAt: new Date(Date.now() + 3 * 86_400_000) };
+    const body = await (await GET(req(), ctx)).json();
+    expect(body.gate.trialEditsRemaining).toBe(5);
+    expect(body.gate.monthlyEditsRemaining).toBeNull();
+    expect(monthlyEdits.calls).toHaveLength(0);
   });
 });
 
