@@ -1,47 +1,81 @@
 /**
- * One YouTube connect binds ONE channel (owner, 2026-10-23: "When I connect to
- * a specific YouTube account, it connects to all of them for the same
- * campaign" / "it shows multiple blocks of YouTube channels connected to the
- * same UGC deal").
+ * One connect binds ONE channel (owner, 2026-10-23: "When I connect to a
+ * specific YouTube account, it connects to all of them for the same campaign"
+ * / "it shows multiple blocks of YouTube channels connected to the same UGC
+ * deal").
  *
  * THE BUG: #1849 limited the per-platform slot block in reconcilePfmAccounts
- * to Facebook, so for every other platform the UNSCOPED connect poll
- * (POST /api/accounts/sync-from-pfm?attach=true&platform=youtube — it has no
- * PFM account ids) adopted EVERY unassigned or soft-disconnected channel of
- * the creator's Post for Me user onto the deal. One block per row is what the
- * deal page renders, so one connect showed every channel.
+ * to Facebook. An UNSCOPED attach reconcile — the deal page's connect poll
+ * (POST /api/accounts/sync-from-pfm?attach=true&platform=youtube), and the
+ * OAuth callback when no PFM account id reaches it — sees every channel of the
+ * creator's Post for Me user, and adopted EVERY free one onto the deal. The
+ * deal page renders one block per row.
  *
- * A deal may still hold several accounts on one platform: a SCOPED reconcile
- * (the OAuth callback naming the exact PFM account) attaches that account even
- * when the deal already has one, and nothing is ever evicted.
+ * The rows live in an in-memory table, so each run sees what the last one
+ * wrote: a callback reconcile followed by the page's poll, exactly as in
+ * production.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+type Row = Record<string, unknown> & { id: string };
+let table: Row[] = [];
 const mockAxiosGet = vi.fn();
-const mockFindUnique = vi.fn();
-const mockFindFirst = vi.fn();
-const mockFindMany = vi.fn().mockResolvedValue([]);
-const mockUpsert = vi.fn();
-const mockUpdate = vi.fn();
-const mockUpdateMany = vi.fn();
+
+function matches(row: Row, where: Record<string, unknown> = {}): boolean {
+  return Object.entries(where).every(([key, cond]) => {
+    if (key === "NOT") return !matches(row, cond as Record<string, unknown>);
+    const value = row[key];
+    if (cond !== null && typeof cond === "object" && !(cond instanceof Date)) {
+      const c = cond as Record<string, unknown>;
+      if ("not" in c) return c.not === null ? value != null : value !== c.not;
+      if ("in" in c) return (c.in as unknown[]).includes(value);
+      if ("notIn" in c) return !(c.notIn as unknown[]).includes(value);
+      return true;
+    }
+    return (value ?? null) === cond;
+  });
+}
+const byKey = (k: { userId: string; platform: string; platformUserId: string }) =>
+  table.find((r) => r.userId === k.userId && r.platform === k.platform && r.platformUserId === k.platformUserId);
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const connectedAccount = {
+  findUnique: vi.fn(async ({ where }: any) => {
+    const r = where.userId_platform_platformUserId ? byKey(where.userId_platform_platformUserId) : table.find((x) => x.id === where.id);
+    return r ? { ...r } : null;
+  }),
+  findFirst: vi.fn(async ({ where, orderBy }: any) => {
+    const hits = table.filter((r) => matches(r, where));
+    if (orderBy?.createdAt === "desc") hits.sort((a, b) => (b.createdAt as Date).getTime() - (a.createdAt as Date).getTime());
+    return hits[0] ? { ...hits[0] } : null;
+  }),
+  findMany: vi.fn(async ({ where }: any) => table.filter((r) => matches(r, where))),
+  upsert: vi.fn(async ({ where, create, update }: any) => {
+    const r = byKey(where.userId_platform_platformUserId);
+    if (r) return { ...Object.assign(r, update) };
+    const row = { id: `row-${create.platformUserId}`, disconnectedAt: null, campaignId: null, createdAt: new Date(), ...create };
+    table.push(row);
+    return { ...row };
+  }),
+  update: vi.fn(async ({ where, data }: any) => ({ ...Object.assign(table.find((x) => x.id === where.id)!, data) })),
+  updateMany: vi.fn(async ({ where, data }: any) => {
+    const hit = table.filter((r) => matches(r, where));
+    hit.forEach((r) => Object.assign(r, data));
+    return { count: hit.length };
+  }),
+};
+/* eslint-enable @typescript-eslint/no-explicit-any */
 
 vi.mock("axios", () => ({
-  default: { get: (...args: unknown[]) => mockAxiosGet(...args) },
+  default: { get: (...a: unknown[]) => mockAxiosGet(...a) },
   isAxiosError: () => false,
 }));
 vi.mock("next/server", () => ({ after: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    connectedAccount: {
-      findUnique: (...args: unknown[]) => mockFindUnique(...args),
-      findFirst: (...args: unknown[]) => mockFindFirst(...args),
-      findMany: (...args: unknown[]) => mockFindMany(...args),
-      upsert: (...args: unknown[]) => mockUpsert(...args),
-      update: (...args: unknown[]) => mockUpdate(...args),
-      updateMany: (...args: unknown[]) => mockUpdateMany(...args),
-    },
-    campaign: { findFirst: vi.fn().mockResolvedValue(null), findMany: vi.fn().mockResolvedValue([]) },
-    platformPost: { findFirst: vi.fn().mockResolvedValue(null) },
+    connectedAccount,
+    campaign: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+    platformPost: { findFirst: vi.fn(async () => null) },
   },
 }));
 vi.mock("@/lib/encrypt", () => ({ encrypt: (v: string) => `encrypted:${v}` }));
@@ -49,94 +83,137 @@ vi.mock("@/lib/queue", () => ({ matchJobId: (u: string) => `match:${u}`, matchQu
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: vi.fn().mockResolvedValue({ allowed: true }) }));
 vi.mock("@/lib/providers/post-for-me", () => ({ postForMeProvider: { syncPosts: vi.fn() } }));
 vi.mock("@/lib/sync/follower-sync", () => ({ syncFollowerCount: vi.fn() }));
+vi.mock("@/lib/accounts/retire-superseded", () => ({
+  retireSupersededAccounts: vi.fn(async () => ({ retiredAccountIds: [], repointedTargetIds: [], duplicateTargetIds: [] })),
+}));
 
 const ORIGINAL_ENV = process.env;
-type Row = { id: string; platform: string; provider: string; campaignId: string | null; disconnectedAt: Date | null };
+const DEAL = "deal-D";
+const LONG_AGO = new Date("2026-06-01T00:00:00Z");
+const slug = { YOUTUBE: "youtube", INSTAGRAM: "instagram", TIKTOK: "tiktok" } as const;
+type P = keyof typeof slug;
 
-/** PFM lists these YouTube channels; `rows` are the local rows by channel id. */
-function seed(channels: string[], rows: Record<string, Row | null>, dealHolder: { id: string } | null) {
+/** A local row for channel `c`. Defaults: orphaned, live, created long ago. */
+function row(c: string, platform: P, over: Partial<Row> = {}): Row {
+  return {
+    id: `row-${c}`,
+    userId: "user-1",
+    platform,
+    platformUserId: c,
+    provider: "POST_FOR_ME",
+    providerAccountId: `sa_${c}`,
+    accessToken: `encrypted:pfm:sa_${c}`,
+    username: c,
+    campaignId: null,
+    disconnectedAt: null,
+    createdAt: LONG_AGO,
+    ...over,
+  };
+}
+
+/** PFM lists these channels (in this order) for the creator. */
+function pfmLists(channels: string[], platform: P = "YOUTUBE") {
   mockAxiosGet.mockResolvedValue({
-    data: { data: channels.map((c) => ({ id: `sa_${c}`, platform: "youtube", username: c, user_id: c, status: "connected" })) },
+    data: { data: channels.map((c) => ({ id: `sa_${c}`, platform: slug[platform], username: c, user_id: c, status: "connected" })) },
   });
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  mockFindUnique.mockImplementation(async (a: any) => rows[a.where.userId_platform_platformUserId.platformUserId] ?? null);
-  mockFindFirst.mockResolvedValue(dealHolder);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  mockUpsert.mockImplementation(async (a: any) => ({
-    id: `${a.where.userId_platform_platformUserId.platformUserId}-row`,
-    platform: "YOUTUBE",
-    username: "c",
-    campaignId: a.update?.campaignId ?? a.create?.campaignId ?? null,
-  }));
-  mockUpdateMany.mockResolvedValue({ count: 0 });
 }
 
-/** Channel ids the reconcile wrote `campaignId: "deal-1"` for. */
-function attached(): string[] {
-  return mockUpsert.mock.calls
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .filter(([a]: any[]) => (a.update?.campaignId ?? a.create?.campaignId) === "deal-1")
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .map(([a]: any[]) => a.where.userId_platform_platformUserId.platformUserId);
-}
-
-const orphan = (id: string): Row => ({ id, platform: "YOUTUBE", provider: "POST_FOR_ME", campaignId: null, disconnectedAt: null });
-
-async function run(providerAccountIds?: string[]) {
+async function reconcile(platform: P = "YOUTUBE", providerAccountIds?: string[]) {
   const { reconcilePfmAccounts } = await import("../pfm-reconcile");
   return reconcilePfmAccounts({
     userId: "user-1",
-    attachCampaignId: "deal-1",
-    connectedPlatform: "YOUTUBE",
+    attachCampaignId: DEAL,
+    connectedPlatform: platform,
     ...(providerAccountIds ? { providerAccountIds } : {}),
   });
 }
 
-describe("reconcilePfmAccounts — one YouTube connect binds one channel", () => {
+/** The callback's reconcile, then the deal page's six polls. */
+async function connectFlow(platform: P = "YOUTUBE") {
+  for (let i = 0; i < 7; i++) await reconcile(platform);
+}
+
+/** Channels on the deal, the way the deal page reads them (live rows). */
+const onDeal = (platform: P = "YOUTUBE") =>
+  table.filter((r) => r.campaignId === DEAL && r.platform === platform && r.disconnectedAt == null).map((r) => r.platformUserId);
+
+describe("reconcilePfmAccounts: one connect binds one channel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    table = [];
     process.env = { ...ORIGINAL_ENV, POST_FOR_ME_API_KEY: "pfm_test" };
   });
   afterEach(() => {
     process.env = ORIGINAL_ENV;
   });
 
-  it("the unscoped connect poll never adopts the creator's other channels once the deal has its channel (the reported bug)", async () => {
-    // The webhook already bound the picked channel; three older channels of
-    // the same PFM user sit unassigned. Production 2026-10-23: 3 such rows.
-    seed(["picked", "old-a", "old-b", "old-c"], {
-      picked: { ...orphan("picked-row"), campaignId: "deal-1" },
-      "old-a": orphan("a-row"),
-      "old-b": orphan("b-row"),
-      "old-c": { ...orphan("c-row"), disconnectedAt: new Date("2026-10-01") },
-    }, { id: "picked-row" });
-    await run();
-    expect(attached()).toEqual([]);
-    // A soft-disconnected loser comes back unassigned, never on a stale deal.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const c = mockUpsert.mock.calls.find(([a]: any[]) => a.where.userId_platform_platformUserId.platformUserId === "old-c")![0];
-    expect(c.update.campaignId).toBeNull();
-    // Nothing is ever evicted from the deal.
-    expect(mockUpdate).not.toHaveBeenCalled();
+  it.each(["YOUTUBE", "INSTAGRAM", "TIKTOK"] as const)(
+    "%s: 3 channels, the creator connects B to deal D, and only B lands on D (the reported bug)",
+    async (platform) => {
+      // A and C were connected before and sit unassigned; B is new. PFM lists
+      // A first, so list order must not decide.
+      table = [row("A", platform), row("C", platform)];
+      pfmLists(["A", "B", "C"], platform);
+      await connectFlow(platform);
+      expect(onDeal(platform)).toEqual(["B"]);
+      expect(table.find((r) => r.platformUserId === "A")!.campaignId).toBeNull();
+      expect(table.find((r) => r.platformUserId === "C")!.campaignId).toBeNull();
+    },
+  );
+
+  it("the webhook minted B's row first but could not bind it (Redis down): still only B", async () => {
+    table = [row("A", "YOUTUBE"), row("B", "YOUTUBE", { createdAt: new Date(Date.now() - 20_000) }), row("C", "YOUTUBE")];
+    pfmLists(["A", "B", "C"]);
+    await connectFlow();
+    expect(onDeal()).toEqual(["B"]);
   });
 
-  it("the unscoped poll fills an EMPTY deal with exactly one channel, never all of them", async () => {
-    seed(["old-a", "old-b", "old-c"], { "old-a": orphan("a-row"), "old-b": orphan("b-row"), "old-c": orphan("c-row") }, null);
-    await run();
-    expect(attached()).toHaveLength(1);
+  it("the webhook already bound B: the poll adds nothing, and a soft-disconnected channel comes back unassigned", async () => {
+    table = [
+      row("A", "YOUTUBE"),
+      row("B", "YOUTUBE", { campaignId: DEAL, createdAt: new Date() }),
+      row("C", "YOUTUBE", { campaignId: DEAL, disconnectedAt: new Date("2026-10-01") }),
+    ];
+    pfmLists(["A", "B", "C"]);
+    await connectFlow();
+    expect(onDeal()).toEqual(["B"]);
+    expect(table.find((r) => r.platformUserId === "C")).toMatchObject({ campaignId: null, disconnectedAt: null });
   });
 
-  it("a brand-new channel (no row yet) attaches on the unscoped poll even when the deal already has a channel — no eviction", async () => {
-    seed(["picked", "old-a"], { picked: null, "old-a": orphan("a-row") }, { id: "existing-row" });
-    await run();
-    expect(attached()).toEqual(["picked"]);
-    expect(mockUpdate).not.toHaveBeenCalled();
+  it("an older channel connected minutes ago and left unassigned is not added by the poll after B lands", async () => {
+    table = [row("A", "YOUTUBE", { createdAt: new Date(Date.now() - 5 * 60_000) })];
+    pfmLists(["A", "B"]);
+    await connectFlow();
+    expect(onDeal()).toEqual(["B"]);
   });
 
-  it("a SCOPED reconcile attaches exactly the named channel, alongside the deal's existing one", async () => {
-    seed(["picked", "old-a"], { picked: orphan("p-row"), "old-a": orphan("a-row") }, { id: "existing-row" });
-    await run(["sa_picked"]);
-    expect(attached()).toEqual(["picked"]);
-    expect(mockUpdate).not.toHaveBeenCalled();
+  it("a deal that already has channel X keeps it, and B joins beside it (#1849): nothing evicted", async () => {
+    table = [row("X", "YOUTUBE", { campaignId: DEAL }), row("A", "YOUTUBE")];
+    pfmLists(["X", "A", "B"]);
+    await connectFlow();
+    expect(onDeal().sort()).toEqual(["B", "X"]);
+    expect(connectedAccount.update).not.toHaveBeenCalled();
+  });
+
+  it("no new channel and several free ones: the poll cannot tell which was picked, so it attaches none", async () => {
+    table = [row("A", "YOUTUBE"), row("B", "YOUTUBE"), row("C", "YOUTUBE")];
+    pfmLists(["A", "B", "C"]);
+    await connectFlow();
+    expect(onDeal()).toEqual([]);
+  });
+
+  it("a reconnect of the creator's only free channel still fills an empty deal", async () => {
+    table = [row("A", "YOUTUBE", { campaignId: "deal-other" }), row("B", "YOUTUBE", { disconnectedAt: new Date("2026-10-01") })];
+    pfmLists(["A", "B"]);
+    await connectFlow();
+    expect(onDeal()).toEqual(["B"]);
+    expect(table.find((r) => r.platformUserId === "A")!.campaignId).toBe("deal-other");
+  });
+
+  it("a SCOPED reconcile (the callback names B) attaches exactly B beside the deal's existing channel", async () => {
+    table = [row("X", "YOUTUBE", { campaignId: DEAL }), row("A", "YOUTUBE"), row("B", "YOUTUBE")];
+    pfmLists(["X", "A", "B"]);
+    await reconcile("YOUTUBE", ["sa_B"]);
+    expect(onDeal().sort()).toEqual(["B", "X"]);
   });
 });
