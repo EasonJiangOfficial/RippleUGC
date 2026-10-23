@@ -77,6 +77,7 @@ import {
 } from "@/lib/planner/reference-video-state";
 import {
   brandGroupKey,
+  compareGroupedPosts,
   deriveSlideoutArgs,
   groupPosts,
   type PlannerCampaign,
@@ -164,6 +165,7 @@ import { PlannerViewMenu } from "@/components/posts/PlannerViewMenu";
 import { derivePostTitle } from "@/lib/planner/post-title";
 import {
   buildOptimisticDraft,
+  isOptimisticDraft,
   makeTempDraftId,
   reconcileOptimisticDraft,
   rollbackOptimisticDraft,
@@ -591,13 +593,14 @@ export function PostPlannerTable({
   const [deviations, setDeviations] = useState<Set<string>>(() => new Set());
   const [showAllSet, setShowAllSet] = useState<Set<string>>(() => new Set());
   /**
-   * Rows added in THIS page session (temp id, then the real id). "Show less"
-   * never hides them — they stay in their group's slice in their real order.
-   * Owner, 2026-10-23: "if I have show less activated and add a new video it
-   * should still show the new video row ... not hide it". Not persisted: on a
-   * reload the group is back to its plain first-N slice.
+   * Rows "Show less" never hides, in their real order: rows added in THIS page
+   * session (temp id, then the real id), and every row that was on screen in a
+   * sliced group when the user dropped a row into it (so a drop never pushes a
+   * shown row out of view). Owner, 2026-10-23: "if I have show less activated
+   * and add a new video it should still show the new video row ... not hide
+   * it". Not persisted: on a reload the group is back to its first-N slice.
    */
-  const [sessionAddedIds, setSessionAddedIds] = useState<ReadonlySet<string>>(
+  const [keepVisibleIds, setKeepVisibleIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
   /** The viewer's global UGC-deal order (lib/planner/deal-order.ts). */
@@ -1103,6 +1106,39 @@ export function PostPlannerTable({
   }, [dateSections]);
 
   /**
+   * Row id → the rows SHOWN around it, top first: its date section (flat) or
+   * its deal group's visible slice (grouped). dnd-kit previews a drop against
+   * this list, so handleDragEnd takes the drop's neighbours from it — not from
+   * the row's (phase, campaign) section, whose rows can sit interleaved with
+   * other deals', other phases' or hidden rows. `sliced`: the group hides rows.
+   */
+  const shownContainerOf = useMemo(() => {
+    const out = new Map<string, { ids: string[]; sliced: boolean }>();
+    const add = (ids: string[], sliced: boolean) => {
+      const container = { ids, sliced };
+      for (const id of ids) out.set(id, container);
+    };
+    if (groupMode === "none") {
+      for (const ids of dndIdsByDateSection.values()) add(ids, false);
+      return out;
+    }
+    for (const section of sections) {
+      for (const brand of section.brandGroups) {
+        const slice = sliceBrandPosts({
+          posts: brand.posts,
+          isShowAll: isShowAll(section.phase, brand.key, showAllSet),
+          keepVisible: keepVisibleIds,
+        });
+        add(
+          slice.visible.filter((p) => !isPlaceholderRow(p.id)).map((p) => p.id),
+          slice.hiddenCount > 0,
+        );
+      }
+    }
+    return out;
+  }, [groupMode, dndIdsByDateSection, sections, showAllSet, keepVisibleIds]);
+
+  /**
    * "Drive fills your plan": campaign ids with an ACTIVE Drive watch folder.
    * Rows in these campaigns get the auto-fill hint on their "Awaiting video"
    * chip (the worker fills their open slots from new Drive uploads).
@@ -1289,7 +1325,7 @@ export function PostPlannerTable({
         const slice = sliceBrandPosts({
           posts: brand.posts,
           isShowAll: isShowAll(section.phase, brand.key, showAllSet),
-          keepVisible: sessionAddedIds,
+          keepVisible: keepVisibleIds,
         });
         for (const post of slice.visible) {
           if (isPlaceholderRow(post.id)) continue;
@@ -1299,7 +1335,7 @@ export function PostPlannerTable({
       out.set(section.phase, ids);
     }
     return out;
-  }, [sections, showAllSet, sessionAddedIds]);
+  }, [sections, showAllSet, keepVisibleIds]);
 
   /**
    * Per-section ordered id list keyed by `${phase}|${campaignId}`.
@@ -1316,7 +1352,7 @@ export function PostPlannerTable({
         const slice = sliceBrandPosts({
           posts: brand.posts,
           isShowAll: isShowAll(section.phase, brand.key, showAllSet),
-          keepVisible: sessionAddedIds,
+          keepVisible: keepVisibleIds,
         });
         for (const post of slice.visible) {
           if (isPlaceholderRow(post.id)) continue;
@@ -1331,7 +1367,7 @@ export function PostPlannerTable({
       }
     }
     return out;
-  }, [sections, sectionKey, showAllSet, sessionAddedIds]);
+  }, [sections, sectionKey, showAllSet, keepVisibleIds]);
 
   /**
    * Lookup: postId → its current phase + adjacent siblings. Used by
@@ -1556,13 +1592,38 @@ export function PostPlannerTable({
    * Persistence stays per-section because that is the endpoint's shape; a
    * globally descending run is still descending inside every section, so each
    * call remains valid and its same-section invariant holds.
+   *
+   * GROUPED (`group` set): the same, scoped to ONE deal group in one phase. A
+   * deal group is keyed by brand, so two UGC deals of one brand share it and
+   * their rows interleave; a per-campaign `(n-i)*STEP` stamp would hand both
+   * the same ranks and re-scramble the group. The run covers every live row of
+   * each (phase, campaign) in the group, hidden ones included, so no batch is
+   * partial. `postsRef` is read HERE, after the drop's PATCH, so a row that
+   * arrived or left during that PATCH is in (or out of) the batch.
    */
-  const rebalanceFlatGlobally = useCallback(
-    async (draggedId: string, overId: string, placeAfter = false): Promise<void> => {
+  const rebalanceDropGlobally = useCallback(
+    async (
+      draggedId: string,
+      overId: string,
+      placeAfter: boolean,
+      group: { phase: CreativePhase; brandKey: string } | null,
+    ): Promise<void> => {
+      const brandKeyOf = (campaignId: string | null | undefined) =>
+        brandGroupKey(
+          (campaignId
+            ? campaigns.find((c) => c.id === campaignId)
+            : null) as PlannerCampaign | null | undefined,
+        );
       // Same row filter as `sectionRowsFor`, so each per-section batch covers
       // exactly the rows the server expects (the endpoint 409s a partial one).
       const live = postsRef.current
         .filter((p) => !isPlaceholderRow(p.id) && typeof p.sortOrder === "number")
+        .filter(
+          (p) =>
+            !group ||
+            (coerceCreativePhase(p.creativePhase) === group.phase &&
+              brandKeyOf(p.campaignId) === group.brandKey),
+        )
         .map((p) => ({
           id: p.id,
           phase: coerceCreativePhase(p.creativePhase),
@@ -1575,6 +1636,7 @@ export function PostPlannerTable({
         draggedId,
         overId,
         placeAfter,
+        group ? (rows) => [...rows].sort(compareGroupedPosts) : undefined,
       );
       if (byId.size === 0) return;
 
@@ -1616,7 +1678,7 @@ export function PostPlannerTable({
         fetchSeq.current += 1;
       }
     },
-    [updatePosts, toast, fetchData],
+    [updatePosts, toast, fetchData, campaigns],
   );
 
   /**
@@ -1770,6 +1832,10 @@ export function PostPlannerTable({
       // Placeholders aren't draggable, but belt-and-braces — never let
       // a synthetic id reach the PATCH endpoint.
       if (isPlaceholderRow(draggedId)) return;
+      // An "Add video" row whose POST is still in flight has no server id yet:
+      // a PATCH to /api/posts/temp:… can only fail, and the reconcile would
+      // overwrite the drop anyway. It (and a drop onto it) waits for its id.
+      if (isOptimisticDraft(draggedId) || isOptimisticDraft(overId)) return;
 
       const fromPhase = coerceCreativePhase(dragged.creativePhase);
       const fromCampaign = dragged.campaignId ?? null;
@@ -1894,23 +1960,36 @@ export function PostPlannerTable({
         return;
       }
 
-      // Same campaign — compute neighbours from the (overPhase,
-      // overCampaign) section, excluding the dragged row.
+      // Same campaign — compute neighbours from the rows the user SAW around
+      // the drop: dnd-kit previewed the drop against the over row's shown
+      // list (its date section, or its deal group's visible slice), and that
+      // list can interleave other deals', other phases' or hidden rows between
+      // two rows of this (phase, campaign) section. Neighbours from the section
+      // alone landed the row past them, not where the preview showed it.
       //
-      // Codex pass-3: derive `sectionIds` from `postsRef.current` (the
-      // always-live ref) rather than the memoised `dndIdsBySection`. The
-      // memo can be one render behind an in-flight PATCH (e.g. a previous
-      // phase change), and a stale id list makes `overIndex < 0` and
-      // silently aborts the drop with no toast. The memo is still fine
-      // for SortableContext registration; only neighbour math needs the
-      // live snapshot.
-      const liveSectionRows = sectionRowsFor(overPhase, overCampaign);
-      const sectionIds = liveSectionRows.map((r) => r.id);
-      if (!sectionIds.includes(overId)) {
-        // Race: the overId is no longer in the live section (e.g. it
-        // moved during the drag, or sortOrder=0 made sectionRowsFor
-        // drop it). `dropPlacement` falls back to the section tail so the
-        // drop still lands somewhere visible — silently aborting would
+      // Codex pass-3: ranks are read from `postsRef.current` (the always-live
+      // ref), and a shown id that is no longer live and ranked is dropped, so
+      // a list one render behind an in-flight PATCH cannot abort the drop.
+      const shown = shownContainerOf.get(overId);
+      // Flat: a row's date section follows its date, so a drop onto a row in
+      // ANOTHER date section cannot move it there (dnd-kit shows no preview
+      // across sections either). Refuse it, as a cross-phase flat drop is.
+      if (groupModeRef.current === "none" && shown && !shown.ids.includes(draggedId)) {
+        toast.info("Change the date to move it to another section.");
+        return;
+      }
+      const liveById = new Map(postsRef.current.map((p) => [p.id, p]));
+      const rankOf = (id: string | null): SortOrderRow | null => {
+        const rank = id ? liveById.get(id)?.sortOrder : undefined;
+        return id && typeof rank === "number" ? { id, sortOrder: rank } : null;
+      };
+      const shownIds = (
+        shown?.ids ?? sectionRowsFor(overPhase, overCampaign).map((r) => r.id)
+      ).filter((id) => id === draggedId || rankOf(id) !== null);
+      if (!shownIds.includes(overId)) {
+        // Race: the overId is no longer live (e.g. it moved during the drag,
+        // or sortOrder=0 dropped it). `dropPlacement` falls back to the tail
+        // so the drop still lands somewhere visible — silently aborting would
         // strand the user with a snapped-back row and no feedback.
         // eslint-disable-next-line no-console
         console.warn(
@@ -1923,29 +2002,19 @@ export function PostPlannerTable({
       // The row lands where dnd-kit SHOWED it: after `overId` on a drag down,
       // before it on a drag up. (This always inserted before, so a drag down
       // by one row was a no-op and longer drags down landed one row short.)
-      const { prevId, nextId, intent, after } = dropPlacement(
-        sectionIds,
-        draggedId,
-        overId,
+      const { prevId, nextId, after } = dropPlacement(shownIds, draggedId, overId);
+      const { sortOrder, needsRebalance } = computeSortOrder(
+        rankOf(prevId),
+        rankOf(nextId),
       );
-      const prevRow = prevId
-        ? (() => {
-            const p = findPostById(prevId);
-            return p && typeof p.sortOrder === "number"
-              ? { id: p.id, sortOrder: p.sortOrder }
-              : null;
-          })()
-        : null;
-      const nextRow = nextId
-        ? (() => {
-            const p = findPostById(nextId);
-            return p && typeof p.sortOrder === "number"
-              ? { id: p.id, sortOrder: p.sortOrder }
-              : null;
-          })()
-        : null;
 
-      const { sortOrder, needsRebalance } = computeSortOrder(prevRow, nextRow);
+      // "Show less": the group's shown rows stay shown. The drop lands among
+      // them, so it must not push one of them (or the dragged row) past the
+      // first-N cut. A hidden row can still come into view if the drop moved
+      // a row out of the first N.
+      if (shown?.sliced) {
+        setKeepVisibleIds((prev) => new Set([...prev, ...shown.ids, draggedId]));
+      }
 
       updatePosts((prev) =>
         prev.map((p) =>
@@ -1970,23 +2039,28 @@ export function PostPlannerTable({
       }
 
       if (needsRebalance) {
-        // FLAT view: a per-section re-stamp would hand this section the same
-        // `(n-i)*STEP` ranks every other section already has, and the globally
-        // sorted list would tie and interleave — undoing the drop the user just
-        // made. Re-derive across the whole list instead.
-        if (groupModeRef.current === "none") {
-          await rebalanceFlatGlobally(draggedId, overId, after);
-          return;
-        }
-        // Codex pass-2 P1.A: when computeSortOrder returns a duplicate
-        // (gap≤1 or MIN/MAX clamp), sorting the rebalance snapshot by
-        // sortOrder becomes ambiguous and stable sort can preserve the
-        // OLD (pre-drop) order — the rebalance then re-codes the wrong
-        // sequence. Use the INTENT order `dropPlacement` already built.
-        await rebalanceSection(
-          overPhase,
-          fromCampaign,
-          intent.map((id) => ({ id, sortOrder: id === draggedId ? sortOrder : 0 })),
+        // Never a per-section re-stamp here. FLAT view: it would hand this
+        // section the same `(n-i)*STEP` ranks every other section already has,
+        // and the globally sorted list would tie and interleave — undoing the
+        // drop. GROUPED: a deal group can hold two campaigns of one brand, with
+        // the same collision. Re-derive one descending run over what the view
+        // compares: the whole list (flat) or the whole deal group (grouped).
+        // The run is built in INTENT order (Codex pass-2 P1.A), from the live
+        // rows read after the PATCH above.
+        await rebalanceDropGlobally(
+          draggedId,
+          overId,
+          after,
+          groupModeRef.current === "none"
+            ? null
+            : {
+                phase: overPhase,
+                brandKey: brandGroupKey(
+                  (fromCampaign
+                    ? campaigns.find((c) => c.id === fromCampaign)
+                    : null) as PlannerCampaign | null | undefined,
+                ),
+              },
         );
       }
     },
@@ -1996,7 +2070,9 @@ export function PostPlannerTable({
       sectionRowsFor,
       patchSortOrder,
       rebalanceSection,
-      rebalanceFlatGlobally,
+      rebalanceDropGlobally,
+      shownContainerOf,
+      campaigns,
       fetchData,
       toast,
       updatePosts,
@@ -2354,9 +2430,9 @@ export function PostPlannerTable({
       //    the placeholder row instead of dropping it (codex-review-1).
       pendingDraftRef.current.add(tempId);
       setPosts((prev) => [...prev, placeholder as ApiPost]);
-      setSessionAddedIds((prev) => new Set(prev).add(tempId));
+      setKeepVisibleIds((prev) => new Set(prev).add(tempId));
       const forgetTemp = () =>
-        setSessionAddedIds((prev) => {
+        setKeepVisibleIds((prev) => {
           const next = new Set(prev);
           next.delete(tempId);
           return next;
@@ -2432,7 +2508,7 @@ export function PostPlannerTable({
         // No longer pending — the row now has a real id and won't be
         // touched by the polling preservation pass.
         pendingDraftRef.current.delete(tempId);
-        setSessionAddedIds((prev) => {
+        setKeepVisibleIds((prev) => {
           const next = new Set(prev);
           next.delete(tempId);
           next.add(realPost.id);
@@ -3030,7 +3106,7 @@ export function PostPlannerTable({
                     campaignBrandIdFor={campaignBrandIdFor}
                     campaignFor={campaignFor}
                     isShowAll={isShowAll(phaseGroup.phase, brand.key, showAllSet)}
-                    keepVisible={sessionAddedIds}
+                    keepVisible={keepVisibleIds}
                     onToggleShowAll={() =>
                       handleToggleShowAll(phaseGroup.phase, brand.key)
                     }

@@ -14,7 +14,9 @@
  *   - rebalanceSortOrders produces strictly ascending DESC-sort order.
  */
 import { describe, it, expect } from "vitest";
+import { compareGroupedPosts } from "@/lib/planner/grouping";
 import {
+  buildFlatDropRebalancePlan,
   computeSortOrder,
   dropPlacement,
   rebalanceSortOrders,
@@ -307,5 +309,36 @@ describe("dropPlacement — the row lands where dnd-kit showed it", () => {
       prevId: "d",
       nextId: null,
     });
+  });
+});
+
+describe("buildFlatDropRebalancePlan — agrees with dropPlacement", () => {
+  const row = (id: string, sortOrder: number, scheduledAt: string) => ({
+    id,
+    phase: "NOT_STARTED" as const,
+    campaignId: "c-1",
+    scheduledAt,
+    sortOrder,
+  });
+  const order = (byId: Map<string, number>) =>
+    [...byId.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+
+  it("an overId that raced out lands at the TAIL, like dropPlacement (was the top)", () => {
+    const live = [row("a", 3, "2026-01-01"), row("b", 2, "2026-01-01"), row("c", 1, "2026-01-01")];
+    const { byId } = buildFlatDropRebalancePlan(live, "a", "gone");
+    expect(order(byId)).toEqual(["b", "c", "a"]);
+    expect(order(byId)).toEqual(dropPlacement(["a", "b", "c"], "a", "gone").intent);
+  });
+
+  it("re-codes the order the view shows: a deal group's order when given", () => {
+    // a and b tie on rank; the deal group shows the LATER date first (b, a),
+    // the flat list the earlier (a, b).
+    const live = [row("a", 5, "2026-01-01"), row("b", 5, "2026-01-02"), row("c", 1, "2026-01-03")];
+    const grouped = buildFlatDropRebalancePlan(live, "c", "a", false, (rows) =>
+      [...rows].sort(compareGroupedPosts),
+    );
+    expect(order(grouped.byId)).toEqual(["b", "c", "a"]);
+    const flat = buildFlatDropRebalancePlan(live, "c", "a");
+    expect(order(flat.byId)).toEqual(["c", "a", "b"]);
   });
 });

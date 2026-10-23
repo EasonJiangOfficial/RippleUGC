@@ -43,9 +43,8 @@ vi.mock("framer-motion", () => {
     motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
   };
 });
-vi.mock("@/lib/toast-context", () => ({
-  useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }),
-}));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
+vi.mock("@/lib/toast-context", () => ({ useToast: () => toast }));
 vi.mock("@/components/posts/VideoThumbnail", () => ({ VideoThumbnail: () => null }));
 vi.mock("@/components/posts/ReferenceVideoCell", () => ({ ReferenceVideoCell: () => null }));
 
@@ -62,9 +61,18 @@ if (typeof window.PointerEvent === "undefined") {
   (window as unknown as { PointerEvent: unknown }).PointerEvent = PointerEventPolyfill;
 }
 
-const CAMPAIGNS = [
-  { id: "c-teamily", name: "Teamily", color: "#3366ff", brandId: null, brand: null, dailyVideos: 0, driveWatchFolder: null },
-];
+type TestCampaign = { id: string; name: string; brandId: string | null; brand: { brandName: string } | null };
+const campaign = (id: string, name: string, brandId: string | null = null): TestCampaign & Record<string, unknown> => ({
+  id,
+  name,
+  color: "#3366ff",
+  brandId,
+  brand: brandId ? { brandName: name } : null,
+  dailyVideos: 0,
+  driveWatchFolder: null,
+});
+const TEAMILY = [campaign("c-teamily", "Teamily")];
+let CAMPAIGNS: ReturnType<typeof campaign>[] = TEAMILY;
 
 function at(days: number, hour: number): string {
   const now = new Date();
@@ -74,6 +82,26 @@ function at(days: number, hour: number): string {
 type StorePost = Record<string, unknown> & { id: string; sortOrder: number; description: string };
 let store: StorePost[] = [];
 const patches: Array<{ id: string; body: Record<string, unknown> }> = [];
+
+/** One store row; `label` is the row's description, e.g. "row-11". */
+function row(id: string, label: string, sortOrder: number, extra: Record<string, unknown> = {}): StorePost {
+  return {
+    id,
+    status: "SCHEDULED",
+    creativePhase: "NOT_STARTED",
+    description: label,
+    scheduledAt: at(1, 9),
+    campaignId: "c-teamily",
+    video: null,
+    targets: [],
+    referenceVideoType: null,
+    referenceVideoId: null,
+    referenceVideoSnapshot: null,
+    sortOrder,
+    filledFromDriveAt: null,
+    ...extra,
+  };
+}
 
 /** n Teamily rows, all Not started, all in the "Up next" window, row-01 on top. */
 function seed(n: number, opts: { chronological?: boolean } = {}) {
@@ -97,6 +125,8 @@ function seed(n: number, opts: { chronological?: boolean } = {}) {
 
 let draftSeq = 0;
 let draftGate: Promise<void> | null = null;
+let patchGate: Promise<void> | null = null;
+const rebalances: Array<{ phase: string; campaignId: string | null; ids: string[] }> = [];
 function stubFetch() {
   global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -105,6 +135,15 @@ function stubFetch() {
     if (url.includes("/api/posts/ensure-daily")) return { ok: true, json: async () => ({ created: 0 }) } as Response;
     if (url.includes("/api/campaigns")) return { ok: true, json: async () => CAMPAIGNS } as Response;
     if (url.includes("/api/posts/rebalance-sort-order")) {
+      const ids = (body.sortOrders as Array<{ id: string }>).map((r) => r.id);
+      rebalances.push({ phase: body.phase, campaignId: body.campaignId, ids });
+      // The real endpoint 409s a batch that does not cover its whole section.
+      const section = store
+        .filter((p) => p.creativePhase === body.phase && (p.campaignId ?? null) === (body.campaignId ?? null))
+        .map((p) => p.id);
+      if (section.length !== ids.length || section.some((id) => !ids.includes(id))) {
+        return { ok: false, status: 409, json: async () => ({}) } as Response;
+      }
       for (const r of body.sortOrders as Array<{ id: string; sortOrder: number }>) {
         const p = store.find((s) => s.id === r.id);
         if (p) p.sortOrder = r.sortOrder;
@@ -130,6 +169,7 @@ function stubFetch() {
     const m = url.match(/\/api\/posts\/([^/?]+)$/);
     if (m && method === "PATCH") {
       patches.push({ id: m[1], body });
+      if (patchGate) await patchGate;
       const p = store.find((s) => s.id === m[1]);
       if (p) Object.assign(p, body);
       return { ok: true, json: async () => ({ ...p }) } as Response;
@@ -209,6 +249,12 @@ async function dragRow(fromIndex: number, toY: number) {
   await act(async () => {
     fireEvent.pointerUp(document, { clientX: 500, clientY: toY, isPrimary: true });
   });
+  // dnd-kit swallows every document click for 50ms after a drag (its
+  // click-suppression listener is removed on a setTimeout). Let it go, or the
+  // next click (an Add video, or the next test's) silently does nothing.
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 60));
+  });
 }
 
 const shownOrder = () =>
@@ -231,8 +277,11 @@ async function reload(utils: ReturnType<typeof render>, rows: number) {
 beforeEach(() => {
   vi.clearAllMocks();
   patches.length = 0;
+  rebalances.length = 0;
   draftSeq = 0;
   draftGate = null;
+  patchGate = null;
+  CAMPAIGNS = TEAMILY;
   window.localStorage.clear();
   stubFetch();
 });
@@ -290,14 +339,14 @@ describe("phase grouping — drag a row inside its deal group", () => {
     seed(10);
     const utils = await renderBoard(10);
     installLayout();
-    // Section spans 40..654, centre 347: between row 4 (centre 322) and row 5
-    // (centre 372). The pointer sits on the section centre.
-    await dragRow(0, 347);
+    // Section spans 40..654, centre 347, between row-05 (centre 322) and
+    // row-06 (centre 372). The ghost centre sits at 340: nearer the SECTION
+    // centre (7px) than any row, and of the rows nearest row-05 (18px). The
+    // section yields to that row, and dnd-kit shows row-01 after it.
+    await dragRow(0, 340);
     await waitFor(() => expect(patches.find((p) => p.id === "p-01")).toBeTruthy());
-    const order = shownOrder();
-    expect(order.indexOf("row-01")).toBeGreaterThanOrEqual(3);
-    expect(order.indexOf("row-01")).toBeLessThanOrEqual(5);
-    const landed = [...order];
+    const landed = ["row-02", "row-03", "row-04", "row-05", "row-01", "row-06", "row-07", "row-08", "row-09", "row-10"];
+    await waitFor(() => expect(shownOrder()).toEqual(landed));
     await reload(utils, 10);
     expect(shownOrder()).toEqual(landed);
   });
@@ -377,5 +426,321 @@ describe("Show less never hides a row just added", () => {
     await waitFor(() => expect(shownOrder()).toContain("fresh-2"));
     expect(screen.getAllByTestId("planner-row")).toHaveLength(ROW_LIMIT_PER_BRAND + 2);
     expect(within(group()).getByRole("button", { name: `Show all (${total + 2})` })).toBeTruthy();
+  });
+});
+
+/** Store rows from [label, campaignId, sortOrder] triples, ids = labels. */
+function seedRows(rows: Array<[string, string, number, Record<string, unknown>?]>) {
+  store = rows.map(([label, campaignId, sortOrder, extra]) =>
+    row(label, label, sortOrder, { campaignId, ...(extra ?? {}) }),
+  );
+}
+const indexOf = (label: string) => shownOrder().indexOf(label);
+
+describe("the drop lands where dnd-kit showed it when other rows sit between", () => {
+  it("[flat] drag DOWN past another deal's rows: lands right after the row it was dropped on", async () => {
+    window.localStorage.setItem("planner:groupMode", "none");
+    window.localStorage.setItem("planner:sortMode", "custom");
+    CAMPAIGNS = [campaign("c-x", "Deal X"), campaign("c-y", "Deal Y")];
+    // A1 B1 A2 B2 B3 A3 — deal X = row-1x, deal Y = row-2x.
+    seedRows([
+      ["row-11", "c-x", 60_000],
+      ["row-21", "c-y", 50_000],
+      ["row-12", "c-x", 40_000],
+      ["row-22", "c-y", 30_000],
+      ["row-23", "c-y", 20_000],
+      ["row-13", "c-x", 10_000],
+    ]);
+    const utils = await renderBoard(6);
+    installLayout();
+    await dragRow(0, rowCenterY(2));
+    const shown = ["row-21", "row-12", "row-11", "row-22", "row-23", "row-13"];
+    await waitFor(() => expect(shownOrder()).toEqual(shown));
+    await reload(utils, 6);
+    expect(shownOrder()).toEqual(shown);
+  });
+
+  it("[flat] drag UP past another deal's rows: lands right before the row it was dropped on", async () => {
+    window.localStorage.setItem("planner:groupMode", "none");
+    window.localStorage.setItem("planner:sortMode", "custom");
+    CAMPAIGNS = [campaign("c-x", "Deal X"), campaign("c-y", "Deal Y")];
+    seedRows([
+      ["row-11", "c-x", 90_000],
+      ["row-21", "c-y", 70_000],
+      ["row-22", "c-y", 60_000],
+      ["row-12", "c-x", 40_000],
+      ["row-13", "c-x", 10_000],
+    ]);
+    await renderBoard(5);
+    installLayout();
+    await dragRow(4, rowCenterY(3));
+    await waitFor(() =>
+      expect(shownOrder()).toEqual(["row-11", "row-21", "row-22", "row-13", "row-12"]),
+    );
+  });
+
+  it("[grouped] two deals of one brand share a group: the drop lands where shown", async () => {
+    window.localStorage.setItem("planner:groupMode", "phase");
+    window.localStorage.setItem("planner:sortMode", "custom");
+    CAMPAIGNS = [campaign("c-x", "Teamily", "b-teamily"), campaign("c-y", "Teamily", "b-teamily")];
+    // X1 Y1 X2 Y2 X3 in one "Teamily" group.
+    seedRows([
+      ["row-11", "c-x", 50_000],
+      ["row-21", "c-y", 40_000],
+      ["row-12", "c-x", 30_000],
+      ["row-22", "c-y", 25_000],
+      ["row-13", "c-x", 10_000],
+    ]);
+    const utils = await renderBoard(5);
+    installLayout();
+    await dragRow(0, rowCenterY(2));
+    const shown = ["row-21", "row-12", "row-11", "row-22", "row-13"];
+    await waitFor(() => expect(shownOrder()).toEqual(shown));
+    await reload(utils, 5);
+    expect(shownOrder()).toEqual(shown);
+  });
+
+  it("[grouped] a tight-gap rebalance covers the whole deal group and keeps the drop", async () => {
+    window.localStorage.setItem("planner:groupMode", "phase");
+    window.localStorage.setItem("planner:sortMode", "custom");
+    CAMPAIGNS = [campaign("c-x", "Teamily", "b-teamily"), campaign("c-y", "Teamily", "b-teamily")];
+    // Ranks 1 apart: any drop needs a rebalance.
+    seedRows([
+      ["row-11", "c-x", 5],
+      ["row-21", "c-y", 4],
+      ["row-12", "c-x", 3],
+      ["row-22", "c-y", 2],
+      ["row-13", "c-x", 1],
+    ]);
+    const utils = await renderBoard(5);
+    installLayout();
+    await dragRow(0, rowCenterY(2));
+    const shown = ["row-21", "row-12", "row-11", "row-22", "row-13"];
+    await waitFor(() => expect(rebalances.length).toBeGreaterThan(0));
+    await waitFor(() => expect(shownOrder()).toEqual(shown));
+    expect(toast.info).not.toHaveBeenCalledWith("Synced with latest order");
+    await reload(utils, 5);
+    expect(shownOrder()).toEqual(shown);
+  });
+
+  it("[grouped] a row added while the drop's PATCH is in flight is in the rebalance batch (no 409)", async () => {
+    window.localStorage.setItem("planner:groupMode", "phase");
+    window.localStorage.setItem("planner:sortMode", "custom");
+    seedRows([
+      ["row-01", "c-teamily", 3],
+      ["row-02", "c-teamily", 2],
+      ["row-03", "c-teamily", 1],
+    ]);
+    await renderBoard(3);
+    // A video is being added to the same group (its POST hangs)…
+    let releaseDraft!: () => void;
+    draftGate = new Promise((r) => (releaseDraft = r));
+    fireEvent.click(
+      within(document.querySelector('[data-deal-key="c-teamily"]') as HTMLElement).getByTestId(
+        "add-post-footer-NOT_STARTED-c-teamily",
+      ),
+    );
+    await waitFor(() => expect(screen.getAllByTestId("planner-row")).toHaveLength(4));
+    installLayout();
+    let release!: () => void;
+    patchGate = new Promise((r) => (release = r));
+    await dragRow(0, rowCenterY(1));
+    await waitFor(() => expect(patches.find((p) => p.id === "row-01")).toBeTruthy());
+    // …and lands while the drop's PATCH hangs.
+    await act(async () => releaseDraft());
+    await waitFor(() => expect(shownOrder()).toContain("fresh-1"));
+    await act(async () => release());
+    await waitFor(() => expect(rebalances.length).toBeGreaterThan(0));
+    expect(rebalances[rebalances.length - 1].ids).toContain("new-1");
+    expect(toast.info).not.toHaveBeenCalledWith("Synced with latest order");
+    const order = shownOrder();
+    expect(order.indexOf("row-02")).toBeLessThan(order.indexOf("row-01"));
+    expect(order.indexOf("row-01")).toBeLessThan(order.indexOf("row-03"));
+  });
+
+  it("[flat] a drop onto a row in ANOTHER date section is refused, not moved to a random slot", async () => {
+    window.localStorage.setItem("planner:groupMode", "none");
+    window.localStorage.setItem("planner:sortMode", "custom");
+    seedRows([
+      ["row-01", "c-teamily", 90_000, { scheduledAt: at(1, 9) }],
+      ["row-03", "c-teamily", 30_000, { scheduledAt: at(1, 10) }],
+      ["row-02", "c-teamily", 50_000, { scheduledAt: at(4, 10) }],
+    ]);
+    await renderBoard(3);
+    installLayout();
+    expect(shownOrder()).toEqual(["row-01", "row-03", "row-02"]);
+    await dragRow(0, rowCenterY(2));
+    await waitFor(() =>
+      expect(toast.info).toHaveBeenCalledWith("Change the date to move it to another section."),
+    );
+    expect(patches).toHaveLength(0);
+    expect(shownOrder()).toEqual(["row-01", "row-03", "row-02"]);
+  });
+});
+
+describe("cross-section rules and keyboard sorting", () => {
+  it("[grouped] a drop over another phase's expanded section re-phases the row next to the row it lands on", async () => {
+    window.localStorage.setItem("planner:groupMode", "phase");
+    window.localStorage.setItem("planner:sortMode", "custom");
+    seedRows([
+      ["row-01", "c-teamily", 30_000],
+      ["row-02", "c-teamily", 20_000],
+      ["row-03", "c-teamily", 10_000],
+      ["row-11", "c-teamily", 40_000, { creativePhase: "FILMING" }],
+      ["row-12", "c-teamily", 30_000, { creativePhase: "FILMING" }],
+      ["row-13", "c-teamily", 20_000, { creativePhase: "FILMING" }],
+      ["row-14", "c-teamily", 10_000, { creativePhase: "FILMING" }],
+    ]);
+    await renderBoard(7);
+    installLayout();
+    expect(indexOf("row-11")).toBe(3);
+    // Filming spans 190..504, centre 347. The ghost centre at 340 is nearest
+    // that section, which yields to its nearest row: row-12 (centre 322).
+    await dragRow(0, 340);
+    await waitFor(() => expect(patches.find((p) => p.id === "row-01")).toBeTruthy());
+    expect(patches.find((p) => p.id === "row-01")!.body.creativePhase).toBe("FILMING");
+    await waitFor(() =>
+      expect(shownOrder()).toEqual(["row-02", "row-03", "row-11", "row-01", "row-12", "row-13", "row-14"]),
+    );
+  });
+
+  it("[grouped] a drop onto another deal's row is refused with a toast", async () => {
+    window.localStorage.setItem("planner:groupMode", "phase");
+    window.localStorage.setItem("planner:sortMode", "custom");
+    CAMPAIGNS = [campaign("c-x", "Deal X"), campaign("c-y", "Deal Y")];
+    seedRows([
+      ["row-11", "c-x", 20_000],
+      ["row-12", "c-x", 10_000],
+      ["row-21", "c-y", 20_000],
+      ["row-22", "c-y", 10_000],
+    ]);
+    await renderBoard(4);
+    installLayout();
+    const before = shownOrder();
+    const from = indexOf("row-11");
+    await dragRow(from, rowCenterY(indexOf("row-22")));
+    await waitFor(() =>
+      expect(toast.info).toHaveBeenCalledWith("Drag-and-drop can't move posts between UGC deals."),
+    );
+    expect(patches).toHaveLength(0);
+    expect(shownOrder()).toEqual(before);
+  });
+
+  it("[flat] a drop onto a row of another phase is refused with a toast", async () => {
+    window.localStorage.setItem("planner:groupMode", "none");
+    window.localStorage.setItem("planner:sortMode", "custom");
+    seedRows([
+      ["row-01", "c-teamily", 30_000],
+      ["row-02", "c-teamily", 20_000, { creativePhase: "FILMING" }],
+      ["row-03", "c-teamily", 10_000],
+    ]);
+    await renderBoard(3);
+    installLayout();
+    await dragRow(0, rowCenterY(1));
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith("Open the video to change its phase."));
+    expect(patches).toHaveLength(0);
+  });
+
+  it("keyboard: Space, ArrowDown, Space moves a row down one and PATCHes it", async () => {
+    window.localStorage.setItem("planner:groupMode", "phase");
+    window.localStorage.setItem("planner:sortMode", "custom");
+    seed(4);
+    await renderBoard(4);
+    installLayout();
+    dragFromIndex = 0;
+    const first = screen.getAllByTestId("planner-row")[0];
+    first.focus();
+    // dnd-kit's KeyboardSensor binds its keydown listener on a setTimeout.
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    await act(async () => {
+      fireEvent.keyDown(first, { code: "Space", key: " " });
+      await tick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(document, { code: "ArrowDown", key: "ArrowDown" });
+      await tick();
+    });
+    await act(async () => {
+      fireEvent.keyDown(document, { code: "Space", key: " " });
+      await tick();
+    });
+    await waitFor(() => expect(shownOrder()).toEqual(["row-02", "row-01", "row-03", "row-04"]));
+    expect(patches.find((p) => p.id === "p-01")).toBeTruthy();
+  });
+});
+
+describe("Show less: drops among a kept row, and polls", () => {
+  beforeEach(() => {
+    window.localStorage.setItem("planner:groupMode", "phase");
+    window.localStorage.setItem("planner:sortMode", "custom");
+  });
+  const group = () => document.querySelector('[data-deal-key="c-teamily"]') as HTMLElement;
+  const addBar = () => within(group()).getByTestId("add-post-footer-NOT_STARTED-c-teamily");
+  const total = ROW_LIMIT_PER_BRAND + 3;
+
+  /** 13 rows in Show less, then Add video: row-01..row-10 + fresh-1 shown. */
+  async function boardWithAdded() {
+    seed(total);
+    await renderBoard(ROW_LIMIT_PER_BRAND);
+    fireEvent.click(addBar());
+    await waitFor(() => expect(shownOrder()).toContain("fresh-1"));
+    await waitFor(() => expect(patches.length + rebalances.length).toBe(0));
+    installLayout();
+    expect(shownOrder()).toEqual([...Array.from({ length: 10 }, (_, i) => `row-${String(i + 1).padStart(2, "0")}`), "fresh-1"]);
+  }
+
+  it("dragging a shown row DOWN onto the added row keeps it shown, right after it", async () => {
+    await boardWithAdded();
+    const preview = shownOrder().filter((l) => l !== "row-02");
+    preview.push("row-02");
+    await dragRow(1, rowCenterY(10));
+    await waitFor(() => expect(patches.find((p) => p.id === "p-02")).toBeTruthy());
+    await waitFor(() => expect(shownOrder()).toContain("row-02"));
+    // Every row that was shown is still shown, in the order dnd-kit previewed.
+    expect(shownOrder().filter((l) => preview.includes(l!))).toEqual(preview);
+    expect(within(group()).queryByRole("button", { name: "Show less" })).toBeNull();
+  });
+
+  it("dragging the added row UP onto the 10th row keeps that row shown", async () => {
+    await boardWithAdded();
+    await dragRow(10, rowCenterY(9));
+    await waitFor(() => expect(patches.find((p) => p.id === "new-1")).toBeTruthy());
+    const preview = [...Array.from({ length: 9 }, (_, i) => `row-${String(i + 1).padStart(2, "0")}`), "fresh-1", "row-10"];
+    await waitFor(() => expect(shownOrder()).toEqual(preview));
+  });
+
+  it("the added row survives a poll, and the group stays in Show less", async () => {
+    await boardWithAdded();
+    const fetches = () => (global.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.length;
+    const before = fetches();
+    await act(async () => {
+      window.dispatchEvent(new Event("ripple:planner-refresh"));
+    });
+    await waitFor(() => expect(fetches()).toBeGreaterThan(before));
+    await act(async () => {});
+    expect(shownOrder()[shownOrder().length - 1]).toBe("fresh-1");
+    expect(screen.getAllByTestId("planner-row")).toHaveLength(ROW_LIMIT_PER_BRAND + 1);
+    expect(within(group()).getByRole("button", { name: `Show all (${total + 1})` })).toBeTruthy();
+  });
+
+  it("the added row stays shown through a poll while its POST is still in flight, and cannot be dragged yet", async () => {
+    seed(total);
+    await renderBoard(ROW_LIMIT_PER_BRAND);
+    let release!: () => void;
+    draftGate = new Promise((r) => (release = r));
+    fireEvent.click(addBar());
+    await waitFor(() => expect(screen.getAllByTestId("planner-row")).toHaveLength(ROW_LIMIT_PER_BRAND + 1));
+    await act(async () => {
+      window.dispatchEvent(new Event("ripple:planner-refresh"));
+    });
+    await act(async () => {});
+    expect(screen.getAllByTestId("planner-row")).toHaveLength(ROW_LIMIT_PER_BRAND + 1);
+    installLayout();
+    await dragRow(10, rowCenterY(9));
+    await act(async () => {});
+    expect(patches.filter((p) => p.id.startsWith("temp:"))).toHaveLength(0);
+    await act(async () => release());
+    await waitFor(() => expect(shownOrder()).toContain("fresh-1"));
+    expect(within(group()).getByRole("button", { name: `Show all (${total + 1})` })).toBeTruthy();
   });
 });

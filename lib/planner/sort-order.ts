@@ -349,17 +349,24 @@ export function buildFlatDropRebalancePlan<P extends string>(
   overId: string,
   /** True when the drop lands BELOW `overId` (a drag down; see `dropPlacement`). */
   placeAfter = false,
+  /**
+   * How the view orders `live`, top first. Default: the flat list
+   * (`sortPostsForMode(…, "custom")`). The grouped view passes its deal-group
+   * order (`compareGroupedPosts`), with `live` scoped to that group.
+   */
+  displayOrder: (rows: ReadonlyArray<FlatLiveRow<P>>) => FlatLiveRow<P>[] = (rows) =>
+    sortPostsForMode(rows, "custom"),
 ): CustomOrderSeed<P> {
   const dragged = live.find((r) => r.id === draggedId);
   if (!dragged) return { byId: new Map(), sections: [] };
 
-  const displayedOrder = sortPostsForMode(live, "custom");
+  const displayedOrder = displayOrder(live);
   const withoutDragged = displayedOrder.filter((r) => r.id !== draggedId);
   const overIndex = withoutDragged.findIndex((r) => r.id === overId);
-  // overId missing (raced out of the list) → treat the drop as "to the top",
-  // matching the neighbour math's own head fallback rather than dropping the
-  // rebalance entirely.
-  const insertAt = overIndex < 0 ? 0 : placeAfter ? overIndex + 1 : overIndex;
+  // overId missing (raced out of the list) → the TAIL, the same fallback as
+  // `dropPlacement`, so the optimistic midpoint and this rebalance agree.
+  const insertAt =
+    overIndex < 0 ? withoutDragged.length : placeAfter ? overIndex + 1 : overIndex;
 
   const intentOrdered = [
     ...withoutDragged.slice(0, insertAt),

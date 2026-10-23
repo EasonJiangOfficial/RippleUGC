@@ -110,6 +110,18 @@ describe("reconcileOptimisticDraft", () => {
     expect(next.map((p) => p.id)).toEqual(["a", "real-id"]);
     expect(next).not.toBe(posts); // still immutable
   });
+
+  it("drops the placeholder when a poll already holds the real row (both present)", () => {
+    // The poll landed after the server committed the draft and before the
+    // POST answered: fetchData kept the polled real row AND re-attached the
+    // in-flight placeholder. Swapping would list the real id twice.
+    const polled = realPost("real-id", { description: "polled" });
+    const posts = [realPost("a"), polled, placeholder];
+    const real = realPost("real-id", { description: "from-post" });
+    const next = reconcileOptimisticDraft(posts, "temp:abc", real);
+    expect(next.map((p) => p.id)).toEqual(["a", "real-id"]);
+    expect(next[1]).toBe(real);
+  });
 });
 
 describe("rollbackOptimisticDraft", () => {
