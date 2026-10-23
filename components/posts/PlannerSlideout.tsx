@@ -153,6 +153,7 @@ import {
 import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
 import { manualTikTokSettingsSchema, tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
 import { notifyCreditsChanged } from "@/components/credits/credits-changed";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -356,7 +357,7 @@ interface ExistingPost {
   /**
    * The creator's own per-post pre-publish hold, as PERSISTED. Drives both the
    * `selfHeld` release control and the toggle below — never the compose form's
-   * default-ON state, which is about a post that does not exist yet.
+   * new-post default, which is about a post that does not exist yet.
    */
   creatorRequireApproval?: boolean | null;
   /** Server-derived readiness, including outstanding paid editor jobs. */
@@ -1054,10 +1055,10 @@ export function PlannerSlideout({
    * "Require approval before publishing" — the creator's own pre-publish hold,
    * for a post that DOES NOT EXIST YET.
    *
-   * DEFAULT ON, and this `useState(true)` is the ONLY place that default lives.
-   * Owner directive 2026-07-29: a creator on an open campaign is still working
-   * to a campaign manager who approves their videos before they go out, so the
-   * hold is the expected shape of the workflow rather than an opt-in extra.
+   * DEFAULT OFF: it starts from `NEW_POST_REQUIRE_APPROVAL`
+   * (lib/posts/new-post-defaults.ts). Owner, 2026-10-22: *"make require
+   * approval off by defualt instead of on"* — this supersedes the 2026-07-29
+   * default-ON directive. The hold is now opt-in for a new post.
    *
    * Deliberately NOT defaulted server-side (neither the Prisma column nor the
    * zod schemas on POST /api/posts and PATCH /api/posts/[id] default it): the
@@ -1067,10 +1068,10 @@ export function PlannerSlideout({
    *
    * ⚠️ NEVER read this directly for a post that already exists — read
    * `effectiveRequireApproval` below. This state has exactly one writer (the
-   * new-post branch of `handleRequireApprovalChange`) and is reset to `true` by
+   * new-post branch of `handleRequireApprovalChange`) and is reset to the default by
    * the open-effect, so it can only ever describe a brand-new compose session.
    */
-  const [requireApproval, setRequireApproval] = useState(true);
+  const [requireApproval, setRequireApproval] = useState(NEW_POST_REQUIRE_APPROVAL);
   /**
    * ─── The SINGLE source of truth for the creator hold ──────────────────────
    *
@@ -1085,7 +1086,7 @@ export function PlannerSlideout({
    * They are now ONE thing. Whenever a row exists, the PERSISTED column decides
    * what every consumer sees and sends — the toggle's `checked`, the "Publish
    * no earlier than" relabel, the Post Now lock-out, and the submit body. The
-   * local default-ON state is consulted ONLY for a post that has no row yet.
+   * local new-post state is consulted ONLY for a post that has no row yet.
    *
    * `null` and `false` both mean "no hold" (see `creatorRequireApproval` in
    * prisma/schema.prisma), so `=== true` is the only correct read — the same
@@ -1420,12 +1421,12 @@ export function PlannerSlideout({
     setEditSwelloInstagram({});
     setPersistedVideoId(null);
     setPersistedVideoFilename(null);
-    // Back to the default-ON new-post state. Without this, a slide-out instance
+    // Back to the default new-post state. Without this, a slide-out instance
     // reused for a second compose session inherits whatever the previous one was
     // left on. It cannot leak into an EXISTING post either way —
     // `effectiveRequireApproval` ignores this state once a row is loaded — but a
     // brand-new post must always start from the documented default.
-    setRequireApproval(true);
+    setRequireApproval(NEW_POST_REQUIRE_APPROVAL);
     setShowRestoredBanner(false);
     setRestoredAt(null);
     setNeedsReattachVideo(false);
@@ -5597,14 +5598,14 @@ export function PlannerSlideout({
         </div>
 
         {/* ─── Require approval — the creator's own pre-publish hold ──────────
-            ON BY DEFAULT for a post that does not exist yet. The post is held
-            at "Pending approval" with no publish job until it is released,
+            OFF BY DEFAULT for a post that does not exist yet. When on, the post
+            is held at "Pending approval" with no publish job until it is released,
             either here in the app or by whoever holds its review link.
 
             `checked` is `effectiveRequireApproval`, NOT the raw `requireApproval`
             state: this form also renders for a planner-created DRAFT row
             (`isBlankDraftMode` — a real ScheduledPost with no targets yet), and
-            that row has a persisted column. Reading the local default-ON state
+            that row has a persisted column. Reading the local new-post state
             there is the owner's three-times-reported bug — the control showed
             green while the column said null.
 

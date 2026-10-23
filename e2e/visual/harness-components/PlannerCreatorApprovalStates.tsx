@@ -4,17 +4,18 @@
  * Visual harness for the CREATOR-SIDE "Require approval before publishing"
  * toggle on the REAL `components/posts/PlannerSlideout.tsx`.
  *
- * Owner directive 2026-07-29: a creator on an open campaign still works to a
- * campaign manager who approves their videos, so the toggle ships ON by
- * default. Three states have to be SEEN, not merely unit-tested, because each
- * one is a claim about what the creator reads on screen:
+ * Owner 2026-10-22: *"make require approval off by defualt instead of on"*
+ * (supersedes the 2026-07-29 default-ON directive). Three states have to be
+ * SEEN, not merely unit-tested, because each one is a claim about what the
+ * creator reads on screen:
  *
- *   ?state=on      the composer as it opens — toggle ON, "Post now" locked out,
- *                  and the schedule field relabelled "Publish no earlier than"
- *                  (with approval on the server forces a 5-minute floor and
- *                  ignores postNow, so a live-looking "Post now" would lie).
- *   ?state=off     the same composer after the toggle is switched off — the
- *                  control returns to "Schedule" and "Post now" is usable.
+ *   ?state=off     the composer as it opens — toggle OFF, "Schedule", and
+ *                  "Post now" usable.
+ *   ?state=on      the same composer after the toggle is switched ON (the
+ *                  capture clicks it) — "Post now" locked out and the schedule
+ *                  field relabelled "Publish no earlier than" (with approval on
+ *                  the server forces a 5-minute floor and ignores postNow, so a
+ *                  live-looking "Post now" would lie).
  *   ?state=held    an existing PENDING_APPROVAL post, which before this change
  *                  rendered a grey/"default" badge, could not be edited, and
  *                  had no way forward at all. It must now read as an action
@@ -30,6 +31,7 @@ import { useState } from "react";
 import { SessionProvider } from "next-auth/react";
 import { ToastProvider } from "@/lib/toast-context";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 
 const POST_ID = "harness-post-held";
 
@@ -112,11 +114,11 @@ function heldPost(state: string) {
   const isDraft = DRAFT_STATES.has(state);
   // `draft-on` is a HELD draft (the flag is persisted true, so the row sits at
   // PENDING_APPROVAL — that is what the PATCH route does on the rising edge).
-  // `draft-fresh` is the shape POST /api/posts/draft now creates (owner,
-  // 2026-08-10 — approval is opt-out): the flag persisted TRUE while the row is
-  // still SCHEDULED, because nothing HOLDS a row that has no targets yet. It is
-  // what every planner "+ Add" row looks like the moment the slide-out opens on
-  // it, and it must render the toggle ON.
+  // `draft-fresh` is the shape POST /api/posts/draft now creates: the flag
+  // persisted as NEW_POST_REQUIRE_APPROVAL (FALSE since owner 2026-10-22 —
+  // approval is opt-in) on a SCHEDULED row. It is what every planner "+ Add"
+  // row looks like the moment the slide-out opens on it, and it must render the
+  // toggle OFF.
   const scheduled =
     state === "existing-off" ||
     state === "existing-on" ||
@@ -129,7 +131,9 @@ function heldPost(state: string) {
       ? // The owner's row verbatim: the column was NEVER written. `null` and
         // `false` both mean "no hold", and `null` is what production holds.
         null
-      : state !== "existing-off";
+      : state === "draft-fresh"
+        ? NEW_POST_REQUIRE_APPROVAL
+        : state !== "existing-off";
   return {
     id: POST_ID,
     description:

@@ -479,10 +479,11 @@ export function NewVideoComposer({
 
   const [path, setPath] = useState<ComposerPath | null>(null);
   /**
-   * "Require approval before publishing", ON by default.
+   * "Require approval before publishing", OFF by default (owner, 2026-10-22:
+   * *"make require approval off by defualt instead of on"*, superseding the
+   * 2026-08-19 opt-out ruling). The default is `NEW_POST_REQUIRE_APPROVAL`.
    *
-   * Owner, 2026-08-19: *"this option should be on by defualt, make it opt out
-   * instead of opt in"*, and asked where: *"It should only appear in the post
+   * Where it renders (owner, 2026-08-19): *"It should only appear in the post
    * flow not the planning flow because the post flow requires you to upload
    * the final video. Just put it in the step that requires you to upload the
    * final video"*. So it renders on the `video` step, which only the POST path
@@ -496,7 +497,7 @@ export function NewVideoComposer({
    * on posts nobody ever made that decision for, silently stopping them from
    * publishing. Nothing here touches an existing row.
    */
-  const [requireApproval, setRequireApproval] = useState(true);
+  const [requireApproval, setRequireApproval] = useState(NEW_POST_REQUIRE_APPROVAL);
   const [step, setStep] = useState<ComposerStepId>("campaign");
   /**
    * Ties the visually-hidden Continue refusal to the button it refuses. Up
@@ -2359,10 +2360,10 @@ export function NewVideoComposer({
     );
     setScheduledAt(localDatetimeIn(60));
     // These are per-post choices. A finished or abandoned draft must not make
-    // its Normal rail or approval opt-out the defaults for the next post. A
+    // its Normal rail or approval choice the defaults for the next post. A
     // deal whose Boosted posting is paused starts on Normal (owner 2026-10-19).
     setRail(campaign?.fulfilment === "BOOSTED" && campaign?.boostedPostingCovered === false ? "NORMAL" : "BOOSTED");
-    setRequireApproval(true);
+    setRequireApproval(NEW_POST_REQUIRE_APPROVAL);
     setReference(null);
     setUploadPct(0);
     setAdvancedOpen(false);
@@ -2853,7 +2854,7 @@ export function NewVideoComposer({
             videoId: item.videoId,
             scheduledAt: at.toISOString(),
             creatorRequireApproval:
-              resolvedBatchSettings(item.ref).creatorRequireApproval !== false,
+              resolvedBatchSettings(item.ref).creatorRequireApproval ?? NEW_POST_REQUIRE_APPROVAL,
           }),
         });
         if (res.ok) {
@@ -4283,7 +4284,7 @@ export function NewVideoComposer({
                       campaigns.find((c) => c.id === campaignForRef(v.id))
                         ?.name ?? null,
                     creatorRequireApproval:
-                      resolvedBatchSettings(v.id).creatorRequireApproval !== false,
+                      resolvedBatchSettings(v.id).creatorRequireApproval ?? NEW_POST_REQUIRE_APPROVAL,
                     approvalRequiredByBrand: (() => {
                       const rowCampaign = campaignById.get(campaignForRef(v.id));
                       return Boolean(rowCampaign?.brandId && rowCampaign.brand?.orgType === "BRAND" && rowCampaign.requireApproval === true && rowCampaign.approvalMode !== "NONE");
@@ -4323,7 +4324,7 @@ export function NewVideoComposer({
                   theirs on the caption step, next to that video's copy. */}
               {!premiumRail && !batch && videoId && <VideoCoverPicker videoId={videoId} />}
 
-              {/* ── Require approval, ON by default ──────────────────────
+              {/* ── Require approval, OFF by default ─────────────────────
                   It sits on THIS step because this is the step that produces
                   the file the hold would hold. Only the POST path has it.
 
@@ -4616,7 +4617,7 @@ export function NewVideoComposer({
                   ...prev,
                   [id]: {
                     ...seedBatchPostSettings(nextRail, eligibleAccounts(nextCampaign?.connectedAccounts ?? [], nextRail)),
-                    creatorRequireApproval: prev[id]?.creatorRequireApproval ?? true,
+                    creatorRequireApproval: prev[id]?.creatorRequireApproval ?? NEW_POST_REQUIRE_APPROVAL,
                   },
                 }));
               }}

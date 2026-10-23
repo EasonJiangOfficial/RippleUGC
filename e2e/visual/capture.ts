@@ -585,6 +585,24 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // Post path, the final-video step — where "Require approval before
+    // publishing" lives. Owner 2026-10-22: it opens OFF on a new post.
+    slug: "auto-poster-composer-post-final-video",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.getByRole("button", { name: /^Just one/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+      await page.getByRole("button", { name: "Continue" }).click(); // reference -> final video
+      await page.getByTestId("composer-require-approval").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
     // Caption AND hashtags on ONE screen (owner: "combine caption and hashtags
     // in the same phase"), with the campaign's defaults already seeded — the
     // dependency that makes the campaign-first ordering worth it.
@@ -2267,24 +2285,14 @@ const SURFACES: Surface[] = [
     },
   },
 
-  // ── Creator-side "Require approval before publishing" (owner 2026-07-29) ──
-  // The toggle defaults ON, so `?state=on` IS the composer as it opens. The
-  // `off` capture drives the REAL toggle rather than feeding a different
-  // fixture, so it proves the interaction produces the state (Post now becomes
-  // usable again, the schedule label reverts) rather than proving a prop.
+  // ── Creator-side "Require approval before publishing" ──────────────────────
+  // Owner 2026-10-22: "make require approval off by defualt instead of on". The
+  // toggle defaults OFF, so `?state=off` IS the composer as it opens. The `on`
+  // capture drives the REAL toggle rather than feeding a different fixture, so
+  // it proves the interaction produces the state (Post now locks out, the
+  // schedule label is relabelled) rather than proving a prop.
   {
     slug: "planner-creator-approval-on",
-    path: "/review/harness/planner-creator-approval?state=on",
-    settleMs: 500,
-    action: async (page) => {
-      await page
-        .getByTestId("creator-require-approval-toggle")
-        .scrollIntoViewIfNeeded();
-      await page.waitForTimeout(150);
-    },
-  },
-  {
-    slug: "planner-creator-approval-off",
     path: "/review/harness/planner-creator-approval?state=on",
     settleMs: 500,
     action: async (page) => {
@@ -2292,6 +2300,17 @@ const SURFACES: Surface[] = [
       await toggle.scrollIntoViewIfNeeded();
       await toggle.click();
       await page.waitForTimeout(250);
+    },
+  },
+  {
+    slug: "planner-creator-approval-off",
+    path: "/review/harness/planner-creator-approval?state=off",
+    settleMs: 500,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
     },
   },
   {
@@ -2415,14 +2434,12 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    // ⛳ WHAT A "+ Add" ROW LOOKS LIKE SINCE 2026-08-10 — approval is opt-out
-    // (owner: "this should be on by default not off it should be opt out not
-    // opt in"). POST /api/posts/draft now writes `creatorRequireApproval: true`
-    // at creation, so the row is flagged while still SCHEDULED — nothing HOLDS
-    // a row that has no targets yet. This is the frame that replaces
-    // `planner-draft-approval-off` as the everyday planner state; that one is
-    // kept because legacy rows created before this change still read null.
-    slug: "planner-draft-approval-fresh-default-on",
+    // ⛳ WHAT A "+ Add" ROW LOOKS LIKE SINCE 2026-10-22 — approval is opt-in
+    // (owner: "make require approval off by defualt instead of on"). POST
+    // /api/posts/draft writes `creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL`
+    // (false) at creation, so the row opens with the toggle OFF. Before this
+    // ruling the slug was `planner-draft-approval-fresh-default-on`.
+    slug: "planner-draft-approval-fresh-default-off",
     path: "/review/harness/planner-creator-approval?state=draft-fresh",
     settleMs: 600,
     action: async (page) => {

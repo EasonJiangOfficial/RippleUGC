@@ -103,11 +103,15 @@ beforeEach(() => {
   );
 });
 
-// ─── Approval is OPT-OUT ───────────────────────────────────────────────────
+// ─── Approval is OPT-IN (owner 2026-10-22) ─────────────────────────────────
 
-describe("POST /api/posts/draft — the creator approval hold is opt-out", () => {
+describe("POST /api/posts/draft — the creator approval hold is opt-in", () => {
   /**
-   * Owner, 2026-08-10: *"this should be on by default not off it should be opt
+   * ⚠️ SPEC CHANGE, owner 2026-10-22: *"make require approval off by defualt
+   * instead of on"*. The row is still born with the value written EXPLICITLY
+   * (never NULL, never a column default) — the value is now `false`.
+   *
+   * History — owner, 2026-08-10: *"this should be on by default not off it should be opt
    * out not opt in"* — screenshotting the planner slide-out's "Require approval
    * before publishing" toggle rendered OFF.
    *
@@ -120,7 +124,7 @@ describe("POST /api/posts/draft — the creator approval hold is opt-out", () =>
    *
    * So the default has to live on the ROW, and this is where the row is born.
    */
-  it("writes creatorRequireApproval: true on a freshly created draft", async () => {
+  it("writes creatorRequireApproval: false (explicitly, not NULL) on a freshly created draft", async () => {
     const res = await POST(makeRequest({}));
     expect(res.status).toBe(201);
 
@@ -128,7 +132,7 @@ describe("POST /api/posts/draft — the creator approval hold is opt-out", () =>
     // `undefined?.data` would vacuously pass.
     expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
     const { data } = scheduledPostCreateMock.mock.calls[0][0];
-    expect(data.creatorRequireApproval).toBe(true);
+    expect(data.creatorRequireApproval).toBe(false);
   });
 
   it("still writes it when the draft is created against a campaign", async () => {
@@ -137,7 +141,7 @@ describe("POST /api/posts/draft — the creator approval hold is opt-out", () =>
     expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
     expect(
       scheduledPostCreateMock.mock.calls[0][0].data.creatorRequireApproval,
-    ).toBe(true);
+    ).toBe(false);
   });
 });
 
