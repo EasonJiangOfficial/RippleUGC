@@ -1,0 +1,342 @@
+/**
+ * One member post as a coach sees it in the creator-page slideout
+ * (GET /api/org/members/[creatorId]/posts/[postId]), plus the gate that route
+ * and the feedback POST (lib/org/post-feedback.ts) both run.
+ *
+ * THE GATE — the progress-log route's (app/api/org/members/[creatorId]/
+ * progress-log/route.ts), for both org kinds:
+ *  - `?orgKind=brand|community` exactly once, else 400 (the shared parser);
+ *  - `requireOrgSession(orgKind)`: the org account or an OWNER/MANAGER seat.
+ *    EDITOR / HEAD_EDITOR / VA seats resolve no org session (lib/brand-auth.ts),
+ *    so they 403; no session 401s;
+ *  - the org row is re-read, and must be role BRAND with `orgType == orgKind`
+ *    (requireCommunityLeader's re-check). `requireOrgSession` trusts a
+ *    BRAND-role token for the org kind, and the account lens below widens for
+ *    a COMMUNITY, so a brand asking with `orgKind=community` is refused here;
+ *  - the creator themself, and a creator not on this org's roster, 403;
+ *  - the post must sit on an account in this org's DISPLAY lens
+ *    (`orgVisibleAccountWhere`), else 404.
+ *
+ * MONEY-FREE AND EMAIL-FREE: every select names its columns. No pay snapshot,
+ * `manualEarningsOverride` or `override*` column, and no email, is read.
+ */
+import { NextResponse, type NextRequest } from "next/server";
+import type { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { requireOrgSession, type OrgKind } from "@/lib/brand-auth";
+import { parseOrgKindParam } from "@/lib/org/member-statuses";
+import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
+import { resolveDigestDiscordStatus } from "@/lib/community/discord-digest";
+import { getPlatformVideoUrl } from "@/lib/platform-display";
+import { computeEngagementRate } from "@/lib/inspiration/video-insights";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import type { ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
+
+export interface OrgMemberGate {
+  /** The acting org's User id (brand or community). */
+  orgId: string;
+  orgKind: OrgKind;
+  orgName: string;
+  /** The real signed-in person (a MANAGER seat's id differs from orgId). */
+  userId: string;
+}
+
+type GateResult =
+  | { gate: OrgMemberGate; error: null }
+  | { gate: null; error: NextResponse };
+
+function refuse(status: number, message: string): GateResult {
+  return { gate: null, error: NextResponse.json({ error: message }, { status }) };
+}
+
+/** See the module doc. Runs before any post read or write. */
+export async function requireOrgMemberGate(
+  req: NextRequest,
+  creatorId: string,
+): Promise<GateResult> {
+  const kind = parseOrgKindParam(req.nextUrl.searchParams.getAll("orgKind"));
+  if (kind.error !== null) return refuse(400, kind.error);
+
+  const org = await requireOrgSession(kind.orgKind);
+  if (org.error) return { gate: null, error: org.error };
+  if (org.userId === creatorId) return refuse(403, "Forbidden");
+
+  const [orgRow, membership] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: org.brandId },
+      select: { role: true, orgType: true, brandName: true, name: true },
+    }),
+    prisma.brandMembership.findUnique({
+      where: { brandId_creatorId: { brandId: org.brandId, creatorId } },
+      select: { id: true },
+    }),
+  ]);
+  if (orgRow?.role !== "BRAND" || orgRow.orgType !== kind.orgKind) {
+    return refuse(403, "Forbidden");
+  }
+  if (!membership) return refuse(403, "Not a member of this org");
+
+  return {
+    gate: {
+      orgId: org.brandId,
+      orgKind: kind.orgKind,
+      orgName:
+        orgRow.brandName ||
+        orgRow.name ||
+        (kind.orgKind === "COMMUNITY" ? "Your community" : "Your brand"),
+      userId: org.userId,
+    },
+    error: null,
+  };
+}
+
+/** The post columns the detail read and the feedback write need. Named, never `*`. */
+export const POST_IN_LENS_SELECT = {
+  id: true,
+  platform: true,
+  platformPostId: true,
+  caption: true,
+  mediaUrl: true,
+  permalinkUrl: true,
+  mediaType: true,
+  viewCount: true,
+  likeCount: true,
+  commentCount: true,
+  shareCount: true,
+  savedCount: true,
+  postedAt: true,
+  viewsSyncedAt: true,
+  scheduledPostTargetId: true,
+  scheduledPostTarget: { select: { scheduledPostId: true } },
+  unifiedVideoLink: { select: { unifiedVideoId: true } },
+  connectedAccount: { select: { username: true } },
+} satisfies Prisma.PlatformPostSelect;
+
+export type PostInLens = Prisma.PlatformPostGetPayload<{
+  select: typeof POST_IN_LENS_SELECT;
+}>;
+
+function lensFor(gate: OrgMemberGate, creatorId: string) {
+  return orgVisibleAccountWhere(creatorId, { id: gate.orgId, orgType: gate.orgKind });
+}
+
+/** The post when it is this creator's and inside the org's display lens, else null (404). */
+export async function findPostInLens(
+  gate: OrgMemberGate,
+  creatorId: string,
+  postId: string,
+): Promise<PostInLens | null> {
+  return prisma.platformPost.findFirst({
+    where: { id: postId, connectedAccount: lensFor(gate, creatorId) },
+    select: POST_IN_LENS_SELECT,
+  });
+}
+
+export function postVideoUrl(post: {
+  platform: string;
+  platformPostId: string;
+  permalinkUrl: string | null;
+  connectedAccount: { username: string };
+}): string | null {
+  return getPlatformVideoUrl(
+    post.platform,
+    post.platformPostId,
+    post.connectedAccount.username,
+    post.permalinkUrl,
+  );
+}
+
+// ponytail: platform rule, not a per-row signal. YouTube reports neither
+// shares nor saves and TikTok no saves, so their stored 0 means "not reported".
+function shares(platform: string, n: number): number | null {
+  return platform === "YOUTUBE" ? null : n;
+}
+function saves(platform: string, n: number): number | null {
+  return platform === "YOUTUBE" || platform === "TIKTOK" ? null : n;
+}
+
+// ─── Feedback rows (shared with lib/org/post-feedback.ts) ───────────────────
+
+export type StoredDiscordStatus = "SENT" | "NOT_CONNECTED" | "NO_CHANNEL" | "FAILED";
+const STORED_STATUSES: readonly string[] = ["SENT", "NOT_CONNECTED", "NO_CHANNEL", "FAILED"];
+
+export const FEEDBACK_SELECT = {
+  id: true,
+  body: true,
+  createdAt: true,
+  discordStatus: true,
+  author: { select: { name: true } },
+} satisfies Prisma.PostFeedbackSelect;
+
+export interface PostFeedbackPayload {
+  id: string;
+  body: string;
+  authorName: string | null;
+  createdAt: string;
+  /** null = the send is still in flight (shown as Pending). */
+  discordStatus: StoredDiscordStatus | null;
+}
+
+export function toFeedbackPayload(
+  row: Prisma.PostFeedbackGetPayload<{ select: typeof FEEDBACK_SELECT }>,
+): PostFeedbackPayload {
+  return {
+    id: row.id,
+    body: row.body,
+    authorName: row.author?.name ?? null,
+    createdAt: row.createdAt.toISOString(),
+    discordStatus:
+      row.discordStatus && STORED_STATUSES.includes(row.discordStatus)
+        ? (row.discordStatus as StoredDiscordStatus)
+        : null,
+  };
+}
+
+// ─── The detail payload (contract A) ────────────────────────────────────────
+
+export interface PostDetailPayload {
+  post: {
+    postId: string;
+    platform: string;
+    platformPostId: string;
+    username: string;
+    caption: string | null;
+    thumbnailUrl: string | null;
+    videoUrl: string | null;
+    mediaType: string | null;
+    postedAt: string;
+    viewsSyncedAt: string | null;
+    importedPost: boolean;
+    metrics: {
+      views: number;
+      likes: number;
+      comments: number;
+      shares: number | null;
+      saves: number | null;
+      engagementRate: number | null;
+    };
+  };
+  copies: {
+    postId: string;
+    platform: string;
+    username: string;
+    videoUrl: string | null;
+    metrics: {
+      views: number;
+      likes: number;
+      comments: number;
+      shares: number | null;
+      saves: number | null;
+    };
+  }[];
+  /** 0 series (no snapshots yet) or 1 (this post's PostViewSnapshot rows). */
+  history: ViewHistorySeriesInput[];
+  /** This org's feedback on this post, newest first. */
+  feedback: PostFeedbackPayload[];
+  discord: { connected: boolean; channelMapped: boolean };
+}
+
+const COPY_SELECT = {
+  id: true,
+  platform: true,
+  platformPostId: true,
+  permalinkUrl: true,
+  viewCount: true,
+  likeCount: true,
+  commentCount: true,
+  shareCount: true,
+  savedCount: true,
+  connectedAccount: { select: { username: true } },
+} satisfies Prisma.PlatformPostSelect;
+
+/** Build contract A for a post `findPostInLens` already resolved. */
+export async function loadPostDetail(
+  gate: OrgMemberGate,
+  creatorId: string,
+  post: PostInLens,
+): Promise<PostDetailPayload> {
+  const unifiedVideoId = post.unifiedVideoLink?.unifiedVideoId ?? null;
+
+  const [copyRows, snapshots, feedbackRows, discord] = await Promise.all([
+    unifiedVideoId
+      ? prisma.platformPost.findMany({
+          where: {
+            id: { not: post.id },
+            unifiedVideoLink: { unifiedVideoId },
+            connectedAccount: lensFor(gate, creatorId),
+          },
+          select: COPY_SELECT,
+          orderBy: [{ postedAt: "asc" }, { id: "asc" }],
+        })
+      : Promise.resolve([]),
+    prisma.postViewSnapshot.findMany({
+      where: { platformPostId: post.id },
+      orderBy: { capturedAt: "asc" },
+      select: { capturedAt: true, views: true },
+    }),
+    prisma.postFeedback.findMany({
+      where: { orgId: gate.orgId, creatorId, platformPostId: post.id },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: FEEDBACK_SELECT,
+    }),
+    resolveDigestDiscordStatus(gate.orgId, creatorId),
+  ]);
+
+  const username = post.connectedAccount.username;
+  return {
+    post: {
+      postId: post.id,
+      platform: post.platform,
+      platformPostId: post.platformPostId,
+      username,
+      caption: post.caption,
+      thumbnailUrl: selfHealingThumbUrl(post.id, "PLATFORM_POST", post.mediaUrl),
+      videoUrl: postVideoUrl(post),
+      mediaType: post.mediaType,
+      postedAt: post.postedAt.toISOString(),
+      viewsSyncedAt: post.viewsSyncedAt?.toISOString() ?? null,
+      importedPost: post.scheduledPostTargetId == null,
+      metrics: {
+        views: post.viewCount,
+        likes: post.likeCount,
+        comments: post.commentCount,
+        shares: shares(post.platform, post.shareCount),
+        saves: saves(post.platform, post.savedCount),
+        engagementRate: computeEngagementRate(
+          post.likeCount,
+          post.commentCount,
+          post.viewCount,
+        ),
+      },
+    },
+    copies: copyRows.map((c) => ({
+      postId: c.id,
+      platform: c.platform,
+      username: c.connectedAccount.username,
+      videoUrl: postVideoUrl(c),
+      metrics: {
+        views: c.viewCount,
+        likes: c.likeCount,
+        comments: c.commentCount,
+        shares: shares(c.platform, c.shareCount),
+        saves: saves(c.platform, c.savedCount),
+      },
+    })),
+    history:
+      snapshots.length === 0
+        ? []
+        : [
+            {
+              id: post.id,
+              platform: post.platform,
+              username,
+              points: snapshots.map((s) => ({
+                capturedAt: s.capturedAt.toISOString(),
+                views: s.views,
+              })),
+            },
+          ],
+    feedback: feedbackRows.map(toFeedbackPayload),
+    discord,
+  };
+}
