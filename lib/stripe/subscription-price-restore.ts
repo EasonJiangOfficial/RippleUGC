@@ -306,10 +306,11 @@ export async function runSubscriptionPriceRestore(
             [PRICE_RESTORE_AT_METADATA_KEY]: at,
           },
         },
-        // The run DATE is in the key: Stripe replays a cached response for
+        // The run HOUR is in the key: Stripe replays a cached response for
         // ~24h, so without it a failed attempt would be replayed, not retried,
-        // on the next daily tick. Same-day reruns still collapse into one call.
-        { idempotencyKey: `price-restore:${c.subscriptionId}:${c.toPriceId}:${at.slice(0, 10)}` },
+        // on the next hourly tick. Reruns inside one hour still collapse into
+        // one call.
+        { idempotencyKey: `price-restore:${c.subscriptionId}:${c.toPriceId}:${at.slice(0, 13)}` },
       );
       result.swapped += 1;
       console.log(`${LOG} swapped ${summarize(c)}`);

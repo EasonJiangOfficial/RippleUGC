@@ -1,5 +1,5 @@
 /**
- * GET /api/cron/subscription-price-restore — the daily Vercel cron that moves
+ * GET /api/cron/subscription-price-restore — the hourly Vercel cron that moves
  * subscribers on retired V2 Pro/Max prices to the restored prices at their
  * next renewal (lib/stripe/subscription-price-restore.ts).
  *
