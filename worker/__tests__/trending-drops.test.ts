@@ -24,6 +24,8 @@ const { prismaMock, getTrendingDropsEnabledMock, restMocks, httpRequestMock, sel
       },
       trendVideo: { findUnique: vi.fn().mockResolvedValue(null) },
       publicCreatorVideo: { findUnique: vi.fn().mockResolvedValue(null) },
+      // Which org feeds are COMMUNITY feeds (they mirror Ripple's drops).
+      user: { findMany: vi.fn() },
     },
     getTrendingDropsEnabledMock: vi.fn(),
     restMocks: {
@@ -99,6 +101,7 @@ const TODAY = dayIndex(NOW);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  prismaMock.user.findMany.mockResolvedValue([]);
   getTrendingDropsEnabledMock.mockResolvedValue(true);
   postFormatsDigestMock.mockResolvedValue({ status: "empty" });
   currentAsrMinutesSpentMock.mockResolvedValue(0);

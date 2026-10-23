@@ -502,12 +502,17 @@ const RUNBOOK_PATH = fileURLToPath(
 // 198 -> 199 on 2026-10-22: 20261022100000_boosted_retirement_data (data only:
 // Boosted posting ends, owner 2026-10-21). No production read from this branch;
 // listed after boost_unpaid_at, whose column its boostUnpaidAt write needs.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 199;
+// 199 -> 200 on 2026-10-22: 20261022120000_discord_trending_feed_one_per_org
+// (community Inspo channel: one nullable column + one unique index on
+// DiscordTrendingFeedConfig.brandId, additive). No production read from this
+// branch; §1 carries the duplicate pre-check to run before deploy.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 200;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
   "20261019120000_campaign_boost_unpaid_at",
   "20261022100000_boosted_retirement_data",
+  "20261022120000_discord_trending_feed_one_per_org",
 ];
 
 function migrationDirs(): string[] {

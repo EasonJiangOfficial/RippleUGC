@@ -91,13 +91,31 @@ export async function saveDiscordConnection(params: {
   // to this CampaignMessaging row and reference old-guild channels. A
   // non-atomic wipe could fail AFTER the new guild was saved — a retry would
   // then see no guild change and the stale mappings would survive forever.
+  // The org's trending/inspo feed is switched off for the same reason: its
+  // channel is in the OLD server, and the same static bot would keep posting
+  // there. Its save route only accepts a channel of the new server.
   const [row] = await prisma.$transaction([
     upsertOp,
     prisma.creatorApprovalChannel.deleteMany({
       where: { campaignMessagingId: staleConnectionId },
     }),
+    switchOffOrgFeeds(brandId),
   ]);
   return row;
+}
+
+/**
+ * The org's trending/inspo feed (DiscordTrendingFeedConfig) posts into a
+ * channel of THIS connection's server. Without the connection it cannot send,
+ * and an enabled feed would otherwise be claimed every day and re-enqueued
+ * every 5 minutes forever. Switched off, not deleted: its ledger of what was
+ * already posted survives a reconnect, so nothing is posted twice.
+ */
+function switchOffOrgFeeds(brandId: string) {
+  return prisma.discordTrendingFeedConfig.updateMany({
+    where: { brandId },
+    data: { enabled: false },
+  });
 }
 
 /**
@@ -118,10 +136,14 @@ export async function removeDiscordConnection(
   const campaign = await getOrCreateBrandCampaign(brandId);
 
   // deleteMany (not delete) so an absent row is a graceful no-op rather than a
-  // throw. Children (CreatorApprovalChannel) cascade on the FK relation.
-  const { count } = await prisma.campaignMessaging.deleteMany({
-    where: { campaignId: campaign.id, platform: "DISCORD" },
-  });
+  // throw. Children (CreatorApprovalChannel) cascade on the FK relation. The
+  // org's feed is switched off in the same transaction (switchOffOrgFeeds).
+  const [{ count }] = await prisma.$transaction([
+    prisma.campaignMessaging.deleteMany({
+      where: { campaignId: campaign.id, platform: "DISCORD" },
+    }),
+    switchOffOrgFeeds(brandId),
+  ]);
 
   return { removed: count > 0 };
 }

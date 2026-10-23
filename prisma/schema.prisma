@@ -4631,9 +4631,17 @@ model DiscordTrendingFeedConfig {
 
   /// Set on a 401 (bad/revoked token) — an org-scoped circuit breaker,
   /// independent of the platform kill switch. Cleared by the admin
-  /// "Retry now" action after a successful test (plan §7, §9.1).
+  /// "Retry now" action after a successful test (plan §7, §9.1). On an ORG
+  /// feed it is ALSO set when Discord refuses a post into the channel (403,
+  /// or 404 on the embed), so a broken channel stops instead of failing one
+  /// delivery a day; the leader's re-save clears it.
   blockedAt     DateTime?
   blockedReason String?
+  /// The HTTP status that set blockedAt: 401 (token rejected) or 403/404
+  /// (channel refused). The community "Inspo channel" chip reads it:
+  /// 403/404 = Missing permission, anything else = Disconnected. Null on a
+  /// block set before this column existed.
+  blockedCode   Int?
 
   createdByUserId String?
   createdAt       DateTime @default(now())
@@ -4646,6 +4654,10 @@ model DiscordTrendingFeedConfig {
   /// (mirrors daily-discord-digest.ts's [enabled, sentDay] ordering).
   @@index([enabled, lastDropDay])
   @@index([brandId])
+  /// ONE feed per org (a community's "Inspo channel" link is this row). Was
+  /// app-level findFirst only, so two racing first saves could make two.
+  /// Postgres keeps NULLs distinct: Ripple's own feed (brandId NULL) is fine.
+  @@unique([brandId])
 }
 
 /// See plan §4.2 for the full transition table and §4.3 for claim-then-send.

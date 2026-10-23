@@ -399,6 +399,45 @@ export function applyFailureResult(
   }
 }
 
+/** `blockedReason` for {@link channelBlockFor}. Shown as-is on the brand
+ *  feed card and the admin panel, so it says what to do. */
+export const CHANNEL_REFUSED_BLOCK_REASON =
+  "Discord refused a post into this channel (a missing permission, or the channel is gone). Fix it in Discord, then save the channel again.";
+
+/**
+ * The ORG-feed channel stop (community "Inspo channel",
+ * handoffs/2026-10-22-community-discord-inspo-channel.md D3). `applyFailureResult`
+ * makes a 403/404 BLOCKED_PERMISSION on ONE delivery; nothing stopped the
+ * channel, so every later drop was attempted, refused and alerted again. This
+ * decides whether the refusal names the CHANNEL, so the caller can block the
+ * whole feed until its leader re-saves it:
+ *
+ *   - any 403 (the bot lost View/Send/Embed/thread permissions, or was removed);
+ *   - a 404 on the EMBED (the channel itself is gone).
+ *
+ * A 404 on a THREAD or a CHUNK is one message or one thread gone (a moderator
+ * deleted it): that stays a per-delivery block, and the channel keeps posting.
+ *
+ * Pure, like the rest of this core. The caller applies it to the config row,
+ * and only for org feeds (brandId set): Ripple's own feed keeps its old
+ * per-delivery behaviour.
+ */
+export function channelBlockFor(
+  patch: DeliveryPatch,
+  now: Date,
+): (ConfigBlockPatch & { blockedCode: number }) | null {
+  if (patch.status !== "BLOCKED_PERMISSION") return null;
+  const channelWide =
+    patch.lastErrorKind === "forbidden" ||
+    (patch.lastErrorKind === "not_found" && patch.failedPhase === "EMBED");
+  if (!channelWide) return null;
+  return {
+    blockedAt: now,
+    blockedReason: CHANNEL_REFUSED_BLOCK_REASON,
+    blockedCode: patch.lastErrorCode ?? (patch.lastErrorKind === "forbidden" ? 403 : 404),
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // ─── Phase success transitions ───────────────────────────────────────────
 // ─────────────────────────────────────────────────────────────────────────
