@@ -147,11 +147,9 @@ export async function loadCreatorOnboardingSignals(userId: string) {
             // 2026-09-04). Rides this existing read rather than adding a query
             // to the roadmap's hot path, exactly as the two display stamps do.
             editingVisitedAt: true,
-            // ⛳ THE TWO STEPS ADDED WITH THEIR VIDEOS (owner, 2026-09-05:
-            // *"you might need to make more steps on onboarding for some of
-            // these"* — `credits.mp4` and `finances.mp4`). Same family as the
-            // line above, riding the same read for the same reason.
-            creditsVisitedAt: true,
+            // ⛳ THE FINANCES STEP, ADDED WITH ITS VIDEO (owner, 2026-09-05).
+            // Same family as the line above, riding the same read for the
+            // same reason.
             financesVisitedAt: true,
             // ⛳ NOT A COMPLETION SIGNAL — the dead-end guard. A creator who
             // turned auto-editing off is redirected off /editing, so the step
@@ -235,7 +233,6 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     // `!= null`, so a failed read (undefined) reads as NOT visited. Every one
     // of these is a completion, so losing the row must leave a step unticked
     // and never tick one nobody earned.
-    creditsVisited: roadmapUser?.creditsVisitedAt != null,
     financesVisited: roadmapUser?.financesVisitedAt != null,
     // ⚠️ `!== false`, NOT `=== true`. A failed row read gives `undefined`, and
     // the column defaults to true — so the safe reading of "we do not know" is

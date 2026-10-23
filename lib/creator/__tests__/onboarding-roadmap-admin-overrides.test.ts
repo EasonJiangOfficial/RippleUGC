@@ -173,10 +173,9 @@ describe("editing copy and order changes what a creator sees", () => {
         "accounts",
         "inspiration",
         "editing",
-        // ⛳ ADDED to the stored order 2026-09-05 with the two steps the owner's
-        // videos needed, for the same reason "editing" was: this is the
-        // COMPLETE-reorder case, so every step must be named.
-        "credits",
+        // ⛳ ADDED to the stored order 2026-09-05 with the finances step, for the
+        // same reason "editing" was: this is the COMPLETE-reorder case, so every
+        // step must be named.
         "finances",
         "campaign",
         "discord",
@@ -193,7 +192,6 @@ describe("editing copy and order changes what a creator sees", () => {
       // The fixture plan is FREE, so the row is `skipped` — an admin may still
       // order a step their own creators do not all see, and it still sorts.
       "editing",
-      "credits",
       "finances",
       "campaign",
       "discord",
@@ -228,10 +226,6 @@ describe("editing copy and order changes what a creator sees", () => {
     expect(r.steps.map((s) => s.id)).toEqual([
       "publish",
       "discord",
-      // ⛳ "credits" MOVED UP HERE 2026-09-05 (*"Move this step above the
-      // campaign creation thing."*). It is still APPENDED behind the ids the
-      // admin named — the tail is CODE order, and code order changed.
-      "credits",
       "campaign",
       "accounts",
       "inspiration",
@@ -242,9 +236,9 @@ describe("editing copy and order changes what a creator sees", () => {
       // behind the ids the admin named. That an override blob naming ONLY old
       // ids does not crash or lose a step is the whole point of this case.
       "editing",
-      // ⛳ APPENDED 2026-09-05 with the two steps the owner's videos needed,
-      // same property again: this stored order predates them, so they survive
-      // in code order behind everything the admin named.
+      // ⛳ APPENDED 2026-09-05 with the finances step, same property again:
+      // this stored order predates it, so it survives in code order behind
+      // everything the admin named.
       "finances",
     ]);
   });
@@ -288,18 +282,10 @@ describe("the satisfied-predicates still evaluate from live state", () => {
     // LIVE state (a campaign and a connected account) while the admin has only
     // renamed copy — which is the whole property: renaming moves nothing.
     //
-    // ⛳ COUNT MOVED 2 -> 3 ON 2026-09-06, and NOT because an override started
-    // moving progress — the property this case exists for is untouched. Owner
-    // ruling that day: *"A step stays done once done"*, which reversed the walk
-    // to `finished ? "done" : blocked ? "locked" : …` (see the ordering's own
-    // comment in onboarding-roadmap-shared.ts, and the moved cases in
-    // onboarding-roadmap-sequence.test.ts). The third step is `credits`: this
-    // fixture is FREE, which is not credit-metered, so `credits` is completed by
-    // its own predicate. It used to be LOCKED behind the unfinished `discord`
-    // that the partial `order` blob leaves above it; it now reads done. Still
-    // live state, still nothing the rename touched.
-    expect(r.done).toBe(3);
-    expect(r.steps.find((s) => s.id === "credits")!.state).toBe("done");
+    // The two steps whose live state this case counts are "campaign" and
+    // "accounts"; the rename moved nothing. (Count was 3 while the retired
+    // "credits" step completed itself on a FREE plan, 2026-09-06 to 2026-10-23.)
+    expect(r.done).toBe(2);
     // ⛳ focusMode now follows the "accounts" step, which the deleted "plan"
     // step's nav rules moved to. Same assertion, same reason.
     expect(r.focusMode).toBe(false);

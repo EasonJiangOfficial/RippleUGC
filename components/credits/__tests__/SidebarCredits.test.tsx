@@ -55,7 +55,8 @@ describe("metered (PRO/MAX)", () => {
   it("shows the balance and the top-up action", () => {
     render(<SidebarCredits balance={METERED} />);
     expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("142 credits");
-    expect(screen.getByTestId("sidebar-credits-topup")).toBeTruthy();
+    // The chip is "Credits {n}" plus "Get more".
+    expect(screen.getByTestId("sidebar-credits-topup").textContent).toBe("Get more");
   });
 
   /**
@@ -212,22 +213,20 @@ describe("metered (PRO/MAX)", () => {
 describe("unlimited (ADMIN)", () => {
   const UNLIMITED: CreditBalanceView = { metered: false, unlimited: true, plan: "ADMIN" };
 
-  // This used to assert the admin readout "sells nothing". The owner reversed
-  // that: *"there should be a buy credits button that goes to a page where I
-  // can buy credits"* — an admin runs the marketplace and still buys packages,
-  // even though their own posting is never charged. What has NOT changed is
-  // the no-synthesised-number rule: the API sends no numeric field here.
-  it("says Unlimited, invents NO number, and offers a top-up", () => {
+  // ⬅️ REVERSED 2026-10-23 (owner: "Just offer editing services for Pro and
+  // Max. Don't offer any credits."). The admin readout used to say
+  // "Unlimited. Included for admins." with a "Get more credits" link. The
+  // credit chip is for creators who can buy packs, so an admin sees nothing.
+  it("renders nothing: no Unlimited word, no number, no top-up", () => {
     const { container } = render(<SidebarCredits balance={UNLIMITED} />);
-    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("Unlimited");
-    expect(container.textContent ?? "").not.toMatch(/\d/);
-    expect(screen.getByTestId("sidebar-credits-topup")).toBeInTheDocument();
-    // ⬅️ 2026-08-31: the decorative full bar is gone too. It existed only to
-    // keep this branch symmetric with the metered meter beside it, and that
-    // meter was removed by the owner's "no ceiling cap" ruling. A lone full bar
-    // under the word "Unlimited" measures nothing.
-    expect(screen.queryByTestId("sidebar-credits-meter")).toBeNull();
-    expect(screen.queryByTestId("sidebar-credits-meter-unlimited")).toBeNull();
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
+    expect(container.textContent ?? "").not.toMatch(/unlimited|included for admins/i);
+  });
+
+  it("renders nothing collapsed either", () => {
+    const { container } = render(<SidebarCredits balance={UNLIMITED} collapsed />);
+    expect(container).toBeEmptyDOMElement();
   });
 });
 

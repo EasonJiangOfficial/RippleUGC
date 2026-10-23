@@ -24,10 +24,9 @@ describe("admin credit calculator access", () => {
     ["anonymous", null],
     ["creator", { user: { id: "creator", adminRole: "USER" } }],
     ["scoped admin", { user: { id: "scoped", adminRole: "USER", adminCapabilities: ["page:costs"] } }],
-  ])("denies %s at both the admin and old direct URL", async (_label, session) => {
+  ])("denies %s at the admin URL", async (_label, session) => {
     getServerSession.mockResolvedValue(session);
     await expect(AdminCalculator()).rejects.toThrow("not-found");
-    await expect(LegacyCalculator()).rejects.toThrow("not-found");
     expect(redirect).not.toHaveBeenCalled();
   });
 
@@ -37,9 +36,16 @@ describe("admin credit calculator access", () => {
     expect(notFound).not.toHaveBeenCalled();
   });
 
-  it("redirects a full admin's old bookmark to the admin route", async () => {
-    getServerSession.mockResolvedValue({ user: { id: "admin", adminRole: "ADMIN" } });
-    await expect(LegacyCalculator()).rejects.toThrow("redirect:/admin/credits/calculator");
+  // 2026-10-23: the creator calculator is gone (owner: credits are packs for
+  // Pro and Max). The old URL lands on /credits for everyone; the credits
+  // layout then sends a non-metered account on to /billing.
+  it.each([
+    ["anonymous", null],
+    ["creator", { user: { id: "creator", adminRole: "USER" } }],
+    ["full admin", { user: { id: "admin", adminRole: "ADMIN" } }],
+  ])("sends %s from the old calculator URL to /credits", async (_label, session) => {
+    getServerSession.mockResolvedValue(session);
+    expect(() => LegacyCalculator()).toThrow("redirect:/credits");
     expect(notFound).not.toHaveBeenCalled();
   });
 

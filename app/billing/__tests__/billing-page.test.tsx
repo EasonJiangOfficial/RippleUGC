@@ -17,9 +17,8 @@
  * link between "we route to X" and "X exists", and it fails for a `/billing`
  * page deleted OR for a new dead route added next to it.
  *
- * The rest render the real server component and pin what a customer is told —
- * above all the credit disclosure, which is the one thing on the page that
- * cannot be recovered after the fact if it is wrong.
+ * The rest render the real server component and pin what a customer is told:
+ * which tiers are offered, and who sees a credits row (metered PRO/MAX only).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -241,31 +240,50 @@ describe("the page tells a customer where they stand", () => {
     ]);
   });
 
-  // ⛔ LITE IS NEVER OFFERED (owner, 2026-10-21: *"Old plans exactly"*).
-  it("a FREE account is offered Pro and Max, never Lite", async () => {
+  // ⬅️ LITE IS A PLAN AGAIN (owner, 2026-10-23: "make sure lite plan is still a
+  // thing"). It was never offered 2026-10-21 to 2026-10-23.
+  it("a FREE account is offered Lite, Pro and Max", async () => {
     mockUserFindUnique.mockResolvedValue(
       user({ plan: "FREE", stripeSubscriptionId: null, stripePriceId: null }),
     );
     await renderPage();
     expect(actionProps().upgrades).toEqual([
+      { tier: "LITE", label: "Move to Lite" },
       { tier: "PRO", label: "Move to Pro" },
       { tier: "MAX", label: "Move to Max" },
     ]);
   });
 
-  it("an existing LITE subscriber sees their plan and can switch to Pro or Max, never to Lite again", async () => {
+  it("a LITE monthly subscriber is offered Pro and Max, plus the yearly switch", async () => {
     mockUserFindUnique.mockResolvedValue(
       user({ plan: "LITE", stripePriceId: "price_lite_month", stripePriceAmountCents: 4900 }),
     );
     await renderPage();
     expect(screen.getByTestId("billing-plan-name")).toHaveTextContent("Lite");
     expect(screen.getByText(/\$49\.00 a month/)).toBeInTheDocument();
+    // Only tiers ABOVE the current one: never "Move to Lite" for a Lite subscriber.
     expect(actionProps().upgrades).toEqual([
       { tier: "PRO", label: "Move to Pro" },
       { tier: "MAX", label: "Move to Max" },
     ]);
-    // No Lite interval switch: that would be a new Lite purchase.
+    expect(actionProps().yearlySwitch).toEqual({
+      tier: "LITE",
+      label: "Switch to yearly billing",
+    });
+  });
+
+  it("a LITE yearly subscriber gets no yearly switch", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      user({
+        plan: "LITE",
+        stripePriceId: "price_lite_year",
+        stripePriceAmountCents: 52800,
+        stripePriceInterval: "year",
+      }),
+    );
+    await renderPage();
     expect(actionProps().yearlySwitch).toBeNull();
+    expect(actionProps().upgradeInterval).toBe("yearly");
   });
 
   // Review UI-4 (2026-10-22): the LITE page offered "Move to Max" beside a
@@ -312,81 +330,60 @@ describe("the page tells a customer where they stand", () => {
   });
 });
 
-describe("credits at a downgrade — the disclosure", () => {
-  // ⬅️ REWRITTEN 2026-10-21. This warned a credit holder before a step down
-  // to Lite. Lite is off sale (owner: *"Old plans exactly"*), so no plan this
-  // page offers loses credits and the warning has nothing left to warn about.
-  it("shows no step-down-to-Lite warning, even to a credit holder", async () => {
-    mockCreditView.mockResolvedValue({ hasAccount: true, balanceCredits: 300, planBalanceCredits: 90 });
+describe("the credits row", () => {
+  // The row shows only for a metered PRO/MAX creator. The "Before you move to
+  // Lite" warning, the stranded-credits text and the admin "Unlimited" row are
+  // gone (owner, 2026-10-23: credits are for Pro and Max only).
+  it("a PRO creator sees their balance and a Get more link", async () => {
+    mockCreditView.mockResolvedValue({ hasAccount: true, balanceCredits: 300 });
     await renderPage();
-    expect(
-      screen.queryByTestId("billing-downgrade-credit-warning"),
-    ).not.toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/\bLite\b/);
+
+    expect(screen.getByText("300")).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: /get more/i });
+    expect(link).toHaveAttribute("href", "/credits");
   });
 
-  it("does not warn a subscriber with nothing to lose", async () => {
-    await renderPage();
-    expect(
-      screen.queryByTestId("billing-downgrade-credit-warning"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("makes a LITE customer's stranded balance VISIBLE — the balance API never does", async () => {
-    // `GET /api/credits/balance` returns `{ metered: false }` for LITE and never
-    // reads the balance (route.ts), so the moment they land on LITE their money
-    // becomes invisible to them while staying visible to an operator. This page
-    // reads the account directly.
+  it("a LITE creator sees no credits row and no stranded-credits text, even holding a balance", async () => {
     mockUserFindUnique.mockResolvedValue(
       user({ plan: "LITE", stripePriceId: "price_lite_month" }),
     );
     mockCreditView.mockResolvedValue({ hasAccount: true, balanceCredits: 300 });
     await renderPage();
 
-    const stranded = screen.getByTestId("billing-stranded-credits");
-    expect(stranded).toHaveTextContent("300");
-    expect(stranded).toHaveTextContent(/source needs review/i);
-    // It must NOT claim they are spendable here, and must not offer a top-up.
-    expect(stranded).toHaveTextContent(/cannot be spent here/i);
+    expect(screen.queryByText("300")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("billing-stranded-credits")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /get more/i })).not.toBeInTheDocument();
   });
 
-  it("reads the credit account without ever creating one", async () => {
-    mockUserFindUnique.mockResolvedValue(user({ plan: "LITE" }));
-    mockCreditView.mockResolvedValue({ hasAccount: false, balanceCredits: 0 });
+  it("a FREE creator sees no credits row", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      user({ plan: "FREE", stripeSubscriptionId: null, stripePriceId: null }),
+    );
+    mockCreditView.mockResolvedValue({ hasAccount: true, balanceCredits: 40 });
     await renderPage();
-
-    // A LITE row must never acquire a CreditAccount as a side effect of being
-    // looked at (lib/credits/cycle.ts). `readAdminCreditView` is a pure read.
-    expect(mockCreditView).toHaveBeenCalledWith("u1");
-    expect(
-      screen.queryByTestId("billing-stranded-credits"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /get more/i })).not.toBeInTheDocument();
   });
-});
 
-describe("credits row — admin vs creator", () => {
-  it("a full admin on MAX reads 'Unlimited', with no figure and neither credit disclosure", async () => {
+  it("a full admin on MAX sees no credits row at all, not even an Unlimited one", async () => {
     mockUserFindUnique.mockResolvedValue(
       user({ plan: "MAX", adminRole: "ADMIN", stripePriceId: "price_max_month" }),
     );
     mockCreditView.mockResolvedValue({ hasAccount: true, balanceCredits: 300, planBalanceCredits: 90 });
     await renderPage();
 
-    const row = screen.getByTestId("billing-credits-unlimited");
-    expect(row).toHaveTextContent("Unlimited");
-    expect(row).toHaveTextContent("Included for admins");
-    expect(row).toHaveTextContent(/get more/i);
-    expect(row.textContent ?? "").not.toMatch(/\d/);
-    expect(screen.queryByTestId("billing-downgrade-credit-warning")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("billing-stranded-credits")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("billing-credits-unlimited")).not.toBeInTheDocument();
+    expect(screen.queryByText(/unlimited/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("300")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /get more/i })).not.toBeInTheDocument();
   });
 
-  it("a creator on the same plan still sees their figure and no admin row", async () => {
-    mockCreditView.mockResolvedValue({ hasAccount: true, balanceCredits: 300, planBalanceCredits: 90 });
+  it("a metered creator with no credit account yet gets no row rather than a zero", async () => {
+    mockCreditView.mockResolvedValue({ hasAccount: false, balanceCredits: 0 });
     await renderPage();
 
-    expect(screen.queryByTestId("billing-credits-unlimited")).not.toBeInTheDocument();
-    expect(screen.getByText("300")).toBeInTheDocument();
+    // A pure read: it must never create a CreditAccount as a side effect.
+    expect(mockCreditView).toHaveBeenCalledWith("u1");
+    expect(screen.queryByRole("link", { name: /get more/i })).not.toBeInTheDocument();
   });
 });
 

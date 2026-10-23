@@ -9,7 +9,7 @@
  * creator case so a regression in either direction fails here.
  *
  * "Unlimited" has two equal sources: the wire balance's `unlimited: true`, and
- * `creditUnlimited` off `GET /api/user/plan` (the sidebar's prop).
+ * a `creditUnlimited` plan flag. The sidebar chip no longer shows it (2026-10-23).
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
@@ -64,35 +64,25 @@ describe("isUnlimitedCredits", () => {
   });
 });
 
+// ⬅️ REVERSED 2026-10-23 (owner: "Just offer editing services for Pro and Max.
+// Don't offer any credits."): the sidebar chip is for creators who can buy
+// packs. An admin gets nothing, from either source of "unlimited".
 describe("sidebar pill", () => {
-  it("admin: Unlimited + Included for admins, no number, keeps Get more credits", () => {
+  it("admin: nothing at all, no Unlimited word, no number, no top-up link", () => {
     const { container } = render(<SidebarCredits balance={ADMIN} />);
-    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("Unlimited");
-    expect(screen.getByTestId("sidebar-credits-admin-note").textContent).toBe(INCLUDED_FOR_ADMINS);
-    expect(screen.getByTestId("sidebar-credits-topup").textContent).toMatch(/get more credits/i);
-    expect(container.textContent ?? "").not.toMatch(/\d/);
-    for (const re of SHORTFALL_COPY) expect(screen.queryByText(re)).toBeNull();
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
   });
 
-  it("admin by the PLAN flag alone: still Unlimited, even before the balance loads", () => {
-    render(<SidebarCredits balance={null} unlimited />);
-    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("Unlimited");
-  });
-
-  it("admin by the plan flag wins over a non-metered wire payload", () => {
-    render(<SidebarCredits balance={LITE} unlimited />);
-    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("Unlimited");
-  });
-
-  it("admin, collapsed rail: Unlimited, no figure", () => {
+  it("admin, collapsed rail: nothing at all", () => {
     const { container } = render(<SidebarCredits balance={ADMIN} collapsed />);
-    expect(screen.getByTestId("sidebar-credits").getAttribute("title")).toMatch(/Unlimited credits/);
-    expect(container.textContent ?? "").not.toMatch(/\d/);
+    expect(container).toBeEmptyDOMElement();
   });
 
-  it("creator: a figure, never the word Unlimited or the admin note", () => {
+  it("creator: a figure and Get more, never the word Unlimited or the admin note", () => {
     render(<SidebarCredits balance={CREATOR} />);
     expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("42 credits");
+    expect(screen.getByTestId("sidebar-credits-topup").textContent).toBe("Get more");
     expect(screen.queryByText(/unlimited/i)).toBeNull();
     expect(screen.queryByText(INCLUDED_FOR_ADMINS)).toBeNull();
   });
