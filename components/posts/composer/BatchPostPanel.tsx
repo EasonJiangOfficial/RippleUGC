@@ -1,5 +1,7 @@
 "use client";
 
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+
 /**
  * BatchPostPanel — "I have many finished videos", behind the Post card's fork.
  *
@@ -231,9 +233,9 @@ export function BatchPostPanel({
    * "Require approval before publishing" — the creator's own pre-publish hold,
    * for every video in the batch.
    *
-   * DEFAULT ON (owner, 2026-08-10: *"this should be on by default not off it
-   * should be opt out not opt in"*), matching the single-post composer's own
-   * `useState(true)`. One toggle for N videos: the hold is a decision about the
+   * DEFAULT OFF via `NEW_POST_REQUIRE_APPROVAL` (owner, 2026-10-22: *"make
+   * require approval off by defualt instead of on"*, superseding the 2026-08-10
+   * default-ON ruling), matching the single-post composer. One toggle for N videos: the hold is a decision about the
    * WORKFLOW ("someone signs these off before they go out"), not about a clip,
    * and a batch exists precisely to stop asking the same question N times. A
    * creator who wants a different answer for one video edits that row in the
@@ -241,7 +243,7 @@ export function BatchPostPanel({
    *
    * ⚠️ NOT read directly on a brand-owned deal — see `brandApprovalManaged`.
    */
-  const [requireApproval, setRequireApproval] = useState(true);
+  const [requireApproval, setRequireApproval] = useState(NEW_POST_REQUIRE_APPROVAL);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [tiktokByAccount, setTiktokByAccount] = useState<
     Record<string, TikTokSettings>

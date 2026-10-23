@@ -207,13 +207,10 @@ describe("CampaignDetailPage — Total Earnings card header (title vs. scope tog
     expect(within(group).getByRole("button", { name: "All time" })).toBeVisible();
   });
 
-  // Review UI-7 (2026-10-22): at 390 the two Post Activity pill groups sat
-  // 2px past the card and scrolled the whole page sideways. They wrap now.
-  it("lets the Post Activity controls wrap instead of overflowing a phone", async () => {
-    mockFetch();
-    await renderPage();
-    expect(screen.getByTestId("post-activity-controls").className).toContain("flex-wrap");
-  });
+  // (moved 2026-10-22: the Post Activity card is gone — its range and
+  // platform controls now live in the ONE deal performance card, and the
+  // review UI-7 "controls wrap at 390" assertion moved with them to
+  // components/campaigns/__tests__/DealPerformanceCard.test.tsx.)
 
   it("keeps the toggle off the title's line entirely, so the title cannot be crushed by it", async () => {
     mockFetch();
