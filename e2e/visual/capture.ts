@@ -2345,6 +2345,93 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+  // Owner 2026-10-22: a Drive attach cleared the link and Schedule then asked
+  // for a Drive link. Drive tab with a pasted link, the attached card after
+  // the REAL "Attach from Drive" click, then the REAL Schedule click.
+  {
+    slug: "planner-drive-attach-before",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      const input = page.getByPlaceholder("https://drive.google.com/file/d/...");
+      await input.fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await input.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "planner-drive-attach-attached",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      await page
+        .getByPlaceholder("https://drive.google.com/file/d/...")
+        .fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await page.getByRole("button", { name: "Attach from Drive" }).click();
+      const card = page.getByText("Attached from Drive, ready to schedule");
+      await card.waitFor({ timeout: 10_000 });
+      await card.scrollIntoViewIfNeeded();
+      // Let the attach toast leave so it does not cover the panel header.
+      await page.getByText("Video attached from Drive", { exact: true }).waitFor({ state: "detached", timeout: 15_000 });
+    },
+  },
+  // Back on the Drive tab after the attach: the box is empty, and the line
+  // under it says which video Schedule will use.
+  {
+    slug: "planner-drive-attach-drive-tab",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      await page
+        .getByPlaceholder("https://drive.google.com/file/d/...")
+        .fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await page.getByRole("button", { name: "Attach from Drive" }).click();
+      await page.getByText("Attached from Drive, ready to schedule").waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      const note = page.getByText("gym-routine-final.mp4 is attached. Paste a link to replace it.");
+      await note.waitFor({ timeout: 5_000 });
+      await note.scrollIntoViewIfNeeded();
+      // Let the attach toast leave so it does not cover the panel header.
+      await page.getByText("Video attached from Drive", { exact: true }).waitFor({ state: "detached", timeout: 15_000 });
+    },
+  },
+  {
+    slug: "planner-drive-attach-scheduled",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      await page
+        .getByPlaceholder("https://drive.google.com/file/d/...")
+        .fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await page.getByRole("button", { name: "Attach from Drive" }).click();
+      const card = page.getByText("Attached from Drive, ready to schedule");
+      await card.waitFor({ timeout: 10_000 });
+      await page.getByText("Video attached from Drive", { exact: true }).waitFor({ state: "detached", timeout: 15_000 });
+      await page.getByRole("button", { name: /schedule post/i }).click();
+      // The success toast (any of the five schedule messages) must mount,
+      // never the "Please enter a Google Drive link." refusal.
+      const toastText = page
+        .getByText(/Locked in\.|Scheduled!|All set\.|Done! Your content|Posted to the calendar/)
+        .first();
+      await toastText.waitFor({ timeout: 10_000 });
+      // It mounts at opacity 0 and springs in; shoot it once fully painted.
+      await page.waitForFunction(
+        () =>
+          Array.from(document.querySelectorAll("[aria-live]")).some(
+            (el) =>
+              getComputedStyle(el).opacity === "1" &&
+              /Locked in\.|Scheduled!|All set\.|Done! Your content|Posted to the calendar/.test(el.textContent ?? ""),
+          ),
+        undefined,
+        { timeout: 5_000 },
+      );
+      await card.scrollIntoViewIfNeeded();
+    },
+  },
 
   // ── Creator-side "Require approval before publishing" (owner 2026-07-29) ──
   // The toggle defaults ON, so `?state=on` IS the composer as it opens. The
