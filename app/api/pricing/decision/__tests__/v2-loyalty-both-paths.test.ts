@@ -72,8 +72,13 @@ vi.mock("@/lib/stripe", () => ({
       monthlyPriceId: "price_lite_month",
       yearlyPriceId: "price_lite_year",
     },
+    PRO: {
+      monthlyPriceId: "price_pro_restored_month",
+      yearlyPriceId: "price_pro_restored_year",
+    },
   },
-  planForPriceId: (id: string) => (id === "price_lite_month" ? "LITE" : null),
+  planForPriceId: (id: string) =>
+    id === "price_lite_month" ? "LITE" : id === "price_pro_restored_month" ? "PRO" : null,
 }));
 
 vi.mock("@/lib/stripe-customer", () => ({
@@ -98,7 +103,16 @@ vi.mock("@/lib/admin/impersonation", () => ({
   guardAdminImpersonation: async () => null,
 }));
 
-import { POST } from "../lite/route";
+import { POST as POST_LITE } from "../lite/route";
+import { POST as POST_PRO } from "../pro/route";
+
+// Both sold step-down/up routes share the same Checkout + applyLivePlanChange
+// shape, and both must carry the coupon. Lite is on sale again (2026-10-23
+// ruling) and Pro never left, so the both-paths pin runs against each.
+const TARGETS = [
+  { tier: "lite", plan: "LITE", monthPrice: "price_lite_month", POST: POST_LITE },
+  { tier: "pro", plan: "PRO", monthPrice: "price_pro_restored_month", POST: POST_PRO },
+] as const;
 
 const COUPON = "coupon_v2_loyalty_test";
 const originalCoupon = process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID;
@@ -108,8 +122,9 @@ afterAll(() => {
   else process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID = originalCoupon;
 });
 
+let currentTier: string = "lite";
 function makeReq(body: unknown): NextRequest {
-  return new NextRequest("https://example.com/api/pricing/decision/lite", {
+  return new NextRequest(`https://example.com/api/pricing/decision/${currentTier}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -154,225 +169,228 @@ const LIVE_SUB = {
   cancel_at: null,
 };
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID = COUPON;
-  process.env.NEXTAUTH_URL = "https://app.test";
-  mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
-  mockUserUpdate.mockResolvedValue({});
-  mockCheckoutCreate.mockResolvedValue({ url: "https://checkout.stripe/lite" });
-  mockSubRetrieve.mockResolvedValue(LIVE_SUB);
-  mockSubUpdate.mockResolvedValue({
-    id: "sub_live_pro",
-    items: { data: [{ price: { id: "price_lite_month" } }] },
-    cancel_at: null,
-  });
-});
-
-describe("PATH 1 — fresh Stripe Checkout Session", () => {
-  it("carries the loyalty coupon for a pre-V2 user", async () => {
-    mockUserFindUnique.mockResolvedValue(PRE_V2);
-
-    const res = await POST(makeReq({ interval: "monthly" }));
-
-    expect(res.status).toBe(200);
-    const params = mockCheckoutCreate.mock.calls[0][0];
-    expect(params.discounts).toEqual([{ coupon: COUPON }]);
-    // The marker the webhook reads to stamp the claim ONCE payment completed.
-    expect(params.subscription_data.metadata.v2Loyalty).toBe("1");
-  });
-
-  it("carries nothing for a native V2 signup", async () => {
-    mockUserFindUnique.mockResolvedValue(NATIVE_V2);
-
-    const res = await POST(makeReq({ interval: "monthly" }));
-
-    expect(res.status).toBe(200);
-    const params = mockCheckoutCreate.mock.calls[0][0];
-    expect(params.discounts).toBeUndefined();
-    expect(params.subscription_data.metadata.v2Loyalty).toBeUndefined();
-  });
-});
-
-describe("PATH 2 — in-place subscription update (the merge-day cohort)", () => {
-  it("carries the loyalty coupon onto the existing subscription", async () => {
-    mockUserFindUnique.mockResolvedValue({
-      ...PRE_V2,
-      plan: "PRO",
-      stripeSubscriptionId: "sub_live_pro",
-      stripePriceId: "price_pro_month",
-      stripePriceInterval: "month",
-    });
-
-    const res = await POST(makeReq({ interval: "monthly" }));
-
-    expect(res.status).toBe(200);
-    // ⛔ Never a second subscription for a live subscriber.
-    expect(mockCheckoutCreate).not.toHaveBeenCalled();
-    const [, params] = mockSubUpdate.mock.calls[0];
-    expect(params.discounts).toEqual([{ coupon: COUPON }]);
-    expect(params.metadata.v2Loyalty).toBe("1");
-    // The in-place price swap remains prorated. There is no cancellation on
-    // this fixture, so sending either cancellation parameter is unnecessary.
-    expect(params.proration_behavior).toBe("create_prorations");
-    expect(params).not.toHaveProperty("cancel_at_period_end");
-    expect(params).not.toHaveProperty("cancel_at");
-    // Stamped where the money moved.
-    expect(
-      mockUserUpdate.mock.calls[0][0].data.v2LoyaltyClaimedAt,
-    ).toBeInstanceOf(Date);
-  });
-
-  it("carries nothing, and clears nothing, for a native V2 subscriber", async () => {
-    mockUserFindUnique.mockResolvedValue({
-      ...NATIVE_V2,
-      plan: "PRO",
-      stripeSubscriptionId: "sub_live_pro",
-      stripePriceId: "price_pro_month",
-      stripePriceInterval: "month",
-    });
-
-    await POST(makeReq({ interval: "monthly" }));
-
-    const [, params] = mockSubUpdate.mock.calls[0];
-    // ⛔ Not `[]` — that would tell Stripe to clear every discount they have.
-    expect(params.discounts).toBeUndefined();
-    expect(params.metadata).toEqual({ userId: "u2" });
-    expect(
-      mockUserUpdate.mock.calls[0][0].data.v2LoyaltyClaimedAt,
-    ).toBeUndefined();
-  });
-});
-
-describe("the holes", () => {
-  /** ONCE, PER PERSON — a second trip through the flow gets nothing. */
-  it("refuses a second claim on both paths", async () => {
-    const claimed = { ...PRE_V2, v2LoyaltyClaimedAt: new Date("2026-09-02") };
-
-    mockUserFindUnique.mockResolvedValue(claimed);
-    await POST(makeReq({ interval: "monthly" }));
-    expect(mockCheckoutCreate.mock.calls[0][0].discounts).toBeUndefined();
-
+describe.each(TARGETS)("the $tier route", ({ tier, plan, monthPrice, POST }) => {
+  beforeEach(() => {
     vi.clearAllMocks();
+    currentTier = tier;
+    process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID = COUPON;
+    process.env.NEXTAUTH_URL = "https://app.test";
+    mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
     mockUserUpdate.mockResolvedValue({});
+    mockCheckoutCreate.mockResolvedValue({ url: `https://checkout.stripe/${tier}` });
     mockSubRetrieve.mockResolvedValue(LIVE_SUB);
     mockSubUpdate.mockResolvedValue({
       id: "sub_live_pro",
-      items: { data: [{ price: { id: "price_lite_month" } }] },
+      items: { data: [{ price: { id: monthPrice } }] },
       cancel_at: null,
     });
-    mockUserFindUnique.mockResolvedValue({
-      ...claimed,
-      plan: "PRO",
-      stripeSubscriptionId: "sub_live_pro",
-      stripePriceId: "price_pro_month",
-      stripePriceInterval: "month",
+  });
+
+  describe("PATH 1 — fresh Stripe Checkout Session", () => {
+    it("carries the loyalty coupon for a pre-V2 user", async () => {
+      mockUserFindUnique.mockResolvedValue(PRE_V2);
+
+      const res = await POST(makeReq({ interval: "monthly" }));
+
+      expect(res.status).toBe(200);
+      const params = mockCheckoutCreate.mock.calls[0][0];
+      expect(params.discounts).toEqual([{ coupon: COUPON }]);
+      // The marker the webhook reads to stamp the claim ONCE payment completed.
+      expect(params.subscription_data.metadata.v2Loyalty).toBe("1");
     });
-    await POST(makeReq({ interval: "monthly" }));
-    expect(mockSubUpdate.mock.calls[0][1].discounts).toBeUndefined();
+
+    it("carries nothing for a native V2 signup", async () => {
+      mockUserFindUnique.mockResolvedValue(NATIVE_V2);
+
+      const res = await POST(makeReq({ interval: "monthly" }));
+
+      expect(res.status).toBe(200);
+      const params = mockCheckoutCreate.mock.calls[0][0];
+      expect(params.discounts).toBeUndefined();
+      expect(params.subscription_data.metadata.v2Loyalty).toBeUndefined();
+    });
   });
 
-  /**
-   * ⛔ A CLIENT-SUPPLIED "I AM ELIGIBLE" FLAG IS A FREE 30% FOR ANYONE WHO
-   * READS THE JAVASCRIPT. Eligibility is read from the User row inside the
-   * request; nothing in the body can reach it.
-   */
-  it("ignores a forged eligibility flag in the request body", async () => {
-    mockUserFindUnique.mockResolvedValue(NATIVE_V2);
+  describe("PATH 2 — in-place subscription update (the merge-day cohort)", () => {
+    it("carries the loyalty coupon onto the existing subscription", async () => {
+      mockUserFindUnique.mockResolvedValue({
+        ...PRE_V2,
+        plan: "PRO",
+        stripeSubscriptionId: "sub_live_pro",
+        stripePriceId: "price_pro_month",
+        stripePriceInterval: "month",
+      });
 
-    const res = await POST(
-      makeReq({
-        interval: "monthly",
-        v2LoyaltyPercentOff: 30,
-        loyalty: true,
-        migratedFromV1At: "2020-01-01T00:00:00.000Z",
-        v2LoyaltyClaimedAt: null,
-        discounts: [{ coupon: COUPON }],
-      }),
-    );
+      const res = await POST(makeReq({ interval: "monthly" }));
 
-    expect(res.status).toBe(200);
-    expect(mockCheckoutCreate.mock.calls[0][0].discounts).toBeUndefined();
+      expect(res.status).toBe(200);
+      // ⛔ Never a second subscription for a live subscriber.
+      expect(mockCheckoutCreate).not.toHaveBeenCalled();
+      const [, params] = mockSubUpdate.mock.calls[0];
+      expect(params.discounts).toEqual([{ coupon: COUPON }]);
+      expect(params.metadata.v2Loyalty).toBe("1");
+      // The in-place price swap remains prorated. There is no cancellation on
+      // this fixture, so sending either cancellation parameter is unnecessary.
+      expect(params.proration_behavior).toBe("create_prorations");
+      expect(params).not.toHaveProperty("cancel_at_period_end");
+      expect(params).not.toHaveProperty("cancel_at");
+      // Stamped where the money moved.
+      expect(
+        mockUserUpdate.mock.calls[0][0].data.v2LoyaltyClaimedAt,
+      ).toBeInstanceOf(Date);
+    });
+
+    it("carries nothing, and clears nothing, for a native V2 subscriber", async () => {
+      mockUserFindUnique.mockResolvedValue({
+        ...NATIVE_V2,
+        plan: "PRO",
+        stripeSubscriptionId: "sub_live_pro",
+        stripePriceId: "price_pro_month",
+        stripePriceInterval: "month",
+      });
+
+      await POST(makeReq({ interval: "monthly" }));
+
+      const [, params] = mockSubUpdate.mock.calls[0];
+      // ⛔ Not `[]` — that would tell Stripe to clear every discount they have.
+      expect(params.discounts).toBeUndefined();
+      expect(params.metadata).toEqual({ userId: "u2" });
+      expect(
+        mockUserUpdate.mock.calls[0][0].data.v2LoyaltyClaimedAt,
+      ).toBeUndefined();
+    });
   });
 
-  /** Unset coupon id = the offer is off. No crash, no empty discount. */
-  it("sells at full price, without throwing, when the coupon id is unset", async () => {
-    delete process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID;
-    mockUserFindUnique.mockResolvedValue(PRE_V2);
+  describe("the holes", () => {
+    /** ONCE, PER PERSON — a second trip through the flow gets nothing. */
+    it("refuses a second claim on both paths", async () => {
+      const claimed = { ...PRE_V2, v2LoyaltyClaimedAt: new Date("2026-09-02") };
 
-    const res = await POST(makeReq({ interval: "monthly" }));
+      mockUserFindUnique.mockResolvedValue(claimed);
+      await POST(makeReq({ interval: "monthly" }));
+      expect(mockCheckoutCreate.mock.calls[0][0].discounts).toBeUndefined();
 
-    expect(res.status).toBe(200);
-    expect(mockCheckoutCreate.mock.calls[0][0].discounts).toBeUndefined();
+      vi.clearAllMocks();
+      mockUserUpdate.mockResolvedValue({});
+      mockSubRetrieve.mockResolvedValue(LIVE_SUB);
+      mockSubUpdate.mockResolvedValue({
+        id: "sub_live_pro",
+        items: { data: [{ price: { id: monthPrice } }] },
+        cancel_at: null,
+      });
+      mockUserFindUnique.mockResolvedValue({
+        ...claimed,
+        plan: "PRO",
+        stripeSubscriptionId: "sub_live_pro",
+        stripePriceId: "price_pro_month",
+        stripePriceInterval: "month",
+      });
+      await POST(makeReq({ interval: "monthly" }));
+      expect(mockSubUpdate.mock.calls[0][1].discounts).toBeUndefined();
+    });
+
+    /**
+     * ⛔ A CLIENT-SUPPLIED "I AM ELIGIBLE" FLAG IS A FREE 30% FOR ANYONE WHO
+     * READS THE JAVASCRIPT. Eligibility is read from the User row inside the
+     * request; nothing in the body can reach it.
+     */
+    it("ignores a forged eligibility flag in the request body", async () => {
+      mockUserFindUnique.mockResolvedValue(NATIVE_V2);
+
+      const res = await POST(
+        makeReq({
+          interval: "monthly",
+          v2LoyaltyPercentOff: 30,
+          loyalty: true,
+          migratedFromV1At: "2020-01-01T00:00:00.000Z",
+          v2LoyaltyClaimedAt: null,
+          discounts: [{ coupon: COUPON }],
+        }),
+      );
+
+      expect(res.status).toBe(200);
+      expect(mockCheckoutCreate.mock.calls[0][0].discounts).toBeUndefined();
+    });
+
+    /** Unset coupon id = the offer is off. No crash, no empty discount. */
+    it("sells at full price, without throwing, when the coupon id is unset", async () => {
+      delete process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID;
+      mockUserFindUnique.mockResolvedValue(PRE_V2);
+
+      const res = await POST(makeReq({ interval: "monthly" }));
+
+      expect(res.status).toBe(200);
+      expect(mockCheckoutCreate.mock.calls[0][0].discounts).toBeUndefined();
+    });
+
+    /**
+     * ⚠️ THE MONEY GUARD. `duration: "once"` is one INVOICE; a yearly plan's
+     * first invoice is twelve months.
+     */
+    it("never attaches the coupon to yearly billing", async () => {
+      mockUserFindUnique.mockResolvedValue(PRE_V2);
+
+      await POST(makeReq({ interval: "yearly" }));
+
+      expect(mockCheckoutCreate.mock.calls[0][0].discounts).toBeUndefined();
+    });
   });
 
-  /**
-   * ⚠️ THE MONEY GUARD. `duration: "once"` is one INVOICE; a yearly plan's
-   * first invoice is twelve months.
-   */
-  it("never attaches the coupon to yearly billing", async () => {
-    mockUserFindUnique.mockResolvedValue(PRE_V2);
 
-    await POST(makeReq({ interval: "yearly" }));
-
-    expect(mockCheckoutCreate.mock.calls[0][0].discounts).toBeUndefined();
-  });
-});
-
-
-describe("explicit trial plan purchase", () => {
-  it("preserves the existing subscription and credits unused time when a legacy creator chooses a new plan", async () => {
-    mockUserFindUnique.mockResolvedValue({ ...PRE_V2, creatorTrialOfferAt: new Date("2020-01-01Z"), stripeSubscriptionId: LIVE_SUB.id });
-    mockSubRetrieve.mockResolvedValue(LIVE_SUB);
-    mockSubUpdate.mockResolvedValue({ ...LIVE_SUB, cancel_at: null, items: { data: [{ id: "si_1", price: { id: "price_lite_month" } }] } });
-    const response = await POST(makeReq({ interval: "monthly" }));
-    expect(response.status).toBe(200);
-    expect(mockCheckoutCreate).not.toHaveBeenCalled();
-    const [id, params] = mockSubUpdate.mock.calls[0];
-    expect(id).toBe(LIVE_SUB.id);
-    expect(params.proration_behavior).toBe("create_prorations");
-    expect(params).not.toHaveProperty("cancel_at");
-    expect(params).not.toHaveProperty("cancel_at_period_end");
-    expect(params.discounts).toEqual([{ coupon: COUPON }]);
-    expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id, expect.objectContaining({ plan: "LITE" }));
-  });
-});
-
-describe("same-price renewal choice", () => {
-  it("replaces Catalyst funding and removes scheduled cancellation even if the current price already matches", async () => {
-    mockUserFindUnique.mockResolvedValue({ ...PRE_V2, creatorTrialOfferAt: new Date("2020-01-01Z"), stripeSubscriptionId: LIVE_SUB.id });
-    mockSubRetrieve.mockResolvedValue({ ...LIVE_SUB, items: { data: [{ id: "si_current", price: { id: "price_lite_month", recurring: { interval: "month" } } }] } });
-    mockSubUpdate.mockResolvedValue({ ...LIVE_SUB, cancel_at: null, items: { data: [{ id: "si_current", price: { id: "price_lite_month" } }] } });
-    const response = await POST(makeReq({ interval: "monthly" }));
-    expect(response.status).toBe(200);
-    expect(mockSubUpdate).toHaveBeenCalledTimes(1);
-    expect(mockSubUpdate.mock.calls[0][1]).toMatchObject({ discounts: [{ coupon: COUPON }] });
-    expect(mockSubUpdate.mock.calls[0][1]).not.toHaveProperty("cancel_at");
-    expect(mockSubUpdate.mock.calls[0][1]).not.toHaveProperty("cancel_at_period_end");
-    expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id, expect.objectContaining({ plan: "LITE" }));
-    expect(mockCheckoutCreate).not.toHaveBeenCalled();
-  });
-});
-
-
-describe("Stripe recovery metadata for explicit creator trial choices", () => {
-  it.each([
-    ["offered", new Date("2020-01-01T00:00:00Z"), null, true],
-    ["not offered", null, null, false],
-    ["future offer", new Date("2100-01-01T00:00:00Z"), null, false],
-    ["completed", new Date("2020-01-01T00:00:00Z"), new Date(), false],
-  ])("marks only an unresolved available offer: %s", async (_label, offerAt, completedAt, expected) => {
-    mockUserFindUnique.mockResolvedValue({ ...NATIVE_V2, stripeSubscriptionId: LIVE_SUB.id, creatorTrialOfferAt: offerAt, creatorTrialCompletedAt: completedAt });
-    expect((await POST(makeReq({ interval: "monthly" }))).status).toBe(200);
-    expect(mockSubUpdate.mock.calls[0][1].metadata.creatorTrialChoice).toBe(expected ? "1" : undefined);
+  describe("explicit trial plan purchase", () => {
+    it("preserves the existing subscription and credits unused time when a legacy creator chooses a new plan", async () => {
+      mockUserFindUnique.mockResolvedValue({ ...PRE_V2, creatorTrialOfferAt: new Date("2020-01-01Z"), stripeSubscriptionId: LIVE_SUB.id });
+      mockSubRetrieve.mockResolvedValue(LIVE_SUB);
+      mockSubUpdate.mockResolvedValue({ ...LIVE_SUB, cancel_at: null, items: { data: [{ id: "si_1", price: { id: monthPrice } }] } });
+      const response = await POST(makeReq({ interval: "monthly" }));
+      expect(response.status).toBe(200);
+      expect(mockCheckoutCreate).not.toHaveBeenCalled();
+      const [id, params] = mockSubUpdate.mock.calls[0];
+      expect(id).toBe(LIVE_SUB.id);
+      expect(params.proration_behavior).toBe("create_prorations");
+      expect(params).not.toHaveProperty("cancel_at");
+      expect(params).not.toHaveProperty("cancel_at_period_end");
+      expect(params.discounts).toEqual([{ coupon: COUPON }]);
+      expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id, expect.objectContaining({ plan }));
+    });
   });
 
-  it("leaves recovery metadata on Stripe when local plan persistence fails", async () => {
-    mockUserFindUnique.mockResolvedValue({ ...NATIVE_V2, stripeSubscriptionId: LIVE_SUB.id, creatorTrialOfferAt: new Date("2020-01-01T00:00:00Z") });
-    mockCompleteTrial.mockRejectedValueOnce(new Error("local plan write unavailable"));
-    const result = await POST(makeReq({ interval: "monthly" }));
-    expect(result.status).toBe(502);
-    expect(mockSubUpdate).toHaveBeenCalledTimes(1);
-    expect(mockSubUpdate.mock.calls[0][1].metadata.creatorTrialChoice).toBe("1");
+  describe("same-price renewal choice", () => {
+    it("replaces Catalyst funding and removes scheduled cancellation even if the current price already matches", async () => {
+      mockUserFindUnique.mockResolvedValue({ ...PRE_V2, creatorTrialOfferAt: new Date("2020-01-01Z"), stripeSubscriptionId: LIVE_SUB.id });
+      mockSubRetrieve.mockResolvedValue({ ...LIVE_SUB, items: { data: [{ id: "si_current", price: { id: monthPrice, recurring: { interval: "month" } } }] } });
+      mockSubUpdate.mockResolvedValue({ ...LIVE_SUB, cancel_at: null, items: { data: [{ id: "si_current", price: { id: monthPrice } }] } });
+      const response = await POST(makeReq({ interval: "monthly" }));
+      expect(response.status).toBe(200);
+      expect(mockSubUpdate).toHaveBeenCalledTimes(1);
+      expect(mockSubUpdate.mock.calls[0][1]).toMatchObject({ discounts: [{ coupon: COUPON }] });
+      expect(mockSubUpdate.mock.calls[0][1]).not.toHaveProperty("cancel_at");
+      expect(mockSubUpdate.mock.calls[0][1]).not.toHaveProperty("cancel_at_period_end");
+      expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id, expect.objectContaining({ plan }));
+      expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    });
+  });
+
+
+  describe("Stripe recovery metadata for explicit creator trial choices", () => {
+    it.each([
+      ["offered", new Date("2020-01-01T00:00:00Z"), null, true],
+      ["not offered", null, null, false],
+      ["future offer", new Date("2100-01-01T00:00:00Z"), null, false],
+      ["completed", new Date("2020-01-01T00:00:00Z"), new Date(), false],
+    ])("marks only an unresolved available offer: %s", async (_label, offerAt, completedAt, expected) => {
+      mockUserFindUnique.mockResolvedValue({ ...NATIVE_V2, stripeSubscriptionId: LIVE_SUB.id, creatorTrialOfferAt: offerAt, creatorTrialCompletedAt: completedAt });
+      expect((await POST(makeReq({ interval: "monthly" }))).status).toBe(200);
+      expect(mockSubUpdate.mock.calls[0][1].metadata.creatorTrialChoice).toBe(expected ? "1" : undefined);
+    });
+
+    it("leaves recovery metadata on Stripe when local plan persistence fails", async () => {
+      mockUserFindUnique.mockResolvedValue({ ...NATIVE_V2, stripeSubscriptionId: LIVE_SUB.id, creatorTrialOfferAt: new Date("2020-01-01T00:00:00Z") });
+      mockCompleteTrial.mockRejectedValueOnce(new Error("local plan write unavailable"));
+      const result = await POST(makeReq({ interval: "monthly" }));
+      expect(result.status).toBe(502);
+      expect(mockSubUpdate).toHaveBeenCalledTimes(1);
+      expect(mockSubUpdate.mock.calls[0][1].metadata.creatorTrialChoice).toBe("1");
+    });
   });
 });
