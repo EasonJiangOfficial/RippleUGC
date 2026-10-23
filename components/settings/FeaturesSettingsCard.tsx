@@ -140,7 +140,7 @@ export function FeaturesSettingsCard({
         data-testid="features-org-kill-note"
         className="mb-3 text-xs text-themed-dim"
       >
-        Org-wide kill for the whole org — not the Creators / Team members
+        Org-wide kill for the whole org, not the Creators / Team members
         tabs. Off removes the product for everyone: nav, pages, emails, and
         jobs. Use What people see to hide a thing that is still on.
       </p>
@@ -159,7 +159,7 @@ export function FeaturesSettingsCard({
           className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="roadmap-enabled-toggle"
           label="Roadmap"
-          description="Org-wide kill, not the Creators / Team members tabs. Off removes Roadmap from every nav and takes it out of effect — no new step completions notify your team, and the roadmap pages become unavailable. Re-enabling instantly restores everything; nothing is deleted."
+          description="Org-wide kill, not the Creators / Team members tabs. Off removes Roadmap from every nav and takes it out of effect: no new step completions notify your team, and the roadmap pages become unavailable. Re-enabling instantly restores everything; nothing is deleted."
         />
         <Toggle
           checked={alertsEnabled}
@@ -170,7 +170,7 @@ export function FeaturesSettingsCard({
           className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="alerts-enabled-toggle"
           label="Alerts"
-          description="Org-wide kill for the whole org. Off removes Alerts from the nav and takes it out of effect — the nightly trend evaluation stops generating alerts, digest emails and Discord pings stop, and the Alerts page shows as disabled. Existing alerts are preserved; re-enabling restores the feed."
+          description="Org-wide kill for the whole org. Off removes Alerts from the nav and takes it out of effect: the nightly trend evaluation stops generating alerts, digest emails and Discord pings stop, and the Alerts page shows as disabled. Existing alerts are preserved; re-enabling restores the feed."
         />
         {/* ORG-WIDE To-Dos + Weekly Goals master toggle (owner, 2026-08-09:
             "by default it should be on, you should be able to disable it for
@@ -187,7 +187,7 @@ export function FeaturesSettingsCard({
           className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
           testId="todos-weekly-goals-enabled-toggle"
           label="To-dos & Weekly goals"
-          description="Org-wide kill for the whole org — not the Creators / Team members tabs. Off removes To-dos and Weekly goals for everyone: your creator-detail pages, member community view, and sidebar. Assigned to-dos and goals stop reaching members, daily reminder emails stop, and every to-do/weekly-goal route for this org stops answering. Members keep their own personal to-dos and goals. Nothing is deleted; re-enabling instantly restores everything."
+          description="Org-wide kill for the whole org, not the Creators / Team members tabs. Off removes To-dos and Weekly goals for everyone: your creator-detail pages, member community view, and sidebar. Assigned to-dos and goals stop reaching members, daily reminder emails stop, and every to-do/weekly-goal route for this org stops answering. Members keep their own personal to-dos and goals. Nothing is deleted; re-enabling instantly restores everything."
         />
         {/* COMMUNITY-only — the brand mount passes showOpportunities=false so
             this toggle (and its opportunitiesEnabled field) never appear on the
@@ -202,7 +202,7 @@ export function FeaturesSettingsCard({
             className="min-h-11 min-w-0 rounded-lg border border-themed px-2.5 py-1.5 !mx-0"
             testId="opportunities-enabled-toggle"
             label="Opportunities"
-            description="Org-wide kill, not the Creators / Team members tabs. Off removes Opportunities from every nav and takes it out of effect — creators can no longer browse or apply, member referrals stop, and the board pages become unavailable. Existing posts and applications are preserved; re-enabling instantly restores everything."
+            description="Org-wide kill, not the Creators / Team members tabs. Off removes Opportunities from every nav and takes it out of effect: creators can no longer browse or apply, member referrals stop, and the board pages become unavailable. Existing posts and applications are preserved; re-enabling instantly restores everything."
           />
         )}
         </div>

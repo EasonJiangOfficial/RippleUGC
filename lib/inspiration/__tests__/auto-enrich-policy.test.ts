@@ -18,13 +18,13 @@ import { isScrapablePlatform } from "@/lib/platform-display";
 const DAY = 24 * 60 * 60 * 1000;
 
 describe("isEnrichablePlatform — never queue doomed work", () => {
-  it("accepts the two platforms that have a working scraper", () => {
+  it("accepts the three platforms that have a working source", () => {
     expect(isEnrichablePlatform("INSTAGRAM")).toBe(true);
     expect(isEnrichablePlatform("TIKTOK")).toBe(true);
-  });
-
-  it("REJECTS YOUTUBE — the NO SCRAPER platform (0 videos in production, 501 on refresh)", () => {
-    expect(isEnrichablePlatform("YOUTUBE")).toBe(false);
+    // 2026-09-02: YouTube gained the Data API v3 source, so its rows now
+    // acquire real captioned videos. Caption-only, like TikTok — the Data API
+    // exposes no media file, so ASR is still never possible there.
+    expect(isEnrichablePlatform("YOUTUBE")).toBe(true);
   });
 
   it("REJECTS FACEBOOK — also unscrapable", () => {
@@ -34,7 +34,8 @@ describe("isEnrichablePlatform — never queue doomed work", () => {
   it("is case-insensitive so a lowercase/mixed-case platform string is not silently rejected", () => {
     expect(isEnrichablePlatform("instagram")).toBe(true);
     expect(isEnrichablePlatform("TikTok")).toBe(true);
-    expect(isEnrichablePlatform("youtube")).toBe(false);
+    expect(isEnrichablePlatform("youtube")).toBe(true);
+    expect(isEnrichablePlatform("FaceBook")).toBe(false);
   });
 
   it("FAILS CLOSED on a missing/unknown platform — never spend on a row we can't classify", () => {
@@ -56,7 +57,12 @@ describe("isEnrichablePlatform — never queue doomed work", () => {
   });
 
   it("exports the enrichable set explicitly", () => {
-    expect([...ENRICHABLE_PLATFORMS]).toEqual(["INSTAGRAM", "TIKTOK"]);
+    expect([...ENRICHABLE_PLATFORMS]).toEqual([
+      "INSTAGRAM",
+      "TIKTOK",
+      "YOUTUBE",
+    ]);
+    expect([...ENRICHABLE_PLATFORMS]).not.toContain("FACEBOOK");
   });
 });
 
@@ -89,12 +95,12 @@ describe("planAutoEnrich — the enqueue decision", () => {
     });
   });
 
-  it("does NOT enqueue for a no-scraper platform, and says which one", () => {
-    const d = planAutoEnrich({ ...base, platform: "YOUTUBE", videoIds: ["v1"] });
+  it("does NOT enqueue for a no-source platform, and says which one", () => {
+    const d = planAutoEnrich({ ...base, platform: "FACEBOOK", videoIds: ["v1"] });
     expect(d).toEqual({
       enqueue: false,
       reason: "platform-not-enrichable",
-      platform: "YOUTUBE",
+      platform: "FACEBOOK",
     });
   });
 

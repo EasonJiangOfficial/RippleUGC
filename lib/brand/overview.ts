@@ -35,6 +35,11 @@ import {
   buildPlatformVideos,
 } from "@/lib/community/dashboard/content";
 import { makeDelta } from "@/lib/community/dashboard/trends";
+import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
+import {
+  countQualifiedVideos,
+  type QualifiedVideoCampaignConfig,
+} from "@/lib/brand/qualified-videos";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 import type {
   BrandOverviewData,
@@ -44,6 +49,7 @@ import type {
   OverviewMetric,
   OverviewPayouts,
   OverviewPlatformSplit,
+  QualifiedVideosMetric,
 } from "@/lib/brand/overview-types";
 
 /** Max pay cycles returned for the Cycle ▾ dropdown (payload cap). */
@@ -73,10 +79,15 @@ export interface BrandOverviewQuery {
 
 /** Minimal PlatformPost row the overview rollups need. */
 interface OverviewPostRow {
+  id: string;
   platform: DashboardPlatform;
   viewCount: number;
   postedAt: Date | null;
   unifiedVideoId: string | null;
+  /** Non-null = marked irrelevant. Only the qualifiedVideos rollup (brand
+   *  lens, opt-in via the `campaign` param) reads this — Videos/Views keep
+   *  counting a marked-irrelevant post exactly as before. */
+  markedIrrelevantAt: Date | null;
 }
 
 /** Zeroed per-platform split (every key present so chips render 0, not gaps). */
@@ -148,17 +159,21 @@ async function fetchOverviewPosts(
         : {}),
     },
     select: {
+      id: true,
       platform: true,
       viewCount: true,
       postedAt: true,
+      markedIrrelevantAt: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
   });
   return posts.map((p) => ({
+    id: p.id,
     platform: p.platform as DashboardPlatform,
     viewCount: p.viewCount ?? 0,
     postedAt: p.postedAt,
     unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
+    markedIrrelevantAt: p.markedIrrelevantAt,
   }));
 }
 
@@ -333,6 +348,12 @@ export interface OverviewCoreQuery {
   window: OverviewWindow;
   /** BRAND scope (#244) — omit for the community lens (all member accounts). */
   scopeBrandId?: string;
+  /**
+   * BRAND-ONLY: the campaign to gate the `qualifiedVideos` rollup on. Omit
+   * for the community lens — there is no single campaign to gate on, so no
+   * `qualifiedVideos` field is computed or returned (see the overload below).
+   */
+  campaign?: QualifiedVideoCampaignConfig;
   /** Injectable clock for deterministic trailing-window tests. */
   now?: Date;
 }
@@ -354,11 +375,23 @@ export interface OverviewCoreResult {
  * the prior window too, then partition in memory — so the delta costs no
  * second query. Payouts/cycles (brand-only money lanes) are layered on by
  * {@link aggregateBrandOverview}; they never enter this core.
+ *
+ * Passing `query.campaign` (brand-only) additionally computes
+ * `qualifiedVideos` off the SAME already-fetched current-window rows (no
+ * second query, no per-row fan-out) — the overload below types that result
+ * with the extra field ONLY when a campaign was passed, so the community
+ * caller (which never passes one) keeps a `qualifiedVideos`-free result type.
  */
 export async function aggregateOverviewCore(
+  query: OverviewCoreQuery & { campaign: QualifiedVideoCampaignConfig },
+): Promise<OverviewCoreResult & { qualifiedVideos: QualifiedVideosMetric }>;
+export async function aggregateOverviewCore(
   query: OverviewCoreQuery,
-): Promise<OverviewCoreResult> {
-  const { memberIds, range, window, scopeBrandId } = query;
+): Promise<OverviewCoreResult>;
+export async function aggregateOverviewCore(
+  query: OverviewCoreQuery,
+): Promise<OverviewCoreResult & { qualifiedVideos?: QualifiedVideosMetric }> {
+  const { memberIds, range, window, scopeBrandId, campaign } = query;
   const now = query.now ?? new Date();
 
   // Trailing ranges have an open-ended `gte` window; widen the fetch to cover
@@ -397,7 +430,7 @@ export async function aggregateOverviewCore(
     };
   }
 
-  return {
+  const result: OverviewCoreResult & { qualifiedVideos?: QualifiedVideosMetric } = {
     start: window.gte ? window.gte.toISOString() : null,
     end: window.lte ? window.lte.toISOString() : null,
     videos,
@@ -405,6 +438,15 @@ export async function aggregateOverviewCore(
     audience,
     deltas,
   };
+
+  if (campaign) {
+    result.qualifiedVideos = {
+      total: countQualifiedVideos(currentRows, campaign),
+      viewMinimum: campaign.basePayMinViews,
+    };
+  }
+
+  return result;
 }
 
 /**
@@ -415,6 +457,12 @@ export async function aggregateOverviewCore(
  * (brand-scoped); payouts layer on top. A memberless brand short-circuits the
  * post + audience reads (zeroed metrics) but still reports payouts: Payment
  * rows are brand-keyed and survive a creator leaving.
+ *
+ * `qualifiedVideos` is gated on THIS brand's one campaign
+ * (getOrCreateBrandCampaign — "Each brand has exactly one ongoing campaign",
+ * the same source every other brand route resolves its campaign through).
+ * That lookup runs in parallel with payouts, then feeds `aggregateOverviewCore`
+ * — one extra O(1) indexed query, not a per-row fan-out.
  */
 export async function aggregateBrandOverview(
   query: BrandOverviewQuery,
@@ -422,16 +470,22 @@ export async function aggregateBrandOverview(
   const { brandId, memberIds, range, window } = query;
   const cycleId = query.cycleId ?? null;
 
-  const [core, payouts] = await Promise.all([
-    aggregateOverviewCore({
-      memberIds,
-      range,
-      window,
-      scopeBrandId: brandId,
-      now: query.now,
-    }),
+  const [campaign, payouts] = await Promise.all([
+    getOrCreateBrandCampaign(brandId),
     aggregatePayouts(brandId, window, cycleId),
   ]);
+
+  const core = await aggregateOverviewCore({
+    memberIds,
+    range,
+    window,
+    scopeBrandId: brandId,
+    now: query.now,
+    campaign: {
+      basePayMinViews: campaign.basePayMinViews,
+      viewAggregationMode: campaign.viewAggregationMode,
+    },
+  });
 
   return {
     range,

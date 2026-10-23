@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     user: { findUnique: vi.fn() },
     payCycle: { findMany: vi.fn() },
+    payoutDispatch: { findMany: vi.fn(async () => []) },
     payment: { findMany: vi.fn() },
     platformPost: { findMany: vi.fn() },
     // Round 5, FIX 2 — the CUMULATIVE settled figure is derived at read time
@@ -31,6 +32,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
+vi.mock("@/lib/admin/impersonation", async (original) => ({ ...await original<object>(), guardAdminImpersonation: vi.fn(async () => null) }));
 vi.mock("@/lib/community", () => ({
   blockIfCommunityOrg: vi.fn(async () => null),
 }));
@@ -612,5 +614,51 @@ describe("GET /api/brand/pay-cycles — unfunded Wise transfers are not PAID", (
         }),
       }),
     );
+  });
+});
+
+describe("dispatch and Wise recovery projection", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seedBrand();
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    mocks.prisma.payCycleMaturityPayment.findMany.mockResolvedValue([]);
+    mocks.prisma.payCycle.findMany.mockResolvedValue([{
+      id: "cycle-1", status: "CLOSED", payoutRoute: "WISE_BATCH", totalAmount: 10,
+      campaign: {}, entries: [], viewSnapshots: [], maturitySettlement: null,
+    }]);
+    mocks.prisma.payment.findMany.mockResolvedValue([{
+      payCycleId: "cycle-1", creatorId: "creator-1", status: "PENDING", wiseEligibleAtClose: true, provider: "WISE",
+    }]);
+    mocks.prisma.payoutDispatch.findMany.mockResolvedValue([{ payCycleId: "cycle-1", state: "PENDING" }] as never);
+  });
+  it("projects persisted pending state and owner recovery using only scoped cycle IDs", async () => {
+    const [row] = await (await GET(req())).json();
+    expect(row).toMatchObject({ dispatchPending: true, canRetryWiseBatch: true });
+    expect(mocks.prisma.payoutDispatch.findMany).toHaveBeenCalledWith({ where: { payCycleId: { in: ["cycle-1"] } }, select: { payCycleId: true, state: true } });
+    expect(mocks.prisma.payment.findMany.mock.calls[0][0].where.brandId).toBe("brand-1");
+  });
+  it.each(["PENDING", "CLAIMED", "FAILED", "DONE"])("reads %s as dispatch state, not provider payment confirmation", async (state) => {
+    mocks.prisma.payoutDispatch.findMany.mockResolvedValue([{ payCycleId: "cycle-1", state }] as never);
+    const [row] = await (await GET(req())).json();
+    expect(row.dispatchPending).toBe(state !== "DONE");
+    expect(row.canRetryWiseBatch).toBe(true);
+  });
+  it.each(["MANUAL", "CONNECT", null])("does not retry a %s cycle even when provider rows look like Wise", async (payoutRoute) => {
+    mocks.prisma.payCycle.findMany.mockResolvedValue([{ id: "cycle-1", status: "CLOSED", payoutRoute, totalAmount: 10, entries: [] }]);
+    expect((await (await GET(req())).json())[0].canRetryWiseBatch).toBe(false);
+  });
+  it.each([{ status: "SENT", wiseEligibleAtClose: true }, { status: "PENDING", wiseEligibleAtClose: false }, { status: "PENDING", wiseEligibleAtClose: true, provider: "STRIPE" }])("requires unsent immutable Wise eligibility: %j", async (payment) => {
+    mocks.prisma.payment.findMany.mockResolvedValue([{ payCycleId: "cycle-1", creatorId: "creator-1", provider: "WISE", ...payment }]);
+    expect((await (await GET(req())).json())[0].canRetryWiseBatch).toBe(false);
+  });
+  it("does not expose an owner-only retry to a manager", async () => {
+    seedManager();
+    expect((await (await GET(req())).json())[0].canRetryWiseBatch).toBe(false);
+  });
+  it("does not expose retry while impersonating", async () => {
+    const { guardAdminImpersonation } = await import("@/lib/admin/impersonation");
+    vi.mocked(guardAdminImpersonation).mockResolvedValueOnce(new Response(null, { status: 403 }) as never);
+    expect((await (await GET(req())).json())[0].canRetryWiseBatch).toBe(false);
   });
 });

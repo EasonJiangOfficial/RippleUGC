@@ -112,6 +112,26 @@ describe('<StatusPicker /> — open state', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
+  // Owner, 2026-10-13: *"I should be able to drag whatever I want to editing,
+  // it's just a stage"*. Editing is an ordinary, clickable option.
+  it('Editing is an enabled option: clicking it fires onSelect("EDITING")', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(
+      <StatusPicker current="FILMING" onSelect={onSelect}>
+        <span>Filming</span>
+      </StatusPicker>,
+    );
+
+    await user.click(screen.getByRole('button'));
+    await screen.findByRole('menu');
+    const editingItem = screen.getByRole('menuitem', { name: /Editing/i });
+    expect(editingItem).not.toHaveAttribute('disabled');
+    await user.click(editingItem);
+
+    expect(onSelect).toHaveBeenCalledWith('EDITING');
+  });
+
   it('clicking the disabled current option is a no-op (onSelect not fired)', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();

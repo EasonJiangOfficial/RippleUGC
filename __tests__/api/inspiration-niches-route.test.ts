@@ -18,7 +18,7 @@ const requireProUserMock = vi.fn();
 const listNichesMock = vi.fn();
 
 vi.mock("@/lib/plan", () => ({
-  requireProUser: () => requireProUserMock(),
+  requireInspirationUser: () => requireProUserMock(),
 }));
 
 vi.mock("@/lib/inspiration/niches", () => ({

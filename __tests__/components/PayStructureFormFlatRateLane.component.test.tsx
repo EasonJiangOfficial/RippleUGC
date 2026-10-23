@@ -255,10 +255,12 @@ describe("PayStructureForm — one-time flat rate lane", () => {
   });
 
   it("lockedLanes=['flatRate'] freezes the lane and OMITS its keys from the body", () => {
-    // The join wizard's case: finishSchema/JoinEdits declare no flat-rate keys,
-    // so a submitted value would be silently dropped. Omitting them is the
-    // honest behaviour — and this lane is the one where a joiner editing the
-    // amount would be resizing a payment that can only ever be made once.
+    // The join wizard's BRAND-SPONSORED case. finishSchema / JoinEdits now DO
+    // declare the flat-rate keys (an OPEN campaign's joiner sets their own —
+    // owner report 2026-08), but a sponsored master still freezes this lane and
+    // finish-join strips every edit on it: this is the one where a joiner
+    // editing the amount would be resizing a payment that can only ever be
+    // made once, and a brand committed to that number.
     const onSubmit = vi.fn();
     renderForm(
       { flatRateEnabled: true, flatRateAmount: 500 },

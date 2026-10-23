@@ -38,7 +38,7 @@ const ALL_CAMPAIGNS = [
     // (which hits a real endpoint). Sidestep it: this surface is about the
     // campaign chip, not the TikTok settings panel.
     connectedAccounts: [
-      { id: "acct-1", platform: "INSTAGRAM", username: "liftoff1", tokenExpiresAt: null },
+      { id: "acct-1", platform: "INSTAGRAM", username: "liftoff1", boostedFacebookCrosspost: null, tokenExpiresAt: null },
     ],
   },
   {
@@ -46,7 +46,7 @@ const ALL_CAMPAIGNS = [
     name: "Fall Launch",
     color: "#22c55e",
     connectedAccounts: [
-      { id: "acct-2", platform: "INSTAGRAM", username: "fall1", tokenExpiresAt: null },
+      { id: "acct-2", platform: "INSTAGRAM", username: "fall1", boostedFacebookCrosspost: null, tokenExpiresAt: null },
     ],
   },
   { id: "camp-3", name: "Holiday Push", color: "#ef4444", connectedAccounts: [] },

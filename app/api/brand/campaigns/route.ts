@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { toNumOrNull } from "@/lib/money";
 import { createId } from "@paralleldrive/cuid2";
@@ -52,7 +53,10 @@ export async function GET(_req: NextRequest) {
         where: { status: "PUBLISHED" },
         select: {
           userId: true,
-          targets: { select: { viewCount: true } },
+          // Views come from the linked PlatformPost. `PostTarget.viewCount` is
+          // write-dead since PR #1553 deleted its only writer, so this card's
+          // "total views" read 0 for every campaign.
+          targets: { select: { platformPost: { select: { viewCount: true } } } },
         },
       },
     },
@@ -66,7 +70,10 @@ export async function GET(_req: NextRequest) {
     const totalViews = campaign.scheduledPosts.reduce(
       (sum, post) =>
         sum +
-        post.targets.reduce((tSum, t) => tSum + (t.viewCount ?? 0), 0),
+        post.targets.reduce(
+          (tSum, t) => tSum + (t.platformPost?.viewCount ?? 0),
+          0,
+        ),
       0
     );
 
@@ -101,6 +108,11 @@ export async function POST(req: NextRequest) {
   const brand = await requireBrandSession();
   if (brand.error) return brand.error;
   const brandId = brand.brandId;
+
+  // This creates a campaign with pay config (paymentPerVideo/viewBonuses) —
+  // real money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   let body: unknown;
   try {

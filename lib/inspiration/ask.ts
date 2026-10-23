@@ -31,6 +31,7 @@ import {
   ASK_MAX_REQUESTED_COUNT,
   classifyAskEntityIntent,
   describeAskScope,
+  extractAskCreatorHandles,
   isCorpusAnswerableAsk,
   isPopularityRankedAsk,
   isScriptAsk,
@@ -40,6 +41,10 @@ import {
   type AskIntent,
   type AskRequestedCount,
 } from "./ask-intent";
+import {
+  detectAskFormatPattern,
+  rewriteAskVideoSearchQuery,
+} from "./ask-format-query";
 import { parseAskTimeWindow, type AskTimeWindow } from "./ask-time";
 import {
   ASK_MAX_LADDER_PROBES,
@@ -512,8 +517,27 @@ export type AskCitationSource =
   | "PUBLIC_CREATOR_VIDEO"
   | "TRENDING_FORMAT_EXAMPLE";
 
+/**
+ * Marker mixed into every citation kind: TRUE when this item is OUTSIDE the
+ * time window the question asked about.
+ *
+ * Set only when retrieval found nothing inside the window and widened to older
+ * material (see `AskSearchOutcome.outsideWindow`). It exists because rule 4 of
+ * the 2026-08 owner report is about the CARDS, not the prose: a card reading
+ * "trending 2mo ago" under an answer about this week makes the product a liar
+ * regardless of how carefully the paragraph above it is worded. Optional on the
+ * wire — a citation persisted before this shipped carries no key, which is
+ * falsy and reads as "in window / no window asked for", the pre-change
+ * behaviour.
+ */
+export interface AskCitationWindowMarker {
+  outsideRequestedWindow?: boolean;
+  /** Human label of the window it falls outside — "this week". */
+  requestedWindowLabel?: string | null;
+}
+
 /** Citation for a single retrieved video. */
-export interface AskVideoCitation {
+export interface AskVideoCitation extends AskCitationWindowMarker {
   kind: "video";
   index: number;
   /**
@@ -558,7 +582,7 @@ export interface AskVideoCitation {
 }
 
 /** Citation for a single popular creator. */
-export interface AskCreatorCitation {
+export interface AskCreatorCitation extends AskCitationWindowMarker {
   kind: "creator";
   index: number;
   creatorId: string;
@@ -585,7 +609,7 @@ export interface AskCreatorCitation {
 }
 
 /** Citation for a single trending format. */
-export interface AskFormatCitation {
+export interface AskFormatCitation extends AskCitationWindowMarker {
   kind: "format";
   index: number;
   formatId: string;
@@ -726,6 +750,20 @@ export interface AskRetrievalContext {
    * carries the prose form of the same value.
    */
   fallback?: AskFallbackReport | null;
+  /**
+   * ⛳ THE TIME-WINDOW HONESTY CHANNEL (V2, restored in the catch-up merge).
+   *
+   * NULL when the question named no window. Otherwise the window as asked for,
+   * plus `satisfied: false` when NO enabled retrieval path could answer inside
+   * it and every item returned is older. The cards and the prose both key off
+   * this, so an answer about "this week" cannot be rendered over two-month-old
+   * material without saying so.
+   *
+   * Deliberately NOT folded into `widened`: that flag decides whether the WEB
+   * TOOL is granted (worker/inspiration-ask.ts), and being out of date is a
+   * labelling problem, not a reason to go to the web behind the user's back.
+   */
+  timeWindow?: AskTimeWindowContext | null;
 }
 
 /**
@@ -765,7 +803,7 @@ export const ASK_SCRIPT_EXCERPT_CHARS = 1200;
 export function formatVideoBlock(
   v: TrendVideoSearchResult,
   index: number,
-  options: { includeTranscript?: boolean } = {},
+  options: { includeTranscript?: boolean; marker?: AskCitationWindowMarker } = {},
 ): string {
   const stats = `${v.viewCount.toLocaleString()} views, ${v.likeCount.toLocaleString()} likes`;
   const lines = [
@@ -790,7 +828,53 @@ export function formatVideoBlock(
       lines.push(`    script: (no transcript stored for this video)`);
     }
   }
+  {
+    // ⚠ OUTSIDE <window>, on the block the model actually reads. Same line the
+    // creator and format blocks carry — a card badged "outside this week" under
+    // a prompt that never said so is how the answer ends up calling old
+    // material current.
+    const warn = windowMarkerLine(
+      options.marker,
+      v.postedAt.toISOString().slice(0, 10),
+    );
+    if (warn) lines.push(warn);
+  }
   return lines.join("\n");
+}
+
+/**
+ * Render the one-line "this item is not from the period you asked about" note
+ * appended to a prompt block. Empty string when the item IS in window (or no
+ * window was asked for), so every existing block renders byte-identically.
+ *
+ * The scope note already instructs the model at the whole-retrieval level; this
+ * repeats it per item because the model cites items INDIVIDUALLY, and an item
+ * quoted in isolation is exactly where an out-of-window date gets silently
+ * re-presented as current.
+ */
+function windowMarkerLine(
+  marker: AskCitationWindowMarker | undefined,
+  dated: string | null,
+): string | null {
+  if (!marker?.outsideRequestedWindow) return null;
+  const label = marker.requestedWindowLabel ?? "the requested period";
+  return `    ⚠ OUTSIDE ${label}${dated ? ` — dated ${dated}` : ""}: do not present this item as being from ${label}.`;
+}
+
+/** Wire shape of {@link AskRetrievalContext.timeWindow} — plain JSON so it
+ *  survives the BullMQ payload round-trip that `Date`s would not. */
+export interface AskTimeWindowContext {
+  /** "this week" / "the last 7 days" / "recently". */
+  label: string;
+  kind: AskTimeWindow["kind"];
+  /** ISO instant the window opens (inclusive). */
+  start: string;
+  /** ISO instant the window closes (exclusive). */
+  end: string;
+  /** True for a soft cue ("recently") that named no explicit boundary. */
+  vague: boolean;
+  /** FALSE when nothing in the corpus fell inside the window. */
+  satisfied: boolean;
 }
 
 /** Format one retrieved creator as a numbered context block for the prompt. */
@@ -801,7 +885,7 @@ export function formatCreatorBlock(c: AskCreatorCitation): string {
       ? `${c.followerCount.toLocaleString()} followers`
       : "follower count unknown";
   const niche = c.nicheName ? ` in ${c.nicheName} niche` : "";
-  return [
+  const lines = [
     `[${c.index}] Creator ${handle} (${c.platform})`,
     `    name: ${c.displayName ?? handle}`,
     `    stats: ${followers}, ${c.videoCount} videos${niche}`,
@@ -809,7 +893,10 @@ export function formatCreatorBlock(c: AskCreatorCitation): string {
     // campaign is this creator on" from evidence instead of inferring it.
     `    niche: ${c.nicheName ?? "(none assigned)"}`,
     `    campaign: ${c.campaignName ?? "(not attached to a campaign)"}`,
-  ].join("\n");
+  ];
+  const warn = windowMarkerLine(c, null);
+  if (warn) lines.push(warn);
+  return lines.join("\n");
 }
 
 /** Format one retrieved trending format as a numbered context block. */
@@ -832,6 +919,8 @@ export function formatFormatBlock(f: AskFormatCitation): string {
   if (f.trendingSince) {
     lines.push(`    last confirmed trending: ${f.trendingSince.slice(0, 10)}`);
   }
+  const warn = windowMarkerLine(f, f.trendingSince?.slice(0, 10) ?? null);
+  if (warn) lines.push(warn);
   return lines.join("\n");
 }
 
@@ -982,6 +1071,87 @@ export interface AskSearchOutcome<T> {
    * promote the corpus's biggest unrelated videos.
    */
   weakMatchTokens?: string[] | null;
+  /**
+   * TRUE when NOTHING in the corpus fell inside the requested time window and
+   * this path re-ran WITHOUT it — so every item returned is from OUTSIDE the
+   * window the user asked about.
+   *
+   * The honesty channel for `AskRetrievalFilters.timeWindow`, and the whole
+   * point of the 2026-08 fix: the reported bug is not that old material was
+   * retrieved, it is that old material was presented AS THOUGH it were this
+   * week's. Retrieval still widens rather than returning empty (same
+   * corpus-first guarantee as `widenedTokens` — an empty context is what drove
+   * the agent to recommend third-party analytics products), but the scope note,
+   * the prompt blocks and the citation cards all have to say so.
+   *
+   * Deliberately NOT folded into `AskRetrievalContext.widened`: that flag feeds
+   * `classifyAskModelTier`'s `hasCorpusContext` and therefore decides whether
+   * the WEB TOOL is granted. Time-widening must not silently hand a web grant
+   * to a question the corpus can still answer — see the docblock on
+   * SOFT_FRESHNESS_PATTERNS and the 2026-07-29 incident behind it.
+   */
+  outsideWindow?: boolean;
+}
+
+/**
+ * `{ postedAt: { gte, lt } }` for a resolved window, or `{}` when none was
+ * asked for. Half-open `[start, end)` — the same interval convention
+ * ./ask-time.ts resolves and lib/posts/ensure-daily-rows.ts's local-day window
+ * uses, so two adjacent windows never both claim the same instant.
+ *
+ * Returning an EMPTY OBJECT (not `{ postedAt: undefined }`) for the no-window
+ * case is deliberate: spread into a Prisma `where`, it adds no key at all, so
+ * an untimed question produces a byte-identical query to the pre-change code.
+ */
+function postedAtWindowFilter(
+  window: AskTimeWindow | null | undefined,
+): { postedAt?: { gte: Date; lt: Date } } {
+  if (!window) return {};
+  return { postedAt: { gte: window.start, lt: window.end } };
+}
+
+/**
+ * Prisma predicate for "this FORMAT was confirmed trending inside the window".
+ *
+ * ─── Why this column and not the example videos' `postedAt` ─────────────────
+ * A format has two candidate dates and they mean different things. Its example
+ * videos carry `postedAt` (when those clips went up); the format row itself
+ * carries `lastTrendingAt ?? discoveredAt ?? createdAt` — re-stamped every time
+ * worker/format-discover.ts re-surfaces the same cluster. The owner's *"trending
+ * formats this week"* is a question about the FORMAT trending, not about clip
+ * age, and this repo has already paid for getting that backwards: the public
+ * Inspiration page's Week/Month filter originally tested example-video post
+ * dates and rendered "No formats trending this week" while discovery was
+ * actively publishing new formats — production 2026-07-26 had ZERO example
+ * videos posted in the previous 7 days across all 35 published formats
+ * (see `TrendingFormat.lastTrendingAt`'s schema comment and
+ * components/inspiration/TrendingFormatsSection.tsx#formatInWindow).
+ *
+ * It is also the column the CARD renders: `AskFormatCitation.trendingSince` is
+ * this exact COALESCE, and its "trending 2mo ago" chip is what contradicted the
+ * answer in the report. Filtering the same instant the chip displays is what
+ * makes the card and the prose incapable of disagreeing.
+ *
+ * Expressed as the COALESCE chain spelled out in Prisma (`lastTrendingAt` when
+ * present, else `discoveredAt`, else `createdAt`) and nested under `AND` so it
+ * never collides with the token `OR` the keyword layer owns.
+ */
+function trendingSinceWindowFilter(
+  window: AskTimeWindow | null | undefined,
+): { AND?: Prisma.TrendingFormatWhereInput[] } {
+  if (!window) return {};
+  const range = { gte: window.start, lt: window.end };
+  return {
+    AND: [
+      {
+        OR: [
+          { lastTrendingAt: range },
+          { lastTrendingAt: null, discoveredAt: range },
+          { lastTrendingAt: null, discoveredAt: null, createdAt: range },
+        ],
+      },
+    ],
+  };
 }
 
 /**
@@ -1023,7 +1193,11 @@ async function popularCreatorVideoSearch(
   // and use the stricter name floor — see ASK_NAME_TOKEN_MIN_LENGTH. Tokens
   // consumed by scope resolution (a matched campaign name) never become
   // keyword predicates — see AskRetrievalFilters.consumedTokens.
-  const consumed = new Set(filters.consumedTokens ?? []);
+  const formatPattern = detectAskFormatPattern(question);
+  const consumed = new Set([
+    ...(filters.consumedTokens ?? []),
+    ...(formatPattern?.consumedTokens ?? []),
+  ]);
   const captionTokens = tokenizeAskQuestion(question).filter(
     (t) => !consumed.has(t),
   );
@@ -1036,7 +1210,23 @@ async function popularCreatorVideoSearch(
   const usernameOr = nameTokens.map((t) => ({
     creator: { username: { contains: t, mode: "insensitive" as const } },
   }));
-  const tokenOr = [...captionOr, ...usernameOr];
+  // Format asks live on hook / transcript / format — leftover words like
+  // "three" or "website" must not be required in the caption.
+  const formatOr = (formatPattern?.needles ?? [])
+    .map((n) => {
+      let next = n;
+      for (const token of consumed) {
+        next = next.replace(new RegExp(`\\b${token}\\b`, "ig"), " ");
+      }
+      return next.replace(/\s+/g, " ").trim();
+    })
+    .filter((n) => n.length >= 3)
+    .flatMap((n) => [
+      { hook: { contains: n, mode: "insensitive" as const } },
+      { transcript: { contains: n, mode: "insensitive" as const } },
+      { format: { contains: n, mode: "insensitive" as const } },
+    ]);
+  const tokenOr = [...captionOr, ...usernameOr, ...formatOr];
 
   // The time window and the transcript requirement sit OUTSIDE `withTokens`
   // on purpose: the keyword widen-on-miss below re-runs without the token
@@ -1239,7 +1429,7 @@ export async function searchCreators(
         ]
       : [];
 
-  const runQuery = (withTokens: boolean) =>
+  const runQuery = (withTokens: boolean, window: AskTimeWindow | null) =>
     prisma.publicCreator.findMany({
       where: {
         // The popular gate. Non-negotiable and first: everything this function
@@ -1250,6 +1440,16 @@ export async function searchCreators(
         // creators actually attached to it are eligible.
         ...(filters.campaignIds && filters.campaignIds.length > 0
           ? { popularCampaignId: { in: [...filters.campaignIds] } }
+          : {}),
+        // Time window — `PublicCreator` carries no "trending at" instant of
+        // its own (see the schema: every DateTime on it is a scrape/profile
+        // bookkeeping stamp), so "which creators are trending this week" is
+        // answered by the only time-of-ACTIVITY signal the row has: it posted
+        // a video inside the window. A relation filter, therefore a WHERE
+        // clause and not a post-filter, matching how the popular gate itself
+        // is enforced.
+        ...(window
+          ? { videos: { some: { postedAt: { gte: window.start, lt: window.end } } } }
           : {}),
         // No usable name token ("who are the top creators?") is a request for
         // the TOP of the popular list, not a miss — fall through to the ranked
@@ -1267,15 +1467,34 @@ export async function searchCreators(
       take: limit,
     });
 
-  let rows = await runQuery(true);
-  let widenedTokens: string[] | null = null;
-  // Corpus-first guarantee: name tokens that match no creator must not
-  // present a populated popular list as "no data" — widen to the ranked top
-  // of the scoped list and let the scope note say so.
-  if (rows.length === 0 && nameOr.length > 0) {
-    rows = await runQuery(false);
-    if (rows.length > 0) widenedTokens = [...tokens];
+  /** The pre-existing keyword + widen-on-miss pipeline, at ONE window setting. */
+  const runPipeline = async (window: AskTimeWindow | null) => {
+    let rows = await runQuery(true, window);
+    let widenedTokens: string[] | null = null;
+    // Corpus-first guarantee: name tokens that match no creator must not
+    // present a populated popular list as "no data" — widen to the ranked top
+    // of the scoped list and let the scope note say so.
+    if (rows.length === 0 && nameOr.length > 0) {
+      rows = await runQuery(false, window);
+      if (rows.length > 0) widenedTokens = [...tokens];
+    }
+    return { rows, widenedTokens };
+  };
+
+  // The time window is the OUTER retry and the token widening the inner one:
+  // an in-window keyword miss should still answer from in-window creators
+  // before anything from outside the window is considered.
+  const window = filters.timeWindow ?? null;
+  let outcome = await runPipeline(window);
+  let outsideWindow = false;
+  if (window && outcome.rows.length === 0) {
+    const wider = await runPipeline(null);
+    if (wider.rows.length > 0) {
+      outcome = wider;
+      outsideWindow = true;
+    }
   }
+  const { rows, widenedTokens } = outcome;
 
   const items = rows.map<AskCreatorCitation>((r, i) => ({
     kind: "creator" as const,
@@ -1289,8 +1508,14 @@ export async function searchCreators(
     videoCount: r._count.videos,
     nicheName: r.popularNiche?.name ?? null,
     campaignName: r.popularCampaign?.name ?? null,
+    ...(outsideWindow && window
+      ? {
+          outsideRequestedWindow: true,
+          requestedWindowLabel: window.label,
+        }
+      : {}),
   }));
-  return { items, widenedTokens };
+  return { items, widenedTokens, outsideWindow };
 }
 
 /**
@@ -1359,6 +1584,10 @@ async function searchFormatsSemantic(
     nicheIds: readonly string[];
     excludeIds: readonly string[];
     limit: number;
+    /** Same window the keyword layer applied — the semantic layer is a TOP-UP
+     *  for the same query, so an unwindowed top-up would smuggle out-of-window
+     *  formats back in through the side door. */
+    timeWindow?: AskTimeWindow | null;
   },
 ): Promise<AskFormatRow[]> {
   try {
@@ -1371,6 +1600,14 @@ async function searchFormatsSemantic(
       Prisma.sql`"isPublished" = true`,
       Prisma.sql`"descriptionEmbedding" IS NOT NULL`,
     ];
+    if (opts.timeWindow) {
+      // The SQL twin of `trendingSinceWindowFilter` — COALESCE down the same
+      // lastTrendingAt → discoveredAt → createdAt chain the card renders.
+      conditions.push(
+        Prisma.sql`COALESCE("lastTrendingAt", "discoveredAt", "createdAt") >= ${opts.timeWindow.start}
+          AND COALESCE("lastTrendingAt", "discoveredAt", "createdAt") < ${opts.timeWindow.end}`,
+      );
+    }
     if (opts.nicheIds.length > 0) {
       conditions.push(Prisma.sql`EXISTS (
         SELECT 1 FROM "TrendingFormatNiche" tfn
@@ -1472,7 +1709,7 @@ export async function searchFormats(
       ? { niches: { some: { nicheId: { in: nicheIds } } } }
       : {};
 
-  const runQuery = (withTokens: boolean) =>
+  const runQuery = (withTokens: boolean, window: AskTimeWindow | null) =>
     prisma.trendingFormat.findMany({
       where: {
         isPublished: true,
@@ -1481,6 +1718,11 @@ export async function searchFormats(
         // example videos — a published format with zero successfully-fetched
         // examples is an empty shell and must not be cited as trending.
         exampleVideos: { some: { fetchStatus: "OK" } },
+        // Time window on LAST-CONFIRMED-TRENDING, not on example-clip age —
+        // see trendingSinceWindowFilter for the production evidence that the
+        // other column measures the wrong thing. Nested under `AND` so it can
+        // never collide with the token `OR` below.
+        ...trendingSinceWindowFilter(window),
         // As with creators: "what formats are popular?" has no usable name
         // token and is a request for the top of the published trending
         // catalogue, not a miss.
@@ -1494,26 +1736,47 @@ export async function searchFormats(
       take: Math.max(FORMAT_CANDIDATE_POOL, limit),
     });
 
-  let rows: AskFormatRow[] = await runQuery(true);
-  let widenedTokens: string[] | null = null;
+  /** Layers 1-3 (keyword → semantic top-up → widen-on-miss) at ONE window
+   *  setting. Unchanged in substance; only parameterised by the window. */
+  const runPipeline = async (window: AskTimeWindow | null) => {
+    let rows: AskFormatRow[] = await runQuery(true, window);
+    let widenedTokens: string[] | null = null;
 
-  // Layer 2 — semantic top-up when the keyword layer ran short.
-  if (tokenOr.length > 0 && rows.length < limit) {
-    const semantic = await searchFormatsSemantic(question, {
-      nicheIds,
-      excludeIds: rows.map((r) => r.id),
-      limit,
-    });
-    rows = [...rows, ...semantic];
-  }
+    // Layer 2 — semantic top-up when the keyword layer ran short.
+    if (tokenOr.length > 0 && rows.length < limit) {
+      const semantic = await searchFormatsSemantic(question, {
+        nicheIds,
+        excludeIds: rows.map((r) => r.id),
+        limit,
+        timeWindow: window,
+      });
+      rows = [...rows, ...semantic];
+    }
 
-  // Layer 3 — corpus-first widening on a total keyword+semantic miss.
-  if (rows.length === 0 && tokenOr.length > 0) {
-    rows = await runQuery(false);
-    if (rows.length > 0) {
-      widenedTokens = Array.from(new Set([...descTokens, ...nameTokens]));
+    // Layer 3 — corpus-first widening on a total keyword+semantic miss.
+    if (rows.length === 0 && tokenOr.length > 0) {
+      rows = await runQuery(false, window);
+      if (rows.length > 0) {
+        widenedTokens = Array.from(new Set([...descTokens, ...nameTokens]));
+      }
+    }
+    return { rows, widenedTokens };
+  };
+
+  // Layer 4 — the TIME window is the outermost retry: prefer anything inside
+  // the asked-for window (even a keyword miss widened within it) over anything
+  // outside it, and only then fall back to older material, flagged.
+  const window = filters.timeWindow ?? null;
+  let outcome = await runPipeline(window);
+  let outsideWindow = false;
+  if (window && outcome.rows.length === 0) {
+    const wider = await runPipeline(null);
+    if (wider.rows.length > 0) {
+      outcome = wider;
+      outsideWindow = true;
     }
   }
+  const { rows, widenedTokens } = outcome;
 
   const ranked = isPopularityRankedAsk(question)
     ? [...rows].sort(
@@ -1544,9 +1807,15 @@ export async function searchFormats(
       })),
       trendingSince: formatTrendingSince(r)?.toISOString() ?? null,
       peakExampleViews: formatPeakViews(r),
+      ...(outsideWindow && window
+        ? {
+            outsideRequestedWindow: true,
+            requestedWindowLabel: window.label,
+          }
+        : {}),
     }),
   );
-  return { items, widenedTokens };
+  return { items, widenedTokens, outsideWindow };
 }
 
 /**
@@ -1661,12 +1930,35 @@ const EMPTY_VIDEO_RETRIEVAL: VideoRetrievalResult = {
 };
 
 /**
+ * One-shot "we already said embeddings are down" latch, per ask.
+ *
+ * The ladder can probe up to ASK_MAX_LADDER_PROBES times and every probe hits
+ * the same dead endpoint, so without this the log carries one identical line
+ * per rung and reads like several different faults.
+ */
+interface SemanticSkipNotice {
+  logged: boolean;
+}
+
+/**
  * ONE attempt at video retrieval under a given scope: the pgvector path, its
  * similarity floor, and the keyword fallback when the vector path is empty.
  *
  * Lifted out of `retrieveAskContext` (where it was inline) for one reason:
  * the ladder above it has to run this whole sequence more than once. Behaviour
  * is unchanged from the inline version when `scope` narrows nothing.
+ *
+ * ─── An unavailable embedding provider is a DEGRADE, not a 500 ─────────────
+ * `searchTrendVideos` throws whenever the query cannot be embedded — no key
+ * (`MissingOpenAIKeyError`), a 401/404 from a host with no embedding model, a
+ * network fault. That throw used to escape all the way to the route, which
+ * answered 500 "The Ask assistant failed to start", so the whole agent died
+ * over the ranking layer of ONE of its three retrieval paths. The keyword +
+ * view-count path below (`popularCreatorVideoSearch`) needs no embedding at
+ * all and is already this function's fallback for an empty vector result — so
+ * an embedding failure takes the same exit, exactly as `searchFormats`'s
+ * semantic layer already degrades ("[ask] semantic format retrieval skipped").
+ * The ask answers with a keyword-grounded corpus instead of nothing.
  */
 async function retrieveVideosOnce(
   question: string,
@@ -1675,30 +1967,55 @@ async function retrieveVideosOnce(
   scope: VideoRetrievalScope,
   limit: number,
   embedding: readonly number[] | null = null,
+  notice: SemanticSkipNotice = { logged: false },
 ): Promise<VideoRetrievalResult> {
-  const videoSearchResults = await searchTrendVideos(question, {
-    nicheId: filters.nicheId,
-    nicheIds: filters.nicheIds,
-    excludeNicheIds: filters.excludeNicheIds,
-    // Embedded ONCE by the ladder and reused across every rung — see
-    // SearchFilters#embedding. Null on the single-rung path, where
-    // `searchTrendVideos` embeds exactly as it always did.
-    embedding: embedding ?? undefined,
-    limit,
-    // The popular-creator gate, applied in SQL by the same predicate
-    // the Trending Now feed uses — never as a post-filter.
-    popularCreatorsOnly: true,
-    popularCampaignIds: filters.campaignIds,
-    // THE FIX: the parsed window becomes a WHERE clause on `postedAt`, not a
-    // sentence in the prompt. Before this, a time phrase only picked a model
-    // tier (SOFT_FRESHNESS_PATTERNS) and retrieval searched the whole corpus.
-    postedAfter: scope.timeWindow?.start,
-    postedBefore: scope.timeWindow?.end,
-    requireTranscript: scope.requireTranscript,
-    // A "most popular / top / best" question is answered by our own
-    // viewCount column, not by cosine distance to the question text.
-    orderBy: intent.popularityRanked ? "viewCount" : "similarity",
-  });
+  let videoSearchResults: TrendVideoSearchResult[] = [];
+  try {
+    videoSearchResults = await searchTrendVideos(
+      rewriteAskVideoSearchQuery(question),
+      {
+      nicheId: filters.nicheId,
+      nicheIds: filters.nicheIds,
+      excludeNicheIds: filters.excludeNicheIds,
+      // Embedded ONCE by the ladder and reused across every rung — see
+      // SearchFilters#embedding. Null on the single-rung path, where
+      // `searchTrendVideos` embeds exactly as it always did.
+      embedding: embedding ?? undefined,
+      limit,
+      // The popular-creator gate, applied in SQL by the same predicate
+      // the Trending Now feed uses — never as a post-filter.
+      popularCreatorsOnly: true,
+      popularCampaignIds: filters.campaignIds,
+      // THE FIX: the parsed window becomes a WHERE clause on `postedAt`, not a
+      // sentence in the prompt. Before this, a time phrase only picked a model
+      // tier (SOFT_FRESHNESS_PATTERNS) and retrieval searched the whole corpus.
+      // SPREAD, not `postedAfter: undefined`. An untimed question must send a
+      // byte-identical query to the pre-window code — and `{ postedAfter:
+      // undefined }` still HAS the key, which is what a caller inspecting the
+      // args sees. Same convention as `postedAtWindowFilter` returning `{}`.
+      ...(scope.timeWindow
+        ? {
+            postedAfter: scope.timeWindow.start,
+            postedBefore: scope.timeWindow.end,
+          }
+        : {}),
+      requireTranscript: scope.requireTranscript,
+      // A "most popular / top / best" question is answered by our own
+      // viewCount column, not by cosine distance to the question text.
+      orderBy: intent.popularityRanked ? "viewCount" : "similarity",
+    });
+  } catch (err) {
+    // Logged ONCE per ask — see SemanticSkipNotice. The message carries the
+    // status and (for an HTTP failure) the host that refused, so the next
+    // reader sees "no embedding model at <host>", not a bare 401.
+    if (!notice.logged) {
+      notice.logged = true;
+      console.warn(
+        "[ask] semantic video retrieval skipped:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
 
   if (videoSearchResults.length > 0) {
     // The similarity floor — see VIDEO_SEMANTIC_SIMILARITY_FLOOR. Skipped
@@ -1780,7 +2097,9 @@ async function askQueryEmbedding(
 ): Promise<readonly number[] | null> {
   if (!hasOpenAIKey()) return null;
   try {
-    const embedding = await embedText(question.trim());
+    const embedding = await embedText(
+      rewriteAskVideoSearchQuery(question).trim(),
+    );
     return embedding && embedding.length === EMBEDDING_DIMENSIONS
       ? embedding
       : null;
@@ -1909,6 +2228,9 @@ async function retrieveVideosWithRelaxations(
   let belowSimilarityFloor = false;
   let probes = 0;
   let nicheScope: { nicheIds: string[]; nicheNames: string[] } | null = null;
+  // Shared by every probe below so a dead embedding endpoint is reported once
+  // for the ask, not once per rung — see SemanticSkipNotice.
+  const semanticNotice: SemanticSkipNotice = { logged: false };
 
   // With a stated count the ladder fills to it; without one, the first rung
   // that produces anything at all wins — the pre-existing behaviour, verbatim.
@@ -1970,6 +2292,7 @@ async function retrieveVideosWithRelaxations(
         { timeWindow: window, requireTranscript },
         limit,
         plan.embedding,
+        semanticNotice,
       );
 
       // Relaxation 1 — our inference before the creator's words. Once dropped
@@ -1984,6 +2307,7 @@ async function retrieveVideosWithRelaxations(
           { timeWindow: window, requireTranscript: false },
           limit,
           plan.embedding,
+          semanticNotice,
         );
         if (relaxed.rankedVideos.length > 0) {
           requireTranscript = false;
@@ -2146,7 +2470,10 @@ async function retrieveVideosWithRelaxations(
  * "no results" branch only fires when ALL three retrieval paths (videos,
  * creators, formats) come back empty.
  *
- * @throws MissingOpenAIKeyError when embeddings are unavailable.
+ * Unavailable embeddings no longer throw out of here: every semantic layer
+ * (video AND format) degrades to its keyword path and logs the skip once, so
+ * an ask still answers from the corpus it can reach. See
+ * `retrieveVideosOnce`.
  */
 export async function retrieveAskContext(
   question: string,
@@ -2346,17 +2673,68 @@ export async function retrieveAskContext(
     videoOutcome.widenedTimeWindow !== null ||
     videoOutcome.widenedScripts;
 
+  // ─── TOTAL MISS vs PARTIAL MISS (owner report 2026-08-16) ─────────────────
+  // Widen-on-miss (#1208) is right when the subject matched and the corpus was
+  // thin — the items are the right subject, just older, and the window label
+  // says so. It is WRONG when the subject matched nothing, because then the
+  // widened set is the top of the unfiltered corpus and the two cases look
+  // identical on screen: eight unrelated videos, each honestly badged "Outside
+  // this week", answering neither half of the question.
+  //
+  // The distinguisher, and it is true by construction rather than guessed: the
+  // question carried subject words, NONE of them resolved to a campaign, a
+  // niche or a creator handle, and no other honesty channel fired. A question
+  // with no subject words at all ("what's trending this week?") is genuinely
+  // answered by the corpus top, so it must stay silent here.
+  // A format-pattern ask already named its subject (the hook / listicle).
+  // Leftover words like "three" / "website" are format descriptors, not an
+  // unmatched niche/campaign/creator — treating them as a total miss is
+  // what made the agent say the corpus had no matching items.
+  const formatPattern = detectAskFormatPattern(question);
+  const unmatchedSubjectTokens =
+    !filters.nicheName &&
+    !filters.campaignName &&
+    !widened &&
+    !formatPattern &&
+    extractAskCreatorHandles(question).length === 0
+      ? tokenizeAskQuestionForNames(question)
+      : [];
+
+  // The window is "satisfied" only when every ENABLED path that returned
+  // anything returned it from INSIDE the window. A path that had to drop the
+  // window makes the whole retrieval out-of-window as far as the answer is
+  // concerned: the user asked one question about one period.
+  const timeWindowSatisfied = !(
+    videoOutcome.widenedTimeWindow !== null ||
+    creatorOutcome.outsideWindow === true ||
+    formatOutcome.outsideWindow === true
+  );
+
   const scopeNote = describeAskScope(intent, {
     campaignName: filters.campaignName,
     nicheName: filters.nicheName,
+    formatPattern,
     widenedTokens: widenedTokens.length > 0 ? widenedTokens : null,
     videosBelowSimilarityFloor,
     weakMatchTokens: videoWeakMatchTokens,
+    unmatchedSubjectTokens:
+      unmatchedSubjectTokens.length > 0 ? unmatchedSubjectTokens : null,
     // Exactly one of these two is ever non-null: the window held and is
     // announced as an applied filter, or it emptied the corpus and is
     // announced as a widening the answer must open by admitting.
-    timeWindow: videoOutcome.appliedTimeWindow,
-    widenedTimeWindow: videoOutcome.widenedTimeWindow,
+    // ⛳ THE VIDEO PATH FIRST, THEN THE WHOLE RETRIEVAL. `appliedTimeWindow` /
+    // `widenedTimeWindow` are the VIDEO ladder's own verdict and stay
+    // authoritative when it returned something. A creator- or format-only ask
+    // never touches that ladder, so without the fallback the scope note said
+    // nothing about the window at all — and a format answer rendered under a
+    // "this week" question with two-month-old material is exactly the lie this
+    // section exists to stop.
+    timeWindow:
+      videoOutcome.appliedTimeWindow ??
+      (timeWindow && timeWindowSatisfied ? timeWindow : null),
+    widenedTimeWindow:
+      videoOutcome.widenedTimeWindow ??
+      (timeWindow && !timeWindowSatisfied ? timeWindow : null),
     requestedCount,
     scriptMode: scriptMode && !videoOutcome.widenedScripts,
     widenedScripts: videoOutcome.widenedScripts,
@@ -2407,10 +2785,25 @@ export async function retrieveAskContext(
   for (const kind of order) {
     if (kind === "video") {
       for (const rv of rankedVideos) {
-        const cite: AskVideoCitation = { ...rv.citation, index: n };
+        // The video ladder dropped the window for EVERYTHING it returned, so
+        // every one of these items is older than the question asked for. Badge
+        // it on the citation (the card) and on the block (the prompt).
+        const cite: AskVideoCitation = {
+          ...rv.citation,
+          index: n,
+          ...(videoOutcome.widenedTimeWindow
+            ? {
+                outsideRequestedWindow: true,
+                requestedWindowLabel: videoOutcome.widenedTimeWindow.label,
+              }
+            : {}),
+        };
         citations.push(cite);
         blocks.push(
-          formatVideoBlock(rv.rendered, n, { includeTranscript: scriptMode }),
+          formatVideoBlock(rv.rendered, n, {
+            includeTranscript: scriptMode,
+            marker: cite,
+          }),
         );
         n++;
       }
@@ -2440,6 +2833,16 @@ export async function retrieveAskContext(
     widened,
     campaignName: filters.campaignName ?? null,
     fallback: videoOutcome.fallback,
+    timeWindow: timeWindow
+      ? {
+          label: timeWindow.label,
+          kind: timeWindow.kind,
+          start: timeWindow.start.toISOString(),
+          end: timeWindow.end.toISOString(),
+          vague: timeWindow.vague,
+          satisfied: timeWindowSatisfied,
+        }
+      : null,
   };
 }
 
@@ -2487,10 +2890,93 @@ export function buildAskUserPrompt(
     sections.push(
       `User-provided videos (from links pasted in the question):\n\n${userVideoBlocks.join("\n\n")}`,
     );
+    // Owner 2026-08-14: "if the person puts in a link and they say something
+    // about getting script or transcript it should know to activate it still
+    // and get the transcript."
+    //
+    // The transcript was ALREADY here — every pasted link is transcribed and
+    // its text lands in the block above as `transcript:`. What was missing is
+    // the INSTRUCTION. `aspect` has been computed by classifyAskEntityIntent
+    // since it was written and had ZERO consumers anywhere in the codebase:
+    // the agent was handed the script and never told to hand it back, so
+    // under a research-agent prompt ("ground, cite, analyse") it summarised
+    // the video instead of quoting it. This is that missing wire.
+    sections.push(ASK_LINKED_VIDEO_NOTE);
   }
   sections.push(`Question: ${question}`);
   return sections.join("\n\n");
 }
+
+/**
+ * Words that mean the user wants a NEW script MADE, not the existing one read
+ * back. `aspect === "script"` alone cannot tell these apart — it fires on the
+ * noun, so "write me a script based on this video" scored identically to
+ * "what's the script of this video" and got told "do not write a NEW script
+ * in its style", which is the exact opposite of the request.
+ *
+ * NOT reusing CREATIVE_ASK_PATTERNS: that set contains /\bscript(s)?\b/
+ * itself, so it matches every script question including pure retrieval, and
+ * as a suppressor it would switch this feature off entirely.
+ *
+ * Kept TIGHT on purpose, because the two failure directions are not equally
+ * bad. Suppressing wrongly returns a verbatim transcript to someone who
+ * wanted a draft — they read the real script and re-ask. Firing wrongly is
+ * the ORIGINAL owner-reported bug: they asked for the script and got a
+ * summary or an invented one. So ambiguity falls to VERBATIM, and only an
+ * unmistakable creation signal turns it off.
+ */
+/**
+ * Threaded in whenever at least one pasted link resolved — see
+ * {@link buildAskUserPrompt}.
+ *
+ * ⚠️ THIS IS DELIBERATELY NOT A CLASSIFIER, AND MUST NOT BECOME ONE AGAIN.
+ *
+ * Owner 2026-08-14: "for the scraping transcript thing it should understand
+ * any wording and the context."
+ *
+ * The first five attempts at this decided verbatim-vs-author in TypeScript,
+ * with regex over the question. Every round, review found real requests it
+ * got backwards, because the distinction is semantic and unbounded:
+ *
+ *   · "write me a script"            -> author
+ *   · "write OUT the script"         -> dictate  (same verb)
+ *   · "generate a transcript"        -> retrieve (creation verb, existing thing)
+ *   · "from the transcript write a caption" -> author (retrieval noun, new target)
+ *   · "take the transcript and turn it into a script" -> author (no listed verb)
+ *
+ * Each fix was correct and each left a new class wrong. A word list cannot
+ * cover "any wording", and the model reading this prompt already resolves
+ * exactly this kind of ambiguity from context — which is what it is for.
+ *
+ * So the note states BOTH behaviours and the model picks. The transcript is
+ * always present either way, so the only thing the old classifier ever
+ * controlled was which instruction got attached — never whether the words
+ * were available.
+ */
+export const ASK_LINKED_VIDEO_NOTE = [
+  "The video(s) the user linked have ALREADY been transcribed — the spoken",
+  "words are in the `transcript:` field of each User-provided video above.",
+  "MOST questions about a linked video are ordinary questions: answer them",
+  "normally, using the transcript as evidence for what was actually said.",
+  "Two cases need specific handling:",
+  "(a) If they want the script/transcript/voiceover/captions THEMSELVES —",
+  "what was said, in any wording — return that text VERBATIM as the body of",
+  "your answer. Do not summarise, do not paraphrase, and do not write a new",
+  "one in its style.",
+  "(b) If they want you to WRITE something — a script, hook, caption,",
+  "voiceover, or a version for their own niche — treat the transcript as",
+  "source material and write it, drawing on what was actually said rather",
+  "than inventing what the video contained.",
+  "Anything else — why it worked, what the hook is, how it compares, what to",
+  "learn from it — is neither: answer the question that was asked. Do NOT",
+  "paste the transcript as the answer, and do NOT write a script, when the",
+  "user asked for analysis.",
+  "Judge which from the whole question, not from single keywords: asking to",
+  "\"write out the script\" is (a), asking to \"write a script from this\" is (b),",
+  "and \"why did this blow up\" is neither.",
+  "If a transcript is empty or missing, say so plainly for that video rather",
+  "than inventing one.",
+].join(" ");
 
 /**
  * The grounded "no corpus hits" answer. No longer wired into

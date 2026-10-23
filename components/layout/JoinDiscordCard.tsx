@@ -1,10 +1,17 @@
 "use client";
 
+import { DISCORD_LINK_START_PATH } from "@/lib/discord/link-status";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { DiscordIcon } from "@/components/ui/PlatformIcon";
 
-export const DISCORD_INVITE_URL = "https://discord.gg/KCC4QztBh";
+// CONNECT, NOT JOIN (2026-10-12). This card used to hand creators the public
+// community invite. Joining by invite never tells Ripple WHICH Discord account
+// is theirs, so the provisioning sweep cannot find them, opens no private
+// channel, and (since the free-tier revoke sweep) can remove them. The card now
+// starts the OAuth link flow instead: it asks for `identify guilds.join`, so the
+// same click links the account AND puts them in the server. No invite lives in
+// this file any more; the settings card keeps one as a recovery route.
 
 // `ripple:` prefix matches the repo's other localStorage keys (e.g.
 // `ripple:sidebar-collapsed`, `ripple:roadmapCardDismissed:${id}`). This is
@@ -12,17 +19,16 @@ export const DISCORD_INVITE_URL = "https://discord.gg/KCC4QztBh";
 const DISMISS_KEY = "ripple:joinDiscordDismissed";
 
 /**
- * Join Discord — a general community invite pinned directly above the
- * account/profile footer. Shown for every role and org kind (brand,
- * community, creator) since it is a shared community invite, not
- * plan/role-gated content. Rendered in the V2.1 footer-card idiom — hairline
+ * Connect Discord — starts the Discord link flow (in this tab), pinned directly
+ * above the account/profile footer. Shown for every role and org kind (brand,
+ * community, creator); not plan/role-gated content. Rendered in the V2.1 footer-card idiom — hairline
  * frame, Discord's brand colour as the inset accent edge, and the 16px Discord
  * glyph beside the label. The large faded mark it used to carry on the right is
  * gone: at this card height an 8%-opacity logo read as a smudge behind the
  * dismiss control, and spec §8 keeps no ornament that carries no information.
  *
  * Dismissible, PERMANENTLY (owner directive 2026-07-23): both the X and
- * following the "Join Discord" CTA itself hide the card for good, on every
+ * following the "Connect Discord" CTA itself hide the card for good, on every
  * device — never re-shown once either happens.
  *
  * Persistence is two-layer:
@@ -115,7 +121,7 @@ export function JoinDiscordCard() {
 
   const dismiss = (e: React.MouseEvent<HTMLButtonElement>) => {
     // The X sits inside the <a> — stop it from bubbling into the anchor's
-    // click (which would navigate to Discord) and prevent the default
+    // click (which would start the link flow) and prevent the default
     // anchor navigation as a second layer of defense.
     e.preventDefault();
     e.stopPropagation();
@@ -145,21 +151,19 @@ export function JoinDiscordCard() {
           from a full-bleed fill to the accent edge and the mark, so the brand
           survives at a weight appropriate to a footer CTA. */}
       <a
-        href={DISCORD_INVITE_URL}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label="Join our Discord community"
+        href={DISCORD_LINK_START_PATH}
+        aria-label="Connect your Discord account"
         onClick={persistDismiss}
         className="group relative flex h-12 items-center overflow-hidden rounded-xl border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 shadow-[inset_2px_0_0_#5865F2] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
       >
         <div className="relative z-10 flex items-center gap-2">
           <DiscordIcon className="h-4 w-4 shrink-0 text-[#5865F2]" />
-          <span className="text-control font-medium text-themed">Join Discord</span>
+          <span className="text-control font-medium text-themed">Connect Discord</span>
         </div>
         <button
           type="button"
           onClick={dismiss}
-          aria-label="Dismiss Join Discord"
+          aria-label="Dismiss Connect Discord"
           className="absolute right-1 top-1 z-20 flex h-6 w-6 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:text-themed focus:outline-none focus:ring-2 focus:ring-[var(--ring)] focus-visible:ring-2"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />

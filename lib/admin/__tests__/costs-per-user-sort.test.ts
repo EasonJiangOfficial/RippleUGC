@@ -143,21 +143,29 @@ describe("sortCostRows — each key orders by its own axis", () => {
   it("tier — ranked by plan value (ADMIN→FREE), never alphabetically", () => {
     const rows = [
       row({ userId: "free", currentTier: "FREE" }),
+      row({ userId: "lite", currentTier: "LITE" }),
       row({ userId: "pro", currentTier: "PRO" }),
       row({ userId: "admin", currentTier: "ADMIN" }),
       row({ userId: "max", currentTier: "MAX" }),
+      row({ userId: "ultra", currentTier: "ULTRA" }),
     ];
+    // ULTRA is a Postgres enum tombstone, not a live tier — unknown ranks
+    // sort NULLS LAST in both directions.
     expect(ids(sortCostRows(rows, "tier", "desc"))).toEqual([
       "admin",
       "max",
       "pro",
+      "lite",
       "free",
+      "ultra",
     ]);
     expect(ids(sortCostRows(rows, "tier", "asc"))).toEqual([
       "free",
+      "lite",
       "pro",
       "max",
       "admin",
+      "ultra",
     ]);
   });
 

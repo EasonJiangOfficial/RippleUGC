@@ -144,6 +144,7 @@ type Row = {
   reviewDecidedVia: string | null;
   reviewDecidedAt: Date | null;
   reviewDecidedVideoId: string | null;
+  publishTransport?: null;
 };
 
 /**
@@ -172,6 +173,7 @@ function scheduledRow(over: Partial<Row> = {}): Row {
     reviewDecidedVia: null,
     reviewDecidedAt: null,
     reviewDecidedVideoId: null,
+    publishTransport: null,
     ...over,
   };
 }
@@ -293,6 +295,10 @@ beforeEach(() => {
           findUnique: prismaMock.scheduledPost.findUnique,
           update: prismaMock.scheduledPost.update,
           updateMany: prismaMock.scheduledPost.updateMany,
+        },
+        campaign: {
+          findUnique: prismaMock.campaign.findUnique,
+          findFirst: prismaMock.campaign.findFirst,
         },
         postTarget: {
           findMany: prismaMock.postTarget.findMany,

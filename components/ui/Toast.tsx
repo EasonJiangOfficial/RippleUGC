@@ -17,22 +17,22 @@ const typeConfig = {
   success: {
     icon: CheckCircle,
     accent: "border-l-emerald-500",
-    text: "text-emerald-600 dark:text-emerald-300",
+    text: "text-[var(--color-success)]",
   },
   error: {
     icon: AlertCircle,
     accent: "border-l-red-500",
-    text: "text-red-600 dark:text-red-300",
+    text: "text-[var(--color-danger)]",
   },
   warning: {
     icon: AlertTriangle,
     accent: "border-l-amber-500",
-    text: "text-amber-600 dark:text-amber-300",
+    text: "text-[var(--color-warning)]",
   },
   info: {
     icon: Info,
     accent: "border-l-blue-500",
-    text: "text-blue-600 dark:text-blue-300",
+    text: "text-[var(--link)]",
   },
 } as const;
 
@@ -79,8 +79,17 @@ export function ToastContainer() {
   const toasts = useToastList();
   const { dismiss } = useToast();
 
+  // `end-4`, not `right-4`: an Urdu editor reads right to left, and a toast
+  // pinned to the right lands over the content instead of beside it.
+  // `EditorDirection` sets `dir` on <html>, so the logical property resolves per
+  // reader: identical to `right-4` for every LTR locale, mirrored for Urdu.
+  //
+  // Nothing else in here is direction-dependent. The entry animation is `y`
+  // only, so unlike SlideoutPanel there is no framer `x` sign to flip alongside
+  // it. (framer's `x` is NOT direction-aware, which is why flipping that
+  // component's anchor ALONE would make it worse, not better.)
   return (
-    <div className="fixed top-4 right-4 z-[9999] flex flex-col gap-2 w-full max-w-sm pointer-events-none">
+    <div className="fixed top-4 end-4 z-[9999] flex flex-col gap-2 w-full max-w-sm pointer-events-none">
       <AnimatePresence mode="popLayout">
         {toasts.map((toast) => (
           <ToastItemComponent

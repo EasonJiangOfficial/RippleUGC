@@ -206,9 +206,14 @@ export function PaymentControlModal({
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         onClick={() => !isSaving && onClose()}
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        className="absolute inset-0 bg-[var(--scrim)]"
       />
 
+      {/* The frame (visual spec § Components → Modals): a full 1px
+          load-bearing border plus a second hairline at outline-offset 5px,
+          like a technical drawing's registration frame. The old treatment —
+          a 2xl blur shadow plus an emerald radial glow bloom — is exactly
+          the atmospheric depth V2.1 retires. */}
       <motion.div
         ref={cardRef}
         role="dialog"
@@ -219,21 +224,19 @@ export function PaymentControlModal({
         exit={{ opacity: 0, scale: 0.96, y: 16 }}
         transition={{ type: "spring", stiffness: 380, damping: 28 }}
         onClick={(ev) => ev.stopPropagation()}
-        className="relative w-full max-w-sm glass-panel overflow-hidden shadow-2xl rounded-2xl"
+        className="relative w-full max-w-sm border border-[var(--border-strong)] bg-[var(--surface)] outline outline-1 outline-offset-[5px] outline-[var(--hairline)]"
       >
-        <div className="absolute top-0 right-0 -mr-16 -mt-16 w-32 h-32 rounded-full bg-emerald-500/20 blur-3xl pointer-events-none" />
-
         <div className="relative z-10 p-5">
           {/* Header */}
-          <div className="flex items-start gap-3 mb-4">
-            <div className="p-2 rounded-xl surface-secondary text-emerald-600 dark:text-emerald-400 shrink-0">
+          <div className="mb-4 flex items-start gap-3">
+            <div className="shrink-0 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-2 text-[var(--color-success)]">
               <DollarSign className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-base font-semibold text-themed leading-tight">
+              <h3 className="text-heading-3 leading-tight text-themed">
                 {isBulkMode ? "Set custom price" : "Post payment"}
               </h3>
-              <p className="text-xs text-themed-muted truncate mt-0.5">
+              <p className="mt-0.5 truncate text-body-sm text-themed-muted">
                 {isBulkMode
                   ? `Apply to ${bulkCount} selected post${bulkCount === 1 ? "" : "s"}`
                   : postLabel}
@@ -253,13 +256,13 @@ export function PaymentControlModal({
           )}
 
           {/* Set custom payment amount */}
-          <label className="block text-xs font-medium text-themed-muted mb-1.5">
+          <label className="mb-1.5 block font-mono text-micro uppercase text-themed-muted">
             {isBulkMode
               ? `Set the same amount for all ${bulkCount} post${bulkCount === 1 ? "" : "s"}`
               : "Set payment amount"}
           </label>
           <div className="flex items-center gap-1.5 mb-1">
-            <span className="text-themed-muted text-sm">$</span>
+            <span className="font-mono text-body-sm text-themed-muted">$</span>
             <Input
               ref={inputRef}
               type="number"
@@ -285,7 +288,7 @@ export function PaymentControlModal({
               className="flex-1 h-9 text-sm"
             />
           </div>
-          <p className="text-[11px] text-themed-dim mb-4">
+          <p className="mb-4 text-body-sm text-themed-dim">
             {isBulkMode
               ? "Each selected post will be stamped with this exact amount."
               : "Leave blank to use the UGC deal-computed amount."}
@@ -295,10 +298,10 @@ export function PaymentControlModal({
               the brand set; every control above/below is disabled to match. */}
           {locked && (
             <p
-              className="text-[11px] text-amber-500 mb-4 -mt-2"
+              className="-mt-2 mb-4 text-body-sm text-[var(--color-warning)]"
               role="note"
             >
-              Your brand set this payout amount — ask them to change it.
+              Your brand set this payout amount. Ask them to change it.
             </p>
           )}
 
@@ -307,23 +310,23 @@ export function PaymentControlModal({
               bulk button on the selection bar. */}
           {!isBulkMode && (
           <div
-            className={`w-full flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 mb-4 transition-colors ${
+            className={`mb-4 flex w-full items-center justify-between gap-3 border px-3 py-2.5 transition-colors duration-state ease-state ${
               ignore
-                ? "border-amber-500/40 bg-amber-500/10"
-                : "border-themed surface-secondary"
-            } ${isSaving ? "opacity-60 pointer-events-none" : ""}`}
+                ? "border-[var(--color-warning)] bg-[var(--surface-secondary)]"
+                : "border-[var(--hairline)] bg-[var(--surface-secondary)]"
+            } ${isSaving ? "pointer-events-none opacity-60" : ""}`}
           >
             <span className="flex items-center gap-2 min-w-0">
               <EyeOff
                 className={`w-3.5 h-3.5 shrink-0 ${
-                  ignore ? "text-amber-500" : "text-themed-dim"
+                  ignore ? "text-[var(--color-warning)]" : "text-themed-dim"
                 }`}
               />
               <span className="text-left min-w-0">
-                <span className="block text-sm text-themed">
+                <span className="block text-body-sm text-themed">
                   Ignore payment
                 </span>
-                <span className="block text-[11px] text-themed-dim">
+                <span className="block text-body-sm text-themed-dim">
                   Exclude this post from payment totals
                 </span>
               </span>
@@ -340,7 +343,7 @@ export function PaymentControlModal({
           )}
 
           {errorMsg && (
-            <p className="text-xs text-red-500 mb-3" role="alert">
+            <p className="mb-3 text-body-sm text-[var(--color-danger)]" role="alert">
               {errorMsg}
             </p>
           )}

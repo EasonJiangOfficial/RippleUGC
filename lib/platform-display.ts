@@ -245,6 +245,12 @@ export function getPlatformProfileUrl(
   return null;
 }
 
+/** Creator-facing platform names; an unknown enum shows as itself. */
+const PLATFORM_DISPLAY_NAME: Record<string, string> = { INSTAGRAM: "Instagram", TIKTOK: "TikTok", YOUTUBE: "YouTube", FACEBOOK: "Facebook", SNAPCHAT: "Snapchat" };
+export function platformDisplayName(platform: string): string {
+  return PLATFORM_DISPLAY_NAME[platform] ?? platform;
+}
+
 /**
  * Two-letter badge label for a stored platform — IG / TT / YT / FB.
  *
@@ -271,6 +277,8 @@ export function platformShortLabel(platform: string): string {
       return "YT";
     case "FACEBOOK":
       return "FB";
+    case "SNAPCHAT":
+      return "SC";
     default:
       return "?";
   }
@@ -278,16 +286,20 @@ export function platformShortLabel(platform: string): string {
 
 /**
  * Platforms the Railway scrape worker can actually fetch videos for.
- * INSTAGRAM (looter2) and TIKTOK (tiktok-api23) have per-account scrapers;
- * YOUTUBE hits the explicit skip in lib/scrape/refresh-public-creator.ts and
- * app/api/admin/inspiration's 501, FACEBOOK hits the `unsupported-platform:`
- * fallback. Surfaces that offer a per-creator refresh consult this so the
- * affordance matches reality instead of promising a refresh that always
- * fails.
+ * INSTAGRAM (looter2) and TIKTOK (tiktok-api23) have RapidAPI per-account
+ * scrapers; YOUTUBE has the official YouTube Data API v3
+ * (lib/scrape/youtube-inspiration.ts, added 2026-09-02 — 3 quota units per
+ * creator, keyed by GOOGLE_API_KEY). FACEBOOK has NO source at all and none
+ * is planned, so it alone hits the `unsupported-platform:` fallback.
+ *
+ * Surfaces that offer a per-creator refresh consult this so the affordance
+ * matches reality instead of promising a refresh that always fails. Kept in
+ * lockstep with `isEnrichablePlatform`
+ * (lib/inspiration/auto-enrich-policy.ts) by `enrichableMatchesScrapable`.
  */
 export function isScrapablePlatform(platform: string): boolean {
   const p = platform.toUpperCase();
-  return p === "INSTAGRAM" || p === "TIKTOK";
+  return p === "INSTAGRAM" || p === "TIKTOK" || p === "YOUTUBE";
 }
 
 /** Per-platform icon tint + badge background, generic across all 3 platforms. */

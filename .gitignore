@@ -165,6 +165,12 @@ CLAUDE.local.md
 # Proof stages of the orchestration pipeline gate on a worktree path, so this
 # needs to be versioned, not per-developer.
 !.claude/test-gate.json
+# Exception: the ship-agent per-repo policy. This repo holds a release line back,
+# so {"merge": false} must stop every branch at the PR. ship-agent reads this from
+# the LOCAL working tree, so the file has to be TRACKED to have any effect at all.
+# It was written to `.grok/ship-agent.json` for weeks and did nothing, because
+# `.grok/` is in .git/info/exclude and so never reached a single worktree.
+!.claude/ship-agent.json
 # Exception: the hooks directory. The scripts in here are already tracked, so
 # `.claude/*` does not currently hide them — but `git add .claude/hooks/...`
 # warns that the path is ignored, and anything newly added here would be
@@ -201,3 +207,25 @@ playwright-report/
 
 # Playwright signed-in browser state, written by the `setup` project.
 e2e/.auth/
+
+# Scratch file seeded into agent worktrees during the V2 catch-up sweep.
+MY-FILES.txt
+.env*
+# Scratch probes written at the repo root during debugging sessions.
+# Named for the thing they checked once; none is a supported entry point.
+/cap-m.mjs
+/cap1-critic.mjs
+/connchk-tmp.mjs
+
+# Session scratch space. Never part of a build or a test run.
+/tmp/
+
+# Vendored third-party agent skills, installed from `skills-lock.json`.
+# The LOCKFILE is committed (source + path + content hash, so a restore is
+# reproducible); the 1.2MB of fetched markdown is not, exactly as a lockfile
+# is committed and node_modules is not.
+/.agents/
+
+# Per-lane Next build directories for the sealed QA environment (see
+# scripts/qa/infra/env.sh). One `.next` cannot hold two `next dev` servers.
+.next-qa-*

@@ -27,6 +27,7 @@ const mockPush = vi.hoisted(() => vi.fn());
 const mockRefresh = vi.hoisted(() => vi.fn());
 const mockStart = vi.hoisted(() => vi.fn());
 const mockVerify = vi.hoisted(() => vi.fn());
+const nav = vi.hoisted(() => ({ search: "" }));
 
 vi.mock("next-auth/react", () => ({
   signIn: (...a: unknown[]) => mockSignIn(...a),
@@ -34,7 +35,7 @@ vi.mock("next-auth/react", () => ({
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush, refresh: mockRefresh }),
-  useSearchParams: () => new URLSearchParams(""),
+  useSearchParams: () => new URLSearchParams(nav.search),
 }));
 vi.mock("@/lib/auth/client", () => ({
   startTwoFactor: (...a: unknown[]) => mockStart(...a),
@@ -45,6 +46,7 @@ import CommunityLoginPage from "@/app/community/login/page";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  nav.search = "";
   mockSignIn.mockResolvedValue({ error: null });
 });
 
@@ -92,7 +94,7 @@ describe("CommunityLoginPage 2FA flow", () => {
         password: "pw123456",
       }),
     );
-    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/community/dashboard"));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/auth/continue?next=%2Fcommunity%2Fdashboard"));
     // verify ran before signIn (the gate needs the passed flag first).
     expect(mockVerify.mock.invocationCallOrder[0]).toBeLessThan(
       mockSignIn.mock.invocationCallOrder[0],
@@ -108,7 +110,7 @@ describe("CommunityLoginPage 2FA flow", () => {
     await waitFor(() => expect(mockSignIn).toHaveBeenCalledTimes(1));
     expect(mockVerify).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("6-digit code")).not.toBeInTheDocument();
-    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/community/dashboard"));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/auth/continue?next=%2Fcommunity%2Fdashboard"));
   });
 
   it("does NOT bounce a brand-role session (no sign-out branch for community leaders)", async () => {
@@ -117,7 +119,7 @@ describe("CommunityLoginPage 2FA flow", () => {
     const user = await fillCredentials();
     await user.click(screen.getByRole("button", { name: "Sign In" }));
 
-    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/community/dashboard"));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/auth/continue?next=%2Fcommunity%2Fdashboard"));
     expect(mockSignOut).not.toHaveBeenCalled();
   });
 
@@ -129,5 +131,23 @@ describe("CommunityLoginPage 2FA flow", () => {
 
     expect(await screen.findByText("Invalid email or password")).toBeInTheDocument();
     expect(mockSignIn).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("CommunityLoginPage creator offer continuation", () => {
+  it.each(["password", "google"])("checks the offer before community callback for %s", async (method) => {
+    nav.search = "callbackUrl=/community-view/catalyst";
+    mockStart.mockResolvedValue({ kind: "ok" });
+    render(<CommunityLoginPage />);
+    const user = await fillCredentials();
+    const destination = "/auth/continue?next=%2Fcommunity-view%2Fcatalyst";
+    if (method === "password") {
+      await user.click(screen.getByRole("button", { name: "Sign In" }));
+      await waitFor(() => expect(mockPush).toHaveBeenCalledWith(destination));
+    } else {
+      await user.click(screen.getByRole("button", { name: /google/i }));
+      await waitFor(() => expect(mockSignIn).toHaveBeenCalledWith("google", { callbackUrl: destination }));
+    }
   });
 });

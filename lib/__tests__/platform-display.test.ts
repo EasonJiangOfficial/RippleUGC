@@ -442,9 +442,14 @@ describe("platformShortLabel", () => {
 });
 
 describe("isScrapablePlatform", () => {
-  it("is false for YOUTUBE and FACEBOOK — the worker has no scraper", () => {
-    expect(isScrapablePlatform("YOUTUBE")).toBe(false);
+  it("is TRUE for YOUTUBE — it has the Data API v3 source as of 2026-09-02", () => {
+    expect(isScrapablePlatform("YOUTUBE")).toBe(true);
+    expect(isScrapablePlatform("youtube")).toBe(true);
+  });
+
+  it("is still false for FACEBOOK — it has no source and none is planned", () => {
     expect(isScrapablePlatform("FACEBOOK")).toBe(false);
+    expect(isScrapablePlatform("facebook")).toBe(false);
   });
 
   it("is true for the two platforms the worker can actually scrape", () => {

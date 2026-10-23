@@ -139,6 +139,28 @@ describe("runStripeReconciliation", () => {
     expect(mockRecordAlert).not.toHaveBeenCalled();
   });
 
+  it("skips an ADMIN paying a sold price (ADMIN never follows Stripe)", async () => {
+    mockUserFindMany.mockResolvedValue([
+      {
+        id: "user_admin_paying",
+        plan: "ADMIN",
+        stripeCustomerId: "cus_ap",
+        stripeSubscriptionId: "sub_admin_pro",
+      },
+    ]);
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_admin_pro",
+      status: "active",
+      items: { data: [{ price: { id: "price_pro_228" } }] },
+    });
+
+    const report = await runStripeReconciliation();
+
+    expect(report.divergent).toBe(0);
+    expect(mockSubRetrieve).not.toHaveBeenCalled();
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
   it("logs an alert + continues when stripe.subscriptions.retrieve throws", async () => {
     mockUserFindMany.mockResolvedValue([
       {

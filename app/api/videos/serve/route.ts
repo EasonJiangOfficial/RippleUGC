@@ -87,7 +87,15 @@ export async function GET(req: NextRequest) {
     headers: {
       "Content-Type": "video/mp4",
       "Content-Length": String(arrayBuffer.byteLength),
-      "Cache-Control": "public, max-age=3600",
+      // `private`, NOT `public`: this response is gated by the JWT above and by
+      // `storageKeyIsOwnedBy`, so a SHARED cache (a CDN, a corporate proxy) that
+      // stored it would go on serving one user's video to unauthenticated
+      // requests for the same `?path=` — the origin's 401 never runs again.
+      // Browser caching is deliberately KEPT: the URL embeds the owner's id as
+      // the key's first segment, so one viewer's cache entry can only ever be
+      // their own object, and dropping it would re-download whole videos on
+      // every replay.
+      "Cache-Control": "private, max-age=3600",
       "Accept-Ranges": "bytes",
     },
   });

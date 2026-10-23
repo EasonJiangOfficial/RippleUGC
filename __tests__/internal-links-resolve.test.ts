@@ -20,7 +20,7 @@
  * change, or don't ship the link. That is the whole rule.
  */
 import { describe, it, expect } from "vitest";
-import { execFileSync } from "node:child_process";
+import { walkFiles } from "./helpers/walk-files";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -78,19 +78,12 @@ function stripComments(line: string): string {
 
 /** Hard-coded internal hrefs, as `path -> the files that link to it`. */
 function literalHrefs(): Map<string, string[]> {
-  const out = execFileSync(
-    "grep",
-    // ⚠️ NO `-o`. `-o` prints only the matched text, which throws away the
-    // surrounding line — and with it every trace of whether the link sits
-    // inside a comment. The whole line is what makes `stripComments` possible.
-    //
-    // `-E` MUST be its own argument. Bundled as `-Ehref…` the short-flag
-    // parser reads it as `-E -h -r -e -f`, and `-f` then eats the pattern as a
-    // filename — the guard finds nothing and passes vacuously. That is what the
-    // "not vacuously green" assertion above is guarding.
-    ["-rn", "-E", 'href[:=] *"/[^"]*"', "--include=*.tsx", "--include=*.ts", ...SOURCE_DIRS],
-    { cwd: ROOT, encoding: "utf8", maxBuffer: 1e8 },
-  );
+  const out = SOURCE_DIRS.flatMap(dir => walkFiles(path.join(ROOT, dir)))
+    .filter(file => /\.tsx?$/.test(file))
+    .flatMap(file => fs.readFileSync(file, "utf8").split("\n")
+      .flatMap((line, index) => /href[:=] *"\/[^"]*"/.test(line)
+        ? [`${path.relative(ROOT, file)}:${index + 1}:${line}`] : []))
+    .join("\n");
   const found = new Map<string, string[]>();
   for (const line of out.split("\n")) {
     // grep -rn emits `path:lineno:the whole source line`.

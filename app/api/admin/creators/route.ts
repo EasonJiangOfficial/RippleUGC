@@ -11,7 +11,7 @@
  * cards unchanged.
  *
  * ── Authorization ──
- * Both handlers are `requireAdmin()`. The hub renders on /inspiration, which
+ * Both handlers are `requireAdmin("page:inspiration-content")`. The hub renders on /inspiration, which
  * is a Pro-gated page, so these tools now live on a surface non-admin Pro
  * users can reach. The permission did NOT move with the UI: a non-admin gets
  * 403 here and the section renders nothing at all. Moving an admin capability
@@ -23,6 +23,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { getSiteSettings } from "@/lib/site-settings";
 import { scrapeQueue } from "@/lib/queue";
 import { isScrapablePlatform } from "@/lib/platform-display";
+import { hasLivePfmSourceAccount } from "@/lib/scrape/pfm-preferred";
 
 /**
  * Hard ceiling on the returned corpus. Production held 628 rows on
@@ -36,7 +37,7 @@ const MAX_CREATORS = 1000;
 // ─── GET — the full corpus ──────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const [total, creators] = await Promise.all([
@@ -115,7 +116,7 @@ export async function GET(_req: NextRequest) {
 // than the existing "Refresh All Creators" button already could.
 
 export async function POST(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   let body: unknown;
@@ -150,21 +151,35 @@ export async function POST(req: NextRequest) {
   // rather than trusting a client that could be stale.
   const rows = await prisma.publicCreator.findMany({
     where: { id: { in: requested } },
-    select: { id: true, platform: true },
+    select: {
+      id: true,
+      platform: true,
+      // FACEBOOK is the only platform with no source at all. A FACEBOOK row
+      // backed by a live Post-for-Me account could still refresh out of
+      // already-synced PlatformPost rows at zero provider cost — see
+      // hasLivePfmSourceAccount (which, by its own platform arm, in practice
+      // never admits FACEBOOK, so this is belt-and-braces).
+      sourcedFromConnectedAccount: {
+        select: { provider: true, disconnectedAt: true },
+      },
+    },
   });
-  const known = new Map(rows.map((r) => [r.id, r.platform as string]));
+  const known = new Map(rows.map((r) => [r.id, r]));
 
   const eligible: string[] = [];
   const skipped: Array<{ creatorId: string; reason: string }> = [];
   for (const id of requested) {
-    const platform = known.get(id);
-    if (!platform) {
+    const row = known.get(id);
+    if (!row) {
       skipped.push({ creatorId: id, reason: "not-found" });
       continue;
     }
-    if (!isScrapablePlatform(platform)) {
-      // YouTube/Facebook have no worker scraper — enqueueing would 501 or fall
-      // through to `unsupported-platform:`. Reported, not silently dropped.
+    const platform = row.platform as string;
+    if (!isScrapablePlatform(platform) && !hasLivePfmSourceAccount(row)) {
+      // This platform has no source (FACEBOOK as of 2026-09-02 — YouTube now
+      // has the Data API v3 path), and the row has no live PFM account to
+      // source from either, so enqueueing would fall through to
+      // `unsupported-platform:`. Reported, not silently dropped.
       skipped.push({ creatorId: id, reason: `no-scraper:${platform}` });
       continue;
     }

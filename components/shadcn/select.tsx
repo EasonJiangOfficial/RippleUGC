@@ -67,6 +67,49 @@ const SelectScrollDownButton = React.forwardRef<
 SelectScrollDownButton.displayName =
   SelectPrimitive.ScrollDownButton.displayName
 
+/**
+ * Stacking layer for the PORTALLED menu — deliberately NOT shadcn's stock
+ * `z-50`.
+ *
+ * `SelectPrimitive.Portal` mounts the menu on `document.body`, where it is a
+ * `position: fixed` SIBLING of every other portalled overlay in this app — and
+ * this app's overlays live far above 50: `SlideoutPanel` panels are `z-[101]`
+ * / `z-[111]` (`SLIDEOUT_LAYER_BASE` / `_ELEVATED`) and `Modal` roots are
+ * `z-50` / `z-[120]` (`MODAL_LAYER_BASE` / `_ELEVATED`). At `z-50` a Select
+ * opened inside a slide-out paints BEHIND the opaque panel: it is genuinely
+ * open, hit-testable and keyboard-usable, but invisible — so the user clicks
+ * the trigger and "nothing happens". That is the planner's UGC Deal picker
+ * (2026-08-10); jsdom cannot see it because jsdom has no stacking contexts.
+ *
+ * A popper is always the topmost TRANSIENT layer, so it belongs above every
+ * overlay — the same call `components/ui/DateTimePicker.tsx` already makes for
+ * its portalled calendar (`z-[9999]`). Kept below the toast container
+ * (`z-[9999]`) so toasts still win.
+ *
+ * Portalling into the panel instead (Radix's `Portal container` prop) is NOT
+ * an option here: the panel's body is `overflow-y-auto`, which clips the menu.
+ *
+ * ⚠️ THIS VALUE REGRESSED ONCE ALREADY (#1297/#1298), after this exact
+ * docblock was written: `z-50` came back and the SAME class of bug shipped a
+ * second time, with the incident this time attributed to `PlannerSlideout.tsx`
+ * (current `main` no longer renders that overlay inline — it delegates to
+ * `SlideoutPanel`, whose real z is `z-[101]`/`z-[111]` as above; the `z-50`
+ * text still in that file is dead code inside a disabled warmup-recording
+ * modal's JSX comment). Same root cause, same fix, twice — which is why there
+ * are now TWO independent guards on this one class:
+ *
+ *   - `components/shadcn/__tests__/select-portal-layer.test.tsx` — renders the
+ *     component and reads the LIVE className, proven in a real browser by
+ *     `e2e/visual/ugc-deal-dropdown-audit.mjs`.
+ *   - `__tests__/select-content-zindex-guard.test.ts` — a static tripwire that
+ *     parses this file's SOURCE (comment-stripped, so its own incident prose
+ *     above can't fool the scan) and compares the z-index tokens directly.
+ *
+ * Do not "simplify" this back to one guard; each caught a real regression the
+ * other's approach would have missed.
+ */
+const SELECT_CONTENT_Z = "z-[200]";
+
 const SelectContent = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>

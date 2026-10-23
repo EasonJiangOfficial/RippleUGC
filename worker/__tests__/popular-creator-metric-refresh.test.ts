@@ -47,6 +47,7 @@ vi.mock("bullmq", () => ({
   },
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
   getRedisConnection: () => ({}),
 }));
@@ -69,7 +70,11 @@ import {
   runMetricRefreshTick,
   type MetricRefreshCandidate,
 } from "@/worker/popular-creator-metric-refresh";
-import { POPULAR_OR_LINKED_SELECTION_WHERE } from "@/lib/popular-creator-sync";
+import {
+  POPULAR_OR_LINKED_SELECTION_WHERE,
+  SCRAPE_ELIGIBLE_CREATOR_WHERE,
+} from "@/lib/popular-creator-sync";
+import { PFM_SOURCED_CREATOR_WHERE } from "@/lib/scrape/pfm-preferred";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────
 
@@ -227,9 +232,21 @@ describe("pickRefreshBatch", () => {
     // OR, and YOUTUBE/FACEBOOK are excluded at the platform level.
     // Dead handles are also excluded (RapidAPI cost control).
     expect(POPULAR_OR_LINKED_SELECTION_WHERE.handleDeadAt).toBeNull();
-    expect(POPULAR_OR_LINKED_SELECTION_WHERE.platform).toEqual({
-      notIn: ["YOUTUBE", "FACEBOOK"],
-    });
+    expect(POPULAR_OR_LINKED_SELECTION_WHERE.AND).toEqual([
+      SCRAPE_ELIGIBLE_CREATOR_WHERE,
+    ]);
+    // YOUTUBE/FACEBOOK are still excluded by the FIRST arm; the SECOND arm
+    // is the narrow readmission: a row that carries a live Post-for-Me source
+    // account can refresh out of already-synced PlatformPost rows at zero
+    // provider cost. FACEBOOK can never take that arm — its own platform
+    // filter lists only the platforms PFM supports.
+    expect(SCRAPE_ELIGIBLE_CREATOR_WHERE.OR).toEqual([
+      { platform: { notIn: ["FACEBOOK"] } },
+      PFM_SOURCED_CREATOR_WHERE,
+    ]);
+    expect(
+      (PFM_SOURCED_CREATOR_WHERE.platform as { in: string[] }).in,
+    ).not.toContain("FACEBOOK");
     expect(POPULAR_OR_LINKED_SELECTION_WHERE.OR).toEqual([
       { isPopular: true },
       {

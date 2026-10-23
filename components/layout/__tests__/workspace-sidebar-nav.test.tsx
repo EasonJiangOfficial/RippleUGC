@@ -162,6 +162,78 @@ describe("WorkspaceSidebar · editor chrome", () => {
   });
 });
 
+/**
+ * SETTINGS LIVES IN THE ACCOUNT MENU, NOT THE NAV.
+ *
+ * Owner, 2026-08-27, verbatim: *"editor settings shoudl be in the [account]
+ * popup"*, shown the popup that holds Dark Mode and Sign out. So the row was
+ * MOVED, never removed, and both halves are pinned here: it is not in the nav,
+ * and it IS in the popup, pointing at the real page.
+ *
+ * A workspace that passes no `settingsHref` (the VA shell) must render the
+ * popup exactly as before — that is the third test, and it is what keeps this
+ * from becoming a surprise entry in somebody else's menu.
+ */
+describe("WorkspaceSidebar · Settings in the account menu", () => {
+  it("renders Settings as the FIRST account-menu entry when a href is given", () => {
+    render(
+      <WorkspaceSidebarContent
+        roleLabel="Editor"
+        homeHref="/editor"
+        navItems={EDITOR_NAV}
+        settingsHref="/editor/settings"
+      />,
+    );
+
+    // Closed menu: nothing yet.
+    expect(screen.queryByTestId("workspace-account-settings")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "User menu" }));
+
+    const settings = screen.getByTestId("workspace-account-settings");
+    expect(settings).toHaveAttribute("href", "/editor/settings");
+
+    // Ahead of the theme toggle, which is the menu's previous first entry.
+    const theme = screen.getByRole("button", { name: /light mode|dark mode/i });
+    expect(
+      settings.compareDocumentPosition(theme) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("is NOT a nav row", () => {
+    const { container } = render(
+      <WorkspaceSidebarContent
+        roleLabel="Editor"
+        homeHref="/editor"
+        navItems={EDITOR_NAV}
+        settingsHref="/editor/settings"
+      />,
+    );
+
+    // The nav element holds the page links; Settings must not be one of them.
+    const nav = container.querySelector("nav");
+    expect(nav?.querySelector('a[href="/editor/settings"]')).toBeNull();
+  });
+
+  it("without a settingsHref the menu is unchanged (VA shell)", () => {
+    render(
+      <WorkspaceSidebarContent
+        roleLabel="VA"
+        homeHref="/va"
+        navItems={EDITOR_NAV}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "User menu" }));
+
+    expect(screen.queryByTestId("workspace-account-settings")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /light mode|dark mode/i }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("WorkspaceSidebar · VA chrome", () => {
   beforeEach(() => {
     mockPathname = "/va";
@@ -437,7 +509,7 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
 
     await waitFor(() =>
       expect(mockToast.success).toHaveBeenCalledWith(
-        "Creator account enabled — you're on the MAX plan.",
+        "Creator account enabled. You're on the MAX plan.",
       ),
     );
     expect(mockToast.error).not.toHaveBeenCalled();
@@ -479,6 +551,74 @@ describe("WorkspaceSidebar · creator opt-in affordance (GAP A)", () => {
     stubSession({ ...MANAGER_MEMBER, isCreatorEnabled: false });
     const { container } = renderSidebar();
     expect(container.textContent ?? "").not.toMatch(FORBIDDEN);
+  });
+});
+
+describe("WorkspaceSidebar · assignee-list position", () => {
+  // Owner: "move that nav bar item to the bottom of the ordering" (editor
+  // only). Position is a prop (`assigneeNavPosition`), not CSS order — these
+  // assert the real DOM order the same way sidebar-combined-nav.test.tsx
+  // does for its own section ordering.
+  const ASSIGNEE_NAV = {
+    sectionLabel: "Your clients",
+    listEndpoint: "/api/editor/videos",
+    responseKey: "students",
+    hrefFor: (id: string) => `/editor/${id}`,
+  };
+
+  it('editor "bottom": the assignee section renders AFTER the page links', () => {
+    const { container } = render(
+      <WorkspaceSidebarContent
+        roleLabel="Editor"
+        homeHref="/editor"
+        navItems={EDITOR_NAV}
+        assigneeNav={ASSIGNEE_NAV}
+        assigneeNavPosition="bottom"
+      />,
+    );
+
+    const dashboardLink = screen.getByRole("link", { name: /dashboard/i });
+    const assigneeLabel = screen.getByText("Your clients");
+    expect(
+      dashboardLink.compareDocumentPosition(assigneeLabel) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(container.textContent).not.toMatch(/your students/i);
+  });
+
+  it('VA (no position prop) keeps the DEFAULT "top" — assignee section renders BEFORE the page links, unchanged', () => {
+    const { container } = render(
+      <WorkspaceSidebarContent
+        roleLabel="VA"
+        homeHref="/va"
+        navItems={VA_NAV}
+        assigneeNav={{ ...ASSIGNEE_NAV, sectionLabel: "Your creators", hrefFor: (id) => `/va/${id}` }}
+      />,
+    );
+
+    const dashboardLink = screen.getByRole("link", { name: /dashboard/i });
+    const assigneeLabel = screen.getByText("Your creators");
+    // The assignee label comes FIRST — dashboardLink follows it.
+    expect(
+      assigneeLabel.compareDocumentPosition(dashboardLink) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    void container;
+  });
+
+  it('editor "bottom" with the assignee list hidden (shouldShow false) leaves no gap/stray element at the bottom', () => {
+    render(
+      <WorkspaceSidebarContent
+        roleLabel="Editor"
+        homeHref="/editor"
+        navItems={EDITOR_NAV}
+        assigneeNav={{ ...ASSIGNEE_NAV, shouldShow: () => false }}
+        assigneeNavPosition="bottom"
+      />,
+    );
+    // Hidden before its gating fetch even resolves (fail-closed default) —
+    // nothing named "Your clients" renders at all.
+    expect(screen.queryByText("Your clients")).toBeNull();
   });
 });
 

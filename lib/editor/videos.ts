@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Editor dashboard data — assigned students + their EDITING-phase videos.
  *
@@ -9,6 +10,7 @@
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { resolveDisplayImage } from "@/lib/resolve-image";
+import { getPublicUrlSafe } from "@/lib/media/safe-url";
 
 export interface EditorVideoRow {
   id: string;
@@ -38,16 +40,6 @@ export interface EditorStudent {
   videos: EditorVideoRow[];
 }
 
-/** Safely derive a public URL for a storage path (never throws). */
-function safePublicUrl(path: string | null | undefined): string | null {
-  if (!path) return null;
-  try {
-    return getPublicUrl(path);
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Resolve the editor's assigned students, each with their ScheduledPosts in the
  * EDITING creative phase. Returns an empty array when the editor has no
@@ -70,7 +62,7 @@ export async function getEditorStudents(
       // generated enum type; EDITING is an existing CreativePhase value.
       where: {
         userId: { in: creatorUserIds },
-        creativePhase: "EDITING",
+        ...OUT_AT_EDITOR_WHERE,
       },
       select: {
         id: true,
@@ -108,8 +100,8 @@ export async function getEditorStudents(
             id: p.video.id,
             filename: p.video.filename,
             durationSec: p.video.durationSec,
-            url: safePublicUrl(p.video.storagePath),
-            thumbnailUrl: safePublicUrl(p.video.thumbnailPath),
+            url: getPublicUrlSafe(p.video.storagePath),
+            thumbnailUrl: getPublicUrlSafe(p.video.thumbnailPath),
           }
         : null,
     };
@@ -162,7 +154,7 @@ export async function getEditorStudentVideos(
   const posts = await prisma.scheduledPost.findMany({
     where: {
       userId: creatorId,
-      creativePhase: "EDITING",
+      ...OUT_AT_EDITOR_WHERE,
     },
     select: {
       id: true,
@@ -196,8 +188,8 @@ export async function getEditorStudentVideos(
           id: p.video.id,
           filename: p.video.filename,
           durationSec: p.video.durationSec,
-          url: safePublicUrl(p.video.storagePath),
-          thumbnailUrl: safePublicUrl(p.video.thumbnailPath),
+          url: getPublicUrlSafe(p.video.storagePath),
+          thumbnailUrl: getPublicUrlSafe(p.video.thumbnailPath),
         }
       : null,
   }));

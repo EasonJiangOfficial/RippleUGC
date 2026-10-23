@@ -15,7 +15,7 @@
  * `skipTranscription: false` in enrichOneTrendVideo — and the over-budget test
  * flips RED (enrichTrendVideo is then called with skipTranscription:false).
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
 
 const redisMock = vi.hoisted(() => ({
   zadd: vi.fn(),
@@ -36,7 +36,7 @@ vi.mock("bullmq", () => ({
   },
   Job: class {},
 }));
-vi.mock("@/lib/redis-connection", () => ({ getWorkerConnection: () => ({}) }));
+vi.mock("@/lib/redis-connection", () => ({ getQueuePrefix: () => "bull-test", getWorkerConnection: () => ({}) }));
 vi.mock("@/lib/alerts/wrappers", () => ({
   withWorkerAlerts: (_cfg: unknown, fn: unknown) => fn,
   attachWorkerEventAlerts: vi.fn(),
@@ -65,7 +65,9 @@ vi.mock("@/lib/inspiration/transcribe", () => ({
   transcribeFromUrlWithOutcome: vi.fn(),
 }));
 
-import { enrichOneTrendVideo } from "../trend-enrich";
+import { enrichOneTrendVideo,
+  trendEnrichRepeatableRegistration,
+} from "../trend-enrich";
 import { enrichTrendVideo } from "@/lib/inspiration/enrich";
 import { transcribeFromUrlWithOutcome } from "@/lib/inspiration/transcribe";
 import { asrBudgetKey } from "@/lib/inspiration/asr-budget";
@@ -216,4 +218,25 @@ describe("trend-enrich — ASR-budget gate (real enrichOneTrendVideo)", () => {
     // finally → settle → onAsrDuration never fired → refund the nominal hold.
     expect(redisMock.zrem).toHaveBeenCalledWith(asrBudgetKey(), member);
   });
+});
+
+/**
+ * ⛳ WAIT FOR THE MODULE'S OWN BOOT WORK BEFORE RUNNING ANYTHING.
+ *
+ * Importing this worker module starts its repeatable registration, which
+ * console.logs when it settles. Unawaited, that log can land while vitest is
+ * closing the worker:
+ *
+ *   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+ *   "onUserConsoleLog" was pending
+ *
+ * — ZERO failed tests and exit 1, which the push gate correctly refuses. It is
+ * a race, so it surfaces on whichever importing file loses it on a busy box;
+ * that is why every importer gets this, not just the one that happened to fail.
+ *
+ * Not a sleep and not a retry: the promise IS the work, so awaiting it is
+ * deterministic.
+ */
+beforeAll(async () => {
+  await trendEnrichRepeatableRegistration;
 });

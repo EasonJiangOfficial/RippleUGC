@@ -80,8 +80,15 @@ test.describe('Calendar', () => {
     await page.getByRole('button', { name: 'week', exact: true }).click();
 
     // Week view shows a time column and day columns with hour-based grid
-    // It shows "Time" header text in the grid
-    await expect(page.getByText('Time')).toBeVisible({ timeout: 5_000 });
+    // It shows "Time" header text in the grid.
+    //
+    // ⚠️ `exact: true`. The substring form matched a SECOND element — the
+    // TikTok-business reconnect banner's message, whose copy contains the word
+    // "time" — and died on strict mode, not on a missing calendar. The week
+    // grid's column header (components/posts/PostCalendar.tsx:820) is exactly
+    // "Time", the banner's sentence is not, so pinning exactness names the one
+    // element the assertion was always about.
+    await expect(page.getByText('Time', { exact: true })).toBeVisible({ timeout: 5_000 });
   });
 
   test('day view toggle works', async ({ page }) => {

@@ -11,6 +11,7 @@
  */
 import IORedis from "ioredis";
 import { checkRateLimit, type RateLimitResult } from "@/lib/rate-limit";
+import { getKeyPrefix } from "@/lib/redis-namespace";
 
 /** Per-IP limit for the multi-asset upload-url endpoint (presigns S3 PUTs). */
 export function limitUploadUrl(ip: string): Promise<RateLimitResult> {
@@ -118,7 +119,11 @@ let capRedis: IORedis | null = null;
 function getCapRedis(): IORedis {
   if (!capRedis) {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-    capRedis = new IORedis(url, { maxRetriesPerRequest: 1, lazyConnect: true });
+    capRedis = new IORedis(url, {
+      maxRetriesPerRequest: 1,
+      lazyConnect: true,
+      keyPrefix: getKeyPrefix(),
+    });
     capRedis.on("error", () => {}); // suppress connection errors (fail open)
   }
   return capRedis;

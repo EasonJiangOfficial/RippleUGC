@@ -50,14 +50,14 @@ export function AccessCheckFailedCard({ onRetry }: AccessCheckFailedCardProps) {
           Couldn&apos;t verify access
         </h1>
         <p className="text-themed-muted mt-2 text-sm">
-          We couldn&apos;t confirm your workspace access — the server may be
+          We couldn&apos;t confirm your workspace access. The server may be
           waking up. This usually clears in a moment.
         </p>
         <div className="mt-6 flex flex-col items-stretch gap-3">
           <button
             type="button"
             onClick={onRetry}
-            className="glass-button-primary inline-flex h-11 items-center justify-center rounded-xl px-6 font-semibold transition-all duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+            className="glass-button-primary inline-flex h-11 items-center justify-center rounded-control px-6 font-semibold transition-all duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
           >
             Retry
           </button>

@@ -13,7 +13,6 @@ import {
   buildEarningsChartData,
   buildEarningsCsv,
   buildUnifiedChartData,
-  monthSummaryLabel,
   type ReportCampaignLine,
   type ReportEarningRow,
   type ReportProjectionBucket,
@@ -28,6 +27,7 @@ function makeRow(opts: Partial<ReportEarningRow> = {}): ReportEarningRow {
     campaignName: "Campaign One",
     description: "a video",
     totalViews: 1000,
+    cpm: 0,
     basePay: 10,
     bonus: 0,
     totalEarned: 10,
@@ -172,11 +172,12 @@ describe("buildEarningsCsv", () => {
     expect(bonusRow[0]).toBe("2026-03-09"); // dated by latest contributing row
     expect(bonusRow[1]).toBe('"Campaign One"');
     expect(bonusRow[3]).toBe(""); // Views left empty — no double counting
-    expect(bonusRow[5]).toBe("30.00"); // Bonus column
-    expect(bonusRow[6]).toBe("30.00"); // Total Earned column
-    expect(bonusRow[7]).toBe("Aggregate");
+    expect(bonusRow[5]).toBe("0.00"); // CPM column — an aggregate bonus has none
+    expect(bonusRow[6]).toBe("30.00"); // Bonus column
+    expect(bonusRow[7]).toBe("30.00"); // Total Earned column
+    expect(bonusRow[8]).toBe("Aggregate");
 
-    const totalColumn = body.reduce((sum, r) => sum + Number(r[6]), 0);
+    const totalColumn = body.reduce((sum, r) => sum + Number(r[7]), 0);
     expect(totalColumn).toBeCloseTo(50, 2); // reconciles with summary
   });
 
@@ -204,8 +205,11 @@ describe("buildEarningsCsv", () => {
 
   it("keeps the header row intact", () => {
     const csv = buildEarningsCsv([makeRow()], []);
+    // CPM sits between Base Pay and Bonus. Without it Base Pay + Bonus does
+    // not equal Total Earned on a CPM deal, in the file the creator sends the
+    // brand.
     expect(csv.split("\n")[0]).toBe(
-      "Date,UGC Deal,Description,Views,Base Pay,Bonus,Total Earned,Tier",
+      "Date,UGC Deal,Description,Views,Base Pay,CPM,Bonus,Total Earned,Tier",
     );
   });
 
@@ -377,35 +381,5 @@ describe("buildUnifiedChartData", () => {
     );
     expect(data).toHaveLength(5);
     expect(data.every((d) => Number.isFinite(d.projected))).toBe(true);
-  });
-});
-
-// ── Month card label ───────────────────────────────────────────────────────
-
-describe("monthSummaryLabel", () => {
-  const now = new Date("2026-06-09T12:00:00Z");
-
-  it("relabels to 'Latest Month' for a historical custom window", () => {
-    expect(monthSummaryLabel("custom", "2026-02-28", now)).toBe("Latest Month");
-  });
-
-  it("keeps 'This Month' when the custom end is in the current month", () => {
-    // Mid-day local timestamps so the assertion holds in any timezone.
-    expect(monthSummaryLabel("custom", "2026-06-15T12:00:00", now)).toBe(
-      "This Month",
-    );
-    expect(monthSummaryLabel("custom", "2026-06-05T12:00:00", now)).toBe(
-      "This Month",
-    );
-  });
-
-  it("keeps 'This Month' for non-custom periods and open-ended customs", () => {
-    expect(monthSummaryLabel("all", "", now)).toBe("This Month");
-    expect(monthSummaryLabel("year", "2026-01-31", now)).toBe("This Month");
-    expect(monthSummaryLabel("custom", "", now)).toBe("This Month");
-  });
-
-  it("falls back to 'This Month' on an unparseable end date", () => {
-    expect(monthSummaryLabel("custom", "not-a-date", now)).toBe("This Month");
   });
 });

@@ -17,6 +17,12 @@ import axios from "axios";
 vi.mock("axios");
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
     platformPost: { upsert: vi.fn() },
     connectedAccount: { update: vi.fn() },
     postViewSnapshot: {
@@ -62,13 +68,16 @@ function videoItem(over: Record<string, unknown> = {}) {
 }
 
 /**
- * syncYouTubePosts issues: search.list (ids) → videos.list (details) →
- * channels.list (stats). Stage them in that order.
+ * syncYouTubePosts issues: channels.list (uploads playlist) → playlistItems.list
+ * (ids) → videos.list (details) → channels.list (stats). Stage them in order.
  */
 function stageApi(items: Array<Record<string, unknown>>) {
   vi.mocked(axios.get)
     .mockResolvedValueOnce({
-      data: { items: items.map((i) => ({ id: { videoId: i.id } })) },
+      data: { items: [{ contentDetails: { relatedPlaylists: { uploads: "UUchan-1" } } }] },
+    } as never)
+    .mockResolvedValueOnce({
+      data: { items: items.map((i) => ({ contentDetails: { videoId: i.id } })) },
     } as never)
     .mockResolvedValueOnce({ data: { items } } as never)
     .mockResolvedValue({ data: { items: [{ statistics: {} }] } } as never);

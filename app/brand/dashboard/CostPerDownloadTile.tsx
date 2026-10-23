@@ -224,7 +224,7 @@ export function CostPerDownloadTile({ window }: CostPerDownloadTileProps) {
               type="button"
               onClick={() => void save()}
               disabled={isSaving}
-              className="inline-flex h-[26px] items-center gap-1 rounded-md bg-[var(--chart-earnings)] px-2.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+              className="inline-flex h-[26px] items-center gap-1 rounded-md bg-[var(--chart-earnings)] px-2.5 text-xs font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-60"
             >
               <Check className="h-3.5 w-3.5" />
               Save

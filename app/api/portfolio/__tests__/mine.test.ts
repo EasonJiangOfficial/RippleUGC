@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
 
 const { sessionMock, prismaMock, createMagicLinkMock } = vi.hoisted(() => ({
   sessionMock: vi.fn(),
@@ -82,7 +83,7 @@ describe("GET /api/portfolio/mine", () => {
 describe("POST /api/portfolio/mine (mint MANAGE link)", () => {
   it("404s when the creator has no portfolio", async () => {
     prismaMock.portfolio.findFirst.mockResolvedValue(null);
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/portfolio/mine", { method: "POST" }));
     expect(res.status).toBe(404);
     expect(createMagicLinkMock).not.toHaveBeenCalled();
   });
@@ -91,13 +92,13 @@ describe("POST /api/portfolio/mine (mint MANAGE link)", () => {
     prismaMock.portfolio.findFirst.mockResolvedValue({ id: "p1", slug: "jane" });
     createMagicLinkMock.mockResolvedValue({ rawToken: "deadbeef", id: "ml1", expiresAt: new Date() });
 
-    const { editUrl, statusUrl } = await (await POST()).json();
+    const { editUrl, statusUrl } = await (await POST(new NextRequest("http://localhost/api/portfolio/mine", { method: "POST" }))).json();
     expect(createMagicLinkMock).toHaveBeenCalledWith({
       portfolioId: "p1",
       email: "jane@x.com",
       purpose: "MANAGE",
     });
-    expect(editUrl).toMatch(/^https:\/\/.+\/portfolio-maker\/edit\?id=p1&token=deadbeef$/);
-    expect(statusUrl).toMatch(/^https:\/\/.+\/portfolio-maker\/status\?token=deadbeef$/);
+    expect(editUrl).toBe(`${process.env.NEXT_PUBLIC_APP_URL ?? process.env.NEXTAUTH_URL ?? "https://www.rippleugc.com"}/portfolio-maker/edit?id=p1&token=deadbeef`);
+    expect(statusUrl).toBe(`${process.env.NEXT_PUBLIC_APP_URL ?? process.env.NEXTAUTH_URL ?? "https://www.rippleugc.com"}/portfolio-maker/status?token=deadbeef`);
   });
 });

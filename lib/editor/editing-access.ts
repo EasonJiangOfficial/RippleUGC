@@ -7,34 +7,71 @@
 import { EFFECTIVE_PLAN_SELECT, effectivePlan, type Plan } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { sendClipsToEditorLabel } from "@/lib/editor/send-clips-copy";
+import { isPoolEligiblePlan } from "@/lib/editor/pool-eligibility";
 
 /**
- * ── AN ASSIGNED EDITOR IS REQUIRED. A PLAN TIER IS NOT A SUBSTITUTE ─────
+ * ── AN ASSIGNED EDITOR **OR** A POOL-ELIGIBLE PLAN ────────────────────────
  *
- * Owner, 2026-08-21, verbatim: *"make sure if theres no editors assigned to
- * creators htey dont see a place to submit clips for videos to be edited
- * across all surfaces and also dont see the editing page"*.
+ * THE SINGLE ELIGIBILITY PREDICATE. Every editing surface, client and server,
+ * resolves to this one function — the client reads its answer off the wire as
+ * `SendClipsAccess.allowed` rather than recomputing it, which is the only way
+ * the two can never disagree.
  *
- * ⚠️ THIS SUPERSEDES THE EARLIER RULING this docblock used to record,
- * *"Owner: Pro/Max OR org-assigned editor"*, and the `isProTierPlan` branch
- * that implemented it. A PRO or MAX creator with NO assigned editor is now
- * REFUSED server-side, exactly like a FREE one. Do not "fix" the plan branch
- * back: its absence is the newer instruction, not an oversight.
+ * ═══ TWO RULINGS. THE NEWER ONE WINS, AND BOTH ARE RECORDED ═══════════════
  *
- * The `plan` parameter is KEPT so the signature and every call site are
- * untouched, and so a future plan rule has somewhere to go.
+ * 1. Owner, 2026-08-21, verbatim: *"make sure if theres no editors assigned to
+ *    creators htey dont see a place to submit clips for videos to be edited
+ *    across all surfaces and also dont see the editing page"*. That ruling
+ *    deleted an earlier `isProTierPlan` branch and made this function return
+ *    `hasAssignedEditor` and nothing else. Its docblock said, in as many
+ *    words, *"Do not 'fix' the plan branch back"*.
  *
- * Why the plan branch was wrong: the tier was never what made the feature
- * usable. A Pro creator with nobody to send footage to got controls that
- * pointed at no one — the exact defect `canSeeAutoEditingUi`
- * (lib/editor/send-clips-copy.ts) was added to paper over on the CLIENT. The
- * server rule now agrees with it at the root instead of being compensated for.
+ * 2. ⚠️ Owner, 2026-08-27, verbatim: *"on v2 though it doesnt matter if you
+ *    have an assigned editor vs not, you as the creator should be able to
+ *    submit videos to either your assigned editor or to Ripple editors"*.
+ *    THIS SUPERSEDES (1). The plan arm is back — deliberately, by instruction,
+ *    not as a regression.
+ *
+ * ═══ WHY (2) IS NOT SIMPLY (1) REVERTED ══════════════════════════════════
+ * The 2026-08-21 reasoning was sound about the world as it stood: *"a Pro
+ * creator with nobody to send footage to got controls that pointed at no one"*.
+ * A bare plan tier was not a DESTINATION, so admitting it lit controls that
+ * led nowhere. What changed is that there is now a second destination — the
+ * Ripple editor pool (`EditRequest`, lib/editor/requests.ts), which a
+ * pool-eligible creator can reach with no assignment at all and which charges
+ * 4 credits at submit. So the plan arm no longer means "a tier is enough"; it
+ * means "this creator HAS a destination, namely the pool".
+ *
+ * The plan list is `EDIT_REQUEST_ELIGIBLE_PLANS`, owned by
+ * lib/editor/requests.ts and read here through `isPoolEligiblePlan` — the same
+ * list `createEditRequest` refuses on, so this predicate can never admit
+ * somebody the pool would then turn away.
+ *
+ * FAILS CLOSED: `isPoolEligiblePlan(null | undefined | "FREE" | "LITE")` is
+ * false, so an unresolved or absent plan gets nothing.
+ *
+ * ═══ 3. THE PLAN FLOOR IS GONE (owner, 2026-10-21) ═══════════════════════
+ * Owner, verbatim: *"keep everythign about editors the same only availbe on max
+ * and pro plan unless assigned an editor"*. This supersedes the 2026-09-04
+ * floor (*"Editing is only included in the Pro and Max plans"*), which refused
+ * LITE and FREE creators even when an org had assigned them an editor.
+ *
+ * The rule is now exactly the two arms below:
+ *   · an assigned editor (EditorAssignment row) — ANY plan, LITE and FREE
+ *     included. The hand-off to a named editor is free.
+ *   · a pool-eligible plan (PRO / MAX / ADMIN) — the Ripple editor pool, which
+ *     still charges 4 credits per edit and still refuses LITE / FREE
+ *     (`createEditRequest`, lib/editor/requests.ts).
+ *
+ * The /editing page lock (`isLiteEditingLocked`) takes the same assignment
+ * fact, so the page and this gate still give one answer. FAILS CLOSED: no
+ * assignment and an unresolved plan gets nothing.
  */
 export function canUseEditing(
-  _plan: Plan | null | undefined,
+  plan: Plan | null | undefined,
   hasAssignedEditor: boolean,
 ): boolean {
-  return hasAssignedEditor;
+  return hasAssignedEditor || isPoolEligiblePlan(plan);
 }
 
 /** One editor an org has already assigned to this creator. */
@@ -67,6 +104,15 @@ export interface SendClipsAccess {
   editors: AssignedEditor[];
   /** Which of `editors` is pre-selected. Null when there are none. */
   defaultEditorUserId: string | null;
+  /**
+   * May this creator send clips to RIPPLE'S EDITOR POOL (owner, 2026-08-27)?
+   *
+   * `isPoolEligiblePlan(effectivePlan)` — the plan arm of `canUseEditing`,
+   * reported separately so the client can NAME the destination in the picker
+   * ("Ripple editors") without re-deriving a plan rule from a plan string.
+   * `allowed` is `hasAssignedEditor || poolEligible`.
+   */
+  poolEligible: boolean;
 }
 
 /**
@@ -147,6 +193,7 @@ export async function resolveSendClipsAccess(
     label: sendClipsToEditorLabel(editorName),
     editors,
     defaultEditorUserId: preferred?.userId ?? null,
+    poolEligible: isPoolEligiblePlan(plan),
   };
 }
 
@@ -159,22 +206,26 @@ export async function resolveSendClipsAccess(
  * (`components/posts/SendClipsToEditorButton.tsx`, `RawClipsArea.tsx`). It
  * sits in `send-clips-copy.ts`, which has no imports at all.
  *
- * How the two rules relate, AS OF 2026-08-21:
+ * How the two rules relate, AS OF 2026-08-27:
  *
  *   canUseEditing(plan, hasAssignedEditor)   ← SERVER AUTHORIZATION (here).
- *       An assigned editor, and nothing else. Enforced by
+ *       An assigned editor OR a pool-eligible plan. Enforced by
  *       `PATCH /api/posts/[id]` HAND_OFF and reported as
  *       `resolveSendClipsAccess().allowed`.
  *
- *   canSeeAutoEditingUi(hasAssignedEditor, autoEditingEnabled)  ← CLIENT
- *       VISIBILITY (there). The SAME assigned-editor fact, ANDed with the
- *       creator's own auto-editing switch — a preference the server does not
- *       authorize on.
+ *   canSeeAutoEditingUi(canUseEditing, autoEditingEnabled)  ← CLIENT
+ *       VISIBILITY (there). It no longer takes the assigned-editor FACT; it
+ *       takes THIS FUNCTION'S ANSWER, off the wire, ANDed with the creator's
+ *       own auto-editing switch — a preference the server does not authorize
+ *       on.
  *
- * They are therefore the same rule plus one preference, not two competing
- * eligibility rules: `canSeeAutoEditingUi` still strictly implies
- * `canUseEditing`, so the UI can never offer what the server would refuse.
- * `canUseEditing` remains the single authority on WHO MAY. Adding a third
- * predicate, or letting either drift off the EditorAssignment row, re-creates
- * the enabled-then-403 shape this area has shipped three times.
+ * That parameter change (2026-08-27) is the point: the client used to hold a
+ * COPY of the rule (`hasAssignedEditor`) that happened to match the server's.
+ * With two arms it would have had to copy both, and a copy is what drifts.
+ * There is now exactly ONE eligibility predicate, evaluated once, on the
+ * server, and the UI reads its result. `canSeeAutoEditingUi` therefore still
+ * strictly implies `canUseEditing` — by construction now, not by agreement —
+ * so the UI can never offer what the server would refuse. Adding a third
+ * predicate re-creates the enabled-then-403 shape this area has shipped three
+ * times.
  */

@@ -178,7 +178,7 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "This payout is on hold — it is recorded as escrow-funded, but Ripple could not find the escrow reservation backing it. No money was sent. Contact support so this settlement can be reconciled.",
+            "This payout is on hold: it is recorded as escrow-funded, but Ripple could not find the escrow reservation backing it. No money was sent. Contact support so this settlement can be reconciled.",
           reason: "ESCROW_RESERVATION_MISSING",
         },
         { status: 409 },
@@ -215,7 +215,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "PayPal payouts are temporarily paused by Ripple. No money was sent and nothing about this payment changed — it can be paid once payouts resume.",
+          "PayPal payouts are temporarily paused by Ripple. No money was sent and nothing about this payment changed. It can be paid once payouts resume.",
         reason: "PAYPAL_SENDS_HALTED",
       },
       { status: 403 },
@@ -301,12 +301,12 @@ export async function POST(
   if (result.haltedBeforeSend) {
     await revertMaturityClaim({
       maturityPaymentId,
-      failureReason: "PayPal payouts are paused by Ripple's emergency stop — nothing was sent",
+      failureReason: "PayPal payouts are paused by Ripple's emergency stop. Nothing was sent",
     });
     return NextResponse.json(
       {
         error:
-          "PayPal payouts are temporarily paused by Ripple. No money was sent — this payment can be paid once payouts resume.",
+          "PayPal payouts are temporarily paused by Ripple. No money was sent. This payment can be paid once payouts resume.",
         reason: "PAYPAL_SENDS_HALTED",
       },
       { status: 503 },
@@ -396,7 +396,7 @@ export async function POST(
     type: "PAYOUT_SENT",
     title: "Payout on the way",
     body: `Your payout of $${toNum(payment.amount).toFixed(2)} from ${brandDisplayName} is on the way!`,
-    linkUrl: "/creator/earnings",
+    linkUrl: "/finances",
   });
   return NextResponse.json({ ok: true, payoutBatchId: result.payoutBatchId });
 }
@@ -444,7 +444,7 @@ async function dispatchEscrowBackedPayPal(p: {
     return NextResponse.json(
       {
         error:
-          "Payouts are temporarily paused by Ripple. No money was sent and nothing about this payment changed — it will be paid once payouts resume.",
+          "Payouts are temporarily paused by Ripple. No money was sent and nothing about this payment changed. It will be paid once payouts resume.",
         reason: "ESCROW_KILL_SWITCH",
       },
       { status: 503 },
@@ -458,7 +458,7 @@ async function dispatchEscrowBackedPayPal(p: {
     return NextResponse.json(
       {
         error:
-          "PayPal payouts are temporarily paused by Ripple. No money was sent and nothing about this payment changed — it can be paid once payouts resume.",
+          "PayPal payouts are temporarily paused by Ripple. No money was sent and nothing about this payment changed. It can be paid once payouts resume.",
         reason: "PAYPAL_SENDS_HALTED",
       },
       { status: 403 },
@@ -486,7 +486,7 @@ async function dispatchEscrowBackedPayPal(p: {
     return NextResponse.json(
       {
         error:
-          "This payout is on hold — Ripple's PayPal environment is misconfigured. No money was sent.",
+          "This payout is on hold: Ripple's PayPal environment is misconfigured. No money was sent.",
         reason: "PLATFORM_MODE_MISMATCH",
       },
       { status: 409 },
@@ -547,7 +547,7 @@ async function dispatchEscrowBackedPayPal(p: {
     return NextResponse.json(
       {
         error:
-          "This payout is temporarily on hold — Ripple's PayPal treasury balance could not cover it right now. No money was sent. Try again shortly.",
+          "This payout is temporarily on hold: Ripple's PayPal treasury balance could not cover it right now. No money was sent. Try again shortly.",
         reason: decision.reason,
       },
       { status: 409 },
@@ -643,7 +643,7 @@ async function dispatchEscrowBackedPayPal(p: {
     return NextResponse.json(
       {
         error:
-          "This payout could not be sent — the escrow funds reserved for it were already " +
+          "This payout could not be sent: the escrow funds reserved for it were already " +
           "drawn down by a later settlement wave, so this settlement's escrow reservation " +
           "no longer covers it. No money was sent. Top the brand's escrow balance up so a " +
           "later settlement wave can re-cover this amount.",
@@ -704,7 +704,7 @@ async function dispatchEscrowBackedPayPal(p: {
       type: "PAYOUT_SENT",
       title: "Your payout is on the way!",
       body: `$${p.amountUsd.toFixed(2)} USD has been sent to your PayPal account.`,
-      linkUrl: "/creator/payments",
+      linkUrl: "/finances",
     });
     return NextResponse.json({
       ok: true,

@@ -12,6 +12,16 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const requireAdminMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: (...a: unknown[]) => requireAdminMock(...a),
+  /**
+   * Owner 2026-08-27 ("pages as a higher level thing"): a shared admin route
+   * now asks for ANY of several grants, and the settings handler resolves the
+   * caller's grants once to decide which FIELDS it may write. Both route
+   * through the same pass/fail decision this file already makes, so every
+   * assertion below is unchanged — this is mock plumbing, not a relaxation.
+   * `callerAdminGrants` → null means "full admin", i.e. nothing is stripped.
+   */
+  requireAdminAny: (...a: unknown[]) => requireAdminMock(...a),
+  callerAdminGrants: async () => null,
 }));
 
 const mockPrisma = vi.hoisted(() => ({

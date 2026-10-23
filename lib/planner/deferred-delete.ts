@@ -18,6 +18,7 @@
  * binding.
  */
 
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 export const PLANNER_UNDO_MS = 5000;
 
 export interface DeferredDeleteItem {
@@ -108,6 +109,7 @@ export function createDeferredDeleteController<TSnapshot>(
     if (!entry || entry.committing) return; // already undone / already sent
     entry.committing = true;
     notify(); // the popup for this id disappears the instant it's unstoppable
+    let refreshRequired = false;
     try {
       const res = await doFetch(config.deleteUrl(id), {
         method: "DELETE",
@@ -120,6 +122,8 @@ export function createDeferredDeleteController<TSnapshot>(
         } catch {
           /* ignore */
         }
+        refreshRequired = !!body && typeof body === "object" && "refreshRequired" in body && body.refreshRequired === true;
+        if (refreshRequired) notifyCreditsChanged();
         const msg =
           body &&
           typeof body === "object" &&
@@ -130,6 +134,13 @@ export function createDeferredDeleteController<TSnapshot>(
         config.onRestore(entry.snapshot, id);
         config.onError(msg);
       } else {
+        // ⛳ A REFUND IS A BALANCE CHANGE TOO (owner, 2026-09-06). The spend
+        // paths announce; these did not, so deleting a boosted post put the
+        // credits back in the ledger and the rail kept the old figure until a
+        // hard reload. Owner, on the planner X: *"I delted the video row with
+        // the x and it didnt reufnd me the credits"* — it HAD refunded (REFUND
+        // +2.00, balanceAfter 500.00); only the readout was stale.
+        notifyCreditsChanged();
         config.onSweep(id);
       }
     } catch (err) {
@@ -140,6 +151,10 @@ export function createDeferredDeleteController<TSnapshot>(
     } finally {
       entries.delete(id);
       notify();
+      // Clear the optimistic pending guard first, then fetch authoritative
+      // targets after a partial provider cancellation. Legacy refusals retain
+      // their existing snapshot rollback and undo semantics.
+      if (refreshRequired && typeof window !== "undefined") window.dispatchEvent(new Event("ripple:planner-refresh"));
     }
   };
 

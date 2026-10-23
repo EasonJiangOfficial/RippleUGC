@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
+import { SnapchatIcon } from "@/components/ui/PlatformIcon";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
@@ -10,21 +11,31 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { useToast } from "@/lib/toast-context";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
+import { summarizePostLogMessage } from "@/lib/posts/failure-summary";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
+import { PendingApprovalNotice } from "@/components/posts/PendingApprovalNotice";
 import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { hasFinalVideo } from "@/components/posts/RawClipsArea";
+import { PostEditorContact } from "@/components/editing/AssignedEditorContact";
 import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
 import { AccountReconnectBanner } from "@/components/posts/AccountReconnectBanner";
 import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalidated";
 import { ViewsOverTimeChart, type ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
+import { BOOSTED_MIN_LEAD_MINUTES, boostedFreezeLockReason, HELD_BOOSTED_MIN_LEAD_MINUTES } from "@/lib/scheduling/lead-time";
+import { isSwelloEditUnconfirmed, SWELLO_EDIT_LOCKED, SWELLO_EDIT_UNCONFIRMED } from "@/lib/swello/edit-response";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
-import { formatViewCount } from "@/lib/format-views";
+import { ProviderScheduleTimes } from "@/components/posts/ProviderScheduleTimes";
+import { boostedSaveNotice, heldApproval, swelloSubmissionLabel, WaitingForApprovalChip } from "@/components/posts/SwelloSubmissionStatus";
+import type { SwelloSubmissionState } from "@/lib/swello/target-schedule";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
   isTargetlessIncomplete,
   targetlessIncompleteReason,
@@ -75,11 +86,22 @@ interface TargetMetrics {
 }
 
 interface PostTarget {
+  readonly submissionStatus?: SwelloSubmissionState | null;
+  readonly confirmationWarningCodes?: string[] | null;
+  readonly confirmationAction?: { operationId: string; expectedVersion: number } | null;
   readonly id: string;
+  readonly remoteScheduledFor?: string | null;
+  readonly providerStatus?: string | null;
+  readonly providerPermalink?: string | null;
+  /** Snapchat (Boosted): Ripple's settlement sentence and whether its share is back. */
+  readonly providerNote?: string | null;
+  readonly shareRefunded?: boolean;
   readonly platformPostId: string | null;
   readonly status: string;
   readonly publishedAt: string | null;
-  readonly viewCount: number | null;
+  // NOTE: no `viewCount`. `PostTarget.viewCount` is write-dead since PR #1553
+  // deleted its only writer; views come from the linked PlatformPost via
+  // `metrics.viewCount` and nowhere else.
   readonly linkId?: string;
   readonly unifiedVideoId?: string;
   /** When a FAILED target has a cap auto-retry scheduled (TikTok daily-limit),
@@ -124,6 +146,12 @@ interface MediaInsights {
 }
 
 interface PostData {
+  readonly publishTransport?: string | null;
+  /** Held Boosted post at Swello only: when approval stops being possible, and whether it already did. */
+  readonly approvalDeadline?: string | null;
+  readonly approvalTooLate?: boolean;
+  readonly approvalReady?: boolean;
+  readonly creatorRequireApproval?: boolean | null;
   readonly id: string;
   readonly description: string | null;
   readonly script: string | null;
@@ -160,6 +188,9 @@ interface PostData {
     readonly decidedAt: string | null;
   } | null;
   readonly scheduledAt: string;
+  /** The row's RESOLVED rail. GET /api/posts/[id] uses `include:`, so the
+   *  column already rides the wire. Drives the boosted change freeze below. */
+  readonly premiumRail?: boolean;
   readonly createdAt: string;
   readonly video: {
     readonly id: string;
@@ -224,6 +255,13 @@ interface PostData {
    */
   readonly campaignId?: string | null;
   readonly creativePhase?: string;
+  /** The named editor job's clocks (lib/posts/editor-hold.ts). The column is
+   *  only a label; these say whether the clips are with an editor. */
+  readonly editClaimDueAt?: string | null;
+  readonly editDeliveryDueAt?: string | null;
+  readonly editorState?: string;
+  /** GET /api/posts/[id]: a paid pool request is AVAILABLE or CLAIMED. */
+  readonly openPaidEditRequest?: boolean;
   readonly ultraScriptDroppedAt?: string | null;
   readonly referenceVideoId?: string | null;
 }
@@ -251,6 +289,7 @@ function PlatformIcon({ platform, className }: { platform: string; className?: s
   if (p === "facebook") {
     return <Facebook className={className} />;
   }
+  if (p === "snapchat") return <SnapchatIcon className={className} />;
   return <TikTokIcon className={className} />;
 }
 
@@ -287,9 +326,10 @@ const PUBLISH_POLL_INTERVAL_MS = 2_500;
 const WAITING_POLL_INTERVAL_MS = 15_000;
 
 function fmtNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function fmtMoney(n: number): string {
@@ -300,6 +340,39 @@ function fmtBytes(bytes: number): string {
   if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
   if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
   return `${(bytes / 1_000).toFixed(1)} KB`;
+}
+
+/**
+ * The creator-facing name for a `PostStatus`.
+ *
+ * ⛳ THE BADGES USED TO PRINT THE PRISMA ENUM. This page is where the failure
+ * e-mail sends a creator ("Post partially published … Open it to retry"), so
+ * `PARTIALLY_PUBLISHED` in SCREAMING_SNAKE_CASE was the first thing they read
+ * after being told something went wrong — while the bell, the e-mail and the
+ * planner all spell the same state in words.
+ *
+ * `PUBLISHING` reads as "Finalizing" for the same reason it does in the
+ * planner (components/posts/PlannerSlideout.tsx): a platform processes the
+ * upload server-side, TikTok for several minutes, so the target is not stuck.
+ * An unknown value falls back to the humanised enum rather than to nothing —
+ * a new status must never render an empty badge.
+ */
+const POST_STATUS_LABELS: Readonly<Record<string, string>> = {
+  PENDING_APPROVAL: "Awaiting approval",
+  SCHEDULED: "Scheduled",
+  PUBLISHING: "Finalizing",
+  PUBLISHED: "Published",
+  PARTIALLY_PUBLISHED: "Partly published",
+  FAILED: "Failed",
+  CANCELLED: "Cancelled",
+  REJECTED: "Rejected",
+};
+
+function postStatusLabel(status: string): string {
+  return (
+    POST_STATUS_LABELS[status] ??
+    status.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase())
+  );
 }
 
 function getStatusBadgeVariant(status: string) {
@@ -374,9 +447,9 @@ function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionP
 
   const fmt = (n: number | null): string => {
     if (n === null) return "-";
-    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-    return n.toLocaleString();
+    if (n < 1_000) return n.toLocaleString();
+    // Carry rule + B tier: formatCompactCount (lib/format-views.ts).
+    return formatCompactCount(n);
   };
 
   return (
@@ -478,6 +551,7 @@ export default function PostDetailPage() {
   const [showReschedule, setShowReschedule] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [isRescheduling, setIsRescheduling] = useState(false);
+  const [reschedulePending, setReschedulePending] = useState(false);
 
   // Delete state
   const [isDeleting, setIsDeleting] = useState(false);
@@ -505,6 +579,8 @@ export default function PostDetailPage() {
   const [editCaption, setEditCaption] = useState("");
   const [editHashtags, setEditHashtags] = useState("");
   const [isSavingCaption, setIsSavingCaption] = useState(false);
+  const confirmationPostIdRef = useRef(id);
+  confirmationPostIdRef.current = id;
 
   const fetchPost = useCallback(async () => {
     if (!id || deletedRef.current) return;
@@ -672,7 +748,11 @@ export default function PostDetailPage() {
     [post, toast, fetchPost],
   );
 
-  const canReschedule = post?.status === "FAILED" || canEdit;
+  // A HELD Boosted post is already at Swello and stays held through a new time
+  // (spec §2.4), so it can be rescheduled.
+  const canReschedule = post?.status === "FAILED" || canEdit || (post ? heldApproval(post) !== null : false);
+  // The server's floor: 3 hours on Boosted, 4 when held (approval closes 3h before it goes out).
+  const rescheduleLeadMinutes = !post?.premiumRail ? 0 : post.status === "PENDING_APPROVAL" ? HELD_BOOSTED_MIN_LEAD_MINUTES : BOOSTED_MIN_LEAD_MINUTES;
   // ─── Replacing the VIDEO is broader than editing the post ─────────────────
   // Owner 2026-07-30 ("on this page you should be able to resubmit for feedback
   // and reupload your video"): a denied post must be re-uploadable — replacing
@@ -719,7 +799,7 @@ export default function PostDetailPage() {
       toast.success(
         brandGated
           ? "Sent back to the brand for review."
-          : "Sent back for review — share the review link again.",
+          : "Sent back for review, share the review link again.",
       );
       // Re-read rather than trusting the echo: whether the row landed at
       // PENDING_APPROVAL or SCHEDULED is the GATE's decision.
@@ -830,11 +910,24 @@ export default function PostDetailPage() {
           scheduledAt: new Date(rescheduleDate).toISOString(),
         }),
       });
+      const result = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error ?? "Failed to reschedule");
+        // A refusal at Swello can still have saved the new time: show the truth.
+        if (typeof result?.swello === "string") await fetchPost().catch(() => {});
+        throw new Error(res.status === 423 ? SWELLO_EDIT_LOCKED : result.error ?? "Failed to reschedule");
       }
-      toast.success("Post rescheduled successfully!");
+      // A first send of a never-sent post (`swello`, no `swelloEdit`) is not a
+      // remote edit: its time is saved and the notice below says what happened.
+      const neverSentSend = typeof result?.swello === "string" && !("swelloEdit" in result);
+      if (!neverSentSend && isSwelloEditUnconfirmed(res.status, result)) {
+        setReschedulePending(true);
+        toast.warning(SWELLO_EDIT_UNCONFIRMED);
+        return;
+      }
+      setReschedulePending(false);
+      // B8: never "rescheduled successfully" for a held, blocked or refused save.
+      const notice = boostedSaveNotice(res.status, result, "Post rescheduled successfully!");
+      toast[notice.tone](notice.message);
       setShowReschedule(false);
       await fetchPost();
     } catch (err) {
@@ -857,9 +950,13 @@ export default function PostDetailPage() {
           hashtags: editHashtags || null,
         }),
       });
+      const result = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error ?? "Failed to update");
+        throw new Error(res.status === 423 ? SWELLO_EDIT_LOCKED : result.error ?? "Failed to update");
+      }
+      if (isSwelloEditUnconfirmed(res.status, result)) {
+        toast.warning(SWELLO_EDIT_UNCONFIRMED);
+        return;
       }
       toast.success("Caption updated!");
       setIsEditingCaption(false);
@@ -900,6 +997,17 @@ export default function PostDetailPage() {
     script: post.script,
   };
   const targetlessIncomplete = isTargetlessIncomplete(targetlessStatusArgs);
+  const scheduledWithFinalVideo = post.status === "SCHEDULED" &&
+    !targetlessIncomplete && hasFinalVideo({
+      videoId: post.video?.id ?? post.videoId,
+      creativePhase: post.creativePhase,
+      editedVideoId: post.editedVideo?.id,
+      editClaimDueAt: post.editClaimDueAt,
+      editDeliveryDueAt: post.editDeliveryDueAt,
+    });
+  // ⛳ Boosted change freeze — see `boostedFreezeLockReason`. Null on a normal
+  // post and on a boosted one still more than 3 hours out.
+  const boostedDeleteLock = boostedFreezeLockReason(post);
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -924,24 +1032,41 @@ export default function PostDetailPage() {
             </span>
           ) : (
             <Badge variant={getStatusBadgeVariant(post.status)}>
-              {post.status}
+              {post.status === "SCHEDULED" && post.publishTransport?.startsWith("SWELLO")
+                ? swelloSubmissionLabel(post.targets.filter(target => !["CANCELLED", "FAILED", "PUBLISHED"].includes(target.status)))
+                : postStatusLabel(post.status)}
             </Badge>
           )}
+          {(() => {
+            const held = heldApproval(post);
+            return held ? <WaitingForApprovalChip held={held} /> : null;
+          })()}
+          {/* ⛳ The boosted change freeze — the partner already has this post,
+              so the route will refuse. Same predicate, so the button and the
+              409 cannot disagree. */}
           <button
-            disabled={isDeleting}
+            disabled={isDeleting || boostedDeleteLock !== null}
+            title={boostedDeleteLock ?? undefined}
+            aria-disabled={boostedDeleteLock !== null}
             onClick={async () => {
-              if (!confirm("Are you sure you want to delete this post? This will remove the video and all data permanently.")) return;
+              if (boostedDeleteLock) return;
+              if (!confirm(post.publishTransport?.startsWith("SWELLO") ? "Cancel this post's scheduled targets? Your video and history will be kept. Targets already posting or published cannot be cancelled." : "Are you sure you want to delete this post? This will remove the video and all data permanently.")) return;
               setIsDeleting(true);
               try {
                 const res = await fetch(`/api/posts/${post.id}`, { method: "DELETE" });
                 const data = await res.json();
                 if (res.ok) {
                   deletedRef.current = true;
-                  toast.success("Post deleted");
+                  notifyCreditsChanged();
+                  toast.success(data.cancelled ? "Post cancelled" : "Post deleted");
                   router.replace("/posts/create");
                   router.refresh();
                 } else {
                   toast.error(data.error || "Failed to delete");
+                  if (data.refreshRequired === true) {
+                    notifyCreditsChanged();
+                    await fetchPost();
+                  }
                 }
               } catch {
                 toast.error("Failed to delete post");
@@ -949,7 +1074,7 @@ export default function PostDetailPage() {
                 setIsDeleting(false);
               }
             }}
-            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-lg transition-all"
+            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Trash2 className="w-3 h-3" />
             {isDeleting ? "Deleting..." : "Delete"}
@@ -973,6 +1098,7 @@ export default function PostDetailPage() {
           reviewer feedback is precisely the drift that produced three copies of
           the reference-video preview (#1202). Its decider byline is carried
           over inside ReviewOutcomePanel. */}
+      <PendingApprovalNotice post={post} />
       <ReviewOutcomePanel
         post={post}
         brandOwnsApproval={!!post.campaign?.brandId}
@@ -1050,25 +1176,39 @@ export default function PostDetailPage() {
               Lite creator WITH an assigned editor is allowed here exactly as
               they are everywhere else. No provider is needed — the hook
               fetches for itself when there is none (see SendClipsAccess). */}
-          {/* NOT gated on `post.video` any more. A row created by the Plan path
-              has no video by design, so that gate blanked this page for exactly
-              the posts the Plan flow makes. The shared control renders disabled
-              with a visible reason instead. */}
-          <div className="px-3 pb-3">
+          {/* A scheduled final video needs no new editor handoff. Drafts and
+              unfinished cuts retain the shared control's existing rules. */}
+          {!scheduledWithFinalVideo && <div className="px-3 pb-3">
             <SendClipsToEditorButton
               postId={post.id}
+              referenceVideoId={post.referenceVideoId}
               status={post.status}
               creativePhase={post.creativePhase}
+              job={{
+                editClaimDueAt: post.editClaimDueAt,
+                editDeliveryDueAt: post.editDeliveryDueAt,
+                videoId: post.video?.id ?? post.videoId,
+                editedVideoId: post.editedVideo?.id ?? null,
+                editorState: post.editorState,
+                openPaidEditRequest: post.openPaidEditRequest,
+              }}
               hasVideo={Boolean(post.video)}
               brandId={post.campaign?.brandId ?? null}
               size="panel"
               onUpdated={(patch) =>
                 setPost((prev) =>
-                  prev ? { ...prev, creativePhase: patch.creativePhase } : prev,
+                  prev
+                    ? {
+                        ...prev,
+                        creativePhase: patch.creativePhase,
+                        editClaimDueAt: patch.editClaimDueAt ?? prev.editClaimDueAt,
+                        openPaidEditRequest: patch.openPaidEditRequest ?? prev.openPaidEditRequest,
+                      }
+                    : prev,
                 )
               }
             />
-          </div>
+          </div>}
         </Card>
 
 
@@ -1079,24 +1219,32 @@ export default function PostDetailPage() {
             video'"), and until now the card lived only in the planner
             slide-out, so the instruction pointed at a control that was not
             here. Same component, same copy, so the sentence is true on both. */}
+          <PostEditorContact key={`${post.id}:${post.creativePhase}:${post.editedVideo?.id ?? ""}`} postId={post.id} />
           <EditorDeliveryCard
             postId={post.id}
             editedVideo={post.editedVideo}
             editedVideoUrl={post.editedVideoUrl}
             currentVideoId={post.video?.id ?? post.videoId ?? null}
-            onUsed={(videoId) =>
-              setPost((prev) => (prev ? { ...prev, videoId } : prev))
-            }
+            hostPlaysVideo={Boolean(post.videoUrl)}
+            onUsed={(videoId) => {
+              setPost((prev) => (prev ? { ...prev, videoId } : prev));
+              // `currentVideoId` reads `post.video?.id` first, so without the
+              // refetch the card kept offering Use / Keep my original.
+              void fetchPost();
+            }}
             onDismissed={() =>
               setPost((prev) =>
                 prev ? { ...prev, editedVideo: null, editedVideoUrl: null } : prev,
               )
             }
-            onRevisionRequested={() =>
+            onRevisionRequested={() => {
               setPost((prev) =>
                 prev ? { ...prev, creativePhase: "EDITING" } : prev,
-              )
-            }
+              );
+              // The revision stamps a delivery clock; re-read it so the send
+              // control knows the clips are back with the editor.
+              void fetchPost();
+            }}
           />
           {/* Caption & Script */}
           <Card className="p-5">
@@ -1175,7 +1323,7 @@ export default function PostDetailPage() {
               <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
                   <MeaningIcon meaning="schedule" icon={CalendarDays} className="w-4 h-4" />
-                  <span>Scheduled: {format(new Date(post.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
+                  <span>{post.publishTransport?.startsWith("SWELLO") || post.targets.some(target => target.remoteScheduledFor) ? "Requested" : "Scheduled"}: {format(new Date(post.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
                 </div>
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
                   <Clock className="w-4 h-4 text-themed-dim" />
@@ -1183,17 +1331,22 @@ export default function PostDetailPage() {
                 </div>
                 {canReschedule && (
                   <button
+                    disabled={boostedDeleteLock !== null}
+                    title={boostedDeleteLock ?? undefined}
                     onClick={() => {
+                      if (boostedDeleteLock) return;
                       setRescheduleDate(format(new Date(post.scheduledAt), "yyyy-MM-dd'T'HH:mm"));
                       setShowReschedule(!showReschedule);
                     }}
                     className="flex items-center gap-1.5 text-xs text-[var(--link)] hover:underline transition-colors ml-auto"
                   >
                     <CalendarDays className="w-3.5 h-3.5" />
-                    {post.status === "FAILED" ? "Reschedule" : "Change Time"}
+                    {post.status === "FAILED" || heldApproval(post)?.kind === "too-late" ? "Reschedule" : "Change Time"}
                   </button>
                 )}
               </div>
+
+              <ProviderScheduleTimes times={post.targets.flatMap(target => target.remoteScheduledFor ? [{ time: target.remoteScheduledFor, label: `${target.connectedAccount.platform} · @${target.connectedAccount.username}`, status: target.providerStatus, permalink: target.providerPermalink }] : [])} />
 
               {/* Reschedule panel */}
               {showReschedule && canReschedule && (
@@ -1201,7 +1354,8 @@ export default function PostDetailPage() {
                   <DateTimePicker
                     value={rescheduleDate}
                     onChange={(v) => setRescheduleDate(v)}
-                    min={format(new Date(), "yyyy-MM-dd'T'HH:mm")}
+                    min={format(new Date(Date.now() + rescheduleLeadMinutes * 60_000), "yyyy-MM-dd'T'HH:mm")}
+                    minLeadMinutes={rescheduleLeadMinutes}
                     size="sm"
                     className="flex-1"
                   />
@@ -1219,6 +1373,11 @@ export default function PostDetailPage() {
                   >
                     Cancel
                   </button>
+                  {reschedulePending && (
+                    <p role="status" className="text-xs text-[var(--color-warning)]">
+                      Time change requested. Provider confirmation is still pending.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -1463,7 +1622,24 @@ export default function PostDetailPage() {
           isReconnectNoticeMootForPostStatus comment for the production
           scenario this guards. */}
       {!isReconnectNoticeMootForPostStatus(post.status) && (
-        <AccountReconnectBanner logs={post.logs} />
+        <AccountReconnectBanner
+          logs={post.logs}
+          /* Name the platform ONLY when the post has exactly one failing
+             target — with two, an inline button would have to guess which
+             account the creator meant, so the notice keeps its accounts link
+             instead. */
+          reconnectPlatform={(() => {
+            const failing = Array.from(
+              new Set(
+                post.targets
+                  .filter((t) => t.status === "FAILED")
+                  .map((t) => t.connectedAccount.platform),
+              ),
+            );
+            return failing.length === 1 ? failing[0] : null;
+          })()}
+          campaignId={post.campaignId ?? post.campaign?.id ?? null}
+        />
       )}
 
       {/* ─── Platform breakdown ───────────────────────────────────────────── */}
@@ -1471,7 +1647,11 @@ export default function PostDetailPage() {
         <h3 className="text-sm font-semibold text-themed mb-4">Platform Performance</h3>
         <div className="space-y-3">
           {post.targets.map((target) => {
-            const views = target.metrics?.viewCount ?? target.viewCount ?? 0;
+            // `?? target.viewCount ?? 0` used to sit here. `PostTarget.viewCount`
+            // is write-dead (PR #1553 deleted its only writer), so it could only
+            // ever turn "no reading" into a fabricated 0. `formatViewCount(null)`
+            // renders the em dash instead.
+            const views = target.metrics?.viewCount ?? null;
             const likes = target.metrics?.likeCount ?? 0;
             const comments = target.metrics?.commentCount ?? 0;
 
@@ -1500,7 +1680,7 @@ export default function PostDetailPage() {
                           ? "bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)]"
                           : platform === "FACEBOOK"
                             ? "bg-[color-mix(in_srgb,var(--chart-facebook)_10%,transparent)] border border-[color-mix(in_srgb,var(--chart-facebook)_20%,transparent)]"
-                            : "bg-white/10 border border-white/20";
+                            : "bg-[var(--surface-tertiary)] border border-themed";
                     const iconClass =
                       platform === "INSTAGRAM"
                         ? "text-[var(--link)]"
@@ -1516,7 +1696,9 @@ export default function PostDetailPage() {
                     // permalink (sync-time canonical URL) wins when present —
                     // IG's numeric Graph id can't construct a working URL (B3).
                     const postUrl =
-                      target.status === "PUBLISHED" && target.platformPostId
+                      post.publishTransport === "SWELLO" || post.publishTransport === "SWELLO_PENDING"
+                        ? (target.status === "PUBLISHED" && target.providerStatus === "posted" ? target.providerPermalink : null)
+                        : target.status === "PUBLISHED" && target.platformPostId
                         ? getPlatformPostUrl(
                             platform,
                             target.platformPostId,
@@ -1559,41 +1741,70 @@ export default function PostDetailPage() {
 
                 {/* Per-target status badge */}
                 <Badge variant={getStatusBadgeVariant(target.status)} className="shrink-0">
-                  {target.status}
+                  {target.status === "SCHEDULED" && post.publishTransport?.startsWith("SWELLO")
+                    ? swelloSubmissionLabel([target])
+                    : postStatusLabel(target.status)}
                 </Badge>
 
-                {/* A FAILED target with a scheduled cap auto-retry (TikTok's
-                    daily limit) shows the next attempt time INSTEAD of a manual
-                    Retry button — a manual retry inside the ~24h cap window
-                    always re-fails, which only confuses creators. The manual
-                    button returns once the auto-retry budget is spent (no
-                    pending autoRetryAt) or for any non-cap failure. */}
-                {target.status === "FAILED" &&
-                  (target.autoRetryAt &&
-                  new Date(target.autoRetryAt).getTime() > Date.now() ? (
-                    <span
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-warning)] shrink-0"
-                      title="TikTok hit its daily posting limit — we'll retry automatically when it resets. No action needed."
-                    >
-                      <Clock className="w-3.5 h-3.5" />
-                      Auto-retry {format(new Date(target.autoRetryAt), "MMM d, h:mm a")}
-                    </span>
-                  ) : (
-                    /* Retry a failed publish (same endpoint as the planner slideout) */
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      isLoading={retryingTargetId === target.id}
-                      disabled={retryingTargetId === target.id}
-                      onClick={() => handleRetryTarget(target.id)}
-                      className="shrink-0"
-                    >
-                      {retryingTargetId !== target.id && (
-                        <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                {/* EVERY FAILED target gets a reachable manual Retry.
+                    A pending auto-retry shows ALONGSIDE the button, not
+                    instead of it.
+
+                    This block used to HIDE Retry whenever `autoRetryAt` was in
+                    the future, on the belief that a manual retry inside a "~24h
+                    cap window" could never succeed. That belief was wrong:
+                    `reached_active_user_cap` caps how many DISTINCT creators
+                    may post through Ripple's TikTok app in 24h — a shared pool
+                    whose slots free up continuously — so a retry now has the
+                    same real (if modest) chance as the scheduled one. The owner
+                    hit the cost of the old rule directly (2026-08-15): three
+                    days of failures and a row that offered nothing but a date.
+
+                    It is still NOT the "Retry button on a state that can never
+                    succeed" defect this repo shipped before, precisely because
+                    this state CAN succeed. What honesty requires here is the
+                    plain sentence below — never a promise that the window
+                    "resets", which is the false promise this copy replaced. */}
+                {/* B13: a post the posting partner owns is not retried here (the
+                    worker refuses it as another transport); Reschedule above is
+                    the way forward. */}
+                {target.status === "FAILED" && post.publishTransport == null && (
+                  <div className="flex shrink-0 flex-col items-start gap-1">
+                    <div className="flex items-center gap-2">
+                      {target.autoRetryAt &&
+                        new Date(target.autoRetryAt).getTime() > Date.now() && (
+                          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-[var(--color-warning)]">
+                            <Clock className="w-3.5 h-3.5" />
+                            Auto-retry{" "}
+                            {format(new Date(target.autoRetryAt), "MMM d, h:mm a")}
+                          </span>
+                        )}
+                      {/* Retry a failed publish (same endpoint as the planner
+                          slideout) */}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        isLoading={retryingTargetId === target.id}
+                        disabled={retryingTargetId === target.id}
+                        onClick={() => handleRetryTarget(target.id)}
+                        className="shrink-0"
+                      >
+                        {retryingTargetId !== target.id && (
+                          <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                        )}
+                        {retryingTargetId === target.id ? "Retrying..." : "Retry"}
+                      </Button>
+                    </div>
+                    {target.autoRetryAt &&
+                      new Date(target.autoRetryAt).getTime() > Date.now() && (
+                        <p className="text-xs text-themed-dim">
+                          Ripple is retrying this automatically. The block is on
+                          the platform&apos;s side, not your account, so retrying
+                          now may not get through either.
+                        </p>
                       )}
-                      {retryingTargetId === target.id ? "Retrying..." : "Retry"}
-                    </Button>
-                  ))}
+                  </div>
+                )}
 
                 {/* Metrics — flex-wrap lets views/likes/comments break onto
                     their own line rather than overflow the card; ml-auto
@@ -1628,6 +1839,7 @@ export default function PostDetailPage() {
                     onUnlinked={() => fetchPost()}
                   />
                 )}
+
               </div>
             );
           })}
@@ -1698,7 +1910,32 @@ export default function PostDetailPage() {
               >
                 {getLogIcon(log.level)}
                 <div className="flex-1 min-w-0">
-                  <p className="text-themed-muted">{log.message}</p>
+                  {/* A raw provider failure (Google RPC internals, our own
+                      cloud project number, an internal target id) is NEVER the
+                      default text a creator reads. summarizePostLogMessage is
+                      the single mapping; the untouched original stays one
+                      click away for support and for the creator's own bug
+                      report. Rows that aren't provider failures come back
+                      unchanged with detail === null and render exactly as
+                      before. */}
+                  {(() => {
+                    const { summary, detail } = summarizePostLogMessage(log.message);
+                    return (
+                      <>
+                        <p className="text-themed-muted">{summary}</p>
+                        {detail && (
+                          <details className="mt-1">
+                            <summary className="cursor-pointer text-[10px] text-themed-dim hover:text-themed-muted">
+                              Technical details
+                            </summary>
+                            <p className="mt-1 whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-themed-dim">
+                              {detail}
+                            </p>
+                          </details>
+                        )}
+                      </>
+                    );
+                  })()}
                   <p className="text-[10px] text-themed-dim mt-0.5">
                     {format(new Date(log.createdAt), "MMM d, h:mm:ss a")}
                   </p>

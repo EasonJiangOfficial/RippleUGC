@@ -24,6 +24,7 @@ function row(
     campaignName: "Glow",
     description: "hook take",
     totalViews: 0,
+    cpm: 0,
     basePay: 0,
     bonus: 0,
     totalEarned: 0,
@@ -126,7 +127,7 @@ describe("buildEarningsCalendar", () => {
     expect(model.highlights.bestWeek?.earnings).toBe(60);
   });
 
-  it("counts paid days only among days so far this month", () => {
+  it("marks today and carries only the highlights the view renders", () => {
     const model = buildEarningsCalendar({
       month: "2026-08",
       now: NOW,
@@ -139,7 +140,9 @@ describe("buildEarningsCalendar", () => {
       ],
       lines: [{ ...glowLine, totalEarned: 20 }],
     });
-    expect(model.highlights.paidDays).toEqual({ paid: 1, elapsed: 24 });
+    // Paid days / Top video were replaced by Projected income and Income
+    // earned so far (owner, 2026-10-19): nothing reads them, so none computed.
+    expect(Object.keys(model.highlights).sort()).toEqual(["bestDay", "bestWeek"]);
     expect(model.days.find((d) => d.date === "2026-08-24")?.isToday).toBe(true);
   });
 
@@ -179,8 +182,6 @@ describe("buildEarningsCalendar", () => {
     expect(today?.videoCount).toBe(1);
     expect(model.sidebar.postsToday).toBe(1);
     expect(model.sidebar.viewsToday).toBe(400);
-    expect(model.highlights.topVideo?.description).toBe("organic hook");
-    expect(model.highlights.topVideo?.views).toBe(400);
     expect(model.sidebar.thisMonth).toBe(20);
   });
 });

@@ -273,7 +273,7 @@ export function assertMarkPayable(status: InvoiceStatus, s3Path: string | null):
   if (status === "ISSUING" || (status === "ISSUED" && !s3Path)) {
     return {
       ok: false,
-      error: "Invoice is still issuing — wait for issuance to finish before marking it paid",
+      error: "Invoice is still issuing. Wait for issuance to finish before marking it paid",
     };
   }
   if (status !== "ISSUED") {
@@ -315,7 +315,7 @@ export function assertPdfServable(status: InvoiceStatus, s3Path: string | null):
     return {
       ok: false,
       error:
-        "Invoice issuance is incomplete — the frozen PDF is not yet available. Please retry shortly.",
+        "Invoice issuance is incomplete: the frozen PDF is not yet available. Please retry shortly.",
     };
   }
   return { ok: true };
@@ -357,8 +357,8 @@ export function composeQuestionsLine(structure: InvoiceStructure): string {
 
 export function composeServiceDescriptor(structure: InvoiceStructure): string {
   return structure === "SEAT_BASED"
-    ? "Per-creator platform licensing — student cohort"
-    : "Platform licensing — flat monthly";
+    ? "Per-creator platform licensing, student cohort"
+    : "Platform licensing, flat monthly";
 }
 
 export function composeNotesParagraph(params: {
@@ -387,7 +387,7 @@ export function composeTotalTileCaption(params: {
     return `${seats} CREATORS × $${rate} / SEAT`;
   }
   const period = (params.periodLabel && params.periodLabel.trim()) || monthYear(params.invoiceDate).toUpperCase();
-  return `FLAT MONTHLY FEE — ${period.toUpperCase()}`;
+  return `FLAT MONTHLY FEE: ${period.toUpperCase()}`;
 }
 
 export function composePaymentLine(methods: readonly InvoicePaymentMethod[]): string {

@@ -24,7 +24,7 @@ import {
 } from "@/lib/inspiration/popular-creators";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const search = req.nextUrl.searchParams.get("search") ?? undefined;
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   let body: unknown;
@@ -95,7 +95,7 @@ export async function PATCH(req: NextRequest) {
 // deriveAutoIsPopular reads, not just `isPopular` (which every sync and the
 // daily reconcile pass rewrite from scratch). See setCreatorPopularOverride.
 export async function POST(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   let body: unknown;
@@ -134,7 +134,7 @@ export async function POST(req: NextRequest) {
 // PublicCreator row and its scraped videos are intentionally kept — use the
 // DELETE handler on /api/admin/inspiration to hard-delete a creator entirely.
 export async function DELETE(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   let body: unknown;

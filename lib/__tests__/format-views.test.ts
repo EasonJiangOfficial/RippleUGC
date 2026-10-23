@@ -11,7 +11,11 @@
  * nobody ever measured.
  */
 import { describe, it, expect } from "vitest";
-import { formatViewCount, NO_VIEW_READING } from "@/lib/format-views";
+import {
+  formatCompactCount,
+  formatViewCount,
+  NO_VIEW_READING,
+} from "@/lib/format-views";
 
 describe("formatViewCount", () => {
   it("NEVER renders a missing reading as the digit zero", () => {
@@ -37,5 +41,37 @@ describe("formatViewCount", () => {
 
   it("keeps the smallest real reading distinguishable from a missing one", () => {
     expect(formatViewCount(1)).not.toBe(formatViewCount(0));
+  });
+});
+
+/**
+ * The unit must CARRY when one decimal place rounds up to a full 1000 of the
+ * unit below. Picking the unit off the raw value and rounding afterwards
+ * printed "1000.0K" for 999,950 — four digits before the suffix, which no
+ * compact formatter should ever emit, and which reads as a thousand thousand.
+ */
+describe("formatCompactCount unit carry", () => {
+  it("carries into the next unit instead of printing four digits", () => {
+    expect(formatCompactCount(999_950)).toBe("1.0M");
+    expect(formatCompactCount(999_999)).toBe("1.0M");
+    expect(formatCompactCount(999_999_950)).toBe("1.0B");
+  });
+
+  it("never emits a value of 1000 or more before the suffix", () => {
+    for (const n of [999, 1_000, 999_949, 999_950, 999_999_949, 999_999_950]) {
+      expect(formatCompactCount(n)).not.toMatch(/^\d{4}/);
+    }
+  });
+
+  it("leaves everything below the rounding boundary alone", () => {
+    expect(formatCompactCount(0)).toBe("0");
+    expect(formatCompactCount(412)).toBe("412");
+    expect(formatCompactCount(999)).toBe("999");
+    expect(formatCompactCount(1_000)).toBe("1.0K");
+    expect(formatCompactCount(9_400)).toBe("9.4K");
+    expect(formatCompactCount(999_949)).toBe("999.9K");
+    expect(formatCompactCount(1_200_000)).toBe("1.2M");
+    expect(formatCompactCount(999_949_999)).toBe("999.9M");
+    expect(formatCompactCount(2_500_000_000)).toBe("2.5B");
   });
 });

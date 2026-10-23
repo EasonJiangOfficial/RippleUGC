@@ -9,7 +9,9 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Inbox, AlertCircle } from "lucide-react";
+import { Inbox, AlertCircle, ClipboardCheck } from "lucide-react";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { Spinner } from "@/components/ui/Spinner";
 import { VaBrandApprovalCard } from "@/components/va/VaBrandApprovalCard";
 import type { VaApprovalQueueRow } from "@/lib/va/approval-queue";
@@ -128,7 +130,7 @@ export function VaApprovalQueue() {
       {state === "error" && (
         <div className="flex flex-col items-center gap-3 py-16 text-center text-themed-muted">
           <AlertCircle className="h-8 w-8 text-themed-dim" />
-          <p className="text-sm">Couldn&apos;t load the approval queue.</p>
+          <p className="text-body-sm">Couldn&apos;t load the approval queue.</p>
           <button
             type="button"
             onClick={() => void load()}
@@ -140,10 +142,11 @@ export function VaApprovalQueue() {
       )}
 
       {state === "ready" && rows.length === 0 && (
-        <div className="flex flex-col items-center gap-3 py-16 text-center text-themed-muted">
-          <Inbox className="h-8 w-8 text-themed-dim" />
-          <p className="text-sm">No videos waiting for brand approval right now.</p>
-        </div>
+        <EmptyState
+          icon={Inbox}
+          title="Nothing waiting on you"
+          description="No videos waiting for brand approval right now."
+        />
       )}
 
       {state === "ready" && rows.length > 0 && (

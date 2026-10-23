@@ -37,6 +37,12 @@ const account = (over: Partial<ConnectedAccount> = {}) =>
     platform: "INSTAGRAM",
     username: "ftc.develops",
     provider: "OUTSTAND",
+    // An API-rail account by definition: `getProviderForAccount` asserts the
+    // rail BEFORE it casts the provider name (lib/connected-account/rails.ts),
+    // so a token-less row is a boosted/partner handle and never reaches a
+    // provider at all. These cases are about the RETIREMENT filter, so the
+    // fixture has to be a real credentialed account.
+    accessToken: "enc:token",
     disconnectedAt: null,
     ...over,
   }) as ConnectedAccount;

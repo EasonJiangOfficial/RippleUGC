@@ -13,7 +13,7 @@
  *   must enqueue enrichment for exactly those new rows via the same
  *   explicit-videoIds job shape daily-sync uses.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const findUniqueMock = vi.hoisted(() => vi.fn());
 const updateMock = vi.hoisted(() =>
@@ -46,6 +46,7 @@ vi.mock("@/lib/prisma", () => ({
     // pre-existing test keeps exercising the scrape/skip path unchanged.
     connectedAccount: {
       findFirst: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
     },
     platformPost: {
       findFirst: vi.fn(async () => null),
@@ -130,12 +131,22 @@ function tiktokVideo(id: string) {
     viewCount: 1000,
     likeCount: 50,
     commentCount: 5,
-    postedAt: new Date("2026-06-01T00:00:00.000Z"),
+    // Relative, not the frozen "2026-06-01" this used to hard-code (changed
+    // 2026-09-03). The inspiration library now bounds DISCOVERY to 14 days
+    // (lib/scrape/incremental-sync.ts#INSPIRATION_DISCOVERY_DAYS), so a
+    // wall-clock date silently aged out of the window and made this fixture
+    // a brand-new 3-month-old post. Neither this test nor the ones below
+    // are about post age, so the fixture is kept recent; the window itself
+    // is asserted in inspiration-window.test.ts.
+    postedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
   };
 }
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  // The rotation skip fixture has no YouTube API quota. A synthetic QA key
+  // must not silently turn this local test into a provider integration test.
+  vi.stubEnv("GOOGLE_API_KEY", undefined);
   process.env.RAPIDAPI_KEY = "test-key";
   findManyVideos.mockResolvedValue([]);
   upsertVideo.mockImplementation(
@@ -148,6 +159,7 @@ beforeEach(async () => {
   const mod = await import("@/lib/scrape/refresh-public-creator");
   refreshPublicCreator = mod.refreshPublicCreator;
 });
+afterEach(() => vi.unstubAllEnvs());
 
 // ─── Item 2 — Facebook starvation fix ──────────────────────────────────────
 

@@ -1,3 +1,6 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
+import { warmupReminderAccounts, warmupReminderSelect } from "@/lib/posts/warmup-reminder-eligibility";
+import { TRIAL_END_REMINDER_WHERE, trialEndReminderDaysLeft } from "@/lib/plan/trial-end-reminder";
 /**
  * BullMQ worker — runs as a separate Node process alongside Next.js.
  * Start with: npm run worker
@@ -10,12 +13,9 @@
  */
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
+import { startAccountRefreshRetryWorker } from "./account-refresh-retry";
+import { installRetryShutdown } from "./retry-shutdown";
 import { prisma } from "@/lib/prisma";
-import {
-  countTrialPostsPublished,
-  TRIAL_FREE_POSTS,
-  TRIAL_POSTS_SELECT,
-} from "@/lib/trial-gate";
 import { getStripeConnectEnabled } from "@/lib/site-settings";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject, ensureVideoStoragePathInBucket, storagePathHasFileExtension } from "@/lib/storage";
 import { buildDriveImportStoragePath } from "@/lib/drive/import-storage-path";
@@ -37,6 +37,8 @@ import {
 import { retryPublishTarget } from "@/lib/posts/retry-publish";
 import { isBatchEligible } from "@/lib/posting/batch-eligibility";
 import { publishBatchForPost } from "@/lib/posting/batch-publish";
+import { resolveVideoCover } from "@/lib/posts/cover";
+import { coverForPublish } from "./cover-render";
 import {
   findStuckPublishingTargetsWithProviderId,
   recoverStuckPublishingTarget,
@@ -85,6 +87,7 @@ import {
   evaluateDriveWatchPlan,
   driveWatchPlanSkipMessage,
 } from "@/lib/drive/plan-gate";
+import { MANAGED_FULFILMENT_SELECT } from "@/lib/va/managed-creator";
 import {
   claimMatchingOpenSlot,
   resolveFillHashtags,
@@ -99,11 +102,16 @@ import {
   stripDriveFilenameExtension,
 } from "@/lib/drive/auto-caption";
 import { isDriveFileDedupeViolation } from "@/lib/drive/ready-import";
+import { cleanupUncommittedDriveVideo } from "@/lib/drive/credit-refusal-cleanup";
 import {
   buildDriveTargetSeeds,
   type DriveTargetSeed,
 } from "@/lib/drive/target-seeds";
+import { lockDriveImportSettingsInTx, DriveSwelloSettingsRefusal } from "@/lib/swello/drive-settings";
+import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 import { recoverDriveTargetlessShells } from "@/lib/drive/recover-targetless-shells";
+import { retractArchivedCampaignHandoffs } from "@/lib/sheets/handoff-recovery";
+import { syncStaffPublishedHandoffs } from "@/lib/sheets/handoff-writeback";
 import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
 import { isVideoFile } from "@/lib/drive/video-file";
 import {
@@ -129,12 +137,12 @@ import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh"
 // lib/posts/publish-outcome-effects.ts so the recovery recompute can send the
 // SAME ones (bug C8). `sendFailureEmail` stays — the corrupt-source bail-out
 // below fails a post without ever reaching the status ladder.
-import { notifyWarmupReminder } from "@/lib/notification-service";
+import { createNotification, notifyWarmupReminder } from "@/lib/notification-service";
 import {
   sendFailureEmail,
   sendWarmupReminderEmail,
   sendTokenExpiryEmail,
-  sendTrialBudgetEmail,
+  sendTrialEndingEmail,
 } from "@/lib/notifications";
 import type {
   PublishJobData,
@@ -143,13 +151,55 @@ import type {
 } from "@/lib/queue";
 import {
   postQueue,
+  emailOutboxQueue,
+  scrapeQueue,
+  transcribeQueue,
+  videoMirrorQueue,
+  matchQueue,
+  filmstripQueue,
+  coverStillQueue,
+  lessonTranscodeQueue,
   driveWatchQueue,
   popularCreatorMetricRefreshQueue,
   stripeConnectPayoutQueue,
   wiseBatchPayoutQueue,
-  enqueuePostReminder,
   type StripeConnectPayoutJobData,
+  type DiscordTrendDropJobData,
 } from "@/lib/queue";
+// Shared scheduling layer. Prisma-only by construction (enforced by
+// lib/scheduling/__tests__/import-boundary.test.ts), so importing it here does
+// NOT widen the worker/Next.js boundary violation.
+import { createScheduledPostRow } from "@/lib/scheduling/create";
+import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
+import { runDiscordHealthSweep } from "./discord-health";
+import {
+  runTrendingDropSweep,
+  runTrendingDropResumeSweep,
+  processTrendDropJob,
+} from "./trending-drops";
+import { sweepStalePoolTasks } from "@/lib/editor/stale-nudge";
+import { sweepEditRequestTimeouts } from "@/lib/editor/request-sweep";
+import { reconcileEditorReleaseAlerts } from "@/lib/alerts/editor-releases";
+import { sweepOrphanEditRequestIngredients } from "@/lib/editor/ingredient-storage";
+// ⛔ The auto-edit publish gates (owner 2026-08-04). See the hold in the
+// publish processor and lib/posts/edit-gates.ts for the full argument.
+import {
+  evaluateEditGates,
+  editGateRequestsForPost,
+  EDIT_GATE_EXPLANATION,
+  EDIT_GATE_LABEL,
+  EDIT_GATE_REQUEST_SELECT,
+  EDIT_GATE_RESCHEDULE_EXPLANATION,
+} from "@/lib/posts/edit-gates";
+import {
+  notifyCreatorPostHeldByEditGate,
+  notifyCreatorPostNeedsReschedule,
+} from "@/lib/editor/notifications";
+import { capRetryPendingMessage } from "@/lib/posts/cap-retry";
+import { loadEffectivePlan } from "@/lib/credits/effective-plan";
+import { runCreditCycle } from "@/lib/credits/cycle-driver";
+import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
+import { logDrivePublishOutcome } from "./drive-publish-outcome";
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
 import { runWiseBatchPayout } from "@/lib/payout/wise-batch";
 import {
@@ -162,7 +212,17 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
-import { editorHoldReason } from "@/lib/posts/editor-hold";
+import { deferYouTubeQuotaTarget } from "@/lib/posts/youtube-quota-defer";
+import { youtubeDirectPublishAllowed } from "@/lib/providers/youtube-rollout";
+import { isYouTubeUploadQuotaError } from "@/lib/posts/failure-summary";
+import { trialLapsedHoldReason } from "@/lib/posts/trial-hold";
+import {
+  editorHoldReason,
+  hasOpenPaidEditRequest,
+  EDIT_HOLD_REQUEST_SELECT,
+  EDITOR_HOLD_OPEN_REQUEST_REASON,
+  NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+} from "@/lib/posts/editor-hold";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
@@ -181,20 +241,25 @@ import {
   derivePublishStatus,
 } from "@/lib/posts/publish-summary";
 import { runPublishOutcomeEffects } from "@/lib/posts/publish-outcome-effects";
-import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
+import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
 import { recoverCapDeferredTargets } from "@/lib/posts/cap-retry-sweep";
 import { recomputeScheduledPostStatusAfterRecovery } from "@/lib/posts/recompute-status";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
 // `maxRetriesPerRequest: null`, which BullMQ Workers require — it was missing
 // from this file's old local copy.
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import { publishPostEvent } from "@/lib/redis-pubsub";
-import { canUploadVideo, EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
+import { canUploadVideo } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { isPostingPaused } from "@/lib/posting/maintenance";
 import { postNeedsApproval } from "@/lib/approval/gate";
+// Read-only: the campaign fulfilment enum the Drive new-row create stamps its
+// rail default from. Same constant `lib/scheduling/destination.ts` routes on.
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import { stampPremiumRail } from "@/lib/plan/publish-routing";
+import { sameRailWhere } from "@/lib/connected-account/rails";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
 import { matchByCaption } from "@/lib/matching/caption-match";
@@ -207,12 +272,13 @@ import {
   reconcileAllBrandInspirations,
   reconcileAllGroupInspirations,
 } from "@/lib/brand-inspiration";
-import cron from "node-cron";
+import { monitoredCron as cron, markCronsDisabled } from "@/lib/worker/monitored-cron";
 // Redis distributed lock for node-cron jobs (architecture P0-2). Without this,
 // every worker replica runs the same cron tick concurrently. `withCronLock`
 // ensures exactly one replica runs each tick across the whole deployment.
 import { withCronLock } from "@/lib/cron-lock";
 import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/lib/worker-heartbeat";
+import { heartbeatMonitorService, runHeartbeatMonitor } from "@/lib/alerts/heartbeat-monitor";
 import type { ServiceName } from "@/lib/worker-heartbeat";
 import { parseWorkerRoles, ALL_ROLES, type WorkerRole } from "@/lib/worker/roles";
 import {
@@ -221,18 +287,17 @@ import {
 } from "./refresh-orchestrator-tick";
 import { evaluateAllCreatorTrends } from "./creator-trend-alerts";
 import { evaluateAllEditorTrends } from "./editor-trend-alerts";
-import { evaluateAllVaTrends } from "./va-trend-alerts";
 import { evaluateAllCampaignTrends } from "./campaign-pace-alerts";
 import { runCreatorPerformanceEmails } from "./creator-performance-emails";
 import { runPostMilestoneEmails } from "./post-milestone-emails";
+import { runEditorJobNotify } from "./editor-job-notify";
 import { runRoadmapReminderEmails } from "./roadmap-reminder-emails";
 import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runCreatorReminderEmails } from "./creator-reminder-emails";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
+import { runDailyTargetReminders } from "./daily-target-reminders";
 import { runDiscordMemberProvisioningSweep } from "./discord-member-provision";
-import { generateDailyWarmupTasks } from "@/lib/va/warmup-queue";
-import { markMissedWarmupTasks } from "@/lib/va/warmup-missed-sweep";
 import { runBackfillMirrorThumbnails } from "@/scripts/backfill-mirror-thumbnails";
 
 import {
@@ -247,6 +312,8 @@ import { runAlertCleanup } from "@/lib/alerts/cleanup";
 import { utcDateKey } from "@/lib/date-utc";
 import { runHealthAlertDigest } from "@/lib/health/digest";
 import { runCapacityCheck } from "@/lib/capacity/run";
+import { runResourceCapacity } from "./resource-capacity";
+import { sweepEditGateHeldPosts } from "@/lib/posts/edit-gate-sweep";
 import {
   runStripeConnectFundJob,
   runStripeConnectFundingReconciliation,
@@ -273,6 +340,12 @@ const roles: Set<WorkerRole> = (() => {
     process.exit(1);
   }
 })();
+
+// Only the scrape replica consumes delayed retries. Successes never enter it.
+if (roles.has("scrape")) {
+  const retryWorker = startAccountRefreshRetryWorker();
+  installRetryShutdown({ close: () => retryWorker.shutdown() });
+}
 
 const rolesFromEnv =
   process.env.WORKER_ROLES !== undefined &&
@@ -348,6 +421,15 @@ if (roles.has("housekeeping")) require("./email-outbox");        // post-mortem 
 // the scrape service's mirror pool is user-facing, so x264 must not share its
 // CPU. See worker/lesson-transcode.ts.
 if (roles.has("housekeeping")) require("./lesson-transcode");
+// Cover-picker filmstrip. Housekeeping because ffmpeg already lives on this
+// service, but unlike the two above a creator IS waiting on it — see
+// worker/filmstrip.ts for why that changes its concurrency and not its role.
+if (roles.has("housekeeping")) require("./filmstrip");
+// Boosted-handoff cover still. Same role and same reasoning as the filmstrip
+// above (ffmpeg already lives here, and a human is waiting on the answer); see
+// worker/cover-still.ts. A boosted post never reaches the publish worker, so
+// this is the only place its cover can become an image.
+if (roles.has("housekeeping")) require("./cover-still");
 
 // ─── Process-level safety net (pre-launch hardening) ─────────────────────────
 // The crons below are scheduled as fire-and-forget `void safeWithCronLock(...)`.
@@ -429,6 +511,19 @@ function safeWithCronLock(
     });
 }
 
+/** Bytes as a short human string for a heartbeat `message` line. */
+function formatFreedBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i++;
+  }
+  return `${value.toFixed(value >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
 /** Helper to record a service heartbeat after a cron/job run. */
 async function heartbeat(
   service: ServiceName,
@@ -477,6 +572,9 @@ const PUBLISH_WORKER_DISABLED =
 // publish-post Worker + its recovery/retry crons register only when BOTH the
 // publish role is active on this service AND this replica has the provider key.
 const publishActive = roles.has("publish") && !PUBLISH_WORKER_DISABLED;
+if (roles.has("publish") && PUBLISH_WORKER_DISABLED) {
+  markCronsDisabled(["publish-stuck-recovery", "scheduled-overdue-recovery", "tiktok-cap-retry"]);
+}
 
 if (!roles.has("publish")) {
   // publish role inactive on this service — the WORKER_ROLES announcement above
@@ -528,6 +626,12 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       );
       return;
     }
+
+    // Stored ownership wins even for an old queued retry and with rollout disabled.
+    const transportOwner = await prisma.scheduledPost.findUnique({
+      where: { id: scheduledPostId }, select: { publishTransport: true },
+    });
+    if (!transportOwner || !isLegacyPublishTransport(transportOwner)) return;
 
     // SINGLE-TARGET RETRY job ("Post again" / email retry link). Runs the exact
     // same guarded engine as before, but here in the worker (no Vercel 300s cap)
@@ -612,6 +716,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
             email: true,
             adminRole: true,
             plan: true,
+            creatorTrialAcceptedAt: true, creatorTrialCompletedAt: true,
             trialEndsAt: true,
             stripeSubscriptionId: true,
             trialDecisionMade: true,
@@ -620,6 +725,14 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
             emailOnPostFailure: true,
           },
         },
+        // ⛔ THE AUTO-EDIT PUBLISH GATES (owner 2026-08-04). Two columns per
+        // linked editing request, projected through the gate module's own
+        // select so the worker and every other reader evaluate the SAME facts.
+        // Empty for every post that never raised an editing request — which is
+        // every post in production today — so this join costs an index lookup
+        // on EditRequest.scheduledPostId and changes nothing for them.
+        plannedEditRequests: { select: EDIT_GATE_REQUEST_SELECT },
+        batchEditRequest: { select: { ...EDIT_HOLD_REQUEST_SELECT, ...EDIT_GATE_REQUEST_SELECT } },
       },
     });
 
@@ -627,6 +740,30 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       console.log(`[worker] Post ${scheduledPostId} not found (deleted?) — skipping`);
       return;
     }
+
+    // ⛔ Ripple V2 (owner spec Q4) — HANDED OFF TO STAFF, NEVER AUTO-PUBLISH.
+    // A PRO/MAX post routed to the Google Sheet is published by a human. The
+    // handoff path never mints a publishJobId, so the `!post.publishJobId`
+    // refusal below already covers the normal case; this is the explicit,
+    // greppable second lock, placed FIRST because it is the one whose failure
+    // mode is a post going out to the platforms that a human is also about to
+    // post. Cheap (the column is already loaded by the `include` above) and
+    // unreachable for every LITE/FREE/ADMIN row, whose `publishHandoff` is NULL.
+    if (post.publishHandoff) {
+      console.log(
+        `[worker] Post ${scheduledPostId} was handed off to the staff Sheet ` +
+          `(${post.publishHandoff}) — refusing to publish; a human owns this post`,
+      );
+      return;
+    }
+    // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). Every queue path ends
+    // here, so this one refusal keeps a Boosted row off the normal rail and off
+    // the creator's own accounts, whichever path queued it.
+    if (post.premiumRail) {
+      console.log(`[worker] Post ${scheduledPostId} is a Boosted post — boosted posting has ended, refusing to publish`);
+      return;
+    }
+
 
     // Stale job check:
     // Every code path that enqueues a publish-post job MUST set
@@ -697,6 +834,88 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       return;
     }
 
+   const editGate = evaluateEditGates(post, editGateRequestsForPost(post));
+    if (editGate.applies && !editGate.mayPublish) {
+      const why = editGate.blocking
+        ? `${EDIT_GATE_LABEL[editGate.blocking]} (${editGate.blocking})`
+        : "every gate is clear but the scheduled time has passed";
+      console.log(
+        `[worker] Post ${scheduledPostId} is held by the auto-edit gates — ${why}; not publishing`,
+      );
+      await prisma.postLog
+        .create({
+          data: {
+            scheduledPostId,
+            level: "WARN",
+            message: editGate.blocking
+              ? `Held: not published. ${EDIT_GATE_EXPLANATION[editGate.blocking]}`
+              : `Held: not published. ${EDIT_GATE_RESCHEDULE_EXPLANATION}`,
+          },
+        })
+        .catch((e) => {
+          console.error(
+            `[worker] failed to write edit-gate hold PostLog for ${scheduledPostId}:`,
+            e instanceof Error ? e.message : e,
+          );
+        });
+      // Best-effort, and deliberately AFTER the refusal is already decided: a
+      // notification that fails must never be able to turn a hold into a
+      // publish. The sweep re-announces on its own tick if this write is lost.
+      if (editGate.blocking) {
+        await notifyCreatorPostHeldByEditGate(
+          scheduledPostId,
+          post.userId,
+          editGate.blocking,
+        ).catch(() => false);
+      } else {
+        await notifyCreatorPostNeedsReschedule(
+          scheduledPostId,
+          post.userId,
+        ).catch(() => false);
+      }
+      return;
+    }
+
+
+    // ⛳ THE TRIAL BOUNDARY — PAUSE, DO NOT PUBLISH (owner, 2026-09-06):
+    // *"for the trial ending the posts that are leftover when the trial ends
+    // shuoldnt go up and should be paused"*. See lib/posts/trial-hold.ts.
+    //
+    // ⛔ IT SITS ABOVE THE EDITOR HOLD, AND THE ORDER IS LOAD-BEARING. Both can
+    // be true of one row, and the editor sentences promise "it will publish
+    // once the edited video is back" — which is FALSE for a creator whose trial
+    // ran out. The more fundamental refusal has to be the one the creator is
+    // told about, or the product sends them to chase the wrong thing.
+    //
+    // Costs NOTHING: `post.user` is already loaded by the `include` above for
+    // the post-publish email, and it already carries the exact four columns
+    // `unpaidTrialOverAt` reads. No extra query, no extra round trip.
+    //
+    // Like every hold on this path we RETURN before the atomic
+    // SCHEDULED → PUBLISHING claim, so the row is not touched: still SCHEDULED,
+    // still holding its scheduledAt, its targets and its publishJobId. It
+    // publishes by itself the moment the creator subscribes — see that module's
+    // "HOW IT RESUMES" section.
+    const trialHold = trialLapsedHoldReason(post, new Date());
+    if (trialHold) {
+      // Best-effort, matching the two holds below: a PostLog write that throws
+      // must never turn a HOLD into a PUBLISH.
+      await prisma.postLog
+        .create({
+          data: { scheduledPostId, level: "WARN", message: trialHold },
+        })
+        .catch((e) => {
+          console.error(
+            `[worker] failed to write trial-hold PostLog for ${scheduledPostId}:`,
+            e instanceof Error ? e.message : e,
+          );
+        });
+      console.log(
+        `[worker] Post ${scheduledPostId} paused: the owner's free trial ended and no plan was chosen — not publishing. Row left SCHEDULED and resumable.`,
+      );
+      return;
+    }
+
     // EDITOR HOLD (regressions from #1349 and #1351 — see lib/posts/editor-hold.ts).
     // TWO reasons, one predicate: the row is still out at the editor, OR the
     // editor delivered a cut the creator has not chosen yet. In both cases
@@ -709,13 +928,22 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     // check is defence in depth, not the fix.
     const editorHold = editorHoldReason(post);
     if (editorHold) {
-      await prisma.postLog.create({
-        data: {
-          scheduledPostId,
-          level: "WARN",
-          message: editorHold,
-        },
-      });
+      // Best-effort, matching the edit-gate hold twenty lines up: a PostLog
+      // write that throws must never turn a HOLD into a PUBLISH.
+      await prisma.postLog
+        .create({
+          data: {
+            scheduledPostId,
+            level: "WARN",
+            message: editorHold,
+          },
+        })
+        .catch((e) => {
+          console.error(
+            `[worker] failed to write editor-hold PostLog for ${scheduledPostId}:`,
+            e instanceof Error ? e.message : e,
+          );
+        });
       console.log(
         `[worker] Post ${scheduledPostId} is held by the editor round trip (creativePhase=${post.creativePhase}, editedVideoId=${post.editedVideoId ?? "null"}) — not publishing`,
       );
@@ -767,15 +995,63 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     // PUBLISHING only from a not-yet-finished state, gated on publishJobId.
     // If `count === 0` another worker/retry already claimed (or finished)
     // this post — bail rather than racing a second set of provider calls.
+    //
+    // ⚠️ THIS IS NOT THE FLEET-WIDE SINGLE-PUBLISH GUARANTEE, AND THE MAP THAT
+    // SAID SO WAS WRONG (corrected 2026-09-06 by
+    // __tests__/qa/workers-crons/c3-double-delivery-claims.db.test.ts, which
+    // drives both statements concurrently against a real database).
+    //
+    // `PUBLISHING` is INSIDE this WHERE deliberately, so a stalled-checker
+    // re-delivery can re-enter and finish a half-done post (C5). The cost of
+    // that — and it is the right trade — is that two deliveries of the SAME
+    // job id carry the same `publishJobId`, so BOTH `updateMany`s match and
+    // BOTH return `count: 1`. Measured, not reasoned: `1 + 1`.
+    //
+    // What actually stops the second set of provider calls is the PER-TARGET
+    // claim further down (`status: { in: ["SCHEDULED", "FAILED"] }`), which
+    // EXCLUDES a target another processor already moved to PUBLISHING or
+    // PUBLISHED. That statement is the guarantee; this one is a cheap early
+    // bail for the ordinary "someone else finished it" case. Do not widen the
+    // per-target set to include PUBLISHING without replacing the guarantee.
     const claim = await prisma.scheduledPost.updateMany({
       where: {
         id: scheduledPostId,
         publishJobId: post.publishJobId,
+        publishTransport: null,
         status: { in: ["SCHEDULED", "PUBLISHING"] },
+        // ⛔ THE HOLD, RE-ASSERTED BY POSTGRES IN THE STATEMENT THAT CLAIMS THE
+        // ROW. `editorHoldReason` above read a snapshot taken ~one round trip
+        // earlier (there is an `await log(...)` between them). A creator who
+        // presses "Send to Ripple editors" inside that window has ALREADY been
+        // charged 4 credits; without this the raw clips go out anyway. Compiles
+        // to a NOT EXISTS over the indexed `EditRequest.scheduledPostId`.
+        ...NO_OPEN_PAID_EDIT_REQUEST_WHERE,
       },
       data: { status: "PUBLISHING" },
     });
     if (claim.count === 0) {
+      // ⛳ WHICH PREDICATE REFUSED? The message below is CREATOR-VISIBLE, and it
+      // became false the moment `NO_OPEN_PAID_EDIT_REQUEST_WHERE` joined this
+      // WHERE: on that cause nothing else "owns" the row — the creator's own
+      // 4-credit job does — and the tick wrote no hold PostLog at all, so the
+      // one path the CAS exists to cover was the one path that told the creator
+      // nothing true. Re-read the relation (only on this rare zero-claim path,
+      // and it is the indexed `EditRequest.scheduledPostId` lookup the claim
+      // already does) and write the SAME sentence every other hold surface
+      // uses. The sweep announces it on its own tick; this is the PostLog half.
+      const raced = await prisma.scheduledPost
+        .findUnique({
+          where: { id: scheduledPostId },
+          select: {
+            plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+            batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
+          },
+        })
+        .catch(() => null);
+      if (raced && hasOpenPaidEditRequest(raced)) {
+        await log("WARN", EDITOR_HOLD_OPEN_REQUEST_REASON);
+        return;
+      }
       await log(
         "WARN",
         "Could not claim post for publishing — another worker or a newer job already owns it. Aborting.",
@@ -935,6 +1211,21 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     const videoUrl = getPublicUrl(publishStoragePath);
     await log("INFO", `Video URL ready: ${videoUrl.substring(0, 150)}`);
 
+    // Creator-chosen cover, if any. `undefined` means we send no cover fields
+    // at all and the platform picks its own frame — the pre-feature default.
+    //
+    // `coverForPublish` then applies the creator's ZOOM. A cropped frame has
+    // to become a real image because a `thumbnail_timestamp_ms` cannot carry a
+    // crop, and only this process can decode a video. Without a crop it hands
+    // `resolveVideoCover`'s answer straight back, so every cover saved before
+    // 2026-09-01 publishes byte-identically. A render failure degrades to the
+    // uncropped frame rather than failing the post — see lib/posts/cover-render.ts.
+    const cover = await coverForPublish(
+      resolveVideoCover(post.video),
+      post.video,
+      (message) => void log("WARN", message),
+    );
+
     // Build final caption = description + hashtags, with a campaign-default
     // fallback when the post's own hashtags are empty (buildFinalCaption) — so
     // hashtags publish on EVERY platform regardless of how the row was created.
@@ -978,6 +1269,13 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         },
         targets: post.targets.filter((t) => t.status !== "PUBLISHED"),
         videoUrl,
+        // The PlatformPost's `mediaUrl` — the SAME expression the per-target
+        // loop below hands `trackPublishedPost`, so a batched post and a
+        // single-target post store the same media reference.
+        thumbnailUrl: post.video?.thumbnailPath
+          ? getPublicUrl(post.video.thumbnailPath)
+          : null,
+        cover,
         finalCaption,
         postDescription: post.description,
         postHashtags: post.hashtags,
@@ -1066,8 +1364,15 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       const claimOutcome: TargetClaim = await prisma.$transaction(
         async (tx) => {
           const claim = await tx.postTarget.updateMany({
-            where: { id: target.id, status: { in: ["SCHEDULED", "FAILED"] } },
-            data: { status: "PUBLISHING" },
+            where: { id: target.id, status: { in: ["SCHEDULED", "FAILED"] }, scheduledPost: { publishTransport: null } },
+            // A direct publish never records a providerPostId, so one still
+            // on the row is a SETTLED Post for Me attempt from before the
+            // account moved to YOUTUBE_DIRECT. Left there, the PFM recovery
+            // cron (which scans PUBLISHING + providerPostId) would ask Post
+            // for Me about the OLD attempt mid-upload and flip this one FAILED.
+            data: account.provider === "YOUTUBE_DIRECT"
+              ? { status: "PUBLISHING", providerPostId: null }
+              : { status: "PUBLISHING" },
           });
           if (claim.count === 0) return { kind: "claim-lost" };
 
@@ -1118,10 +1423,18 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       // Review. If a user connected accounts as a REVIEWER and was later
       // demoted to USER, those rows still carry a direct provider. Refuse
       // to publish through them rather than risk getting the apps flagged.
+      //
+      // YOUTUBE_DIRECT is the exception while YOUTUBE_DIRECT_ROLLOUT is on:
+      // that is Ripple's own Google project, opened to every creator on
+      // purpose (lib/providers/youtube-rollout.ts). Off, the rule is unchanged.
       const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
       if (
         DIRECT_PROVIDERS.includes(account.provider) &&
-        post.user.adminRole !== "REVIEWER"
+        post.user.adminRole !== "REVIEWER" &&
+        !(
+          account.provider === "YOUTUBE_DIRECT" &&
+          youtubeDirectPublishAllowed(post.user.adminRole)
+        )
       ) {
         await prisma.postTarget.update({
           where: { id: target.id },
@@ -1159,7 +1472,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         // PostTarget at creation time.
         if (account.platform === "TIKTOK" && !target.tiktokPrivacyLevel) {
           throw new Error(
-            "TikTok target missing required privacy_level — post was created before the compliant flow shipped, please reschedule.",
+            "TikTok target missing required privacy_level: post was created before the compliant flow shipped, please reschedule.",
           );
         }
         // YouTube needs privacy + an explicit COPPA made-for-kids choice.
@@ -1171,11 +1484,12 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
           (!target.youtubePrivacy || target.youtubeMadeForKids === null)
         ) {
           throw new Error(
-            "YouTube target missing required settings (visibility + made-for-kids) — post was created before the YouTube flow shipped, please reschedule.",
+            "YouTube target missing required settings (visibility + made-for-kids): post was created before the YouTube flow shipped, please reschedule.",
           );
         }
         const result = await publishForAccount(accountForPublish, {
           videoUrl,
+          cover,
           caption:
             account.platform === "YOUTUBE"
               ? buildYouTubePublishDescription(post.description)
@@ -1199,7 +1513,9 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
           // Only the POST_FOR_ME provider acts on it; META_DIRECT ignores
           // it (v1, documented in lib/providers/meta-direct.ts).
           instagram:
-            account.platform === "INSTAGRAM" && target.igTrialReelType
+            account.platform === "INSTAGRAM" &&
+            target.igTrialReelType &&
+            !post.premiumRail
               ? {
                   trialReelType: target.igTrialReelType as IgTrialReelType,
                 }
@@ -1336,7 +1652,11 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         // ADOPT it and leave the target PUBLISHING for recoverStuckPublishing-
         // Targets() to settle against PFM — mirrors the batch path's post-batch
         // adoption. Best-effort: a lookup hiccup falls through to FAILED.
-        if (transient && !savedProviderPostId) {
+        // Post for Me targets only: a direct publish never creates a PFM post,
+        // and a target converted from Post for Me can still have an OLD,
+        // settled one under this external_id, which would be "adopted" here
+        // and strand a direct quota failure in PUBLISHING.
+        if (transient && !savedProviderPostId && isPfmTarget) {
           const orphan = await findExistingPfmPostByExternalId(
             `post-target-${target.id}`,
           ).catch((e) => {
@@ -1399,12 +1719,13 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
           // Follow the raw provider error with a plain-English line in the
           // Activity Log so the creator understands the FAILED TikTok target is
           // a transient platform limit that auto-recovers — not a broken post.
-          if (sched?.scheduled) {
-            await log(
-              "INFO",
-              `TikTok hit its daily posting limit for ${label} — this is a TikTok limit on the publishing app, not your post. We'll retry automatically after it resets (~24h). No action needed.`,
-            );
+          if (sched?.scheduled && sched.nextAt) {
+            await log("INFO", capRetryPendingMessage(label, sched.nextAt));
           }
+        } else if (isYouTubeUploadQuotaError(`${message} ${apiResponse}`)) {
+          // YouTube's daily upload quota: defer to just after the midnight-
+          // Pacific reset instead of failing for good (youtube-quota-defer.ts).
+          await deferYouTubeQuotaTarget(target.id, label, log);
         } else if (transient) {
           // TRANSIENT provider failure (5xx / network) with no post upstream
           // (the shouldLeavePublishing branch and the orphan-adoption guard
@@ -1485,22 +1806,13 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       cancelled: cancelledTargets,
       stillProcessing: unresolvedTargets,
     });
-    await prisma.scheduledPost.update({
-      where: { id: scheduledPostId },
-      data: {
-        status: finalStatus,
-        // Sync creative phase to publish outcome: full → POSTED, partial → ERROR.
-        // Not a lock — creativePhase stays user-editable afterward.
-        ...(creativePhaseForPublishOutcome(finalStatus)
-          ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
-          : {}),
-      },
-    });
+    // Sync creative phase to publish outcome: full → POSTED, partial → ERROR,
+    // ONLY on the status transition. Not a lock — creativePhase stays
+    // user-editable afterward and a re-settle never moves it back.
+    const settledPhase = await writeSettledPostStatus(prisma, scheduledPostId, finalStatus);
     publishPostEvent(scheduledPostId, {
       status: finalStatus,
-      ...(creativePhaseForPublishOutcome(finalStatus)
-        ? { creativePhase: creativePhaseForPublishOutcome(finalStatus)! }
-        : {}),
+      ...(settledPhase ? { creativePhase: settledPhase } : {}),
     });
 
     // Truthful summary — derived from the DB-settled target counts + finalStatus
@@ -1551,6 +1863,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
   // backoff keeps us under the ceiling. Env-overridable for ops tuning.
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: Number(process.env.PUBLISH_WORKER_CONCURRENCY) || 2,
     stalledInterval: 10 * 60 * 1000,
     maxStalledCount: 2,
@@ -1690,7 +2003,7 @@ if (publishActive) {
     void safeWithCronLock("publish-stuck-recovery", 5 * 60 * 1000, async () => {
       await recoverStuckPublishingTargets();
     });
-  });
+  }, { name: "publish-stuck-recovery" });
   console.log("[publish-recovery] stuck-PUBLISHING recovery cron registered (every 60s)");
 }
 
@@ -1743,6 +2056,78 @@ if (publishActive) {
   cron.schedule("* * * * *", () => {
     void safeWithCronLock("scheduled-overdue-recovery", 5 * 60 * 1000, async () => {
       await recoverOverdueScheduledPosts();
+      // ⛳ THE OTHER HALF OF THE AUTO-EDIT HOLD, AND IT RUNS HERE FOR A REASON.
+      // `recoverOverdueScheduledPosts` above now REFUSES to re-enqueue an
+      // edit-gated post (NOT_EDIT_GATED_WHERE). That refusal is silent by
+      // itself, and a post that silently does not publish is indistinguishable
+      // from a post that vanished — the exact failure the owner named. This
+      // sweep reads the SAME set the refusal excludes and tells the creator
+      // which step is blocking, or that the gates cleared and the post now
+      // needs a new time. It NEVER writes a post row, never enqueues, and never
+      // publishes; the worst it can do is fail to send a notification, which is
+      // why it is `.catch`-ed rather than allowed to abort the tick.
+      await sweepEditGateHeldPosts().catch((e) =>
+        console.error(
+          "[edit-gate-sweep] sweep failed:",
+          e instanceof Error ? e.message : e,
+        ),
+      );
+      // ⛔ The staff-Sheet PLACEMENT sweep (`recoverPendingSheetHandoffs`) is
+      // no longer run: boosted posting has ended (owner 2026-10-21), so no row
+      // is ever handed to a partner Sheet again. The retraction and write-back
+      // sweeps below stay; they only take rows out and read results back.
+      // ⛳ THE EXIT THE ARCHIVE PATH COULD NOT TAKE ITSELF (owner 2026-09-06:
+      // "it should notify the partner if the boosted campaign was archived").
+      // Archiving a UGC deal writes `archivedAt` and stops new posts, but every
+      // row already handed off stayed LIVE in front of a partner who then kept
+      // posting for a torn-down deal. `lib/campaign-archive.ts` deliberately
+      // does NOT call Google — a round-trip inside a user's archive request
+      // would leave the deal archived with live rows and nothing to re-drive
+      // them if it died between the two. This sweep re-derives its work from
+      // `Campaign.archivedAt` every tick instead, so that crash window closes by
+      // construction and a retry is a no-op (the retraction is idempotent).
+      //
+      // Runs INSIDE the same `scheduled-overdue-recovery` lock as its two
+      // siblings, and it must: it deletes rows the sweep above may be appending
+      // and the write-back below may be reading. Ordered AFTER the placement
+      // sweep so a row placed this tick for an archived deal is taken straight
+      // back out (that sweep also now excludes archived campaigns, which is the
+      // real fix — this ordering is the belt to its braces).
+      //
+      // Makes ZERO Google calls when no archived deal has a handed-off post.
+      // Isolated so a Sheets outage cannot stop the write-back or Drive sweeps.
+      await retractArchivedCampaignHandoffs().catch((e) =>
+        console.error(
+          "[sheet-archived-retraction] sweep failed:",
+          e instanceof Error ? e.message : e,
+        ),
+      );
+      // ⛔ THE RETURN LEG OF THE SAME HANDOFF, and the half that was missing.
+      // The sweep above gets a post INTO the Sheet. Nothing read back out of
+      // it, so `SHEET_WRITTEN` — "the row is in front of staff" — was the LAST
+      // state a handed-off post ever reached: the moment a human published it,
+      // the ScheduledPost stayed SCHEDULED, every PostTarget stayed SCHEDULED
+      // with a NULL publishedAt, no PlatformPost was ever minted, and the post
+      // earned nothing and showed no views. This reads the staff-filled
+      // "Posted at (UTC)" column and settles the row through the SAME helpers
+      // the ordinary publish path uses.
+      //
+      // Runs INSIDE the same `scheduled-overdue-recovery` lock, and it needs
+      // that lock for the same reason its sibling does: it is the only thing
+      // that turns a spreadsheet cell into PUBLISHED targets + an earnings
+      // record, and two replicas doing that concurrently is the double-count
+      // its per-target CAS exists to prevent (the lock is the cheaper first
+      // line; the CAS is the one that must hold when the lock does not).
+      //
+      // Makes ZERO Google calls when nothing is SHEET_WRITTEN. Isolated so a
+      // malformed staff cell — or a Sheets outage — can never stop the Drive
+      // sweep below from running.
+      await syncStaffPublishedHandoffs().catch((e) =>
+        console.error(
+          "[sheet-handoff-writeback] sweep failed:",
+          e instanceof Error ? e.message : e,
+        ),
+      );
       // #42: heal Drive-imported shells that landed with a Video but zero
       // PostTargets (crash between create and createMany before the
       // transactional wrap). Restores targets from the watch folder, or
@@ -1780,7 +2165,7 @@ if (publishActive) {
         );
       }
     });
-  });
+  }, { name: "scheduled-overdue-recovery" });
   console.log("[scheduled-recovery] overdue-SCHEDULED recovery cron registered (every 60s)");
 
   // F15 hardening (2026-07-29): this boot call used to run UNLOCKED, unlike
@@ -1828,29 +2213,17 @@ if (publishActive) {
     void safeWithCronLock("tiktok-cap-retry", 5 * 60 * 1000, async () => {
       await recoverCapDeferredTargets();
     });
-  });
+  }, { name: "tiktok-cap-retry" });
   console.log("[cap-retry] TikTok cap auto-retry cron registered (every 5m)");
 }
 
-// ─── VA warmup MISSED sweep cron ─────────────────────────────────────────────
+// ─── TOMBSTONE (2026-08-08): the VA warmup MISSED sweep cron lived here ──────
 //
-// Per-post VaWarmupTask rows are minted PENDING by dispatchUltraPost. When a
-// PRE/POST warmup window closes with the task still PENDING and UNCLAIMED, this
-// sweep flips it MISSED (ultra-workflow-v2.md §3) so a silent missed warmup
-// becomes a surfaced datapoint on the runsheet + VA accountability. ONE atomic
-// updateMany (lib/va/warmup-missed-sweep.ts) — no read-then-write; a claimed
-// task is left PENDING. Every 60s so a closed window is caught promptly.
-if (roles.has("warmup")) cron.schedule("* * * * *", () => {
-  void safeWithCronLock("va-warmup-missed-sweep", 5 * 60 * 1000, async () => {
-    const summary = await markMissedWarmupTasks();
-    if (summary.missed > 0) {
-      console.log(
-        `[cron] va-warmup-missed-sweep: ${summary.missed} marked MISSED`,
-      );
-    }
-  });
-});
-if (roles.has("warmup")) console.log("[va-warmup-missed-sweep] cron registered (every 60s)");
+// `* * * * *` under the `warmup` role, cron-locked as "va-warmup-missed-sweep".
+// One atomic `updateMany` flipped a per-post `VaWarmupTask` from PENDING to
+// MISSED once its PRE/POST window closed unclaimed, so a silently-skipped warmup
+// became a surfaced datapoint on the runsheet. Deleted with the in-app warmup
+// product — there is no VaWarmupTask table any more.
 
 // ─── Dead-thumbnail confirmation backfill (2026-07-24) ──────────────────────
 //
@@ -1914,7 +2287,7 @@ if (roles.has("housekeeping")) cron.schedule("0 */6 * * *", () => {
       );
     }
   });
-});
+}, { name: "thumbnail-dead-confirmation" });
 if (roles.has("housekeeping")) console.log("[thumbnail-dead-confirmation] cron registered (every 6h)");
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
@@ -1974,7 +2347,7 @@ const matchWorker = roles.has("publish") ? new Worker<MatchJobData>(
     );
   },
   ),
-  { connection: getRedisConnection(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
+  { connection: getRedisConnection(), prefix: getQueuePrefix(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 ) : null;
 
 if (matchWorker) attachWorkerEventAlerts(matchWorker, ALERT_SOURCES.MATCH_VIDEOS);
@@ -2026,6 +2399,7 @@ const stripeConnectPayoutWorker = roles.has("housekeeping") ? new Worker<StripeC
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 3,
     stalledInterval: 5 * 60 * 1000,
     maxStalledCount: 2,
@@ -2105,6 +2479,7 @@ const wiseBatchPayoutWorker = roles.has("housekeeping") ? new Worker<WiseBatchJo
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     // Codex F4/F5(a) + G3(F3): PER-PROCESS serialization (was 3). This bounds the
     // all-or-nothing balance pre-flight to one batch AT A TIME WITHIN THIS worker
     // PROCESS — it is NOT a global/cross-process guarantee: up to 3 full-worker
@@ -2144,6 +2519,61 @@ wiseBatchPayoutWorker?.on("failed", (job, err) => {
   );
 });
 
+// ─── Discord trending-drops worker ──────────────────────────────────────────
+// Consumes the "discord-trend-drop" queue (lib/queue.ts) — both job kinds:
+// "deliver" (drive ONE DiscordTrendDelivery row through the state machine) and
+// "manual-trigger" (the work behind one `/trending` invocation, including the
+// interaction follow-up PATCH).
+//
+// ⚠️ Until 2026-08-28 this registration did not exist. The queue and both of
+// its producers shipped (the 15:00 sweep, the */5 resume sweep, `/trending`,
+// and the admin/brand "Retry now" routes), `processTrendDropJob` shipped and
+// was unit-tested — but NOTHING consumed the queue. The daily sweep still
+// stamped `lastDropDay` (consuming the day) and claimed rows, so every drop
+// was silently swallowed and every `/trending` deferral expired unanswered.
+//
+// `concurrency: 1` is load-bearing, not a tuning choice: it is the feature's
+// ENTIRE cross-guild Discord rate-limit bound (plan §6.2 — "no Redis token
+// bucket and no X-RateLimit-Bucket bookkeeping"), which holds only because
+// both triggers funnel through this one queue. Housekeeping role, matching
+// ROLE_QUEUES in lib/worker/roles.ts.
+const discordTrendDropWorker = roles.has("housekeeping") ? new Worker<DiscordTrendDropJobData>(
+  "discord-trend-drop",
+  withWorkerAlerts<DiscordTrendDropJobData, void>(
+    {
+      source: ALERT_SOURCES.CRON_DISCORD_TREND_DROP,
+      buildContext: (job) => ({
+        kind: job.data.kind,
+        deliveryId: job.data.kind === "deliver" ? job.data.deliveryId : undefined,
+        feedConfigId:
+          job.data.kind === "manual-trigger" ? job.data.feedConfigId : undefined,
+      }),
+    },
+    async (job: Job<DiscordTrendDropJobData>) => {
+      await processTrendDropJob(job.data);
+    },
+  ),
+  {
+    connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
+    concurrency: 1,
+    stalledInterval: 5 * 60 * 1000,
+    maxStalledCount: 2,
+  },
+) : null;
+
+if (discordTrendDropWorker) attachWorkerEventAlerts(
+  discordTrendDropWorker,
+  ALERT_SOURCES.CRON_DISCORD_TREND_DROP,
+);
+
+discordTrendDropWorker?.on("failed", (job, err) => {
+  console.error(
+    `[discord-trend-drop] Job ${job?.id} failed (${job?.data.kind}):`,
+    err.message,
+  );
+});
+
 // ─── Token refresh cron — runs daily at 02:00 ─────────────────────────────
 
 if (roles.has("housekeeping")) cron.schedule("0 2 * * *", () => {
@@ -2167,7 +2597,7 @@ if (roles.has("housekeeping")) cron.schedule("0 2 * * *", () => {
       });
     }
   });
-});
+}, { name: "token-refresh" });
 
 // ─── Brand inspiration reconciler — runs daily at 04:00 ─────────────────
 // Catches drift from missed lifecycle events (disconnects, brand-member
@@ -2207,7 +2637,7 @@ if (roles.has("enrich")) cron.schedule("0 4 * * *", () => {
       });
     }
   });
-});
+}, { name: "inspiration-reconciler" });
 
 // ─── Token expiry email alerts — runs daily at 09:00 ─────────────────────
 
@@ -2262,70 +2692,43 @@ if (roles.has("housekeeping")) cron.schedule("0 9 * * *", () => {
       });
     }
   });
-});
+}, { name: "token-expiry-alerts" });
 
-// ─── Trial-end notification cron — runs daily at 09:30 ──────────────────────
+// ─── Trial-budget notification cron — runs daily at 09:30 ───────────────────
 //
-// IMPORTANT: trial end does NOT auto-downgrade the plan and does NOT charge.
-// When the trial's post budget is spent the user keeps plan: "MAX" in the DB;
-// the app instead force-redirects them to the pricing decision page
-// (/pricing/decide) where they explicitly choose Free or a paid plan. That
-// decision flips `trialDecisionMade` (see app/api/pricing/decision/*). This
-// cron's ONLY job is to send notification emails — it never mutates a plan.
-//
-// ⚠️ REKEYED FROM DAYS TO POSTS (owner ruling, 2026-08-15). This used to select
-// users whose `trialEndsAt` fell within ±24h of now and mail them "your trial
-// expires in N days". There is no clock any more — `trialEndsAt` is only the
-// MARKER that an account HAS a trial — so that window selects nothing
-// meaningful and the copy named a deadline that does not exist.
-//
-// It now covers the same two cases, measured in videos:
-//   1. One free video left  → "1 free video left" email
-//   2. All of them posted   → "you have used all your free posts" email
-//
-// ⚠️ THE ±24h WINDOW WAS THE OLD ANTI-SPAM AND IT IS GONE, so the dedupe moved
-// into the message key: `sendTrialBudgetEmail` keys on the REMAINING COUNT, not
-// on the day, and therefore sends each threshold exactly once ever. Without
-// that, "the budget is spent" being a STANDING condition would mail the same
-// creator every morning until they decided.
+// Trial end never charges or mutates the stored plan. Fresh signup accounts
+// stay FREE and gain MAX entitlement only during their accepted seven-day trial.
+// Native stored-MAX trials keep their original deadline. Completed choices and
+// billed subscriptions are excluded. The last-day/ended message keys remain
+// idempotent across cron retries; remaining credits do not extend the deadline.
 if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
   // 10 min TTL — one email per affected user; bounded by email throughput.
   void safeWithCronLock("trial-end-alerts", 10 * 60 * 1000, async () => {
-    console.log("[cron] Checking trial post budgets...");
+    console.log("[cron] Checking trial end dates...");
     try {
       const users = await prisma.user.findMany({
-        where: {
-          // Trial users are plan: "MAX" with no real Stripe subscription.
-          // Once they make a decision (trialDecisionMade) or actually
-          // subscribe, they no longer need a trial nudge. `trialEndsAt` is
-          // read for PRESENCE only — it is the marker that a trial exists.
-          plan: "MAX",
-          stripeSubscriptionId: null,
-          trialDecisionMade: false,
-          trialEndsAt: { not: null },
-        },
+        where: TRIAL_END_REMINDER_WHERE,
         select: {
           email: true,
-          creatorTrialGrantedAt: true,
-          scheduledPosts: TRIAL_POSTS_SELECT,
+          creatorTrialAcceptedAt: true, creatorTrialCompletedAt: true, trialDecisionMade: true, trialEndsAt: true,
         },
       });
 
+      const now = new Date();
       let sent = 0;
       for (const user of users) {
-        if (!user.email) continue;
-        const left = TRIAL_FREE_POSTS - countTrialPostsPublished(user);
-        // Only nudge at the last video and at zero. Anything earlier is noise.
-        if (left > 1) continue;
+        if (!user.email || !user.trialEndsAt) continue;
+        const left = trialEndReminderDaysLeft(user, now);
+        if (left === null) continue;
 
-        await sendTrialBudgetEmail(user.email, left).catch((e) =>
-          console.error(`[cron] Failed to send trial-budget email to ${user.email}:`, e)
+        await sendTrialEndingEmail(user.email, left).catch((e) =>
+          console.error(`[cron] Failed to send trial-ending email to ${user.email}:`, e)
         );
         sent++;
-        console.log(`[cron] Sent trial-budget email to ${user.email} (${left} free video(s) left)`);
+        console.log(`[cron] Sent trial-ending email to ${user.email} (${left} day(s) left)`);
       }
 
-      if (sent === 0) console.log("[cron] No trial budgets near their limit");
+      if (sent === 0) console.log("[cron] No trials near their end date");
     } catch (err) {
       console.error("[cron] Trial-budget alert error:", err);
       await recordAlert({
@@ -2337,7 +2740,26 @@ if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
       });
     }
   });
-});
+}, { name: "trial-end-alerts" });
+
+/**
+ * One reminder sweep failed inside the shared 14:00 tick. Records it and
+ * RETURNS, so the sibling sweeps in that tick still run — see the tick below.
+ * Fire-and-forget on the alert: an alerting failure must not become the thing
+ * that aborts the sweep after it.
+ */
+function reportReminderSweepFailure(sweep: string, err: unknown): void {
+  console.error(`[cron] ${sweep} failed (siblings in this tick still run):`, err);
+  void recordAlert({
+    severity: "ERROR",
+    source: ALERT_SOURCES.WORKER_PROCESS,
+    code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+    message:
+      `Daily reminder sweep "${sweep}" threw; its nudges were NOT sent today and its ` +
+      `per-day dedupe buckets have moved on, so the next tick will not resend them.`,
+    error: err,
+  }).catch(() => {});
+}
 
 // ─── Community roadmap reminders — daily at 14:00 UTC (~morning US) ───────────
 // Member due-day + overdue nudges (client) and manager overdue/inactive alerts
@@ -2345,27 +2767,51 @@ if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
 // + outbox messageKey), so a retry or a tighter cadence never double-sends.
 // safeWithCronLock catches/logs errors.
 
+//
+// ⛳ FOUR SWEEPS, FOUR ERROR BOUNDARIES. They used to be four bare `await`s
+// under `safeWithCronLock`'s single TICK-level try/catch, so ONE of them
+// rejecting — a malformed roadmap row, a pool timeout, a transient Prisma
+// error — cost the other three a WHOLE DAY: the lock released, the tick logged
+// as failed, and the next attempt 24 hours later, by which time each sweep's
+// own dedupe bucket (`creatortodo-*:{todoId}:{dueDay}`,
+// `weeklygoal-due:{goalId}:{dueDay}`) had moved on, so the missed nudges were
+// not merely late, they were skipped. Nothing on the three innocent surfaces
+// said anything. This is the same isolation the daily digest was split into
+// its own lock for, and the same per-member isolation runDailyDiscordDigest
+// applies internally.
 if (roles.has("housekeeping")) cron.schedule("0 14 * * *", () => {
   void safeWithCronLock("roadmap-reminder-emails", 10 * 60 * 1000, async () => {
-    const summary = await runRoadmapReminderEmails();
+    const summary = await runRoadmapReminderEmails().catch((e) => {
+      reportReminderSweepFailure("roadmap-reminder-emails", e);
+      return null;
+    });
     console.log(
-      `[cron] roadmap reminders: ${summary.memberEmails} member email(s), ${summary.managerEmails} manager email(s)`,
+      `[cron] roadmap reminders: ${summary?.memberEmails ?? "—"} member email(s), ${summary?.managerEmails ?? "—"} manager email(s)`,
     );
     // Personal per-creator to-do reminders run in the same tick (same lock).
-    const todoSummary = await runCreatorTodoReminders();
+    const todoSummary = await runCreatorTodoReminders().catch((e) => {
+      reportReminderSweepFailure("creator-todo-reminders", e);
+      return null;
+    });
     console.log(
-      `[cron] creator-todo reminders: ${todoSummary.memberEmails} member email(s), ${todoSummary.managerEmails} manager email(s)`,
+      `[cron] creator-todo reminders: ${todoSummary?.memberEmails ?? "—"} member email(s), ${todoSummary?.managerEmails ?? "—"} manager email(s)`,
     );
-    const weeklyGoalSummary = await runWeeklyGoalReminders();
+    const weeklyGoalSummary = await runWeeklyGoalReminders().catch((e) => {
+      reportReminderSweepFailure("weekly-goal-reminders", e);
+      return null;
+    });
     console.log(
-      `[cron] weekly-goal reminders: ${weeklyGoalSummary.memberEmails} member email(s)`,
+      `[cron] weekly-goal reminders: ${weeklyGoalSummary?.memberEmails ?? "—"} member email(s)`,
     );
-    const creatorReminderSummary = await runCreatorReminderEmails();
+    const creatorReminderSummary = await runCreatorReminderEmails().catch((e) => {
+      reportReminderSweepFailure("creator-reminder-emails", e);
+      return null;
+    });
     console.log(
-      `[cron] creator-reminder team emails: ${creatorReminderSummary.teamEmails} email(s) across ${creatorReminderSummary.reminders} reminder(s)`,
+      `[cron] creator-reminder team emails: ${creatorReminderSummary?.teamEmails ?? "—"} email(s) across ${creatorReminderSummary?.reminders ?? "—"} reminder(s)`,
     );
   });
-});
+}, { name: "roadmap-reminder-emails" });
 
 // ─── Daily per-creator Discord digest — daily at 08:00 UTC (~morning US) ─────
 // Sends each opted-in community/brand member their private-channel rundown
@@ -2380,7 +2826,22 @@ if (roles.has("housekeeping")) cron.schedule("0 8 * * *", () => {
       `[cron] discord digest: ${summary.sent} sent, ${summary.skipped} skipped, ${summary.errors} error(s)`,
     );
   });
-});
+}, { name: "daily-discord-digest" });
+
+// ─── Daily video target reminders — hourly, each creator's LOCAL 08/14/19 ────
+// Owner 2026-10-22: one morning email for all UGC deals, then a 2 PM and a
+// 7 PM check that notifies on Ripple and by email when a deal is still short.
+// Hourly because the slots are local time (User.timezone); idempotent per
+// (creator, local day, slot) via the outbox messageKey + inbox dedupeKey, and
+// re-checked at send time. Its own lock so it never holds up another sweep.
+if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
+  void safeWithCronLock("daily-target-reminders", 30 * 60 * 1000, async () => {
+    const summary = await runDailyTargetReminders();
+    console.log(
+      `[cron] daily target reminders: ${summary.due} due, ${summary.emails} email(s), ${summary.inApp} inbox row(s), ${summary.cleared} cleared, ${summary.deferred} deferred`,
+    );
+  });
+}, { name: "daily-target-reminders" });
 
 // ─── Discord member provisioning — every 10 minutes ─────────────────────────
 // Creates the private support + editing channel pair for anyone in the Ripple
@@ -2405,43 +2866,37 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
     // Quiet by default: an unconfigured deployment must not print a line every
     // ten minutes forever, and a tick with nothing to do is not news. A tick
     // that stopped early is ALERTED, not merely logged — see the sweep.
-    if (summary.provisioned > 0 || summary.failed > 0 || summary.departed > 0) {
+    const removed = summary.membersRemoved ?? 0;
+    const unlinkedRemoved = summary.unlinkedRemoved ?? 0;
+    if (summary.provisioned > 0 || summary.failed > 0 || summary.departed > 0 || removed > 0 || unlinkedRemoved > 0) {
       console.log(
         `[cron] discord provisioning: ${summary.provisioned} provisioned, ` +
           `${summary.alreadyProvisioned} already, ${summary.failed} failed, ` +
-          `${summary.departed} departed (${summary.seen} member(s) seen)` +
+          `${summary.departed} departed, ${removed} removed (free tier), ` +
+          `${unlinkedRemoved} removed (unlinked) (${summary.seen} member(s) seen)` +
           (summary.stoppedReason ? `. stopped: ${summary.stoppedReason}` : ""),
       );
     }
   });
-});
+}, { name: "discord-member-provision" });
 
-// ─── VA daily warmup queue — runs daily at 08:15 UTC ─────────────────────────
-// Generates the day's HUMAN-in-the-loop warmup checklist: one WarmupTask per
-// (assigned creator's IG/TikTok account, UTC day). Idempotent — createMany
-// skipDuplicates against @@unique([connectedAccountId, day]) means a re-run, or
-// a second worker replica winning the cron-lock race, never double-creates.
+// ─── TOMBSTONE (2026-08-26): the VA daily warmup-queue cron lived here ───────
+// `15 8 * * *` under the `warmup` role, cron-locked as "va-warmup-queue". It
+// called `generateDailyWarmupTasks` to mint one `WarmupTask` per (assigned
+// creator's IG/TikTok account, UTC day) — the HUMAN-in-the-loop daily warmup
+// checklist worked off `/va/warmup`. It went with the in-app warmup product;
+// there is no WarmupTask table any more. Warming is the partner's phone farm
+// now: off-platform, no rows here. See lib/posts/warmup-gate.ts.
 //
-// This is the ONLY warmup path now: the automated warmup bot (worker/warmup.ts
-// + warmupQueue) was removed 2026-07-12 (owner decision). This queue is worked
-// by a human VA in the /va/warmup workspace.
-//
-// TODO: gate on the warmup add-on subscription once billing lands — see the
-// same TODO in lib/va/warmup-queue.ts. No billing today; generate for all
-// active assignments.
-if (roles.has("warmup")) cron.schedule("15 8 * * *", () => {
-  void safeWithCronLock("va-warmup-queue", 10 * 60 * 1000, async () => {
-    try {
-      const summary = await generateDailyWarmupTasks();
-      console.log(
-        `[cron] va-warmup-queue: day ${summary.day} — ${summary.created} task(s) created ` +
-          `(${summary.assignments} assignment(s), ${summary.eligibleAccounts} eligible account(s))`,
-      );
-    } catch (err) {
-      console.error("[cron] va-warmup-queue error:", err);
-    }
-  });
-});
+// ⚠️ WHAT WAS ACTUALLY SITTING HERE, and why this note is longer than a
+// tombstone needs to be: the v2/catchup merge did not leave this slot empty —
+// it pasted a VERBATIM SECOND COPY of the `discord-member-provision` cron
+// under the warmup header above. Two identical `*/10 * * * *` schedules were
+// being registered, both calling `runDiscordMemberProvisioningSweep`. They
+// contend on the same `safeWithCronLock("discord-member-provision")` so the
+// sweep did not actually double-run, but the duplicate is why the cron count
+// in worker/__tests__/cron-nesting.test.ts drifted. The canonical copy is the
+// one ~30 lines above this comment; only the duplicate was removed.
 
 // ─── Alert cleanup cron — runs daily at 03:30 UTC ────────────────────────
 // Prunes old SystemAlert rows according to per-severity TTL + the soft total-
@@ -2477,7 +2932,7 @@ if (roles.has("housekeeping")) cron.schedule("30 3 * * *", () => {
       });
     }
   });
-});
+}, { name: "alert-cleanup" });
 
 // ─── Stripe reconciliation cron — runs daily at 05:00 UTC (post-mortem #11) ─
 // Daily sweep that compares local `User.plan` against each Stripe subscription
@@ -2536,7 +2991,110 @@ if (roles.has("housekeeping")) cron.schedule("0 5 * * *", () => {
       });
     }
   });
-});
+}, { name: "stripe-reconciliation" });
+
+// ─── HYPER CREDITS: the monthly cycle roll-over — daily at 03:00 UTC (V2) ───
+//
+// THE ENGINE'S ONLY CALLER. `lib/credits/cycle.ts` grants; before this cron it
+// had no caller at all, so every credit-metered creator would have sat at a 0
+// balance while the CHARGE path (wired last wave) refused their first schedule
+// with INSUFFICIENT_CREDITS. `lib/credits/account.ts:5-7` states the invariant:
+// "Nothing here ever gives a user credits — that is `grantCycleCredits` and only
+// `grantCycleCredits`."
+//
+// ⚠️ THIS RUN GRANTS AND EXPIRES NOTHING. Credits ROLL OVER as of 2026-07-31,
+// reversing owner spec Q2 ("unused expire") — the balance accumulates across
+// periods, purchased TOPUP credits included. `expireCycleCredits` still exists
+// as an operator/support capability and MUST NOT be given a scheduled caller;
+// see lib/credits/cycle-driver.ts's header.
+//
+// ⚠️ DAILY, NOT MONTHLY, AND THAT IS THE DESIGN. Each user's cycleKey comes from
+// THEIR billing period (lib/credits/billing-cycle.ts), not from the clock, so on
+// the ~29 days that are not a given user's anniversary the grant is a duplicate
+// ack that writes nothing, and on the one day that is, the cycle rolls over. A
+// missed tick therefore self-heals on the next one instead of skipping a user's
+// whole month — which a "0 3 1 * *" monthly cron structurally cannot do, and
+// which also mis-buckets every creator whose anchor is not the 1st.
+//
+// ⚠️ THIS MOVES MONEY, so the same safety properties the escrow sweep below
+// documents apply here:
+//   - idempotency is STRUCTURAL (CreditCycleEvent's UNIQUE (account, cycleKey,
+//     kind)), so a redelivered or hand-re-run tick cannot double-grant even
+//     though it invents no key of its own;
+//   - the run is BOUNDED — cursor-paged, capped concurrency, hard user ceiling
+//     (see the exported constants in lib/credits/cycle-driver.ts);
+//   - each user is its own transaction and fail-softs, so one poisoned account
+//     cannot cost every later user their month.
+//
+// Prisma-only lib logic (lib/credits imports no next/*, enforced by
+// lib/credits/__tests__/boundary.test.ts), so it is safe in this process.
+if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
+  void safeWithCronLock("credit-cycle-rollover", 30 * 60 * 1000, async () => {
+    console.log("[cron] Running Hyper Credits cycle roll-over...");
+    const start = Date.now();
+    let s: Awaited<ReturnType<typeof runCreditCycle>>;
+    try {
+      s = await runCreditCycle();
+    } catch (err) {
+      // The driver fail-softs per user, so reaching here means the RUN itself
+      // died — the state that has to be distinguishable from a quiet night.
+      await heartbeat(
+        "credit-cycle-rollover",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      throw err;
+    }
+    await heartbeat(
+      "credit-cycle-rollover",
+      s.failed > 0 || s.truncated ? "error" : "ok",
+      `${s.scanned} scanned, ${s.granted} granted, ${s.failed} failed` +
+        `${s.truncated ? ", TRUNCATED" : ""}`,
+      Date.now() - start,
+    );
+    // Digest line even when nothing changed (proof-of-run) — mirrors every
+    // other daily money cron in this file.
+    console.log(
+      `[cron] credit-cycle-rollover: ${s.scanned} scanned, ` +
+        `${s.granted} granted (+${s.grantedCredits} credits), ${s.grantDuplicates} already-granted, ` +
+        `${s.notMetered} not-metered, ${s.failed} failed` +
+        `${s.truncated ? ", TRUNCATED at the user ceiling" : ""} in ${s.durationMs}ms`,
+    );
+
+    // A non-zero `failed` means real creators did not get their allotment. The
+    // driver deliberately swallows each one to protect the rest of the run, so
+    // this alert is the ONLY signal that it happened.
+    if (s.failed > 0 || s.truncated) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WORKER_PROCESS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message:
+          `Hyper Credits cycle roll-over completed with ${s.failed} failed user(s)` +
+          `${s.truncated ? ` and was TRUNCATED at the ${s.scanned}-user ceiling` : ""}. ` +
+          `Those creators have NOT received this cycle's allotment; the next daily tick retries them.`,
+        context: { ...s },
+      });
+    }
+    // ⛳ THE HEARTBEAT IS WRITTEN ABOVE, BEFORE THE ALERT (2026-09-06). This
+    // note used to say there was none, because `ServiceName` is a closed union
+    // in a file that unit did not own. The consequence: a role that never
+    // BOOTED and a run that found nothing to do looked identical, and on ~29
+    // days out of 30 "nothing to do" is the correct, expected outcome here —
+    // the key is each creator's billing anniversary, not the clock. So the one
+    // state that must be loud was hidden behind the one state that is normal.
+    // The digest line is a log, not a signal; the ERROR alert only fires when
+    // the run HAPPENED and went wrong, which is precisely not this case.
+    //
+    // It is stamped BEFORE `recordAlert` on purpose: a failing alert write must
+    // not also cost the run its proof-of-life.
+  });
+}, { name: "credit-cycle-rollover" });
+
+// ⛔ BOOSTED CAMPAIGNS: the recurring charge (boosted-campaign-charges) — UNREGISTERED 2026-10-21. Owner: "turn off boosted posting across
+// the board for everyone, swello is disconinuiign services". Its CRON_REGISTRY
+// key is gone too, so the operational probe does not page on the missing gap.
 
 // ─── Escrow reconciliation — runs daily at 03:00 UTC (U7) ─────────────────
 // Read-only: internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-
@@ -2609,7 +3167,7 @@ if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
       });
     }
   });
-});
+}, { name: "escrow-reconcile" });
 
 // ─── Escrow deposit release — hourly, minute 15 (scope addition, U7 round 2) ─
 // U2's releaseDueEscrowDeposits() (lib/escrow/deposits.ts) moves ACH deposits
@@ -2657,7 +3215,7 @@ if (roles.has("housekeeping")) cron.schedule("15 * * * *", () => {
       });
     }
   });
-});
+}, { name: "escrow-deposit-release" });
 
 // ─── Escrow disbursement tick — every 5 min (U4, registration owned by U7) ──
 // U4 (lib/escrow/disburse.ts, worker/escrow-disburse.ts) implements the
@@ -2673,15 +3231,27 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
     try {
       const { runEscrowDisburseTick } = await import("@/worker/escrow-disburse");
       const r = await runEscrowDisburseTick();
+      // ⛳ AN ENGAGED EMERGENCY STOP MUST LOOK LIKE ONE. This block read
+      // `haltedByCoherenceCheck` only, so the escrow payout KILL SWITCH — which
+      // returns `scanned: 0, processed: 0` — wrote heartbeat `ok` /
+      // "Scanned 0, processed 0": byte-identical to a quiet night with nothing
+      // to pay. The coherence halt was already visible; the kill switch, the
+      // deliberate operator action that stops ALL creator payouts, was not.
+      const halted = r.haltedByCoherenceCheck || r.haltedByKillSwitch;
+      const haltReason = r.haltedByCoherenceCheck
+        ? "Halted — platform credential mode mismatch"
+        : "HALTED — the escrow payout kill switch is ENGAGED; no cycle was scanned";
       console.log(
         `[cron] escrow disburse: ${r.scanned} scanned, ${r.processed} processed` +
-          `${r.haltedByCoherenceCheck ? " (HALTED — platform credential mode mismatch, see alert)" : ""}`,
+          `${r.deferred ? `, ${r.deferred} deferred to a later tick (fair-share window)` : ""}` +
+          `${r.haltedByCoherenceCheck ? " (HALTED — platform credential mode mismatch, see alert)" : ""}` +
+          `${r.haltedByKillSwitch ? " (HALTED — payout kill switch ENGAGED)" : ""}`,
       );
       await heartbeat(
         "escrow-disburse",
-        r.haltedByCoherenceCheck ? "error" : "ok",
-        r.haltedByCoherenceCheck
-          ? "Halted — platform credential mode mismatch"
+        halted ? "error" : "ok",
+        halted
+          ? haltReason
           : `Scanned ${r.scanned}, processed ${r.processed}`,
         Date.now() - start,
       );
@@ -2702,7 +3272,7 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
       });
     }
   });
-});
+}, { name: "escrow-disburse" });
 
 // ─── Escrow Wise ambiguous-payout reconcile — every 30 min (U4, registration
 // owned by U7) ────────────────────────────────────────────────────────────
@@ -2747,7 +3317,7 @@ if (roles.has("housekeeping")) cron.schedule("*/30 * * * *", () => {
       });
     }
   });
-});
+}, { name: "escrow-wise-reconcile" });
 
 // ─── Stripe Connect payout reconciliation — hourly settle/transfer sweep ────
 // The queue jobs do the actual work. This cron only enqueues idempotent ticks:
@@ -2789,7 +3359,7 @@ if (roles.has("housekeeping")) cron.schedule("35 * * * *", () => {
       });
     }
   });
-});
+}, { name: "referral-withdrawal-reconcile" });
 
 if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
   void safeWithCronLock("stripe-connect-payouts", 20 * 60 * 1000, async () => {
@@ -2864,7 +3434,7 @@ if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
       });
     }
   });
-});
+}, { name: "stripe-connect-payouts" });
 
 // ─── Wise batch-payout reconcile cron — hourly track + strand sweep ─────────
 // The batch job itself is enqueued at cycle close. This cron only enqueues the two
@@ -2909,7 +3479,7 @@ if (roles.has("housekeeping")) cron.schedule("25 * * * *", () => {
       });
     }
   });
-});
+}, { name: "wise-batch-payouts" });
 
 // ─── Auto pay-cycle creation cron — runs daily at 05:15 UTC ─────────────────
 // Ensures every brand program campaign with payCycleFrequency set has an OPEN
@@ -2954,7 +3524,7 @@ if (roles.has("housekeeping")) cron.schedule("15 5 * * *", () => {
       });
     }
   });
-});
+}, { name: "auto-pay-cycles" });
 
 // ─── Maturity settlement sweep — runs daily at 05:20 UTC (pay stack 3) ──────
 // Cycle payout maturity window's settlement track. Finds every PENDING
@@ -3007,7 +3577,7 @@ if (roles.has("housekeeping")) cron.schedule("20 5 * * *", () => {
       });
     }
   });
-});
+}, { name: "maturity-settlement-sweep" });
 
 // ─── Payday-morning view refresh — runs daily at 07:00 UTC ──────────────────
 // Re-syncs creator analytics for every brand whose pay cycle pays TODAY (an
@@ -3060,7 +3630,7 @@ if (roles.has("housekeeping")) cron.schedule("0 7 * * *", () => {
       });
     }
   });
-});
+}, { name: "payday-view-refresh" });
 
 // ─── Sapient scan poll-sweep — runs every 10 min ───────────────────────────
 // Settles brain-response scans whose completion webhook never arrived (backstop
@@ -3106,7 +3676,7 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
       });
     }
   });
-});
+}, { name: "sapient-poll-sweep" });
 
 // ─── Editor deadline sweep — runs every 10 min ──────────────────────────────
 // Bounds the editor hold. A post handed to an editor sits in EDITING and
@@ -3139,8 +3709,111 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
       console.error("[cron] Edit deadline sweep error:", err);
     }
   });
-});
+}, { name: "edit-deadline-sweep" });
 
+
+// ─── Clip retention sweep — runs hourly ────────────────────────────────────
+// Owner ruling 2026-08-31: posted footage must not sit in S3 forever. This
+// tick deletes `Video.storagePath`'s object once EVERY post using it is
+// genuinely published and past the grace period, on BOTH rails (normal =
+// publishHandoff NULL, boosted = SHEET_PUBLISHED). SHEET_WRITTEN is refused by
+// name — the partner has not posted yet and is about to download that file.
+//
+// ⚠️ DESTRUCTIVE and fleet-wide single-flight: two worker processes running
+// this at once would double-delete and double-stamp. The cron lock is the only
+// thing preventing that; worker/__tests__/clip-retention-cron.source.test.ts
+// pins both the lock and the call site.
+if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
+  // 30 min TTL — up to 200 S3 DeleteObject round trips per tick.
+  void safeWithCronLock("clip-retention-sweep", 30 * 60 * 1000, async () => {
+    // Stamped into the heartbeat hash at the END of the tick (both halves), so
+    // the admin panel can answer "what did the sweep actually delete?" — the
+    // whole point of the feature — instead of only "did the cron fire". A tick
+    // that threw writes an `error` heartbeat, so a sweep that has silently
+    // stopped freeing bytes cannot look identical to one that found nothing.
+    const sweepStart = Date.now();
+    try {
+      const { runClipRetentionSweep, runEditAssetRetentionSweep } = await import("@/worker/clip-retention-sweep");
+      const r = await runClipRetentionSweep();
+      console.log(
+        `[cron] clip-retention-sweep: ${r.scanned} scanned, ${r.deleted} deleted, ${r.kept} kept, ${r.failed} failed, ${r.bytes} bytes`,
+      );
+      // Second half, SAME tick and SAME lock deliberately: the raw clips a
+      // creator handed an editor. They inherit the finished cut's publish state
+      // through `EditRequest.deliveredAssetPath -> Video.storagePath`, so they
+      // are judged by the same predicate and the same grace. A second cron
+      // would be a second registration and a second lock for one question.
+      const a = await runEditAssetRetentionSweep();
+      console.log(
+        `[cron] clip-retention-sweep assets: ${a.requestsScanned} requests, ${a.scanned} scanned, ${a.deleted} deleted, ${a.kept} kept, ${a.failed} failed, ${a.bytes} bytes`,
+      );
+      const deleted = r.deleted + a.deleted;
+      const freed = r.bytes + a.bytes;
+      const failed = r.failed + a.failed;
+      // ⛳ AN ALERT, NOT ONLY A STATUS FIELD. `checkHeartbeatStaleness` filters
+      // on `s.stale` — a heartbeat that is FRESH but says `error` is invisible
+      // to it and to the admin panel, which shows a recent run. So a sweep
+      // failing on every tick (a revoked S3 credential is the ordinary case)
+      // silently stopped freeing bytes while looking healthy, and the storage
+      // bill kept growing. escrow-disburse, escrow-reconcile and stripe-connect
+      // all pair the error heartbeat with a recordAlert; this did not.
+      if (failed > 0) {
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.WORKER_PROCESS,
+          code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+          message:
+            `Clip retention sweep could not delete ${failed} object(s) this tick ` +
+            `(${r.failed} clip(s), ${a.failed} edit asset(s)). S3 retention is not ` +
+            `keeping up and storage cost keeps growing until it is fixed.`,
+          entityType: "ServiceHeartbeat",
+          entityId: "clip-retention-sweep",
+          context: { clips: { ...r, bytes: String(r.bytes) }, assets: { ...a, bytes: String(a.bytes) } },
+        });
+      }
+      await heartbeat(
+        "clip-retention-sweep",
+        failed > 0 ? "error" : "ok",
+        // `freed` is ORIGINALS ONLY. The Instagram-compat sibling of a finished
+        // cut is deleted with it, but its size lives in no column, so counting
+        // it would cost a HeadObject per swept video every tick. Real bytes
+        // reclaimed are this figure or a little more, never less.
+        `Deleted ${deleted} object${deleted === 1 ? "" : "s"}, freed ${formatFreedBytes(freed)} (originals only)` +
+          ` (scanned ${r.scanned + a.scanned}, kept ${r.kept + a.kept}, failed ${failed})`,
+        Date.now() - sweepStart,
+      );
+      if (failed === 0) {
+        await noteAlertRecovery({
+          source: ALERT_SOURCES.WORKER_PROCESS,
+          code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+          entityType: "ServiceHeartbeat",
+          entityId: "clip-retention-sweep",
+        });
+      }
+    } catch (err) {
+      console.error("[cron] Clip retention sweep error:", err);
+      await heartbeat(
+        "clip-retention-sweep",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - sweepStart,
+      );
+      // Same reasoning as the `failed > 0` alert above: a FRESH `error`
+      // heartbeat pages nobody, so the throw needs a row of its own.
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WORKER_PROCESS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message:
+          `Clip retention sweep THREW — S3 retention has stopped entirely and ` +
+          `storage cost keeps growing: ${err instanceof Error ? err.message : String(err)}`,
+        error: err,
+        entityType: "ServiceHeartbeat",
+        entityId: "clip-retention-sweep",
+      });
+    }
+  });
+}, { name: "clip-retention-sweep" });
 
 // ─── Creator trend alerts — runs daily at 05:30 UTC ─────────────────────────
 // Evaluates the 9-type creator trend catalog (lib/alerts/creator-trends) for
@@ -3180,7 +3853,7 @@ if (roles.has("housekeeping")) cron.schedule("30 5 * * *", () => {
       });
     }
   });
-});
+}, { name: "creator-trend-alerts" });
 
 
 // ─── Editor trend alerts — runs daily at 05:45 UTC ──────────────────────────
@@ -3215,45 +3888,21 @@ if (roles.has("housekeeping")) cron.schedule("45 5 * * *", () => {
       });
     }
   });
-});
+}, { name: "editor-trend-alerts" });
 
-// ─── VA trend alerts — runs daily at 06:00 UTC ───────────────────────────────
-// Evaluates VA warmup/queue alerts after editor-trend-alerts (05:45).
-
-if (roles.has("housekeeping")) cron.schedule("0 6 * * *", () => {
-  void safeWithCronLock("va-trend-alerts", 15 * 60 * 1000, async () => {
-    console.log("[cron] Running VA trend evaluation...");
-    const start = Date.now();
-    try {
-      const r = await evaluateAllVaTrends();
-      await heartbeat(
-        "va-trend-alerts",
-        "ok",
-        `Evaluated ${r.vas} VAs across ${r.orgs} orgs — ${r.upserted} alerts upserted, ${r.errors} errors`,
-        Date.now() - start,
-      );
-    } catch (err) {
-      console.error("[cron] VA trend evaluation error:", err);
-      await heartbeat(
-        "va-trend-alerts",
-        "error",
-        err instanceof Error ? err.message : "Unknown error",
-        Date.now() - start,
-      );
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.CRON_VA_TREND_ALERTS,
-        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
-        message: err instanceof Error ? err.message : String(err),
-        error: err,
-      });
-    }
-  });
-});
+// ─── TOMBSTONE (2026-08-08): the VA trend-alert cron lived here ──────────────
+//
+// `0 6 * * *` under `housekeeping`, cron-locked as "va-trend-alerts", writing
+// the "va-trend-alerts" heartbeat. It evaluated the four `VaTrendAlert` types —
+// VA_WARMUP_BACKLOG / VA_WARMUP_SLOW / VA_WARMUP_STRONG / VA_QUEUE_CLEARED —
+// every one of which was a threshold over that VA's `WarmupTask` counts. The
+// whole family went with the in-app warmup product (worker/va-trend-alerts.ts,
+// lib/alerts/va-trends/*, the VaTrendAlert model, and the "va" arm of the org
+// alert feed).
 
 // ─── Campaign pace alerts — runs daily at 06:31 UTC ─────────────────────────
 // Evaluates campaign under-delivery (published pace vs dailyVideos target)
-// after va-trend-alerts (06:00).
+// after editor-trend-alerts (05:45).
 
 if (roles.has("housekeeping")) cron.schedule("31 6 * * *", () => {
   void safeWithCronLock("campaign-pace-alerts", 15 * 60 * 1000, async () => {
@@ -3284,7 +3933,7 @@ if (roles.has("housekeeping")) cron.schedule("31 6 * * *", () => {
       });
     }
   });
-});
+}, { name: "campaign-pace-alerts" });
 
 // ─── Creator performance check-in emails — runs daily at 06:15 UTC ──────────
 // Re-evaluates the pure trend rules for EVERY creator with an active
@@ -3326,7 +3975,7 @@ if (roles.has("housekeeping")) cron.schedule("15 6 * * *", () => {
       });
     }
   });
-});
+}, { name: "creator-performance-emails" });
 
 // ─── Post view-milestone congrats emails — runs daily at 06:45 UTC ──────────
 // Emails creators when a post crosses 5k/10k/50k/100k/500k/1M views. Only the
@@ -3364,7 +4013,34 @@ if (roles.has("housekeeping")) cron.schedule("45 6 * * *", () => {
       });
     }
   });
-});
+}, { name: "post-milestone-emails" });
+
+// ─── Editing-marketplace "new job" email — every 5 minutes ─────────────────
+// Owner, 2026-08-14: *"they should get an email for every job and they can
+// choose to disable that in their settings"* / *"make it opt out"*. REPLACES
+// the batched 4-hourly digest this cron used to run — see
+// worker/editor-job-notify.ts's docblock for why one email per job is now
+// safe off the paid critical path at a near-real-time cadence, and why no
+// aligned time-window bookkeeping is needed (every AVAILABLE job is rescanned
+// every tick; the outbox messageKey absorbs the repeats). The per-request
+// in-app notification stays instant and unchanged.
+//
+// 5-minute cadence, same shape as this file's other housekeeping sweeps
+// (editor-pool-mint, edit-request-timeout-sweep): no dedicated heartbeat
+// entry, matching those — `safeWithCronLock` already logs + alerts on a
+// rejected tick.
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("editor-job-notify", 5 * 60 * 1000, async () => {
+    const r = await runEditorJobNotify();
+    if (r.emailed > 0 || r.errors > 0) {
+      console.log(
+        `[cron] editor-job-notify: scanned ${r.jobsScanned} job(s) (${r.jobsOverflow} deferred), ` +
+          `${r.recipientsAttempted} recipient(s) attempted — ${r.emailed} emailed, ${r.deduped} deduped, ` +
+          `${r.skippedOptedOut} opted out, ${r.skippedUnmailable} unmailable, ${r.errors} errors`,
+      );
+    }
+  });
+}, { name: "editor-job-notify" });
 
 // ─── System-health alert digest — runs every 10 min (Feature A) ────────────
 // Emails admins about NEW/reopened ERROR+CRITICAL SystemAlerts. CRITICALs go
@@ -3401,7 +4077,35 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
       });
     }
   });
-});
+}, { name: "health-alert-digest" });
+
+// ⛔ swello-account-sync and swello-receipt-reconciliation — UNREGISTERED 2026-10-21. Owner: "turn off boosted posting across
+// the board for everyone, swello is disconinuiign services". Its CRON_REGISTRY
+// key is gone too, so the operational probe does not page on the missing gap.
+
+// Each deployed service samples its own cgroup. Shared queue/database pressure
+// is sampled only by housekeeping; the stable service lock spans rolling deploys.
+const runtimeCapacityWorker = roles.has("housekeeping") ? "scheduler" : "inspiration";
+const runtimeCapacityKey = `runtime-capacity:${process.env.RAILWAY_SERVICE_ID || runtimeCapacityWorker}`;
+const runtimeCapacityService = roles.has("housekeeping") ? "runtime-capacity-scheduler" : "runtime-capacity-inspiration";
+if (roles.has("housekeeping") || roles.has("enrich")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock(runtimeCapacityKey, 5 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const result = await runResourceCapacity({
+        workerName: runtimeCapacityWorker,
+        housekeeping: roles.has("housekeeping"),
+        queues: [postQueue, emailOutboxQueue, scrapeQueue, transcribeQueue,
+          videoMirrorQueue, matchQueue, filmstripQueue, coverStillQueue,
+          lessonTranscodeQueue, driveWatchQueue, stripeConnectPayoutQueue, wiseBatchPayoutQueue],
+      });
+      await heartbeat(runtimeCapacityService, "ok", `${result.metrics} metrics / ${result.unknown} unknown`, Date.now() - start);
+    } catch (error) {
+      await heartbeat(runtimeCapacityService, "error", "Runtime capacity sampling failed", Date.now() - start);
+      throw error;
+    }
+  });
+}, { name: runtimeCapacityService });
 
 // ─── Provider capacity check — runs daily at 07:00 UTC (Feature B) ──────────
 // Collects usage per provider (DB size, Redis memory, Resend sends, RapidAPI /
@@ -3440,7 +4144,7 @@ if (roles.has("housekeeping")) cron.schedule("0 7 * * *", () => {
       });
     }
   });
-});
+}, { name: "capacity-check" });
 
 // ─── Groq model-availability check — runs daily at 07:20 UTC ───────────────
 // Groq retired `llama-3.3-70b-versatile` under us and help chat was hard-down
@@ -3477,7 +4181,7 @@ if (roles.has("housekeeping")) cron.schedule("20 7 * * *", () => {
       });
     }
   });
-});
+}, { name: "groq-model-check" });
 
 // ─── Heartbeat-staleness check — runs every 15 min (post-mortem #19) ───────
 // Walks every service's heartbeat and files a CRITICAL alert if any
@@ -3485,29 +4189,16 @@ if (roles.has("housekeeping")) cron.schedule("20 7 * * *", () => {
 // silent-Redis-disconnect case that the per-worker `failed` + `stalled`
 // events miss.
 
-if (roles.has("housekeeping")) cron.schedule("*/15 * * * *", () => {
-  // 5 min TTL — well under the 15-min interval.
-  void safeWithCronLock("heartbeat-staleness", 5 * 60 * 1000, async () => {
-    try {
-      const { checkHeartbeatStaleness } = await import("@/lib/alerts/heartbeat-staleness");
-      const report = await checkHeartbeatStaleness();
-      if (report.staleCount > 0) {
-        console.log(
-          `[cron] Heartbeat-staleness: ${report.staleCount}/${report.scanned} stale (${report.staleServices.join(", ")})`,
-        );
-      }
-      if (report.recoveredServices.length > 0) {
-        console.log(
-          `[cron] Heartbeat-staleness: auto-resolved ${report.recoveredServices.length} recovered alert(s) (${report.recoveredServices.join(", ")})`,
-        );
-      }
-    } catch (err) {
-      console.error("[cron] Heartbeat-staleness check error:", err);
-      // Do NOT recordAlert here — if the alerts pipeline is the thing
-      // that's broken, calling it would loop. Console log is enough.
-    }
+if (roles.has("housekeeping") || roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
+  // Role-specific locks let Inspiration evaluate a stopped Scheduler even
+  // when the Scheduler's last lease has not expired. Replicas of one role
+  // still coalesce; incident fingerprints remain shared across monitors.
+  const service = heartbeatMonitorService(roles);
+  if (!service) return;
+  void safeWithCronLock(service, 5 * 60 * 1000, async () => {
+    await runHeartbeatMonitor(service);
   });
-});
+}, { name: heartbeatMonitorService(roles)! });
 
 // ─── Synthetic alert-health probe — runs every 30 min (post-mortem #20) ────
 // Records one synthetic INFO alert each tick. Admin UI surfaces "Last
@@ -3526,7 +4217,7 @@ if (roles.has("housekeeping")) cron.schedule("*/30 * * * *", () => {
       console.error("[cron] Synthetic alert-health probe failed:", err);
     }
   });
-});
+}, { name: "alert-health-probe" });
 
 // ─── Alert rollup — runs every 5 min (Phase C anomaly detector) ────────────
 // Folds each recently-touched SystemAlert's delta occurrences into the current
@@ -3555,7 +4246,7 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
       });
     }
   });
-});
+}, { name: "alert-rollup" });
 
 // ─── Anomaly check — runs every 10 min (Phase C anomaly detector) ──────────
 // Reads AlertRollup history, computes per-source baselines (same-hour median
@@ -3586,7 +4277,11 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
       });
     }
   });
-});
+}, { name: "anomaly-check" });
+
+// ⛔ swello-intent-recovery, swello-drive-pending-retry and swello-status-sync — UNREGISTERED 2026-10-21. Owner: "turn off boosted posting across
+// the board for everyone, swello is disconinuiign services". Its CRON_REGISTRY
+// key is gone too, so the operational probe does not page on the missing gap.
 
 // ─── Refresh crons — TWO INDEPENDENT LANES ──────────────────────────────────
 //
@@ -3613,12 +4308,12 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
 if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
   // Lane 1 — enqueue-only, seconds. Lock + heartbeat live inside the tick.
   void runInspirationRotationTick();
-});
+}, { name: "inspiration-rotation" });
 
 if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
   // Lane 2 — the heavy all-user view sync, deadline-bounded inside the tick.
   void runAutoRefreshViewsTick();
-});
+}, { name: "auto-refresh-views" });
 
 // ─── Apify metrics refresh — REMOVED ────────────────────────────────────────
 // The Facebook ("facebook-metrics-refresh", "0 */6 * * *") and Instagram/TikTok
@@ -3629,6 +4324,10 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 // works. The IG/TikTok job never ran in production (it was OFF by default
 // behind APIFY_SOCIAL_METRICS_ENABLED). The Facebook job DID run, so Facebook
 // view metrics now come from the Post for Me feed sync ALONE.
+
+// ⛔ partner-analytics-refresh and boosted-{youtube,instagram,tiktok,facebook}-refresh — UNREGISTERED 2026-10-21. Owner: "turn off boosted posting across
+// the board for everyone, swello is disconinuiign services". Its CRON_REGISTRY
+// key is gone too, so the operational probe does not page on the missing gap.
 
 // ─── Popular-creator metric refresh — daily at 06:00 UTC (post-mortem #4) ───
 // Tiered, capped refresh of PublicCreatorVideo view/like/comment counts.
@@ -3675,7 +4374,7 @@ if (roles.has("enrich")) cron.schedule("0 6 * * *", () => {
       });
     }
   });
-});
+}, { name: "popular-creator-metric-refresh" });
 
 // ─── Drive watch worker — polls Google Drive folders for new videos ─────────
 
@@ -3782,7 +4481,11 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
           select: {
             id: true,
             email: true,
-            ...EFFECTIVE_PLAN_SELECT,
+            plan: true,
+            creatorTrialAcceptedAt: true, creatorTrialCompletedAt: true,
+            trialEndsAt: true,
+            stripeSubscriptionId: true,
+            trialDecisionMade: true,
           },
         },
       },
@@ -3868,7 +4571,7 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
     }
   },
   ),
-  { connection: getRedisConnection(), concurrency: 1, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
+  { connection: getRedisConnection(), prefix: getQueuePrefix(), concurrency: 1, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 ) : null;
 
 if (driveWatchWorker) attachWorkerEventAlerts(driveWatchWorker, ALERT_SOURCES.DRIVE_WATCH);
@@ -3888,20 +4591,11 @@ const postReminderWorker = roles.has("publish") ? new Worker<PostReminderJobData
       const post = await prisma.scheduledPost.findUnique({
         where: { id: scheduledPostId },
         select: {
-          id: true,
-          userId: true,
-          status: true,
+          ...warmupReminderSelect,
           user: {
             select: { email: true, name: true, emailOnPostReminder: true },
           },
           campaign: { select: { name: true } },
-          targets: {
-            select: {
-              connectedAccount: {
-                select: { platform: true, username: true },
-              },
-            },
-          },
         },
       });
 
@@ -3914,23 +4608,7 @@ const postReminderWorker = roles.has("publish") ? new Worker<PostReminderJobData
       // PFM/API-only — `isWarmupEligibleAccount` rejects them too — so asking
       // a user to "warm up" an FB Page is noise (Bugbot). A post targeting
       // ONLY Facebook sends no reminder at all.
-      const seen = new Set<string>();
-      const accounts = post.targets
-        .map((t) => t.connectedAccount)
-        .filter(
-          (
-            a,
-          ): a is {
-            platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
-            username: string;
-          } => a != null && a.platform !== "FACEBOOK",
-        )
-        .filter((a) => {
-          const key = `${a.platform}:${a.username}`;
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
+      const accounts = warmupReminderAccounts(post);
       if (accounts.length === 0) return;
 
       // In-app Notification Center entry — fires whenever a warm-up reminder is
@@ -3959,7 +4637,7 @@ const postReminderWorker = roles.has("publish") ? new Worker<PostReminderJobData
       }
     },
   ),
-  { connection: getRedisConnection(), concurrency: 5 },
+  { connection: getRedisConnection(), prefix: getQueuePrefix(), concurrency: 5 },
 ) : null;
 
 if (postReminderWorker) attachWorkerEventAlerts(postReminderWorker, ALERT_SOURCES.POST_REMINDER);
@@ -3981,12 +4659,24 @@ type DriveWatchFolderWithRelations = Awaited<
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     trialDecisionMade: boolean;
-    // The trial post budget — without it a SPENT trial resolves back to MAX and
-    // the poller keeps importing forever (owner ruling, 2026-08-15).
-    creatorTrialGrantedAt: Date | null;
-    scheduledPosts: { createdAt: Date }[];
   };
 };
+
+/**
+ * ⛳ THE FOLDER'S EFFECTIVE RAIL — DERIVED ONCE, HERE.
+ *
+ * `stampPremiumRail(campaignBoosted, folder.premiumRail)` is the campaign-gates
+ * / folder-chooses rule (lib/plan/publish-routing.ts). It was already computed
+ * inline on the new-row ingest path; it is now ALSO what decides the schedule
+ * buffer and what a slot fill stamps, so it gets one name instead of three
+ * copies that can disagree about which rail this folder is on.
+ */
+function driveFolderRail(folder: DriveWatchFolderWithRelations): boolean {
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). Every Drive folder is on
+  // the normal rail, whatever its campaign or its saved `premiumRail` says.
+  void folder;
+  return false;
+}
 
 function resolveDriveNextScheduleTime(args: {
   folder: DriveWatchFolderWithRelations;
@@ -3994,6 +4684,8 @@ function resolveDriveNextScheduleTime(args: {
   scheduledTodayCount: number;
   occupiedSlotKeys: ReadonlySet<number>;
   now: Date;
+  /** Held for approval: a Boosted post then needs the 4-hour held floor. */
+  held?: boolean;
 }): Date | null {
   return getNextScheduleTime(
     args.folder.customTimes,
@@ -4005,6 +4697,17 @@ function resolveDriveNextScheduleTime(args: {
     args.folder.timezone,
     args.now,
     args.occupiedSlotKeys,
+    {
+      // ⚠️ THE 3-HOUR BOOSTED FLOOR, REACHING DRIVE FOR THE FIRST TIME. A
+      // boosted auto-post is handed to a HUMAN through the handoff Sheet, so
+      // Drive's own 5-minute publish buffer produced imports nobody could
+      // service. The number lives in lib/scheduling/lead-time.ts and is not
+      // repeated here or in schedule-time.ts.
+      boosted: driveFolderRail(args.folder),
+      held: args.held,
+      windowStartHour: args.folder.postWindowStartHour,
+      windowEndHour: args.folder.postWindowEndHour,
+    },
   );
 }
 
@@ -4036,7 +4739,7 @@ async function processDriveWatchFolder(
   const label = `[drive-watch] [${driveWatchFolderLabel(folder)}]`;
 
   // #78 (drive-watch survives plan lapse): re-check the OWNER'S EFFECTIVE plan
-  // every tick. Creation gates the plan once (requireProUser in the route), but
+  // every tick. Creation gates the plan once (requireSoftwareFeatureUser in the route), but
   // nothing re-checked it here — so a folder provisioned during a trial kept
   // auto-importing FOREVER after the trial (or paid plan) lapsed to FREE. Fail
   // CLOSED: skip this tick and LOG a structured reason so ops can see why
@@ -4371,10 +5074,9 @@ async function processDriveWatchFolder(
       await uploadBuffer(storagePath, buffer, file.mimeType);
       console.log(`${label} Uploaded "${file.name}" to storage`);
 
-      // Create Video record (with driveFileId for dedup). The additive
-      // @@unique([userId, driveFileId]) makes two overlapping poll ticks
-      // race-safe: the loser's create throws P2002 = already imported →
-      // free THIS tick's duplicate upload and skip the file (Inc 8).
+      // Create the Video without claiming the Drive-file marker yet. Both
+      // scheduling paths assign driveFileId inside their atomic transaction,
+      // so a credit rollback cannot strand this delivery even if cleanup fails.
       const video = await prisma.video
         .create({
           data: {
@@ -4383,7 +5085,7 @@ async function processDriveWatchFolder(
             storagePath,
             sizeBytes: BigInt(file.size || "0"),
             mimeType: file.mimeType,
-            driveFileId: file.id,
+            driveFileId: null,
           },
         })
         .catch((err: unknown) => {
@@ -4428,13 +5130,42 @@ async function processDriveWatchFolder(
       // per-platform defaults from the folder config to each PostTarget.
       // Shared by BOTH the slot-fill path (planned row without its own
       // targets) and the new-row path below.
+      const folderRail = driveFolderRail(folder);
       const postToAccounts = await prisma.connectedAccount.findMany({
         // #SEC-1 (cross-tenant publish, belt-and-suspenders): owner-scoped so a
         // foreign connectedAccount id can never become a live PostTarget on
         // another org's social account. See the folderAccounts load above.
-        where: { id: { in: folder.postToAccountIds }, userId: folder.userId, disconnectedAt: null },
+        //
+        // ⛳ AND RAIL-SCOPED (2026-08-31). The drive-watch route now refuses to
+        // PERSIST a wrong-rail id, but this array long predates that guard and
+        // has no foreign key, so a legacy boosted folder can still hold the
+        // creator's own API accounts. Billing is `PREMIUM_POST_CREDITS *
+        // targetCount`, so admitting them here would charge the partner rate
+        // for destinations the partner cannot post to. `sameRailWhere` is the
+        // blessed SQL half of `hasApiRail` — the boosted rail is the token-LESS
+        // one, hence the negation.
+        where: {
+          id: { in: folder.postToAccountIds },
+          userId: folder.userId,
+          disconnectedAt: null,
+          ...sameRailWhere(!folderRail),
+        },
         select: { id: true, platform: true, username: true },
       });
+      if (
+        folder.postToAccountIds.length > 0 &&
+        postToAccounts.length === 0
+      ) {
+        // Loud, because it is the one shape this filter can produce that the
+        // creator did not ask for: every stored target is on the other rail.
+        // Nothing is charged (the charge follows targetCount), but nothing
+        // publishes either, so it must not pass silently.
+        console.warn(
+          `${label} folder ${folder.id} is on the ${folderRail ? "BOOSTED" : "NORMAL"} rail but none of its ` +
+            `${folder.postToAccountIds.length} stored posting account(s) are on that rail — no targets will be created. ` +
+            `Re-save the Drive settings for this UGC deal to pick accounts on the rail it now uses.`,
+        );
+      }
 
       // YouTube titles are capped at 100 chars by the Data API (and by the
       // normal POST /api/posts schema). The watch folder has no per-folder
@@ -4442,7 +5173,7 @@ async function processDriveWatchFolder(
       // the video's filename (without extension), truncated to 100 chars.
       const youtubeTitle = filenameWithoutExt.slice(0, 100);
       const targetSeeds = buildDriveTargetSeeds(
-        folder,
+        { ...folder, premiumRail: folderRail },
         postToAccounts,
         status,
         youtubeTitle,
@@ -4459,10 +5190,14 @@ async function processDriveWatchFolder(
       const filled = await fillPlannedSlot({
         folder,
         videoId: video.id,
+        driveFileId: file.id,
         storagePath,
         fileName: file.name,
-        needsApproval,
-        status,
+        // No `needsApproval` / `status`: a fill derives both from the row it
+        // claims, because that row may carry the creator's own hold. The
+        // folder-level pair above still governs the NEW-ROW path below.
+        // Caption comes from resolveDriveIngestCaption inside the fill
+        // (folder.captionMode + fileName), not a precomputed filename string.
         targetSeeds,
         now,
         lastScheduledAt,
@@ -4472,7 +5207,7 @@ async function processDriveWatchFolder(
       });
       if (filled) {
         console.log(
-          `${label} Filled planned slot ${filled.postId} with "${file.name}" → ${filled.scheduledAt.toISOString()} (${status})`,
+          `${label} Filled planned slot ${filled.postId} with "${file.name}" → ${filled.scheduledAt.toISOString()} (${filled.status})`,
         );
         // Batch bookkeeping for BOTH kept and moved fills (Bugbot, PR #338
         // round 3): interval-mode allocation chains off lastScheduledAt, so
@@ -4513,6 +5248,7 @@ async function processDriveWatchFolder(
         scheduledTodayCount,
         occupiedSlotKeys,
         now,
+        held: needsApproval,
       });
 
       if (!scheduleTime) {
@@ -4524,18 +5260,18 @@ async function processDriveWatchFolder(
       // the ScheduledPost first and relied on Video-cascade delete to clean it
       // up, which opened a crash window with a target-less shell (#42).
       if (targetSeeds.length === 0) {
-        // All accounts were skipped (missing platform settings). Clear the
-        // `driveFileId` dedup marker the poll reads at the top of this function
-        // so once the user configures the folder's YouTube/TikTok defaults, a
-        // later poll WILL re-pick the file and schedule it. Free the just-
-        // uploaded S3 object before deleting the DB row, or it would be
-        // orphaned forever (the storagePath is the only reference).
-        await deleteStorageObject(storagePath).catch((e) =>
-          console.warn(`${label} Failed to delete orphaned storage object ${storagePath}:`, e),
+        // No marker has been claimed yet, so a later poll can already retry.
+        // Reclaim the exact unreferenced DB row first, then its bytes.
+        const cleanup = await cleanupUncommittedDriveVideo(
+          { id: video.id, userId: folder.userId, storagePath },
+          deleteStorageObject,
         );
-        await prisma.video.delete({ where: { id: video.id } });
         console.warn(
-          `${label} No publishable targets for "${file.name}" — all accounts were skipped due to missing platform settings. Cleared the import marker so it will be retried once YouTube/TikTok defaults are configured in the Drive watch folder.`,
+          `${label} No publishable targets for "${file.name}" — all accounts were skipped due to missing platform settings. ` +
+            `No import marker was claimed, so it will retry after defaults are configured.` +
+            (cleanup.rowDeleted && !cleanup.storageDeleted
+              ? ` The uncommitted storage object ${storagePath} could not be deleted.`
+              : ""),
         );
         continue;
       }
@@ -4560,42 +5296,215 @@ async function processDriveWatchFolder(
       // here so the next poll can re-import cleanly. F13: explicit
       // maxWait/timeout so this never relies on Prisma's 2s default maxWait
       // under pool pressure.
+      // ⛔ The Swello posting-window slot move is gone with boosted posting
+      // (owner 2026-10-21); the folder's own schedule is the slot.
+      const slot = { at: scheduleTime };
       const post = await prisma
         .$transaction(
           async (tx) => {
-            const created = await tx.scheduledPost.create({
-              data: {
+            const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
+            const marker = await tx.video.updateMany({
+              where: {
+                id: video.id,
+                userId: folder.userId,
+                storagePath,
+                driveFileId: null,
+              },
+              data: { driveFileId: file.id },
+            });
+            if (marker.count !== 1) {
+              throw new Error(
+                `Drive import marker claim for video ${video.id} matched ${marker.count} row(s)`,
+              );
+            }
+            const lockedTargetSeeds = buildDriveTargetSeeds({ ...folder, premiumRail: driveFolderRail(folder) }, lockedAccounts, status, youtubeTitle, label);
+            // Shared scheduling layer (lib/scheduling/create.ts) — same tx,
+            // same payload, same returned row. lib/scheduling is Prisma-only,
+            // so this adds NO Next.js import to the worker's graph.
+            //
+            // CREDIT-CHARGED as of Ripple V2 (owner spec Q1/Q3). `tx` is the
+            // load-bearing field: the 1-credit POST debit is posted through
+            // `debitCreditsInTx` on THIS handle, so the charge and the row
+            // commit or roll back together and a refusal cannot leave an
+            // unbilled post behind. Without it `lib/scheduling/hooks.ts` fails
+            // CLOSED and this path throws for every PRO/MAX creator.
+            //
+            // `plan` is resolved through `lib/credits/effective-plan.ts` — the
+            // worker-safe mirror — because there is no session here and
+            // `lib/plan.ts` pulls next-auth. Reading it on `tx` puts the plan in
+            // the SAME snapshot as the row being charged for. Passing it
+            // explicitly also keeps the hook from re-querying inside the
+            // advisory-locked debit (this runs inside the $transaction below,
+            // maxWait 5s / timeout 10s — slow I/O in the hook blows that).
+            // ⛳ RESOLVED ONCE, USED TWICE — the row's stamp AND the charge
+            // descriptor below read this same pair. Threading them is what
+            // stops "handed to the partner" and "paid for the partner" from
+            // being two independent reads on this path (the exact defect
+            // lib/scheduling/hooks.ts's `isPremiumRailIntent` docblock
+            // records for the four re-resolve paths).
+            const driveCampaignBoosted =
+              folder.campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
+            // ⚠️ SPELLED OUT HERE ON PURPOSE, not routed through
+            // `driveFolderRail`. Two source sentinels
+            // (worker/__tests__/drive-fill-premium-rail.test.ts and
+            // lib/scheduling/__tests__/campaign-rail.test.ts) pin this literal
+            // pair, because the defect they guard was this site re-deriving the
+            // rail differently from the charge descriptor two lines below. Same
+            // rule as `driveFolderRail`, deliberately written where it is read.
+            const driveStampedPremiumRail = stampPremiumRail(
+              driveCampaignBoosted,
+              folder.premiumRail,
+            );
+            const created = await createScheduledPostRow(
+              {
+                origin: "DRIVE_WATCH_WORKER",
+                // The watch folder's owner — there is no session user here.
                 userId: folder.userId,
                 campaignId: folder.campaignId,
-                videoId: video.id,
-                description: autoCaption,
-                hashtags: folder.campaign.defaultHashtags,
-                scheduledAt: scheduleTime,
-                status,
-                // Explicit sortOrder so a Drive import never inherits the
-                // `@default(0)` "needs backfill" sentinel. sortOrder is the
-                // planner's PRIMARY key (`sortOrder DESC`), so a 0 row sorts
-                // below every row any other writer created at Date.now() scale
-                // — a freshly delivered video landed at the very bottom of its
-                // column, under work from months ago. Production 2026-08-02:
-                // 815 rows at the sentinel, 767 of them Drive-imported, 224 in
-                // the last 7 days. `+ fileIndex` keeps a multi-file poll's rows
-                // distinct instead of piling them on one value. Matches
-                // lib/posts/ensure-daily-rows.ts and app/api/posts/route.ts.
-                sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
+                hasVideo: true,
+                hasTargets: lockedTargetSeeds.length > 0,
+                willPublish: !needsApproval,
+                premiumRail: driveStampedPremiumRail,
+                campaignBoosted: driveCampaignBoosted,
+                tx,
+                plan: await loadEffectivePlan(folder.userId, tx),
               },
-            });
-            await tx.postTarget.createMany({
-              data: targetSeeds.map((seed) => ({
-                ...seed,
-                scheduledPostId: created.id,
-              })),
-            });
+              () =>
+                tx.scheduledPost.create({
+                  data: {
+                    userId: folder.userId,
+                    campaignId: folder.campaignId,
+                    videoId: video.id,
+                    description: autoCaption,
+                    hashtags: folder.campaign.defaultHashtags,
+                    scheduledAt: scheduleTime,
+                    status,
+                    // Explicit sortOrder so a Drive import never inherits the
+                    // `@default(0)` "needs backfill" sentinel. sortOrder is the
+                    // planner's PRIMARY key (`sortOrder DESC`), so a 0 row sorts
+                    // below every row any other writer created at Date.now()
+                    // scale — a freshly delivered video landed at the very
+                    // bottom of its column, under work from months ago.
+                    // Production 2026-08-02: 815 rows at the sentinel, 767 of
+                    // them Drive-imported, 224 in the last 7 days. `+ fileIndex`
+                    // keeps a multi-file poll's rows distinct instead of piling
+                    // them on one value. Matches lib/posts/ensure-daily-rows.ts
+                    // and app/api/posts/route.ts.
+                    //
+                    // MERGE NOTE (V2 <- main): git collided this with V2's
+                    // credit-charge descriptor above, because V2 wrapped this
+                    // create in `createScheduledPostRow(descriptor, createFn)`.
+                    // They are different objects. The descriptor carries the
+                    // charge metadata; the row data carries sortOrder. Taking
+                    // either side wholesale would have dropped the other —
+                    // silently unbilling the post, or re-stranding Drive
+                    // imports at the bottom of the planner.
+                    // ⛳ THE CAMPAIGN GATES, THE FOLDER CHOOSES (owner
+                    // 2026-08-29). This read `fulfilment === BOOSTED` alone
+                    // from 2026-08-15, which made the folder's own rail column
+                    // dead — the thing the owner had asked for on 2026-08-14
+                    // (*"For Google Drive I should be able to choose whether
+                    // post should be posted normally or boosted"*). It is live
+                    // again, and `WatchFolder.premiumRail` is ALREADY the
+                    // three-state column this needs: null = never chose =
+                    // follow the campaign, so every existing folder keeps
+                    // stamping exactly what it stamps today.
+                    premiumRail: driveStampedPremiumRail,
+                    targets: { create: lockedTargetSeeds },
+                    sortOrder: INITIAL_TOP_SORT_ORDER + fileIndex,
+                  },
+                }),
+            );
             return created;
           },
           { maxWait: 5_000, timeout: 10_000 },
         )
         .catch(async (err: unknown) => {
+          // ─── CREDIT REFUSAL (V2): AN EXPECTED OUTCOME, NOT A FAILURE ──────
+          //
+          // The creator is out of Hyper Credits (or the kill switch is engaged,
+          // or their account is frozen). `recordScheduledPostsCreated` threw
+          // INSIDE the transaction callback, so unlike every other rejection
+          // here this one PROVES a clean rollback: the callback never returned,
+          // so the commit was never attempted and the lost-commit-ack case
+          // below is impossible. No commit-witness read is needed.
+          //
+          // driveFileId was assigned inside this same transaction, so rollback
+          // inherently clears the marker. Cleanup is only space reclamation;
+          // even a DB/S3 cleanup failure cannot block a later top-up retry.
+          //
+          // WARN, not ERROR, and its own alert code path: this is a billing
+          // outcome the product intends (owner spec Q6, "block with an upsell"),
+          // and routing it into DRIVE_IMPORT_TX_FAILED would bury a real
+          // transaction bug under routine out-of-credit noise.
+          if (isScheduleCreditsRefusedError(err)) {
+            console.warn(
+                `${label} "${file.name}" NOT scheduled — creator ${folder.userId} has insufficient Hyper Credits ` +
+                `(needs ${err.requiredCredits}, has ${err.balanceCredits}, short ${err.shortfallCredits}; reason ${err.reason}). ` +
+                `Rolled back cleanly, including its import marker; this file will retry after a top-up.`,
+            );
+            const cleanup = await cleanupUncommittedDriveVideo(
+              { id: video.id, userId: folder.userId, storagePath },
+              deleteStorageObject,
+            );
+            if (!cleanup.rowDeleted) {
+              console.warn(
+                `${label} Could not delete uncommitted video ${video.id} after a credit refusal; ` +
+                  `its Drive marker rolled back, so a later poll can still retry safely.`,
+                cleanup.rowError,
+              );
+            } else if (!cleanup.storageDeleted) {
+              console.warn(
+                `${label} Deleted uncommitted video ${video.id}, but could not delete storage object ${storagePath}:`,
+                cleanup.storageError,
+              );
+            }
+            await recordAlert({
+              severity: "WARN",
+              source: ALERT_SOURCES.DRIVE_WATCH,
+              code: ALERT_CODES.DRIVE_IMPORT_TX_FAILED,
+              message:
+                `Drive watch import for "${file.name}" (folder ${folder.id}) was BLOCKED by Hyper Credits: ` +
+                `${err.reason} — ${err.requiredCredits} credit(s) required, ${err.balanceCredits} available. ` +
+                `Nothing was scheduled and nothing was charged; the import marker rolled back with the ` +
+                `transaction, so the file re-imports automatically once the creator has credits.`,
+              error: err,
+              entityType: "video",
+              entityId: video.id,
+              context: {
+                fileName: file.name,
+                folderId: folder.id,
+                campaignId: folder.campaignId,
+                creatorUserId: folder.userId,
+                outcome: "credits-refused",
+                reason: err.reason,
+                requiredCredits: err.requiredCredits,
+                balanceCredits: err.balanceCredits,
+                shortfallCredits: err.shortfallCredits,
+              },
+            });
+            return null;
+          }
+
+          // The marker claim precedes post creation/debit. A P2002 therefore
+          // means another poll already owns this same (user, Drive file), and
+          // this callback rolled back without scheduling or charging.
+          if (isDriveFileDedupeViolation(err)) {
+            const cleanup = await cleanupUncommittedDriveVideo(
+              { id: video.id, userId: folder.userId, storagePath },
+              deleteStorageObject,
+            );
+            console.warn(
+              `${label} "${file.name}" was claimed by a concurrent poll; this tick scheduled and charged nothing.` +
+                (cleanup.rowDeleted && cleanup.storageDeleted
+                  ? " Its duplicate upload was cleaned up."
+                  : cleanup.rowDeleted
+                    ? " Its duplicate Video was removed, but the storage object could not be deleted."
+                    : " Its unmarked Video and media were preserved."),
+            );
+            return null;
+          }
+
           // F17 (2026-07-30 cross-review, codex GPT-5.6): CONFIRM BEFORE
           // COMPENSATING. A rejected `$transaction` does NOT prove the
           // transaction rolled back. Postgres can COMMIT and then lose the
@@ -4665,17 +5574,9 @@ async function processDriveWatchFolder(
           );
 
           if (!unverified) {
-            await deleteStorageObject(storagePath).catch((e) =>
-              console.warn(
-                `${label} Failed to delete storage object ${storagePath} during tx-failure cleanup:`,
-                e,
-              ),
-            );
-            await prisma.video.delete({ where: { id: video.id } }).catch((e) =>
-              console.warn(
-                `${label} Failed to delete video ${video.id} during tx-failure cleanup:`,
-                e,
-              ),
+            await cleanupUncommittedDriveVideo(
+              { id: video.id, userId: folder.userId, storagePath },
+              deleteStorageObject,
             );
           }
 
@@ -4684,8 +5585,8 @@ async function processDriveWatchFolder(
             source: ALERT_SOURCES.DRIVE_WATCH,
             code: ALERT_CODES.DRIVE_IMPORT_TX_FAILED,
             message: unverified
-              ? `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) and the follow-up read that would confirm whether it committed ALSO failed — the pre-created video was deliberately left in place (its dedupe marker will block re-import until a human clears it). Deleting it blind could have cascade-destroyed a committed post.`
-              : `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) after its Video was pre-created — confirmed nothing committed, so the stranded video was cleaned up and the next poll will re-import it instead of silently losing the delivery.`,
+              ? `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) and the follow-up read that would confirm whether it committed ALSO failed — the pre-created video was deliberately left in place. Its marker either committed with the post or rolled back, so the next poll safely dedupes or retries without deleting a possibly committed post.`
+              : `Drive import transaction FAILED for "${file.name}" (folder ${folder.id}) after its Video was pre-created — confirmed nothing committed. Its Drive marker rolled back, so the next poll can re-import even if cleanup failed.`,
             error: err,
             entityType: "video",
             entityId: video.id,
@@ -4706,7 +5607,7 @@ async function processDriveWatchFolder(
       }
 
       console.log(
-        `${label} Scheduled "${file.name}" → ${scheduleTime.toISOString()} (${status})`
+        `${label} Scheduled "${file.name}" → ${slot.at.toISOString()} (${status})`
       );
 
       // Approval hold vs direct publish enqueue — the SAME dispatch the
@@ -4715,7 +5616,7 @@ async function processDriveWatchFolder(
         post,
         folder,
         needsApproval,
-        scheduleTime,
+        scheduleTime: slot.at,
         label,
       });
 
@@ -4726,7 +5627,7 @@ async function processDriveWatchFolder(
 
       // Track for the next file in this batch.
       ({ lastScheduledAt, scheduledTodayCount } = trackDriveScheduledTime({
-        scheduleTime,
+        scheduleTime: slot.at,
         tz,
         todayStart,
         occupiedSlotKeys,
@@ -4770,7 +5671,8 @@ const driveSlotFillStore: SlotFillStore = {
         description: true,
         hashtags: true,
         scheduledAt: true,
-        targets: { select: { id: true } },
+        creatorRequireApproval: true,
+        targets: { select: { id: true, swelloUseAccountDefaults: true, igFacebookCrosspost: true, tiktokSoundUrl: true } },
       },
       take: args.take,
       skip: args.skip,
@@ -4800,12 +5702,19 @@ const driveSlotFillStore: SlotFillStore = {
 async function fillPlannedSlot(args: {
   folder: DriveWatchFolderWithRelations;
   videoId: string;
+  /** Drive-file dedupe marker, assigned atomically with the filled row. */
+  driveFileId: string;
   /** Storage path of the just-uploaded video (freed if the fill rolls back). */
   storagePath: string;
   /** Raw Drive file name (with extension) — the matching key. */
   fileName: string;
-  needsApproval: boolean;
-  status: "PENDING_APPROVAL" | "SCHEDULED";
+  /**
+   * ⛳ NO `needsApproval` / `status` HERE, DELIBERATELY. Both used to be passed
+   * in from the folder-level answer the new-row path uses, and that is the bug
+   * this signature closes: the fill acts on a row the CREATOR made, which may
+   * carry its own `creatorRequireApproval`. Derived per row below, from the
+   * claimed candidate, so the two answers cannot drift.
+   */
   targetSeeds: DriveTargetSeed[];
   now: Date;
   lastScheduledAt: Date;
@@ -4817,17 +5726,82 @@ async function fillPlannedSlot(args: {
   scheduledAt: Date;
   moved: boolean;
   previousScheduledAt: Date;
+  /** The row's OWN resolved status — may differ from the folder-level one. */
+  status: "PENDING_APPROVAL" | "SCHEDULED";
 } | null> {
   const { folder, label } = args;
 
-  const claimed = await claimMatchingOpenSlot(driveSlotFillStore, {
-    campaignId: folder.campaignId,
-    userId: folder.userId,
-    videoId: args.videoId,
-    fileName: args.fileName,
-    now: args.now,
-  });
+  let claimed: SlotCandidate | null;
+  try {
+    claimed = await claimMatchingOpenSlot(
+      {
+        ...driveSlotFillStore,
+        // Attach the planned row and claim the per-user Drive marker in one
+        // transaction. A marker race rolls the row attachment back; a later
+        // fill failure keeps the durable marker until rollback releases both.
+        claimSlot: (claimArgs) =>
+          prisma.$transaction(async (tx) => {
+            const row = await tx.scheduledPost.updateMany(claimArgs);
+            if (row.count !== 1) return row;
+            const marker = await tx.video.updateMany({
+              where: {
+                id: args.videoId,
+                userId: folder.userId,
+                storagePath: args.storagePath,
+                driveFileId: null,
+              },
+              data: { driveFileId: args.driveFileId },
+            });
+            if (marker.count !== 1) {
+              throw new Error(
+                `Drive slot-fill marker claim for video ${args.videoId} matched ${marker.count} row(s)`,
+              );
+            }
+            return row;
+          }),
+      },
+      {
+        campaignId: folder.campaignId,
+        userId: folder.userId,
+        videoId: args.videoId,
+        fileName: args.fileName,
+        now: args.now,
+      },
+    );
+  } catch (err) {
+    // A unique marker race rolled back the slot attachment. Clean only this
+    // poll's still-unmarked Video; the winner's row/media are never targeted.
+    if (isDriveFileDedupeViolation(err)) {
+      await cleanupUncommittedDriveVideo(
+        { id: args.videoId, userId: folder.userId, storagePath: args.storagePath },
+        deleteStorageObject,
+      );
+    }
+    throw err;
+  }
   if (!claimed) return null;
+
+  // ⛳ THE APPROVAL ANSWER FOR *THIS ROW*, not for the folder.
+  //
+  // The poller's folder-level `postNeedsApproval(folder.campaign)` omits the
+  // post, so the gate's creator branch reads `undefined === true` → false. That
+  // is correct for the NEW-ROW path — an unattended import has no per-post user
+  // intent, and lib/approval/gate.ts says so — and wrong here, because a FILL
+  // targets a row the creator built in the planner. `POST /api/posts/draft` and
+  // `POST /api/posts/batch-plan` both stamp `creatorRequireApproval` on exactly
+  // those videoless rows — NEW_POST_REQUIRE_APPROVAL (false since owner
+  // 2026-10-22) unless the creator opts in — and the slide-out renders its
+  // toggle from that column. When the creator turned it ON, they were shown
+  // "this waits for me" while the fill published it anyway.
+  //
+  // The BRAND branch is untouched: it wins on any brand-sponsored campaign and
+  // never consults the creator flag, and a campaign with any `brandId` refuses
+  // the creator branch outright. So this can only ever ADD a hold on a
+  // creator-owned campaign — the one place the creator's own flag is the rule.
+  const needsApproval = postNeedsApproval(folder.campaign, claimed);
+  const rowStatus: "PENDING_APPROVAL" | "SCHEDULED" = needsApproval
+    ? "PENDING_APPROVAL"
+    : "SCHEDULED";
 
   const hasOwnTargets = claimed.targets.length > 0;
 
@@ -4844,11 +5818,29 @@ async function fillPlannedSlot(args: {
       // Release the claim untouched so the new-row path runs and its existing
       // empty-targets cleanup deletes the Video (clearing the dedup marker for
       // a retry once the folder's platform defaults are configured).
-      const released = await prisma.scheduledPost.updateMany({
-        where: { id: claimed.id, videoId: args.videoId },
-        data: { videoId: null, filledFromDriveAt: null },
+      const released = await prisma.$transaction(async (tx) => {
+        const row = await tx.scheduledPost.updateMany({
+          where: { id: claimed.id, videoId: args.videoId },
+          data: { videoId: null, filledFromDriveAt: null },
+        });
+        if (row.count !== 1) return false;
+        const marker = await tx.video.updateMany({
+          where: {
+            id: args.videoId,
+            userId: folder.userId,
+            storagePath: args.storagePath,
+            driveFileId: args.driveFileId,
+          },
+          data: { driveFileId: null },
+        });
+        if (marker.count !== 1) {
+          throw new Error(
+            `empty-target marker release for video ${args.videoId} matched ${marker.count} row(s)`,
+          );
+        }
+        return true;
       });
-      if (released.count !== 1) {
+      if (!released) {
         // The row no longer holds our video (external mutation mid-flight) —
         // the video's linkage is unknown, so the new-row fallback must NOT
         // run: its empty-target cleanup deletes the Video, and the
@@ -4857,7 +5849,7 @@ async function fillPlannedSlot(args: {
         // no-ops on the same count-0 guard and the per-file catch skips the
         // file, leaving the import marker for the next sweep to re-evaluate.
         throw new Error(
-          `release of planned row ${claimed.id} matched ${released.count} row(s) — skipping the new-row fallback to protect the video linkage`,
+          `release of planned row ${claimed.id} matched no row — skipping the new-row fallback to protect the video linkage`,
         );
       }
       return null;
@@ -4867,13 +5859,16 @@ async function fillPlannedSlot(args: {
     // (inside the grace window) moves to the Drive scheduler's next slot.
     let scheduledAt = claimed.scheduledAt;
     let moved = false;
-    if (resolveFillSchedule(claimed.scheduledAt, args.now) === "move") {
+    // A Boosted row under its floor moves too (3 hours, or 4 when held, so
+    // the approval window is still open; nobody is there to read a refusal).
+    if (resolveFillSchedule(claimed.scheduledAt, args.now, { boosted: driveFolderRail(folder), held: needsApproval }) === "move") {
       const next = resolveDriveNextScheduleTime({
         folder,
         lastScheduledAt: args.lastScheduledAt,
         scheduledTodayCount: args.scheduledTodayCount,
         occupiedSlotKeys: args.occupiedSlotKeys,
         now: args.now,
+        held: needsApproval,
       });
       if (next) {
         scheduledAt = next;
@@ -4900,8 +5895,20 @@ async function fillPlannedSlot(args: {
     // outer try/catch's rollbackDriveSlotFill — this addition is ONLY about
     // not relying on Prisma's 2s default maxWait under pool pressure).
     const updated = await prisma.$transaction(async (tx) => {
+      const lockedAccounts = await lockDriveImportSettingsInTx(tx, folder);
+      const lockedTargetSeeds = buildDriveTargetSeeds({ ...folder, premiumRail: driveFolderRail(folder) }, lockedAccounts, rowStatus, args.fileName.replace(/\.[^/.]+$/, "").slice(0, 100), label);
+      await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${claimed.id} FOR UPDATE`;
+      const currentTargets = await tx.postTarget.findMany({ where: { scheduledPostId: claimed.id }, include: { connectedAccount: true } });
+      if (currentTargets.length !== claimed.targets.length || currentTargets.some(target =>
+        !claimed.targets.some(prior => prior.id === target.id && prior.swelloUseAccountDefaults === target.swelloUseAccountDefaults && prior.igFacebookCrosspost === target.igFacebookCrosspost && (prior.tiktokSoundUrl ?? null) === (target.tiktokSoundUrl ?? null)) || target.connectedAccount.userId !== folder.userId ||
+        (hasExplicitSwelloIntent(target) && target.connectedAccount.campaignId !== folder.campaignId) ||
+        (hasExplicitSwelloIntent(target) && !driveFolderRail(folder)) ||
+        (folder.swelloUseAccountDefaults === true && target.connectedAccount.platform === "TIKTOK" && (target.swelloUseAccountDefaults !== true || (target.tiktokSoundUrl ?? null) !== (folder.tiktokSoundUrl ?? null))) ||
+        (typeof folder.igFacebookCrosspost === "boolean" && target.connectedAccount.platform === "INSTAGRAM" && target.igFacebookCrosspost !== folder.igFacebookCrosspost))) {
+        throw new DriveSwelloSettingsRefusal("Planned targets changed or carry different Swello consent. Review the planned post before filling it from Drive.");
+      }
       const rowWrite = await tx.scheduledPost.updateMany({
-        where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED" },
+        where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED", publishTransport: null },
         data: {
           // Same helper as new-row ingest. Custom mode overwrites the
           // planned caption; filename mode keeps a non-blank planned caption.
@@ -4916,7 +5923,28 @@ async function fillPlannedSlot(args: {
             claimed.hashtags,
             folder.campaign.defaultHashtags,
           ),
-          status: args.status,
+          status: rowStatus,
+          // ⛳ A FILL STAMPS THE FOLDER'S RAIL — CORRECTED 2026-08-31.
+          //
+          // The row's OWN `premiumRail` is still not read, for the reason this
+          // comment has always given: `ScheduledPost.premiumRail` is a
+          // NON-nullable `@default(false)` column, so on a videoless planner
+          // shell "the creator chose the API rail" and "no shell writer ever
+          // set this" are the SAME VALUE. There is no three-state to honour.
+          //
+          // What changed is the OTHER side. This used to read `fulfilment`
+          // alone, which was right only while `WatchFolder.premiumRail` was
+          // dead. Now that the folder's toggle is live, `fulfilment` alone
+          // would stamp BOOSTED on a fill whose PostTargets were built from a
+          // folder the creator switched to NORMAL — partner-rate billing
+          // against the creator's own API accounts, which is the exact defect
+          // the rail guard in the drive-watch route exists to prevent. The
+          // targets and the rail must come from ONE answer, so both come from
+          // `driveFolderRail`.
+          //
+          // Freeze and delete-refund also key off this column, so a wrong
+          // value here skips or mis-fires both.
+          premiumRail: driveFolderRail(folder),
           ...(moved ? { scheduledAt } : {}),
         },
       });
@@ -4939,23 +5967,30 @@ async function fillPlannedSlot(args: {
         // the publish worker's per-target claim sees a consistent state.
         await tx.postTarget.updateMany({
           where: { scheduledPostId: claimed.id },
-          data: { status: args.status },
+          data: { status: rowStatus },
         });
       } else {
+        // The seeds were built ONCE for this folder, carrying the folder-level
+        // status. Override it with this row's own — a held row whose targets
+        // said SCHEDULED would be claimed by the publish worker's per-target
+        // sweep and go out while the post itself was still waiting.
         await tx.postTarget.createMany({
-          data: args.targetSeeds.map((seed) => ({
+          data: lockedTargetSeeds.map((seed) => ({
             ...seed,
+            status: rowStatus,
             scheduledPostId: claimed.id,
           })),
         });
       }
+      // ⛔ No Drive row is ever reserved for Swello (SWELLO_PENDING) again:
+      // boosted posting has ended (owner 2026-10-21).
       return row;
     }, { maxWait: 5_000, timeout: 10_000 });
 
     await dispatchDriveImportedPost({
       post: updated,
       folder,
-      needsApproval: args.needsApproval,
+      needsApproval,
       scheduleTime: scheduledAt,
       label,
     });
@@ -4975,6 +6010,7 @@ async function fillPlannedSlot(args: {
       scheduledAt,
       moved,
       previousScheduledAt: claimed.scheduledAt,
+      status: rowStatus,
     };
   } catch (err) {
     console.error(
@@ -4984,6 +6020,8 @@ async function fillPlannedSlot(args: {
     await rollbackDriveSlotFill({
       claimed,
       videoId: args.videoId,
+      userId: folder.userId,
+      driveFileId: args.driveFileId,
       storagePath: args.storagePath,
       hasOwnTargets,
       label,
@@ -5006,12 +6044,9 @@ async function fillPlannedSlot(args: {
  *      own targets return to SCHEDULED (the only status an open planned row's
  *      targets can hold — user writes are restricted to SCHEDULED, and the
  *      fill is what moved them).
- *   3. Clear the import marker so the next 2-min sweep retries the file:
- *      free the just-uploaded storage object, then delete the Video row
- *      (which carries the driveFileId dedup marker). This runs ONLY after the
- *      row release succeeded — Video deletion cascades onto ScheduledPost
- *      rows that still reference it, so deleting first could destroy the
- *      planner row.
+ *   3. Clear the marker in the SAME transaction as the row/target restore.
+ *      Only after that commits, lock and freshly recheck the exact unmarked,
+ *      unreferenced Video before deleting its row, then delete its bytes.
  *
  * Never throws: a rollback failure is logged loudly (the row/file then need
  * manual attention) but must not mask the original error or kill the sweep.
@@ -5019,41 +6054,69 @@ async function fillPlannedSlot(args: {
 async function rollbackDriveSlotFill(args: {
   claimed: SlotCandidate;
   videoId: string;
+  userId: string;
+  driveFileId: string;
   storagePath: string;
   hasOwnTargets: boolean;
   label: string;
 }): Promise<void> {
   const { claimed, label } = args;
   try {
-    const released = await prisma.scheduledPost.updateMany(
-      rollbackSlotClaimArgs({ slot: claimed, videoId: args.videoId }),
-    );
-    if (released.count !== 1) {
+    const released = await prisma.$transaction(async (tx) => {
+      const row = await tx.scheduledPost.updateMany(
+        rollbackSlotClaimArgs({ slot: claimed, videoId: args.videoId }),
+      );
+      if (row.count !== 1) return false;
+
+      if (args.hasOwnTargets) {
+        await tx.postTarget.updateMany({
+          where: { scheduledPostId: claimed.id },
+          data: { status: "SCHEDULED" },
+        });
+      } else {
+        await tx.postTarget.deleteMany({
+          where: { scheduledPostId: claimed.id },
+        });
+      }
+
+      const marker = await tx.video.updateMany({
+        where: {
+          id: args.videoId,
+          userId: args.userId,
+          storagePath: args.storagePath,
+          driveFileId: args.driveFileId,
+        },
+        data: { driveFileId: null },
+      });
+      if (marker.count !== 1) {
+        throw new Error(
+          `slot-fill marker release for video ${args.videoId} matched ${marker.count} row(s)`,
+        );
+      }
+      return true;
+    });
+    if (!released) {
       console.error(
         `${label} Slot-fill rollback for planned row ${claimed.id} matched no row — it no longer holds video ${args.videoId} (concurrent mutation). Leaving the row, targets and import marker untouched.`,
       );
       return;
     }
 
-    if (args.hasOwnTargets) {
-      await prisma.postTarget.updateMany({
-        where: { scheduledPostId: claimed.id },
-        data: { status: "SCHEDULED" },
-      });
-    } else {
-      await prisma.postTarget.deleteMany({
-        where: { scheduledPostId: claimed.id },
-      });
-    }
-
-    // Marker clear AFTER the row release (cascade safety — see doc above).
-    await deleteStorageObject(args.storagePath).catch((e) =>
-      console.warn(
-        `${label} Rollback could not delete storage object ${args.storagePath} (continuing):`,
-        e,
-      ),
+    // Row release and marker clear committed together. Delete the exact
+    // unmarked DB row first, and only then its bytes.
+    const cleanup = await cleanupUncommittedDriveVideo(
+      { id: args.videoId, userId: args.userId, storagePath: args.storagePath },
+      deleteStorageObject,
     );
-    await prisma.video.delete({ where: { id: args.videoId } });
+    if (!cleanup.rowDeleted) {
+      throw cleanup.rowError ?? new Error("uncommitted Video cleanup lost its exact CAS");
+    }
+    if (!cleanup.storageDeleted) {
+      console.warn(
+        `${label} Rollback removed video ${args.videoId}, but could not delete storage object ${args.storagePath}:`,
+        cleanup.storageError,
+      );
+    }
 
     console.warn(
       `${label} ROLLED BACK slot fill on planned row ${claimed.id}: row is claimable again and the Drive file's import marker was cleared — it will be retried next sweep.`,
@@ -5082,6 +6145,12 @@ async function dispatchDriveImportedPost(args: {
     scheduledAt: Date;
     videoId: string | null;
     status: string;
+    /**
+     * ⛳ THE ROW'S OWN RAIL OPT-IN — read, never assumed. Declared here (and
+     * not made optional) so BOTH ingest call sites are forced to hand over the
+     * real column instead of silently omitting it. See the intent below.
+     */
+    premiumRail: boolean;
   };
   folder: DriveWatchFolderWithRelations;
   needsApproval: boolean;
@@ -5111,22 +6180,82 @@ async function dispatchDriveImportedPost(args: {
       });
     }
   } else {
-    // Enqueue the publish job directly.
-    const jobId = `post-${post.id}-${Date.now()}`;
-    await prisma.scheduledPost.update({
-      where: { id: post.id },
-      data: { publishJobId: jobId },
+    // Shared scheduling layer (lib/scheduling/enqueue.ts) — the same
+    // mint/persist/enqueue/remind sequence the two Vercel-side scheduling
+    // paths now use. Parity with the manual / planner / drive-batch paths:
+    // the ~5-min-before warm-up reminder is queued inside the helper so Drive
+    // auto-scheduled posts get the same nudge instead of silently skipping it.
+    const outcome = await enqueueScheduledPublish({
+      postId: post.id,
+      scheduledAt: scheduleTime,
+      intent: {
+        origin: "DRIVE_WATCH_WORKER",
+        userId: post.userId,
+        campaignId: folder.campaignId,
+        hasVideo: post.videoId != null,
+        // This dispatch only ever runs for a row that already has publishable
+        // targets — both callers (new-row create and slot fill) seed them
+        // first and bail out when `targetSeeds` is empty.
+        hasTargets: true,
+        willPublish: true,
+        // ⛳ ONE DECISION FOR THIS DISPATCH, resolved here and threaded.
+        //
+        // `enqueueScheduledPublish` fans this one intent out to THREE consumers
+        // that each used to read the plan for themselves: the promotion charge
+        // (`recordScheduledPostPublishable`), the destination choice
+        // (`resolvePublishDestination`) and the compensating refund
+        // (`refundUnplaceableScheduledPost`). With stable inputs they agree —
+        // which is why this never went red — but a plan or trial transition
+        // landing between them splits the debit from the rail, and every split
+        // is a money bug: a premium debit whose post goes out on the free API
+        // queue with no refund, or a partner post nobody billed.
+        //
+        // `loadEffectivePlan` is the WORKER-SAFE mirror of `effectivePlan`
+        // (lib/credits/effective-plan.ts) — this process has no session and the
+        // scheduling layer may not import `lib/plan.ts`. `null` (no User row)
+        // is the same sentinel the consumers already use, so it falls through
+        // to their own fail-CLOSED read rather than skipping a charge.
+        //
+        // Net effect is FEWER queries than before, not more: one read here in
+        // place of one per consumer.
+        plan: await loadEffectivePlan(post.userId),
+        // ⛳ THE ROW'S PREMIUM (PARTNER / BOOSTED) RAIL OPT-IN.
+        //
+        // This dispatch serves TWO ingest paths and they differ here, which is
+        // exactly why the column is READ rather than assumed:
+        //
+        //   · NEW ROW — the worker just created it, so it carries the `false`
+        //     default (`PREMIUM_RAIL_OPT_IN_DEFAULT`). Threading it is a no-op
+        //     and this path stays free, as `lib/plan/publish-routing.ts` says
+        //     every non-composer client must.
+        //   · SLOT FILL — the row is the CREATOR's, made in the planner before
+        //     any video existed. `POST /api/posts/batch-plan` writes
+        //     `premiumRail: true` on exactly that shape (videoless, SCHEDULED),
+        //     which is the shape `openSlotQueryArgs` selects as a fill
+        //     candidate. Omitting the field made `resolvePublishRouting` return
+        //     AUTO_PUBLISH on its first line, so a BOOSTED campaign's post —
+        //     whose accounts are partner-operated and hand-run on real devices
+        //     precisely so they do not look automated — was enqueued onto the
+        //     API rail and published by us, unbilled.
+        //
+        // The rail is still DECIDED in one place (`resolvePublishDestination`);
+        // this only stops feeding it a fact the row already knows. The campaign
+        // gate is re-read there from `campaignId`, and the charge consumes the
+        // same resolved destination, so the debit and the rail cannot disagree.
+        premiumRail: post.premiumRail,
+      },
+      // TOMBSTONE (2026-08-08): the `afterEnqueue` tail here scheduled the VA
+      // warmup reminders with the POST's own userId (there is no session on this
+      // path) and minted NO `VaWarmupTask` rows. Gone with the warmup product.
     });
-    const delayMs = Math.max(0, scheduleTime.getTime() - Date.now());
-    await postQueue.add(
-      "publish-post",
-      { scheduledPostId: post.id } satisfies PublishJobData,
-      { delay: delayMs, jobId }
-    );
-    // Parity with the manual / planner / drive-batch scheduling paths: queue
-    // the ~5-min-before warm-up reminder so Drive auto-scheduled posts get
-    // the same nudge instead of silently skipping it.
-    await enqueuePostReminder(post.id, scheduleTime);
+    logDrivePublishOutcome(outcome);
+    // ⛔ NO SECOND ENQUEUE HERE. Production's version of this branch minted its
+    // own jobId and called `postQueue.add` + `enqueuePostReminder` inline; the
+    // catch-up merge left that tail sitting under V2's
+    // `enqueueScheduledPublish` call, which already does the mint, the
+    // `publishJobId` persist, the queue add AND the reminder — so the row would
+    // have been enqueued twice, the second time with an undefined jobId the
+    // worker refuses. The shared layer owns this sequence.
   }
 }
 
@@ -5228,7 +6357,7 @@ if (roles.has("housekeeping")) cron.schedule("*/45 * * * *", () => {
       console.error("[drive-token-refresh] Cron error:", err);
     }
   });
-});
+}, { name: "drive-token-refresh" });
 
 // ─── Daily auto-refresh views ───────────────────────────────────────────────
 // REMOVED — this was a SECOND hourly cron delegating to the same combined
@@ -5246,3 +6375,219 @@ if (roles.has("housekeeping")) cron.schedule("*/45 * * * *", () => {
 
 writeWorkerStarted().catch(() => {});
 console.log("[worker] Started. Waiting for jobs...");
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ⬅️ RE-REGISTERED BY THE V2 CATCH-UP MERGE (2026-08-26)
+//
+// The merge took production's cron block, which dropped five V2 registrations.
+// For four of them the REGISTRATION IS THE FEATURE: without the tick, an
+// AVAILABLE edit request never times out and never refunds, a stale pool task
+// never nudges anyone, a Discord guild's dead invite is never noticed, and the
+// trending-drop sweep never runs. Handlers all still exist; only the wiring was
+// lost.
+//
+// ⛔ ONE IS NOT BACK: `runFacebookMetricsRefresh` ("0 */6 * * *", role
+// `enrich`). Its handler (worker/facebook-metrics-refresh.ts) depends on
+// `lib/apify/*`, which the merge deleted wholesale — restoring it is an Apify
+// subsystem decision, not a merge repair. Flagged to the integrator.
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ─── editor POOL stale nudge (Inc 6b) ────────────────────────────────────────
+//
+// TOMBSTONE (2026-08-14): the sibling `editor-pool-mint` cron and
+// `mintPoolTasksForOpenUltraRows` were deleted with the Ripple-operated
+// managed-creator program. That sweep required `ultraScriptDroppedAt != null`,
+// which only the deleted `ultra-script-drop` cron ever set, so it was a
+// permanent no-op once that cron went. The per-creator RAW-arrival sibling
+// `mintOpenUltraRowsForCreator` is deliberately LEFT in lib/editor/pool-mint.ts:
+// it is wired into the shared Drive tick via lib/editor/raw-footage-signal.ts,
+// and unpicking that reaches into the live editing marketplace.
+//
+// stale: claimed >6h → editor reminder; unclaimed >2h → admin alert. A GLOBAL
+// system sweep riding EditTask indexes; runs every 5 minutes.
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("editor-pool-stale-sweep", 5 * 60 * 1000, async () => {
+    const summary = await sweepStalePoolTasks();
+    if (summary.nudged > 0 || summary.unclaimedStale > 0) {
+      console.log(
+        `[cron] editor-pool-stale-sweep: ${summary.nudged} nudged, ${summary.unclaimedStale} unclaimed>2h`,
+      );
+    }
+  });
+}, { name: "editor-pool-stale-sweep" });
+
+// ─── EDITING MARKETPLACE: the Q14 timeout sweep (V2) ─────────────────────────
+//
+// Owner spec Q14 ("auto-refund on timeout, both cases"), two timers in one pass:
+//   - AVAILABLE past its claim deadline (24h)     → cancel + refund 4 credits;
+//   - CLAIMED  past its delivery deadline (72h)   → RETURN TO THE POOL first, and
+//     only a request that has already had that second chance is cancelled+refunded.
+//
+// ⚠️ THIS SWEEP MOVES MONEY (refunds), so its safety properties matter:
+//   - every transition is a compare-and-set, so two overlapping ticks cannot both
+//     act on one row (proven by a concurrent-sweep test, not assumed);
+//   - refunds go through lib/credits' `refundCredits`, whose per-reference LEDGER
+//     BOUND makes a double refund impossible even if a retry re-derives a
+//     different idempotency key;
+//   - each row fail-softs, so one poisoned row cannot stall the sweep.
+//
+// Prisma-only lib logic (lib/editor/request-sweep.ts imports no next/*), so it is
+// safe in this process. 5-minute cadence: the windows are hours long, so tick
+// granularity is irrelevant and a cheap indexed scan is all this costs.
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("edit-request-timeout-sweep", 5 * 60 * 1000, async () => {
+    const sweepStart = Date.now();
+    const summary = await sweepEditRequestTimeouts();
+    // ⛳ A HEARTBEAT, BECAUSE SILENCE IS THIS CRON'S NORMAL OUTPUT (QA G8).
+    // On a healthy platform almost every tick refunds nothing and logs
+    // nothing, which is exactly what a housekeeping replica that never booted
+    // also looks like. `safeWithCronLock` alerts a REJECTED tick — a tick that
+    // ran and lost the lock — and so says nothing at all about a role that
+    // never started. This stamp is the only thing that distinguishes the two,
+    // and it is written BEFORE the alert below so a failing alert write cannot
+    // also cost the run its proof-of-life.
+    await heartbeat(
+      "edit-request-timeout-sweep",
+      summary.failed > 0 ? "error" : "ok",
+      `${summary.cancelledUnclaimed} unclaimed-cancelled, ${summary.returnedToPool} returned-to-pool, ` +
+        `${summary.cancelledAbandoned} abandoned-cancelled, ${summary.reclaimedRefunds} stranded-refunds-reclaimed, ` +
+        `${summary.refundedCredits} credits refunded, ${summary.failed} failed`,
+      Date.now() - sweepStart,
+    );
+    // ⛳ EVERY CREDIT THIS TICK GAVE BACK IS ACCOUNTED FOR — editing-assignment-16.
+    //
+    // `reclaimedRefunds` is the stranded-refund pass: rows whose CANCEL
+    // committed while their REFUND did not, given back on a later tick
+    // (lib/editor/request-sweep.ts). It was in the summary and in NEITHER the
+    // log gate nor the line, with two consequences an operator has to unpick by
+    // hand:
+    //   · a tick that ONLY reclaimed logged nothing at all, so the one event
+    //     that means "a cancel/refund split actually broke" was invisible;
+    //   · a tick that also cancelled printed `refundedCredits` INFLATED by the
+    //     reclaim, with no term to explain it — "1 unclaimed-cancelled, 8
+    //     credits refunded" for a 4-credit job reads as a double refund.
+    if (
+      summary.cancelledUnclaimed > 0 ||
+      summary.returnedToPool > 0 ||
+      summary.cancelledAbandoned > 0 ||
+      summary.reclaimedRefunds > 0 ||
+      summary.failed > 0
+    ) {
+      console.log(
+        `[cron] edit-request-timeout-sweep: ${summary.cancelledUnclaimed} unclaimed-cancelled, ` +
+          `${summary.returnedToPool} returned-to-pool, ${summary.cancelledAbandoned} abandoned-cancelled, ` +
+          `${summary.reclaimedRefunds} stranded-refunds-reclaimed, ` +
+          `${summary.refundedCredits} credits refunded, ${summary.failed} failed`,
+      );
+    }
+
+    // ⛳ A CRON THAT GIVES MONEY BACK MUST SAY SO WHEN IT GIVES NONE BACK.
+    // `sweepEditRequestTimeouts` fail-softs every row into `summary.failed` BY
+    // DESIGN (lib/editor/request-sweep.ts) — so that counter is the only signal
+    // a refund did not happen, and it reached a `console.log` and nothing else.
+    // A tick where EVERY refund throws produced no alert row, no heartbeat and
+    // nothing admin-visible: the creator is simply 4 credits short for an edit
+    // nobody claimed, and is told nothing. escrow-disburse has followed this
+    // rule since it shipped.
+    if (summary.failed > 0) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WORKER_PROCESS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message:
+          `Edit-request timeout sweep failed on ${summary.failed} request(s): those creators have ` +
+          `NOT had their edit credits refunded, and nothing tells them. The next 5-minute tick ` +
+          `retries them; a figure that does not fall needs a human.`,
+        context: { ...summary },
+      });
+    }
+
+    // ── ABANDONED INGREDIENT UPLOADS ────────────────────────────────────────
+    // Ingredients are PUT straight to S3 before the request that references them
+    // exists, so a creator who stages files and then walks away leaves bytes
+    // nothing points at. Rejected and creator-removed uploads are deleted
+    // synchronously; this is the third case — genuine abandonment — and without
+    // it we would silently pay to store it forever.
+    //
+    // Deliberately folded into THIS tick rather than given its own cron: it is
+    // edit-request housekeeping, it already holds the right lock, and a separate
+    // schedule would be a second thing to forget. It fail-softs on its own so a
+    // LIST/DELETE error can never stop the refund sweep above from having run.
+    try {
+      const orphans = await sweepOrphanEditRequestIngredients();
+      if (orphans.deleted > 0) {
+        console.log(
+          `[cron] edit-request-ingredient-sweep: ${orphans.deleted} abandoned ingredient(s) deleted ` +
+            `of ${orphans.scanned} scanned`,
+        );
+      }
+    } catch (err) {
+      console.error("[cron] edit-request-ingredient-sweep failed:", err);
+    }
+
+    // ── "IS AN EDITOR HANDING BACK TOO MANY JOBS?" ──────────────────────────
+    // Owner, 2026-08-15: "if theres an editor thats cancelling a lot of jobs I
+    // should get notified". Same reasoning as the ingredient sweep above for
+    // folding it into THIS tick rather than giving it its own cron: it is
+    // edit-request housekeeping, it already holds the right lock, and a separate
+    // schedule is a second thing to forget.
+    //
+    // ⚠️ IT IS NOT PER-RELEASE. One grouped index scan returns only editors
+    // already past the absolute floor (usually none), and the resolve pass is
+    // bounded by the number of OPEN incidents — so a quiet platform costs two
+    // indexed reads and zero writes, rather than the write-per-tick shape that
+    // once produced 100 writes for an answer of 0. `reconcileEditorReleaseAlerts`
+    // never throws, so this cannot stop the refund sweep above from having run.
+    const releaseAlerts = await reconcileEditorReleaseAlerts();
+    if (releaseAlerts.recorded > 0 || releaseAlerts.resolved > 0) {
+      console.log(
+        `[cron] editor-release-alerts: ${releaseAlerts.recorded} recorded, ` +
+          `${releaseAlerts.resolved} resolved, ${releaseAlerts.candidates} candidate(s) checked`,
+      );
+    }
+  });
+}, { name: "edit-request-timeout-sweep" });
+
+// ─── Discord guild health: every 6 hours ───────────────────────────────────
+// runDiscordHealthChecks used to have exactly one caller (an admin click).
+// A dead invite or missing category stayed silent until someone opened the
+// panel. This tick is the same pattern as discord-member-provision: one
+// housekeeping lock, one alert on a DEFINITIVE fail, quiet when clean.
+if (roles.has("housekeeping")) cron.schedule("15 */6 * * *", () => {
+  void safeWithCronLock("discord-health", 5 * 60 * 1000, async () => {
+    const summary = await runDiscordHealthSweep();
+    if (summary.failed > 0 || summary.stoppedReason) {
+      console.log(
+        `[cron] discord health: ${summary.failed} failed, ${summary.unknown} unknown, ` +
+          `${summary.passed} passed` +
+          (summary.stoppedReason ? `. stopped: ${summary.stoppedReason}` : ""),
+      );
+    }
+  });
+}, { name: "discord-health" });
+
+// 15:00 UTC daily — selects + claims candidates for every DUE, enabled,
+// unblocked feed config and enqueues one "deliver" job per claim. This is
+// the ONLY code path allowed to write DiscordTrendingFeedConfig.lastDropDay
+// (plan §4.1) — never calls Discord itself.
+if (roles.has("housekeeping")) cron.schedule("0 15 * * *", () => {
+  void safeWithCronLock("discord-trending-drops", 10 * 60 * 1000, async () => {
+    const summary = await runTrendingDropSweep();
+    console.log(
+      `[cron] discord trend drop sweep: ${summary.configsDue}/${summary.configsSwept} due, ` +
+        `${summary.claimed} claimed, ${summary.skipped} skipped, ${summary.errors} error(s)`,
+    );
+  });
+}, { name: "discord-trending-drops" });
+
+// Every 5 minutes — re-enqueues any delivery whose progress stalled (a
+// crash, a kill-switch pause, or a 429/5xx backoff whose nextAttemptAt has
+// passed). What makes a mid-sequence crash self-healing (plan §8.2).
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("discord-trend-drop-resume", 4 * 60 * 1000, async () => {
+    const summary = await runTrendingDropResumeSweep();
+    if (summary.enqueued > 0) {
+      console.log(`[cron] discord trend drop resume: ${summary.enqueued} re-enqueued`);
+    }
+  });
+}, { name: "discord-trend-drop-resume" });

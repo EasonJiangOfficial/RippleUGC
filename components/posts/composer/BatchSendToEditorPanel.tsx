@@ -22,21 +22,34 @@
  * planner slide-out has none of those. The loop is
  * `lib/planner/batch-send-run.ts`.
  *
- * ── Ported from V2 WITHOUT the money ────────────────────────────────────────
- * V2's `evaluateBatchEditAssign` priced this batch in credits and disabled the
- * button on a balance (`batchEditCostNote`, `requiredCredits`,
- * `balanceCredits`, `creditMetered`, `trialEditsRemaining`). Main has no credit
- * system and is not getting one, so there is no total to quote and no sentence
- * to write. The gate is `resolveSendClipsAccess().allowed` — an assigned editor
- * — plus the ceilings in `batch-handoff.ts`. V2's `NO_REFERENCE_VIDEO` is gone
- * with it: main's reference video is optional.
+ * ── TWO RAILS BEHIND ONE PICKER (2026-08-28) ────────────────────────────────
+ * This panel shipped with ONE destination — the org's own assigned editor,
+ * reached by `PATCH { footageAction: "HAND_OFF" }`, free because the org
+ * employs them. Ripple's editor pool is a different RAIL, not a different
+ * recipient: it is an `EditRequest`, and `createEditRequest` charges
+ * `priceCredits("EDIT", 1)` per video inside the transaction that creates the
+ * row. Owner, 2026-08-27: *"it doesnt matter if you have an assigned editor vs
+ * not, you as the creator should be able to submit videos to either your
+ * assigned editor or to Ripple editors"*, then 2026-08-28: *"mount it"*.
  *
- * ⚠️ NO ASSIGNED EDITOR RENDERS NOTHING, the same choke point
+ * Both rails sit in ONE `<select>`, the same list
+ * `SendClipsToEditorButton` builds for a single video. The paid pool rail
+ * creates all source posts first, then submits one N-output EditRequest with
+ * ordered post and ingredient groups. The named rail keeps its per-post
+ * handoff. The pool rail also requires:
+ *   · a REQUIRED reference link for the whole batch (Q12.3 — see below);
+ *   · the total, on screen before the press, read off `/api/credits/balance`;
+ *   · a refusal that names the shortfall, so nothing is half-charged.
+ * `poolBatchSendDeps` remains a legacy transport seam for older component
+ * tests; production uses the aggregate run in this panel.
+ *
+ * ⚠️ NO DESTINATION AT ALL RENDERS NOTHING, the same choke point
  * `SendClipsToEditorButton` documents (owner 2026-08-21: *"make sure if theres
  * no editors assigned to creators htey dont see a place to submit clips for
- * videos to be edited across all surfaces"*). The caller shows the chooser only
- * when this component would render, so a creator with nobody assigned never
- * meets a "Many at once" card that leads to an empty box.
+ * videos to be edited across all surfaces"*). The guard is now
+ * `resolveSendClipsAccess().allowed` — the server's OR — because a
+ * pool-eligible creator with no assignment HAS a destination and previously
+ * saw nothing.
  */
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Layers, Plus } from "lucide-react";
@@ -44,8 +57,21 @@ import { Layers, Plus } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { uploadEditAssetFile } from "@/lib/upload/edit-asset-upload";
-import { canSeeAutoEditingUi } from "@/lib/editor/send-clips-copy";
+import { stageIngredientFiles, type StagedIngredient } from "@/lib/editor/ingredient-upload-client";
+import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
+import { OUTPUT_COUNT_WARNING } from "@/lib/editor/output-count-warning";
+import {
+  canSeeAutoEditingUi,
+  RIPPLE_POOL_LABEL,
+  RIPPLE_POOL_TARGET,
+} from "@/lib/editor/send-clips-copy";
+import { credits, useCreditBalance } from "@/components/credits/use-credit-balance";
+import { EDITOR_CLAIM_WINDOW_NOTE } from "@/lib/editor/windows";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
+import {
+  InspirationPickerPanel,
+  type PendingReference,
+} from "@/components/posts/InspirationPickerPanel";
 import {
   BatchOrganiseScreen,
   stageBatchFiles,
@@ -73,6 +99,120 @@ import {
   type BatchSendDeps,
   type BatchSendProgress,
 } from "@/lib/planner/batch-send-run";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
+import { EditorNoteField } from "@/components/editing/EditorNoteField";
+
+/** Legacy per-post pool transport retained for injected callers and tests.
+ * Production pool sends the entire selected board as one request in `run`.
+ * The named-editor rail still uses the per-post batch transport. */
+/**
+ * Attach a reference the creator picked BEFORE the row existed.
+ *
+ * The same two routes the single flow's picker uses, replayed against the row
+ * the batch just minted — `NewVideoComposer.runPlanItem` does exactly this for
+ * the PLAN rail and this is that step, shared rather than written twice.
+ * Resolves with a sentence when it failed, `null` when it landed.
+ */
+export async function attachPendingReference(
+  postId: string,
+  wanted: PendingReference,
+  onAttached?: (reference: { referenceVideoId: string; referenceVideoType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" }) => void,
+): Promise<string | null> {
+  try {
+    const res =
+      wanted.kind === "catalogue"
+        ? await fetch(`/api/posts/${encodeURIComponent(postId)}/reference-video`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              type: wanted.type,
+              referenceVideoId: wanted.referenceVideoId,
+            }),
+          })
+        : await fetch(
+            `/api/posts/${encodeURIComponent(postId)}/reference-video/from-url`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ url: wanted.url }),
+            },
+          );
+    if (res.ok) {
+      if (onAttached) {
+        const attached = await res.json().catch(() => null) as { referenceVideoId?: string; referenceVideoType?: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" } | null;
+        const referenceVideoId = attached?.referenceVideoId ?? (wanted.kind === "catalogue" ? wanted.referenceVideoId : null);
+        const referenceVideoType = attached?.referenceVideoType ?? (wanted.kind === "catalogue" ? wanted.type : null);
+        if (referenceVideoId && referenceVideoType) onAttached({ referenceVideoId, referenceVideoType });
+      }
+      return null;
+    }
+    const body = (await res.json().catch(() => null)) as {
+      error?: unknown;
+    } | null;
+    return typeof body?.error === "string" && body.error.trim()
+      ? body.error
+      : "This one was created but its reference did not attach, so it was not sent. Open it in your planner.";
+  } catch {
+    return "This one was created but its reference did not attach, so it was not sent. Open it in your planner.";
+  }
+}
+
+export function poolBatchSendDeps(
+  uploadAsset: BatchSendDeps["uploadAsset"],
+  /**
+   * ⛳ THIS VIDEO'S OWN REFERENCE, keyed by the board row. It was ONE link for
+   * the whole batch, which the owner rejected on 2026-08-28: *"Each single
+   * video should have a reference video"*. `undefined` cannot reach here in
+   * practice (the submit is disabled until every sendable card has one), and if
+   * it ever did the row is reported rather than silently half-sent.
+   */
+  referenceFor: (ref: string) => PendingReference | undefined,
+): BatchSendDeps {
+  return {
+    ...browserBatchSendDeps(uploadAsset),
+    handOff: async (postId, _editorUserId, ref) => {
+      const wanted = referenceFor(ref);
+      if (!wanted) {
+        return `This one was created but it has no reference video, so it was not sent to ${RIPPLE_POOL_LABEL}. Open it in your planner.`;
+      }
+      const failed = await attachPendingReference(postId, wanted);
+      if (failed) return failed;
+      // ⛳ THE ONE REQUEST THAT SPENDS MONEY. The route turns this sentinel
+      // into `createEditRequest`; the named rail is a different branch of the
+      // same route and costs nothing. Written out rather than delegated to
+      // `browserBatchSendDeps.handOff` so the refusal copy names Ripple's
+      // editors — "it did not reach your editor" is the wrong sentence for a
+      // creator who has none.
+      try {
+        const res = await fetch(`/api/posts/${encodeURIComponent(postId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            footageAction: "HAND_OFF",
+            handOffEditorUserId: RIPPLE_POOL_TARGET,
+          }),
+        });
+        if (res.ok) {
+          // "THE ONE REQUEST THAT SPENDS MONEY" (see the comment above) — 4
+          // `EDIT` credits per card, charged in `createEditRequest`.
+          notifyCreditsChanged();
+          return null;
+        }
+        const body = (await res.json().catch(() => null)) as {
+          error?: unknown;
+        } | null;
+        // The server's own words — a 402 names the shortfall, a 403 names the
+        // plan. Replacing them with one generic sentence is how a creator ends
+        // up unable to tell "top up" from "upgrade".
+        return typeof body?.error === "string" && body.error.trim()
+          ? body.error
+          : `This one was created but it did not reach ${RIPPLE_POOL_LABEL}. Send it from the video.`;
+      } catch {
+        return `This one was created but it did not reach ${RIPPLE_POOL_LABEL}. Send it from the video.`;
+      }
+    },
+  };
+}
 
 export interface BatchSendToEditorPanelProps {
   /** The post's `campaign.brandId`, for the org-scoped access answer. */
@@ -117,13 +257,104 @@ export function BatchSendToEditorPanel({
    */
   const nextKey = useRef(1);
   const [editorId, setEditorId] = useState<string | null>(null);
+  /**
+   * ⛳ ONE REFERENCE PER BOARD CARD, keyed by `MaterialVideo.id`.
+   *
+   * Held as a {@link PendingReference} rather than attached on the spot: no row
+   * exists until the send runs, so there is nothing to attach TO. The replay is
+   * {@link attachPendingReference}, inside {@link poolBatchSendDeps}. Same
+   * shape, same picker and same replay the composer's batch plan rail uses.
+   */
+  const [referenceByRef, setReferenceByRef] = useState<
+    Readonly<Record<string, PendingReference>>
+  >({});
+  /** Which card's picker is open, or null. */
+  const [pickerForRef, setPickerForRef] = useState<string | null>(null);
+  /**
+   * ⛳ THE NOTE FOLLOWS THE JOB. On the named rail every card is its own
+   * hand-off, so each card carries its own note. On the pool rail the whole
+   * board is ONE EditRequest, so it carries ONE note.
+   */
+  const [notesByRef, setNotesByRef] = useState<Readonly<Record<string, string>>>({});
+  const [poolNote, setPoolNote] = useState("");
   const [running, setRunning] = useState(false);
+  const poolPostIds = useRef<Record<string, string>>({});
+  const poolReferences = useRef<Record<string, { referenceVideoId: string; referenceVideoType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" }>>({});
+  const poolIngredients = useRef<Record<string, StagedIngredient>>({});
+  const poolPostAssets = useRef<Set<string>>(new Set());
+  const poolSubmitKey = useRef<string | null>(null);
+  const [poolError, setPoolError] = useState<string | null>(null);
   const [progress, setProgress] = useState<BatchSendProgress | null>(null);
   const [outcomes, setOutcomes] = useState<readonly BatchHandoffOutcome[] | null>(
     null,
   );
 
-  const chosenEditor = editorId ?? access.defaultEditorUserId;
+  /**
+   * Every destination this creator has, in the order the picker shows them:
+   * their assigned editors first (the org rail, free), Ripple's pool last
+   * (ours, charged). The SAME list `SendClipsToEditorButton` builds for one
+   * video, built the same way, so the two surfaces cannot offer different
+   * destinations. `access.poolEligible` is the SERVER's plan answer and is
+   * never re-derived here.
+   */
+  const destinations: ReadonlyArray<{ id: string; label: string }> = useMemo(
+    () => [
+      ...access.editors.map((e) => ({
+        id: e.userId,
+        label: e.name ?? "Your editor",
+      })),
+      ...(access.poolEligible
+        ? [{ id: RIPPLE_POOL_TARGET, label: RIPPLE_POOL_LABEL }]
+        : []),
+    ],
+    [access.editors, access.poolEligible],
+  );
+  /**
+   * Derived, never synced into state — a late-arriving access payload must not
+   * leave a stale id selected. Falls back to the server's default editor, then
+   * to the first destination, which for a pool-only creator IS the pool.
+   */
+  const chosenEditor =
+    editorId && destinations.some((d) => d.id === editorId)
+      ? editorId
+      : (access.defaultEditorUserId ?? destinations[0]?.id ?? null);
+  const toPool = chosenEditor === RIPPLE_POOL_TARGET;
+
+  // ═══ THE MONEY, AND EVERY FIGURE IN IT IS READ ═══════════════════════════
+  // `editCostCredits` is `priceCredits("EDIT", 1)` off /api/credits/balance
+  // (components/credits/ActionCostNote.tsx makes the argument in full). A `4`
+  // typed here would be a second price the rate table cannot move, and this
+  // repo has shipped exactly that drift before.
+  const { balance, loading: costLoading, failed: costFailed, reload: reloadCost } = useCreditBalance();
+  /**
+   * ⛳ ONLY VIDEOS WITH CLIPS ARE CHARGED, because only they are SENT. An empty
+   * card comes back `handoffSkipped` and never reaches `createEditRequest`, so
+   * counting the board would quote a total the creator is not about to pay.
+   */
+  const sendableCount = videos.filter((v) => v.materialPaths.length > 0).length;
+  const ingredientCount = videos.reduce((count, video) => count + video.materialPaths.length, 0);
+  const metered = balance?.metered === true;
+  const perEditCredits = balance?.metered ? balance.editCostCredits : 0;
+  const totalCredits = perEditCredits * sendableCount;
+  const costUnavailable = toPool && (costLoading || costFailed || !balance);
+  const balanceCredits = balance?.metered ? balance.balanceCredits : 0;
+  const shortfallCredits = Math.max(0, totalCredits - balanceCredits);
+  /**
+   * ⛳ REFUSED BEFORE ANYTHING IS CHARGED, AND AS ONE THING. The debit happens
+   * per video inside `createEditRequest`, so a batch allowed to run "as far as
+   * the balance stretches" would take the creator's money for the first two
+   * and refuse the other eight, having already minted all ten planner rows.
+   */
+  const poorForBatch = toPool && metered && shortfallCredits > 0;
+  /**
+   * ⛳ EVERY CARD THAT WILL BE SENT NEEDS ITS OWN. An empty card is skipped by
+   * the run and never reaches `createEditRequest`, so demanding a reference on
+   * it would refuse a batch over a video nobody is paying for.
+   */
+  const referenceGaps = videos.filter(
+    (v) => v.materialPaths.length > 0 && !referenceByRef[v.id],
+  );
+  const referenceReady = referenceGaps.length === 0;
 
   /**
    * ⛳ THE GATE IS NULL WHILE THE ACCESS FETCH IS IN FLIGHT — fail closed.
@@ -158,20 +389,108 @@ export function BatchSendToEditorPanel({
 
   const run = useCallback(
     async (only?: readonly string[]) => {
-      if (running) return;
+      if (running || costUnavailable || !referenceReady) return;
       setRunning(true);
       setProgress(null);
+      setPoolError(null);
       try {
+        if (toPool && !deps) {
+          // Keep the paid request whole. Each card retains its original planner
+          // row; no debit occurs until every row, reference, and file is ready.
+          const selected = videos.filter((v) => v.materialPaths.length > 0);
+          const firstReference: { current: { referenceVideoId: string; referenceVideoType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" } | null } = { current: null };
+          const byPath = new Map(material.map((m) => [m.storagePath, m]));
+          const transport = browserBatchSendDeps((postId, file) => uploadEditAssetFile(postId, file));
+          for (const video of selected) {
+            let postId = poolPostIds.current[video.id];
+            if (!postId) {
+              setProgress({ ref: video.id, phase: "row" });
+              postId = await transport.createDraft();
+              poolPostIds.current[video.id] = postId;
+            }
+            const reference = referenceByRef[video.id];
+            if (!reference) throw new Error("Every video needs a reference before sending.");
+            if (!poolReferences.current[video.id]) {
+              const referenceFailure = await attachPendingReference(postId, reference, (resolved) => {
+                poolReferences.current[video.id] = resolved;
+              });
+              if (referenceFailure) throw new Error(referenceFailure);
+            }
+            if (video.id === selected[0].id) firstReference.current = poolReferences.current[video.id] ?? null;
+            for (const path of video.materialPaths) {
+              const staged = byPath.get(path);
+              if (!staged) throw new Error("A clip is missing from the batch. Add it again.");
+              if (!poolIngredients.current[path]) {
+                setProgress({ ref: video.id, phase: "upload" });
+                if (!poolPostAssets.current.has(path)) {
+                  await transport.uploadAsset(postId, staged.file);
+                  poolPostAssets.current.add(path);
+                }
+                const uploaded = await stageIngredientFiles([staged.file], [], { advisoryTotals: { count: 0, bytes: 0 } });
+                if (uploaded.error || !uploaded.staged[0]) throw new Error(uploaded.error ?? "A clip did not upload.");
+                poolIngredients.current[path] = uploaded.staged[0];
+              }
+            }
+          }
+          const storagePaths = selected.flatMap((v) => v.materialPaths.map((path) => poolIngredients.current[path].storagePath));
+          if (!poolSubmitKey.current) poolSubmitKey.current = crypto.randomUUID();
+          const first = referenceByRef[selected[0].id];
+          if (!firstReference.current) throw new Error("The first video's reference could not be confirmed. Retry the batch.");
+          setProgress({ ref: selected[0].id, phase: "handoff" });
+          const response = await fetch("/api/editing/requests", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              referenceVideoId: firstReference.current.referenceVideoId,
+              referenceVideoType: firstReference.current.referenceVideoType,
+              referenceVideoSnapshot: first.snapshot,
+              storagePaths,
+              scheduledPostId: poolPostIds.current[selected[0].id],
+              plannedPostIds: selected.map((v) => poolPostIds.current[v.id]),
+              ingredientGroups: selected.map((v) => v.materialPaths.map((path) => poolIngredients.current[path].storagePath)),
+              videoCount: selected.length,
+              autoEdit: true,
+              ...(poolNote.trim() ? { notes: poolNote.trim() } : {}),
+              clientKey: poolSubmitKey.current,
+            }),
+          });
+          if (!response.ok) {
+            const body = await response.json().catch(() => null) as { error?: string } | null;
+            // Intake discards staged ingredient objects on a definite refusal.
+            // Keep them on a 5xx, whose commit state is uncertain, so a replay
+            // sends the same key and exact body to the idempotency lookup.
+            if (response.status < 500) poolIngredients.current = {};
+            throw new Error(body?.error || "The batch could not be sent. Retry the same batch.");
+          }
+          notifyCreditsChanged();
+          setOutcomes(selected.map((v) => ({ ref: v.id, status: "created" as const, postId: poolPostIds.current[v.id] })));
+          onSent();
+          return;
+        }
         const results = await runBatchSendToEditor({
           videos,
           material,
           editorUserId: chosenEditor,
+          notes: toPool ? undefined : notesByRef,
           only,
           deps:
             deps ??
-            browserBatchSendDeps((postId, file) =>
-              uploadEditAssetFile(postId, file),
-            ),
+            (toPool
+              ? poolBatchSendDeps(
+                  (postId, file) => uploadEditAssetFile(postId, file),
+                  (ref) => referenceByRef[ref],
+                )
+              : {
+                  ...browserBatchSendDeps((postId, file) => uploadEditAssetFile(postId, file)),
+                  handOff: async (postId, editorUserId, ref, note) => {
+                    const wanted = referenceByRef[ref];
+                    if (!wanted) return "Pick a reference video before sending this video to an editor.";
+                    const failed = await attachPendingReference(postId, wanted);
+                    if (failed) return failed;
+                    return browserBatchSendDeps((id, file) => uploadEditAssetFile(id, file))
+                      .handOff(postId, editorUserId, ref, note);
+                  },
+                }),
           onProgress: setProgress,
         });
         // A retry re-runs ONLY the retryable failures, so its results REPLACE
@@ -183,12 +502,14 @@ export function BatchSendToEditorPanel({
           return prev.map((o) => replaced.get(o.ref) ?? o);
         });
         onSent();
+      } catch (error) {
+        setPoolError(error instanceof Error ? error.message : "The batch could not be sent. Retry the same batch.");
       } finally {
         setRunning(false);
         setProgress(null);
       }
     },
-    [running, videos, material, chosenEditor, onSent, deps],
+    [running, costUnavailable, referenceReady, videos, material, chosenEditor, onSent, deps, toPool, referenceByRef, notesByRef, poolNote],
   );
 
   // ── Screen ③: what happened to each one ───────────────────────────────────
@@ -201,7 +522,10 @@ export function BatchSendToEditorPanel({
         <BatchResults
           outcomes={outcomes}
           labels={labels}
+          destinationName={toPool ? RIPPLE_POOL_LABEL : access.editorName}
           handsOff
+          retryDisabled={costUnavailable}
+          retryCostLabel={toPool && metered ? `up to ${credits(perEditCredits * retryableHandoffRefs(outcomes).filter(ref => videos.some(v => v.id === ref && v.materialPaths.length > 0)).length)}` : toPool ? undefined : "Free"}
           retrying={running}
           onRetry={() => void run(retryableHandoffRefs(outcomes))}
           onDone={onCancel}
@@ -254,7 +578,14 @@ export function BatchSendToEditorPanel({
    */
   const nothingAssigned = !videos.some((v) => v.materialPaths.length > 0);
   const blocked = offer.offered ? (offer.blocked?.detail ?? null) : offer.detail;
-  const canSend = offer.offered && !offer.blocked && !nothingAssigned;
+  const canSend =
+    offer.offered &&
+    !offer.blocked &&
+    !nothingAssigned &&
+    referenceReady &&
+    (!toPool || ingredientCount <= MAX_INGREDIENTS_PER_REQUEST) &&
+    !poorForBatch &&
+    !costUnavailable;
 
   return (
     <section className="mt-6" data-testid="batch-send-panel">
@@ -263,29 +594,39 @@ export function BatchSendToEditorPanel({
           <Layers className="h-4 w-4 text-themed-dim" aria-hidden="true" />
           Sort your clips into videos
         </h3>
-        {access.editors.length > 1 ? (
+        {/* ⛳ ONE PICKER, NOT TWO CONTROLS. The pool is an entry in the same
+            list as the assigned editors, so the creator never has to work out
+            which of two send buttons applies to them — the shape
+            `SendClipsToEditorButton` already ships for one video. It appears
+            the moment there is a CHOICE: a pool-only creator has exactly one
+            destination and is told where the clips go by the button label. */}
+        {destinations.length > 1 ? (
           <label className="flex flex-col gap-1">
-            <span className="sr-only">Choose the editor</span>
+            <span className="sr-only">Choose where these go</span>
             <select
               value={chosenEditor ?? ""}
               onChange={(e) => setEditorId(e.target.value)}
               data-testid="batch-send-editor-picker"
               className="min-h-8 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed"
             >
-              {access.editors.map((e) => (
-                <option key={e.userId} value={e.userId}>
-                  {e.name ?? "Your editor"}
+              {destinations.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.label}
                 </option>
               ))}
             </select>
           </label>
         ) : null}
       </div>
-      <p className="mt-1 text-caption leading-relaxed text-themed-muted">
-        Drop everything in, then put each clip in the video it belongs to. Your
-        editor gets one video per card, with only that card&apos;s clips on it.
-      </p>
-
+      {toPool && <p className="mt-2 text-caption text-themed-muted" data-testid="batch-send-output-warning">{OUTPUT_COUNT_WARNING}</p>}
+      {/* ⛔ NO EXPLAINER UNDER THE HEADING. Owner, 2026-09-01, on the "several"
+          tab: *"theres so much text on this block figure out how to reduce the
+          text or elimnate it"*. It read "Drop everything in, then put each clip
+          in the video it belongs to. ... one video per card, with only that
+          card's clips on it." The organiser below demonstrates the same rule —
+          per-video cards with a drop target and a n/8 counter — so the sentence
+          was a caption for a picture. The gap closes with it: the organiser now
+          sits directly under the header row. */}
       <div className="mt-3">
         <BatchOrganiseScreen
           material={material}
@@ -300,21 +641,70 @@ export function BatchSendToEditorPanel({
               cur.length >= MAX_MATERIAL_VIDEOS ? cur : [...cur, newMaterialVideo(cur)],
             )
           }
-          onRemoveVideo={(id) => setVideos((cur) => removeMaterialVideo(cur, id))}
+          onRemoveVideo={(id) => {
+            setVideos((cur) => removeMaterialVideo(cur, id));
+            delete poolReferences.current[id];
+            // The card is gone, so its reference is not a pending choice any
+            // more. Left behind it would be replayed onto the NEXT card that
+            // happened to reuse the id.
+            setReferenceByRef(({ [id]: _gone, ...rest }) => rest);
+            setNotesByRef(({ [id]: _note, ...rest }) => rest);
+          }}
           blocked={blocked}
+          /* ⛳ THE REFERENCE, ON THE CARD. Rendered on BOTH rails: a named
+             editor is not refused without one, but "cut it like this" is the
+             single most useful thing a creator can hand them, and a control
+             that only exists on the paid rail is a control they never learn.
+             Only the pool rail REQUIRES it. */
+          referenceFor={(id) => {
+            const picked = referenceByRef[id];
+            return picked
+              ? { title: picked.snapshot?.title ?? null }
+              : null;
+          }}
+          onPickReference={setPickerForRef}
+          onClearReference={(id) =>
+            setReferenceByRef(({ [id]: _gone, ...rest }) => {
+              delete poolReferences.current[id];
+              return rest;
+            })
+          }
+          referenceRequired
+          noteFor={toPool ? undefined : (id) => notesByRef[id] ?? ""}
+          onNoteChange={
+            toPool
+              ? undefined
+              : (id, text) => setNotesByRef((prev) => ({ ...prev, [id]: text }))
+          }
         />
       </div>
+      {toPool ? (
+        <EditorNoteField
+          className="mt-3"
+          value={poolNote}
+          onChange={setPoolNote}
+          // A failed pool send retries under the SAME clientKey, so the body
+          // must not change between attempts: the note is locked until the
+          // retry settles.
+          disabled={poolError !== null}
+          testId="batch-send-pool-note"
+        />
+      ) : null}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           type="button"
           size="sm"
+          className="h-auto min-h-9 max-w-full whitespace-normal"
           disabled={!canSend}
           onClick={() => void run()}
           data-testid="batch-send-submit"
         >
           <Plus className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-          {batchHandoffLabel(videoCount, access.editorName)}
+          {batchHandoffLabel(
+            videoCount,
+            toPool ? RIPPLE_POOL_LABEL : access.editorName,
+          )}{toPool && metered && sendableCount > 0 ? ` · ${credits(totalCredits)}` : !toPool ? " · Free" : ""}
         </Button>
         <button
           type="button"
@@ -324,22 +714,94 @@ export function BatchSendToEditorPanel({
           Cancel
         </button>
       </div>
+      {poolError && <p role="alert" className="mt-2 text-caption text-[var(--color-danger)]">{poolError} <button type="button" className="underline" onClick={() => void run()}>Retry</button></p>}
+      {costUnavailable && <p className="mt-2 text-caption text-themed-muted">{costFailed ? <>Could not load the editing cost. <button type="button" className="underline" onClick={() => void reloadCost()}>Retry cost</button></> : "Loading editing cost…"}</p>}
+      {toPool && ingredientCount > MAX_INGREDIENTS_PER_REQUEST && <p className="mt-2 text-caption text-[var(--color-danger)]">One editing job can hold {MAX_INGREDIENTS_PER_REQUEST} source files. Remove {ingredientCount - MAX_INGREDIENTS_PER_REQUEST} to send this batch.</p>}
+      {/* ⛔ WHAT THE PRESS COSTS, BEFORE THE PRESS, AND ONLY WHERE IT COSTS.
+          Rendered for the POOL rail alone (the named rail is free), and only
+          for a credit-metered account — a LITE/FREE creator must never be shown
+          a credit figure, not even a zero, and ADMIN is never charged. Both
+          fall out of `balance.metered`, exactly as `EditCostNote` narrows. */}
+      {toPool && metered && sendableCount > 0 && !poorForBatch ? (
+        <p className="mt-2 text-caption text-themed" data-testid="batch-send-cost">
+          {sendableCount === 1
+            ? `1 video goes to ${RIPPLE_POOL_LABEL} as one editing job`
+            : `${sendableCount} videos go to ${RIPPLE_POOL_LABEL} as one editing job`}
+          , {credits(totalCredits)} in total ({credits(perEditCredits)} each),
+          taken when they are sent. {EDITOR_CLAIM_WINDOW_NOTE}
+        </p>
+      ) : null}
+      {/* ⛔ THE REFUSAL NAMES THE NUMBER THAT IS MISSING. "Not enough credits"
+          leaves the creator to work out how many to buy; a half-charged batch
+          is the outcome this refusal exists to prevent, so it is stated in
+          full and the control above is DISABLED, never hidden. */}
+      {poorForBatch ? (
+        <p
+          className="mt-2 text-caption text-[var(--color-danger)]"
+          data-testid="batch-send-insufficient"
+        >
+          Sending {sendableCount === 1 ? "this video" : `these ${sendableCount} videos`}{" "}
+          to {RIPPLE_POOL_LABEL} costs {credits(totalCredits)} and you have{" "}
+          {credits(balanceCredits)}. Top up {credits(shortfallCredits)} more, or
+          take some videos out and send the rest.
+        </p>
+      ) : null}
+      {!referenceReady && !nothingAssigned ? (
+        <p
+          className="mt-2 text-caption text-themed-muted"
+          data-testid="batch-send-reference-missing"
+        >
+          {referenceGaps.length === 1
+            ? "One video still needs a reference."
+            : `${referenceGaps.length} videos still need a reference.`}{" "}
+          Each editor needs a video to cut toward.
+        </p>
+      ) : null}
       {/* VISIBLE TEXT, never a tooltip — the defect this area has shipped
           twice (lib/editor/send-clips-copy.ts). `blocked` already prints inside
           the organiser; this covers the one refusal it cannot know about. */}
-      {nothingAssigned && !blocked ? (
+      {/* ⚠️ THE REFUSAL SURVIVES, THE PROMPT DOES NOT. Owner, 2026-09-01:
+          *"add your clips above, then send them all in one press"* deleted. An
+          EMPTY organiser already prints its own instruction ("No videos yet.
+          Add one, then drag material into it..."), so that branch was the same
+          sentence twice. The other branch is not decoration — it is the ONLY
+          visible reason a full-looking screen refuses to send, and
+          lib/editor/send-clips-copy.ts records that shipping it as a tooltip
+          is a defect this area has already caused twice. */}
+      {nothingAssigned && !blocked && material.length > 0 ? (
         <p className="mt-2 text-caption text-themed-muted">
-          {material.length === 0
-            ? "Add your clips above, then send them all in one press."
-            : "Put at least one clip in a video. Anything left unassigned is not sent."}
+          Put at least one clip in a video. Anything left unassigned is not
+          sent.
         </p>
+      ) : null}
+
+      {/* ⛳ THE PICKER THE OWNER ASKED FOR BY SHAPE, NOT A SECOND ONE.
+          `InspirationPickerPanel` in PICK-ONLY mode: no row exists yet, so it
+          reports the choice and the send loop replays it. This is the same
+          mount `NewVideoComposer` makes for its batch plan rail. No campaign is
+          threaded because a send from this surface has none. */}
+      {pickerForRef !== null ? (
+        <InspirationPickerPanel
+          postId={null}
+          open
+          onClose={() => setPickerForRef(null)}
+          onPicked={() => {}}
+          onPickOnly={(picked) => {
+            const ref = pickerForRef;
+            if (!ref) return;
+            delete poolReferences.current[ref];
+            setReferenceByRef((prev) => ({ ...prev, [ref]: picked }));
+            setPickerForRef(null);
+          }}
+        />
       ) : null}
     </section>
   );
 }
 
 /**
- * The one-line mount: the opener, the panel behind it, and the no-editor guard.
+ * The one-line mount: the opener, the panel behind it, and the no-destination
+ * guard.
  *
  * ⚠️ THE GUARD IS HERE AND NOT AT THE CALL SITE, deliberately — it is the same
  * choke-point argument `SendClipsToEditorButton` makes. Owner, 2026-08-21:
@@ -365,7 +827,28 @@ export function BatchSendToEditorEntry({
 
   // A one-tick flicker, not a state.
   if (access.status === "loading") return null;
-  if (!canSeeAutoEditingUi(access.hasAssignedEditor, access.autoEditingEnabled))
+  // ⛔ DELIBERATELY `hasAssignedEditor`, NOT `access.allowed` — the one
+  // surface that did NOT widen on 2026-08-27.
+  //
+  // The batch rail is `footageAction: "HAND_OFF"` per row, and a hand-off to a
+  // NAMED editor is free (the org employs them). Ripple's pool is not free: an
+  // `EditRequest` costs 4 credits, charged in `createEditRequest`. Admitting
+  // pool-eligible creators here would send N jobs to Ripple's editors for 0
+  // credits while the single-post path charges 4 — the exact free-versus-paid
+  // asymmetry this repo already shipped once through batch send-to-editors.
+  //
+  // Batch-to-pool is a real feature (N charges, one quote, one refund path)
+  // and it is NOT this change. Until it exists, batch stays the org rail.
+  /**
+   * ⛳ `allowed`, NOT `hasAssignedEditor` — 2026-08-28, and it is the whole
+   * mount. `allowed` is the OR the server resolves (an assignment **or** a
+   * pool-eligible plan), and the owner ruled on 2026-08-27 that *"it doesnt
+   * matter if you have an assigned editor vs not, you as the creator should be
+   * able to submit videos to either your assigned editor or to Ripple
+   * editors"*. Reading `hasAssignedEditor` here is what kept a pool-eligible
+   * creator from ever seeing this entry, on the two surfaces that mount it.
+   */
+  if (!canSeeAutoEditingUi(access.allowed, access.autoEditingEnabled))
     return null;
 
   if (!open) {

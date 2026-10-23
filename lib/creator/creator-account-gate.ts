@@ -25,7 +25,7 @@
  *      the anti-trial-recycle rail has acted against (recycleTainted — see
  *      lib/connected-account/recycle-taint.ts) is DENIED the placement: the
  *      enable itself still succeeds (flag only), but permanent MAX — strictly
- *      stronger than the free trial the rail exists to deny — is never handed
+ *      stronger than the 7-day trial the rail exists to deny — is never handed
  *      to a recycled throwaway.
  *
  * Pure + dependency-light (only the `sub_` classifier + the pure effectivePlan
@@ -85,7 +85,7 @@ export function canCreateCreatorAccount(
  * false-positive heal (trial-restore.ts) serves.
  */
 export const CREATOR_RECYCLE_DENIED_MESSAGE =
-  "Creator account enabled. This account isn't eligible for the included Max plan — contact support if you think that's a mistake.";
+  "Creator account enabled. This account isn't eligible for the included Max plan. Contact support if you think that's a mistake.";
 
 /**
  * The plan outcome for an ALLOWED enable, decided from the caller's own row.

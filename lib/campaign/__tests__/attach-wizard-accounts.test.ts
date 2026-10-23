@@ -17,10 +17,22 @@
  *          so another user's account can never be adopted.
  *   NEG  : empty platform hint → short-circuits with ZERO db calls (the
  *          zero-connect finish stays byte-identical to today).
+ *
+ * EXPLICIT ACCOUNT PICKS (owner report 2026-08 — wizard step 5 listed every
+ * account the creator owned and sent PLATFORMS only, so the server guessed
+ * which one to bind):
+ *   HAPPY: the ticked account wins over the newest-orphan heuristic, and the
+ *          platform fallback still covers platforms no pick named.
+ *   NEG  : a pick owned by ANOTHER USER, a DISCONNECTED pick, and an UNKNOWN id
+ *          are all ignored (an id is a request, never a grant).
+ *   NEG  : a pick live on ANOTHER campaign is REPORTED, never stolen.
+ *   NEG  : a second pick on the same platform is dropped (one per platform).
+ *   NEG  : picks alone still verify campaign ownership before any write.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   attachWizardConnectedAccounts,
+  normalizeWizardAccountIds,
   normalizeWizardPlatforms,
 } from "@/lib/campaign/attach-wizard-accounts";
 
@@ -42,6 +54,12 @@ interface FakeAccount {
   createdAt: Date;
   /** PFM provider-account id — matched by the server-verified marker path. */
   providerAccountId?: string;
+  /**
+   * THE RAIL. `""` is a token-less PARTNER handle (admin-set, boosted rail);
+   * anything else is the creator's own OAuth account (the API rail). Defaults
+   * to a real token, so every pre-existing fixture keeps its old meaning.
+   */
+  accessToken?: string;
 }
 interface FakeCampaign {
   id: string;
@@ -77,6 +95,18 @@ function makeDb(opts: {
     },
   );
 
+  /**
+   * The per-rail slot filter (2026-08-29). The helper now narrows every
+   * candidate and occupancy query to `accessToken: { not: "" }`, so the fake
+   * has to honour it or the new rule is untested.
+   */
+  const railMatches = (where: Record<string, unknown>, token: string) => {
+    const filter = where.accessToken;
+    if (filter === undefined) return true;
+    if (filter === "") return token === "";
+    return token !== "";
+  };
+
   const connectedAccountFindFirst = vi.fn(
     async ({
       where,
@@ -107,6 +137,7 @@ function makeDb(opts: {
           a.providerAccountId !== where.providerAccountId
         )
           return false;
+        if (!railMatches(where, a.accessToken ?? "enc:own-token")) return false;
         return true;
       });
       if (orderBy?.createdAt === "desc") {
@@ -127,6 +158,25 @@ function makeDb(opts: {
         if (live) live.campaignId = opts.bindOrphanOnLookup.toCampaignId;
       }
       return picked;
+    },
+  );
+
+  /** Supports the explicit-account-id pass: { id: { in: [...] }, userId, disconnectedAt }. */
+  const connectedAccountFindMany = vi.fn(
+    async ({ where }: { where: Record<string, unknown> }) => {
+      const idFilter = where.id as { in?: string[] } | undefined;
+      const ids = Array.isArray(idFilter?.in) ? idFilter!.in! : null;
+      return accounts
+        .filter((a) => {
+          if (ids !== null && !ids.includes(a.id)) return false;
+          if (where.userId !== undefined && a.userId !== where.userId) return false;
+          if (where.disconnectedAt === null && a.disconnectedAt !== null) return false;
+          if (where.platform !== undefined && a.platform !== where.platform)
+            return false;
+          if (!railMatches(where, a.accessToken ?? "enc:own-token")) return false;
+          return true;
+        })
+        .map((a) => ({ ...a }));
     },
   );
 
@@ -162,6 +212,7 @@ function makeDb(opts: {
         if (where.userId !== undefined && a.userId !== where.userId) continue;
         if (where.campaignId === null && a.campaignId !== null) continue;
         if (where.disconnectedAt === null && a.disconnectedAt !== null) continue;
+        if (!railMatches(where, a.accessToken ?? "enc:own-token")) continue;
         a.campaignId = data.campaignId;
         count += 1;
       }
@@ -174,6 +225,7 @@ function makeDb(opts: {
       campaign: { findFirst: campaignFindFirst },
       connectedAccount: {
         findFirst: connectedAccountFindFirst,
+        findMany: connectedAccountFindMany,
         update: connectedAccountUpdate,
         updateMany: connectedAccountUpdateMany,
       },
@@ -182,6 +234,7 @@ function makeDb(opts: {
     updateSpy,
     campaignFindFirst,
     connectedAccountFindFirst,
+    connectedAccountFindMany,
     connectedAccountUpdate,
     connectedAccountUpdateMany,
   };
@@ -469,6 +522,322 @@ describe("one-per-platform + zero-connect", () => {
     expect(result).toEqual({ attached: [], boundElsewhere: [] });
     expect(campaignFindFirst).not.toHaveBeenCalled();
     expect(connectedAccountUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * EXPLICIT ACCOUNT PICKS — the fix for the owner's step-5 report (2026-08:
+ * "when I got to the connect account section, it loaded accounts from other
+ * campaigns for some reason"). The wizard used to send PLATFORMS only, so the
+ * server picked the newest orphan / marker account and the creator had no say
+ * in WHICH of their four Instagram accounts the campaign would post from. The
+ * UI now sends the ids it ticked, and this pass honours them.
+ *
+ * Adversarial coverage: a pick is a REQUEST, never a grant — a foreign id, a
+ * disconnected id, an unknown id and a bound id must all fail SAFE.
+ */
+describe("explicit accountIds — the joiner's pick wins over the heuristic", () => {
+  const TWO_ORPHANS = [
+    {
+      id: "ig-newest",
+      userId: "creator",
+      platform: "INSTAGRAM",
+      campaignId: null,
+      disconnectedAt: null,
+      createdAt: new Date("2026-07-01T00:00:00Z"),
+    },
+    {
+      id: "ig-chosen",
+      userId: "creator",
+      platform: "INSTAGRAM",
+      campaignId: null,
+      disconnectedAt: null,
+      createdAt: new Date("2026-06-01T00:00:00Z"),
+    },
+  ];
+
+  it("HEADLINE: attaches the account the joiner PICKED, not the newest orphan", async () => {
+    const { db, accounts } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+      ],
+      accounts: TWO_ORPHANS.map((a) => ({ ...a })),
+    });
+
+    const result = await attachWizardConnectedAccounts(
+      {
+        creatorId: "creator",
+        campaignId: "replica-1",
+        platforms: ["INSTAGRAM"], // the fallback hint is ALSO present…
+        accountIds: ["ig-chosen"], // …and the explicit pick still wins.
+      },
+      db,
+    );
+
+    expect(result.attached).toEqual([
+      { id: "ig-chosen", platform: "INSTAGRAM" },
+    ]);
+    expect(accounts.find((a) => a.id === "ig-chosen")?.campaignId).toBe("replica-1");
+    // The newest orphan was NOT swept up by the platform fallback: pass 1
+    // settled INSTAGRAM.
+    expect(accounts.find((a) => a.id === "ig-newest")?.campaignId).toBeNull();
+  });
+
+  it("NEGATIVE — a pick belonging to ANOTHER USER is ignored, and never attached", async () => {
+    const { db, accounts, connectedAccountUpdateMany } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+      ],
+      accounts: [
+        {
+          id: "ig-foreign",
+          userId: "someone-else",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: T0,
+        },
+      ],
+    });
+
+    const result = await attachWizardConnectedAccounts(
+      {
+        creatorId: "creator",
+        campaignId: "replica-1",
+        platforms: [],
+        accountIds: ["ig-foreign"],
+      },
+      db,
+    );
+
+    expect(result.attached).toEqual([]);
+    expect(result.boundElsewhere).toEqual([]);
+    expect(accounts.find((a) => a.id === "ig-foreign")?.campaignId).toBeNull();
+    expect(connectedAccountUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("NEGATIVE — a pick that is live on ANOTHER campaign is REPORTED, never stolen", async () => {
+    const { db, accounts } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+        { id: "camp-9", userId: "creator", isMaster: false, name: "Lifting Run" },
+      ],
+      accounts: [
+        {
+          id: "ig-busy",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: "camp-9",
+          disconnectedAt: null,
+          createdAt: T0,
+        },
+      ],
+    });
+
+    const result = await attachWizardConnectedAccounts(
+      {
+        creatorId: "creator",
+        campaignId: "replica-1",
+        platforms: [],
+        accountIds: ["ig-busy"],
+      },
+      db,
+    );
+
+    expect(result.attached).toEqual([]);
+    expect(result.boundElsewhere).toEqual([
+      {
+        platform: "INSTAGRAM",
+        campaignId: "camp-9",
+        campaignName: "Lifting Run",
+        reason: "bound_elsewhere",
+      },
+    ]);
+    // Still exactly where it was — the never-steal invariant holds for the
+    // explicit path too.
+    expect(accounts.find((a) => a.id === "ig-busy")?.campaignId).toBe("camp-9");
+  });
+
+  it("NEGATIVE — a DISCONNECTED pick and an UNKNOWN id are both silently ignored", async () => {
+    const { db, connectedAccountUpdateMany } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+      ],
+      accounts: [
+        {
+          id: "ig-dead",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: new Date("2026-07-01T00:00:00Z"),
+          createdAt: T0,
+        },
+      ],
+    });
+
+    const result = await attachWizardConnectedAccounts(
+      {
+        creatorId: "creator",
+        campaignId: "replica-1",
+        platforms: [],
+        accountIds: ["ig-dead", "does-not-exist"],
+      },
+      db,
+    );
+
+    expect(result).toEqual({ attached: [], boundElsewhere: [] });
+    expect(connectedAccountUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("one per platform: a SECOND pick on the same platform is dropped, a pick on another platform is not", async () => {
+    const { db, accounts } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+      ],
+      accounts: [
+        ...TWO_ORPHANS.map((a) => ({ ...a })),
+        {
+          id: "tt-1",
+          userId: "creator",
+          platform: "TIKTOK",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: T0,
+        },
+      ],
+    });
+
+    const result = await attachWizardConnectedAccounts(
+      {
+        creatorId: "creator",
+        campaignId: "replica-1",
+        platforms: [],
+        // Client order decides: ig-chosen is first, so it takes the IG slot.
+        accountIds: ["ig-chosen", "ig-newest", "tt-1"],
+      },
+      db,
+    );
+
+    expect(result.attached.map((a) => a.id)).toEqual(["ig-chosen", "tt-1"]);
+    expect(accounts.find((a) => a.id === "ig-newest")?.campaignId).toBeNull();
+  });
+
+  it("the platform FALLBACK still runs for a platform no pick covered", async () => {
+    const { db, accounts } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+      ],
+      accounts: [
+        ...TWO_ORPHANS.map((a) => ({ ...a })),
+        {
+          id: "tt-orphan",
+          userId: "creator",
+          platform: "TIKTOK",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: T0,
+        },
+      ],
+    });
+
+    const result = await attachWizardConnectedAccounts(
+      {
+        creatorId: "creator",
+        campaignId: "replica-1",
+        platforms: ["INSTAGRAM", "TIKTOK"],
+        accountIds: ["ig-chosen"],
+      },
+      db,
+    );
+
+    expect(result.attached.map((a) => a.id).sort()).toEqual([
+      "ig-chosen",
+      "tt-orphan",
+    ]);
+    // …and the fallback did NOT re-derive Instagram over the pick.
+    expect(accounts.find((a) => a.id === "ig-newest")?.campaignId).toBeNull();
+  });
+
+  it("picks alone (no platform hint) still verify campaign ownership first", async () => {
+    const { db, campaignFindFirst, connectedAccountUpdateMany } = makeDb({
+      campaigns: [
+        // The replica belongs to SOMEONE ELSE.
+        { id: "replica-1", userId: "other", isMaster: false, name: "Rep" },
+      ],
+      accounts: [
+        {
+          id: "ig-1",
+          userId: "creator",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          disconnectedAt: null,
+          createdAt: T0,
+        },
+      ],
+    });
+
+    const result = await attachWizardConnectedAccounts(
+      {
+        creatorId: "creator",
+        campaignId: "replica-1",
+        platforms: [],
+        accountIds: ["ig-1"],
+      },
+      db,
+    );
+
+    expect(result).toEqual({ attached: [], boundElsewhere: [] });
+    expect(campaignFindFirst).toHaveBeenCalled();
+    expect(connectedAccountUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("NEGATIVE — neither platforms nor accountIds → ZERO db calls (zero-connect finish unchanged)", async () => {
+    const { db, campaignFindFirst } = makeDb({
+      campaigns: [
+        { id: "replica-1", userId: "creator", isMaster: false, name: "Rep" },
+      ],
+      accounts: [],
+    });
+    const result = await attachWizardConnectedAccounts(
+      {
+        creatorId: "creator",
+        campaignId: "replica-1",
+        platforms: [],
+        accountIds: [],
+      },
+      db,
+    );
+    expect(result).toEqual({ attached: [], boundElsewhere: [] });
+    expect(campaignFindFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe("normalizeWizardAccountIds", () => {
+  it("keeps order, de-dups, and drops non-strings / blanks / over-long ids", () => {
+    expect(
+      normalizeWizardAccountIds([
+        "b",
+        " a ",
+        "b",
+        "",
+        "   ",
+        42 as never,
+        "x".repeat(65),
+      ]),
+    ).toEqual(["b", "a"]);
+  });
+
+  it("returns [] for non-array input", () => {
+    expect(normalizeWizardAccountIds(null)).toEqual([]);
+    expect(normalizeWizardAccountIds(undefined)).toEqual([]);
+    expect(normalizeWizardAccountIds("nope" as never)).toEqual([]);
+  });
+
+  it("caps the list so the id: { in: [...] } lookup stays bounded", () => {
+    const many = Array.from({ length: 40 }, (_, i) => `id-${i}`);
+    const out = normalizeWizardAccountIds(many);
+    expect(out).toHaveLength(12);
+    expect(out[0]).toBe("id-0");
   });
 });
 
@@ -830,5 +1199,123 @@ describe("P1-3 — never steal an orphan bound by a concurrent writer", () => {
     expect(result.attached.map((a) => a.id)).toEqual(["ig-1"]);
     expect(accounts.find((a) => a.id === "ig-1")?.campaignId).toBe("replica-1");
     expect(connectedAccountUpdateMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * ═══ TWO ACCOUNT SETS ON ONE UGC DEAL (owner ruling, 2026-08-29) ═══════════
+ *
+ * *"there would be 2 sets of accounts for a ugc deal"* — the partner's handles
+ * and the creator's own OAuth accounts. This helper is the join wizard's
+ * inline-connect path, and it enforced one account per platform per campaign
+ * with `{ campaignId, platform, disconnectedAt: null }`. On a boosted deal the
+ * partner's Instagram already sat in that slot, so a creator joining and
+ * connecting their own Instagram got a silent no-op.
+ *
+ * The slot is now per RAIL. Still one per platform per campaign; the identity
+ * gained the rail.
+ */
+describe("the platform slot is per RAIL — a boosted deal holds both sets", () => {
+  const PARTNER_IG: FakeAccount = {
+    id: "acct_partner_ig",
+    userId: "creator-1",
+    platform: "INSTAGRAM",
+    campaignId: "replica-1",
+    disconnectedAt: null,
+    createdAt: new Date("2026-08-01"),
+    accessToken: "", // the partner rail
+  };
+  const OWN_IG: FakeAccount = {
+    id: "acct_own_ig",
+    userId: "creator-1",
+    platform: "INSTAGRAM",
+    campaignId: null,
+    disconnectedAt: null,
+    createdAt: new Date("2026-08-20"),
+    accessToken: "enc:real-oauth-token",
+  };
+  const REPLICA = {
+    id: "replica-1",
+    userId: "creator-1",
+    isMaster: false,
+    name: "Boosted deal",
+  };
+
+  it("the creator's own Instagram attaches even though a partner Instagram holds the deal", async () => {
+    const { db, accounts } = makeDb({
+      accounts: [PARTNER_IG, OWN_IG],
+      campaigns: [REPLICA],
+    });
+
+    const result = await attachWizardConnectedAccounts(
+      { creatorId: "creator-1", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
+      db,
+    );
+
+    expect(result.attached).toEqual([
+      { id: "acct_own_ig", platform: "INSTAGRAM" },
+    ]);
+    // BOTH are now on the deal — the whole point.
+    expect(
+      accounts.filter((a) => a.campaignId === "replica-1").map((a) => a.id).sort(),
+    ).toEqual(["acct_own_ig", "acct_partner_ig"]);
+  });
+
+  it("⛔ the partner's handle is never MOVED, and never adopted as a candidate", async () => {
+    // Only the partner handle exists, orphaned. A creator's join must not pick
+    // it up: `upsertPartnerHandleAccount` is the only writer allowed to place
+    // one, and the wizard is a creator path.
+    const orphanPartner = { ...PARTNER_IG, campaignId: null };
+    const { db, accounts } = makeDb({
+      accounts: [orphanPartner],
+      campaigns: [REPLICA],
+    });
+
+    const result = await attachWizardConnectedAccounts(
+      { creatorId: "creator-1", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
+      db,
+    );
+
+    expect(result.attached).toEqual([]);
+    expect(result.boundElsewhere).toEqual([]);
+    expect(accounts.find((a) => a.id === "acct_partner_ig")!.campaignId).toBeNull();
+  });
+
+  it("⛔ an EXPLICITLY TICKED partner handle is ignored too — an id is a request, not a grant", async () => {
+    const orphanPartner = { ...PARTNER_IG, campaignId: null };
+    const { db, accounts } = makeDb({
+      accounts: [orphanPartner],
+      campaigns: [REPLICA],
+    });
+
+    const result = await attachWizardConnectedAccounts(
+      {
+        creatorId: "creator-1",
+        campaignId: "replica-1",
+        platforms: [],
+        accountIds: ["acct_partner_ig"],
+      },
+      db,
+    );
+
+    expect(result.attached).toEqual([]);
+    expect(accounts.find((a) => a.id === "acct_partner_ig")!.campaignId).toBeNull();
+  });
+
+  it("a SECOND account on the SAME rail is still refused — the rule changed, it did not go away", async () => {
+    const alreadyOwn = { ...OWN_IG, id: "acct_own_first", campaignId: "replica-1" };
+    const second = { ...OWN_IG, id: "acct_own_second", campaignId: null };
+    const { db, accounts } = makeDb({
+      accounts: [alreadyOwn, second],
+      campaigns: [REPLICA],
+    });
+
+    const result = await attachWizardConnectedAccounts(
+      { creatorId: "creator-1", campaignId: "replica-1", platforms: ["INSTAGRAM"] },
+      db,
+    );
+
+    expect(result.attached).toEqual([]);
+    expect(accounts.find((a) => a.id === "acct_own_second")!.campaignId).toBeNull();
   });
 });

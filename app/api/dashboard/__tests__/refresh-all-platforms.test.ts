@@ -159,6 +159,7 @@ describe("POST /api/dashboard — all platforms sync on refresh", () => {
     expect(mocks.ensureFreshAccountToken).toHaveBeenCalledWith(stale);
     expect(mocks.syncPostsForAccount).toHaveBeenCalledWith(refreshed, {
       viewFreezeDays: 30,
+      manualContext: expect.any(Object),
     });
   });
 

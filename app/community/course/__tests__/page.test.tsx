@@ -500,3 +500,175 @@ describe("CourseBuilderPage — lesson content slots (multi-format, no segmented
     expect(titleButton.textContent).toBe(l.title);
   });
 });
+
+/**
+ * Owner report 2026-08-14: uploading course material in the admin panel's
+ * Editor Course tab showed a bare red box reading exactly "Upload failed" —
+ * no status, no reason, no next step. These pin the fix at the ONE surface
+ * the owner actually saw it on: the rendered text of the red `role="alert"`
+ * box (`lib/upload/lesson-upload.ts`'s `UploadError` messages are unit-tested
+ * directly in `lib/upload/__tests__/lesson-upload.test.ts` and
+ * `multipart-upload.test.ts`; this file proves they actually reach the DOM).
+ *
+ * All four use a file well under the 16 MB multipart threshold, so the flow
+ * never reaches the real `xhrPut`/XHR machinery — only `fetch`, which is
+ * already mocked at this layer, same as every other test in this file.
+ */
+describe("CourseBuilderPage — lesson upload errors report what actually happened", () => {
+  function lesson(over: Record<string, unknown> = {}) {
+    return {
+      id: "lesson-1",
+      title: "Ripple Setup Guide",
+      description: null,
+      videoPath: null,
+      pdfPath: null,
+      textContent: null,
+      durationSec: null,
+      resources: null,
+      sortOrder: 0,
+      hasVideo: false,
+      hasPdf: false,
+      hasText: false,
+      isEmpty: true,
+      ...over,
+    };
+  }
+  function course(lessons: ReturnType<typeof lesson>[]) {
+    return {
+      id: "course-1",
+      title: "Onboarding",
+      summary: null,
+      published: false,
+      modules: [
+        { id: "mod-1", title: "Getting Started", summary: null, sortOrder: 0, lessons },
+      ],
+    };
+  }
+  const smallFile = () => new File(["x"], "clip.mp4", { type: "video/mp4" });
+
+  async function pickVideo() {
+    const input = (await screen.findByTestId("lesson-video-input")) as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [smallFile()] } });
+  }
+
+  it("a 403 refusal (the admin-platform-scope path) renders as an access problem, not a generic failure", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/community/courses") {
+        return { ok: true, json: async () => ({ courses: [course([lesson()])] }) } as Response;
+      }
+      if (url.includes("/api/org/resources")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
+      }
+      if (url === "/api/community/courses/lessons/lesson-1/upload-url") {
+        return {
+          ok: false,
+          status: 403,
+          json: async () => ({ error: "Forbidden" }),
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CourseBuilderPage />);
+    await pickVideo();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/403/);
+    expect(alert.textContent).toMatch(/access/i);
+    expect(alert.textContent).not.toBe("Upload failed");
+  });
+
+  it("the presign call failing reports the SERVER's own status and message, not a generic one", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/community/courses") {
+        return { ok: true, json: async () => ({ courses: [course([lesson()])] }) } as Response;
+      }
+      if (url.includes("/api/org/resources")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
+      }
+      if (url === "/api/community/courses/lessons/lesson-1/upload-url") {
+        return {
+          ok: false,
+          status: 503,
+          json: async () => ({ error: "S3 credentials missing or empty" }),
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CourseBuilderPage />);
+    await pickVideo();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/503/);
+    expect(alert.textContent).toContain("S3 credentials missing or empty");
+    expect(alert.textContent).not.toBe("Upload failed");
+  });
+
+  it("a file over the cap reports the server's real limit, not a generic failure", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/community/courses") {
+        return { ok: true, json: async () => ({ courses: [course([lesson()])] }) } as Response;
+      }
+      if (url.includes("/api/org/resources")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
+      }
+      if (url === "/api/community/courses/lessons/lesson-1/upload-url") {
+        return {
+          ok: false,
+          status: 413,
+          json: async () => ({ error: "Video exceeds the 5 GB limit" }),
+        } as Response;
+      }
+      throw new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CourseBuilderPage />);
+    await pickVideo();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("5 GB");
+  });
+
+  it("cancelling the upload never renders a red alert box", async () => {
+    // The presign call never resolves on its own — it settles only when the
+    // signal aborts, giving the test a window to click Cancel while the
+    // upload is genuinely still "in flight".
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/community/courses") {
+        return { ok: true, json: async () => ({ courses: [course([lesson()])] }) } as Response;
+      }
+      if (url.includes("/api/org/resources")) {
+        return { ok: true, json: async () => ({ resources: [] }) } as Response;
+      }
+      if (url === "/api/community/courses/lessons/lesson-1/upload-url") {
+        const signal = init?.signal;
+        return new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener("abort", () =>
+            reject(new DOMException("The user aborted a request.", "AbortError")),
+          );
+        });
+      }
+      throw new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CourseBuilderPage />);
+    await pickVideo();
+
+    const cancelBtn = await screen.findByRole("button", { name: /cancel video upload/i });
+    fireEvent.click(cancelBtn);
+
+    // Give the rejected promise a tick to be handled, then confirm no error
+    // box appeared — a cancel is the user getting what they asked for.
+    await waitFor(() => expect(screen.queryByTestId("lesson-video-input")).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

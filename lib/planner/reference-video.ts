@@ -98,9 +98,13 @@ export function formatReferenceMetric(
     const s = val.toFixed(1);
     return (s.endsWith(".0") ? s.slice(0, -2) : s) + suffix;
   };
-  if (v >= 1_000_000_000) return fmt(v / 1_000_000_000, "B");
-  if (v >= 1_000_000) return fmt(v / 1_000_000, "M");
-  if (v >= 1_000) return fmt(v / 1_000, "K");
+  // Thresholds sit at the ROUNDING boundary, not the raw divisor: picking the
+  // unit off `v >= div` and rounding afterwards printed "1000K" for 999,950.
+  // Same rule as formatCompactCount (lib/format-views.ts); the ladder stays
+  // local because `fmt` strips a trailing ".0" ("1M", not "1.0M").
+  if (v >= 1_000_000_000 * 0.99995) return fmt(v / 1_000_000_000, "B");
+  if (v >= 1_000_000 * 0.99995) return fmt(v / 1_000_000, "M");
+  if (v >= 1_000 * 0.99995) return fmt(v / 1_000, "K");
   return String(v);
 }
 

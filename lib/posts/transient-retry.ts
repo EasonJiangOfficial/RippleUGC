@@ -269,7 +269,7 @@ export async function notifyTransientRetryExhausted(
   // below, so the lookup and the write can never drift apart. The label is
   // per-target (PLATFORM @username, unique within a post), so this string
   // uniquely identifies THIS target's exhaustion line in the Activity Log.
-  const exhaustionMessage = `We retried ${label} automatically but the provider kept failing — automatic retries are exhausted. Use Retry to try again manually.`;
+  const exhaustionMessage = `We retried ${label} automatically but the provider kept failing. Automatic retries are exhausted. Use Retry to try again manually.`;
 
   // DEDUPE PER EXHAUSTION EPISODE (not per attempt). The inbox notification is
   // already idempotent per target (dedupeKey `publish-transient-gaveup:<id>`),

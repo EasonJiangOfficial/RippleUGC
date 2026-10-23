@@ -1,10 +1,22 @@
 import type { Config } from "tailwindcss";
+// ESM import, NOT `require`. This file is loaded through Node's
+// loadESMFromCJS path, where `require` is not defined — the dev server died
+// with "ReferenceError: require is not defined" at the plugins line.
+import tailwindcssAnimate from "tailwindcss-animate";
 
 const config: Config = {
   darkMode: "class",
   content: [
     "./app/**/*.{js,ts,jsx,tsx,mdx}",
     "./components/**/*.{js,ts,jsx,tsx,mdx}",
+    // The visual harness's own rendering components. Not scanned before this
+    // line existed, so any class used ONLY inside a harness component was
+    // purged and the surface screenshotted unstyled — the harness silently
+    // reporting a defect it had itself created. Dev-only either way: the
+    // whole `/review/harness/*` tree `notFound()`s under NODE_ENV=production,
+    // so this adds nothing to a deployed bundle beyond classes real app code
+    // already uses.
+    "./e2e/visual/harness-components/**/*.{js,ts,jsx,tsx}",
   ],
   // lib/spotlight.ts (useSpotlightTarget) computes its flash class name at
   // runtime (`reducedMotion ? "spotlight-ring-static" : "spotlight-flash"`)
@@ -13,7 +25,36 @@ const config: Config = {
   // either string and silently purges both custom classes (app/globals.css)
   // from the production build otherwise. Caught via visual verification: the
   // hook added the class correctly, but the class had no styling at all.
-  safelist: ["spotlight-flash", "spotlight-ring-static"],
+  //
+  // Same root cause, second instance: lib/editor/queue.ts's EDITOR_QUEUE_META
+  // holds the editor-queue swatch colours, and app/api/editor/dashboard reads
+  // them through a RUNTIME lookup (`EDITOR_QUEUE_META[state].colorClass`), so
+  // neither class is ever a literal in a scanned file.
+  //
+  // These two are NOT currently missing from the bundle — but only by
+  // accident, which is worse than missing, because it fails later and
+  // silently. Verified in a live browser (probing computed backgroundColor):
+  //   bg-slate-400  -> rgb(148,163,184)   emitted ONLY because a TEST fixture
+  //                                       names it, app/api/editor/dashboard/
+  //                                       __tests__/route.test.ts:99, which
+  //                                       the ./app/**/*.ts glob happens to
+  //                                       scan. Rewrite that assertion to
+  //                                       reference EDITOR_QUEUE_META — the
+  //                                       obvious cleanup — and the swatch
+  //                                       loses its colour in production.
+  //   bg-indigo-500 -> rgb(99,102,241)    emitted ONLY because one unrelated
+  //                                       line in app/api/va/dashboard/route
+  //                                       .ts uses the same hue.
+  //
+  // Safelisting makes both deterministic. Guarded by
+  // __tests__/design/editor-queue-swatches-safelisted.test.ts, which fails if
+  // a queue state is added without its colour being safelisted.
+  safelist: [
+    "spotlight-flash",
+    "spotlight-ring-static",
+    "bg-slate-400",
+    "bg-indigo-500",
+  ],
   theme: {
   	extend: {
   		fontFamily: {
@@ -24,11 +65,49 @@ const config: Config = {
   				'system-ui',
   				'sans-serif'
   			],
+  			// ⚠️ THIS COMMENT SAID THE OPPOSITE UNTIL 2026-09-03, AND IT WAS
+  			// LOAD-BEARING WHILE IT WAS WRONG. It read "V2.1 display is Inter,
+  			// not a serif" and put the serif on a "V2 kill list" — describing
+  			// the Libre Caslon era, which ended when PP Editorial New landed.
+  			// A builder reading it would have removed exactly the face
+  			// DESIGN.md now requires.
+  			//
+  			// `font-display` IS THE SERIF ACCENT (PP Editorial New), and it is
+  			// one of the four faces DESIGN.md § Type assigns a job to:
+  			//   font-sans    Inter        — the ONE sans. Every heading, every
+  			//                               body line, buttons, nav.
+  			//   font-display Editorial New — ONE accent word inside a sans
+  			//                               heading, a pull-quote, a large
+  			//                               numeral. Never a whole line, never
+  			//                               body copy, never under ~2rem.
+  			//   font-pixel   Mondwest     — small-caps eyebrows and labels.
+  			//   font-mono    JetBrains    — technical readouts ONLY.
+  			//
+  			// The display SIZES (display-1 … heading-3 below) are a separate
+  			// axis from the display FACE and are set in Inter; their negative
+  			// tracking is what gives Inter its display cut. Naming the scale
+  			// and the serif "display" is the confusion this note exists to
+  			// stop: `text-display-1` is a SIZE, `font-display` is a FACE, and
+  			// the hero uses both — sans at display-1, with `font-display
+  			// italic` on the single word "10x".
   			display: [
   				'var(--font-display)',
-  				'Libre Caslon Display',
+  				'PP Editorial New',
   				'Georgia',
   				'serif'
+  			],
+  			// PP Mondwest, the pixel serif. Opt-in per element (`font-pixel`).
+  			pixel: [
+  				'var(--font-pixel)',
+  				'PP Mondwest',
+  				'monospace'
+  			],
+  			// Sloop Script Bold Two, the script accent. One word per heading
+  			// (`font-script`), never body — see app/layout.tsx.
+  			script: [
+  				'var(--font-script)',
+  				'Sloop Script Bold Two',
+  				'cursive'
   			],
   			// Mono is for IDs, keyboard shortcuts, technical metadata and
   			// metric readouts ONLY (spec §3) — never headings, never
@@ -43,6 +122,56 @@ const config: Config = {
   				'Menlo',
   				'monospace'
   			]
+  		},
+  		// ── Type scale (visual spec § Type) ──────────────────────────
+  		// size / line-height / tracking / weight, so a single utility
+  		// carries the whole style. Mono sizes are paired with tabular
+  		// numerals by the existing `.nums` utility in globals.css.
+  		fontSize: {
+  			'display-1': ['clamp(56px, 9vw, 104px)', { lineHeight: '0.94', letterSpacing: '-0.035em', fontWeight: '660' }],
+  			'display-2': ['clamp(34px, 4.5vw, 48px)', { lineHeight: '1.02', letterSpacing: '-0.03em', fontWeight: '650' }],
+  			'heading-1': ['32px', { lineHeight: '1.1', letterSpacing: '-0.025em', fontWeight: '620' }],
+  			'heading-2': ['24px', { lineHeight: '1.2', letterSpacing: '-0.02em', fontWeight: '620' }],
+  			'heading-3': ['18px', { lineHeight: '1.3', letterSpacing: '-0.015em', fontWeight: '600' }],
+  			body: ['14px', { lineHeight: '1.55' }],
+  			'body-sm': ['13px', { lineHeight: '1.5' }],
+  			'mono-data': ['12.5px', { lineHeight: '1.4' }],
+  			// Interactive control labels (buttons, tabs, segmented filters, menu
+  			// items). Sits BELOW body-sm on purpose: a control must never compete
+  			// with the content it acts on. Sentence case, UI voice, no tracking —
+  			// caps and the +8% tracking belong to `micro` labels only.
+  			control: ['12px', { lineHeight: '1.4', letterSpacing: '0', fontWeight: '500' }],
+  			micro: ['11px', { lineHeight: '1.4', letterSpacing: '0.08em', fontWeight: '500' }],
+
+			// ── MERGED IN BY THE 2026-08-26 CATCH-UP MERGE ─────────────────────
+			// These lived in a SECOND `fontSize:` key on this same object. A second
+			// key does not extend the first, it REPLACES it — so every named role
+			// above (text-display-1, text-heading-1 …) was silently dead and the
+			// components using them fell back to Tailwind's defaults. The two sets
+			// do not overlap, so one block holds both.
+  		// Tailwind's default fontSize entries carry no tracking at all.
+  		// Sizes are unchanged (changing them would reflow 654 components);
+  		// what changes is the optical treatment — the tight negative
+  		// tracking and low line-heights of spec §3, which only ever make a
+  		// line narrower, so nothing can overflow because of this. The exact
+  		// px roles from the spec live as named classes in app/globals.css
+  		// (.text-display … .text-micro) for surfaces that want them.
+  			xs: ['0.75rem', { lineHeight: '1.4', letterSpacing: '0' }],
+  			sm: ['0.875rem', { lineHeight: '1.45', letterSpacing: '-0.006em' }],
+  			base: ['1rem', { lineHeight: '1.5', letterSpacing: '0' }],
+  			lg: ['1.125rem', { lineHeight: '1.45', letterSpacing: '-0.011em' }],
+  			xl: ['1.25rem', { lineHeight: '1.33', letterSpacing: '-0.012em' }],
+  			'2xl': ['1.5rem', { lineHeight: '1.33', letterSpacing: '-0.012em' }],
+  			'3xl': ['1.875rem', { lineHeight: '1.2', letterSpacing: '-0.018em' }],
+  			'4xl': ['2.25rem', { lineHeight: '1.1', letterSpacing: '-0.022em' }],
+  			// 40px and up take Notion's tighter display tracking
+  			// (NOTION-LAYER.md §5). 4xl is 36px and stays at -0.022em with
+  			// everything below it: body and small text keep their tracking.
+  			'5xl': ['3rem', { lineHeight: '1', letterSpacing: '-0.035em' }],
+  			'6xl': ['3.75rem', { lineHeight: '1', letterSpacing: '-0.030em' }],
+  			'7xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
+  			'8xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
+  			'9xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }]
   		},
   		colors: {
   			background: 'var(--background)',
@@ -97,7 +226,8 @@ const config: Config = {
   			},
   			border: 'var(--border)',
   			input: 'var(--input)',
-  			ring: 'var(--ring)'
+				ring: 'var(--ring)',
+				'loud-link': 'var(--loud-link)'
   		},
   		// Tailwind v3 preflight otherwise resolves every BARE `border`/`border-t`/
   		// `border-b`/etc. utility (no explicit color suffix) to its OWN
@@ -131,8 +261,22 @@ const config: Config = {
   		// become the 8px control radius, `rounded-xl`/`2xl`/`3xl` (818) the
   		// 12px card radius, `rounded-sm` the 4px badge radius. No 16px+ on
   		// a card is then true by construction.
+  		// USE THE ROLE NAMES BELOW IN NEW CODE. Nine numeric aliases for five
+  		// real values is the whole reason radii drift: nothing about `lg` vs
+  		// `xl` tells you one is a CONTROL and the other a CARD, so a card
+  		// picks up 8px and an icon box picks up 12px and both look plausible
+  		// in review. `rounded-card` / `rounded-control` / `rounded-badge` /
+  		// `rounded-pill` name the ROLE, so the wrong one reads as wrong.
+  		// The numeric aliases below are LEGACY: ~2200 existing call sites use
+  		// them correctly and they are not going away, so they keep their
+  		// current mappings. Guarded by __tests__/design/radius-roles.test.ts.
   		borderRadius: {
   			none: '0px',
+  			card: 'var(--radius-card)',
+  			control: 'var(--radius-control)',
+  			badge: 'var(--radius-badge)',
+  			pill: 'var(--radius-pill)',
+  			// Legacy numeric aliases — prefer the role names above.
   			sm: 'var(--radius-badge)',
   			DEFAULT: 'var(--radius-control)',
   			md: 'var(--radius-control)',
@@ -163,31 +307,6 @@ const config: Config = {
   			bold: '590',
   			extrabold: '590',
   			black: '590'
-  		},
-  		// Tailwind's default fontSize entries carry no tracking at all.
-  		// Sizes are unchanged (changing them would reflow 654 components);
-  		// what changes is the optical treatment — the tight negative
-  		// tracking and low line-heights of spec §3, which only ever make a
-  		// line narrower, so nothing can overflow because of this. The exact
-  		// px roles from the spec live as named classes in app/globals.css
-  		// (.text-display … .text-micro) for surfaces that want them.
-  		fontSize: {
-  			xs: ['0.75rem', { lineHeight: '1.4', letterSpacing: '0' }],
-  			sm: ['0.875rem', { lineHeight: '1.45', letterSpacing: '-0.006em' }],
-  			base: ['1rem', { lineHeight: '1.5', letterSpacing: '0' }],
-  			lg: ['1.125rem', { lineHeight: '1.45', letterSpacing: '-0.011em' }],
-  			xl: ['1.25rem', { lineHeight: '1.33', letterSpacing: '-0.012em' }],
-  			'2xl': ['1.5rem', { lineHeight: '1.33', letterSpacing: '-0.012em' }],
-  			'3xl': ['1.875rem', { lineHeight: '1.2', letterSpacing: '-0.018em' }],
-  			'4xl': ['2.25rem', { lineHeight: '1.1', letterSpacing: '-0.022em' }],
-  			// 40px and up take Notion's tighter display tracking
-  			// (NOTION-LAYER.md §5). 4xl is 36px and stays at -0.022em with
-  			// everything below it: body and small text keep their tracking.
-  			'5xl': ['3rem', { lineHeight: '1', letterSpacing: '-0.035em' }],
-  			'6xl': ['3.75rem', { lineHeight: '1', letterSpacing: '-0.030em' }],
-  			'7xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
-  			'8xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }],
-  			'9xl': ['4.5rem', { lineHeight: '1', letterSpacing: '-0.028em' }]
   		},
   		// DEFAULT is the whole point, not `state`.
   		//
@@ -254,7 +373,7 @@ const config: Config = {
   		}
   	}
   },
-  plugins: [require("tailwindcss-animate")],
+  plugins: [tailwindcssAnimate],
 };
 
 export default config;

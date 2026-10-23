@@ -209,7 +209,7 @@ export default function BrandDashboardPage() {
       setRefreshNonce((n) => n + 1);
       await fetchData(window);
     } catch {
-      toast.error("Refresh failed — please try again");
+      toast.error("Refresh failed, please try again");
     } finally {
       setIsSyncing(false);
     }

@@ -1,3 +1,4 @@
+import { seedPlannerFixture, cleanupPlannerFixture } from './helpers/planner-fixture';
 import { test, expect } from '@playwright/test';
 import {
   login,
@@ -6,6 +7,9 @@ import {
   TEST_USER_PASSWORD,
   navigateTo,
 } from './helpers';
+
+test.beforeAll(seedPlannerFixture);
+test.afterAll(cleanupPlannerFixture);
 
 test.describe('Mobile Responsiveness', () => {
   test.use({ viewport: { width: 375, height: 812 } }); // iPhone X dimensions
@@ -44,10 +48,7 @@ test.describe('Mobile Responsiveness', () => {
 
     // The standalone "Manual Upload" block is gone — the post form is the
     // planner slideout now. See e2e/helpers.ts#openPlannerSlideout.
-    if (!(await openPlannerSlideout(page))) {
-      test.skip(true, "Planner has no rows for this user — not a selector bug");
-      return;
-    }
+    expect(await openPlannerSlideout(page), 'Seeded planner draft must be available').toBe(true);
 
     // Description textarea is visible and interactable
     const textarea = page.getByPlaceholder('Write an engaging caption...');

@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Film, Timer, Users, Video } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Spinner } from "@/components/ui/Spinner";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { AssignedPersonGrid } from "@/components/workspace/AssignedPersonGrid";
 import { WorkspacePeriodTabs } from "@/components/workspace/dashboard/WorkspacePeriodTabs";
 import { WorkspaceOverviewTiles } from "@/components/workspace/dashboard/WorkspaceOverviewTiles";
@@ -109,9 +109,9 @@ export function LeaderEditorOverviewView({
 
   if (error) {
     return (
-      <GlassCard className="text-center">
-        <p className="text-sm text-[var(--color-danger)]">{error}</p>
-      </GlassCard>
+      <div className="surface-card p-5 text-center">
+        <p className="text-body-sm text-[var(--color-danger)]">{error}</p>
+      </div>
     );
   }
 
@@ -146,13 +146,13 @@ export function LeaderEditorOverviewView({
       <WorkspaceOverviewTiles tiles={tiles} loading={loading} columns={4} />
 
       {loading && !editors ? (
-        <div className="flex min-h-[30vh] items-center justify-center">
-          <Spinner />
+        <div className="relative flex min-h-[30vh] items-center justify-center">
+          <RippleLoader variant="drop" className="absolute" />
         </div>
       ) : (
         <AssignedPersonGrid
           people={people}
-          emptyIcon={<Users className="h-8 w-8 text-[var(--glass-text-dim)]" />}
+          emptyIcon={<Users className="h-8 w-8 text-themed-dim" />}
           emptyTitle="No editors yet"
           emptyDescription="Invite editors on the Roster tab, then assign students to them below."
         />

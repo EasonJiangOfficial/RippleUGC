@@ -82,7 +82,7 @@ export default function InvoiceFormModal({ brands, initial, onClose, onSaved }: 
           const rateN = Number(data.perSeat ?? 0);
           return [
             {
-              title: "Ripple UGC — Creator Access",
+              title: "Ripple UGC: Creator Access",
               description: `Platform access for ${data.brandName ?? "this org"}. Billed per active creator seat.`,
               quantity: seatsN,
               unitAmount: rateN,

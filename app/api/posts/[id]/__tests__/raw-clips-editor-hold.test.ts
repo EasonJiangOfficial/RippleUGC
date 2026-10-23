@@ -73,7 +73,14 @@ vi.mock("@/lib/storage", () => ({
   deleteStorageObject: vi.fn(),
   getPublicUrl: vi.fn(),
 }));
-vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn(), EFFECTIVE_PLAN_SELECT: {} }));
+// PARTIAL. The route resolves the caller's EFFECTIVE plan now, and a
+// whole-module factory carrying two exports made every case 500 on a missing
+// `effectivePlan` before the editor hold — this file's actual subject — was
+// ever reached. Only `canCreatePost` stays pinned; everything else is real.
+vi.mock("@/lib/plan", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plan")>()),
+  canCreatePost: vi.fn(),
+}));
 vi.mock("@/lib/approval/gate", () => ({ postNeedsApproval: vi.fn(() => false) }));
 vi.mock("@/lib/messaging", () => ({
   notifyApprovalRequest: vi.fn(async () => ({ sent: [], skipped: [], failed: [] })),
@@ -109,6 +116,13 @@ function makeReq(body: unknown): NextRequest {
   });
 }
 
+/**
+ * A handed-off row carries the named job's claim clock. Since 2026-10-13 the
+ * Editing column alone is a planner label and holds nothing, so the "handed
+ * off" fixtures say so with the clock HAND_OFF stamps.
+ */
+const CLAIM_DUE = new Date("2099-01-01T00:00:00Z");
+
 function makePost(overrides: Record<string, unknown> = {}) {
   return {
     id: POST_ID,
@@ -120,6 +134,7 @@ function makePost(overrides: Record<string, unknown> = {}) {
     publishJobId: OLD_JOB,
     scheduledAt: FUTURE_AT,
     creativePhase: "EDITING",
+    editClaimDueAt: CLAIM_DUE,
     editorState: "NOT_STARTED",
     editedVideoId: null,
     footageApprovedAt: null,
@@ -129,6 +144,7 @@ function makePost(overrides: Record<string, unknown> = {}) {
     manualPostUrls: null,
     creatorRequireApproval: false,
     vaGridManaged: false,
+    publishTransport: null,
     ...overrides,
   };
 }
@@ -143,6 +159,7 @@ function makeUpdated(overrides: Record<string, unknown> = {}) {
     campaignId: null,
     warmupScheduled: false,
     creativePhase: "EDITING",
+    editClaimDueAt: CLAIM_DUE,
     sortOrder: 0,
     footageApprovedAt: null,
     description: "a real post",
@@ -175,6 +192,7 @@ beforeEach(() => {
   postQueueGetJobMock.mockResolvedValue({ remove: vi.fn() });
   postQueueAddMock.mockResolvedValue(undefined);
   txLockedFindUniqueMock.mockResolvedValue({
+    publishTransport: null,
     status: "SCHEDULED",
     publishJobId: OLD_JOB,
   });
@@ -188,6 +206,7 @@ beforeEach(() => {
           update: txUpdateMock,
         },
         postTarget: {
+          count: prismaMock.postTarget.count,
           findMany: txLiveFindManyMock,
           deleteMany: deleteManyMock,
           createMany: createManyMock,
@@ -227,9 +246,9 @@ describe("PATCH /api/posts/[id] — a row out at an editor never gets a publish 
 
   it("INVERSE: a normal planned post with a real video and no editor still enqueues exactly one job", async () => {
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
-      makePost({ creativePhase: "FILMING", videoId: "vid-1" }),
+      makePost({ creativePhase: "FILMING", videoId: "vid-1", editClaimDueAt: null }),
     );
-    const updated = makeUpdated({ creativePhase: "FILMING", videoId: "vid-1" });
+    const updated = makeUpdated({ creativePhase: "FILMING", videoId: "vid-1", editClaimDueAt: null });
     prismaMock.scheduledPost.update.mockResolvedValue(updated);
     prismaMock.scheduledPost.findUnique.mockResolvedValue(updated);
     txUpdateMock.mockResolvedValue(updated);
@@ -247,9 +266,10 @@ describe("PATCH /api/posts/[id] — a row out at an editor never gets a publish 
         editorState: "DONE",
         editedVideoId: EDITED_CUT,
         videoId: EDITED_CUT,
+        editClaimDueAt: null,
       }),
     );
-    const updated = makeUpdated({ creativePhase: "FEEDBACK", videoId: EDITED_CUT });
+    const updated = makeUpdated({ creativePhase: "FEEDBACK", videoId: EDITED_CUT, editClaimDueAt: null });
     prismaMock.scheduledPost.update.mockResolvedValue(updated);
     prismaMock.scheduledPost.findUnique.mockResolvedValue(updated);
     txUpdateMock.mockResolvedValue(updated);
@@ -257,5 +277,60 @@ describe("PATCH /api/posts/[id] — a row out at an editor never gets a publish 
     const res = await PATCH(makeReq(finishBody(EDITED_CUT)), { params });
     expect(res.status).toBe(200);
     expect(postQueueAddMock).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * ── REASON 3, AT THIS DOOR, AS BEHAVIOUR AND NOT AS A SOURCE PIN ──────────
+   *
+   * editing-assignment-14: the Ripple-pool rail deliberately moves NO column on
+   * the post (`creativePhase` stays FILMING, `editedVideoId` stays null), so
+   * reasons 1 and 2 are both inert and the ONLY fact that says "spoken for" is
+   * the linked `EditRequest`. This is the row every other case here is the
+   * inverse of, and it had no route-level test at all.
+   *
+   * ⚠️ IT ASSERTS 200 AS HARD AS IT ASSERTS THE EMPTY QUEUE. The first repair
+   * answered this by splicing a `prisma.scheduledPost.count(...)` into
+   * `canEnqueue`'s `&&` chain; against this same mocked client — which stubs no
+   * `count` on `scheduledPost` — that call threw and the endpoint 500'd, on
+   * every PATCH that was otherwise going to enqueue, editor or no editor. A
+   * hold that answers 500 is not a hold, so both halves are the assertion.
+   */
+  it("the Ripple pool: a FILMING row with a CLAIMED paid edit is held — 200, and NO publish job", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      makePost({
+        creativePhase: "FILMING",
+        videoId: "vid-1",
+        editClaimDueAt: null,
+        // The relation the handler's own read carries; the hold rides on this.
+        plannedEditRequests: [{ id: "er_1", status: "CLAIMED" }],
+      }),
+    );
+    const updated = makeUpdated({ creativePhase: "FILMING", videoId: "vid-1", editClaimDueAt: null });
+    prismaMock.scheduledPost.update.mockResolvedValue(updated);
+    prismaMock.scheduledPost.findUnique.mockResolvedValue(updated);
+    txUpdateMock.mockResolvedValue(updated);
+
+    const res = await PATCH(makeReq(finishBody("vid-1")), { params });
+    expect(res.status).toBe(200);
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("…and AVAILABLE holds it too — the window is AVAILABLE..CLAIMED, not CLAIMED alone", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      makePost({
+        creativePhase: "FILMING",
+        videoId: "vid-1",
+        editClaimDueAt: null,
+        plannedEditRequests: [{ id: "er_2", status: "AVAILABLE" }],
+      }),
+    );
+    const updated = makeUpdated({ creativePhase: "FILMING", videoId: "vid-1", editClaimDueAt: null });
+    prismaMock.scheduledPost.update.mockResolvedValue(updated);
+    prismaMock.scheduledPost.findUnique.mockResolvedValue(updated);
+    txUpdateMock.mockResolvedValue(updated);
+
+    const res = await PATCH(makeReq(finishBody("vid-1")), { params });
+    expect(res.status).toBe(200);
+    expect(postQueueAddMock).not.toHaveBeenCalled();
   });
 });

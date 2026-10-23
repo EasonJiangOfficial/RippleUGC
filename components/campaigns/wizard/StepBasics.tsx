@@ -1,14 +1,20 @@
 "use client";
 
 /**
- * Step 1 — Name & color: create the campaign.
+ * Step 1 — Name & color.
  *
- * This is the create moment of the standard "create your own campaign" wizard.
- * It POSTs EXACTLY the same body the legacy one-shot modal form did —
- * `{ name, color }` to POST /api/campaigns — so the resulting row is an
- * ordinary creator-scoped campaign (userId set, brandId left null → never an
- * org-root row). The later wizard steps configure the created campaign via
- * PATCH, mirroring the onboarding flow. Nothing here ever sends brandId/userId.
+ * ⛳ THIS STEP WRITES NOTHING. It used to be the create moment (POST
+ * /api/campaigns with `{ name, color }`), which is exactly how an abandoned
+ * wizard left a real, listed UGC Deal behind that had only a name — see the
+ * persistence-boundary note in app/campaigns/new/page.tsx. The typed name and
+ * color are reported to the parent through `onDraftChange` (localStorage-backed
+ * so a refresh keeps them) and travel into the ONE create the parent makes at
+ * the connect step.
+ *
+ * REVISIT SAFETY: Back can return here AFTER the row exists (a create happened
+ * further along). Continuing then PATCHes the existing row via `onSave`,
+ * exactly like every other edit step, and an unchanged name/color writes
+ * nothing at all.
  */
 
 import React, { useState } from "react";
@@ -25,47 +31,78 @@ import {
 } from "@/components/onboarding/WizardChrome";
 import {
   CAMPAIGN_COLORS,
-  parseWizardCampaign,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
 
 export interface StepBasicsProps {
-  readonly onCreated: (campaign: WizardCampaign) => void;
+  /** Set once the campaign exists (a revisit via Back, after the row was
+   *  created further along) — Continue then PATCHes it instead of buffering. */
+  readonly campaign?: WizardCampaign | null;
+  /** Live draft carried by the PARENT so a pre-creation Back-then-Forward
+   *  round trip doesn't lose an unsubmitted name/color on remount. */
+  readonly draftName?: string;
+  readonly draftColor?: string;
+  readonly onDraftChange?: (name: string, color: string) => void;
+  /** PATCH the existing campaign on revisit; resolves to an error message or
+   *  null on success — same contract every other edit step uses. */
+  readonly onSave?: (
+    data: Readonly<Record<string, unknown>>,
+  ) => Promise<string | null>;
+  readonly onNext?: () => void;
+  readonly onBack?: () => void;
 }
 
-export function StepBasics({ onCreated }: StepBasicsProps) {
-  const [name, setName] = useState("");
-  const [color, setColor] = useState<string>(CAMPAIGN_COLORS[0]);
-  const [creating, setCreating] = useState(false);
+export function StepBasics({
+  campaign,
+  draftName,
+  draftColor,
+  onDraftChange,
+  onSave,
+  onNext,
+  onBack,
+}: StepBasicsProps) {
+  const [name, setName] = useState(campaign?.name ?? draftName ?? "");
+  const [color, setColor] = useState<string>(
+    campaign?.color ?? draftColor ?? CAMPAIGN_COLORS[0],
+  );
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleCreate = async () => {
+  const updateName = (v: string) => {
+    setName(v);
+    onDraftChange?.(v, color);
+  };
+  const updateColor = (c: string) => {
+    setColor(c);
+    onDraftChange?.(name, c);
+  };
+
+  const handleContinue = async () => {
     const trimmed = name.trim();
-    if (!trimmed || creating) return;
-    setCreating(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/campaigns", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: trimmed, color }),
-      });
-      const data: unknown = await res.json().catch(() => null);
-      if (!res.ok) {
-        const msg =
-          typeof (data as { error?: unknown })?.error === "string"
-            ? (data as { error: string }).error
-            : "Failed to create UGC deal";
-        throw new Error(msg);
-      }
-      const campaign = parseWizardCampaign(data);
-      if (!campaign) throw new Error("Unexpected response. Please try again");
-      onCreated(campaign);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create UGC deal");
-    } finally {
-      setCreating(false);
+    if (!trimmed || busy) return;
+
+    // Nothing exists yet — the name/color are already with the parent via
+    // onDraftChange, so just advance. No row is written here.
+    if (!campaign) {
+      onDraftChange?.(trimmed, color);
+      onNext?.();
+      return;
     }
+
+    // Revisiting after the row was created further along: PATCH it.
+    if (trimmed === campaign.name && color === campaign.color) {
+      onNext?.();
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const msg = await onSave?.({ name: trimmed, color });
+    setBusy(false);
+    if (msg) {
+      setError(msg);
+      return;
+    }
+    onNext?.();
   };
 
   return (
@@ -91,9 +128,9 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
               type="text"
               value={name}
               maxLength={80}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => updateName(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void handleCreate();
+                if (e.key === "Enter") void handleContinue();
               }}
               placeholder="e.g. Study Content, Fitness Clips…"
               className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
@@ -111,7 +148,7 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
                   key={c}
                   type="button"
                   aria-label={`Use color ${c}`}
-                  onClick={() => setColor(c)}
+                  onClick={() => updateColor(c)}
                   className={cn(
                     "h-9 w-9 rounded-full flex items-center justify-center transition-transform",
                     color === c
@@ -131,10 +168,11 @@ export function StepBasics({ onCreated }: StepBasicsProps) {
       <StepError message={error} />
 
       <StepActions
-        primaryLabel="Create UGC deal"
-        onPrimary={() => void handleCreate()}
+        primaryLabel="Continue"
+        onPrimary={() => void handleContinue()}
         primaryDisabled={name.trim().length === 0}
-        loading={creating}
+        loading={busy}
+        onBack={onBack}
       />
     </motion.div>
   );

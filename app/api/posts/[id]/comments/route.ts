@@ -5,7 +5,7 @@ import { resolveActingUserId } from "@/lib/community";
 import { scopeRowAdmission } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notification-service";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 
 const commentSchema = z.object({
   body: z.string().min(1).max(2000),
@@ -147,7 +147,7 @@ async function postHandler(
   return NextResponse.json(comment, { status: 201 });
 }
 
-export const POST = withJsonErrorBoundary("posts/[id]/comments POST", postHandler);
+export const POST = routeHandler("posts/[id]/comments POST", postHandler);
 
 async function checkBrandAccess(
   userId: string,

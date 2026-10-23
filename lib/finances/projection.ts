@@ -32,6 +32,17 @@
  * violates the "never fake a number" rule. The headline projection is the
  * owner's exact formula: posts × base pay.
  *
+ * ── MONTH = a flat 30 days (owner, 2026-10-21) ──────────────────────────────
+ * "it should be doing base pay * vid target * 30 days". A MONTH projection is
+ * dailyVideos × 30 × base pay for every deal in scope: no proration by the
+ * deal's start or archive date, and not the month's calendar length (a 28-
+ * and a 31-day month both use 30). Scope is unchanged: a deal counts for a
+ * month when it existed at some point in it (created on/before the month's
+ * end, not archived before it began). `maxPostsForMonth` is the ONE copy;
+ * every month surface (calendar card, deal-page outlook, /finances This
+ * Month, the Discord rundown) reaches it through buildProjection. Week, year,
+ * custom and lifetime windows keep the day-count formula below.
+ *
  * ── Per-bucket projection (the chart series) ────────────────────────────────
  * The unified finances chart renders the projection as a per-bucket series on
  * the SAME x-axis as actual earnings. `tileBucketWindows` splits the selected
@@ -85,13 +96,27 @@ export function countPeriodDays(start: Date, end: Date): number {
 export function clampPeriodToCampaign(
   period: PeriodWindow,
   campaignCreatedAt: Date,
+  /** A deal archived inside the period stops counting at its archive instant. */
+  campaignArchivedAt: Date | null = null,
 ): PeriodWindow | null {
-  if (campaignCreatedAt.getTime() > period.end.getTime()) return null;
+  const end =
+    campaignArchivedAt && campaignArchivedAt.getTime() < period.end.getTime()
+      ? campaignArchivedAt
+      : period.end;
+  if (campaignCreatedAt.getTime() > end.getTime()) return null;
   const start =
     campaignCreatedAt.getTime() > period.start.getTime()
       ? campaignCreatedAt
       : period.start;
-  return { start, end: period.end };
+  if (start.getTime() > end.getTime()) return null;
+  return { start, end };
+}
+
+/** dailyVideos < 1 (0 / negative / NaN from bad data) clamps to 0. */
+function postsPerDay(dailyVideos: number): number {
+  return Number.isFinite(dailyVideos) && dailyVideos > 0
+    ? Math.floor(dailyVideos)
+    : 0;
 }
 
 /**
@@ -106,15 +131,81 @@ export function maxPostsForPeriod(args: {
   dailyVideos: number;
   period: PeriodWindow;
   campaignCreatedAt: Date;
+  campaignArchivedAt?: Date | null;
 }): number {
-  const daily =
-    Number.isFinite(args.dailyVideos) && args.dailyVideos > 0
-      ? Math.floor(args.dailyVideos)
-      : 0;
+  const daily = postsPerDay(args.dailyVideos);
   if (daily === 0) return 0;
-  const clamped = clampPeriodToCampaign(args.period, args.campaignCreatedAt);
+  const clamped = clampPeriodToCampaign(
+    args.period,
+    args.campaignCreatedAt,
+    args.campaignArchivedAt ?? null,
+  );
   if (!clamped) return 0;
   return daily * countPeriodDays(clamped.start, clamped.end);
+}
+
+/** The flat day count of a MONTH projection (module docstring). */
+export const MONTH_PROJECTION_DAYS = 30;
+
+/**
+ * maxPosts for a MONTH: dailyVideos × 30 when the deal existed at some point
+ * of the month, else 0. Same dailyVideos clamp as maxPostsForPeriod.
+ */
+export function maxPostsForMonth(args: {
+  dailyVideos: number;
+  period: PeriodWindow;
+  campaignCreatedAt: Date;
+  campaignArchivedAt?: Date | null;
+}): number {
+  const inScope = clampPeriodToCampaign(
+    args.period,
+    args.campaignCreatedAt,
+    args.campaignArchivedAt ?? null,
+  );
+  if (!inScope) return 0;
+  return postsPerDay(args.dailyVideos) * MONTH_PROJECTION_DAYS;
+}
+
+/**
+ * Spread a MONTH's flat-30 projection over its chart buckets so the weekly
+ * bars sum to the headline exactly. Each deal's own total is spread over the
+ * whole days it existed in each bucket (clampPeriodToCampaign), so no bar
+ * shows income for a week before a deal was created or after it was
+ * archived. A deal that existed for under a day weights the buckets it
+ * touches equally. Each value is the difference of cumulative cent-rounded
+ * shares, so rounding never leaks a cent between the bars and the total.
+ */
+export function spreadMonthTotal(
+  buckets: readonly PeriodWindow[],
+  lines: readonly {
+    projected: Prisma.Decimal;
+    campaignCreatedAt: Date;
+    campaignArchivedAt?: Date | null;
+  }[],
+): Prisma.Decimal[] {
+  const raw = buckets.map(() => new Prisma.Decimal(0));
+  for (const line of lines) {
+    if (line.projected.lte(0)) continue;
+    const spans = buckets.map((b) =>
+      clampPeriodToCampaign(b, line.campaignCreatedAt, line.campaignArchivedAt ?? null),
+    );
+    let weights = spans.map((c) => (c ? countPeriodDays(c.start, c.end) : 0));
+    if (weights.every((w) => w === 0)) weights = spans.map((c) => (c ? 1 : 0));
+    const total = weights.reduce((a, b) => a + b, 0);
+    if (total === 0) continue;
+    weights.forEach((w, i) => {
+      raw[i] = raw[i].plus(line.projected.times(w).div(total));
+    });
+  }
+  let cum = new Prisma.Decimal(0);
+  let prev = new Prisma.Decimal(0);
+  return raw.map((r) => {
+    cum = cum.plus(r);
+    const upTo = cum.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+    const share = upTo.minus(prev);
+    prev = upTo;
+    return share;
+  });
 }
 
 /**
@@ -173,6 +264,7 @@ export interface BucketProjectionLine {
   /** Override-resolved base pay per post (null = no base-pay component). */
   basePayPerPost: Prisma.Decimal | number | null;
   campaignCreatedAt: Date;
+  campaignArchivedAt?: Date | null;
 }
 
 /**
@@ -198,6 +290,7 @@ export function projectedPerBucket(
               dailyVideos: line.dailyVideos,
               period: bucket,
               campaignCreatedAt: line.campaignCreatedAt,
+              campaignArchivedAt: line.campaignArchivedAt,
             }),
           ),
         ),

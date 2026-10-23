@@ -13,6 +13,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ConnectedAccount } from "@prisma/client";
 
+/**
+ * PFM's feed carries `posted_at` on every real item, and the sync now
+ * REFUSES an item without one rather than reading it as "posted now"
+ * (ticket d0615eb0). Fixtures below state a recent, in-window timestamp so
+ * they keep exercising the branch they are about.
+ */
+const PFM_POSTED_AT = new Date(
+  Date.now() - 2 * 24 * 60 * 60 * 1000,
+).toISOString();
+
 const ORIGINAL_ENV = process.env;
 const mockAxiosGet = vi.fn();
 const mockAxiosPost = vi.fn();
@@ -33,6 +43,12 @@ vi.mock("axios", async () => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
     postViewSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
@@ -99,7 +115,6 @@ function makeAccount(idx: number): ConnectedAccount {
     browserCookies: null,
     cookieLinkedAt: null,
     cookieExpiresAt: null,
-    autoWarmup: false,
     proxyUrl: null,
     fingerprintSeed: null,
     disconnectedAt: null,
@@ -131,9 +146,9 @@ describe("POST_FOR_ME stress", () => {
       return Promise.resolve({
         data: {
           data: [
-            { platform: "instagram", platform_post_id: `${saId}_p1`, metrics: { likes: 1 }, media: [] },
-            { platform: "instagram", platform_post_id: `${saId}_p2`, metrics: { likes: 2 }, media: [] },
-            { platform: "instagram", platform_post_id: `${saId}_p3`, metrics: { likes: 3 }, media: [] },
+            { platform: "instagram", platform_post_id: `${saId}_p1`, posted_at: PFM_POSTED_AT, metrics: { likes: 1 }, media: [] },
+            { platform: "instagram", platform_post_id: `${saId}_p2`, posted_at: PFM_POSTED_AT, metrics: { likes: 2 }, media: [] },
+            { platform: "instagram", platform_post_id: `${saId}_p3`, posted_at: PFM_POSTED_AT, metrics: { likes: 3 }, media: [] },
           ],
           meta: { cursor: null, has_more: false },
         },
@@ -182,6 +197,7 @@ describe("POST_FOR_ME stress", () => {
       const items = Array.from({ length: 50 }, (_, i) => ({
         platform: "instagram",
         platform_post_id: `page${page}_item${i}`,
+        posted_at: PFM_POSTED_AT,
         metrics: { likes: i, comments: 0, views: 0, shares: 0, saved: 0 },
         media: [],
       }));
@@ -251,13 +267,14 @@ describe("POST_FOR_ME stress", () => {
     mockAxiosGet.mockResolvedValueOnce({
       data: {
         data: [
-          { platform: "instagram", platform_post_id: "p1", metrics: null, media: [] },
-          { platform: "instagram", platform_post_id: "p2", metrics: undefined, media: [] },
-          { platform: "instagram", platform_post_id: "p3", metrics: {}, media: [] },
+          { platform: "instagram", platform_post_id: "p1", posted_at: PFM_POSTED_AT, metrics: null, media: [] },
+          { platform: "instagram", platform_post_id: "p2", posted_at: PFM_POSTED_AT, metrics: undefined, media: [] },
+          { platform: "instagram", platform_post_id: "p3", posted_at: PFM_POSTED_AT, metrics: {}, media: [] },
           // Extra unknown fields shouldn't break the loop.
           {
             platform: "instagram",
             platform_post_id: "p4",
+            posted_at: PFM_POSTED_AT,
             metrics: { likes: 1, unknown_field: "x", another: [1, 2, 3] },
             media: [],
           },
@@ -265,6 +282,7 @@ describe("POST_FOR_ME stress", () => {
           {
             platform: "instagram",
             platform_post_id: "p5",
+            posted_at: PFM_POSTED_AT,
             metrics: { likes: "not-a-number" as unknown as number },
             media: [],
           },

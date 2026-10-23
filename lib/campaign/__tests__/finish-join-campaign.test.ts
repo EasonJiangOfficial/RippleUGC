@@ -128,6 +128,15 @@ function brandMaster(over: Record<string, unknown> = {}) {
     cpmMode: "ADD",
     cpmMinViews: null,
     tierEvaluationMode: "PER_VIDEO",
+    // Stack 2 counting rules + the retainer / one-time flat-rate lanes. Real
+    // values on the fixture so "brand-sponsored strips the joiner's edit" is a
+    // MEANINGFUL assertion (the master's number has to win over something).
+    viewAggregationMode: "HIGHEST",
+    viewFreezeDays: 14,
+    retainerEnabled: true,
+    retainerAmount: 250,
+    flatRateEnabled: true,
+    flatRateAmount: 400,
     defaultHashtags: "#brand #fixed",
     dailyVideos: 4,
     requireApproval: false,
@@ -375,6 +384,140 @@ describe("finishJoinOpenCampaign — (a2) COMMUNITY-org master persists the join
     // No edit for dailyVideos → the community master's own value (2) is copied.
     expect(data.dailyVideos).toBe(2);
     expect(data.defaultHashtags).toBe("#seed");
+  });
+});
+
+/**
+ * (a3) THE STACK-2 / RETAINER / FLAT-RATE LANES — owner report 2026-08:
+ * "for the payment section on the create campaign flow, there are two options
+ * that are locked and only set by campaign, which doesn't even make sense
+ * because these are open campaigns. There are no brands controlling them."
+ *
+ * The join wizard froze viewAggregationMode / viewFreezeDays / retainer* /
+ * flatRate* on EVERY master with a "Set by the campaign" chip, because
+ * finishSchema + JoinEdits did not declare those keys — a schema limitation
+ * presented as a business rule. JoinEdits now declares all six. This suite is
+ * the money-shaped half of that change:
+ *   - NOT-sponsored (standalone / COMMUNITY): the joiner's numbers land.
+ *   - brand-SPONSORED: they are STRIPPED and the MASTER's numbers win, which is
+ *     what keeps a brand's ONE-TIME flat rate un-resizable by a joiner.
+ */
+const PAY_LANE_EDITS = {
+  viewAggregationMode: "COMBINED",
+  viewFreezeDays: 21,
+  retainerEnabled: true,
+  retainerAmount: 99,
+  flatRateEnabled: true,
+  flatRateAmount: 777,
+} as const;
+
+describe("finishJoinOpenCampaign — (a3) counting / retainer / flat-rate lanes", () => {
+  it("STANDALONE replica: all six pay-lane edits land EXACTLY on the create", async () => {
+    txMasterFindFirstMock.mockResolvedValue(standaloneMaster());
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+      edits: { ...PAY_LANE_EDITS },
+    });
+
+    expect(r.ok).toBe(true);
+    const data = txCampaignCreateMock.mock.calls[0][0].data;
+    expect(data.viewAggregationMode).toBe("COMBINED");
+    expect(data.viewFreezeDays).toBe(21);
+    expect(data.retainerEnabled).toBe(true);
+    expect(data.retainerAmount).toBe(99);
+    expect(data.flatRateEnabled).toBe(true);
+    expect(data.flatRateAmount).toBe(777);
+  });
+
+  it("COMMUNITY-org replica: all six land too (an open campaign has no brand to own them)", async () => {
+    txMasterFindFirstMock.mockResolvedValue(communityMaster());
+
+    await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-c",
+      edits: { ...PAY_LANE_EDITS },
+    });
+
+    const data = txCampaignCreateMock.mock.calls[0][0].data;
+    expect(data.viewAggregationMode).toBe("COMBINED");
+    expect(data.viewFreezeDays).toBe(21);
+    expect(data.retainerEnabled).toBe(true);
+    expect(data.retainerAmount).toBe(99);
+    expect(data.flatRateEnabled).toBe(true);
+    expect(data.flatRateAmount).toBe(777);
+  });
+
+  it("NEGATIVE — BRAND-SPONSORED replica: all six are STRIPPED and the MASTER's numbers win (a joiner can never resize a one-time flat rate)", async () => {
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
+
+    await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: MASTER_ID,
+      edits: { ...PAY_LANE_EDITS, notes: "mine" },
+    });
+
+    const data = txCampaignCreateMock.mock.calls[0][0].data;
+    expect(data.viewAggregationMode).toBe("HIGHEST"); // master's, not COMBINED
+    expect(data.viewFreezeDays).toBe(14); // master's, not 21
+    expect(data.retainerAmount).toBe(250); // master's, not 99
+    expect(data.flatRateEnabled).toBe(true);
+    expect(data.flatRateAmount).toBe(400); // master's, NOT the joiner's 777
+    // notes is still the creator's own field on a brand replica.
+    expect(data.notes).toBe("mine");
+  });
+
+  it("no edit for a lane → the master's copied value survives (undefined is 'not edited', not 'clear it')", async () => {
+    txMasterFindFirstMock.mockResolvedValue(standaloneMaster());
+
+    await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+      edits: { retainerEnabled: false, retainerAmount: null },
+    });
+
+    const data = txCampaignCreateMock.mock.calls[0][0].data;
+    // Edited lane: cleared as asked.
+    expect(data.retainerEnabled).toBe(false);
+    expect(data.retainerAmount).toBeNull();
+    // Untouched lanes: the master's values, unchanged.
+    expect(data.viewFreezeDays).toBe(14);
+    expect(data.flatRateAmount).toBe(400);
+  });
+
+  it("LINK path applies the same six over the legacy pay base (create and link can't diverge)", async () => {
+    // A standalone master so the overlay applies (a brand master's link path
+    // deliberately still copies the master's lane verbatim).
+    txMasterFindFirstMock.mockResolvedValue(standaloneMaster());
+    txExistingFindFirstMock.mockResolvedValue({
+      id: "own-standalone",
+      userId: CREATOR,
+      name: "Solo Run",
+      brandId: null,
+      masterCampaignId: null,
+      archivedAt: null,
+    });
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: "master-b",
+      edits: { ...PAY_LANE_EDITS },
+    });
+
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("linked");
+    const upd = txCampaignUpdateMock.mock.calls[0][0];
+    expect(upd.data).toEqual(
+      expect.objectContaining({
+        viewAggregationMode: "COMBINED",
+        viewFreezeDays: 21,
+        retainerEnabled: true,
+        retainerAmount: 99,
+        flatRateEnabled: true,
+        flatRateAmount: 777,
+      }),
+    );
   });
 });
 
@@ -1213,5 +1356,31 @@ describe("finishJoinOpenCampaign — R2 fixes", () => {
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.status).toBe("created");
     expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+// SPEC CHANGE (owner 2026-10-21): "boosted campaigns no longer exist". The
+// deal-level boosted Facebook cross-post choice is no longer written on join.
+describe("finishJoinOpenCampaign — boostedFacebookCrosspost is no longer written", () => {
+  // An old client can still send the key; it must never reach the row.
+  const staleEdits = { boostedFacebookCrosspost: false } as unknown as Parameters<typeof finishJoinOpenCampaign>[0]["edits"];
+
+  it.each([
+    ["brand-sponsored", brandMaster, MASTER_ID],
+    ["standalone", standaloneMaster, "master-b"],
+    ["community", communityMaster, "master-c"],
+  ] as const)("%s master: a sent value never lands on the replica create", async (_label, master, id) => {
+    txMasterFindFirstMock.mockResolvedValue(master());
+    const r = await finishJoinOpenCampaign({ creatorId: CREATOR, masterCampaignId: id, edits: staleEdits });
+    expect(r.ok).toBe(true);
+    expect(txCampaignCreateMock.mock.calls[0][0].data).not.toHaveProperty("boostedFacebookCrosspost");
+  });
+
+  it("LINK path never writes it either", async () => {
+    txMasterFindFirstMock.mockResolvedValue(brandMaster());
+    txExistingFindFirstMock.mockResolvedValue({ id: "own-legacy", userId: CREATOR, name: "Acme Open", brandId: BRAND_ID, masterCampaignId: null, archivedAt: null });
+    const r = await finishJoinOpenCampaign({ creatorId: CREATOR, masterCampaignId: MASTER_ID, edits: staleEdits });
+    expect(r.ok && r.status).toBe("linked");
+    expect(txCampaignUpdateMock.mock.calls[0][0].data).not.toHaveProperty("boostedFacebookCrosspost");
   });
 });

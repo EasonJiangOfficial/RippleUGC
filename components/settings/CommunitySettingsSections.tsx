@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { CreatorAlertEmailCard } from "@/components/settings/CreatorAlertEmailCard";
+import { InspoChannelCard } from "@/components/settings/InspoChannelCard";
 import { VisibilitySettingsCard } from "@/components/settings/VisibilitySettingsCard";
 import { AudienceVisibilityCard } from "@/components/settings/AudienceVisibilityCard";
 import { MemberStatusSettings } from "@/components/settings/MemberStatusSettings";
@@ -477,7 +478,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     onChange={(e) =>
                       setColors({ ...colors, primary: e.target.value })
                     }
-                    className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1"
+                    className="h-12 w-12 cursor-pointer rounded-control border border-themed bg-transparent p-1"
                   />
                 </div>
                 <Input
@@ -504,7 +505,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     onChange={(e) =>
                       setColors({ ...colors, secondary: e.target.value })
                     }
-                    className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1"
+                    className="h-12 w-12 cursor-pointer rounded-control border border-themed bg-transparent p-1"
                   />
                 </div>
                 <Input
@@ -532,7 +533,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                   onChange={(e) =>
                     setColors({ ...colors, background: e.target.value })
                   }
-                  className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1"
+                  className="h-12 w-12 cursor-pointer rounded-control border border-themed bg-transparent p-1"
                 />
                 <Input
                   value={colors.background}
@@ -572,7 +573,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
               Preview
             </label>
             <div
-              className="rounded-lg p-4 border border-themed"
+              className="rounded-card p-4 border border-themed"
               style={
                 colors.background
                   ? { backgroundColor: colors.background }
@@ -627,6 +628,10 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
       <SettingsStack data-testid="settings-copy-card-stack">
       {/* Discord (daily digest + alert routing) moved to the Alerts page,
           where alert routing now lives. */}
+
+      {/* ── Inspo channel (Ripple's daily drops into the community's own
+          Discord). Leader-wide: requireCommunityLeader on every verb. */}
+      <InspoChannelCard />
 
       {/* ── Email Notifications (creator alert digest) ─────────────── */}
       {/* Self-gating: isOrgAccount (role === "BRAND") is already false for a

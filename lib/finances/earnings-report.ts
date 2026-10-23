@@ -24,7 +24,7 @@
  * OWN stacked series ("bonus"), never folded into the per-video series; in
  * the CSV it is appended as its own clearly-labelled per-campaign row.
  */
-import { format, startOfMonth, startOfWeek, endOfDay } from "date-fns";
+import { format, startOfWeek } from "date-fns";
 
 /** The row fields the chart/CSV need (structural subset of EarningRow). */
 export interface ReportEarningRow {
@@ -34,6 +34,12 @@ export interface ReportEarningRow {
   description: string;
   totalViews: number;
   basePay: number;
+  /**
+   * The CPM payout for this video. Base Pay + Bonus does NOT equal Total
+   * Earned on a CPM deal, and this is the file the creator sends the brand —
+   * so the missing column made the export fail to add up.
+   */
+  cpm: number;
   bonus: number;
   totalEarned: number;
   tier: string | null;
@@ -280,6 +286,7 @@ export function buildEarningsCsv(
     "Description",
     "Views",
     "Base Pay",
+    "CPM",
     "Bonus",
     "Total Earned",
     "Tier",
@@ -292,6 +299,7 @@ export function buildEarningsCsv(
     quote(e.description),
     String(e.totalViews),
     safeAmount(e.basePay).toFixed(2),
+    safeAmount(e.cpm).toFixed(2),
     safeAmount(e.bonus).toFixed(2),
     safeAmount(e.totalEarned).toFixed(2),
     e.tier ?? "",
@@ -308,6 +316,8 @@ export function buildEarningsCsv(
       quote("UGC Deal view bonus (aggregate: matched on summed views)"),
       "",
       (0).toFixed(2),
+      // An aggregate campaign bonus has no CPM component of its own.
+      (0).toFixed(2),
       delta.toFixed(2),
       delta.toFixed(2),
       "Aggregate",
@@ -315,25 +325,4 @@ export function buildEarningsCsv(
   }
 
   return [headers.join(","), ...csvRows.map((r) => r.join(","))].join("\n");
-}
-
-/**
- * Label for the month summary card (Bugbot LOW, PR #280). The API anchors
- * summary.thisMonth to the EFFECTIVE END of the requested window: for any
- * window that reaches the present (All Time / This Year / rolling / custom
- * with no end or an end in the current month) it is the current calendar
- * month → "This Month". For a HISTORICAL custom window (end before the
- * current month) it is the window's most recent calendar month → relabelled
- * "Latest Month" so the card never claims a present-tense number it isn't
- * showing.
- */
-export function monthSummaryLabel(
-  timePeriod: string,
-  customEnd: string,
-  now: Date = new Date(),
-): string {
-  if (timePeriod !== "custom" || !customEnd) return "This Month";
-  const end = new Date(customEnd);
-  if (isNaN(end.getTime())) return "This Month";
-  return endOfDay(end) < startOfMonth(now) ? "Latest Month" : "This Month";
 }

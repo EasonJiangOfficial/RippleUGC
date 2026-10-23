@@ -25,12 +25,50 @@ export const ADMIN_TABS = [
   "stats",
   "manage",
   "campaigns",
+  // TOMBSTONE (2026-10-21): the "boosted-accounts" and "partner-calls" slugs
+  // went with boosted posting (owner: "boosted campaigns no longer exist"). A
+  // stored ?tab= holding either now falls back to the default tab.
+  // Who is an admin and what may they do (owner 2026-08-26: "allow me to
+  // create admin accounts with different priveledges"). FULL admins only —
+  // the API behind it is guarded by `requireAdmin()` with no capability.
+  "admins",
   "settings",
   "referrals",
   "costs",
   "invoices",
+  "credit-calculator",
+  "escrow",
   "inspiration-content",
   "portfolio-builder",
+  // TOMBSTONE (2026-08-14): the managed-creator tab slug was removed with the
+  // Ripple-operated managed-creator program. A persisted preference still
+  // holding it now falls back to the default tab. The slug is deliberately not
+  // spelled here at all — guard tests assert the word appears nowhere in this
+  // file. See lib/__tests__/ripple-managed-creator-program-stays-deleted.test.ts.
+  "editors",
+  // Ripple's own editor-training course (owner 2026-08-14). Authored here,
+  // watched at /editor/course.
+  "editor-course",
+  // Ripple's own editor onboarding roadmap. Authored here, worked at
+  // /editor/roadmap — same builder + same learner surface as brand/community.
+  "editor-roadmap",
+  // The CREATOR onboarding roadmap (owner 2026-08-15: *"I should be able to
+  // change onboarding roadmap for creators onto ripple"*). Deliberately a
+  // DIFFERENT kind of tab from "editor-roadmap" above, which re-exports the
+  // org-scoped community roadmap builder: the creator roadmap is platform-wide
+  // and its steps are live predicates in code, so this tab edits CONTENT over a
+  // fixed step set. See app/admin/components/AdminCreatorRoadmapTab.tsx.
+  "creator-roadmap",
+  // The platform org's resource library (images/PDFs/videos/links attached to
+  // the editor course/roadmap). A THIRD admin tab, not a navigation to
+  // /community/resources — an admin account with no org at all is refused by
+  // that route's layout guard before any API call runs, and a query param
+  // carrying admin intent onto that page cannot survive a second in-page
+  // action (folder open, breadcrumb, refresh). Staying on /admin the whole
+  // time means the SAME pathname-based signal that already works for
+  // editor-course/editor-roadmap just works here too — nothing to carry,
+  // nothing to lose. See lib/community/admin-platform-scope.ts.
+  "editor-resources",
   "system-health",
   "edit-jobs",
 ] as const;

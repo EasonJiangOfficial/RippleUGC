@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/shadcn/card";
 import {
@@ -26,12 +26,11 @@ import {
   type FinancesBulkAction,
 } from "@/lib/finances/selection";
 import { applyBulkAction } from "@/lib/finances/bulk-apply";
-import { formatViewCount } from "@/lib/format-views";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
   buildEarningsChartData,
   buildEarningsCsv,
   buildUnifiedChartData,
-  monthSummaryLabel,
 } from "@/lib/finances/earnings-report";
 import { UnifiedEarningsChart } from "@/components/finances/UnifiedEarningsChart";
 import { EarningsCalendar } from "@/components/finances/EarningsCalendar";
@@ -57,13 +56,22 @@ import {
   ArrowUpDown,
   Instagram,
   RefreshCw,
+  Info,
   Youtube,
   Pencil,
   CheckSquare,
   EyeOff,
   RotateCcw,
   X,
+  Wallet,
 } from "lucide-react";
+// Aliased: `Tooltip` is already taken in this file by recharts' chart tooltip.
+import {
+  Tooltip as HoverTip,
+  TooltipContent as HoverTipContent,
+  TooltipProvider as HoverTipProvider,
+  TooltipTrigger as HoverTipTrigger,
+} from "@/components/shadcn/tooltip";
 import { useToast } from "@/lib/toast-context";
 import {
   endOfDay,
@@ -77,6 +85,14 @@ import {
   startOfYear,
 } from "date-fns";
 import { formatHandle } from "@/lib/platform-display";
+import { ExpensesCard, type ExpenseItem } from "@/components/finances/ExpensesCard";
+import {
+  periodWindow,
+  profitOf,
+  toCents,
+  totalExpenses,
+} from "@/lib/finances/expenses";
+import { todayLocalISODate } from "@/lib/date-only";
 
 type TimePeriod = "day" | "week" | "month" | "year" | "all" | "custom";
 type SortBy = "date" | "earnings" | "views";
@@ -215,9 +231,10 @@ function fmtMoney(n: number): string {
 }
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 const TIME_OPTIONS: { label: string; value: TimePeriod }[] = [
@@ -286,6 +303,14 @@ function buildPlatformUrl(platform: string, username: string, platformPostId: st
   return null;
 }
 
+/** The projection formula as the creator reads it. A MONTH is a flat 30 days
+ *  (lib/finances/projection.ts); every other window counts its days. */
+function projectionFormula(period: string | undefined): string {
+  return period === "month"
+    ? "Base pay × daily target × 30 days"
+    : "Max posts × base pay for the selected period";
+}
+
 /**
  * Per-campaign PROJECTED lines — the display-only counterpart of
  * BrandEarningsSummary, driven by the route's `projection` block
@@ -313,7 +338,7 @@ function ProjectionBySummary({
         Projected by UGC Deal
       </h2>
       <p className="text-xs text-themed-dim mb-4">
-        Projection: max posts × base pay for the selected period. Display only.
+        Projection: {projectionFormula(projection.granularity)}. Display only.
       </p>
       <div className="space-y-3">
         {lines.map((l) => (
@@ -352,10 +377,13 @@ function BrandEarningsSummary({
   lines,
   payInfo,
   onPaySaved,
+  expenseCentsByCampaign,
 }: {
   lines: CampaignEarningsLine[];
   payInfo: Record<string, CampaignPayInfo>;
   onPaySaved: () => void;
+  /** The selected period's deal-linked expenses (lib/finances/expenses.ts). */
+  expenseCentsByCampaign: Record<string, number>;
 }) {
   const brandSummaries = useMemo(
     () => lines.filter((l) => l.totalEarned > 0 || l.videoCount > 0),
@@ -396,6 +424,24 @@ function BrandEarningsSummary({
                 )}
               </div>
             </div>
+            {(expenseCentsByCampaign[s.campaignId] ?? 0) > 0 && (() => {
+              const cost = expenseCentsByCampaign[s.campaignId];
+              const p = profitOf(toCents(s.totalEarned), cost);
+              return (
+                <div
+                  className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-[var(--hairline)] pt-2 text-xs text-themed-muted"
+                  data-testid="deal-profit"
+                >
+                  <span>Expenses {fmtMoney(cost / 100)}</span>
+                  <span className="tabular-nums">
+                    Profit{" "}
+                    <span className={`font-semibold ${p.profitCents < 0 ? "text-[var(--color-danger)]" : "text-themed"}`}>
+                      {fmtMoney(p.profitCents / 100)}
+                    </span>
+                  </span>
+                </div>
+              );
+            })()}
             {payInfo[s.campaignId] && (
               <CampaignPayEditor
                 info={payInfo[s.campaignId]}
@@ -409,11 +455,24 @@ function BrandEarningsSummary({
   );
 }
 
+/** Summary-row columns by card count: no card ever sits alone on a row. */
+const SUMMARY_COLS: Record<number, string> = {
+  1: "",
+  2: "sm:grid-cols-2",
+  3: "sm:grid-cols-3",
+  4: "sm:grid-cols-2 lg:grid-cols-4",
+};
+
 export default function FinancesPage() {
   const router = useRouter();
   const toast = useToast();
   const [data, setData] = useState<FinancesData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // THREE states, never two. A failed read used to fall through to
+  // `if (!data) return null` — a completely blank content area with no
+  // heading, no error and no retry, which reads as "you have no earnings"
+  // to a creator whose money is right there in the database.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [campaignFilter, setCampaignFilter] = useState("");
   const [showCampaignDropdown, setShowCampaignDropdown] = useState(false);
@@ -445,7 +504,59 @@ export default function FinancesPage() {
   // prop — keeps the input UX consistent with the single-row case.
   const [bulkCustomPriceOpen, setBulkCustomPriceOpen] = useState(false);
 
-  const fetchFinances = () => {
+  // The creator's own expenses (display only — profit = earnings − expenses).
+  // `null` until loaded or when hidden (a leader viewing as a member).
+  const [expenses, setExpenses] = useState<ExpenseItem[] | null>(null);
+  const fetchExpenses = useCallback(() => {
+    fetch("/api/finances/expenses")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error())))
+      .then((d: { expenses: ExpenseItem[]; private?: boolean }) =>
+        setExpenses(d.private ? null : d.expenses),
+      )
+      .catch(() => toast.error("We couldn't load your expenses."));
+  }, [toast]);
+  useEffect(() => {
+    fetchExpenses();
+  }, [fetchExpenses]);
+
+  /**
+   * Bumped only when the page's data CHANGED (views refreshed, a payment or
+   * pay edit, a bulk action), never on a Time-period or deal switch: the
+   * calendar reads its own month and deal, so those must not drop its cache
+   * and re-read it (review F4, 2026-10-20).
+   */
+  const [calendarRevision, setCalendarRevision] = useState(0);
+  /**
+   * The selection a payload answers. `data` belongs to `dataKey`; while it
+   * differs from the live selection (a switch in flight, or one that failed)
+   * no figure from `data` is shown under the new label (review, 2026-10-20).
+   */
+  const selectionKey = [campaignFilter, timePeriod, customStart, customEnd].join("|");
+  const [dataKey, setDataKey] = useState<string | null>(null);
+  /** The selection whose last read FAILED (null = none). Only then "unavailable". */
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  /** Only the latest page read may write `data` or clear `isLoading`. */
+  const latestRead = useRef(0);
+  /**
+   * The LIVE selection. A mutation handler awaiting its request was built in
+   * an older render: its refetch must read the selection now on screen, not
+   * the one it closed over, or it supersedes the newer read and lands the old
+   * selection's payload as a false "couldn't load" (review N1, 2026-10-20).
+   */
+  const live = useRef({ campaignFilter, timePeriod, customStart, customEnd, selectionKey });
+  // In a layout effect, not the render body: a render that never commits
+  // must not move the ref (review F3). It still lands before any handler.
+  useLayoutEffect(() => {
+    live.current = { campaignFilter, timePeriod, customStart, customEnd, selectionKey };
+  });
+  const fetchFinances = ({ mutated = false }: { mutated?: boolean } = {}) => {
+    // The data changed when the caller's mutation succeeded, not when this
+    // refetch does: the calendar re-reads even if the page read fails.
+    if (mutated) setCalendarRevision((n) => n + 1);
+    const seq = ++latestRead.current;
+    const { campaignFilter, timePeriod, customStart, customEnd, selectionKey: key } = live.current;
+    // A reply for a selection no longer on screen writes nothing.
+    const current = () => seq === latestRead.current && key === live.current.selectionKey;
     const params = new URLSearchParams();
     if (campaignFilter) params.set("campaignId", campaignFilter);
     // Time window is applied SERVER-SIDE: the aggregate view bonus must be
@@ -483,16 +594,28 @@ export default function FinancesPage() {
     setIsLoading(true);
     fetch(`/api/finances?${params}`)
       .then((res) => {
-        if (!res.ok) throw new Error("Failed to load finances");
+        if (!res.ok) throw new Error("We couldn't load your earnings.");
         return res.json();
       })
       .then((d) => {
+        if (!current()) return;
         setData(d);
+        setDataKey(key);
+        setFailedKey(null);
+        setLoadError(null);
       })
       .catch((err) => {
-        toast.error(err.message || "Failed to load finances");
+        if (!current()) return;
+        const message = err?.message || "We couldn't load your earnings.";
+        setFailedKey(key);
+        setLoadError(message);
+        // The toast is what a REFRESH failure has to lean on: the inline
+        // error below only renders when there is nothing to show.
+        toast.error(message);
       })
-      .finally(() => setIsLoading(false));
+      .finally(() => {
+        if (seq === latestRead.current) setIsLoading(false);
+      });
   };
 
   // ── Per-campaign pay structure (inline editing) ────────────────────────
@@ -569,7 +692,7 @@ export default function FinancesPage() {
         toast.error(json.error || "Refresh failed");
       } else {
         toast.success(`Views refreshed: ${json.updated} videos synced`);
-        fetchFinances();
+        fetchFinances({ mutated: true });
       }
     } catch {
       toast.error("Failed to refresh views");
@@ -604,7 +727,7 @@ export default function FinancesPage() {
       );
     }
     toast.success("Payment updated");
-    fetchFinances();
+    fetchFinances({ mutated: true });
   };
 
   // ── Bulk-select handlers ───────────────────────────────────────────────
@@ -636,7 +759,7 @@ export default function FinancesPage() {
       toast.info(
         `Skipped ${blocked.length} post${
           blocked.length === 1 ? "" : "s"
-        } your brand set the payout on — ask them to change those.`,
+        } your brand set the payout on, ask them to change those.`,
       );
     }
     if (ids.length === 0) return;
@@ -682,7 +805,7 @@ export default function FinancesPage() {
         for (const id of result.succeeded) next.delete(id);
         return next;
       });
-      fetchFinances();
+      fetchFinances({ mutated: true });
       // Bubble up to the caller so callers awaiting completion (e.g. the
       // bulk PaymentControlModal) know whether to close.
       if (result.failed.length > 0 && result.succeeded.length === 0) {
@@ -807,7 +930,11 @@ export default function FinancesPage() {
     toast.success("CSV exported");
   };
 
-  if (isLoading) {
+  // The loader only before the first payload: a period or deal switch (or a
+  // refresh) keeps the page, and the calendar with its month cache, mounted
+  // while the new payload loads (review F4, 2026-10-20). Swapping the whole
+  // page for a loader remounted the calendar and re-read its month each time.
+  if (isLoading && !data) {
     return (
       <div className="relative flex h-[50vh] items-center justify-center">
         <RippleLoader variant="drop" className="absolute" />
@@ -815,7 +942,36 @@ export default function FinancesPage() {
     );
   }
 
-  if (!data) return null;
+  if (!data) {
+    return (
+      <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center">
+        <h1 className="text-2xl font-bold text-themed">Finances</h1>
+        <p className="max-w-md text-themed-muted">
+          {loadError ?? "We couldn't load your earnings."} Nothing has been
+          lost. This page just could not read them.
+        </p>
+        <Button variant="secondary" onClick={() => fetchFinances()}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
+  // `data` answers an older selection: a switch is in flight (`isLoading`),
+  // or it failed. Busy: every data-driven section is marked aria-busy and
+  // dimmed, the top cards wait. Unavailable: no old figure under the new
+  // label at all, just the error and a retry (review, 2026-10-20).
+  // Derived, not only `isLoading`: the commit where the selection changed
+  // runs before the read's effect sets it, and must read as busy, never as
+  // a role=alert failure (review N4). Unavailable needs a REAL failure for
+  // the live selection.
+  const stale = dataKey !== selectionKey;
+  const unavailable = !isLoading && stale && failedKey === selectionKey;
+  const busy = isLoading || (stale && !unavailable);
+  const regionProps = {
+    "aria-busy": busy || undefined,
+    className: busy ? "pointer-events-none select-none opacity-50 transition-opacity" : "transition-opacity",
+  };
 
   const selectedCampaignName = campaignFilter
     ? data.campaigns.find((c) => c.id === campaignFilter)?.name ?? "Unknown"
@@ -836,20 +992,58 @@ export default function FinancesPage() {
         : "Projection unavailable for this selection."
       : null;
 
-  const stats =
+  // ── Profit (display only) ──────────────────────────────────────────────
+  // Same period as the earnings above, and the same deal filter: a deal's
+  // costs lower that deal's profit; general costs lower only the overall.
+  const expenseTotals = expenses
+    ? totalExpenses(
+        expenses,
+        periodWindow(timePeriod, customStart, customEnd),
+        todayLocalISODate(),
+        campaignFilter || null,
+      )
+    : null;
+  const profit = expenseTotals
+    ? profitOf(toCents(filteredSummary.totalEarned), expenseTotals.totalCents)
+    : null;
+  const profitStats =
+    expenseTotals && profit
+      ? [
+          { label: "Profit", value: fmtMoney(profit.profitCents / 100), icon: Wallet, meaning: "money" as const, negative: profit.profitCents < 0 },
+        ]
+      : [];
+
+  // ONE HOME PER FIGURE (owner, 2026-10-20: "dont have ui repeating same
+  // info multiple times"). No "This Month" card: the calendar below, with its
+  // month arrows, is where a month's earnings live ("Income earned so far").
+  // No missed-earnings card: the calendar side panel ("Lost this month") is
+  // its only home.
+  // Profit joins this row instead of sitting alone in a row of its own.
+  //
+  // This Month is the calendar's own scope (same month bounds, same deal,
+  // same buildProjection): its "Projected income" and "Income earned so far"
+  // are the home, so the top row drops its Earned / Projected cards then.
+  const monthScope = timePeriod === "month";
+  const allStats: Array<{
+    label: string;
+    value: string;
+    icon: typeof DollarSign;
+    meaning: "money" | "performance" | "content";
+    negative?: boolean;
+    calendarHome?: boolean;
+  }> =
     incomeView === "current"
       ? [
-          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const },
-          // The API anchors summary.thisMonth to the window's effective end —
-          // for a historical custom range the card shows the window's most
-          // recent month, so relabel it (see lib/finances/earnings-report.ts).
-          { label: monthSummaryLabel(timePeriod, customEnd), value: fmtMoney(filteredSummary.thisMonth), icon: Calendar, meaning: "schedule" as const },
+          { label: "Total Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const, calendarHome: true },
           { label: "Avg per Video", value: fmtMoney(filteredSummary.avgPerVideo), icon: TrendingUp, meaning: "performance" as const },
           { label: "Total Videos", value: filteredSummary.totalVideos.toString(), icon: VideoIcon, meaning: "content" as const },
+          ...profitStats,
         ]
       : [
-          { label: "Projected Earnings", value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, meaning: "performance" as const },
-          { label: "Current Earned", value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const },
+          // Named for the picked period: the calendar's "Projected income" /
+          // "Income earned so far" are the displayed MONTH's (D4, review).
+          { label: `Projected · ${selectedTimeName}`, value: projection ? fmtMoney(projection.totals.projected) : "-", icon: TrendingUp, meaning: "performance" as const, calendarHome: true },
+          { label: `Earned · ${selectedTimeName}`, value: fmtMoney(filteredSummary.totalEarned), icon: DollarSign, meaning: "money" as const, calendarHome: true },
           { label: "Max Posts", value: projection ? projection.totals.maxPosts.toLocaleString() : "-", icon: VideoIcon, meaning: "content" as const },
           {
             label: "Avg Base Pay / Post",
@@ -861,6 +1055,7 @@ export default function FinancesPage() {
             meaning: "money" as const,
           },
         ];
+  const stats = monthScope ? allStats.filter((st) => !st.calendarHome) : allStats;
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -884,19 +1079,47 @@ export default function FinancesPage() {
         </div>
       </div>
 
-      {/* Projection-lens caption — clear labeling that these are estimates */}
+      {/* ── Projection lens ───────────────────────────────────────────────
+          Owner, 2026-08-31, on the old full-width caption: *"put this in an
+          i icon hover effect"*.
+
+          ⚠️ ONLY THE DEFINITION MOVED. The two conditional lines below are
+          NOT explanation, they are the answer to "why is my chart empty" —
+          `projectionUnavailableHint` names a missing input, and the All Time
+          line says the lens needs a bounded period. Hiding either behind a
+          hover leaves a blank chart with no visible reason, which is the
+          support ticket this caption existed to prevent. They stay on screen;
+          only the "what a projection is" sentence went into the tooltip. */}
       {incomeView === "projected" && (
-        <div className="rounded-xl glass-panel border-l-2 border-l-[var(--color-primary)] px-4 py-2.5 text-xs text-themed-muted">
-          <span className="font-semibold text-[var(--color-primary)]">Projection</span>
-          {": max posts × base pay for the selected period (bonuses/CPM excluded). "}
-          Display only. Payouts always come from real posts.
+        <div className="flex flex-col gap-1 text-xs text-themed-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="font-semibold text-[var(--color-primary)]">Projection</span>
+            <HoverTipProvider delayDuration={0}>
+              <HoverTip>
+                <HoverTipTrigger asChild>
+                  {/* A real button, not a bare icon: Radix opens on focus as
+                      well as hover, so this is reachable by keyboard. */}
+                  <button
+                    type="button"
+                    aria-label="What a projection is"
+                    data-testid="projection-info"
+                    className="inline-flex items-center justify-center rounded-sm text-themed-dim transition-colors hover:text-themed-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
+                  >
+                    <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </HoverTipTrigger>
+                <HoverTipContent side="bottom" className="max-w-xs">
+                  {projectionFormula(timePeriod)}, with bonuses and CPM excluded.
+                  Display only. Payouts always come from real posts.
+                </HoverTipContent>
+              </HoverTip>
+            </HoverTipProvider>
+          </span>
           {projectionUnavailableHint && (
-            <span className="block mt-1 text-amber-500">{projectionUnavailableHint}</span>
+            <span className="text-[var(--color-warning)]">{projectionUnavailableHint}</span>
           )}
-          {/* "All Time" has no period bound, so there is nothing to prorate
-              the projected line over — point users at the bounded ranges. */}
           {timePeriod === "all" && projection && (
-            <span className="block mt-1">
+            <span>
               The projected line needs a bounded period. Pick a week, month,
               year, or custom range to see it on the chart.
             </span>
@@ -905,7 +1128,13 @@ export default function FinancesPage() {
       )}
 
       {/* Summary Cards */}
-      <div data-tutorial="earnings-summary" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div
+        data-tutorial="earnings-summary"
+        data-testid="summary-row"
+        // Three cards (no Profit: expenses private or not loaded) go three
+        // across from sm, so no card sits alone on a row of its own.
+        className={`grid grid-cols-1 gap-4 ${SUMMARY_COLS[stats.length] ?? SUMMARY_COLS[4]}`}
+      >
         {stats.map((stat, i) => (
           <motion.div
             key={stat.label}
@@ -926,10 +1155,23 @@ export default function FinancesPage() {
                 <span className="text-xs text-themed-dim truncate">{stat.label}</span>
               </div>
               <p
-                className="text-xl sm:text-2xl font-bold text-themed truncate tabular-nums"
-                title={stat.value}
+                className={`text-xl sm:text-2xl font-bold truncate tabular-nums ${stat.negative ? "text-[var(--color-danger)]" : "text-themed"}`}
+                title={busy || unavailable ? undefined : stat.value}
+                aria-busy={busy || undefined}
               >
-                {stat.value}
+                {/* A refetch keeps the page mounted: never the last period's
+                    figure under the newly picked period's label. */}
+                {unavailable ? (
+                  "—"
+                ) : busy ? (
+                  <span
+                    aria-hidden
+                    data-testid="stat-pending"
+                    className="inline-block h-6 w-24 rounded align-middle bg-[var(--surface-hover)]"
+                  />
+                ) : (
+                  stat.value
+                )}
               </p>
             </Card>
           </motion.div>
@@ -938,8 +1180,20 @@ export default function FinancesPage() {
 
       <EarningsCalendar
         campaignId={campaignFilter || null}
+        // /finances shows Avg per Video in its top row: one home per figure.
+        variant="finances"
+        // Only a data change (views refreshed, a pay edit, a bulk action)
+        // drops the calendar's month cache and re-reads the shown month.
+        revision={calendarRevision}
         overTime={
-          unifiedChartData.length > 0 ? (
+          unavailable ? (
+            <ChartEmpty
+              message={loadError ?? "We couldn't load your earnings."}
+              hint="Pick the period again to retry."
+            />
+          ) : (
+          <div {...regionProps} data-testid="over-time-region">
+          {unifiedChartData.length > 0 ? (
             <UnifiedEarningsChart
               data={unifiedChartData}
               view={incomeView}
@@ -985,6 +1239,8 @@ export default function FinancesPage() {
               message="No earnings in this window"
               hint="Widen the range to reach older posts."
             />
+          )}
+          </div>
           )
         }
       />
@@ -1005,7 +1261,7 @@ export default function FinancesPage() {
               <button
                 onClick={() => { setCampaignFilter(""); setShowCampaignDropdown(false); }}
                 className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                  !campaignFilter ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                  !campaignFilter ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed bg-themed-hover"
                 }`}
               >
                 All UGC Deals
@@ -1015,7 +1271,7 @@ export default function FinancesPage() {
                   key={c.id}
                   onClick={() => { setCampaignFilter(c.id); setShowCampaignDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    campaignFilter === c.id ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    campaignFilter === c.id ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed bg-themed-hover"
                   }`}
                 >
                   {c.name}
@@ -1042,7 +1298,7 @@ export default function FinancesPage() {
                   key={opt.value}
                   onClick={() => { setTimePeriod(opt.value); setShowTimeDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    timePeriod === opt.value ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    timePeriod === opt.value ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed bg-themed-hover"
                   }`}
                 >
                   {opt.label}
@@ -1066,7 +1322,7 @@ export default function FinancesPage() {
               title={
                 opt.value === "current"
                   ? "Actual earnings: exactly today's numbers"
-                  : "Max posts × base pay for the selected period (display only)"
+                  : `${projectionFormula(timePeriod)} (display only)`
               }
               className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
                 incomeView === opt.value
@@ -1121,7 +1377,7 @@ export default function FinancesPage() {
                   key={opt.value}
                   onClick={() => { setSortBy(opt.value); setShowSortDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    sortBy === opt.value ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    sortBy === opt.value ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed bg-themed-hover"
                   }`}
                 >
                   {opt.label}
@@ -1133,6 +1389,22 @@ export default function FinancesPage() {
 
       </div>
 
+      {unavailable && (
+        <Card role="alert" data-testid="selection-unavailable" className="p-8 text-center">
+          <p className="text-themed">
+            {loadError ?? "We couldn't load your earnings."}
+          </p>
+          <p className="mt-1 text-sm text-themed-muted">
+            Nothing is shown for {selectedCampaignName} · {selectedTimeName} until it loads.
+          </p>
+          <Button className="mt-4" variant="secondary" onClick={() => fetchFinances()}>
+            Try again
+          </Button>
+        </Card>
+      )}
+
+      {!unavailable && (
+      <div {...regionProps} data-testid="deal-summary-region">
       {/* Brand Campaign Summary — swaps to the projection lines on the
           Projected lens (same campaigns, display-only math). */}
       {incomeView === "current" ? (
@@ -1143,15 +1415,27 @@ export default function FinancesPage() {
             // Repull the pay structures AND the earnings — bonus tiers feed
             // the server-side aggregate lines.
             fetchCampaignPayInfo();
-            fetchFinances();
+            fetchFinances({ mutated: true });
           }}
+          expenseCentsByCampaign={expenseTotals?.byCampaign ?? {}}
         />
       ) : (
         <ProjectionBySummary projection={projection} />
       )}
+      </div>
+      )}
+
+      {expenses && (
+        <ExpensesCard
+          expenses={expenses}
+          campaigns={data.campaigns}
+          defaultCampaignId={campaignFilter}
+          onChanged={fetchExpenses}
+        />
+      )}
 
       {/* Bulk-select summary bar — shows whenever ≥1 row is selected */}
-      {selectedIds.size > 0 && (
+      {!unavailable && selectedIds.size > 0 && (
         <motion.div
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
@@ -1222,7 +1506,8 @@ export default function FinancesPage() {
       )}
 
       {/* Earnings Table */}
-      <div data-tutorial="earnings-table">
+      {!unavailable && (
+      <div data-tutorial="earnings-table" data-testid="earnings-table-region" {...regionProps}>
       {filteredEarnings.length === 0 ? (
         <Card className="p-12 text-center">
           <DollarSign className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
@@ -1293,7 +1578,10 @@ export default function FinancesPage() {
                   <th className="hidden text-left px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">UGC Deal</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Views</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Base</th>
-                  <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Tier / Bonus</th>
+                  {/* CPM shares this column with the tier bonus: a deal has
+                      one or the other, and the mobile layout below is an
+                      explicit row/col grid that a seventh column would break. */}
+                  <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Tier / Bonus / CPM</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Payment</th>
                   <th className="hidden text-center px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Links</th>
                 </tr>
@@ -1312,7 +1600,7 @@ export default function FinancesPage() {
                     onClick={() => {
                       router.push(`/posts/${e.scheduledPostId ?? e.id}`);
                     }}
-                    className={`grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-0 px-2 py-1.5 leading-tight sm:table-row sm:gap-0 sm:p-0 sm:leading-[inherit] border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)]" : ""}`}
+                    className={`grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-0 px-2 py-1.5 leading-tight sm:table-row sm:gap-0 sm:p-0 sm:leading-[inherit] border-b border-themed last:border-0 bg-themed-hover transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)]" : ""}`}
                   >
                     <td className="col-start-1 row-start-1 row-span-3 flex items-center justify-center sm:table-cell sm:px-3 sm:py-3 sm:text-center">
                       <label className="flex items-center justify-center min-h-11 min-w-11 cursor-pointer sm:contents">
@@ -1376,12 +1664,22 @@ export default function FinancesPage() {
                       {isOverride ? <span className="text-themed-dim">-</span> : fmtMoney(e.basePay)}
                     </td>
                     <td className="col-start-3 row-start-3 justify-self-end text-xs tabular-nums sm:table-cell sm:text-sm sm:px-4 sm:py-3 sm:text-right">
+                      {/* CPM was computed by the API and rendered NOWHERE, so
+                          on a CPM deal Base + Bonus could never add up to
+                          Payment and the creator had no way to see why. `bonus`
+                          is always 0 per-row (the view bonus is a per-campaign
+                          aggregate line), so these two branches never collide. */}
                       {isOverride ? (
                         <span className="text-themed-dim">Custom</span>
                       ) : e.bonus > 0 ? (
                         <span className="text-[var(--color-success)]">
                           {fmtMoney(e.bonus)}
                           {e.tier && <span className="text-xs text-themed-dim ml-1">({e.tier})</span>}
+                        </span>
+                      ) : e.cpm > 0 ? (
+                        <span className="text-[var(--color-success)]">
+                          {fmtMoney(e.cpm)}
+                          <span className="text-xs text-themed-dim ml-1">(CPM)</span>
                         </span>
                       ) : (
                         <span className="text-themed-dim">-</span>
@@ -1425,7 +1723,7 @@ export default function FinancesPage() {
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(ev) => ev.stopPropagation()}
-                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-black/10 dark:hover:bg-white/10 transition-colors text-themed-muted hover:text-themed"
+                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-[var(--surface-tertiary)] transition-colors text-themed-muted hover:text-themed"
                               title={`${t.platform} ${formatHandle(t.username)} (${formatViewCount(t.viewCount)} views)`}
                             >
                               {t.platform === "INSTAGRAM" ? (
@@ -1450,6 +1748,7 @@ export default function FinancesPage() {
         </Card>
       )}
       </div>
+      )}
 
       {/* Per-post payment control modal */}
       <AnimatePresence>

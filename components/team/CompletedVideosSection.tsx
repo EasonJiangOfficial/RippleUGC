@@ -2,7 +2,6 @@
 
 import { format, parseISO } from "date-fns";
 import { Film, Timer } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
 import { formatEditTimeLabel } from "@/components/posts/viewerPostTiming";
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
@@ -48,11 +47,13 @@ export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSecti
     <div className="space-y-4">
       <h2 className="text-body-sm text-themed">Completed videos</h2>
       {posts.length === 0 ? (
-        <GlassCard className="py-10 text-center text-sm text-[var(--glass-text-muted)]">
+        <div className="surface-card py-10 text-center text-body-sm text-themed-muted">
           No completed videos in this period yet.
-        </GlassCard>
+        </div>
       ) : (
-        <GlassCard className="space-y-2">
+        /* Swiss-timetable list: one raised frame, hairline row rules, no zebra
+           and no nested cards (spec § Components → Tables/Cards). */
+        <div className="surface-card divide-y divide-[var(--hairline)]">
           {posts.map((cp) => {
             const timeLabel = formatEditTimeLabel({
               editNetMs: cp.editNetMs,
@@ -74,7 +75,7 @@ export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSecti
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-themed">
+                  <p className="truncate text-body-sm font-medium text-themed">
                     {firstLine(cp.description ?? "")}
                   </p>
                   <p className="mt-0.5 truncate text-xs text-[var(--glass-text-muted)]">
@@ -86,9 +87,9 @@ export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSecti
                     {rounds > 1 ? ` · ${rounds} rounds` : ""}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-1 text-xs text-[var(--glass-text-muted)]">
-                  <Timer className="h-3.5 w-3.5" />
-                  <span className="tabular-nums">{timeLabel ?? "—"}</span>
+                <div className="flex shrink-0 items-center gap-1.5 font-mono text-mono-data nums text-themed-muted">
+                  <Timer className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{timeLabel ?? "—"}</span>
                 </div>
               </div>
             );
@@ -105,15 +106,12 @@ export function CompletedVideosSection({ posts, onSelect }: CompletedVideosSecti
                 {inner}
               </button>
             ) : (
-              <div
-                key={cp.id}
-                className="rounded-lg bg-[var(--surface-secondary)] p-3"
-              >
+              <div key={cp.id} className="p-4">
                 {inner}
               </div>
             );
           })}
-        </GlassCard>
+        </div>
       )}
     </div>
   );

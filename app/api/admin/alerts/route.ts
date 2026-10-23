@@ -80,7 +80,7 @@ export interface AlertGroup {
 }
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  const guard = await requireAdmin("page:system-health");
   if (guard.error) return guard.error;
 
   const { searchParams } = new URL(req.url);

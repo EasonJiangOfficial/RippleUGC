@@ -47,9 +47,14 @@ function renderPicker(theme: 'dark' | 'light') {
   );
 }
 
-function getPopoverSurface(): HTMLElement {
+function getPopoverWrapper(): HTMLElement {
   const wrapper = document.querySelector('.fixed.z-\\[9999\\]') as HTMLElement | null;
   expect(wrapper).not.toBeNull();
+  return wrapper!;
+}
+
+function getPopoverSurface(): HTMLElement {
+  const wrapper = getPopoverWrapper();
   const surface = wrapper!.querySelector('.rounded-2xl') as HTMLElement | null;
   expect(surface).not.toBeNull();
   return surface!;

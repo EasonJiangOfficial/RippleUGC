@@ -19,7 +19,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   ESCALATION_LIST_SELECT,
   ESCALATION_ORDER_BY,
@@ -31,7 +31,7 @@ import {
 } from "@/lib/editor/escalation";
 
 async function getHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const rawScope = req.nextUrl.searchParams.get("scope");
@@ -72,7 +72,7 @@ async function getHandler(req: NextRequest) {
   });
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "admin/edit-escalations GET",
   getHandler,
 );

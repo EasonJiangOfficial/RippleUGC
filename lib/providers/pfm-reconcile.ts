@@ -18,8 +18,10 @@
  *  - Adopt-only campaignId: a campaign is attached only to a NEW row or an
  *    ORPHANED existing row (campaignId == null) — never moves an account
  *    already on a campaign.
- *  - One-per-platform-per-campaign: if the target campaign already has an
- *    active account on that platform, the new account stays orphaned.
+ *  - One-per-platform-per-campaign PER RAIL: if the target campaign already has
+ *    an active API-RAIL account on that platform, the new account stays
+ *    orphaned. A boosted deal's admin-set PARTNER handle holds a separate slot
+ *    and never blocks the creator's own account (owner 2026-08-29).
  *  - TikTok `username` is updated only from handle-shaped PFM data; PFM's
  *    display_name is stored separately and manual @handle overrides survive
  *    when PFM does not provide a real handle.
@@ -32,6 +34,7 @@ import { matchQueue, matchJobId } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import { assignedProvider } from "@/lib/providers/platform-support";
+import { pfmMayOverwriteRow } from "@/lib/providers/youtube-rollout";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { retireSupersededAccounts } from "@/lib/accounts/retire-superseded";
 import {
@@ -39,7 +42,9 @@ import {
   isRetryablePfmError,
   parseRetryAfterMs,
 } from "@/lib/providers/pfm-backoff";
-import type { ConnectedAccount, Platform } from "@prisma/client";
+import type { ConnectedAccount, Platform, PostStatus, Prisma } from "@prisma/client";
+import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
+import { sameRailWhere } from "@/lib/connected-account/rails";
 
 interface PfmSocialAccount {
   id: string;
@@ -53,9 +58,14 @@ interface PfmSocialAccount {
   metadata?: unknown;
 }
 
+// BOTH TikTok connection slugs map onto the SAME Platform enum value — one
+// platform, two connection methods (lib/providers/pfm-tiktok-business.ts).
+// Without the `tiktok_business` row here a freshly-connected Business account
+// would be silently skipped as "unsupported platform" and never bind.
 const PLATFORM_SLUG_TO_ENUM: Record<string, Platform> = {
   instagram: "INSTAGRAM",
   tiktok: "TIKTOK",
+  tiktok_business: "TIKTOK",
   youtube: "YOUTUBE",
   facebook: "FACEBOOK",
 };
@@ -205,6 +215,128 @@ export interface ReconcileResult {
    * The `slot_occupied` R3 outcome is NOT scope-gated (it fires in both modes).
    */
   boundElsewhere: BoundElsewhereOutcome[];
+  /**
+   * A campaign-scoped FACEBOOK connect brought more than one Page for the
+   * deal, so NO Page was attached and the deal page must ask which one.
+   * See {@link facebookAttachPlan}.
+   */
+  facebookPagePick: boolean;
+}
+
+/**
+ * Post targets that have not gone out yet. A Page holding any on a deal is
+ * never moved off that deal — not by the picker's switch, not by a connect.
+ */
+export const PENDING_TARGET_STATUSES: PostStatus[] = [
+  "SCHEDULED",
+  "PUBLISHING",
+  "PENDING_APPROVAL",
+];
+
+/** Posts on `campaignId` still waiting to go out on `accountId`. */
+export function countPendingDealTargets(
+  db: Pick<Prisma.TransactionClient, "postTarget">,
+  accountId: string,
+  campaignId: string,
+): Promise<number> {
+  return db.postTarget.count({
+    where: {
+      connectedAccountId: accountId,
+      status: { in: PENDING_TARGET_STATUSES },
+      scheduledPost: { campaignId },
+    },
+  });
+}
+
+/**
+ * How long a Facebook Page row still counts as NEW from the approval that is
+ * in flight: one OAuth round-trip (the pending-attach intent's TTL). Rows the
+ * PFM webhook mints during that approval fall inside it; a Page left
+ * unassigned by an earlier connect does not.
+ */
+export const FACEBOOK_FRESH_PAGE_MS = 15 * 60_000;
+
+type FacebookPageRow = {
+  campaignId: string | null;
+  disconnectedAt: Date | null;
+  createdAt?: Date | null;
+};
+
+/** A Page the in-flight approval added: no row yet, a soft-disconnected row
+ *  coming back, or a row minted inside {@link FACEBOOK_FRESH_PAGE_MS}. */
+export function isFreshFacebookPage(row: FacebookPageRow | null, now = Date.now()): boolean {
+  if (!row || row.disconnectedAt != null) return true;
+  return row.createdAt != null && now - row.createdAt.getTime() < FACEBOOK_FRESH_PAGE_MS;
+}
+
+/**
+ * FACEBOOK ONLY: what a campaign-scoped Facebook connect may do to this deal.
+ *
+ * Meta's login grants SEVERAL Pages in one approval and PFM mints one account
+ * per Page, so "attach the account that just connected" has no single answer
+ * on Facebook (owner 2026-10-22: "it just auto assigns it"). The NEW Pages of
+ * the approval decide (a Page left unassigned by an earlier connect is still
+ * in the picker, but does not make this connect ask):
+ *
+ *   - one new free Page  → `attach` names it; it takes the deal as before.
+ *   - several            → `pick`; nothing attaches, the deal page asks.
+ *   - no Page from this approval at all (free or on the deal) → the free
+ *     Pages decide the same way.
+ *
+ * A Page this same approval already put on the deal counts as one of the new
+ * Pages, so a later look (the client poll after the callback) never swaps it
+ * for the next Page PFM surfaces — it asks instead.
+ *
+ * Counted from PFM's list AND from rows the webhook minted inside the window:
+ * PFM's list lags its own webhooks for Facebook Pages (see the poll comment in
+ * app/campaigns/[id]/page.tsx), so the list alone can miss a Page.
+ * `attach` / the ids are platformUserIds.
+ */
+export async function facebookAttachPlan(
+  userId: string,
+  campaignId: string,
+  pfmAccounts: ReadonlyArray<{ id: string; platform: string; user_id?: string | null }>,
+): Promise<{ attach: string | null; pick: boolean }> {
+  const listed = [
+    ...new Set(
+      pfmAccounts
+        .filter((sa) => PLATFORM_SLUG_TO_ENUM[sa.platform] === "FACEBOOK")
+        .map((sa) => sa.user_id ?? sa.id),
+    ),
+  ];
+  const now = Date.now();
+  const rows = await prisma.connectedAccount.findMany({
+    where: {
+      userId,
+      platform: "FACEBOOK",
+      OR: [
+        { platformUserId: { in: listed } },
+        {
+          provider: "POST_FOR_ME",
+          disconnectedAt: null,
+          createdAt: { gte: new Date(now - FACEBOOK_FRESH_PAGE_MS) },
+        },
+      ],
+    },
+    select: { platformUserId: true, campaignId: true, disconnectedAt: true, createdAt: true },
+  });
+  const byId = new Map(rows.map((r) => [r.platformUserId, r]));
+  const ids = [...new Set([...listed, ...byId.keys()])];
+  const row = (id: string) => byId.get(id) ?? null;
+
+  const free = ids.filter((id) => decideCampaignAttach(row(id), campaignId).action === "attach");
+  const freshFree = free.filter((id) => isFreshFacebookPage(row(id), now));
+  const freshOnDeal = ids.filter((id) => {
+    const r = row(id);
+    return r?.campaignId === campaignId && r.disconnectedAt == null && isFreshFacebookPage(r, now);
+  }).length;
+  // This approval's Pages decide whenever it has any — free or already on the
+  // deal. So the deal page's later looks (it keeps asking for late Pages) never
+  // turn a one-Page connect into a pick over Pages an earlier connect left.
+  const approval = freshFree.length + freshOnDeal;
+  const pool = approval > 0 ? freshFree : free;
+  const pick = (approval > 0 ? approval : pool.length) > 1;
+  return { attach: !pick && pool.length === 1 ? pool[0] : null, pick };
 }
 
 /**
@@ -341,6 +473,19 @@ async function fetchPfmSocialAccountsWithRetry(
   }
 }
 
+/** Every connected PFM account for `userId` (external_id), one bounded retry. */
+export async function listPfmSocialAccounts(
+  userId: string,
+): Promise<PfmSocialAccount[]> {
+  const apiKey = process.env.POST_FOR_ME_API_KEY;
+  if (!apiKey) {
+    throw new Error("POST_FOR_ME_API_KEY is not configured");
+  }
+  const base = process.env.POST_FOR_ME_API_BASE ?? "https://api.postforme.dev";
+  const resData = await fetchPfmSocialAccountsWithRetry(base, apiKey, userId);
+  return resData?.data ?? [];
+}
+
 /**
  * Reconcile all of a user's PFM accounts into ConnectedAccount rows.
  *
@@ -353,6 +498,31 @@ async function fetchPfmSocialAccountsWithRetry(
  * Must be called from within a request handler — it uses next/server
  * `after()` to schedule the post-response feed sync + match job.
  */
+/**
+ * Put `tiktok_business` accounts LAST.
+ *
+ * After a creator reconnects, PFM holds TWO live social accounts for the same
+ * TikTok `user_id`: the legacy `tiktok` one and the new `tiktok_business` one.
+ * Both map to the same Platform, so both land on the SAME upsert key
+ * (userId + platform + platformUserId) and the last one written wins.
+ *
+ * PFM's list endpoint promises no order, so without this an unfiltered
+ * reconcile (the /accounts refresh, the nightly sweep) could re-point a
+ * just-migrated row back at the legacy `sa_*` and silently drop the creator
+ * back onto the capped rail. Business last = Business wins, every time.
+ *
+ * Stable: a plain partition, so the relative order within each group — which
+ * nothing else depends on — is untouched.
+ */
+function orderTikTokBusinessLast(
+  accounts: readonly PfmSocialAccount[],
+): PfmSocialAccount[] {
+  return [
+    ...accounts.filter((sa) => sa.platform !== "tiktok_business"),
+    ...accounts.filter((sa) => sa.platform === "tiktok_business"),
+  ];
+}
+
 export async function reconcilePfmAccounts(args: {
   userId: string;
   attachCampaignId: string | null;
@@ -375,27 +545,89 @@ export async function reconcilePfmAccounts(args: {
    */
   providerAccountIds?: string[];
 }): Promise<ReconcileResult> {
-  const { userId, attachCampaignId, connectedPlatform = null, providerAccountIds } = args;
+  const { userId, connectedPlatform = null, providerAccountIds } = args;
 
-  const apiKey = process.env.POST_FOR_ME_API_KEY;
-  if (!apiKey) {
-    throw new Error("POST_FOR_ME_API_KEY is not configured");
+  // ─── THE BOOSTED INVARIANT, FOR BOTH RECONCILE CALLERS AT ONCE ────────────
+  // `POST /api/accounts/sync-from-pfm` and `GET /api/oauth/post-for-me/callback`
+  // each validated that the requested campaign BELONGS to the caller and then
+  // handed it straight here — ownership, never connect mode. Both bind through
+  // this one function, so the check belongs here rather than in two routes: a
+  // third caller gets it for free, which is exactly how the invariant reached
+  // only 4 of 7 write paths in the first place.
+  //
+  // Degrades to a PASSIVE reconcile (attach nothing) rather than throwing. The
+  // accounts still sync and the creator's row still heals; the campaign binding
+  // is simply not theirs to make. Fails closed to NORMAL on a bad read, like
+  // every other consumer of this predicate.
+  //
+  // ⚠️ ASKED PER ACCOUNT, INSIDE THE LOOP — NOT ONCE UP FRONT (2026-08-29).
+  // It used to be one call here, passing `null` for the account id, which the
+  // guard reads as "unproven ⇒ refuse". That was correct while a boosted deal
+  // had exactly ONE account set; it is wrong now that it carries two. The
+  // owner's ask (*"for normal api posting they have to connect their accounts
+  // again through api, there would be 2 sets of accounts for a ugc deal"*)
+  // makes THIS the main path for the second set — every account reconciled
+  // here is a Post-for-Me OAuth account — so a blanket refusal locked real
+  // users out of the feature.
+  //
+  // The guard cannot be asked before PFM's list is fetched, because up there
+  // no account id exists to prove the rail with. So the question moved down to
+  // `mayMoveAccount` below, which is called once the row under consideration
+  // is known. No waiver argument was added to the guard: it still derives the
+  // answer itself, from the token it reads itself. See
+  // `lib/connected-account/campaign-bind-guard.ts`.
+  const requestedCampaignId = args.attachCampaignId;
+
+  /**
+   * May a creator-initiated PFM reconcile write `campaignId` on this row?
+   *
+   * `account === null` means PFM is about to CREATE the row, and that answer is
+   * "yes" without a read: a token-less `provider: "PARTNER"` handle is minted
+   * only by `upsertPartnerHandleAccount` in
+   * `lib/connected-account/admin-connect.ts` (`accessToken: ""`,
+   * `platformUserId: "partner:<handle>"`), never by this function — the upsert
+   * below always writes `encrypt("pfm:<id>")`, which is never empty, and a
+   * provider from `assignedProvider`, which throws on "PARTNER". So a
+   * brand-new PFM row is API-rail by construction, exactly as
+   * `resolveCreatorCampaignBinding` argues for the three OAuth callbacks.
+   *
+   * ⚠️ IT IS ALSO ASKED BEFORE A DETACH. A detach is a write: the
+   * just-connected branch below EVICTS whatever account holds the campaign's
+   * platform slot, and on a boosted deal that holder may be the partner's
+   * handle. Both ends of the move go in, per the guard's own contract.
+   */
+  async function mayMoveAccount(
+    campaignIds: ReadonlyArray<string | null>,
+    account: { id: string; campaignId: string | null } | null,
+  ): Promise<boolean> {
+    if (!account) return true;
+    const refusal = await refuseAdminControlledCampaignWrite(
+      [...campaignIds, account.campaignId],
+      account.id,
+    );
+    if (!refusal) return true;
+    console.log(
+      `[pfm-reconcile] not moving account ${account.id} on campaign ` +
+        `${refusal.campaignId} for user ${userId}: the campaign is ` +
+        `admin-controlled (boosted) and the account is partner-managed. ` +
+        `Syncing accounts only.`,
+    );
+    return false;
   }
-  const base = process.env.POST_FOR_ME_API_BASE ?? "https://api.postforme.dev";
 
   // Pull ALL connected PFM accounts for this user. PFM filters server-side
   // by external_id; default page size (50) is ample per creator. Wrapped with
   // ONE bounded retry on 429/retryable-5xx — see fetchPfmSocialAccountsWithRetry.
-  const resData = await fetchPfmSocialAccountsWithRetry(base, apiKey, userId);
-
-  const allPfmAccounts = resData?.data ?? [];
+  const allPfmAccounts = await listPfmSocialAccounts(userId);
   const upsertFilter =
     providerAccountIds && providerAccountIds.length > 0
       ? new Set(providerAccountIds)
       : null;
-  const pfmAccounts = upsertFilter
-    ? allPfmAccounts.filter((sa) => upsertFilter.has(sa.id))
-    : allPfmAccounts;
+  const pfmAccounts = orderTikTokBusinessLast(
+    upsertFilter
+      ? allPfmAccounts.filter((sa) => upsertFilter.has(sa.id))
+      : allPfmAccounts,
+  );
   // Genuine per-account reconnect evidence: the caller (OAuth callback) named
   // the EXACT PFM account id(s) it just walked through auth for, so pfmAccounts
   // above is already narrowed to only those. Bare `connectedPlatform` match is
@@ -445,6 +677,18 @@ export async function reconcilePfmAccounts(args: {
   // claimed this run, so only the first new account per platform takes it.
   const claimedPlatforms = new Set<Platform>();
 
+  // ─── FACEBOOK: SEVERAL PAGES FROM ONE APPROVAL → ASK, NEVER GUESS ─────────
+  // Planned over the FULL list, not the scoped one: a Quickstart callback is
+  // scoped to the ONE Page the webhook marker names, which says nothing about
+  // the other Pages the same approval granted. The webhook never binds a
+  // Facebook Page (it sees one Page per event), so this is the only writer
+  // that attaches one on connect.
+  const facebookPlan =
+    requestedCampaignId !== null && connectedPlatform === "FACEBOOK"
+      ? await facebookAttachPlan(userId, requestedCampaignId, allPfmAccounts)
+      : null;
+  const facebookPagePick = facebookPlan?.pick ?? false;
+
   for (const sa of pfmAccounts) {
     const platform = PLATFORM_SLUG_TO_ENUM[sa.platform];
     if (!platform) continue; // skip unsupported platforms
@@ -459,6 +703,13 @@ export async function reconcilePfmAccounts(args: {
         userId_platform_platformUserId: { userId, platform, platformUserId },
       },
     });
+
+    // ⛔ A channel this creator moved onto YOUTUBE_DIRECT is still connected
+    // at Post for Me, so it is still in this list. While the rollout is on,
+    // leave that row alone entirely — no upsert, no sync, no retire — or the
+    // next page mount turns it back into a Post for Me row with a placeholder
+    // token (lib/providers/youtube-rollout.ts `pfmMayOverwriteRow`).
+    if (!pfmMayOverwriteRow(existing)) continue;
 
     // One IG + one TikTok per campaign. If the target campaign already has
     // an active account on this platform, don't write campaignId — the new
@@ -477,15 +728,42 @@ export async function reconcilePfmAccounts(args: {
     // attaching requires a known connect platform AND a platform match.
     // Passive reconcile (connectedPlatform == null) attaches nothing, exactly
     // as the dedicated passive path always did.
+    // FACEBOOK: only the plan's one Page may take the deal. Every other FREE
+    // Page is held (stays unassigned, in the picker); a Page on this deal or
+    // another one goes through the usual noop / bound_elsewhere path.
+    const facebookSole =
+      platform === "FACEBOOK" && facebookPlan?.attach === platformUserId;
+    const facebookHeld =
+      platform === "FACEBOOK" &&
+      facebookPlan !== null &&
+      !facebookSole &&
+      requestedCampaignId !== null &&
+      decideCampaignAttach(existing, requestedCampaignId).action === "attach";
     let canAttach =
-      attachCampaignId !== null &&
+      requestedCampaignId !== null &&
       connectedPlatform != null &&
-      platform === connectedPlatform;
+      platform === connectedPlatform &&
+      !facebookHeld;
+
+    // ─── THE BOOSTED INVARIANT, NOW ASKED WITH THE ROW IN HAND ────────────
+    // Only reached when this account is actually a candidate to be bound, so
+    // a passive reconcile and every off-platform account still cost nothing —
+    // and a brand-new row (`existing == null`) costs nothing either, because
+    // `mayMoveAccount` answers it without a read. See its docblock.
+    const attachCampaignId =
+      canAttach && !(await mayMoveAccount([requestedCampaignId], existing))
+        ? null
+        : requestedCampaignId;
+    canAttach = canAttach && attachCampaignId !== null;
     // A NEWLY-connected account on the just-connected platform is the one the
     // user explicitly chose in PFM's chooser for THIS campaign — it must win
     // the slot over any older account already bound there.
+    //
+    // FACEBOOK: the webhook mints the row first and never binds it, so the
+    // plan's NEW Page is just-connected here even though its row exists.
     const isJustConnected =
-      !existing &&
+      (!existing ||
+        (facebookSole && existing.disconnectedAt == null && isFreshFacebookPage(existing))) &&
       connectedPlatform != null &&
       platform === connectedPlatform &&
       !claimedPlatforms.has(platform);
@@ -500,18 +778,55 @@ export async function reconcilePfmAccounts(args: {
     // which is what let a soft-disconnected row reactivate on its OLD
     // campaignId with zero signal (see the branch's comment).
     let attachCampaignData: { campaignId: string | null } | Record<string, never> = {};
+    // A held soft-disconnected Page is one of the Pages to pick FROM:
+    // reactivate it unassigned, never back onto its stale deal.
+    if (facebookHeld && existing?.disconnectedAt != null) {
+      attachCampaignData = { campaignId: null };
+    }
     if (canAttach && attachCampaignId) {
+      // PER-RAIL SLOT (2026-08-29). Every account this reconciler places is a
+      // Post-for-Me OAuth account — API-rail by construction (the upsert below
+      // always writes `encrypt("pfm:<id>")`, never empty). So the slot it
+      // competes for is the API-rail slot, and a boosted deal's token-less
+      // PARTNER handle on the same platform is simply not in the running: it
+      // holds the OTHER slot. That is the change that lets one deal carry two
+      // sets of accounts (`sameRailWhere`).
+      //
+      // ⚠️ THE `mayMoveAccount(conflict)` BRANCH BELOW STAYS. It is now
+      // unreachable through this query for a partner handle, and it stays as
+      // the fail-closed backstop for anything that reaches it another way — a
+      // guard that is load-bearing is not deleted because one caller stopped
+      // feeding it.
       const conflict = await prisma.connectedAccount.findFirst({
         where: {
           campaignId: attachCampaignId,
           platform,
           disconnectedAt: null,
+          ...sameRailWhere(true),
           ...(existing?.id ? { NOT: { id: existing.id } } : {}),
         },
-        select: { id: true },
+        // `campaignId` is here only so the bind guard sees both ends of the
+        // eviction; it is `attachCampaignId` by the where-clause above.
+        select: { id: true, campaignId: true },
       });
       if (conflict) {
-        if (isJustConnected) {
+        if (isJustConnected && !(await mayMoveAccount([attachCampaignId], conflict))) {
+          // ⛔ THE SLOT IS HELD BY THE PARTNER'S HANDLE ON A BOOSTED DEAL.
+          // Evicting it is the detach this guard exists to stop — a creator's
+          // stray reconnect must never unbind the account an admin set. The
+          // just-connected account does NOT take the slot either; it upserts
+          // orphaned, exactly like any other account that loses a conflict.
+          canAttach = false;
+        } else if (
+          isJustConnected &&
+          platform === "FACEBOOK" &&
+          (await countPendingDealTargets(prisma, conflict.id, attachCampaignId)) > 0
+        ) {
+          // Posts still wait to go out on the deal's current Page: it is never
+          // moved off automatically. The new Page stays unassigned; the
+          // picker shows the "scheduled posts use this Page" lock.
+          canAttach = false;
+        } else if (isJustConnected) {
           // Move the previously-bound account off this campaign so the
           // just-connected pick takes the slot (it stays connected, just
           // orphaned for reassignment).
@@ -659,6 +974,10 @@ export async function reconcilePfmAccounts(args: {
         platformUserId,
         provider,
         providerAccountId: sa.id,
+        // PFM's own platform enum for this account, stored verbatim. It is the
+        // only authority on which TikTok connection type the row holds, and it
+        // decides the slug every future publish sends.
+        providerPlatformSlug: sa.platform,
         username: storedUsername,
         ...(storedDisplayName ? { displayName: storedDisplayName } : {}),
         profilePictureUrl: sa.profile_photo_url ?? null,
@@ -674,6 +993,11 @@ export async function reconcilePfmAccounts(args: {
       update: {
         provider,
         providerAccountId: sa.id,
+        // Re-asserted every reconcile. For a legacy row this writes "tiktok",
+        // which is exactly what NULL already meant — no behaviour change. For
+        // a row the creator has just reconnected it writes "tiktok_business",
+        // which is what moves that account onto the Business rail.
+        providerPlatformSlug: sa.platform,
         username: storedUsername,
         ...(storedDisplayName ? { displayName: storedDisplayName } : {}),
         profilePictureUrl: sa.profile_photo_url ?? null,
@@ -876,5 +1200,6 @@ export async function reconcilePfmAccounts(args: {
     pfmCount: allPfmAccounts.length,
     requestedPlatformPresent,
     boundElsewhere,
+    facebookPagePick,
   };
 }

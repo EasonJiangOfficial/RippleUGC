@@ -1,3 +1,4 @@
+import { CRON_REGISTRY } from "@/lib/worker/cron-registry";
 /**
  * Regression proof for the LANE SPLIT in worker/refresh-orchestrator-tick.ts.
  *
@@ -14,6 +15,9 @@
  * Every test below fails if the lanes are re-coupled in any of those ways.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { PfmFeedRetryDeferred } from "@/lib/providers/pfm-feed-retry";
+const deferAccountMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/refresh/account-retry", () => ({ deferFailedAccount: deferAccountMock }));
 import type { SiteSettings } from "@prisma/client";
 import type { ServiceHeartbeat } from "@/lib/worker-heartbeat";
 
@@ -750,5 +754,37 @@ describe("view-sync lane — settings-load failure can retry the same day", () =
 
     expect(providersMock.syncPostsForAccount).not.toHaveBeenCalled();
     expect(writesFor("auto-refresh-views")).toHaveLength(0);
+  });
+});
+
+ it("refresh observation grace covers its own lease and the next hourly recovery tick", () => {
+  const gap = CRON_REGISTRY["auto-refresh-views"].maxGapMs;
+  expect(gap).toBeGreaterThanOrEqual(AUTO_REFRESH_VIEWS_LOCK_TTL_MS + 60 * 60 * 1000);
+  expect(gap).toBeLessThan(30 * 60 * 60 * 1000);
+ });
+
+
+describe("partial view refresh remains a completed daily run", () => {
+  it("queues only the deferred failed account, not the successful sibling", async () => {
+    prismaMock.user.findMany.mockResolvedValue([user("mixed", 2)]);
+    providersMock.syncPostsForAccount.mockResolvedValueOnce({ synced: 8, errors: 0 }).mockRejectedValueOnce(new PfmFeedRetryDeferred(Date.now() + 60_000));
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    expect(deferAccountMock).toHaveBeenCalledTimes(1);
+    expect(deferAccountMock.mock.calls[0][0].id).toBe("mixed-acc-1");
+    expect(providersMock.syncPostsForAccount).toHaveBeenCalledTimes(2);
+  });
+  it("7613 successful posts and37 errors are not Healthy and do not replay the fleet", async () => {
+    prismaMock.user.findMany.mockResolvedValue([user("mixed", 2)]);
+    providersMock.syncPostsForAccount.mockResolvedValueOnce({ synced: 7613, errors: 0 }).mockResolvedValueOnce({ synced: 0, errors: 37 });
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    const completed = writesFor("auto-refresh-views")[0];
+    expect(completed).toMatchObject({ status: "error", lastRunAt: "2026-07-26T09:00:00.000Z" });
+    expect(completed.message).toBe("Completed with errors: 1 users, 7613 posts synced, 37 errors");
+    heartbeatMock.readHeartbeat.mockResolvedValue(completed);
+    providersMock.syncPostsForAccount.mockClear();
+    vi.setSystemTime(new Date("2026-07-26T10:00:00.000Z"));
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    expect(providersMock.syncPostsForAccount).not.toHaveBeenCalled();
+    expect(writesFor("auto-refresh-views")).toHaveLength(1);
   });
 });

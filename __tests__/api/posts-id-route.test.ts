@@ -102,6 +102,9 @@ const prismaTransactionMock = vi.fn(async (arg: unknown) => {
         findUnique: (a: unknown) => scheduledPostTxFindUniqueMock(a),
         // Retarget folds the parent write into the FOR UPDATE transaction.
         update: (a: unknown) => scheduledPostTxUpdateMock(a),
+        // Cancellation also owns its parent CAS inside the transaction so a
+        // simultaneous editor claim can roll the whole cancellation back.
+        updateMany: (a: unknown) => scheduledPostUpdateManyMock(a),
       },
       postTarget: {
         create: (a: unknown) => postTargetCreateMock(a),
@@ -110,6 +113,13 @@ const prismaTransactionMock = vi.fn(async (arg: unknown) => {
         updateMany: (a: unknown) => postTargetUpdateManyMock(a),
         count: (a: unknown) => postTargetCountMock(a),
         findMany: (a: unknown) => postTargetFindManyMock(a),
+      },
+      campaign: {
+        findUnique: (a: unknown) => campaignFindUniqueMock(a),
+        findFirst: (a: unknown) => campaignFindFirstMock(a),
+      },
+      user: {
+        findUnique: (a: unknown) => userFindUniqueMock(a),
       },
     };
     return (arg as (tx: unknown) => unknown)(tx);
@@ -133,12 +143,44 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: (args: unknown) => scheduledPostFindUniqueMock(args),
       delete: (args: unknown) => scheduledPostDeleteMock(args),
     },
+    // See the lib/plan mock note below: the VA-warmup reminder now reads the
+    // roster relation directly, so this delegate must exist. Null = unrostered,
+    // which is every creator in this suite.
+    vaAssignment: { findUnique: async () => null },
     video: {
       findFirst: (args: unknown) => videoFindFirstMock(args),
       delete: (args: unknown) => videoDeleteMock(args),
     },
     connectedAccount: {
-      findMany: (args: unknown) => connectedAccountFindManyMock(args),
+      /**
+       * ⚠️ TWO DIFFERENT QUESTIONS REACH THIS ONE METHOD, and only the first is
+       * what `connectedAccountFindManyMock`'s queued `...Once` values model.
+       *
+       *   1. OWNERSHIP — `{ id: { in }, userId }`. The queue answers it.
+       *   2. THE RAIL PROBE — the same ids PLUS a `sameRailWhere` fragment
+       *      (`accessToken`), added by the target-rail guard in
+       *      app/api/posts/[id]/route.ts so a boosted-stamped post cannot be
+       *      finalized onto the creator's own API accounts.
+       *
+       * Routing (2) into the shared queue would consume the value queued for
+       * (1) and shift every later expectation by one. It is answered here
+       * instead, from the fixture's own truth: every post in this file is
+       * NORMAL rail and every account is one of the creator's own OAuth
+       * accounts, so the API-rail probe returns the ids it was asked about and
+       * a partner-rail probe returns none. The guard's OWN behaviour is pinned
+       * non-vacuously in app/api/posts/[id]/__tests__/target-rail-guard.test.ts.
+       */
+      findMany: (args: unknown) => {
+        const where = (args as { where?: { accessToken?: unknown; id?: { in?: string[] } } })
+          ?.where;
+        if (where?.accessToken !== undefined) {
+          const apiRail = typeof where.accessToken === "object";
+          return Promise.resolve(
+            apiRail ? (where.id?.in ?? []).map((id) => ({ id })) : [],
+          );
+        }
+        return connectedAccountFindManyMock(args);
+      },
     },
     postTarget: {
       create: (args: unknown) => postTargetCreateMock(args),
@@ -202,12 +244,14 @@ vi.mock("@/lib/plan", () => ({
   // The reschedule path selects the creator's effective plan to decide whether
   // the row is VA-grid managed (D1).
   EFFECTIVE_PLAN_SELECT: {},
-  // scheduleVaWarmupRemindersForUltraPost (lib/va/warmup-reminder.ts:124) reads
-  // the creator's effective plan and no-ops for non-ULTRA creators. Every post
-  // in this suite is a plain (non-managed, non-ULTRA) creator whose user row
-  // carries no plan field, so resolve to the stored plan (defaulting FREE) —
-  // never ULTRA — and the warmup path returns before touching the vaAssignment
-  // delegate (which this prisma mock intentionally does not model).
+  // ⚠️ Spec Q17 changed how the VA-warmup reminder no-ops for these rows.
+  // `scheduleVaWarmupRemindersForUltraPost` used to read the creator's
+  // effective plan FIRST and return early for a non-ULTRA creator, so the
+  // vaAssignment delegate was never touched and this mock did not model it.
+  // The plan lookup is gone (the roster query was always the stricter gate), so
+  // the helper now goes straight to `prisma.vaAssignment.findUnique` — which
+  // this file's prisma mock therefore has to answer (it resolves null: every
+  // post in this suite belongs to a plain, unrostered creator).
   effectivePlan: (user: { plan?: string } | null | undefined) =>
     user?.plan ?? "FREE",
 }));
@@ -239,12 +283,8 @@ vi.mock("@/lib/money", async () => {
   return actual;
 });
 
-import {
-  PATCH,
-  DELETE,
-  resolveRate,
-  alignRevenueWithAggregate,
-} from "@/app/api/posts/[id]/route";
+import { PATCH, DELETE } from "@/app/api/posts/[id]/route";
+import { resolveRate, alignRevenueWithAggregate } from "@/lib/pay-post";
 import { Prisma } from "@prisma/client";
 
 function makePatch(id: string, body: unknown): NextRequest {
@@ -262,6 +302,7 @@ function makeDelete(id: string): NextRequest {
 }
 
 const SCHEDULED_POST = {
+  publishTransport: null,
   id: "post-1",
   userId: "user-1",
   status: "SCHEDULED",
@@ -338,6 +379,7 @@ beforeEach(() => {
     return Promise.resolve({
       status: merged.status,
       publishJobId: merged.publishJobId,
+      publishTransport: merged.publishTransport,
     });
   });
   engagementSessionFindManyMock.mockResolvedValue([]);
@@ -524,7 +566,7 @@ describe("PATCH /api/posts/[id] — postToAccountIds ownership", () => {
     // The caller asks to attach two accounts, but only one is owned by
     // the session user. The handler MUST reject the whole request.
     connectedAccountFindManyMock.mockResolvedValueOnce([
-      { id: "acct-owned" },
+      { id: "acct-owned", platform: "INSTAGRAM", username: "creator" },
       // Note: acct-stolen is NOT returned — owner mismatch.
     ]);
 
@@ -544,7 +586,7 @@ describe("PATCH /api/posts/[id] — postToAccountIds ownership", () => {
   });
 
   it("scopes the ownership query by session userId", async () => {
-    connectedAccountFindManyMock.mockResolvedValueOnce([{ id: "acct-1" }]);
+    connectedAccountFindManyMock.mockResolvedValueOnce([{ id: "acct-1", platform: "INSTAGRAM", username: "creator" }]);
 
     await PATCH(
       makePatch("post-1", { postToAccountIds: ["acct-1"] }),
@@ -562,8 +604,8 @@ describe("PATCH /api/posts/[id] — postToAccountIds ownership", () => {
 
   it("replaces targets atomically when ownership passes (deleteMany + bulk createMany inside one transaction)", async () => {
     connectedAccountFindManyMock.mockResolvedValueOnce([
-      { id: "acct-1" },
-      { id: "acct-2" },
+      { id: "acct-1", platform: "INSTAGRAM", username: "creator" },
+      { id: "acct-2", platform: "INSTAGRAM", username: "creator" },
     ]);
 
     const res = await PATCH(
@@ -577,7 +619,7 @@ describe("PATCH /api/posts/[id] — postToAccountIds ownership", () => {
 
     // Old targets cleared.
     expect(postTargetDeleteManyMock).toHaveBeenCalledWith({
-      where: { scheduledPostId: "post-1" },
+      where: { scheduledPostId: "post-1", scheduledPost: { publishTransport: null } },
     });
 
     // New targets bulk-inserted in ONE createMany — one row per account.
@@ -664,8 +706,8 @@ describe("PATCH /api/posts/[id] — transactional target re-create", () => {
     // NOT wiped (the throw aborts the whole transaction before commit) and
     // the route surfaces an error instead of stranding a partial/empty set.
     connectedAccountFindManyMock.mockResolvedValueOnce([
-      { id: "acct-1" },
-      { id: "acct-2" },
+      { id: "acct-1", platform: "INSTAGRAM", username: "creator" },
+      { id: "acct-2", platform: "INSTAGRAM", username: "creator" },
     ]);
     // Simulate the unique-constraint failure on the bulk insert.
     postTargetCreateManyMock.mockRejectedValueOnce(
@@ -1054,7 +1096,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
 
     // Every target pinned to PENDING_APPROVAL so the worker never claims one.
     expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
-      where: { scheduledPostId: "post-rej" },
+      where: { scheduledPostId: "post-rej", scheduledPost: { publishTransport: null } },
       data: { status: "PENDING_APPROVAL" },
     });
   });
@@ -1091,7 +1133,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     // ALL targets pinned to PENDING_APPROVAL (re-hold block), so the worker
     // never claims them — and the SCHEDULED reset never runs.
     expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
-      where: { scheduledPostId: "post-rej" },
+      where: { scheduledPostId: "post-rej", scheduledPost: { publishTransport: null } },
       data: { status: "PENDING_APPROVAL" },
     });
     const resetToScheduled = postTargetUpdateManyMock.mock.calls.some(
@@ -1155,7 +1197,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     // and ALL targets are pinned to PENDING_APPROVAL.
     expect(removeMock).toHaveBeenCalled();
     expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
-      where: { scheduledPostId: "post-move" },
+      where: { scheduledPostId: "post-move", scheduledPost: { publishTransport: null } },
       data: { status: "PENDING_APPROVAL" },
     });
   });
@@ -1223,7 +1265,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
 
     // Held targets are flipped to SCHEDULED so the worker can claim them.
     expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
-      where: { scheduledPostId: "post-release", status: "PENDING_APPROVAL" },
+      where: { scheduledPostId: "post-release", status: "PENDING_APPROVAL", scheduledPost: { publishTransport: null } },
       data: { status: "SCHEDULED" },
     });
 
@@ -1297,6 +1339,7 @@ describe("PATCH /api/posts/[id] — re-queue resets stale targets", () => {
     expect(postTargetUpdateManyMock).toHaveBeenCalledWith({
       where: {
         scheduledPostId: "post-failed",
+        scheduledPost: { publishTransport: null },
         status: { in: ["FAILED", "REJECTED"] },
       },
       data: { status: "SCHEDULED" },
@@ -1486,7 +1529,7 @@ describe("DELETE /api/posts/[id]", () => {
     const body = await res.json();
     expect(body).toEqual({ success: true });
     expect(scheduledPostDeleteMock).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "post-1" } }),
+      expect.objectContaining({ where: { id: "post-1", publishTransport: null } }),
     );
   });
 
@@ -1506,7 +1549,14 @@ describe("DELETE /api/posts/[id]", () => {
     warnSpy.mockRestore();
   });
 
-  it("attempts to clean up engagement jobs for each engagement session", async () => {
+  // TOMBSTONE + INVERSION (2026-08-08): "attempts to clean up engagement jobs
+  // for each engagement session" asserted DELETE did `engagementQueue.getJob()`
+  // twice per `EngagementSession` on the post (pre + post = 4 calls for 2
+  // sessions). `engagementQueue` was the warmup BOT's session queue; its
+  // producer and consumer died in the 2026-07-12 Tier B strip and the Queue
+  // itself was deleted on 2026-08-08 with the rest of the in-app warmup product.
+  // The case is INVERTED: DELETE must now touch NO engagement queue at all.
+  it("does NOT touch any engagement queue on delete (the warmup bot's queue is gone)", async () => {
     scheduledPostFindFirstMock.mockResolvedValueOnce({
       ...SCHEDULED_POST,
       engagementSessions: [{ id: "sess-1" }, { id: "sess-2" }],
@@ -1519,8 +1569,8 @@ describe("DELETE /api/posts/[id]", () => {
     });
     expect(res.status).toBe(200);
 
-    // Pre + post jobs per session × 2 sessions = 4 calls.
-    expect(engagementQueueGetJobMock).toHaveBeenCalledTimes(4);
+    expect(engagementQueueGetJobMock).not.toHaveBeenCalled();
+    expect(fakeJob.remove).not.toHaveBeenCalled();
   });
 });
 

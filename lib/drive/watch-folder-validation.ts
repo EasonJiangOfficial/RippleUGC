@@ -194,14 +194,14 @@ export function checkReadyFolderDistinct(effective: {
     return {
       code: "READY_ALIASES_MAIN",
       message:
-        "The READY folder must be different from the main folder — importing from the main folder risks publishing unedited footage.",
+        "The READY folder must be different from the main folder: importing from the main folder risks publishing unedited footage.",
     };
   }
   if (rawFolderId !== null && readyFolderId === rawFolderId) {
     return {
       code: "READY_ALIASES_RAW",
       message:
-        "The READY folder must be different from the RAW folder — the RAW inbox holds unedited uploads that must never be imported.",
+        "The READY folder must be different from the RAW folder: the RAW inbox holds unedited uploads that must never be imported.",
     };
   }
   return null;

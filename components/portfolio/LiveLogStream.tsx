@@ -245,16 +245,16 @@ export function LiveLogStream({
   return (
     <div className={className}>
       {/* Header */}
-      <div className="mb-2 flex items-center justify-between text-xs">
+      <div className="mb-2 flex items-center justify-between gap-3 font-mono text-micro uppercase">
         <div className="flex items-center gap-2 text-themed-muted">
           {job && !TERMINAL.has(job.status) && (
             <>
-              <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} />
+              <RippleLoader variant="inline" hideLabel color="current" label="Building" size={12} />
               <span>Building: {job.status}</span>
             </>
           )}
           {job && TERMINAL.has(job.status) && (
-            <span>
+            <span className="tabular-nums">
               {job.status}
               {job.durationMs ? ` · ${Math.round(job.durationMs / 1000)}s` : ""}
             </span>
@@ -262,22 +262,26 @@ export function LiveLogStream({
           {!job && <span>No job yet</span>}
         </div>
         {error && (
-          <span className="flex items-center gap-1 text-red-500">
-            <AlertTriangle className="h-3 w-3" /> {error}
+          <span className="flex items-center gap-1 text-[var(--color-danger)]">
+            <AlertTriangle className="h-3 w-3 shrink-0" /> {error}
           </span>
         )}
       </div>
 
-      {/* Log body */}
+      {/* Log body — a display surface. The fill is `--loud`, identical in both
+          themes ("an instrument screen does not change with the room lights"),
+          so the level colours are pinned literals rather than the theme-aware
+          --color-* tokens: Day's #077453 / #8A5A00 measure ~2:1 on #0C1428.
+          These are the spec's Night status values, all ≥6:1 on the fill. */}
       <div
         ref={containerRef}
         onScroll={onScroll}
-        className="max-h-80 overflow-y-auto rounded-lg border border-themed bg-black/85 p-3 font-mono text-[11px] leading-relaxed text-zinc-300"
+        className="surface-display max-h-80 overflow-y-auto border border-[var(--loud-hairline)] p-3 font-mono text-[11px] leading-relaxed"
         role="log"
         aria-live="polite"
       >
         {rows.length === 0 && (
-          <p className="text-zinc-500">Waiting for build output…</p>
+          <p className="text-[var(--loud-muted)]">Waiting for build output…</p>
         )}
         {rows.map((r, i) => {
           const isLatest = i === rows.length - 1;
@@ -287,15 +291,18 @@ export function LiveLogStream({
               className={`whitespace-pre-wrap ${levelClass(r.level)} ${isLatest ? "" : "opacity-80"}`}
             >
               {r.level === "PHASE" ? (
-                <span className="my-1 inline-block w-full border-y border-blue-500/30 bg-blue-500/10 px-2 py-1 text-blue-300">
+                // PHASE banner. `--loud-link` is the readable Klein on this
+                // display fill; Tailwind cannot slash-alpha a var(), so the
+                // tint and the rule go through color-mix (the repo idiom).
+                <span className="my-1 inline-block w-full border-y border-[color-mix(in_srgb,var(--loud-link)_40%,transparent)] bg-[color-mix(in_srgb,var(--loud-link)_10%,transparent)] px-2 py-1 text-[var(--loud-link)]">
                   ▸ {r.message}
                 </span>
               ) : (
                 <>
-                  <span className="mr-2 text-zinc-500">
+                  <span className="mr-2 text-[var(--loud-muted)] tabular-nums">
                     {formatTime(r.timestamp)}
                   </span>
-                  <span className={`mr-2 ${levelTagClass(r.level)}`}>
+                  <span className={`mr-2 font-semibold ${levelClass(r.level)}`}>
                     {r.level}
                   </span>
                   <span>{r.message}</span>
@@ -309,37 +316,24 @@ export function LiveLogStream({
   );
 }
 
+/**
+ * Level colour on the `--loud` display fill (#0C1428, both themes). Measured
+ * against that fill, not the page ground: danger 6.34:1, warn 10.44:1, ok 9.31:1,
+ * chalk 14.95:1, muted 7.90:1 — every one clears the 4.5:1 body floor.
+ */
 function levelClass(level: string): string {
   switch (level) {
     case "ERROR":
-      return "text-red-400";
-    case "WARN":
-      return "text-amber-400";
-    case "INFO":
-      return "text-emerald-300";
     case "STDERR":
-      return "text-rose-300/80";
-    case "STDOUT":
-      return "text-zinc-300/85";
-    default:
-      return "text-zinc-300";
-  }
-}
-
-function levelTagClass(level: string): string {
-  switch (level) {
-    case "ERROR":
-      return "text-red-400 font-semibold";
+      return "text-[#F26D7E]";
     case "WARN":
-      return "text-amber-400 font-semibold";
+      return "text-[#E2C14B]";
     case "INFO":
-      return "text-emerald-400 font-semibold";
-    case "STDERR":
-      return "text-rose-400";
+      return "text-[#3FCFA4]";
     case "STDOUT":
-      return "text-zinc-500";
+      return "text-[var(--loud-muted)]";
     default:
-      return "text-zinc-500";
+      return "text-[var(--loud-text)]";
   }
 }
 

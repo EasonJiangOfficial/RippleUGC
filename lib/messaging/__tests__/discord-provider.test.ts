@@ -61,7 +61,7 @@ describe("discord provider (mocked fetch)", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://discord.com/api/v10/channels/chan-99/messages");
+    expect(url).toBe(`${process.env.DISCORD_API_BASE?.trim() || "https://discord.com/api/v10"}/channels/chan-99/messages`);
     expect(init.method).toBe("POST");
     expect(init.headers.Authorization).toBe("Bot bot-token-123");
 
@@ -85,7 +85,7 @@ describe("discord provider (mocked fetch)", () => {
     await updateApprovalMessage("bot-token-123", "chan-99", "msg-777", "APPROVED", "Brand Bob");
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://discord.com/api/v10/channels/chan-99/messages/msg-777");
+    expect(url).toBe(`${process.env.DISCORD_API_BASE?.trim() || "https://discord.com/api/v10"}/channels/chan-99/messages/msg-777`);
     expect(init.method).toBe("PATCH");
     const payload = JSON.parse(init.body as string);
     expect(payload.components).toEqual([]); // buttons stripped

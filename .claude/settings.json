@@ -1,28 +1,18 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "_comment_mcp": "21st.dev `magic` MCP — used selectively by the ugc-portfolio-maker skill for visual-gravity components (BentoGrid for Example UGC when N>=4, ShinyText/GradualSpacing on bold hero treatments, etc.). See .claude/skills/ugc-portfolio-maker/SKILL.md '21st.dev `magic` MCP — selective usage' for the USE / DO NOT USE list. The MCP requires TWENTYFIRST_API_KEY on the worker service. When the env var is absent, the MCP gracefully fails to start and the skill falls back to scaffold-only.",
+  "_comment_mcp": "21st.dev `magic` MCP \u2014 used selectively by the ugc-portfolio-maker skill for visual-gravity components (BentoGrid for Example UGC when N>=4, ShinyText/GradualSpacing on bold hero treatments, etc.). See .claude/skills/ugc-portfolio-maker/SKILL.md '21st.dev `magic` MCP \u2014 selective usage' for the USE / DO NOT USE list. The MCP requires TWENTYFIRST_API_KEY on the worker service. When the env var is absent, the MCP gracefully fails to start and the skill falls back to scaffold-only.",
   "mcpServers": {
     "magic": {
       "command": "npx",
-      "args": ["-y", "@21st-dev/magic@latest"],
+      "args": [
+        "-y",
+        "@21st-dev/magic@latest"
+      ],
       "env": {
         "TWENTYFIRST_API_KEY": "${TWENTYFIRST_API_KEY}"
       }
     }
   },
-  "_comment_hooks": "The Stop gate. `test` no longer runs on PRs (workflow_dispatch since 2026-07-25) and there is no branch protection on main, so this hook is the only thing that actually runs the suite before work is called done. The script existed since 2026-07 but was never registered here, so it had never once executed. Quote $CLAUDE_PROJECT_DIR: this path contains spaces, and the identical bug in user-generated-motion killed 1,636 hook invocations with zero successes. Escape hatch: SKIP_TEST_HOOK=1. The 1800s timeout is deliberate and is a FLOOR, not a guess: since 2026-08-24 the hook takes the /private/tmp/ripple-fullsuite.lock mutex so it QUEUES behind other agents instead of competing with them (running concurrently is what manufactured a false red at load 47), and it waits up to FULLSUITE_LOCK_WAIT=1500s for its turn. A 300s timeout would kill the hook mid-wait, which is a gate that did not run.",
-  "hooks": {
-    "Stop": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/enforce-tests.sh\"",
-            "timeout": 1800
-          }
-        ]
-      }
-    ]
-  }
+  "_comment_hooks": "Tests moved to the git pre-push hook on 2026-09-05 (owner: 'just run the tests in the pre-push test gate'). .git/hooks/pre-push -> ~/.claude/bin/pre-push-test-gate runs tsc + test-gate and refuses a red push; SKIP_TEST_GATE=1 to override. The old per-turn Stop hook (enforce-tests.sh) is no longer registered; the script stays in .claude/hooks for reference.",
+  "hooks": {}
 }

@@ -51,13 +51,16 @@ export interface EmptyStatusRowProps {
   readonly variant: EmptyStatusRowVariant;
   readonly onAdd: () => void;
   /**
-   * FLAT (date-grouped) planner only — the section this button sits under, so
-   * the accessible name and test id say "Up next" rather than naming a
-   * creative phase the flat view never shows. Omit in the phase-grouped view.
+   * The section or group this button sits under, for its accessible name and
+   * test id. The FLAT planner passes its date section ("Up next"), not a
+   * creative phase it does not show. A phase-view DEAL GROUP passes
+   * `${phase}-${brand.key}` and "<Deal> <Phase>", because one phase section
+   * holds one bar per group. An empty phase section omits it and keys on the
+   * phase.
    *
-   * The `phase` prop stays required and is still the phase the created row
-   * gets (NOT_STARTED from the flat view); this only changes how the control
-   * is NAMED, never what it does.
+   * The `phase` prop stays required and is still the phase the created row gets
+   * (NOT_STARTED from the flat view); this only changes how the control is
+   * NAMED, never what it does.
    */
   readonly section?: { readonly key: string; readonly label: string };
   /**
@@ -96,8 +99,8 @@ export function EmptyStatusRow({
 }: EmptyStatusRowProps) {
   const label = emptyStatusRowLabel(phase, variant);
   const ariaLabel = emptyStatusRowAriaLabel(phase, section?.label);
-  // Test id and accessible name key on the SECTION in the flat view; the
-  // phase-grouped call sites pass no section and keep their old ids.
+  // Test id and accessible name key on the section or deal group when one is
+  // passed; an empty phase section passes none and keys on the phase.
   const testKey = section?.key ?? phase;
 
   return (

@@ -13,13 +13,19 @@
  *    read-only detail opened by clicking the row (req B).
  *  - HIDES hashtags + connected-account handles + every posting control.
  *  - EDITOR: gets the video link + Start action; clicking Start PATCHes
- *    /api/editor/videos/[id] and advances the row to the "Move to Feedback"
- *    finish affordance (req E — same FINISH transition as the button).
+ *    /api/editor/videos/[id] and advances the row to the "Send finished video"
+ *    delivery control — which IS the FINISH transition (req E).
+ *    ⛔ There is deliberately NO "Move to Feedback" button any more. Owner,
+ *    2026-08-28: *"why is there a move to feedback button if the editor submits
+ *    the video it should move to feedback automatically"*. This case was NOT
+ *    deleted, it was inverted: it pins the delivery control's presence and the
+ *    manual button's absence.
  *  - VA: read-only — NO Start/Finish, NO raw-video link.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PlannerViewerBoard } from "@/components/posts/PlannerViewerBoard";
+import { ROW_LIMIT_PER_BRAND } from "@/lib/planner/collapse-state";
 
 // VideoThumbnail fetches a signed URL — stub it out.
 vi.mock("@/components/posts/VideoThumbnail", () => ({
@@ -138,7 +144,7 @@ describe("PlannerViewerBoard — EDITOR", () => {
     expect(screen.queryByText(/leaktag/i)).toBeNull();
   });
 
-  it("gives editors the raw video link + a Start action that advances to the Feedback move (req E)", async () => {
+  it("gives editors the raw video link + a Start action that advances to the delivery control, with NO manual 'Move to Feedback' (req E)", async () => {
     const fetchMock = mockFetchOnceWith(plannerPayload("https://cdn.example.com/clip.mp4"));
     render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
 
@@ -158,10 +164,15 @@ describe("PlannerViewerBoard — EDITOR", () => {
         }),
       );
     });
-    // Row advances to the "Move to Feedback" finish affordance (req E: this
-    // button IS the move action — same FINISH transition as the creator board).
-    const moveBtn = await screen.findByTestId("viewer-move-feedback");
-    expect(moveBtn).toHaveTextContent(/move to feedback/i);
+    // Row advances to the "Send finished video" affordance (req E: sending the
+    // cut IS the move — the FINISH request carries the video id, so the phase
+    // flip and the delivery land together and cannot disagree).
+    const deliverBtn = await screen.findByTestId("viewer-deliver-edit");
+    expect(deliverBtn).toHaveTextContent(/send finished video/i);
+    // The owner removed the second, manual click (2026-08-28) — an editor who
+    // uploaded and forgot it left the post stranded in EDITING.
+    expect(screen.queryByTestId("viewer-move-feedback")).toBeNull();
+    expect(screen.queryByRole("button", { name: /move to feedback/i })).toBeNull();
   });
 });
 
@@ -180,9 +191,40 @@ describe("PlannerViewerBoard — VA", () => {
     // No edit actions, no video file access, no posting.
     expect(screen.queryByRole("button", { name: /start editing/i })).toBeNull();
     expect(screen.queryByTestId("viewer-move-feedback")).toBeNull();
+    expect(screen.queryByTestId("viewer-deliver-edit")).toBeNull();
     expect(screen.queryByTestId("viewer-video-link")).toBeNull();
     expect(screen.queryByText(/secret_handle/)).toBeNull();
     expect(screen.queryByText(/leaktag/i)).toBeNull();
+  });
+});
+
+describe("PlannerViewerBoard — creator hand-off note (EDITOR only)", () => {
+  function payloadWithHandOff(handOffNote: string | null) {
+    const payload = plannerPayload(null);
+    return { ...payload, posts: [{ ...payload.posts[0], handOffNote }] };
+  }
+
+  it("EDITOR sees a two-line preview of the creator's note", async () => {
+    mockFetchOnceWith(payloadWithHandOff("Open on the reveal. Keep it under 20 seconds."));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+    const note = await screen.findByTestId("viewer-handoff-note-preview");
+    expect(note).toHaveTextContent("Notes from the creator:");
+    expect(note).toHaveTextContent("Open on the reveal.");
+    expect(note.className).toContain("line-clamp-2");
+  });
+
+  it("EDITOR sees nothing when the note is null", async () => {
+    mockFetchOnceWith(payloadWithHandOff(null));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+    await screen.findByTestId("viewer-caption");
+    expect(screen.queryByTestId("viewer-handoff-note-preview")).toBeNull();
+  });
+
+  it("VA never sees it, even if the payload carried one", async () => {
+    mockFetchOnceWith(payloadWithHandOff("Should never show for a VA"));
+    render(<PlannerViewerBoard dataEndpoint="/api/va/planner" viewerRole="VA" />);
+    await screen.findByTestId("viewer-caption");
+    expect(screen.queryByTestId("viewer-handoff-note-preview")).toBeNull();
   });
 });
 
@@ -228,5 +270,99 @@ describe("PlannerViewerBoard — latestRevisionNote (EDITOR only)", () => {
     await screen.findByTestId("viewer-caption");
     expect(screen.queryByTestId("viewer-revision-note")).toBeNull();
     expect(screen.queryByText("Should never show for a VA")).toBeNull();
+  });
+});
+
+/**
+ * THE LOAD LIMIT — owner, 2026-08-26: *"there should be a load limit on these
+ * like whats on the creator post planner"*. Expanding FEEDBACK rendered all 57
+ * rows at once.
+ *
+ * The cap is NOT a new number: it is `ROW_LIMIT_PER_BRAND` from
+ * `lib/planner/collapse-state.ts`, sliced by the very `sliceBrandPosts` the
+ * creator planner uses, with the same "Show all (N)" / "Show less" copy. This
+ * test imports the constant rather than writing 10, so raising it in one place
+ * cannot leave the two planners disagreeing.
+ */
+describe("PlannerViewerBoard — per-brand row cap (parity with the creator planner)", () => {
+  const many = (n: number) => ({
+    campaigns: [
+      { id: "camp-1", name: "Summer Campaign", color: "#ff0000", brandId: null, brand: null },
+    ],
+    posts: Array.from({ length: n }, (_, i) => ({
+      id: `post-${i}`,
+      status: "SCHEDULED",
+      creativePhase: "FEEDBACK",
+      description: `Row number ${i}`,
+      script: null,
+      scheduledAt: "2026-07-03T09:00:00.000Z",
+      campaignId: "camp-1",
+      sortOrder: n - i,
+      editorState: "DONE",
+      video: null,
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+    })),
+  });
+
+  it(`renders only the first ROW_LIMIT_PER_BRAND rows and offers "Show all (N)"`, async () => {
+    mockFetchOnceWith(many(57));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findAllByTestId("planner-viewer-row");
+    expect(screen.getAllByTestId("planner-viewer-row")).toHaveLength(
+      ROW_LIMIT_PER_BRAND,
+    );
+    expect(screen.getByTestId("viewer-show-all")).toHaveTextContent("Show all (57)");
+  });
+
+  it("expands to every row on click, and collapses back", async () => {
+    mockFetchOnceWith(many(57));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findAllByTestId("planner-viewer-row");
+    fireEvent.click(screen.getByTestId("viewer-show-all"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("planner-viewer-row")).toHaveLength(57),
+    );
+    expect(screen.getByTestId("viewer-show-all")).toHaveTextContent("Show less");
+
+    fireEvent.click(screen.getByTestId("viewer-show-all"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("planner-viewer-row")).toHaveLength(
+        ROW_LIMIT_PER_BRAND,
+      ),
+    );
+  });
+
+  it("draws no control at all when the brand fits inside the cap", async () => {
+    mockFetchOnceWith(many(3));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findAllByTestId("planner-viewer-row");
+    expect(screen.queryByTestId("viewer-show-all")).toBeNull();
+  });
+
+  /**
+   * CLICK-TO-OPEN CANNOT DESYNC. PostPlannerTable carries a warning
+   * (`PostPlannerTable.tsx` ~L1083) that rows hidden behind "Show all" must not
+   * diverge from its dnd id list — that board sorts by INDEX. This board has no
+   * DnD at all and opens a row by handing the POST OBJECT to `onOpen`, never an
+   * index, so a hidden row cannot mis-target. Pinned: the row that opens after
+   * expanding is the row that was clicked, not the one at that position before.
+   */
+  it("opens the clicked row's detail after expanding — no index drift", async () => {
+    mockFetchOnceWith(many(57));
+    render(<PlannerViewerBoard dataEndpoint="/api/editor/planner" viewerRole="EDITOR" />);
+
+    await screen.findAllByTestId("planner-viewer-row");
+    fireEvent.click(screen.getByTestId("viewer-show-all"));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("planner-viewer-row")).toHaveLength(57),
+    );
+    // Row 42 was HIDDEN before the expansion — clicking it must open row 42.
+    fireEvent.click(screen.getAllByTestId("planner-viewer-row")[42]);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Row number 42");
   });
 });

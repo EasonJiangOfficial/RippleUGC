@@ -100,7 +100,7 @@ describe('<TrendingNowSection /> — client-side pagination', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders only PAGE_SIZE (10) cards on a single page when more items exist', async () => {
+  it('renders only PAGE_SIZE (8) cards on a single page when more items exist', async () => {
     render(
       <TrendingNowSection selectedNiche={null} selectedNicheName={null} />,
     );
@@ -111,14 +111,17 @@ describe('<TrendingNowSection /> — client-side pagination', () => {
       expect(screen.getByText('@creator1')).toBeInTheDocument();
     });
 
-    // 25 items total → page 1 shows creator1..creator10 only.
+    // ⚠️ RE-EXPRESSED 2026-08-28. PAGE_SIZE moved 10 -> 8 (owner: *"make the
+    // load limit for this section on the inspo page 8 vids"*). 8 also fills the
+    // 4-across grid exactly, so page 1 has no ragged tail.
+    // 25 items total → page 1 shows creator1..creator8 only.
     expect(screen.getByText('@creator1')).toBeInTheDocument();
-    expect(screen.getByText('@creator10')).toBeInTheDocument();
-    expect(screen.queryByText('@creator11')).not.toBeInTheDocument();
+    expect(screen.getByText('@creator8')).toBeInTheDocument();
+    expect(screen.queryByText('@creator9')).not.toBeInTheDocument();
     expect(screen.queryByText('@creator25')).not.toBeInTheDocument();
 
     // And the page label reflects 25 items / 10 per page = 3 pages.
-    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+    expect(screen.getByText('Page 1 of 4')).toBeInTheDocument();
   });
 
   it('disables the Previous button on page 1 and the Next button on the last page', async () => {
@@ -150,7 +153,7 @@ describe('<TrendingNowSection /> — client-side pagination', () => {
     expect(next).toBeDisabled();
 
     // Page 2 should show creator11..creator15 — first-page items are gone.
-    expect(screen.getByText('@creator11')).toBeInTheDocument();
+    expect(screen.getByText('@creator9')).toBeInTheDocument();
     expect(screen.getByText('@creator15')).toBeInTheDocument();
     expect(screen.queryByText('@creator1')).not.toBeInTheDocument();
   });
@@ -169,8 +172,8 @@ describe('<TrendingNowSection /> — client-side pagination', () => {
 
     // Move off page 1 → page 2.
     await user.click(screen.getByRole('button', { name: 'Next page' }));
-    expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
-    expect(screen.getByText('@creator11')).toBeInTheDocument();
+    expect(screen.getByText('Page 2 of 4')).toBeInTheDocument();
+    expect(screen.getByText('@creator9')).toBeInTheDocument();
 
     // Niche flips — re-render with a new selectedNiche. The component's
     // useEffect should re-fetch and snap pagination back to page 1.
@@ -184,7 +187,7 @@ describe('<TrendingNowSection /> — client-side pagination', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+      expect(screen.getByText('Page 1 of 4')).toBeInTheDocument();
     });
 
     // Page 1 items visible again; page 2 items gone.
@@ -259,13 +262,13 @@ describe('<TrendingNowSection /> — Daily / Weekly / All recency filter', () =>
 
     // Move off page 1 → page 2.
     await user.click(screen.getByRole('button', { name: 'Next page' }));
-    expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+    expect(screen.getByText('Page 2 of 4')).toBeInTheDocument();
 
     // Flip the recency filter — pagination should snap back to page 1.
     await user.click(screen.getByRole('tab', { name: 'Daily' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+      expect(screen.getByText('Page 1 of 4')).toBeInTheDocument();
     });
     expect(screen.getByText('@creator1')).toBeInTheDocument();
     expect(screen.queryByText('@creator11')).not.toBeInTheDocument();

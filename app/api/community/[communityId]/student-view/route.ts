@@ -37,7 +37,7 @@ import {
   STUDENT_VIEW_MAX_AGE_SEC,
   signStudentViewToken,
 } from "@/lib/community/student-view-cookie";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Ctx = { params: Promise<{ communityId: string }> };
 
@@ -115,7 +115,7 @@ async function postHandler(req: NextRequest, ctx: Ctx) {
   return res;
 }
 
-export const POST = withJsonErrorBoundary<Ctx>(
+export const POST = routeHandler<Ctx>(
   "community/student-view POST",
   postHandler,
 );

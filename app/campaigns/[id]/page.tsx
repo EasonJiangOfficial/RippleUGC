@@ -5,7 +5,6 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { Spinner } from "@/components/ui/Spinner";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import { PostCard } from "@/components/posts/PostCard";
@@ -15,23 +14,49 @@ import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { ColorPickerPanel, DEFAULT_COLOR } from "@/components/ui/ColorPicker";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
-import { RevenueTrackingCard } from "@/components/campaigns/RevenueTrackingCard";
+import { BoostEndedNotice } from "@/components/campaigns/BoostEndedNotice";
+import { DealSettingsCard } from "@/components/campaigns/DealSettingsCard";
 import { DealStatusControl } from "@/components/campaigns/DealStatusControl";
 import {
   SegmentedTabs,
   type SegmentedTabOption,
 } from "@/components/dashboard/RangeControls";
+
+/** Scheduled-Posts filter strips (ui/Tabs, segmented). */
+// The platform strip lists only the platforms the deal has an account on, in
+// this order, and hides itself below two (one platform = nothing to filter).
+const POST_PLATFORM_TABS: readonly TabItem<PlatformFilter>[] = [
+  { id: "instagram", label: "Instagram" },
+  { id: "tiktok", label: "TikTok" },
+  { id: "youtube", label: "YouTube" },
+  { id: "facebook", label: "Facebook" },
+];
+const ALL_PLATFORMS_TAB: TabItem<PlatformFilter> = { id: "ALL", label: "All Platforms" };
+function postPlatformTabsFor(
+  accounts: readonly { platform: string }[],
+): TabItem<PlatformFilter>[] {
+  const have = new Set(accounts.map((a) => a.platform.toLowerCase()));
+  const tabs = POST_PLATFORM_TABS.filter((t) => have.has(t.id));
+  return tabs.length >= 2 ? [ALL_PLATFORMS_TAB, ...tabs] : [ALL_PLATFORMS_TAB];
+}
+const SORT_TABS: readonly TabItem<SortOption>[] = [
+  { id: "recent", label: "Recent" },
+  { id: "upcoming", label: "Upcoming" },
+  { id: "oldest", label: "Oldest" },
+];
 import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
 } from "@/components/campaigns/ManualMatchPanel";
+import { TikTokBusinessReconnectNotice } from "@/components/accounts/TikTokBusinessReconnectNotice";
 import { DocumentList } from "@/components/brand/DocumentList";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
 import { RequiredPlatformsNudge } from "@/components/creator/RequiredPlatformsNudge";
 import { DealViewWindowBanner } from "@/components/campaigns/DealViewWindowBanner";
-import { shouldShowDealViewWindowBanner } from "@/lib/campaigns/deal-view-window";
+import { dealViewWindowRisk } from "@/lib/campaigns/deal-view-window";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { parseBrandThemeColors, readableForeground } from "@/lib/brand-theme";
 import { isFinishedCampaignPostStatus } from "@/lib/campaigns/scheduled-post-window";
@@ -61,6 +86,10 @@ import {
 } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
+import {
+  FacebookPagePicker,
+  type FacebookPageOption,
+} from "@/components/campaigns/FacebookPagePicker";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import {
   isPfmManaged,
@@ -107,26 +136,22 @@ import {
   X,
   RefreshCw,
 
-  Hash,
   ImagePlus,
   Sparkles,
   Youtube,
 } from "lucide-react";
-import {
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts";
-import { format, isBefore, isSameDay, startOfDay, startOfMonth, subDays } from "date-fns";
+import { format, isBefore, startOfDay, startOfMonth } from "date-fns";
 import { formatHandle } from "@/lib/platform-display";
+import { formatCompactCount } from "@/lib/format-views";
+
+/** A PARTNER handle (the old boosted rail's token-less row, told apart by the
+ *  server-computed `partnerManaged` marker). */
+function isPartnerAccount(a: ConnectedAccount): boolean {
+  return a.partnerManaged ?? a.provider === "PARTNER";
+}
 
 type SortOption = "recent" | "upcoming" | "oldest";
-type PlatformFilter = "ALL" | "instagram" | "tiktok";
-type TimeRange = "7d" | "30d" | "90d";
+type PlatformFilter = "ALL" | "instagram" | "tiktok" | "youtube" | "facebook";
 
 // Scheduled Posts list is paginated client-side (campaign.scheduledPosts is
 // already fully loaded with the campaign fetch — no separate limit/offset
@@ -137,6 +162,10 @@ interface PostTarget {
   id: string;
   connectedAccount: { platform: string; username: string };
   viewCount: number | null;
+  /** Raw PostTarget columns the GET already serializes — read by the
+   *  Facebook Page picker's "scheduled posts use this Page" lock. */
+  connectedAccountId?: string;
+  status?: string;
 }
 
 interface Post {
@@ -162,6 +191,14 @@ interface Post {
   ultraScriptDroppedAt?: string | null;
   referenceVideoId?: string | null;
   script?: string | null;
+  /**
+   * Staff-sheet handoff marker. PostCard shows "In progress" off THIS field,
+   * not off status — a handed-off row stays SCHEDULED until writeback — so the
+   * pill is invisible unless the list ships it AND the page passes it down.
+   * GET /api/campaigns/[id] ships it; guarded by
+   * __tests__/design/campaign-list-handoff-pill.test.ts.
+   */
+  publishHandoff?: string | null;
 }
 
 interface ConnectedAccount {
@@ -174,8 +211,21 @@ interface ConnectedAccount {
   // "Needs Reconnect", every direct provider reads "Token Expired". Already
   // selected + returned by app/api/campaigns/[id]/route.ts.
   provider: string;
+  /**
+   * Server-computed display marker for a PARTNER handle (the boosted rail's
+   * token-less rows). Set in app/api/campaigns/[id]/route.ts from
+   * `provider === "PARTNER"`; SAFETY still lives on the token server-side
+   * (`hasApiRail`), which no browser payload may ever carry. Optional so a
+   * stale/cached payload falls back to the provider string below rather than
+   * putting a partner handle in the creator's own list.
+   */
+  partnerManaged?: boolean;
   tokenExpiresAt: string | null;
   tokenExpired?: boolean;
+  /** Server-computed: this TikTok account is still on Post for Me's legacy
+   * `tiktok` connection and has to be connected again. NOT a health signal —
+   * see lib/providers/pfm-tiktok-business.ts. */
+  needsTikTokBusinessReconnect?: boolean;
   cookieLinked: boolean;
   cookieExpired: boolean;
   cookieExpiresInDays: number | null;
@@ -227,6 +277,12 @@ interface Campaign {
   createdAt: string;
   /** Soft-archive (deactivate) timestamp; null = active. */
   archivedAt: string | null;
+  /**
+   * Server-computed (GET /api/campaigns/[id]): this deal was boosted before
+   * boosted posting ended and still has no account of the creator's own.
+   * Optional so an older payload simply shows no prompt.
+   */
+  boostEnded?: boolean;
   paymentPerVideo: number | null;
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
@@ -362,58 +418,15 @@ interface GraphEntry {
   source: "scheduled" | "synced";
 }
 
-function buildChartData(entries: GraphEntry[], range: TimeRange, platform: PlatformFilter) {
-  const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
-  const now = new Date();
-  return Array.from({ length: days }, (_, i) => {
-    const day = subDays(now, days - 1 - i);
-    let instagram = 0;
-    let tiktok = 0;
-    for (const entry of entries) {
-      if (!isSameDay(new Date(entry.date), day)) continue;
-      const platforms = entry.platforms ?? [];
-      if (platforms.includes("instagram")) instagram++;
-      if (platforms.includes("tiktok")) tiktok++;
-      if (platforms.length === 0) instagram++;
-    }
-    if (platform === "instagram") tiktok = 0;
-    if (platform === "tiktok") instagram = 0;
-    return { date: format(day, "MMM d"), instagram, tiktok };
-  });
-}
-
-function buildPlaceholderData() {
-  return Array.from({ length: 30 }, (_, i) => ({
-    date: format(subDays(new Date(), 29 - i), "MMM d"),
-    instagram: Math.round(Math.sin(i / 4) * 1.5 + 2),
-    tiktok: Math.round(Math.cos(i / 3.5) * 1.2 + 1.8),
-  }));
-}
-
 function fmt(n: number) {
   return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 function fmtViews(n: number) {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
-
-export const CustomTooltip = ({ active, payload, label }: any) => {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm overlay-shadow">
-      <p className="text-themed-muted mb-2 text-xs">{label}</p>
-      {payload.map((entry: any) => (
-        <div key={entry.name} className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
-          <span className="text-themed capitalize">{entry.name}</span>
-          <span className="text-themed font-bold ml-1">{entry.value}</span>
-        </div>
-      ))}
-    </div>
-  );
-};
 
 /** Inline editable view count field */
 function ViewCountInput({
@@ -478,11 +491,11 @@ function ViewCountInput({
   );
 }
 
-/** Spinner row shown in a platform section while an account connects. */
+/** Loading row shown in a platform section while an account connects. */
 function ConnectingRow() {
   return (
     <div className="flex items-center gap-2 mb-2 py-2.5 px-3 rounded-xl surface-secondary border border-themed">
-      <Spinner size="sm" />
+      <RippleLoader variant="inline" hideLabel color="current" label="Connecting" size={16} />
       <span className="text-sm text-themed-muted">Connecting account…</span>
     </div>
   );
@@ -538,6 +551,12 @@ export default function CampaignDetailPage() {
   const toast = useToast();
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // THREE states, never two. Any non-2xx used to `router.push("/campaigns")`,
+  // so a 500 or a dropped connection was indistinguishable from "this deal was
+  // deleted" — and because `fetchCampaign` also runs on the OAuth-connect
+  // return, a blip ejected the creator out of the connect they were finishing.
+  // A deal that really is gone (404) or not theirs (403) still routes away.
+  const [loadError, setLoadError] = useState(false);
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>("ALL");
   const [sort, setSort] = useState<SortOption>("recent");
   const [postsPage, setPostsPage] = useState(1);
@@ -547,9 +566,29 @@ export default function CampaignDetailPage() {
   useEffect(() => {
     setPostsPage(1);
   }, [platformFilter, sort]);
-  const [timeRange, setTimeRange] = useState<TimeRange>("30d");
-  const [chartPlatform, setChartPlatform] = useState<PlatformFilter>("ALL");
+  // Partner rows are never shown (see THE DEAL'S ACCOUNTS), so they never earn
+  // a filter either.
+  const postPlatformTabs = postPlatformTabsFor(
+    (campaign?.connectedAccounts ?? []).filter((a) => !isPartnerAccount(a)),
+  );
+  const postPlatformKey = postPlatformTabs.map((t) => t.id).join(",");
+  // The selected platform's account went away (or the deal dropped below two
+  // platforms and the strip hid): fall back to All rather than filter the list
+  // by a platform the strip no longer offers.
+  const activePlatformFilter: PlatformFilter = postPlatformKey
+    .split(",")
+    .includes(platformFilter)
+    ? platformFilter
+    : "ALL";
+  useEffect(() => {
+    if (activePlatformFilter !== platformFilter) setPlatformFilter("ALL");
+  }, [activePlatformFilter, platformFilter]);
   const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
+  // Bumped on every successful re-read of the deal, so the performance card
+  // refetches its engagement stats after a connect, a refresh or a sync.
+  const [statsRefresh, setStatsRefresh] = useState(0);
+  // graph-data failing must not read as "0 posts" in the performance card.
+  const [graphError, setGraphError] = useState(false);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
 
 
@@ -811,6 +850,45 @@ export default function CampaignDetailPage() {
     >
   >({});
 
+  // ─── FACEBOOK PAGE PICKER (owner 2026-10-22) ──────────────────────────────
+  // Every live Facebook Page the creator has, from GET /api/accounts (already
+  // View-as scoped). Refetched whenever the deal's Facebook row changes, and
+  // when a connect comes back with several Pages (`facebookPagePick`).
+  const [facebookPages, setFacebookPages] = useState<FacebookPageOption[]>([]);
+  const [facebookPagesNonce, setFacebookPagesNonce] = useState(0);
+  const [facebookPickOpen, setFacebookPickOpen] = useState(false);
+  const [facebookSwitching, setFacebookSwitching] = useState(false);
+  // Bumped by every switch, so a connect's late-Page look never reopens the
+  // picker over a Page the creator just chose.
+  const facebookSwitchSeqRef = useRef(0);
+  // The server's own count when it refused a switch — the page's posts list is
+  // a capped window, so it can under-count.
+  const [facebookBlocked, setFacebookBlocked] = useState<{
+    pageId: string;
+    count: number;
+  } | null>(null);
+  const facebookRowKey = (campaign?.connectedAccounts ?? [])
+    .filter((a) => a.platform.toUpperCase() === "FACEBOOK")
+    .map((a) => a.id)
+    .join(",");
+  useEffect(() => {
+    if (!campaign?.id) return;
+    let cancelled = false;
+    fetch("/api/accounts", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rows: unknown) => {
+        if (cancelled || !Array.isArray(rows)) return;
+        setFacebookPages(
+          (rows as Array<FacebookPageOption & { platform: string; partnerManaged?: boolean }>)
+            .filter((r) => r.platform === "FACEBOOK" && !r.partnerManaged),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [campaign?.id, facebookRowKey, facebookPagesNonce]);
+
   // Begin a Connect button's OAuth popup, recording the platform so the
   // focus-fallback knows what was being connected. Spinner is set
   // synchronously here (not inside runConnectPolling) so the UI reacts
@@ -973,6 +1051,9 @@ export default function CampaignDetailPage() {
       // campaign-detail connect card ignored it entirely and stayed on "No
       // <platform> accounts linked" forever with zero explanation.
       let boundElsewhereHit = false;
+      // Facebook only: several Pages came back, none was attached — open the
+      // Page picker instead of waiting for an account that will not appear.
+      let facebookPickHit = false;
       // PFM's answer to "did the platform you clicked actually come back?".
       // false ⇒ a wrong-platform connect (e.g. clicked TikTok but a Google/
       // YouTube account was signed into the browser, so PFM linked YouTube) —
@@ -989,6 +1070,12 @@ export default function CampaignDetailPage() {
           const body = await syncRes.json().catch(() => null);
           if (body && typeof body.requestedPlatformPresent === "boolean") {
             requestedPlatformPresent = body.requestedPlatformPresent;
+          }
+          if (P === "FACEBOOK" && body?.facebookPagePick === true) {
+            facebookPickHit = true;
+            setFacebookPagesNonce((n) => n + 1);
+            setFacebookPickOpen(true);
+            break;
           }
           const be = parseBoundElsewhere(body).find(
             (b) => b.platform.toUpperCase() === P,
@@ -1022,6 +1109,7 @@ export default function CampaignDetailPage() {
         if (!found) await new Promise((r) => setTimeout(r, 3000));
       }
       setConnectingPlatform(null);
+      if (facebookPickHit) return;
       if (found) {
         toast.success(`${resolvePlatformLabel(P)} connected!`);
       } else if (boundElsewhereHit) {
@@ -1071,8 +1159,28 @@ export default function CampaignDetailPage() {
       let stableCount = 0;
       let stableZeroCount = 0;
       let prevVideoCount = -1;
+      // FACEBOOK: PFM surfaces a multi-Page approval one Page at a time, so
+      // the first Page can take the deal before the others exist. Keep asking
+      // the reconcile for a few ticks; a late Page turns the connect into a pick.
+      // ponytail: fixed window (3 ticks, ~9s); PFM's real lag is unmeasured.
+      let facebookLateLooks = P === "FACEBOOK" ? 3 : 0;
+      const switchSeq = facebookSwitchSeqRef.current;
       for (let i = 0; ; i++) {
         await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
+        if (facebookLateLooks > 0 && facebookSwitchSeqRef.current === switchSeq) {
+          facebookLateLooks--;
+          const late = await fetch(
+            `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true&platform=facebook`,
+            { method: "POST" },
+          )
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null);
+          if (late?.facebookPagePick === true && facebookSwitchSeqRef.current === switchSeq) {
+            facebookLateLooks = 0;
+            setFacebookPagesNonce((n) => n + 1);
+            setFacebookPickOpen(true);
+          }
+        }
         await fetchCampaign();
         const res = await fetch(`/api/campaigns/${id}/videos`, {
           cache: "no-store",
@@ -1291,6 +1399,25 @@ export default function CampaignDetailPage() {
     if (present) setConnectingPlatform(null);
   }, [campaign, connectingPlatform]);
 
+  const applyGraphResponse = async (res: Response) => {
+    const gd = res.ok ? await res.json().catch(() => null) : null;
+    if (Array.isArray(gd)) {
+      setGraphEntries(gd);
+      setGraphError(false);
+    } else {
+      setGraphError(true);
+    }
+  };
+  const reloadGraph = async () => {
+    try {
+      await applyGraphResponse(
+        await fetch(`/api/posts/graph-data?campaignId=${id}`, { cache: "no-store" }),
+      );
+    } catch {
+      setGraphError(true);
+    }
+  };
+
   // Returns the fresh campaign object (or null) so callers — notably the
   // post-connect polling loop — can inspect connectedAccounts without
   // waiting on a React state flush.
@@ -1307,12 +1434,24 @@ export default function CampaignDetailPage() {
         const data = await campaignRes.json();
         campaignData = data;
         setCampaign(data);
+        setStatsRefresh((n) => n + 1);
+        setLoadError(false);
         // Pay drafts are no longer mirrored here — PayStructureForm seeds
         // itself from `campaign` and is remounted on edit-toggle.
         setDraftHashtags(data.defaultHashtags ?? "");
         setDraftDailyVideos(data.dailyVideos ?? 1);
-      } else {
+      } else if (campaignRes.status === 404 || campaignRes.status === 403) {
+        // GONE, or never theirs. The list page is the right place to land.
         router.push("/campaigns");
+      } else {
+        // Anything else is OUR failure, not a missing deal. Keep the creator
+        // where they are: a re-read after a mutation or an OAuth return keeps
+        // the page it already has and says so in a toast; a first read with
+        // nothing to fall back on gets the retry screen below.
+        setLoadError(true);
+        if (campaign) {
+          toast.error("Couldn't refresh this UGC deal. Showing the last load.");
+        }
       }
       if (refreshRes.ok) {
         const rd = await refreshRes.json();
@@ -1327,10 +1466,7 @@ export default function CampaignDetailPage() {
         const vd = await videosRes.json();
         applyVideosPayload(vd);
       }
-      if (graphRes.ok) {
-        const gd = await graphRes.json();
-        if (Array.isArray(gd)) setGraphEntries(gd);
-      }
+      await applyGraphResponse(graphRes);
       return campaignData;
     } catch (err) {
       console.error(err);
@@ -1551,7 +1687,7 @@ export default function CampaignDetailPage() {
       if (res.ok) {
         setCampaign((prev) => prev ? { ...prev, defaultHashtags: data.defaultHashtags } : prev);
         setEditingHashtags(false);
-        toast.success("Default hashtags saved");
+        toast.success("Default hashtags & @mentions saved");
       } else {
         const msg = typeof data.error === "string" ? data.error : "Failed to save hashtags";
         toast.error(msg);
@@ -1653,6 +1789,49 @@ export default function CampaignDetailPage() {
     }
   };
 
+  // Switch the deal's Facebook Page. The server decides (ownership, "On
+  // another deal", pending posts) in one transaction; the old Page stays
+  // connected, just unassigned.
+  const switchFacebookPage = async (pageId: string) => {
+    facebookSwitchSeqRef.current++;
+    setFacebookSwitching(true);
+    try {
+      const send = async () => {
+        const r = await fetch(`/api/campaigns/${id}/accounts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ accountId: pageId, replace: true }),
+        });
+        const b = (await r.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+          pendingCount?: number;
+        };
+        return { res: r, body: b };
+      };
+      let { res, body } = await send();
+      // A database conflict with another switch: the pick is sent once more.
+      if (body.code === "conflict") ({ res, body } = await send());
+      if (res.ok) {
+        setFacebookPickOpen(false);
+        await fetchCampaign();
+      } else if (body.code === "pending_posts") {
+        const current = (campaign?.connectedAccounts ?? []).find(
+          (a) => a.platform.toUpperCase() === "FACEBOOK",
+        );
+        if (current) {
+          setFacebookBlocked({ pageId: current.id, count: body.pendingCount ?? 1 });
+        }
+      } else {
+        toast.error(body.error || "Couldn't switch the Page");
+      }
+    } catch {
+      toast.error("Couldn't switch the Page");
+    } finally {
+      setFacebookSwitching(false);
+    }
+  };
+
   // (removed: handleToggleAutoWarmup — the auto-warmup feature is disabled and
   // its per-account toggle UI was removed. The /api/accounts/[id]/auto-warmup
   // route stays intact server-side; restore this handler alongside the toggle.)
@@ -1733,27 +1912,6 @@ export default function CampaignDetailPage() {
     }
   };
 
-  const handleUpdateViews = async (targetId: string, viewCount: number) => {
-    const res = await fetch(`/api/targets/${targetId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ viewCount }),
-    });
-    if (res.ok) {
-      setCampaign((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          scheduledPosts: prev.scheduledPosts.map((post) => ({
-            ...post,
-            targets: post.targets.map((t) =>
-              t.id === targetId ? { ...t, viewCount } : t
-            ),
-          })),
-        };
-      });
-    }
-  };
 
   // Revenue calculations — must be before early returns to satisfy Rules of Hooks
   const payPerVideo = campaign?.paymentPerVideo ?? 0;
@@ -1800,17 +1958,30 @@ export default function CampaignDetailPage() {
     // a campaign rate edit that changes the view minimum has to recompute.
   }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal, campaign?.viewAggregationMode]);
 
-  const showViewWindowBanner = useMemo(() => {
-    if (!campaign) return false;
-    const freezeDays =
+  // Both the banner's visibility AND the exposure its dismissal baselines
+  // against come from one pass — see deal-view-window-dismiss.ts.
+  //
+  // ONE resolved window feeds BOTH the banner and the per-row "Views final"
+  // tag in the Posted Videos gallery, so the page-level warning and the rows
+  // can never disagree about which videos have stopped counting.
+  const resolvedViewFreezeDays = useMemo(() => {
+    if (!campaign) return null;
+    return (
       effectiveViewFreezeDays ??
-      resolveViewFreezeDays(campaign.viewFreezeDays, null);
-    return shouldShowDealViewWindowBanner({
+      resolveViewFreezeDays(campaign.viewFreezeDays, null)
+    );
+  }, [campaign, effectiveViewFreezeDays]);
+  const viewWindowRisk = useMemo(() => {
+    if (!campaign || resolvedViewFreezeDays == null) {
+      return { atRiskPosts: 0, atRiskViews: 0 };
+    }
+    return dealViewWindowRisk({
       posts: campaignVideos.flatMap((video) => video.posts),
       dealCreatedAt: campaign.createdAt,
-      freezeDays,
+      freezeDays: resolvedViewFreezeDays,
     });
-  }, [campaign, campaignVideos, effectiveViewFreezeDays]);
+  }, [campaign, campaignVideos, resolvedViewFreezeDays]);
+  const showViewWindowBanner = viewWindowRisk.atRiskPosts > 0;
   // Retainer (Stack 2): the campaign's fixed PER-PAY-CYCLE amount, paid to
   // every active roster member regardless of views. retainerAmount arrives as
   // a Decimal (may be a string) and is inactive unless enabled AND > 0 —
@@ -1908,10 +2079,38 @@ export default function CampaignDetailPage() {
     );
   }
 
-  if (!campaign) return null;
+  if (!campaign) {
+    return (
+      <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-6 text-center">
+        <h1 className="text-xl font-semibold text-themed">
+          {loadError
+            ? "We couldn't load this UGC deal"
+            : "This UGC deal is unavailable"}
+        </h1>
+        <p className="max-w-md text-sm text-themed-muted">
+          {loadError
+            ? "Nothing has been deleted. This page just could not read it. Your posts, earnings and connected accounts are untouched."
+            : "Taking you back to your UGC deals."}
+        </p>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => void fetchCampaign()}
+            className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]"
+          >
+            Try again
+          </button>
+          <button
+            onClick={() => router.push("/campaigns")}
+            className="text-sm text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
+          >
+            Back to UGC deals
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const posts = campaign.scheduledPosts;
-  const hasPosts = posts.length > 0;
 
   // Published = unique videos across all connected platforms (deduplicated via thumbnail matching)
   const publishedCount = campaignVideos.length;
@@ -1923,10 +2122,37 @@ export default function CampaignDetailPage() {
   const scheduledCount = campaign.scheduledPostCount ?? posts.filter((p) => p.status === "SCHEDULED").length;
   const failedCount = posts.filter((p) => p.status === "FAILED").length;
 
-  const instagramAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
-  const tiktokAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
-  const youtubeAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
-  const facebookAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "facebook");
+  // ─── THE DEAL'S ACCOUNTS ───────────────────────────────────────────────────
+  // Boosted posting ended 2026-10-21. A PARTNER handle (the old boosted rail's
+  // token-less row, told apart by the server-computed `partnerManaged` marker)
+  // is never shown: the creator cannot post to it or disconnect it
+  // (`refuseAdminControlledCampaignWrite`), so it would only be a dead card.
+  const normalAccounts = campaign.connectedAccounts.filter(
+    (a) => !isPartnerAccount(a),
+  );
+  const instagramAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
+  const tiktokAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
+  const youtubeAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
+  const facebookAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "facebook");
+  // Pages this deal could take (unassigned). Pages on another deal still show
+  // in the picker, as "On {deal}", but never make the prompt appear.
+  const facebookFreePages = facebookPages.filter((p) => p.campaignId === null);
+  // Posts still waiting to go out on the deal's current Page lock the switch.
+  // The posts list is a capped window, so a server refusal's count wins.
+  const facebookPendingCount = (() => {
+    const current = facebookAccounts[0];
+    if (!current) return 0;
+    const waiting = new Set(["SCHEDULED", "PUBLISHING", "PENDING_APPROVAL"]);
+    const derived = campaign.scheduledPosts.filter((p) =>
+      p.targets.some(
+        (t) => t.connectedAccountId === current.id && waiting.has(t.status ?? ""),
+      ),
+    ).length;
+    return Math.max(
+      derived,
+      facebookBlocked?.pageId === current.id ? facebookBlocked.count : 0,
+    );
+  })();
 
   // "Finished" posts leave the Scheduled Posts list once they're done —
   // published content shows in the per-platform sections below; cancelled /
@@ -1940,8 +2166,8 @@ export default function CampaignDetailPage() {
   // first row cut. Both sides now read one exported list.
   const filteredPosts = posts.filter((post) => {
     if (isFinishedCampaignPostStatus(post.status)) return false;
-    if (platformFilter === "ALL") return true;
-    return post.targets.some((t) => t.connectedAccount.platform.toLowerCase() === platformFilter);
+    if (activePlatformFilter === "ALL") return true;
+    return post.targets.some((t) => t.connectedAccount.platform.toLowerCase() === activePlatformFilter);
   });
   // Actionable rows the server could not fit in its window. Rendered beside the
   // count badge so a display limit is never mistaken for the total.
@@ -1966,8 +2192,6 @@ export default function CampaignDetailPage() {
     postsPage * SCHEDULED_POSTS_PAGE_SIZE,
   );
 
-  const hasGraphData = graphEntries.length > 0;
-  const chartData = hasGraphData ? buildChartData(graphEntries, timeRange, chartPlatform) : (hasPosts ? buildChartData([], timeRange, chartPlatform) : buildPlaceholderData());
   const accentColor = campaign.color ?? DEFAULT_COLOR;
   // Readable text for the generated monogram fallback below (hardcoded
   // `text-white` was unreadable on a light DB-snapshot campaign color).
@@ -2019,7 +2243,10 @@ export default function CampaignDetailPage() {
           <ChevronLeft className="w-4 h-4" />
           UGC Deals
         </Link>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        {/* <header>, not a bare div: the deactivate control is pinned to the
+            PageHeader TITLE ROW, and the placement guard identifies that row by
+            `h1.closest("header")`. Landmark semantics also match what this is. */}
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex items-center gap-4 min-w-0">
           {/* Color accent — click to recolor (self-serve campaigns only;
               brand campaigns own their color, stripped server-side). */}
@@ -2039,10 +2266,10 @@ export default function CampaignDetailPage() {
               <ImageWithFallback
                 src={headerLogoUrl}
                 alt={`${headerOrgName || "Brand"} logo`}
-                className="h-11 w-11 shrink-0 rounded-xl object-contain ring-1 ring-[var(--glass-border)]"
+                className="h-11 w-11 shrink-0 rounded-control object-contain ring-1 ring-[var(--glass-border)]"
                 fallback={
                   <div
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold ring-1 ring-[var(--glass-border)]"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-lg font-bold ring-1 ring-[var(--glass-border)]"
                     style={{ backgroundColor: accentColor, color: accentTextColor }}
                     role="img"
                     aria-label={`${headerOrgName || "Program"} logo`}
@@ -2215,7 +2442,7 @@ export default function CampaignDetailPage() {
             onDeactivate={handleDeactivate}
             onReactivate={handleReactivate}
           />
-        </div>
+        </header>
       </div>
 
       {/* Connect-bank prompt for PAID sponsored brand campaigns. Self-gated:
@@ -2235,6 +2462,7 @@ export default function CampaignDetailPage() {
       <DealViewWindowBanner
         visible={showViewWindowBanner}
         dealId={campaign.id}
+        atRiskViews={viewWindowRisk.atRiskViews}
       />
 
       {/* Brand onboarding documents (only for brand campaigns) */}
@@ -2370,6 +2598,9 @@ export default function CampaignDetailPage() {
           genuinely different things and stay as they are.) The row height is
           set by the tallest card's real content, which is why the Facebook
           caveat below was cut to the one line that changes what you do. */}
+      {/* Text only (review UI-3): the four Connect cards right below are
+          the action, so the notice repeats no control. */}
+      {campaign.boostEnded === true && <BoostEndedNotice />}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <Card className="p-5">
@@ -2494,6 +2725,16 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
+                    {/* Only for an account that genuinely still needs moving
+                        onto the TikTok Business connection. A deal with no
+                        TikTok account never reaches this map at all, and an
+                        already-reconnected account renders nothing. */}
+                    {a.needsTikTokBusinessReconnect && (
+                      <TikTokBusinessReconnectNotice
+                        handles={[a.username]}
+                        onReconnect={() => startConnect("tiktok")}
+                      />
+                    )}
                     {/* (removed: auto-warmup feature disabled — the per-account
                         "Auto Warmup" row + Toggle were removed. See the Instagram
                         block above for the same change.) */}
@@ -2603,7 +2844,7 @@ export default function CampaignDetailPage() {
               reason={boundElsewhere.FACEBOOK.reason}
             />
           )}
-          {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" && !boundElsewhere.FACEBOOK ? (
+          {facebookAccounts.length === 0 && facebookFreePages.length === 0 && connectingPlatform !== "FACEBOOK" && !boundElsewhere.FACEBOOK ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Facebook pages linked</p>
               {/* One line, not four. The rest of it (sign in as the Page
@@ -2618,13 +2859,36 @@ export default function CampaignDetailPage() {
             </div>
           ) : (
             <div className="space-y-2">
-              {facebookAccounts.map((a) => {
+              {/* One Page per deal, picked from every Page the creator has
+                  (components/campaigns/FacebookPagePicker.tsx). No Page yet
+                  but some are free → the "Which Page for this deal?" prompt. */}
+              {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" && facebookFreePages.length > 0 && (
+                <FacebookPagePicker
+                  dealId={campaign.id}
+                  pages={facebookPages}
+                  current={null}
+                  pendingCount={0}
+                  open={facebookPickOpen}
+                  onOpenChange={setFacebookPickOpen}
+                  busy={facebookSwitching}
+                  onSelect={switchFacebookPage}
+                />
+              )}
+              {facebookAccounts.map((a, i) => {
                 const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
                 return (
-                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
-                    <div className="flex items-center justify-between">
-                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={a.username} />
-                      {expired ? (
+                  <FacebookPagePicker
+                    key={a.id}
+                    dealId={campaign.id}
+                    pages={i === 0 ? facebookPages : []}
+                    current={{ id: a.id, username: a.username, provider: a.provider, expired }}
+                    pendingCount={i === 0 ? facebookPendingCount : 0}
+                    open={i === 0 ? facebookPickOpen : false}
+                    onOpenChange={setFacebookPickOpen}
+                    busy={facebookSwitching}
+                    onSelect={switchFacebookPage}
+                    action={
+                      expired ? (
                         <button
                           onClick={() => startConnect("facebook")}
                           className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--color-primary)] hover:bg-[var(--surface-hover)] transition-colors touch-manipulation"
@@ -2634,12 +2898,12 @@ export default function CampaignDetailPage() {
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-50 touch-manipulation">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
-                      )}
-                    </div>
-                  </div>
+                      )
+                    }
+                  />
                 );
               })}
             </div>
@@ -2656,274 +2920,97 @@ export default function CampaignDetailPage() {
         </Card>
       </div>
 
-      {/* Default Hashtags + Posting Target — same row (owner request: "put
-          these in the same row on the campaign page"). Formerly "Budget &
-          Target" — the budget-cap half was removed entirely for creator-side
-          surfaces (owner 2026-07-23: "budget cap is for brands"), leaving the
-          per-day posting-target control on its own. 1 column on mobile, 2 on
-          md+, matching #864's connect grid / #847's admin same-row cards.
-          items-stretch + h-full on each Card keeps both equal height so a
-          long hashtag list doesn't leave the neighbor floating short.
-
-          Relocated (owner-approved small-UI batch, 2026-07-24): moved from
-          above the Stats grid to directly under the accounts-connection
-          section (data-tutorial="campaign-accounts") — for every campaign,
-          not just a subset — so hashtags/posting-target sit right next to
-          the accounts they configure. */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch" data-testid="hashtags-daily-target-row">
-        {/* Default Hashtags */}
-        <Card className="p-4 h-full min-w-0">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Hash className="w-4 h-4 text-themed-dim" />
-              <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
-            </div>
-            {!editingHashtags && !brandControlled && (
-              <button
-                onClick={() => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); }}
-                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
-              >
-                <Pencil className="w-3 h-3" />
-                Edit
-              </button>
-            )}
-          </div>
-          {editingHashtags ? (
-            <div className="mt-3 space-y-2">
-              <textarea
-                value={draftHashtags}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  const count = (val.match(/#\S+/g) ?? []).length;
-                  if (count <= 5) setDraftHashtags(val);
-                }}
-                placeholder="#brand #marketing #ugc"
-                rows={2}
-                className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
-              />
-              <div className="flex items-center justify-between">
-                <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-[var(--color-warning)]" : "text-themed-dim"}`}>
-                  {(draftHashtags.match(/#\S+/g) ?? []).length} / 5 hashtags
-                </span>
-                <div className="flex gap-2">
-                  <button onClick={() => setEditingHashtags(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
-                    Cancel
-                  </button>
-                  <button
-                    onClick={handleSaveHashtags}
-                    disabled={savingHashtags}
-                    className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
-                  >
-                    {savingHashtags ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
-                    Save
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-1 text-sm text-themed-dim break-words">
-              {campaign.defaultHashtags || "No default hashtags set"}
-            </p>
-          )}
-        </Card>
-
-        {/* Posting Target — the per-day posting-target control. Formerly
-            "Budget & Target" (#958), merged with an ORG-only $ budget-cap
-            planning number. Owner 2026-07-23 (widening #981's brand-only
-            fix): "budget cap is a brand campaign type thing it shouldn't
-            appear on open campaigns or campaigns you create yourself...
-            budget cap is for brands" — the ENTIRE budget-cap sub-section
-            (value, usage bar, explainer, and its Edit affordance) is removed
-            from this creator-facing page outright, for every ownership case
-            (self-created, community replica, brand replica alike), not
-            merely hidden for brand-controlled campaigns as #981 first shipped
-            it. It lives only on ORG-side surfaces (brand/community org
-            campaign management) — never here. The API mirrors this: GET/PATCH
-            in app/api/campaigns/[id]/route.ts omit `budgetCap` from every
-            response this route can ever hand a creator-owned row, so even a
-            stale/cached client payload that somehow carried a value can't
-            leak it (this card no longer reads `campaign.budgetCap` at all).
-            Posting target itself stays visible read-only for a
-            brand-controlled campaign — informational for doing the work,
-            same as hashtags — with the Edit button gated off below exactly
-            as before. */}
-        <Card className="p-4 h-full min-w-0" data-testid="budget-target-card">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <VideoIcon className="w-4 h-4 text-themed-dim" />
-              <span className="text-sm font-medium text-themed-muted">Posting Target</span>
-            </div>
-            {!editingBudgetTarget && !brandControlled && (
-              <button
-                onClick={() => {
-                  setDraftDailyVideos(campaign.dailyVideos ?? 1);
-                  setEditingBudgetTarget(true);
-                }}
-                className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
-              >
-                <Pencil className="w-3 h-3" />
-                Edit
-              </button>
-            )}
-          </div>
-          {editingBudgetTarget ? (
-            <div className="mt-3 space-y-3">
-              <div>
-                <label htmlFor="daily-target-input" className="text-xs text-themed-dim">
-                  Posting target
-                </label>
-                <div className="mt-1 flex items-center gap-3">
-                  <input
-                    id="daily-target-input"
-                    type="number"
-                    min={1}
-                    max={30}
-                    value={draftDailyVideos}
-                    onChange={(e) => setDraftDailyVideos(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
-                    onBlur={() => setDraftDailyVideos((v) => Math.min(30, Math.max(1, Number(v) || 1)))}
-                    className="w-20 bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  />
-                  <span className="text-xs text-themed-dim">videos per day</span>
-                </div>
-              </div>
-              <div className="flex gap-2 justify-end">
-                <button onClick={() => setEditingBudgetTarget(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
-                  Cancel
-                </button>
-                <button
-                  onClick={handleSaveBudgetTarget}
-                  disabled={savingBudgetTarget}
-                  className="flex items-center gap-1 text-xs text-[var(--link)] hover:text-[var(--color-primary)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
-                >
-                  {savingBudgetTarget ? <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={12} /> : <Check className="w-3 h-3" />}
-                  Save
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="mt-3 space-y-2.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs text-themed-dim">Posting target</span>
-                <span className="text-sm text-themed font-medium">
-                  {campaign.dailyVideos ?? 1} video{(campaign.dailyVideos ?? 1) !== 1 ? "s" : ""} per day
-                </span>
-              </div>
-            </div>
-          )}
-        </Card>
-      </div>
-
-      {/* Campaign engagement metrics — aggregate views/likes/comments/
-          shares/saved across the campaign's connected accounts, plus the
-          per-account follower/post counts. Shows up immediately after a
-          campaign has connected accounts with synced PlatformPost rows. */}
-      <CampaignStatsCard campaignId={id} />
-
-      {/* Activity Chart */}
-      <Card className="p-5 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-themed">Post Activity</h2>
-            {!hasPosts && !hasGraphData && <p className="text-xs text-themed-dim mt-0.5">Schedule posts to see real data</p>}
-          </div>
-          <div className="flex gap-2">
-            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
-              {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((p) => (
-                <button key={p} onClick={() => setChartPlatform(p)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${chartPlatform === p ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                  {p === "ALL" ? "All" : p.charAt(0).toUpperCase() + p.slice(1)}
-                </button>
-              ))}
-            </div>
-            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
-              {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
-                <button key={r} onClick={() => setTimeRange(r)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${timeRange === r ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                  {r}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-        <div className={`h-52 relative ${!hasPosts && !hasGraphData ? "opacity-25 pointer-events-none select-none" : ""}`}>
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
-              <defs>
-                <linearGradient id="igGradD" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--chart-instagram)" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="var(--chart-instagram)" stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="ttGradD" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--chart-tiktok)" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="var(--chart-tiktok)" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-              <XAxis dataKey="date" tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} interval={timeRange === "7d" ? 0 : timeRange === "30d" ? 4 : 13} />
-              <YAxis allowDecimals={false} tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} />
-              {(hasPosts || hasGraphData) && <Tooltip content={<CustomTooltip />} />}
-              {(chartPlatform === "ALL" || chartPlatform === "instagram") && <Area type="monotone" dataKey="instagram" stroke="var(--chart-instagram)" strokeWidth={2} fill="url(#igGradD)" dot={false} />}
-              {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="var(--chart-tiktok)" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
-            </AreaChart>
-          </ResponsiveContainer>
-          {!hasPosts && !hasGraphData && (
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="text-center">
-                <VideoIcon className="w-8 h-8 mx-auto mb-2 text-themed-muted" />
-                <p className="text-sm text-themed-muted font-medium">No posts yet</p>
-                <Link href="/posts/create" className="text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors mt-1 inline-block">Schedule your first post →</Link>
-              </div>
-            </div>
-          )}
-        </div>
-      </Card>
-
-      {/* Revenue Tracking — the card itself lives in
-          components/campaigns/RevenueTrackingCard.tsx so the no-database
-          harness can render the REAL thing and its dead space can be measured.
-          The deal's Active/Deactivate control is NOT here any more: it is a
-          page-level action and now sits in the page header. */}
-      <RevenueTrackingCard
-        campaignId={campaign.id}
-        brandControlled={brandControlled}
-        brandLabel={campaign.brand?.brandName ?? campaign.brand?.name ?? "brand"}
-        editingRevenue={editingRevenue}
-        onStartEditing={() => setEditingRevenue(true)}
-        onCancelEditing={() => setEditingRevenue(false)}
-        savingRevenue={savingRevenue}
-        onSubmit={handlePayFormSubmit}
-        payFormKey={editingRevenue ? "edit" : "view"}
-        payFormInitial={{
-          paymentPerVideo: campaign.paymentPerVideo,
-          basePayMinViews: campaign.basePayMinViews,
-          viewBonuses: campaign.viewBonuses ?? [],
-          viewBonusMode: campaign.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
-          cpmRate: campaign.cpmRate,
-          cpmViewUnit: campaign.cpmViewUnit,
-          cpmCapViews: campaign.cpmCapViews,
-          cpmMinViews: campaign.cpmMinViews,
-          cpmTiers: campaign.cpmTiers,
-          cpmMode: campaign.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
-          tierEvaluationMode:
-            campaign.tierEvaluationMode === "COMBINED_BRACKETED" ||
-            campaign.tierEvaluationMode === "COMBINED_FLAT"
-              ? campaign.tierEvaluationMode
-              : "PER_VIDEO",
-          viewAggregationMode:
-            campaign.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST",
-          viewFreezeDays: campaign.viewFreezeDays ?? null,
-          retainerEnabled: campaign.retainerEnabled ?? false,
-          retainerAmount:
-            campaign.retainerAmount != null ? Number(campaign.retainerAmount) : null,
-          flatRateEnabled: campaign.flatRateEnabled ?? false,
-          flatRateAmount:
-            campaign.flatRateAmount != null ? Number(campaign.flatRateAmount) : null,
+      {/* Deal settings — Revenue Tracking, Default Hashtags & @mentions and
+          the Posting Target in ONE card, directly under the accounts section
+          (owner 2026-10-21: "combine these and move the new combined
+          component to right below the account connection blocks on the ugc
+          deal page"). Each section keeps its own Edit and editor; saving one
+          never touches another. Layout lives in
+          components/campaigns/DealSettingsCard.tsx so the no-database harness
+          renders the same card. The deal's Active/Deactivate control is NOT
+          in here: it is a page-level action and sits in the page header. */}
+      <DealSettingsCard
+        revenue={{
+          campaignId: campaign.id,
+          brandControlled,
+          brandLabel: campaign.brand?.brandName ?? campaign.brand?.name ?? "brand",
+          editingRevenue,
+          onStartEditing: () => setEditingRevenue(true),
+          onCancelEditing: () => setEditingRevenue(false),
+          savingRevenue,
+          onSubmit: handlePayFormSubmit,
+          payFormKey: editingRevenue ? "edit" : "view",
+          payFormInitial: {
+            paymentPerVideo: campaign.paymentPerVideo,
+            basePayMinViews: campaign.basePayMinViews,
+            viewBonuses: campaign.viewBonuses ?? [],
+            viewBonusMode: campaign.viewBonusMode === "ADD" ? "ADD" : "REPLACE",
+            cpmRate: campaign.cpmRate,
+            cpmViewUnit: campaign.cpmViewUnit,
+            cpmCapViews: campaign.cpmCapViews,
+            cpmMinViews: campaign.cpmMinViews,
+            cpmTiers: campaign.cpmTiers,
+            cpmMode: campaign.cpmMode === "REPLACE" ? "REPLACE" : "ADD",
+            tierEvaluationMode:
+              campaign.tierEvaluationMode === "COMBINED_BRACKETED" ||
+              campaign.tierEvaluationMode === "COMBINED_FLAT"
+                ? campaign.tierEvaluationMode
+                : "PER_VIDEO",
+            viewAggregationMode:
+              campaign.viewAggregationMode === "COMBINED" ? "COMBINED" : "HIGHEST",
+            viewFreezeDays: campaign.viewFreezeDays ?? null,
+            retainerEnabled: campaign.retainerEnabled ?? false,
+            retainerAmount:
+              campaign.retainerAmount != null ? Number(campaign.retainerAmount) : null,
+            flatRateEnabled: campaign.flatRateEnabled ?? false,
+            flatRateAmount:
+              campaign.flatRateAmount != null ? Number(campaign.flatRateAmount) : null,
+          },
+          videoCount: revenueByVideo.length,
+          tierSummary,
+          payPerVideo,
+          cpmRateVal,
+          cpmViewUnitVal,
+          grandTotal,
+          retainerPerCycle,
         }}
-        videoCount={revenueByVideo.length}
-        tierSummary={tierSummary}
-        payPerVideo={payPerVideo}
-        cpmRateVal={cpmRateVal}
-        cpmViewUnitVal={cpmViewUnitVal}
-        grandTotal={grandTotal}
-        retainerPerCycle={retainerPerCycle}
+        hashtags={{
+          value: campaign.defaultHashtags,
+          readOnly: brandControlled,
+          editing: editingHashtags,
+          saving: savingHashtags,
+          draft: draftHashtags,
+          onDraftChange: setDraftHashtags,
+          onStartEditing: () => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); },
+          onCancel: () => setEditingHashtags(false),
+          onSave: handleSaveHashtags,
+        }}
+        postingTarget={{
+          dailyVideos: campaign.dailyVideos,
+          readOnly: brandControlled,
+          editing: editingBudgetTarget,
+          saving: savingBudgetTarget,
+          draft: draftDailyVideos,
+          onDraftChange: setDraftDailyVideos,
+          onStartEditing: () => { setDraftDailyVideos(campaign.dailyVideos ?? 1); setEditingBudgetTarget(true); },
+          onCancel: () => setEditingBudgetTarget(false),
+          onSave: handleSaveBudgetTarget,
+        }}
+      />
+
+      {/* UGC Deal performance — ONE card (owner 2026-10-22: "combine these
+          graphs into one on the ugc deals page"). It replaced both the old
+          engagement card and the separate Post Activity card: the six metric
+          tiles pick what the chart shows, and one range + platform control
+          drives all of them. Ripple's own posts (graph-data) feed the Posts
+          metric; the stats API feeds the engagement metrics. */}
+      <CampaignStatsCard
+        campaignId={id}
+        postEntries={graphEntries}
+        postsError={graphError}
+        onRetryPosts={reloadGraph}
+        canSchedule={campaign.archivedAt == null}
+        refreshKey={statsRefresh}
       />
 
       {/* Video Inspiration — Pro only */}
@@ -3049,6 +3136,7 @@ export default function CampaignDetailPage() {
                 onMatched={() => fetchCampaign()}
                 onChanged={() => fetchCampaign()}
                 refreshToken={galleryRefreshToken}
+                viewFreezeDays={resolvedViewFreezeDays}
               />
             </motion.div>
           )}
@@ -3087,21 +3175,40 @@ export default function CampaignDetailPage() {
               exit={{ opacity: 0, height: 0 }}
               className="overflow-hidden"
             >
+              {/* One control, one implementation: both strips are ui/Tabs
+                  (segmented), so they carry role="tablist"/role="tab" and the
+                  V2 control type scale instead of a bespoke pill row. */}
               <div className="flex flex-wrap gap-2 mb-4">
-                <div className="flex gap-1 p-1 glass-panel rounded-xl">
-                  {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((f) => (
-                    <button key={f} onClick={() => setPlatformFilter(f)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${platformFilter === f ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                      {f === "ALL" ? "All Platforms" : f.charAt(0).toUpperCase() + f.slice(1)}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex gap-1 p-1 glass-panel rounded-xl">
-                  {([{ value: "recent", label: "Recent" }, { value: "upcoming", label: "Upcoming" }, { value: "oldest", label: "Oldest" }] as { value: SortOption; label: string }[]).map((s) => (
-                    <button key={s.value} onClick={() => setSort(s.value)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${sort === s.value ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
+                {postPlatformTabs.length > 1 && (
+                  <Tabs
+                    variant="segmented"
+                    label="Post platform"
+                    value={activePlatformFilter}
+                    onChange={setPlatformFilter}
+                    items={postPlatformTabs}
+                    // Five segments overflow a phone: the pill scrolls
+                    // sideways instead of wrapping a segment onto a second row,
+                    // and its right edge fades so the cut-off one reads as more.
+                    className={`max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none] [&>button]:shrink-0 [&>button]:whitespace-nowrap ${
+                      postPlatformTabs.length > 4
+                        ? "[mask-image:linear-gradient(to_right,black_80%,transparent)] sm:[mask-image:none]"
+                        : ""
+                    }`}
+                  />
+                )}
+                <Tabs
+                  variant="segmented"
+                  label="Post order"
+                  value={sort}
+                  onChange={setSort}
+                  items={SORT_TABS}
+                />
+                <Link
+                  href={`/posts/create?campaignId=${encodeURIComponent(campaign.id)}`}
+                  className="inline-flex min-h-11 sm:min-h-8 items-center self-center sm:ml-auto whitespace-nowrap rounded-md text-sm text-[var(--link)] hover:text-[var(--color-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] transition-colors"
+                >
+                  Schedule a post →
+                </Link>
               </div>
 
               {/* ONE outer border with hairline dividers between rows — the
@@ -3114,7 +3221,6 @@ export default function CampaignDetailPage() {
                   <div className="py-10 text-center text-themed-dim">
                     <VideoIcon className="w-5 h-5 mx-auto mb-2.5 text-themed-dim" />
                     <p className="text-sm">No scheduled posts found.</p>
-                    <Link href="/posts/create" className="inline-block mt-3 text-[var(--link)] hover:text-[var(--color-primary)] text-sm transition-colors">Schedule a post →</Link>
                   </div>
                 ) : (
                   pagedPosts.map((post, i) => (
@@ -3137,6 +3243,7 @@ export default function CampaignDetailPage() {
                         ultraScriptDroppedAt={post.ultraScriptDroppedAt}
                         referenceVideoId={post.referenceVideoId}
                         script={post.script}
+                        publishHandoff={post.publishHandoff}
                       />
                     </motion.div>
                   ))
@@ -3155,7 +3262,7 @@ export default function CampaignDetailPage() {
 
       {/* Reschedule modal */}
       {reschedulePostId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setReschedulePostId(null)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] backdrop-blur-sm" onClick={() => setReschedulePostId(null)}>
           <div className="bg-[var(--surface)] rounded-2xl p-6 w-full max-w-sm overlay-shadow border border-themed" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold text-themed mb-4 flex items-center gap-2">
               <CalendarClock className="w-5 h-5 text-[var(--color-warning)]" />

@@ -51,7 +51,7 @@ const {
 });
 
 vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
-vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
+vi.mock("@/lib/plan", () => ({ requireSoftwareFeatureUser: requireProUserMock }));
 vi.mock("@/lib/community", () => ({
   resolveActingUserId: resolveActingUserIdMock,
 }));

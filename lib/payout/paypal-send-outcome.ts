@@ -55,7 +55,7 @@ export type PayPalSendOutcome =
  * these grounds proves an EARLIER attempt was accepted and the money left.
  */
 export const PAYPAL_DUPLICATE_BATCH_ERROR =
-  "PayPal already has this payout batch — an earlier attempt was accepted, so this send was NOT reissued";
+  "PayPal already has this payout batch: an earlier attempt was accepted, so this send was NOT reissued";
 
 /** The subset of a PayPal error body this module inspects. */
 export interface PayPalErrorBody {

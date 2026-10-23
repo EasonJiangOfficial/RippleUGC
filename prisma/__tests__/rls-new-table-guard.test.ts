@@ -66,9 +66,38 @@ function createdTables(sql: string): string[] {
   return out;
 }
 
+/**
+ * ⚠️ EXECUTABLE SQL ONLY — comments stripped.
+ *
+ * 2026-08-13: this guard was passing THREE migrations on their PROSE. Every
+ * RLS block in this tree is introduced by a comment that explains the mechanism
+ * — "the catalog-wide enablement ran its `pg_tables WHERE rowsecurity = false`
+ * scan at ITS apply time" — and that sentence alone satisfied both halves of
+ * `hasCatalogRescan` below. Deleting the entire `DO $$ … ENABLE ROW LEVEL
+ * SECURITY … $$` block from
+ * 20260811120000_editor_payout_destination_and_withdrawal_requests,
+ * 20260812120000_editor_tax_forms or 20260813120000_admin_account_connection
+ * left this suite GREEN: the comment describing the guard was standing in for
+ * the guard. Mutation-verified in both directions before and after this change.
+ *
+ * The same failure mode this file's own docblock warns about, one level up: a
+ * source-scanning sentinel must read what the DATABASE will execute, never what
+ * the file says about itself.
+ */
+function executableSql(sql: string): string {
+  // Line comments only; no migration in this tree uses block comments. A `--`
+  // inside a string literal would over-strip, but no migration here has one,
+  // and over-stripping can only make this guard STRICTER (fail closed).
+  return sql
+    .split("\n")
+    .map((line) => line.replace(/--.*$/, ""))
+    .join("\n");
+}
+
 /** True when the migration runs a catalog-driven RLS re-scan (baseline-style). */
 function hasCatalogRescan(sql: string): boolean {
-  return /pg_tables[\s\S]*?rowsecurity/i.test(sql) && /ENABLE ROW LEVEL SECURITY/i.test(sql);
+  const exe = executableSql(sql);
+  return /pg_tables[\s\S]*?rowsecurity/i.test(exe) && /ENABLE ROW LEVEL SECURITY/i.test(exe);
 }
 
 /**
@@ -79,10 +108,36 @@ function hasCatalogRescan(sql: string): boolean {
  * SECURITY', 'public', '<T>')` form.
  */
 function enablesRlsForTable(sql: string, table: string): boolean {
+  const exe = executableSql(sql);
   const t = escapeRegExp(table);
   const before = new RegExp(`"${t}"[^;]*ENABLE ROW LEVEL SECURITY`, "i");
   const after = new RegExp(`ENABLE ROW LEVEL SECURITY[^;]*'${t}'`, "i");
-  return before.test(sql) || after.test(sql);
+  if (before.test(exe) || after.test(exe)) return true;
+
+  // ── The FOREACH idiom, which the two forms above cannot see ──────────────
+  // Every recent migration writes RLS as:
+  //     FOREACH t IN ARRAY ARRAY['EditorTaxForm', 'EditorTaxFormAccess'] LOOP
+  //       EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', t);
+  // The table name is in the ARRAY literal and the ENABLE is in a `format()`
+  // over a LOOP VARIABLE, several statements away — so neither regex matches,
+  // and until the comment-stripping fix above these migrations were passing
+  // ONLY via `hasCatalogRescan` reading their explanatory prose. Recognising
+  // the idiom is what makes the check real rather than incidental.
+  const loop = new RegExp(
+    `FOREACH\\s+(\\w+)\\s+IN\\s+ARRAY\\s+ARRAY\\[([^\\]]*)\\]([\\s\\S]*?)END LOOP`,
+    "gi",
+  );
+  for (const m of exe.matchAll(loop)) {
+    const [, loopVar, arrayLiteral, body] = m;
+    const names = [...arrayLiteral.matchAll(/'([^']+)'/g)].map((x) => x[1]);
+    if (!names.includes(table)) continue;
+    const enables = new RegExp(
+      `ENABLE ROW LEVEL SECURITY[^;]*,\\s*${escapeRegExp(loopVar)}\\s*\\)`,
+      "i",
+    );
+    if (enables.test(body)) return true;
+  }
+  return false;
 }
 
 describe("RLS new-table guard — every post-baseline CREATE TABLE enables RLS in its own migration", () => {

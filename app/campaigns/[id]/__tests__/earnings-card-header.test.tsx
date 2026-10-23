@@ -207,6 +207,11 @@ describe("CampaignDetailPage — Total Earnings card header (title vs. scope tog
     expect(within(group).getByRole("button", { name: "All time" })).toBeVisible();
   });
 
+  // (moved 2026-10-22: the Post Activity card is gone — its range and
+  // platform controls now live in the ONE deal performance card, and the
+  // review UI-7 "controls wrap at 390" assertion moved with them to
+  // components/campaigns/__tests__/DealPerformanceCard.test.tsx.)
+
   it("keeps the toggle off the title's line entirely, so the title cannot be crushed by it", async () => {
     mockFetch();
     await renderPage();

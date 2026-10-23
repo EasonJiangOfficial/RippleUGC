@@ -103,7 +103,7 @@ function row(over: Record<string, unknown> = {}) {
     reviewLinkRevokedAt: null,
     reviewLinkVideoId: "vid-1",
     video: { id: "vid-1", filename: "cut.mp4", thumbnailPath: "t.jpg" },
-    targets: [],
+    targets: [], plannedEditRequests: [],
     ...over,
   };
 }

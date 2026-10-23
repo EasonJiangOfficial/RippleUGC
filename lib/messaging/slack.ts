@@ -19,6 +19,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import type { ApprovalPostInfo, SharedFeedbackInfo } from "./discord";
 import { sharedFeedbackTitle } from "./discord";
 import { slackApiRequest } from "./http";
+import { approveSpendsCreditsCopy } from "@/lib/plan/premium-rail";
 import {
   buildSlackRejectModalMetadata,
   MAX_REJECT_REASON_LENGTH,
@@ -99,6 +100,30 @@ function approvalBlocks(post: ApprovalPostInfo, mention: string) {
       type: "section",
       text: { type: "mrkdwn", text: `<${post.videoUrl}|Download / preview video>` },
     },
+    // ⛳ THE PRICE, IMMEDIATELY ABOVE THE BUTTONS (2026-08-16). Approving a
+    // boosted post spends the CREATOR's credits at the click, and a mapped Slack
+    // channel is the widest approve surface in the product. Same sentence as the
+    // brand/VA queues — a `context` block so it reads as a caveat on the action
+    // rather than competing with the caption. Absent entirely on a free post.
+    ...(post.approveCredits != null
+      ? [
+          {
+            type: "context",
+            elements: [
+              {
+                type: "mrkdwn",
+                text: clamp(
+                  `⚠️ ${approveSpendsCreditsCopy({
+                    audience: "reviewer",
+                    credits: post.approveCredits,
+                  })}`,
+                  3000,
+                ),
+              },
+            ],
+          },
+        ]
+      : []),
     {
       type: "actions",
       block_id: `approval:${post.id}`,

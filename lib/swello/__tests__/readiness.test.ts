@@ -1,0 +1,13 @@
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+const f=vi.hoisted(()=>({config:vi.fn(),capabilities:vi.fn(),creators:vi.fn(),posts:vi.fn()}));
+vi.mock('../config',()=>({swelloConfig:f.config}));
+vi.mock('../client',()=>({SwelloClient:class {capabilities=f.capabilities;creators=f.creators;posts=f.posts;}}));
+import {checkSwelloReadiness} from '../../../scripts/check-swello-readiness';
+import {SwelloError} from '../errors';
+let log:ReturnType<typeof vi.spyOn>;const originalExit=process.exitCode;
+beforeEach(()=>{vi.resetAllMocks();process.exitCode=0;log=vi.spyOn(console,'log').mockImplementation(()=>{});f.config.mockReturnValue({apiKey:'fixture-secret'});f.capabilities.mockResolvedValue({});f.creators.mockResolvedValue({data:{creators:[{id:12,name:'private-name',accounts:[{username:'private-handle'}]}],unassigned_accounts:[]}});f.posts.mockResolvedValue({data:{posts:[{id:'private-id'}],total:1,has_more:false}})});
+afterEach(()=>{process.exitCode=originalExit;vi.restoreAllMocks()});
+it('makes no request without configured credentials',async()=>{f.config.mockReturnValue(null);await checkSwelloReadiness();expect(f.capabilities).not.toHaveBeenCalled();expect(process.exitCode).toBe(2)});
+it('runs only three bounded reads and logs aggregates, not identities or a false cutover claim',async()=>{await checkSwelloReadiness();expect(f.capabilities).toHaveBeenCalledOnce();expect(f.creators).toHaveBeenCalledOnce();expect(f.posts).toHaveBeenCalledWith({limit:1,status:'all'});const out=JSON.stringify(log.mock.calls);expect(out).not.toMatch(/fixture-secret|private-name|private-handle|private-id/);expect(out).toContain('cutoverReady');expect(out).toContain('false');expect(process.exitCode).toBe(0)});
+it('stops on rejected authentication',async()=>{f.capabilities.mockRejectedValue(new SwelloError('HTTP','READ_FAILED',401));await checkSwelloReadiness();expect(f.creators).not.toHaveBeenCalled();expect(f.posts).not.toHaveBeenCalled();expect(process.exitCode).toBe(1)});
+it('never logs a raw transport error or provider envelope',async()=>{f.capabilities.mockRejectedValue(new Error('fixture-secret'));f.creators.mockRejectedValue(new SwelloError('INVALID_RESPONSE','READ_FAILED',200,null,{token:'fixture-secret'}));await checkSwelloReadiness();expect(JSON.stringify(log.mock.calls)).not.toContain('fixture-secret');expect(process.exitCode).toBe(1)});

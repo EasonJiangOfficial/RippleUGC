@@ -286,6 +286,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "Caption\n\n#tags",
       postDescription: "Caption",
       postHashtags: "#tags",
@@ -300,15 +301,21 @@ describe("publishBatchForPost", () => {
     expect(call.caption).toBe("Caption");
     expect(call.platformCaption).toBe("Caption\n\n#tags");
     expect(call.videoUrl).toBe("https://cdn.example.com/video.mp4");
+    // Each target now carries the account's PFM CONNECTION SLUG, not the bare
+    // Platform enum — TikTok ships as two connection types (`tiktok` and
+    // `tiktok_business`) and the batch payload has to name the one this row
+    // actually holds. See lib/providers/pfm-tiktok-business.ts. These three
+    // accounts have no `providerPlatformSlug`, so each resolves to its
+    // platform's original slug, which is the legacy behaviour preserved.
     expect(call.targets).toEqual([
       {
         providerAccountId: "sa_instagram",
-        platform: "INSTAGRAM",
+        platform: "instagram",
         options: { instagram: { trialReelType: "manual" } },
       },
       {
         providerAccountId: "sa_tiktok",
-        platform: "TIKTOK",
+        platform: "tiktok",
         options: {
           tiktok: {
             privacyLevel: "PUBLIC_TO_EVERYONE",
@@ -322,7 +329,7 @@ describe("publishBatchForPost", () => {
       },
       {
         providerAccountId: "sa_youtube",
-        platform: "YOUTUBE",
+        platform: "youtube",
         options: {
           youtube: {
             title: "Caption #tags",
@@ -348,7 +355,12 @@ describe("publishBatchForPost", () => {
       expect.objectContaining({
         postTargetId: targets[0].id,
         platformPostId: "ig_1",
-        mediaUrl: "https://cdn.example.com/video.mp4",
+        // ⛳ THE THUMBNAIL, NOT THE .mp4 (fixed 2026-09-06). This asserted the
+        // videoUrl, which is what the batch path used to store — while the
+        // per-target worker loop, the retry engine and the Sheet writeback all
+        // stored the thumbnail. Every surface rendering PlatformPost.mediaUrl
+        // as an <img> fell to its grey placeholder for every batched post.
+        mediaUrl: "https://cdn.example.com/thumb.jpg",
       }),
     );
   });
@@ -368,6 +380,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "caption",
       postDescription: "caption",
       postHashtags: null,
@@ -406,6 +419,7 @@ describe("publishBatchForPost", () => {
         post: basePost,
         targets,
         videoUrl: "https://cdn.example.com/video.mp4",
+        thumbnailUrl: "https://cdn.example.com/thumb.jpg",
         finalCaption: "caption",
         postDescription: "caption",
         postHashtags: null,
@@ -428,6 +442,7 @@ describe("publishBatchForPost", () => {
         post: basePost,
         targets,
         videoUrl: "https://cdn.example.com/video.mp4",
+        thumbnailUrl: "https://cdn.example.com/thumb.jpg",
         finalCaption: "caption",
         postDescription: "caption",
         postHashtags: null,
@@ -450,6 +465,7 @@ describe("publishBatchForPost", () => {
         post: basePost,
         targets,
         videoUrl: "https://cdn.example.com/video.mp4",
+        thumbnailUrl: "https://cdn.example.com/thumb.jpg",
         finalCaption: "caption",
         postDescription: "caption",
         postHashtags: null,
@@ -473,6 +489,7 @@ describe("publishBatchForPost", () => {
         post: basePost,
         targets,
         videoUrl: "https://cdn.example.com/video.mp4",
+        thumbnailUrl: "https://cdn.example.com/thumb.jpg",
         finalCaption: "caption",
         postDescription: "caption",
         postHashtags: null,
@@ -497,6 +514,7 @@ describe("publishBatchForPost", () => {
         post: basePost,
         targets,
         videoUrl: "https://cdn.example.com/video.mp4",
+        thumbnailUrl: "https://cdn.example.com/thumb.jpg",
         finalCaption: "caption",
         postDescription: "caption",
         postHashtags: null,
@@ -522,6 +540,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "caption",
       postDescription: "caption",
       postHashtags: null,
@@ -556,6 +575,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "caption",
       postDescription: "caption",
       postHashtags: null,
@@ -583,6 +603,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "caption",
       postDescription: "caption",
       postHashtags: null,
@@ -611,6 +632,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "caption",
       postDescription: "caption",
       postHashtags: null,
@@ -638,6 +660,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "caption",
       postDescription: "caption",
       postHashtags: null,
@@ -664,6 +687,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "caption",
       postDescription: "caption",
       postHashtags: null,
@@ -694,6 +718,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "caption",
       postDescription: "caption",
       postHashtags: null,
@@ -726,6 +751,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "caption",
       postDescription: "caption",
       postHashtags: null,
@@ -771,6 +797,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "caption",
       postDescription: "caption",
       postHashtags: null,
@@ -801,6 +828,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "caption",
       postDescription: "caption",
       postHashtags: null,
@@ -828,6 +856,7 @@ describe("publishBatchForPost", () => {
       post: basePost,
       targets,
       videoUrl: "https://cdn.example.com/video.mp4",
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
       finalCaption: "caption",
       postDescription: "caption",
       postHashtags: null,

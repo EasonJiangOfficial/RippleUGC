@@ -27,6 +27,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { KeepLiveForm } from '@/components/portfolio/KeepLiveForm';
 
+/** The primary call to action. Kept as a regex so a copy tweak does not break the suite. */
+const SUBMIT = /keep my portfolio online/i;
+
 /** Anything that would read to a creator as "this costs money". */
 const PRICE_OR_PAYMENT = /\$|\bpay\b|\bpaid\b|\bpayment\b|\bcheckout\b|\bsubscription\b/i;
 
@@ -133,10 +136,19 @@ describe('<KeepLiveForm /> — successful submit', () => {
     await waitFor(() => {
       expect(screen.getByText(/putting it back online/i)).toBeInTheDocument();
     });
+
+    // The old contract navigated to checkout.stripe.com here. Nothing may
+    // navigate now — there is nowhere to go.
+    expect(window.location.href).toBe(originalHref);
+
+    // And the form is gone, so a second press cannot re-submit.
+    expect(
+      screen.queryByRole('button', { name: SUBMIT }),
+    ).not.toBeInTheDocument();
   });
 });
 
-describe('<KeepLiveForm /> — error branches', () => {
+describe('<KeepLiveForm /> — non-success branches', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -185,5 +197,18 @@ describe('<KeepLiveForm /> — error branches', () => {
     await waitFor(() => {
       expect(screen.getByText(/couldn't verify that email/i)).toBeInTheDocument();
     });
+  });
+
+  it('a stale server response carrying a checkoutUrl is NOT followed', async () => {
+    const originalHref = window.location.href;
+    Object.defineProperty(window, 'location', {
+      writable: true,
+      value: { href: originalHref },
+    });
+    await submitWithStatus(200, {
+      checkoutUrl: 'https://checkout.stripe.com/c/xyz',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(window.location.href).toBe(originalHref);
   });
 });

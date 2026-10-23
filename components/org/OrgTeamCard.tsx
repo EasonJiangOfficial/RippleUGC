@@ -32,6 +32,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -45,6 +46,7 @@ import {
   Users,
 } from "lucide-react";
 import { ShareableInviteLink } from "@/components/team/ShareableInviteLink";
+import { Toggle } from "@/components/ui/Toggle";
 import { safeJson } from "@/lib/safe-json";
 import { useToast } from "@/lib/toast-context";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -91,6 +93,29 @@ const STAFF_ROLE_OPTIONS = [
   { value: "VA", label: "VA" },
 ] as const;
 
+/**
+ * Role as a TAG, not a pill (V2.1 § Status): 1px current-colour border, 2px
+ * radius — the sub-24px exception — mono micro-caps, transparent fill.
+ *
+ * The colour is an inline `style` rather than a templated class ON PURPOSE:
+ * Tailwind's v3 `content` globs would still see this file, but a class built by
+ * interpolation is not statically extractable, and the OWNER hue must survive.
+ * OWNER takes the warning token (a seat that can do everything is the loud
+ * one); every other seat takes the one pigment.
+ */
+function RoleTag({ role }: { role: string }) {
+  const color =
+    role === "OWNER" ? "var(--color-warning)" : "var(--color-primary)";
+  return (
+    <span
+      className="inline-flex shrink-0 items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase"
+      style={{ color }}
+    >
+      {role}
+    </span>
+  );
+}
+
 /** Confirm dialog for removing a staff seat (replaces a native `confirm()`). */
 function RemoveTeamMemberDialog({
   member,
@@ -114,7 +139,7 @@ function RemoveTeamMemberDialog({
           <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]">
             <AlertTriangle className="h-5 w-5" />
           </div>
-          <p className="text-sm leading-relaxed text-themed-muted">
+          <p className="text-body-sm leading-relaxed text-themed-muted">
             Remove{" "}
             <span className="font-semibold text-themed">
               {member?.name ?? member?.email ?? "this team member"}
@@ -171,6 +196,8 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
   const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
   const [togglingAlertsId, setTogglingAlertsId] = useState<string | null>(null);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
+  const [editorsMayWorkOutside, setEditorsMayWorkOutside] = useState(true);
+  const [togglingOutside, setTogglingOutside] = useState(false);
 
   // SERVER-resolved authority only — see the module doc comment.
   const isOwner = viewerRole === "OWNER";
@@ -190,22 +217,36 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
   const canToggleAlerts = (member: OrgTeamMember) =>
     !member.isOwner && (canManageAlertPrefs || member.userId === currentUserId);
 
+  const settingsApi = `/api/${orgKind}/settings`;
+
   const loadTeam = useCallback(async () => {
     try {
-      const res = await fetch(apiBase);
-      if (res.ok) {
-        const data = await safeJson<TeamResponse>(res);
-        if (data === null) return;
-        setTeam(data.team ?? []);
-        setViewerRole(data.viewerRole ?? null);
-        setViewerMembershipRole(data.viewerMembershipRole ?? null);
+      const [teamRes, settingsRes] = await Promise.all([
+        fetch(apiBase),
+        fetch(settingsApi),
+      ]);
+      if (teamRes.ok) {
+        const data = await safeJson<TeamResponse>(teamRes);
+        if (data !== null) {
+          setTeam(data.team ?? []);
+          setViewerRole(data.viewerRole ?? null);
+          setViewerMembershipRole(data.viewerMembershipRole ?? null);
+        }
+      }
+      if (settingsRes.ok) {
+        const settings = await safeJson<{ editorsMayWorkOutside?: boolean }>(
+          settingsRes,
+        );
+        if (typeof settings?.editorsMayWorkOutside === "boolean") {
+          setEditorsMayWorkOutside(settings.editorsMayWorkOutside);
+        }
       }
     } catch {
       // ignore — the zero-state renders
     } finally {
       setLoading(false);
     }
-  }, [apiBase]);
+  }, [apiBase, settingsApi]);
 
   useEffect(() => {
     loadTeam();
@@ -356,6 +397,29 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
     }
   };
 
+  const handleToggleOutsideWork = async (next: boolean) => {
+    const prev = editorsMayWorkOutside;
+    setEditorsMayWorkOutside(next);
+    setTogglingOutside(true);
+    try {
+      const res = await fetch(settingsApi, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ editorsMayWorkOutside: next }),
+      });
+      if (!res.ok) {
+        const data = await safeJson<{ error?: string }>(res);
+        toast.error(data?.error ?? "Failed to update editor outside-work setting");
+        setEditorsMayWorkOutside(prev);
+      }
+    } catch {
+      toast.error("Network error");
+      setEditorsMayWorkOutside(prev);
+    } finally {
+      setTogglingOutside(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <GlassCard>
@@ -382,13 +446,13 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
               placeholder="teammate@example.com"
-              className="glass-input h-10 flex-1 px-3 text-sm"
+              className="glass-input h-9 flex-1 px-3 text-body"
               required
             />
             <select
               value={inviteRole}
               onChange={(e) => setInviteRole(e.target.value)}
-              className="glass-input h-10 cursor-pointer px-3 text-sm sm:w-40"
+              className="glass-input h-9 cursor-pointer px-3 text-body sm:w-40"
               aria-label="Invite role"
             >
               {STAFF_ROLE_OPTIONS.map((r) => (
@@ -403,7 +467,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
               disabled={inviting || !inviteEmail.trim()}
               isLoading={inviting}
             >
-              <UserPlus className="mr-1.5 h-4 w-4" />
+              <UserPlus className="mr-1.5 h-4 w-4" aria-hidden="true" />
               Add to team
             </Button>
           </form>
@@ -438,15 +502,16 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
           /* Zero state. The community fork had NONE — an org whose team API
              returned [] rendered a blank card with no explanation. */
           <div className="flex flex-col items-center justify-center py-10 text-center">
-            <Users className="mb-3 h-10 w-10 text-themed-dim" />
-            <p className="text-sm text-themed-muted">No team members yet</p>
+            <Users className="mb-3 h-10 w-10 text-themed-dim" aria-hidden="true" />
+            <p className="text-body-sm text-themed-muted">No team members yet</p>
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
             {team.map((member) => (
               <div
                 key={member.id}
-                className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg surface-secondary p-3"
+                data-testid="team-member-row"
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 px-2 py-3 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
               >
                 <UserAvatar
                   image={member.image}
@@ -456,10 +521,10 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                 />
 
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-themed">
+                  <p className="truncate text-body font-medium text-themed">
                     {member.name ?? "Unnamed"}
                   </p>
-                  <p className="truncate text-xs text-themed-muted">
+                  <p className="truncate font-mono text-mono-data text-themed-muted">
                     {member.email}
                   </p>
                 </div>
@@ -468,7 +533,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                     account's toggle lives in Settings (profile API). */}
                 {!member.isOwner && (
                   <label
-                    className="flex items-center gap-1.5 text-xs text-themed-muted"
+                    className="flex items-center gap-1.5 text-body-sm text-themed-muted"
                     title="Creator alert emails"
                   >
                     <input
@@ -511,7 +576,7 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                           handleChangeRole(member.id, e.target.value)
                         }
                         disabled={changingRoleId === member.id}
-                        className="glass-input cursor-pointer appearance-none rounded-lg px-3 py-1.5 pr-7 text-xs disabled:opacity-50"
+                        className="glass-input h-9 cursor-pointer appearance-none px-3 pr-7 text-body-sm disabled:opacity-50"
                         aria-label={`Role for ${member.email}`}
                       >
                         {/* OWNER is a CHANGE-only option (ownership transfer),
@@ -531,10 +596,10 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
                       <button
                         onClick={() => handleViewAsRole(member)}
                         disabled={previewingId === member.id}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed disabled:opacity-50"
+                        className="inline-flex h-9 items-center gap-1.5 border border-[var(--border-strong)] px-3 text-body-sm font-medium text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-50"
                         title="Preview what this seat can see (read-only)"
                       >
-                        <Eye className="h-3.5 w-3.5" />
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                         {previewingId === member.id
                           ? "Starting…"
                           : "View as this role"}
@@ -560,6 +625,21 @@ export function OrgTeamCard({ orgKind }: { orgKind: OrgTeamKind }) {
 
       {/* Owners AND managers may manage shareable links (the API widens link
           management to managers too) — gate on canInvite, not owner-only. */}
+      {isOwner && (
+        <GlassCard>
+          <Toggle
+            checked={editorsMayWorkOutside}
+            onChange={(next) => void handleToggleOutsideWork(next)}
+            disabled={togglingOutside}
+            tone="blue"
+            size="sm"
+            testId="editors-may-work-outside-toggle"
+            label="Let our editors take outside work"
+            description="When this is off, seated editors cannot claim new marketplace jobs outside this org. Jobs they already claimed still finish."
+          />
+        </GlassCard>
+      )}
+
       {canInvite && <ShareableInviteLink apiBase={apiBase} />}
 
       <RemoveTeamMemberDialog

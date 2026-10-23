@@ -22,6 +22,7 @@
  * recoverable and the inviter must be told the truth about it.
  */
 import { sendEmailNow } from "@/lib/email/direct-send";
+import { emailUnsubscribeBlock } from "@/lib/email/brand";
 
 /** Org flavor — drives copy only ("brand team" vs "community team"). */
 export type TeamOrgKind = "BRAND" | "COMMUNITY";
@@ -75,6 +76,7 @@ function wrapCard(inner: string): string {
     <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:40px 24px;background:#ffffff;color:#09090b;border-radius:16px;border:1px solid #e4e4e7;">
       ${inner}
       <p style="color:#a1a1aa;font-size:12px;margin-top:32px;text-align:center;">If you weren't expecting this, you can ignore this email or contact the person who added you.</p>
+      ${emailUnsubscribeBlock()}
     </div>
   `;
 }

@@ -681,7 +681,7 @@ describe("PaymentsCreatorRoster — per-creator payout warning precedence (owner
 
     await screen.findByText("Alice");
     expect(
-      screen.getByText("Stripe onboarding incomplete — will pay manually"),
+      screen.getByText("Stripe onboarding incomplete, will pay manually"),
     ).toBeInTheDocument();
     // The blanket pill stays gone even while the warning shows.
     expect(screen.queryByText("Needs onboarding")).not.toBeInTheDocument();

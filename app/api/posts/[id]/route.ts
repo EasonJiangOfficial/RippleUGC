@@ -3,9 +3,30 @@
  * PATCH  /api/posts/[id] — update description/scheduledAt/videoId (only if SCHEDULED)
  * DELETE /api/posts/[id] — cancel a scheduled post
  */
+import { billableBoostedTargetCount } from "@/lib/swello/free-platforms";
+import { withoutSwelloModes, withoutSwelloTargetIntent } from "@/lib/posts/boosted-retired";
 import { NextRequest, NextResponse } from "next/server";
+import { usesSwelloTikTokDefaults, swelloTikTokDefaultsAccountIds, lockSwelloTikTokDefaultsInTx, SwelloTikTokSettingsRefusal, SwelloSettingsStaleRefusal } from "@/lib/swello/tiktok-settings";
+import { manualTikTokSettingsSchema as tikTokSettingsSchema, manualTikTokTargetFields as tikTokTargetFields } from "@/lib/swello/tiktok-sound-settings";
+import { youtubePatchSettingsSchema, usesSwelloYouTubeDefaults, youtubeTargetFields, swelloYouTubeDefaultsAccountIds, lockSwelloYouTubeDefaultsInTx } from "@/lib/swello/youtube-settings";
+import { instagramSettingsSchema, instagramTargetFields, usesSwelloInstagram, swelloInstagramAccountIds, lockSwelloInstagramInTx, explicitSwelloIntentWhere, hasExplicitSwelloIntent, type InstagramPostInput } from "@/lib/swello/instagram-settings";
 import { z } from "zod";
-import { Prisma, type ScheduledPost } from "@prisma/client";
+import { isPlannerOnlyPostMutation, PostTransportOwnedError, POST_TRANSPORT_OWNED_CODE } from "@/lib/swello/post-mutation-policy";
+import { SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
+import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
+import { swelloRefusalCopy } from "@/lib/swello/refusal-copy";
+import { APPROVAL_DEADLINE_OP_SELECT, approvalDeadlineForPost, BOOSTED_APPROVAL_TOO_LATE, easternLabel, heldApprovalSaveFields, isApprovalTooLate } from "@/lib/swello/approval-deadline";
+import {
+  BOOSTED_PIPELINE_MIN_LEAD_MS,
+  earliestScheduleMs,
+  heldBoostedLeadRefusal,
+  leadTimeRefusal,
+  scheduleLeadTime,
+} from "@/lib/scheduling/lead-time";
+import { getBoostedLimits } from "@/lib/swello/capabilities";
+import { assertBoostedSlotInTx, BoostedSlotRefusal, checkBoostedSlot } from "@/lib/swello/boosted-slot-guard";
+
+import { Prisma, type Plan, type ScheduledPost } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
 import {
@@ -15,8 +36,6 @@ import {
 import { prisma } from "@/lib/prisma";
 import {
   postQueue,
-  engagementQueue,
-  cancelWarmupJobs,
   cancelPostReminderJob,
   enqueuePostReminder,
 } from "@/lib/queue";
@@ -29,24 +48,17 @@ import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
 import { approvalToggleOffLockReason } from "@/lib/review-link/decision-record";
 import { applyApprovalToggleToReviewLinkSafe } from "@/lib/review-link/approval-toggle";
 import { revokeReviewLinksForVideo } from "@/lib/review-link/token";
-import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
+import { createSignedDownloadUrl, deleteStorageObject, deleteVideoObject, getPublicUrl } from "@/lib/storage";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
+import { computeCpmPay } from "@/lib/pay-cpm";
 import {
-  computeCpmPay,
-  isCombinedTierMode,
-  sanitizeCpmTiers,
-  type CpmTier,
-} from "@/lib/pay-cpm";
-import {
-  computeAggregatePay,
-  cpmPayForRate,
-  resolveRowRate,
-  resolveViewAggregationMode,
-  groupPayViews,
-  type AggregateVideoInput,
-  type FallbackRate,
-  type RateSnapshotRow,
-} from "@/lib/pay-aggregate";
+  resolveRate,
+  alignRevenueWithAggregate,
+  type PostPaySnapshot,
+  type CampaignPayFallback,
+  type ResolvedPostRate,
+  type PayoutBreakdown,
+} from "@/lib/pay-post";
 import {
   isValidStatusTransition,
   explainBlockedTransition,
@@ -54,27 +66,48 @@ import {
 } from "@/lib/posts/status-transitions";
 import {
   canCreatePost,
+  effectivePlan,
+  trialEndedReason,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
+import {
+  needsTrialDecision,
+  unpaidTrialOverAt,
+  boostedBeyondTrialReason,
+  BOOSTED_BEYOND_TRIAL_CODE,
+} from "@/lib/trial-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
+import { safeFacebookPostUrl } from "@/lib/swello/facebook-crosspost-link";
+import { finishDeadlinePatch } from "@/lib/editor/deadlines";
+import { isApprovalVideoReady } from "@/lib/posts/approval-ready";
 import {
   isPostingPaused,
   POSTING_PAUSED_STATUS,
   postingPausedResponseBody,
 } from "@/lib/posting/maintenance";
 import { resubmitGateFor } from "@/lib/review-link/resubmit-gate";
+// The auto-edit publish gates (owner 2026-08-04). Pure module — the GET derives
+// the creator-facing hold surface from columns it already loads.
+import {
+  EDIT_GATE_REQUEST_SELECT,
+  editGateSurface,
+} from "@/lib/posts/edit-gates";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   editorHoldReason,
-  entersEditorHoldWithoutHandOff,
-  EDITOR_PHASE_IS_NOT_SELF_SERVE,
+  isOutAtEditor,
+  hasOpenPaidEditRequest,
+  EDIT_HOLD_REQUEST_SELECT,
+  EDIT_REQUEST_OPEN_STATUSES,
+  NOT_OUT_AT_EDITOR_WHERE,
+  NO_OPEN_PAID_EDIT_REQUEST_WHERE,
 } from "@/lib/posts/editor-hold";
 import {
   revisionEventCreateData,
   isDuplicateRevisionRound,
 } from "@/lib/editor/revisions";
-import { notifyApprovalRequest } from "@/lib/messaging";
+import { handleApprovalDecision, notifyApprovalRequest } from "@/lib/messaging";
 import {
   notifyEditorsRevisionRequested,
   notifyEditorsVideoHandedOff,
@@ -85,16 +118,60 @@ import {
   isEditorAssignedToCreator,
   resolveSendClipsAccess,
 } from "@/lib/editor/editing-access";
-import { SEND_CLIPS_NO_EDITOR_REASON } from "@/lib/editor/send-clips-copy";
+import {
+  RIPPLE_POOL_TARGET,
+  SEND_CLIPS_NO_DESTINATION_REASON,
+} from "@/lib/editor/send-clips-copy";
+import { isPoolEligiblePlan } from "@/lib/editor/pool-eligibility";
+import {
+  EDIT_REQUEST_CANCEL_REASON,
+  EDIT_REQUEST_STATUS,
+  createEditRequest,
+  notifyCreatorRequestCancelled,
+  refundEditRequestCredits,
+} from "@/lib/editor/requests";
 import { isAutoGeneratedShell } from "@/lib/planner/orphan-filter";
 import { recordAlert } from "@/lib/alerts/record";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
   isCreatorScopedCampaign,
   plannableCampaignWhere,
 } from "@/lib/campaigns/creator-scope";
 import { formatHandle } from "@/lib/platform-display";
+import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
+import type { PlanTier } from "@/lib/plan-tiers";
+import type { ScheduleIntent } from "@/lib/scheduling/types";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
+import {
+  isScheduleCreditsRefusedError,
+  premiumPostChargeState,
+  reconcilePremiumPostCharge,
+  recordScheduledPostPublishable,
+  refundUnplaceableScheduledPost,
+  type PremiumPostReconciliation,
+} from "@/lib/scheduling/hooks";
+import {
+  BOOSTED_CHANGE_FREEZE_MS,
+  boostedChangeFrozenFrom,
+  loadCampaignBoosted,
+  resolvePublishDestination,
+  SHEET_HANDOFF_CLAIM_DATA,
+} from "@/lib/scheduling/destination";
+import {
+  fetchHandoffSheetRows,
+  writeScheduledPostToHandoffSheet,
+  retractHandoffSheetRowsForPost,
+  syncHandoffSheetRowContent,
+  utcToEtCells,
+} from "@/lib/sheets/handoff-writer";
+import { getHandoffSheetConfig } from "@/lib/sheets/handoff-config";
+import { getHandoffAccessToken } from "@/lib/sheets/client";
+import { CAMPAIGN_FULFILMENT, boostedDealUncoveredBody } from "@/lib/plan/boosted-campaigns";
+import { loadBoostedDealCoverage } from "@/lib/plan/boosted-coverage";
+import { stampPremiumRail } from "@/lib/plan/publish-routing";
+import { sameRailWhere } from "@/lib/connected-account/rails";
+import { railMismatchRefusal } from "@/lib/connected-account/rail-mismatch";
 
 const patchSchema = z.object({
   // Caption is optional and may be cleared to empty — a post can have no
@@ -126,7 +203,7 @@ const patchSchema = z.object({
   // Opt into the 10-second minimum schedule buffer for "post now"
   // saves coming through the slideout. Mirrors POST /api/posts so the
   // blank-draft PATCH path enqueues immediately like fresh creates do.
-  // Only honored when no warmup / approval requires real lead time.
+  // Only honored when no approval requires real lead time.
   postNow: z.boolean().optional(),
   /**
    * Per-post CREATOR self-hold — the Auto Poster slideout's "Require approval
@@ -142,43 +219,43 @@ const patchSchema = z.object({
    * route: the default belongs to the composer, not the API.
    */
   creatorRequireApproval: z.boolean().optional(),
+  /**
+   * ⛳ THE FULFILMENT RAIL (owner, 2026-08-08). Mirrors POST /api/posts.
+   *
+   * `false`/absent = the API rail (Post-for-Me): free on every plan, bounded
+   * only by `PLAN_LIMITS[plan].postsPerDay`. `true` = the PREMIUM rail: the
+   * partner warms the accounts up and posts by hand, for 0.5 credits per platform.
+   *
+   * ⚠️ IT HAS TO BE HERE, NOT ONLY ON `POST /api/posts`. This route is the
+   * PRIMARY compose path — `PLANNER_OPTIMISTIC_DRAFTS` defaults ON, so the
+   * planner pre-creates a blank draft and the composer FINALIZES it with a
+   * PATCH, and `NewVideoComposer` always finishes this way. Accepting the flag
+   * only on the create route would have left the composer control inert for
+   * most posts, which is the same trap `creatorRequireApproval` above
+   * documents.
+   *
+   * ⚠️ `.optional()` WITH NO `.default(false)`, AND THE DIFFERENCE MATTERS.
+   * `POST` defaults it because it is CREATING a row and a column needs a value.
+   * A PATCH that defaulted it would write `premiumRail = false` on every
+   * caption autosave and every drag-reschedule, silently clearing an opt-in the
+   * composer set moments earlier. Absent must mean "leave the column alone".
+   *
+   * ⚠️ IGNORED ONCE THE ROW IS PUBLISHABLE — see `railLocked` below. That is
+   * what stops a free re-rail of an already-charged (or already-uncharged)
+   * post.
+   */
+  premiumRail: z.boolean().optional(),
   // Per-account TikTok + YouTube compliance settings keyed by
   // connectedAccountId. Required for every TIKTOK / YOUTUBE accountId
   // in `postToAccountIds` (no app defaults — TikTok CSG + COPPA).
   // Same shape POST /api/posts accepts; mirrored here so blank-draft
   // PATCH saves through the slideout don't strand targets with NULL
   // compliance fields.
-  tiktokSettings: z
-    .record(
-      z.string(),
-      z.object({
-        privacyLevel: z.enum([
-          "PUBLIC_TO_EVERYONE",
-          "MUTUAL_FOLLOW_FRIENDS",
-          "FOLLOWER_OF_CREATOR",
-          "SELF_ONLY",
-        ]),
-        allowComment: z.boolean(),
-        allowDuet: z.boolean(),
-        allowStitch: z.boolean(),
-        disclosureEnabled: z.boolean(),
-        isBrandOrganic: z.boolean(),
-        isBrandedContent: z.boolean(),
-      }),
-    )
-    .optional(),
+  tiktokSettings: z.record(z.string(), tikTokSettingsSchema).optional(),
   youtubeSettings: z
     .record(
       z.string(),
-      z.object({
-        title: z.string().trim().min(1).max(100),
-        privacy: z.enum(["public", "unlisted", "private"]),
-        // categoryId is optional in PATCH because the planner UI started
-        // shipping it after this route — older clients without the field
-        // continue to work; the server doesn't persist it on PostTarget.
-        categoryId: z.string().min(1).optional(),
-        madeForKids: z.boolean(),
-      }),
+      youtubePatchSettingsSchema,
     )
     .optional(),
   // Per-account Instagram settings keyed by connectedAccountId. Same shape
@@ -189,10 +266,7 @@ const patchSchema = z.object({
   instagramSettings: z
     .record(
       z.string(),
-      z.object({
-        trialReel: z.boolean(),
-        trialReelType: z.enum(["manual", "performance"]),
-      }),
+      instagramSettingsSchema,
     )
     .optional(),
   // Manual status override from the Stages planner view. Only allows
@@ -253,6 +327,9 @@ const patchSchema = z.object({
    * ⚠️ VALIDATED below against the EditorAssignment ROW, never trusted.
    */
   handOffEditorUserId: z.string().trim().min(1).max(64).optional(),
+  /** Optional original brief for the pool job; never published as a caption. */
+  handOffNotes: z.string().trim().max(5000).optional(),
+  handOffVideoCount: z.number().int().min(1).max(20).optional(),
   /**
    * REQUEST_REVISION only — what the creator wants changed, in their words.
    *
@@ -289,132 +366,13 @@ const patchSchema = z.object({
 type Params = { params: Promise<{ id: string }> };
 
 // ─── Revenue calculation ──────────────────────────────────────────────────────
-
-interface ViewBonus {
-  readonly views: number;
-  readonly bonus: number;
-}
-
-interface PostPaySnapshot {
-  // Decimal money columns (audit P1-8) — converted to plain numbers below.
-  readonly paymentPerVideoSnapshot: Prisma.Decimal | null;
-  readonly basePayMinViewsSnapshot: number;
-  readonly viewBonusesSnapshot: unknown;
-  readonly viewBonusModeSnapshot: string;
-  readonly cpmRateSnapshot: Prisma.Decimal | null;
-  readonly cpmViewUnitSnapshot: number;
-  readonly cpmCapViewsSnapshot: number | null;
-  readonly cpmTiersSnapshot: unknown;
-  readonly cpmModeSnapshot: string;
-  readonly cpmMinViewsSnapshot: number | null;
-  readonly manualEarningsOverride: Prisma.Decimal | null;
-}
-
-interface CampaignPayFallback {
-  readonly paymentPerVideo: Prisma.Decimal | null;
-  readonly basePayMinViews: number;
-  readonly viewBonuses: unknown;
-  readonly viewBonusMode: string;
-  readonly cpmRate: Prisma.Decimal | null;
-  readonly cpmViewUnit: number;
-  readonly cpmCapViews: number | null;
-  readonly cpmTiers: unknown;
-  readonly cpmMode: string;
-  readonly cpmMinViews: number | null;
-  readonly tierEvaluationMode: string;
-  /** Stack 2: HIGHEST (default) | COMBINED cross-platform view aggregation. */
-  readonly viewAggregationMode?: string | null;
-}
-
-interface ResolvedPostRate {
-  paymentPerVideo: number | null;
-  basePayMinViews: number;
-  viewBonuses: ViewBonus[] | null;
-  viewBonusMode: string;
-  cpmRate: number | null;
-  cpmViewUnit: number;
-  cpmCapViews: number | null;
-  cpmTiers: CpmTier[];
-  cpmMode: string;
-  cpmMinViews: number | null;
-}
-
-/**
- * Pick the rate to use for revenue calc — prefer the per-post snapshot
- * (locked in at sync time) and fall back to the campaign's current values
- * for legacy posts that have no snapshot recorded. "Has a snapshot" = ANY
- * pay component captured (base pay, bonuses, OR CPM).
- *
- * Exported for unit tests only (see __tests__/api/posts-id-route.test.ts) —
- * mirrors the buildConsistencyResponse precedent in
- * app/api/dashboard/posting-consistency/route.ts.
- */
-export function resolveRate(
-  snapshots: readonly PostPaySnapshot[],
-  campaign: CampaignPayFallback | null
-): ResolvedPostRate {
-  // Prefer the first post that has a real snapshot. Decimal money columns
-  // are converted to plain numbers here at the boundary (audit P1-8).
-  for (const s of snapshots) {
-    const bonuses = (s.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
-    const cpmTiers = (s.cpmTiersSnapshot as CpmTier[] | null) ?? null;
-    // `?? null` everywhere — INCLUDING the base-pay column: row shapes
-    // minted before the CPM columns (or a narrower select) read missing
-    // columns as undefined, and undefined must mean "no snapshot", never
-    // "has a snapshot". Without the base-pay guard an undefined
-    // paymentPerVideoSnapshot passed `!== null` and registered as a $0-base
-    // snapshot (adversarial review finding 3, PR #280 — mirrors
-    // lib/pay-aggregate.ts resolveRowRate).
-    const cpmRateSnap = s.cpmRateSnapshot ?? null;
-    const paySnap = s.paymentPerVideoSnapshot ?? null;
-    if (
-      paySnap !== null ||
-      bonuses !== null ||
-      cpmRateSnap !== null ||
-      cpmTiers !== null
-    ) {
-      return {
-        paymentPerVideo: toNumOrNull(paySnap),
-        basePayMinViews: s.basePayMinViewsSnapshot,
-        viewBonuses: bonuses,
-        viewBonusMode: s.viewBonusModeSnapshot,
-        cpmRate: toNumOrNull(cpmRateSnap),
-        cpmViewUnit: s.cpmViewUnitSnapshot ?? 1000,
-        cpmCapViews: s.cpmCapViewsSnapshot ?? null,
-        cpmTiers: cpmTiers ?? [],
-        cpmMode: s.cpmModeSnapshot ?? "ADD",
-        cpmMinViews: s.cpmMinViewsSnapshot ?? null,
-      };
-    }
-  }
-
-  if (!campaign) {
-    return {
-      paymentPerVideo: null,
-      basePayMinViews: 0,
-      viewBonuses: null,
-      viewBonusMode: "REPLACE",
-      cpmRate: null,
-      cpmViewUnit: 1000,
-      cpmCapViews: null,
-      cpmTiers: [],
-      cpmMode: "ADD",
-      cpmMinViews: null,
-    };
-  }
-  return {
-    paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
-    basePayMinViews: campaign.basePayMinViews,
-    viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? null,
-    viewBonusMode: campaign.viewBonusMode,
-    cpmRate: toNumOrNull(campaign.cpmRate ?? null),
-    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
-    cpmCapViews: campaign.cpmCapViews ?? null,
-    cpmTiers: (campaign.cpmTiers as CpmTier[] | null) ?? [],
-    cpmMode: campaign.cpmMode ?? "ADD",
-    cpmMinViews: campaign.cpmMinViews ?? null,
-  };
-}
+// PostPaySnapshot / CampaignPayFallback / ResolvedPostRate / resolveRate /
+// CampaignPayRow / PayoutBreakdown / alignRevenueWithAggregate live in
+// lib/pay-post.ts (imported above) — a route.ts module may export only its
+// HTTP verb handlers + segment config, so the two value exports Next's
+// generated types rejected (resolveRate, alignRevenueWithAggregate) had to
+// move; the rest of this pure computation moved with them rather than split
+// across a route/lib boundary mid-graph. See lib/pay-post.ts's docblock.
 
 function pickOverride(snapshots: readonly PostPaySnapshot[]): number | null {
   for (const s of snapshots) {
@@ -481,201 +439,6 @@ function computePayout(
   }
   const rate = resolveRate(snapshots, campaign);
   const { base, bonus, cpm, total } = calcRevenue(totalViews, rate);
-  return { base, bonus, cpm, total, isManualOverride: false };
-}
-
-type PayoutBreakdown = ReturnType<typeof computePayout>;
-
-/** A campaign PlatformPost row as the marginal-revenue alignment selects it. */
-type CampaignPayRow = RateSnapshotRow & {
-  id: string;
-  viewCount: number | null;
-  postedAt: Date | null;
-  excludeFromEarnings: boolean;
-  // "Mark Irrelevant" (brand lens) is a canonical exclusion everywhere else —
-  // it must drop the video from the combined CPM set too. Optional: the
-  // breakdown path (lib/video-earnings) pre-folds it into excludeFromEarnings
-  // and omits this field (F6).
-  markedIrrelevantAt?: Date | null;
-  manualEarningsOverride: Prisma.Decimal | null;
-  unifiedVideoLink: { unifiedVideoId: string } | null;
-};
-
-function fallbackRateFromCampaign(campaign: CampaignPayFallback): FallbackRate {
-  return {
-    paymentPerVideo: toNum(campaign.paymentPerVideo),
-    basePayMinViews: campaign.basePayMinViews,
-    viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
-    viewBonusMode: campaign.viewBonusMode,
-    cpmRatePerUnit: toNumOrNull(campaign.cpmRate ?? null),
-    cpmViewUnit: campaign.cpmViewUnit ?? 1000,
-    cpmCapViews: campaign.cpmCapViews ?? null,
-    cpmTiers: sanitizeCpmTiers((campaign.cpmTiers as CpmTier[] | null) ?? null),
-    cpmMode: campaign.cpmMode ?? "ADD",
-    cpmMinViews: campaign.cpmMinViews ?? null,
-    tierEvaluationMode: campaign.tierEvaluationMode ?? "PER_VIDEO",
-  };
-}
-
-/**
- * Align a per-post payout with the CANONICAL campaign-level model
- * (lib/pay-aggregate computeAggregatePay): the view bonus pays ONCE per
- * campaign on SUMMED best-platform views — never per post.
- *
- * Attribution rule (proportional — per-post displays sum EXACTLY to the
- * canonical campaign total in every mode):
- *   - base + CPM are per-video in the canonical model → this post keeps its
- *     own gated base and CPM exactly.
- *   - the ONE campaign bonus distributes across non-excluded, non-override
- *     videos by best-platform view share (the bonus is matched on summed
- *     views, so views are the natural attribution key).
- *   - REPLACE where the bonus subsumes base pay (bonus > baseSum): the whole
- *     pool is the bonus — the post's total is its CPM + its view-share of
- *     the bonus, and the base line caps at what that leaves (canonical: the
- *     bonus replaced base pay).
- *   - lines ALWAYS sum to the displayed total; a single-video campaign
- *     reduces exactly to the canonical single-video numbers.
- *
- * Exported for unit tests only (same precedent as resolveRate above).
- */
-export function alignRevenueWithAggregate<Row extends CampaignPayRow>(
-  rows: readonly Row[],
-  thisGroupRowIds: ReadonlySet<string>,
-  campaign: CampaignPayFallback,
-  perPost: PayoutBreakdown,
-  options: {
-    fallbackCampaignForRow?: (row: Row) => CampaignPayFallback | null | undefined;
-  } = {},
-): PayoutBreakdown {
-  // The override IS the post's pay — campaign-independent.
-  if (perPost.isManualOverride || rows.length === 0) return perPost;
-
-  const fallbackForRow = (row: Row) =>
-    fallbackRateFromCampaign(options.fallbackCampaignForRow?.(row) ?? campaign);
-
-  // Collapse cross-platform copies: unified groups together, loners alone
-  // (same grouping as lib/dashboard-earnings calcSnapshotDashboardEarnings).
-  const groups = new Map<string, Row[]>();
-  rows.forEach((row, i) => {
-    const uvId = row.unifiedVideoLink?.unifiedVideoId;
-    const key = uvId ? `u:${uvId}` : `s:${i}`;
-    const list = groups.get(key) ?? [];
-    list.push(row);
-    groups.set(key, list);
-  });
-
-  const all: AggregateVideoInput[] = [];
-  let thisInput: AggregateVideoInput | null = null;
-  for (const group of groups.values()) {
-    // Equal-view ties break on the STABLE post id so `best` — and the dealKey
-    // sourced from it — is deterministic across surfaces (F3).
-    const best = group.reduce((a, b) => {
-      const bv = b.viewCount ?? 0;
-      const av = a.viewCount ?? 0;
-      return bv > av || (bv === av && b.id > a.id) ? b : a;
-    });
-    // Stack 2: payable views — best-platform max under HIGHEST
-    // (byte-identical), the group's platform SUM under COMBINED. Mode
-    // resolves from the SAME campaign chain as the rate fallback.
-    const payViews = groupPayViews(
-      group.map((r) => r.viewCount ?? 0),
-      resolveViewAggregationMode(
-        options.fallbackCampaignForRow?.(best) ?? campaign,
-      ),
-    );
-    const input: AggregateVideoInput = {
-      bestViews: payViews,
-      rate: resolveRowRate(best, fallbackForRow(best)),
-      dealKey: best.id,
-      override:
-        group.find((r) => r.manualEarningsOverride !== null)
-          ?.manualEarningsOverride ?? null,
-      // "Mark Irrelevant" composes with excludeFromEarnings — either flag drops
-      // the video from the combined CPM set (matches the canonical set used by
-      // finances / pay-cycle / the breakdown). F6.
-      excluded: group.some(
-        (r) => r.excludeFromEarnings || r.markedIrrelevantAt != null,
-      ),
-      postedAt: best.postedAt ?? null,
-    };
-    all.push(input);
-    if (group.some((r) => thisGroupRowIds.has(r.id))) thisInput = input;
-  }
-  // The post's rows aren't in the campaign-wide set (e.g. not yet synced) —
-  // nothing to attribute against; the per-post numbers stand.
-  if (!thisInput) return perPost;
-  // Excluded videos pay $0 (and don't feed the aggregate).
-  if (thisInput.excluded) {
-    return { base: 0, bonus: 0, cpm: 0, total: 0, isManualOverride: false };
-  }
-  if (thisInput.override !== null) return perPost;
-
-  const agg = computeAggregatePay(all);
-
-  // This post's own per-video components under the lib-resolved rate.
-  const ownBase =
-    thisInput.bestViews >= thisInput.rate.basePayMinViews
-      ? new Prisma.Decimal(thisInput.rate.paymentPerVideo)
-      : new Prisma.Decimal(0);
-  const ownCpm = cpmPayForRate(thisInput.bestViews, thisInput.rate);
-
-  // View share over the videos that actually compete for the bonus pool.
-  const sharers = all.filter((v) => !v.excluded && v.override === null);
-  const sharedViews = sharers.reduce((sum, v) => sum + v.bestViews, 0);
-  const share =
-    sharedViews > 0
-      ? thisInput.bestViews / sharedViews
-      : 1 / Math.max(1, sharers.length);
-
-  // CPM tier-evaluation mode: under a COMBINED mode the CPM lane is priced on
-  // the creator's CUMULATIVE views (agg.cpmPay), so this post's CPM DISPLAY is
-  // its view-proportional SHARE of that total — never its own per-video CPM
-  // (which would not sum to the combined total across posts). PER_VIDEO keeps
-  // today's behavior: own per-video CPM. (Standalone per-post attribution can
-  // drift ±1¢ across posts; the persisted breakdown in lib/video-earnings.ts
-  // re-attributes with an exact largest-remainder split.)
-  const cpmForRow = isCombinedTierMode(agg.tierEvaluationMode)
-    ? agg.cpmPay.times(share)
-    : ownCpm;
-
-  // cpmMode REPLACE composition (canonical: max(bonusLane, cpmSum)):
-  //   - CPM lane wins → every video's display IS its CPM share (the shares sum
-  //     to the canonical cpmSum; base/bonus are subsumed).
-  //   - bonus lane wins → the CPM lane contributes nothing; the base/bonus
-  //     attribution below runs with a zero CPM line.
-  // cpmMode ADD keeps today's behavior: CPM rides on top.
-  const bonusLane =
-    agg.bonusMode === "REPLACE"
-      ? Prisma.Decimal.max(agg.basePaySum, agg.bonusPay)
-      : agg.basePaySum.plus(agg.bonusPay);
-  if (agg.cpmMode === "REPLACE" && agg.cpmPay.gt(bonusLane)) {
-    const cpmTotal = Math.max(0, roundCents(toNum(cpmForRow)));
-    return {
-      base: 0,
-      bonus: 0,
-      cpm: cpmTotal,
-      total: cpmTotal,
-      isManualOverride: false,
-    };
-  }
-  const cpmContrib =
-    agg.cpmMode === "REPLACE" ? new Prisma.Decimal(0) : cpmForRow;
-
-  const replaceDominated =
-    agg.bonusMode === "REPLACE" && agg.bonusPay.gt(agg.basePaySum);
-  const totalDec = replaceDominated
-    ? agg.bonusPay.times(share).plus(cpmContrib)
-    : agg.bonusMode === "REPLACE"
-      ? ownBase.plus(cpmContrib)
-      : ownBase.plus(cpmContrib).plus(agg.bonusPay.times(share));
-
-  const total = Math.max(0, roundCents(toNum(totalDec)));
-  const cpm = Math.min(roundCents(toNum(cpmContrib)), total);
-  const base = Math.min(
-    roundCents(toNum(ownBase)),
-    Math.max(0, roundCents(total - cpm)),
-  );
-  const bonus = Math.max(0, roundCents(total - base - cpm));
   return { base, bonus, cpm, total, isManualOverride: false };
 }
 
@@ -811,6 +574,19 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           connectedAccount: {
             select: { id: true, platform: true, username: true },
           },
+          facebookCrosspostPlatformPost: {
+            select: {
+              id: true, platform: true, connectedAccountId: true, platformPostId: true,
+              viewCount: true, likeCount: true, commentCount: true, mediaUrl: true,
+              permalinkUrl: true, paymentPerVideoSnapshot: true,
+              basePayMinViewsSnapshot: true, viewBonusesSnapshot: true,
+              viewBonusModeSnapshot: true, cpmRateSnapshot: true,
+              cpmViewUnitSnapshot: true, cpmCapViewsSnapshot: true,
+              cpmTiersSnapshot: true, cpmModeSnapshot: true,
+              cpmMinViewsSnapshot: true, tierEvaluationModeSnapshot: true,
+              manualEarningsOverride: true,
+            },
+          },
         },
       },
       // Latest decided approval record — feeds the creator's "Brand feedback"
@@ -825,6 +601,17 @@ async function getHandler(_req: NextRequest, { params }: Params) {
         select: { status: true, decidedByName: true, decidedAt: true },
       },
       logs: { orderBy: { createdAt: "desc" } },
+      // ⛳ THE AUTO-EDIT PUBLISH GATES (owner 2026-08-04). Two columns per
+      // linked editing request, projected through the gate module's own select.
+      // Feeds the derived `editGate` surface below, NOT the client — the raw
+      // relation is stripped from the payload.
+      //
+      // This route is where the hold notification's link lands
+      // (`/posts/<id>`), so it is the one surface that MUST be able to say why
+      // the post did not go out. Empty for every row that never raised an
+      // editing request, which is every row in production today.
+      plannedEditRequests: { select: EDIT_GATE_REQUEST_SELECT },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
       engagementSessions: {
         // Reassignment escape (codex F3-r4): `connectedAccount` here has the
         // same unchecked current-assignment relationship as targets — admit only
@@ -879,11 +666,13 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   // Fetch PlatformPost metrics for each published target.
   // CRITICAL: must scope by connectedAccountId AND platformPostId — `platformPostId`
   // alone is the external platform ID and is only unique per (account, post).
+  // Facebook analytics share the Instagram owner, so also require the target platform.
   const targetKeys = post.targets
     .filter((t): t is typeof t & { platformPostId: string } => !!t.platformPostId)
     .map((t) => ({
       connectedAccountId: t.connectedAccountId,
       platformPostId: t.platformPostId,
+      platform: t.connectedAccount.platform,
     }));
 
   const platformPosts = targetKeys.length > 0
@@ -892,6 +681,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           OR: targetKeys.map((k) => ({
             connectedAccountId: k.connectedAccountId,
             platformPostId: k.platformPostId,
+            platform: k.platform,
           })),
         },
         select: {
@@ -924,14 +714,29 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   const metricsMap = new Map(
     platformPosts.map((pp) => [`${pp.connectedAccountId}:${pp.platformPostId}`, pp]),
   );
+  const exactFacebookPost = (target: (typeof post.targets)[number]) =>
+    target.connectedAccount.platform === "INSTAGRAM" &&
+    target.igFacebookCrosspost === true &&
+    target.facebookCrosspostPlatformPost?.platform === "FACEBOOK" &&
+    target.facebookCrosspostPlatformPost.connectedAccountId === target.connectedAccountId
+      ? target.facebookCrosspostPlatformPost
+      : null;
+  const facebookPlatformPosts = post.targets.flatMap((target) => {
+    const row = exactFacebookPost(target);
+    return row ? [row] : [];
+  });
+  const payoutPlatformPosts = [...platformPosts, ...facebookPlatformPosts];
 
+  const providerTimes = await loadSwelloTargetDetails([{ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) }], impersonating ? undefined : userId ?? undefined);
   // Build enriched targets with metrics
   const enrichedTargets = post.targets.map((t) => {
     const metrics = t.platformPostId
       ? metricsMap.get(`${t.connectedAccountId}:${t.platformPostId}`)
       : null;
+    const facebookMetrics = exactFacebookPost(t);
     return {
       ...t,
+      ...(providerTimes.get(post.id)?.get(t.connectedAccount.id) ?? { remoteScheduledFor: null }),
       metrics: metrics
         ? {
             viewCount: metrics.viewCount,
@@ -943,13 +748,27 @@ async function getHandler(_req: NextRequest, { params }: Params) {
             permalinkUrl: metrics.permalinkUrl,
           }
         : null,
+      facebookAnalytics: facebookMetrics
+        ? {
+            viewCount: facebookMetrics.viewCount,
+            likeCount: facebookMetrics.likeCount,
+            commentCount: facebookMetrics.commentCount,
+            permalinkUrl: safeFacebookPostUrl(facebookMetrics.permalinkUrl),
+          }
+        : null,
+      facebookCrosspostPlatformPost: undefined,
     };
   });
 
   // Compute total views across all targets — shown in the UI as the
   // post's combined reach.
+  // `PostTarget.viewCount` is NOT a fallback here. PR #1553 deleted its only
+  // writer, so the column is write-dead: 8301 of 8303 rows hold 0 and the two
+  // that don't are QA fixtures. Reading it added nothing and, on
+  // `bestPlatformViews` below, re-opened the money path #1553 closed —
+  // `PlatformPost.viewCount` is the sole source of truth for views.
   const totalViews = enrichedTargets.reduce(
-    (sum, t) => sum + (t.metrics?.viewCount ?? t.viewCount ?? 0),
+    (sum, t) => sum + (t.metrics?.viewCount ?? 0) + (t.facebookAnalytics?.viewCount ?? 0),
     0
   );
 
@@ -959,7 +778,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   // calcPay: two targets at 600 views each must NOT clear a 1000-view
   // minimum just because 600 + 600 = 1200.
   const bestPlatformViews = enrichedTargets.reduce(
-    (max, t) => Math.max(max, t.metrics?.viewCount ?? t.viewCount ?? 0),
+    (max, t) => Math.max(max, t.metrics?.viewCount ?? 0, t.facebookAnalytics?.viewCount ?? 0),
     0
   );
 
@@ -971,8 +790,8 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     ? await alignWithCampaignAggregate(
         post.campaign.id,
         post.campaign,
-        new Set(platformPosts.map((p) => p.id)),
-        computePayout(bestPlatformViews, platformPosts, post.campaign),
+        new Set(payoutPlatformPosts.map((p) => p.id)),
+        computePayout(bestPlatformViews, payoutPlatformPosts, post.campaign),
       )
     : null;
 
@@ -1016,9 +835,34 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       })
     : null;
 
+  // Spec §2.3/§2.7: a held Boosted post at Swello must be approved by this
+  // instant (earliest jittered Swello time - 3h), shown as "approve by
+  // <deadline ET>". `approvalTooLate`: an approval is refused now (the
+  // deadline passed, or it was already taken off the schedule), as the list.
+  const approval = await approvalDeadlineForPost(post).catch(() => null);
+
   return NextResponse.json({
     ...post,
+    ...(approval ? { approvalDeadline: approval.approvalDeadline, approvalTooLate: approval.tooLate } : {}),
     trendingFormat,
+    // ⛳ THE AUTO-EDIT HOLD, AS ONE OBJECT — the seam the planner slide-out and
+    // this page render. `null` for every post the gates do not govern and for
+    // every governed post that is simply going to publish, so a surface can
+    // render it unconditionally and show nothing when there is nothing to say.
+    //
+    // DERIVED FROM THE ROW, never stored: the three facts it reads (the request
+    // status, `videoId`, the review anchor) are already columns, and a fourth
+    // column mirroring them is a second source of one truth. See
+    // lib/posts/edit-gates.ts for the status-vs-derived argument in full.
+    editGate: editGateSurface(post, post.plannedEditRequests ?? []),
+    // The relation is stripped below, so the send control gets the one fact it
+    // needs: a paid pool job is still out (reason 3 of the editor hold).
+    openPaidEditRequest: hasOpenPaidEditRequest(post),
+    approvalReady: isApprovalVideoReady(post),
+    // The raw relation was selected only to compute the surface above. It is an
+    // internal marketplace record, not something a post-detail payload should
+    // start shipping.
+    plannedEditRequests: undefined,
     // Share view for the brand-reviewer link. Derived from columns already
     // loaded on this row — no extra query, and no mint: a token comes into
     // existence on the video-ATTACH event (lib/review-link/auto-mint.ts) or
@@ -1030,6 +874,10 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
       creativePhase: post.creativePhase,
       editedVideoId: post.editedVideoId,
+      editClaimDueAt: post.editClaimDueAt,
+      editDeliveryDueAt: post.editDeliveryDueAt,
+      plannedEditRequests: post.plannedEditRequests,
+      batchEditRequest: post.batchEditRequest,
       reviewPublicId: post.reviewPublicId,
       reviewLinkExpiresAt: post.reviewLinkExpiresAt,
       reviewLinkRevokedAt: post.reviewLinkRevokedAt,
@@ -1185,7 +1033,7 @@ async function handlePlatformPostFallback(
       linkId: l.id,
       unifiedVideoId: unified.id,
       connectedAccount: {
-        platform: l.platformPost.connectedAccount.platform,
+        platform: l.platformPost.platform,
         username: l.platformPost.connectedAccount.username,
       },
       metrics: {
@@ -1312,7 +1160,7 @@ async function handlePlatformPostFallback(
       publishedAt: platformPost.postedAt.toISOString(),
       viewCount: platformPost.viewCount,
       connectedAccount: {
-        platform: platformPost.connectedAccount.platform,
+        platform: platformPost.platform,
         username: platformPost.connectedAccount.username,
       },
       metrics: {
@@ -1355,7 +1203,7 @@ async function handlePlatformPostFallback(
   return NextResponse.json({ error: "Not found" }, { status: 404 });
 }
 
-export const GET = withJsonErrorBoundary("posts/[id] GET", getHandler);
+export const GET = routeHandler("posts/[id] GET", getHandler);
 
 // ─── PATCH ────────────────────────────────────────────────────────────────────
 
@@ -1378,26 +1226,614 @@ class ConcurrentPublishConflictError extends Error {
  * post changed underneath the request (most likely it just published). The
  * client should refetch — it must not silently retry the same stale write.
  */
+/**
+ * ═══ THE KILL SWITCH FOR THE HUMAN RAIL, WIRED TO EVERY EXIT ════════════════
+ *
+ * A post handed to the staff Sheet leaves the schedule by FOUR routes — cancel,
+ * hard delete, re-hold for approval, and video detach — and until now not one of
+ * them touched the Sheet. The row stayed LIVE with a blank `rippleStatus`, so a
+ * human published a post the creator had withdrawn, to their real audience.
+ *
+ * ⚠️ 2026-09-06: retracting now DELETES the row rather than annotating it —
+ * owner: *"deleting a boosted post isnt getting rid of it from the google sheet
+ * for some reaosn"*. Nothing on this side changed; see `retractLiveRows` in
+ * `lib/sheets/handoff-writer.ts` for the new meaning and what it still spares.
+ * (Hard delete was the worst: it also deletes the storage object the row points
+ * at, so staff are left holding an instruction for a video that no longer
+ * exists.)
+ *
+ * Written down ONCE because the four call sites must not drift: the RULE is the
+ * same everywhere, and only the CONSEQUENCE of a failure differs (best-effort
+ * for the three that leave the row in the database and therefore visible to the
+ * write-back sweep; a hard 409 for the delete, which does not).
+ *
+ * ⛔ NEVER SILENT. A retraction that did not happen is exactly the class of bug
+ * this seam has now shipped twice, so every failure alerts CRITICAL with the
+ * post id an operator has to strike out of the Sheet by hand, and the boolean
+ * this returns is the honest answer, never a shrug.
+ *
+ * `handoff == null` (`!=`, not `!==` — an absent column means "we do not know of
+ * a handoff") short-circuits with `true`: an ordinary post has no Sheet row, and
+ * making every cancel pay a Google round-trip would be a tax on the hot path.
+ */
+async function retractStaffSheetRow(
+  postId: string,
+  handoff: string | null | undefined,
+  reason: string,
+): Promise<{ ok: boolean; kind?: string; error?: string }> {
+  if (handoff == null) return { ok: true };
+
+  let result: Awaited<ReturnType<typeof retractHandoffSheetRowsForPost>>;
+  try {
+    result = await retractHandoffSheetRowsForPost(postId, reason);
+  } catch (err) {
+    // The writer promises never to throw; if that ever stops being true, an
+    // escaped exception must not become a 500 that hides a live Sheet row.
+    result = {
+      ok: false,
+      kind: "DB_UNAVAILABLE",
+      error: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+    };
+  }
+  if (result.ok) return { ok: true };
+
+  console.error(
+    `[posts] FAILED to retract the staff-Sheet row for ${postId} ` +
+      `(${result.kind}): ${result.error}`,
+  );
+  await recordAlert({
+    severity: "CRITICAL",
+    source: ALERT_SOURCES.API_POSTS_UPDATE,
+    code: ALERT_CODES.SHEET_HANDOFF_RETRACTION_FAILED,
+    entityType: "ScheduledPost",
+    entityId: postId,
+    message:
+      `Post ${postId} left the schedule (${reason}) but its staff-Sheet row could ` +
+      `NOT be DELETED (${result.kind}). The row is STILL LIVE in ` +
+      `front of staff with a blank Ripple-status cell — a human may publish a post ` +
+      `the creator withdrew, to their real audience. Nothing sweeps this: find the ` +
+      `row by Post ID and delete it by hand.`,
+    context: { postId, handoff, reason, kind: result.kind },
+  }).catch((err) =>
+    console.error(`[posts] the retraction alert itself failed for ${postId}:`, err),
+  );
+  return { ok: false, kind: result.kind, error: result.error };
+}
+
+/**
+ * ═══ THE QUESTION THE CLOCK CANNOT ANSWER: DID STAFF ALREADY POST IT? ══════
+ *
+ * `boostedChangeFrozenFrom` answers "could a human plausibly be mid-post right
+ * now?" from `scheduledAt` alone. That is a PROXY, and outside its window the
+ * proxy is silent — which is exactly where boosted-rail-10 lives:
+ *
+ *   Staff answer a row EARLY (or very late). The creator cancels. The freeze
+ *   does not apply, so the cancel lands: the post is CANCELLED, the 0.5xN
+ *   credits are refunded, `retractLiveRows` SKIPS the answered row on purpose
+ *   ("their answer is the only record that the post went out") and reports
+ *   `ok: true, retracted: 0`, and nobody is told anything. The video is live on
+ *   the creator's real audience, Ripple believes it never went out, and the
+ *   money came back. One `writeback.mts` tick in the QA lane showed exactly
+ *   this: a CANCELLED row that staff had answered, silently skipped.
+ *
+ * Only ONE cell holds the truth — the staff-owned `post_link` — so this asks it.
+ * `handoff == null` short-circuits: an ordinary post has no Sheet row and must
+ * not pay a Google round-trip.
+ *
+ * An unavailable service, token or sheet is UNKNOWN, never confirmation that
+ * staff have not published. Callers refuse mutations with a retryable response
+ * before cancellation, refunds, account/time changes or asset deletion.
+ *
+ * ⚠️ AND IT IS A SNAPSHOT. Staff can paste a link in the seconds between this
+ * read and the write it guards; `appendScheduledPostRow` re-asks under the write
+ * for the reschedule path, and the cancel path's own retraction still refuses to
+ * overwrite an answered row. This narrows the window, it does not close it.
+ */
+type StaffSheetAnswer =
+  | { readonly answered: true; readonly postLink: string }
+  | { readonly answered: false; readonly known: boolean };
+
+async function staffSheetAnswerForPost(
+  postId: string,
+  handoff: string | null | undefined,
+): Promise<StaffSheetAnswer> {
+  if (handoff == null) return { answered: false, known: true };
+  try {
+    const config = getHandoffSheetConfig();
+    if (!config.configured) return { answered: false, known: false };
+    const token = await getHandoffAccessToken(config.value);
+    if (!token.ok) return { answered: false, known: false };
+    const rows = await fetchHandoffSheetRows(config.value, token.value);
+    if (!rows.ok) return { answered: false, known: false };
+    // ANY row for this post, at ANY slot — the same predicate
+    // `appendScheduledPostRow`'s ALREADY_PUBLISHED guard uses. A post that was
+    // rescheduled has rows at more than one key and staff may have answered the
+    // one it is leaving; keying on the CURRENT slot would miss precisely that.
+    const spoken = rows.value.find(
+      (row) => row.postId === postId && row.postLink.length > 0,
+    );
+    return spoken
+      ? { answered: true, postLink: spoken.postLink }
+      : { answered: false, known: true };
+  } catch (err) {
+    console.error(
+      `[posts] could not read the staff Sheet to see whether ${postId} was ` +
+        `already posted; preserving the post until a retry:`,
+      err,
+    );
+    return { answered: false, known: false };
+  }
+}
+
+/**
+ * The 409 for a post the partner ALREADY posted (boosted-rail-10).
+ *
+ * ⛔ NO REFUND, AND THE COPY SAYS SO. Every caller returns this BEFORE its
+ * write, so `reconcilePremiumPostCharge` is never reached: the post went out, it
+ * stays paid for. Saying that out loud is the point — a silent 409 next to a
+ * charge the creator can see is what generates the support message.
+ */
+function staffPublishStateUnknownResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      error: "We could not confirm whether our partner has posted this video. Please try again shortly. Your post and credits have not changed.",
+      reason: "boosted-publish-state-unknown",
+    },
+    { status: 503, headers: { "Retry-After": "60" } },
+  );
+}
+
+function staffAlreadyPostedResponse(args: {
+  postLink: string;
+  /** What the creator was trying to do, as a verb phrase. */
+  attempted: string;
+}): NextResponse {
+  return NextResponse.json(
+    {
+      error:
+        `Our partner has already posted this for you, so it can no longer be ` +
+        `${args.attempted}. It is live on your account: ${args.postLink}. The ` +
+        `credits it cost stay spent, because the post went out.`,
+      reason: "boosted-already-posted",
+      postLink: args.postLink,
+    },
+    { status: 409 },
+  );
+}
+
+/**
+ * ═══ THE OTHER HALF OF THE KILL SWITCH: THE ROW THAT STAYS, BUT LIES ═══════
+ *
+ * `retractStaffSheetRow` above covers a post that LEAVES the schedule. This
+ * covers the post that STAYS on it and changes underneath the row — a new
+ * caption, a swapped cut, a different set of accounts. Nothing on that path
+ * reached the Sheet, because the ONLY gate that does is `canEnqueue`, and
+ * `canEnqueue` is a publish-QUEUE gate: it needs an `effectiveScheduledAt`,
+ * which a content-only PATCH never sets. So staff kept an instruction naming
+ * the old caption and the old cut.
+ *
+ * ⚠️ AND A RE-HANDOFF DOES NOT FIX IT EITHER, WHICH IS THE NON-OBVIOUS HALF.
+ * A retarget DOES set `effectiveScheduledAt` (the C2 re-arm, ~line 3223) and so
+ * DOES reach `writeScheduledPostToHandoffSheet` — but it reaches it with the
+ * post's time UNCHANGED, so `handoffSheetRowKey` is the SAME key, the writer
+ * correctly answers `alreadyPresent` and appends nothing, and the
+ * `platform` / `account_handle` cells keep the accounts the creator just
+ * removed. Editing the row in place is the only repair for a same-slot change.
+ *
+ * ⛔ NOT AN ALERT, AND THAT IS A KNOWN GAP, NOT A CHOICE. The operator-facing
+ * surface this deserves is a new `ALERT_CODES.SHEET_HANDOFF_CONTENT_SYNC_FAILED`
+ * in `lib/alerts/registry.ts`. Reusing `SHEET_HANDOFF_RETRACTION_FAILED` was
+ * rejected: its own docblock scopes it to a post that LEFT the schedule, and an
+ * alert whose text contradicts its registry entry is worse than none at 3am.
+ * Until that code exists the failure is logged AND returned to the caller
+ * (`handoffSheetStale` on the PATCH response) — loud, never silent, but not yet
+ * paged.
+ */
+async function syncStaffSheetRow(
+  postId: string,
+  handoff: string | null | undefined,
+): Promise<{ ok: boolean; kind?: string; error?: string }> {
+  // `== null` — an absent column means "we do not know of a handoff", and an
+  // ordinary post has no Sheet row to keep honest. Same rule as the retraction.
+  if (handoff == null) return { ok: true };
+
+  let result: Awaited<ReturnType<typeof syncHandoffSheetRowContent>>;
+  try {
+    result = await syncHandoffSheetRowContent(postId);
+  } catch (err) {
+    result = {
+      ok: false,
+      kind: "DB_UNAVAILABLE",
+      error: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+    };
+  }
+  if (result.ok) return { ok: true };
+
+  console.error(
+    `[posts] FAILED to bring the staff-Sheet row up to date for ${postId} ` +
+      `(${result.kind}): ${result.error} — the row still shows the OLD video, ` +
+      `caption or accounts and staff may post from it. Fix it by hand: find the ` +
+      `row by Post ID.`,
+  );
+  return { ok: false, kind: result.kind, error: result.error };
+}
+
+/**
+ * ═══ THE BOOSTED CHANGE FREEZE, AS A REFUSAL A CREATOR LEARNS THE RULE FROM ══
+ *
+ * `boostedChangeFrozenFrom` (lib/scheduling/destination.ts) decides WHETHER;
+ * this decides what the creator reads. Written once because four routes refuse
+ * for the same reason and the wording is the product here — a bare "not allowed"
+ * teaches nothing and generates a support message.
+ *
+ * ⛔ SERVER-AUTHORITATIVE. The planner may grey these controls out, but this is
+ * the check that counts: a stale tab, a retried request, or anything talking to
+ * the API directly meets the same wall.
+ *
+ * Times are rendered in `HANDOFF_SHEET_TIMEZONE` via `utcToEtCells` — the same
+ * wall clock the staff Sheet shows — so the creator and the person holding the
+ * phone are reading one number. (The freeze WINDOW itself is instant arithmetic;
+ * see that function's docblock for why that is what makes it DST-correct.)
+ */
+function boostedFreezeResponse(args: {
+  frozenFrom: Date;
+  scheduledAt: Date;
+  reason: string;
+  /** What the creator was trying to do, as a verb phrase. */
+  attempted: string;
+}): NextResponse {
+  const from = utcToEtCells(args.frozenFrom);
+  const live = utcToEtCells(args.scheduledAt);
+  const hours = Math.round(BOOSTED_CHANGE_FREEZE_MS / 3_600_000);
+  return NextResponse.json(
+    {
+      error:
+        `Boosted posts are published by hand by our partner team, so they lock ` +
+        `${hours} hours before go-live — by now someone may already have this ` +
+        `video open on the device it posts from. This one locked at ` +
+        `${from.postTimeEt} ET on ${from.postDate} and goes live at ` +
+        `${live.postTimeEt} ET on ${live.postDate}, so it can no longer be ` +
+        `${args.attempted}. Changes made this close either never reach the ` +
+        `person posting it or reach them mid-post.`,
+      reason: args.reason,
+      frozenFrom: args.frozenFrom.toISOString(),
+      scheduledAt: args.scheduledAt.toISOString(),
+      // So the UI can describe the window without hardcoding "3 hours".
+      freezeWindowMs: BOOSTED_CHANGE_FREEZE_MS,
+    },
+    { status: 409 },
+  );
+}
+
 function concurrentPublishConflictResponse(): NextResponse {
   return NextResponse.json(
     {
       error:
-        "This post changed while you were editing it — it may have just published. Refresh and try again.",
+        "This post changed while you were editing it. It may have just published. Refresh and try again.",
       reason: "stale-write",
     },
     { status: 409 },
   );
 }
 
-async function patchHandler(req: NextRequest, { params }: Params) {
+/**
+ * ⛳ THE PROMOTION CHARGE'S COMPENSATION SLOT — the seam that makes "charged,
+ * then thrown out of the handler" unrepresentable (2026-08-13).
+ *
+ * ═══ THE HOLE ══════════════════════════════════════════════════════════════
+ * The promotion charge (~700 lines below `patchHandler`'s top) commits in its
+ * OWN transaction — no `tx` is threaded there, by design, because it must fall
+ * BEFORE every write so a 402 leaves the row exactly as unpublishable as it was
+ * (read the PLACEMENT note on that block). The handoff marker lands ~1,900
+ * lines later, at the `jobCas`. Between the two the handler can leave by
+ * SEVENTEEN handler-level error returns — the brand-release 403, three
+ * managed-snap conflicts, the parent CAS 409 and its 404, three TikTok
+ * compliance 400s, the retarget transaction's 409 and 404, the settings-only
+ * 400, the re-hold 409 and 404, and the release-from-hold 402/404/409 — plus
+ * anything that throws. Every one of them answered an error to a creator
+ * whose credits had already moved, on a post that reached NEITHER rail, and
+ * nothing on the path gave them back: `refundUnplaceableScheduledPost` fires at the ENQUEUE seam,
+ * which none of those returns reach.
+ *
+ * ═══ WHY A RECEIPT AND NOT N HAND-PLACED REFUND CALLS ══════════════════════
+ * A refund next to each `return` is correct exactly until someone adds the
+ * eighteenth return, and this handler has grown seventeen of them. The receipt
+ * is armed ONCE, at the charge, and settled ONCE, at the export — so every exit that
+ * exists today, and every exit added later, is covered by construction. The
+ * only way to escape it is to return from outside `patchHandler`.
+ *
+ * ⛔ MOVING THE CHARGE DOWN TO COMMIT WITH THE MARKER WAS CONSIDERED AND IS
+ * WRONG HERE. It is the stronger fix in general (it is what `lib/messaging`'s
+ * approval path and the release-from-hold block below both do), but both of
+ * those resolve their rail and mint their marker within a few lines. Here the
+ * two are separated by the entire write half of the handler — the parent CAS,
+ * the target swap, the re-hold, the release — so a transaction spanning them
+ * would hold the row's write lock across `postQueue.add`, `cancelPostReminderJob`
+ * and `writeScheduledPostToHandoffSheet`: a BullMQ round-trip and a Google
+ * Sheets API call, inside a Postgres transaction. That trades an overcharge for
+ * a lock-holding provider call, which is the failure mode this file already
+ * documents as "no queue side effect precedes a successful compare-and-set".
+ * It also re-opens the hole the PLACEMENT note names: a charge that late leaves a
+ * REFUSED post already carrying its new video and targets, which
+ * `recoverOverdueScheduledPosts` would then publish for free.
+ *
+ * ═══ WHAT IS AND IS NOT COMPENSATED ════════════════════════════════════════
+ * Settlement is attempted on EVERY exit — a `res.ok` 200 no longer buys a
+ * free pass. `canEnqueue` (the block that actually places the row on a rail,
+ * ~1,900 lines below) gates on SEVEN conditions, and `!res.ok` only ever
+ * covered the paths where one of them made the handler THROW or 4xx.
+ * Nothing previously covered a request that satisfied every OTHER guard,
+ * returned 200, and still failed one of `canEnqueue`'s conditions — a
+ * `gainsVideo` PATCH with `effectiveScheduledAt` left `undefined` was exactly
+ * that shape (fixed narrowly below; this receipt is the general form so the
+ * next unnamed condition doesn't reopen the same hole).
+ *
+ * Settlement is always SAFE to attempt, because `refundUnplaceableScheduledPost`
+ * re-derives "did it actually land" from the committed row (`publishHandoff`),
+ * never from the response — so calling it on a row that DID reach the Sheet is
+ * a verified no-op. The one thing it CANNOT know on its own is that a
+ * railless, charged, 200-returning row was left that way ON PURPOSE:
+ *
+ *   · `isExistingTutorialPost` — never reaches this receipt at all
+ *     (`promotesToPublishable` excludes tutorial rows from the charge
+ *     outright), listed here only so the guard is a complete mirror of
+ *     `canEnqueue`'s own exclusions.
+ *     ⚠️ THE WORD "EXISTING" IS THE WHOLE OF IT (2026-08-13 — MONEY). This
+ *     claim is true ONLY of a row that was ALREADY a tutorial row when the
+ *     request arrived, because that is the value `promotesToPublishable`
+ *     reads. It was written here as plain "isTutorialPost", and the guard was
+ *     built from `updated.description` to match — the POST-write value. So a
+ *     PATCH that promoted a targetless draft AND set
+ *     `description: "[Tutorial] …"` in one body was charged (the pre-write
+ *     description is ordinary, so `promotesToPublishable` held), then had its
+ *     settlement suppressed (the post-write description is a tutorial one, so
+ *     the receipt exempted it), and reached no rail. Credits gone, nothing
+ *     delivered, nothing refunded — and `recoverOverdueScheduledPosts` has no
+ *     tutorial exclusion, so the row was eventually republished on the FREE
+ *     rail: paid premium, got free. An exception listed here may ONLY be
+ *     derived from the same value the charge gate used.
+ *   · `reHoldForApproval` — reaches this receipt with NOTHING TO SETTLE
+ *     (2026-08-13). The promotion intent now passes
+ *     `willPublish: !reHoldForApproval`, so a held finalize resolves to
+ *     `PUBLISH_QUEUE` and `recordScheduledPostPublishable` returns at its
+ *     first line without charging; the receipt is never armed. It pays later,
+ *     at `handleApprovalDecision`, against the rail that is real THEN. Kept in
+ *     this list as defence-in-depth: if some future path ever does charge and
+ *     then hold, refunding here would make that later call see "unpaid" and
+ *     either re-bill or hand out a premium rail nothing currently bills.
+ *   · `releaseFromHold` — has its OWN charge + placement, resolved and
+ *     committed together under the row's `FOR UPDATE` lock a few hundred
+ *     lines below (see that block). By the time this handler returns, that
+ *     block has already either placed the row or left it in a state a NAMED
+ *     mechanism owns (`recoverPendingSheetHandoffs` for a pending Sheet
+ *     write, the re-hold rollback, or the overdue sweep for a dropped queue
+ *     job). Settling again here would double-refund a charge that block
+ *     already accounted for.
+ *
+ * `receipt.legitimatelyDeferred` is set ONCE, after all three are known
+ * (`patchHandler` computes them in order: `isExistingTutorialPost` — before the
+ * body is even parsed — then `reHoldForApproval`, hoisted above the charge so
+ * the charge can see it, then `releaseFromHold`), and is consulted ONLY on the
+ * `res.ok` branch — a non-2xx or a throw still settles unconditionally,
+ * matching the pre-existing behaviour exactly (a deferred charge that then
+ * hits an unrelated later error is not this invariant's concern; the row's
+ * `publishHandoff` gate is what keeps that safe too).
+ *
+ * And the charge must be THIS REQUEST'S: `recordScheduledPostPublishable`
+ * reports `{ charged }`, so an "already paid" no-op never arms the receipt.
+ * Without that, settling here would refund a debit some earlier, still-live
+ * delivery is carrying.
+ */
+type PromotionChargeReceipt = {
+  refundIfUnplaced?: () => Promise<void>;
+  // ⛳ See the docblock above. Defaults to falsy (undefined), which is the
+  // FAIL-SAFE direction: an exit this file's author never anticipated still
+  // gets settlement attempted, and `refundUnplaceableScheduledPost`'s own row
+  // read is what keeps that a no-op when the row actually did land.
+  legitimatelyDeferred?: boolean;
+  /** D1: a never-sent Boosted post handed back to Ripple for this save; the
+   * wrapper re-reserves it for the pending sweep if the save did not. */
+  swelloHandedBackPostId?: string;
+};
+
+async function settlePromotionCharge(
+  receipt: PromotionChargeReceipt,
+): Promise<void> {
+  // `refundUnplaceableScheduledPost` NEVER THROWS — it swallows its own failure
+  // and files a CRITICAL `SystemAlert` instead, precisely so a lost refund can
+  // never replace the error a human is trying to debug. Nothing to guard here.
+  await receipt.refundIfUnplaced?.();
+}
+
+/** S6 exact copy: every Swello-owned change this route used to make is retired. */
+function boostedRetiredResponse(): NextResponse {
+  return NextResponse.json({ code: "BOOSTED_RETIRED", error: "Boosted posting has ended" }, { status: 410 });
+}
+
+function postTransportConflictResponse(): NextResponse {
+  return NextResponse.json({ error: new PostTransportOwnedError().message, code: POST_TRANSPORT_OWNED_CODE }, { status: 409 });
+}
+
+
+const APPROVAL_CAMPAIGN_SELECT = { id: true, brandId: true, requireApproval: true, approvalMode: true, brand: { select: { orgType: true } } } as const;
+
+/** D1: where a never-sent Boosted post (SWELLO_PENDING, no SwelloOperation)
+ * stays editable, the same statuses as the never-sent reschedule (B5). */
+const SWELLO_HAND_BACK_STATUSES: PostStatus[] = ["SCHEDULED", "PENDING_APPROVAL", "FAILED"];
+
+/** The other half: a handed-back Boosted post the save did not select again
+ * (a refusal, or an edit with no sending step) is reserved for the pending
+ * sweep once more, so it never sits unowned. A no-op once it is selected. */
+async function restoreHandedBackSwelloPost(id: string): Promise<void> {
+  await prisma.scheduledPost.updateMany({
+    where: { id, publishTransport: null, premiumRail: true, publishJobId: null, publishHandoff: null, status: { in: SWELLO_HAND_BACK_STATUSES }, swelloOperations: { none: {} } },
+    data: { publishTransport: SWELLO_PENDING_TRANSPORT },
+  }).catch(() => undefined);
+}
+
+/** A HAND_OFF lost to a job that committed while it waited for the row lock. */
+class HandOffJobTakenError extends Error {}
+const MISSING_HAND_OFF_REFERENCE = "Add a reference video before sending clips to an editor.";
+
+/**
+ * ⚠️ THE HAND_OFF CAS ALONE CANNOT SEE A POOL SEND THAT COMMITS UNDER IT.
+ * `handOffJobWhere` compiles to ONE UPDATE with scalar clock terms plus
+ * `NOT EXISTS (… "EditRequest" …)`. If a pool intake (which holds this row
+ * FOR UPDATE, lib/editor/requests.ts) commits while the UPDATE waits on that
+ * lock, READ COMMITTED's EvalPlanQual recheck re-reads the ROW but runs the
+ * subquery on the statement's OLD snapshot: the new request is invisible and
+ * both sends win (a paid pool job AND a named hand-off).
+ *
+ * So: take the row lock, then re-read the job with a FRESH statement (a new
+ * snapshot, which sees the committed request), and refuse through the same
+ * `planFootageTransition` rules the pre-read used. Call it right before the
+ * guarded write, after any User/Campaign locks the transaction takes, to keep
+ * this file's lock order (User → Campaign → ScheduledPost).
+ */
+async function recheckHandOffUnderLock(tx: Prisma.TransactionClient, id: string): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+  const job = await tx.scheduledPost.findUnique({
+    where: { id },
+    select: {
+      editorState: true,
+      editClaimDueAt: true,
+      editDeliveryDueAt: true,
+      videoId: true,
+      editedVideoId: true,
+      referenceVideoId: true,
+      plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
+    },
+  });
+  // A vanished row is reported by the guarded write's zero count.
+  if (!job) return;
+  if (!job.referenceVideoId?.trim()) throw new HandOffJobTakenError(MISSING_HAND_OFF_REFERENCE);
+  const plan = planFootageTransition({ ...job, creativePhase: "", hasVideo: true }, "HAND_OFF");
+  if (!plan.ok) throw new HandOffJobTakenError(plan.message);
+}
+
+async function legacyPostMutationConflict(id: string): Promise<NextResponse> {
+  const owner = await prisma.scheduledPost.findUnique({ where: { id }, select: { publishTransport: true } });
+  if (owner && owner.publishTransport !== null) throw new PostTransportOwnedError();
+  return concurrentPublishConflictResponse();
+}
+
+async function patchHandler(
+  req: NextRequest,
+  { params }: Params,
+  // Optional so the handler stays directly callable; the export always supplies
+  // one. An un-armed receipt settles to a no-op.
+  receipt: PromotionChargeReceipt = {},
+) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // ⛔ NOT WHILE LOGGED IN AS SOMEBODY ELSE (admin "Log in as").
+  //
+  // THIS DOOR SPENDS. It is the PROMOTION SEAM: a free `BATCH_PLAN` or
+  // `CREATOR_DRAFT` row's deferred `PREMIUM_POST` debit falls due HERE, via
+  // `recordScheduledPostPublishable`, the first time the creator actually
+  // schedules it. Guarding `POST /api/posts` alone would leave the whole
+  // charge reachable under act-as by the two-step "stage it free, then promote
+  // it" — the free staging doors stay open on purpose (see the note on POST in
+  // app/api/posts/route.ts), so this is the door that has to hold the line.
+  //
+  // ⚠️ THE WHOLE VERB, not the promoting branch only. A per-branch guard would
+  // have to enumerate every field combination that can reach the seam through
+  // ~4,000 lines of handler, and the next field added would silently bypass
+  // it. A caption fix under act-as is a real cost of the coarse wall and it is
+  // accepted: the recovery is the creator pressing their own button, exactly
+  // as it is for the batch-plan confirm door.
+  const impersonating = await guardAdminImpersonation();
+  if (impersonating) return impersonating;
 
   const { id } = await params;
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
+    // ⛳ THE ONE RELATION THIS HANDLER'S PUBLISH DECISION NEEDS (reason 3 of the
+    // editor hold, editing-assignment-14). `canEnqueue` ~3,300 lines below has
+    // to know whether a paid Ripple-pool edit is still out, and the row it
+    // judges (`updated`) is a bare `ScheduledPost` with no relations — so the
+    // answer has to come from a read that carries one. It comes from HERE, the
+    // read the handler already makes on every PATCH, rather than from a fresh
+    // query at the decision point: an `include` is part of this same call, it
+    // is the indexed `EditRequest.scheduledPostId` lookup bounded to one row,
+    // and — the reason that matters — it CANNOT introduce a new way for
+    // `PATCH /api/posts/[id]` to fail. A query issued at the decision point
+    // can, and did.
+    include: {
+      plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
+    },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  /**
+   * ⛳ THE ROUTING DECISION FOR THIS REQUEST — RESOLVED AT MOST ONCE, THEN REUSED.
+   *
+   * ═══ THE RACE THIS CLOSES, AND WHY IT LIVES IN *THIS* HANDLER ═════════════
+   * `patchHandler` is where a BATCH-PLANNED row's DEFERRED charge falls due.
+   * `POST /api/posts/batch-plan` mints targetless, unenqueued, FREE rows; the
+   * per-platform `PREMIUM_POST` debit happens later, here, when the creator
+   * actually schedules one — and it rides the same promotion seam every other
+   * path does. So this handler contains all three reads of the same mutable
+   * state, ~1,400 lines apart in ONE request:
+   *
+   *   · `recordScheduledPostPublishable` (the promotion charge) — reloaded it;
+   *   · `resolvePublishDestination` at the RESCHEDULE mint — reloaded it;
+   *   · `resolvePublishDestination` at the RELEASE-FROM-HOLD mint — again.
+   *
+   * With stable inputs all three agree, which is why this was never a visible
+   * downgrade. A plan or trial transition landing inside that window is what
+   * splits them, and every split is a money bug: a debit with no partner
+   * delivery and no refund, or a partner delivery with no debit.
+   *
+   * ═══ LAZY ON PURPOSE — IT MUST NOT TAX EVERY PATCH ════════════════════════
+   * Most PATCHes are a caption edit or a sort-order drag and reach NONE of the
+   * three consumers. Resolving eagerly would add a `User` read to every one of
+   * them. Memoised, this is strictly cheaper than what it replaces: zero
+   * queries when nothing needs a plan, one when anything does — where the old
+   * code did one read PER CONSUMER and let them disagree.
+   *
+   * `null` means "no User row" and is the SAME sentinel both consumers already
+   * use (`intent.plan ?? loadEffectivePlan(…)`), so it falls back to their own
+   * fail-CLOSED database read rather than silently skipping a charge.
+   *
+   * ⚠️ `post.userId`, NOT the session user: the credit belongs to whoever owns
+   * the row. They are the same here (the `findFirst` above matches on
+   * `userId`), and naming the row owner keeps it true if that ever changes.
+   */
+  // ⛳ THE MEMO HOLDS THE ROW, NOT JUST THE TIER (2026-08-31). The promotion
+  // trial gate below needs `trialEndsAt` / `trialDecisionMade` /
+  // `stripeSubscriptionId`, which `EFFECTIVE_PLAN_SELECT` already carries and
+  // `effectivePlan` then collapses away. Memoising the row instead of the tier
+  // keeps this ONE query for both readers rather than adding a second `User`
+  // read on the promotion path.
+  let memoisedOwner: (EffectivePlanUser & { adminRole?: string | null }) | null | undefined;
+  const requestOwner = async (): Promise<(EffectivePlanUser & { adminRole?: string | null }) | null> => {
+    if (memoisedOwner === undefined) {
+      // `?? null` so a mock (or a deleted row) that answers `undefined` still
+      // STICKS in the memo — `undefined` is this memo's "not yet read" sentinel
+      // and would otherwise re-query on every reader.
+      memoisedOwner =
+        (await prisma.user.findUnique({
+          where: { id: post.userId },
+          select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
+        })) ?? null;
+    }
+    return memoisedOwner;
+  };
+  const requestEffectivePlan = async (): Promise<PlanTier | null> => {
+    const owner = await requestOwner();
+    // Full admins exercise the ordinary MAX credit/Boosted path. Keep this
+    // expression local to the route because its long-lived test harnesses mock
+    // `effectivePlan`; the shared helper implements this exact role override.
+    return owner
+      ? owner.adminRole === "ADMIN"
+        ? "MAX"
+        : effectivePlan(owner)
+      : null;
+  };
 
   // Tutorial posts (description starts with "[Tutorial] ") are demo-only and
   // must never be converted into real schedulable posts. Only allow phase and
@@ -1416,7 +1852,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // without first having to un-publish or un-cancel it.
   // Malformed/empty request bodies (e.g. a client that sent no body at all)
   // must 400 here, not fall through to the uncaught throw JSON.parse raises —
-  // parseJsonBody throws InvalidJsonBodyError, which withJsonErrorBoundary
+  // parseJsonBody throws InvalidJsonBodyError, which routeHandler
   // maps to 400 instead of falling through to the generic 500.
   const body = await parseJsonBody(req);
   const parsed = patchSchema.safeParse(body);
@@ -1426,8 +1862,65 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       { status: 400 }
     );
   }
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "turn off boosted posting
+  // across the board for everyone, swello is disconinuiign services"). The
+  // rail choice and every Swello-only settings entry are dropped here, so
+  // nothing below can stamp a post onto the boosted rail or select it for Swello.
+  delete parsed.data.premiumRail;
+  if (parsed.data.tiktokSettings) parsed.data.tiktokSettings = withoutSwelloModes(parsed.data.tiktokSettings);
+  if (parsed.data.youtubeSettings) parsed.data.youtubeSettings = withoutSwelloModes(parsed.data.youtubeSettings);
+  if (parsed.data.instagramSettings) parsed.data.instagramSettings = withoutSwelloModes(parsed.data.instagramSettings);
 
-  const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, handOffEditorUserId, revisionNote, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, editedVideoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, instagramSettings, campaignId: nextCampaignId, footageAction, handOffEditorUserId, revisionNote, creatorRequireApproval: nextCreatorRequireApproval, resubmitForReview, premiumRail: requestedPremiumRail } = parsed.data;
+  // Never set since boosted posting ended: no Swello post is handed back.
+  let swelloHandedBack = false;
+
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21, verbatim): "turn off boosted
+  // posting across the board for everyone, swello is disconinuiign services".
+  // A row Swello owns (SWELLO / SWELLO_PENDING) is closed history. Nothing here
+  // sends it to Swello, edits or cancels it there, or hands it back to the
+  // normal rail, so it can never reach the creator's own accounts:
+  //   · a never-sent SWELLO_PENDING row can still be cancelled, locally;
+  //   · planner-only fields (script, sort order, phase, manual links) still save;
+  //   · every other change is refused with 410 BOOSTED_RETIRED.
+  if (post.publishTransport !== null) {
+    if (post.publishTransport === SWELLO_PENDING_TRANSPORT && nextStatus === "CANCELLED" && Object.keys(parsed.data).length === 1) {
+      const cancelled = await cancelPendingSwelloPost({ userId: userId!, scheduledPostId: id });
+      // B6/B12: each refusal in its own words, never the transport-owned 409.
+      if (cancelled.status !== "CANCELLED") return NextResponse.json({ error: swelloRefusalCopy(cancelled.reason), code: cancelled.reason }, { status: cancelled.reason === "NOT_FOUND" ? 404 : 409 });
+      publishPostEvent(id, { status: "CANCELLED" });
+      return NextResponse.json({ success: true, cancelled: true, ...cancelled });
+    }
+    if (!isPlannerOnlyPostMutation(parsed.data)) return boostedRetiredResponse();
+    const changed = await prisma.scheduledPost.updateMany({
+      where: { id, userId: userId! },
+      data: {
+        ...(script !== undefined ? { script: script ?? null } : {}),
+        ...(sortOrder !== undefined ? { sortOrder } : {}),
+        ...(creativePhase !== undefined ? { creativePhase } : {}),
+        ...(manualPostUrls !== undefined ? { manualPostUrls: manualPostUrls as Prisma.InputJsonValue } : {}),
+      },
+    });
+    if (changed.count !== 1) return await legacyPostMutationConflict(id);
+    const row = await prisma.scheduledPost.findFirst({ where: { id, userId: userId! } });
+    if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    publishPostEvent(id, { status: row.status, creativePhase: row.creativePhase, sortOrder: row.sortOrder });
+    return NextResponse.json({ ...row, ...REVIEW_LINK_RAW_COLUMNS });
+  }
+
+  // ⛔ A BOOSTED ROW (premiumRail) OR A STAFF-SHEET HANDOFF IS NEVER PLACED ON A
+  // RAIL AGAIN (boosted posting ended 2026-10-21): not queued, not re-handed to
+  // the partner Sheet, never sent to the creator's own accounts. So a change
+  // that would schedule it (a new time, post now, back to SCHEDULED) is
+  // refused HERE, before any write, so a refused reschedule never leaves a new
+  // time in the database alone. The enqueue guard further down is the backstop
+  // for every other re-arm (a retarget, a promotion).
+  if (
+    (post.premiumRail === true || post.publishHandoff != null) &&
+    (scheduledAt !== undefined || postNow === true || nextStatus === "SCHEDULED")
+  ) {
+    return boostedRetiredResponse();
+  }
 
   // ── POSTING MAINTENANCE MODE (lib/posting/maintenance.ts) ────────────────
   // Refuse only the fields that COMMIT A POST TO PUBLICATION, never the
@@ -1449,9 +1942,192 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     });
   }
 
+  // ⛳ THE BOOSTED CHANGE FREEZE — REFUSED HERE, BEFORE ANY WRITE (2026-08-15).
+  //
+  // Owner: *"if a creator is posting with boosted they should be able to change
+  // the posting time 3 hours before, after it's within 3 hours they can't cancel
+  // or switch to normal posting or change the posting time"*. A boosted post is
+  // published BY HAND by partner staff on a real device; inside the window a
+  // person may already have it open. See `boostedChangeFrozenFrom`.
+  //
+  // PLACED IMMEDIATELY AFTER THE PARSE, ~1,100 lines above the first write, so
+  // there is no half-applied edit to undo and no Sheet call to walk back. Every
+  // refusal below carries its OWN `reason`, distinguishable from the CAS 409s,
+  // the credits 402 and the rail-exit 409s that share this route.
+  //
+  // ⚠️ THE THREE THE OWNER NAMED, PLUS DELETE. A hard delete is a cancel that
+  // also destroys the video the staff row points at, and leaving it open would
+  // make the cancel refusal a formality the creator routes around with the next
+  // button along. The other half of that pair is in `deleteHandler`.
+  const boostedFrozenFrom = boostedChangeFrozenFrom(post);
+  if (boostedFrozenFrom && post.scheduledAt && !isExistingTutorialPost) {
+    const freeze = { frozenFrom: boostedFrozenFrom, scheduledAt: post.scheduledAt };
+    if (scheduledAt !== undefined) {
+      return boostedFreezeResponse({
+        ...freeze,
+        reason: "boosted-freeze-reschedule",
+        attempted: "moved to a different time",
+      });
+    }
+    if (nextStatus === "CANCELLED") {
+      return boostedFreezeResponse({
+        ...freeze,
+        reason: "boosted-freeze-cancel",
+        attempted: "cancelled",
+      });
+    }
+    if (requestedPremiumRail === false) {
+      return boostedFreezeResponse({
+        ...freeze,
+        reason: "boosted-freeze-unboost",
+        attempted: "switched back to normal posting",
+      });
+    }
+  }
+
+  // ⛳ AND THE OTHER END OF THE SAME RULE: STAFF ALREADY POSTED IT (2026-09-05).
+  //
+  // boosted-rail-10 / -11. The freeze above is a CLOCK, and since it grew a
+  // floor (`BOOSTED_FREEZE_GRACE_MS` — the owner's "if the staff doesn't post,
+  // unfreeze the thing") it deliberately stops protecting a post whose slot is a
+  // day old. That is right for the post nobody posted and WRONG for the post
+  // somebody did: without this, a creator could cancel a live video, be refunded
+  // for it, and see the retraction skip the answered row in silence.
+  //
+  // ⛳ HERE, BESIDE THE FREEZE, FOR THE SAME REASON THE FREEZE IS HERE: ~1,100
+  // lines above the first write. That is what makes boosted-rail-11 true — a
+  // retarget refused here has not created a PostTarget and has not charged the
+  // 0.5 credits per added platform, whereas the writer's own ALREADY_PUBLISHED
+  // guard only fires ~3,500 lines later, after the retarget transaction has
+  // committed both.
+  //
+  // ⚠️ AFTER the freeze, never before: a frozen post is refused either way, and
+  // ordering the cheap in-memory predicate first keeps a Google round-trip off
+  // every cancel inside the window.
+  //
+  // ⚠️ `postToAccountIds` IS IN THE SET AND `description` IS NOT. This refuses
+  // the four actions that change WHERE, WHETHER or WHEN the post goes out. A
+  // caption or video edit is left to `syncHandoffSheetRowContent`, which already
+  // leaves an answered row alone by itself.
+  const attemptedOnHandedOffPost =
+    scheduledAt !== undefined
+      ? "moved to a different time"
+      : nextStatus === "CANCELLED"
+        ? "cancelled"
+        : requestedPremiumRail === false
+          ? "switched back to normal posting"
+          : postToAccountIds !== undefined
+            ? "sent to a different set of accounts"
+            : null;
+  if (
+    attemptedOnHandedOffPost &&
+    post.publishHandoff != null &&
+    !isExistingTutorialPost
+  ) {
+    const staff = await staffSheetAnswerForPost(id, post.publishHandoff);
+    if (!staff.answered && !staff.known) return staffPublishStateUnknownResponse();
+    if (staff.answered) {
+      return staffAlreadyPostedResponse({
+        postLink: staff.postLink,
+        attempted: attemptedOnHandedOffPost,
+      });
+    }
+  }
+
+  // ⛳ THE RAIL BELONGS TO THE CAMPAIGN. Per-post rail-exit is refused HERE,
+  // BEFORE any write — same discipline as the freeze above and hooks.ts:310.
+  if (
+    requestedPremiumRail === false &&
+    post.premiumRail &&
+    !isExistingTutorialPost
+  ) {
+    if (await loadCampaignBoosted(post.campaignId)) {
+      return NextResponse.json(
+        {
+          error:
+            "This campaign is boosted, so this post stays on boosted posting. " +
+            "Turn boosting off on the campaign first.",
+          reason: "boosted-campaign-rail-locked",
+        },
+        { status: 409 },
+      );
+    }
+  }
+
+  // ═══ ⛳ THE FULFILMENT RAIL — WHEN A PATCH MAY STILL MOVE IT ═══════════════
+  //
+  // ONCE, BEFORE THE ROW IS PUBLISHABLE. After that it is frozen.
+  //
+  // ─── WHY THE FREEZE IS THE WHOLE OF THE SAFETY ARGUMENT ─────────────────
+  // The PREMIUM_POST charge falls at PROMOTION (`promotesToPublishable`
+  // below, and `enqueueScheduledPublish` for the other paths) — the moment a row
+  // gains a video AND targets AND a publish job. Every LATER re-enqueue path
+  // (reschedule, release-from-hold, brand approve, managed dispatch) re-resolves
+  // the destination FROM THE ROW's `premiumRail` column and does NOT re-charge,
+  // by design: `scheduledPostChargeKey` is a function of the post id, so a second
+  // pass replay-acks. That design is only sound while the column cannot change
+  // after the charge:
+  //
+  //   false → true on a charged-nothing row  =  a partner post, at ~$0.53 of the
+  //           owner's money, for FREE. The reschedule path would hand it to the
+  //           Sheet and nothing would ever bill it.
+  //   true → false on a charged row          =  credits taken for an API post.
+  //           There is no refund path for a rail the creator chose to leave.
+  //
+  // So the flag is honoured only while BOTH markers are still null — i.e. while
+  // the row has never been enqueued (`publishJobId`) and never been handed off
+  // (`publishHandoff`). That is exactly the window the two compose paths write
+  // in: the blank-draft PATCH and the composer's finalize PATCH both promote the
+  // row in the SAME request that carries the flag, so the charge below sees the
+  // new value and the freeze costs the product nothing.
+  //
+  // IGNORED, NOT REFUSED, when the window has closed. A stray flag on a
+  // drag-reschedule must not fail a paying customer's edit — the same fail-safe
+  // direction `resolvePublishRouting` takes when it downgrades instead of
+  // throwing. The rail simply stays what it was.
+  //
+  // ─── THE THIRD LOCK: A ROW THAT IS NO LONGER `SCHEDULED` ────────────────
+  // A HELD row (PENDING_APPROVAL) carries `publishJobId = NULL` **and**
+  // `publishHandoff = NULL`, so neither marker above catches it — yet the brand
+  // /approve path (`handleApprovalDecision`, BYPASS SITE 4) re-resolves the
+  // destination from `post.premiumRail` and mints the handoff WITHOUT charging,
+  // because the charge already fell when the row was created or promoted.
+  // Letting a later PATCH flip the column on a held row would therefore buy a
+  // partner post for nothing. FAILED / REJECTED are locked for the same reason:
+  // their re-queue path re-derives the rail from the row and does not re-charge.
+  //
+  // This costs the product nothing: both compose surfaces write the flag on the
+  // request that FINALIZES a `SCHEDULED`, never-enqueued draft — the one shape
+  // `isDraftFinalize` charges for — and neither renders the control on a row in
+  // any other state.
+  const railLocked =
+    post.publishJobId !== null ||
+    post.publishHandoff !== null ||
+    post.status !== "SCHEDULED";
+  // Request-derived only. A BOOSTED schedule write overwrites this later —
+  // a missing or leftover-false field must not leave the freeze stamp off
+  // while routing still uses the campaign. Caption autosaves stay omitted.
+  let nextPremiumRail: boolean | undefined =
+    requestedPremiumRail !== undefined && !railLocked
+      ? requestedPremiumRail
+      : undefined;
+  /**
+   * The rail this post will be on AFTER this write — the value the promotion
+   * charge must be computed from. Reading `post.premiumRail` alone would charge
+   * nothing for the request that OPTS IN, since the column is still false when
+   * the charge runs (the parent write is ~700 lines below).
+   */
+  // ⛔ Always false since boosted posting ended (the shared stamp, S1): no save
+  // takes the boosted lead time, the Swello slot rules or a Swello selection.
+  // The STORED column is untouched, so enqueue's premiumRail fence still holds.
+  let effectivePremiumRail = stampPremiumRail(false, nextPremiumRail ?? post.premiumRail);
+
   let footageWorkflowPatch: Record<string, unknown> | null = null;
   /** The editor a HAND_OFF named, once verified. Only this one is notified. */
   let handOffEditorChoice: string | null = null;
+  /** True only when a footage action handed work to an editor. A plain column
+   * change into Editing notifies nobody (owner, 2026-10-13). */
+  let footageNotifyEditors = false;
   if (footageAction) {
     // "Has footage to hand over" is a VIDEO **or** staged clips. The clips
     // tray (PostEditAsset, #1368) is the whole point of the multi-file
@@ -1474,6 +2150,13 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         hasVideo: hasStagedClips,
         footageApprovedAt: post.footageApprovedAt,
         editRevisionCount: post.editRevisionCount,
+        // The job state HAND_OFF refuses on. The column is not one of them.
+        editClaimDueAt: post.editClaimDueAt,
+        editDeliveryDueAt: post.editDeliveryDueAt,
+        videoId: post.videoId,
+        editedVideoId: post.editedVideoId,
+        plannedEditRequests: post.plannedEditRequests,
+        batchEditRequest: post.batchEditRequest,
       },
       footageAction,
     );
@@ -1481,6 +2164,9 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       return NextResponse.json({ error: footagePlan.message }, { status: footagePlan.status });
     }
     if (footageAction === "HAND_OFF") {
+      if (!post.referenceVideoId?.trim()) {
+        return NextResponse.json({ error: MISSING_HAND_OFF_REFERENCE, reason: "NO_REFERENCE_VIDEO" }, { status: 409 });
+      }
       // Scope the gate to the post's OWN org. `resolveSendClipsAccess` used to
       // take the oldest EditorAssignment in ANY org, so a FREE creator with an
       // editor assigned by Community B could hand off a Brand A post and put
@@ -1495,19 +2181,174 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         userId!,
         handOffCampaign?.brandId ?? null,
       );
-      // `access.allowed` is `canUseEditing`, which as of 2026-08-21 means one
-      // thing: an EditorAssignment row exists. A PRO or MAX creator with no
-      // assigned editor is refused here exactly like a FREE one, and the
-      // sentence says so — "Upgrade to Pro or Max" was the OLD rule's message
-      // and would now send the creator to buy a plan that changes nothing.
+      // `access.allowed` is `canUseEditing` — as of 2026-08-27, an
+      // EditorAssignment row OR a pool-eligible plan (owner: *"it doesnt
+      // matter if you have an assigned editor vs not, you as the creator
+      // should be able to submit videos to either your assigned editor or to
+      // Ripple editors"*). Neither arm ⇒ no destination at all, and the
+      // sentence now names BOTH ways out rather than only the assignment.
+      //
+      // ⚠️ THE OLD SENTENCE WOULD NOW BE A LIE. Until 2026-08-27 the only way
+      // to fail this was "no assigned editor", so
+      // `SEND_CLIPS_NO_EDITOR_REASON` was exactly right. The creators who
+      // reach it now are FREE/LITE, refused on their PLAN, and telling them to
+      // chase an assignment sends them after something that would not unblock
+      // the pool either. See SEND_CLIPS_NO_DESTINATION_REASON.
       //
       // The UI hides every hand-off control in this state, so reaching this is
       // a stale tab or a direct API call. It must still refuse.
       if (!access.allowed) {
         return NextResponse.json(
-          { error: SEND_CLIPS_NO_EDITOR_REASON },
+          // `reason` + `upgradeRequired` so this refusal is actionable like
+          // POST /api/editing/requests' — a plan change IS a way out (owner,
+          // 2026-09-04: *"Editing is only included in the Pro and Max plans"*).
+          {
+            error: SEND_CLIPS_NO_DESTINATION_REASON,
+            reason: "PLAN_NOT_ELIGIBLE",
+            upgradeRequired: true,
+          },
           { status: 403 },
         );
+      }
+      // Omission is a legacy named-editor request, never an implicit pool
+      // send. A pool-only plan passes `access.allowed`, but without the pool
+      // sentinel it would fall through to EDITING with no job and no debit.
+      if (!handOffEditorUserId && !access.hasAssignedEditor) {
+        return NextResponse.json(
+          {
+            error: "Choose Ripple editors as the destination before sending your clips.",
+            reason: "EDITOR_DESTINATION_REQUIRED",
+          },
+          { status: 400 },
+        );
+      }
+      // ── DESTINATION 2 of 2: RIPPLE'S OWN EDITOR POOL ────────────────────
+      //
+      // Owner, 2026-08-27. The picker sends the shared sentinel
+      // `RIPPLE_POOL_TARGET` (lib/editor/send-clips-copy.ts) in place of an
+      // editor id — one field, one constant, so client and server cannot spell
+      // the destination differently, and a cuid2 can never collide with it.
+      //
+      // ⚠️ IT IS A DIFFERENT RAIL, NOT A DIFFERENT RECIPIENT, AND THAT IS WHY
+      // IT RETURNS EARLY. A named hand-off flips the POST to EDITING and
+      // notifies that editor; there is nobody to notify for the pool and no
+      // pool worker reads ScheduledPost, so taking the HAND_OFF path here
+      // would mint silent, UNCHARGED work — the free-versus-4-credits
+      // asymmetry this repo has already shipped once (batch send-to-editors).
+      // The pool's real rail is `EditRequest`, and `createEditRequest` is the
+      // ONLY door into it: it charges the 4 `EDIT` credits inside the same
+      // transaction that creates the request, runs the plan gate, the
+      // reference-video precondition and the Discord gate, and fans the job
+      // out to every editor in scope. Nothing about the price is touched here.
+      //
+      // `scheduledPostId: post.id` is what makes the delivered cut come back
+      // onto THIS row instead of minting a second one, and the deterministic
+      // `clientKey` makes a double-press reuse one debit rather than charge 8.
+      if (handOffEditorUserId === RIPPLE_POOL_TARGET) {
+        const plan = await requestEffectivePlan();
+        // Belt and braces over `access.allowed`: that is the OR, this is the
+        // pool ARM on its own. An assigned FREE creator passes the OR and must
+        // still not reach the pool. Fails closed on a missing User row.
+        if (!isPoolEligiblePlan(plan)) {
+          return NextResponse.json(
+            {
+              error: SEND_CLIPS_NO_DESTINATION_REASON,
+              reason: "PLAN_NOT_ELIGIBLE",
+              upgradeRequired: true,
+            },
+            { status: 403 },
+          );
+        }
+        // ── ⚠️ THE DETERMINISTIC KEY HAD TO LEARN ABOUT CANCELLING ──────
+        //
+        // `post-handoff:<postId>` alone is what collapses a double press into
+        // ONE request and ONE 4-credit debit: `createEditRequest` mints the
+        // row id from it, finds the existing row, and returns
+        // `duplicate: true` without charging again. That property is the
+        // reason it exists and it is UNCHANGED below.
+        //
+        // But it also made the key permanent, and the creator can now CANCEL a
+        // job (owner, 2026-08-27). A cancelled request keeps its row, so a
+        // legitimate re-send would have hit the same id, been reported as a
+        // duplicate of the CANCELLED request, and the creator could never
+        // send that post to the pool again. Their credits came back and their
+        // only way to spend them on this row was gone.
+        //
+        // So the key carries the number of ALREADY-CANCELLED requests on this
+        // post. While a job is live that count does not move, so two presses a
+        // frame apart still derive the SAME key and still collapse into one
+        // debit; only a cancel (or a Q14 timeout, which cancels too) advances
+        // it and opens a fresh id. `CANCELLED` is the one terminal status in
+        // the four-value lifecycle — the DTO's WITHDRAWN / TIMED_OUT_* are all
+        // `status = CANCELLED` with different `cancelReason`s, so counting the
+        // status covers every way a job ends without a delivery.
+        //
+        // ⚠️ AND `DELIVERED` IS NOT ONE OF THEM, DELIBERATELY. The count above
+        // reasons carefully about CANCELLED and MISSED the other terminal
+        // shape: a DELIVERED request leaves the count at zero, so the key kept
+        // resolving to the FINISHED request and `createEditRequest` kept
+        // answering `duplicate: true` — a "success" that created nothing and
+        // charged nothing, which the client rendered as "Clips sent to Ripple
+        // editors". Verified on the owner's own row: one EditRequest, status
+        // DELIVERED, 4 credits, and a success toast on every later press.
+        //
+        // It is NOT fixed by counting DELIVERED here. A fresh key would open a
+        // SECOND 4-credit request for a re-cut that `requestEditRevision`
+        // already does inside the one the creator paid for. The ruling is that
+        // a delivered post is REFUSED, and it lives at the choke point every
+        // door goes through — `resolveClientKeyCollision` in lib/editor/requests.ts
+        // returns 409 REQUEST_ALREADY_FINISHED, which this branch forwards
+        // through `created.status` below with no extra query here.
+        const spentAttempts = await prisma.editRequest.count({
+          where: {
+            creatorUserId: userId!,
+            scheduledPostId: post.id,
+            status: EDIT_REQUEST_STATUS.CANCELLED,
+          },
+        });
+        const created = await createEditRequest({
+          creatorUserId: userId!,
+          plan: plan as Plan,
+          referenceVideoId: post.referenceVideoId,
+          referenceVideoType: post.referenceVideoType as
+            | "TREND_VIDEO"
+            | "PUBLIC_CREATOR_VIDEO"
+            | null,
+          referenceVideoSnapshot:
+            (post.referenceVideoSnapshot as Prisma.InputJsonValue) ?? null,
+          brandId: handOffCampaign?.brandId ?? null,
+          campaignId: post.campaignId,
+          caption: post.description,
+          notes: parsed.data.handOffNotes || null,
+          videoCount: parsed.data.handOffVideoCount ?? 1,
+          scheduledPostId: post.id,
+          // Deterministic per post: pressing send twice on the same row is ONE
+          // request and ONE 4-credit debit, forever.
+          clientKey:
+            spentAttempts === 0
+              ? `post-handoff:${post.id}`
+              : `post-handoff:${post.id}:${spentAttempts}`,
+        });
+        if (!created.ok) {
+          return NextResponse.json(
+            { error: created.message, reason: created.reason },
+            { status: created.status },
+          );
+        }
+        // A stale NAMED note from an earlier round is cleared inside
+        // createEditRequest's transaction (the post-link write in
+        // lib/editor/requests.ts), so this branch writes no ScheduledPost row.
+        const currentPost = await prisma.scheduledPost.findUnique({
+          where: { id: post.id },
+          select: { creativePhase: true },
+        });
+        return NextResponse.json({
+          poolRequest: true,
+          editRequestId: created.editRequestId,
+          creditsCharged: created.creditsCharged,
+          duplicate: created.duplicate,
+          creativePhase: currentPost?.creativePhase ?? post.creativePhase,
+        });
       }
       // ── The chosen editor ───────────────────────────────────────────────
       //
@@ -1530,6 +2371,16 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       handOffEditorChoice = handOffEditorUserId ?? null;
     }
     footageWorkflowPatch = { ...(footagePlan.patch as Record<string, unknown>) };
+    footageNotifyEditors = footagePlan.notifyEditors;
+    if (footageAction === "HAND_OFF" && handOffEditorChoice) {
+      footageWorkflowPatch.editedByUserId = handOffEditorChoice;
+    }
+    // Every non-pool hand-off (named, or the legacy omit-the-id one) writes the
+    // note, so a blank or absent one CLEARS a stale note from an earlier round.
+    // The pool branch returned above and keeps EditRequest.notes.
+    if (footageAction === "HAND_OFF") {
+      footageWorkflowPatch.editorHandOffNote = parsed.data.handOffNotes || null;
+    }
     // ─── THE REMAKE UNHOOK ────────────────────────────────────────────────
     // Leaving `editedVideoId` set publishes the video the creator just asked
     // to be remade. The phase flip to EDITING holds the row (reason 1 of
@@ -1566,25 +2417,18 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     }
   }
 
-  // ── A PLANNER LABEL MAY NOT FAKE A HAND-OFF ───────────────────────────────
-  // `EDITING` is both an ordinary planner phase AND the editor hold
-  // (lib/posts/editor-hold.ts). A phase-only PATCH into it produced a post that
-  // `/editing` listed as "Sent to your editor", that the org's editor saw in
-  // their queue, and that the publish worker held FOREVER — nobody had sent
-  // anything anywhere. The hold predicate is unchanged and still holds every
-  // real hand-off; only the way IN is narrowed to `footageAction`.
+  // ── EDITING IS A COLUMN; A HAND-OFF IS A JOB ──────────────────────────────
+  // Owner, 2026-10-13: *"I should be able to drag whatever I want to editing,
+  // it's just a stage"*. A phase-only PATCH writes the column and nothing else:
+  // no clock, no notification, no hold (lib/posts/editor-hold.ts).
   //
-  // Re-asserting EDITING on a row that is already EDITING stays allowed: that
-  // is what a planner reorder inside the Editing group sends.
-  if (
-    footageAction === undefined &&
-    entersEditorHoldWithoutHandOff(creativePhase, post.creativePhase as string)
-  ) {
-    return NextResponse.json(
-      { error: EDITOR_PHASE_IS_NOT_SELF_SERVE },
-      { status: 409 },
-    );
-  }
+  // ⚠️ TWO SENDS AT ONCE. From an Editing card HAND_OFF does not change the
+  // column, so the write must be conditional on the job state the plan read:
+  // no clock and no open paid request. The second of two simultaneous sends
+  // matches zero rows, answers 409, and notifies nobody.
+  const handOffJobWhere: Prisma.ScheduledPostWhereInput = footageAction === "HAND_OFF"
+    ? { editClaimDueAt: null, editDeliveryDueAt: null, ...NO_OPEN_PAID_EDIT_REQUEST_WHERE }
+    : {};
 
   // Durable "iterations per brand" ledger (owner directive 2026-07-10): only
   // REQUEST_REVISION bumps editRevisionCount (HAND_OFF resets it to 0; APPROVE
@@ -1640,6 +2484,13 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // PENDING_APPROVAL), so it must not slip past the editable-statuses guard
     // onto a PUBLISHED / PUBLISHING / CANCELLED row.
     resubmitForReview !== undefined ||
+    // And again for the rail: it decides which pipeline publishes the post and
+    // whether it costs credits, so it must not slip past the editable-
+    // statuses guard onto a PUBLISHED / PUBLISHING / CANCELLED row. `railLocked`
+    // already neutralises it on any row that has been enqueued or handed off —
+    // this is the second, independent line, in the same belt-and-braces spirit
+    // as the Codex HIGH 3 note above.
+    requestedPremiumRail !== undefined ||
     tiktokSettings !== undefined ||
     youtubeSettings !== undefined ||
     instagramSettings !== undefined ||
@@ -1656,6 +2507,32 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     return NextResponse.json(
       { error: "Tutorial posts cannot be edited or published. Use the tutorial cleanup to remove them." },
       { status: 403 },
+    );
+  }
+
+  // ⛳ `[Tutorial] ` IS A SYSTEM-OWNED PREFIX — a creator may not mint one
+  // (2026-08-13 — MONEY). `patchSchema.description` is a bare
+  // `z.string().max(2200)`, so any caption could claim it, and the whole file
+  // treats the prefix as a FACT ABOUT THE ROW that two predicates read from two
+  // different sources: `isExistingTutorialPost` from `post.description` (the
+  // pre-write value, which gates the CHARGE) and `isTutorialPost` from
+  // `updated.description` (the post-write value, which gates ENQUEUE and used
+  // to gate the settlement receipt). A single PATCH that both promoted a row
+  // and renamed it `[Tutorial] …` made them disagree — charged by the first,
+  // deferred by the second, refunded by neither.
+  // Rejecting the write is the boundary half of that fix: after this, the two
+  // sources cannot diverge, because the prefix can only ever be introduced by
+  // the tutorial seeder that owns it. A tutorial row keeping its own prefix is
+  // untouched (`isExistingTutorialPost` is already true there, and the 403
+  // above owns that case).
+  if (
+    !isExistingTutorialPost &&
+    typeof description === "string" &&
+    description.startsWith("[Tutorial] ")
+  ) {
+    return NextResponse.json(
+      { error: "Captions cannot start with \"[Tutorial] \" — that prefix is reserved for the onboarding demo." },
+      { status: 400 },
     );
   }
 
@@ -1686,6 +2563,15 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // request that replaces the video and resubmits in one shot is judged on what
   // it is actually asking for, not on what the row used to hold.
   const effectiveVideoId = videoId !== undefined ? videoId : post.videoId;
+  // What a boosted YouTube title follows (youtubeTargetFields): the caption this
+  // write leaves, else the filename of the video it leaves. The video is read
+  // only when a Swello YouTube entry needs it. Call it before a transaction opens.
+  const youtubeTitleSources = async (settings: typeof youtubeSettings) => ({
+    caption: description ?? post.description,
+    videoName: effectiveVideoId && Object.values(settings ?? {}).some(usesSwelloYouTubeDefaults)
+      ? (await prisma.video.findFirst({ where: { id: effectiveVideoId, userId: post.userId }, select: { filename: true } }))?.filename ?? null
+      : null,
+  });
 
   // ─── RESUBMIT: refuse unless the video genuinely changed ──────────────────
   //
@@ -1822,6 +2708,54 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     }
   }
 
+  // Cancelling from Editing is one server operation. An AVAILABLE pool job or
+  // named job that has not started is withdrawn in the same transaction as the
+  // post. CLAIMED/started work stays protected.
+  const cancelsPost = nextStatus === "CANCELLED" && nextStatus !== post.status;
+  const plannedEditRequests = post.plannedEditRequests ?? [];
+  const availableEditRequestIds = cancelsPost
+    ? plannedEditRequests
+        .filter(request => request.status === EDIT_REQUEST_STATUS.AVAILABLE)
+        .map(request => request.id)
+    : [];
+  const hasClaimedEditRequest = cancelsPost && plannedEditRequests.some(
+    request => request.status === EDIT_REQUEST_STATUS.CLAIMED,
+  );
+  const cancelsNamedEditorHold = cancelsPost && isOutAtEditor(post);
+  if (cancelsPost && (hasClaimedEditRequest || (cancelsNamedEditorHold && (post.editorState !== "NOT_STARTED" || Boolean(post.editedVideoId))))) {
+    return NextResponse.json({
+      error: "Your editor has already started on this post, so it cannot be cancelled here.",
+      code: "EDITOR_JOB_ACTIVE",
+    }, { status: 409 });
+  }
+
+  // Evaluated after AVAILABLE requests are cancelled in the transaction below.
+  // A concurrent claim/start makes the parent CAS lose and rolls that back.
+  const cancelWithoutEditorWhere: Prisma.ScheduledPostWhereInput = cancelsPost
+    ? {
+        ...NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+        ...(cancelsNamedEditorHold
+          ? {
+              creativePhase: post.creativePhase,
+              editorState: "NOT_STARTED",
+              editedVideoId: null,
+              editClaimDueAt: post.editClaimDueAt,
+              editDeliveryDueAt: post.editDeliveryDueAt,
+            }
+          : NOT_OUT_AT_EDITOR_WHERE),
+      }
+    : {};
+  const cancelNamedEditorPatch = cancelsNamedEditorHold
+    ? {
+        creativePhase: post.creativePhase === "EDITING" ? "FILMING" : post.creativePhase,
+        editorState: "NOT_STARTED",
+        editedByUserId: null,
+        editStartedAt: null,
+        editDoneAt: null,
+        ...finishDeadlinePatch(),
+      }
+    : {};
+
   // Buffer logic: a SCHEDULED post only needs ~30 sec for the queue to pick
   // it up (or 10 sec when Post Now is on). Approval was removed, so there's
   // no longer a 5-minute reviewer buffer.
@@ -1830,13 +2764,85 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // so a blank-draft slideout save with the Post Now toggle on always
   // clears the buffer (the slideout rounds to the next minute mark +15s
   // ahead which is only sometimes ≥ 30s in the future).
-  const minBufferMs = postNow ? 10 * 1000 : 30 * 1000;
-  const minBufferLabel = postNow ? "10 seconds" : "30 seconds";
-  if (newDate && newDate.getTime() - Date.now() < minBufferMs) {
+  //
+  // ⚠️ AND BOOSTED OVERRIDES BOTH (owner, 2026-08-31). `effectivePremiumRail`
+  // is the rail this post will be on AFTER this write, resolved ~550 lines
+  // above — so a request that FLIPS the rail to boosted is judged against the
+  // 3-hour floor, not against the rail the row is leaving. That is the
+  // toggle-flip case: a time picked 30 minutes out on the normal rail cannot
+  // be carried onto the boosted rail by a PATCH.
+  const lead = scheduleLeadTime({ boosted: effectivePremiumRail, postNow });
+  const minBufferMs = lead.ms;
+  // ⚠️ THE FLIP WITH NO NEW DATE IS THE ONE THAT GETS THROUGH OTHERWISE.
+  // A creator can PATCH `premiumRail: true` and send NO `scheduledAt` at all,
+  // leaving a time 30 minutes out sitting on the boosted rail — the exact
+  // "silently submit it" outcome the ruling names. So when, and ONLY when, this
+  // request is what MOVES the post onto the boosted rail, the row's existing
+  // time is judged too. A caption autosave on a post already near its time is
+  // untouched, because it neither carries a date nor flips the rail.
+  const railFlippingToBoosted =
+    nextPremiumRail === true && post.premiumRail !== true;
+  const judgedDate =
+    newDate ?? (railFlippingToBoosted ? post.scheduledAt : undefined);
+  if (judgedDate && judgedDate.getTime() - Date.now() < minBufferMs) {
+    const nowMs = Date.now();
     return NextResponse.json(
-      { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
+      {
+        error: leadTimeRefusal(lead, nowMs),
+        code: effectivePremiumRail ? "BOOSTED_MIN_LEAD_TIME" : undefined,
+        earliestAt: new Date(earliestScheduleMs(lead, nowMs)).toISOString(),
+      },
       { status: 400 }
     );
+  }
+
+  // ═══ ⛳ BOOSTED MAY NOT BE MOVED PAST THE TRIAL (owner, 2026-09-06) ═══════
+  //
+  // Verbatim: *"for boosted posting it should know if a person is scheudlign a
+  // post outside of their trial period and prevent them from doing that"*. The
+  // sibling half of the same gate in `POST /api/posts`; both spell the rule
+  // through `unpaidTrialOverAt` (lib/trial-gate.ts) so there is one authority.
+  //
+  // ⛳ IT REUSES `judgedDate`, WHICH IS WHY THE FLIP CASE IS COVERED FOR FREE.
+  // That variable exists ten lines up for exactly this hazard on the lead-time
+  // rule: a creator can PATCH `premiumRail: true` and send NO `scheduledAt`,
+  // moving an already-booked time onto the boosted rail. `judgedDate` is
+  // "the time this request puts on the boosted rail" — the new date if there is
+  // one, else the ROW's existing date when this request is what flips the rail
+  // — so both the reschedule and the bare flip are judged, and a caption
+  // autosave (no date, no flip) is not.
+  //
+  // ⛔ SCOPED TO BOOSTED, LIKE THE RULING. An ordinary post moved past the
+  // trial is not refused here; the worker pauses it at publish time instead
+  // (lib/posts/trial-hold.ts). Refusing every trial creator's planner move
+  // would be a much larger behaviour change than the owner asked for.
+  //
+  // ⛳ ABOVE EVERY WRITE AND EVERY CHARGE. The parent write, the rail stamp and
+  // the `PREMIUM_POST` promotion debit are all ~500+ lines below, so a refused
+  // creator is never billed first — the same ordering the promotion trial gate
+  // and the rail-mismatch refusal were placed for.
+  //
+  // The `await` is inside the `effectivePremiumRail && judgedDate` guard, so an
+  // ordinary PATCH adds no `User` read at all; on the boosted path
+  // `requestOwner()` is the memo the promotion gate already fills.
+  if (effectivePremiumRail && judgedDate) {
+    const scheduleOwner = await requestOwner();
+    if (
+      scheduleOwner &&
+      scheduleOwner.adminRole !== "ADMIN" &&
+      unpaidTrialOverAt(scheduleOwner, judgedDate)
+    ) {
+      return NextResponse.json(
+        {
+          error: boostedBeyondTrialReason(),
+          code: BOOSTED_BEYOND_TRIAL_CODE,
+          upgradeRequired: true,
+          // The instant, so the browser can say the date in the creator's zone.
+          trialEndsAt: scheduleOwner.trialEndsAt?.toISOString(),
+        },
+        { status: 403 },
+      );
+    }
   }
 
   // Rescheduling a failed post requires a new date
@@ -1877,6 +2883,17 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // an over-quota user cannot bypass the gate by creating a draft and then
   // PATCHing a videoId onto it.
   if (videoId && !post.videoId) {
+    // ⛳ THE ACCOUNTS GATE (owner, 2026-08-14) — see
+    // lib/posts/require-linked-account-campaign.ts. This is the draft→real
+    // transition, the OTHER moment a planner shell becomes a genuine post
+    // (POST /api/posts/draft covers the shell's own creation). Same gate as
+    // every other creation route, and it belongs here specifically because
+    // a videoless draft is exempt from it — attaching a video is where a
+    // row starts being able to publish, which is the thing this gate exists
+    // to stop for an unlinked creator.
+    const linkedAccountRefusal = await requireLinkedAccountCampaign(userId!);
+    if (linkedAccountRefusal) return linkedAccountRefusal;
+
     const planCheck = await canCreatePost(userId!);
     if (!planCheck.allowed) {
       return NextResponse.json(
@@ -1892,10 +2909,16 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // campaign — archived campaigns are excluded from the plan count, so
   // accepting posts there would let a downgraded user schedule outside
   // their limit. Matches the create-path gate in posts/route.ts.
+  // ⛳ THE FINAL CAMPAIGN'S FULFILMENT, resolved at most once, reused by the
+  // boosted-campaign refusal right below AND threaded into the promotion
+  // charge / destination re-resolutions further down this handler — so a
+  // creator can never be told "not boosted" here and then charged/handed off
+  // as if it were, or the reverse.
+  let finalCampaignFulfilment: string | null = null;
   if (nextCampaignId) {
     const campaign = await prisma.campaign.findFirst({
       where: { id: nextCampaignId, ...plannableCampaignWhere(userId!) },
-      select: { id: true, userId: true, brandId: true },
+      select: { id: true, userId: true, brandId: true, fulfilment: true },
     });
     // Dual-account F1: an `isCreatorEnabled` brand owner's session userId IS the
     // brand id, so this ownership match ALSO matches the org's ROOT program
@@ -1906,6 +2929,43 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     if (!campaign || !isCreatorScopedCampaign(campaign)) {
       return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
     }
+    finalCampaignFulfilment = campaign.fulfilment;
+  } else if (post.campaignId) {
+    // campaignId is NOT changing in this request — read the row's EXISTING
+    // campaign. Only needed when the premium check below actually runs (a
+    // fresh `nextPremiumRail === true`); a plain caption edit never reaches
+    // this branch's result.
+    if (nextPremiumRail === true) {
+      const existingCampaign = await prisma.campaign.findUnique({
+        where: { id: post.campaignId },
+        select: { fulfilment: true },
+      });
+      finalCampaignFulfilment = existingCampaign?.fulfilment ?? null;
+    }
+  }
+
+  // ⛳ THE BOOSTED-CAMPAIGN GATE (owner, 2026-08-12, verbatim): "premium posts
+  // are boosted posts from boosted campaigns enabled, if it's a normal
+  // campaign it shouldnt allow the premium boosted posting only the api
+  // posting". EXPLICIT REFUSAL — this fires only when THIS PATCH is turning
+  // the rail ON (or re-affirming it while the window is still open;
+  // `nextPremiumRail` is `undefined` once `railLocked`, so an already-
+  // resolved row can never be "refused" by a caption edit that never touched
+  // the toggle). No final campaign at all ⇒ nothing backs a boost either.
+  if (
+    nextPremiumRail === true &&
+    finalCampaignFulfilment !== CAMPAIGN_FULFILMENT.BOOSTED
+  ) {
+    return NextResponse.json(
+      {
+        // 2026-10-21: only a stale client can still send premiumRail: true,
+        // and "boost this UGC deal" is no longer something anyone can do.
+        error:
+          "Boosted posting has ended",
+        code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
+      },
+      { status: 400 },
+    );
   }
 
   // ─── Auto Feedback re-hold gate (Codex F2) ───────────────────────────────
@@ -1963,6 +3023,107 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     post.status === "SCHEDULED" &&
     post.publishJobId == null &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) === 0;
+
+  // ═══ HYPER CREDITS — THE PROMOTION CHARGE (owner spec Q1/Q3/Q6) ═══════════
+  //
+  // The `canCreatePost` gate further up has enforced the OLD daily quota on
+  // draft→real promotion since long before credits existed. This is the same
+  // event seen by the NEW metering system, and it has to live in this handler
+  // for the same reason: a videoless shell becoming a publishable post is a row
+  // UPDATE, so it reaches no row-CREATION hook and the create-time charge in
+  // `lib/scheduling/hooks.ts` structurally cannot see it. See `PROMOTION_SEAM`
+  // there. `app/api/posts/draft/route.ts:113-117` claimed the old quota was
+  // "enforced via PATCH /api/posts/[id]" and no such call ever existed, so this
+  // transition was free under BOTH regimes.
+  //
+  // ─── PLACEMENT: STILL BEFORE EVERY WRITE ────────────────────────────────
+  // Nothing in this handler has been persisted at this point — the parent write
+  // is ~800 lines below. A refusal therefore answers 402 having changed NOTHING,
+  // so the row stays exactly as unpublishable as it already was and cannot be
+  // picked up by `recoverOverdueScheduledPosts` and published for free. Placing
+  // the charge next to the `publishJobId` mint at the bottom of the handler
+  // would leave a refused post already carrying its new video and targets,
+  // which that sweep WOULD eventually re-enqueue.
+  //
+  // It sits here rather than beside the quota gate purely to REUSE
+  // `isDraftFinalize` (computed directly above): "first targets on a draft" is
+  // already this route's tested name for one of the two promotion shapes, and
+  // its `postTarget.count` is already paid for.
+  //
+  // ─── THE PREDICATE: A TRANSITION, NOT A STATE ───────────────────────────
+  // Deliberately narrow. It fires on the two shapes that actually promote a row
+  // and on nothing else, so ordinary edits — caption autosave, reorder,
+  // reschedule, retarget — never touch the credit path:
+  //
+  // ⛔ "APPROVE/RELEASE" USED TO BE ON THAT LIST, AND IT WAS THE BUG (2026-08-12).
+  // A premium post held for approval is not charged at creation (it has no rail
+  // yet), so "release never touches the credit path" meant the partner delivered
+  // it for nothing, permanently. The release-from-hold block further down now
+  // takes the charge inside its own locked transaction. This predicate stays
+  // exactly as narrow as it was, because a release is not a PROMOTION — it is a
+  // second, independent moment at which a rail is chosen.
+  //
+  //   isDraftFinalize  a SCHEDULED, never-enqueued row receiving its FIRST
+  //                    targets. Covers `EDIT_REQUEST_DELIVERY`, which lands
+  //                    WITH a video and no targets and whose 1 POST credit
+  //                    lib/scheduling/types.ts:64-75 says falls due at exactly
+  //                    this moment (the 4 EDIT credits were taken at submission).
+  //   gainsVideo       a `CREATOR_DRAFT` shell (null videoId) receiving one, on
+  //                    a row that already has targets. Same condition as the
+  //                    quota gate above, so the extra count runs only on that
+  //                    path.
+  //
+  // `publishJobId == null` on both makes this fire at most once in a post's
+  // life. Correctness does not rest on the predicate being tight, only on it
+  // being a superset of the real transition: the debit is keyed on
+  // `scheduledPostChargeKey(post.id)`, so a post that already paid at creation
+  // replays as an ack and is never charged twice.
+  //
+  // Tutorial posts are excluded for the same reason the quota gate excludes
+  // them — demo rows must never become real posts.
+  // ═══ ⛔ OWNERSHIP IS VALIDATED **BEFORE** THE CHARGE, NOT 750 LINES AFTER IT ═
+  //
+  // `postToAccountIds` is `z.array(z.string()).min(1).optional()` — no `max()`,
+  // no ownership constraint — and the promotion charge below prices from its
+  // LENGTH. While this check lived down at the retarget block, a PATCH carrying
+  // `premiumRail: true` and N bogus or unowned account ids:
+  //
+  //   1. priced the premium post at N × 0.5 credits;
+  //   2. committed that debit (the promotion charge opens its OWN transaction —
+  //      there is no `tx` to ride at this point in the handler);
+  //   3. THEN reached this validation and answered 400.
+  //
+  // Nothing refunded it: `refundUnplaceableScheduledPost` fires on the enqueue
+  // seam, which this path never reaches. The attacker-controlled version is the
+  // loud one, but the SAME shape strands a real creator's credits on any
+  // legitimate 400 here (an account revoked in another tab), which is why the
+  // fix is to move the validation rather than to bound the array.
+  //
+  // Hoisted whole, and its result is threaded down to the retarget block rather
+  // than re-read, so the ids that were PRICED are byte-for-byte the ids that get
+  // WRITTEN. A pure read with no side effects, so moving it earlier changes
+  // nothing else: an unowned id now 400s before any credit table is touched.
+  const ownedAccountsForRetarget = postToAccountIds
+    ? await prisma.connectedAccount.findMany({
+        where: { id: { in: postToAccountIds }, userId: userId! },
+        select: { id: true, platform: true, username: true },
+      })
+    : null;
+  if (
+    ownedAccountsForRetarget &&
+    ownedAccountsForRetarget.length !== postToAccountIds!.length
+  ) {
+    return NextResponse.json({ error: "One or more accounts not found" }, { status: 400 });
+  }
+
+  // ⛳ HOISTED ABOVE THE PROMOTION CHARGE (2026-08-13). This gate used to sit
+  // ~200 lines BELOW the charge, so the charge could not know whether the post
+  // it was billing was about to be parked at PENDING_APPROVAL. See the
+  // `willPublish` argument on `promotionDestination` / `promotionIntent` below,
+  // and `isChargeableScheduleIntent`s docblock (lib/scheduling/hooks.ts ~318),
+  // which names the two harms that ordering caused. It is a PURE READ (one
+  // `campaign.findUnique`) whose every input is resolved above this point, so
+  // moving it earlier changes nothing but what the charge can see.
   // ─── CREATOR FLAG RAISE — the fourth hold trigger ─────────────────────────
   //
   // Owner bug 2026-07-30: #1198 shipped the creator "Require approval before
@@ -2107,6 +3268,425 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       forcedCreatorHold = !brandOwnsGate;
     }
   }
+
+  const gainsVideo = videoId != null && post.videoId == null;
+  // ⛳ THE PROMOTION CHARGE'S PER-PLATFORM UNIT COUNT (2026-08-12). Only
+  // evaluated when `gainsVideo` is true — same laziness as before, just with
+  // the count captured instead of discarded, so `promotesToPublishable` and
+  // the debit below read the SAME query result rather than two.
+  const gainsVideoTargetCount = gainsVideo
+    ? await prisma.postTarget.count({ where: { scheduledPostId: id } })
+    : 0;
+  const promotesToPublishable =
+    !isExistingTutorialPost &&
+    post.publishJobId == null &&
+    effectiveVideoId != null &&
+    (isDraftFinalize || (gainsVideo && gainsVideoTargetCount > 0));
+
+  // ═══ ⛳ A LAPSED TRIAL MAY NOT PROMOTE. FILED 2026-08-31, CLOSED HERE. ═════
+  //
+  // The last trial leak. Every OTHER door a row can become publishable through
+  // already asks: `POST /api/posts` and the `videoId && !post.videoId` branch
+  // ~400 lines above both call `canCreatePost`; `POST /api/posts/batch-plan`
+  // was gated the same day. But a BATCH-PLANNED row arrives WITH its video, so
+  // that branch never fires for it — and this seam, which writes the targets,
+  // charges the credits and enqueues the publish, asked NOTHING. "Plan the rows
+  // during the trial, publish them forever after it lapses" was the hole.
+  //
+  // ⛔ IT SITS HERE, ABOVE THE RAIL STAMP AND FAR ABOVE THE DEBIT. Everything
+  // below this line is a side effect: the premium-rail stamp, the
+  // `PREMIUM_POST` charge, the enqueue. A refused creator must never be charged
+  // first — the same ordering the rail-mismatch refusal directly below was
+  // placed for.
+  //
+  // ⛔ WHY `needsTrialDecision`, NOT `canCreatePost`. Same predicate, same
+  // single authority (lib/trial-gate.ts), so no second trial rule is spelled
+  // here. What is deliberately NOT reused is `canCreatePost`'s BOOLEAN, which
+  // folds the trial rule together with the FREE DAY CAP: a paying creator who
+  // has merely hit today's quota gets that cap's own answer from the gate ~400
+  // lines above, and must not be told to pick a plan by this one.
+  //
+  // A LIVE trial promotes and publishes freely — that is the whole trial.
+  const promotionOwner = promotesToPublishable ? await requestOwner() : null;
+  if (
+    promotionOwner &&
+    promotionOwner.adminRole !== "ADMIN" &&
+    needsTrialDecision(promotionOwner)
+  ) {
+    return NextResponse.json(
+      { error: trialEndedReason(), upgradeRequired: true },
+      { status: 403 },
+    );
+  }
+
+  // The platform count this promotion is priced at. There are exactly TWO
+  // admissible sources, and `premiumPostUnitCount` (lib/scheduling/hooks.ts
+  // ~564) names both: the caller's OWN validated set, or a count read INSIDE
+  // the charge's transaction. This picks between them and never invents a
+  // third.
+  //
+  // ⛳ THE OWNERSHIP-VALIDATED SET, NEVER THE RAW REQUEST. `ownedAccountsForRetarget`
+  // is the result of the `userId`-scoped `findMany` above, so its length counts
+  // only accounts this creator actually owns — and it is the SAME list the
+  // `PostTarget` rows are built from further down. Pricing from
+  // `postToAccountIds.length` (the raw, unbounded, unowned-tolerant request
+  // array) is what made the debit attacker-controlled. The length is exact by
+  // then: the check directly above 400s unless every requested id resolved.
+  //
+  // ⛔ AND IT IS THE SET THIS REQUEST IS ABOUT TO **WRITE**, NOT THE ONE IT IS
+  // ABOUT TO THROW AWAY (2026-08-14 — MONEY, AND NO RACE IS NEEDED TO SEE IT).
+  // This used to read `gainsVideoTargetCount` — an UNFENCED `postTarget.count`
+  // of the row's OLD targets — whenever `isDraftFinalize` was false. But
+  // `isDraftFinalize` requires ZERO existing targets, so the ordinary composer
+  // PATCH that carries BOTH a `videoId` (→ `gainsVideo`) and `postToAccountIds`
+  // took that branch and priced the targets the retarget block ~1,000 lines
+  // below was about to DELETE. A one-target shell finalized onto four platforms
+  // billed 0.5 credits and handed four platforms to the partner: 1.5 credits
+  // short, ~$0.60 of partner cost unbilled, every time.
+  //
+  // Passing that stale number as `intent.targetCount` also defeated the fence on
+  // purpose — an explicit count short-circuits the in-transaction read that
+  // exists so the price and the delivery cannot disagree. So when this request
+  // writes no target set of its own it now passes NOTHING and lets the seam read
+  // the count under the row lock (see the transaction on the charge below).
+  // Billable Boosted targets (every platform, Snapchat included), the same count POST /api/posts charges.
+  const promotionTargetCount = ownedAccountsForRetarget ? billableBoostedTargetCount(ownedAccountsForRetarget.map((a) => a.platform)) : undefined;
+
+  // ⛳ THE RAIL AT FINALIZE — THE SAME ONE DERIVATION `POST /api/posts` USES.
+  //
+  // ═══ THIS BRANCH FORCED `true` FROM 2026-08-15 TO 2026-08-30 ══════════════
+  // It read "A missing or leftover-false request field must not win — routing
+  // already follows the campaign", which was correct while a boosted deal had
+  // exactly one rail. SUPERSEDED by the owner on 2026-08-29: *"for boosted
+  // camapigns they should be able to post normally with api or boosted, with
+  // boosted posting being defualt on toggle"*.
+  //
+  // ⚠️ AND IT IS THE PATH MOST POSTS TAKE. `PLANNER_OPTIMISTIC_DRAFTS` defaults
+  // ON, so both compose surfaces FINALIZE a pre-created draft with a PATCH.
+  // Forcing `true` here made the new per-post toggle a control that changed
+  // nothing and charged anyway — the exact "wired into only one of the two
+  // verbs" trap this route's `premiumRail` docblock already warns about.
+  //
+  // `stampPremiumRail` is that docblock's own answer: `boosted && (requested ??
+  // true)`. An ABSENT field still means "follow the campaign" (so a caption
+  // autosave, a drag-reschedule, and every caller not taught the toggle keep
+  // today's behaviour exactly); only an EXPLICIT `false` leaves the rail.
+  // Un-boosting an ALREADY-STAMPED row stays the 409 above.
+  if (promotesToPublishable && !railLocked) {
+    const campaignIdForStamp =
+      nextCampaignId !== undefined ? nextCampaignId : post.campaignId;
+    const campaignBoostedForStamp =
+      finalCampaignFulfilment != null
+        ? finalCampaignFulfilment === CAMPAIGN_FULFILMENT.BOOSTED
+        : await loadCampaignBoosted(campaignIdForStamp);
+    if (campaignBoostedForStamp) {
+      const stamped = stampPremiumRail(
+        campaignBoostedForStamp,
+        requestedPremiumRail,
+      );
+      nextPremiumRail = stamped;
+      effectivePremiumRail = stamped;
+    }
+  }
+
+  // ═══ ⛳ SWELLO'S POSTING WINDOW AND SPACING (incident 2026-10-04) ═════════
+  // A boosted post Swello would refuse or question (`outside_posting_window`,
+  // `posts_too_close`) is refused here, with the next allowed slot. Judged
+  // against the FINAL rail (after the campaign re-stamp directly above) when
+  // this request sets the time, puts the post on the boosted rail, or changes
+  // the accounts, and never on a cancel. The 3-hour lead rule still applies;
+  // the unfreeze-after-slot ruling is untouched (it only lifts the freeze).
+  // Checked here, before any write or charge, for a fast answer, then again
+  // under BOOSTED_SLOT_LOCK inside every write transaction that sets the time
+  // or the targets.
+  const boostedSlot =
+    effectivePremiumRail &&
+    !cancelsPost &&
+    !["PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED", "CANCELLED", "REJECTED"].includes(post.status) &&
+    (newDate !== undefined || post.premiumRail !== true || postToAccountIds !== undefined)
+      ? {
+          connectedAccountIds:
+            postToAccountIds ??
+            (await prisma.postTarget.findMany({ where: { scheduledPostId: id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId),
+          scheduledAt: newDate ?? post.scheduledAt,
+          excludePostId: id,
+          limits: await getBoostedLimits(),
+        }
+      : null;
+  // ⛳ A TOO-SOON BOOSTED RELEASE FROM HOLD, judged before any write. Dropping
+  // the hold on a held post whose slot has passed re-times it to now + 5 min
+  // (the release block far below); a slot under 3 hours away keeps its time.
+  // On the boosted rail both are inside the lead Swello needs, so the post was
+  // released into a certain FAIL (B1, owner 2026-10-16: "I already approved it
+  // but it went back into this state"). The release is refused HERE, with the
+  // next slot that clears every rule, and nothing (hold, flag, campaign,
+  // charge) is written. Same predicate as `releaseFromHold` below, read from
+  // inputs that are final at this line.
+  // ⛳ A HELD BOOSTED POST NEEDS 4 HOURS (lead-time.ts heldBoostedLeadRefusal),
+  // judged here because `reHoldForApproval` is final at this line and nothing
+  // is written, sent or charged yet. Judged: the new time of a post that stays
+  // or becomes held, and the existing time of one this request newly holds
+  // (draft finalize, toggle ON, re-queue, campaign move) or flips to Boosted.
+  // A caption edit on a post already held is not judged.
+  const releasesHold =
+    (nextCampaignId !== undefined && nextCampaignId !== post.campaignId) ||
+    (post.creatorRequireApproval === true && nextCreatorRequireApproval === false);
+  const heldAfterWrite = reHoldForApproval || (post.status === "PENDING_APPROVAL" && !releasesHold);
+  const heldJudgedAt =
+    newDate ??
+    ((reHoldForApproval && post.status !== "PENDING_APPROVAL") || railFlippingToBoosted ? post.scheduledAt : undefined);
+  const heldTooSoon =
+    effectivePremiumRail && heldAfterWrite && heldJudgedAt
+      ? heldBoostedLeadRefusal(heldJudgedAt.getTime(), Date.now())
+      : null;
+  if (heldTooSoon) return NextResponse.json(heldTooSoon, { status: 400 });
+  const releaseAt = newDate ?? post.scheduledAt;
+  const releasesBoostedPastDue =
+    effectivePremiumRail &&
+    post.status === "PENDING_APPROVAL" &&
+    !reHoldForApproval &&
+    ((nextCampaignId !== undefined && nextCampaignId !== post.campaignId) ||
+      (post.creatorRequireApproval === true && nextCreatorRequireApproval === false)) &&
+    !isPostingPaused() &&
+    Boolean(videoId ?? post.videoId) &&
+    releaseAt.getTime() - Date.now() < BOOSTED_PIPELINE_MIN_LEAD_MS;
+  if (releasesBoostedPastDue) {
+    const nowMs = Date.now();
+    const lead = scheduleLeadTime({ boosted: true });
+    const earliest = new Date(earliestScheduleMs(lead, nowMs));
+    const next = await checkBoostedSlot({
+      connectedAccountIds:
+        postToAccountIds ??
+        (await prisma.postTarget.findMany({ where: { scheduledPostId: id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId),
+      scheduledAt: earliest,
+      excludePostId: id,
+      limits: boostedSlot?.limits ?? (await getBoostedLimits()),
+    });
+    return NextResponse.json(
+      {
+        error: releaseAt.getTime() <= nowMs
+          ? `This boosted post's time has passed, so releasing it would send it now. ${leadTimeRefusal(lead, nowMs)} Pick a new time, then release it.`
+          : `This boosted post is due in under 3 hours, so releasing it now would miss the posting partner. ${leadTimeRefusal(lead, nowMs)} Pick a new time, then release it.`,
+        code: "BOOSTED_MIN_LEAD_TIME",
+        earliestAt: earliest.toISOString(),
+        nextAllowedAt: next?.nextAllowedAt ?? earliest.toISOString(),
+      },
+      { status: 400 },
+    );
+  }
+  if (boostedSlot) {
+    const problem = await checkBoostedSlot(boostedSlot);
+    if (problem) {
+      const refusal = new BoostedSlotRefusal(problem);
+      return NextResponse.json(refusal.body(), { status: refusal.status });
+    }
+  }
+
+  // ⛳ THE TARGETS MUST BE ON THE STAMPED RAIL — see
+  // lib/connected-account/rail-mismatch.ts for why, and the twin guard in
+  // POST /api/posts. `ownedAccountsForRetarget` is resolved by OWNERSHIP ONLY.
+  //
+  // ⚠️ IT SITS HERE, NOT BESIDE THAT QUERY, FOR TWO REASONS: the rail is not
+  // final until the stamp block directly above has run, and the promotion
+  // charge is directly below — the refusal must land BEFORE any credit is
+  // debited, the same ordering the ownership check itself was hoisted for.
+  if (ownedAccountsForRetarget) {
+    const onRailIds = new Set(
+      (
+        await prisma.connectedAccount.findMany({
+          where: {
+            id: { in: postToAccountIds! },
+            userId: userId!,
+            ...sameRailWhere(!effectivePremiumRail),
+          },
+          select: { id: true },
+        })
+      ).map((a) => a.id),
+    );
+    if (onRailIds.size !== ownedAccountsForRetarget.length) {
+      // MIXED refuses whole — silently dropping the off-rail half would
+      // publish to fewer places than the creator chose.
+      return NextResponse.json(
+        railMismatchRefusal(
+          effectivePremiumRail,
+          ownedAccountsForRetarget.filter((a) => !onRailIds.has(a.id)),
+        ),
+        { status: 400 },
+      );
+    }
+  }
+
+  // ⛳ ONE RESOLUTION FOR THE PROMOTION: THE RAIL *AND* ITS PRICE.
+  //
+  // The promotion charge used to re-derive premium-ness inside the seam, from
+  // its own plan read and its own `campaignBoosted` read, while
+  // `resolvePublishDestination` — the function that decides where the post
+  // actually goes — derived it separately further down the same handler. This
+  // resolves it ONCE and hands the verdict to the charge, so a campaign
+  // un-boosted mid-request can no longer route one way and bill the other.
+  //
+  // Resolved only when something is actually being promoted: an ordinary
+  // caption edit must not pay for a `campaign` lookup.
+  const promotionDestination = promotesToPublishable
+    ? await resolvePublishDestination({
+        origin: "CREATOR_DRAFT",
+        userId: post.userId,
+        hasVideo: true,
+        // ⛳ NOT A HARDCODED `true` ANY MORE — see `promotionIntent.willPublish`
+        // below. The destination and the charge must answer "is a rail being
+        // chosen for this post RIGHT NOW" with the SAME value, or a held post
+        // routes one way and bills the other.
+        willPublish: !reHoldForApproval,
+        premiumRail: effectivePremiumRail,
+        campaignId:
+          nextCampaignId !== undefined ? nextCampaignId : post.campaignId,
+        plan: await requestEffectivePlan(),
+      })
+    : "PUBLISH_QUEUE";
+
+  if (promotesToPublishable) {
+    try {
+      // ⛳ HOISTED OUT OF THE CALL so the compensation can be posted against the
+      // IDENTICAL intent the charge was posted against.
+      // `refundUnplaceableScheduledPost` mirrors the charge's gates (rail,
+      // shape, plan), and re-typing them from a second read could decline to
+      // refund a debit that DID commit — the third split
+      // `resolvePublishDestination`'s docblock enumerates. Annotated rather than
+      // inferred: out of argument position the literal loses its contextual
+      // type and `origin: string` no longer satisfies `ScheduleOrigin`.
+      const promotionIntent: ScheduleIntent = {
+        // Names the SEAM (a draft-shaped row being finalized), not the row's
+        // birth origin — which this handler does not know and does not need
+        // to. Origin is deliberately NOT consulted by the publish seam's
+        // charge decision; it reaches only the ledger memo and the 402 below.
+        origin: "CREATOR_DRAFT",
+        // The ROW OWNER, not the acting session user. They are the same here
+        // (the `findFirst` at the top matches on `userId`), but the credit
+        // belongs to whoever owns the post.
+        userId: post.userId,
+        // ⛳ THE FINAL campaign — `nextCampaignId` when THIS request is also
+        // reassigning it, else the row's own. Using `post.campaignId`
+        // unconditionally here (the pre-2026-08-12 shape) would charge/route
+        // a simultaneous campaign move against the OLD campaign's boost
+        // status instead of the one the post is actually about to belong to.
+        campaignId:
+          nextCampaignId !== undefined ? nextCampaignId : post.campaignId,
+        hasVideo: true,
+        hasTargets: true,
+        // ⛳ PER-PLATFORM PRICING (2026-08-12) — see `promotionTargetCount`
+        // above. Without this the promotion charge would default to 1
+        // credit regardless of how many platforms the row actually targets.
+        // `undefined` when this request writes no target set of its own, which
+        // routes the count to the fenced in-transaction read instead.
+        targetCount: promotionTargetCount,
+        // ⛳ THE HOLD, AND IT IS WHY THIS CHARGE IS NOT ALWAYS TAKEN HERE
+        // (2026-08-13). This was a hardcoded `true` while `reHoldForApproval`
+        // was still ~200 lines BELOW it, so an approval-gated premium finalize
+        // was DEBITED, landed PENDING_APPROVAL with no rail, and had its
+        // settlement suppressed by `legitimatelyDeferred` — then lost the money
+        // either way the hold resolved:
+        //   · the brand REJECTS → the reject branch writes only
+        //     `{ status: "REJECTED" }`; no refund path exists for a scheduled
+        //     post outside `refundUnplaceableScheduledPost`. Paid for nothing.
+        //   · the brand APPROVES after the campaign is un-boosted or the plan
+        //     lapses → the destination resolves `PUBLISH_QUEUE`, and
+        //     `recordScheduledPostPublishable` returns at its FIRST line
+        //     without charging AND without refunding. Paid premium, got free.
+        // `isChargeableScheduleIntent`s docblock (lib/scheduling/hooks.ts ~318)
+        // names both of those as the reason `willPublish` exists at all, and
+        // `POST /api/posts` has always passed `willPublish: !needsApproval`
+        // (app/api/posts/route.ts:686) — the identical business event was free
+        // there and billed here. A held post has no destination yet; it pays at
+        // `handleApprovalDecision` (lib/messaging/index.ts ~726), which resolves
+        // the rail from what is true THEN and charges NET under `FOR UPDATE`.
+        willPublish: !reHoldForApproval,
+        // ⛳ THE RAIL, AND IT IS WHAT MAKES THIS CHARGE NON-ZERO AT ALL.
+        //
+        // Until this line the intent omitted `premiumRail`, so
+        // `isPremiumRailIntent` was false for every promotion and this whole
+        // block charged NOTHING — correct while no UI could opt in, and a
+        // free partner rail the moment one could. `effectivePremiumRail` is
+        // the post-write value (this request's flag when the window is still
+        // open, else the row's), so the request that OPTS IN is the request
+        // that pays.
+        //
+        // The eligibility and Sheet-availability halves are NOT re-derived
+        // here — `recordScheduledPostPublishable` resolves the effective plan
+        // itself and routes through `resolvePublishRouting`, the same
+        // predicate the DESTINATION uses. A downgraded opt-in therefore
+        // costs nothing here AND lands on the publish queue there, which is
+        // the invariant that stops a creator paying for a rail they did not
+        // get.
+        premiumRail: effectivePremiumRail,
+        // ⛳ THE ONE DECISION. Supplying it stops this charge and the two
+        // `resolvePublishDestination` calls further down this same handler
+        // from each reading the plan independently — see
+        // `requestEffectivePlan` at the top of `patchHandler`.
+        plan: await requestEffectivePlan(),
+      };
+      // ⛳ THE CHARGE RIDES A TRANSACTION, UNDER THE ROW LOCK (2026-08-14).
+      //
+      // Without a `tx` and without a `targetCount`, `premiumPostUnitCount`
+      // fails CLOSED — it refuses to price a premium post from a count it
+      // cannot fence to the delivery. That is the contract, and this is the
+      // side of it this call site owes: the count is read inside the same
+      // transaction the debit commits in, holding the SAME `FOR UPDATE` lock
+      // the retarget block takes, so a concurrent retarget lands entirely
+      // before the price or entirely after it.
+      //
+      // ⚠️ THE `tx` GOES ON THE CHARGE'S COPY ONLY. `promotionIntent` stays
+      // transaction-free because `refundIfUnplaced` below is posted against it
+      // AFTER this transaction has committed — a dead handle there would break
+      // the compensation. Nothing else about the intent differs, so the refund
+      // still mirrors the charge's gates exactly (rail, shape, plan).
+      const { charged } = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+        const owner = await tx.scheduledPost.findUnique({ where: { id }, select: { publishTransport: true } });
+        if (!owner || owner.publishTransport !== null) throw new PostTransportOwnedError();
+        // New explicit consent is validated and saved by the later atomic
+        // target transaction; its debit belongs to Swello authorization.
+        const requestedDefaults = Object.values(tiktokSettings ?? {}).some(usesSwelloTikTokDefaults) || Object.values(youtubeSettings ?? {}).some(usesSwelloYouTubeDefaults) || Object.values(instagramSettings ?? {}).some(usesSwelloInstagram);
+        const existingDefaults = await tx.postTarget.findMany({ where: { scheduledPostId: id, ...explicitSwelloIntentWhere }, select: { connectedAccountId: true } });
+        const retainedDefaults = existingDefaults.some(target => (!postToAccountIds || postToAccountIds.includes(target.connectedAccountId)) && !tiktokSettings?.[target.connectedAccountId] && !youtubeSettings?.[target.connectedAccountId] && !instagramSettings?.[target.connectedAccountId]);
+        if (effectivePremiumRail || requestedDefaults || retainedDefaults) return { charged: false };
+        return recordScheduledPostPublishable(
+          { ...promotionIntent, tx },
+          id,
+          // ⛳ THE RESOLVED RAIL — see `promotionDestination` above. The seam no
+          // longer decides this for itself.
+          promotionDestination,
+        );
+      });
+      // ⛳ ARM THE COMPENSATION — see `PromotionChargeReceipt` at the top of
+      // this file. From here to the handoff marker ~1,900 lines below, ANY
+      // non-2xx exit (or throw) hands the credits back, and only if the row
+      // reached no rail. `charged` is what keeps this honest: an "already paid"
+      // no-op must never arm it, or a failure here would refund a debit an
+      // EARLIER, still-live delivery is carrying.
+      if (charged) {
+        receipt.refundIfUnplaced = () =>
+          refundUnplaceableScheduledPost(promotionIntent, id, promotionDestination);
+      }
+    } catch (err) {
+      // Owner spec Q6: block, and hand the UI every number the buy-top-ups
+      // upsell needs as typed fields. Same shape as POST /api/posts.
+      if (isScheduleCreditsRefusedError(err)) {
+        return NextResponse.json(
+          {
+            error: err.message,
+            reason: err.reason,
+            requiredCredits: err.requiredCredits,
+            balanceCredits: err.balanceCredits,
+            shortfallCredits: err.shortfallCredits,
+            buyCreditsUrl: "/pricing",
+          },
+          { status: 402 },
+        );
+      }
+      throw err;
+    }
+  }
+
   // Bugbot (MEDIUM — "Campaign move leaves held posts stuck"): the SYMMETRIC
   // case of the re-hold gate. A creator can MOVE an already-HELD post
   // (PENDING_APPROVAL) onto a campaign that NO LONGER needs approval — an own
@@ -2184,7 +3764,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       return NextResponse.json(
         {
           error:
-            "This post is awaiting brand approval — only the brand can release it.",
+            "This post is awaiting brand approval: only the brand can release it.",
         },
         { status: 403 },
       );
@@ -2350,6 +3930,37 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     ...(nextCreatorRequireApproval !== undefined
       ? { creatorRequireApproval: nextCreatorRequireApproval }
       : {}),
+    // ⛳ PERSIST THE RAIL. The four paths that later mint a publish job for this
+    // row (brand approval, release-from-hold, reschedule, managed dispatch) all
+    // re-resolve the destination FROM THE ROW and have no intent to read the
+    // choice from — without the column an opted-in post would silently return
+    // to the free API rail after the creator had already paid for the partner
+    // one. Same reasoning as `buildCreateData` in POST /api/posts.
+    //
+    // `nextPremiumRail` is already `undefined` on a locked row and on a request
+    // that did not mention the flag, so an omitted field leaves the column
+    // exactly as it was rather than clearing an opt-in.
+    //
+    // ═══ ⛔ TURNING IT **ON** REQUIRES THIS REQUEST TO HAVE PAID FOR IT ══════
+    // `railLocked` closes the window at the first `publishJobId` / `publishHandoff`,
+    // which covers every row the pipeline actually leaves behind. It does NOT
+    // cover a row that is SCHEDULED, has a video AND targets, and has no job —
+    // there, `promotesToPublishable` is false (neither `isDraftFinalize`, which
+    // needs zero targets, nor `gainsVideo`, which needs a null video), so a bare
+    // `{ premiumRail: true }` PATCH would flip the column with NO charge, and the
+    // next reschedule would re-resolve the destination from the row and hand the
+    // post to the partner for free.
+    //
+    // So the rule is the invariant restated as a write condition: the flag may
+    // only become `true` on a request that ALSO ran the promotion charge for it.
+    // Both compose surfaces already satisfy it — they set the flag on the same
+    // PATCH that finalizes the draft — so this costs the product nothing.
+    // Turning it OFF stays unconditional: un-opting-in owes nobody anything, and
+    // refunds nothing (see `alreadyChargedForPost` in lib/scheduling/hooks.ts).
+    ...(nextPremiumRail !== undefined &&
+    (nextPremiumRail === false || promotesToPublishable)
+      ? { premiumRail: nextPremiumRail }
+      : {}),
     // ─── The forced hold's EXIT column — deliberately AFTER the client's ────
     //
     // A forced hold (resubmit, or a video swap that superseded an approval)
@@ -2449,6 +4060,16 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // `effectiveScheduledAt` is the time actually written + used for the publish-job
   // re-enqueue: the SNAPPED grid slot for a managed row, else the raw client time.
   let updated: ScheduledPost;
+  let tikTokSettingsApplied = false;
+  let scheduleWarning: string | undefined;
+  // ⛳ WHAT ACTUALLY MOVED, FOR THE UI. Owner: *"make it obvious in the UI,
+  // refund or charge more"*. Silent money movement is the thing he is objecting
+  // to, so the response carries the real figures rather than leaving the client
+  // to re-derive them from a target count it would have to guess the price of.
+  // Declared at handler scope because the money moves inside the retarget
+  // transaction and is reported at the response, ~1,900 lines apart.
+  let creditsAdjustment: PremiumPostReconciliation | undefined;
+  let editingCreditsRefunded = 0;
   let effectiveScheduledAt: Date | undefined = newDate;
   // The accounts-retarget path (postToAccountIds present) folds its parent write
   // INTO the FOR UPDATE transaction below (so the row lock covers the parent
@@ -2481,11 +4102,50 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // without an event. Not reachable from any current UI, but the API
     // accepts the combination.
     let cas: { count: number };
-    if (footageAction === "REQUEST_REVISION") {
+    if (cancelsPost) {
+      try {
+        cas = await prisma.$transaction(async tx => {
+          if (availableEditRequestIds.length > 0) {
+            const requests = await tx.editRequest.updateMany({
+              where: {
+                id: { in: availableEditRequestIds },
+                scheduledPostId: id,
+                creatorUserId: userId!,
+                status: EDIT_REQUEST_STATUS.AVAILABLE,
+                editorUserId: null,
+              },
+              data: {
+                status: EDIT_REQUEST_STATUS.CANCELLED,
+                cancelledAt: new Date(),
+                cancelReason: EDIT_REQUEST_CANCEL_REASON.CREATOR,
+                deliveryDeadlineAt: null,
+              },
+            });
+            if (requests.count !== availableEditRequestIds.length) throw new ConcurrentPublishConflictError();
+          }
+          const result = await tx.scheduledPost.updateMany({
+            where: { id, status: post.status, publishJobId: post.publishJobId, ...handOffJobWhere, ...cancelWithoutEditorWhere, publishTransport: null },
+            data: { ...casData, ...cancelNamedEditorPatch },
+          });
+          // Throwing is what rolls the request withdrawal above back.
+          if (result.count !== 1) throw new ConcurrentPublishConflictError();
+          return result;
+        });
+      } catch (err) {
+        if (err instanceof ConcurrentPublishConflictError) {
+          return NextResponse.json({
+            error: "This post changed or an editor picked it up just now. Refresh and try again.",
+            code: "EDITOR_JOB_ACTIVE",
+          }, { status: 409 });
+        }
+        throw err;
+      }
+    } else if (footageAction === "REQUEST_REVISION") {
       try {
         cas = await prisma.$transaction(async (tx) => {
+          if (boostedSlot) await assertBoostedSlotInTx(tx, boostedSlot);
           const res = await tx.scheduledPost.updateMany({
-            where: { id, status: post.status, publishJobId: post.publishJobId },
+            where: { id, status: post.status, publishJobId: post.publishJobId, publishTransport: null },
             data: casData,
           });
           if (res.count === 1) {
@@ -2531,16 +4191,80 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         }
         throw err;
       }
+    } else if (tiktokSettings || youtubeSettings || instagramSettings) {
+      if (Object.values(tiktokSettings ?? {}).some(settings => !usesSwelloTikTokDefaults(settings) && settings.isBrandedContent && settings.privacyLevel === "SELF_ONLY")) return NextResponse.json({ error: "TikTok branded content cannot use the private (Only Me) privacy level." }, { status: 400 });
+      const youtubeSources = await youtubeTitleSources(youtubeSettings);
+      cas = await prisma.$transaction(async tx => {
+        if (boostedSlot) await assertBoostedSlotInTx(tx, boostedSlot);
+        const defaultsIds = swelloTikTokDefaultsAccountIds(tiktokSettings, Object.keys(tiktokSettings ?? {}));
+        const youtubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettings, Object.keys(youtubeSettings ?? {}));
+        const instagramIds = swelloInstagramAccountIds(instagramSettings, Object.keys(instagramSettings ?? {}));
+        await lockSwelloTikTokDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: defaultsIds, scheduledPostId: id });
+        await lockSwelloYouTubeDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: youtubeDefaultsIds, scheduledPostId: id });
+        await lockSwelloInstagramInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: instagramIds, scheduledPostId: id, settings: instagramSettings ?? {} });
+        if (footageAction === "HAND_OFF") await recheckHandOffUnderLock(tx, id);
+        const result = await tx.scheduledPost.updateMany({ where: { id, status: post.status, publishJobId: post.publishJobId, ...handOffJobWhere, publishTransport: null }, data: { ...casData, updatedAt: new Date() } });
+        if (result.count !== 1) return result;
+        const targets = await tx.postTarget.findMany({ where: { scheduledPostId: id }, include: { connectedAccount: true } });
+        swelloTikTokDefaultsAccountIds(tiktokSettings, targets.filter(t => t.connectedAccount.platform === "TIKTOK" && t.status !== "PUBLISHED" && t.status !== "PUBLISHING").map(t => t.connectedAccountId));
+        swelloYouTubeDefaultsAccountIds(youtubeSettings, targets.filter(t => t.connectedAccount.platform === "YOUTUBE" && t.status !== "PUBLISHED" && t.status !== "PUBLISHING").map(t => t.connectedAccountId));
+        swelloInstagramAccountIds(instagramSettings, targets.filter(t => t.connectedAccount.platform === "INSTAGRAM" && t.status !== "PUBLISHED" && t.status !== "PUBLISHING").map(t => t.connectedAccountId));
+        for (const target of targets) {
+          if (target.status === "PUBLISHED" || target.status === "PUBLISHING") continue;
+          const settings = tiktokSettings?.[target.connectedAccountId];
+          if (settings && target.connectedAccount.platform === "TIKTOK") await tx.postTarget.update({ where: { id: target.id }, data: tikTokTargetFields(settings) });
+          const yt = youtubeSettings?.[target.connectedAccountId];
+          if (yt && target.connectedAccount.platform === "YOUTUBE") await tx.postTarget.update({ where: { id: target.id }, data: youtubeTargetFields(yt, youtubeSources) });
+          const ig = instagramSettings?.[target.connectedAccountId];
+          if (ig && target.connectedAccount.platform === "INSTAGRAM") await tx.postTarget.update({ where: { id: target.id }, data: instagramTargetFields(ig, { boosted: effectivePremiumRail }) });
+        }
+        tikTokSettingsApplied = true;
+        return result;
+      });
+    } else if (boostedSlot) {
+      cas = await prisma.$transaction(async (tx) => {
+        await assertBoostedSlotInTx(tx, boostedSlot);
+        if (footageAction === "HAND_OFF") await recheckHandOffUnderLock(tx, id);
+        return tx.scheduledPost.updateMany({
+          where: { id, status: post.status, publishJobId: post.publishJobId, ...handOffJobWhere, publishTransport: null },
+          data: casData,
+        });
+      });
+    } else if (footageAction === "HAND_OFF") {
+      // Only a hand-off pays for the lock; every other plain PATCH stays a
+      // single guarded UPDATE.
+      cas = await prisma.$transaction(async (tx) => {
+        await recheckHandOffUnderLock(tx, id);
+        return tx.scheduledPost.updateMany({
+          where: { id, status: post.status, publishJobId: post.publishJobId, ...handOffJobWhere, publishTransport: null },
+          data: casData,
+        });
+      });
     } else {
       cas = await prisma.scheduledPost.updateMany({
-        where: { id, status: post.status, publishJobId: post.publishJobId },
+        where: { id, status: post.status, publishJobId: post.publishJobId, ...handOffJobWhere, publishTransport: null },
         data: casData,
       });
     }
-    if (cas.count !== 1) return concurrentPublishConflictResponse();
+    if (cas.count !== 1) {
+      return await legacyPostMutationConflict(id);
+    }
     const row = await prisma.scheduledPost.findUnique({ where: { id } });
     if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
     updated = row;
+
+    // The post is already safe. Refund settlement is idempotent and the
+    // existing reclaim sweep retries any cancelled request left unstamped.
+    for (const requestId of availableEditRequestIds) {
+      const refunded = await refundEditRequestCredits(requestId, userId!);
+      editingCreditsRefunded += refunded;
+      await notifyCreatorRequestCancelled(
+        requestId,
+        userId!,
+        refunded,
+        EDIT_REQUEST_CANCEL_REASON.CREATOR,
+      ).catch(() => undefined);
+    }
   } else {
     // Retarget (postToAccountIds present): the parent write is folded into the
     // FOR UPDATE transaction below, which reassigns `updated` from its result (or
@@ -2561,13 +4285,12 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // /api/posts so a blank-draft PATCH save behaves identically to a
   // fresh create.
   if (postToAccountIds) {
-    const ownedAccounts = await prisma.connectedAccount.findMany({
-      where: { id: { in: postToAccountIds }, userId: userId! },
-      select: { id: true, platform: true, username: true },
-    });
-    if (ownedAccounts.length !== postToAccountIds.length) {
-      return NextResponse.json({ error: "One or more accounts not found" }, { status: 400 });
-    }
+    // ⛳ OWNERSHIP WAS ALREADY VALIDATED, ~750 LINES ABOVE, BEFORE THE CHARGE.
+    // `ownedAccounts` is that same result — see `ownedAccountsForRetarget`. It
+    // is NOT re-queried here: a second read could disagree with the one the
+    // debit was priced from (an account revoked in between), which is the class
+    // of split this whole seam exists to close.
+    const ownedAccounts = ownedAccountsForRetarget!;
 
     // TikTok compliance — every TIKTOK accountId needs settings. An
     // accounts-only PATCH (e.g. opening a scheduled post and toggling a YouTube
@@ -2584,6 +4307,8 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           where: { scheduledPostId: id, connectedAccount: { platform: "TIKTOK" } },
           select: {
             connectedAccountId: true,
+            swelloUseAccountDefaults: true,
+            tiktokSoundUrl: true,
             tiktokPrivacyLevel: true,
             tiktokAllowComment: true,
             tiktokAllowDuet: true,
@@ -2595,12 +4320,14 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       )
         // Only rows that actually carry settings (privacyLevel set) count as a
         // valid prior — a settings-less target can't satisfy the requirement.
-        .filter((t) => t.tiktokPrivacyLevel)
+        // ⛔ A Swello account-defaults target is never carried over (boosted
+        // posting ended): only a native privacy level counts as a prior.
+        .filter((t) => t.swelloUseAccountDefaults !== true && t.tiktokPrivacyLevel)
         .map((t): [string, TikTokTargetSettings] => [
           t.connectedAccountId,
-          {
+          t.swelloUseAccountDefaults === true ? { mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: t.tiktokSoundUrl ?? null } : {
             privacyLevel:
-              t.tiktokPrivacyLevel as TikTokTargetSettings["privacyLevel"],
+              t.tiktokPrivacyLevel as "PUBLIC_TO_EVERYONE",
             allowComment: t.tiktokAllowComment,
             allowDuet: t.tiktokAllowDuet,
             allowStitch: t.tiktokAllowStitch,
@@ -2614,10 +4341,14 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     );
     // Body settings win (the user touched the TikTok section); else carry over
     // the saved ones (the user only changed something else, e.g. YouTube).
-    const effectiveTikTok = (
-      accountId: string,
-    ): TikTokTargetSettings | undefined =>
-      tiktokSettingsMap[accountId] ?? existingTikTokByAccount.get(accountId);
+    const effectiveTikTok = (accountId: string): TikTokTargetSettings | undefined => {
+      const requested = tiktokSettingsMap[accountId];
+      const prior = existingTikTokByAccount.get(accountId);
+      if (requested && usesSwelloTikTokDefaults(requested) && requested.soundUrl === undefined) {
+        return { ...requested, soundUrl: prior && usesSwelloTikTokDefaults(prior) ? prior.soundUrl ?? null : null };
+      }
+      return requested ?? prior;
+    };
     for (const a of ownedAccounts.filter((x) => x.platform === "TIKTOK")) {
       const s = effectiveTikTok(a.id);
       if (!s) {
@@ -2628,6 +4359,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           { status: 400 },
         );
       }
+      if (usesSwelloTikTokDefaults(s)) continue;
       if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
         return NextResponse.json(
           {
@@ -2662,10 +4394,20 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     const youtubeSettingsMap: NonNullable<typeof youtubeSettings> = {
       ...(youtubeSettings ?? {}),
     };
+    const existingYouTubeTargets = await prisma.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: "YOUTUBE" } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true, youtubeTitle: true, youtubePrivacy: true, youtubeCategoryId: true, youtubeMadeForKids: true } });
     const fallbackYouTubeTitle =
       (description ?? "").trim().slice(0, 95) || "Untitled post";
     for (const a of ownedAccounts.filter((x) => x.platform === "YOUTUBE")) {
       if (!youtubeSettingsMap[a.id]) {
+        const prior = existingYouTubeTargets.find(t => t.connectedAccountId === a.id);
+        if (prior?.swelloUseAccountDefaults === true) {
+          // Carry a real prior choice only for this same account. Malformed
+          // consent is not repaired by inventing a new kids confirmation.
+          // A NULL title follows the caption, so it carries as no title.
+          if (prior.youtubeMadeForKids !== false) throw new SwelloTikTokSettingsRefusal();
+          youtubeSettingsMap[a.id] = { mode: "SWELLO_ACCOUNT_DEFAULTS", ...(prior.youtubeTitle ? { title: prior.youtubeTitle } : {}), madeForKids: false };
+          continue;
+        }
         youtubeSettingsMap[a.id] = {
           title: fallbackYouTubeTitle,
           privacy: "public",
@@ -2673,6 +4415,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         };
       }
     }
+    const youtubeSources = await youtubeTitleSources(youtubeSettingsMap);
 
     // HARDENING (HIGH — transactional re-create): the replacement of the
     // target set MUST be all-or-nothing. Previously this ran a committed
@@ -2699,17 +4442,22 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // and silently DROPPED `igTrialReelType`, demoting a scheduled Trial Reel
     // to a normal reel. Load the existing per-account flags so they carry
     // over when the caller expresses no opinion for that account.
-    const existingIgTrialByAccount = new Map(
-      (
-        await prisma.postTarget.findMany({
+    const existingInstagramTargets = await prisma.postTarget.findMany({
           where: {
             scheduledPostId: id,
             connectedAccount: { platform: "INSTAGRAM" },
           },
-          select: { connectedAccountId: true, igTrialReelType: true },
-        })
-      ).map((t) => [t.connectedAccountId, t.igTrialReelType]),
-    );
+          select: { connectedAccountId: true, igTrialReelType: true, igFacebookCrosspost: true, swelloTrialReel: true },
+        });
+    const instagramSettingsMap: Record<string, InstagramPostInput> = { ...instagramSettings };
+    for (const account of ownedAccounts.filter(a => a.platform === "INSTAGRAM")) {
+      if (instagramSettingsMap[account.id] !== undefined) continue;
+      const prior = existingInstagramTargets.find(t => t.connectedAccountId === account.id);
+      // The trial reel rides along, so the lock re-checks eligibility and an
+      // accounts-only save can never drop it (or resurrect one).
+      if (typeof prior?.igFacebookCrosspost === "boolean") instagramSettingsMap[account.id] = { mode: "SWELLO", facebookCrosspost: prior.igFacebookCrosspost, ...(prior.swelloTrialReel === true ? { trialReel: true } : {}) };
+    }
+    swelloInstagramAccountIds(instagramSettingsMap, ownedAccounts.filter(a => a.platform === "INSTAGRAM").map(a => a.id));
 
     const targetRows = ownedAccounts.map((account) => {
       const tiktok =
@@ -2725,14 +4473,16 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       // semantics for absent ones.
       const instagram =
         account.platform === "INSTAGRAM"
-          ? instagramSettings?.[account.id]
+          ? instagramSettingsMap[account.id]
           : null;
-      const igTrialReelType = instagram
+      const igTrialReelType = effectivePremiumRail
+        ? null
+        : instagram && !usesSwelloInstagram(instagram)
         ? instagram.trialReel
           ? instagram.trialReelType
           : null
         : account.platform === "INSTAGRAM"
-          ? (existingIgTrialByAccount.get(account.id) ?? null)
+          ? (existingInstagramTargets.find(t => t.connectedAccountId === account.id)?.igTrialReelType ?? null)
           : null;
       return {
         scheduledPostId: id,
@@ -2742,26 +4492,16 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         // the FOR UPDATE transaction below, so it cannot read `updated.status`.
         status: resolvedStatus,
         ...(tiktok
-          ? {
-              tiktokPrivacyLevel: tiktok.privacyLevel,
-              tiktokAllowComment: tiktok.allowComment,
-              tiktokAllowDuet: tiktok.allowDuet,
-              tiktokAllowStitch: tiktok.allowStitch,
-              tiktokIsBrandOrganic: tiktok.isBrandOrganic,
-              tiktokIsBrandedContent: tiktok.isBrandedContent,
-            }
+          ? tikTokTargetFields(tiktok)
           : {}),
         ...(youtube
           ? {
-              youtubeTitle: youtube.title,
-              youtubePrivacy: youtube.privacy,
-              youtubeMadeForKids: youtube.madeForKids,
-              ...(youtube.categoryId
-                ? { youtubeCategoryId: youtube.categoryId }
-                : {}),
+              ...(usesSwelloYouTubeDefaults(youtube) ? (() => { const prior = existingYouTubeTargets.find(t => t.connectedAccountId === account.id); return prior ? { youtubePrivacy: prior.youtubePrivacy, youtubeCategoryId: prior.youtubeCategoryId } : {}; })() : {}),
+              ...youtubeTargetFields(youtube, youtubeSources),
             }
           : {}),
         ...(igTrialReelType ? { igTrialReelType } : {}),
+        ...(instagram ? instagramTargetFields(instagram, { boosted: effectivePremiumRail }) : {}),
       };
     });
 
@@ -2793,13 +4533,63 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // FOR UPDATE lock), so no target is mid-publish; (3) additionally covers the
     // retry-target path, which flips a single target to PUBLISHING WITHOUT
     // touching the parent status.
+    // Resolved BEFORE the transaction: `requestEffectivePlan` reads the owner
+    // row through the global client, and a read on a second connection inside an
+    // open `FOR UPDATE` transaction is exactly how this path would deadlock.
+    //
+    // Only for a post on the partner rail — the same reason the reconcile itself
+    // is gated below. An ordinary retarget must not pay for an owner read it has
+    // no use for.
+    const retargetPlan = effectivePremiumRail
+      ? await requestEffectivePlan()
+      : null;
     const retarget = await prisma.$transaction(async (tx) => {
+      if (boostedSlot) await assertBoostedSlotInTx(tx, boostedSlot);
+      const tikTokDefaultsIds = swelloTikTokDefaultsAccountIds(Object.fromEntries(ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => [a.id, effectiveTikTok(a.id)!])), ownedAccounts.map(a => a.id));
+      const youtubeDefaultsIds = swelloYouTubeDefaultsAccountIds(youtubeSettingsMap, ownedAccounts.filter(a => a.platform === "YOUTUBE").map(a => a.id));
+      const instagramIds = swelloInstagramAccountIds(instagramSettingsMap, ownedAccounts.filter(a => a.platform === "INSTAGRAM").map(a => a.id));
+      const defaultsIds = [...tikTokDefaultsIds, ...youtubeDefaultsIds, ...instagramIds];
+      swelloTikTokDefaultsAccountIds(tiktokSettings, ownedAccounts.filter(a => a.platform === "TIKTOK").map(a => a.id));
+      await lockSwelloTikTokDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: tikTokDefaultsIds, scheduledPostId: id });
+      await lockSwelloYouTubeDefaultsInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: youtubeDefaultsIds, scheduledPostId: id });
+      await lockSwelloInstagramInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: instagramIds, scheduledPostId: id, settings: instagramSettingsMap });
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
-        select: { status: true, publishJobId: true },
+        select: { status: true, publishJobId: true, publishTransport: true },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
+      // Ripple's at this request's read (owned posts returned above), owned
+      // now: a concurrent save of the same post won (D6). A conflict to reload.
+      if (locked.publishTransport !== null) throw new SwelloSettingsStaleRefusal();
+      const freshInstagramTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: "INSTAGRAM" } }, select: { connectedAccountId: true, igTrialReelType: true, igFacebookCrosspost: true, swelloTrialReel: true } });
+      for (const account of ownedAccounts.filter(a => a.platform === "INSTAGRAM")) {
+        if (instagramSettings?.[account.id] !== undefined) continue;
+        const before = existingInstagramTargets.find(t => t.connectedAccountId === account.id);
+        const fresh = freshInstagramTargets.find(t => t.connectedAccountId === account.id);
+        if ((typeof before?.igFacebookCrosspost === "boolean" || typeof fresh?.igFacebookCrosspost === "boolean") && JSON.stringify(before) !== JSON.stringify(fresh)) throw new SwelloTikTokSettingsRefusal();
+      }
+      const freshYouTubeTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: "YOUTUBE" } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true, youtubeTitle: true, youtubePrivacy: true, youtubeCategoryId: true, youtubeMadeForKids: true } });
+      for (const account of ownedAccounts.filter(a => a.platform === "YOUTUBE")) {
+        if (youtubeSettings?.[account.id] !== undefined) continue;
+        const before = existingYouTubeTargets.find(t => t.connectedAccountId === account.id);
+        const fresh = freshYouTubeTargets.find(t => t.connectedAccountId === account.id);
+        if ((before?.swelloUseAccountDefaults === true || fresh?.swelloUseAccountDefaults === true) && JSON.stringify(before) !== JSON.stringify(fresh)) throw new SwelloTikTokSettingsRefusal();
+      }
+      const freshTikTokTargets = await tx.postTarget.findMany({ where: { scheduledPostId: id, connectedAccount: { platform: { in: ["TIKTOK", "YOUTUBE"] } } }, select: { connectedAccountId: true, swelloUseAccountDefaults: true, tiktokSoundUrl: true } });
+      for (const account of ownedAccounts.filter(a => a.platform === "TIKTOK")) {
+        const requested = tiktokSettings?.[account.id];
+        if (requested && (!usesSwelloTikTokDefaults(requested) || requested.soundUrl !== undefined)) continue;
+        const before = existingTikTokByAccount.get(account.id);
+        const fresh = freshTikTokTargets.find(t => t.connectedAccountId === account.id);
+        const beforeConsent = !!before && usesSwelloTikTokDefaults(before);
+        if (beforeConsent !== (fresh?.swelloUseAccountDefaults === true) || (beforeConsent ? before.soundUrl ?? null : null) !== (fresh?.tiktokSoundUrl ?? null)) throw new SwelloTikTokSettingsRefusal();
+      }
+      for (const target of targetRows) {
+        if (tiktokSettings?.[target.connectedAccountId] !== undefined || youtubeSettings?.[target.connectedAccountId] !== undefined) continue;
+        const prior = freshTikTokTargets.find(t => t.connectedAccountId === target.connectedAccountId);
+        if (("swelloUseAccountDefaults" in target && target.swelloUseAccountDefaults === true) !== (prior?.swelloUseAccountDefaults === true)) throw new SwelloTikTokSettingsRefusal();
+      }
       if (!editableStatuses.includes(locked.status)) {
         return {
           ok: false as const,
@@ -2810,6 +4600,8 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       if (locked.publishJobId !== post.publishJobId) {
         return { ok: false as const, reason: "job" as const };
       }
+      // Same fresh re-read under the lock this transaction already holds.
+      if (footageAction === "HAND_OFF") await recheckHandOffUnderLock(tx, id);
       const liveTargets = await tx.postTarget.findMany({
         where: {
           scheduledPostId: id,
@@ -2831,19 +4623,91 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       let row: ScheduledPost;
       {
         row = await tx.scheduledPost.update({
-          where: { id },
+          where: { id, publishTransport: null },
           data: {
             ...baseUpdateData,
             ...(newDate ? { scheduledAt: newDate } : {}),
           },
         });
       }
-      await tx.postTarget.deleteMany({ where: { scheduledPostId: id } });
-      await tx.postTarget.createMany({ data: targetRows });
-      return { ok: true as const, row };
+      await tx.postTarget.deleteMany({ where: { scheduledPostId: id, scheduledPost: { publishTransport: null } } });
+      // ⛔ New targets never carry a Swello intent column (boosted posting ended).
+      await tx.postTarget.createMany({ data: targetRows.map(withoutSwelloTargetIntent) });
+
+      // ⛳ THE PLATFORM SET IS THE PRICE (owner, 2026-08-15). `PREMIUM_POST` is
+      // 0.5 credits PER TARGET and the charge falls at schedule time, so the
+      // amount billed is a function of the platform set at that instant. Change
+      // the set afterwards and the charge is stale: a creator who dropped a
+      // platform kept paying for a post that will never happen, and one who
+      // added a platform got it for free. Nothing on this path touched the
+      // ledger before today — the retarget block only reshaped `PostTarget` rows
+      // and re-armed the job.
+      //
+      // INSIDE the transaction, and AFTER the swap, on purpose: `reconcile…`
+      // prices what the row NOW says, and a refused debit throws, which rolls
+      // the swap back with it. Charging outside would leave a post carrying
+      // three platforms it paid for two of.
+      //
+      // The `liveTargets` guard above has already refused the whole request if
+      // ANY target is PUBLISHING/PUBLISHED, so published work can never be
+      // refunded here.
+      //
+      // ⛳ AND IT COSTS AN ORDINARY POST NOTHING. `premiumRail === false` implies
+      // this post has NO `PREMIUM_POST` debit to reconcile against, by
+      // construction: the charge only falls when the destination resolves to
+      // EXTERNAL_SHEET (which requires the column), and the column can only be
+      // turned back off while `railLocked` is false — i.e. on a row that was
+      // never enqueued and never handed off, so never charged. Skipping keeps
+      // the two ledger reads off the free rail's hot path entirely.
+      // ⚠️ IF THE true → false FLIP IS EVER UNLOCKED FOR A CHARGED ROW, that
+      // path must run its own reconcile (with `onPremiumRail: false`) rather
+      // than relying on a later retarget to notice — this gate will not see it.
+      const money = row.premiumRail && !defaultsIds.length
+        ? await reconcilePremiumPostCharge({
+        tx,
+        userId: userId!,
+        plan: retargetPlan,
+        postId: id,
+        targetCount: targetRows.length,
+        // From the LOCKED row, never the request: a retarget must not move a
+        // post between rails as a side effect of changing its platforms.
+        onPremiumRail: row.premiumRail,
+        // `ScheduleOrigin` has no RETARGET member and `lib/scheduling/types.ts`
+        // is another unit's file, so this reuses the origin a retarget genuinely
+        // has — it arrived on the creator API. The memo carries the specifics.
+        origin: "CREATOR_API",
+          })
+        : { charged: 0, refunded: 0, netCredits: 0 };
+      return { ok: true as const, row, money };
+    }).catch((err: unknown) => {
+      // Same shape as the release-from-hold block below: a credits refusal is a
+      // 402 with the buy-top-ups numbers, never a 500 and never a silent drop of
+      // the platform the creator asked for.
+      if (isScheduleCreditsRefusedError(err)) {
+        return { ok: false as const, reason: "credits" as const, err };
+      }
+      throw err;
     });
 
     if (!retarget.ok) {
+      // ⛳ CANNOT AFFORD THE PLATFORM THEY JUST ADDED — REFUSE, never silently
+      // drop it and never go negative. Owner spec Q6's shape, and the same body
+      // the release-from-hold 402 sends, so one client branch renders both.
+      // The transaction rolled back, so the target set is untouched and the
+      // request is simply retryable after a top-up.
+      if (retarget.reason === "credits") {
+        return NextResponse.json(
+          {
+            error: retarget.err.message,
+            reason: retarget.err.reason,
+            requiredCredits: retarget.err.requiredCredits,
+            balanceCredits: retarget.err.balanceCredits,
+            shortfallCredits: retarget.err.shortfallCredits,
+            buyCreditsUrl: "/pricing",
+          },
+          { status: 402 },
+        );
+      }
       if (retarget.reason === "gone") {
         return NextResponse.json({ error: "Not found" }, { status: 404 });
       }
@@ -2887,6 +4751,9 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // above (folded under the FOR UPDATE lock). Adopt its returned row as
     // `updated` for the rest of the handler.
     updated = retarget.row;
+    if (retarget.money.charged > 0 || retarget.money.refunded > 0) {
+      creditsAdjustment = retarget.money;
+    }
 
     // C2 — re-arm publication after the target set changed. A retarget on a
     // SCHEDULED post left the queued publish job pointing at target rows that no
@@ -2908,6 +4775,34 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     }
   }
 
+  // ⛳ THE GAINS-VIDEO RAIL FIX (recorded defect, 2026-08-13). `gainsVideo`
+  // charges the SAME promotion above, but never carries `postToAccountIds`
+  // (its targets already exist — see `gainsVideo`'s docblock at the top of
+  // this handler), so the fallback just above never runs for it. Without
+  // this, a `gainsVideo` PATCH could charge the promotion, return 200 (the
+  // approval-hold guard in the PATCH export only refunds a non-2xx), and
+  // leave `effectiveScheduledAt` undefined — so `canEnqueue` below is false
+  // and NEITHER rail (queue or Sheet) runs. Not an overcharge — paid-ness is
+  // still answered NET — but the row sits SCHEDULED, paid, and un-placed
+  // until `recoverOverdueScheduledPosts` eventually rescues it.
+  //
+  // Mirrors the retarget fallback exactly, keyed on `gainsVideo` instead of
+  // `postToAccountIds` so it fires ONLY on this one-time promotion (gated by
+  // `post.publishJobId == null` upstream) — never on an ordinary edit to an
+  // already-placed post, which must not be silently re-enqueued.
+  if (
+    gainsVideo &&
+    updated.status === "SCHEDULED" &&
+    effectiveScheduledAt === undefined
+  ) {
+    effectiveScheduledAt = updated.scheduledAt ?? undefined;
+  }
+  // D1: a never-sent Boosted post handed back for this save is sent by it at
+  // its current time, like the two re-arms above (rescheduleToSwello below).
+  if (swelloHandedBack && updated.status === "SCHEDULED" && effectiveScheduledAt === undefined) {
+    effectiveScheduledAt = updated.scheduledAt;
+  }
+
   // Settings-only update path. When the caller sends tiktokSettings /
   // youtubeSettings / instagramSettings WITHOUT changing accounts
   // (postToAccountIds undefined), update the per-target settings in place on
@@ -2920,71 +4815,69 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // PUBLISHED post 409s before reaching here.
   if (
     !postToAccountIds &&
-    (tiktokSettings || youtubeSettings || instagramSettings)
+    !tikTokSettingsApplied && (tiktokSettings || youtubeSettings || instagramSettings)
   ) {
-    const targets = await prisma.postTarget.findMany({
-      where: { scheduledPostId: id },
-      include: {
-        connectedAccount: { select: { id: true, platform: true, username: true } },
-      },
-    });
-    for (const t of targets) {
-      // Never rewrite already-PUBLISHED target settings — the live post on
-      // the platform was already published with the prior settings, and
-      // editing the row now would only mislead anyone reading the planner.
-      if (t.status === "PUBLISHED" || t.status === "PUBLISHING") continue;
+    const youtubeSources = await youtubeTitleSources(youtubeSettings);
+    const settingsResult = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+      const owner = await tx.scheduledPost.findUnique({ where: { id }, select: { publishTransport: true } });
+      if (!owner || owner.publishTransport !== null) throw new PostTransportOwnedError();
+      // A trial reel is refused unless Swello says the account is eligible (D5),
+      // on this path too, not only on the parent-CAS one.
+      const trialReelIds = Object.entries(instagramSettings ?? {}).filter(([, value]) => usesSwelloInstagram(value) && value.trialReel === true).map(([accountId]) => accountId);
+      if (trialReelIds.length) await lockSwelloInstagramInTx(tx, { userId: post.userId, campaignId: post.campaignId, premiumRail: effectivePremiumRail, expectedPremiumRail: post.premiumRail, accountIds: trialReelIds, scheduledPostId: id, settings: instagramSettings ?? {} });
+      const targets = await tx.postTarget.findMany({
+        where: { scheduledPostId: id },
+        include: {
+          connectedAccount: { select: { id: true, platform: true, username: true } },
+        },
+      });
+      for (const t of targets) {
+        // Never rewrite already-PUBLISHED target settings — the live post on
+        // the platform was already published with the prior settings, and
+        // editing the row now would only mislead anyone reading the planner.
+        if (t.status === "PUBLISHED" || t.status === "PUBLISHING") continue;
 
-      const tt = tiktokSettings?.[t.connectedAccountId];
-      if (t.connectedAccount.platform === "TIKTOK" && tt) {
-        if (tt.isBrandedContent && tt.privacyLevel === "SELF_ONLY") {
-          return NextResponse.json(
-            {
-              error: `TikTok ${formatHandle(t.connectedAccount.username)}: branded content cannot use the private (Only Me) privacy level.`,
-            },
-            { status: 400 },
-          );
+        const tt = tiktokSettings?.[t.connectedAccountId];
+        if (!tikTokSettingsApplied && t.connectedAccount.platform === "TIKTOK" && tt) {
+          if (usesSwelloTikTokDefaults(tt)) throw new SwelloTikTokSettingsRefusal();
+          if (!usesSwelloTikTokDefaults(tt) && tt.isBrandedContent && tt.privacyLevel === "SELF_ONLY") {
+            return NextResponse.json(
+              {
+                error: `TikTok ${formatHandle(t.connectedAccount.username)}: branded content cannot use the private (Only Me) privacy level.`,
+              },
+              { status: 400 },
+            );
+          }
+          await tx.postTarget.update({
+            where: { id: t.id, scheduledPost: { publishTransport: null } },
+            data: tikTokTargetFields(tt),
+          });
         }
-        await prisma.postTarget.update({
-          where: { id: t.id },
-          data: {
-            tiktokPrivacyLevel: tt.privacyLevel,
-            tiktokAllowComment: tt.allowComment,
-            tiktokAllowDuet: tt.allowDuet,
-            tiktokAllowStitch: tt.allowStitch,
-            tiktokIsBrandOrganic: tt.isBrandOrganic,
-            tiktokIsBrandedContent: tt.isBrandedContent,
-          },
-        });
-      }
 
-      const yt = youtubeSettings?.[t.connectedAccountId];
-      if (t.connectedAccount.platform === "YOUTUBE" && yt) {
-        await prisma.postTarget.update({
-          where: { id: t.id },
-          data: {
-            youtubeTitle: yt.title,
-            youtubePrivacy: yt.privacy,
-            youtubeMadeForKids: yt.madeForKids,
-            ...(yt.categoryId ? { youtubeCategoryId: yt.categoryId } : {}),
-          },
-        });
-      }
+        const yt = youtubeSettings?.[t.connectedAccountId];
+        if (t.connectedAccount.platform === "YOUTUBE" && yt) {
+          await tx.postTarget.update({
+            where: { id: t.id, scheduledPost: { publishTransport: null } },
+            data: youtubeTargetFields(yt, youtubeSources),
+          });
+        }
 
-      // Instagram Trial Reels — settings-only edit on a not-yet-published
-      // target. trialReel=false explicitly CLEARS the column (back to a
-      // normal reel); trialReel=true writes the graduation strategy. Only
-      // INSTAGRAM targets are touched, so an entry keyed by a TikTok/
-      // YouTube accountId is ignored.
-      const ig = instagramSettings?.[t.connectedAccountId];
-      if (t.connectedAccount.platform === "INSTAGRAM" && ig) {
-        await prisma.postTarget.update({
-          where: { id: t.id },
-          data: {
-            igTrialReelType: ig.trialReel ? ig.trialReelType : null,
-          },
-        });
+        // Instagram Trial Reels — settings-only edit on a not-yet-published
+        // target. trialReel=false explicitly CLEARS the column (back to a
+        // normal reel); trialReel=true writes the graduation strategy. Only
+        // INSTAGRAM targets are touched, so an entry keyed by a TikTok/
+        // YouTube accountId is ignored.
+        const ig = instagramSettings?.[t.connectedAccountId];
+        if (t.connectedAccount.platform === "INSTAGRAM" && ig) {
+          await tx.postTarget.update({
+            where: { id: t.id, scheduledPost: { publishTransport: null } },
+            data: instagramTargetFields(ig, { boosted: effectivePremiumRail }),
+          });
+        }
       }
-    }
+    });
+    if (settingsResult) return settingsResult;
   }
 
   // ─── Re-queue: reset stale targets to match the parent's new status ──────
@@ -3008,6 +4901,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       where: {
         scheduledPostId: id,
         status: { in: ["FAILED", "REJECTED"] },
+        scheduledPost: { publishTransport: null },
       },
       data: { status: requeueStatus },
     });
@@ -3034,6 +4928,29 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   const isTutorialPost =
     typeof updated.description === "string" &&
     updated.description.startsWith("[Tutorial] ");
+
+  // ⛳ THE BOUNDARY INVARIANT'S ONLY EXCEPTION LIST — see `PromotionChargeReceipt`
+  // at the top of this file. All three inputs are known by now — and all three
+  // are read from the SAME values their own mechanisms use, which is the fix
+  // recorded below. All three name
+  // an EXISTING mechanism that places (or intentionally never places) a charged
+  // post — everything else that can leave `canEnqueue` false below is, by
+  // construction, something `settlePromotionCharge` should attempt to unwind.
+  // ⛳ `isExistingTutorialPost`, NOT `isTutorialPost` (2026-08-13 — MONEY).
+  // These two predicates ask the same question of DIFFERENT SOURCES:
+  // `isExistingTutorialPost` reads `post.description` (the OLD value, what the
+  // CHARGE GATE `promotesToPublishable` used ~1,300 lines above);
+  // `isTutorialPost` reads `updated.description` (the NEW value). A PATCH that
+  // ADDED the `[Tutorial] ` prefix in the same request that promoted the row
+  // made them disagree, and the disagreement was worth real money: the charge
+  // gate saw a normal row and DEBITED, then this line saw a tutorial row and
+  // suppressed the settlement of that debit. Credits taken, no rail, no refund.
+  // An exception to the settlement invariant may only ever be derived from the
+  // SAME value the charge itself was gated on. (The 400 next to the tutorial
+  // 403 above now stops the two from diverging at the boundary as well; this is
+  // the half that stays correct even if that guard is ever relaxed.)
+  receipt.legitimatelyDeferred =
+    isExistingTutorialPost || reHoldForApproval || releaseFromHold;
 
   // Auto Feedback re-hold (Codex F2): when a re-queue RE-ENTERED
   // PENDING_APPROVAL (reHoldForApproval), the post is HELD again — it must NOT
@@ -3075,9 +4992,15 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
-        select: { status: true, publishJobId: true },
+        select: { status: true, publishJobId: true, publishTransport: true },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
+      // Spec §2.1: the targets transaction of THIS save selected Swello for the
+      // held post (and the pending sweep may have sent it since). That is this
+      // save's own post, not another transport's: its targets were created
+      // PENDING_APPROVAL there, so the demote below matches nothing.
+      const selectedByThisSave = updated.publishTransport === SWELLO_PENDING_TRANSPORT && (locked.publishTransport === SWELLO_PENDING_TRANSPORT || locked.publishTransport === "SWELLO");
+      if (locked.publishTransport !== null && !selectedByThisSave) throw new PostTransportOwnedError();
       // The parent write committed (resolvedStatus, post.publishJobId — untouched).
       // A mismatch means a concurrent writer re-armed the row (e.g. /approve
       // released it to SCHEDULED under a fresh job) — abort so we never null a live
@@ -3108,12 +5031,12 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       // observe parent-moved-targets-not (or vice versa). By-id writes are safe
       // here: the FOR UPDATE lock + the re-read above ARE the compare-and-set.
       await tx.postTarget.updateMany({
-        where: { scheduledPostId: id },
+        where: { scheduledPostId: id, scheduledPost: { publishTransport: null } },
         data: { status: "PENDING_APPROVAL" },
       });
       if (post.publishJobId) {
         await tx.scheduledPost.update({
-          where: { id },
+          where: { id, publishTransport: null },
           data: { publishJobId: null },
         });
       }
@@ -3132,7 +5055,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           `[posts] re-hold refused for ${id}: ${reHold.liveCount} target(s) already publishing/published — not demoted.`,
         );
       }
-      return concurrentPublishConflictResponse();
+      return await legacyPostMutationConflict(id);
     }
     // Stale publish-job removal now that the row is committed PENDING_APPROVAL with
     // a null job — the worker can no longer claim it regardless of this cleanup.
@@ -3144,6 +5067,26 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         /* job may be gone/active — publishJobId mismatch guard aborts it */
       }
     }
+
+    /**
+     * ⛳ THE THIRD EXIT — RESTORED, for the same reason as the cancel above.
+     * A re-hold disarms the MACHINE rail completely (targets demoted to
+     * PENDING_APPROVAL, `publishJobId` nulled, the BullMQ job removed) and left
+     * the HUMAN rail fully armed: staff still held a live, blank-status
+     * instruction to publish a post that is now sitting in front of an approver.
+     * Disarming one rail and not the other is worse than disarming neither,
+     * because the machine half is the half anyone watching would check.
+     *
+     * Placed AFTER the locked demote commits, so a re-hold that 409s (a
+     * concurrent /approve released the row, or a target is already publishing)
+     * never retracts a row that is still legitimately live.
+     */
+    await retractStaffSheetRow(
+      id,
+      post.publishHandoff,
+      "this post went back for approval and is on hold.",
+    );
+
     if (!isTutorialPost) {
       const heldCampaign = updated.campaignId
         ? await prisma.campaign.findUnique({
@@ -3217,19 +5160,78 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       releaseEligible && scheduledTimePassed
         ? new Date(Date.now() + RELEASE_BUFFER_MS)
         : null;
+    // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 1 of 4, CLOSED.
+    //
+    // This release minted a `publish-post` job for ANY eligible post without
+    // consulting `resolvePublishDestination`, so a PRO/MAX post that came off a
+    // hold auto-published instead of going to the staff Sheet. It is the
+    // sneakiest of the four: a held row carries `publishHandoff = NULL` (the
+    // hold path never routes anything), so the worker's handoff lock had nothing
+    // to fire on and the sweep exclusion had nothing to exclude — the marker has
+    // to be written HERE or it is never written at all.
+    //
+    // ═══ ⛔ AND IT IS ALSO WHERE THE POST IS PAID FOR (2026-08-12) ═══════════
+    //
+    // THE HOLE: a premium post created with `creatorRequireApproval: true` is
+    // NOT charged at creation — `willPublish: !needsApproval` is false, and
+    // `isChargeableScheduleIntent` requires `willPublish` precisely because a
+    // held post has no rail yet. The brand's `/approve` releases such a post
+    // through `handleApprovalDecision`, which DOES charge. This path — the
+    // CREATOR's own release, when the campaign moves off approval or their own
+    // "require approval" toggle drops — resolved the destination, marked the row
+    // `SHEET_PENDING` and handed the video to the partner with NO charge call
+    // anywhere in the block. The partner did the warm-up and the post; the
+    // creator paid ZERO credits, permanently. At the 4-platform ceiling that is
+    // $2.00 of revenue and $0.80 of partner cost, per post, invisible.
+    //
+    // The promotion-charge docblock ~1,500 lines above even states the
+    // exclusion verbatim — "ordinary edits … approve/release — never touch the
+    // credit path" — which was true of the CODE and wrong about the money.
+    //
+    // ═══ WHY IT MOVED INSIDE THE TRANSACTION ════════════════════════════════
+    // The destination used to be resolved out here, before the lock. The charge
+    // has to be priced by the post's PLATFORM COUNT, and a count read outside
+    // the lock can be changed by a concurrent retarget before the marker
+    // commits — three platforms delivered at a two-platform price. So the rail,
+    // the count and the debit are ALL resolved inside the same `FOR UPDATE`
+    // transaction that writes the marker: one snapshot decides where the post
+    // goes, what it costs, and that it goes at all. A retarget takes the same
+    // row lock, so it lands entirely before or entirely after.
+    //
+    // A refusal throws out of the transaction, so the release rolls back whole —
+    // the post stays PENDING_APPROVAL, jobless, unmarked, and re-releasable once
+    // the creator tops up. That is the same "a refusal leaves the post exactly
+    // as unpublishable as it already was" guarantee every other charge site
+    // makes, obtained here by rollback rather than by ordering.
     // Flip status → SCHEDULED, promote the held targets, and (when eligible) mint
     // the fresh publish job — ALL under the parent row lock. Re-read the tuple the
     // parent write committed (post.status is still PENDING_APPROVAL because the
     // release does not flip it above); a mismatch means a worker/approve moved the
     // row since, so 409 BEFORE any BullMQ side effect and never re-time/re-job a
     // post that already went live. Never promote a live/in-flight target.
+    // A past-due boosted release moves the slot to now + 5 min. That write is a
+    // new time on the boosted rail, so it is judged like any other.
+    const releaseSlotLimits = effectivePremiumRail && newScheduledAt ? await getBoostedLimits() : null;
     const release = await prisma.$transaction(async (tx) => {
+      if (releaseSlotLimits && newScheduledAt) {
+        await assertBoostedSlotInTx(tx, {
+          connectedAccountIds: (await tx.postTarget.findMany({ where: { scheduledPostId: id }, select: { connectedAccountId: true } })).map((t) => t.connectedAccountId),
+          scheduledAt: newScheduledAt,
+          excludePostId: id,
+          limits: releaseSlotLimits,
+        });
+      }
+      {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id=${updated.userId} FOR UPDATE`;
+        if (updated.campaignId) await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${updated.campaignId} FOR UPDATE`;
+      }
       await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
       const locked = await tx.scheduledPost.findUnique({
         where: { id },
-        select: { status: true, publishJobId: true },
+        select: { status: true, premiumRail: true, publishJobId: true, publishTransport: true, userId: true, campaignId: true, targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 } },
       });
       if (!locked) return { ok: false as const, reason: "gone" as const };
+      if (locked.publishTransport !== null) throw new PostTransportOwnedError();
       if (
         locked.status !== post.status ||
         locked.publishJobId !== post.publishJobId
@@ -3251,26 +5253,110 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         };
       }
       await tx.postTarget.updateMany({
-        where: { scheduledPostId: id, status: "PENDING_APPROVAL" },
+        where: { scheduledPostId: id, status: "PENDING_APPROVAL", scheduledPost: { publishTransport: null } },
         data: { status: "SCHEDULED" },
       });
+
+      // ⛔ No Swello selection on release (boosted posting ended 2026-10-21). A
+      // stored boosted row is still refused below rather than sent elsewhere.
+      if (releaseEligible && locked.premiumRail) throw new PostTransportOwnedError();
+
+      // ⛳ THE ONE RESOLUTION, UNDER THE LOCK. Everything the money depends on —
+      // the rail, the plan, the campaign's boost state, the platform count — is
+      // read here, in this transaction, and the write below commits with it.
+      const releaseDestination = releaseEligible
+        ? await resolvePublishDestination(
+            {
+              origin: "RELEASE_FROM_HOLD",
+              userId: updated.userId,
+              hasVideo: Boolean(updated.videoId),
+              willPublish: true,
+              // ⛳ THE RAIL, FROM THE ROW. Since 2026-08-08 the partner rail is
+              // a per-post CHOICE, and this path has no `ScheduleIntent` to
+              // read it from — it is minting a job for a row that already
+              // exists. Omitting it would downgrade an opted-in post to the
+              // free API rail AFTER the creator was charged for the partner one.
+              premiumRail: updated.premiumRail,
+              // ⛳ THE CAMPAIGN GATE, FROM THE ROW — read inside `tx`, so the
+              // charge below cannot see a different answer.
+              campaignId: updated.campaignId,
+              // ⛳ THE SAME DECISION the promotion charge above was posted
+              // against, rather than a third independent read of a plan that
+              // may have moved since. See `requestEffectivePlan` at the top of
+              // `patchHandler`.
+              plan: await requestEffectivePlan(),
+            },
+            tx,
+          )
+        : "PUBLISH_QUEUE";
+      const toSheet = releaseDestination === "EXTERNAL_SHEET";
+
+      // ⛳ AND THIS IS WHERE THE HELD POST IS PAID FOR — see the block comment
+      // above the transaction. A no-op for the API rail, and a no-op for a post
+      // that already paid (an unheld post sent back for approval). Priced from
+      // the row's REAL `PostTarget` count, read by the seam through THIS `tx`,
+      // under the same lock a retarget would have to take.
+      if (releaseEligible) {
+        await recordScheduledPostPublishable(
+          {
+            origin: "CREATOR_DRAFT",
+            userId: updated.userId,
+            campaignId: updated.campaignId,
+            hasVideo: Boolean(updated.videoId),
+            hasTargets: true,
+            willPublish: true,
+            premiumRail: updated.premiumRail,
+            plan: await requestEffectivePlan(),
+            tx,
+          },
+          id,
+          releaseDestination,
+        );
+      }
+
       // status + fresh job (or a null job for a non-eligible drop-the-hold) commit
       // in ONE write — the row is never (SCHEDULED, stale-job).
       const row = await tx.scheduledPost.update({
-        where: { id },
+        where: { id, publishTransport: null },
         data: {
           status: "SCHEDULED",
           ...(releaseEligible
             ? {
-                publishJobId: releaseJobId,
+                // One rail or the other, never both and never neither. The
+                // Sheet arm nulls publishJobId via SHEET_HANDOFF_CLAIM_DATA, so
+                // a stale pre-hold job id can never survive the release.
+                ...(toSheet
+                  ? SHEET_HANDOFF_CLAIM_DATA
+                  : { publishJobId: releaseJobId }),
                 ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
               }
             : { publishJobId: null }),
         },
       });
-      return { ok: true as const, row };
+      return { ok: true as const, row, toSheet };
+    }).catch((err: unknown) => {
+      // Owner spec Q6: block, and hand the UI every number the buy-top-ups
+      // upsell needs. The transaction has rolled back, so the post is still
+      // held, jobless and unmarked — the release is simply retryable.
+      if (isScheduleCreditsRefusedError(err)) {
+        return { ok: false as const, reason: "credits" as const, err };
+      }
+      throw err;
     });
     if (!release.ok) {
+      if (release.reason === "credits") {
+        return NextResponse.json(
+          {
+            error: release.err.message,
+            reason: release.err.reason,
+            requiredCredits: release.err.requiredCredits,
+            balanceCredits: release.err.balanceCredits,
+            shortfallCredits: release.err.shortfallCredits,
+            buyCreditsUrl: "/pricing",
+          },
+          { status: 402 },
+        );
+      }
       if (release.reason === "gone") {
         return NextResponse.json({ error: "Not found" }, { status: 404 });
       }
@@ -3279,7 +5365,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           `[posts] release refused for ${id}: ${release.liveCount} target(s) already publishing/published — not promoted.`,
         );
       }
-      return concurrentPublishConflictResponse();
+      return await legacyPostMutationConflict(id);
     }
     // Adopt the locked row so the SSE event + response reflect the released state.
     updated = release.row;
@@ -3295,7 +5381,34 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // Set only when the rollback below actually WON its compare-and-set, so the
     // response body and the SSE event never announce a release that was undone.
     let releaseRolledBack = false;
-    if (releaseEligible) {
+    if (releaseEligible && release.toSheet) {
+      // ⛳ THE SHEET ARM OF THE RELEASE. The row committed already marked and
+      // jobless, so it is unpublishable from this instant; all that remains is
+      // to show it to staff.
+      //
+      // ⛔ NO ROLLBACK ON FAILURE — deliberately unlike the queue arm below. The
+      // rollback there exists because a post left SCHEDULED with a phantom job id
+      // would never publish; here there is no phantom, the row is durably parked
+      // in a state `recoverPendingSheetHandoffs` (lib/sheets/handoff-recovery.ts)
+      // owns, and re-holding would additionally risk a SECOND Sheet row on the
+      // next release (a failed append is not proof nothing was appended), i.e. a
+      // human posting the same video twice.
+      //
+      // `enqueuePostReminder` is NOT called, matching `handOffToExternalSheet`:
+      // that reminder precedes a QUEUED publish job, and there is none. The VA
+      // warm-up re-timing still runs — a creator should warm up their account
+      // before go-live whether the worker or a human presses publish.
+      const written = await writeScheduledPostToHandoffSheet(id);
+      if (!written.ok) {
+        console.error(
+          `[posts] staff-Sheet handoff failed on release for ${id} ` +
+            `(${written.kind}): ${written.error} — row stays SHEET_PENDING; the ` +
+            `handoff recovery sweep owns it from here.`,
+        );
+      }
+      // TOMBSTONE (2026-08-08): a VA warmup-reminder re-timing block ran here
+      // after the Sheet handoff. Deleted with the in-app warmup product.
+    } else if (releaseEligible) {
       try {
         await postQueue.add(
           "publish-post",
@@ -3426,7 +5539,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         // branches — only the `data` differs. `count` tells us whether the CAS
         // won, and EVERYTHING below is conditional on it.
         const rolledBack = await prisma.scheduledPost.updateMany({
-          where: { id, status: "SCHEDULED", publishJobId: releaseJobId },
+          where: { id, status: "SCHEDULED", publishJobId: releaseJobId, publishTransport: null },
           data: reHoldIsExitable
             ? {
                 status: "PENDING_APPROVAL",
@@ -3469,7 +5582,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
           // Only when the parent CAS won: if it lost, the row belongs to
           // another writer and its targets are that writer's business.
           await prisma.postTarget.updateMany({
-            where: { scheduledPostId: id, status: "SCHEDULED" },
+            where: { scheduledPostId: id, status: "SCHEDULED", scheduledPost: { publishTransport: null } },
             data: { status: "PENDING_APPROVAL" },
           });
           // `updated` was adopted from the (now reverted) release row, so
@@ -3516,18 +5629,171 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     Boolean(effectiveScheduledAt) &&
     (updated.status === "SCHEDULED" || isReschedule) &&
     Boolean(updated.videoId) &&
-    // #1349 / #1351 regressions: while the row is out at an editor, OR the
-    // editor's delivered cut has not been chosen, `videoId` is the creator's
+    // #1349 / #1351 / editing-assignment-14: while the row is out at an editor,
+    // OR the editor's delivered cut has not been chosen, OR a paid Ripple-pool
+    // edit is still open, `videoId` is the creator's
     // RAW clips, so never queue a publish for it. The worker holds the same
     // rows too (worker/index.ts) — that is the real chokepoint; this keeps a
     // raw-clips job from ever reaching the queue in the first place. Nothing is
     // lost: the overdue-SCHEDULED recovery cron enqueues the row once the hold
     // clears, and accepting the cut is itself a PATCH that lands right here.
+    // Reasons 1 and 2 read columns this PATCH may have just WRITTEN
+    // (`creativePhase`, `videoId`, `editedVideoId`), so they are answered from
+    // `updated` — and `worker/__tests__/unaccepted-edit-hold.test.ts` pins this
+    // exact spelling as the wiring between the two chokepoints.
     !editorHoldReason(updated) &&
+    // ⛳ REASON 3 IS A SEPARATE CONJUNCT, FROM A DIFFERENT ROW, ON PURPOSE.
+    //
+    // `updated` is a bare `ScheduledPost` — a model row with NO relations — so
+    // reason 3 asked of it reads an ABSENT relation, which `editorHoldReason`
+    // treats as "there are none": inside that call it fails OPEN. Nothing raw
+    // publishes even then (the worker refuses, and its claim re-asserts the
+    // predicate in SQL), but every PATCH on a pool-held row still minted a
+    // `publishJobId` and a BullMQ job that fired, held, and wrote another WARN
+    // PostLog to the creator's Activity list. That leak is real and this closes
+    // it.
+    //
+    // ⛔ WHAT IT MUST NOT DO IS ASK POSTGRES *HERE*. The first repair did —
+    // `prisma.scheduledPost.count({ where: { id, ...OPEN_PAID_EDIT_REQUEST_WHERE } })`
+    // spliced into this `&&` chain. It was right about the fact and wrong about
+    // where to get it: it put a NEW database call on the hot path of every PATCH
+    // that was otherwise going to enqueue — i.e. on the publish path of posts
+    // with no editor at all — and a call that throws THERE does not hold a post,
+    // it 500s the endpoint. Five suites that drive this route (reschedule CAS,
+    // retarget CAS, draft finalize, the accounts gate, and the raw-clips hold's
+    // own INVERSE cases) went 200 → 500, including the two that assert a post
+    // with NO editor still enqueues. A hold that breaks PATCH for every post is
+    // worse than the leak it closes.
+    //
+    // So the fact comes from the relation this handler ALREADY READ at the top
+    // of the request (see the `include` on the `findFirst` ~1488). No new call
+    // at the decision point, and therefore no new way for this endpoint to fail.
+    //
+    // ⚠️ IT IS A SNAPSHOT, AND HERE IS THE WINDOW. `post` was read ~3,300 lines
+    // up; a concurrent `createEditRequest` landing between that read and this
+    // line makes us enqueue a job for a row that has just become held. The cost
+    // stays the cosmetic one above (a fired job, a hold, a WARN PostLog) because
+    // `worker/index.ts`'s claim `updateMany` carries
+    // `NO_OPEN_PAID_EDIT_REQUEST_WHERE` — Postgres re-asserts the predicate in
+    // the statement that claims the row, so the raw clips still cannot publish.
+    // The count query had the SAME gap, only narrower; neither is transactional
+    // with the enqueue.
+    //
+    // ⚠️ AND NOTHING ON THE WAY HERE CAN HAVE CHANGED THE RELATION. The only
+    // door in this handler that creates a pool request is the
+    // `RIPPLE_POOL_TARGET` arm (~1913), and that arm RETURNS — see its docblock.
+    // Nothing here cancels or delivers one either. So for a single-writer
+    // request the snapshot is still true at this line.
+    !hasOpenPaidEditRequest(post) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
+  // ⛔ NO SWELLO SEND AT SAVE (boosted posting ended 2026-10-21). A held or
+  // rescheduled post is never selected for, or submitted to, Swello again.
   if (canEnqueue && effectiveScheduledAt) {
+    // ⛔ A Boosted row or a staff-Sheet handoff is never re-queued or re-handed
+    // to the Sheet (boosted posting ended 2026-10-21), whatever it carries.
+    if (updated.premiumRail || updated.publishHandoff != null) throw new PostTransportOwnedError();
     // Use a versioned jobId so stale active jobs detect the mismatch and abort.
     const newJobId = `post-${id}-${Date.now()}`;
+    // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 2 of 4, CLOSED, AND IT WAS
+    // THE WORST OF THEM.
+    //
+    // The CAS below claims on `publishJobId: post.publishJobId`. A post ALREADY
+    // handed to the staff Sheet has `publishJobId = NULL`, so that predicate
+    // MATCHED it, minted a job id, and queued a publish — defeating both halves
+    // of the double-post guard at once (the marker no longer excludes it from
+    // anything, and the worker's `job.id === publishJobId` claim now succeeds).
+    // A creator merely dragging a handed-off post to a new time was enough to
+    // make Ripple publish a video a human was also about to publish.
+    //
+    // Rescheduling a handed-off post therefore RE-HANDS IT OFF: back to
+    // SHEET_PENDING, and a fresh Sheet row carrying the corrected go-live time.
+    // Appending rather than editing in place is why `handoffSheetRowKey`
+    // includes the scheduled time — see that function.
+    // ⛳ AND IT MUST ALSO HAVE *PAID* — BYPASS SITE 3, THE LAST ONE (2026-08-13).
+    //
+    // `railLocked` (~1516 above) states this path's whole safety argument: the
+    // later re-enqueue paths re-resolve the rail from the row and do NOT
+    // re-charge, "only sound while the column cannot change after the charge".
+    // The freeze holds the COLUMN still. It cannot hold the CHARGE still —
+    // `refundUnplaceableScheduledPost` gives the credits back when a handoff
+    // marker write fails, leaving a live `SCHEDULED` row with its video, its
+    // targets and `premiumRail = true`, having net-paid nothing. Dragging that
+    // post to a new time re-resolved EXTERNAL_SHEET here, marked it and appended
+    // it, and the partner delivered a premium post nothing had billed —
+    // permanently, since the debit's key stays claimed on the append-only ledger.
+    //
+    // The other four rail re-resolutions all route through
+    // `recordScheduledPostPublishable`, which answers "already paid?" NET and so
+    // re-charges a refunded post. This one never calls it, so it asks directly.
+    //
+    // DOWNGRADE, NEVER REFUSE — the same fail-safe direction every other unmet
+    // premium condition takes (`resolvePublishRouting`): the post goes out on the
+    // free API rail rather than 4xx-ing a paying customer's drag.
+    const rescheduleWantsSheet =
+      (await resolvePublishDestination({
+        origin: "RESCHEDULE",
+        userId: updated.userId,
+        hasVideo: Boolean(updated.videoId),
+        willPublish: true,
+        // ⛳ From the ROW — see RELEASE_FROM_HOLD above. Moving a post an hour
+        // later must not move it onto a different rail.
+        premiumRail: updated.premiumRail,
+        // ⛳ THE CAMPAIGN GATE, FROM THE ROW — see RELEASE_FROM_HOLD above.
+        campaignId: updated.campaignId,
+        // ⛳ THE SAME DECISION — see RELEASE_FROM_HOLD above. Moving a post an
+        // hour later must not re-read a plan that changed in the meantime.
+        plan: await requestEffectivePlan(),
+      })) === "EXTERNAL_SHEET";
+    const rescheduleNetPaid =
+      rescheduleWantsSheet && (await premiumPostChargeState(updated.userId, id)).paid;
+    // ⛳ ...UNLESS THE PARTNER ALREADY HAS IT (2026-08-14). BOTH GATES ABOVE ASK
+    // "SHOULD THIS POST BE PLACED ON THE PARTNER RAIL?" — AND FOR A ROW THAT IS
+    // ALREADY THERE, THAT IS NOT THE QUESTION.
+    //
+    // `resolvePublishDestination` takes no `publishHandoff` argument: it
+    // re-derives the rail from the campaign's CURRENT boost state and the
+    // creator's CURRENT plan, both of which can move after a post has been
+    // handed to staff. `premiumPostChargeState` likewise answers a placement
+    // question. So a handed-off row whose campaign was later un-boosted (or
+    // that reads net-unpaid) fell to the DOWNGRADE arm.
+    //
+    // ⛔ AND THE `publishHandoff: null` CAS TERM BELOW THEN TURNED THAT INTO A
+    // SILENT LIE, WHICH IS WORSE THAN THE DOUBLE-POST IT PREVENTED. Zero rows
+    // matched, neither arm ran, and the handler still answered 200: the creator
+    // saw "rescheduled", the Sheet kept the ORIGINAL go-live time, and staff
+    // published at the old instant with nothing surfacing until after the fact.
+    //
+    // The design answer already exists a few lines up — "Rescheduling a
+    // handed-off post therefore RE-HANDS IT OFF: back to SHEET_PENDING, and a
+    // fresh Sheet row carrying the corrected go-live time." That path is simply
+    // never reached, so this makes the marker itself the entitlement it already
+    // is in fact.
+    //
+    // ⚠️ IT CANNOT DOUBLE-CHARGE, AND IT CANNOT BUY A FREE PREMIUM POST:
+    //   · This arm takes NO charge at all — that is precisely why the paid-ness
+    //     gate was added instead of a debit — so the append-only ledger is not
+    //     touched and NET paid-ness is unchanged.
+    //   · The state the paid-ness gate exists for is unreachable here.
+    //     `refundUnplaceableScheduledPost` is the ONLY refund site for
+    //     `SCHEDULED_POST_REF_TYPE`, and it returns without refunding whenever
+    //     `publishHandoff !== null` ("the ONE compensating case is a post that
+    //     reached NO rail"). A handed-off row cannot have been refunded.
+    //   · Refusing would not un-deliver the post either. It is already in front
+    //     of a human; declining only decides whether they see the RIGHT time.
+    // `!= null`, NOT `!== null`: "handed off" must mean a REAL marker value.
+    // An absent/undefined column (a partial select, a fixture) means "we do not
+    // know of a handoff", and treating that as one would route every ordinary
+    // post to the Sheet arm and silence the publish queue entirely.
+    const alreadyHandedOff = updated.publishHandoff != null;
+    if (rescheduleWantsSheet && !rescheduleNetPaid && !alreadyHandedOff) {
+      console.warn(
+        `[posts] post ${id} is opted in to the PREMIUM (partner) rail but has NOT ` +
+          `net-paid for it (its PREMIUM_POST charge was refunded). Rescheduling it ` +
+          `onto the publish queue instead — handing it to the partner here would ` +
+          `deliver a premium post for free, and no charge falls on this path.`,
+      );
+    }
+    const rescheduleToSheet = alreadyHandedOff || rescheduleNetPaid;
     // CAS the fresh publishJobId onto the row BEFORE touching BullMQ (requirement:
     // no queue side effect precedes a successful compare-and-set). The predicate
     // is the status this PATCH wrote plus the publishJobId it preserved from the
@@ -3536,11 +5802,222 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     // here, the row's status/publishJobId no longer match → 0 rows → we skip the
     // ENTIRE enqueue, so we never queue a delayed job over a live/PUBLISHED post
     // (which would leak a phantom job) nor re-time reminders for a published post.
+    // The Sheet arm uses the IDENTICAL predicate — only the `data` differs — so
+    // a concurrent publish still wins the row and the handoff is skipped.
     const jobCas = await prisma.scheduledPost.updateMany({
-      where: { id, status: updated.status, publishJobId: post.publishJobId },
-      data: { publishJobId: newJobId },
+      where: {
+        id,
+        status: updated.status,
+        publishJobId: post.publishJobId,
+        // ⛳ BYPASS SITE 2, THE OTHER HALF (2026-08-14). The DOWNGRADE arm's
+        // predicate is `publishJobId: post.publishJobId`, and a post ALREADY
+        // handed to the staff Sheet carries `publishJobId = NULL`
+        // (SHEET_HANDOFF_CLAIM_DATA nulls it), so it MATCHED — minting a queue
+        // job on a row a human is holding, whose `job.id === publishJobId`
+        // claim then succeeds so BOTH publish it.
+        //
+        // ⚠️ THIS IS NOW A RACE BACKSTOP, NOT THE PRIMARY GUARD. `alreadyHandedOff`
+        // above routes every handed-off row to the RE-handoff arm, so in this
+        // request's own snapshot `!rescheduleToSheet` already implies a null
+        // marker. What is left for this term is the window between that read and
+        // this write: a concurrent handoff committing in between would otherwise
+        // still be clobbered with a job id.
+        //
+        // A zero match here therefore means another writer took the row, which
+        // is the SAME verdict the `status` / `publishJobId` terms already give —
+        // skip the enqueue and let the winner own it. It is no longer reachable
+        // on the ordinary, un-raced path, which is what made it a silent
+        // "rescheduled" over an un-moved Sheet row.
+        // ⛳ AND THE SHEET ARM PINS THE MARKER IT READ (2026-08-14). The arm used
+        // to carry NO `publishHandoff` term at all, and its own write changes
+        // neither `status` nor `publishJobId` (both are already what the
+        // predicate asks for), so a DOUBLE-SUBMITTED reschedule — a double-click,
+        // a client retry — had BOTH requests match, both reach
+        // `writeScheduledPostToHandoffSheet`, and both append. The writer reads
+        // before it appends, but that read is a TOCTOU: if B reads before A
+        // appends, both find the key absent and staff get the same video twice.
+        //
+        // Pinning the marker makes the write self-invalidating: A flips
+        // SHEET_WRITTEN → SHEET_PENDING, so B's predicate no longer matches, B
+        // gets 0 rows, and the `count === 0` branch below answers 409 instead of
+        // reaching Google.
+        //
+        // ponytail: a row that was ALREADY `SHEET_PENDING` writes the same value
+        // back, so two concurrent reschedules of an UNCONFIRMED row can still
+        // both match. Bounded — such a row is by definition not yet in front of
+        // staff, and `fetchHandoffSheetStaffRows` collapses same-key duplicates —
+        // but not closed. Closing it needs a monotonic version column on
+        // ScheduledPost (or a `SELECT … FOR UPDATE` held across the Google
+        // round-trip, which trades a double-post for a transaction timeout);
+        // add the column if this ever bites.
+        ...(rescheduleToSheet
+          ? { publishHandoff: updated.publishHandoff }
+          : { publishHandoff: null }),
+        publishTransport: null,
+      },
+      data: rescheduleToSheet
+        ? { ...SHEET_HANDOFF_CLAIM_DATA }
+        : { publishJobId: newJobId },
     });
+    // ⛳ A CAS THAT MATCHED NOTHING IS NOT A RESCHEDULE (2026-08-14). Every
+    // branch below is gated on `count === 1`, and there was no `count === 0`
+    // branch anywhere — so a losing request performed NO queue side effect and
+    // NO Sheet write, then fell through and answered 200 reporting the new time.
+    // Two concurrent reschedules of an ordinary post: A wins and mints job JA at
+    // T1, B is told T2 while BullMQ holds only JA at T1. The database and the
+    // queue disagree and the response backs the wrong one.
+    //
+    // ⚠️ BUT ONLY FOR THE RACE THAT IS ACTUALLY WRONG. Two different losses land
+    // on `count === 0` and they do NOT deserve the same answer:
+    //
+    //   · LOST TO A CONCURRENT PUBLISH — the row is now PUBLISHING/PUBLISHED/
+    //     PARTIALLY_PUBLISHED. The comment above is right about this one: the
+    //     publish wins the row, the enqueue is correctly skipped, and the parent
+    //     write that already committed is a legitimate edit. This is a decided,
+    //     tested behaviour (`patch-parent-cas.test.ts`, "no leaked job"), so it
+    //     stays 200.
+    //   · LOST TO A CONCURRENT RESCHEDULE / RE-HANDOFF — the row is still
+    //     schedulable, another writer simply took it, and NOTHING was done for
+    //     this request. Answering 200 reports a time that no job and no Sheet row
+    //     owns. That is the defect.
+    //
+    // One extra read, on a path that only executes when a race already happened.
+    if (jobCas.count === 0) {
+      const lost = await prisma.scheduledPost.findUnique({
+        where: { id },
+        select: { status: true },
+      });
+      const publishTookIt =
+        lost?.status === "PUBLISHING" ||
+        lost?.status === "PUBLISHED" ||
+        lost?.status === "PARTIALLY_PUBLISHED";
+      // A vanished row counts as "someone else took it" — 409, never a 200 that
+      // reports a schedule for a post that no longer exists.
+      if (!publishTookIt) return await legacyPostMutationConflict(id);
+    }
+    // ⛳ ADOPT WHAT THE CAS ACTUALLY WROTE (2026-08-14). `updated` is the
+    // PRE-CAS row — the `updateMany` above writes columns straight to the
+    // database and never refreshes it — so the response body (`{ ...updated }`,
+    // ~200 lines below) reported the marker and job id this request had just
+    // replaced. Exactly the reasoning the release-rollback block above states
+    // for itself: "re-derive it from what we actually wrote — otherwise the
+    // response body and the SSE event both report a release that no longer
+    // exists." A client that reads `publishHandoff` to decide whether staff own
+    // the post would be told SHEET_WRITTEN about a row now SHEET_PENDING.
     if (jobCas.count === 1) {
+      updated = {
+        ...updated,
+        ...(rescheduleToSheet
+          ? {
+              publishHandoff: "SHEET_PENDING" as const,
+              publishHandoffAt: null,
+              publishJobId: null,
+            }
+          : { publishJobId: newJobId }),
+      };
+    }
+    // ⛳ WHAT THE CREATOR ACTUALLY DID (boosted-rail-15, 2026-09-05).
+    //
+    // This arm is reached by a RESCHEDULE and by a RETARGET alike — the C2
+    // re-arm above sets `effectiveScheduledAt` from the row when the target set
+    // changed, so `postToAccountIds` lands here with the post's time untouched.
+    // Both refusals below were written for the reschedule only, so a retarget
+    // refused by a drifted Sheet header answered
+    // *"The new time was saved…"* — a sentence about a field the request never
+    // carried, on a request that changed no time at all. The refusal now names
+    // the field that was sent.
+    const reHandoffNoun =
+      scheduledAt !== undefined
+        ? "its time"
+        : postToAccountIds !== undefined
+          ? "the accounts it goes to"
+          : "it";
+    const reHandoffSaved =
+      scheduledAt !== undefined
+        ? "The new time was saved"
+        : postToAccountIds !== undefined
+          ? "The new accounts were saved"
+          : "Your change was saved";
+    if (jobCas.count === 1 && rescheduleToSheet) {
+      // Remove the pre-existing delayed job (if any) FIRST: the row is now
+      // jobless, so a surviving Redis job would be neutralised by the worker's
+      // publishJobId guard anyway, but leaving it wastes a job and churns alerts.
+      try {
+        if (post.publishJobId) {
+          const job = await postQueue.getJob(post.publishJobId);
+          if (job) await job.remove();
+        }
+      } catch {
+        // Job may not exist or be active — the publishJobId/handoff guards abort it.
+      }
+      await cancelPostReminderJob(id);
+      // No `enqueuePostReminder` — it precedes a QUEUED publish job and there is
+      // none.
+      const written = await writeScheduledPostToHandoffSheet(id);
+      if (!written.ok) {
+        console.error(
+          `[posts] staff-Sheet handoff failed on reschedule for ${id} ` +
+            `(${written.kind}): ${written.error}`,
+        );
+
+        // ⛳ STAFF HAVE ALREADY PUBLISHED IT — PUT THE ROW BACK (2026-08-14).
+        //
+        // The writer refuses to append when the Sheet shows a filled "Posted at"
+        // for this post at another slot (see its ALREADY_PUBLISHED guard). By the
+        // time we learn that, this request has already committed the NEW time and
+        // re-marked the row SHEET_PENDING — and BOTH of those writes destroy the
+        // record of the publish that DID happen: the write-back keys on the row's
+        // CURRENT `scheduledAt` (lib/sheets/handoff-writeback.ts), so a row moved
+        // to T1 can never again match the answered T0 row, and `SHEET_PENDING` is
+        // not in the write-back's scan set at all. The post would stay SCHEDULED
+        // forever with SCHEDULED targets, no PlatformPost, and no earnings, for a
+        // video that is live on the creator's account.
+        //
+        // Restoring the exact pre-request triple puts it back in the write-back's
+        // path, so the next 60s tick settles the T0 publish normally. CAS'd on
+        // SHEET_PENDING so a concurrent winner is never clobbered.
+        if (written.kind === "ALREADY_PUBLISHED") {
+          await prisma.scheduledPost.updateMany({
+            where: { id, publishHandoff: "SHEET_PENDING", publishTransport: null },
+            data: {
+              scheduledAt: post.scheduledAt,
+              publishHandoff: post.publishHandoff,
+              publishHandoffAt: post.publishHandoffAt,
+            },
+          });
+          return NextResponse.json(
+            {
+              error:
+                `This post has already been published, so ${reHandoffNoun} ` +
+                `cannot be changed. Refresh to see its published state.`,
+              reason: "already-published",
+              scheduledAt: post.scheduledAt.toISOString(),
+            },
+            { status: 409 },
+          );
+        }
+
+        // ⛳ AND EVERY OTHER FAILURE STOPS BEING A 200 (2026-08-14). This used to
+        // log and fall through, so the creator was told the new time while staff
+        // kept a LIVE row at the OLD one — the writer returns before
+        // `retractSupersededRows` on a token or read failure, so the old row is
+        // neither retracted nor replaced. That is the same "SILENT LIE" this
+        // block's own comment names 100 lines up, left standing on the failure
+        // path. The row is genuinely SHEET_PENDING and the recovery sweep owns it;
+        // the response now says so instead of claiming the move landed.
+        return NextResponse.json(
+          {
+            error:
+              `${reHandoffSaved} but our publishing partner could not be told ` +
+              `about it yet, so this post is on hold until it is. Try again in a ` +
+              `few minutes.`,
+            reason: "handoff-write-failed",
+            publishHandoff: "SHEET_PENDING",
+          },
+          { status: 502 },
+        );
+      }
+    } else if (jobCas.count === 1) {
       try {
         // HARDENING (MEDIUM — correct jobId lookup): every enqueue site uses a
         // VERSIONED jobId `post-<id>-<Date.now()>` (see POST /api/posts, the
@@ -3571,80 +6048,108 @@ async function patchHandler(req: NextRequest, { params }: Params) {
       await cancelPostReminderJob(id);
       await enqueuePostReminder(id, effectiveScheduledAt);
 
-      // Cancel any running warmup sessions for this post
-      const runningWarmups = await prisma.engagementSession.findMany({
-        where: { scheduledPostId: id, status: { in: ["PENDING", "RUNNING"] } },
-      });
-      if (runningWarmups.length > 0) {
-        await prisma.engagementSession.updateMany({
-          where: { id: { in: runningWarmups.map((s) => s.id) } },
-          data: { status: "CANCELLED" },
-        });
-      }
-
-      // Re-time warmup for the NEW publish time.
-      //
-      // Warmup is enqueued by the publish worker AT publish time, gated on
-      // `warmupScheduled` (worker/index.ts is the single warmup-enqueue site).
-      // So re-timing warmup is just: (1) remove any warmup jobs already queued
-      // for this post (e.g. a FAILED-post retry that already enqueued warmup at
-      // its old publish time — those `warmup-pre/post-<id>-<acct>` jobs must not
-      // fire against the stale time) and (2) keep `warmupScheduled` accurate so
-      // the next publish run re-enqueues warmup against the new time. Without
-      // step (1), a stale warmup job from the prior attempt would still be
-      // sitting in the queue tied to the old schedule.
-      try {
-        await cancelWarmupJobs(id);
-      } catch (err) {
-        console.warn(`[posts] Failed to cancel stale warmup jobs on reschedule for ${id}:`, err);
-      }
-
-      // Recompute whether this post still wants warmup, using the SAME
-      // eligibility the worker uses (autoWarmup + cookies on a browser-bot
-      // platform). A previously-warmup-scheduled post whose only eligible
-      // accounts were removed should stop being treated as warmup-scheduled;
-      // conversely, a reschedule that now includes eligible accounts on a post
-      // that already had the flag stays scheduled. We never silently TURN ON
-      // warmup the user opted out of — only posts that already had
-      // `warmupScheduled` true (the per-post runWarmup decision) are kept, and
-      // we clear it when no eligible target remains.
-      if (updated.warmupScheduled) {
-        const eligibleTargets = await prisma.postTarget.count({
-          where: {
-            scheduledPostId: id,
-            connectedAccount: {
-              autoWarmup: true,
-              browserCookies: { not: null },
-              platform: { in: ["INSTAGRAM", "TIKTOK"] },
-            },
-          },
-        });
-        if (eligibleTargets === 0) {
-          await prisma.scheduledPost.update({
-            where: { id },
-            data: { warmupScheduled: false },
-          });
-        }
-        // else: leave warmupScheduled=true — the worker re-enqueues warmup at
-        // the new publish time on the next publish-post run.
-      }
+      // TOMBSTONE (2026-08-08): a reschedule used to do THREE more things here,
+      // all belonging to the in-app warmup product: cancel the VA warmup
+      // reminders and re-schedule them against the new slot; CANCEL any
+      // PENDING/RUNNING bot `EngagementSession` rows for the post; remove the
+      // stale `warmup-pre/post-<id>-<acct>` BullMQ jobs and recompute
+      // `ScheduledPost.warmupScheduled` against the remaining eligible targets.
+      // The reminders, the queue and the column are all gone.
     }
   }
 
-  // When the post is being cancelled, remove any outstanding warmup jobs so
-  // the warmup worker never fires for a post that will not publish.
+  // When the post is being cancelled, remove the outstanding pre-publish
+  // reminder so it never fires for a post that will not publish.
+  // (TOMBSTONE 2026-08-08: this also cancelled the bot's warmup jobs and the VA
+  // warmup reminders, and cleared `ScheduledPost.warmupScheduled`.)
   if (updated.status === "CANCELLED") {
     try {
-      await cancelWarmupJobs(id);
       await cancelPostReminderJob(id);
-      // Clear the warmupScheduled flag so the "Cancel warmup" button
-      // never shows for a cancelled post.
-      await prisma.scheduledPost.update({
-        where: { id },
-        data: { warmupScheduled: false },
-      });
+      // TOMBSTONE (2026-08-08): a `warmupScheduled: false` write lived here, to
+      // hide the "Cancel warmup" button on a cancelled post. It went with the
+      // in-app warmup product.
     } catch (err) {
-      console.warn(`[posts] Failed to cancel warmup jobs on status=CANCELLED for ${id}:`, err);
+      console.warn(`[posts] Failed to cancel the reminder job on status=CANCELLED for ${id}:`, err);
+    }
+
+    /**
+     * ⛳ THE FIRST EXIT — RESTORED. The catch-up merge kept the video-detach and
+     * hard-delete call sites (see `retractStaffSheetRow`'s docblock, which names
+     * FOUR) and dropped this one, so a creator could cancel a post that had
+     * already been handed to the partner's staff Sheet and the row stayed LIVE
+     * with a blank Ripple-status cell. A human then publishes, to a real
+     * audience, a post the creator withdrew. Exactly the asymmetry the boosted
+     * refund above was restored for, on the same status transition.
+     *
+     * Best-effort, never fatal: refusing here would leave the creator unable to
+     * call their own post off. `retractStaffSheetRow` alerts CRITICAL on
+     * failure, so it is never silent, and `handoff == null` short-circuits so an
+     * ordinary cancel still pays no Google round-trip.
+     */
+    await retractStaffSheetRow(
+      id,
+      post.publishHandoff,
+      "the creator cancelled this post.",
+    );
+
+    /**
+     * ⛳ SAME MONEY AS DELETE — RESTORED. Cancelling a boosted post left the
+     * PREMIUM_POST debit in place, so the creator paid 0.5 credits per platform
+     * for a video nobody will ever publish. The DELETE half of this rule
+     * survived the catch-up merge and the CANCEL half did not, which is how the
+     * asymmetry hid: deleting a boosted post refunded, cancelling the identical
+     * post did not.
+     *
+     * ⛔ NOT A SECOND REFUND PATH. It is the SAME call the delete path makes:
+     * `targetCount: 0, onPremiumRail: false` reconciles THIS POST's cost to
+     * zero. Scoped to (SCHEDULED_POST, postId), so it can never claw back the
+     * campaign's monthly BOOSTED_CAMPAIGN fee.
+     *
+     * ⛔ FAILS CLOSED. The post is already CANCELLED and unpublishable. If the
+     * ledger write fails, answer 502 so the client retries — a retried cancel
+     * on a CANCELLED row is a no-op on status and a fixpoint on the ledger.
+     *
+     * ⚠️ THE FREEZE OWNS THE OTHER HALF. A cancel inside the 3-hour boosted
+     * window is refused above and never reaches here: that post is still going
+     * out, so it stays charged.
+     *
+     * Gated on `post.premiumRail` (the row as READ, not `updated`) so an
+     * ordinary cancel pays no User read and no transaction.
+     */
+    if (post.premiumRail) {
+      const cancelPlan = await requestEffectivePlan();
+      try {
+        await prisma.$transaction((tx) =>
+          reconcilePremiumPostCharge({
+            tx,
+            userId: post.userId,
+            plan: cancelPlan,
+            postId: id,
+            targetCount: 0,
+            onPremiumRail: false,
+            origin: "CREATOR_API",
+          }),
+        );
+      } catch (err) {
+        console.error(
+          `[posts] FAILED to refund the boosted credits for ${id} on cancel; the post is ` +
+            `CANCELLED and the refund is retryable:`,
+          err,
+        );
+        publishPostEvent(id, { status: "CANCELLED" });
+        return NextResponse.json(
+          {
+            error:
+              "This post has been cancelled and will not publish, but we could not " +
+              "return its boosted credits yet. Retry the cancel in a few minutes — " +
+              "you will not be charged for a post that never goes out.",
+            reason: "boosted-refund-failed",
+            cancelled: true,
+            status: "CANCELLED",
+          },
+          { status: 502 },
+        );
+      }
     }
   }
 
@@ -3668,7 +6173,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   // Editor/VA team-staff notifications (best-effort, money-free).
   const videoLabel =
     (updated.description?.trim() || updated.script?.trim() || "") as string;
-  if (updated.creativePhase === "EDITING" && post.creativePhase !== "EDITING") {
+  if (footageNotifyEditors) {
     // The creator's own revision note reaches the editor the same way the VA's
     // does (lib/va/brand-decision.ts) — in the notification body, keyed on the
     // NEW editRevisionCount so a second round is not deduped away as the first.
@@ -3691,6 +6196,7 @@ async function patchHandler(req: NextRequest, { params }: Params) {
               // Without this every assigned editor in every org was told, which
               // is the cross-org leak the send path must not recreate.
               editorUserId: handOffEditorChoice,
+              note: parsed.data.handOffNotes || undefined,
             });
     void notify().catch((err) =>
       console.warn(`[posts] editor notify failed for ${id}:`, err),
@@ -3753,9 +6259,26 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   if (detachedVideoId) {
     await revokeReviewLinksForVideo(detachedVideoId);
 
+    // ⛳ THE FOURTH EXIT (2026-08-14). A detach disarms the MACHINE rail — the
+    // review link, `publishJobId`, the queued job — and left the HUMAN rail
+    // untouched: the Sheet row still names the video file and its storage path,
+    // still reads blank in the Ripple-status column, and a staff member would
+    // publish content the creator has taken off the post. Same call, same
+    // best-effort contract as cancel.
+    //
+    // NOT re-appended on a later re-attach, and that is the safe direction: a
+    // retracted row plus a `SHEET_WRITTEN` marker means the post does not go out
+    // and the write-back's OVERDUE alert says so, whereas a live row for a video
+    // that was swapped means a human publishes the wrong content.
+    await retractStaffSheetRow(
+      id,
+      post.publishHandoff,
+      "the creator removed the video from this post.",
+    );
+
     if (post.publishJobId) {
       const disarmed = await prisma.scheduledPost.updateMany({
-        where: { id, publishJobId: post.publishJobId, videoId: null },
+        where: { id, publishJobId: post.publishJobId, videoId: null, publishTransport: null },
         data: { publishJobId: null },
       });
       // Winner only — mirrors cancel.ts. Non-fatal: the row already has a null
@@ -3800,6 +6323,50 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     await applyApprovalToggleToReviewLinkSafe(id, nextCreatorRequireApproval);
   }
 
+  // ⛳ THE FIFTH EXIT THAT ISN'T AN EXIT (2026-08-15). See `syncStaffSheetRow`.
+  //
+  // Gated on the request BODY carrying a Sheet-visible field, not on a value
+  // diff: a body-shape check cannot silently miss a column the way a hand-written
+  // diff of five fields eventually does, and it keeps an ordinary planner drag
+  // (`sortOrder` only) off the Google round-trip entirely.
+  //
+  // The three states that have their OWN repair are excluded explicitly rather
+  // than left to the sync's own skip: cancel, detach and re-hold all retract the
+  // row, and that retraction is BEST-EFFORT — if it failed, `ripple_status` is
+  // still blank and the sync would happily rewrite fresh content into a row that
+  // is supposed to be dead.
+  const sheetVisibleFieldSent =
+    description !== undefined ||
+    hashtags !== undefined ||
+    videoId !== undefined ||
+    postToAccountIds !== undefined;
+  let handoffSheetStale: { kind?: string; error?: string } | undefined;
+  // ⛳ AND INSIDE THE FREEZE THE ROW IS LEFT ALONE ENTIRELY (2026-08-15).
+  //
+  // The same instinct as the `post_link`-filled branch inside
+  // `syncHandoffSheetRowContent`, applied EARLIER: there the row is left alone
+  // because a staff member has already answered it; here because one may already
+  // be acting on it. Rewriting the caption or the video link under someone
+  // mid-post is the exact damage the window exists to prevent, and unlike a
+  // reschedule or a cancel this arrives on an edit the owner did NOT ask to
+  // refuse — so the edit is saved and only the Sheet write is withheld.
+  //
+  // The creator is told, rather than left to assume it propagated: the response
+  // carries `boostedFreezeActive`, so the UI can say the change will not reach
+  // the copy going out.
+  const boostedFreezeActive = boostedChangeFrozenFrom(updated) !== null;
+  if (
+    sheetVisibleFieldSent &&
+    updated.publishHandoff != null &&
+    updated.status !== "CANCELLED" &&
+    updated.videoId != null &&
+    !reHoldForApproval &&
+    !boostedFreezeActive
+  ) {
+    const synced = await syncStaffSheetRow(id, updated.publishHandoff);
+    if (!synced.ok) handoffSheetStale = { kind: synced.kind, error: synced.error };
+  }
+
   if (videoId !== undefined) {
     await syncReviewLinkForPostSafe(id);
     const linkRow = await prisma.scheduledPost.findUnique({
@@ -3808,6 +6375,10 @@ async function patchHandler(req: NextRequest, { params }: Params) {
         videoId: true,
         creativePhase: true,
         editedVideoId: true,
+        editClaimDueAt: true,
+        editDeliveryDueAt: true,
+        plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+        batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
         autoFeedbackOverride: true,
         reviewPublicId: true,
         reviewLinkExpiresAt: true,
@@ -3818,6 +6389,11 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     return NextResponse.json({
       ...updated,
       ...REVIEW_LINK_RAW_COLUMNS,
+      ...(scheduleWarning ? { scheduleWarning } : {}),
+      ...(handoffSheetStale ? { handoffSheetStale } : {}),
+      ...(creditsAdjustment ? { creditsAdjustment } : {}),
+      ...(editingCreditsRefunded > 0 ? { editingCreditsRefunded } : {}),
+      ...(boostedFreezeActive ? { boostedFreezeActive: true } : {}),
       reviewLink: linkRow
         ? buildReviewLinkSurface({
             videoId: linkRow.videoId,
@@ -3825,6 +6401,10 @@ async function patchHandler(req: NextRequest, { params }: Params) {
             ownerLinksDisabled: linkRow.user?.reviewLinksDisabled ?? false,
             creativePhase: linkRow.creativePhase,
             editedVideoId: linkRow.editedVideoId,
+            editClaimDueAt: linkRow.editClaimDueAt,
+            editDeliveryDueAt: linkRow.editDeliveryDueAt,
+            plannedEditRequests: linkRow.plannedEditRequests,
+            batchEditRequest: linkRow.batchEditRequest,
             reviewPublicId: linkRow.reviewPublicId,
             reviewLinkExpiresAt: linkRow.reviewLinkExpiresAt,
             reviewLinkRevokedAt: linkRow.reviewLinkRevokedAt,
@@ -3833,10 +6413,61 @@ async function patchHandler(req: NextRequest, { params }: Params) {
     });
   }
 
-  return NextResponse.json({ ...updated, ...REVIEW_LINK_RAW_COLUMNS });
+  return NextResponse.json({
+    ...updated,
+    ...REVIEW_LINK_RAW_COLUMNS,
+    ...(scheduleWarning ? { scheduleWarning } : {}),
+    ...(handoffSheetStale ? { handoffSheetStale } : {}),
+    ...(creditsAdjustment ? { creditsAdjustment } : {}),
+    ...(editingCreditsRefunded > 0 ? { editingCreditsRefunded } : {}),
+    ...(boostedFreezeActive ? { boostedFreezeActive: true } : {}),
+  });
 }
 
-export const PATCH = withJsonErrorBoundary("posts/[id] PATCH", patchHandler);
+/**
+ * ⛳ THE COMPENSATION SETTLES HERE, OUTSIDE EVERY `return` IN THE HANDLER —
+ * see `PromotionChargeReceipt` at the top of this file for the whole argument.
+ *
+ * INSIDE the JSON boundary, not outside it, so a throw is settled BEFORE the
+ * boundary converts it into a 500 — otherwise a 500 would look like a response
+ * this wrapper never saw and the credits would stay taken.
+ *
+ * ⛔ NOT `if (!res.ok)` ANY MORE. A 200 is not proof of a rail — `canEnqueue`
+ * (~1,900 lines into `patchHandler`) gates placement on seven conditions, and
+ * a request can clear every OTHER guard in the handler, satisfy none of the
+ * three named `legitimatelyDeferred` exceptions, and still return 200 with
+ * the row parked on neither rail (the recorded `gainsVideo` defect was one
+ * instance of this shape; `canEnqueue`'s other conditions are the same class
+ * of bug waiting to happen). Settlement now runs on EVERY exit and is a
+ * verified no-op whenever the row actually landed or was legitimately
+ * deferred — see the docblock above `PromotionChargeReceipt`.
+ */
+export const PATCH = routeHandler(
+  "posts/[id] PATCH",
+  async (req: NextRequest, ctx: Params) => {
+    const receipt: PromotionChargeReceipt = {};
+    try {
+      const res = await patchHandler(req, ctx, receipt);
+      if (!res.ok || !receipt.legitimatelyDeferred) {
+        await settlePromotionCharge(receipt);
+      }
+      return res;
+    } catch (err) {
+      await settlePromotionCharge(receipt);
+      if (err instanceof PostTransportOwnedError) return postTransportConflictResponse();
+      // A concurrent save of this post won (D6): say so, never blame the accounts.
+      if (err instanceof SwelloSettingsStaleRefusal) return NextResponse.json({ error: swelloRefusalCopy("STATE_CHANGED"), code: "STATE_CHANGED" }, { status: 409 });
+      if (err instanceof SwelloTikTokSettingsRefusal) return NextResponse.json({ error: err.message, code: "SWELLO_TIKTOK_DEFAULTS_REFUSED" }, { status: 409 });
+      if (err instanceof BoostedSlotRefusal) return NextResponse.json(err.body(), { status: err.status });
+      // A HAND_OFF lost to a job committed under the row lock: rolled back,
+      // nothing written, nobody notified.
+      if (err instanceof HandOffJobTakenError) return NextResponse.json({ error: err.message }, { status: 409 });
+      throw err;
+    } finally {
+      if (receipt.swelloHandedBackPostId) await restoreHandedBackSwelloPost(receipt.swelloHandedBackPostId);
+    }
+  },
+);
 
 // ─── DELETE ───────────────────────────────────────────────────────────────────
 
@@ -3844,22 +6475,117 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  const impersonating = await guardAdminImpersonation();
+  if (impersonating) return impersonating;
+
   const { id } = await params;
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
     include: {
+      // ⛳ NO `_count.scheduledPosts` HERE ANY MORE (publishing-07). "How many
+      // posts own this video" decides whether the delete tail may touch the
+      // Video row — `ScheduledPost.video` is `onDelete: Cascade` — and it is
+      // now counted fresh, next to that decision, so it cannot be stale and
+      // cannot default to "no siblings" when it is missing. See the guard.
       video: { select: { id: true, storagePath: true } },
       engagementSessions: { select: { id: true } },
-      _count: { select: { targets: true } },
+      // `plannedEditRequests` — see `AutoShellFields.hasEditRequest`. A row the
+      // creator already paid an editor for must never be mistaken for an empty
+      // daily shell and soft-cancelled out of the planner.
+      //
+      // `editAssets` is counted because STAGED CLIPS ARE FOOTAGE — see the
+      // emptyOnly guard below.
+      _count: {
+        select: { targets: true, plannedEditRequests: true, editAssets: true },
+      },
+      // The LIVE ones, separately: a job still out at an editor is what makes
+      // the delete itself a refusal (below). Status literals rather than the
+      // `EDIT_REQUEST_STATUS` map, the same way `lib/editor/videos.ts` spells
+      // `creativePhase` — this file must not pull the editing domain module in
+      // for one `where`.
+      plannedEditRequests: {
+        where: { status: { in: ["AVAILABLE", "CLAIMED"] } },
+        select: { id: true },
+        take: 1,
+      },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
     },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (post.publishTransport === SWELLO_PENDING_TRANSPORT) {
+    if (_req.nextUrl.searchParams.get("emptyOnly") === "1" && (post.videoId || post._count.editAssets > 0)) {
+      return NextResponse.json({ error: "This row has footage now, so it was left alone." }, { status: 403 });
+    }
+    // Keep the durable owner and stored footage. Only the local empty-journal
+    // helper may cancel; any remote attempt needs its own confirmed protocol.
+    const cancelled = await cancelPendingSwelloPost({ userId: userId!, scheduledPostId: id,
+      ...(_req.nextUrl.searchParams.get("emptyOnly") === "1" ? { emptyOnly: true } : {}),
+    });
+    if (cancelled.status === "BLOCKED" && cancelled.reason === "HAS_FOOTAGE") {
+      return NextResponse.json({ error: "This row has footage now, so it was left alone." }, { status: 403 });
+    }
+    // B6/B12: each refusal in its own words, never the transport-owned 409.
+    if (cancelled.status !== "CANCELLED") return NextResponse.json({ error: swelloRefusalCopy(cancelled.reason), code: cancelled.reason }, { status: cancelled.reason === "NOT_FOUND" ? 404 : 409 });
+    publishPostEvent(id, { status: "CANCELLED" });
+    return NextResponse.json({ success: true, cancelled: true, ...cancelled });
+  }
+  if (post.publishTransport === "SWELLO") {
+    // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "swello is disconinuiign
+    // services"). There is no Swello to cancel at, so a Swello-sent post is
+    // closed out LOCALLY, with no Swello call and never a 409
+    // SWELLO_CANCEL_DISABLED. The row keeps its transport, so nothing can ever
+    // send it to the creator's own accounts, and a post that went out stays in
+    // the history. No refund (owner: "Editing only, no refund").
+    if (_req.nextUrl.searchParams.get("emptyOnly") === "1" && (post.videoId || post._count.editAssets > 0)) {
+      return NextResponse.json({ error: "This row has footage now, so it was left alone." }, { status: 403 });
+    }
+    if (["PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED"].includes(post.status)) {
+      return NextResponse.json({ error: "Published posts cannot be deleted." }, { status: 409 });
+    }
+    if (hasOpenPaidEditRequest(post)) {
+      return NextResponse.json({
+        error: "Your clips are with the editors, so this row cannot be deleted yet. Open the row and cancel the editing job first, then delete it.",
+      }, { status: 409 });
+    }
+    if (post.status !== "CANCELLED") {
+      const closed = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+        const row = await tx.scheduledPost.updateMany({
+          where: { id, userId: userId!, status: post.status, publishTransport: "SWELLO" },
+          data: { status: "CANCELLED", publishJobId: null },
+        });
+        if (row.count !== 1) return false;
+        await tx.postTarget.updateMany({
+          where: { scheduledPostId: id, status: { notIn: ["PUBLISHING", "PUBLISHED"] } },
+          data: { status: "CANCELLED" },
+        });
+        await tx.postLog.create({ data: { scheduledPostId: id, level: "INFO", message: "Boosted posting has ended" } });
+        return true;
+      });
+      if (!closed) return NextResponse.json({ error: "This post changed. Refresh it, then try again." }, { status: 409 });
+    }
+    publishPostEvent(id, { status: "CANCELLED" });
+    return NextResponse.json({ success: true, cancelled: true });
+  }
+  if (post.publishTransport !== null) return postTransportConflictResponse();
 
   // The research agent's confirm card only offers EMPTY rows. Confirm can
   // land an hour later; if footage was attached since then, refuse rather
   // than destroy it. The planner UI omits this flag and can still delete
   // filmed rows on purpose.
-  if (_req.nextUrl.searchParams.get("emptyOnly") === "1" && post.videoId) {
+  //
+  // ⚠️ "Footage" is a video OR staged clips — the same definition the PATCH
+  // handler uses for the hand-off gate ("hasStagedClips" above). Testing
+  // `videoId` alone let this delete a row holding up to MAX_EDIT_ASSET_TOTAL_BYTES
+  // of creator clips: `PostEditAsset.post` is `onDelete: Cascade`, so the rows
+  // went with the post, and the delete tail below only unlinks
+  // `post.video.storagePath` — the clip objects were orphaned in storage with
+  // no path left in the database to find them by. The agent had meanwhile told
+  // the creator the row was "empty (no footage)".
+  if (
+    _req.nextUrl.searchParams.get("emptyOnly") === "1" &&
+    (post.videoId || post._count.editAssets > 0)
+  ) {
     return NextResponse.json(
       { error: "This row has footage now, so it was left alone." },
       { status: 403 },
@@ -3876,6 +6602,68 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     );
   }
 
+  // ⛳ THE BOOSTED CHANGE FREEZE, DELETE HALF (2026-08-15). The owner named
+  // cancel; a hard delete is a cancel that ALSO destroys the storage object the
+  // staff Sheet row points at, so it is strictly worse for the person holding
+  // the device — and if only cancel were refused, the creator would simply press
+  // delete instead and the rule would mean nothing. Same window, same copy, own
+  // `reason`. See the PATCH half for the full argument.
+  const deleteFrozenFrom = boostedChangeFrozenFrom(post);
+  if (deleteFrozenFrom && post.scheduledAt) {
+    return boostedFreezeResponse({
+      frozenFrom: deleteFrozenFrom,
+      scheduledAt: post.scheduledAt,
+      reason: "boosted-freeze-delete",
+      attempted: "deleted",
+    });
+  }
+
+  // ⛳ AND THE DELETE HALF OF THE STAFF-ANSWER GATE (boosted-rail-10). Same
+  // argument as the PATCH half, and delete needs it MORE: it refunds, it destroys
+  // the storage object the Sheet row points at, and it removes the only row the
+  // write-back sweep could ever have used to notice that staff published it. On
+  // an answered post that is three irreversible losses for a video the creator's
+  // audience is already watching. Before the cancel-stamp, before the retraction,
+  // before the refund, before storage.
+  if (post.publishHandoff != null) {
+    const staff = await staffSheetAnswerForPost(id, post.publishHandoff);
+    if (!staff.answered && !staff.known) return staffPublishStateUnknownResponse();
+    if (staff.answered) {
+      return staffAlreadyPostedResponse({
+        postLink: staff.postLink,
+        attempted: "deleted",
+      });
+    }
+  }
+
+  // ⛔ A ROW AN EDITOR IS HOLDING IS NOT THE CREATOR'S TO THROW AWAY YET.
+  //
+  // The Plan flow hands the clips off from its CLIPS step, three screens before
+  // the flow ends, and a hand-off to Ripple's pool charges 4 EDIT credits. So
+  // an abandoned flow leaves a row that looks blank and costs money. It used to
+  // pass the shell test below, get soft-cancelled by the planner's row X, and
+  // then be hidden by `GET /api/posts` forever — paid work, no row. Excluding
+  // it from the shell test alone would have swapped that for a HARD delete,
+  // which is worse: `EditRequest.scheduledPostId` is `onDelete: SetNull`, so
+  // the job would survive with nothing pointing back at it.
+  //
+  // Same shape as the PUBLISHED refusal above, and it names the way out: the
+  // creator cancels the editing job (which refunds the credits) and the row is
+  // then an ordinary row again.
+  //
+  // `?.` because a hand-built fixture row need not carry the relation; the
+  // `include` above is what guarantees it in production and it is typed, so
+  // this cannot silently stop reading a real one.
+  if ((post.plannedEditRequests?.length ?? 0) > 0 || hasOpenPaidEditRequest(post)) {
+    return NextResponse.json(
+      {
+        error:
+          "Your clips are with the editors, so this row cannot be deleted yet. Open the row and cancel the editing job first, then delete it.",
+      },
+      { status: 409 },
+    );
+  }
+
   // Empty auto-generated planner shells: soft-cancel instead of hard-delete so
   // ensure-daily-rows todayCount still counts the slot (user dismiss persists).
   if (
@@ -3885,6 +6673,8 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       creativePhase: post.creativePhase,
       description: post.description,
       targetCount: post._count.targets,
+      hasEditRequest: (post._count.plannedEditRequests ?? 0) > 0 || Boolean(post.batchEditRequestId),
+      hashtags: post.hashtags,
     })
   ) {
     // CAS the soft-cancel on the (id, status, publishJobId) tuple read above so a
@@ -3895,10 +6685,11 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     // status/job change since the read → 0 rows → 409, never an unconditional
     // CANCELLED stamp over a live post.
     const dismissCas = await prisma.scheduledPost.updateMany({
-      where: { id, status: post.status, publishJobId: post.publishJobId },
+      where: { id, status: post.status, publishJobId: post.publishJobId, publishTransport: null,
+        ...NO_OPEN_PAID_EDIT_REQUEST_WHERE },
       data: { status: "CANCELLED" },
     });
-    if (dismissCas.count !== 1) return concurrentPublishConflictResponse();
+    if (dismissCas.count !== 1) return await legacyPostMutationConflict(id);
     publishPostEvent(id, { status: "CANCELLED" });
     return NextResponse.json({ success: true, dismissed: true });
   }
@@ -3929,9 +6720,13 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
     const locked = await tx.scheduledPost.findUnique({
       where: { id },
-      select: { status: true, publishJobId: true },
+      select: { status: true, publishJobId: true, publishTransport: true,
+        plannedEditRequests: { where: { status: { in: ["AVAILABLE", "CLAIMED"] } }, select: { id: true }, take: 1 },
+        batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT } },
     });
     if (!locked) return { ok: false as const, reason: "gone" as const };
+    if (locked.publishTransport !== null) throw new PostTransportOwnedError();
+    if (hasOpenPaidEditRequest(locked)) return { ok: false as const, reason: "editor-active" as const };
     // A worker claimed/published it since the read (or it was already published in
     // a race the top gate missed) — never delete a live/in-flight publication.
     if (
@@ -3966,7 +6761,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     }
     // Neutralize against worker claims before any external side effect.
     await tx.scheduledPost.update({
-      where: { id },
+      where: { id, publishTransport: null },
       data: { status: "CANCELLED", publishJobId: null },
     });
     return { ok: true as const };
@@ -3974,6 +6769,11 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   if (!cancelGate.ok) {
     if (cancelGate.reason === "gone") {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    if (cancelGate.reason === "editor-active") {
+      return NextResponse.json({
+        error: "Your clips are with the editors, so this row cannot be deleted yet. Open the row and cancel the editing job first, then delete it.",
+      }, { status: 409 });
     }
     if (
       cancelGate.reason === "live-parent" ||
@@ -3991,7 +6791,119 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       );
     }
     // stale — the row moved since the read; the client should refetch and retry.
-    return concurrentPublishConflictResponse();
+    return await legacyPostMutationConflict(id);
+  }
+
+  // ⛳ THE SECOND EXIT, AND THE ONLY ONE THAT FAILS CLOSED (2026-08-14).
+  //
+  // A hard delete is the worst of the four: it removes the post row — so the
+  // write-back sweep, which scans `ScheduledPost`, can never again notice that
+  // staff published it — AND it deletes the storage object the Sheet row's
+  // "Video storage path" points at. Staff are left holding a live instruction
+  // for a video that no longer exists, and Ripple has no record it ever asked.
+  //
+  // So this one BLOCKS. `SHEET_WRITTEN` is proof a row was appended (the marker
+  // only reaches that state after Google acknowledged the append), so a failed
+  // retraction there means a LIVE row we know about and cannot mark — exactly
+  // the fail-closed direction `retractSupersededRows` already takes inside the
+  // writer. 409 and the delete is retryable: the retraction is idempotent, and
+  // the cancel gate above has already made the row unpublishable BY RIPPLE, so
+  // waiting costs nothing but the row.
+  //
+  // `SHEET_PENDING` does NOT block: that marker is written BEFORE the append, so
+  // a row may never have existed, and an unconfigured service (a real state for
+  // a pending row — the config can be absent when the marker is written) would
+  // otherwise make its posts undeletable forever. It alerts instead.
+  const retraction = await retractStaffSheetRow(
+    id,
+    post.publishHandoff,
+    "the creator deleted this post.",
+  );
+  if (!retraction.ok && post.publishHandoff === "SHEET_WRITTEN") {
+    return NextResponse.json(
+      {
+        error:
+          "This post has been cancelled and will not publish, but we could not " +
+          "withdraw it from our publishing partner yet. Retry the delete in a few " +
+          "minutes — until it succeeds the video must stay put.",
+        reason: "handoff-retraction-failed",
+        cancelled: true,
+        status: "CANCELLED",
+      },
+      { status: 409 },
+    );
+  }
+
+  // ⛳ AND THIS IS WHERE THE MONEY COMES BACK (2026-08-15).
+  //
+  // Until now this handler had ZERO refund calls. It retracts the staff-Sheet row
+  // above — so the partner does no warmup and no post — and then destroys the
+  // row, while the creator keeps paying 0.5 credits PER PLATFORM for a video that
+  // will never be published by anyone. Worse than an ordinary overcharge: the
+  // ledger reference is `(SCHEDULED_POST, postId)` and the post is about to be
+  // deleted, so nothing downstream can ever notice it happened.
+  //
+  // ⛔ NOT A SECOND REFUND PATH. This is the SAME call the PATCH "move off
+  // boosted posting" exit makes (~4380): `targetCount: 0, onPremiumRail: false`
+  // reconciles this post's cost to ZERO, which IS the refund, expressed as the
+  // fixpoint arithmetic the retarget already uses. Scoped to (SCHEDULED_POST,
+  // postId), so it can never claw back the campaign's monthly BOOSTED_CAMPAIGN
+  // fee, and idempotent by fixpoint, so a retried delete moves nothing twice.
+  //
+  // ⛔ BEFORE THE DESTRUCTIVE STEPS, AND IT FAILS CLOSED. Storage, the queue job
+  // and the row itself are all still intact here. If the ledger write fails, the
+  // delete answers 502 and is RETRYABLE — the post is already CANCELLED and
+  // unpublishable by the gate above, so waiting costs the creator nothing.
+  // Refunding after the row is gone would leave nothing to retry against.
+  //
+  // ⚠️ THE FREEZE OWNS THE OTHER HALF. A delete inside the 3-hour boosted window
+  // is refused at `deleteFrozenFrom` above and never reaches here: that post is
+  // still going out, so it stays charged. The refund case is the UN-frozen one.
+  //
+  // Gated on `premiumRail` only to keep a `User` read and a transaction off every
+  // ordinary delete — the helper itself returns a no-op for any post whose ledger
+  // nets to 0, which is every post that never rode the partner rail.
+  if (post.premiumRail) {
+    const owner = await prisma.user.findUnique({
+      where: { id: post.userId },
+      select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
+    });
+    try {
+      await prisma.$transaction((tx) =>
+        reconcilePremiumPostCharge({
+          tx,
+          userId: post.userId,
+          plan: owner
+            ? owner.adminRole === "ADMIN"
+              ? "MAX"
+              : effectivePlan(owner)
+            : null,
+          postId: id,
+          targetCount: 0,
+          onPremiumRail: false,
+          origin: "CREATOR_API",
+        }),
+      );
+    } catch (err) {
+      console.error(
+        `[posts] FAILED to refund the boosted credits for ${id} on delete; the post is ` +
+          `CANCELLED and the delete was refused so it stays retryable:`,
+        err,
+      );
+      publishPostEvent(id, { status: "CANCELLED" });
+      return NextResponse.json(
+        {
+          error:
+            "This post has been cancelled and will not publish, but we could not " +
+            "return its boosted credits yet. Retry the delete in a few minutes — " +
+            "you will not be charged for a post that never goes out.",
+          reason: "boosted-refund-failed",
+          cancelled: true,
+          status: "CANCELLED",
+        },
+        { status: 502 },
+      );
+    }
   }
 
   // Remove queued publish job (non-fatal if Redis is down)
@@ -4011,24 +6923,16 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     console.warn(`[posts] Failed to remove publish job for ${id}:`, err);
   }
 
-  // Remove queued engagement jobs (non-fatal)
-  for (const session of post.engagementSessions) {
-    try {
-      const preJob = await engagementQueue.getJob(`engagement-pre-${session.id}`);
-      if (preJob) await preJob.remove();
-      const postJob = await engagementQueue.getJob(`engagement-post-${session.id}`);
-      if (postJob) await postJob.remove();
-    } catch (err) {
-      console.warn(`[posts] Failed to remove engagement job for ${session.id}:`, err);
-    }
-  }
+  // TOMBSTONE (2026-08-08): a defensive `engagementQueue.getJob(...)` sweep over
+  // `post.engagementSessions`, plus `cancelWarmupJobs` and
+  // `cancelVaWarmupReminderJobs`, ran here. All three queues went with the
+  // in-app warmup product; only the creator pre-publish reminder is left.
 
-  // Remove queued warmup jobs + the warm-up reminder (non-fatal)
+  // Remove the queued pre-publish reminder (non-fatal)
   try {
-    await cancelWarmupJobs(id);
     await cancelPostReminderJob(id);
   } catch (err) {
-    console.warn(`[posts] Failed to cancel warmup/reminder jobs for ${id}:`, err);
+    console.warn(`[posts] Failed to cancel the reminder job for ${id}:`, err);
   }
 
   // HARDENING (LOW — storage-before-DB ordering): delete the Supabase object
@@ -4047,17 +6951,96 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   // the link still shows the page". Revoking first makes the failure mode a dead
   // link instead of a reachable one, and on the happy path the row (and its
   // token) is deleted a few lines later anyway, so this costs one write.
-  if (post.video) {
+  // ⛳ THE VIDEO MAY BELONG TO OTHER POSTS TOO, AND ITS CASCADE IS FATAL
+  // (publishing-07).
+  //
+  // `ScheduledPost.video` is `onDelete: Cascade`, so deleting the Video row
+  // deletes EVERY other ScheduledPost pointing at it — their targets, their
+  // PostLogs — while their delayed BullMQ jobs stay in Redis and later fire
+  // into "[worker] Post … not found (deleted?) — skipping". Nothing tells the
+  // creator. Measured: 18 SCHEDULED posts sharing one video, one DELETE,
+  // `{"success":true}`, 17 posts destroyed.
+  //
+  // The storage object and the review token are shared the same way, so all
+  // three steps hang off one answer: when a sibling still points at this
+  // video, this post is deleted and the video is left exactly as it was. The
+  // video is not orphaned by that — the siblings own it, and `DELETE
+  // /api/videos` remains the way to remove it.
+  //
+  // `?? 1` because a hand-built fixture row need not carry the relation count;
+  // the `include` above is what guarantees it in production and it is typed, so
+  // this cannot silently stop reading a real one. 1 means "only this post",
+  // i.e. today's behaviour.
+  //
+  // ponytail: read at the top of the handler, so a post created on this video
+  // during the handler is not seen. The window is the handler's own duration
+  // and the loss would be one row rather than seventeen; closing it needs a
+  // lock on Video that every ordinary delete would then pay for.
+  // ⛳ RE-READ IT HERE, AND FAIL CLOSED (publishing-07, 2026-09-06).
+  //
+  // The `_count` above answered this correctly, but it was read at the TOP of
+  // the handler and it fails in the wrong direction. Two separate ways a
+  // sibling still lost its rows:
+  //
+  //  1. `?? 1` FAILS OPEN. "Count absent → assume this post is the only one →
+  //     delete the video" is the fail-open default on the one branch in this
+  //     handler that is unrecoverable. Anything that stops the relation count
+  //     arriving — a `select` narrowed by a later edit, a hand-built row on a
+  //     code path that reuses this handler — silently re-arms the 18-posts-to-1
+  //     cascade with no error anywhere. The default has to be "a sibling
+  //     exists": keeping a video one post owns costs bytes; deleting a video
+  //     seventeen posts own costs the posts.
+  //
+  //  2. IT IS STALE BY THE TIME IT IS USED. Between that read and this line the
+  //     handler makes an HTTP round-trip to the staff Sheet, a BullMQ call and
+  //     a storage call. A post that attached this video during that window was
+  //     not in the count, and the cascade took it. One indexed count here
+  //     shrinks the window from "the handler's whole duration" to the few
+  //     statements below.
+  //
+  // `id: { not: id }` because this post is about to be deleted itself — the
+  // question is whether anyone ELSE still points at the video. Counted across
+  // ALL statuses (a CANCELLED sibling is still a row the cascade would take).
+  // `.catch(() => 1)` keeps a database error on the fail-closed side too.
+  const siblingPostsUsingVideo = post.video
+    ? await prisma.scheduledPost
+        .count({ where: { videoId: post.video.id, id: { not: id } } })
+        .catch(() => 1)
+    : 0;
+  const videoStillUsedBySibling = siblingPostsUsingVideo > 0;
+
+  if (post.video && !videoStillUsedBySibling) {
     await revokeReviewLinksForVideo(post.video.id);
   }
 
-  if (post.video) {
+  if (post.video && !videoStillUsedBySibling) {
     try {
-      await deleteStorageObject(post.video.storagePath);
+      // See `DELETE /api/videos` — the Instagram-compat sibling has to go too.
+      await deleteVideoObject(post.video.storagePath);
     } catch (err) {
       console.error(`[posts] Failed to delete storage object ${post.video.storagePath}, aborting delete:`, err);
+      // ⛳ SAY WHAT ACTUALLY HAPPENED (2026-08-14). The cancel gate above has
+      // ALREADY committed `status: CANCELLED, publishJobId: null`, the BullMQ
+      // publish job is gone, the reminder is cancelled and the review link is
+      // revoked. Only the storage object is left. A bare "please try again"
+      // reads as "nothing happened", so the client puts the row back and the
+      // creator sees a live post the server has killed — and a refetch cannot
+      // correct it, because `GET /api/posts` still returns the row and the
+      // planner groups on `creativePhase`, not `PostStatus`.
+      //
+      // Rolling the gate back is NOT the fix: the queue job and the review
+      // token cannot be un-revoked, so a row restored to SCHEDULED would be a
+      // post that claims it will publish and cannot. The row is genuinely
+      // cancelled; the response and the SSE event now report that.
+      publishPostEvent(id, { status: "CANCELLED" });
       return NextResponse.json(
-        { error: "Could not delete the video file from storage. Please try again." },
+        {
+          error:
+            "This post has been cancelled and will not publish, but its video file " +
+            "could not be removed from storage. Retry the delete to remove the post.",
+          cancelled: true,
+          status: "CANCELLED",
+        },
         { status: 502 },
       );
     }
@@ -4065,15 +7048,28 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
 
   // Storage is gone (or there was no video) — now remove the DB rows.
   // Delete the post — cascades to targets, logs, approval records.
-  await prisma.scheduledPost.delete({ where: { id } });
+  await prisma.scheduledPost.delete({ where: { id, publishTransport: null } });
 
-  if (post.video) {
+  if (post.video && !videoStillUsedBySibling) {
     await prisma.video.delete({ where: { id: post.video.id } }).catch(() => {
       // Video may already be gone if cascade fired
     });
+  } else if (post.video) {
+    console.warn(
+      `[posts] kept video ${post.video.id} after deleting ${id}: ` +
+        `${siblingPostsUsingVideo} other scheduled post(s) reference it.`,
+    );
   }
 
   return NextResponse.json({ success: true });
 }
 
-export const DELETE = withJsonErrorBoundary("posts/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("posts/[id] DELETE", async (req: NextRequest, ctx: Params) => {
+  try {
+    return await deleteHandler(req, ctx);
+  } catch (error) {
+    if (error instanceof PostTransportOwnedError) return postTransportConflictResponse();
+    throw error;
+  }
+});
+import { loadSwelloTargetDetails } from "@/lib/swello/target-schedule";

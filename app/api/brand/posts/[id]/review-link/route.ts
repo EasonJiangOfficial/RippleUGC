@@ -40,10 +40,11 @@
  * ────────────────────────────────────────────────────────────────────────────
  */
 import { NextRequest, NextResponse } from "next/server";
+import { EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   mintReviewLink,
   revokeReviewLink,
@@ -66,7 +67,9 @@ async function resolvePost(brandId: string, postId: string) {
     select: {
       id: true,
       videoId: true,
-      creativePhase: true,
+      creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true,
+      plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
       editedVideoId: true,
       autoFeedbackOverride: true,
       user: { select: { reviewLinksDisabled: true } },
@@ -110,7 +113,10 @@ async function postHandler(req: NextRequest, { params }: Params) {
     autoFeedbackOverride: post.autoFeedbackOverride,
     ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
     creativePhase: post.creativePhase,
+    editClaimDueAt: post.editClaimDueAt, editDeliveryDueAt: post.editDeliveryDueAt,
     editedVideoId: post.editedVideoId,
+    plannedEditRequests: post.plannedEditRequests,
+    batchEditRequest: post.batchEditRequest,
   };
   if (!publicReviewLinkAllowed(eligibility)) {
     return NextResponse.json(
@@ -153,11 +159,11 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ success: true, revoked: result.revoked });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "brand/posts/[id]/review-link POST",
   postHandler,
 );
-export const DELETE = withJsonErrorBoundary(
+export const DELETE = routeHandler(
   "brand/posts/[id]/review-link DELETE",
   deleteHandler,
 );

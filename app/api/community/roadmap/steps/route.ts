@@ -46,7 +46,7 @@ import {
   projectAttachedOrgResources,
   orgResourceLinksInclude,
 } from "@/lib/org/resources";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const schema = z
   .object({
@@ -276,4 +276,4 @@ async function postHandler(req: NextRequest) {
   );
 }
 
-export const POST = withJsonErrorBoundary("community/roadmap/steps POST", postHandler);
+export const POST = routeHandler("community/roadmap/steps POST", postHandler);

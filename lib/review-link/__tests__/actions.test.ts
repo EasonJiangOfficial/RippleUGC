@@ -32,6 +32,8 @@ const CREATOR_ID = "creator-1";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Refusal paths do not consume the queued after-read; never leak it to the next case.
+  mocks.prisma.scheduledPost.findUnique.mockReset();
   mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
   mocks.handleApprovalDecision.mockResolvedValue({ success: true });
   mocks.createNotification.mockResolvedValue(undefined);
@@ -41,6 +43,7 @@ beforeEach(() => {
 function primeReads(before: string, after: string, reason: string | null = null) {
   mocks.prisma.scheduledPost.findUnique
     .mockResolvedValueOnce({
+      publishTransport: null,
       status: before,
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -88,6 +91,7 @@ describe("approve — reuses the shared core, does not fork it", () => {
     // absent here only because this call omits the optional `token` argument.
     expect(stamp.where).toEqual({
       id: POST_ID,
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       reviewLinkRevokedAt: null,
       reviewLinkExpiresAt: { gt: expect.any(Date) },
@@ -116,6 +120,7 @@ describe("approve — reuses the shared core, does not fork it", () => {
 
   it("rolls the provenance stamp BACK when the decision core refuses", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -154,6 +159,7 @@ describe("approve — reuses the shared core, does not fork it", () => {
 describe("idempotency — double-click, double-submit, browser retry", () => {
   it("treats a repeat approve of a link-approved post as success, not an error", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "SCHEDULED",
       rejectionReason: null,
       reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
@@ -181,6 +187,7 @@ describe("idempotency — double-click, double-submit, browser retry", () => {
     "is idempotent for an approved post already at %s",
     async (status, expectedPublicStatus) => {
       mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
         status,
         rejectionReason: null,
         reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
@@ -198,6 +205,7 @@ describe("idempotency — double-click, double-submit, browser retry", () => {
 
   it("treats a repeat feedback submit as success", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "REJECTED",
       rejectionReason: "cut the intro",
       reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
@@ -221,6 +229,7 @@ describe("idempotency — double-click, double-submit, browser retry", () => {
     // Treating it as one would let the link take credit for a decision it did
     // not make; it must fall through to the state guard and be refused.
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "SCHEDULED",
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -243,6 +252,7 @@ describe("state-machine guard — ineligible states fail cleanly", () => {
     ["already published", "PUBLISHED"],
   ])("refuses to approve %s with a clean 409", async (_label, status) => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status,
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -268,6 +278,7 @@ describe("state-machine guard — ineligible states fail cleanly", () => {
 
   it("409s when the row moves between the read and the stamp (race)", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -361,7 +372,7 @@ describe("deny — the creator is notified in-app, not only by email", () => {
     expect(creatorCall.title).toMatch(/denied/i);
     expect(creatorCall.linkUrl).toBe(`/posts/${POST_ID}`);
     // Deduped so a re-decision cannot spam the bell.
-    expect(creatorCall.dedupeKey).toBe(`review-link-denied:${POST_ID}`);
+    expect(creatorCall.dedupeKey).toMatch(new RegExp(`^review-link-denied:${POST_ID}:\\d+$`));
   });
 
   it("notifies the CREATOR with the reason on a reasoned deny", async () => {
@@ -409,6 +420,7 @@ describe("deny — the creator is notified in-app, not only by email", () => {
   it("does NOT notify anyone on an idempotent REPLAY of a denial", async () => {
     // A retry must not re-alert either party — the decision already happened.
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "REJECTED",
       rejectionReason: null,
       reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
@@ -476,11 +488,13 @@ describe("own-campaign approve — the CREATOR is alerted (R1)", () => {
     expect(creatorCall.type).toBe("BRAND_APPROVED");
     expect(creatorCall.title).toMatch(/approved/i);
     // The 30-minute floor is the point of the alert — it must say so, and
-    // point at the post where the cancel lives.
+    // point at the post where the undo lives. It used to say "Open the post to
+    // cancel", which named no control that existed; it now names the one
+    // `ReviewOutcomePanel` renders.
     expect(creatorCall.body).toMatch(/30 minutes/);
-    expect(creatorCall.body).toMatch(/cancel/i);
+    expect(creatorCall.body).toMatch(/Undo approval/);
     expect(creatorCall.linkUrl).toBe(`/posts/${POST_ID}`);
-    expect(creatorCall.dedupeKey).toBe(`review-link-approved:${POST_ID}`);
+    expect(creatorCall.dedupeKey).toMatch(new RegExp(`^review-link-approved:${POST_ID}:\\d+$`));
   });
 
   it("does NOT double-notify: with a brand present the BRAND is alerted and the creator is not", async () => {
@@ -507,11 +521,12 @@ describe("own-campaign approve — the CREATOR is alerted (R1)", () => {
     // Exactly one, and it is the denial notification — not two bells for one
     // decision.
     expect(creatorCalls).toHaveLength(1);
-    expect(creatorCalls[0].dedupeKey).toBe(`review-link-denied:${POST_ID}`);
+    expect(creatorCalls[0].dedupeKey).toMatch(new RegExp(`^review-link-denied:${POST_ID}:\\d+$`));
   });
 
   it("does NOT fire on an idempotent REPLAY of an own-campaign approve", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "SCHEDULED",
       rejectionReason: null,
       reviewDecidedVia: REVIEW_DECIDED_VIA_PUBLIC_LINK,
@@ -563,6 +578,7 @@ describe("own-campaign approve — the CREATOR is alerted (R1)", () => {
 describe("provenance rollback — must not depend on the status still being PENDING_APPROVAL", () => {
   it("clears the stamp even when a concurrent brand rejection moved the row", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -608,12 +624,14 @@ describe("provenance rollback — must not depend on the status still being PEND
 describe("the authoritative stamp re-checks the link in its WHERE clause", () => {
   it("guards on token identity, revocation and expiry", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       rejectionReason: null,
       reviewDecidedVia: null,
       userId: CREATOR_ID,
     });
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "SCHEDULED",
       rejectionReason: null,
     });
@@ -634,6 +652,7 @@ describe("the authoritative stamp re-checks the link in its WHERE clause", () =>
 
   it("refuses (409) when the stamp matches nothing — e.g. revoked mid-flight", async () => {
     mocks.prisma.scheduledPost.findUnique.mockResolvedValueOnce({
+      publishTransport: null,
       status: "PENDING_APPROVAL",
       rejectionReason: null,
       reviewDecidedVia: null,
@@ -651,5 +670,58 @@ describe("the authoritative stamp re-checks the link in its WHERE clause", () =>
     });
     // and it must NOT have gone on to apply the decision
     expect(mocks.handleApprovalDecision).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ── THE COPY MUST DESCRIBE THE AFFORDANCE THAT EXISTS ─────────────────────────
+ *
+ * These four strings said "Open the post to cancel". Nothing in the UI called
+ * the cancel endpoint, so that sentence was false for every user who read it.
+ * They now name the control that ships in `ReviewOutcomePanel` ("Undo
+ * approval"), and they stop short of implying the undo makes anyone whole: a
+ * premium-rail approve DEBITS the creator's credits in `lib/messaging` and the
+ * cancel path does not refund them.
+ */
+describe("the notification copy matches the affordance that actually exists", () => {
+  const bodies = async () => {
+    const out: string[] = [];
+    for (const [brandId, note] of [
+      [BRAND_ID, null],
+      [BRAND_ID, "nice work"],
+      [null, null],
+      [null, "nice work"],
+    ] as const) {
+      vi.clearAllMocks();
+      // Drain any `mockResolvedValueOnce` reads a previous test queued but
+      // never consumed — `clearAllMocks` clears CALLS, not the once-queue, and
+      // a leftover read here silently answers the wrong status.
+      mocks.prisma.scheduledPost.findUnique.mockReset();
+      mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
+      mocks.handleApprovalDecision.mockResolvedValue({ success: true });
+      primeReads("PENDING_APPROVAL", "SCHEDULED");
+      await applyReviewLinkDecision(POST_ID, brandId, "APPROVED", note);
+      out.push(mocks.createNotification.mock.calls[0][0].body as string);
+    }
+    return out;
+  };
+
+  it("names the Undo approval control instead of a cancel that was never built", async () => {
+    for (const body of await bodies()) {
+      expect(body).toContain('Open the post and use "Undo approval" to stop it');
+      expect(body).not.toContain("Open the post to cancel");
+    }
+  });
+
+  it("does not imply the undo refunds the creator's credits", async () => {
+    for (const body of await bodies()) {
+      expect(body).toMatch(/does not refund credits already spent/i);
+    }
+  });
+
+  it("still states the 30-minute window", async () => {
+    for (const body of await bodies()) {
+      expect(body).toContain("It publishes in 30 minutes.");
+    }
   });
 });

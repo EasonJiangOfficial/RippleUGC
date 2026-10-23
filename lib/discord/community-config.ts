@@ -18,9 +18,6 @@
  * PRISMA-FREE / FETCH-FREE / next-FREE: this module reads process.env and
  * nothing else, so both the Next app and the Railway worker can import it.
  */
-import { isSnowflake } from "./link-state";
-
-export { isSnowflake };
 
 /** Env var names for the MEMBERSHIP check, in the order a failure reports them. */
 export const DISCORD_MEMBERSHIP_ENV_VARS = [
@@ -235,6 +232,30 @@ export function discordCreatorRoleId(): string | null {
   return isSnowflake(raw) ? raw : null;
 }
 
+/**
+ * Kill switch for removing free-tier / expired-trial members from the guild.
+ * DISCORD_FREE_TIER_REVOKE: "off" = no removals, "dry-run" = log who would be
+ * removed and change nothing. Anything else, or unset, = enforce. Case is
+ * ignored so "OFF" typed in a hurry still turns it off.
+ */
+export type DiscordFreeTierRevokeMode = "enforce" | "dry-run" | "off";
+function revokeMode(name: string): DiscordFreeTierRevokeMode {
+  const raw = readTrimmed(name)?.toLowerCase();
+  return raw === "off" || raw === "dry-run" ? raw : "enforce";
+}
+export function discordFreeTierRevokeMode(): DiscordFreeTierRevokeMode {
+  return revokeMode("DISCORD_FREE_TIER_REVOKE");
+}
+
+/**
+ * Kill switch for removing UNLINKED members after the link deadline
+ * (lib/discord/unlinked-deadline.ts). DISCORD_UNLINKED_REVOKE reads exactly
+ * like DISCORD_FREE_TIER_REVOKE, and the two are independent.
+ */
+export function discordUnlinkedRevokeMode(): DiscordFreeTierRevokeMode {
+  return revokeMode("DISCORD_UNLINKED_REVOKE");
+}
+
 /** Category (channel type 4) that a RIPPLE EDITOR's own channels are filed under. */
 export function discordEditorCategoryId(): string | null {
   const raw = readTrimmed("DISCORD_EDITOR_CATEGORY_ID");
@@ -320,16 +341,73 @@ export function resolveChannelCategoryId(
   kind: "support" | "editing",
   isRippleEditor: boolean,
 ): string | null {
-  // A Ripple editor's OWN pair stays together in the staff category. Their
-  // "editing" channel is where THEY receive work, not a customer's room.
-  if (isRippleEditor) return discordEditorCategoryId();
-  return kind === "support"
-    ? config.creatorSupportCategoryId
-    : config.creatorEditorChatCategoryId;
+  return resolveChannelCategoryIds(config, kind, isRippleEditor)[0] ?? null;
 }
 
-/** The env var name behind {@link resolveChannelCategoryId}, for error copy
- *  an operator can act on without reading the source. */
+/**
+ * ⛳ OVERFLOW: THE SAME ANSWER, AS AN ORDERED LIST.
+ *
+ * Discord caps a category at 50 channels, and this product files TWO channels
+ * per member across two categories — so the support category fills on the 50th
+ * creator and every member after that gets `[HTTP 400] Invalid Form Body`. That
+ * is not a future risk: on 2026-08-23 five real members were stranded exactly
+ * this way, one of them with its support channel already created. The owner's
+ * fix is more categories, and the operator must be able to add one by setting
+ * an env var, with no deploy.
+ *
+ * So each of the three roles reads as a CHAIN: the base name, then
+ * `<base>_2`, `<base>_3`, … up to {@link MAX_OVERFLOW_CATEGORIES}. A new channel
+ * goes in the first one with room (`pickCategoryWithRoom` in
+ * `lib/discord/capacity.ts`); the chain here decides only the ORDER.
+ *
+ * ⚠️ THE PROPERTY FROM {@link resolveChannelCategoryId}'s DOCBLOCK IS
+ * UNCHANGED: this is still the ONE place that decides which of three
+ * similarly-named ids a channel belongs to, and no caller picks. Overflow
+ * widens each answer from one id to a list; it never lets a support channel
+ * reach an editor category.
+ *
+ * A GAP IS NOT A STOP. `_3` set with `_2` unset yields `[base, _3]` rather than
+ * `[base]`: silently ignoring a configured category because of an unrelated
+ * numbering gap is how a member gets refused next to 50 empty slots.
+ *
+ * Unset overflow vars => a one-element list => today's behaviour exactly.
+ */
+export const MAX_OVERFLOW_CATEGORIES = 9;
+
+export function resolveChannelCategoryIds(
+  config: Pick<
+    DiscordProvisioningConfig,
+    "creatorSupportCategoryId" | "creatorEditorChatCategoryId"
+  >,
+  kind: "support" | "editing",
+  isRippleEditor: boolean,
+): string[] {
+  // A Ripple editor's OWN pair stays together in the staff category. Their
+  // "editing" channel is where THEY receive work, not a customer's room.
+  const primary = isRippleEditor
+    ? discordEditorCategoryId()
+    : kind === "support"
+      ? config.creatorSupportCategoryId
+      : config.creatorEditorChatCategoryId;
+
+  const out: string[] = [];
+  if (primary !== null) out.push(primary);
+  for (const name of overflowCategoryEnvVars(categoryEnvVarFor(kind, isRippleEditor))) {
+    const id = readTrimmed(name);
+    if (isSnowflake(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** `X_2 … X_10`, in order — the overflow names for one base env var. */
+export function overflowCategoryEnvVars(baseEnvVar: string): string[] {
+  const names: string[] = [];
+  for (let n = 2; n <= MAX_OVERFLOW_CATEGORIES + 1; n++) names.push(`${baseEnvVar}_${n}`);
+  return names;
+}
+
+/** The BASE env var name behind {@link resolveChannelCategoryId}, for error
+ *  copy an operator can act on without reading the source. */
 export function categoryEnvVarFor(
   kind: "support" | "editing",
   isRippleEditor: boolean,
@@ -338,4 +416,136 @@ export function categoryEnvVarFor(
   return kind === "support"
     ? "DISCORD_COMMUNITY_MEMBER_CATEGORY_ID"
     : "DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID";
+}
+
+/**
+ * The env var name the operator should set to add the NEXT category for this
+ * role — the first `<base>_n` that is not already set. Named in the sweep's
+ * stop reason and in the health panel, so "you are out of room" always comes
+ * with the exact variable to add.
+ */
+export function nextOverflowCategoryEnvVar(
+  kind: "support" | "editing",
+  isRippleEditor: boolean,
+): string {
+  const base = categoryEnvVarFor(kind, isRippleEditor);
+  for (const name of overflowCategoryEnvVars(base)) {
+    if (readTrimmed(name) === null) return name;
+  }
+  return `${base}_${MAX_OVERFLOW_CATEGORIES + 1}`;
+}
+
+export const DEFAULT_DISCORD_COMMUNITY_INVITE_URL = "https://discord.gg/G7EqMRW5FU";
+
+/**
+ * A Discord snowflake is a 64-bit id rendered as decimal digits. Discord's
+ * oldest ids are 17 digits and new ones are 19-20; we accept 15-21 so this
+ * never becomes the reason a valid id is rejected, while still refusing
+ * mentions, names and empty strings.
+ */
+export function isSnowflake(value: unknown): value is string {
+  return typeof value === "string" && /^\d{15,21}$/.test(value);
+}
+
+/** The invite link shown to a creator who has to join before auto-editing. */
+export function discordCommunityInviteUrl(): string {
+  return readTrimmed("DISCORD_COMMUNITY_INVITE_URL") ?? DEFAULT_DISCORD_COMMUNITY_INVITE_URL;
+}
+
+/**
+ * ─── THE EDITOR INVITE — A DIFFERENT LINK BECAUSE IT GRANTS A DIFFERENT ROLE ─
+ *
+ * `DEFAULT_DISCORD_COMMUNITY_INVITE_URL` is not role-neutral: that invite
+ * grants **UGC Creator** on join. Sending an editor through it made every
+ * editor land in the guild as a creator, and only the provisioning sweep
+ * corrected them ~10 minutes later — and only if they had linked Discord at
+ * all. Someone who joined and never linked kept the wrong role forever.
+ *
+ * This invite grants **Editor** (role id `1537693562404208671`, the same id
+ * production sets as `DISCORD_EDITOR_ROLE_ID`, so the invite and the bot's
+ * reconciler agree rather than fight). Verified against Discord: RippleUGC,
+ * never expires.
+ *
+ * ⚠️ Same rotation rule as the community invite: the constant is a FALLBACK,
+ * and `DISCORD_EDITOR_INVITE_URL` is the knob. Rotating the env var is an env
+ * change; rotating the constant is a deploy.
+ */
+export const DEFAULT_DISCORD_EDITOR_INVITE_URL = "https://discord.gg/czZGwahdPB";
+
+/** The invite link shown to an EDITOR. Grants the Editor role on join. */
+export function discordEditorInviteUrl(): string {
+  return readTrimmed("DISCORD_EDITOR_INVITE_URL") ?? DEFAULT_DISCORD_EDITOR_INVITE_URL;
+}
+
+/**
+ * ─── The OWNER-ONLY alert channel (owner 2026-08-14) ───────────────────────
+ *
+ * Owner, verbatim: *"when the editor hits the request button it should ping me
+ * in the discord, their paypal email, and how much I owe them"*.
+ *
+ * ⚠️ THIS CHANNEL RECEIVES AN EDITOR'S REAL PAYPAL ADDRESS. That is PII, and
+ * the destination is therefore an EXPLICIT operator decision with NO default
+ * and NO fallback. There is no "well, post it in the community channel" path:
+ * unset means the ping is skipped and the omission is reported, because the
+ * only thing worse than the owner missing a Discord ping is several hundred
+ * editors reading each other's payout addresses. The owner still gets the
+ * email (`lib/editor/withdrawal-notify.ts`) either way.
+ *
+ * ⛔ NOTHING IN THIS REPO CAN VERIFY A DISCORD CHANNEL'S PERMISSIONS OFFLINE.
+ * What CAN be verified is that the operator has not pointed it at a channel
+ * this product itself creates for members — see
+ * `lib/discord/owner-alert.ts`'s `assertNotAMemberVisibleChannel`.
+ */
+export function discordOwnerAlertChannelId(): string | null {
+  const raw = readTrimmed("DISCORD_OWNER_ALERT_CHANNEL_ID");
+  return isSnowflake(raw) ? raw : null;
+}
+
+/**
+ * The owner's own Discord user id, so the ping is an actual @mention rather
+ * than a message he has to notice. OPTIONAL: without it the message still
+ * lands in the owner-only channel, it just does not light up his client.
+ */
+export function discordOwnerUserId(): string | null {
+  const raw = readTrimmed("DISCORD_OWNER_USER_ID");
+  return isSnowflake(raw) ? raw : null;
+}
+
+/**
+ * ─── The PER-USER identity link (a THIRD config set) ───────────────────────
+ *
+ * The two sets above answer "can the bot look a member up?" and "can it
+ * provision a channel?". Neither answers "can a creator START the link flow?",
+ * which needs an entirely different pair: the OAuth app credentials
+ * (app/api/oauth/discord/link) and NEXTAUTH_SECRET (to sign the state).
+ *
+ * The settings card asks this BEFORE it offers a Connect button — an
+ * unconfigured deployment must say so in place, not send the creator to a
+ * route that answers with a 503 JSON blob they cannot read.
+ *
+ * DISCORD_CLIENT_ID is listed (not DISCORD_APP_ID) because that is the name in
+ * `.env.example`; DISCORD_APP_ID is accepted as an alias exactly as the link
+ * route accepts it. NOTE the deliberate ASYMMETRY with the guild id: a client
+ * id is NOT validated as a snowflake here, because the link route does not
+ * validate it either and inventing a stricter rule in one of two places is how
+ * a deployment ends up "configured" for one caller and not the other.
+ */
+export const DISCORD_LINK_ENV_VARS = ["DISCORD_CLIENT_ID", "NEXTAUTH_SECRET"] as const;
+
+/** The OAuth client id for the per-user link, or null. Accepts the alias. */
+export function discordLinkClientId(): string | null {
+  return readTrimmed("DISCORD_CLIENT_ID") ?? readTrimmed("DISCORD_APP_ID");
+}
+
+/** Names (fixed order) of link env vars missing or blank right now. */
+export function missingDiscordLinkEnvVars(): string[] {
+  const missing: string[] = [];
+  if (discordLinkClientId() === null) missing.push("DISCORD_CLIENT_ID");
+  if (readTrimmed("NEXTAUTH_SECRET") === null) missing.push("NEXTAUTH_SECRET");
+  return missing;
+}
+
+/** True when a creator can actually be sent into the Discord consent screen. */
+export function isDiscordLinkConfigured(): boolean {
+  return missingDiscordLinkEnvVars().length === 0;
 }

@@ -21,7 +21,7 @@
  * surface mocked at the module boundary, so a revert of the actual
  * production `where` shape makes these assertions fail.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 
 const {
   prismaMock,
@@ -77,6 +77,7 @@ vi.mock("@/lib/queue", () => ({
   popularCreatorEnrichQueue: enrichQueueMock,
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
 }));
 
@@ -107,12 +108,32 @@ vi.mock("@/lib/inspiration/enrichment-batch-run", () => ({
 }));
 
 // Import AFTER mocks.
-import { runDailySync } from "../popular-creator-daily-sync";
+import { runDailySync,
+  popularCreatorDailySyncRepeatableRegistration,
+} from "../popular-creator-daily-sync";
 
 /** The exact where-shape the tick is expected to pass for the non-scoped tick. */
 const EXPECTED_SELECTION_WHERE = {
   handleDeadAt: null,
-  platform: { notIn: ["YOUTUBE", "FACEBOOK"] },
+  // YOUTUBE/FACEBOOK stay excluded by the first arm. The second arm is the
+  // narrow readmission added 2026-09-02: a row carrying a LIVE Post-for-Me
+  // source account refreshes out of already-synced PlatformPost rows at zero
+  // provider cost (lib/scrape/pfm-preferred.ts). Its `platform in` list is
+  // exactly what PFM supports, so FACEBOOK can never take that arm.
+  AND: [
+    {
+      OR: [
+        { platform: { notIn: ["FACEBOOK"] } },
+        {
+          platform: { in: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] },
+          sourcedFromConnectedAccount: {
+            provider: "POST_FOR_ME",
+            disconnectedAt: null,
+          },
+        },
+      ],
+    },
+  ],
   OR: [
     { isPopular: true },
     {
@@ -159,7 +180,7 @@ beforeEach(() => {
     }) => ({ id: `row-${where.creatorId_platformVideoId.platformVideoId}` }),
   );
   prismaMock.publicCreator.update.mockResolvedValue({ id: "x" });
-  prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.count.mockResolvedValue(40); // backfilled (>= INSPIRATION_BACKFILL_TARGET)
   prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
     _max: { viewCount: 0 },
   });
@@ -170,7 +191,7 @@ beforeEach(() => {
 });
 
 describe("runDailySync — creator selection where-shape", () => {
-  it("non-scoped tick queries with platform-notIn(YOUTUBE,FACEBOOK) AND OR(isPopular, linked-to-active-campaign) where-shape", async () => {
+  it("non-scoped tick queries with scrape-eligible-platform AND OR(isPopular, linked-to-active-campaign) where-shape", async () => {
     prismaMock.publicCreator.findMany.mockResolvedValueOnce([]);
 
     await runDailySync();
@@ -252,4 +273,25 @@ describe("runDailySync — creator selection where-shape", () => {
     expect(result.errors).toBe(0);
     expect(igScrapeMock).toHaveBeenCalledTimes(2);
   });
+});
+
+/**
+ * ⛳ WAIT FOR THE MODULE'S OWN BOOT WORK BEFORE RUNNING ANYTHING.
+ *
+ * Importing this worker module starts its repeatable registration, which
+ * console.logs when it settles. Unawaited, that log can land while vitest is
+ * closing the worker:
+ *
+ *   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+ *   "onUserConsoleLog" was pending
+ *
+ * — ZERO failed tests and exit 1, which the push gate correctly refuses. It is
+ * a race, so it surfaces on whichever importing file loses it on a busy box;
+ * that is why every importer gets this, not just the one that happened to fail.
+ *
+ * Not a sleep and not a retry: the promise IS the work, so awaiting it is
+ * deterministic.
+ */
+beforeAll(async () => {
+  await popularCreatorDailySyncRepeatableRegistration;
 });

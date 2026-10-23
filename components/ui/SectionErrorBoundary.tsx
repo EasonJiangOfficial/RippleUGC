@@ -89,10 +89,15 @@ export class SectionErrorBoundary extends React.Component<
       <div
         role="alert"
         data-testid={`section-error-${this.props.name}`}
-        className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-4"
+        // V2.1 palette: this file arrived from production on raw `amber-500`,
+        // which the ratchet in __tests__/design/no-hardcoded-palette.test.ts
+        // forbids. Converted to the warning token rather than allowlisted —
+        // the same call the last catch-up made for the reminder cards. The
+        // mix percentages match the border/40 + bg/10 it replaces.
+        className="rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-4 py-4"
       >
         <p className="text-sm text-themed">
-          We couldn&apos;t show {this.props.label}. Nothing was lost — your
+          We couldn&apos;t show {this.props.label}. Nothing was lost: your
           posts and UGC deals are safe, and the rest of this page still works.
         </p>
         <button

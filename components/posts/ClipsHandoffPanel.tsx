@@ -25,7 +25,7 @@
  * answers a different question: does the footage on THIS post go to an editor,
  * or is the creator just attaching their own material?
  *
- * With it OFF there is no uploader: no drop zone, no "Or choose files". The
+ * With it OFF there is no uploader: no drop zone, no "Choose multiple files".
  * toggle itself and any files already attached stay on screen.
  *
  * It is LOCAL STATE, with NO new column, on purpose. The persisted fact is
@@ -48,6 +48,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useId,
   useState,
   type DragEvent,
@@ -110,9 +111,14 @@ function labelFor(kind: string): string {
  * uploads are NOT that column: with the panel mounted, a creator who dropped
  * six clips would still be told "Attach your clips to this post first".
  */
-const EditAssetCountContext = createContext<boolean | null>(null);
+export interface EditAssetReadiness {
+  readonly hasStoredAssets: boolean;
+  readonly hasPendingUploads: boolean;
+}
 
-export function useHasEditAssets(): boolean | null {
+const EditAssetCountContext = createContext<EditAssetReadiness | null>(null);
+
+export function useHasEditAssets(): EditAssetReadiness | null {
   return useContext(EditAssetCountContext);
 }
 
@@ -130,20 +136,40 @@ export interface ClipsHandoffPanelProps {
    * is written.
    */
   readonly ensurePostId?: () => Promise<string | null>;
+  /** Keep upload state and work alive without exposing the uploader. */
+  readonly hidden?: boolean;
   /** The send control. Rendered ONLY while the toggle is on. */
   readonly children?: ReactNode;
+  /**
+   * Show the per-post "Send these to my editor" switch. Default true: on a
+   * post or in the planner, handing off is one choice among several.
+   * ⛔ FALSE ON THE EDITING PAGE. Owner, 2026-09-28: *"This page is literally
+   * meant for editing. Why is there a toggle to send to the editor? ... Remove
+   * the toggle and just have it on by default."* Without the switch the
+   * hand-off is simply on.
+   */
+  readonly showSendToggle?: boolean;
 }
 
 export function ClipsHandoffPanel({
   postId,
   ensurePostId,
+  hidden = false,
   children,
+  showSendToggle = true,
 }: ClipsHandoffPanelProps) {
   const access = useSendClipsAccess();
   const inputId = useId();
 
   const [resolvedPostId, setResolvedPostId] = useState<string | null>(postId);
-  const [rows, setRows] = useState<AssetRow[]>([]);
+  const [storedRows, setRows] = useState<AssetRow[]>([]);
+  const owner = useRef(postId);
+  const previousProp = useRef(postId);
+  const scope = useRef(0);
+  const removedIds = useRef(new Set<string>());
+  // A new post must never inherit the old post's Send eligibility, even in
+  // the render before its loading effect runs.
+  const rows = postId !== previousProp.current || (postId !== null && postId !== resolvedPostId) ? [] : storedRows;
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -153,8 +179,22 @@ export function ClipsHandoffPanel({
   const [sendToEditor, setSendToEditor] = useState(true);
 
   useEffect(() => {
+    const changed = previousProp.current !== null && previousProp.current !== postId;
+    previousProp.current = postId;
+    if (changed || (postId !== null && owner.current !== null && owner.current !== postId)) {
+      scope.current++;
+      removedIds.current.clear();
+      setRows([]);
+      setError(null);
+    }
+    owner.current = postId;
     setResolvedPostId(postId);
   }, [postId]);
+
+  useEffect(() => () => {
+    scope.current++;
+    owner.current = null;
+  }, []);
 
   // Load what is already attached. A creator who comes back to a row must see
   // the six clips they uploaded on Tuesday, not an empty box.
@@ -174,9 +214,8 @@ export function ClipsHandoffPanel({
             uploadedAt: string | null;
           }[];
         };
-        if (cancelled) return;
-        setRows(
-          (data.assets ?? [])
+        if (cancelled || owner.current !== resolvedPostId) return;
+        const loaded: AssetRow[] = (data.assets ?? [])
             .filter((a) => a.uploadedAt !== null)
             .map((a) => ({
               id: a.id,
@@ -184,8 +223,14 @@ export function ClipsHandoffPanel({
               kind: a.kind,
               sizeBytes: a.sizeBytes,
               progress: null,
-            })),
-        );
+            }));
+        // A list started before presign/confirm is a snapshot, not permission
+        // to discard uploads completed while it was in flight.
+        setRows((current) => {
+          const merged = new Map(loaded.map((row) => [row.id, row]));
+          for (const row of current) merged.set(row.id, row);
+          return [...merged.values()].filter((row) => !removedIds.current.has(row.id));
+        });
       } catch {
         /* a failed list is an empty list, not an error banner */
       }
@@ -204,6 +249,7 @@ export function ClipsHandoffPanel({
   const addFiles = useCallback(
     async (files: readonly File[]) => {
       if (files.length === 0) return;
+      const startedScope = scope.current;
       setError(null);
 
       let id = resolvedPostId;
@@ -214,7 +260,11 @@ export function ClipsHandoffPanel({
         } finally {
           setBusy(false);
         }
-        if (id) setResolvedPostId(id);
+        if (startedScope !== scope.current || (owner.current !== null && owner.current !== id)) return;
+        if (id) {
+          owner.current = id;
+          setResolvedPostId(id);
+        }
       }
       if (!id) {
         setError("Could not start this post, so there is nowhere to put the files yet.");
@@ -256,17 +306,21 @@ export function ClipsHandoffPanel({
       // the post's row lock anyway, and the shared part budget already spreads
       // bandwidth across concurrent parts, so firing twenty presigns at once
       // would only make the refusal order arbitrary.
+      const stillOwned = () => scope.current === startedScope && owner.current === id;
       for (let i = 0; i < queued.length; i++) {
+        if (!stillOwned()) return;
         const { file, tempId } = queued[i];
         try {
           const uploaded = await uploadEditAssetFile(id, file, {
-            onProgress: (pct) =>
-              setRows((prev) =>
+            onProgress: (pct) => {
+              if (stillOwned()) setRows((prev) =>
                 prev.map((r) => (r.id === tempId ? { ...r, progress: pct } : r)),
-              ),
+              );
+            },
           });
+          if (!stillOwned()) return;
           setRows((prev) =>
-            prev.map((r) =>
+            prev.filter((r) => r.id !== uploaded.assetId).map((r) =>
               r.id === tempId
                 ? {
                     id: uploaded.assetId,
@@ -279,17 +333,17 @@ export function ClipsHandoffPanel({
             ),
           );
         } catch (e) {
+          if (!stillOwned()) return;
           if (isUploadCancelled(e)) {
             setRows((prev) => prev.filter((r) => r.id !== tempId));
             continue;
           }
-          // A cap refusal applies to every file still queued behind this one,
-          // so drop this file and the rest of the queue, and say it once rather
-          // than five times.
-          const dropped = new Set(queued.slice(i).map((q) => q.tempId));
-          setRows((prev) => prev.filter((r) => !dropped.has(r.id)));
+          // A refusal belongs to THIS file. A per-file size rule or a transient
+          // transfer failure says nothing about the valid files behind it, and
+          // even the aggregate byte cap can admit a smaller later file. Remove
+          // only the failed row and let the serial queue test every neighbor.
+          setRows((prev) => prev.filter((r) => r.id !== tempId));
           setError(e instanceof Error ? e.message : "That file could not be added.");
-          break;
         }
       }
     },
@@ -299,12 +353,16 @@ export function ClipsHandoffPanel({
   const remove = useCallback(
     async (rowId: string) => {
       if (!resolvedPostId) return;
-      const previous = rows;
+      const previous = rows.find((row) => row.id === rowId);
+      const startedScope = scope.current;
+      removedIds.current.add(rowId);
       setRows((prev) => prev.filter((r) => r.id !== rowId));
       try {
         await deleteEditAsset(resolvedPostId, rowId);
       } catch {
-        setRows(previous);
+        if (scope.current !== startedScope || owner.current !== resolvedPostId) return;
+        removedIds.current.delete(rowId);
+        if (previous) setRows((current) => current.some((row) => row.id === rowId) ? current : [...current, previous]);
         setError("Could not remove that file. Try again.");
       }
     },
@@ -327,14 +385,26 @@ export function ClipsHandoffPanel({
   const editorName =
     access.editors.length > 1 ? null : access.editorName?.trim() || null;
 
-  // Only CONFIRMED files count — an in-flight upload is not yet something the
-  // editor can open.
-  const hasStoredAssets = rows.some((r) => r.progress === null);
+  // A handoff is valid only when there is confirmed footage AND the selected
+  // batch has fully settled. Keeping an older confirmed file eligible while a
+  // newer row is still uploading can unmount this panel mid-queue when Send
+  // succeeds, leaving the rest of the creator's selection behind.
+  const assetReadiness: EditAssetReadiness = {
+    hasStoredAssets: rows.some((r) => r.progress === null),
+    hasPendingUploads: rows.some((r) => r.progress !== null),
+  };
+
+  if (hidden) return null;
 
   return (
-    <EditAssetCountContext.Provider value={hasStoredAssets}>
+    <EditAssetCountContext.Provider value={assetReadiness}>
     <div className="flex flex-col gap-3" data-testid="clips-handoff-panel">
-      {/* ── The per-post send-to-editor switch ───────────────────────────── */}
+      {/* ── The per-post send-to-editor switch ─────────────────────────────
+          ⛔ NO `description`. Owner, 2026-08-31, from a screenshot: the
+          subtitle under this toggle is gone. The label plus the switch's own
+          on/off state carry it; the sentence restated them at twice the
+          height of the control it explained. Do not put one back. */}
+      {showSendToggle ? (
       <Toggle
         checked={sendToEditor}
         onChange={setSendToEditor}
@@ -343,14 +413,8 @@ export function ClipsHandoffPanel({
         className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
         testId="send-to-editor-toggle"
         label={editorName ? `Send these to ${editorName}` : "Send these to my editor"}
-        description={
-          sendToEditor
-            ? editorName
-              ? `On: everything you add below goes to ${editorName}, and the finished cut comes back onto this post.`
-              : "On: everything you add below goes to your editor, and the finished cut comes back onto this post."
-            : "Off: nothing is sent and no editor is told. Turn this on to hand your footage to your editor."
-        }
       />
+      ) : null}
 
       {/* ── The drop zone ─────────────────────────────────────────────────
           Owner, 2026-08-20: *"if this is off you shouldnt be allowed to upload
@@ -394,7 +458,7 @@ export function ClipsHandoffPanel({
           htmlFor={inputId}
           className="mt-3 inline-flex min-h-9 cursor-pointer items-center rounded-lg border border-themed px-3 text-xs font-medium text-themed hover:bg-[var(--surface-secondary)]"
         >
-          Or choose files
+          Choose multiple files
         </label>
         <input
           id={inputId}

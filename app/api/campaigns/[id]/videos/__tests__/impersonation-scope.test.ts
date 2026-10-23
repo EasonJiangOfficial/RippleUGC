@@ -17,6 +17,11 @@ const mocks = vi.hoisted(() => ({
     platformPost: { findMany: vi.fn(), findFirst: vi.fn() },
     unifiedVideo: { findFirst: vi.fn() },
     publicCreatorVideo: { findFirst: vi.fn() },
+    // getSiteSettings' only query. The route resolves the campaign's real
+    // counting window into `effectiveViewFreezeDays` (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
   },
 }));
 

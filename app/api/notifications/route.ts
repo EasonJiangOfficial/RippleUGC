@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import {
+  notificationSurfaceWhere,
+  parseNotificationSurface,
+} from "@/lib/notifications/surface";
 
 /**
  * Parse a `limit`/`offset` query param to a finite non-negative integer.
@@ -36,8 +40,14 @@ export async function GET(req: NextRequest) {
   const limit = Math.min(rawLimit, 100);
   const offset = rawOffset;
 
+  // Which hat the reader is wearing. One human can be creator, editor AND
+  // admin at once, so the recipient id alone is not enough — see
+  // lib/notifications/surface.ts. An absent/garbage param reads as "creator",
+  // which is the surface that must never show staff rows.
+  const surface = parseNotificationSurface(searchParams.get("surface"));
+
   const notifications = await prisma.notification.findMany({
-    where: { userId: userId! },
+    where: { userId: userId!, ...notificationSurfaceWhere(surface) },
     orderBy: { createdAt: "desc" },
     take: limit,
     skip: offset,

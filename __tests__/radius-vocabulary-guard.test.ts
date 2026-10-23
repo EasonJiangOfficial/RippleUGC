@@ -91,6 +91,59 @@ const ALLOWED_SITES: Record<string, string[]> = {
   "components/ui/Confetti.tsx": ['Math.random() > 0.5 ? "50%" : "2px"'],
   // A hairline on a ~2px-wide heat cell; any vocabulary value rounds it to a dot.
   "components/sapient/ScanResults.tsx": ["1"],
+  /**
+   * THE SCREEN CUT-OUT IN THE WORD-STACK SECTION'S PHONE SCENES.
+   *
+   * ⬅️ THIS ENTRY SHRANK FROM THREE VALUES TO ONE ON 2026-09-03, and the
+   * reason is worth keeping: the phone used to be DRAWN in CSS — a band, a
+   * bezel and a screen, three nested boxes, three radii. Owner: *"the phone
+   * graphic looks better but I can tell the buttons are fake make it actually
+   * photo realistic looking"*. It is a rendered PNG now
+   * (`public/landing/devices/phone-frame.png`), so the only radius the app
+   * still owns is the one clipping the scene content to the screen hole in
+   * that image.
+   *
+   * ⛔ AND IT IS MEASURED FROM THE PNG, NOT CHOSEN. The keying script reports
+   * the cut-out's corner radius as a percentage of the screen's own width and
+   * height; those are these two numbers. It is a PAIR because a percentage
+   * radius resolves per axis, so one value on a 9:19.5 box gives an ellipse.
+   * `--radius-card` (0.75rem) would put a 12px corner inside a 55px hole and
+   * show the bezel through the gap.
+   * ⚠️ THE ALLOWLISTED TEXT IS THE EXPRESSION, NOT THE VALUE, because that is
+   * what the scanner captures — see the "An expression, not a literal" note in
+   * `radiusEscapes` above. The value itself lives once, in the `DEVICE`
+   * constant beside the asset's other measurements, which is where it belongs:
+   * re-generate the PNG and every number moves together.
+   */
+  "components/landing/WordStackScenes.tsx": [
+    /**
+     * The measurement itself, in the `DEVICE` constant…
+     *
+     * ⬅️ 16.015% / 7.332% -> 12.996% / 5.945% (2026-09-03), and THIS GUARD
+     * CATCHING THE CHANGE IS IT WORKING. Keying the allowlist on the literal
+     * rather than the file is what forced this entry to be re-read when the
+     * value moved, instead of a stale exemption quietly covering a new number.
+     *
+     * The old pair was never measured — it was a hand-set radius, 23% larger
+     * than the hole actually has, so the black screen's corners were cut back
+     * further than the bezel cuts its own and each corner leaked a crescent of
+     * white panel through the transparent cut-out. Owner: *"make sure there's
+     * not these weird white gaps"*.
+     *
+     * These two come from `scripts/measure-phone-cutout.mjs`, which decodes
+     * the PNG's alpha and flood-fills the transparent region NOT reachable
+     * from the border (the art is transparent around the device as well). It
+     * reports the hole as bbox 45,37 731x1598 of an 820x1674 asset, corner
+     * radius 95px — which is 12.996% of the screen's width and 5.945% of its
+     * height. Re-generate the asset, re-run the script, update both here and
+     * in `DEVICE`.
+     */
+    // …and the reference to it at the style site. The scanner captures both
+    // spellings, and an expression survives whole (see the "An expression, not
+    // a literal" note in `radiusEscapes`), so both have to be named. The VALUE
+    // still exists in exactly one place in the source.
+    "DEVICE.screen.borderRadius",
+  ],
 };
 
 function sourceFiles(dir: string): string[] {

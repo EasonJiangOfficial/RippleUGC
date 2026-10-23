@@ -39,6 +39,7 @@ const conn: OrgDiscordConn = {
   botToken: "bot-token",
   orgName: "User Generated Motion",
   isCommunity: true,
+  guildId: "g1",
 };
 
 const data: CreatorDigestData = {

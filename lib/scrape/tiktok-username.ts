@@ -30,7 +30,7 @@ const TIKTOK_USERNAME_PATTERN = /^[A-Za-z0-9_.]+$/;
 
 /** scrapeError text written when a username fails validation. */
 export const INVALID_TIKTOK_USERNAME_ERROR =
-  "invalid TikTok username — needs correction";
+  "invalid TikTok username, needs correction";
 
 /**
  * True when `username` (with any leading "@" already stripped by the

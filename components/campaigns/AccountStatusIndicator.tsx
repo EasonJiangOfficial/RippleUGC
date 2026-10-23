@@ -2,6 +2,7 @@
 
 import { ShieldAlert } from "lucide-react";
 import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
+import { isPartnerRailAccount } from "@/lib/connected-account/rails";
 
 interface AccountStatusIndicatorProps {
   /** Already platform-aware — see app/api/campaigns/[id]/route.ts's
@@ -36,13 +37,22 @@ export function AccountStatusIndicator({
   provider,
   usernameLabel,
 }: AccountStatusIndicatorProps) {
+  // The shared display predicate, not a second literal comparison.
+  const partnerManaged = isPartnerRailAccount({ provider });
   return (
     <div className="flex items-center gap-2">
       <div
-        className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-[var(--color-danger)]" : "bg-[var(--color-success)]"}`}
+        className={`w-1.5 h-1.5 rounded-full ${
+          !partnerManaged && expired
+            ? "bg-[var(--color-danger)]"
+            : "bg-[var(--color-success)]"
+        }`}
       />
       <span className="text-sm text-themed-muted">{usernameLabel}</span>
-      {expired && (
+      {/* A PARTNER handle (the retired boosted rail) has no credential of the
+          creator's to expire and no reconnect they could do, so `expired` is
+          never surfaced on one. */}
+      {!partnerManaged && expired && (
         <div className="flex items-center gap-1 text-xs text-[var(--color-danger)]">
           <ShieldAlert className="w-3 h-3" />
           {reconnectBadgeLabel(provider)}

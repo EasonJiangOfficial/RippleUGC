@@ -54,7 +54,11 @@ import {
   runInspirationRefreshJob,
   STRAY_ROTATION_WHERE,
 } from "../refresh-orchestrator-tick";
-import { POPULAR_OR_LINKED_SELECTION_WHERE } from "@/lib/popular-creator-sync";
+import {
+  POPULAR_OR_LINKED_SELECTION_WHERE,
+  SCRAPE_ELIGIBLE_CREATOR_WHERE,
+} from "@/lib/popular-creator-sync";
+import { PFM_SOURCED_CREATOR_WHERE } from "@/lib/scrape/pfm-preferred";
 import type { SiteSettings } from "@prisma/client";
 
 function settings(cap: number): SiteSettings {
@@ -72,10 +76,25 @@ beforeEach(() => {
 });
 
 describe("runInspirationRefreshJob — rotation where-shape (PR-A item 1)", () => {
-  it("excludes YOUTUBE and FACEBOOK at the platform level", () => {
-    expect(STRAY_ROTATION_WHERE.platform).toEqual({
-      notIn: ["YOUTUBE", "FACEBOOK"],
-    });
+  it("excludes YOUTUBE/FACEBOOK unless the row has a live Post-for-Me source", () => {
+    // Reused by REFERENCE from lib/popular-creator-sync so this selection and
+    // daily-sync's cannot drift apart.
+    expect(STRAY_ROTATION_WHERE.AND).toEqual([SCRAPE_ELIGIBLE_CREATOR_WHERE]);
+    expect((STRAY_ROTATION_WHERE.AND as unknown[])[0]).toBe(
+      SCRAPE_ELIGIBLE_CREATOR_WHERE,
+    );
+    // YOUTUBE/FACEBOOK are still excluded by the FIRST arm; the SECOND arm
+    // is the narrow readmission: a row that carries a live Post-for-Me source
+    // account can refresh out of already-synced PlatformPost rows at zero
+    // provider cost. FACEBOOK can never take that arm — its own platform
+    // filter lists only the platforms PFM supports.
+    expect(SCRAPE_ELIGIBLE_CREATOR_WHERE.OR).toEqual([
+      { platform: { notIn: ["FACEBOOK"] } },
+      PFM_SOURCED_CREATOR_WHERE,
+    ]);
+    expect(
+      (PFM_SOURCED_CREATOR_WHERE.platform as { in: string[] }).in,
+    ).not.toContain("FACEBOOK");
   });
 
 

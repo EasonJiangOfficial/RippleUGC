@@ -18,12 +18,12 @@ import {
   saveBriefAndRegenerate,
 } from "@/lib/portfolio/edit-brief";
 import { createSignedDownloadUrl } from "@/lib/storage";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const { id } = await params;
@@ -62,7 +62,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
 }
 
 async function putHandler(req: NextRequest, { params }: Params) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const { id } = await params;
@@ -103,7 +103,7 @@ async function putHandler(req: NextRequest, { params }: Params) {
   return NextResponse.json({ saved: true, queued: result.queued });
 }
 
-export const PUT = withJsonErrorBoundary(
+export const PUT = routeHandler(
   "admin/portfolio-builder/portfolios/[id]/brief PUT",
   putHandler,
 );

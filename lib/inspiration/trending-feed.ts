@@ -227,29 +227,7 @@ export async function getTrendingFeed(
     }),
   ]);
 
-  const primary: TrendingFeedItem[] = trendRows.map((v) => {
-    const postedAt = normalisePostedAt(v.postedAt);
-    const { velocity, trendScore: score } = scoreRow(v.viewCount, postedAt, now);
-    return {
-      id: v.id,
-      nicheId: v.nicheId,
-      platform: v.platform,
-      creatorHandle: v.creatorHandle,
-      caption: v.caption,
-      hook: v.hook,
-      format: v.format,
-      thumbnailUrl: v.thumbnailUrl,
-      postUrl: v.postUrl,
-      viewCount: v.viewCount,
-      likeCount: v.likeCount,
-      commentCount: v.commentCount,
-      postedAt,
-      velocity,
-      trendScore: score,
-      direction: postedAt ? trendDirection(postedAt, v.metrics) : "steady",
-      source: "TREND_VIDEO" as const,
-    };
-  });
+  const primary: TrendingFeedItem[] = trendRows.map((v) => toTrendFeedItem(v, now));
 
   // Avoid showing the same row twice if a TrendVideo and a
   // PublicCreatorVideo happen to share a postUrl — primary wins.
@@ -257,33 +235,7 @@ export async function getTrendingFeed(
 
   const pad: TrendingFeedItem[] = pcvRows
     .filter((v) => !primaryPostUrls.has(v.postUrl))
-    .map((v) => {
-      const postedAt = normalisePostedAt(v.postedAt);
-      const { velocity, trendScore: score } = scoreRow(v.viewCount, postedAt, now);
-      return {
-        id: v.id,
-        // Niche may be null for some popular creators; empty string is fine
-        // for the UI, which doesn't render it directly.
-        nicheId: v.creator.popularNicheId ?? "",
-        platform: v.creator.platform,
-        creatorHandle: v.creator.username,
-        caption: v.caption,
-        // PublicCreatorVideo has no enriched hook/format yet.
-        hook: null,
-        format: null,
-        thumbnailUrl: v.thumbnailUrl,
-        postUrl: v.postUrl,
-        viewCount: v.viewCount,
-        likeCount: v.likeCount,
-        commentCount: v.commentCount,
-        postedAt,
-        velocity,
-        trendScore: score,
-        // No per-row metric timeseries for PublicCreatorVideo — neutral.
-        direction: "steady" as const,
-        source: "PUBLIC_CREATOR" as const,
-      };
-    });
+    .map((v) => toPublicCreatorFeedItem(v, now));
 
   // ─── THE FIX: score-sort the UNION, not primary-then-append-pad ─────────
   const merged = [...primary, ...pad];
@@ -299,4 +251,113 @@ export async function getTrendingFeed(
   const diversified = diversifyByCreator(merged, MAX_VIDEOS_PER_CREATOR);
 
   return diversified.slice(0, limit);
+}
+
+type TrendFeedRow = {
+  id: string;
+  nicheId: string;
+  platform: string;
+  creatorHandle: string;
+  caption: string | null;
+  hook: string | null;
+  format: string | null;
+  thumbnailUrl: string | null;
+  postUrl: string;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  postedAt: Date;
+  metrics: { viewCount: number; capturedAt: Date }[];
+};
+
+type PublicCreatorFeedRow = {
+  id: string;
+  caption: string | null;
+  thumbnailUrl: string | null;
+  postUrl: string;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  postedAt: Date;
+  creator: { platform: string; username: string; popularNicheId: string | null };
+};
+
+function toTrendFeedItem(v: TrendFeedRow, now: Date): TrendingFeedItem {
+  const postedAt = normalisePostedAt(v.postedAt);
+  const { velocity, trendScore: score } = scoreRow(v.viewCount, postedAt, now);
+  return {
+    id: v.id,
+    nicheId: v.nicheId,
+    platform: v.platform,
+    creatorHandle: v.creatorHandle,
+    caption: v.caption,
+    hook: v.hook,
+    format: v.format,
+    thumbnailUrl: v.thumbnailUrl,
+    postUrl: v.postUrl,
+    viewCount: v.viewCount,
+    likeCount: v.likeCount,
+    commentCount: v.commentCount,
+    postedAt,
+    velocity,
+    trendScore: score,
+    direction: postedAt ? trendDirection(postedAt, v.metrics) : "steady",
+    source: "TREND_VIDEO",
+  };
+}
+
+function toPublicCreatorFeedItem(v: PublicCreatorFeedRow, now: Date): TrendingFeedItem {
+  const postedAt = normalisePostedAt(v.postedAt);
+  const { velocity, trendScore: score } = scoreRow(v.viewCount, postedAt, now);
+  return {
+    id: v.id,
+    // Niche may be null for some popular creators; empty string is fine
+    // for the UI, which doesn't render it directly.
+    nicheId: v.creator.popularNicheId ?? "",
+    platform: v.creator.platform,
+    creatorHandle: v.creator.username,
+    caption: v.caption,
+    // PublicCreatorVideo has no enriched hook/format yet.
+    hook: null,
+    format: null,
+    thumbnailUrl: v.thumbnailUrl,
+    postUrl: v.postUrl,
+    viewCount: v.viewCount,
+    likeCount: v.likeCount,
+    commentCount: v.commentCount,
+    postedAt,
+    velocity,
+    trendScore: score,
+    // No per-row metric timeseries for PublicCreatorVideo — neutral.
+    direction: "steady",
+    source: "PUBLIC_CREATOR",
+  };
+}
+
+/**
+ * One feed item by row id, for the `/inspiration?video=<id>` deep link
+ * (lib/inspiration/deep-link.ts). Tries TrendVideo, then PublicCreatorVideo —
+ * the two sources the feed (and the Discord drop) draw from. No popularity or
+ * recency gate: a linked post must open even after it ages out of the grid.
+ * Null when the id matches neither table (removed or bogus).
+ */
+export async function getTrendingFeedItemById(id: string): Promise<TrendingFeedItem | null> {
+  const now = new Date();
+  const trend = await prisma.trendVideo.findUnique({
+    where: { id },
+    include: {
+      metrics: {
+        orderBy: { capturedAt: "asc" },
+        select: { viewCount: true, capturedAt: true },
+      },
+    },
+  });
+  if (trend) return toTrendFeedItem(trend, now);
+  const pcv = await prisma.publicCreatorVideo.findUnique({
+    where: { id },
+    include: {
+      creator: { select: { platform: true, username: true, popularNicheId: true } },
+    },
+  });
+  return pcv ? toPublicCreatorFeedItem(pcv, now) : null;
 }

@@ -153,7 +153,7 @@ export function MemberBlocksSettingsCard({
         <p className="-mt-2 text-xs text-themed-dim">
           Choose which blocks your team members see on the community page. Everything
           you switch off is withheld on the server, so the data never reaches
-          their browser — it is not just hidden from view. A member always keeps
+          their browser. It is not just hidden from view. A member always keeps
           their own standing line unless you switch that card off.
         </p>
 
@@ -163,7 +163,7 @@ export function MemberBlocksSettingsCard({
             className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-xs text-themed-muted"
           >
             Your creators reach you through a UGC deal, which has its own
-            leaderboard — there is no member view into a brand yet. These
+            leaderboard: there is no member view into a brand yet. These
             settings save, but they take effect only on a community.
           </p>
         )}
@@ -183,7 +183,8 @@ export function MemberBlocksSettingsCard({
           data-testid="settings-toggle-grid"
           className="grid grid-cols-1 gap-2"
         >
-        {MEMBER_BLOCKS.map((block) => (
+        {MEMBER_BLOCKS.map((block) =>
+          block.surfaces && !block.surfaces.includes("member") ? null : (
           <Toggle
             key={block.key}
             checked={!hidden.has(block.key)}
@@ -203,7 +204,8 @@ export function MemberBlocksSettingsCard({
             label={block.label}
             description={block.description}
           />
-        ))}
+          ),
+        )}
         </div>
 
         <div className="flex justify-end border-t border-themed pt-3">

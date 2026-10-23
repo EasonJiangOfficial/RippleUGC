@@ -24,9 +24,29 @@ const mockResolveActingUserId = vi.hoisted(() => vi.fn());
 const mockSyncPlanFromStripe = vi.hoisted(() => vi.fn());
 const mockGetPlanStatus = vi.hoisted(() => vi.fn());
 const mockRecordAlert = vi.hoisted(() => vi.fn());
+const mockUserUpdateMany = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ count: 0 })));
 
 vi.mock("@/lib/session", () => ({
   requireSession: (...args: unknown[]) => mockRequireSession(...args),
+}));
+
+/**
+ * The route reads three User columns of its own for the pre-V2 loyalty
+ * discount (lib/billing/v2-loyalty.ts). The docblock above already promised
+ * Prisma was mocked; it was not, and it is now. `null` = no such row = no
+ * discount, which is the right default for every case asserted below.
+ */
+const mockUserFindUnique = vi.hoisted(() =>
+  vi.fn(async (..._args: unknown[]) => null),
+);
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: {
+      findUnique: (...a: unknown[]) => mockUserFindUnique(...a),
+      updateMany: (...a: unknown[]) => mockUserUpdateMany(...a),
+    },
+    driveWatchFolder: { count: async () => 0 },
+  },
 }));
 
 vi.mock("@/lib/community", () => ({
@@ -60,6 +80,7 @@ function req(): NextRequest {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockUserUpdateMany.mockResolvedValue({ count: 0 });
   // Default: a logged-in creator.
   mockRequireSession.mockResolvedValue({ userId: "leader-1", error: null });
   // Default: NOT impersonating.
@@ -78,6 +99,25 @@ beforeEach(() => {
 });
 
 describe("GET /api/user/plan · impersonation full-access grant (BUG 1)", () => {
+  it("uses completed Stripe nonpayment proof for the guarded trial downgrade", async () => {
+    mockSyncPlanFromStripe.mockResolvedValue({ success: true, verifiedUnpaidCustomerId: "cus_1" });
+    await GET(req());
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        stripeCustomerId: "cus_1", stripeSubscriptionId: null, plan: "MAX",
+      }),
+      data: { plan: "FREE" },
+    }));
+  });
+
+  it("does not treat a failed Stripe check as proof for a customer-linked row", async () => {
+    mockSyncPlanFromStripe.mockResolvedValue({ success: false, error: "timeout" });
+    await GET(req());
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ stripeCustomerId: null }),
+    }));
+  });
+
   it("returns FULL Max-level access while impersonating (every gated page unlocks)", async () => {
     mockResolveActingUserId.mockResolvedValue({
       actingUserId: "creator-9",
@@ -168,6 +208,29 @@ describe("GET /api/user/plan · normal (non-impersonating) path", () => {
 
     expect(res.status).toBe(200);
     expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns stored entitlements within the sync budget and handles a late Stripe rejection", async () => {
+    vi.useFakeTimers();
+    try {
+      let rejectSync!: (reason: Error) => void;
+      mockSyncPlanFromStripe.mockReturnValue(new Promise((_resolve, reject) => { rejectSync = reject; }));
+      let finished = false;
+      const response = GET(req()).then((value) => { finished = true; return value; });
+      await vi.advanceTimersByTimeAsync(5_999);
+      expect(finished).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const result = await response;
+      expect(result.status).toBe(200);
+      expect((await result.json()).plan).toBe("FREE");
+      expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+      expect(mockRecordAlert.mock.calls[0][0].message).toContain("budget");
+      // The losing provider promise remains caught after the route returns.
+      rejectSync(new Error("late provider timeout"));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mockGetPlanStatus).toHaveBeenCalledTimes(1);
+      expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it("returns 404 when the user has no plan status row", async () => {

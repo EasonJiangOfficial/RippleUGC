@@ -24,9 +24,11 @@
  * Retries ONLY non-definitive failures: a thrown fetch (network error or a
  * JSON-parse failure -- mirrors the prior art's catch-all, which treats both
  * as UNKNOWN/transient), a 5xx, or a 429. Any other non-2xx (401/403/404,
- * etc.) is DEFINITIVE and fails immediately with NO retry -- exactly like
- * today's un-retried behavior, which already treats every non-2xx the same
- * (fail closed). A parseable 2xx is also DEFINITIVE and resolves immediately.
+ * etc.) is DEFINITIVE and fails immediately with NO retry on the first load.
+ * A foreground recheck keeps the last verified snapshot on any failed
+ * response, because the authenticated shell owns session expiry and a tab
+ * return must not destroy in-progress work. A parseable 2xx is definitive and
+ * resolves immediately.
  * The paywall stays fail-closed either way: retry exhaustion or a
  * non-retryable failure both land in the "error" phase, which both gates
  * render as the existing "couldn't verify your plan" / "Try again" card.
@@ -36,6 +38,8 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
+  useRef,
   useState,
 } from "react";
 import { usePathname } from "next/navigation";
@@ -61,6 +65,8 @@ export interface PlanStatusPayload {
 export type PlanStatusPhase = "loading" | "resolved" | "error";
 
 export interface PlanStatusState {
+  /** False when the provider skips the fetch; consumers must not wait on it. */
+  enabled: boolean;
   phase: PlanStatusPhase;
   data: PlanStatusPayload | null;
   /** Re-run the fetch from scratch (fresh retry budget). */
@@ -73,6 +79,7 @@ export interface PlanStatusState {
 // rather than crashing, mirroring the repo's ThemeContext default-value
 // convention.
 const IDLE_STATE: PlanStatusState = {
+  enabled: true,
   phase: "loading",
   data: null,
   retry: () => {},
@@ -90,17 +97,49 @@ function isRetryableStatus(status: number): boolean {
  * Production code should use PlanStatusProvider / usePlanStatus below so the
  * fetch is shared across both gates instead of duplicated per hook instance.
  */
-export function usePlanStatusFetch(enabled: boolean): PlanStatusState {
+export function usePlanStatusFetch(enabled: boolean): Omit<PlanStatusState, "enabled"> {
   const [phase, setPhase] = useState<PlanStatusPhase>("loading");
   const [data, setData] = useState<PlanStatusPayload | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const pathname = usePathname();
+  /**
+   * First load, navigation, and the error-card "Try again" are hard: blank
+   * the UI so gated content cannot flash. A focus/visibility recheck is
+   * soft: keep the last good snapshot until a new one lands.
+   *
+   * An OS file picker blurs the window, then fires `focus` when it closes.
+   * TrialGate unmounts its children whenever phase leaves "resolved", so a
+   * hard reset there wipes the posting flow the moment a creator picks a
+   * video.
+   */
+  const resetModeRef = useRef<"hard" | "soft">("hard");
+  const lastGoodRef = useRef<PlanStatusPayload | null>(null);
 
   const retry = useCallback(() => {
+    resetModeRef.current = "hard";
+    lastGoodRef.current = null;
     setPhase("loading");
     setData(null);
     setRetryNonce((n) => n + 1);
   }, []);
+
+  // Billing may have changed in another tab. Recheck when this tab becomes
+  // active; cleanup still rejects stale replies. Do NOT hard-reset — that
+  // unmounts in-progress composer state on every file picker.
+  useEffect(() => {
+    if (!enabled) return;
+    const revalidate = () => {
+      if (document.visibilityState !== "visible") return;
+      resetModeRef.current = "soft";
+      setRetryNonce((n) => n + 1);
+    };
+    window.addEventListener("focus", revalidate);
+    document.addEventListener("visibilitychange", revalidate);
+    return () => {
+      window.removeEventListener("focus", revalidate);
+      document.removeEventListener("visibilitychange", revalidate);
+    };
+  }, [enabled]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -108,14 +147,22 @@ export function usePlanStatusFetch(enabled: boolean): PlanStatusState {
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-    // Re-check from scratch on navigation / retry -- never leave a stale
-    // "resolved" that could let gated content through after a failure.
-    setPhase("loading");
-    setData(null);
+    const hard = resetModeRef.current === "hard";
+    resetModeRef.current = "hard";
+    if (hard) {
+      // Re-check from scratch on navigation / retry -- never leave a stale
+      // "resolved" that could let gated content through after a failure.
+      lastGoodRef.current = null;
+      setPhase("loading");
+      setData(null);
+    }
+
+    const keepLastGood = () => !hard && lastGoodRef.current !== null;
 
     const scheduleOrFail = (attempt: number, elapsedMs: number) => {
       if (cancelled) return;
       if (elapsedMs >= TOTAL_BUDGET_MS) {
+        if (keepLastGood()) return;
         setPhase("error");
         return;
       }
@@ -137,11 +184,19 @@ export function usePlanStatusFetch(enabled: boolean): PlanStatusState {
           // Definitive non-2xx (401/403/404/etc.) -- no retry, immediate
           // fail-closed error exactly like today's un-retried behavior.
           if (cancelled) return;
+          // A foreground recheck is advisory until it returns a new, valid
+          // plan payload. The authenticated shell owns session expiry, and
+          // API routes still enforce authorization. Do not destroy a mounted
+          // composer because a returning tab saw one stale 401/403 response.
+          if (keepLastGood()) return;
+          lastGoodRef.current = null;
+          setData(null);
           setPhase("error");
           return;
         }
         const json = (await res.json()) as PlanStatusPayload;
         if (cancelled) return;
+        lastGoodRef.current = json;
         setData(json);
         setPhase("resolved");
       } catch {
@@ -173,9 +228,13 @@ export function PlanStatusProvider({
   enabled: boolean;
   children: React.ReactNode;
 }) {
-  const state = usePlanStatusFetch(enabled);
+  const { phase, data, retry } = usePlanStatusFetch(enabled);
+  const value = useMemo(
+    () => ({ enabled, phase, data, retry }),
+    [enabled, phase, data, retry],
+  );
   return (
-    <PlanStatusContext.Provider value={state}>
+    <PlanStatusContext.Provider value={value}>
       {children}
     </PlanStatusContext.Provider>
   );

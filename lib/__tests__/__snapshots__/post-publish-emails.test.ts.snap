@@ -1,7 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`sendFailureEmail > HTML body snapshot — IG live + TT failed (partial publish) 1`] = `
-"<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Libre+Caslon+Display&display=swap" rel="stylesheet"><div style="font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:40px 32px;background:#ffffff;color:#111111;border-radius:16px;border:1px solid #e4e4e7;"><p style="margin:0 0 6px;color:#dc2626;font-size:12px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;">RippleUGC</p>
+"<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Libre+Caslon+Display&display=swap" rel="stylesheet"><div style="font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:40px 32px;background:#ffffff;color:#111111;border-radius:16px;border:1px solid #e4e4e7;"><div style="margin:0 0 24px;"><img src="https://www.rippleugc.com/Full-black-transparent.png" alt="Ripple" width="159" height="40" style="display:block;width:159px;height:40px;max-width:100%;border:0;color:#111111;font-size:24px;font-weight:700;"></div>
        <h1 style="margin:0 0 10px;font-family:'Libre Caslon Display',Georgia,'Times New Roman',serif;font-size:26px;font-weight:400;color:#111111;line-height:1.25;">Your post had an issue</h1>
        <p style="color:#52525b;margin:0 0 16px;line-height:1.55;font-size:15px;">Hi Eason, 1 of 2 targets in your scheduled post didn't publish successfully. The breakdown is below.</p>
        
@@ -41,11 +41,11 @@ exports[`sendFailureEmail > HTML body snapshot — IG live + TT failed (partial 
       You're receiving this because you have post-publish emails enabled.
       <a href="https://app.test.com/settings" style="color:#52525b;text-decoration:underline;">Manage email preferences</a>.
     </p>
-  </div>"
+  <p style="margin:28px 0 0;text-align:center;"><a href="https://app.test.com/settings#emails" style="display:inline-block;padding:11px 22px;border:1px solid #e4e4e7;background:#f7f7f8;color:#111111;text-decoration:none;border-radius:10px;font-weight:600;font-size:13px;">Unsubscribe</a></p><p style="color:#71717a;font-size:12px;margin:10px 0 0;text-align:center;line-height:1.5;">Opens Email notifications in Settings, where you can turn these emails off.</p></div>"
 `;
 
 exports[`sendPostSuccessEmail > HTML body snapshot — IG + TT both PUBLISHED 1`] = `
-"<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Libre+Caslon+Display&display=swap" rel="stylesheet"><div style="font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:40px 32px;background:#ffffff;color:#111111;border-radius:16px;border:1px solid #e4e4e7;"><p style="margin:0 0 6px;color:#2563eb;font-size:12px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;">RippleUGC</p>
+"<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Libre+Caslon+Display&display=swap" rel="stylesheet"><div style="font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:40px 32px;background:#ffffff;color:#111111;border-radius:16px;border:1px solid #e4e4e7;"><div style="margin:0 0 24px;"><img src="https://www.rippleugc.com/Full-black-transparent.png" alt="Ripple" width="159" height="40" style="display:block;width:159px;height:40px;max-width:100%;border:0;color:#111111;font-size:24px;font-weight:700;"></div>
        <h1 style="margin:0 0 10px;font-family:'Libre Caslon Display',Georgia,'Times New Roman',serif;font-size:26px;font-weight:400;color:#111111;line-height:1.25;">Your post is live</h1>
        <p style="color:#52525b;margin:0 0 16px;line-height:1.55;font-size:15px;">Hi Eason, your scheduled post just went live on 2 platforms. Tap an account to open the live post.</p>
        
@@ -84,5 +84,5 @@ exports[`sendPostSuccessEmail > HTML body snapshot — IG + TT both PUBLISHED 1`
       You're receiving this because you have post-publish emails enabled.
       <a href="https://app.test.com/settings" style="color:#52525b;text-decoration:underline;">Manage email preferences</a>.
     </p>
-  </div>"
+  <p style="margin:28px 0 0;text-align:center;"><a href="https://app.test.com/settings#emails" style="display:inline-block;padding:11px 22px;border:1px solid #e4e4e7;background:#f7f7f8;color:#111111;text-decoration:none;border-radius:10px;font-weight:600;font-size:13px;">Unsubscribe</a></p><p style="color:#71717a;font-size:12px;margin:10px 0 0;text-align:center;line-height:1.5;">Opens Email notifications in Settings, where you can turn these emails off.</p></div>"
 `;

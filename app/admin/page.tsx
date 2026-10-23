@@ -2,28 +2,15 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
-import { motion, AnimatePresence } from "framer-motion";
-import {
-  Lock,
-  Users,
-  Settings,
-  Shield,
-  BarChart3,
-  DollarSign,
-  Sparkles,
-  LayoutTemplate,
-  AlertOctagon,
-  Megaphone,
-  Gift,
-  FileText,
-  Film,
-} from "lucide-react";
+import { AnimatePresence } from "framer-motion";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import type {
   AdminStats,
   SiteSettingsData,
   UsageData,
 } from "./components/AdminUI";
 import AdminStatsTab from "./components/AdminStatsTab";
+import AdminOverviewTab from "./components/AdminOverviewTab";
 import AdminManageTab from "./components/AdminManageTab";
 import AdminCampaignsTab from "./components/AdminCampaignsTab";
 import AdminSettingsTab from "./components/AdminSettingsTab";
@@ -35,32 +22,81 @@ import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
 import AdminEditJobQueue from "./components/AdminEditJobQueue";
-import { AdminNav, type AdminNavItem } from "./components/AdminNav";
+import { AdminAdminsTab } from "./components/AdminAdminsTab";
+import {
+  sanitizeGrants,
+  scopedAdminTabs,
+  type AdminGrant,
+} from "@/lib/admin/surfaces";
+import AdminEditorsTab from "./components/AdminEditorsTab";
+import AdminEditorCourseTab from "./components/AdminEditorCourseTab";
+import AdminEditorRoadmapTab from "./components/AdminEditorRoadmapTab";
+import AdminCreatorRoadmapTab from "./components/AdminCreatorRoadmapTab";
+import AdminEditorResourcesTab from "./components/AdminEditorResourcesTab";
+import { PORTFOLIO_BUILDER_ENABLED } from "@/lib/portfolio/builder-enabled";
+import { AdminNav } from "./components/AdminNav";
+import { visibleAdminSections } from "@/lib/admin/admin-navigation";
+import { ADMIN_TABS } from "@/lib/admin/admin-tabs";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
 import {
   readAdminApiResponse,
   describeAdminApiError,
 } from "@/lib/admin/api-fetch";
+import { CreditCalculator } from "@/components/credits/CreditCalculator";
+import { AdminEscrowOverview } from "./escrow/AdminEscrowOverview";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
 export default function AdminPage() {
-  const { data: sessionData } = useSession();
+  const { data: sessionData, status: sessionStatus } = useSession();
   const currentUserId = (sessionData?.user as { id?: string } | undefined)?.id ?? null;
-  const [authenticated, setAuthenticated] = useState(false);
-  const [password, setPassword] = useState("");
-  const [authError, setAuthError] = useState("");
-  const [authLoading, setAuthLoading] = useState(false);
+  // ── SCOPED ADMINS (owner 2026-08-26) ────────────────────────────────────
+  // A partner account is not a full admin and must not be shown forty tabs it
+  // would only get a 403 from. VISIBILITY ONLY: every route behind every tab
+  // re-checks with `requireAdmin(...)`, so this is usability, not security.
+  const sessionAdminRole =
+    (sessionData?.user as { adminRole?: string } | undefined)?.adminRole ?? null;
+  const isFullAdmin = sessionAdminRole === "ADMIN";
+  const rawGrants = (
+    sessionData?.user as { adminCapabilities?: unknown } | undefined
+  )?.adminCapabilities;
+  const grants = sanitizeGrants(rawGrants);
+  const allowedTabs = isFullAdmin ? null : scopedAdminTabs(rawGrants);
+  /**
+   * ── THE PASSWORD GATE IS GONE (owner 2026-08-27) ─────────────────────────
+   * It made the whole scoped-admin feature unreachable. `authenticated` only
+   * ever became true from a 200 on `GET /api/admin` (full admin only) or from
+   * `POST /api/admin` — an endpoint that was DELETED and is a permanent 405.
+   * So a partner passed middleware, landed here, and sat at "Invalid password"
+   * forever while every line of the scoped-tab code below was dead.
+   *
+   * Access is now read off the session: full admin, or at least one grant.
+   * This is VISIBILITY ONLY — middleware already redirected anyone else, and
+   * every route re-checks with `requireAdmin(...)` against the row.
+   */
+  const canSeeAdmin = isFullAdmin || grants.length > 0;
+  const can = (g: AdminGrant): boolean => isFullAdmin || grants.includes(g);
 
   const [stats, setStats] = useState<AdminStats | null>(null);
+  const [statsError, setStatsError] = useState(false);
+  const [statsDetailsOpen, setStatsDetailsOpen] = useState(false);
   const [settings, setSettings] = useState<SiteSettingsData | null>(null);
   const [settingsForm, setSettingsForm] = useState<SiteSettingsData | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  // Settings the server refused to write for this admin (see handleSaveSettings).
+  const [droppedSettings, setDroppedSettings] = useState<string[]>([]);
+  const [settingsSaveError, setSettingsSaveError] = useState<string | null>(null);
   // Active tab is sourced from the URL (`?tab=<slug>`) so refreshes don't
   // bounce the user back to Stats. The hook owns the allowlist + history
   // strategy (router.replace, not push) — see lib/hooks/useAdminTab.ts.
   const [activeTab, setActiveTab] = useAdminTab();
+  // A scoped admin's default tab is the first one they can actually use.
+  // Without this they land on Stats and watch it 403 forever.
+  const effectiveTab =
+    allowedTabs && !allowedTabs.includes(activeTab)
+      ? ((allowedTabs[0] as typeof activeTab | undefined) ?? activeTab)
+      : activeTab;
 
   // Usage tracker
   const [usageData, setUsageData] = useState<UsageData | null>(null);
@@ -97,6 +133,7 @@ export default function AdminPage() {
   } | null>(null);
 
   useEffect(() => {
+    if (!isFullAdmin && !grants.includes("page:system-health")) return;
     let cancelled = false;
     const tick = async (): Promise<void> => {
       // Skip while the tab is hidden (codex MEDIUM #12) — admin doesn't
@@ -111,7 +148,10 @@ export default function AdminPage() {
       }
       try {
         const res = await fetch("/api/admin/alerts/count");
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (!cancelled) setSystemAlertCounts(null);
+          return;
+        }
         const json = (await res.json()) as {
           info: number;
           warn: number;
@@ -122,7 +162,7 @@ export default function AdminPage() {
         };
         if (!cancelled) setSystemAlertCounts(json);
       } catch {
-        // Best-effort polling — ignore transient errors.
+        if (!cancelled) setSystemAlertCounts(null);
       }
     };
     void tick();
@@ -136,7 +176,7 @@ export default function AdminPage() {
       window.clearInterval(iv);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, []);
+  }, [isFullAdmin, grants.includes("page:system-health")]);
 
   // ─── Load usage data ───────────────────────────────────────────────────────
 
@@ -159,15 +199,19 @@ export default function AdminPage() {
   // ─── Try loading stats on mount (checks if cookie is valid) ──────────────
 
   const loadStats = useCallback(async () => {
+    setStatsError(false);
     try {
       const res = await fetch("/api/admin");
       if (res.ok) {
         const data = await res.json();
         setStats(data);
-        setAuthenticated(true);
+      } else {
+        setStatsError(true);
       }
+      // A scoped admin without `page:stats` gets a 403 here and that is
+      // correct — they simply have no stats. It is not an auth failure.
     } catch {
-      // Not authenticated
+      setStatsError(true);
     }
   }, []);
 
@@ -184,76 +228,108 @@ export default function AdminPage() {
     }
   }, []);
 
-  useEffect(() => {
-    loadStats();
-  }, [loadStats]);
+  // Each loader is gated on the grant its route actually asks for, so a scoped
+  // admin fires no 403-ing requests on mount.
+  const canStats = can("page:stats");
+  const canSettings = can("page:settings") || can("page:creator-roadmap");
+  const canManage = can("page:manage");
+
+  // `GET /api/admin` is `requireAdminAny(["page:stats", "page:manage"])`: the
+  // Manage tab's brand and creator lists ride in the same response as the Stats
+  // tiles (the money fields inside it are gated on `page:stats` server-side).
+  // Gating the fetch on `page:stats` alone left a Support admin's Manage tab
+  // permanently empty — it never asked for its own data.
+  const canLoadStats = canStats || canManage;
 
   useEffect(() => {
-    if (authenticated) {
-      loadSettings();
-      loadUsageData();
-    }
-  }, [authenticated, loadSettings, loadUsageData]);
+    if (canLoadStats) loadStats();
+  }, [canLoadStats, loadStats]);
+
+  useEffect(() => {
+    if (canSettings) loadSettings();
+  }, [canSettings, loadSettings]);
 
   // Reload usage when range changes
   useEffect(() => {
-    if (authenticated) {
-      loadUsageData(usageRange);
-    }
-  }, [usageRange, authenticated, loadUsageData]);
-
-  // ─── Login handler ─────────────────────────────────────────────────────────
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError("");
-    setAuthLoading(true);
-
-    try {
-      const res = await fetch("/api/admin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
-      });
-
-      if (!res.ok) {
-        setAuthError("Invalid password");
-        return;
-      }
-
-      setAuthenticated(true);
-      setPassword("");
-      loadStats();
-    } catch {
-      setAuthError("Connection error");
-    } finally {
-      setAuthLoading(false);
-    }
-  };
+    if (canStats && statsDetailsOpen) loadUsageData(usageRange);
+  }, [usageRange, canStats, statsDetailsOpen, loadUsageData]);
 
   // ─── Settings save ─────────────────────────────────────────────────────────
 
   const handleSaveSettings = async () => {
     if (!settingsForm) return;
+    // These three controls PATCH independently from their cards. Excluding
+    // them also prevents a delayed site save from replaying stale values.
+    //
+    // ⛔ THE CREATOR ROADMAP BLOB NEVER RIDES THIS SAVE. The GET hands back the
+    // whole row, roadmap included, and the route refuses (400) ANY body that
+    // carries `creatorRoadmapOverrides` without the baseline it replaces, which
+    // took the whole form down with it: on production (2026-09-28) no toggle on
+    // this tab had saved since the roadmap moved onto this route. The roadmap
+    // tab owns that column and sends its own baseline.
+    const {
+      brandSeatPriceUsd: _brandSeatPriceUsd,
+      brandCalendlyUrl: _brandCalendlyUrl,
+      partnerCallBookingUrl: _partnerCallBookingUrl,
+      creatorRoadmapOverrides: _creatorRoadmapOverrides,
+      ...sitePayload
+    } = settingsForm as SiteSettingsData & { creatorRoadmapOverrides?: unknown };
     setSaving(true);
     setSaveSuccess(false);
+    setSettingsSaveError(null);
 
     try {
       const res = await fetch("/api/admin/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(settingsForm),
+        body: JSON.stringify(sitePayload),
       });
 
       if (res.ok) {
         const data = await res.json();
         setSettings(data);
-        setSettingsForm(data);
+        setSettingsForm((current) => {
+          if (!current) return current;
+          const next = { ...current } as Record<string, unknown>;
+          const currentFields = current as unknown as Record<string, unknown>;
+          const sentFields = sitePayload as Record<string, unknown>;
+          const returnedFields = data as Record<string, unknown>;
+          for (const key of Object.keys(sentFields)) {
+            // Keep a field changed while this request was in flight. The
+            // independent card fields are absent from sentFields entirely.
+            if (Object.is(currentFields[key], sentFields[key]) && key in returnedFields) {
+              next[key] = returnedFields[key];
+            }
+          }
+          return next as unknown as SiteSettingsData;
+        });
+        /**
+         * The server STRIPS the settings this admin may not write rather than
+         * refusing the whole form (the Save button PATCHes every site field). Say so
+         * out loud — a silent partial save is how an operator ends up believing
+         * a payout rail is off when it is not.
+         */
+        const dropped = Array.isArray((data as { droppedKeys?: unknown }).droppedKeys)
+          ? ((data as { droppedKeys: string[] }).droppedKeys)
+          : [];
+        setDroppedSettings(dropped);
         setSaveSuccess(true);
         setTimeout(() => setSaveSuccess(false), 3000);
+      } else {
+        // A refused save must never look like a save: that silence is how the
+        // trending-drops switch "saved" four times and stayed off.
+        const data = (await res.json().catch(() => null)) as { error?: unknown } | null;
+        const detail = typeof data?.error === "string"
+          ? data.error
+          : data?.error && typeof data.error === "object"
+            ? Object.entries(data.error as Record<string, unknown>)
+                .map(([field, msgs]) => `${field}: ${Array.isArray(msgs) ? msgs.join(", ") : String(msgs)}`)
+                .join("; ")
+            : `HTTP ${res.status}`;
+        setSettingsSaveError(detail);
       }
     } catch {
-      // ignore
+      setSettingsSaveError("Network error. Check your connection and try again.");
     } finally {
       setSaving(false);
     }
@@ -320,24 +396,72 @@ export default function AdminPage() {
 
   // ─── Toggle plan ──────────────────────────────────────────────────────────
 
-  const handleTogglePlan = async (userId: string, currentPlan: string) => {
-    // FREE → PRO → MAX → ADMIN → FREE. MAX was previously skipped, so admins
-    // could never set a user to MAX (the API already accepts it).
-    // Unknown plans ABORT instead of the
-    // old destructive ?? "FREE" fallback — one stray click on a paid tier
-    // must never silently downgrade (and cancel a real Stripe sub).
-    const planCycle: Record<string, string> = { FREE: "PRO", PRO: "MAX", MAX: "ADMIN", ADMIN: "FREE" };
-    const newPlan = planCycle[currentPlan];
-    if (!newPlan) {
-      alert(`Unknown plan "${currentPlan}" — not cycling.`);
+  /**
+   * ═══ SET A PLAN — EXPLICITLY, AND WITH A CONFIRMATION ══════════════════
+   *
+   * This was `handleTogglePlan`, and it CYCLED: one click advanced the badge
+   * through a hard-coded `{FREE:"PRO",PRO:"MAX",MAX:"ADMIN",ADMIN:"FREE"}`.
+   * Three things were wrong with that and all three are gone:
+   *
+   *  · LITE was not in the map, so no control in the entire panel could put a
+   *    user on Ripple V2's entry paid tier — the API has accepted it the whole
+   *    time (the PATCH zod enum lists it).
+   *  · Reaching a tier meant transiting the ones before it. MAX → LITE was
+   *    four clicks, and each click is a live billing write that stamps the
+   *    `admin-override` sentinel over `stripeSubscriptionId`.
+   *  · There was NO confirm() on any of it, while every sibling handler in
+   *    this same file confirms: self-demote, delete brand, restore trial,
+   *    verify email. The one control that moves money was the one that asked
+   *    nothing.
+   *
+   * The badge is a selector now (`AdminPlanControl`), so the caller states the
+   * DESTINATION and there is no cycle order left to keep in sync.
+   */
+  const handleSetPlan = async (
+    userId: string,
+    currentPlan: string,
+    newPlan: string,
+    userLabel: string,
+  ) => {
+    if (newPlan === currentPlan) return;
+
+    /**
+     * ⛔ → FREE IS THE ONE THAT SPENDS MONEY, SO IT IS TYPED, NOT CLICKED.
+     * It cancels the Stripe subscription IMMEDIATELY and `prorate: false`
+     * (lib/plan.ts), and it is irreversible from this panel. A confirm() is
+     * one keystroke away from a mis-click on a list of 500 rows; typing the
+     * word is not. The server independently requires `confirmCancellation`
+     * (app/api/admin/route.ts), so this prompt is the operator's warning, not
+     * the security boundary.
+     */
+    if (newPlan === "FREE") {
+      const typed = prompt(
+        `Set ${userLabel} to FREE?\n\n` +
+          `This CANCELS their Stripe subscription IMMEDIATELY and WITHOUT ` +
+          `PRORATION (they are not refunded for the rest of the period), and ` +
+          `clears their billing record and their trial.\n\n` +
+          `Type CANCEL to confirm:`,
+      );
+      if (typed?.trim() !== "CANCEL") return;
+    } else if (
+      !confirm(
+        `Move ${userLabel} from ${currentPlan} to ${newPlan}?\n\n` +
+          `This is a billing tier change and takes effect immediately.`,
+      )
+    ) {
       return;
     }
+
     setTogglingPlanId(userId);
     try {
       const res = await fetch("/api/admin", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, plan: newPlan }),
+        body: JSON.stringify({
+          userId,
+          plan: newPlan,
+          ...(newPlan === "FREE" ? { confirmCancellation: true } : {}),
+        }),
       });
       if (!res.ok) {
         const data = await res.json();
@@ -564,106 +688,30 @@ export default function AdminPage() {
   }, [stats]);
 
   useEffect(() => {
-    if (authenticated && activeTab === "manage") {
+    if (canManage && effectiveTab === "manage") {
       loadCreatorList();
     }
-  }, [authenticated, activeTab, loadCreatorList]);
+  }, [canManage, effectiveTab, loadCreatorList]);
 
-  // ─── Password gate ─────────────────────────────────────────────────────────
+  // ─── Access ────────────────────────────────────────────────────────────────
 
-  if (!authenticated) {
+  // Never flash the nav before the session resolves.
+  if (sessionStatus === "loading") {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--background)] p-4">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ type: "spring", stiffness: 400, damping: 30 }}
-          className="w-full max-w-sm"
-        >
-          {/* RIPPLE x LINEAR: one framed panel, no 56px icon plate, no serif
-              display italic. The lock glyph beside the field is the only
-              ornament, and it labels the input rather than repeating the
-              title. */}
-          <div className="rounded-xl border border-themed bg-[var(--surface)] p-6">
-            <div className="mb-5">
-              <h1 className="text-heading-3 text-themed [&_em]:font-medium [&_em]:not-italic">
-                <em>Admin</em> Panel
-              </h1>
-              <p className="text-caption mt-1 text-themed-muted">
-                Enter the admin password to continue
-              </p>
-            </div>
-
-            <form onSubmit={handleLogin} className="space-y-4">
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-themed-dim" />
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password"
-                  className="glass-input text-control h-11 w-full px-3 pl-9 focus:outline-none"
-                  autoFocus
-                />
-              </div>
-
-              {authError && (
-                <p
-                  role="alert"
-                  className="text-caption rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-center text-[var(--color-danger)]"
-                >
-                  {authError}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={authLoading || !password}
-                className="glass-button-primary text-control h-11 w-full font-medium transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
-              >
-                {authLoading ? "Verifying…" : "Unlock"}
-              </button>
-            </form>
-          </div>
-        </motion.div>
+        <RippleLoader label="Loading admin panel" />
       </div>
     );
   }
 
+  // Middleware already redirected anyone who may not be here; this is the
+  // client-side belt to that braces.
+  if (!canSeeAdmin) return null;
+
   // ─── Admin dashboard ───────────────────────────────────────────────────────
 
-  // Single source of truth for the admin tab strip. Order is the visible
-  // order in the navbar; the slug must match `lib/admin/admin-tabs.ts`.
-  const navItems: AdminNavItem[] = [
-    { id: "stats", label: "Stats", icon: BarChart3 },
-    { id: "manage", label: "Manage", icon: Users },
-    { id: "campaigns", label: "UGC Deals", icon: Megaphone },
-    { id: "settings", label: "Settings", icon: Settings },
-    { id: "referrals", label: "Referrals", icon: Gift },
-    { id: "costs", label: "Costs", icon: DollarSign },
-    { id: "invoices", label: "Invoices", icon: FileText },
-    { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
-    { id: "portfolio-builder", label: "Portfolio Builder", icon: LayoutTemplate },
-    {
-      id: "system-health",
-      label: "System Health",
-      icon: AlertOctagon,
-      badge: systemAlertCounts?.total ?? 0,
-      // Three rungs, deliberately: RED for an active failure (critical/error),
-      // AMBER for a WARN that has stopped being transient (open >= 72 h or
-      // >= 50 occurrences — lib/alerts/persistent-warn.ts), MUTED for routine
-      // open warnings that clear themselves. Making every WARN red would put
-      // the badge permanently in alarm and hide the real ones, which is exactly
-      // how SCRAPE_PROVIDER_PAYMENT_REQUIRED got ignored 422 times.
-      badgeTone:
-        (systemAlertCounts?.critical ?? 0) > 0 || (systemAlertCounts?.error ?? 0) > 0
-          ? "danger"
-          : (systemAlertCounts?.persistentWarn ?? 0) > 0
-            ? "warning"
-            : "muted",
-    },
-    { id: "edit-jobs", label: "Edit jobs", icon: Film },
-  ];
+  const sections = visibleAdminSections(allowedTabs ?? ADMIN_TABS, PORTFOLIO_BUILDER_ENABLED);
+  const stripIsEmpty = sections.length === 0;
 
   const handleSelectTab: (next: typeof activeTab) => void = (next) => {
     setActiveTab(next);
@@ -672,33 +720,54 @@ export default function AdminPage() {
   return (
     <div className="min-h-screen bg-[var(--background)] px-4 py-6 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl space-y-6">
-        {/* Header — stacks on narrow viewports, splits on wide. */}
-        <div className="space-y-4 lg:flex lg:items-start lg:justify-between lg:gap-6 lg:space-y-0">
-          <div className="min-w-0">
-            <p className="text-micro flex items-center gap-1.5 uppercase text-themed-dim">
-              <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              Platform
-            </p>
-            <h1 className="text-heading-2 mt-1.5 text-themed [&_em]:font-medium [&_em]:not-italic">
-              <em>Admin</em> Panel
-            </h1>
-            <p className="text-caption mt-1.5 text-themed-muted">
-              Platform overview, site settings, and operations
-            </p>
-          </div>
-        </div>
-
-        {/* Brand-aligned tab strip — single row, edge-faded scroll on narrow
-            viewports. Replaces the old `flex-wrap` row that overflowed at
-            1024px and produced jagged double-rows at 1280px. */}
+        <h1 className="text-heading-2 text-themed">Admin</h1>
         <AdminNav
-          items={navItems}
-          activeTab={activeTab}
+          sections={sections}
+          activeTab={effectiveTab}
           onSelect={handleSelectTab}
+          systemAlertCount={can("page:system-health") ? systemAlertCounts?.total : undefined}
+          systemAlertTone={(systemAlertCounts?.critical ?? 0) > 0 || (systemAlertCounts?.error ?? 0) > 0
+            ? "danger" : (systemAlertCounts?.persistentWarn ?? 0) > 0 ? "warning" : "muted"}
         />
 
+        {settingsSaveError && (
+          <p
+            role="alert"
+            data-testid="admin-settings-save-error"
+            className="text-caption rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-[var(--color-danger)]"
+          >
+            Settings were not saved. {settingsSaveError}
+          </p>
+        )}
+
+        {droppedSettings.length > 0 && (
+          <p
+            role="status"
+            data-testid="admin-settings-dropped"
+            className="text-caption rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-[var(--color-danger)]"
+          >
+            Saved, but you do not have permission to change:{" "}
+            {droppedSettings.join(", ")}. Those settings were left as they were.
+          </p>
+        )}
+
+        {/* A scoped admin sees a short strip and should know why, rather than
+            wondering what happened to the other fifteen screens. */}
+        {!isFullAdmin && (
+          <p className="text-caption text-themed-muted">
+            Scoped admin: you see the screens you have permission for.
+          </p>
+        )}
+
+        {stripIsEmpty && (
+          <p className="text-caption text-themed-muted" data-testid="admin-no-tabs">
+            None of your permissions have a tab.{" "}
+            Ask a full admin to widen your access.
+          </p>
+        )}
+
         <AnimatePresence mode="wait">
-          {activeTab === "manage" ? (
+          {stripIsEmpty ? null : effectiveTab === "manage" ? (
             <AdminManageTab
               stats={stats}
               deletingId={deletingId}
@@ -712,34 +781,59 @@ export default function AdminPage() {
               onDeleteBrand={handleDeleteBrand}
               onDeleteUser={handleDeleteUser}
               onRestoreTrial={handleRestoreTrial}
-              onTogglePlan={handleTogglePlan}
+              onSetPlan={handleSetPlan}
               onToggleAdminRole={handleToggleAdminRole}
               onToggleOpsAlerts={handleToggleOpsAlerts}
               onToggleOnboarding={handleToggleOnboarding}
               onSetTrialDays={handleSetTrialDays}
               onCreateBrand={handleCreateBrand}
               onLoadStats={loadStats}
+              // The Create cards POST to a `manage.destructive` route.
+              canCreateOrg={can("manage.destructive")}
+              canReviewCredits={can("manage.credits")}
             />
-          ) : activeTab === "stats" ? (
-            <AdminStatsTab
+          ) : effectiveTab === "stats" ? (
+            <AdminOverviewTab
               stats={stats}
-              usageData={usageData}
-              usageRange={usageRange}
-              usageLoading={usageLoading}
-              deletingId={deletingId}
-              togglingPlanId={togglingPlanId}
-              togglingAdminRoleId={togglingAdminRoleId}
-              togglingOnboardingId={togglingOnboardingId}
-              currentUserId={currentUserId}
-              onSetUsageRange={setUsageRange}
-              onDeleteBrand={handleDeleteBrand}
-              onTogglePlan={handleTogglePlan}
-              onToggleAdminRole={handleToggleAdminRole}
-              onToggleOnboarding={handleToggleOnboarding}
+              statsError={statsError}
+              onRetryStats={loadStats}
+              systemAlertCounts={can("page:system-health") ? systemAlertCounts : null}
+              canViewSystemHealth={can("page:system-health")}
+              canViewEditors={can("page:editors")}
+              onSelectTab={handleSelectTab}
+              onDetailsOpen={() => setStatsDetailsOpen(true)}
+              renderDetails={() => <AdminStatsTab
+                stats={stats}
+                usageData={usageData}
+                usageRange={usageRange}
+                usageLoading={usageLoading}
+                deletingId={deletingId}
+                togglingPlanId={togglingPlanId}
+                togglingAdminRoleId={togglingAdminRoleId}
+                togglingOnboardingId={togglingOnboardingId}
+                currentUserId={currentUserId}
+                onSetUsageRange={setUsageRange}
+                onDeleteBrand={handleDeleteBrand}
+                onSetPlan={handleSetPlan}
+                onToggleAdminRole={handleToggleAdminRole}
+                onToggleOnboarding={handleToggleOnboarding}
+              />}
             />
-          ) : activeTab === "campaigns" ? (
+          ) : effectiveTab === "campaigns" ? (
             <AdminCampaignsTab />
-          ) : activeTab === "settings" ? (
+          ) : effectiveTab === "editors" ? (
+            <AdminEditorsTab key="editors" canViewJobs={can("page:edit-jobs")} />
+          ) : effectiveTab === "editor-course" ? (
+            <AdminEditorCourseTab />
+          ) : effectiveTab === "editor-roadmap" ? (
+            <AdminEditorRoadmapTab />
+          ) : effectiveTab === "creator-roadmap" ? (
+            <AdminCreatorRoadmapTab />
+          ) : effectiveTab === "editor-resources" ? (
+            <AdminEditorResourcesTab />
+          ) : effectiveTab === "admins" ? (
+            <AdminAdminsTab />
+          ) : effectiveTab === "settings" ? (
             <>
               <AdminSettingsTab
                 settingsForm={settingsForm}
@@ -756,20 +850,26 @@ export default function AdminPage() {
                 <AdminPayoutTreasuryCard />
               </div>
             </>
-          ) : activeTab === "referrals" ? (
+          ) : effectiveTab === "referrals" ? (
             <AdminReferralsTab />
-          ) : activeTab === "costs" ? (
+          ) : effectiveTab === "costs" ? (
             <AdminCostsTab />
-          ) : activeTab === "invoices" ? (
+          ) : effectiveTab === "invoices" ? (
             <AdminInvoicesTab />
-          ) : activeTab === "inspiration-content" ? (
+          ) : effectiveTab === "credit-calculator" ? (
+            <CreditCalculator embedded />
+          ) : effectiveTab === "escrow" ? (
+            <AdminEscrowOverview embedded />
+          ) : effectiveTab === "inspiration-content" ? (
             <AdminInspirationTab />
-          ) : activeTab === "portfolio-builder" ? (
+          ) : effectiveTab === "portfolio-builder" ? (
             <AdminPortfolioBuilderTab />
-          ) : activeTab === "system-health" ? (
+          ) : effectiveTab === "system-health" ? (
             <AdminSystemHealthTab />
-          ) : activeTab === "edit-jobs" ? (
-            <AdminEditJobQueue />
+          ) : effectiveTab === "edit-jobs" ? (
+            can("page:editors")
+              ? <AdminEditorsTab key="edit-jobs" initialView="jobs" canViewJobs={can("page:edit-jobs")} />
+              : <AdminEditJobQueue />
           ) : null}
         </AnimatePresence>
       </div>

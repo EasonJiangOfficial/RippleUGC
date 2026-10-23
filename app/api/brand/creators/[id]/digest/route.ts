@@ -25,7 +25,7 @@ import {
   isOrgMember,
   setCreatorDigest,
 } from "@/lib/alerts/digest-admin";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 export async function GET(
   _req: NextRequest,
@@ -64,4 +64,4 @@ async function patchHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const PATCH = withJsonErrorBoundary("brand/creators/[id]/digest PATCH", patchHandler);
+export const PATCH = routeHandler("brand/creators/[id]/digest PATCH", patchHandler);

@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { unlinkPublicCreatorFromCampaign } from "@/lib/refresh/targets";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string; sourceId: string }> };
 
@@ -43,4 +43,4 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ success: true });
 }
 
-export const DELETE = withJsonErrorBoundary("campaigns/[id]/inspiration/[sourceId] DELETE", deleteHandler);
+export const DELETE = routeHandler("campaigns/[id]/inspiration/[sourceId] DELETE", deleteHandler);

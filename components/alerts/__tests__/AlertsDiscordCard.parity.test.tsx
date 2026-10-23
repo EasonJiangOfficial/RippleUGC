@@ -59,6 +59,9 @@ vi.mock("@/components/alerts/AlertsDigestToggle", () => ({
 vi.mock("@/components/alerts/AlertRoutingMatrix", () => ({
   AlertRoutingMatrix: () => <div data-testid="alert-routing-matrix" />,
 }));
+vi.mock("@/components/alerts/DiscordTrendingFeedSettings", () => ({
+  DiscordTrendingFeedSettings: () => <div data-testid="discord-trending-feed-settings" />,
+}));
 vi.mock("framer-motion", () => {
   const React = require("react");
   const cache = new Map<string, unknown>();
@@ -145,6 +148,9 @@ function chrome(container: HTMLElement): string {
     el.remove();
   }
   for (const p of Array.from(clone.querySelectorAll("p"))) p.remove();
+  // Third sanctioned seam: the trending-drops feed card is brand-only. A
+  // community edits that row from Settings > Inspo channel instead.
+  clone.querySelector("[data-testid='discord-trending-feed-settings']")?.remove();
   return clone.innerHTML;
 }
 
@@ -198,6 +204,19 @@ describe("Alerts messaging card — each lens mounts exactly its allowlist", () 
   it("the community lens renders no Slack connect surface at all", () => {
     const mounted = mountedPlatforms(renderVariant("community"));
     expect(mounted).not.toContain("SLACK");
+  });
+});
+
+describe("Alerts messaging card — the trending-drops feed card is brand-only", () => {
+  it("brand mounts it; community does not (its home is Settings > Inspo channel)", () => {
+    expect(
+      renderVariant("brand").querySelector("[data-testid='discord-trending-feed-settings']"),
+    ).not.toBeNull();
+    cleanup();
+    expect(
+      renderVariant("community").querySelector("[data-testid='discord-trending-feed-settings']"),
+      "the community Alerts page shows the trending feed card again. It edits the same row as Settings > Inspo channel, through the brand-preferred requireBrandSession route.",
+    ).toBeNull();
   });
 });
 

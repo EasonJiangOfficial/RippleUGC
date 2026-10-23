@@ -218,7 +218,7 @@ describe("POST /api/community/student-view/exit — leaving", () => {
   });
 
   it("closes the caller's OWN live audit row and clears the cookie", async () => {
-    const res = await EXIT();
+    const res = await EXIT(new NextRequest("http://localhost/api/community/student-view/exit", { method: "POST" }));
     expect(res.status).toBe(200);
     expect(
       mockPrisma.communityStudentViewSession.updateMany,
@@ -233,7 +233,7 @@ describe("POST /api/community/student-view/exit — leaving", () => {
 
   it("cannot end SOMEONE ELSE's preview — the update is scoped to the live session user", async () => {
     mockRequireSession.mockResolvedValue({ userId: "someone-else", error: null });
-    await EXIT();
+    await EXIT(new NextRequest("http://localhost/api/community/student-view/exit", { method: "POST" }));
     expect(
       mockPrisma.communityStudentViewSession.updateMany,
     ).toHaveBeenCalledWith(
@@ -250,14 +250,14 @@ describe("POST /api/community/student-view/exit — leaving", () => {
         status: 401,
       }),
     });
-    expect((await EXIT()).status).toBe(401);
+    expect((await EXIT(new NextRequest("http://localhost/api/community/student-view/exit", { method: "POST" }))).status).toBe(401);
   });
 
   it("still clears the cookie when the audit update throws (the cookie clear is authoritative)", async () => {
     mockPrisma.communityStudentViewSession.updateMany.mockRejectedValue(
       new Error("db down"),
     );
-    const res = await EXIT();
+    const res = await EXIT(new NextRequest("http://localhost/api/community/student-view/exit", { method: "POST" }));
     expect(res.status).toBe(200);
     expect(res.cookies.get(STUDENT_VIEW_COOKIE)?.maxAge).toBe(0);
   });

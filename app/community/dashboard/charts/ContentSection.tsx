@@ -54,6 +54,7 @@ import {
   Donut,
 } from "./chart-kit";
 import type { DonutSlice } from "./chart-kit";
+import { formatViewCount } from "@/lib/format-views";
 
 
 interface ContentSectionProps {
@@ -375,14 +376,17 @@ function TopVideoCard({ video }: TopVideoCardProps) {
         {/* Gradient scrim for legibility. */}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/70 to-transparent" />
 
-        {/* Platform chip. */}
+        {/* Platform chip. Square, no blur, on the display fill — it sits ON
+            arbitrary artwork so it keeps an opaque plate of its own rather than
+            a themed surface token. */}
         <span
-          className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur"
+          className="absolute left-2 top-2 inline-flex items-center gap-1.5 bg-[var(--loud)] px-2 py-0.5 font-mono text-micro uppercase text-[var(--loud-text)]"
           title={PLATFORM_LABELS[video.platform]}
         >
+          {/* 7px square status dot — the spec's status mark, not a bullet. */}
           <span
             aria-hidden
-            className="h-1.5 w-1.5 rounded-full"
+            className="h-[7px] w-[7px]"
             style={{ background: platformDot(video.platform) }}
           />
           {PLATFORM_LABELS[video.platform]}
@@ -393,7 +397,7 @@ function TopVideoCard({ video }: TopVideoCardProps) {
           <div className="flex items-center gap-2 text-xs font-semibold tabular-nums">
             <span className="inline-flex items-center gap-1">
               <Eye className="h-3 w-3" />
-              {fmtCompact(video.views)}
+              {formatViewCount(video.views)}
             </span>
             <span className="inline-flex items-center gap-1 opacity-90">
               <Heart className="h-3 w-3" />

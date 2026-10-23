@@ -29,7 +29,6 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { motion } from "framer-motion";
 import {
   BarChart3,
   Users,
@@ -61,12 +60,14 @@ const CampaignAnalyticsCharts = dynamic(
   () => import("./CampaignAnalyticsCharts"),
   {
     ssr: false,
+    // STATIC placeholders: `.skeleton-shimmer` is an infinite sweep, and
+    // motion is an event, never an ambience (visual spec § Motion).
     loading: () => (
-      <div className="space-y-5">
-        <div className="chart-card skeleton-shimmer h-[372px]" />
+      <div className="space-y-5" aria-busy="true">
+        <div className="chart-card h-[372px]" />
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {Array.from({ length: 2 }).map((_, i) => (
-            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+            <div key={i} className="chart-card h-[292px]" />
           ))}
         </div>
       </div>
@@ -210,16 +211,11 @@ export function CampaignAnalyticsSection({
   ];
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 14 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-      className="chart-card overflow-hidden"
-    >
+    <div className="chart-card overflow-hidden">
       <button
         type="button"
         onClick={() => setCollapsed((v) => !v)}
-        className="w-full px-5 py-4 border-b border-themed flex items-center gap-3"
+        className="flex w-full items-center gap-3 border-b border-[var(--hairline)] px-5 py-4"
         aria-expanded={!collapsed}
       >
         <span
@@ -240,7 +236,7 @@ export function CampaignAnalyticsSection({
           </p>
         </div>
         <ChevronDown
-          className={`w-4 h-4 text-themed-dim transition-transform ${
+          className={`h-4 w-4 text-themed-muted transition-transform duration-state ease-state ${
             collapsed ? "" : "rotate-180"
           }`}
         />
@@ -301,6 +297,6 @@ export function CampaignAnalyticsSection({
           />
         </div>
       )}
-    </motion.div>
+    </div>
   );
 }

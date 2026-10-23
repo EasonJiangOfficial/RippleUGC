@@ -35,13 +35,23 @@ describe("hasFinalVideo", () => {
 
   it("is false while the post is OUT AT AN EDITOR, even with a video attached", () => {
     // Raw clips are the entire point of this state, so the block must stay.
+    // Out at the editor = a named job clock (2026-10-13), not the column.
     const row = {
       creativePhase: "EDITING",
+      editClaimDueAt: "2099-01-01T00:00:00.000Z",
       videoId: "vid-rough",
       editedVideoId: null,
     };
     expect(isOutAtEditor(row)).toBe(true);
     expect(hasFinalVideo(row)).toBe(false);
+  });
+
+  it("is TRUE for a plain Editing card carrying the creator's own video", () => {
+    // Editing is "just a stage" (owner, 2026-10-13): no job, so the video on
+    // the row is final and the clips block hides like any finished post.
+    const row = { creativePhase: "EDITING", videoId: "own-cut", editedVideoId: null };
+    expect(isOutAtEditor(row)).toBe(false);
+    expect(hasFinalVideo(row)).toBe(true);
   });
 
   it("is false for a DELIVERED but UNACCEPTED cut (the post is held)", () => {

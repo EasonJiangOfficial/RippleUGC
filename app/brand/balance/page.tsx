@@ -27,6 +27,8 @@
  *                                                    file header for the
  *                                                    client-side key lifecycle.
  *   PUT  /api/brand/escrow/auto-topup             -> EscrowAutoTopupConfig
+ *                                                    ⚠️ NEVER BUILT — see
+ *                                                    AUTO_TOPUP_BUILT below.
  *
  * "Retry close" on the HELD banner reuses the EXISTING, already-shipped
  * POST /api/brand/pay-cycles/[id]/close endpoint (idempotent retry per spec
@@ -54,6 +56,25 @@ import {
 } from "@/components/brand/EscrowTypes";
 
 type PageState = "checking-gate" | "not-enabled" | "ready" | "error";
+
+/**
+ * Auto top-up is NOT BUILT, so its card is not rendered. Do not flip this to
+ * true until ALL THREE of these exist:
+ *
+ *   1. `PUT /api/brand/escrow/auto-topup` — there is no such route (only
+ *      /api/brand/escrow, /deposit and /ledger), so `handleSaveAutoTopup`
+ *      below 404s.
+ *   2. Somewhere to persist it — the Prisma schema has no auto-top-up columns
+ *      (threshold / target / enabled) on the escrow account.
+ *   3. Something that actually refills the balance from a saved ACH source
+ *      when it drops below the threshold. Nothing does.
+ *
+ * Worse than the 404: turning the switch ON called nothing at all (the card
+ * only saves on OFF and on an explicit Save), so a brand saw no error and
+ * believed auto top-up was armed while their balance could still run dry
+ * mid-pay-cycle. A switch that lies is worse than no switch.
+ */
+const AUTO_TOPUP_BUILT = false;
 
 export default function BrandBalancePage() {
   const router = useRouter();
@@ -204,7 +225,7 @@ export default function BrandBalancePage() {
       }
       toast.success(
         method === "ACH_DEBIT"
-          ? "Bank transfer started — funds will show as Pending until they settle."
+          ? "Bank transfer started. Funds will show as Pending until they settle."
           : "Card payment submitted.",
       );
       await refreshBalance();
@@ -228,10 +249,10 @@ export default function BrandBalancePage() {
       });
       if (!res.ok) {
         const data = await safeJson<{ error?: string }>(res);
-        toast.error(data?.error ?? "Still short — top up and try again.");
+        toast.error(data?.error ?? "Still short. Top up and try again.");
         return;
       }
-      toast.success("Cycle closed — payouts are on their way.");
+      toast.success("Cycle closed. Payouts are on their way.");
       await refreshBalance();
     } catch {
       toast.error("Failed to retry the close");
@@ -325,7 +346,9 @@ export default function BrandBalancePage() {
         onAddFunds={() => setAddFundsOpen(true)}
       />
 
-      <EscrowAutoTopupCard config={autoTopup} onSave={handleSaveAutoTopup} />
+      {AUTO_TOPUP_BUILT && (
+        <EscrowAutoTopupCard config={autoTopup} onSave={handleSaveAutoTopup} />
+      )}
 
       <EscrowAddFundsModal
         isOpen={addFundsOpen}

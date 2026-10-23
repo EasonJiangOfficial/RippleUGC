@@ -2,18 +2,18 @@
  * POST /api/campaigns/[id]/inspiration/scrape-all — refresh all sources in a campaign
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isSameUtcDay } from "@/lib/date-utc";
 import { listCampaignInspirationSources } from "@/lib/refresh/inspiration-read";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
 async function postHandler(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const rl = await checkRateLimit(`scrape-all:${userId}`, { maxRequests: 5, windowSec: 3600 });
@@ -86,4 +86,4 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ sources: mapped, results });
 }
 
-export const POST = withJsonErrorBoundary("campaigns/[id]/inspiration/scrape-all POST", postHandler);
+export const POST = routeHandler("campaigns/[id]/inspiration/scrape-all POST", postHandler);

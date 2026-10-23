@@ -34,9 +34,11 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useSearchParams } from "next/navigation";
-import { Loader2, PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon } from "lucide-react";
+import { PlayCircle, CheckCircle2, FileText, FileType2, VideoOff, LinkIcon } from "lucide-react";
 import type { CourseKind } from "@/lib/community/course-kind";
 import { OrgResourceAttachmentList } from "@/components/community/OrgResourceAttachmentList";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 interface Resource {
   label: string;
@@ -109,6 +111,13 @@ export function MemberCourseView({
   kind?: CourseKind;
 }) {
   const isRecordedCalls = kind === "RECORDED_CALLS";
+  /**
+   * ⚠️ THE COMMUNITY AND BRAND MOUNTS OF THIS VIEW SIT OUTSIDE
+   * `EditorLocaleProvider`, where `useEditorT` returns the English translator,
+   * so only /editor/course changes language. RECORDED_CALLS is a community-only
+   * kind and keeps its English literals for the same reason.
+   */
+  const t = useEditorT("workspace");
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -150,9 +159,12 @@ export function MemberCourseView({
   if (loading) {
     return (
       <div className="flex min-h-[30vh] items-center justify-center">
-        <Loader2
-          className="h-6 w-6 animate-spin text-themed-dim"
-          aria-label={isRecordedCalls ? "Loading group calls" : "Loading course"}
+        <RippleLoader
+          variant="inline"
+          color="current"
+          size={24}
+          className="text-themed-dim"
+          label={isRecordedCalls ? "Loading group calls" : t("course.loading")}
         />
       </div>
     );
@@ -160,7 +172,7 @@ export function MemberCourseView({
   if (courses.length === 0 || allLessons.length === 0) {
     return (
       <p className="text-sm text-themed-muted">
-        {isRecordedCalls ? "No group calls yet." : "No course content yet."}
+        {isRecordedCalls ? "No group calls yet." : t("course.empty")}
       </p>
     );
   }
@@ -172,7 +184,7 @@ export function MemberCourseView({
         {active ? (
           <LessonPlayer key={active.id} lesson={active} />
         ) : (
-          <div className="flex min-h-[240px] items-center justify-center rounded-2xl surface-card text-sm text-themed-muted">
+          <div className="flex min-h-[240px] items-center justify-center border border-[var(--hairline)] bg-[var(--surface)] text-body-sm text-themed-muted">
             Pick a lesson to start →
           </div>
         )}
@@ -187,7 +199,7 @@ export function MemberCourseView({
       <aside className="min-w-0 space-y-6">
         {courses.map((course) => (
           <div key={course.id}>
-            <h3 className="mb-1 text-sm font-semibold text-themed">{course.title}</h3>
+            <h3 className="mb-1 text-heading-3 text-themed">{course.title}</h3>
             {course.summary && (
               <p className="mb-3 text-xs text-themed-dim">{course.summary}</p>
             )}
@@ -197,7 +209,7 @@ export function MemberCourseView({
             <div className="space-y-4">
               {course.modules.map((m) => (
                 <div key={m.id}>
-                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
+                  <p className="mb-2 font-mono text-micro uppercase text-themed-muted">
                     {m.title}
                   </p>
                   {m.lessons.length === 0 ? (
@@ -238,7 +250,9 @@ function LessonRow({
   return (
     <button
       onClick={onSelect}
-      className={`flex w-full items-start gap-3 rounded-xl p-2 text-left transition ${
+      // Selection is the spec's row treatment: the `sel` tint plus a 2px
+      // Klein edge inset on the leading side. No ring, no offset plate.
+      className={`flex w-full items-start gap-3 p-2 text-left transition-colors duration-state ease-state ${
         active
           ? "surface-secondary ring-1 ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
           : "hover:surface-secondary"
@@ -251,7 +265,7 @@ function LessonRow({
             {lesson.title}
           </span>
           {lesson.finished && (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-success)]" />
           )}
         </div>
         {lesson.description && (
@@ -285,7 +299,7 @@ function LessonRow({
 /** Row thumbnail: muted first-frame preview for video, icon tile otherwise. */
 function LessonThumb({ lesson }: { lesson: Lesson }) {
   const base =
-    "relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg surface-secondary";
+    "relative aspect-video w-24 shrink-0 overflow-hidden border border-[var(--hairline)] bg-[var(--surface-secondary)]";
   if (lesson.hasVideo && lesson.videoUrl) {
     return (
       <div className={base}>
@@ -299,7 +313,7 @@ function LessonThumb({ lesson }: { lesson: Lesson }) {
           className="h-full w-full object-cover"
         />
         <div className="absolute inset-0 flex items-center justify-center bg-black/25">
-          <PlayCircle className="h-6 w-6 text-white/90 drop-shadow" />
+          <PlayCircle className="h-6 w-6 text-white" />
         </div>
       </div>
     );
@@ -351,10 +365,11 @@ function isRetryable(failure: PingFailure): boolean {
 /**
  * The colour a ping state is spoken in.
  *
- * amber-700 rather than the more obvious amber-600 for the warning tone: this is
- * 12px text, and amber-600 on the light card lands at ~3.2:1, under the 4.5:1
- * WCAG AA floor for body text. amber-700 is ~5:1. Dark mode keeps amber-400
- * (~11:1 on the dark card).
+ `--color-warning` rather than a raw Tailwind amber: this is 12px text, and the
+ * contrast floor for body copy is 4.5:1. The token is measured for exactly that
+ * (Day #8A5A00 = 5.68:1 on the ground, Night #E2C14B = 11.34:1) — the same
+ * reason the retired amber-700/amber-400 pair was picked over amber-600, now
+ * held in one place instead of restated per call site.
  *
  * "preview" is deliberately NOT amber. It is the one state that is not a fault —
  * a leader or admin previewing the course is being refused on purpose — and
@@ -364,7 +379,7 @@ function isRetryable(failure: PingFailure): boolean {
 function pingToneClass(failure: PingFailure | null): string {
   return failure === "preview"
     ? "text-themed-muted"
-    : "text-amber-700 dark:text-amber-400";
+    : "text-[var(--color-warning)]";
 }
 
 /**
@@ -379,7 +394,7 @@ function pingToneClass(failure: PingFailure | null): string {
  */
 const PING_ERROR_COPY: Record<PingFailure, string> = {
   transient:
-    "We can’t reach the server to save your progress. Check your connection — Finish stays locked until it saves.",
+    "We can’t reach the server to save your progress. Check your connection. Finish stays locked until it saves.",
   // Not an error, and deliberately not phrased as one: the ONLY people who ever
   // see this are a leader/admin previewing the course as a student, and their
   // writes are refused on purpose. Saying "something went wrong" would send them
@@ -405,7 +420,7 @@ const PING_ERROR_COPY: Record<PingFailure, string> = {
  * cause and give the one instruction that works.
  */
 const RETRY_SAVED_STILL_LOCKED_COPY =
-  "Saved — but the watch time we couldn’t send while the connection was down wasn’t recorded, so Finish is still locked. Play the video through once more to unlock it.";
+  "Saved, but the watch time we couldn’t send while the connection was down wasn’t recorded, so Finish is still locked. Play the video through once more to unlock it.";
 
 /**
  * The disabled Finish button's hover/focus tooltip (owner-specified, verbatim
@@ -743,10 +758,10 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
         setCanFinish(false);
         setFinishError("Keep watching to the end of the video, then hit Finish again.");
       } else {
-        setFinishError(data?.error ?? "Couldn't mark this lesson finished — try again.");
+        setFinishError(data?.error ?? "Couldn't mark this lesson finished. Try again.");
       }
     } catch {
-      setFinishError("Couldn't mark this lesson finished — try again.");
+      setFinishError("Couldn't mark this lesson finished. Try again.");
     } finally {
       finishInFlight.current = false;
       setFinishing(false);
@@ -764,7 +779,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
   }, [canFinish, finished]);
 
   return (
-    <div className="rounded-2xl surface-card p-4 sm:p-6">
+    <div className="border border-[var(--hairline)] bg-[var(--surface)] p-4 sm:p-6">
       {/* 1. Video — the primary watch surface; what the finish gate measures. */}
       {lesson.hasVideo && (
         <div className="mb-4">
@@ -773,7 +788,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
               src={videoUrl}
               controls
               autoPlay
-              className="aspect-video w-full rounded-xl bg-black"
+              className="aspect-video w-full bg-black"
               onLoadedMetadata={(e) => {
                 if (lesson.lastPositionSec > 0) {
                   e.currentTarget.currentTime = lesson.lastPositionSec;
@@ -891,16 +906,23 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
               onEnded={(e) => void reportProgress(e.currentTarget.duration, { final: true })}
             />
           ) : videoState === "error" ? (
-            <div className="flex aspect-video flex-col items-center justify-center gap-2 rounded-xl surface-secondary text-themed-muted">
+            <div className="flex aspect-video flex-col items-center justify-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] text-themed-muted">
               <VideoOff className="h-7 w-7 text-themed-dim" />
               <p className="text-sm">Video unavailable</p>
               <p className="text-xs text-themed-dim">
-                It may still be processing — try again in a moment.
+                It may still be processing. Try again in a moment.
               </p>
             </div>
           ) : (
-            <div className="flex aspect-video items-center justify-center rounded-xl surface-secondary">
-              <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+            <div className="flex aspect-video items-center justify-center border border-[var(--hairline)] bg-[var(--surface-secondary)]">
+              <RippleLoader
+                variant="inline"
+                hideLabel
+                color="current"
+                label="Loading video"
+                size={24}
+                className="text-themed-dim"
+              />
             </div>
           )}
         </div>
@@ -914,7 +936,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
           exclusive with the Finish control: a finished lesson shows the
           Completed pill and nothing else here. */}
       <div className="flex items-start justify-between gap-3">
-        <h2 className="min-w-0 flex-1 text-xl font-semibold text-themed">{lesson.title}</h2>
+        <h2 className="min-w-0 flex-1 text-heading-2 text-themed">{lesson.title}</h2>
         {finished ? (
           <LessonCompletedPill />
         ) : (
@@ -961,7 +983,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
                 href={pdfUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between gap-3 rounded-xl border border-themed surface-secondary px-4 py-3 sm:hidden"
+                className="flex items-center justify-between gap-3 border border-[var(--border-strong)] bg-[var(--surface-secondary)] px-4 py-3 transition-colors duration-state ease-state hover:border-[var(--color-primary)] sm:hidden"
               >
                 <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-themed">
                   <FileType2 className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
@@ -976,7 +998,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
                 <iframe
                   src={pdfUrl}
                   title={lesson.title}
-                  className="h-[420px] w-full rounded-xl border border-themed bg-white lg:h-[520px]"
+                  className="h-[420px] w-full border border-[var(--hairline)] bg-white lg:h-[520px]"
                 />
                 <a
                   href={pdfUrl}
@@ -991,11 +1013,18 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
             </>
           ) : pdfState === "error" ? (
             <p className="text-sm text-themed-muted">
-              This PDF is unavailable — it may still be processing.
+              This PDF is unavailable: it may still be processing.
             </p>
           ) : (
-            <div className="flex h-32 items-center justify-center rounded-xl surface-secondary">
-              <Loader2 className="h-6 w-6 animate-spin text-themed-dim" />
+            <div className="flex h-32 items-center justify-center border border-[var(--hairline)] bg-[var(--surface-secondary)]">
+              <RippleLoader
+                variant="inline"
+                hideLabel
+                color="current"
+                label="Loading PDF"
+                size={24}
+                className="text-themed-dim"
+              />
             </div>
           )}
         </div>
@@ -1014,7 +1043,7 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
 
       {resources.length > 0 && (
         <div className="mt-5 border-t border-themed pt-4">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-themed-dim">
+          <p className="mb-2 font-mono text-micro uppercase text-themed-muted">
             Resources
           </p>
           <ul className="space-y-1.5">
@@ -1051,8 +1080,10 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
  *  harness renders the same markup rather than a copy that can drift. */
 export function LessonCompletedPill() {
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-500">
-      <CheckCircle2 className="h-4 w-4" /> Completed
+    // V2.1 § Status: "Never a filled pill. Tag variant: 1px current-color
+    // border, 2px radius, transparent fill."
+    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-current bg-transparent px-2 py-1 font-mono text-micro uppercase text-[var(--color-success)]">
+      <CheckCircle2 className="h-3.5 w-3.5" /> Completed
     </span>
   );
 }
@@ -1114,14 +1145,20 @@ export function LessonFinishButton({
           if (locked || finishing) return;
           onFinish();
         }}
-        className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+        className={`inline-flex min-h-[44px] items-center gap-1.5 border px-3.5 py-2 text-body-sm font-medium transition-colors duration-state ease-state ${
           locked
-            ? "cursor-not-allowed surface-secondary text-themed-dim"
-            : "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:opacity-90 disabled:opacity-60"
+            ? "cursor-not-allowed border-[var(--hairline)] bg-[var(--surface-secondary)] text-themed-dim"
+            : "border-[var(--accent-fill-border)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
         }`}
       >
         {finishing ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
+          <RippleLoader
+            variant="inline"
+            hideLabel
+            color="current"
+            label="Finishing"
+            size={16}
+          />
         ) : (
           <CheckCircle2 className="h-4 w-4" />
         )}
@@ -1131,7 +1168,7 @@ export function LessonFinishButton({
         <span
           id={FINISH_DISABLED_TOOLTIP_ID}
           role="tooltip"
-          className="pointer-events-none absolute right-0 top-full z-20 mt-2 w-52 rounded-md border border-themed surface-card px-2.5 py-1.5 text-xs text-themed opacity-0 shadow-md transition-opacity duration-150 group-hover/finish:opacity-100 group-focus-within/finish:opacity-100"
+          className="pointer-events-none absolute right-0 top-full z-20 mt-2 w-52 border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-themed opacity-0 transition-opacity duration-reveal ease-state group-hover/finish:opacity-100 group-focus-within/finish:opacity-100"
         >
           {FINISH_DISABLED_TOOLTIP_COPY}
         </span>
@@ -1213,9 +1250,17 @@ export function LessonFinishStatus({
               <button
                 onClick={onRetry}
                 disabled={retrying}
-                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-xs font-medium text-themed hover:surface-secondary disabled:opacity-60"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 border border-[var(--border-strong)] px-3 py-2 text-xs font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] disabled:opacity-60"
               >
-                {retrying && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {retrying && (
+                  <RippleLoader
+                    variant="inline"
+                    hideLabel
+                    color="current"
+                    label="Saving"
+                    size={14}
+                  />
+                )}
                 {retrying ? "Saving…" : "Try again"}
               </button>
             )}
@@ -1234,7 +1279,7 @@ export function LessonFinishStatus({
         )}
       </div>
       {finishError && (
-        <p role="alert" className="mt-2 text-xs text-red-500">
+        <p role="alert" className="mt-2 text-xs text-[var(--color-danger)]">
           {finishError}
         </p>
       )}

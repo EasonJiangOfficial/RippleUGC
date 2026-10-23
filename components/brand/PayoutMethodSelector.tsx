@@ -146,7 +146,7 @@ export function PayoutMethodSelector({
       {/* Prerequisite CTAs — deep-link to the setup flows in the funding card above. */}
       {!hasConnectedWise && !wiseSelected && (
         <p className="mt-2 text-xs text-themed-dim">
-          Pay creators from your own Wise balance —{" "}
+          Pay creators from your own Wise balance,{" "}
           <button
             type="button"
             onClick={onConnectWise}

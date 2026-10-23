@@ -49,18 +49,20 @@ describe("middleware — already-signed-in visit to /login", () => {
     expect(res.status).toBe(200);
   });
 
-  it("redirects a signed-in creator straight to /posts/create", async () => {
+  it("checks the creator offer before the /posts/create landing", async () => {
     mockGetToken.mockResolvedValue({ role: "CREATOR" });
     const res = await middleware(reqFor("/login"));
     expect(res.status).toBe(307);
-    expect(res.headers.get("location") ?? "").toContain("/posts/create");
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/auth/continue");
+    expect(new URL(res.headers.get("location")!).searchParams.get("next")).toBe("/posts/create");
   });
 
   it("redirects a signed-in creator visiting /login/brand the same way", async () => {
     mockGetToken.mockResolvedValue({ role: "CREATOR" });
     const res = await middleware(reqFor("/login/brand"));
     expect(res.status).toBe(307);
-    expect(res.headers.get("location") ?? "").toContain("/posts/create");
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/auth/continue");
+    expect(new URL(res.headers.get("location")!).searchParams.get("next")).toBe("/posts/create");
   });
 
   it("lands a signed-in VA on /va, not /posts/create", async () => {
@@ -114,7 +116,8 @@ describe("middleware — already-signed-in visit to /login", () => {
     mockGetToken.mockResolvedValue({ role: "CREATOR" });
     const res = await middleware(reqFor("/login?callbackUrl=%2Fsettings"));
     expect(res.status).toBe(307);
-    expect(res.headers.get("location") ?? "").toContain("/settings");
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/auth/continue");
+    expect(new URL(res.headers.get("location")!).searchParams.get("next")).toBe("/settings");
   });
 
   it("falls back an open-redirect callbackUrl payload instead of honoring it", async () => {
@@ -125,7 +128,8 @@ describe("middleware — already-signed-in visit to /login", () => {
     expect(res.status).toBe(307);
     const location = res.headers.get("location") ?? "";
     expect(location).not.toContain("evil.com");
-    expect(location).toContain("/posts/create");
+    expect(new URL(location).pathname).toBe("/auth/continue");
+    expect(new URL(location).searchParams.get("next")).toBe("/posts/create");
   });
 
   it("does not loop when callbackUrl points back at /login — recomputes without it", async () => {
@@ -134,7 +138,8 @@ describe("middleware — already-signed-in visit to /login", () => {
     expect(res.status).toBe(307);
     const location = res.headers.get("location") ?? "";
     expect(location).not.toContain("/login");
-    expect(location).toContain("/posts/create");
+    expect(new URL(location).pathname).toBe("/auth/continue");
+    expect(new URL(location).searchParams.get("next")).toBe("/posts/create");
   });
 
   it("does not loop when callbackUrl points at /login/brand either", async () => {
@@ -145,7 +150,8 @@ describe("middleware — already-signed-in visit to /login", () => {
     expect(res.status).toBe(307);
     const location = res.headers.get("location") ?? "";
     expect(location).not.toContain("/login/brand");
-    expect(location).toContain("/posts/create");
+    expect(new URL(location).pathname).toBe("/auth/continue");
+    expect(new URL(location).searchParams.get("next")).toBe("/posts/create");
   });
 
   it("does not fire on a POST to /login (credential-flow interference guard)", async () => {
@@ -157,4 +163,23 @@ describe("middleware — already-signed-in visit to /login", () => {
     // No redirect: this guard is GET-only, matching the two login pages.
     expect(res.headers.get("location")).toBeNull();
   });
+});
+
+it("routes an existing creator community callback through the server offer check", async () => {
+  mockGetToken.mockResolvedValue({role:"CREATOR"});
+  const response=await middleware(reqFor("/login?callbackUrl=%2Fcommunity-view%2Fcatalyst"));
+  const destination=new URL(response.headers.get("location")!);
+  expect(destination.pathname).toBe("/auth/continue");
+  expect(destination.searchParams.get("next")).toBe("/community-view/catalyst");
+});
+
+it("lets a creator reach continuation without creating a redirect loop",async()=>{
+  mockGetToken.mockResolvedValue({role:"CREATOR"});
+  const response=await middleware(reqFor("/auth/continue?next=%2Fcommunity-view%2Fcatalyst"));
+  expect(response.headers.get("location")).toBeNull();
+});
+it.each([["EDITOR","/editor"],["VA","/va"]])("keeps Google-returning %s staff on their workspace",async(role,destination)=>{
+  mockGetToken.mockResolvedValue({role:"CREATOR",teamMemberships:[{role,orgType:"BRAND"}]});
+  const response=await middleware(reqFor("/auth/continue?next=%2Fcommunity-view%2Fcatalyst"));
+  expect(new URL(response.headers.get("location")!).pathname).toBe(destination);
 });

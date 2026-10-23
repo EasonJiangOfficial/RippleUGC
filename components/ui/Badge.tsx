@@ -10,9 +10,9 @@ export const Badge = React.forwardRef<HTMLDivElement, BadgeProps>(
     
     const variants = {
       default: "bg-black/5 dark:bg-white/10 text-themed border-themed",
-      success: "bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 border-emerald-500/30",
-      warning: "bg-amber-500/20 text-amber-600 dark:text-amber-300 border-amber-500/30",
-      error: "bg-red-500/20 text-red-600 dark:text-red-300 border-red-500/30",
+      success: "bg-[color-mix(in_srgb,var(--color-success)_20%,transparent)] text-[var(--color-success)] border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
+      warning: "bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)] border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)]",
+      error: "bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] text-[var(--color-danger)] border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)]",
       glass: "bg-black/5 dark:bg-white/5 text-themed border-themed",
     };
 

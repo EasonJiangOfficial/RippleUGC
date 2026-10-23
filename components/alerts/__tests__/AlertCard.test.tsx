@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 /**
- * Component tests for AlertCard (§9.5): WIN → emerald accent + TrendingUp,
- * WARN → amber accent + TrendingDown, metric chip text per type, the
- * Mark Read / Dismiss callbacks, and variant-aware creator links.
+ * Component tests for AlertCard (§9.5): WIN → the `ok` status colour +
+ * TrendingUp, WARN → the `warn` status colour + TrendingDown, metric chip text
+ * per type, the Mark Read / Dismiss callbacks, and variant-aware creator links.
+ *
+ * The group tint used to be hardcoded Tailwind (emerald / amber). V2.1 moves it
+ * onto the status tokens, so the assertions below track `--color-success` and
+ * `--color-warning` — same intent (a WIN is never tinted like a WARN), new
+ * source of truth.
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
@@ -38,16 +43,16 @@ function alert(
 const noop = () => {};
 
 describe("AlertCard · styling per group", () => {
-  it("renders a WIN with the emerald accent and a TrendingUp icon", () => {
+  it("renders a WIN with the ok status colour and a TrendingUp icon", () => {
     const { container } = render(
       <AlertCard alert={alert()} variant="brand" onMarkRead={noop} onDismiss={noop} />,
     );
     expect(container.querySelector("svg.lucide-trending-up")).toBeTruthy();
-    expect(container.innerHTML).toContain("emerald");
-    expect(container.innerHTML).not.toContain("amber");
+    expect(container.innerHTML).toContain("--color-success");
+    expect(container.innerHTML).not.toContain("--color-warning");
   });
 
-  it("renders a WARN decline with the amber accent and a TrendingDown icon", () => {
+  it("renders a WARN decline with the warn status colour and a TrendingDown icon", () => {
     const { container } = render(
       <AlertCard
         alert={alert({
@@ -63,7 +68,8 @@ describe("AlertCard · styling per group", () => {
       />,
     );
     expect(container.querySelector("svg.lucide-trending-down")).toBeTruthy();
-    expect(container.innerHTML).toContain("amber");
+    expect(container.innerHTML).toContain("--color-warning");
+    expect(container.innerHTML).not.toContain("--color-success");
   });
 });
 
@@ -170,12 +176,12 @@ describe("AlertCard · campaign subjectKind", () => {
     };
   }
 
-  it("renders the amber accent and a TrendingDown icon (WARN)", () => {
+  it("renders the warn status colour and a TrendingDown icon (WARN)", () => {
     const { container } = render(
       <AlertCard alert={campaignAlert()} variant="brand" onMarkRead={noop} onDismiss={noop} />,
     );
     expect(container.querySelector("svg.lucide-trending-down")).toBeTruthy();
-    expect(container.innerHTML).toContain("amber");
+    expect(container.innerHTML).toContain("--color-warning");
   });
 
   it("shows the campaign name and the publishedCount/expectedCount chip", () => {

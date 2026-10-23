@@ -340,6 +340,28 @@ describe("brand roster ↔ detail parity over the display account lens", () => {
     expect(detail.topVideos.length).toBe(row.videoCount);
   });
 
+  it("counts one media synced under two providers once on roster and detail", async () => {
+    // Same IG media seen through a second provider's account (#1496 shape).
+    ACCOUNTS.push({ ...ACCOUNTS[0], id: "acc-unattached-dup" });
+    POSTS.push({
+      ...post("p-un-1-dup", "acc-unattached-dup", 100),
+      platformPostId: "plat-p-un-1",
+    });
+    try {
+      const row = await rosterRow();
+      const detail = await detailPayload();
+
+      expect(row.totalViews).toBe(DISPLAY_VIEWS);
+      expect(row.videoCount).toBe(DISPLAY_VIDEOS);
+      expect(detail.creator.totalViews).toBe(row.totalViews);
+      expect(detail.creator.videoCount).toBe(row.videoCount);
+      expect(detail.topVideos.length).toBe(row.videoCount);
+    } finally {
+      ACCOUNTS.pop();
+      POSTS.pop();
+    }
+  });
+
   it("excludes another brand's campaign and disconnected accounts from both surfaces", async () => {
     const row = await rosterRow();
     const detail = await detailPayload();
@@ -379,8 +401,9 @@ describe("brand roster ↔ detail parity over the display account lens", () => {
     const chipWhere = mocks.prisma.connectedAccount.findMany.mock.calls[0][0]
       .where;
     const statsWhere = mocks.prisma.platformPost.findMany.mock.calls.find(
-      (call: [{ where?: { connectedAccount?: unknown } }]) =>
-        call[0]?.where?.connectedAccount !== undefined,
+      (call) =>
+        (call[0] as { where?: { connectedAccount?: unknown } } | undefined)
+          ?.where?.connectedAccount !== undefined,
     )?.[0].where.connectedAccount;
 
     expect(statsWhere).toEqual(chipWhere);

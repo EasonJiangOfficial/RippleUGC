@@ -137,7 +137,17 @@ const THEMES = {
  */
 const OPAQUE_BASE_TOKEN = "--surface";
 
-/** `bg-[color-mix(in_srgb,var(--x)_12%,var(--surface))] text-[var(--x)]` */
+/**
+ * `bg-[color-mix(in_srgb,var(--x)_14%,var(--surface))] text-[var(--x)]`
+ *
+ * ⚠️ The second operand must be `var(--surface)`, NEVER `transparent`. A
+ * transparent mix is a TRANSLUCENT plate: whatever the row is doing underneath
+ * (`--surface-hover`, `--surface-secondary`, `--sel`, focus overlays) shows
+ * through and changes the label's effective background. A second Codex review
+ * caught exactly that, and recomputation showed NO tint rescues it — at 8%,
+ * the lowest that still reads as a plate, light `--surface-hover` still gives
+ * warning 4.42:1 and success 4.30:1. Opacity is the fix, not a smaller tint.
+ */
 function parsePill(className: string) {
   const plate = className.match(
     /bg-\[color-mix\(in_srgb,var\((--[\w-]+)\)_(\d+)%,var\((--[\w-]+)\)\)\]/,
@@ -147,7 +157,7 @@ function parsePill(className: string) {
     ? {
         tintToken: plate[1],
         percent: Number(plate[2]),
-        mixBase: plate[3],
+        baseToken: plate[3],
         textToken: text[1],
       }
     : null;
@@ -178,45 +188,45 @@ describe("phase pill labels clear AA against their own tinted plate", () => {
         return;
       }
 
-      // The #1291 regression, directly: a plate that mixes with `transparent`
-      // instead of an opaque token is translucent, so the row underneath
-      // bleeds through and this test's own ratio below stops matching what
-      // renders. Assert the shape, not just the number.
+      // The plate must be OPAQUE. This is the whole mechanism: an opaque plate
+      // makes contrast a property of the pill, not of the row it happens to
+      // sit on, so `--surface-hover` / `--sel` / focus overlays cannot break it.
       expect(
-        PHASE_PILL_STYLES[phase].className,
-        `${phase} mixes with transparent — the plate is translucent, so whatever the row paints ` +
-          `underneath (--surface-hover, --surface-secondary, --sel) bleeds through. Mix with an ` +
-          `opaque token instead.`,
-      ).not.toMatch(/,transparent\)/);
-      expect(
-        parsed.mixBase,
-        `${phase} mixes into ${parsed.mixBase}, not ${OPAQUE_BASE_TOKEN} — pick the token the ` +
-          `pill actually renders on.`,
-      ).toBe(OPAQUE_BASE_TOKEN);
+        parsed.baseToken,
+        `${phase} mixes its plate with ${parsed.baseToken}; it must be an OPAQUE ` +
+          `token so row hover/selection cannot bleed through. See the docblock.`,
+      ).toBe("--surface");
 
       for (const [themeName, tokens] of Object.entries(THEMES)) {
         const ink = tokens[parsed.textToken];
         const tint = tokens[parsed.tintToken];
-        const base = tokens[parsed.mixBase];
+        const base = tokens[parsed.baseToken];
         expect(ink, `${themeName} defines no ${parsed.textToken}`).toBeDefined();
         expect(tint, `${themeName} defines no ${parsed.tintToken}`).toBeDefined();
-        expect(base, `${themeName} defines no ${parsed.mixBase}`).toBeDefined();
+        expect(base, `${themeName} defines no ${parsed.baseToken}`).toBeDefined();
 
-        // Once opaque, `mixBase` IS the only base that matters — that is the
-        // fix. Compositing over anything else would be testing a bug that no
-        // longer exists.
         const plate = composite(hex(tint), parsed.percent, hex(base));
         const ratio = contrast(hex(ink), plate);
         expect(
           ratio,
           `${phase} in ${themeName}: label ${ink} on plate ` +
-            `${parsed.tintToken}@${parsed.percent}% over ${parsed.mixBase} measures ` +
-            `${ratio.toFixed(2)}:1, below the ${AA_NORMAL_TEXT}:1 AA bar for 11px text. Lower ` +
-            `the tint percentage, or give the label a darker token.`,
+            `${parsed.tintToken}@${parsed.percent}% over ${parsed.baseToken} measures ` +
+            `${ratio.toFixed(2)}:1, below the ${AA_NORMAL_TEXT}:1 AA bar for 11px text. ` +
+            `Lower the tint percentage.`,
         ).toBeGreaterThanOrEqual(AA_NORMAL_TEXT);
       }
     });
   }
+
+  it("no pill plate is translucent — `transparent` mixes are forbidden", () => {
+    // Guards the mechanism directly, so a future edit cannot quietly reintroduce
+    // a see-through plate and reopen the row-state contrast hole.
+    const src = readFileSync(
+      join(process.cwd(), "components/posts/phase-pill-styles.ts"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    expect(src).not.toMatch(/color-mix\([^)]*transparent/);
+  });
 
   it("Filming and Editing stay distinguishable from each other", () => {
     // They deliberately share `--link` and differ only by tint strength. If a

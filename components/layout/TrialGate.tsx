@@ -1,5 +1,9 @@
 "use client";
 
+import { isCreatorCapable } from "@/lib/creator/capability";
+import { sessionIsEditor } from "@/lib/editor/session";
+import { sessionIsVa } from "@/lib/va/session";
+import { isCreatorPlanGateRoute } from "@/lib/route-classification";
 import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -9,15 +13,14 @@ import { PlanStatusProvider, usePlanStatus } from "@/lib/plan/use-plan-status";
 /**
  * Trial-end pricing-decision gate.
  *
- * When a user has posted all their free trial videos and not yet chosen a plan
+ * When a user's 7-day trial has expired and they have not yet chosen a plan
  * (`trialDecisionMade` is false), they must resolve it on /pricing/decide
  * before using anything else. This client guard checks /api/user/plan and
  * force-redirects to the decision page; it renders a blocking RippleLoader
  * while the check is in flight so gated content never flashes.
  *
- * Brand accounts have no trial/plan and are never gated. The gate also skips
- * onboarding (a brand-new user is not past their trial) and never runs on
- * /pricing/decide itself.
+ * Dual-account brand owners are gated only inside creator-native routes.
+ * Org, staff, onboarding, and pricing surfaces stay accessible.
  *
  * The actual GET /api/user/plan fetch (with capped exponential-backoff retry
  * for transient failures) lives in the shared lib/plan/use-plan-status hook.
@@ -27,15 +30,30 @@ import { PlanStatusProvider, usePlanStatus } from "@/lib/plan/use-plan-status";
  */
 export function TrialGate({ children }: { children: React.ReactNode }) {
   const { data: session, status } = useSession();
-  const role = (session?.user as { role?: string } | undefined)?.role;
-  // Only authenticated creator accounts can be trial-gated -- skip the fetch
-  // entirely for BRAND / not-yet-authenticated, rather than hitting a
-  // saturating endpoint for accounts that never consume the result.
-  const enabled = status === "authenticated" && role !== "BRAND";
+  const user = session?.user as
+    | {
+        role?: string;
+        isCreatorEnabled?: boolean;
+        teamMemberships?: { role?: string; orgType?: string }[];
+      }
+    | undefined;
+  const pathname = usePathname();
+  const role = user?.role;
+  // Share the canonical creator capability rule, and fetch only on routes
+  // where a creator subscription can require a decision.
+  // A confined EDITOR / VA (no creator opt-in) is 403'd by the edge on
+  // GET /api/user/plan (middleware.ts editor + VA blocks), so never fetch it.
+  const confinedStaff =
+    (sessionIsEditor(user) || sessionIsVa(user)) && user?.isCreatorEnabled !== true;
+  const enabled =
+    status === "authenticated" &&
+    !confinedStaff &&
+    isCreatorCapable(user) &&
+    isCreatorPlanGateRoute(pathname ?? "", role);
 
   return (
     <PlanStatusProvider enabled={enabled}>
-      <TrialGateContent status={status} role={role}>
+      <TrialGateContent enabled={enabled}>
         {children}
       </TrialGateContent>
     </PlanStatusProvider>
@@ -43,19 +61,36 @@ export function TrialGate({ children }: { children: React.ReactNode }) {
 }
 
 function TrialGateContent({
-  status,
-  role,
+  enabled,
   children,
 }: {
-  status: "authenticated" | "loading" | "unauthenticated";
-  role: string | undefined;
+  enabled: boolean;
   children: React.ReactNode;
 }) {
   const router = useRouter();
   const pathname = usePathname();
   const planStatus = usePlanStatus();
 
-  const gated = status === "authenticated" && role !== "BRAND";
+  /**
+   * ⛔ THE EDITOR WORKSPACE IS NEVER TRIAL-GATED.
+   *
+   * Historically, `POST /api/auth/register` minted a MAX trial for every new
+   * account, including one created from
+   * /editors → /become-editor. Seven days later `needsDecision` flips and this
+   * gate redirected every /editor/** route to /pricing/decide, on every
+   * navigation: an approved editor holding claimed jobs could not deliver them
+   * (so they forfeited), could not open /editor/earnings, and could not request
+   * a withdrawal, until they bought a CREATOR subscription they never asked for.
+   *
+   * Money owed to somebody is not a paywall lever, and delivering work already
+   * claimed is not a creator feature. So the wall is scoped by PATH rather than
+   * by lifting `needsTrialDecision` itself: an editor who ALSO uses the creator
+   * product still meets the decision on the creator surfaces, which is the
+   * behaviour the pricing wall exists for. Whether an editor account should
+   * carry a creator trial at all is the register route's question, not this
+   * component's.
+   */
+  const gated = enabled;
   const needsDecision =
     planStatus.phase === "resolved" && planStatus.data?.needsDecision === true;
 
@@ -79,13 +114,13 @@ function TrialGateContent({
   if (planStatus.phase === "error") {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
-        <p className="text-sm text-neutral-600">
+        <p className="text-body text-themed-muted">
           We couldn&apos;t verify your plan. Please try again.
         </p>
         <button
           type="button"
           onClick={planStatus.retry}
-          className="rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-800 hover:bg-neutral-50"
+          className="glass-button h-9 px-6 text-body-sm font-medium text-themed"
         >
           Try again
         </button>

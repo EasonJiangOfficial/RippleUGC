@@ -17,7 +17,7 @@
  * (Instagram — see lib/scrape/hashtag-discovery.ts's probe evidence) is noise
  * nobody can action, which is how alert feeds get ignored.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 
 const mockAggregate = vi.hoisted(() => vi.fn());
 const mockRecordAlert = vi.hoisted(() => vi.fn());
@@ -53,12 +53,41 @@ vi.mock("@/lib/queue", () => ({
   },
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
 }));
 vi.mock("@/lib/inspiration/ingest", () => ({ ingestNiche: vi.fn() }));
 
-import { checkIngestFreshness, checkPlatformFreshness } from "@/worker/trend-ingest";
+import {
+  checkIngestFreshness,
+  checkPlatformFreshness,
+  trendIngestRepeatableRegistration,
+} from "@/worker/trend-ingest";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
+
+/**
+ * ⛳ WAIT FOR THE MODULE'S OWN BOOT WORK BEFORE RUNNING ANYTHING.
+ *
+ * Importing `@/worker/trend-ingest` starts its repeatable registration, which
+ * console.logs when it settles. Nothing used to await it, so on a slow or
+ * loaded box that log landed while vitest was closing the worker:
+ *
+ *   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+ *   "onUserConsoleLog" was pending
+ *
+ * — the "#745 class" CLAUDE.md names: ZERO failed tests and exit 1. The
+ * post-merge canary calls that `teardown` and does not page, but the push gate
+ * decides on the real child exit code, so a push was REFUSED on a run where
+ * `Tests 42848 passed | 0 failed`. This file was named as the origin in both
+ * runs that hit it.
+ *
+ * Awaiting the handle makes the log land HERE, inside a live worker, instead of
+ * during teardown. It is not a sleep and not a retry: the promise is the actual
+ * work, so this is deterministic rather than a timing guess.
+ */
+beforeAll(async () => {
+  await trendIngestRepeatableRegistration;
+});
 
 const HOUR = 60 * 60 * 1000;
 const hoursAgo = (h: number) => new Date(Date.now() - h * HOUR);

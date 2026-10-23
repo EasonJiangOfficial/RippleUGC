@@ -12,16 +12,24 @@
  * Save button.
  *
  * ── How it composes with the assigned-editor gate ─────────────────────────
- * It does NOT replace it. `canSeeAutoEditingUi(hasAssignedEditor, enabled)` is
- * an AND, and this card is the second half of it.
+ * It does NOT replace it. `canSeeAutoEditingUi(canUseEditing, enabled)` is an
+ * AND, and this card is the second half of it. (The first argument became the
+ * server's `canUseEditing` ANSWER on 2026-08-27, not the assigned-editor fact
+ * — see lib/editor/send-clips-copy.ts.)
  *
- * ⚠️ WITH NO ASSIGNED EDITOR THE CARD DOES NOT RENDER (2026-08-21). It used to
+ * ⚠️ WITH NO DESTINATION THE CARD DOES NOT RENDER (2026-08-21, input
+ * narrowed 2026-08-27). It used to
  * render with a note reading "You have no editor assigned yet, so there is
  * nothing to hand off either way", on the reasoning that a toggle with no
  * visible effect reads as broken. Owner: *"make sure if theres no editors
  * assigned to creators htey dont see a place to submit clips for videos to be
  * edited across all surfaces"*. A settings row for a feature with no surface
  * left is that surface's last hiding place, so the whole Card goes.
+ *
+ * ⚠️ "NO DESTINATION" IS NOW `!access.allowed`, NOT `!hasAssignedEditor`
+ * (owner, 2026-08-27). A pool-eligible creator with no assignment DOES have
+ * surfaces — they send to Ripple editors — so hiding their own on/off switch
+ * would leave them a feature they cannot turn off.
  */
 import { useEffect, useState } from "react";
 import { Card } from "@/components/shadcn/card";
@@ -85,7 +93,7 @@ export function AutoEditingCard({
   //
   // `status !== "ready"` also renders nothing: showing the card and pulling it
   // away one tick later is the flash this area was complained about for.
-  if (access.status !== "ready" || !access.hasAssignedEditor) return null;
+  if (access.status !== "ready" || !access.allowed) return null;
 
   return (
     <Card className="p-4" data-testid="auto-editing-card">

@@ -145,7 +145,8 @@ describe("listPopularCreators — dead-thumbnail exclusion (2026-07-24)", () => 
 
     const call = prismaMock.publicCreator.findMany.mock.calls[0][0];
     expect(call.include.videos.where).toMatchObject({ thumbnailDeadAt: null });
-    expect(call.include._count.select.videos.where).toMatchObject({
+    // The (all-time) count excludes them too.
+    expect(prismaMock.publicCreatorVideo.groupBy.mock.calls[0][0].where).toMatchObject({
       thumbnailDeadAt: null,
     });
   });
@@ -209,23 +210,51 @@ describe("listPopularCreators — placeholder-handle exclusion (2026-07-26, defe
 });
 
 describe("listPopularCreators — recency-window fallback", () => {
-  it("window-hit: unchanged behavior, no fallback query issued", async () => {
+  it("window-hit: count is ALL-TIME, not the 30-day window (owner 2026-10-17: '1 videos' for a 118-video creator)", async () => {
     prismaMock.publicCreator.findMany.mockResolvedValue([
-      creator({
-        id: "a",
-        _count: { videos: 2 },
-        videos: [video("v1", "a", 500), video("v2", "a", 300)],
-      }),
+      creator({ id: "a", _count: { videos: 1 }, videos: [video("r1", "a", 50)] }),
+    ]);
+    allTimeVideosByCreator.set("a", [
+      video("r1", "a", 50),
+      ...Array.from({ length: 117 }, (_, i) => video(`old${i}`, "a", 10_000 - i)),
     ]);
 
     const result = await listPopularCreators();
 
-    expect(result).toHaveLength(1);
-    expect(result[0].videoCount).toBe(2);
+    expect(result[0].videoCount).toBe(118);
     expect(result[0].recencyFallback).toBe(false);
+    // The recent video leads; the thin window is topped up from the all-time best.
+    expect(result[0].topVideos.map((v) => v.id)).toEqual(["r1", "old0", "old1"]);
+  });
+
+  it("window-hit with 3+ recent: previews stay the recent top 3, count stays all-time", async () => {
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      creator({
+        id: "a",
+        _count: { videos: 3 },
+        videos: [video("r1", "a", 500), video("r2", "a", 300), video("r3", "a", 100)],
+      }),
+    ]);
+    allTimeVideosByCreator.set("a", [
+      video("r1", "a", 500), video("r2", "a", 300), video("r3", "a", 100),
+      video("big", "a", 99_999), video("old", "a", 5),
+    ]);
+
+    const result = await listPopularCreators();
+
+    expect(result[0].videoCount).toBe(5);
+    expect(result[0].topVideos.map((v) => v.id)).toEqual(["r1", "r2", "r3"]);
+  });
+
+  it("never duplicates a preview that is both recent and an all-time top video", async () => {
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      creator({ id: "a", _count: { videos: 1 }, videos: [video("v1", "a", 900)] }),
+    ]);
+    allTimeVideosByCreator.set("a", [video("v1", "a", 900), video("v2", "a", 800)]);
+
+    const result = await listPopularCreators();
+
     expect(result[0].topVideos.map((v) => v.id)).toEqual(["v1", "v2"]);
-    expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
-    expect(prismaMock.publicCreatorVideo.groupBy).not.toHaveBeenCalled();
   });
 
   it("window-empty: falls back to all-time top 3 + all-time count", async () => {
@@ -256,7 +285,7 @@ describe("listPopularCreators — recency-window fallback", () => {
     );
   });
 
-  it("mixed list: batches every empty-window creator into a SINGLE query, leaves window hits alone", async () => {
+  it("mixed list: batches every creator into a SINGLE all-time query", async () => {
     prismaMock.publicCreator.findMany.mockResolvedValue([
       creator({
         id: "hit",
@@ -266,6 +295,7 @@ describe("listPopularCreators — recency-window fallback", () => {
       creator({ id: "empty1", _count: { videos: 0 }, videos: [] }),
       creator({ id: "empty2", _count: { videos: 0 }, videos: [] }),
     ]);
+    allTimeVideosByCreator.set("hit", [video("h1", "hit", 200)]);
     allTimeVideosByCreator.set("empty1", [
       video("e1a", "empty1", 50),
       video("e1b", "empty1", 10),
@@ -274,17 +304,17 @@ describe("listPopularCreators — recency-window fallback", () => {
 
     const result = await listPopularCreators();
 
-    // Efficiency: exactly ONE batched fallback query (of each kind) for BOTH
-    // empty creators.
+    // Efficiency: exactly ONE batched all-time query (of each kind) for the
+    // whole page.
     expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
     const rawQuery = prismaMock.$queryRaw.mock.calls[0][0] as Prisma.Sql;
     expect(new Set(rawQuery.values.slice(0, -1))).toEqual(
-      new Set(["empty1", "empty2"]),
+      new Set(["hit", "empty1", "empty2"]),
     );
     expect(prismaMock.publicCreatorVideo.groupBy).toHaveBeenCalledTimes(1);
     const call = prismaMock.publicCreatorVideo.groupBy.mock.calls[0][0];
     expect(new Set(call.where.creatorId.in)).toEqual(
-      new Set(["empty1", "empty2"]),
+      new Set(["hit", "empty1", "empty2"]),
     );
 
     const byId = Object.fromEntries(result.map((r) => [r.id, r]));

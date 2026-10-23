@@ -22,17 +22,14 @@
  *     same code path — the event was never authenticated).
  */
 import { NextRequest, NextResponse } from "next/server";
-import { planForPriceId, isWarmupPriceId, stripe } from "@/lib/stripe";
+import { planForPriceId, stripe } from "@/lib/stripe";
+import { isCreditMeteredPlan } from "@/lib/credits/plans";
+import { notifyHeldCreditsOnUnmeteredPlan } from "@/lib/stripe/held-credits-notify";
+import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
 import { prisma } from "@/lib/prisma";
-import {
-  activateWarmupEntitlement,
-  deactivateWarmupEntitlement,
-  shouldActivateWarmupEntitlement,
-} from "@/lib/warmup/entitlement";
 import { restoreCampaignsOnUpgrade } from "@/lib/campaign-archive";
 import type Stripe from "stripe";
-import { markPaid, markPortfolioPaidFree } from "@/lib/portfolio/lifecycle";
-import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
+import { markPaid } from "@/lib/portfolio/lifecycle";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -45,9 +42,18 @@ import {
   markStripeEventLedgerProcessed,
 } from "@/lib/stripe/event-ledger";
 import { syncConnectedPayoutAccountFromStripe } from "@/lib/stripe/connect-account";
+import { grantCreditsOnPlanActivation } from "@/lib/credits/activation";
+import {
+  creditTopupFromCheckoutSession,
+  handleCreditTopupChargeReversal,
+  isCreditTopupSession,
+} from "@/lib/stripe/credit-topup";
 import { recordConversion } from "@/lib/referral/attribution";
 import { isFirstPaidInvoiceForUser } from "@/lib/referral/conversion";
 import { handleReferralTransferWebhook } from "@/lib/referral/withdraw";
+// PRE-V2 LOYALTY — the CHECKOUT half of the once-only stamp. See below.
+import { subscriptionCarriedV2Loyalty, CREATOR_TRIAL_CHOICE_METADATA_KEY } from "@/lib/billing/v2-loyalty";
+import { persistCreatorTrialPlanChoice } from "@/lib/billing/creator-trial-plan-choice";
 
 import {
   handleConnectedAccountPayoutEvent,
@@ -75,10 +81,20 @@ import { handleEscrowConnectTransferReversed } from "@/lib/escrow/connect-webhoo
  * Checkout session any more. This handler is kept for exactly one cohort: a
  * creator who was ALREADY on Stripe's hosted checkout page when that deploy
  * landed. Their session is still live on Stripe's side, so they can still pay.
- * `isPortfolioFreeForEmail` now answers true for everyone, so the entitled-owner
- * branch below catches every such payment, refunds it automatically, and grants
- * the portfolio for free with `paidAt` left null. Nobody is left charged and
- * nobody is left with an unrestored site.
+ * ⛳ SUCH A PAYMENT IS RECONCILED, NOT REFUNDED. It falls straight through to
+ * `markPaid`, which records `paidAt` and the PaymentIntent against the row.
+ *
+ * There WAS an entitled-owner branch here that called `stripe.refunds.create`
+ * and then granted the portfolio via `markPortfolioPaidFree` with `paidAt` left
+ * null. It was removed on 2026-08-26 because `isPortfolioFreeForEmail` answers
+ * true for EVERYONE now, so that branch ran unconditionally and `markPaid` below
+ * had become unreachable — the webhook could no longer record a real payment at
+ * all. Refunding from inside a webhook is also the risky half: the handler is
+ * replayed, and a refund is not idempotent the way `markPaid` is.
+ *
+ * The creator is not charged for something they do not get: the portfolio is
+ * free for everyone, so they receive it either way, and the payment stays
+ * traceable on the row instead of being silently detached from it.
  *
  * Idempotent — `markPaid` no-ops if `paidAt` is already set. Historical rows
  * that really were charged keep their `paidAt` + `stripePaymentIntentId`; we do
@@ -142,44 +158,6 @@ async function handlePortfolioPayment(
     console.warn(
       `[stripe/webhook] portfolio ${portfolioId} session ${session.id} != stored ${existing.stripeCheckoutSessionId} — honoring paid session anyway (a second checkout superseded the stored id)`,
     );
-  }
-
-  // EVERY owner is entitled now, so this branch is the one that runs for an
-  // in-flight session paid after the charge was removed. Don't keep the money —
-  // refund it and grant the portfolio free (PAID, paidAt null), never markPaid.
-  if (await isPortfolioFreeForEmail(existing.email)) {
-    const pi =
-      typeof session.payment_intent === "string"
-        ? session.payment_intent
-        : (session.payment_intent?.id ?? null);
-    if (pi) {
-      try {
-        await stripe.refunds.create({ payment_intent: pi });
-      } catch (e) {
-        console.error(
-          `[stripe/webhook] portfolio ${portfolioId} entitled-owner refund failed`,
-          e,
-        );
-      }
-      // B2: stamp the refunded PI on the row (paidAt stays null via
-      // markPortfolioPaidFree) so the subsequent `charge.refunded` webhook can
-      // match this portfolio and recognise it as the INTENTIONAL refund we just
-      // issued — suppressing a false-positive reversal alert. Best-effort: a
-      // failed stamp only costs a benign alert, never the webhook.
-      await prisma.portfolio
-        .update({
-          where: { id: portfolioId },
-          data: { stripePaymentIntentId: pi },
-        })
-        .catch((e) => {
-          console.error(
-            `[stripe/webhook] portfolio ${portfolioId} refund PI stamp failed`,
-            e,
-          );
-        });
-    }
-    await markPortfolioPaidFree(portfolioId);
-    return;
   }
 
   const result = await markPaid({
@@ -262,18 +240,123 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
     ? new Date(subscription.cancel_at * 1000)
     : null;
 
-  await prisma.user.update({
-    where: { id: user.id },
-    data: {
-      plan,
+  // The REAL billed amount, straight off the price already on this payload —
+  // no extra Stripe call. `stripePriceId` says WHICH price; this says HOW MUCH,
+  // which is the only thing that can price a grandfathered subscriber correctly
+  // (spec P4 leaves them on retired prices forever). See lib/pricing-revenue.ts.
+  const billed = subscriptionBilledAmount(subscription);
+
+  // ⛔ ADMIN IS OPERATOR-GRANTED. A billing event never demotes it, even when
+  // the row also pays on a sold price (production has an ADMIN on the old
+  // $228/yr Pro price, which maps to PRO). The subscription fields below still
+  // update; only `plan` stays. deactivatePro already skips ADMIN.
+  const storedPlan = user.plan === "ADMIN" ? ("ADMIN" as const) : plan;
+  // The write pins the ADMIN state read above. An operator who grants or
+  // removes ADMIN between that read and this write makes the update miss
+  // (P2025); the handler throws, the event is retry-on-failure, and Stripe
+  // redelivers it against the fresh row.
+  const adminGuard =
+    user.plan === "ADMIN" ? ("ADMIN" as const) : { not: "ADMIN" as const };
+
+  const planData = {
+      plan: storedPlan,
       stripeSubscriptionId: subscription.id,
       stripePriceId: priceId,
+      stripePriceAmountCents: billed.amountCents,
+      stripePriceInterval: billed.interval,
       planExpiresAt,
       // Subscribing IS the trial decision — clear the pricing-decision gate
       // so a user who reaches Pro via Stripe checkout is never re-prompted.
       trialDecisionMade: true,
-    },
-  });
+      // ═══ PRE-V2 LOYALTY — THE ONCE-ONLY STAMP, CHECKOUT HALF ═══════════
+      // `subscription.metadata.v2Loyalty` is OUR OWN marker, set only by
+      // `applyV2LoyaltyDiscountToCheckoutSessionParams` when the Catalyst 10% coupon
+      // really rode along on the session. Stamping HERE and not at session
+      // creation is the point: a person who opens Stripe Checkout and backs
+      // out must not lose an offer they were just shown. This handler runs on
+      // `checkout.session.completed`, i.e. after the money moved.
+      //
+      // ⚠️ WRITE-ONCE. `customer.subscription.updated` reaches this same
+      // function with the same metadata, and the webhook is retried for up to
+      // 3 days — so the stamp is only written when it is currently null, and
+      // the recorded date stays the date of the first claim.
+      ...(subscriptionCarriedV2Loyalty(subscription.metadata) &&
+      !user.v2LoyaltyClaimedAt
+        ? { v2LoyaltyClaimedAt: new Date() }
+        : {}),
+    };
+  // Only explicit rollout checkout metadata can complete the trial. The paid
+  // entitlement and completion marker commit together; old renewals do neither.
+  if (storedPlan === "LITE") {
+    // ⛔ LITE IS OFF SALE (owner 2026-10-21) and nothing in Ripple sells it, so
+    // a move ONTO Lite from another plan came through the Stripe Customer
+    // Portal's catalog (runbook §4 step 6). Stripe already made the change, so
+    // it is persisted as sold, and an operator is told. Lite to Lite (an
+    // existing subscriber's renewal or interval change) is not a sale.
+    if (user.plan !== "LITE") {
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.STRIPE_LITE_OFF_SALE_SWITCH,
+        message: `Subscription ${subscription.id} moved onto Lite (off sale) from ${user.plan}. Remove Lite from the Customer Portal catalog.`,
+        context: { customerId, subscriptionId: subscription.id, priceId, fromPlan: user.plan },
+      });
+    }
+    const { persistLitePlanChange } = await import("@/lib/credits/lite-reset");
+    await persistLitePlanChange(
+      user.id,
+      planData,
+      subscription.metadata?.[CREATOR_TRIAL_CHOICE_METADATA_KEY] === "1",
+      adminGuard,
+    );
+  } else if (subscription.metadata?.[CREATOR_TRIAL_CHOICE_METADATA_KEY] === "1") {
+    await persistCreatorTrialPlanChoice(user.id, planData, adminGuard);
+  } else {
+    await prisma.user.update({ where: { id: user.id, plan: adminGuard }, data: planData });
+  }
+
+  // ═══ HYPER CREDITS — GRANT ON THE DAY THEY PAY, NOT THE NEXT MORNING ════
+  // Until this call the ONLY grant caller was the 03:00 cron, so a creator who
+  // subscribed at 03:05 had a ZERO balance — and credits gate scheduling — for
+  // ~24h. `grantCreditsOnPlanActivation` is idempotent per (user, billing
+  // period) via CreditCycleEvent's unique triple, so this webhook replaying,
+  // a `customer.subscription.updated` storm, and tonight's cron all collapse
+  // onto one allotment. See lib/credits/activation.ts.
+  //
+  // BEST-EFFORT ON PURPOSE: the plan write above already committed. Failing the
+  // webhook here would make Stripe redeliver an activation that has ALREADY
+  // been applied, and the nightly cron re-grants the same (user, cycle)
+  // idempotently anyway — so a grant failure costs a day, while failing the
+  // activation costs the subscription. Alerted, never silent.
+  // ADMIN is unmetered but its credits are not "held" — never tell it so.
+  if (storedPlan !== "ADMIN" && !isCreditMeteredPlan(plan)) {
+    notifyHeldCreditsOnUnmeteredPlan(user.id, plan, subscription.id).catch(
+      () => undefined,
+    );
+  }
+
+  try {
+    await grantCreditsOnPlanActivation(user.id);
+  } catch (creditErr) {
+    console.error(
+      "[stripe/webhook] at-activation credit grant failed (non-fatal):",
+      creditErr,
+    );
+    try {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        code: ALERT_CODES.CREDIT_ACTIVATION_GRANT_FAILED,
+        message: `At-activation credit grant failed for user ${user.id}: ${creditErr instanceof Error ? creditErr.message : String(creditErr)}`,
+        error: creditErr,
+        entityType: "user",
+        entityId: user.id,
+        context: { customerId, subscriptionId: subscription.id, plan },
+      });
+    } catch {
+      // A failed ALERT must not fail an activation that already committed.
+    }
+  }
 
   // Re-upgrade auto-restore: if a previous downgrade soft-archived campaigns,
   // un-archive the most-recently-dropped ones up to the headroom this (higher)
@@ -325,10 +408,20 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
   // single-winner write: if the event's sub id is NOT the user's current sub,
   // updateMany matches 0 rows and we skip (the live sub survives).
   //
-  // We also pin `plan IN (PRO, MAX)`: a subscription.deleted for a user who is
-  // ALREADY on FREE (a redelivery, or a user who downgraded via another path)
-  // should be a no-op, not a redundant write that re-nulls already-null fields.
-  // count=0 then means "nothing to downgrade" — logged and skipped, idempotent.
+  // We also pin `plan IN (LITE, PRO, MAX)` — every SOLD tier. This excludes
+  // exactly two plans and only those two: FREE (a subscription.deleted for a
+  // user already on FREE — a redelivery, or a user who downgraded via another
+  // path — should be a no-op, not a redundant write that re-nulls already-null
+  // fields) and ADMIN (comped, never billed). count=0 then means "nothing to
+  // downgrade" — logged and skipped, idempotent.
+  //
+  // LITE MUST BE IN THIS SET. It was omitted, and after the V2 launch migration
+  // (prisma/manual/20260814120000_v2_all_users_to_lite.sql puts every non-ADMIN
+  // row on LITE, ~60 of them holding a live subscription id) that made EVERY
+  // cancellation match 0 rows: the row kept plan='LITE' plus a dead
+  // stripeSubscriptionId, and the ex-customer kept full paid access forever.
+  // There is no other downgrade path and no cron reconcile. If a tier is ever
+  // sold, it belongs here.
   //
   // OWNER DECISION: a real cancellation/downgrade also clears trialEndsAt — a
   // canceled subscriber drops to FREE immediately, with no trial-granted MAX
@@ -338,101 +431,48 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
     where: {
       id: users[0].id,
       stripeSubscriptionId: subscriptionId,
-      plan: { in: ["PRO", "MAX"] },
+      plan: { in: ["LITE", "PRO", "MAX"] },
     },
     data: {
       plan: "FREE",
       stripeSubscriptionId: null,
+      // Cleared WITH the price id — a retained amount would keep pricing a
+      // user who no longer has a subscription. Null is "unknown", which is
+      // exactly right once the subscription is gone.
       stripePriceId: null,
+      stripePriceAmountCents: null,
+      stripePriceInterval: null,
       planExpiresAt: null,
       trialEndsAt: null,
     },
   });
 
+  // ponytail: an ADMIN's cancelled subscription keeps its stale price fields
+  // (pre-existing behaviour pinned by __tests__/u02-stripe-lite-downgrade.test.ts);
+  // clearing them is a separate change if admin revenue booking ever matters.
   if (count === 0) {
-    // The canceled subscription is not the user's current one (a different,
-    // still-active sub is live). Log and skip rather than downgrading.
+    // Either the canceled subscription is not the user's current one (a
+    // different, still-active sub is live) or the user is already on a
+    // non-sold plan (FREE/ADMIN). Both are no-ops. Do NOT read this as
+    // "a second sub survives" alone — that misreading is what hid the LITE
+    // hole above for a whole launch migration.
     console.warn(
-      `[stripe/webhook] deactivatePro skipped — sub ${subscriptionId} is not the current subscription for customer ${customerId} (a second active sub likely survives)`,
+      `[stripe/webhook] deactivatePro skipped — sub ${subscriptionId} is not the current subscription for customer ${customerId}, or the user is already on FREE/ADMIN`,
+    );
+  } else {
+    notifyHeldCreditsOnUnmeteredPlan(users[0].id, "FREE", subscriptionId).catch(
+      () => undefined,
     );
   }
 }
 
-/** The first price id on a subscription (single-price subs, as we create them). */
-function subscriptionPriceId(subscription: Stripe.Subscription): string | null {
-  return subscription.items?.data[0]?.price.id ?? null;
-}
-
-/**
- * Current-period-end from a subscription, across API shapes. In clover 2026+
- * the field lives on the subscription item; older shapes carry it on the
- * subscription. Best-effort — null when neither is present (display/audit only).
+/*
+ * TOMBSTONE (2026-08-08): `subscriptionPriceId` and `subscriptionPeriodEnd` were
+ * private helpers used ONLY by the deleted VA-warmup add-on branch below. Note
+ * that `activatePro`/`deactivatePro` read the price off the subscription
+ * inline — they never used these.
  */
-function subscriptionPeriodEnd(subscription: Stripe.Subscription): Date | null {
-  const item = subscription.items.data[0] as
-    | (Stripe.SubscriptionItem & { current_period_end?: number })
-    | undefined;
-  const raw =
-    item?.current_period_end ??
-    (subscription as Stripe.Subscription & { current_period_end?: number })
-      .current_period_end ??
-    null;
-  return typeof raw === "number" ? new Date(raw * 1000) : null;
-}
 
-/**
- * If this subscription is the VA-warmup ADD-ON (its price === STRIPE_WARMUP_PRICE_ID),
- * apply the entitlement side effect and return true so the caller SKIPS the plan
- * path (activatePro/deactivatePro map plan tiers only — a warmup price is never a
- * plan and must never touch the org's plan, nor fire an "unmapped price id" alert).
- * Returns false for a normal plan subscription (caller proceeds as before).
- *
- * `intent` selects activate (created/updated-active/invoice.paid) vs deactivate
- * (updated-canceled/unpaid, deleted).
- */
-async function handleWarmupSubscriptionEvent(
-  customerId: string,
-  subscription: Stripe.Subscription,
-  intent: "activate" | "deactivate",
-  opts?: { fromCheckout?: { paymentStatus: Stripe.Checkout.Session["payment_status"] } },
-): Promise<boolean> {
-  const priceId = subscriptionPriceId(subscription);
-  if (!isWarmupPriceId(priceId)) return false;
-
-  if (intent === "activate") {
-    // MONEY-SAFETY: only ACTIVATE the entitlement for a genuinely LIVE, settled
-    // subscription. The predicate (see shouldActivateWarmupEntitlement) rejects
-    // an incomplete/incomplete_expired/unpaid/past_due sub and an unsettled
-    // async checkout — flipping the entitlement ON for any of those would hand
-    // out unpaid warmup.
-    if (
-      shouldActivateWarmupEntitlement(
-        subscription.status,
-        opts?.fromCheckout?.paymentStatus,
-      )
-    ) {
-      await activateWarmupEntitlement(customerId, {
-        stripeSubscriptionId: subscription.id,
-        stripePriceId: priceId as string,
-        currentPeriodEnd: subscriptionPeriodEnd(subscription),
-        // FRESHNESS KEY for the out-of-order guard — the sub's `created` (Unix
-        // seconds, always present on Stripe.Subscription) is interval-safe where
-        // currentPeriodEnd is not (an older annual sub can outlast a newer monthly).
-        subscriptionCreatedAt: new Date(subscription.created * 1000),
-      });
-    } else {
-      console.warn(
-        `[stripe/webhook] warmup activate SKIPPED for customer ${customerId} sub ${subscription.id} — status=${subscription.status}, checkoutPaymentStatus=${opts?.fromCheckout?.paymentStatus ?? "n/a"} (not a live, settled subscription)`,
-      );
-    }
-  } else {
-    await deactivateWarmupEntitlement(customerId, subscription.id);
-  }
-  // ALWAYS true for a warmup price so the caller SKIPS the plan path — even when
-  // we intentionally did NOT activate. A warmup price must never fall through to
-  // activatePro (nor fire an "unmapped price id" alert).
-  return true;
-}
 
 
 /**
@@ -488,6 +528,50 @@ function chargePaymentIntentId(charge: Stripe.Charge): string | null {
 }
 
 /**
+ * A reversed CREDIT PACK, resolved and reported as itself.
+ *
+ * ⚠️ MUST RUN BEFORE `alertPlatformChargeReversal`. Without it a refunded or
+ * charged-back credit pack fell through to the PLAN reversal alert, which
+ * matches by `stripeCustomerId` and says "review whether paid access should be
+ * revoked" — pointing an operator at a subscription that was never refunded
+ * while the pack's credits stayed spendable. Same dispatch shape as the
+ * funding and escrow matchers above: a match short-circuits the plan alert.
+ *
+ * The PI → checkout-session hop lives HERE and not in lib/stripe/credit-topup.ts
+ * because the Stripe client does: the grant's `refId` is the SESSION id (see
+ * that module's docblock), and a `Stripe.Charge` only knows its PaymentIntent.
+ */
+async function handleCreditTopupReversal(
+  charge: Stripe.Charge | null,
+  kind: "refunded" | "disputed",
+): Promise<boolean> {
+  if (!charge) return false;
+  const paymentIntentId = chargePaymentIntentId(charge);
+  if (!paymentIntentId) return false;
+
+  let sessionIds: string[] = [];
+  try {
+    const sessions = await stripe.checkout.sessions.list({
+      payment_intent: paymentIntentId,
+      limit: 5,
+    });
+    sessionIds = sessions.data.map((s) => s.id);
+  } catch (err) {
+    // FAIL OPEN, LOUDLY. A Stripe lookup failure must not swallow the reversal
+    // entirely — returning false lets the generic plan alert still fire, which
+    // is the pre-existing (wrong-but-present) behaviour rather than silence.
+    console.error(
+      `[stripe/webhook] could not resolve checkout sessions for payment_intent ${paymentIntentId}:`,
+      err,
+    );
+    return false;
+  }
+
+  const result = await handleCreditTopupChargeReversal(charge, kind, sessionIds);
+  return result.matched;
+}
+
+/**
  * B2 — minimal PLATFORM (non-Connect) refund/dispute visibility. A refund or
  * chargeback on a PLAN or Portfolio charge silently leaves the buyer with paid
  * access / a live site. We deliberately do NOT auto-downgrade (a refund can be
@@ -496,9 +580,13 @@ function chargePaymentIntentId(charge: Stripe.Charge): string | null {
  *
  * Two platform surfaces, matched in priority order:
  *   1. Portfolio one-time charge — matched by `stripePaymentIntentId`. A refund
- *      on a portfolio whose `paidAt` is null is the INTENTIONAL entitled-owner
- *      refund the webhook itself issues (see checkout.session.completed →
- *      markPortfolioPaidFree) — that is not an anomaly, so it is SUPPRESSED.
+ *      on a portfolio whose `paidAt` is null is a LEGACY entitled-owner refund
+ *      the webhook itself issued back when it auto-refunded entitled MAX owners
+ *      — that is not an anomaly, so it is SUPPRESSED. The webhook no longer
+ *      issues those refunds (the portfolio is free for everyone, so the branch
+ *      would have refunded every charge), and `markPaid` always sets `paidAt`
+ *      alongside the PI id — so this suppression can now only ever match a
+ *      pre-2026-08-08 row. It is retained for exactly those rows.
  *   2. Platform subscription (PRO/MAX) charge — matched by the User's
  *      `stripeCustomerId`.
  *
@@ -517,7 +605,7 @@ async function alertPlatformChargeReversal(
     return;
   }
 
-  const severity = kind === "disputed" ? "ERROR" : "WARN";
+  const severity = "ERROR";
 
   // 1. Portfolio one-time charge, matched by PaymentIntent id.
   const paymentIntentId = chargePaymentIntentId(charge);
@@ -527,8 +615,9 @@ async function alertPlatformChargeReversal(
       select: { id: true, status: true, paidAt: true },
     });
     if (portfolio) {
-      // Intentional entitled-owner refund (markPortfolioPaidFree leaves paidAt
-      // null) — the webhook issued this refund on purpose; do not alert.
+      // LEGACY intentional entitled-owner refund (the old auto-refund branch
+      // left paidAt null) — the webhook issued that refund on purpose; do not
+      // alert. Unreachable for any row created after 2026-08-08.
       if (kind === "refunded" && portfolio.paidAt === null) {
         console.log(
           `[stripe/webhook] portfolio ${portfolio.id} refund with paidAt=null — intentional entitled-owner refund, no alert`,
@@ -732,6 +821,10 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
             ? (dispute.charge as Stripe.Charge)
             : await stripe.charges.retrieve(chargeId);
       }
+      // A disputed CREDIT PACK is not a disputed PLAN. Same reason as the
+      // refund branch below; a dispute is if anything the more urgent of the two.
+      if (await handleCreditTopupReversal(charge, "disputed")) break;
+
       await alertPlatformChargeReversal(charge, "disputed");
       break;
     }
@@ -764,6 +857,10 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       // doesn't fall through to the platform alert below.
       const escrowRefund = await handleEscrowDepositChargeRefunded(refundedCharge);
       if (escrowRefund.matched) break;
+
+      // A refunded CREDIT PACK, matched by its checkout session, before the
+      // generic plan alert can misreport it as a subscription refund.
+      if (await handleCreditTopupReversal(refundedCharge, "refunded")) break;
 
       await alertPlatformChargeReversal(refundedCharge, "refunded");
       break;
@@ -833,23 +930,18 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         break;
       }
 
+      // Hyper Credits top-up — one-time payment (mode: "payment"). Idempotent
+      // on the SESSION id, not this event id, so the unpaid-then-settled pair
+      // (completed + async_payment_succeeded) credits exactly once.
+      if (isCreditTopupSession(session)) {
+        await creditTopupFromCheckoutSession(session);
+        break;
+      }
+
       if (session.mode !== "subscription" || !session.customer) break;
       const subscription = await stripe.subscriptions.retrieve(
         session.subscription as string,
       );
-      // VA-warmup add-on checkout → entitlement, NOT a plan change. Pass the
-      // session payment_status so a not-yet-settled async checkout can't
-      // activate the entitlement before the money lands.
-      if (
-        await handleWarmupSubscriptionEvent(
-          session.customer as string,
-          subscription,
-          "activate",
-          { fromCheckout: { paymentStatus: session.payment_status } },
-        )
-      ) {
-        break;
-      }
       await activatePro(session.customer as string, subscription);
       break;
     }
@@ -871,20 +963,19 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         break;
       }
 
+      // The settling half of an async credit-pack payment. Its sibling above
+      // already ran for this SAME session (payment_status !== "paid", so it
+      // credited nothing); the shared session-scoped idempotency key is what
+      // makes running both safe.
+      if (isCreditTopupSession(session)) {
+        await creditTopupFromCheckoutSession(session);
+        break;
+      }
+
       if (session.mode !== "subscription" || !session.customer) break;
       const subscription = await stripe.subscriptions.retrieve(
         session.subscription as string,
       );
-      if (
-        await handleWarmupSubscriptionEvent(
-          session.customer as string,
-          subscription,
-          "activate",
-          { fromCheckout: { paymentStatus: session.payment_status } },
-        )
-      ) {
-        break;
-      }
       await activatePro(session.customer as string, subscription);
       break;
     }
@@ -907,15 +998,6 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         subscription.status === "active" ||
         subscription.status === "trialing"
       ) {
-        if (
-          await handleWarmupSubscriptionEvent(
-            subscription.customer as string,
-            subscription,
-            "activate",
-          )
-        ) {
-          break;
-        }
         await activatePro(subscription.customer as string, subscription);
       }
       break;
@@ -960,16 +1042,6 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
         );
         break;
       }
-      // Warmup add-on renewal → refresh the entitlement, not the plan.
-      if (
-        await handleWarmupSubscriptionEvent(
-          invoice.customer as string,
-          subscription,
-          "activate",
-        )
-      ) {
-        break;
-      }
       await activatePro(invoice.customer as string, subscription);
 
       if ((invoice.amount_paid ?? 0) > 0) {
@@ -998,6 +1070,10 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
             "[stripe/webhook] referral conversion failed:",
             referralErr,
           );
+          // Do not mark this paid invoice succeeded while its reward was
+          // lost. The outer invoice policy returns 500 for retry; activation
+          // and conversion retain their existing idempotency/CAS guards.
+          throw referralErr;
         }
       }
       break;
@@ -1005,28 +1081,6 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
 
     case "customer.subscription.updated": {
       const subscription = event.data.object as Stripe.Subscription;
-      // VA-warmup add-on: route to the entitlement, never the plan. Canceled/
-      // unpaid → deactivate; active/trialing → (re)activate; past_due falls
-      // through untouched (mirrors the plan-sub dunning policy below).
-      if (isWarmupPriceId(subscriptionPriceId(subscription))) {
-        if (["canceled", "unpaid"].includes(subscription.status)) {
-          await handleWarmupSubscriptionEvent(
-            subscription.customer as string,
-            subscription,
-            "deactivate",
-          );
-        } else if (
-          subscription.status === "active" ||
-          subscription.status === "trialing"
-        ) {
-          await handleWarmupSubscriptionEvent(
-            subscription.customer as string,
-            subscription,
-            "activate",
-          );
-        }
-        break;
-      }
       // `past_due` is a DUNNING state — Stripe is still retrying the card.
       // Downgrading here (architecture P1-12 / scenarios P1-9) instantly
       // drops a paying customer to FREE on the FIRST failed retry, before
@@ -1060,16 +1114,6 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
 
     case "customer.subscription.deleted": {
       const subscription = event.data.object as Stripe.Subscription;
-      // VA-warmup add-on cancellation → revoke the entitlement, not the plan.
-      if (
-        await handleWarmupSubscriptionEvent(
-          subscription.customer as string,
-          subscription,
-          "deactivate",
-        )
-      ) {
-        break;
-      }
       await deactivatePro(subscription.customer as string, subscription.id);
       break;
     }

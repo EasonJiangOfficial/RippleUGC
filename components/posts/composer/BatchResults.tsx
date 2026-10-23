@@ -14,10 +14,11 @@
  * Re-running it would mint a SECOND post for the same clips. `retryableHandoffRefs`
  * owns that rule; this component only renders its answer.
  */
-import { AlertTriangle, Check, RotateCcw } from "lucide-react";
+import { AlertTriangle, Check, Clock, RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import type { BoostedSaveNotice } from "@/components/posts/SwelloSubmissionStatus";
 import {
   batchHandoffSummaryLine,
   retryableHandoffRefs,
@@ -38,24 +39,52 @@ export interface BatchResultsProps {
    * summary arithmetic is the same either way, so only the sentence forks.
    */
   readonly handsOff: boolean;
+  /**
+   * WHO it was handed to, when that is not the creator's own editor — today,
+   * `RIPPLE_POOL_LABEL`. `batchHandoffSummaryLine` says "your editor", which
+   * is a plain lie on the pool rail: those clips went to Ripple's editors and
+   * were paid for.
+   *
+   * ponytail: a substitution on the ONE sentence that names a destination,
+   * rather than a second copy of the summary arithmetic. If that sentence is
+   * ever reworded, this no-ops and the line degrades to "your editor" — the
+   * behaviour before the pool rail existed — instead of breaking. Give
+   * `batchHandoffSummaryLine` a name parameter if a third destination appears.
+   */
+  readonly destinationName?: string | null;
   /** Re-runs ONLY `retryableHandoffRefs(outcomes)`. */
   readonly onRetry: () => void;
+  readonly retryCostLabel?: string;
+  readonly retryDisabled?: boolean;
   readonly onDone: () => void;
   readonly retrying: boolean;
+  /** ref → what the posting partner did with this row (held, refused, ...). */
+  readonly notices?: Readonly<Record<string, BoostedSaveNotice>>;
+  /** Replaces the computed line, e.g. "3 scheduled, 1 waiting for approval." */
+  readonly summaryLine?: string | null;
 }
 
 export function BatchResults({
   outcomes,
   labels,
   handsOff,
+  destinationName,
   onRetry,
+  retryCostLabel,
+  retryDisabled = false,
   onDone,
   retrying,
+  notices,
+  summaryLine,
 }: BatchResultsProps) {
   const summary = summarizeBatchHandoff(outcomes);
   const retryable = retryableHandoffRefs(outcomes);
-  const line = handsOff
-    ? batchHandoffSummaryLine(summary)
+  const named = (text: string) =>
+    destinationName?.trim()
+      ? text.replace("your editor", destinationName.trim())
+      : text;
+  const line = summaryLine ? summaryLine : handsOff
+    ? named(batchHandoffSummaryLine(summary))
     : summary.total === 0
       ? "Nothing to send."
       : summary.created === summary.total
@@ -78,6 +107,8 @@ export function BatchResults({
           // failure row: the row exists and re-running it would duplicate it.
           // It is reported where it belongs, on its own line, with the
           // server's own sentence.
+          // A landed row the posting partner did not (yet) schedule is never a green check.
+          const notice = o.status === "created" && notices?.[o.ref]?.kind !== "success" ? notices?.[o.ref] : undefined;
           const note =
             o.status === "created" ? (o.handoffFailure ?? null) : o.message;
           return (
@@ -91,6 +122,10 @@ export function BatchResults({
                   className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-danger)]"
                   aria-hidden
                 />
+              ) : notice ? (
+                notice.kind === "held" || notice.kind === "sent"
+                  ? <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-warning)]" aria-hidden />
+                  : <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-warning)]" aria-hidden />
               ) : (
                 <Check
                   className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-success)]"
@@ -108,6 +143,14 @@ export function BatchResults({
                     {note}
                   </span>
                 )}
+                {notice && (
+                  <span
+                    data-testid={`batch-boosted-${o.ref}`}
+                    className={`block text-xs ${notice.tone === "warning" ? "text-[var(--color-warning)]" : "text-themed-dim"}`}
+                  >
+                    {notice.message}
+                  </span>
+                )}
               </span>
             </li>
           );
@@ -120,7 +163,8 @@ export function BatchResults({
             type="button"
             variant="secondary"
             onClick={onRetry}
-            disabled={retrying}
+            className="h-auto min-h-9 max-w-full whitespace-normal"
+            disabled={retrying || retryDisabled}
             data-testid="batch-results-retry"
           >
             {retrying ? (
@@ -137,7 +181,7 @@ export function BatchResults({
             ) : (
               <span className="inline-flex items-center gap-2">
                 <RotateCcw className="h-4 w-4" aria-hidden />
-                Try the {retryable.length} that failed again
+                Try the {retryable.length} that failed again{retryCostLabel ? ` · ${retryCostLabel}` : ""}
               </span>
             )}
           </Button>

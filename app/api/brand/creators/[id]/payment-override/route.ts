@@ -25,6 +25,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandManager } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNumOrNull } from "@/lib/money";
@@ -228,6 +229,10 @@ export async function PUT(req: NextRequest, { params }: Params) {
   if (auth.error) return auth.error;
   const { campaign } = auth;
 
+  // This writes a creator's paymentPerVideo / cpmRate — real money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
   let body: unknown;
   try {
     body = await req.json();
@@ -414,6 +419,10 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   const auth = await authorize(creatorId);
   if (auth.error) return auth.error;
   const { campaign } = auth;
+
+  // Resets a creator's pay override to campaign defaults — real money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   // deleteMany = idempotent (no P2025 when there's nothing to reset).
   await prisma.creatorPaymentOverride.deleteMany({

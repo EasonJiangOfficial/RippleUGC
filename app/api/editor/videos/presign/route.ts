@@ -25,7 +25,7 @@
  */
 import type { NextRequest } from "next/server";
 import { requireEditor } from "@/lib/editor/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { presignVideoHandler } from "@/app/api/videos/presign/handler";
 
 async function handler(req: NextRequest) {
@@ -34,4 +34,4 @@ async function handler(req: NextRequest) {
   return presignVideoHandler(req);
 }
 
-export const POST = withJsonErrorBoundary("editor/videos/presign POST", handler);
+export const POST = routeHandler("editor/videos/presign POST", handler);

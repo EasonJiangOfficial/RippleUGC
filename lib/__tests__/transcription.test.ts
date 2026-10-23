@@ -127,6 +127,9 @@ const fsMock = vi.hoisted(() => ({
   readdir: vi.fn(),
   readFile: vi.fn(),
   rm: vi.fn(),
+  // Added 2026-10-13: on the worker, downloadViaYtDlp stats the produced file
+  // to decide memory (<= 24 MB) vs spill-to-file. Sized from `ytDlpFile`.
+  stat: vi.fn(),
 }));
 vi.mock("fs/promises", () => fsMock);
 
@@ -268,6 +271,9 @@ beforeEach(() => {
   fsMock.readFile.mockImplementation(async () =>
     ytDlpFile ? ytDlpFile.bytes : Buffer.alloc(0),
   );
+  fsMock.stat.mockImplementation(async () => ({
+    size: ytDlpFile ? ytDlpFile.bytes.length : 0,
+  }));
 });
 
 describe("transcribeFromMedia", () => {
@@ -337,6 +343,50 @@ describe("transcribeFromMedia", () => {
       where: { id: "v1" },
       data: { transcript: "downloaded transcript" },
     });
+  });
+
+  // Regression guard for the transcription-latency fix (2026-08-31). ASR
+  // discards the video frames, so downloading and re-uploading them was the
+  // dominant cost of a transcription: measured against Groq
+  // whisper-large-v3-turbo, the SAME 60 s of speech took a median 14.3 s as a
+  // 17.43 MB reel-shaped mp4 and 2.4 s as a 1.68 MB audio-only file, for a
+  // byte-identical 729-character transcript. If this selector ever drifts back
+  // to a video format, every transcription silently gets ~10x its payload
+  // back — slower, with nothing gained. Asserted on the REAL argv handed to
+  // the binary, not on the exported constant, so a call site that stops using
+  // the constant is caught too.
+  it("asks yt-dlp for the audio track only, in an extension-agnostic output slot", async () => {
+    prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: null,
+      postUrl: "https://instagram.com/reel/abc",
+      transcript: null,
+    });
+    // A webm container — NOT mp4. Reading it back proves the output template
+    // and the file lookup stay extension-agnostic now that the container is
+    // whatever the platform happens to serve.
+    ytDlpBehavior = (cb) => cb(null, "", "");
+    ytDlpFile = { name: "media.webm", bytes: Buffer.from([1, 2, 3, 4]) };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === GROQ_URL) return groqResponse("audio-only transcript");
+        throw new Error(`unexpected url ${url}`);
+      }) as unknown as typeof fetch,
+    );
+
+    await expect(transcribeFromMedia("v1")).resolves.toBe(
+      "audio-only transcript",
+    );
+
+    const args = execFileMock.mock.calls.at(-1)?.[1] as string[];
+    expect(args[args.indexOf("-f") + 1]).toBe("bestaudio/best");
+    // Neither `bestaudio` nor `best` is a multi-stream selection, so nothing
+    // is ever merged — the flag only forced a pointless ffmpeg remux.
+    expect(args).not.toContain("--merge-output-format");
+    expect(args).toContain("--no-playlist");
+    // %(ext)s, never a hardcoded .mp4 — the container is now platform-chosen.
+    expect(args[args.indexOf("-o") + 1]).toMatch(/media\.%\(ext\)s$/);
   });
 
   it("throws when the video row is missing", async () => {

@@ -115,7 +115,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "This cycle has no unsent Wise payouts to retry — it was not closed as a Wise batch, or all its Wise creators are already paid. Pay any remaining creators manually.",
+          "This cycle has no unsent Wise payouts to retry: it was not closed as a Wise batch, or all its Wise creators are already paid. Pay any remaining creators manually.",
       },
       { status: 400 },
     );

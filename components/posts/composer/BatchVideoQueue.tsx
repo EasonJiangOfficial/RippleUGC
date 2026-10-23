@@ -59,6 +59,7 @@ import { useCallback, useRef, useState, type DragEvent } from "react";
 import { AlertTriangle, Check, Film, UploadCloud, X } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
+import { Toggle } from "@/components/ui/Toggle";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { formatBytes } from "@/lib/editing/edit-assets";
 import { MAX_BATCH_HANDOFF_ITEMS } from "@/lib/planner/material-groups";
@@ -92,6 +93,8 @@ export interface BatchQueueSlot {
   readonly label: string;
   /** Its UGC deal's name, or null when it has none. */
   readonly dealName: string | null;
+  readonly creatorRequireApproval: boolean;
+  readonly approvalRequiredByBrand: boolean;
 }
 
 export interface BatchVideoQueueProps {
@@ -102,6 +105,7 @@ export interface BatchVideoQueueProps {
   readonly onRemove: (key: string) => void;
   /** Bind this file to that video instead. Swaps when the target is taken. */
   readonly onAssign: (key: string, videoId: string) => void;
+  readonly onRequireApproval: (videoId: string, value: boolean) => void;
   /**
    * The whole-batch refusal, worded by `lib/planner/batch-handoff.ts`.
    * Rendered as VISIBLE text next to the control it blocks, never a tooltip.
@@ -115,6 +119,7 @@ export function BatchVideoQueue({
   onAdd,
   onRemove,
   onAssign,
+  onRequireApproval,
   blocked,
 }: BatchVideoQueueProps) {
   const [dragging, setDragging] = useState(false);
@@ -158,7 +163,7 @@ export function BatchVideoQueue({
         </p>
         <p className="mt-0.5 text-xs text-themed-dim">
           One post per file, up to {MAX_BATCH_HANDOFF_ITEMS} in a batch. MP4 or
-          MOV. They fill your videos in order — change any of them below.
+          MOV. They fill your videos in order, change any of them below.
         </p>
         <Button
           type="button"
@@ -315,6 +320,18 @@ export function BatchVideoQueue({
                     .filter(Boolean)
                     .join(" · ")}
                 </p>
+              )}
+              {bound && (
+                <Toggle
+                  checked={bound.approvalRequiredByBrand || bound.creatorRequireApproval}
+                  onChange={(value) => onRequireApproval(bound.id, value)}
+                  disabled={bound.approvalRequiredByBrand}
+                  tone="blue"
+                  size="sm"
+                  className="mt-2 rounded-xl border border-themed px-3 py-2.5 !mx-0"
+                  testId={`composer-require-approval-${bound.id}`}
+                  label={bound.approvalRequiredByBrand ? "Approval required by brand" : "Require approval before publishing"}
+                />
               )}
             </li>
             );

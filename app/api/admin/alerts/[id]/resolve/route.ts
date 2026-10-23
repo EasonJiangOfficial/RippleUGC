@@ -12,14 +12,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 interface Params {
   params: Promise<{ id: string }>;
 }
 
 async function postHandler(_req: NextRequest, ctx: Params): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  const guard = await requireAdmin("page:system-health");
   if (guard.error) return guard.error;
 
   const { id } = await ctx.params;
@@ -52,4 +52,4 @@ async function postHandler(_req: NextRequest, ctx: Params): Promise<NextResponse
   return NextResponse.json({ alreadyResolved: false, alert: row });
 }
 
-export const POST = withJsonErrorBoundary("admin/alerts/[id]/resolve POST", postHandler);
+export const POST = routeHandler("admin/alerts/[id]/resolve POST", postHandler);

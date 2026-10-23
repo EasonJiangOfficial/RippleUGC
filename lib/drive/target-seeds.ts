@@ -6,6 +6,10 @@
  * required / stamped onto each target.
  */
 export type DriveTargetSeed = {
+  tiktokSoundUrl?: string;
+  igFacebookCrosspost?: boolean;
+  swelloTrialReel?: true;
+  swelloUseAccountDefaults?: boolean;
   connectedAccountId: string;
   status: "PENDING_APPROVAL" | "SCHEDULED";
   tiktokPrivacyLevel?: string;
@@ -23,6 +27,10 @@ export type DriveTargetSeed = {
 
 /** Folder fields the seed builder reads (subset of DriveWatchFolder). */
 export type DriveFolderPlatformDefaults = {
+  tiktokSoundUrl?: string | null;
+  igFacebookCrosspost?: boolean | null;
+  swelloTrialReel?: boolean | null;
+  swelloUseAccountDefaults?: boolean | null;
   youtubePrivacy: string | null;
   youtubeCategoryId: string | null;
   youtubeMadeForKids: boolean | null | undefined;
@@ -33,9 +41,15 @@ export type DriveFolderPlatformDefaults = {
   tiktokIsBrandOrganic: boolean;
   tiktokIsBrandedContent: boolean;
   igTrialReelType: string | null;
+  premiumRail?: boolean | null;
 };
 
 /**
+ * ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "swello is disconinuiign
+ * services"). Seeds are NATIVE only: a folder's saved Swello choices (TikTok or
+ * YouTube account defaults, the Instagram cross-post, a Swello trial reel) are
+ * ignored and never stamped, so no imported target carries Swello intent.
+ *
  * Build PostTarget seeds with the per-platform settings stored on the watch
  * folder. The publish worker guards throw for YouTube targets with null
  * youtubePrivacy/youtubeMadeForKids, and for TikTok targets with null
@@ -50,6 +64,13 @@ export function buildDriveTargetSeeds(
   youtubeTitle: string,
   label: string,
 ): DriveTargetSeed[] {
+  if (folder.premiumRail && accounts.some(account => account.platform === "FACEBOOK")) {
+    throw new Error("Boosted Facebook posting uses the Instagram cross-post setting. Replace the separate Facebook account in this Drive folder with its Instagram account before importing.");
+  }
+  if (!folder.premiumRail && accounts.some(account => account.platform === "SNAPCHAT")) {
+    // 2026-10-21: there is no Boosted posting to switch to any more.
+    throw new Error("Boosted posting has ended, and Snapchat only posted through it. Remove the Snapchat account from this Drive folder.");
+  }
   const seeds: DriveTargetSeed[] = [];
   for (const account of accounts) {
     if (account.platform === "YOUTUBE") {
@@ -92,9 +113,7 @@ export function buildDriveTargetSeeds(
       seeds.push({
         connectedAccountId: account.id,
         status,
-        ...(folder.igTrialReelType
-          ? { igTrialReelType: folder.igTrialReelType }
-          : {}),
+        ...(folder.igTrialReelType ? { igTrialReelType: folder.igTrialReelType } : {}),
       });
     } else {
       seeds.push({

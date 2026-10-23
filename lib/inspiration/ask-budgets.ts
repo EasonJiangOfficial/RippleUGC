@@ -36,16 +36,32 @@ export const ASK_LLM_TIMEOUT_WEB_MS = 12 * 60 * 1000;
 export const ASK_LOCK_SLACK_MS = 2 * 60 * 1000;
 
 /**
- * Mirror of the worker's `INSPIRATION_ASK_LOCK_DURATION_MS` — 18 min, and
+ * Mirror of the worker's `ASK_MAX_LLM_ROUNDS` — the most LLM HTTP round trips
+ * one ask may cost. 2 since the `propose_planner_rows` tool loop shipped
+ * (2026-08-16): the model answers with a function call, the worker executes
+ * it, and the model is called again to write the final answer.
+ */
+export const ASK_MAX_LLM_ROUNDS = 2;
+
+/**
+ * Mirror of the worker's `INSPIRATION_ASK_LOCK_DURATION_MS` — 30 min, and
  * derived here the same way (as a sum of named parts) so a change to any one
  * part flows through instead of drifting against a hand-copied literal.
  *
  * This is the real upper bound on how long an ask can legitimately still be
  * running: the queue is `concurrency: 1`, so a job holds its lock for at most
  * this long before BullMQ considers it stalled.
+ *
+ * ⚠️ It was 18 min — one LLM round — until the tool loop. The
+ * `* ASK_MAX_LLM_ROUNDS` factor is the whole point of that change: a two-round
+ * job that outlives the lock is marked stalled and REDELIVERED, and the whole
+ * conversation is paid for twice. The panel's poll deadline is derived from
+ * this constant, so it moved with it rather than being re-guessed.
  */
 export const ASK_WORKER_LOCK_DURATION_MS =
-  ASK_LINK_RESOLUTION_BUDGET_MS + ASK_LLM_TIMEOUT_WEB_MS + ASK_LOCK_SLACK_MS;
+  ASK_LINK_RESOLUTION_BUDGET_MS +
+  ASK_MAX_LLM_ROUNDS * ASK_LLM_TIMEOUT_WEB_MS +
+  ASK_LOCK_SLACK_MS;
 
 /**
  * Slack on top of the worker's lock duration before the client stops

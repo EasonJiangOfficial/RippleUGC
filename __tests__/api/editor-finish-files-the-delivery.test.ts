@@ -33,7 +33,8 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
 const lockEditPostRowMock = vi.hoisted(() => vi.fn());
 const closeBreaksMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/editor/locked-post", () => ({
+vi.mock("@/lib/editor/locked-post", async original => ({
+  ...(await original<typeof import("@/lib/editor/locked-post")>()),
   lockEditPostRow: (...a: unknown[]) => lockEditPostRowMock(...a),
   closeAndSummarizeSessionBreaks: (...a: unknown[]) => closeBreaksMock(...a),
 }));
@@ -50,11 +51,15 @@ vi.mock("@/lib/storage", () => ({
 import { PATCH } from "@/app/api/editor/videos/[id]/route";
 
 const IN_PROGRESS_ROW = {
+  publishTransport: null,
   id: "post-1",
   userId: "creator-1",
   creativePhase: "EDITING",
   editorState: "IN_PROGRESS",
   editStartedAt: new Date("2026-08-20T09:00:00Z"),
+  // START stamps the delivery clock; that clock, not the column, says the
+  // job is out (lib/posts/editor-hold.ts, 2026-10-13).
+  editDeliveryDueAt: new Date("2099-01-01T00:00:00Z"),
   editDoneAt: null,
   editedByUserId: "editor-1",
   editNetMs: 0,

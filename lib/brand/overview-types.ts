@@ -53,6 +53,19 @@ export interface OverviewMetric {
 }
 
 /**
+ * De-duped QUALIFIED videos in range: passed the campaign's base pay view
+ * minimum AND were not marked irrelevant (lib/brand/qualified-videos.ts).
+ * `viewMinimum` echoes the campaign's `basePayMinViews` this count was gated
+ * on — 0 means no minimum was set (so `total` equals every relevant video
+ * posted in range); the client renders a different caption for that case
+ * rather than leaving the reason implicit.
+ */
+export interface QualifiedVideosMetric {
+  total: number;
+  viewMinimum: number;
+}
+
+/**
  * Ranged payouts rollup from the brand's Payment rows. `paid` is settled money
  * (SENT/CONFIRMED), `pending` is committed-but-unsettled (PENDING/APPROVED);
  * FAILED rows count in neither. `total` = paid + pending. No per-platform
@@ -106,6 +119,10 @@ export interface BrandOverviewData {
   /** Total reach: every in-range post's views (cross-platform copies each
    *  count — matches the dashboard's views convention). */
   views: OverviewMetric;
+  /** De-duped videos in range that passed the view minimum AND are not
+   *  marked irrelevant — brand-only (money/relevance are per-campaign
+   *  concepts the community lens has no single campaign to gate on). */
+  qualifiedVideos: QualifiedVideosMetric;
   /** CURRENT followers across the brand's connected accounts — a snapshot,
    *  NOT windowed by the range (follower history isn't stored). */
   audience: OverviewMetric;

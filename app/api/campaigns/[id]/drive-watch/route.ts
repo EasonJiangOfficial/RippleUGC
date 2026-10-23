@@ -6,7 +6,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
 import {
   sessionControlsCampaign,
@@ -25,7 +25,18 @@ import {
   FOLDER_NAME,
   type DriveFolderCheck,
 } from "@/lib/drive/watch-folder-validation";
-import { resolvePostToAccountIds } from "@/lib/drive/post-to-account-ids";
+import {
+  resolvePostToAccountIds,
+  type ResolvedPostToAccountIds,
+} from "@/lib/drive/post-to-account-ids";
+import { sameRailWhere } from "@/lib/connected-account/rails";
+import { stampPremiumRail } from "@/lib/plan/publish-routing";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import {
+  DRIVE_WINDOW_DEFAULT_END_HOUR,
+  DRIVE_WINDOW_DEFAULT_START_HOUR,
+  driveWindowError,
+} from "@/lib/drive/post-window";
 import {
   DRIVE_CAPTION_MAX_LENGTH,
   DRIVE_CAPTION_MODE_CUSTOM,
@@ -34,6 +45,45 @@ import {
   normalizeDriveCaptionMode,
 } from "@/lib/drive/auto-caption";
 import { z } from "zod";
+import type { DriveWatchFolder, Prisma } from "@prisma/client";
+import { manualTikTokSettingsSchema as tikTokSettingsSchema } from "@/lib/swello/tiktok-sound-settings";
+import { driveTikTokFields, driveInstagramFields, DriveSwelloSettingsRefusal, refuseBoostedNativeTikTok, validateDriveSwelloSettingsInTx } from "@/lib/swello/drive-settings";
+import { hasExplicitSwelloIntent, instagramSettingsSchema, usesSwelloInstagram } from "@/lib/swello/instagram-settings";
+
+/**
+ * ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21, verbatim): "turn off boosted
+ * posting across the board for everyone, swello is disconinuiign services".
+ * The folder's rail choice and its Swello-only TikTok / Instagram settings are
+ * stripped, never saved, so no folder can regain Swello intent. Native TikTok
+ * settings and native Instagram Trial Reels still save as before.
+ */
+function stripRetiredSwelloChoices(data: {
+  premiumRail?: boolean | null;
+  tiktokSettings?: unknown;
+  instagramSettings?: unknown;
+}): void {
+  data.premiumRail = undefined;
+  const tiktok = data.tiktokSettings as { mode?: unknown } | undefined;
+  if (tiktok?.mode === "SWELLO_ACCOUNT_DEFAULTS") data.tiktokSettings = undefined;
+  if (usesSwelloInstagram(data.instagramSettings)) data.instagramSettings = undefined;
+}
+
+async function withDriveConsentValidation<T>(existing: DriveWatchFolder | null, userId: string, campaign: { id: string; fulfilment: string }, data: Record<string, unknown>, write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  const campaignId = campaign.id;
+  // Both saves pass here, including the legacy fast path below.
+  await refuseBoostedNativeTikTok(prisma, { campaignBoosted: campaignIsBoosted(campaign), existing, data });
+  // The legacy fast path's UPDATE also compares the observed consent marker.
+  // A concurrent grant must not let this stale snapshot repoint its consent.
+  if (!hasExplicitSwelloIntent(existing ?? {}) && !hasExplicitSwelloIntent(data)) return write(prisma);
+  return prisma.$transaction(async tx => {
+    await validateDriveSwelloSettingsInTx(tx, { existing, userId, campaignId, data });
+    return write(tx);
+  });
+}
+
+function driveConsentRefusal(error: DriveSwelloSettingsRefusal) {
+  return NextResponse.json({ error: error.message, code: "SWELLO_TIKTOK_DEFAULTS_REFUSED" }, { status: 409 });
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 //
@@ -61,11 +111,82 @@ async function verifyCampaignOwnership(campaignId: string, userId: string) {
 //     surface ever offers, so no door may accept it either.
 // GET/PATCH/DELETE keep the plain ownership check so a downgraded user can
 // still inspect and tear down a watch folder on an archived campaign.
-async function verifyActiveCampaignOwnership(campaignId: string, userId: string) {
+async function verifyActiveCampaignOwnership(
+  campaignId: string,
+  userId: string,
+) {
   const campaign = await prisma.campaign.findFirst({
     where: { id: campaignId, ...plannableCampaignWhere(userId) },
   });
   return campaign;
+}
+
+/**
+ * ⛳ THE MONEY GUARD: RESOLVE `postToAccountIds` AGAINST THE FOLDER'S RAIL.
+ *
+ * Both doors call this instead of their own `findMany` + resolve pair, because
+ * a guard that lives in one of two doors is not a guard.
+ *
+ * ═══ WHAT WAS WRONG (owner ask, 2026-08-31) ═══════════════════════════════
+ * `postToAccountIds` was checked for OWNERSHIP and nothing else, while the
+ * folder's rail decides what the import COSTS: `lib/scheduling/hooks.ts` bills
+ * `PREMIUM_POST_CREDITS * targetCount` for a boosted row. A boosted folder
+ * carrying the creator's own API accounts therefore billed the partner rate,
+ * per platform, for destinations the partner cannot post to — a charge with no
+ * delivery behind it. Nothing in the stack caught it: the rails are told apart
+ * by `accessToken`, and neither `resolvePostToAccountIds` nor
+ * `buildDriveTargetSeeds` had a rail concept at all.
+ *
+ * ⚠️ IT IS DORMANT, NOT ABSENT. `resolvePublishDestination` couples charge to
+ * destination through `premiumRailAvailable`, so with the handoff Sheet
+ * unconfigured — every environment as of today — the routing downgrades to
+ * `AUTO_PUBLISH` and nothing is billed. Configuring the Sheet arms it. This is
+ * therefore the FIRST fix of this batch and not the last.
+ *
+ * ═══ WHY TWO QUERIES ══════════════════════════════════════════════════════
+ * They answer two different questions and one cannot stand in for the other.
+ * The first is unfiltered because `resolvePostToAccountIds` must tell a FOREIGN
+ * row (exists, someone else's → reject) from a GHOST id (no row → prune), and a
+ * filtered query collapses both into "absent". The second asks Postgres the
+ * RAIL question with `sameRailWhere`, the only safe way to ask it: `accessToken`
+ * is the rail predicate and it may be FILTERED on but never projected, so the
+ * rail can be proven without the column ever reaching this process.
+ */
+async function resolveRailCheckedAccountIds({
+  submittedIds,
+  callerUserId,
+  boosted,
+}: {
+  submittedIds: readonly string[];
+  callerUserId: string;
+  /** The folder's EFFECTIVE rail after this write — `stampPremiumRail`'s answer. */
+  boosted: boolean;
+}): Promise<ResolvedPostToAccountIds> {
+  const ids = [...submittedIds];
+  const [existingRows, sameRailRows] = await Promise.all([
+    prisma.connectedAccount.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, userId: true },
+    }),
+    prisma.connectedAccount.findMany({
+      // `sameRailWhere(apiRail)` — the boosted rail is the token-LESS one, so
+      // the API-rail flag is the negation of the boosted flag.
+      where: { id: { in: ids }, ...sameRailWhere(!boosted) },
+      select: { id: true },
+    }),
+  ]);
+  return resolvePostToAccountIds({
+    submittedIds: ids,
+    existingRows,
+    callerUserId,
+    sameRailIds: new Set(sameRailRows.map((r) => r.id)),
+    rail: boosted ? "BOOSTED" : "NORMAL",
+  });
+}
+
+/** `Campaign.fulfilment === BOOSTED` — the same test the worker stamps with. */
+function campaignIsBoosted(campaign: { fulfilment: string }): boolean {
+  return campaign.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
 }
 
 /** Fields safe to return to the client (omit encrypted tokens). */
@@ -87,6 +208,10 @@ function sanitizeWatchFolder(wf: {
   customTimes: string | null;
   timezone: string | null;
   autoApprove: boolean;
+  /** ⛳ LIVE AGAIN (owner, 2026-08-31) — see `createSchema` below. */
+  premiumRail: boolean | null;
+  postWindowStartHour: number | null;
+  postWindowEndHour: number | null;
   postToAccountIds: string[];
   driveTokenExpiry: Date | null;
   // Per-platform defaults
@@ -94,6 +219,10 @@ function sanitizeWatchFolder(wf: {
   youtubeCategoryId: string | null;
   youtubeMadeForKids: boolean | null;
   tiktokPrivacyLevel: string | null;
+  swelloUseAccountDefaults?: boolean | null;
+  tiktokSoundUrl?: string | null;
+  igFacebookCrosspost?: boolean | null;
+  swelloTrialReel?: boolean | null;
   tiktokAllowComment: boolean;
   tiktokAllowDuet: boolean;
   tiktokAllowStitch: boolean;
@@ -121,6 +250,9 @@ function sanitizeWatchFolder(wf: {
     customTimes: wf.customTimes,
     timezone: wf.timezone,
     autoApprove: wf.autoApprove,
+    premiumRail: wf.premiumRail,
+    postWindowStartHour: wf.postWindowStartHour,
+    postWindowEndHour: wf.postWindowEndHour,
     postToAccountIds: wf.postToAccountIds,
     driveConnected: !!wf.driveTokenExpiry,
     // Per-platform defaults (returned to the UI so it can pre-fill settings)
@@ -128,6 +260,10 @@ function sanitizeWatchFolder(wf: {
     youtubeCategoryId: wf.youtubeCategoryId,
     youtubeMadeForKids: wf.youtubeMadeForKids,
     tiktokPrivacyLevel: wf.tiktokPrivacyLevel,
+    swelloUseAccountDefaults: wf.swelloUseAccountDefaults ?? null,
+    tiktokSoundUrl: wf.tiktokSoundUrl ?? null,
+    igFacebookCrosspost: wf.igFacebookCrosspost ?? null,
+    swelloTrialReel: wf.swelloTrialReel ?? null,
     tiktokAllowComment: wf.tiktokAllowComment,
     tiktokAllowDuet: wf.tiktokAllowDuet,
     tiktokAllowStitch: wf.tiktokAllowStitch,
@@ -167,7 +303,10 @@ export async function GET(
   // a campaign owned by ANOTHER brand M belongs to. Admit iff the campaign's
   // owning org === the bound org (`scopeOrgId`) — same 404 as the ownership miss
   // (no enumeration oracle). No-op off-impersonation → self-access byte-identical.
-  if (impersonating && !(await sessionControlsCampaign(scopeOrgId!, campaign))) {
+  if (
+    impersonating &&
+    !(await sessionControlsCampaign(scopeOrgId!, campaign))
+  ) {
     return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
@@ -188,7 +327,10 @@ export async function GET(
   // off-impersonation → self-access byte-identical.
   let responseFolder = watchFolder;
   if (impersonating && watchFolder.postToAccountIds.length > 0) {
-    const accountScopeWhere = await connectedAccountScopeWhere(scopeOrgId!, userId!);
+    const accountScopeWhere = await connectedAccountScopeWhere(
+      scopeOrgId!,
+      userId!,
+    );
     const scopedAccounts = await prisma.connectedAccount.findMany({
       where: { id: { in: watchFolder.postToAccountIds }, ...accountScopeWhere },
       select: { id: true },
@@ -230,6 +372,8 @@ const youtubeDefaultsSchema = z.object({
 });
 
 const tiktokDefaultsSchema = z.object({
+  tiktokSettings: tikTokSettingsSchema.optional(),
+  instagramSettings: instagramSettingsSchema.optional(),
   tiktokPrivacyLevel: z
     .enum([
       "PUBLIC_TO_EVERYONE",
@@ -264,22 +408,43 @@ const captionSettingsSchema = z.object({
 // are imported from lib/drive/watch-folder-validation.ts — see the top-of-file
 // import. Shared with the editor/admin route so both enforce the same pins.
 
-const createSchema = z.object({
-  folderId: DRIVE_FOLDER_ID,
-  folderName: FOLDER_NAME,
-  // ULTRA two-folder flow — optional so the classic single-folder setup is
-  // untouched. Ids share the folderId charset pin (Drive `q=` query safety).
-  rawFolderId: DRIVE_FOLDER_ID.optional(),
-  rawFolderName: z.string().min(1).optional(),
-  readyFolderId: DRIVE_FOLDER_ID.optional(),
-  readyFolderName: z.string().min(1).optional(),
-  scheduleInterval: z.number().int().positive().optional(),
-  scheduleStartTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
-  customTimes: z.array(z.string()).optional(),
-  timezone: timezoneField.optional(),
-  postToAccountIds: z.array(z.string()).min(1),
-  autoApprove: z.boolean().optional(),
-})
+const createSchema = z
+  .object({
+    folderId: DRIVE_FOLDER_ID,
+    folderName: FOLDER_NAME,
+    // ULTRA two-folder flow — optional so the classic single-folder setup is
+    // untouched. Ids share the folderId charset pin (Drive `q=` query safety).
+    rawFolderId: DRIVE_FOLDER_ID.optional(),
+    rawFolderName: z.string().min(1).optional(),
+    readyFolderId: DRIVE_FOLDER_ID.optional(),
+    readyFolderName: z.string().min(1).optional(),
+    scheduleInterval: z.number().int().positive().optional(),
+    scheduleStartTime: z
+      .string()
+      .regex(/^\d{2}:\d{2}$/)
+      .optional(),
+    customTimes: z.array(z.string()).optional(),
+    timezone: timezoneField.optional(),
+    postToAccountIds: z.array(z.string()).min(1),
+    autoApprove: z.boolean().optional(),
+    /**
+     * ⛳ THE FOLDER'S RAIL — LIVE AGAIN (owner, 2026-08-31, verbatim: *"For every
+     * campaign, for Boosted campaigns on the Google Drive thing, the user should
+     * be able to select if they want it normally posted or Boosted"*).
+     *
+     * The column, its migration and the worker's `stampPremiumRail(campaignBoosted,
+     * folder.premiumRail)` call have existed since 2026-08-18. The field was
+     * missing from THIS schema and nothing else, so every save dropped it, the
+     * column stayed NULL forever, and `stampPremiumRail(true, null)` meant a
+     * boosted deal could never opt a folder out. Adding it here is the whole fix.
+     *
+     * NULLABLE, matching the column: null = never chose = follow the campaign.
+     */
+    premiumRail: z.boolean().nullable().optional(),
+    /** Daily posting window, wall clock in the folder's `timezone`. */
+    postWindowStartHour: z.number().int().min(0).max(23).nullable().optional(),
+    postWindowEndHour: z.number().int().min(0).max(23).nullable().optional(),
+  })
   .merge(youtubeDefaultsSchema)
   .merge(tiktokDefaultsSchema)
   .merge(instagramDefaultsSchema)
@@ -293,7 +458,7 @@ export async function POST(
   // The UI greys this section out for Free users; this is the real server gate.
   // GET (read config) + DELETE (stop watching) stay session-only so a
   // downgraded user can still inspect and remove an existing watch folder.
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const { id } = await params;
@@ -321,6 +486,7 @@ export async function POST(
       { status: 400 },
     );
   }
+  stripRetiredSwelloChoices(parsed.data);
 
   const captionSaveError = driveCustomCaptionSaveError(
     parsed.data.captionMode,
@@ -333,16 +499,46 @@ export async function POST(
     );
   }
 
+  // An inverted posting window is TOLD, not silently reset — see driveWindowError.
+  const windowSaveError = driveWindowError(
+    parsed.data.postWindowStartHour,
+    parsed.data.postWindowEndHour,
+  );
+  if (windowSaveError) {
+    return NextResponse.json(
+      { error: windowSaveError, code: "invalid_input" },
+      { status: 400 },
+    );
+  }
+
   const {
-    folderId, folderName, scheduleInterval, scheduleStartTime, customTimes,
+    folderId,
+    folderName,
+    scheduleInterval,
+    scheduleStartTime,
+    customTimes,
     timezone,
-    rawFolderId, rawFolderName, readyFolderId, readyFolderName,
-    postToAccountIds: submittedPostToAccountIds, autoApprove,
-    youtubePrivacy, youtubeCategoryId, youtubeMadeForKids,
-    tiktokPrivacyLevel, tiktokAllowComment, tiktokAllowDuet, tiktokAllowStitch,
-    tiktokIsBrandOrganic, tiktokIsBrandedContent,
+    rawFolderId,
+    rawFolderName,
+    readyFolderId,
+    readyFolderName,
+    postToAccountIds: submittedPostToAccountIds,
+    autoApprove,
+    youtubePrivacy,
+    youtubeCategoryId,
+    youtubeMadeForKids,
+    tiktokPrivacyLevel,
+    tiktokAllowComment,
+    tiktokAllowDuet,
+    tiktokAllowStitch,
+    tiktokIsBrandOrganic,
+    tiktokIsBrandedContent,
     igTrialReelType,
-    captionMode, customCaption,
+    captionMode,
+    customCaption,
+    premiumRail,
+    postWindowStartHour,
+    postWindowEndHour,
   } = parsed.data;
 
   // #SEC-1 (cross-tenant publish): every id in postToAccountIds MUST belong to
@@ -355,17 +551,19 @@ export async function POST(
   // The lookup deliberately does NOT filter on userId: resolvePostToAccountIds
   // has to tell a FOREIGN row (exists, someone else's → reject) apart from a
   // GHOST id (no row at all → prune). See lib/drive/post-to-account-ids.ts.
-  const accountRows = await prisma.connectedAccount.findMany({
-    where: { id: { in: submittedPostToAccountIds } },
-    select: { id: true, userId: true },
-  });
-  const resolvedAccounts = resolvePostToAccountIds({
+  //
+  // …AND for the rail, which decides what the import costs. See
+  // `resolveRailCheckedAccountIds`.
+  const resolvedAccounts = await resolveRailCheckedAccountIds({
     submittedIds: submittedPostToAccountIds,
-    existingRows: accountRows,
     callerUserId: userId!,
+    boosted: stampPremiumRail(campaignIsBoosted(campaign), premiumRail),
   });
   if (!resolvedAccounts.ok) {
-    return NextResponse.json({ error: resolvedAccounts.error }, { status: 422 });
+    return NextResponse.json(
+      { error: resolvedAccounts.error },
+      { status: 422 },
+    );
   }
   if (resolvedAccounts.prunedIds.length > 0) {
     console.warn(
@@ -375,8 +573,15 @@ export async function POST(
   const postToAccountIds = resolvedAccounts.accountIds;
 
   // Build the per-platform defaults object (only include if provided)
+  let consentFields;
+  try { consentFields = { ...driveTikTokFields(parsed.data), ...driveInstagramFields(parsed.data) }; }
+  catch (error) { if (error instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(error); throw error; }
   const platformDefaults = {
+    ...consentFields,
     ...(timezone !== undefined ? { timezone } : {}),
+    ...(premiumRail !== undefined ? { premiumRail } : {}),
+    ...(postWindowStartHour !== undefined ? { postWindowStartHour } : {}),
+    ...(postWindowEndHour !== undefined ? { postWindowEndHour } : {}),
     ...(youtubePrivacy !== undefined ? { youtubePrivacy } : {}),
     ...(youtubeCategoryId !== undefined ? { youtubeCategoryId } : {}),
     ...(youtubeMadeForKids !== undefined ? { youtubeMadeForKids } : {}),
@@ -414,9 +619,11 @@ export async function POST(
   const postAliasError = checkReadyFolderDistinct({
     folderId,
     rawFolderId:
-      rawFolderId !== undefined ? rawFolderId : existing?.rawFolderId ?? null,
+      rawFolderId !== undefined ? rawFolderId : (existing?.rawFolderId ?? null),
     readyFolderId:
-      readyFolderId !== undefined ? readyFolderId : existing?.readyFolderId ?? null,
+      readyFolderId !== undefined
+        ? readyFolderId
+        : (existing?.readyFolderId ?? null),
   });
   if (postAliasError) {
     return NextResponse.json(
@@ -433,17 +640,26 @@ export async function POST(
   // time. The credential lives on the existing DriveWatchFolder row (created at
   // OAuth); when absent the verification fails open with a warning (see helper).
   const postChecks: DriveFolderCheck[] = [];
-  if (rawFolderId !== undefined) postChecks.push({ field: "rawFolderId", id: rawFolderId });
-  if (readyFolderId !== undefined) postChecks.push({ field: "readyFolderId", id: readyFolderId });
+  if (rawFolderId !== undefined)
+    postChecks.push({ field: "rawFolderId", id: rawFolderId });
+  if (readyFolderId !== undefined)
+    postChecks.push({ field: "readyFolderId", id: readyFolderId });
   // #SEC-4: the worker imports from `readyFolderId ?? folderId`, so when READY
   // is not set the legacy `folderId` IS the effective import source and must be
   // verified too. Previously it got only charset validation, so a nonexistent
   // id — or a FILE id — saved cleanly and only failed at poll time.
-  if (readyFolderId === undefined) postChecks.push({ field: "folderId", id: folderId });
-  const verification = await verifyDriveFolders(existing?.id ?? null, postChecks);
+  if (readyFolderId === undefined)
+    postChecks.push({ field: "folderId", id: folderId });
+  const verification = await verifyDriveFolders(
+    existing?.id ?? null,
+    postChecks,
+  );
   if (!verification.ok) {
     return NextResponse.json(
-      { error: "Drive folder validation failed", fieldErrors: verification.fieldErrors },
+      {
+        error: "Drive folder validation failed",
+        fieldErrors: verification.fieldErrors,
+      },
       { status: 422 },
     );
   }
@@ -456,15 +672,17 @@ export async function POST(
   // against account-B's credentials — make the write conditional so that 0-row
   // miss becomes a 409 retry instead. Only guard a real verified save.
   const postCredentialGuard =
-    existing && verification.verified && typeof existing.driveRefreshToken === "string"
+    existing &&
+    verification.verified &&
+    typeof existing.driveRefreshToken === "string"
       ? { driveRefreshToken: existing.driveRefreshToken }
       : {};
 
   let watchFolder;
   if (existing) {
     try {
-      watchFolder = await prisma.driveWatchFolder.update({
-        where: { campaignId: id, ...postCredentialGuard },
+      watchFolder = await withDriveConsentValidation(existing, userId!, campaign, { ...platformDefaults, ...ultraFolderFields, folderId, postToAccountIds }, tx => tx.driveWatchFolder.update({
+        where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, swelloTrialReel: existing.swelloTrialReel ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...postCredentialGuard },
         data: {
           folderId,
           folderName,
@@ -477,8 +695,9 @@ export async function POST(
           ...platformDefaults,
           ...ultraFolderFields,
         },
-      });
+      }));
     } catch (err) {
+      if (err instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(err);
       if (isRecordNotFoundError(err)) {
         return NextResponse.json(
           { error: "Drive account changed during save, please retry" },
@@ -488,7 +707,8 @@ export async function POST(
       throw err;
     }
   } else {
-    watchFolder = await prisma.driveWatchFolder.create({
+    try {
+    watchFolder = await withDriveConsentValidation(null, userId!, campaign, { ...platformDefaults, postToAccountIds }, tx => tx.driveWatchFolder.create({
       data: {
         userId: userId!,
         campaignId: id,
@@ -504,7 +724,8 @@ export async function POST(
         ...platformDefaults,
         ...ultraFolderFields,
       },
-    });
+    }));
+    } catch (error) { if (error instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(error); throw error; }
   }
 
   const postPayload = sanitizeWatchFolder(watchFolder);
@@ -519,6 +740,8 @@ export async function POST(
 // ─── PATCH ────────────────────────────────────────────────────────────────────
 
 const patchSchema = z.object({
+  tiktokSettings: tikTokSettingsSchema.optional(),
+  instagramSettings: instagramSettingsSchema.optional(),
   folderId: DRIVE_FOLDER_ID.optional(),
   folderName: FOLDER_NAME.optional(),
   // ULTRA two-folder flow (null clears → back to single-folder behavior).
@@ -528,14 +751,39 @@ const patchSchema = z.object({
   readyFolderId: DRIVE_FOLDER_ID.nullable().optional(),
   readyFolderName: z.string().min(1).nullable().optional(),
   scheduleInterval: z.number().int().positive().nullable().optional(),
-  scheduleStartTime: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
+  scheduleStartTime: z
+    .string()
+    .regex(/^\d{2}:\d{2}$/)
+    .nullable()
+    .optional(),
   customTimes: z.array(z.string()).nullable().optional(),
   timezone: timezoneField.nullable().optional(),
   postToAccountIds: z.array(z.string()).min(1).optional(),
   autoApprove: z.boolean().optional(),
   isActive: z.boolean().optional(),
+  /**
+   * ⛳ THE FOLDER'S RAIL — LIVE AGAIN (owner, 2026-08-31, verbatim: *"For every
+   * campaign, for Boosted campaigns on the Google Drive thing, the user should
+   * be able to select if they want it normally posted or Boosted"*).
+   *
+   * The column, its migration and the worker's `stampPremiumRail(campaignBoosted,
+   * folder.premiumRail)` call have existed since 2026-08-18. The field was
+   * missing from THIS schema and nothing else, so every save dropped it, the
+   * column stayed NULL forever, and `stampPremiumRail(true, null)` meant a
+   * boosted deal could never opt a folder out. Adding it here is the whole fix.
+   *
+   * NULLABLE, matching the column: null = never chose = follow the campaign.
+   */
+  premiumRail: z.boolean().nullable().optional(),
+  /** Daily posting window, wall clock in the folder's `timezone`. */
+  postWindowStartHour: z.number().int().min(0).max(23).nullable().optional(),
+  postWindowEndHour: z.number().int().min(0).max(23).nullable().optional(),
+
   // Per-platform defaults (nullable means "clear the value")
-  youtubePrivacy: z.enum(["public", "unlisted", "private"]).nullable().optional(),
+  youtubePrivacy: z
+    .enum(["public", "unlisted", "private"])
+    .nullable()
+    .optional(),
   youtubeCategoryId: z.string().min(1).nullable().optional(),
   youtubeMadeForKids: z.boolean().nullable().optional(),
   tiktokPrivacyLevel: z
@@ -641,7 +889,7 @@ export async function PATCH(
   // Pro-only Drive auto-import config — same gate as POST. Pro-check runs
   // before body parse / mutation. DELETE stays session-only so a downgraded
   // user can still tear the folder down.
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) {
     // The plan gate builds its own response (403 "This is a Pro feature." /
     // 401 / 404 "User not found"), so there is nothing to merge a code into —
@@ -715,6 +963,7 @@ export async function PATCH(
       extra: `rejected=${Object.keys(parsed.error.flatten().fieldErrors).join(",") || "form"}`,
     });
   }
+  stripRetiredSwelloChoices(parsed.data);
 
   if (
     parsed.data.captionMode !== undefined ||
@@ -754,11 +1003,17 @@ export async function PATCH(
   // all — mirrors the resolver's own "no import target" shape
   // (lib/drive/va-working-hours.ts's `folder-not-selected` skip reason).
   const effectiveIsActive =
-    parsed.data.isActive !== undefined ? parsed.data.isActive : existing.isActive;
+    parsed.data.isActive !== undefined
+      ? parsed.data.isActive
+      : existing.isActive;
   const effectiveFolderId =
-    parsed.data.folderId !== undefined ? parsed.data.folderId : existing.folderId;
+    parsed.data.folderId !== undefined
+      ? parsed.data.folderId
+      : existing.folderId;
   const effectiveRawFolderId =
-    parsed.data.rawFolderId !== undefined ? parsed.data.rawFolderId : existing.rawFolderId;
+    parsed.data.rawFolderId !== undefined
+      ? parsed.data.rawFolderId
+      : existing.rawFolderId;
   const effectiveReadyFolderId =
     parsed.data.readyFolderId !== undefined
       ? parsed.data.readyFolderId
@@ -800,39 +1055,91 @@ export async function PATCH(
   // the user was locked out of their own folder settings. A ghost id cannot
   // publish anywhere, so it is pruned rather than rejected — which self-heals
   // the stored row on the next save. See lib/drive/post-to-account-ids.ts.
-  if (parsed.data.postToAccountIds !== undefined) {
-    const accountRows = await prisma.connectedAccount.findMany({
-      where: { id: { in: parsed.data.postToAccountIds } },
-      select: { id: true, userId: true },
+  //
+  // An inverted posting window is TOLD, not silently reset — see driveWindowError.
+  // A patch that sets only ONE end is checked against the stored other end, so a
+  // one-field save cannot sneak past a check the two-field save would fail.
+  const patchWindowError = driveWindowError(
+    parsed.data.postWindowStartHour !== undefined
+      ? parsed.data.postWindowStartHour
+      : existing.postWindowStartHour,
+    parsed.data.postWindowEndHour !== undefined
+      ? parsed.data.postWindowEndHour
+      : existing.postWindowEndHour,
+  );
+  if (patchWindowError) {
+    return refusePatch({
+      campaignId: id,
+      userId,
+      status: 400,
+      code: PATCH_REFUSAL_CODES.invalidInput,
+      reason: "inverted_post_window",
+      body: { error: patchWindowError },
+      fields: submittedFields,
     });
-    const resolvedAccounts = resolvePostToAccountIds({
-      submittedIds: parsed.data.postToAccountIds,
-      existingRows: accountRows,
-      callerUserId: userId!,
-    });
-    if (!resolvedAccounts.ok) {
-      return refusePatch({
-        campaignId: id,
-        userId,
-        status: 422,
-        code: PATCH_REFUSAL_CODES.postTargetsRejected,
-        reason: "foreign_post_target",
-        body: { error: resolvedAccounts.error },
-        fields: submittedFields,
+  }
+
+  // ⛳ A BARE RAIL FLIP IS A RE-POINT TOO. `{ premiumRail: false }` on its own
+  // changes nothing about `postToAccountIds` and everything about what they
+  // mean: the STORED ids are now on the wrong side of the money boundary, and
+  // the next poll would bill the partner rate for the creator's own accounts.
+  // So the guard runs whenever EITHER field is in the body, against the ids
+  // that will be in force afterwards.
+  if (
+    parsed.data.postToAccountIds !== undefined ||
+    parsed.data.premiumRail !== undefined
+  ) {
+    const idsAfterPatch =
+      parsed.data.postToAccountIds ?? existing.postToAccountIds;
+    // A bare rail flip on a folder with NO stored targets has nothing to
+    // re-check, and running the resolver on an empty list would refuse the flip
+    // with "none of the selected accounts are still connected" — a refusal about
+    // a selection the caller never made. Only a real list is validated.
+    if (idsAfterPatch.length > 0) {
+      //
+      // …AND for the RAIL, which decides what each import costs. The rail read
+      // here is the one this patch LEAVES BEHIND: the body's value when the patch
+      // sets it, otherwise the stored one — so flipping the toggle and re-pointing
+      // the accounts in the same save is checked against the rail that will
+      // actually be in force, not the one being replaced.
+      const resolvedAccounts = await resolveRailCheckedAccountIds({
+        submittedIds: idsAfterPatch,
+        callerUserId: userId!,
+        boosted: stampPremiumRail(
+          campaignIsBoosted(campaign),
+          parsed.data.premiumRail !== undefined
+            ? parsed.data.premiumRail
+            : existing.premiumRail,
+        ),
       });
+      if (!resolvedAccounts.ok) {
+        return refusePatch({
+          campaignId: id,
+          userId,
+          status: 422,
+          code: PATCH_REFUSAL_CODES.postTargetsRejected,
+          reason: "foreign_post_target",
+          body: { error: resolvedAccounts.error },
+          fields: submittedFields,
+        });
+      }
+      if (resolvedAccounts.prunedIds.length > 0) {
+        console.warn(
+          `[drive-watch PATCH ${id}] pruned ${resolvedAccounts.prunedIds.length} stale postToAccountIds (no ConnectedAccount row): ${resolvedAccounts.prunedIds.join(", ")}`,
+        );
+      }
+      // Persist the PRUNED list, not the submitted one — otherwise the ghost is
+      // written straight back and the folder stays broken. Only when the caller
+      // sent the field: a bare rail flip validates the stored ids but must not
+      // start writing them back as if the client had chosen them.
+      if (parsed.data.postToAccountIds !== undefined) {
+        parsed.data.postToAccountIds = resolvedAccounts.accountIds;
+      }
     }
-    if (resolvedAccounts.prunedIds.length > 0) {
-      console.warn(
-        `[drive-watch PATCH ${id}] pruned ${resolvedAccounts.prunedIds.length} stale postToAccountIds (no ConnectedAccount row): ${resolvedAccounts.prunedIds.join(", ")}`,
-      );
-    }
-    // Persist the PRUNED list, not the submitted one — otherwise the ghost is
-    // written straight back and the folder stays broken.
-    parsed.data.postToAccountIds = resolvedAccounts.accountIds;
   }
 
   const data: Record<string, unknown> = {};
-  const { customTimes, ...rest } = parsed.data;
+  const { customTimes, tiktokSettings: _tiktokSettings, instagramSettings: _instagramSettings, ...rest } = parsed.data;
 
   // Only include explicitly provided fields
   for (const [key, value] of Object.entries(rest)) {
@@ -840,6 +1147,8 @@ export async function PATCH(
       data[key] = value;
     }
   }
+  try { Object.assign(data, driveTikTokFields(parsed.data), driveInstagramFields(parsed.data)); }
+  catch (error) { if (error instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(error); throw error; }
 
   if (customTimes !== undefined) {
     data.customTimes = customTimes ? JSON.stringify(customTimes) : null;
@@ -854,7 +1163,9 @@ export async function PATCH(
   // body-only-validation hole and must still be rejected.
   const patchAliasError = checkReadyFolderDistinct({
     folderId:
-      parsed.data.folderId !== undefined ? parsed.data.folderId : existing.folderId,
+      parsed.data.folderId !== undefined
+        ? parsed.data.folderId
+        : existing.folderId,
     rawFolderId:
       parsed.data.rawFolderId !== undefined
         ? parsed.data.rawFolderId
@@ -935,11 +1246,12 @@ export async function PATCH(
 
   let updated;
   try {
-    updated = await prisma.driveWatchFolder.update({
-      where: { campaignId: id, ...patchCredentialGuard },
+    updated = await withDriveConsentValidation(existing, userId!, campaign, data, tx => tx.driveWatchFolder.update({
+      where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, swelloTrialReel: existing.swelloTrialReel ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...patchCredentialGuard },
       data,
-    });
+    }));
   } catch (err) {
+    if (err instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(err);
     if (isRecordNotFoundError(err)) {
       return refusePatch({
         campaignId: id,

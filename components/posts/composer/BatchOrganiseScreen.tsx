@@ -54,9 +54,10 @@
  * translucent fill below is `color-mix(in srgb, …)`.
  */
 import { useCallback, useRef, useState, type DragEvent } from "react";
-import { FileAudio, Film, Image as ImageIcon, Plus, Trash2, UploadCloud, X } from "lucide-react";
+import { Clapperboard, FileAudio, Film, Image as ImageIcon, Plus, Trash2, UploadCloud, X } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
+import { EditorNoteField } from "@/components/editing/EditorNoteField";
 import {
   EDIT_ASSET_ACCEPT_ATTRIBUTE,
   editAssetKindFromMime,
@@ -135,12 +136,42 @@ export function stageBatchFiles(
 }
 
 export interface BatchOrganiseScreenProps {
-  readonly material: readonly StagedBatchFile[];
+  /**
+   * ⛳ `StagedMaterial`, NOT `StagedBatchFile` — this board never touches the
+   * `File`.
+   *
+   * It reads `storagePath`, `filename`, `kind` and `sizeBytes` and nothing
+   * else, and the extra required `file` on `StagedBatchFile` was describing its
+   * two ORIGINAL callers rather than this component's own need. Those callers
+   * (`NewVideoComposer`, `BatchSendToEditorPanel`) stage client-side through
+   * `stageBatchFiles`, which mints a PLACEHOLDER `storagePath: "staged-N"` and
+   * keeps the File to upload later — so for them the File is genuinely in hand.
+   *
+   * `BatchPlanPanel` is the third caller and it works the other way round: its
+   * material goes up through the ingredient presign handshake AT STAGING TIME,
+   * so what it holds is the SERVER'S key and there is no File left to carry.
+   * Both are legitimate; the board is indifferent, so the prop says so.
+   * `StagedBatchFile extends StagedMaterial`, so the first two callers are
+   * unchanged.
+   */
+  readonly material: readonly StagedMaterial[];
   readonly videos: readonly MaterialVideo[];
   /** Files the creator just dropped or picked. */
-  readonly onAdd: (files: readonly File[]) => void;
+  /**
+   * ⛳ OPTIONAL, AND ITS ABSENCE IS MEANINGFUL — the same idiom
+   * `BatchSourceScreenProps.onAddEmptyRow` already uses in this area.
+   *
+   * The composer and the send-to-editor panel stage files HERE, so the board is
+   * also their drop target. `BatchPlanPanel` stages on the screen BEFORE this
+   * one (its material is already uploaded through the ingredient presign
+   * handshake by the time the board opens), so it passes nothing and the
+   * add affordance is not rendered rather than rendered dead.
+   */
+  readonly onAdd?: (files: readonly File[]) => void;
   /** Take a file out of the tray entirely. */
-  readonly onRemove: (storagePath: string) => void;
+  /** Optional for the same reason as `onAdd` — a board that cannot add cannot
+   *  take back either; the tray owner does it. */
+  readonly onRemove?: (storagePath: string) => void;
   /** `null` sends it back to the pile. */
   readonly onAssign: (storagePath: string, videoId: string | null) => void;
   readonly onNewVideo: () => void;
@@ -151,7 +182,48 @@ export interface BatchOrganiseScreenProps {
    * a control that refuses with a blank space is the defect this area has
    * already shipped twice (lib/editor/send-clips-copy.ts).
    */
-  readonly blocked: string | null;
+  readonly blocked?: string | null;
+  /**
+   * The footer. Rendered ONLY when `onNext` is given.
+   *
+   * The composer and the send-to-editor panel own their own Back/Continue
+   * outside this board, so they pass neither and nothing is drawn.
+   * `BatchPlanPanel` has no footer of its own on this screen, so it passes both
+   * and the board draws one — disabled while `blocked`, which is what stops a
+   * batch with an empty video walking forward.
+   */
+  readonly onBack?: () => void;
+  readonly onNext?: () => void;
+  /**
+   * ⛳ THE REFERENCE VIDEO, ON THE VIDEO IT BELONGS TO.
+   *
+   * Owner, 2026-08-28: *"Also what do you mean, 'reference video' for all of
+   * them? … Each single video should have a reference video"*. The send panel
+   * asked once, for the whole batch, and four videos cut like four different
+   * references cannot share one answer.
+   *
+   * The three props are supplied TOGETHER or not at all: a board that cannot
+   * pick cannot clear either, and the Plan path's own reference step already
+   * owns this question one screen along, so it passes none and nothing is
+   * drawn. `title` is what the picked reference is called; `null` means it has
+   * no title, not that nothing is picked.
+   */
+  readonly referenceFor?: (videoId: string) => { readonly title: string | null } | null;
+  readonly onPickReference?: (videoId: string) => void;
+  readonly onClearReference?: (videoId: string) => void;
+  /**
+   * The rail this board is sending on REFUSES a video with no reference
+   * (`createEditRequest` → `NO_REFERENCE_VIDEO`). Marks the cards that are
+   * missing one, on the card, never as a banner over the whole board.
+   */
+  readonly referenceRequired?: boolean;
+  /**
+   * One optional note per video, for a rail where each video is its own job
+   * (the named editor). Supplied together or not at all; absent draws nothing.
+   * Returning null hides the field on that one card.
+   */
+  readonly noteFor?: (videoId: string) => string | null;
+  readonly onNoteChange?: (videoId: string, note: string) => void;
 }
 
 export function BatchOrganiseScreen({
@@ -162,7 +234,15 @@ export function BatchOrganiseScreen({
   onAssign,
   onNewVideo,
   onRemoveVideo,
-  blocked,
+  blocked = null,
+  onBack,
+  onNext,
+  referenceFor,
+  onPickReference,
+  onClearReference,
+  referenceRequired = false,
+  noteFor,
+  onNoteChange,
 }: BatchOrganiseScreenProps) {
   /** The card the pointer is currently over, so the drop target is visible. */
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -176,7 +256,7 @@ export function BatchOrganiseScreen({
   const addFiles = useCallback(
     (list: FileList | null) => {
       if (!list || list.length === 0) return;
-      onAdd(Array.from(list));
+      onAdd?.(Array.from(list));
     },
     [onAdd],
   );
@@ -249,7 +329,7 @@ export function BatchOrganiseScreen({
         </select>
         <button
           type="button"
-          onClick={() => onRemove(path)}
+          onClick={() => onRemove?.(path)}
           aria-label={`Remove ${m.filename}`}
           className="shrink-0 rounded-md p-1 text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
         >
@@ -345,7 +425,33 @@ export function BatchOrganiseScreen({
         </div>
       )}
 
-      {/* ── THE VIDEOS ─────────────────────────────────────────────────── */}
+      {/* ── THE VIDEOS ───────────────────────────────────────────────────
+          ⛳ THE HEADER IS THE HIERARCHY. Owner, 2026-08-27: *"this ui in the
+          planning video flow is broken"* — with three empty groups the screen
+          was an undifferentiated column of same-weight bordered boxes, and
+          nothing said where the drop area stopped and the list began. One
+          label with a count does that, and it is also where "New video" now
+          lives: an add control at the TOP of the thing it adds to reads as
+          part of the list instead of as a sixth stray box under it. */}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-medium text-themed">
+          Videos
+          <span className="ml-1.5 text-xs tabular-nums text-themed-dim">
+            {videos.length}
+          </span>
+        </span>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={onNewVideo}
+          disabled={videos.length >= MAX_MATERIAL_VIDEOS}
+          data-testid="batch-organise-new-video"
+        >
+          <Plus className="mr-1.5 h-4 w-4" aria-hidden />
+          New video
+        </Button>
+      </div>
       {videos.length === 0 ? (
         <p
           data-testid="batch-organise-empty"
@@ -355,7 +461,7 @@ export function BatchOrganiseScreen({
           the menu on each file.
         </p>
       ) : (
-        <ul className="space-y-3">
+        <ul className="grid gap-3 lg:grid-cols-2">
           {videos.map((video, i) => (
             <li
               key={video.id}
@@ -368,7 +474,9 @@ export function BatchOrganiseScreen({
                   ? { backgroundColor: tint("--color-primary", 6) }
                   : undefined
               }
-              className={`rounded-xl border p-3 transition-colors ${
+              className={`rounded-xl border px-3 transition-colors ${
+                video.materialPaths.length === 0 ? "py-2" : "py-3"
+              } ${
                 dragOver === video.id
                   ? "border-[var(--color-primary)]"
                   : "border-themed"
@@ -397,39 +505,90 @@ export function BatchOrganiseScreen({
                   </button>
                 </span>
               </div>
-              {video.materialPaths.length === 0 ? (
-                <p className="mt-2 text-xs text-themed-muted">
-                  Nothing in this one yet.
-                </p>
-              ) : (
+              {/* ⛳ ONE REFERENCE PER CARD, NOT ONE PER BATCH. It opens the
+                  SAME inspiration slide-out the single flow uses (the panel
+                  above owns it) rather than asking for a pasted link, which is
+                  what the owner rejected: *"it should use the reference video
+                  slide out selector not like forcing someone to paste in the
+                  Instagram or Tik Tok link"*. */}
+              {referenceFor && onPickReference ? (
+                (() => {
+                  const picked = referenceFor(video.id);
+                  const needed =
+                    referenceRequired &&
+                    !picked &&
+                    video.materialPaths.length > 0;
+                  return (
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onPickReference(video.id)}
+                        data-testid={`batch-pick-reference-${video.id}`}
+                        className={`min-h-8 min-w-0 flex-1 truncate rounded-md border px-2 py-1 text-left text-xs transition-colors hover:bg-[var(--surface-hover)] ${
+                          picked
+                            ? "border-themed text-themed"
+                            : needed
+                              ? "border-[color-mix(in_srgb,var(--color-warning)_50%,transparent)] text-themed"
+                              : "border-dashed border-themed text-themed-muted hover:text-themed"
+                        }`}
+                      >
+                        <Clapperboard
+                          className="mr-1.5 inline h-3.5 w-3.5 align-[-2px] text-themed-dim"
+                          aria-hidden
+                        />
+                        {picked
+                          ? picked.title?.trim() || "Reference added"
+                          : needed
+                            ? "Pick a reference"
+                            : "Reference video"}
+                      </button>
+                      {picked && onClearReference ? (
+                        <button
+                          type="button"
+                          onClick={() => onClearReference(video.id)}
+                          aria-label={`Remove the reference on ${videoLabel(video, i)}`}
+                          className="shrink-0 rounded-md p-1 text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })()
+              ) : null}
+              {/* ⛔ NO "Nothing in this one yet." Owner, 2026-09-01. The empty
+                  card is NOT a void without it: it keeps its name, its `0/N`
+                  counter, its reference button and its delete control, and it
+                  is the drop target itself — the count is the emptiness, said
+                  in fewer characters. The card also drops to the tighter `py-2`
+                  padding above, so nothing is left holding the gap open. */}
+              {video.materialPaths.length > 0 ? (
                 <ul className="mt-2 rounded-lg border border-themed">
                   {video.materialPaths.map((p) => row(p, video.id))}
                 </ul>
-              )}
+              ) : null}
+              {noteFor && onNoteChange && noteFor(video.id) !== null ? (
+                <EditorNoteField
+                  className="mt-2"
+                  rows={2}
+                  value={noteFor(video.id) ?? ""}
+                  onChange={(text) => onNoteChange(video.id, text)}
+                  testId={`batch-video-note-${video.id}`}
+                />
+              ) : null}
             </li>
           ))}
         </ul>
       )}
 
-      {/* ⛳ BUILT AS YOU GO — no count is ever asked for up front. */}
-      <div className="space-y-2">
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          onClick={onNewVideo}
-          disabled={videos.length >= MAX_MATERIAL_VIDEOS}
-          data-testid="batch-organise-new-video"
-        >
-          <Plus className="mr-1.5 h-4 w-4" aria-hidden />
-          New video
-        </Button>
-        {videos.length >= MAX_MATERIAL_VIDEOS && (
-          <p className="text-xs text-themed-dim">
-            One batch carries at most {MAX_MATERIAL_VIDEOS} videos.
-          </p>
-        )}
-      </div>
+      {/* ⛳ BUILT AS YOU GO — no count is ever asked for up front. The control
+          moved into the list header above; only its ceiling note is left, and
+          it is only ever rendered when the control is actually dead. */}
+      {videos.length >= MAX_MATERIAL_VIDEOS && (
+        <p className="text-xs text-themed-dim">
+          One batch carries at most {MAX_MATERIAL_VIDEOS} videos.
+        </p>
+      )}
 
       {unassigned.length > 0 && videos.length > 0 && (
         <p
@@ -453,6 +612,25 @@ export function BatchOrganiseScreen({
         >
           {blocked}
         </p>
+      )}
+
+      {onNext && (
+        <div className="flex items-center justify-between gap-3">
+          {onBack ? (
+            <Button variant="secondary" onClick={onBack}>
+              Back
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Button
+            onClick={onNext}
+            disabled={blocked !== null}
+            data-batch-organised=""
+          >
+            Continue with {videos.length} video{videos.length === 1 ? "" : "s"}
+          </Button>
+        </div>
       )}
     </div>
   );

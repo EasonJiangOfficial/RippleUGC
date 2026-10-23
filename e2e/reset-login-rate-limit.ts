@@ -29,7 +29,8 @@ import { sharedRedis } from "@/lib/rate-limit";
 import { BRAND_EMAIL, CREATOR_EMAILS } from "./helpers/auth";
 
 export async function resetLoginRateLimit(testUserEmail: string): Promise<void> {
-  const emails = [testUserEmail, BRAND_EMAIL, ...CREATOR_EMAILS];
+  const adminEmail = process.env.TEST_ADMIN_EMAIL?.trim().toLowerCase();
+  const emails = [testUserEmail, BRAND_EMAIL, ...CREATOR_EMAILS, ...(adminEmail ? [adminEmail] : [])];
   try {
     const redis = sharedRedis();
     // `checkRateLimit` prefixes its keys with `rl:` (lib/rate-limit.ts).

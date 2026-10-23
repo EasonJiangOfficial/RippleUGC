@@ -5,6 +5,40 @@ registers commands or calls Discord's REST API for this feature.
 
 ---
 
+## 🔴 "`/remind` and `/note` don't show up when I type them"
+
+**They have never been registered.** Discord only offers a slash command in the
+picker if it has been PUT to the application-commands API, and this repo
+deliberately never does that from the app (a bulk overwrite of a live surface is
+not something a deploy should be able to do). Building the handler did not
+create the command; **one command on your machine does:**
+
+```bash
+DISCORD_GUILD_ID=<your server id> npx dotenv -e .env.local -- \
+  npx tsx scripts/register-discord-commands.ts --execute
+```
+
+Guild-scoped, so it appears **the instant that command returns** — sign out of
+nothing, restart nothing. Full detail and the global form in **step 4** below.
+
+`.env.local` already has `DISCORD_CLIENT_ID` and `DISCORD_BOT_TOKEN`. The only
+value you must supply is `DISCORD_GUILD_ID` — Discord → right-click your server →
+*Copy Server ID* (Developer Mode on).
+
+Run it with **no flags first** (`npx tsx scripts/register-discord-commands.ts`)
+— that is a dry run and prints the exact payload and URL without calling Discord.
+
+**Two things will still be wrong after registration**, and neither of them stops
+the command *appearing* — they make it refuse when used. Fix both before you
+declare this working:
+
+1. **`DISCORD_STAFF_ROLE_IDS` is not set anywhere.** The feature fails closed
+   without it (see below), so every unlinked caller is refused.
+2. **The three migrations in step 6 are written but not applied.** `/note` writes
+   `ProgressLogEntry.visibility`, which does not exist in the database yet.
+
+---
+
 ## What the commands do
 
 ```
@@ -134,24 +168,57 @@ https://www.rippleugc.com/api/webhooks/discord
 This is **already live** for the approve/reject buttons. Slash commands are a
 new interaction *type* on the same URL — there is nothing to change here.
 
-### 4. Register the commands
+### 4. Register the commands ← **this is the step that makes them appear**
+
+`scripts/register-discord-commands.ts` is **dry-run by default**. It cannot send
+anything to Discord without `--execute`, so the flagless invocation — the one you
+type from memory, or an agent runs while exploring — is always safe.
+
+| var | where to get it | in `.env.local`? |
+|---|---|---|
+| `DISCORD_CLIENT_ID` (or `DISCORD_APP_ID`) | Developer Portal → General Information → Application ID | ✅ already there |
+| `DISCORD_BOT_TOKEN` | Developer Portal → Bot → Token | ✅ already there |
+| `DISCORD_GUILD_ID` | right-click your server → *Copy Server ID* | ❌ **you must supply this** |
 
 ```bash
-# do this FIRST — instant, and the blast radius is one server
-DISCORD_APP_ID=... DISCORD_BOT_TOKEN=... DISCORD_GUILD_ID=<your server id> \
-  npx tsx scripts/register-discord-commands.ts
+# 0. SEE what would be sent, and where. No flags = dry run. Calls nothing.
+npx tsx scripts/register-discord-commands.ts
 
-# once it behaves, publish everywhere (takes up to ~1 hour to propagate)
-DISCORD_APP_ID=... DISCORD_BOT_TOKEN=... \
-  npx tsx scripts/register-discord-commands.ts --global --yes
+# 1. DO IT — instant, and the blast radius is one server. Do this one first.
+DISCORD_GUILD_ID=<your server id> npx dotenv -e .env.local -- \
+  npx tsx scripts/register-discord-commands.ts --execute
+
+# 2. Once it behaves, publish everywhere. Up to ~1 hour to propagate.
+npx dotenv -e .env.local -- \
+  npx tsx scripts/register-discord-commands.ts --execute --global --yes
 ```
 
-`--dry-run` prints the exact JSON payload and calls nothing.
+`npx dotenv -e .env.local --` is only there to load the two credentials that are
+already in that file; export them by hand instead if you prefer. The script
+**names every missing variable in one go** rather than failing on the first.
+
+**Guild first, global second, always.** A guild command appears the instant the
+PUT returns, so a mistake is visible in seconds instead of an hour, and it is
+confined to one server. `--global` additionally requires `--yes` because it
+replaces the command set for *every* server the bot is in.
 
 The `PUT` is a **bulk overwrite**: it replaces the whole command set for that
 scope. `lib/discord/commands/definitions.ts` is therefore always the complete
 surface, and a test asserts every registered command is one the dispatcher
 actually answers.
+
+**If it still does not appear after a successful `--execute`,** the cause is one
+of exactly three things, in likelihood order:
+
+1. **The bot was invited without the `applications.commands` scope.** The `bot`
+   scope alone lets it post messages but grants it no command surface in that
+   server. Re-invite with **both** `bot` and `applications.commands` — same bot,
+   nobody gets kicked, no data is lost.
+2. **Wrong application id.** The token and the id must belong to the *same*
+   application, or you register commands onto an app that is not in your server.
+   `DISCORD_CLIENT_ID` here must be the Application ID, not the bot's user id.
+3. **Wrong guild id** — you registered to a server you are not looking at.
+   Registration succeeds; the commands are simply somewhere else.
 
 ### 5. Map channels to creators (optional, but it is the good bit)
 

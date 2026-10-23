@@ -93,14 +93,16 @@ export function CreatorPayoutPrompt() {
   const started = state.detailsSubmitted;
 
   return (
-    <div className="mb-5 flex flex-col gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+    // A call to action, not an error: hairline card + a 2px warn edge on the
+    // leading side, rather than an amber-tinted plate. Depth is structural.
+    <div className="surface-card mb-5 flex flex-col gap-3 border-l-2 border-l-[var(--color-warning)] p-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex items-start gap-3">
-        <Landmark className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+        <Landmark className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]" />
         <div>
-          <p className="text-sm font-medium text-themed">
+          <p className="text-body font-medium text-themed">
             {started ? "Finish connecting your bank to get paid" : "Connect your bank to get paid"}
           </p>
-          <p className="mt-0.5 text-xs text-themed-muted">
+          <p className="mt-1 max-w-2xl text-body-sm text-themed-muted">
             {state.country === null
               ? "This UGC deal pays out through Stripe. Pick the country where you live (or where your business is legally registered) — not necessarily your bank's country — then connect. You're paid in USD, and this country can't be changed after setup."
               : "This sponsored UGC deal pays out through Stripe. Continue to receive your earnings."}
@@ -115,7 +117,7 @@ export function CreatorPayoutPrompt() {
             value={selectedCountry}
             onChange={(e) => setSelectedCountry(e.target.value)}
             disabled={connecting}
-            className="glass-input rounded-lg px-3 py-2 text-sm disabled:opacity-60"
+            className="glass-input h-9 px-3 text-body-sm disabled:opacity-60"
           >
             {SUPPORTED_PAYOUT_COUNTRY_OPTIONS.map((o) => (
               <option key={o.code} value={o.code}>
@@ -127,7 +129,10 @@ export function CreatorPayoutPrompt() {
         <button
           onClick={() => void connect()}
           disabled={connecting}
-          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-60"
+          // The hover edge is `--loud-link` (lifted Klein, identical in both
+          // themes) because `--accent-fill` is identical in both themes; it was
+          // a raw `#7C96FF` here until that token existed.
+          className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--accent-fill)] px-4 text-body-sm font-medium text-[var(--accent-fill-label)] transition-colors duration-state ease-state hover:border-[var(--loud-link)] disabled:opacity-60"
         >
           {connecting && <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />}
           {started ? "Continue setup" : "Connect bank"}

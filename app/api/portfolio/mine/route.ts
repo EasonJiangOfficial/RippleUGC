@@ -18,7 +18,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createMagicLink } from "@/lib/portfolio/magic-link";
 import { appUrl } from "@/lib/email/app-url";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const MINE_SELECT = {
   id: true,
@@ -83,7 +83,13 @@ export async function GET() {
       status: p.status,
       liveUrl: isLive ? liveUrl(p) : null,
       isLive,
-      paid: !!p.paidAt,
+      // `paid` is consumed by the dashboard as "kept forever", so it must mean
+      // PERMANENT, not "money changed hands". Deriving it from `paidAt` alone
+      // was correct only while the portfolio cost $50; now that it is included
+      // free on every plan (2026-08-08) a granted portfolio has `paidAt: null`
+      // and would have rendered as a still-expiring trial — i.e. the free
+      // majority would look WORSE off than the handful of legacy payers.
+      paid: p.status === "PAID" || !!p.paidAt,
       trialEndsAt: p.trialEndsAt ? p.trialEndsAt.toISOString() : null,
       regenerationCount: p.regenerationCount,
       regenLimit: p.regenLimit,
@@ -111,4 +117,4 @@ async function postHandler() {
   });
 }
 
-export const POST = withJsonErrorBoundary("portfolio/mine POST", postHandler);
+export const POST = routeHandler("portfolio/mine POST", postHandler);

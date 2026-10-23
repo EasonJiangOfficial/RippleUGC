@@ -36,6 +36,7 @@
  * Constants are intentionally conservative — see top of file.
  */
 import IORedis from "ioredis";
+import { getKeyPrefix } from "@/lib/redis-namespace";
 
 /** Max DB writes per fingerprint per window, GLOBAL across all replicas. */
 export const MAX_WRITES_PER_WINDOW = 1;
@@ -98,6 +99,10 @@ function getThrottleClient(): IORedis {
       // Cap reconnect backoff so we don't queue commands forever during an
       // outage — instead we error out and fail open in shouldRecordAlert.
       enableOfflineQueue: false,
+      // Namespaced per environment (lib/redis-namespace.ts): a laptop must
+      // never read or write PRODUCTION's keys. Production keeps `""` — the key
+      // names it has today — so nothing live is renamed or orphaned.
+      keyPrefix: getKeyPrefix(),
     });
     client.on("error", () => {
       // Genuinely silent — do NOT log every blip. ioredis re-emits this

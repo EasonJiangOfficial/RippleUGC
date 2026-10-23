@@ -57,44 +57,15 @@ import { Spinner } from "@/components/ui/Spinner";
 import { AlertCircle, Clapperboard, CheckCircle2 } from "lucide-react";
 import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
 import { CREATOR_WORKSPACE_HOME } from "@/lib/team/workspace";
+// Pure branch logic lives in a sibling module: a page module may not carry
+// named exports (TS2344). See ./step-view.
+import { resolveEnableStepView, type EnableStepUser } from "./step-view";
 
 /** The fixed, self-referential login callback target for this step. */
-export const ENABLE_CREATOR_PATH = "/enable-creator";
-
-/** Minimal session-user shape this step reads. */
-interface EnableStepUser {
-  role?: string;
-  adminRole?: string;
-  isCreatorEnabled?: boolean;
-}
-
-/**
- * Which panel to show for an AUTHENTICATED session. Pure so the branch logic is
- * unit-testable without React. Order is adversarial: ADMIN and the dedicated VA
- * role are decided BEFORE the enable CTA so neither is ever offered (or flipped
- * into) a creator account by this bridge.
- */
-export type EnableStepView =
-  | "admin"
-  | "va-ineligible"
-  | "already-creator"
-  | "already-enabled"
-  | "enable";
-
-export function resolveEnableStepView(
-  user: EnableStepUser | undefined,
-): EnableStepView {
-  if (user?.adminRole === "ADMIN") return "admin";
-  if (user?.role === "VA") return "va-ineligible";
-  if (user?.role === "CREATOR") return "already-creator";
-  if (user?.role === "BRAND" && user.isCreatorEnabled === true)
-    return "already-enabled";
-  // role === "BRAND" && !isCreatorEnabled — the main bridge case. Any other
-  // unexpected role also lands here and simply attempts the self-scoped enable
-  // (the endpoint is the real authority; a non-brand/creator session it can't
-  // meaningfully enable still only ever touches its OWN row).
-  return "enable";
-}
+// Not exported: an extra named export on a page module fails the generated
+// `.next/dev/types` constraint (TS2344). Nothing outside this file used it.
+// See app/__tests__/page-module-export-surface.test.ts.
+const ENABLE_CREATOR_PATH = "/enable-creator";
 
 export default function EnableCreatorPage() {
   const { data: session, status, update } = useSession();
@@ -159,8 +130,8 @@ export default function EnableCreatorPage() {
   return (
     <AuthShell>
       <div className="mb-5 text-center">
-        <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10">
-          <Clapperboard size={20} className="text-blue-400" />
+        <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-control border border-[color-mix(in_srgb,var(--color-primary)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]">
+          <Clapperboard size={20} className="text-[var(--color-primary)]" />
         </div>
         <h1 className="text-2xl font-bold tracking-tight text-themed">
           {denied
@@ -175,7 +146,7 @@ export default function EnableCreatorPage() {
         {error && !denied && (
           <div
             role="alert"
-            className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-2.5 text-sm text-red-400"
+            className="mb-4 flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] p-2.5 text-sm text-[var(--color-danger)]"
           >
             <AlertCircle size={16} />
             <p>{error}</p>
@@ -186,7 +157,7 @@ export default function EnableCreatorPage() {
           <div className="space-y-4" data-testid="enable-creator-denied">
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 p-2.5 text-sm text-amber-500 dark:text-amber-400"
+              className="flex items-start gap-2 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-2.5 text-sm text-[var(--color-warning)]"
             >
               <AlertCircle size={16} className="mt-0.5 shrink-0" />
               <p>
@@ -196,7 +167,7 @@ export default function EnableCreatorPage() {
             </div>
             <Link
               href="/"
-              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-blue-600 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+              className="glass-button-primary inline-flex h-11 w-full items-center justify-center text-body-sm font-semibold"
             >
               Back to your workspace
             </Link>
@@ -207,7 +178,7 @@ export default function EnableCreatorPage() {
           <div className="space-y-4">
             <p className="text-sm text-themed-muted">
               You&apos;re signed in. Add a creator account to this same login so
-              you can film, post, and join UGC deals — you keep full access to
+              you can film, post, and join UGC deals; you keep full access to
               your existing account, this only adds the creator dashboard.
             </p>
             <Button
@@ -226,12 +197,12 @@ export default function EnableCreatorPage() {
         {view === "already-enabled" && (
           <div className="space-y-4">
             <div className="flex items-center gap-2 text-sm text-themed">
-              <CheckCircle2 size={18} className="text-green-500" />
+              <CheckCircle2 size={18} className="text-[var(--color-success)]" />
               <p>Your creator account is already enabled.</p>
             </div>
             <Link
               href={CREATOR_WORKSPACE_HOME}
-              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-blue-600 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+              className="glass-button-primary inline-flex h-11 w-full items-center justify-center text-body-sm font-semibold"
             >
               Go to creator dashboard
             </Link>
@@ -241,12 +212,12 @@ export default function EnableCreatorPage() {
         {view === "already-creator" && (
           <div className="space-y-4">
             <div className="flex items-center gap-2 text-sm text-themed">
-              <CheckCircle2 size={18} className="text-green-500" />
+              <CheckCircle2 size={18} className="text-[var(--color-success)]" />
               <p>You already have a creator account with this login.</p>
             </div>
             <Link
               href={CREATOR_WORKSPACE_HOME}
-              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-blue-600 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+              className="glass-button-primary inline-flex h-11 w-full items-center justify-center text-body-sm font-semibold"
             >
               Go to your dashboard
             </Link>
@@ -261,7 +232,7 @@ export default function EnableCreatorPage() {
             </p>
             <Link
               href="/admin"
-              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-blue-600 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+              className="glass-button-primary inline-flex h-11 w-full items-center justify-center text-body-sm font-semibold"
             >
               Go to admin console
             </Link>
@@ -276,7 +247,7 @@ export default function EnableCreatorPage() {
             </p>
             <Link
               href="/va"
-              className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-blue-600 text-sm font-semibold text-white transition-colors hover:bg-blue-500"
+              className="glass-button-primary inline-flex h-11 w-full items-center justify-center text-body-sm font-semibold"
             >
               Go to your workspace
             </Link>

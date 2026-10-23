@@ -4,12 +4,14 @@
  * `buildProjection` used to live inside app/api/finances/route.ts, where only
  * the creator's own finances page could reach it. It is here so the finances
  * page and the daily Discord rundown run the SAME function over the SAME
- * inputs: a second copy of this math would eventually disagree with the number
+ * inputs (one exception: the digest reads live deals only, so a deal archived
+ * this month counts on the page and not in the digest): a second copy of this math would eventually disagree with the number
  * the creator reads on their earnings page, and a projection that disagrees
  * with itself is worse than no projection.
  *
  * The formulas themselves stay in lib/finances/projection.ts (maxPosts × base
- * pay, per campaign, prorated to the campaign's existence). This module only
+ * pay, per campaign: a flat 30 days for a MONTH, otherwise the days the
+ * campaign existed inside the window). This module only
  * loads data and applies the single roundCents at the boundary.
  */
 import { Prisma } from "@prisma/client";
@@ -18,8 +20,10 @@ import { toNum, roundCents } from "@/lib/money";
 import { resolveEffectivePayFields } from "@/lib/pay-overrides";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import {
+  maxPostsForMonth,
   maxPostsForPeriod,
   projectedEarnings,
+  spreadMonthTotal,
   projectedPerBucket,
   tileBucketWindows,
   type BucketProjectionLine,
@@ -53,7 +57,7 @@ export interface ProjectionCampaignLine {
   basePayPerPost: number | null;
   /** Campaign.dailyVideos — the documented maxPosts/day source. */
   maxPostsPerDay: number;
-  /** dailyVideos × days the campaign existed within the period. */
+  /** dailyVideos × 30 for a month; else × days the campaign existed in the period. */
   maxPosts: number;
   /** Canonical CURRENT earnings for the window (same number as campaignEarnings). */
   current: number;
@@ -94,6 +98,8 @@ export interface ProjectionCampaignSource {
   /** Replica → master link; `resolveOverride` hops through it before the
    *  brand+name fallback, so every caller must select it. */
   masterCampaignId?: string | null;
+  /** A master is a template, never a deal: a MONTH never projects it. */
+  isMaster?: boolean;
   createdAt: Date;
   dailyVideos: number;
   archivedAt: Date | null;
@@ -128,9 +134,28 @@ export async function buildProjection(opts: {
   const { userId, granularity, projStart, projEnd, currentByCampaign, now } =
     opts;
 
-  // Archived campaigns can't accept posts — projecting them would mislead.
-  // They keep contributing to the CURRENT view exactly as before.
-  const campaigns = opts.campaigns.filter((c) => c.archivedAt === null);
+  // Archived campaigns can't accept posts after their archive instant. A
+  // BOUNDED window (a month, a week, a custom range; past or still open)
+  // counts every deal live in it, up to that instant, so the window never
+  // reads earned > projected for a deal archived inside it: its earnings
+  // count in the CURRENT view, and now its days before archiving count in
+  // the projection too. "all" (lifetime) keeps skipping archived deals. The
+  // Discord digest queries live deals only, so it is unchanged, and in a
+  // month with an archived deal it reads LOWER than /finances. Every bounded
+  // caller changes with this: the campaign page's outlook (month), and the
+  // /finances Projected lens on any bounded period. A MONTH counts such a
+  // deal for the flat 30 days (owner, 2026-10-21); other windows count its
+  // days up to the archive, rounded to whole days (countPeriodDays).
+  const boundedWindow =
+    granularity !== "all" && projStart !== null && projEnd !== null;
+  // A MONTH also drops master templates (#1828), on every month surface, so
+  // /finances This Month, the calendar and the Discord digest share one scope.
+  const campaigns = opts.campaigns.filter(
+    (c) =>
+      !(granularity === "month" && c.isMaster) &&
+      (c.archivedAt === null ||
+        (boundedWindow && c.archivedAt.getTime() > projStart!.getTime())),
+  );
 
   // Per-creator payment overrides — keyed brand-wide exactly like the
   // snapshot path (lib/sync/campaign-pay-snapshot.ts): each brand has ONE
@@ -199,6 +224,8 @@ export async function buildProjection(opts: {
   // by the same loop that computes the headline lines so both use the SAME
   // override-resolved base pay.
   const bucketLines: BucketProjectionLine[] = [];
+  // A MONTH spreads each deal's own flat-30 total (spreadMonthTotal).
+  const monthLines: Parameters<typeof spreadMonthTotal>[1][number][] = [];
   let totalProjected = new Prisma.Decimal(0);
   let totalMaxPosts = 0;
 
@@ -227,10 +254,12 @@ export async function buildProjection(opts: {
       granularity === "all"
         ? { start: utcStartOfDay(c.createdAt), end: utcEndOfDay(now) }
         : { start: projStart!, end: projEnd! };
-    const maxPosts = maxPostsForPeriod({
+    // A MONTH is base pay × daily target × a flat 30 days (projection.ts).
+    const maxPosts = (granularity === "month" ? maxPostsForMonth : maxPostsForPeriod)({
       dailyVideos: c.dailyVideos,
       period,
       campaignCreatedAt: c.createdAt,
+      campaignArchivedAt: c.archivedAt,
     });
     const projectedDec = projectedEarnings(basePay, maxPosts);
 
@@ -241,6 +270,12 @@ export async function buildProjection(opts: {
       dailyVideos: c.dailyVideos,
       basePayPerPost: basePay,
       campaignCreatedAt: c.createdAt,
+      campaignArchivedAt: c.archivedAt,
+    });
+    monthLines.push({
+      projected: projectedDec,
+      campaignCreatedAt: c.createdAt,
+      campaignArchivedAt: c.archivedAt,
     });
     byCampaign.push({
       campaignId: c.id,
@@ -256,16 +291,19 @@ export async function buildProjection(opts: {
   byCampaign.sort((a, b) => b.projected - a.projected);
 
   // The chart's projected series: weekly windows tiling the bounded period,
-  // each carrying the SAME formula prorated to its window. "all" has no
-  // period bound — no buckets, and the client omits the projected line.
+  // each carrying the SAME formula prorated to its window. A MONTH spreads
+  // each deal's flat-30 total over the weeks that deal existed in, so the
+  // bars sum to the headline and never precede a deal's creation. "all"
+  // has no period bound — no buckets, and the client omits the projected line.
   const bucketWindows =
     granularity === "all"
       ? []
       : tileBucketWindows({ start: projStart!, end: projEnd! });
-  const buckets: ProjectionBucket[] = projectedPerBucket(
-    bucketWindows,
-    bucketLines,
-  ).map((dec, i) => ({
+  const bucketValues =
+    granularity === "month"
+      ? spreadMonthTotal(bucketWindows, monthLines)
+      : projectedPerBucket(bucketWindows, bucketLines);
+  const buckets: ProjectionBucket[] = bucketValues.map((dec, i) => ({
     start: bucketWindows[i].start.toISOString(),
     end: bucketWindows[i].end.toISOString(),
     projected: roundCents(toNum(dec)),
@@ -291,6 +329,7 @@ export const PROJECTION_CAMPAIGN_SELECT = {
   name: true,
   brandId: true,
   masterCampaignId: true,
+  isMaster: true,
   createdAt: true,
   dailyVideos: true,
   archivedAt: true,
@@ -319,8 +358,9 @@ export interface CreatorIncomeProjection {
  * `buildProjection` the creator's finances page calls.
  *
  * NOT a forecast. It is the theoretical ceiling the finances page already
- * shows: `dailyVideos × base pay per video`, prorated to the days each
- * campaign existed inside the window. Bonuses and CPM are excluded (they
+ * shows: `dailyVideos × base pay per video × 30` for the month (a flat 30
+ * days, owner 2026-10-21), and over today's own window for the day. Bonuses
+ * and CPM are excluded (they
  * would need a view forecast we do not have). Callers must label it honestly.
  *
  * Returns null when the number is UNDERIVABLE — no creator campaigns at all,
@@ -350,10 +390,13 @@ export async function projectCreatorIncome(
     select: PROJECTION_CAMPAIGN_SELECT,
     orderBy: { name: "asc" },
   });
-  // Same creator scope as the finances page: the org ROOT program row is the
-  // brand's own campaign, not the creator's, and must never be projected.
+  // Same creator scope as the calendar: the org ROOT program row is the
+  // brand's own campaign, and a master is a template (#1828). Neither is a
+  // deal the creator posts to, so neither is projected, month or day.
   const campaigns = rows.filter(
-    (c) => !isOrgRootBrandCampaign({ userId: creatorId, brandId: c.brandId }),
+    (c) =>
+      !c.isMaster &&
+      !isOrgRootBrandCampaign({ userId: creatorId, brandId: c.brandId }),
   );
   if (campaigns.length === 0) return null;
 

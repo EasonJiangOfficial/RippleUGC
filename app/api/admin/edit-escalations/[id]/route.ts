@@ -13,7 +13,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
-import { parseJsonBody, withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { parseJsonBody, routeHandler } from "@/lib/api/json-boundary";
 import {
   ESCALATION_NOTE_MAX,
   ESCALATION_STATUSES,
@@ -24,7 +24,7 @@ import {
 type Ctx = { params: Promise<{ id: string }> };
 
 async function patchHandler(req: NextRequest, ctx: Ctx) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:editors");
   if (error) return error;
 
   const { id } = await ctx.params;
@@ -64,7 +64,7 @@ async function patchHandler(req: NextRequest, ctx: Ctx) {
   return NextResponse.json({ escalation });
 }
 
-export const PATCH = withJsonErrorBoundary(
+export const PATCH = routeHandler(
   "admin/edit-escalations/[id] PATCH",
   patchHandler,
 );

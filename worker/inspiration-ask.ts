@@ -52,7 +52,7 @@
  */
 import { Worker, Job } from "bullmq";
 import { Prisma } from "@prisma/client";
-import cron from "node-cron";
+import { monitoredCron as cron } from "@/lib/worker/monitored-cron";
 import { prisma } from "@/lib/prisma";
 import { withCronLock } from "@/lib/cron-lock";
 import { inspirationAskQueue, type InspirationAskJobData } from "@/lib/queue";
@@ -65,6 +65,18 @@ import {
   type AskModelTier,
   type AskCitation,
 } from "@/lib/inspiration/ask";
+// TYPE ONLY — the runtime shape of a citation is never re-derived here, and a
+// value import would defeat the ask.ts stub the worker's suite installs.
+import type { AskCitationSource } from "@/lib/inspiration/ask";
+// ⚠️ MERGE RESIDUE REMOVED 2026-08-26. This import block used to also pull in
+// `CREATIVE_PHASES` / `CreativePhase` and `normalizeProposalSchedule` /
+// `normalizeProposalPhase` / `AskProposalSchedule` — V2's `startDate` and
+// `phase` tool arms. The merge kept those imports while taking THIS file's
+// body from production, where the tool has neither argument (instants are
+// computed once at mint time; see PROPOSAL_LEAD_HOURS in ask-proposal.ts), so
+// every one of them was unreferenced. They are gone rather than left as a
+// false advertisement that the arms exist. The normalisers themselves still
+// live in lib/inspiration/ask-proposal.ts with their own suite and no caller.
 import {
   createAskProposal,
   createAskRemovalProposal,
@@ -76,12 +88,19 @@ import {
 import {
   listRemovableRows,
   formatPlannerRowsNote,
+  hasStagedFootage,
   type RemovablePlannerRow,
 } from "@/lib/inspiration/ask-planner-rows";
 import {
   formatAskProposalMarker,
   matchAskCampaign,
 } from "@/lib/inspiration/ask-intent";
+import {
+  isDefaultOpenAiBase,
+  openAiBaseUrl,
+  openAiChatModel,
+  openAiHost,
+} from "@/lib/inspiration/openai";
 import {
   resolveUserVideoLinks,
   formatUserVideoBlock,
@@ -90,7 +109,7 @@ import {
   type UserVideoResolution,
   type UserVideoItem,
 } from "@/lib/inspiration/ask-links";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -172,17 +191,52 @@ const LINK_RESOLUTION_BUDGET_MS = 4 * 60 * 1000;
 const LOCK_SLACK_MS = 2 * 60 * 1000;
 
 /**
+ * The most LLM HTTP round trips ONE ask may cost — 2026-08-16, the
+ * `propose_planner_rows` tool loop.
+ *
+ * ⚠️ THIS CONSTANT IS THE F6 BUG CLASS AGAIN, AND IT NEARLY LANDED SILENTLY.
+ * Until this change every budget below was derived from ONE `fetch`. A tool
+ * loop makes it two: the model answers with a function call, we execute it,
+ * and it is called a SECOND time to write the final answer. Each call carries
+ * its own `AbortSignal.timeout`, so the job's hard ceiling doubled while
+ * `lockDuration` did not — which is exactly the shape of the original bug: the
+ * job outlives the lock, BullMQ marks it stalled and REDELIVERS it, and we pay
+ * for the whole conversation twice (a third time at `attempts: 2` —
+ * lib/queue.ts).
+ *
+ * ═══ WHY 2 IS A CEILING AND NOT A HOPE ══════════════════════════════════════
+ * It is enforced STRUCTURALLY, not by a counter that a future edit can forget
+ * to increment: the propose tool is offered on round 1 and NOT on round 2 (see
+ * {@link runAskConversation}), so the model cannot emit a second one. There is
+ * no code path that calls the API a third time. The hosted `web_search` tool
+ * is not a round trip of ours at all — OpenAI resolves it inside a single
+ * response — so granting it on both rounds costs calls, not calls-per-call.
+ */
+const ASK_MAX_LLM_ROUNDS = 2;
+
+/**
  * DERIVED, not a hand-copied literal: lockDuration must exceed the
- * worst-case total job time — the bounded link-resolution phase PLUS the
- * longest LLM timeout (GENERATIVE's web_search budget covers every tier,
- * since the tier is only known after resolution completes) — by at least
- * LOCK_SLACK_MS. Keeping it as a sum of named constants means the
+ * worst-case total job time — the bounded link-resolution phase PLUS EVERY
+ * LLM round the job may spend (GENERATIVE's web_search budget covers every
+ * tier, since the tier is only known after resolution completes) — by at
+ * least LOCK_SLACK_MS. Keeping it as a sum of named constants means the
  * lockDuration/timeout relationship can't silently drift back to equality
  * the way it did before this fix; see the "timeout budgets" test suite for
  * the assertion that guards this invariant going forward.
+ *
+ * 2026-08-16: `* ASK_MAX_LLM_ROUNDS` added with the tool loop. 18 min → 30
+ * min (4 + 2×12 + 2). The per-round timeouts are deliberately NOT reduced to
+ * hold the old total: both were sized against a MEASURED TTFT figure and their
+ * docstrings refuse invented precision, so halving them to protect a number
+ * would be exactly the false precision they warn about. The hard ceiling on
+ * real work is 4 + 24 = 28 min; 30 keeps the same 2-minute proven slack over
+ * it. The cost is throughput and a longer client poll deadline
+ * (lib/inspiration/ask-budgets.ts mirrors this), never a second metered call.
  */
 const INSPIRATION_ASK_LOCK_DURATION_MS =
-  LINK_RESOLUTION_BUDGET_MS + LLM_TIMEOUT_WEB_MS + LOCK_SLACK_MS;
+  LINK_RESOLUTION_BUDGET_MS +
+  ASK_MAX_LLM_ROUNDS * LLM_TIMEOUT_WEB_MS +
+  LOCK_SLACK_MS;
 
 /** Friendly message persisted when the answer cannot be produced. */
 const FAILED_ANSWER =
@@ -218,6 +272,21 @@ const DISABLED_ANSWER =
 type AskContextWithWidenFlag = InspirationAskJobData["context"] & {
   /** True when retrieval fell back to a widened (out-of-scope) corpus sweep. */
   widened?: boolean;
+  /**
+   * PRO/MAX only — may the agent offer `propose_planner_rows`? Set by the
+   * route from `isProTierFeatureEligible` (the SAME boolean that drops pasted
+   * links for a LITE ask), never re-derived here. Undefined on a job enqueued
+   * before this shipped, which is falsy and reads as "no proposals" — the safe
+   * default for a grant that writes planner rows.
+   */
+  canPropose?: boolean;
+  /**
+   * Script/transcript prompt section, PRO/MAX only, built by the route from
+   * `findScripts`. Joins the `contextNote` slot rather than `videoBlocks`
+   * because scripts are NOT citations and must not shift the `[n]` numbering
+   * the answer and the propose tool's `refs` both resolve against.
+   */
+  scriptNote?: string;
 };
 
 /**
@@ -290,8 +359,22 @@ const ASK_ORPHAN_SWEEP_BATCH = 200;
  * index reports luna at $1.00/$6.00. That is 5x OpenAI's own published
  * price. Price this path from OpenAI's pricing page only.)
  */
-const ASK_MODEL = "gpt-5.6-luna";
-const LLM_BASE = "https://api.openai.com/v1";
+const ASK_MODEL_DEFAULT = "gpt-5.6-luna";
+
+/**
+ * The model actually sent. `OPENAI_CHAT_MODEL` overrides the default so a
+ * machine pointed at an OpenAI-compatible gateway (`OPENAI_BASE_URL`) can name
+ * that gateway's own model id. Unset = gpt-5.6-luna, unchanged.
+ *
+ * ⚠️ The Ask uses the RESPONSES API with function tools, which most
+ * OpenAI-compatible gateways do NOT implement for every model they list. A
+ * gateway model that only speaks /chat/completions answers this path with an
+ * HTTP 400 naming the endpoint — the error below prints the host and the model
+ * so that reads as an endpoint mismatch and not a dead credential.
+ */
+function askModel(): string {
+  return openAiChatModel(ASK_MODEL_DEFAULT);
+}
 
 /**
  * Max answer text retained from one LLM response — mirrors the old Claude
@@ -418,15 +501,23 @@ async function callAskLlm(
 
   const timeoutMs = tier === "generative" ? LLM_TIMEOUT_WEB_MS : LLM_TIMEOUT_MS;
   const body: Record<string, unknown> = {
-    model: ASK_MODEL,
+    model: askModel(),
     instructions: systemPrompt,
     input,
     // Owner instruction 2026-07-31 (SUPERSEDING the same day's "on max"):
     // "For Luna maybe don't use max. Use high or something." Applies to every
     // tier, not just generative. Effort bills its reasoning tokens as OUTPUT
-    // tokens (see ASK_MODEL docstring), so stepping down from `max` is a real
-    // cost reduction, not a free quality dial in reverse — and `high` is the
-    // documented default for this model family, not a degraded setting.
+    // tokens (see ASK_MODEL_DEFAULT docstring), so stepping down from `max`
+    // is a real cost reduction, not a free quality dial in reverse.
+    //
+    // 2026-08-10 `cfbb0a65` stepped this to `low` for cost. That is below
+    // what the owner asked for. Thin / irrelevant research answers were the
+    // complaint; `low` is a quality trade, not just a cheaper ceiling.
+    // Raised back to `high` 2026-08-17 so the value matches the instruction
+    // and the docblock above. Measure latency and tokens before stepping
+    // down again — do not leave `low` here while comments claim `high`.
+    //
+    // The latency budgets above stay sized for `max`. They are ceilings.
     reasoning: { effort: "high" },
   };
   // The CALLER decides the grant per round — `web_search` for the generative
@@ -438,7 +529,7 @@ async function callAskLlm(
   const occurredAt = new Date();
   let res: Response;
   try {
-    res = await fetch(`${LLM_BASE}/responses`, {
+    res = await fetch(`${openAiBaseUrl()}/responses`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -453,9 +544,11 @@ async function callAskLlm(
       /aborted|timeout|TimeoutError/i.test(msg) ||
       (err as { name?: string })?.name === "TimeoutError"
     ) {
-      throw new Error(`OpenAI Ask timed out after ${timeoutMs}ms`);
+      throw new Error(
+        `OpenAI Ask timed out after ${timeoutMs}ms at ${openAiHost()}`,
+      );
     }
-    throw new Error(`OpenAI Ask request failed: ${msg}`);
+    throw new Error(`OpenAI Ask request failed at ${openAiHost()}: ${msg}`);
   }
 
   const detail = await res.text().catch(() => "");
@@ -463,8 +556,11 @@ async function callAskLlm(
     if (res.status === 429 || isRateLimited(detail)) {
       throw new Error("OpenAI Ask rate-limited — job will back off and retry");
     }
+    // Name the HOST and the MODEL, never the key. A gateway key rejected by
+    // real OpenAI reads as `invalid_api_key` and sends the next person hunting
+    // a credential that was fine — the endpoint was the answer.
     throw new Error(
-      `OpenAI Ask failed (${res.status}): ${detail.slice(-1000)}`,
+      `OpenAI Ask failed (${res.status}) at ${openAiHost()} [model=${askModel()}]: ${detail.slice(-1000)}`,
     );
   }
 
@@ -489,7 +585,7 @@ async function callAskLlm(
     occurredAt,
     provider: "openai",
     operation: "chat",
-    model: ASK_MODEL,
+    model: askModel(),
     unit: "input_token",
     quantity: promptTokens ?? Math.ceil((systemPrompt.length + promptChars) / 4),
     estimatedQty: promptTokens === undefined,
@@ -501,7 +597,7 @@ async function callAskLlm(
       occurredAt,
       provider: "openai",
       operation: "chat",
-      model: ASK_MODEL,
+      model: askModel(),
       unit: "output_token",
       quantity: completionTokens,
       estimatedQty: false,
@@ -537,7 +633,7 @@ async function callAskLlm(
         occurredAt,
         provider: "openai",
         operation: "chat",
-        model: ASK_MODEL,
+        model: askModel(),
         unit: "web_search_call",
         quantity: webSearchCalls,
         estimatedQty: false,
@@ -551,7 +647,7 @@ async function callAskLlm(
         occurredAt,
         provider: "openai",
         operation: "chat",
-        model: ASK_MODEL,
+        model: askModel(),
         unit: "web_search_call",
         quantity: 1,
         estimatedQty: true,
@@ -1210,7 +1306,7 @@ export async function executeUnplanTool(
   // so detachRefs can take its reference off. removeRefs on that row would
   // hit DELETE /api/posts/[id] and destroy the storage object. Refuse whole.
   const deleteWithFootage = picked.filter(
-    (p) => p.action === "delete" && p.row.videoId != null,
+    (p) => p.action === "delete" && hasStagedFootage(p.row),
   );
   if (deleteWithFootage.length > 0) {
     return {
@@ -1229,13 +1325,29 @@ export async function executeUnplanTool(
   // through /api/posts/[id], which destroys the storage object. Presence in
   // the broadened list is not enough — that list now includes filmed rows so
   // detach still works. Delete requires a fresh videoId of null.
+  //
+  // Re-read the PICKED rows BY ID. Asking for another top-N here was a
+  // different query from the one that produced the list the model saw (that
+  // one carried the named deal's `campaignIds` and a limit), so a legitimately
+  // picked row could be missing from the answer — and the filter below drops
+  // any pick it cannot find. The creator's request then silently did nothing,
+  // or less than it claimed, with no error to explain it.
+  const pickedIds = picked.map((p) => p.row.id);
   const freshById = new Map(
-    (await listRemovableRows(ctx.userId)).map((r) => [r.id, r]),
+    (
+      await listRemovableRows(
+        ctx.userId,
+        pickedIds.length,
+        new Date(),
+        undefined,
+        pickedIds,
+      )
+    ).map((r) => [r.id, r]),
   );
   const survivors = picked.flatMap((p) => {
     const fresh = freshById.get(p.row.id);
     if (!fresh) return [];
-    if (p.action === "delete" && fresh.videoId != null) return [];
+    if (p.action === "delete" && hasStagedFootage(fresh)) return [];
     if (p.action === "detach" && fresh.referenceVideoId == null) return [];
     return [{ row: fresh, action: p.action }];
   });
@@ -1306,8 +1418,15 @@ async function runAskConversation(
   /** Null when this ask may not propose — see `canPropose` on the job. */
   propose: ProposeToolContext | null,
 ): Promise<{ answer: string; proposalId: string | null }> {
+  // `web_search` is a HOSTED OpenAI tool, not part of the OpenAI-compatible
+  // wire format an `OPENAI_BASE_URL` gateway implements. Granting it to a
+  // gateway is an HTTP 400 on the WHOLE request, so the generative tier would
+  // not answer at all — worse than answering from the corpus alone. Withheld
+  // only when a gateway is configured; the real OpenAI path is untouched.
   const webSearch: Array<Record<string, unknown>> =
-    tier === "generative" ? [{ type: "web_search" }] : [];
+    tier === "generative" && isDefaultOpenAiBase()
+      ? [{ type: "web_search" }]
+      : [];
   // Each write-shaped tool is granted only when it has something to act ON.
   // Handing the model a tool whose every call would be refused buys nothing but
   // a wasted round trip — the rule `canPropose` already followed for the add
@@ -1574,7 +1693,7 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
       ...(linkOnly ? { hasCorpusContext: true } : {}),
     });
     console.log(
-      `[inspiration-ask] query ${askQueryId} routed to ${modelTier} tier (${ASK_MODEL})`,
+      `[inspiration-ask] query ${askQueryId} routed to ${modelTier} tier (${askModel()})`,
     );
 
     const systemPrompt = buildAskSystemPrompt(modelTier);
@@ -1595,9 +1714,9 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     //    retrieval to scope.
     /**
      * ⛳ THE CREATOR'S OWN REMOVABLE PLANNER ROWS, fetched only when this ask is
-     * allowed to act. `canPropose` is set by `POST /api/inspiration/ask` behind
-     * `requireMaxUser()` (see the note below), so a question that may not act
-     * never runs this query at all.
+     * allowed to act. `canPropose` is set by `POST /api/inspiration/ask` from
+     * `isProTierFeatureEligible` (see the note below), so a question that may
+     * not act never runs this query at all.
      *
      * Threaded through `contextNote` rather than a new `buildAskUserPrompt`
      * parameter: the note slot already exists, already renders as its own
@@ -1663,14 +1782,21 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     /**
      * ⛳ MAY THIS ASK OFFER THE PROPOSE TOOL?
      *
-     * `canPropose` is set by `POST /api/inspiration/ask`, which is behind
-     * `requireMaxUser()`. So the gate here is the SERVER'S OWN research gate,
-     * re-used rather than re-decided: a non-MAX creator's question never
-     * reaches this queue at all, and a job enqueued by an older deploy carries
-     * no flag, reads falsy, and gets no tool. That is the same `isMax`
-     * predicate `rippleAgentAccess` mirrors on the client — deliberately NOT
-     * widened here (there is no PRO/LITE tiering on main, and
-     * `lib/plan-entitlement.ts` does not exist).
+     * `canPropose` is set by `POST /api/inspiration/ask` from
+     * `isProTierFeatureEligible` — the SAME boolean that drops pasted links
+     * for a LITE ask. So the gate here is the SERVER'S OWN entitlement
+     * decision, RE-USED rather than re-decided, and a job enqueued by an older
+     * deploy carries no flag, reads falsy, and gets no tool.
+     *
+     * ⚠️ THAT RE-USE IS THE RULING, not an oversight. The payload is written
+     * by our own route, never by the caller, so there is nothing here for a
+     * creator to forge; the only gap it leaves is a plan that CHANGES between
+     * the accepted request and the worker running it (attempts 2, 15 s
+     * backoff, plus queue depth). An ask admitted while entitled is finished
+     * with the capability it was admitted with — the same way every other
+     * accepted-then-queued job in this worker behaves. Re-deriving the plan
+     * here would silently downgrade an in-flight answer instead, which is a
+     * product call and not this file's to make.
      *
      * Unplan is always offered on a canPropose ask. Add still needs a video
      * to attach (citations or pasted links). That split is applied inside
@@ -1707,7 +1833,6 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     if (linkNote) {
       answer = `${answer}\n\n${linkNote}`;
     }
-
     // ⚠️ THE MARKER GOES LAST, AFTER the failed-link note, and it has to:
     // `extractAskProposalMarker` anchors to the END of the answer, so anything
     // appended after it would hide the confirm card.
@@ -1740,6 +1865,7 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 1, // serial — one Ask at a time keeps quota pressure low
     // F6 fix (cost-control): was a bare `5 * 60 * 1000` — bit-for-bit equal
     // to LLM_TIMEOUT_WEB_MS, i.e. zero slack for the link-resolution phase
@@ -1886,8 +2012,12 @@ cron.schedule(ASK_ORPHAN_SWEEP_CRON, () => {
   ).catch((e) =>
     console.error("[inspiration-ask] orphan sweep error:", e),
   );
-});
+}, { name: "inspiration-ask-orphan-sweep" });
 
+// Say WHERE the LLM lives, once, at boot. `OPENAI_BASE_URL` is the difference
+// between "the key is dead" and "we are talking to a gateway" when the first
+// job fails — host only, never the key.
+console.log(`[inspiration-ask] LLM at ${openAiHost()} [model=${askModel()}]`);
 console.log("[inspiration-ask] Ready — listening for inspiration-ask jobs");
 
 // Timeout/lock constants are exported for the test suite's "timeout
@@ -1902,7 +2032,10 @@ export {
   LLM_TIMEOUT_WEB_MS,
   LINK_RESOLUTION_BUDGET_MS,
   LOCK_SLACK_MS,
+  ASK_MAX_LLM_ROUNDS,
   INSPIRATION_ASK_LOCK_DURATION_MS,
+  PROPOSE_PLANNER_ROWS_TOOL,
+  PROPOSE_TOOL_NAME,
   ASK_ORPHAN_AFTER_MS,
   ASK_ORPHAN_BACKOFF_MARGIN_MS,
   ASK_ORPHAN_SWEEP_CRON,

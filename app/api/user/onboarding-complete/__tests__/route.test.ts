@@ -16,6 +16,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 const mockRequireSession = vi.hoisted(() => vi.fn());
+const mockEditorHome = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/creator/onboarding-access", () => ({ editorOnlyOnboardingHome: () => mockEditorHome() }));
 vi.mock("@/lib/session", () => ({
   requireSession: (...args: unknown[]) => mockRequireSession(...args),
 }));
@@ -44,6 +46,7 @@ const USER_ID = "user-1";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockEditorHome.mockResolvedValue(null);
   mockRequireSession.mockResolvedValue({
     session: { user: { id: USER_ID } },
     userId: USER_ID,
@@ -53,6 +56,12 @@ beforeEach(() => {
 });
 
 describe("PATCH /api/user/onboarding-complete", () => {
+  it.each(["EDITOR", "HEAD_EDITOR"])("refuses a current %s seat despite stale creator claims", async role => {
+    mockEditorHome.mockResolvedValue("/editor");
+    const res = await PATCH(patchRequest());
+    expect(res.status).toBe(403);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
   it("returns 401 without a session and never writes", async () => {
     mockRequireSession.mockResolvedValue({
       session: null,

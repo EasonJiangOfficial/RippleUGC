@@ -30,7 +30,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   return NextResponse.json(
     { url: getPublicUrl(video.thumbnailPath), hasThumbnail: true },
-    { headers: { "Cache-Control": "public, max-age=86400" } },
+    // SIBLING OF /api/videos/serve, found by sweeping for the same shape:
+    // session-gated + owner-scoped (`findFirst` on `userId`), then cacheable.
+    // `private` so no shared cache can replay one owner's thumbnail URL to the
+    // next requester of the same `/api/videos/<id>/thumb`.
+    { headers: { "Cache-Control": "private, max-age=86400" } },
   );
 }
 

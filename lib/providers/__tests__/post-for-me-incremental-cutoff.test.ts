@@ -34,6 +34,12 @@ vi.mock("axios", async () => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
     postViewSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
@@ -150,7 +156,9 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
     mockPlatformPostUpsert.mockResolvedValue({});
     const { postForMeProvider } = await import("../post-for-me");
 
-    const result = await postForMeProvider.syncPosts(makeAccount());
+    const result = await postForMeProvider.syncPosts(makeAccount(), {
+      includeFeedCoverage: true,
+    });
 
     // 3 upserted (known-old filtered out), 1 HTTP call (no more pages).
     expect(result.synced).toBe(3);
@@ -161,6 +169,12 @@ describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
         (c[0] as { create: { platformPostId: string } }).create.platformPostId,
     );
     expect(upsertedIds).toEqual(["recent1", "recent2", "gap-old"]);
+    expect(result.feedCoverage).toEqual({
+      complete: true,
+      observedAt: expect.any(String),
+      platformPostIds: ["recent1", "recent2", "known-old", "gap-old"],
+      refreshedPlatformPostIds: ["recent1", "recent2", "gap-old"],
+    });
   });
 
   it("keeps draining pages even after a known + old hit so unordered feeds can't lose new uploads (codex P1-1)", async () => {

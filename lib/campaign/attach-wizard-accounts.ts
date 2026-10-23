@@ -10,20 +10,34 @@
  * share — {@link decideCampaignAttach} — so the three writers can never
  * diverge on when an account may (or may not) move onto a campaign.
  *
+ * TWO PASSES, in priority order (owner report 2026-08: step 5 listed every
+ * account the creator owns, sent PLATFORMS only, and let the server guess which
+ * one to bind — "it loaded accounts from other campaigns for some reason"):
+ *   1. `accountIds` — the accounts the joiner EXPLICITLY ticked. Their choice
+ *      is final for that platform's slot.
+ *   2. `platforms`  — the original marker / newest-orphan heuristic, for any
+ *      platform pass 1 did not settle (e.g. a same-tab OAuth return whose new
+ *      account id the client never observed).
+ *
  * INVARIANTS (owner contract):
  *   - SERVER-VERIFIED OWNERSHIP: only ever touches (a) a campaign owned by the
  *     session creator and (b) ConnectedAccount rows whose `userId` is that same
- *     creator. A client-supplied account id is NEVER trusted — callers pass
- *     PLATFORMS only, and the account is re-derived server-side from
- *     (creatorId, platform). Another user's account can never be attached.
+ *     creator. A client-supplied account id is a REQUEST, never a grant: every
+ *     id is re-fetched under a `userId: creatorId` fence, so a tampered id can
+ *     at worst name one of the CALLER'S OWN accounts. Platforms (the fallback
+ *     hint) are re-derived server-side from (creatorId, platform). Another
+ *     user's account can never be attached by either path.
  *   - NEVER MUTATES THE MASTER: refuses outright if the target campaign is a
  *     master row (a replica never is; this is a defensive backstop). It writes
  *     ONLY ConnectedAccount.campaignId — never any Campaign row.
  *   - NEVER STEALS AN IN-USE ACCOUNT: an account actively bound to a DIFFERENT
  *     campaign is reported via `boundElsewhere` (surfaced on the campaign page
  *     after finish) and left exactly where it is — the join still succeeds.
- *   - ONE ACCOUNT PER PLATFORM PER CAMPAIGN: if the replica already has an
- *     active account on a platform, that platform is a no-op.
+ *   - ONE ACCOUNT PER PLATFORM PER CAMPAIGN, PER RAIL: if the replica already
+ *     has an active API-RAIL account on a platform, that platform is a no-op.
+ *     A boosted deal's partner handle sits on the OTHER rail and never blocks
+ *     the creator's own account for the same platform (owner 2026-08-29 — see
+ *     API_RAIL below).
  */
 import type { Platform, PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -32,6 +46,26 @@ import {
   type BoundElsewhereOutcome,
 } from "@/lib/providers/pfm-reconcile";
 import { getPfmLinkedAccount } from "@/lib/oauth-pfm-pending-attach";
+import { sameRailWhere } from "@/lib/connected-account/rails";
+
+/**
+ * THE WIZARD ONLY EVER TOUCHES THE API RAIL (2026-08-29).
+ *
+ * Every account this helper can legitimately adopt was connected through OAuth
+ * moments earlier, so it carries a real token. The token-less `provider:
+ * "PARTNER"` handles an admin binds to a boosted deal are the OTHER set, and
+ * they are neither the wizard's to move nor the wizard's to be blocked BY:
+ *
+ *   - as a CANDIDATE — a partner handle must never be adopted by a creator's
+ *     join. Filtering every candidate lookup to the API rail makes that
+ *     structural rather than a check someone can forget.
+ *   - as an OCCUPANT — the one-account-per-platform slot is now per RAIL (see
+ *     `sameRailWhere`), so a partner Instagram no longer makes the creator's
+ *     own Instagram "already taken" on the same deal. That refusal is exactly
+ *     the blocker the owner hit: *"there would be 2 sets of accounts for a ugc
+ *     deal"*.
+ */
+const API_RAIL = sameRailWhere(true);
 
 /**
  * Resolve the SERVER-VERIFIED just-linked PFM provider-account id for a
@@ -52,6 +86,35 @@ const VALID_PLATFORMS: readonly Platform[] = [
   "YOUTUBE",
   "FACEBOOK",
 ];
+
+/**
+ * Hard cap on how many EXPLICIT account ids one finish may carry. There are
+ * four connectable platforms and at most one account per platform per campaign,
+ * so anything past a small multiple of that is noise or an attempt to widen the
+ * `id: { in: [...] }` lookup. Bounded input, bounded query.
+ */
+const MAX_WIZARD_ACCOUNT_IDS = 12;
+
+/**
+ * Narrow an unknown/loose account-id hint to a bounded list of non-empty
+ * strings (dedup, order preserved). Never trusted as ownership — the caller
+ * re-fetches every id under a `userId` fence.
+ */
+export function normalizeWizardAccountIds(
+  raw: readonly string[] | null | undefined,
+): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const value of raw) {
+    if (typeof value !== "string") continue;
+    const trimmed = value.trim();
+    if (trimmed === "" || trimmed.length > 64) continue;
+    if (out.includes(trimmed)) continue;
+    out.push(trimmed);
+    if (out.length >= MAX_WIZARD_ACCOUNT_IDS) break;
+  }
+  return out;
+}
 
 /** Narrow an unknown/loose platform hint to the supported enum set (dedup). */
 export function normalizeWizardPlatforms(
@@ -87,6 +150,27 @@ export interface AttachWizardInput {
   readonly campaignId: string;
   /** Platforms the joiner connected during the wizard (hint; server re-derives). */
   readonly platforms: readonly Platform[];
+  /**
+   * Accounts the joiner EXPLICITLY ticked on wizard step 5 — "post this
+   * campaign from these accounts of mine".
+   *
+   * WHY THIS EXISTS (owner report 2026-08: "when I got to the connect account
+   * section, it loaded accounts from other campaigns for some reason"). Step 5
+   * lists every account the creator owns, and before this it sent PLATFORMS
+   * only — so the server picked the newest orphan / marker account for that
+   * platform and the creator had no say in WHICH of their four Instagram
+   * accounts the campaign would post from. The card said "Connected" and the
+   * commit attached something else, or nothing.
+   *
+   * An id here is a REQUEST, never a grant: the row is re-fetched under a
+   * `userId: creatorId` fence, so a tampered id can at worst name one of the
+   * CALLER'S OWN accounts, and it still runs the same decideCampaignAttach
+   * safety line — an account live on another campaign is REPORTED, never
+   * stolen. Ids are honoured FIRST; `platforms` remains the fallback for a
+   * platform no id covered (e.g. a same-tab OAuth return whose new account id
+   * the client never observed).
+   */
+  readonly accountIds?: readonly string[];
 }
 
 /** Minimal Prisma surface — injectable so unit tests pass a mock. */
@@ -99,10 +183,15 @@ export async function attachWizardConnectedAccounts(
 ): Promise<AttachWizardResult> {
   const { creatorId, campaignId } = input;
   const platforms = normalizeWizardPlatforms(input.platforms as string[]);
+  const accountIds = normalizeWizardAccountIds(
+    input.accountIds as string[] | undefined,
+  );
   const attached: Array<{ id: string; platform: Platform }> = [];
   const boundElsewhere: BoundElsewhereOutcome[] = [];
 
-  if (platforms.length === 0) return { attached, boundElsewhere };
+  if (platforms.length === 0 && accountIds.length === 0) {
+    return { attached, boundElsewhere };
+  }
 
   // Server-verified ownership: the target campaign must belong to this creator
   // AND must not be a master (never attach into / mutate a master). A replica
@@ -114,29 +203,120 @@ export async function attachWizardConnectedAccounts(
   });
   if (!campaign || campaign.isMaster) return { attached, boundElsewhere };
 
+  // ATOMIC CLAIM helper (mirrors pfm-reconcile's occupied-slot updateMany):
+  // a findFirst→update gap is racy — a concurrent finish/assignment could bind
+  // the row in between, and an UNCONDITIONAL update({ where:{id} }) would
+  // silently STEAL it off that campaign, violating the never-steal invariant.
+  // Assert the EXACT pre-state in the WHERE (this row, this creator, still
+  // orphaned, still active). count===0 means we lost the race → skip, and do
+  // NOT report it attached (no false success on a row some other writer owns).
+  // Shared by BOTH passes below so explicit-id and platform-fallback attaches
+  // can never diverge on the safety rule.
+  const claimOrphan = async (id: string): Promise<boolean> => {
+    const claim = await db.connectedAccount.updateMany({
+      where: {
+        id,
+        userId: creatorId,
+        campaignId: null,
+        disconnectedAt: null,
+        ...API_RAIL,
+      },
+      data: { campaignId },
+    });
+    return claim.count === 1;
+  };
+
+  /** Name the OTHER campaign, scoped to this creator so no foreign tenant's
+   *  campaign name can ever leak. */
+  const reportBoundElsewhere = async (
+    platform: Platform,
+    otherCampaignId: string,
+  ): Promise<void> => {
+    const boundCamp = await db.campaign.findFirst({
+      where: { id: otherCampaignId, userId: creatorId },
+      select: { name: true },
+    });
+    boundElsewhere.push({
+      platform,
+      campaignId: otherCampaignId,
+      campaignName: boundCamp?.name ?? null,
+      reason: "bound_elsewhere",
+    });
+  };
+
+  // ── PASS 1: the accounts the joiner EXPLICITLY ticked on step 5 ──────────
+  // The creator SAID which of their accounts this campaign posts from, so that
+  // choice outranks the platform heuristic. Every id is re-fetched under a
+  // `userId: creatorId` fence (a tampered id can at worst name one of the
+  // caller's OWN accounts) and still runs decideCampaignAttach, so an account
+  // live on another campaign is REPORTED, never stolen. A platform settled here
+  // is skipped by pass 2, so the two passes can't fight over one slot.
+  const settled = new Set<Platform>();
+  if (accountIds.length > 0) {
+    const requested = await db.connectedAccount.findMany({
+      where: {
+        id: { in: accountIds },
+        userId: creatorId,
+        disconnectedAt: null,
+        ...API_RAIL,
+      },
+      select: { id: true, platform: true, campaignId: true, disconnectedAt: true },
+    });
+    // Honour the CLIENT'S order so "first ticked wins" the one-per-platform
+    // slot, instead of whatever order the DB happened to return.
+    const byId = new Map(requested.map((row) => [row.id, row]));
+    for (const id of accountIds) {
+      const row = byId.get(id);
+      if (!row) continue; // unknown / foreign / disconnected → silently ignored
+      // ONE ACCOUNT PER PLATFORM PER CAMPAIGN: a second tick on a platform this
+      // pass already settled is dropped (the UI enforces the same rule).
+      if (settled.has(row.platform)) continue;
+      const occupied = await db.connectedAccount.findFirst({
+        where: {
+          campaignId,
+          platform: row.platform,
+          disconnectedAt: null,
+          ...API_RAIL,
+        },
+        select: { id: true },
+      });
+      if (occupied) {
+        settled.add(row.platform);
+        continue;
+      }
+      const decision = decideCampaignAttach(
+        { campaignId: row.campaignId, disconnectedAt: row.disconnectedAt },
+        campaignId,
+      );
+      if (decision.action === "attach") {
+        if (await claimOrphan(row.id)) {
+          attached.push({ id: row.id, platform: row.platform });
+          settled.add(row.platform);
+        }
+        // A LOST race leaves the platform unsettled on purpose — pass 2 may
+        // still find a legitimate orphan for it.
+      } else if (decision.action === "bound_elsewhere") {
+        await reportBoundElsewhere(row.platform, decision.currentCampaignId);
+        settled.add(row.platform);
+      } else {
+        // "noop" — already on THIS replica; nothing to do, slot is taken.
+        settled.add(row.platform);
+      }
+    }
+  }
+
+  // ── PASS 2: the platform fallback (unchanged) ───────────────────────────
   for (const platform of platforms) {
+    // A platform pass 1 already resolved must not be re-derived here — the
+    // creator's explicit choice is final for that slot.
+    if (settled.has(platform)) continue;
     // One-per-platform-per-campaign: if the replica already has an active
     // account on this platform, there is nothing to adopt.
     const occupied = await db.connectedAccount.findFirst({
-      where: { campaignId, platform, disconnectedAt: null },
+      where: { campaignId, platform, disconnectedAt: null, ...API_RAIL },
       select: { id: true },
     });
     if (occupied) continue;
-
-    // ATOMIC CLAIM helper (mirrors pfm-reconcile's occupied-slot updateMany):
-    // the findFirst→update gap is racy — a concurrent finish/assignment could
-    // bind the row in between, and an UNCONDITIONAL update({ where:{id} }) would
-    // silently STEAL it off that campaign, violating the never-steal invariant.
-    // Assert the EXACT pre-state in the WHERE (this row, this creator, still
-    // orphaned, still active). count===0 means we lost the race → skip, and do
-    // NOT report it attached (no false success on a row some other writer owns).
-    const claimOrphan = async (id: string): Promise<boolean> => {
-      const claim = await db.connectedAccount.updateMany({
-        where: { id, userId: creatorId, campaignId: null, disconnectedAt: null },
-        data: { campaignId },
-      });
-      return claim.count === 1;
-    };
 
     // The NEWEST claimable orphan for THIS platform (same creator, still
     // unbound, still active). Shared by the D1 stale-marker rule and the
@@ -148,6 +328,7 @@ export async function attachWizardConnectedAccounts(
           platform,
           campaignId: null,
           disconnectedAt: null,
+          ...API_RAIL,
         },
         orderBy: { createdAt: "desc" },
         select: { id: true, campaignId: true, disconnectedAt: true },
@@ -181,6 +362,7 @@ export async function attachWizardConnectedAccounts(
           platform,
           disconnectedAt: null,
           providerAccountId: linkedProviderAccountId,
+          ...API_RAIL,
         },
         select: { id: true, campaignId: true, disconnectedAt: true },
       });
@@ -220,18 +402,7 @@ export async function attachWizardConnectedAccounts(
               attached.push({ id: staleOrphan.id, platform });
             }
           } else {
-            // Name the OTHER campaign, scoped to this creator so no foreign
-            // tenant's campaign name can ever leak.
-            const boundCamp = await db.campaign.findFirst({
-              where: { id: decision.currentCampaignId, userId: creatorId },
-              select: { name: true },
-            });
-            boundElsewhere.push({
-              platform,
-              campaignId: decision.currentCampaignId,
-              campaignName: boundCamp?.name ?? null,
-              reason: "bound_elsewhere",
-            });
+            await reportBoundElsewhere(platform, decision.currentCampaignId);
           }
         }
         // decision.action === "noop" (already on this replica — excluded by the
@@ -272,6 +443,7 @@ export async function attachWizardConnectedAccounts(
         platform,
         disconnectedAt: null,
         campaignId: { not: null },
+        ...API_RAIL,
       },
       orderBy: { createdAt: "desc" },
       select: { id: true, campaignId: true, disconnectedAt: true },
@@ -283,18 +455,7 @@ export async function attachWizardConnectedAccounts(
       campaignId,
     );
     if (decision.action === "bound_elsewhere") {
-      // Name the OTHER campaign, scoped to this creator so no foreign tenant's
-      // campaign name can ever leak.
-      const boundCamp = await db.campaign.findFirst({
-        where: { id: decision.currentCampaignId, userId: creatorId },
-        select: { name: true },
-      });
-      boundElsewhere.push({
-        platform,
-        campaignId: decision.currentCampaignId,
-        campaignName: boundCamp?.name ?? null,
-        reason: "bound_elsewhere",
-      });
+      await reportBoundElsewhere(platform, decision.currentCampaignId);
     }
     // decision.action === "noop" (already on this campaign — impossible past
     // the occupied check) or "attach" (unreachable for a bound row) → nothing.

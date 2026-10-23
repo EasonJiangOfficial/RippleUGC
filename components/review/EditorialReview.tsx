@@ -101,14 +101,14 @@ function platformLabel(p: string): string {
  */
 function SectionMark({ n, label }: { n: string; label: string }) {
   return (
-    <div className="mb-4 flex items-baseline gap-3 border-b border-neutral-300 pb-2 dark:border-neutral-700">
+    <div className="mb-4 flex items-baseline gap-3 border-b border-themed pb-2">
       {/* Ripple blue at 11px measures 3.85:1 on the dark ground, which fails
           AA. The ACTION colour stays #0a66ed (white on it is 5.10:1); only
           small blue TEXT lightens on dark. */}
       <span className="font-mono text-[11px] font-medium tabular-nums text-[#0a66ed] dark:text-[#7fb0ff]">
         {n}
       </span>
-      <span className="font-mono text-[11px] uppercase tracking-[0.22em] text-neutral-600 dark:text-neutral-400">
+      <span className="font-mono text-[11px] uppercase tracking-[0.22em] text-themed-muted">
         {label}
       </span>
     </div>
@@ -124,10 +124,10 @@ function SectionMark({ n, label }: { n: string; label: string }) {
 function Stat({ value, label }: { value: string; label: string }) {
   return (
     <div>
-      <div className="font-mono text-xl tabular-nums text-neutral-900 dark:text-neutral-50">
+      <div className="font-mono text-xl tabular-nums text-themed">
         {value}
       </div>
-      <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-neutral-600 dark:text-neutral-400">
+      <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-themed-muted">
         {label}
       </div>
     </div>
@@ -152,7 +152,7 @@ function ReferencePlate({ reference }: { reference: EditorialReference }) {
   return (
     <div>
       <SectionMark n="03" label="Reference" />
-      <p className="mb-4 max-w-prose text-sm leading-relaxed text-neutral-700 dark:text-neutral-300">
+      <p className="mb-4 max-w-prose text-sm leading-relaxed text-themed-muted">
         The creator worked from this public video. It is somebody else&apos;s
         post, shown for context only.
       </p>
@@ -163,17 +163,17 @@ function ReferencePlate({ reference }: { reference: EditorialReference }) {
           <img
             src={reference.thumbnailUrl}
             alt=""
-            className="h-[104px] w-[68px] shrink-0 rounded-sm object-cover ring-1 ring-neutral-300 dark:ring-neutral-700"
+            className="h-[104px] w-[68px] shrink-0 rounded-sm object-cover ring-1 ring-[var(--border-strong)]"
           />
         ) : null}
 
         <div className="min-w-0 flex-1">
           {reference.title ? (
-            <p className="font-display text-lg leading-tight text-neutral-900 dark:text-neutral-50">
+            <p className="font-display text-lg leading-tight text-themed">
               {reference.title}
             </p>
           ) : null}
-          <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.14em] text-neutral-600 dark:text-neutral-400">
+          <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.14em] text-themed-muted">
             {[
               reference.creatorHandle ? `@${reference.creatorHandle}` : null,
               reference.platform ? platformLabel(reference.platform) : null,
@@ -186,7 +186,7 @@ function ReferencePlate({ reference }: { reference: EditorialReference }) {
               href={reference.postUrl}
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className="mt-2 inline-block font-mono text-[11px] uppercase tracking-[0.14em] text-[#0a66ed] underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:text-[#7fb0ff]"
+              className="mt-2 inline-block font-mono text-micro text-[#0a66ed] underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:text-[#7fb0ff]"
             >
               Open original
             </a>
@@ -195,7 +195,7 @@ function ReferencePlate({ reference }: { reference: EditorialReference }) {
       </div>
 
       {hasStats ? (
-        <div className="mt-5 flex flex-wrap gap-x-10 gap-y-4 border-t border-neutral-300 pt-4 dark:border-neutral-700">
+        <div className="mt-5 flex flex-wrap gap-x-10 gap-y-4 border-t border-themed pt-4">
           {views ? <Stat value={views} label="Views" /> : null}
           {likes ? <Stat value={likes} label="Likes" /> : null}
           {comments ? <Stat value={comments} label="Comments" /> : null}
@@ -230,7 +230,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
 
       <div className="mx-auto w-full max-w-[1220px] px-5 sm:px-8">
         {/* ── Running head ───────────────────────────────────────────── */}
-        <div className="flex items-center justify-between gap-4 border-b border-neutral-400 py-4 dark:border-neutral-700">
+        <div className="flex items-center justify-between gap-4 border-b border-themed-strong py-4">
           <Link
             href="/"
             aria-label="Ripple home"
@@ -255,13 +255,13 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
           </Link>
           <div className="flex items-center gap-5">
             {expiry ? (
-              <span className="hidden font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-600 sm:inline dark:text-neutral-400">
+              <span className="hidden font-mono text-[11px] uppercase tracking-[0.18em] text-themed-muted sm:inline">
                 Link expires {expiry}
               </span>
             ) : null}
             <Link
               href="/register/brand"
-              className="font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-700 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:text-neutral-300"
+              className="font-mono text-micro text-themed-muted underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed]"
             >
               For brands
             </Link>
@@ -278,7 +278,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
             {data.campaignName ?? "This video"}
           </h1>
 
-          <div className="masthead-3 mt-7 border-t border-neutral-400 dark:border-neutral-700" />
+          <div className="masthead-3 mt-7 border-t border-themed-strong" />
         </header>
 
         {/* ── The spread ─────────────────────────────────────────────── */}
@@ -287,7 +287,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
               desktop so it breaks the masthead rule instead of sitting
               politely under it. */}
           <div className="lg:col-span-6 lg:-mt-9">
-            <div className="plate mx-auto w-fit rounded-sm lg:ml-0 lg:mr-auto bg-[#08090b] p-2 shadow-2xl ring-1 ring-neutral-300 dark:ring-neutral-800">
+            <div className="plate mx-auto w-fit rounded-sm lg:ml-0 lg:mr-auto bg-[#08090b] p-2 shadow-2xl ring-1 ring-[var(--border-strong)]">
               {data.videoUrl ? (
                 // eslint-disable-next-line jsx-a11y/media-has-caption
                 <video
@@ -300,10 +300,10 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                 />
               ) : (
                 <div className="flex h-[min(60vh,560px)] w-[min(84vw,320px)] flex-col items-center justify-center px-6 text-center">
-                  <p className="font-display text-2xl text-neutral-100">
+                  <p className="font-display text-2xl text-[var(--loud-text)]">
                     This video will not load
                   </p>
-                  <p className="mt-3 font-mono text-[11px] uppercase leading-relaxed tracking-[0.14em] text-neutral-400">
+                  <p className="mt-3 font-mono text-[11px] uppercase leading-relaxed tracking-[0.14em] text-[var(--loud-muted)]">
                     Do not decide on a video you cannot watch. Ask whoever sent
                     you this link to send it again.
                   </p>
@@ -311,7 +311,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
               )}
             </div>
 
-            <p className="mt-3 text-center font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-600 lg:text-left dark:text-neutral-400">
+            <p className="mt-3 text-center font-mono text-[11px] uppercase tracking-[0.18em] text-themed-muted lg:text-left">
               The cut, exactly as it will publish
             </p>
           </div>
@@ -329,29 +329,29 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                   <img
                     src={data.campaignLogoUrl}
                     alt=""
-                    className="h-8 w-8 rounded-full object-cover ring-1 ring-neutral-300 dark:ring-neutral-700"
+                    className="h-8 w-8 rounded-full object-cover ring-1 ring-[var(--border-strong)]"
                   />
                 ) : null}
-                <p className="text-[15px] text-neutral-800 dark:text-neutral-200">
+                <p className="text-[15px] text-themed">
                   Submitted by{" "}
                   <span className="font-display text-xl italic">
                     {data.creatorName ?? "the creator"}
                   </span>
                 </p>
               </div>
-              <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5 border-t border-neutral-300 pt-4 font-mono text-[11px] uppercase tracking-[0.16em] dark:border-neutral-700">
+              <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5 border-t border-themed pt-4 font-mono text-[11px] uppercase tracking-[0.16em]">
                 {platforms.length > 0 ? (
                   <>
-                    <dt className="text-neutral-600 dark:text-neutral-400">Goes to</dt>
-                    <dd className="text-neutral-900 dark:text-neutral-100">
+                    <dt className="text-themed-muted">Goes to</dt>
+                    <dd className="text-themed">
                       {platforms.join(", ")}
                     </dd>
                   </>
                 ) : null}
                 {when ? (
                   <>
-                    <dt className="text-neutral-600 dark:text-neutral-400">Publishes</dt>
-                    <dd className="text-neutral-900 dark:text-neutral-100">{when}</dd>
+                    <dt className="text-themed-muted">Publishes</dt>
+                    <dd className="text-themed">{when}</dd>
                   </>
                 ) : null}
               </dl>
@@ -361,11 +361,11 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
             <section>
               <SectionMark n="01" label="Caption" />
               {captionText ? (
-                <p className="font-display text-[clamp(1.375rem,2.4vw,1.75rem)] leading-[1.32] text-neutral-900 dark:text-neutral-50">
+                <p className="font-display text-[clamp(1.375rem,2.4vw,1.75rem)] leading-[1.32] text-themed">
                   {captionText}
                 </p>
               ) : (
-                <p className="font-display text-[clamp(1.375rem,2.4vw,1.75rem)] italic leading-[1.32] text-neutral-600 dark:text-neutral-400">
+                <p className="font-display text-[clamp(1.375rem,2.4vw,1.75rem)] italic leading-[1.32] text-themed-muted">
                   This post has no caption. It will publish with the hashtags
                   only.
                 </p>
@@ -383,18 +383,18 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                     {data.hashtags.map((tag) => (
                       <li
                         key={tag}
-                        className="rounded-sm bg-neutral-900/[0.06] px-2 py-1 font-mono text-[13px] text-neutral-800 dark:bg-neutral-100/[0.08] dark:text-neutral-200"
+                        className="rounded-sm bg-[var(--surface-tertiary)] px-2 py-1 font-mono text-[13px] text-themed"
                       >
                         {tag}
                       </li>
                     ))}
                   </ul>
-                  <p className="mt-3 text-[13px] leading-relaxed text-neutral-700 dark:text-neutral-300">
+                  <p className="mt-3 text-[13px] leading-relaxed text-themed-muted">
                     These publish underneath the caption, in this order.
                   </p>
                 </>
               ) : (
-                <p className="text-[15px] italic text-neutral-700 dark:text-neutral-300">
+                <p className="text-[15px] italic text-themed-muted">
                   No hashtags are attached to this post.
                 </p>
               )}
@@ -408,7 +408,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
             {data.submittedFeedback ? (
               <section>
                 <SectionMark n="04" label="Your note" />
-                <p className="font-display text-lg italic leading-snug text-neutral-800 dark:text-neutral-200">
+                <p className="font-display text-lg italic leading-snug text-themed">
                   {data.submittedFeedback}
                 </p>
               </section>
@@ -427,7 +427,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                   Your call.
                 </h2>
                 <details className="group mt-2">
-                  <summary className="inline-flex cursor-pointer list-none font-mono text-[11px] uppercase tracking-[0.18em] text-neutral-400 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0a66ed] dark:text-neutral-600">
+                  <summary className="inline-flex cursor-pointer list-none font-mono text-micro text-[#a3a3a3] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0a66ed] dark:text-[#525252]">
                     Add a note for the creator (optional)
                   </summary>
                   <textarea
@@ -437,7 +437,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                     rows={3}
                     placeholder="What would you change, or what worked?"
                     aria-label="Note for the creator, optional"
-                    className="mt-3 w-full max-w-md rounded-sm border border-neutral-700 bg-transparent p-3 text-[15px] text-[#f3f2ef] placeholder:text-neutral-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:border-neutral-400 dark:text-[#0b0c0e] dark:placeholder:text-neutral-500"
+                    className="mt-3 w-full max-w-md rounded-sm border border-[#404040] bg-transparent p-3 text-[15px] text-[#f3f2ef] placeholder:text-[#737373] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:border-[#a3a3a3] dark:text-[#0b0c0e]"
                   />
                 </details>
               </div>
@@ -448,14 +448,14 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
                 <button
                   type="button"
                   onClick={() => setDecided("DENIED")}
-                  className="flex-none rounded-sm border border-neutral-500 px-6 py-3.5 font-mono text-[12px] uppercase tracking-[0.18em] transition-opacity hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] dark:border-neutral-500"
+                  className="flex-none rounded-sm border border-[#737373] px-6 py-3.5 font-mono text-control transition-opacity hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed]"
                 >
                   Deny
                 </button>
                 <button
                   type="button"
                   onClick={() => setDecided("APPROVED")}
-                  className="flex-1 rounded-sm bg-[#0a66ed] px-7 py-3.5 font-mono text-[12px] uppercase tracking-[0.18em] text-white transition-transform hover:scale-[1.015] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] lg:flex-none"
+                  className="flex-1 rounded-sm bg-[#0a66ed] px-7 py-3.5 font-mono text-control text-[var(--color-primary-foreground)] transition-transform hover:scale-[1.015] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a66ed] lg:flex-none"
                 >
                   Approve for publishing
                 </button>
@@ -466,7 +466,7 @@ export function EditorialReview({ data }: { data: EditorialReviewData }) {
               <h2 className="shrink-0 font-display text-[clamp(1.75rem,4.5vw,2.75rem)] leading-[0.95] tracking-[-0.02em]">
                 Nothing to judge.
               </h2>
-              <p className="max-w-prose text-[15px] leading-relaxed text-neutral-300 dark:text-neutral-700">
+              <p className="max-w-prose text-[15px] leading-relaxed text-[#d4d4d4] dark:text-[#404040]">
                 The video did not load, so there is no decision to make yet. Ask
                 whoever sent you this link to send it again.
               </p>
@@ -531,7 +531,7 @@ function OutcomeSlab({
       <h2 className="shrink-0 font-display text-[clamp(1.75rem,4.5vw,2.75rem)] leading-[0.95] tracking-[-0.02em]">
         {copy.title}
       </h2>
-      <p className="max-w-prose text-[15px] leading-relaxed text-neutral-300 dark:text-neutral-700">
+      <p className="max-w-prose text-[15px] leading-relaxed text-[#d4d4d4] dark:text-[#404040]">
         {copy.body}
       </p>
     </div>

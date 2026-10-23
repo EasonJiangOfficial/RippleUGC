@@ -89,9 +89,13 @@ import {
   MAX_OVERDUE_MS,
   hasActiveProductionMarker,
 } from "@/lib/posts/recover-scheduled";
+import { hasEditingWorkMarker } from "@/lib/posts/active-production-marker";
 import { buildDriveTargetSeeds } from "@/lib/drive/target-seeds";
+import { lockDriveImportSettingsInTx } from "@/lib/swello/drive-settings";
+import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
 
 /** Don't touch shells younger than this — avoids racing an in-flight import. */
 export const TARGETLESS_GRACE_MS = 5 * 60 * 1000;
@@ -120,7 +124,15 @@ const REVALIDATE_SELECT = {
   script: true,
   referenceVideoId: true,
   creativePhase: true,
-  _count: { select: { targets: true } },
+  editorState: true,
+  editedVideoId: true,
+  editedByUserId: true,
+  editStartedAt: true,
+  editClaimDueAt: true,
+  editDeliveryDueAt: true,
+  batchEditRequestId: true,
+  editTask: { select: { id: true } },
+  _count: { select: { targets: true, editAssets: true, editDeliveries: true, revisionEvents: true, editBreaks: true, plannedEditRequests: true } },
 } satisfies Prisma.ScheduledPostSelect;
 
 export interface RecoverTargetlessResult {
@@ -187,6 +199,7 @@ const ORPHAN_SELECT = {
   id: true,
   userId: true,
   campaignId: true,
+  premiumRail: true,
   status: true,
   scheduledAt: true,
   publishJobId: true,
@@ -196,6 +209,15 @@ const ORPHAN_SELECT = {
   script: true,
   referenceVideoId: true,
   creativePhase: true,
+  editorState: true,
+  editedVideoId: true,
+  editedByUserId: true,
+  editStartedAt: true,
+  editClaimDueAt: true,
+  editDeliveryDueAt: true,
+  batchEditRequestId: true,
+  editTask: { select: { id: true } },
+  _count: { select: { editAssets: true, editDeliveries: true, revisionEvents: true, editBreaks: true, plannedEditRequests: true } },
   video: {
     select: { id: true, storagePath: true, filename: true, driveFileId: true },
   },
@@ -215,6 +237,14 @@ export async function recoverDriveTargetlessShells(
       targets: { none: {} },
       createdAt: { lte: createdBefore },
       video: { driveFileId: { not: null } },
+      // ⛔ Ripple V2 (spec Q4). This sweep REBUILDS targets and can dispatch the
+      // row onward, so a handed-off PRO/MAX post reaching it would be given a
+      // destination account and published by Ripple after staff had already been
+      // asked to publish it by hand — a double post. `publishHandoff: null` is
+      // the state of every row today and of every LITE/FREE/ADMIN row, so this
+      // is a no-op for everyone else. Written down once in
+      // lib/scheduling/destination.ts.
+      ...NOT_HANDED_OFF_WHERE,
     },
     orderBy: { createdAt: "asc" },
     take: SWEEP_BATCH,
@@ -307,6 +337,19 @@ export async function recoverDriveTargetlessShells(
       continue;
     }
 
+    // A current folder opt-in is not evidence of this old shell's consent.
+    // Do not reconstruct unknown intent or delete its imported content.
+    if (hasExplicitSwelloIntent(folder)) {
+      await recordAlert({
+        severity: "WARN", source: ALERT_SOURCES.CRON_DRIVE_TARGETLESS_RECOVERY,
+        code: ALERT_CODES.DRIVE_TARGETLESS_IDENTITY_UNKNOWN,
+        message: "Target-less Drive post has no recorded Swello consent. Current folder defaults cannot establish its original intent; manual review required.",
+        entityType: "scheduledPost", entityId: post.id,
+      });
+      result.skippedIdentityUnknown += 1;
+      result.skippedIdentityUnknownIds.push(post.id);
+      continue;
+    }
     const accountIds = folder.postToAccountIds;
     const accounts =
       accountIds.length === 0
@@ -320,18 +363,49 @@ export async function recoverDriveTargetlessShells(
             select: { id: true, platform: true, username: true },
           });
 
+    if (post.premiumRail && accounts.some((account) => account.platform === "FACEBOOK")) {
+      await recordAlert({
+        severity: "WARN", source: ALERT_SOURCES.CRON_DRIVE_TARGETLESS_RECOVERY,
+        code: ALERT_CODES.DRIVE_TARGETLESS_IDENTITY_UNKNOWN,
+        message: "Boosted Facebook selection requires manual repair: use the Instagram cross-post setting. The saved selection and imported content were preserved.",
+        entityType: "scheduledPost", entityId: post.id,
+      });
+      result.skippedIdentityUnknown += 1;
+      result.skippedIdentityUnknownIds.push(post.id);
+      continue;
+    }
     const status =
       post.status === "PENDING_APPROVAL" ? "PENDING_APPROVAL" : "SCHEDULED";
     const youtubeTitle = (post.description || post.video.filename || "video")
       .replace(/\.[^/.]+$/, "")
       .slice(0, 100);
+    // Boosted YouTube seeds stamp swelloUseAccountDefaults: true from the
+    // folder's CURRENT settings. Same rule as above: that is not evidence of
+    // this old shell's consent, so recovery never creates it.
+    const skippedBoostedYouTube = post.premiumRail === true && accounts.some((account) => account.platform === "YOUTUBE");
+    if (skippedBoostedYouTube) {
+      console.warn(`[drive-targetless-recovery] post ${post.id}: skipping boosted YouTube; the current folder settings are not this shell's consent.`);
+    }
     const seeds = buildDriveTargetSeeds(
-      folder,
-      accounts,
+      { ...folder, premiumRail: post.premiumRail },
+      skippedBoostedYouTube ? accounts.filter((account) => account.platform !== "YOUTUBE") : accounts,
       status,
       youtubeTitle,
       `[drive-targetless-recovery] post=${post.id}`,
     );
+
+    if (seeds.length === 0 && skippedBoostedYouTube) {
+      // Preserve the imported content: unknown consent is manual review, not deletion.
+      await recordAlert({
+        severity: "WARN", source: ALERT_SOURCES.CRON_DRIVE_TARGETLESS_RECOVERY,
+        code: ALERT_CODES.DRIVE_TARGETLESS_IDENTITY_UNKNOWN,
+        message: "Target-less boosted Drive post targets YouTube only. Current folder settings cannot establish its Swello consent; manual review required.",
+        entityType: "scheduledPost", entityId: post.id,
+      });
+      result.skippedIdentityUnknown += 1;
+      result.skippedIdentityUnknownIds.push(post.id);
+      continue;
+    }
 
     if (seeds.length === 0) {
       console.warn(
@@ -347,9 +421,15 @@ export async function recoverDriveTargetlessShells(
     // explicit maxWait/timeout so this never relies on Prisma's 2s default
     // maxWait under pool pressure (P2028).
     const inserted = await prisma.$transaction(async (tx) => {
+      await lockDriveImportSettingsInTx(tx, folder);
+      await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${post.id} FOR UPDATE`;
       const still = await tx.scheduledPost.findFirst({
         where: {
           id: post.id,
+          userId: post.userId,
+          campaignId: post.campaignId,
+          publishTransport: null,
+          publishJobId: null,
           status: post.status,
           targets: { none: {} },
         },
@@ -552,7 +632,7 @@ async function claimAbandonedVideoForDelete(
       // a peer sweep, or the slot-fill path) after our snapshot.
       return { kind: "stale", why: "targets-recovered" };
     }
-    if (hasActiveProductionMarker(fresh)) {
+    if (hasActiveProductionMarker(fresh) || hasEditingWorkMarker(fresh)) {
       return { kind: "stale", why: "production-marker-appeared" };
     }
     if (fresh.publishJobId !== null) {
@@ -621,7 +701,7 @@ async function handleUnrecoverable(
   const siblingCount = await prisma.scheduledPost.count({
     where: { videoId, id: { not: post.id } },
   });
-  const protectedByMarker = hasActiveProductionMarker(post);
+  const protectedByMarker = hasActiveProductionMarker(post) || hasEditingWorkMarker(post);
   const protectedBySharedVideo = siblingCount > 0;
 
   if (protectedByMarker || protectedBySharedVideo) {

@@ -72,6 +72,16 @@ vi.mock("@/lib/brand-inspiration", () => ({
 vi.mock("@/lib/connected-account/claim-guard", () => ({
   findConflictingClaim: vi.fn().mockResolvedValue(null),
 }));
+// The row write moved into one transaction (lib/connected-account/
+// youtube-direct-connect.ts, tested on its own). This file tests redirects, so
+// the write keeps resolving to whatever the test arms on mockUpsert.
+vi.mock("@/lib/connected-account/youtube-direct-connect", () => ({
+  saveYouTubeDirectConnection: async (args: unknown) => ({
+    ok: true,
+    account: await mockUpsert(args),
+    convertedFrom: null,
+  }),
+}));
 vi.mock("@/lib/connected-account/trial-fingerprint", () => ({
   recordFingerprintAndEnforce: vi.fn().mockResolvedValue({ recycled: false }),
 }));

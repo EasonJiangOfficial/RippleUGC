@@ -8,13 +8,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const createMock = vi.hoisted(() => vi.fn());
+const findNotificationMock = vi.hoisted(() => vi.fn());
 const userMock = vi.hoisted(() => vi.fn());
 const enqueueMock = vi.hoisted(() => vi.fn());
 const autoPingMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    notification: { create: createMock },
+    notification: { create: createMock, findUnique: findNotificationMock },
     user: { findUnique: userMock },
   },
 }));
@@ -66,6 +67,7 @@ function allBodies(): string[] {
 beforeEach(() => {
   vi.clearAllMocks();
   createMock.mockResolvedValue({ id: "notif-1" });
+  findNotificationMock.mockResolvedValue(null);
   userMock.mockResolvedValue({ email: "creator@test.com" });
   enqueueMock.mockResolvedValue(undefined);
   autoPingMock.mockResolvedValue(undefined);

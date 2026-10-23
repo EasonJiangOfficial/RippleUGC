@@ -8,7 +8,6 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { FootageWorkflowActions } from "@/components/posts/FootageWorkflowActions";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
@@ -52,90 +51,97 @@ beforeEach(() => {
 
 describe("planner row with an UNACCEPTED editor delivery", () => {
   const delivered = {
-    postId: "p1",
     creativePhase: "FEEDBACK" as const,
-    editorState: "DONE",
-    hasVideo: true,
     videoId: "raw-1",
     editedVideoId: "cut-1",
-    footageApprovedAt: null,
   };
 
   it("does NOT offer Approve video", async () => {
-    render(wrap(<FootageWorkflowActions {...delivered} onUpdated={() => {}} />));
-    await waitFor(() => screen.getByTestId("review-editor-delivery"));
+    render(wrap(<FootageWorkflowActions {...delivered} />));
+    await waitFor(() => screen.getByTestId("row-delivery-hold-note"));
     expect(screen.queryByText("Approve video")).toBeNull();
   });
 
-  it("points at the real acceptance control instead of PATCHing an approval", async () => {
-    const onReviewDelivery = vi.fn();
-    render(
-      wrap(
-        <FootageWorkflowActions
-          {...delivered}
-          onReviewDelivery={onReviewDelivery}
-          onUpdated={() => {}}
-        />,
-      ),
+  /**
+   * Owner, 2026-08-28: *"Review this edit should not be something that pops up
+   * in the post plan a row"*. The row now SAYS the state and offers no action —
+   * so the assertion moved from "the button opens the slide-out" to "there is
+   * no button here at all", and the trap this file exists for (a row control
+   * that PATCHes an approval) is proved by the absence rather than by where the
+   * button pointed.
+   */
+  it("offers NO row action at all, and PATCHes nothing", async () => {
+    const { container } = render(
+      wrap(<FootageWorkflowActions {...delivered} />),
     );
-    await userEvent.click(await screen.findByTestId("review-editor-delivery"));
-    expect(onReviewDelivery).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId("row-delivery-hold-note")).toBeTruthy();
+    expect(container.querySelector("button")).toBeNull();
     const patched = fetchMock.mock.calls.filter(
       ([, init]) => (init as RequestInit | undefined)?.method === "PATCH",
     );
     expect(patched).toHaveLength(0);
   });
 
-  it("still shows the way out once the creator already pressed the old Approve", async () => {
-    render(
-      wrap(
-        <FootageWorkflowActions
-          {...delivered}
-          footageApprovedAt="2026-08-19T00:00:00.000Z"
-          onUpdated={() => {}}
-        />,
-      ),
-    );
-    expect(await screen.findByTestId("review-editor-delivery")).toBeTruthy();
+  /**
+   * This used to pass `footageApprovedAt="2026-08-19..."` to prove an already
+   * approved row was STILL held. The prop is gone entirely as of 2026-09-01 —
+   * the row can no longer read or write an approval stamp — which makes the
+   * property unconditional rather than merely true for one fixture. Keeping
+   * the case because the historical rows it describes still exist in the DB.
+   */
+  it("still says the post is held for a row the creator once approved", async () => {
+    render(wrap(<FootageWorkflowActions {...delivered} />));
+    expect(await screen.findByTestId("row-delivery-hold-note")).toBeTruthy();
+    expect(screen.queryByText("Approve video")).toBeNull();
   });
 });
 
+/**
+ * ⛔ THESE TWO USED TO ASSERT "Approve video" WAS KEPT HERE.
+ *
+ * August's fix hid the button only where it was a TRAP (a row with an
+ * unaccepted cut), and left it on the two rows where the stamp was harmless.
+ * Owner, 2026-09-01: *"i dont get this approve video button what does it
+ * do"*, then *"remove it from the row, you cant even watch the video so how
+ * would you know whether to approve it or not"*. Harmless is not the same as
+ * useful: the row has no player, so the button asked for a verdict on
+ * something invisible, and `footageApprovedAt` gates nothing a creator can
+ * observe. So the assertion flips from "keeps it" to "offers nothing".
+ *
+ * The acceptance decision is unmoved and still reachable: `EditorDeliveryCard`
+ * mounts a real <video> over "Use this video" / "Request changes" / "Keep my
+ * original" on /posts/[id], in the planner slide-out and in the /editing
+ * queue. Only the playerless row lost a control.
+ */
 describe("planner row with NO delivered cut", () => {
-  it("keeps Approve video, which is honest there (nothing to accept, no hold)", async () => {
-    render(
+  it("offers nothing at all now, not even the once-harmless Approve", () => {
+    const { container } = render(
       wrap(
         <FootageWorkflowActions
-          postId="p2"
           creativePhase="FEEDBACK"
-          editorState="DONE"
-          hasVideo
           videoId="raw-1"
           editedVideoId={null}
-          footageApprovedAt={null}
-          onUpdated={() => {}}
         />,
       ),
     );
-    expect(await screen.findByText("Approve video")).toBeTruthy();
-    expect(screen.queryByTestId("review-editor-delivery")).toBeNull();
+    expect(screen.queryByText("Approve video")).toBeNull();
+    expect(container.querySelector("button")).toBeNull();
+    // No cut to accept means no hold to announce either.
+    expect(screen.queryByTestId("row-delivery-hold-note")).toBeNull();
   });
 
-  it("an ACCEPTED cut is not a trap either", async () => {
-    render(
+  it("an ACCEPTED cut renders nothing either", () => {
+    const { container } = render(
       wrap(
         <FootageWorkflowActions
-          postId="p3"
           creativePhase="FEEDBACK"
-          editorState="DONE"
-          hasVideo
           videoId="cut-1"
           editedVideoId="cut-1"
-          footageApprovedAt={null}
-          onUpdated={() => {}}
         />,
       ),
     );
-    expect(await screen.findByText("Approve video")).toBeTruthy();
+    expect(screen.queryByText("Approve video")).toBeNull();
+    expect(container.querySelector("button")).toBeNull();
   });
 });
 

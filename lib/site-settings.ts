@@ -14,6 +14,21 @@ import { prisma } from "@/lib/prisma";
 import { Prisma, type SiteSettings } from "@prisma/client";
 
 /**
+ * The seeded partner-call booking link.
+ *
+ * Kept in lock-step with the schema `@default(...)` on
+ * `SiteSettings.partnerCallBookingUrl` and with the migration's UPDATE; a test
+ * pins all three against each other. This is a DEFAULT, not a constant the
+ * product reads: every consumer goes through `getPartnerCallBookingUrl()`, so
+ * the owner can repoint it from the admin panel without a deploy.
+ *
+ * The booking marker remains self-attested because Ripple does not consume a
+ * booking webhook — see `User.partnerCallBookedAt`.
+ */
+export const DEFAULT_PARTNER_CALL_BOOKING_URL =
+  "https://calendly.com/swello-ai/onboarding";
+
+/**
  * Live `SiteSettings` is a singleton: `id TEXT PRIMARY KEY DEFAULT 'default'`.
  * `findUnique` is only valid against this unique field. The production
  * Auto View Refresh "Invalid prisma.siteSettings.findUnique() invocation"
@@ -93,6 +108,10 @@ function defaultSiteSettings(): SiteSettings {
     // PayPal payouts platform-wide, which is exactly the regression the owner
     // ruled out when they asked for a kill switch and not a launch gate.
     paypalAllSendsEnabled: true,
+    // Platform kill switch for Discord trending-video drops (U6 owns the
+    // getter; U1 owns this schema default). Mirrors the schema
+    // `@default(false)` — off until an admin opts in (plan §1.2, §7).
+    trendingDropsEnabled: false,
     payoutLaunchAllowlist: [],
     // Platform default for cycle payout maturity (pay stack 3) — CYCLE_ONLY
     // is the byte-identical-to-today behavior; new brand campaigns opt in
@@ -107,8 +126,19 @@ function defaultSiteSettings(): SiteSettings {
     autoRefreshHour: 6,
     refreshOrchestratorHour: null,
     costOverrides: {},
+    // Mirrors the schema `@default("{}")`. EMPTY is the meaningful default, not
+    // a placeholder: no overrides ⇒ the creator onboarding roadmap renders from
+    // its code definition exactly as it did before the column existed. Seeding
+    // today's copy in here would be the freeze this design exists to avoid.
+    creatorRoadmapOverrides: {},
     brandSeatPriceUsd: new Prisma.Decimal(49),
     brandCalendlyUrl: null,
+    // Mirrors the schema `@default(...)`. NOT null, unlike every other
+    // optional string here: an absent partner-call booking URL makes the whole
+    // onboarding gate skip itself (lib/creator/partner-call.ts), so defaulting
+    // it to null would mean an unseeded database silently ships the feature
+    // switched off. Seeded value = the Swello onboarding calendar.
+    partnerCallBookingUrl: DEFAULT_PARTNER_CALL_BOOKING_URL,
     opsAlertEmails: null,
     updatedAt: new Date(),
   };
@@ -313,6 +343,34 @@ export async function getPayPalAllSendsEnabled(opts?: {
 }
 
 /**
+ * Returns the Discord trending-drops PLATFORM kill switch
+ * (`SiteSettings.trendingDropsEnabled`, default OFF). U6 of
+ * tmp/PLAN-discord-trending-drops.md, plan §7.
+ *
+ * ⚠️ DELIBERATELY THE OPPOSITE POSTURE from the Wise/PayPal payout
+ * switches: this FAILS CLOSED (`false`) on an absent SiteSettings row —
+ * `absentRowFailClosedSettings` doesn't need to override it because
+ * `defaultSiteSettings()` already seeds `trendingDropsEnabled: false`, so
+ * "row missing" and "row present but never opted in" read identically.
+ * That is the correct inversion of `getPayPalAllSendsEnabled`'s fail-OPEN
+ * reasoning: skipping one trending-video drop costs nothing, so the safe
+ * direction is closed, not open — same reasoning as
+ * `getWiseAllSendsEnabled`'s fail-closed default, just for a content feed
+ * instead of money.
+ *
+ * ⚠️ KILL-SWITCH FRESHNESS: callers MUST pass `{ fresh: true }` at the
+ * point of send (the first statement of each delivery job), not once per
+ * sweep — an operator flipping this off must stop posting within one
+ * video, not up to 30s later (plan §7).
+ */
+export async function getTrendingDropsEnabled(opts?: {
+  fresh?: boolean;
+}): Promise<boolean> {
+  const settings = await getSiteSettings(opts);
+  return settings.trendingDropsEnabled;
+}
+
+/**
  * Returns the per-brand Wise-launch allowlist (`SiteSettings.payoutLaunchAllowlist`,
  * default EMPTY). This is an OPTIONAL restriction, NOT a required opt-in list (owner
  * decision 2026-07-22): an EMPTY allowlist means ALL brands are allowed on the Wise rails
@@ -329,6 +387,48 @@ export async function getPayoutLaunchAllowlist(opts?: {
 }): Promise<string[]> {
   const settings = await getSiteSettings(opts);
   return settings.payoutLaunchAllowlist;
+}
+
+/**
+ * The CREATOR PARTNER-CALL booking link, or null when it is not usable.
+ *
+ * THE ONE reader of `SiteSettings.partnerCallBookingUrl`. Nothing else in the
+ * tree touches that column, so if the owner ever needs the URL to come from
+ * somewhere else this function is the only thing that changes.
+ *
+ * Null is returned for absent / empty / whitespace-only, and for anything that
+ * does not parse as an http(s) URL. That last check matters: the value is
+ * rendered as an `href` a creator clicks, and a stored `javascript:` string
+ * would be a stored-XSS vector handed straight to the browser. Admin PATCH
+ * validates on write too; this is the read-side belt to that braces, because
+ * the column is also writable by a direct DB edit and by the seed default.
+ *
+ * A null result means the partner-call gate is ABSENT, not blocked — see
+ * lib/creator/partner-call.ts.
+ */
+export async function getPartnerCallBookingUrl(opts?: {
+  fresh?: boolean;
+}): Promise<string | null> {
+  const settings = await getSiteSettings(opts);
+  return normalisePartnerCallBookingUrl(settings.partnerCallBookingUrl);
+}
+
+/**
+ * Pure form of the check above, so the read-side rule is unit-testable without
+ * a database and can be reused by the admin write path.
+ */
+export function normalisePartnerCallBookingUrl(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  return trimmed;
 }
 
 /** Invalidate the in-memory cache (call after PATCH). */

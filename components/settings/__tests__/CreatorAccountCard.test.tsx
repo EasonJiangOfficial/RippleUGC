@@ -67,12 +67,14 @@ describe("CreatorAccountCard · render gate", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("renders the opt-in checkbox for the org owner (role BRAND)", () => {
+  it("renders the opt-in switch for the org owner (role BRAND)", () => {
     stubSession("BRAND", false);
     render(<CreatorAccountCard />);
-    const checkbox = screen.getByRole("checkbox", { name: /enable creator account/i });
-    expect(checkbox).toBeTruthy();
-    expect((checkbox as HTMLInputElement).checked).toBe(false);
+    // The raw checkbox became the canonical ui/Toggle in the V2.1 restyle:
+    // role="switch" + aria-checked, same off-by-default assertion.
+    const toggle = screen.getByRole("switch", { name: /enable creator account/i });
+    expect(toggle).toBeTruthy();
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
   });
 });
 
@@ -80,7 +82,7 @@ describe("CreatorAccountCard · enable (POST)", () => {
   it("POSTs, refreshes the session, and shows the ready copy", async () => {
     stubSession("BRAND", false);
     render(<CreatorAccountCard />);
-    fireEvent.click(screen.getByRole("checkbox", { name: /enable creator account/i }));
+    fireEvent.click(screen.getByRole("switch", { name: /enable creator account/i }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith("/api/user/enable-creator", {
@@ -89,7 +91,7 @@ describe("CreatorAccountCard · enable (POST)", () => {
     );
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
     expect(mockToast.success).toHaveBeenCalledWith(
-      "Creator account enabled — your creator dashboard is ready.",
+      "Creator account enabled. Your creator dashboard is ready.",
     );
     expect(mockToast.error).not.toHaveBeenCalled();
   });
@@ -106,11 +108,11 @@ describe("CreatorAccountCard · enable (POST)", () => {
         }),
     });
     render(<CreatorAccountCard />);
-    fireEvent.click(screen.getByRole("checkbox", { name: /enable creator account/i }));
+    fireEvent.click(screen.getByRole("switch", { name: /enable creator account/i }));
 
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
     expect(mockToast.success).toHaveBeenCalledWith(
-      "Creator account enabled — you're on the MAX plan.",
+      "Creator account enabled. You're on the MAX plan.",
     );
     expect(mockToast.error).not.toHaveBeenCalled();
   });
@@ -121,11 +123,11 @@ describe("CreatorAccountCard · enable (POST)", () => {
       .mockRejectedValueOnce(new Error("transient"))
       .mockResolvedValueOnce(undefined);
     render(<CreatorAccountCard />);
-    fireEvent.click(screen.getByRole("checkbox", { name: /enable creator account/i }));
+    fireEvent.click(screen.getByRole("switch", { name: /enable creator account/i }));
 
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
     expect(mockToast.success).toHaveBeenCalledWith(
-      "Creator account enabled — your creator dashboard is ready.",
+      "Creator account enabled. Your creator dashboard is ready.",
     );
     expect(mockToast.error).not.toHaveBeenCalled();
   });
@@ -134,11 +136,11 @@ describe("CreatorAccountCard · enable (POST)", () => {
     stubSession("BRAND", false);
     mockUpdate.mockRejectedValue(new Error("still down"));
     render(<CreatorAccountCard />);
-    fireEvent.click(screen.getByRole("checkbox", { name: /enable creator account/i }));
+    fireEvent.click(screen.getByRole("switch", { name: /enable creator account/i }));
 
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
     expect(mockToast.success).toHaveBeenCalledWith(
-      "Creator account enabled — access may take a few minutes to activate.",
+      "Creator account enabled. Access may take a few minutes to activate.",
     );
     // The DB write succeeded — the user must NOT see a failure.
     expect(mockToast.error).not.toHaveBeenCalled();
@@ -152,7 +154,7 @@ describe("CreatorAccountCard · enable (POST)", () => {
       json: () => Promise.resolve({ error: "Failed to update creator account status" }),
     });
     render(<CreatorAccountCard />);
-    fireEvent.click(screen.getByRole("checkbox", { name: /enable creator account/i }));
+    fireEvent.click(screen.getByRole("switch", { name: /enable creator account/i }));
 
     await waitFor(() =>
       expect(mockToast.error).toHaveBeenCalledWith(
@@ -168,8 +170,8 @@ describe("CreatorAccountCard · disable (DELETE)", () => {
   it("DELETEs and shows the non-destructive copy", async () => {
     stubSession("BRAND", true);
     render(<CreatorAccountCard />);
-    // Already enabled → the checkbox is checked; clicking it toggles OFF.
-    fireEvent.click(screen.getByRole("checkbox", { name: /enable creator account/i }));
+    // Already enabled → the switch is on; clicking it toggles OFF.
+    fireEvent.click(screen.getByRole("switch", { name: /enable creator account/i }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith("/api/user/enable-creator", {

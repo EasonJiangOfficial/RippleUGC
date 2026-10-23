@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { WISE_PAYMENT_PROVIDER } from "@/lib/payout/wise-batch-queue";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { requireBrandManager } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import {
@@ -17,6 +19,7 @@ import {
   customCycleTooLong,
 } from "@/lib/pay-cycle-dates";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
+import { MATURITY_ACCRUAL_FANOUT_CONCURRENCY } from "@/lib/pay-cycle-maturity";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
 
@@ -185,26 +188,6 @@ interface MaturityAccrual {
   originCycle: { periodStart: Date; periodEnd: Date };
 }
 
-/**
- * Bounded concurrency for the maturity-accrual fan-out below. Each unit runs
- * a full `computeMaturitySettlementDelta` (itself a `computePayCycleEntryValues`
- * — several DB round trips, including a join-heavy `scheduledPost.findMany`).
- * Under rolling settlement (#1031) a settlement stays PENDING/PARTIAL for the
- * WHOLE maturity window instead of terminalizing on the first wave, so this
- * set grows with cycles-per-window rather than staying near-empty — an
- * unbounded `Promise.all` here turns into unbounded DB fan-out on a
- * user-facing GET. Exported only so tests can assert against the real cap
- * instead of a duplicated literal.
- *
- * Sized like the bounded-worker pattern already used elsewhere in the repo
- * (`lib/inspiration/ask-links.ts`'s `LINK_RESOLVE_CONCURRENCY`,
- * `lib/inspiration/thumbnail-mirror.ts`'s `mirrorThumbnails` default) rather
- * than a new dependency: small enough to bound worst-case load, large enough
- * that the common (near-empty, today: zero in production) case stays fully
- * parallel and no slower than before.
- */
-export const MATURITY_ACCRUAL_FANOUT_CONCURRENCY = 4;
-
 // Reject strings that don't parse to a real date — an Invalid Date sneaking
 // past zod used to surface as a Prisma 500 instead of a clean 400.
 const dateString = z
@@ -314,6 +297,8 @@ export async function GET(req: NextRequest) {
           payCycleId: true,
           creatorId: true,
           status: true,
+          wiseEligibleAtClose: true,
+          provider: true,
           // The provider transaction's funding marker. A Wise row left SENT with
           // its funding NEVER confirmed (emergency stop between create and fund,
           // or an AMBIGUOUS fund outcome) must not read as "Paid" and must stay in
@@ -325,6 +310,17 @@ export async function GET(req: NextRequest) {
   // Map `${payCycleId}:${creatorId}` → status. A (payCycleId, creatorId) pair
   // is unique among non-null-payCycle rows (partial unique index), so the last
   // write here is deterministic.
+  // Projection only: the retry POST still rechecks owner, tenant, route and rows.
+  const dispatches = cycleIds.length === 0 ? [] : await prisma.payoutDispatch.findMany({
+    where: { payCycleId: { in: cycleIds } },
+    select: { payCycleId: true, state: true },
+  });
+  const pendingDispatchCycles = new Set(dispatches.filter((d) => d.state !== "DONE").map((d) => d.payCycleId));
+  const retryableWiseCycles = new Set(payments.filter((p) =>
+    p.provider === WISE_PAYMENT_PROVIDER && p.wiseEligibleAtClose === true && (p.status === "PENDING" || p.status === "APPROVED")
+  ).map((p) => p.payCycleId));
+  const ownerCanRetry = cycleIds.length > 0 && brand.teamRole === "OWNER"
+    && !(await guardAdminImpersonation()) && !(await blockIfCommunityOrg(brandId));
   const paymentStatusByCreator = new Map<string, string>();
   // Same key → the row's PaymentTransaction.providerStatus (null when the row has
   // no provider transaction yet, which never demotes a status).
@@ -431,8 +427,12 @@ export async function GET(req: NextRequest) {
     await sumMaturityPaidCentsBySettlement(settlementIds);
 
   return NextResponse.json(
-    payCycles.map((c) =>
-      serializePayCycle(
+    payCycles.map((c) => ({
+      dispatchPending: pendingDispatchCycles.has(c.id),
+      canRetryWiseBatch: ownerCanRetry && c.status === "CLOSED"
+        && (c.payoutRoute === "WISE_BATCH" || c.payoutRoute === "MIXED")
+        && retryableWiseCycles.has(c.id),
+      ...serializePayCycle(
         c,
         paymentStatusByCreator,
         providerStatusByCreator,
@@ -440,7 +440,7 @@ export async function GET(req: NextRequest) {
         maturityAccrualByCycle.get(c.id),
         maturityPaidCentsBySettlement,
       ),
-    ),
+    })),
   );
 }
 

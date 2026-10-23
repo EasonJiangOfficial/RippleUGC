@@ -152,7 +152,7 @@ export function parseWhenPhrase(
     if (days > MAX_RELATIVE_DAYS) {
       return {
         date: null,
-        error: `That's more than ${MAX_RELATIVE_DAYS} days out — use an exact date like \`2026-08-14\`.`,
+        error: `That's more than ${MAX_RELATIVE_DAYS} days out. Use an exact date like \`2026-08-14\`.`,
       };
     }
     return { date: addCalendarDays(today, days), error: null };

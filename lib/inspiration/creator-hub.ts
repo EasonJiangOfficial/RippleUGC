@@ -39,7 +39,7 @@ export const CREATOR_GROUP_DESCRIPTION: Record<CreatorHubGroup, string> = {
   connected:
     "Social accounts connected through RippleUGC. Auto-sourced into the corpus when the account is linked, and refreshed on the normal rotation.",
   external:
-    "Accounts curated into the inspiration library by handle. Nobody here owns them — we only study their videos.",
+    "Accounts curated into the inspiration library by handle. Nobody here owns them. We only study their videos.",
 };
 
 /** The fields the group decision reads. Narrow on purpose. */
@@ -108,7 +108,7 @@ export const CREATOR_SORTS = [
   {
     key: "stalest",
     label: "Least recently refreshed",
-    hint: "Refresh priority order — never-scraped creators first.",
+    hint: "Refresh priority order: never-scraped creators first.",
   },
   {
     key: "freshest",
@@ -245,7 +245,7 @@ export function creatorTags(creator: CreatorHubRow): CreatorTag[] {
       label: "No scraper",
       tone: "neutral",
       title:
-        "The scrape worker has no backend for this platform yet — the row is kept for curation, but it can't be refreshed.",
+        "The scrape worker has no backend for this platform yet: the row is kept for curation, but it can't be refreshed.",
     });
   }
 
@@ -255,7 +255,7 @@ export function creatorTags(creator: CreatorHubRow): CreatorTag[] {
       label: "Removed",
       tone: "danger",
       title:
-        "Removed from Popular Creators by an admin. It will never be suggested for review again — promoting it here is the only way back.",
+        "Removed from Popular Creators by an admin. It will never be suggested for review again. Promoting it here is the only way back.",
     });
   }
 

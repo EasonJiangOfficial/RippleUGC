@@ -44,7 +44,7 @@ import { z } from "zod";
 import { requireEditor } from "@/lib/editor/auth";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { headObject } from "@/lib/storage";
 import {
   MAX_DELIVERIES_PER_ROUND,
@@ -317,15 +317,15 @@ async function deleteHandler(req: NextRequest, { params }: Params) {
   return NextResponse.json({ ok: true });
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "editor/posts/[id]/deliveries GET",
   getHandler,
 );
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "editor/posts/[id]/deliveries POST",
   postHandler,
 );
-export const DELETE = withJsonErrorBoundary(
+export const DELETE = routeHandler(
   "editor/posts/[id]/deliveries DELETE",
   deleteHandler,
 );

@@ -19,7 +19,6 @@
 import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { DollarSign } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
 import {
   stepListVariants,
   stepItemVariants,
@@ -52,13 +51,20 @@ export interface StepPayProps {
   readonly readOnly?: boolean;
   /**
    * Individual pay lanes to freeze while the rest of the step stays editable.
-   * Used by the JOIN wizard, whose finish-commit schema accepts base pay /
-   * bonuses / CPM but NOT the Stack 2 lanes — showing those editable would let
-   * a joiner make edits the server silently discards. Locked lanes render
-   * disabled with a "Set by the campaign" note and are omitted from the
-   * submitted body.
+   * Used by the JOIN wizard for a BRAND-SPONSORED master, whose counting rules,
+   * retainer and one-time flat rate the brand owns and finish-join copies
+   * verbatim. Locked lanes render disabled with a "Set by the campaign" note
+   * and are omitted from the submitted body. A NOT-sponsored (open / community)
+   * master passes NOTHING here — its finish-commit accepts those fields, and
+   * there is no brand to have set them.
    */
   readonly lockedLanes?: PayStructureFormProps["lockedLanes"];
+  /**
+   * Override the "Step N" kicker. This leaf is shared by the onboarding
+   * wizard (where it really is step 4, the default) and the create/join
+   * wizards (where the fulfilment step now leads, shifting it to step 5).
+   */
+  readonly stepNumber?: number;
 }
 
 export function StepPay({
@@ -68,6 +74,7 @@ export function StepPay({
   onBack,
   readOnly = false,
   lockedLanes,
+  stepNumber = 4,
 }: StepPayProps) {
   // Snapshot the editor's initial values once per campaign — the form owns
   // its drafts after mount, so re-renders from parent state churn must not
@@ -96,20 +103,20 @@ export function StepPay({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={DollarSign}
-        kicker="Step 4"
+        kicker={`Step ${stepNumber}`}
         title="Pay structure"
         sub={
           readOnly
-            ? "This UGC deal's pay is set by the brand — shown here so you know what you'll earn. It isn't editable from your side."
-            : "Track what you earn per video — this is the same pay editor you'll find on your UGC deal later. Set your base rate, then add view bonuses or CPM pay on top. Leave anything blank to skip it."
+            ? "This UGC deal's pay is set by the brand, shown here so you know what you'll earn. It isn't editable from your side."
+            : "Track what you earn per video: this is the same pay editor you'll find on your UGC deal later. Set your base rate, then add view bonuses or CPM pay on top. Leave anything blank to skip it."
         }
       />
 
       <motion.div variants={stepItemVariants}>
-        <Card className="p-5 space-y-4">
+        <div className="surface-card p-5 space-y-4">
           {readOnly && (
             <p
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-themed-muted rounded-full border border-themed px-2.5 py-1"
+              className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--border-strong)] px-2 py-0.5 font-mono text-micro uppercase text-themed-muted"
               role="note"
             >
               Set by the brand
@@ -136,7 +143,7 @@ export function StepPay({
               </>
             )}
           />
-        </Card>
+        </div>
       </motion.div>
     </motion.div>
   );

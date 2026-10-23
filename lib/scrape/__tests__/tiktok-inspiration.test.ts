@@ -108,7 +108,7 @@ describe("api23 is the sole strategy", () => {
 describe("junk-username guard", () => {
   it("rejects a username with spaces WITHOUT calling any strategy", async () => {
     await expect(scrapeTikTokInspiration("Ryan Vee")).rejects.toThrow(
-      "invalid TikTok username — needs correction",
+      "invalid TikTok username, needs correction",
     );
     expect(mockAxiosGet).not.toHaveBeenCalled();
   });
@@ -116,7 +116,7 @@ describe("junk-username guard", () => {
   it("rejects a ref: placeholder username WITHOUT calling any strategy", async () => {
     await expect(
       scrapeTikTokInspiration("ref:tiktok:1234567890"),
-    ).rejects.toThrow("invalid TikTok username — needs correction");
+    ).rejects.toThrow("invalid TikTok username, needs correction");
     expect(mockAxiosGet).not.toHaveBeenCalled();
   });
 
@@ -264,5 +264,68 @@ describe("fetchTikTokPostDetailViaRapidApi", () => {
     expect(
       await fetchTikTokPostDetailViaRapidApi("123", "test-key"),
     ).toBeNull();
+  });
+});
+
+describe("backfill pagination (owner 2026-10-17: at least 30 videos per creator)", () => {
+  function items(prefix: string, n: number) {
+    return Array.from({ length: n }, (_, i) => ({
+      id: `${prefix}${i}`,
+      stats: { playCount: 1 },
+      createTime: 1700000000 - i,
+    }));
+  }
+  function page(list: Array<Record<string, unknown>>, hasMore: boolean, cursor: string | null) {
+    return { data: { data: { itemList: list, hasMore, cursor } }, headers: {} };
+  }
+  const postsCalls = () =>
+    mockAxiosGet.mock.calls.filter((c) => String(c[0]).endsWith("/api/user/posts"));
+
+  it("a backfill (limit 50) follows the cursor past api23's 35-per-page cap", async () => {
+    mockAxiosGet
+      .mockResolvedValueOnce(api23UserInfo())
+      .mockResolvedValueOnce(page(items("a", 35), true, "cur-1"))
+      .mockResolvedValueOnce(page(items("b", 35), true, "cur-2"));
+
+    const videos = await scrapeTikTokInspiration("creator", 50);
+
+    expect(videos).toHaveLength(50);
+    expect(postsCalls().map((c) => (c[1] as { params: { cursor: string } }).params.cursor)).toEqual([
+      "0",
+      "cur-1",
+    ]);
+  });
+
+  it("stops at the end of the profile (hasMore false) — a small account is not over-fetched", async () => {
+    mockAxiosGet
+      .mockResolvedValueOnce(api23UserInfo())
+      .mockResolvedValueOnce(page(items("a", 12), false, "cur-1"));
+
+    const videos = await scrapeTikTokInspiration("creator", 50);
+
+    expect(videos).toHaveLength(12);
+    expect(postsCalls()).toHaveLength(1);
+  });
+
+  it("a routine scrape (default limit 30) never pages, even on a short page", async () => {
+    mockAxiosGet
+      .mockResolvedValueOnce(api23UserInfo())
+      .mockResolvedValueOnce(page(items("a", 10), true, "cur-1"));
+
+    const videos = await scrapeTikTokInspiration("creator");
+
+    expect(videos).toHaveLength(10);
+    expect(postsCalls()).toHaveLength(1);
+  });
+
+  it("a failed later page keeps the pages already fetched instead of failing the scrape", async () => {
+    mockAxiosGet
+      .mockResolvedValueOnce(api23UserInfo())
+      .mockResolvedValueOnce(page(items("a", 35), true, "cur-1"))
+      .mockRejectedValueOnce(new Error("Request failed with status code 429"));
+
+    const videos = await scrapeTikTokInspiration("creator", 50);
+
+    expect(videos).toHaveLength(35);
   });
 });

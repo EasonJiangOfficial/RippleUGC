@@ -57,12 +57,30 @@ interface SlackInteractionPayload {
   team?: { id?: string; domain?: string };
   // block_actions only — needed within 3 s to open a modal.
   trigger_id?: string;
+  // block_actions only — where a reply to the clicker is posted.
+  response_url?: string;
   // view_submission only.
   view?: {
     callback_id?: string;
     private_metadata?: string;
     state?: unknown;
   };
+}
+
+/**
+ * Tell the clicker why their decision was not applied, as Discord does with
+ * its ephemeral reply (spec §2.4: an approval after the deadline must say so).
+ * Slack ignores a block_actions ack body, so the sentence goes to the signed
+ * payload's response_url as an ephemeral message. Best effort, bounded.
+ */
+async function tellClicker(responseUrl: string | undefined, text: string): Promise<void> {
+  if (!responseUrl?.startsWith("https://hooks.slack.com/")) return;
+  await fetch(responseUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ response_type: "ephemeral", replace_original: false, text }),
+    signal: AbortSignal.timeout(1500),
+  }).catch(() => undefined);
 }
 
 /** The deciding Slack user on an interaction payload. */
@@ -218,6 +236,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     console.warn(
       `[webhooks/slack] decision not applied for ${parsed.postId}: ${result.error}`,
     );
+    if (result.error) await tellClicker(payload.response_url, result.error);
   }
 
   return NextResponse.json({ ok: true });

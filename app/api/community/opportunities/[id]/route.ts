@@ -13,7 +13,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import {
-  withJsonErrorBoundary,
+  routeHandler,
   parseJsonBody,
 } from "@/lib/api/json-boundary";
 import {
@@ -193,11 +193,11 @@ async function handleDelete(_req: Request, ctx: Ctx): Promise<NextResponse> {
   }
 }
 
-export const PATCH = withJsonErrorBoundary(
+export const PATCH = routeHandler(
   "community/opportunities/[id] PATCH",
   handlePatch,
 );
-export const DELETE = withJsonErrorBoundary(
+export const DELETE = routeHandler(
   "community/opportunities/[id] DELETE",
   handleDelete,
 );

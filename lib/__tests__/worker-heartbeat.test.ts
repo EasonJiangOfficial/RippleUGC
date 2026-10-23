@@ -1,13 +1,21 @@
 /**
  * Tests for lib/worker-heartbeat.ts's staleness computation, focused on
- * health-sweep finding 4's threshold adjustment: `va-trend-alerts` runs
- * exactly ONCE/24h (cron "0 6 * * *") behind a distributed cron-lock across 3
- * replicas. The OLD 25h threshold gave only a 1h margin over that exact 24h
- * cadence — ordinary node-cron drift, a replica restart shortly after a run,
- * or lock contention on a given day tripped a false CRITICAL "worker down"
- * (measured occurrenceCount 92) even though the process was fine. Widened to
- * 27h (a 3h margin) so normal scheduling jitter doesn't false-positive while
- * a genuine outage still alerts promptly.
+ * health-sweep finding 4's threshold adjustment: a once/24h cron behind a
+ * distributed cron-lock across 3 replicas needs a 3h margin, not 1h. The OLD
+ * 25h threshold gave only a 1h margin over an exact 24h cadence — ordinary
+ * node-cron drift, a replica restart shortly after a run, or lock contention on
+ * a given day tripped a false CRITICAL "worker down" (measured occurrenceCount
+ * 92) even though the process was fine. Widened to 27h so normal scheduling
+ * jitter doesn't false-positive while a genuine outage still alerts promptly.
+ *
+ * TOMBSTONE (2026-08-08): the finding, and this suite, were originally written
+ * against `va-trend-alerts` (cron "0 6 * * *"). That cron evaluated four
+ * `WarmupTask`-derived alert types and was DELETED with the in-app warmup
+ * product, taking its ServiceName with it. The 27h threshold and the lesson are
+ * NOT warmup-specific, so the assertions are REPOINTED to
+ * `campaign-pace-alerts` — the cron that explicitly inherited this margin
+ * ("same once/24h + safeWithCronLock-across-replicas shape") and still exists.
+ * Do NOT delete these: the tight-margin bug is what they exist to prevent.
  *
  * No real Redis connection — ioredis is mocked so `readAllHeartbeats` reads a
  * fixture hash directly.
@@ -39,6 +47,7 @@ vi.mock("ioredis", () => {
 
 import {
   readAllHeartbeats,
+  readHeartbeat,
   writeHeartbeat,
   shouldWriteIdleHeartbeat,
   IDLE_HEARTBEAT_INTERVAL_MS,
@@ -58,7 +67,19 @@ beforeEach(() => {
   mockStore.clear();
 });
 
-describe("readAllHeartbeats — va-trend-alerts staleness threshold (health-sweep finding 4)", () => {
+describe("readAllHeartbeats — 27h once-daily staleness threshold (health-sweep finding 4)", () => {
+  it("ignores retained retired heartbeats while preserving unknown and active stale services", async () => {
+    const lastRunAt = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    mockHgetall.mockResolvedValue({
+      "va-trend-alerts": JSON.stringify({ service: "va-trend-alerts", lastRunAt, status: "ok" }),
+      "future-worker": JSON.stringify({ service: "future-worker", lastRunAt, status: "ok" }),
+      "posting-bot": JSON.stringify({ service: "posting-bot", lastRunAt, status: "ok" }),
+    });
+    const result = await readAllHeartbeats();
+    expect(result.services["va-trend-alerts"]).toBeUndefined();
+    expect(result.services["future-worker"].stale).toBe(true);
+    expect(result.services["posting-bot"].stale).toBe(true);
+  });
   // Pin the clock so the fixture's `Date.now() - Nh` (computed here) and
   // readAllHeartbeats's OWN internal `Date.now()` call (computed later, inside
   // the function under test) land on the exact same instant. Without this,
@@ -77,32 +98,38 @@ describe("readAllHeartbeats — va-trend-alerts staleness threshold (health-swee
     vi.useRealTimers();
   });
 
-  it("a va-trend-alerts heartbeat 26h old is NOT stale (would have been stale under the old 25h threshold)", async () => {
+  it("a campaign-pace-alerts heartbeat 26h old is NOT stale (would have been stale under the old 25h threshold)", async () => {
     const lastRunAt = new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString();
     mockHgetall.mockResolvedValue({
-      "va-trend-alerts": JSON.stringify(hb({ service: "va-trend-alerts", lastRunAt })),
+      "campaign-pace-alerts": JSON.stringify(
+        hb({ service: "campaign-pace-alerts", lastRunAt }),
+      ),
     });
     const { services } = await readAllHeartbeats();
-    expect(services["va-trend-alerts"].stale).toBe(false);
+    expect(services["campaign-pace-alerts"].stale).toBe(false);
   });
 
-  it("a va-trend-alerts heartbeat exactly at the 27h boundary is NOT yet stale", async () => {
+  it("a campaign-pace-alerts heartbeat exactly at the 27h boundary is NOT yet stale", async () => {
     const lastRunAt = new Date(Date.now() - 27 * 60 * 60 * 1000).toISOString();
     mockHgetall.mockResolvedValue({
-      "va-trend-alerts": JSON.stringify(hb({ service: "va-trend-alerts", lastRunAt })),
+      "campaign-pace-alerts": JSON.stringify(
+        hb({ service: "campaign-pace-alerts", lastRunAt }),
+      ),
     });
     const { services } = await readAllHeartbeats();
     // age === threshold, and the check is strictly `>` — boundary is fresh.
-    expect(services["va-trend-alerts"].stale).toBe(false);
+    expect(services["campaign-pace-alerts"].stale).toBe(false);
   });
 
-  it("a va-trend-alerts heartbeat past 27h IS stale — a genuine outage still alerts", async () => {
+  it("a campaign-pace-alerts heartbeat past 27h IS stale — a genuine outage still alerts", async () => {
     const lastRunAt = new Date(Date.now() - (27 * 60 * 60 * 1000 + 60_000)).toISOString();
     mockHgetall.mockResolvedValue({
-      "va-trend-alerts": JSON.stringify(hb({ service: "va-trend-alerts", lastRunAt })),
+      "campaign-pace-alerts": JSON.stringify(
+        hb({ service: "campaign-pace-alerts", lastRunAt }),
+      ),
     });
     const { services } = await readAllHeartbeats();
-    expect(services["va-trend-alerts"].stale).toBe(true);
+    expect(services["campaign-pace-alerts"].stale).toBe(true);
   });
 
   it("posting-bot's 6h threshold is unchanged by this fix", async () => {
@@ -173,8 +200,8 @@ describe("readAllHeartbeats — refresh-lane thresholds after the lane split", (
   });
 
   it("inspiration-scraper keeps a 3h margin over its once-daily cadence", async () => {
-    // Same once/24h + cross-replica-lock shape as va-trend-alerts, whose 1h
-    // margin produced 92 false CRITICALs.
+    // Same once/24h + cross-replica-lock shape whose 1h margin produced 92
+    // false CRITICALs (health-sweep finding 4).
     expect(await staleness("inspiration-scraper", 26 * HOUR)).toBe(false);
     expect(await staleness("inspiration-scraper", 27 * HOUR)).toBe(false);
     expect(await staleness("inspiration-scraper", 28 * HOUR)).toBe(true);
@@ -279,3 +306,30 @@ describe("idle-alive heartbeat — end-to-end main-loop simulation (health-sweep
     }
   });
 });
+
+
+describe("legacy partial auto refresh is normalized on read only", () => {
+  it("shows existing7613/37 as error to both monitor and admin without rewriting Redis", async () => {
+    const legacy=hb({service:"auto-refresh-views",message:"76 users, 7613 posts synced, 37 errors"});
+    const raw=JSON.stringify(legacy);mockStore.set(legacy.service,raw);mockHgetall.mockResolvedValue({[legacy.service]:raw});
+    expect(await readHeartbeat("auto-refresh-views")).toEqual({...legacy,status:"error"});
+    expect((await readAllHeartbeats()).services[legacy.service]).toMatchObject({...legacy,status:"error"});
+    expect(mockStore.get(legacy.service)).toBe(raw);
+  });
+  it.each([
+    ["auto-refresh-views","76 users, 7613 posts synced, 0 errors"],
+    ["auto-refresh-views","unrelated 37 errors in old log"],
+    ["inspiration-scraper","76 users, 7613 posts synced, 37 errors"],
+  ] as const)("does not reinterpret other messages/services %s %s",async(service,message)=>{
+    const value=hb({service,message});mockStore.set(service,JSON.stringify(value));
+    expect(await readHeartbeat(service)).toEqual(value);
+  });
+});
+
+ it("normalization requires the matching hash key and preserves running",async()=>{
+   const partial=hb({service:"auto-refresh-views",message:"76 users, 7613 posts synced, 37 errors"});
+   mockStore.set("inspiration-scraper",JSON.stringify(partial));
+   expect((await readHeartbeat("inspiration-scraper"))?.status).toBe("ok");
+   mockStore.set("auto-refresh-views",JSON.stringify({...partial,status:"running"}));
+   expect((await readHeartbeat("auto-refresh-views"))?.status).toBe("running");
+ });

@@ -208,10 +208,10 @@ describe("earningsSpanLabel (CreatorAnalyticsBands' Earnings-card subtitle)", ()
     const all = earningsSpanLabel("all");
     expect(all).not.toBe("last 30 days");
     expect(all).toBe("all-time range");
-    // Grammatical in BOTH consuming templates.
-    expect(`Accrued per day \u00b7 ${all}`).toBe(
-      "Accrued per day \u00b7 all-time range",
-    );
+    // Grammatical in the template that still consumes it. The card subtitle
+    // `Accrued per day · ${all}` was DELETED on 2026-09-01 (owner: *"accured
+    // pay and earnings over time yeah get rid of it"*), so the empty state is
+    // now the only sentence this label has to fit.
     expect(`No views in the ${all}`).toBe("No views in the all-time range");
   });
 

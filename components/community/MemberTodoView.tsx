@@ -8,7 +8,8 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
  * + /api/community/todos/[id]/check.
  */
 import { useEffect, useState } from "react";
-import { Circle, CheckCircle2 } from "lucide-react";
+import { Circle, CheckCircle2, ListChecks } from "lucide-react";
+import { EmptyState } from "@/components/ui/EmptyState";
 
 type Status = "done" | "overdue" | "due" | "upcoming";
 interface Todo {
@@ -28,10 +29,12 @@ interface Summary {
   todos: Todo[];
 }
 
+/** Status is spoken in the semantic tokens, never a raw Tailwind hue — the
+ *  same three the roadmap and the leader-side editors use. */
 const STATUS_COLOR: Record<Status, string> = {
-  done: "text-emerald-500",
-  overdue: "text-red-500",
-  due: "text-amber-500",
+  done: "text-[var(--color-success)]",
+  overdue: "text-[var(--color-danger)]",
+  due: "text-[var(--color-warning)]",
   upcoming: "text-themed-dim",
 };
 
@@ -74,7 +77,13 @@ export function MemberTodoView({ communityId }: { communityId: string }) {
     );
   }
   if (!todos || todos.length === 0) {
-    return <p className="text-sm text-themed-muted">No to-dos assigned yet.</p>;
+    return (
+      <EmptyState
+        icon={ListChecks}
+        title="No to-dos yet"
+        description="When your coach assigns you something, it lands here with its dates, and you tick it off from this page."
+      />
+    );
   }
 
   const doneCount = todos.filter((t) => t.completedAt).length;
@@ -83,43 +92,48 @@ export function MemberTodoView({ communityId }: { communityId: string }) {
     <div className="mx-auto max-w-2xl">
       <div className="mb-6">
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-xl font-semibold text-themed">Your to-dos</h2>
-          <span className="text-sm font-semibold tabular-nums text-themed">
+          <h2 className="text-heading-2 text-themed">Your to-dos</h2>
+          <span className="font-mono text-body-sm font-medium tabular-nums text-themed">
             {Math.round((doneCount / todos.length) * 100)}%
           </span>
         </div>
-        <p className="mt-1 text-sm text-themed-muted">
-          {doneCount}/{todos.length} complete
+        <p className="mt-1 text-body-sm text-themed-muted">
+          <span className="font-mono tabular-nums">
+            {doneCount}/{todos.length}
+          </span>{" "}
+          complete
         </p>
       </div>
 
-      <ul className="space-y-2">
+      <ul className="border border-[var(--hairline)] bg-[var(--surface)] divide-y divide-[var(--hairline)]">
         {todos.map((t) => (
-          <li key={t.id} className="flex items-start gap-3 rounded-xl surface-card px-4 py-3">
+          <li key={t.id} className="flex items-start gap-3 px-4 py-3">
             <button
               onClick={() => void toggle(t)}
               className="mt-0.5 shrink-0"
               aria-label={t.completedAt ? "Mark incomplete" : "Mark complete"}
             >
               {t.completedAt ? (
-                <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+                <CheckCircle2 className="h-5 w-5 text-[var(--color-success)]" />
               ) : (
                 <Circle className={`h-5 w-5 ${STATUS_COLOR[t.status]}`} />
               )}
             </button>
             <div className="min-w-0 flex-1">
-              <p className={`text-sm ${t.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>
+              <p className={`text-body-sm ${t.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>
                 {t.title}
               </p>
               {t.description && (
                 <p className="mt-0.5 text-xs text-themed-muted">{t.description}</p>
               )}
-              <p className="mt-1 text-xs text-themed-dim">
+              <p className="mt-1 font-mono text-mono-data tabular-nums text-themed-dim">
                 {t.startDate
                   ? `${fmtDate(t.startDate)} – ${fmtDate(t.dueDate)}`
                   : `Due ${fmtDate(t.dueDate)}`}
                 {t.status === "overdue" && !t.completedAt && (
-                  <span className="ml-1 font-medium text-red-500">· overdue</span>
+                  <span className="ml-1 uppercase text-[var(--color-danger)]">
+                    · overdue
+                  </span>
                 )}
               </p>
             </div>

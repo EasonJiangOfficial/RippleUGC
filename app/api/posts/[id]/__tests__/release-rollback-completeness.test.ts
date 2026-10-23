@@ -140,6 +140,7 @@ const USER_ID = "user-1";
 const POST_ID = "post-1";
 
 type Row = {
+  publishTransport: null;
   id: string;
   userId: string;
   status: string;
@@ -170,6 +171,7 @@ function selfHeldRow(over: Partial<Row> = {}): Row {
     videoId: "vid-1",
     campaignId: "camp-own",
     scheduledAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    publishTransport: null,
     publishJobId: null,
     creatorRequireApproval: true,
     creativePhase: "IDEA",
@@ -289,6 +291,10 @@ beforeEach(() => {
           findUnique: prismaMock.scheduledPost.findUnique,
           update: prismaMock.scheduledPost.update,
           updateMany: prismaMock.scheduledPost.updateMany,
+        },
+        campaign: {
+          findUnique: prismaMock.campaign.findUnique,
+          findFirst: prismaMock.campaign.findFirst,
         },
         postTarget: {
           findMany: prismaMock.postTarget.findMany,

@@ -13,6 +13,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
   prisma: {
     campaign: { findMany: vi.fn(), update: vi.fn() },
+    // Backs the PER-CAMPAIGN accounts gate (owner, 2026-08-14 — see the
+    // docblock on `ensureDailyRows`'s "THE ACCOUNTS GATE, PER CAMPAIGN"
+    // block). Defaulted in beforeEach to "every campaign has a linked
+    // account" so the suites below, none of which are about this gate,
+    // are unaffected; the one test that IS about it overrides the mock.
+    connectedAccount: { findMany: vi.fn() },
     user: { findUnique: vi.fn() },
     scheduledPost: { count: vi.fn(), createMany: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
@@ -31,7 +37,6 @@ import {
   MAX_UNFILLED_AUTO_ROWS,
 } from "@/lib/posts/ensure-daily-rows";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
-
 // ─── Pure helper: parseLocalDate ─────────────────────────────────────────────
 
 describe("parseLocalDate", () => {
@@ -159,6 +164,14 @@ beforeEach(() => {
   mocks.prisma.scheduledPost.createMany.mockResolvedValue({ count: 0 });
   mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
   mocks.prisma.campaign.update.mockResolvedValue({});
+  // Every campaign the engine asks about has a live linked account, by
+  // default — one row per requested campaignId. Real shape: only
+  // `campaignId` is read by the caller (see the `Set` build in
+  // ensure-daily-rows.ts), so that's all this stub needs to return.
+  mocks.prisma.connectedAccount.findMany.mockImplementation(
+    async ({ where }: { where?: { campaignId?: { in?: string[] } } }) =>
+      (where?.campaignId?.in ?? []).map((campaignId) => ({ campaignId })),
+  );
 });
 
 describe("ensureDailyRows", () => {
@@ -209,6 +222,34 @@ describe("ensureDailyRows", () => {
       expect(row.status).toBe("SCHEDULED");
       expect("videoId" in row).toBe(false);
     }
+  });
+
+  /**
+   * ⛳ THE ACCOUNTS GATE, PER CAMPAIGN (owner, 2026-08-14) — the root-cause
+   * fix for the 1,334 overdue-ScheduledPost-row production bug. A campaign
+   * with `dailyVideos > 0` but ZERO live linked accounts must generate
+   * nothing, forever, until an account is linked — not once, then
+   * accumulate empty shells every day the creator never notices.
+   */
+  it("a campaign with dailyVideos > 0 but NO linked account generates ZERO rows", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-unlinked",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    // Override the suite-wide default: this campaign has no linked account.
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+
+    const res = await ensureDailyRows({
+      userId: "u-owner",
+      today: "2026-08-09",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(0);
+    expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
   });
 
   it("raising the daily target mid-day tops the day up to the NEW number", async () => {
@@ -330,6 +371,67 @@ describe("ensureDailyRows", () => {
     expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
     // Short-circuits before checking the unfilled-draft cap.
     expect(mocks.prisma.scheduledPost.count).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["FREE", "LITE", "PRO", "MAX", "ADMIN"] as const)(
+    "%s uses the same plan-independent auto-generation safety bound",
+    async (plan) => {
+      mocks.prisma.user.findUnique.mockResolvedValue({
+        plan,
+        trialEndsAt: null,
+        stripeSubscriptionId: null,
+        trialDecisionMade: true,
+      });
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        {
+          id: "camp-1",
+          dailyVideos: 3,
+          createdAt: new Date("2026-06-01T00:00:00Z"),
+        },
+      ]);
+      mocks.prisma.scheduledPost.count
+        .mockResolvedValueOnce(0) // deficit = 3
+        .mockResolvedValueOnce(MAX_UNFILLED_AUTO_ROWS);
+
+      const res = await ensureDailyRows({
+        userId: "u1",
+        today: "2026-06-18",
+        tzOffsetMinutes: 0,
+      });
+
+      expect(res.created).toBe(0);
+      expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
+      expect(MAX_UNFILLED_AUTO_ROWS).toBe(120);
+      expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+    },
+  );
+
+  it("every plan keeps auto-generating beyond the retired 30-row tier wall", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      plan: "FREE",
+      trialEndsAt: null,
+      stripeSubscriptionId: null,
+      trialDecisionMade: true,
+    });
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      {
+        id: "camp-1",
+        dailyVideos: 3,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+      },
+    ]);
+    mocks.prisma.scheduledPost.count
+      .mockResolvedValueOnce(0) // deficit = 3
+      .mockResolvedValueOnce(30); // retired plan-dependent wall
+
+    const res = await ensureDailyRows({
+      userId: "u1",
+      today: "2026-06-18",
+      tzOffsetMinutes: 0,
+    });
+
+    expect(res.created).toBe(3);
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
   it("respects the MAX_UNFILLED bound: at the cap → creates 0", async () => {

@@ -34,17 +34,22 @@ import {
   type MemberOpp,
 } from "./opportunities-shared";
 
+/**
+ * V2.1 § Status: status is TYPOGRAPHIC — the tag variant (1px current-colour
+ * border, 2px radius, transparent fill), never a filled pill, and the hue is a
+ * semantic token so it flips with the theme.
+ */
 const APP_PILL: Record<ApplicationStatus, { label: string; className: string }> = {
-  PENDING: { label: "Pending", className: "bg-amber-500/15 text-amber-600 dark:text-amber-300" },
-  ACCEPTED: { label: "Accepted", className: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300" },
-  DECLINED: { label: "Declined", className: "bg-themed-hover text-themed-dim" },
+  PENDING: { label: "Pending", className: "text-[var(--color-warning)]" },
+  ACCEPTED: { label: "Accepted", className: "text-[var(--color-success)]" },
+  DECLINED: { label: "Declined", className: "text-themed-dim" },
 };
 
 export function ApplicationPill({ status }: { status: ApplicationStatus }) {
   const pill = APP_PILL[status];
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${pill.className}`}
+      className={`inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase ${pill.className}`}
     >
       {pill.label}
     </span>
@@ -72,7 +77,11 @@ export function OpportunityAction({
   const action = memberOppAction(opp);
   if (action.kind === "applied") return <ApplicationPill status={action.status} />;
   if (action.kind === "blocked") {
-    return <span className="text-xs font-medium text-themed-dim">{action.label}</span>;
+    return (
+      <span className="font-mono text-micro uppercase text-themed-dim">
+        {action.label}
+      </span>
+    );
   }
   return (
     <Button
@@ -176,7 +185,7 @@ export function MemberOpportunityCard({
         type="button"
         onClick={onOpenDetail}
         aria-haspopup="dialog"
-        aria-label={`View details — ${opp.title}`}
+        aria-label={`View details: ${opp.title}`}
         className="flex-1 text-left transition hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <OpportunityImage opp={opp} className="h-28 w-full" />

@@ -72,7 +72,7 @@ describe("Public Creators placement", () => {
         currentUserId={null}
         onSetUsageRange={() => {}}
         onDeleteBrand={() => {}}
-        onTogglePlan={() => {}}
+        onSetPlan={() => {}}
         onToggleAdminRole={() => {}}
         onToggleOnboarding={() => {}}
       />,

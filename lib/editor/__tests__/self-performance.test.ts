@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockPrisma = vi.hoisted(() => ({
   scheduledPost: { findMany: vi.fn(), count: vi.fn() },
+  editRequest: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -29,6 +30,7 @@ beforeEach(() => {
     },
   ]);
   mockPrisma.scheduledPost.count.mockResolvedValue(2);
+  mockPrisma.editRequest.findMany.mockResolvedValue([]);
 });
 
 describe("computeAvgRevisionsPerVideo", () => {

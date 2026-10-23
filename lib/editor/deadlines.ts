@@ -1,17 +1,16 @@
 /**
  * lib/editor/deadlines.ts — THE TWO EDITOR CLOCKS, AND NOTHING ELSE.
  *
- * THE PROBLEM: a post handed to an editor sits in `creativePhase: "EDITING"`
- * forever. `lib/posts/editor-hold.ts` correctly refuses to publish raw clips
- * while it is there, so an editor who never presses Start (or never delivers)
+ * THE PROBLEM: a post handed to an editor stays held until the editor
+ * delivers. `lib/posts/editor-hold.ts` correctly refuses to publish raw clips
+ * while it is out, so an editor who never presses Start (or never delivers)
  * holds the post for good. The hold was unbounded; this module bounds it.
  *
  * ⛔ WHAT A BLOWN DEADLINE DOES: it raises an `EditorEscalation` and notifies
  * the creator. THAT IS ALL. It changes NO phase, NO status and NO video
- * pointer, and it is NOT a publish gate. `lib/posts/editor-hold.ts` stays the
- * SINGLE authority on whether a post is held at an editor, and it reads
- * `creativePhase` + `videoId` + `editedVideoId` only — none of the three
- * columns here. That file needs zero diff for this feature and got none.
+ * pointer, and it does NOT release the hold. `lib/posts/editor-hold.ts` stays
+ * the SINGLE authority on whether a post is held at an editor; a set clock IS
+ * its named-job signal (since 2026-10-13 the Editing column alone is not).
  *
  * ── NULL MEANS "NO DEADLINE" ────────────────────────────────────────────────
  * Every pre-existing ScheduledPost row, and every post that never went to an

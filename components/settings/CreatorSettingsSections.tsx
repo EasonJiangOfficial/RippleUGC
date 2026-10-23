@@ -5,7 +5,8 @@
  *
  * Moved verbatim from the old app/settings/page.tsx (composition/reflow, NOT a
  * rewrite): profile, password, appearance, email notifications, plan & billing,
- * connected accounts, creator payouts, setup guide, and the account danger zone.
+ * connected accounts, editor roster, creator payouts, setup guide, and the
+ * account danger zone.
  * The unified page (app/settings/page.tsx) decides WHETHER to mount this group
  * (creator-role OR creator-enabled users); this component renders the same cards
  * a pure creator saw before.
@@ -18,14 +19,15 @@
  *    Email Notifications card (see EmailNotificationsCard for why).
  */
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { fullLogout } from "@/lib/auth/logout";
+import { sessionIsEditor } from "@/lib/editor/session";
+import { notifyOnboardingDisplayChanged } from "@/lib/onboarding/display-sync";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { platformLabel } from "@/lib/community/platform-labels";
@@ -37,6 +39,7 @@ import {
 import { MyDashboardVisibilityCard } from "@/components/settings/MyDashboardVisibilityCard";
 import { AutoEditingCard } from "@/components/settings/AutoEditingCard";
 import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
+import { CreatorEditorRoster } from "@/components/editor/CreatorEditorRoster";
 import { useToast } from "@/lib/toast-context";
 import { useTheme } from "@/lib/theme-context";
 import { safeJson } from "@/lib/safe-json";
@@ -44,8 +47,7 @@ import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import {
   User,
   Mail,
-  Shield,
-  Trash2,
+  LifeBuoy,
   Instagram,
   Share2,
   Crown,
@@ -54,6 +56,8 @@ import {
   Moon,
   Camera,
   X,
+  Map as MapIcon,
+  PlayCircle,
   RotateCcw,
   Pencil,
 } from "lucide-react";
@@ -65,15 +69,39 @@ import {
   SettingsStack,
 } from "@/components/settings/SettingsLayout";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
+import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
+import { CREATOR_ROADMAP_PATH } from "@/lib/creator/onboarding-roadmap-shared";
 
 interface UserProfile {
   id: string;
   name: string | null;
   email: string;
   image: string | null;
+  /**
+   * ⚠️ THE RAW COLUMN — registration writes "MAX" for every signup, so this is
+   * NOT an entitlement. Never render it as one; read `effectivePlan` /
+   * `softwareFeaturesAvailable` below. Kept on the type because it is still
+   * what the PATCH response echoes back.
+   */
   plan: string;
+  /** The plan the server's own gates enforce (a lapsed trial reads FREE). */
+  effectivePlan?: string;
+  /** May this account use the PRO/MAX feature set? Excludes a trial. */
+  proFeaturesAvailable?: boolean;
+  /**
+   * May this account use the SOFTWARE feature set — every SOLD tier including
+   * LITE, still excluding a trial? This, not `proFeaturesAvailable`, is what
+   * separates "paying" from "trialing": a paying LITE subscriber has
+   * `proFeaturesAvailable === false`.
+   */
+  softwareFeaturesAvailable?: boolean;
+  /** Is there a Stripe customer for `POST /api/stripe/portal` to open? */
+  hasBillingAccount?: boolean;
   role: string;
+  isEditorStaff?: boolean;
   createdAt: string;
+  /** Set when the creator put the onboarding page away. Presentation only. */
+  roadmapDismissedAt?: string | null;
   creatorHeadline: string | null;
   creatorBio: string | null;
   /** SELF-ONLY marketplace About source for the "Use my marketplace bio" prefill. */
@@ -83,6 +111,7 @@ interface UserProfile {
   emailOnPostReminder: boolean;
   emailOnCreatorAlerts: boolean;
   emailOnPerformance: boolean;
+  emailOnDailyTarget: boolean;
   /** Creator self-hide preferences for the two /dashboard blocks (reversible). */
   hideDashboardRoadmap: boolean;
   hideDashboardTodos: boolean;
@@ -108,7 +137,7 @@ interface ConnectedAccount {
 
 export function CreatorSettingsSections() {
   const router = useRouter();
-  const { update: updateSession } = useSession();
+  const { data: session, update: updateSession } = useSession();
   const toast = useToast();
   const { theme, toggle } = useTheme();
 
@@ -128,10 +157,6 @@ export function CreatorSettingsSections() {
 
   // Avatar
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
-
-  // Delete account
-  const [deleteConfirm, setDeleteConfirm] = useState("");
-  const [isDeleting, setIsDeleting] = useState(false);
 
   // Per-channel email opt-outs. `savingPref` flips for the row currently
   // being persisted so the user gets immediate visual feedback without
@@ -292,30 +317,6 @@ export function CreatorSettingsSections() {
     }
   };
 
-  const handleDeleteAccount = async () => {
-    if (deleteConfirm !== "DELETE") return;
-    setIsDeleting(true);
-    try {
-      const res = await fetch("/api/user/delete", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirm: "DELETE" }),
-      });
-      if (res.ok) {
-        toast.success("Account deleted");
-        fullLogout({ callbackUrl: "/" });
-      } else {
-        const data = await res.json();
-        toast.error(data.error ?? "Failed to delete account");
-      }
-    } catch (err) {
-      console.error("[Settings] Failed to delete account:", err);
-      toast.error("Failed to delete account");
-    } finally {
-      setIsDeleting(false);
-    }
-  };
-
   const handleDisconnect = async (id: string) => {
     if (!confirm("Disconnect this account?")) return;
     try {
@@ -405,6 +406,29 @@ export function CreatorSettingsSections() {
       toast.error("Failed to remove picture");
     }
   };
+
+  // ─── Plan & Billing, read from the SERVER'S answers ───────────────────────
+  // Every value here is transported, not computed: GET /api/user/profile runs
+  // the same lib/plan.ts + lib/plan-entitlement.ts helpers every route guard
+  // uses. The only local logic is the fallback for an OLDER BUNDLE / an
+  // in-flight profile — `effectivePlan` absent means "we do not know yet", and
+  // the honest render for that is the least-entitled one (FREE), never the raw
+  // `plan` column, which registration sets to MAX for every signup.
+  const shownPlan = profile?.effectivePlan ?? "FREE";
+  const softwareFeaturesAvailable =
+    profile?.softwareFeaturesAvailable === true;
+  const planIsAdmin = shownPlan === "ADMIN";
+  const planIsLite = shownPlan === "LITE";
+  /**
+   * Trial-funded: the server resolved a paid-tier plan (an ACTIVE trial reads
+   * MAX) yet withheld the feature set. That pairing is what a trial IS.
+   *
+   * ⚠️ Tested on `softwareFeaturesAvailable`, NOT `proFeaturesAvailable`: that
+   * field narrowed to the VA-seat gate, so a paying LITE subscriber is false
+   * on it and would be mislabelled a trial.
+   */
+  const planIsTrial =
+    !planIsAdmin && shownPlan !== "FREE" && !softwareFeaturesAvailable;
 
   if (isLoading) {
     return (
@@ -506,7 +530,7 @@ export function CreatorSettingsSections() {
 
           <div>
             <label className="text-sm text-themed-muted mb-1.5 block">Email</label>
-            <div className="flex items-center gap-3 h-12 px-4 glass-input rounded-xl">
+            <div className="flex items-center gap-3 h-12 px-4 glass-input rounded-control">
               <Mail className="h-4 w-4 text-themed-dim" />
               <span className="text-sm text-themed-muted">{profile?.email}</span>
             </div>
@@ -516,7 +540,7 @@ export function CreatorSettingsSections() {
             <label className="text-sm text-themed-muted mb-1.5 block">
               Member since
             </label>
-            <div className="flex items-center gap-3 h-12 px-4 glass-input rounded-xl">
+            <div className="flex items-center gap-3 h-12 px-4 glass-input rounded-control">
               <CalendarDays className="h-4 w-4 text-themed-dim" />
               <span className="text-sm text-themed-muted">
                 {profile?.createdAt
@@ -534,6 +558,7 @@ export function CreatorSettingsSections() {
           emailOnPostFailure: profile?.emailOnPostFailure ?? true,
           emailOnPostReminder: profile?.emailOnPostReminder ?? true,
           emailOnPerformance: profile?.emailOnPerformance ?? true,
+          emailOnDailyTarget: profile?.emailOnDailyTarget ?? true,
         }}
         savingPref={savingPref}
         onToggle={handleToggleEmailPref}
@@ -712,7 +737,7 @@ export function CreatorSettingsSections() {
       </Card>
 
       {/* ── Setup guide ─────────────────────────────────────── */}
-      <Card className="p-4" data-tutorial="replay-tutorial">
+      {profile && !profile.isEditorStaff && !sessionIsEditor(session?.user as { role?: string; teamMemberships?: { role?: string }[] } | undefined) && <Card className="p-4" data-tutorial="replay-tutorial">
         <SettingsCardHeader icon={RotateCcw} title="Setup Guide" />
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -742,7 +767,89 @@ export function CreatorSettingsSections() {
             Replay
           </Button>
         </div>
-      </Card>
+
+        {/* ── The welcome video ─────────────────────────────────────────
+            Owner, 2026-09-06: *"You should be able to dismiss it. This page
+            should not stay there. Videos will always be in settings."*
+
+            ⚠️ ALWAYS RENDERED, dismissed or not — "always in settings" is the
+            sentence, and a door that only appears after you have used the
+            dismiss button is not always.
+
+            ⛳ ONE VIDEO SINCE 2026-09-16, and it plays at the TOP of /roadmap
+            (owner: *"replace all the entire onboarding vids with just this
+            video, put it above the roadmap"*). The per-step players and their
+            play route are gone, so this is a link to the one surface that has
+            it. `/roadmap` renders for a dismissed creator on purpose — see
+            `creatorRoadmapHidden`, which hides the NAV ROW and never the page.
+
+            ⛔ IT DOES NOT CLEAR THE STAMP. Watching the video is not the same
+            request as putting the page back in the nav; that is the row below,
+            and conflating them would re-add a row the creator removed every
+            time they wanted to re-watch it. */}
+        <div className="mt-4 flex items-center justify-between gap-3 border-t border-themed pt-4">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-themed">Welcome video</p>
+            <p className="mt-0.5 text-xs text-themed-muted">
+              Re-watch the Ripple walkthrough any time.
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="shrink-0"
+            data-testid="settings-onboarding-videos"
+            onClick={() => router.push(CREATOR_ROADMAP_PATH)}
+          >
+            <PlayCircle className="mr-2 h-4 w-4 shrink-0" />
+            Watch video
+          </Button>
+        </div>
+
+        {/* ── Bring onboarding back ─────────────────────────────────────
+            Owner, 2026-08-28: *"after onboaridng is put away the onboarding
+            page sho8uld no longer show up"*, restated 2026-09-06. Putting it
+            away removes the Onboarding NAV ROW, so the undo cannot live behind
+            that row — it lives here, beside "Replay Setup Guide", because this
+            card is already where a creator comes to re-open setup.
+
+            Only rendered once it has actually been put away: a "bring it
+            back" button for something that never went away is noise.
+
+            ⚠️ It clears a DISPLAY stamp and nothing else. Every step still
+            reads live setup, so bringing it back shows exactly where the
+            creator stands rather than a list that was frozen when they
+            dismissed it. */}
+        {profile?.roadmapDismissedAt && (
+          <div className="mt-4 flex items-center justify-between gap-3 border-t border-themed pt-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-themed">Onboarding</p>
+              <p className="mt-0.5 text-xs text-themed-muted">
+                You put it away. Bring it back to check your setup.
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
+              onClick={async () => {
+                const res = await fetch("/api/user/profile", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ roadmapDismissed: false }),
+                }).catch(() => null);
+                // Brings the Sidebar row back without a reload — only on an
+                // accepted write. See lib/onboarding/display-sync.ts.
+                if (res?.ok) notifyOnboardingDisplayChanged();
+                router.push(CREATOR_ROADMAP_PATH);
+              }}
+            >
+              <MapIcon className="mr-2 h-4 w-4 shrink-0" />
+              Bring back
+            </Button>
+          </div>
+        )}
+      </Card>}
 
       {/* ── Auto editing (owner 2026-08-18) — default ON; off removes the
           clips hand-off from every composer and planner surface. ── */}
@@ -768,62 +875,89 @@ export function CreatorSettingsSections() {
             enough that wrapping only adds height. */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <Badge
-              variant={
-                profile?.plan === "PRO" ||
-                profile?.plan === "MAX" ||
-                profile?.plan === "ADMIN"
-                  ? "success"
-                  : "default"
-              }
+            {/* ENTITLEMENT, NOT THE COLUMN. Registration writes `plan: "MAX"`
+                for every signup, so the old `profile.plan` read here showed a
+                green "MAX · full access to all features" badge to every
+                trialing creator — and to every creator whose trial had lapsed
+                undecided — while the server's own gates said no. This is the
+                loudest entitlement claim in the product; it renders the
+                server's answers and re-derives nothing.
+
+                DESIGN: status is TYPOGRAPHIC — a 7px square dot plus a micro
+                mono caps label in the status colour, never a filled pill.
+                Same recipe as components/posts/BoostedMark.tsx. NOT
+                colour-alone: the plan word and the sentence beside it carry
+                the meaning in greyscale. */}
+            <span
+              data-testid="settings-plan-mark"
+              className={`inline-flex items-center gap-1.5 text-micro font-mono uppercase ${
+                planIsAdmin
+                  ? "text-[var(--color-primary)]"
+                  : softwareFeaturesAvailable
+                    ? "text-[var(--color-success)]"
+                    : planIsTrial
+                      ? "text-[var(--color-warning)]"
+                      : "text-themed-muted"
+              }`}
             >
-              {profile?.plan ?? "FREE"}
-            </Badge>
+              <span
+                aria-hidden="true"
+                className="h-[7px] w-[7px] shrink-0 bg-current"
+              />
+              {shownPlan}
+            </span>
             <span className="text-sm text-themed-muted">
-              {profile?.plan === "ADMIN"
+              {planIsAdmin
                 ? "Admin: unlimited access to all features."
-                : profile?.plan === "PRO" || profile?.plan === "MAX"
-                ? "You have full access to all features."
-                : "Upgrade to PRO for unlimited features."}
+                : planIsLite
+                  ? // LITE posts like any plan but has no Ripple editing pool.
+                    // "Full access" would over-promise editing it cannot buy.
+                    "Lite: every posting feature. Ripple editors are on Pro and Max, or with an editor assigned to you."
+                  : shownPlan === "PRO" && softwareFeaturesAvailable
+                    ? // ⚠️ PRO IS SPLIT OUT FROM MAX ON PURPOSE. PRO used to
+                      // share MAX's "You have full access to all features.",
+                      // which is false — the Inspiration research agent is
+                      // `lite: false, pro: false, max: true`
+                      // (lib/plan/upgrade-offer.ts:133), and Max carries higher
+                      // limits besides. It also contradicted the sidebar, which
+                      // now offers a PRO creator an upgrade in the same
+                      // viewport: the app telling them they have everything
+                      // next to a button selling more. Reported by a live user
+                      // 2026-09-07.
+                      "Ripple Max adds the Inspiration research agent, AI video feedback and higher limits."
+                    : softwareFeaturesAvailable
+                      ? "You have full access to all features."
+                      : planIsTrial
+                        ? "Free trial: auto-posting, auto-warmup and auto-editing. Choose a plan to unlock the paid features."
+                        : "Choose a plan to unlock every feature."}
             </span>
           </div>
-          {/* Manage-billing button: a MAX subscriber has a Stripe portal too —
-              the old PRO|ADMIN check hid it from them (same bug family as the
-              sidebar's missing-MAX gate). */}
-          {profile?.plan === "PRO" ||
-          profile?.plan === "MAX" ||
-          profile?.plan === "ADMIN" ? (
-            <Button
-              variant="primary"
-              size="sm"
-              className="shrink-0"
-              onClick={async () => {
-                try {
-                  const res = await fetch("/api/stripe/portal", {
-                    method: "POST",
-                  });
-                  const data = await res.json();
-                  if (data.url) {
-                    window.open(data.url, "_blank");
-                  } else {
-                    toast.error(data.error || "Could not open billing portal");
-                  }
-                } catch (err) {
-                  console.error("[Settings] Billing portal error:", err);
-                  toast.error("Could not open billing portal");
-                }
-              }}
+          {/* ⛳ GATED ON A REAL STRIPE CUSTOMER, not on the plan.
+              `POST /api/stripe/portal` answers 404 "No billing account found"
+              for anyone without a `stripeCustomerId` — and since registration
+              stores MAX for everyone, the old plan check offered "Manage
+              Subscription" to every creator who had never paid a cent. Its
+              only possible outcome for them was an error toast.
+              `hasBillingAccount` is the server's boolean answer to exactly the
+              question the route asks. Anyone without one gets the action that
+              DOES work: pick a plan. */}
+          {profile?.hasBillingAccount ? (
+            <Link
+              href={PLAN_BILLING_HREF}
+              data-testid="settings-manage-billing"
+              className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap px-3 text-control font-medium glass-button text-themed hover:text-themed [@media(pointer:coarse)]:min-h-11"
             >
-              Manage Subscription
-            </Button>
+              Manage subscription
+            </Link>
           ) : (
             <Button
               variant="primary"
               size="sm"
               className="shrink-0"
+              data-testid="settings-choose-plan"
               onClick={() => router.push("/pricing")}
             >
-              Upgrade to PRO
+              Choose a plan
             </Button>
           )}
         </div>
@@ -849,6 +983,9 @@ export function CreatorSettingsSections() {
           </div>
         </div>
       </Card>
+
+      {/* Org editor queue + avg time. Self-hides when the creator has none. */}
+      <CreatorEditorRoster />
 
       {/* ── Payouts (Stripe Connect) ────────────────────────────
           Self-gating: renders nothing unless STRIPE_CONNECT_ENABLED is on
@@ -919,39 +1056,28 @@ export function CreatorSettingsSections() {
       </Card>
 
 
-      {/* ── Danger Zone ─────────────────────────────────────── */}
-      {/* The one card on this page that is allowed to carry a colour, because
-          what it does cannot be undone. On the danger TOKEN, and only on the
-          frame, the glyph and the heading. The dark override it used to carry
-          also made that heading semi-transparent, which is not a thing a
-          warning should ever be. */}
-      <Card className="border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] p-4">
-        <SettingsCardHeader icon={Shield} tone="danger" title="Danger Zone" />
+      {/* ── Closing your account ────────────────────────────── */}
+      {/* Owner ruling 2026-09-03: creators do not delete their own accounts.
+          There is no self-serve control here and no route behind one; the
+          request goes through support, on the same /support link the billing
+          and payout surfaces already use. The card stays so the stack does not
+          end on a dangling gap where the old red card was. */}
+      <Card className="p-4">
+        <SettingsCardHeader icon={LifeBuoy} title="Account help" />
 
-        <p className="mb-4 max-w-prose text-caption leading-relaxed text-themed-muted">
-          Permanently delete your account and all associated data. This action
-          cannot be undone.
-        </p>
-
-        <div className="flex gap-3">
-          <Input
-            value={deleteConfirm}
-            onChange={(e) => setDeleteConfirm(e.target.value)}
-            placeholder='Type "DELETE" to confirm'
-          />
-          <Button
-            variant="danger"
-            size="sm"
-            className="shrink-0 h-12"
-            onClick={handleDeleteAccount}
-            isLoading={isDeleting}
-            disabled={deleteConfirm !== "DELETE"}
+        <p className="max-w-prose text-caption leading-relaxed text-themed-muted">
+          Need to close your account, or change something you cannot change
+          here?{" "}
+          <Link
+            href="/support"
+            className="text-[var(--link)] hover:text-[var(--color-primary-hover)]"
           >
-            <Trash2 className="h-4 w-4 mr-1.5" />
-            Delete Account
-          </Button>
-        </div>
+            Contact support
+          </Link>{" "}
+          and the team will take it from there.
+        </p>
       </Card>
+
     </SettingsStack>
   );
 }

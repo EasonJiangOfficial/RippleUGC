@@ -46,7 +46,14 @@ import {
 const openOAuthPopupMock = vi.fn();
 let forceRedirectMobile = false;
 const navigateMock = vi.fn();
-vi.mock("@/lib/oauth-popup", () => ({
+// Partial mock: the LAUNCH entry points are stubbed so no real popup opens.
+// Everything else — `watchPopupClosed` above all — stays REAL, because the
+// popup-closed watchdog these tests exercise IS that helper. A hand-written
+// full mock silently drops whatever the connect flow adopts next, which turns
+// a missing export into an exception inside `runConnect` and a spinner that
+// never clears for a reason unrelated to the behaviour under test.
+vi.mock(import("@/lib/oauth-popup"), async (importOriginal) => ({
+  ...(await importOriginal()),
   openOAuthPopup: (url: string) => openOAuthPopupMock(url),
   startOAuthFlow: (url: string) => {
     if (forceRedirectMobile) {
@@ -178,6 +185,9 @@ const TEST_CAP_MS = 400;
 // than a route (Auto Poster redesign, D5). Alias the NAMED export so the
 // rest of the file — which renders `<AccountsPage />` — is unchanged.
 import { AccountsContent as AccountsPage } from "@/components/accounts/AccountsContent";
+// The MOCKED poll interval (15 ms, from the vi.mock factory above) — the
+// fake-timer tests advance time in units of the component's real cadence.
+import { CONNECT_POLL_INTERVAL_MS } from "@/lib/oauth-connect-helpers";
 
 /**
  * Opens the "Connect account" dropdown and selects Instagram — the direct
@@ -444,66 +454,97 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
   });
 
   it("renders the account BEFORE posts finish syncing, then re-fetches until the count lands", async () => {
-    const accountsRef = { current: [] as AccountFixture[] };
-    const fetchMock = installFetch(accountsRef);
-    openOAuthPopupMock.mockReturnValue({ closed: false });
+    // FAKE timers. Under real timers this raced the poll loop: while
+    // mediaCount is still null the phase-2 poll reads count 0 every
+    // CONNECT_POLL_INTERVAL_MS (mocked 15 ms), and two confirmed zeros
+    // (CONNECT_STABLE_ZERO_TARGET) end the loop — about 45 ms after "Syncing…"
+    // appears. On a loaded machine the test body lost that race: the loop took
+    // the zero early exit BEFORE the test bumped mediaCount, "Syncing…" cleared
+    // with no new fetch, and the call-count assertion read 11 vs 11. Fake time
+    // only moves when the test advances it, so the count lands before the first
+    // phase-2 poll, every run. `waitFor`/`findBy*` poll on real timers and
+    // would hang here, so the DOM is asserted synchronously after each flush
+    // (same pattern as the unmount test below).
+    vi.useFakeTimers();
+    try {
+      const accountsRef = { current: [] as AccountFixture[] };
+      const fetchMock = installFetch(accountsRef);
+      openOAuthPopupMock.mockReturnValue({ closed: false });
 
-    render(<AccountsPage />);
-    await startConnectVia(/instagram/i);
-    // A warmed-up-account warning modal now interposes before OAuth — confirm it.
-    fireEvent.click(screen.getByText(/I understand/i));
-    expect(
-      screen.getByText(/Connecting Instagram account/i),
-    ).toBeInTheDocument();
+      render(<AccountsPage />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      await act(async () => {
+        fireEvent.keyDown(screen.getByTestId("connect-account-trigger"), {
+          key: "Enter",
+        });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("menuitem", { name: /instagram/i }));
+      });
+      // A warmed-up-account warning modal now interposes before OAuth — confirm it.
+      await act(async () => {
+        fireEvent.click(screen.getByText(/I understand/i));
+      });
+      expect(
+        screen.getByText(/Connecting Instagram account/i),
+      ).toBeInTheDocument();
 
-    // The account row lands (still syncing: mediaCount null). The OAuth
-    // completion signal (postMessage — the common happy path) drives
-    // runConnectPolling, which surfaces it.
-    accountsRef.current = [makeAccount({ mediaCount: null })];
-    fireEvent(
-      window,
-      new MessageEvent("message", {
-        origin: window.location.origin,
-        data: {
-          type: "oauth_complete",
-          platform: "instagram",
-          success: true,
-          ts: Date.now(),
-        },
-      }),
-    );
+      // The account row lands (still syncing: mediaCount null). The OAuth
+      // completion signal (postMessage — the common happy path) drives
+      // runConnectPolling, which surfaces it.
+      accountsRef.current = [makeAccount({ mediaCount: null })];
+      await act(async () => {
+        fireEvent(
+          window,
+          new MessageEvent("message", {
+            origin: window.location.origin,
+            data: {
+              type: "oauth_complete",
+              platform: "instagram",
+              success: true,
+              ts: Date.now(),
+            },
+          }),
+        );
+        // Phase 1 finds the existing row off microtasks alone and parks in
+        // phase 2's first sleep — no fake time has passed, so no phase-2 poll
+        // has run yet.
+        await vi.advanceTimersByTimeAsync(0);
+      });
 
-    // Account renders BEFORE its posts finish syncing — @handle visible.
-    await waitFor(() =>
-      expect(screen.getByText("@creator")).toBeInTheDocument(),
-    );
-    // Phase 1 completes → the blocking "Connecting…" placeholder clears
-    // (the account is no longer "connecting", just "syncing posts").
-    await waitFor(() =>
+      // Account renders BEFORE its posts finish syncing — @handle visible.
+      expect(screen.getByText("@creator")).toBeInTheDocument();
+      // Phase 1 completes → the blocking "Connecting…" placeholder clears
+      // (the account is no longer "connecting", just "syncing posts").
       expect(
         screen.queryByText(/Connecting Instagram account/i),
-      ).not.toBeInTheDocument(),
-    );
-    // The "Syncing…" indicator (non-blocking, resolves on its own) is shown
-    // on the post counter while the feed scrape lands posts — the account
-    // is usable without a manual refresh while its feed catches up.
-    await waitFor(() =>
-      expect(screen.getByText(/Syncing/i)).toBeInTheDocument(),
-    );
+      ).not.toBeInTheDocument();
+      // The "Syncing…" indicator (non-blocking, resolves on its own) is shown
+      // on the post counter while the feed scrape lands posts — the account
+      // is usable without a manual refresh while its feed catches up.
+      expect(screen.getByText(/Syncing/i)).toBeInTheDocument();
 
-    const callsBefore = fetchMock.mock.calls.length;
+      const callsBefore = fetchMock.mock.calls.length;
 
-    // Background feed scrape lands posts.
-    accountsRef.current = [makeAccount({ mediaCount: 12 })];
+      // Background feed scrape lands posts.
+      accountsRef.current = [makeAccount({ mediaCount: 12 })];
 
-    // The page re-fetches on its own (no manual refresh) and the syncing
-    // indicator resolves once the count stabilises → posts appear.
-    await waitFor(
-      () => expect(screen.queryByText(/Syncing/i)).not.toBeInTheDocument(),
-      { timeout: 5_000 },
-    );
-    expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBefore);
-    expect(screen.getByText("@creator")).toBeInTheDocument();
+      // The page re-fetches on its own (no manual refresh) and the syncing
+      // indicator resolves once the count stabilises → posts appear. Two equal
+      // non-zero counts settle it (poll 1 seeds, poll 2 matches, poll 3 hits
+      // CONNECT_STABLE_COUNT_TARGET); advance well past that, still far below
+      // the phase-2 attempt cap and the 400 ms spinner cap.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CONNECT_POLL_INTERVAL_MS * 10);
+      });
+      expect(screen.queryByText(/Syncing/i)).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBefore);
+      expect(screen.getByText("@creator")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("MOBILE: full-page redirects to the OAuth route and never opens a popup", async () => {

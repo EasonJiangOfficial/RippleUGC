@@ -94,8 +94,8 @@ export function isTargetlessIncomplete(post: TargetlessStatusPost): boolean {
  */
 export function targetlessIncompleteReason(post: TargetlessStatusPost): string {
   return post.videoId !== null
-    ? "Video ready, but no accounts selected — add a target to publish."
-    : "No video or accounts yet — add both before this can publish.";
+    ? "Video ready, but no accounts selected: add a target to publish."
+    : "No video or accounts yet: add both before this can publish.";
 }
 
 /**

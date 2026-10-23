@@ -77,12 +77,13 @@ describe("pendingEnrichmentWhere — eligible rows", () => {
     ]);
   });
 
-  it("never selects a platform with no scraper/enricher", () => {
+  it("never selects a platform with no source/enricher", () => {
     const w = pendingEnrichmentWhere(false, now) as {
       creator: { platform: { in: string[] } };
     };
-    expect(w.creator.platform.in).toEqual(["INSTAGRAM", "TIKTOK"]);
-    expect(w.creator.platform.in).not.toContain("YOUTUBE");
+    // YouTube joined the set on 2026-09-02 with the Data API v3 source.
+    // FACEBOOK is the one platform still with no source at all.
+    expect(w.creator.platform.in).toEqual(["INSTAGRAM", "TIKTOK", "YOUTUBE"]);
     expect(w.creator.platform.in).not.toContain("FACEBOOK");
   });
 

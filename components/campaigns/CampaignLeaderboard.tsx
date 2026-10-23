@@ -29,6 +29,7 @@ import {
 import { TikTokIcon, InstagramIcon } from "@/components/ui/PlatformIcon";
 import { formatHandle } from "@/lib/platform-display";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 
 type View = "creators" | "videos";
 
@@ -74,9 +75,10 @@ const PAGE_SIZE = 5;
 const PAGE_WINDOW = 10; // show at most 10 page buttons at a time
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function fmtMoney(n: number): string {
@@ -562,7 +564,7 @@ function VideoRow({ entry }: { entry: VideoEntry }) {
       </div>
       <div className="flex items-center gap-1 text-sm font-semibold text-themed shrink-0 tabular-nums">
         <Eye className="w-3.5 h-3.5 text-themed-dim" />
-        {fmtViews(entry.views)}
+        {formatViewCount(entry.views)}
       </div>
       {entry.postUrl && (
         <ExternalLink className="w-3.5 h-3.5 text-themed-dim shrink-0" />

@@ -25,11 +25,14 @@ import {
   nextStep,
   platformGapMessage,
   previousStep,
+  showsAutoEditScheduleNotice,
   stepIndex,
   stepsForPath,
+  type AutoEditNoticeState,
   type ComposerFlowOptions,
   type ComposerState,
 } from "@/lib/planner/composer-steps";
+import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
 
 const EMPTY: ComposerState = {
   campaignId: "",
@@ -37,6 +40,10 @@ const EMPTY: ComposerState = {
   caption: "",
   accountIds: [],
   scheduledAt: "",
+  // The default and the common path: no editor, no material. The `assets` step
+  // still advances from here, exactly as it always did.
+  autoEdit: false,
+  assetCount: 0,
   settingsGaps: [],
 };
 
@@ -49,6 +56,21 @@ const MANY: ComposerFlowOptions = { campaignCount: 3 };
 const ONE: ComposerFlowOptions = { campaignCount: 1 };
 /** None at all — nothing to pick, so no step (and no dead end). */
 const NONE: ComposerFlowOptions = { campaignCount: 0 };
+/**
+ * A creator whose tier has NO editing surface at all.
+ *
+ * ⚠️ THIS WAS CALLED `LITE` UNTIL 2026-08-15 AND IS RENAMED, NOT DELETED. LITE
+ * no longer sets `autoEditingAvailable: false` — the owner reversed that (*"make sure
+ * lite auto-editing in any of the flows is greyed out … and allows them to skip
+ * it"*), so `EDITING_SURFACE_HIDDEN_PLANS` is empty and every real tier now gets
+ * `true`. NOTHING in the product passes `false` today. The dimension survives for
+ * a future editing-free tier, so the machine keeps being pinned here — under a
+ * name that does not claim a tier that no longer behaves this way.
+ */
+const NO_EDITING: ComposerFlowOptions = {
+  campaignCount: 3,
+  autoEditingAvailable: false,
+};
 
 describe("the two paths", () => {
   it("Post is campaign → reference → video → caption → platforms → schedule", () => {
@@ -275,6 +297,86 @@ describe("canAdvance", () => {
 
   it("NEVER blocks the reference step — optional, by decision", () => {
     expect(canAdvance("reference", EMPTY)).toBe(true);
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // ⚠️ INVERTED 2026-08-08. The guard this replaces read:
+  //
+  //   it("NEVER blocks the assets step — attaching nothing is the common
+  //      case") — "'Attach files' reads like a requirement; it is not. Blocking
+  //      here would make an OPTIONAL paid add-on mandatory to reach the
+  //      schedule step."
+  //
+  // Its FIRST half survives verbatim below (toggle off + empty tray still
+  // advances, and that is still the common case). Its SECOND half was overruled
+  // by the owner, 2026-08-08: *"for autoediting material is required not
+  // optional, if the toggle is off then dont allow user to upload material"*.
+  // The add-on is still optional; what is no longer optional is material ONCE
+  // THE ADD-ON IS CHOSEN. Deleting this guard would have left the whole
+  // material/editor pairing unpinned in the one module that decides it.
+  // ═══════════════════════════════════════════════════════════════════════
+  describe("the assets step blocks ONLY when the toggle and the tray disagree", () => {
+    const withPair = (autoEdit: boolean, assetCount: number): ComposerState => ({
+      ...EMPTY,
+      autoEdit,
+      assetCount,
+    });
+
+    it("STILL never blocks with the editor off and nothing attached", () => {
+      // The surviving half of the old guard. This is the default, and it is
+      // what keeps the Plan path walkable without ever touching this step.
+      expect(canAdvance("clips", withPair(false, 0))).toBe(true);
+      expect(blockedReason("clips", withPair(false, 0))).toBeNull();
+    });
+
+    it("advances with the editor on and material attached", () => {
+      expect(canAdvance("clips", withPair(true, 1))).toBe(true);
+      expect(blockedReason("clips", withPair(true, 1))).toBeNull();
+    });
+
+    it("BLOCKS the editor on with an empty tray, and says which way to move", () => {
+      expect(canAdvance("clips", withPair(true, 0))).toBe(false);
+      expect(blockedReason("clips", withPair(true, 0))).toBe(
+        "Add at least one file for the editor, or turn editing off.",
+      );
+    });
+
+    it("BLOCKS material with the editor off — the in-flight-draft case", () => {
+      // Reachable by uploading and then turning the toggle back off, which is
+      // also exactly the state a creator mid-composer was left in when this
+      // shipped. Both exits are one click and the sentence names them.
+      expect(canAdvance("clips", withPair(false, 2))).toBe(false);
+      expect(blockedReason("clips", withPair(false, 2))).toBe(
+        "Turn editing on to send these files, or remove them.",
+      );
+    });
+
+    it("the two blocked states give DIFFERENT sentences", () => {
+      // One says "add files", the other says "remove files". A shared
+      // "assets step incomplete" would tell the creator nothing.
+      expect(blockedReason("clips", withPair(true, 0))).not.toBe(
+        blockedReason("clips", withPair(false, 2)),
+      );
+    });
+  });
+
+  it("the Plan path is STILL walkable end to end without ever attaching a file", () => {
+    // The property that matters, stated over the WHOLE flow rather than one
+    // step: with only the two genuinely-required answers filled in, no step of
+    // the Plan flow refuses to advance. Derived from `stepsForPath`, so a
+    // future Plan-only step is covered the day it is added.
+    const walkable: ComposerState = {
+      ...EMPTY,
+      campaignId: "camp-1",
+      accountIds: ["acct-1"],
+      scheduledAt: "2026-09-01T10:00",
+    };
+    for (const step of stepsForPath("plan", MANY)) {
+      expect({ step, ok: canAdvance(step, walkable) }).toEqual({
+        step,
+        ok: true,
+      });
+    }
   });
 
   it("never blocks the merged caption step — caption AND hashtags stay optional", () => {

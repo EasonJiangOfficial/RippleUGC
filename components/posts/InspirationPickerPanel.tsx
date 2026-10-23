@@ -96,7 +96,9 @@ import { ReferenceFromUrlInput } from "@/components/posts/ReferenceFromUrlInput"
 import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
 import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
+import { TranscriptStatusLine } from "@/components/posts/TranscriptStatusLine";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 import {
   copyLinkLabel,
   deriveEmbed,
@@ -293,7 +295,7 @@ const TAB_HINTS: Record<PickerTab, string> = {
     "Everything in the library that shares this UGC deal's niche — not only the accounts it tracks.",
   all: "Everything in the inspiration library, newest first and spread across creators.",
   trend:
-    "The fastest-moving videos right now — ranked by views per hour, same as Trending Now on the Inspiration page.",
+    "The fastest-moving videos right now, ranked by views per hour, same as Trending Now on the Inspiration page.",
 };
 
 /** The hint once the campaign's niche is known — says WHICH niche, by name. */
@@ -556,7 +558,7 @@ export function InspirationPickerPanel({
               "Reference videos are a Pro feature. Upgrade to enable.",
             );
           } else if (res.status === 429) {
-            toast.error("Too many attaches — wait a moment and try again.");
+            toast.error("Too many attaches. Wait a moment and try again.");
           } else if (res.status === 400) {
             toast.error("That link can't be attached as a reference.");
           } else {
@@ -579,7 +581,7 @@ export function InspirationPickerPanel({
           description?: string | null;
         };
         if (!data.referenceVideoType || !data.referenceVideoId) {
-          toast.error("Attach failed — please try again.");
+          toast.error("Attach failed. Please try again.");
           return;
         }
         const snapshot: ReferenceVideoSnapshot =
@@ -1222,7 +1224,7 @@ export function InspirationPickerPanel({
               <div>{loadError}</div>
               {loadError.toLowerCase().includes("pro") && (
                 <Link
-                  href="/pricing"
+                  href={PLAN_BILLING_HREF}
                   className="inline-flex items-center gap-1 mt-2 text-xs font-medium underline"
                 >
                   Upgrade to Pro
@@ -1354,18 +1356,30 @@ function PickerNotice({
 
 // ─── Card ──────────────────────────────────────────────────────────────────
 
-function PlatformGlyph({ platform }: { platform: string }) {
+/**
+ * Exported ONLY so the visual harness (`/review/harness/contrast-sev1`) renders
+ * the REAL glyph instead of a copy that silently drifts.
+ */
+export function PlatformGlyph({ platform }: { platform: string }) {
   const common = "w-3.5 h-3.5";
   switch (platform.toLowerCase()) {
     case "instagram":
       return <InstagramIcon className={`${common} text-[var(--color-instagram)]`} />;
+    // ON-DARK, not theme-following. This glyph only ever renders inside the
+    // `bg-black/60` chip below, so a token that flips with the theme is wrong
+    // in one theme by construction: `text-themed` resolved to the #1B2A4A ink
+    // in Day and sat on a near-black chip, and `text-themed-dim` measured
+    // 2.14:1 there — the chip is the card's only platform signal, so a user
+    // could not tell which platform an inspiration video came from.
+    // (Instagram above keeps its brand pink deliberately; it is a platform
+    // colour, and it clears 4.5:1 on the chip over a real thumbnail.)
     case "tiktok":
-      return <TikTokIcon className={`${common} text-themed`} />;
+      return <TikTokIcon className={`${common} text-white`} />;
     case "youtube":
-      return <YouTubeIcon className={common} />;
+      return <YouTubeIcon className={`${common} text-white`} />;
     default:
       return (
-        <span className="text-[10px] text-themed-dim uppercase">
+        <span className="text-[10px] text-white uppercase">
           {platform.slice(0, 2)}
         </span>
       );
@@ -1495,6 +1509,7 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
     transcriptError,
     transcriptStatus,
     budgetExhausted,
+    pollExpired,
     requestTranscript,
   } = useReferenceTranscript({
     referenceType: card.type,
@@ -1588,15 +1603,15 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
                 </span>
               )}
             </Button>
-            {transcriptStatus && (
-              <span
-                className="text-[10px] text-themed-dim"
-                role="status"
-                aria-live="polite"
-              >
-                {transcriptStatus}
-              </span>
-            )}
+            <TranscriptStatusLine
+              status={transcriptStatus}
+              className="text-[10px] text-themed-dim"
+              onResume={
+                pollExpired && !budgetExhausted
+                  ? () => void requestTranscript()
+                  : null
+              }
+            />
           </div>
 
           {/* Copy IG/TikTok source link */}
@@ -1740,7 +1755,7 @@ function CampaignTabContent({
       {/* Add an inspiration source */}
       <form onSubmit={onAddSource} className="space-y-2">
         <p className="text-[11px] text-themed-dim">
-          Add a creator to pull their recent videos — then attach one as a
+          Add a creator to pull their recent videos, then attach one as a
           reference or use its transcript.
         </p>
         <div className="flex items-center gap-2">
@@ -2071,7 +2086,7 @@ function CampaignPreview({
       {!card.canAttach && (
         <p className="text-[11px] text-themed-dim">
           This video has no shareable link, so it can&apos;t be attached as a
-          reference{card.transcript ? " — but you can use its transcript." : "."}
+          reference{card.transcript ? ", but you can use its transcript." : "."}
         </p>
       )}
 

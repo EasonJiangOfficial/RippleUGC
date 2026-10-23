@@ -148,9 +148,17 @@ describe("<SegmentedTabs fill /> — equal segments, equal gaps", () => {
     buttons.forEach((b) => {
       expect(b.className).toContain("flex-1");
       expect(b.className).toContain("basis-0");
-      // The stat-tile scale the campaign page's contract pins.
+      // ⛳ THE COMPACT GEOMETRY IS THE PROPERTY — it is what protects the stat
+      // tile's truncation room. The TYPE SIZE is not this file's to pin: the
+      // segment takes the shared `control` step (12px) like every other control
+      // in the tree. This line said `text-[10px]` until 2026-08-26; that raw
+      // size was an off-scale fourth type ladder the catch-up merge reinstated,
+      // and RangeControls.tsx:89 explains at length why it is wrong. 10px is
+      // the micro-caps treatment for quiet, NON-interactive labels.
       expect(b.className).toContain("px-1.5");
-      expect(b.className).toContain("text-[10px]");
+      expect(b.className).toContain("py-0.5");
+      expect(b.className).toContain("text-control");
+      expect(b.className).not.toContain("text-[10px]");
     });
     expect(container).toBeTruthy();
   });

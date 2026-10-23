@@ -81,6 +81,7 @@ const CLASSIFY_TIMEOUT_MS = 2500;
  */
 const bodySchema = z.object({
   message: z.string().min(1).max(1000),
+  priorRoute: z.enum(["help", "research"]).optional().nullable(),
 });
 
 /** "I have nothing, use your fallback." Always 200 — see the file docblock. */
@@ -131,7 +132,12 @@ export async function POST(req: NextRequest) {
         model: GROQ_CHAT_MODEL,
         messages: [
           { role: "system", content: AGENT_ROUTE_SYSTEM_PROMPT },
-          { role: "user", content: body.message },
+          {
+            role: "user",
+            content: body.priorRoute
+              ? `Previous engine: ${body.priorRoute}\n\n${body.message}`
+              : body.message,
+          },
         ],
         // Not streamed: there is no partial answer worth showing, and the
         // panel cannot act until the last brace arrives anyway.

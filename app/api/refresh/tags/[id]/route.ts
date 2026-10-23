@@ -7,13 +7,13 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { updateTagSchema } from "@/lib/refresh/tag-schemas";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
 async function patchHandler(req: NextRequest, { params }: Params) {
   // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
-  const { error: adminError } = await requireAdmin();
+  const { error: adminError } = await requireAdmin("page:refresh-tags");
   if (adminError) return adminError;
 
   const { actingUserId: userId, error } = await resolveActingUserId();
@@ -60,11 +60,11 @@ async function patchHandler(req: NextRequest, { params }: Params) {
   return NextResponse.json({ tag: updated });
 }
 
-export const PATCH = withJsonErrorBoundary("refresh/tags/[id] PATCH", patchHandler);
+export const PATCH = routeHandler("refresh/tags/[id] PATCH", patchHandler);
 
 async function deleteHandler(_req: NextRequest, { params }: Params) {
   // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
-  const { error: adminError } = await requireAdmin();
+  const { error: adminError } = await requireAdmin("page:refresh-tags");
   if (adminError) return adminError;
 
   const { actingUserId: userId, error } = await resolveActingUserId();
@@ -83,4 +83,4 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary("refresh/tags/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("refresh/tags/[id] DELETE", deleteHandler);

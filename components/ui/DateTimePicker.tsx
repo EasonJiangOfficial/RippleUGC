@@ -1,5 +1,33 @@
 "use client";
 
+/**
+ * THEMING: tokens, not a manual switch.
+ *
+ * This component used to carry ~32 `isLight ? … : …` ternaries, justified by a
+ * comment stating: "The popover is portaled to document.body, so it can't
+ * inherit the trigger's surrounding theme via CSS — it must be told which mode
+ * to render."
+ *
+ * That premise was FALSE, and it was measured rather than argued. The theme
+ * class is applied to `document.documentElement` (lib/theme-context.tsx), the
+ * tokens are declared under `:root, .light` and `.dark` (app/globals.css), and
+ * <body> is a CHILD of <html> — so a body portal inherits them like any other
+ * node. Appending a div to document.body in a real browser and reading its
+ * computed style gave one value per theme, whatever those values happen to be
+ * — which is the whole point, and why the specimen table that used to sit here
+ * has been removed. It quoted `--surface #0d1220` and `text-themed
+ * rgb(230,232,236)` for Night; V2.2 warmed both, then V2.2.1 cooled them back
+ * to a blue-leading near-black (`#11121A`, `rgb(231,232,237)`)
+ * and the table went on advertising the pre-warming palette. A docblock that
+ * restates token values is a second copy of the palette with no test behind it.
+ * app/globals.css is the source; read it there.
+ *
+ * So every branch was choosing between two values the cascade already knew.
+ * The ternaries are gone and the classes are tokens.
+ *
+ * The `theme` PROP went with them: no caller ever passed it, and the cascade
+ * already delivers the right mode.
+ */
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -36,6 +64,20 @@ import { computePopoverPlacement } from "@/lib/popover-placement";
 // to enforce a buffer — e.g., the post planner sets this to 5 when warmup is
 // enabled (warmup runs before publish), or 0 when it's disabled.
 const DEFAULT_MIN_LEAD_MINUTES = 0;
+
+/**
+ * "180 minutes" is not how anyone says three hours, and the boosted rail's lead
+ * time (owner, 2026-08-31) is exactly that — see `lib/scheduling/lead-time.ts`.
+ * Hours read as hours and the remainder as minutes; under an hour stays minutes.
+ */
+export function leadPhrase(minutes: number): string {
+  const m = minutes % 60;
+  const mins = `${m} minute${m === 1 ? "" : "s"}`;
+  if (minutes < 60) return mins;
+  const h = Math.floor(minutes / 60);
+  // The held Boosted floor is 250 minutes: "4 hours 10 minutes", never "250 minutes".
+  return `${h} hour${h === 1 ? "" : "s"}${m ? ` ${mins}` : ""}`;
+}
 
 /* ─── Types ──────────────────────────────────────────────────────────────────── */
 
@@ -106,6 +148,16 @@ interface DateTimePickerProps {
    * the value to read as plain text until it is hovered or focused.
    */
   readonly triggerVariant?: "input" | "bare";
+  /**
+   * Save only on Done (or a quick pick). Arrows, typed digits, AM/PM and a day
+   * click change a draft inside the popover; closing without Done discards it.
+   * For callers whose `onChange` WRITES (the planner's date cell PATCHes the
+   * post). Owner, 2026-10-16: *"it's changing and confirming without me
+   * clicking done"*: every arrow press there was a reschedule, and on a boosted
+   * post a slot check or a Swello edit. Form callers that only hold state keep
+   * the live behaviour.
+   */
+  readonly commitOnDone?: boolean;
 }
 
 type View = "calendar" | "time";
@@ -169,6 +221,7 @@ export function DateTimePicker({
   triggerContent,
   triggerAriaLabel,
   triggerVariant = "input",
+  commitOnDone = false,
 }: DateTimePickerProps) {
   const minLeadMs = Math.max(0, minLeadMinutes) * 60 * 1000;
   const [isOpen, setIsOpen] = useState(false);
@@ -198,8 +251,12 @@ export function DateTimePicker({
     return parsed ?? new Date();
   });
 
+  // `commitOnDone`: the popover's own value until Done; null = the prop's.
+  const [draft, setDraft] = useState<string | null>(null);
+  const shownValue = commitOnDone && draft !== null ? draft : value;
+
   // Time editing state
-  const selectedDate = useMemo(() => parseDatetimeLocal(value), [value]);
+  const selectedDate = useMemo(() => parseDatetimeLocal(shownValue), [shownValue]);
   const [editHour, setEditHour] = useState(() => {
     if (selectedDate) return to12Hour(selectedDate.getHours()).hour12;
     return 9;
@@ -431,11 +488,37 @@ export function DateTimePicker({
 
   const emitValue = useCallback(
     (date: Date) => {
-      const clamped = clampDate(date, minDate);
-      onChange(toDatetimeLocal(clamped));
+      const next = toDatetimeLocal(clampDate(date, minDate));
+      if (commitOnDone) setDraft(next);
+      else onChange(next);
+    },
+    [onChange, minDate, commitOnDone]
+  );
+
+  /** The one save in `commitOnDone` mode (Done, a quick pick, a date-only day). */
+  const commitDate = useCallback(
+    (date: Date) => {
+      setDraft(null);
+      onChange(toDatetimeLocal(clampDate(date, minDate)));
     },
     [onChange, minDate]
   );
+
+  // Every close (Done, click outside, Escape, hover-out) drops an unsaved
+  // draft and puts the fields back on the saved value.
+  useEffect(() => {
+    if (isOpen || !commitOnDone) return;
+    setDraft(null);
+    const parsed = parseDatetimeLocal(value);
+    if (parsed) {
+      const { hour12, period } = to12Hour(parsed.getHours());
+      setEditHour(hour12);
+      setEditMinute(parsed.getMinutes());
+      setEditPeriod(period);
+    }
+    // `value` deliberately omitted: this runs on close, not on every save.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, commitOnDone]);
 
   /* ── Calendar handlers ────────────────────────────────────────────────────── */
 
@@ -454,12 +537,13 @@ export function DateTimePicker({
       );
       emitValue(newDate);
       if (dateOnly) {
+        if (commitOnDone) commitDate(newDate);
         closePicker();
       } else {
         setView("time");
       }
     },
-    [selectedDate, editHour, editMinute, editPeriod, emitValue, dateOnly, closePicker]
+    [selectedDate, editHour, editMinute, editPeriod, emitValue, dateOnly, closePicker, commitOnDone, commitDate]
   );
 
   const handlePrevMonth = useCallback(() => {
@@ -488,6 +572,7 @@ export function DateTimePicker({
         minute
       );
       emitValue(newDate);
+      return newDate;
     },
     [selectedDate, emitValue, timeOnly]
   );
@@ -573,7 +658,7 @@ export function DateTimePicker({
       );
       if (minLeadMs > 0 && candidate.getTime() < Date.now() + minLeadMs) {
         setLeadError(
-          `Posts must be scheduled at least ${minLeadMinutes} minutes from now.`,
+          `Posts must be scheduled at least ${leadPhrase(minLeadMinutes)} from now.`,
         );
         return;
       }
@@ -581,9 +666,10 @@ export function DateTimePicker({
     setLeadError(null);
     setEditHour(h);
     setEditMinute(m);
-    applyTime(h, m, editPeriod);
+    const done = applyTime(h, m, editPeriod);
+    if (commitOnDone && done) commitDate(done);
     closePicker();
-  }, [rawHour, rawMinute, editHour, editMinute, editPeriod, applyTime, allowPast, timeOnly, selectedDate, closePicker, minLeadMs, minLeadMinutes]);
+  }, [rawHour, rawMinute, editHour, editMinute, editPeriod, applyTime, allowPast, timeOnly, selectedDate, closePicker, minLeadMs, minLeadMinutes, commitOnDone, commitDate]);
 
   /* ── Quick picks ──────────────────────────────────────────────────────────── */
 
@@ -607,15 +693,16 @@ export function DateTimePicker({
     (date: Date) => {
       if (!allowPast && minLeadMs > 0 && date.getTime() < Date.now() + minLeadMs) {
         setLeadError(
-          `Posts must be scheduled at least ${minLeadMinutes} minutes from now.`,
+          `Posts must be scheduled at least ${leadPhrase(minLeadMinutes)} from now.`,
         );
         return;
       }
       setLeadError(null);
-      emitValue(date);
+      if (commitOnDone) commitDate(date);
+      else emitValue(date);
       closePicker();
     },
-    [emitValue, allowPast, minLeadMs, minLeadMinutes, closePicker]
+    [emitValue, allowPast, minLeadMs, minLeadMinutes, closePicker, commitOnDone, commitDate]
   );
 
   /* ── Calendar grid ────────────────────────────────────────────────────────── */
@@ -685,6 +772,9 @@ export function DateTimePicker({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
             transition={{ duration: 0.15 }}
+            // No theme class is stamped here: the popover portals into
+            // document.body, which INHERITS the `.light` / `.dark` class on
+            // <html> like any other node (see the docblock at the top).
             className="fixed z-[9999] focus:outline-none"
             style={{
               top: popoverPos.top,
@@ -846,6 +936,7 @@ export function DateTimePicker({
                           <button
                             type="button"
                             onClick={incrementHour}
+                            aria-label="Hour up"
                             className={cn(
                               "p-1.5 rounded-lg transition-colors",
                                 "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
@@ -866,6 +957,7 @@ export function DateTimePicker({
                           <button
                             type="button"
                             onClick={decrementHour}
+                            aria-label="Hour down"
                             className={cn(
                               "p-1.5 rounded-lg transition-colors",
                                 "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
@@ -882,6 +974,7 @@ export function DateTimePicker({
                           <button
                             type="button"
                             onClick={incrementMinute}
+                            aria-label="Minute up"
                             className={cn(
                               "p-1.5 rounded-lg transition-colors",
                                 "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
@@ -902,6 +995,7 @@ export function DateTimePicker({
                           <button
                             type="button"
                             onClick={decrementMinute}
+                            aria-label="Minute down"
                             className={cn(
                               "p-1.5 rounded-lg transition-colors",
                                 "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"

@@ -15,6 +15,7 @@
  *
  * Scoped to this lane (app/api/communities/*). See docs/plans/community-feature.md.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type {
   CommunityLeaderboardEntry,
@@ -53,6 +54,82 @@ interface MemberSeed {
   image: string | null;
 }
 
+interface MemberPostStats {
+  userId: string;
+  videoCount: number;
+  totalViews: number;
+}
+
+/**
+ * Videos published and views earned, PER MEMBER, COMPUTED IN POSTGRES.
+ *
+ * ⚠️ THIS USED TO LOAD EVERY ROW. It was a `scheduledPost.findMany` with a
+ * NESTED `targets` select and no `take` on either level, then summed in
+ * JavaScript. 200 members × 500 published posts × their targets is one
+ * unbounded result set in one handler — and it degrades as a TIMEOUT, which
+ * surfaces to a member as a blank page rather than as any error a human can
+ * read. It also got strictly worse with every signup.
+ *
+ * ═══ WHY IT IS A GROUPED QUERY AND NOT A `take` ════════════════════════════
+ * A `take` would have been one line, and it would have been WRONG: the caller
+ * renders `totalVideos` / `totalViews` as headline TOTALS for the whole
+ * community. Bounding the rows would silently turn those into "the total of the
+ * first N", which is a confidently-wrong number — worse than a slow page. The
+ * only bound that keeps the totals true is to never load the rows: the result
+ * here is ONE ROW PER MEMBER whatever the post count.
+ *
+ * ═══ IT REPRODUCES THE OLD SEMANTICS EXACTLY ═══════════════════════════════
+ * Both details are load-bearing and both were easy to lose:
+ *   - the target predicate lives in the ON clause of a LEFT JOIN, not in WHERE,
+ *     so an all-time `videoCount` still counts a PUBLISHED post that has no
+ *     PUBLISHED target (the old code only skipped those when a window was set);
+ *   - `COUNT(DISTINCT …) FILTER (WHERE pt.id IS NOT NULL)` is the windowed
+ *     count, which is precisely the old `if (start && post.targets.length === 0)
+ *     continue`. A post is counted in a window only if it published a target
+ *     inside it.
+ * Views sum `PlatformPost.viewCount` over the joined targets; a target with no
+ * PlatformPost contributes nothing, matching the old `?? 0`.
+ */
+async function aggregatePostStats(
+  memberIds: readonly string[],
+  start: Date | null,
+): Promise<MemberPostStats[]> {
+  // The window predicate belongs to the JOIN, not the WHERE — see the docblock.
+  const targetWindow = start
+    ? Prisma.sql`AND pt."publishedAt" IS NOT NULL AND pt."publishedAt" >= ${start}`
+    : Prisma.empty;
+  // `start` also decides WHICH count is the video count.
+  const videoCount = start
+    ? Prisma.sql`COUNT(DISTINCT sp."id") FILTER (WHERE pt."id" IS NOT NULL)`
+    : Prisma.sql`COUNT(DISTINCT sp."id")`;
+
+  const rows = await prisma.$queryRaw<
+    Array<{ userId: string; videoCount: bigint; totalViews: bigint }>
+  >`
+    SELECT sp."userId"                                  AS "userId",
+           ${videoCount}                                AS "videoCount",
+           COALESCE(SUM(pp."viewCount"), 0)             AS "totalViews"
+      FROM "ScheduledPost" sp
+      LEFT JOIN "PostTarget" pt
+        ON pt."scheduledPostId" = sp."id"
+       AND pt."status" = 'PUBLISHED'
+       ${targetWindow}
+      LEFT JOIN "PlatformPost" pp
+        ON pp."id" = pt."platformPostId"
+     WHERE sp."userId" IN (${Prisma.join(memberIds)})
+       AND sp."status" = 'PUBLISHED'
+     GROUP BY sp."userId"
+  `;
+
+  // Postgres returns COUNT/SUM as bigint; Number() is safe well past any real
+  // view total (2^53 views would be 9 quadrillion).
+  return rows.map((r) => ({
+    userId: r.userId,
+    videoCount: Number(r.videoCount),
+    totalViews: Number(r.totalViews),
+  }));
+}
+
 /**
  * Aggregate each member's PUBLISHED activity across ALL their campaigns/brands.
  *
@@ -77,23 +154,11 @@ export async function aggregateMembers(
 
   const start = windowStart(window);
 
-  const [posts, brandCampaigns] = await Promise.all([
+  const [postStats, brandCampaigns] = await Promise.all([
     // Published videos across ALL the members' campaigns — grouped by userId,
     // never a single campaignId (BUG A fix). View counts come from each post's
     // PostTarget rows; windowing filters targets by publishedAt.
-    prisma.scheduledPost.findMany({
-      where: { userId: { in: memberIds }, status: "PUBLISHED" },
-      select: {
-        userId: true,
-        targets: {
-          where: {
-            status: "PUBLISHED",
-            ...(start ? { publishedAt: { gte: start, not: null } } : {}),
-          },
-          select: { platformPost: { select: { viewCount: true } } },
-        },
-      },
-    }),
+    aggregatePostStats(memberIds, start),
 
     // Distinct brands + distinct campaign names each member works with. Brands
     // only count campaigns attached to a brand (brandId != null), excluding the
@@ -128,14 +193,11 @@ export async function aggregateMembers(
     });
   }
 
-  for (const post of posts) {
-    if (start && post.targets.length === 0) continue;
-    const entry = stats.get(post.userId);
+  for (const row of postStats) {
+    const entry = stats.get(row.userId);
     if (!entry) continue;
-    entry.videoCount += 1;
-    for (const target of post.targets) {
-      entry.totalViews += target.platformPost?.viewCount ?? 0;
-    }
+    entry.videoCount = row.videoCount;
+    entry.totalViews = row.totalViews;
   }
 
   for (const campaign of brandCampaigns) {

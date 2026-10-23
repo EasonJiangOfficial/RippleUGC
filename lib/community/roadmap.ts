@@ -227,6 +227,12 @@ export function findOwnedStep(brandId: string, stepId: string) {
  * gate — the check route 409s a manual tick until every one of them is
  * finished. The D5 empty-set rule inherits automatically: zero linked
  * (published) lessons ⇒ no gate, checkable exactly like a plain TODO.
+ *
+ * `fields` (id + required only) is what the LEADER check-off route
+ * (lib/community/roadmap-leader-check.ts) uses to decide whether it needs to
+ * forward the member's already-stored field answers — the member's own check
+ * route ignores this projection entirely (it gets fieldResponses from the
+ * request body instead).
  */
 export function getStepForMember(stepId: string) {
   return prisma.roadmapStep.findUnique({
@@ -240,6 +246,7 @@ export function getStepForMember(stepId: string) {
       // live in a course the leader has since unpublished — i.e. the stranding
       // this rule exists to prevent.
       lessons: { where: PUBLISHED_LESSON_LINK, select: { lessonId: true } },
+      fields: { select: { id: true, required: true } },
     },
   });
 }
@@ -332,7 +339,10 @@ export async function getMemberRoadmapView(
             },
           },
         },
-        progress: { where: { userId: memberId }, select: { completedAt: true } },
+        progress: {
+          where: { userId: memberId },
+          select: { completedAt: true, completedByUserId: true },
+        },
         // The member's OWN field definitions + their OWN responses only —
         // never another member's (responses filtered by userId, same scope
         // as `progress` above).
@@ -365,6 +375,25 @@ export async function getMemberRoadmapView(
     ...new Set(steps.flatMap((s) => s.lessons.map((l) => l.lesson.id))),
   ];
   const finishedLessonIds = await finishedLessonIdsFor(memberId, requiredLessonIds);
+
+  // Who completed each step, when it wasn't the member themselves — resolved
+  // in ONE batched query (not per-step) for whatever leaders show up across
+  // this member's whole roadmap. Almost always 0 or 1 names in practice.
+  const completedByIds = [
+    ...new Set(
+      steps
+        .map((s) => s.progress[0]?.completedByUserId)
+        .filter((id): id is string => !!id),
+    ),
+  ];
+  const completedByName = new Map<string, string | null>();
+  if (completedByIds.length > 0) {
+    const completers = await prisma.user.findMany({
+      where: { id: { in: completedByIds } },
+      select: { id: true, name: true },
+    });
+    for (const c of completers) completedByName.set(c.id, c.name);
+  }
 
   // Sign a short-lived first-frame preview per linked VIDEO lesson, so each
   // roadmap row can render a thumbnail + deep-link. Best-effort + parallel; a
@@ -399,6 +428,8 @@ export async function getMemberRoadmapView(
     steps: await Promise.all(
       steps.map(async (s) => {
       const completedAt = s.progress[0]?.completedAt ?? null;
+      // ATTRIBUTION only — null means the member completed it themselves.
+      const completedByUserId = s.progress[0]?.completedByUserId ?? null;
       // Due date is the member's join + the ABSOLUTE offset derived from the
       // step's week + within-week deadline day. A single-day step has no start.
       const due = dueDateFor(joinedAt, stepAbsDueOffset(s));
@@ -465,6 +496,11 @@ export async function getMemberRoadmapView(
           : null,
         dueDate: due.toISOString(),
         completedAt: completedAt ? completedAt.toISOString() : null,
+        // null when self-completed (or not yet done) — see the field's schema comment.
+        completedByUserId,
+        completedByName: completedByUserId
+          ? (completedByName.get(completedByUserId) ?? null)
+          : null,
         status: stepStatus(due, completedAt, now),
         lessons,
         lessonsTotal,

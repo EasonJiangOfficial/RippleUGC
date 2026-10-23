@@ -23,6 +23,7 @@ import { getLessonForPlayback } from "@/lib/community/courses";
 import { memberBlockForCourseKind, navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { resolveLessonVideoPlayback } from "@/lib/community/lesson-transcode";
+import { lessonUploadPrefix } from "@/lib/community/lesson-upload-limits";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 
 export async function GET(
@@ -108,6 +109,29 @@ export async function GET(
   const path =
     asset === "pdf" ? lesson.pdfPath : resolveLessonVideoPlayback(lesson).path;
   if (!path) {
+    return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
+  }
+
+  // ─── Defence in depth: never sign a key outside this lesson's own prefix ───
+  // The writers are guarded now (PATCH validates with `isLessonUploadPath`, the
+  // multipart trio always did), but a guard on the write side only protects
+  // rows written AFTER it lands. This route signs whatever the row holds, for
+  // every member of the community, so a single bad row — from the window this
+  // route was reachable unguarded, from a future writer that forgets, or from a
+  // restore/import — would still hand out another org's private object. One
+  // string compare closes that permanently.
+  //
+  // The check is the PREFIX, not `isLessonUploadPath`: the transcoded web
+  // rendition is a legitimate key that deliberately does NOT match that
+  // predicate's `<uuid>.<ext>` shape (see `lessonRenditionPath`), but it is
+  // minted under the same `community-courses/<org>/<lesson>/` prefix, so the
+  // prefix is exactly the invariant both legitimate keys share and no foreign
+  // key can. Verified against the production snapshot: every lesson row with a
+  // stored path already satisfies this, so it strands nothing.
+  //
+  // 404, matching every other miss in this route, rather than a distinct error
+  // that would tell a member their leader's row is malformed.
+  if (!path.startsWith(lessonUploadPrefix(lesson.module.course.brandId, id))) {
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
 

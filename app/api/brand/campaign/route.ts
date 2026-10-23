@@ -3,8 +3,10 @@
  * PATCH /api/brand/campaign — update settings on the brand's single campaign
  */
 import { NextRequest, NextResponse } from "next/server";
+import { normalizeTags } from "@/lib/hashtags";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { toNum, toNumOrNull } from "@/lib/money";
@@ -228,6 +230,10 @@ export async function PATCH(req: NextRequest) {
   if (brand.error) return brand.error;
   const brandId = brand.brandId;
 
+  // This writes the brand's program-campaign pay config — real money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
+
   const brandCheck = await loadOrgType(brandId);
   if (brandCheck instanceof NextResponse) return brandCheck;
 
@@ -348,18 +354,10 @@ export async function PATCH(req: NextRequest) {
   if (data.payCycleAnchorDays !== undefined)
     updateData.payCycleAnchorDays = sanitizeAnchorDays(data.payCycleAnchorDays);
   if (data.defaultHashtags !== undefined) {
-    // Enforce a max of 5 tags server-side regardless of client payload.
-    if (data.defaultHashtags === null) {
-      updateData.defaultHashtags = null;
-    } else {
-      const tags = data.defaultHashtags
-        .split(/\s+/)
-        .map((t) => t.trim())
-        .filter((t) => t.length > 0)
-        .slice(0, 5)
-        .map((t) => (t.startsWith("#") ? t : `#${t}`));
-      updateData.defaultHashtags = tags.length > 0 ? tags.join(" ") : null;
-    }
+    // Enforce a max of 5 hashtags server-side regardless of client payload;
+    // @mentions are kept as typed and never count (lib/hashtags.ts).
+    updateData.defaultHashtags =
+      data.defaultHashtags === null ? null : normalizeTags(data.defaultHashtags);
   }
   if (data.dailyVideos !== undefined) updateData.dailyVideos = data.dailyVideos;
 

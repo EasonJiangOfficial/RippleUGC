@@ -143,6 +143,12 @@ const CAMPAIGNS = [
   {
     id: CAMPAIGN_ID,
     name: "Mohammed Studies",
+    // ⛳ THE DEAL HAS DEFAULT HASHTAGS. Since 2026-09-02 the panel refuses to
+    // connect or re-save a folder whose deal has none (owner: *"if that's not
+    // set it should just force you to set them"*), so a fixture without them
+    // would be exercising the refusal rather than the behaviour under test.
+    // The gate itself is covered by drive-default-hashtags-required.test.tsx.
+    defaultHashtags: "#ugc",
     color: null,
     dailyVideos: 1,
     connectedAccounts: [
@@ -175,7 +181,17 @@ function wireFetch(config: ReturnType<typeof watchConfig> | null) {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
     if (url === "/api/user/plan") {
-      return jsonRes(200, { isPro: true, trial: { isTrialing: false } });
+      // ⛳ `softwareFeaturesAvailable` IS THE FIELD THE PANEL READS. It moved
+      // off `isPro || trial.isTrialing`, then off `proFeaturesAvailable`
+      // (2026-08-15, when Drive import became a feature of every SOLD tier).
+      // A stub that answers only `isPro` leaves the component's `isPro` false,
+      // which renders the READ-ONLY trial view — every reconfiguration control
+      // this file is about is withheld there, so the panel never appears.
+      return jsonRes(200, {
+        isPro: true,
+        softwareFeaturesAvailable: true,
+        trial: { isTrialing: false },
+      });
     }
     if (url === "/api/campaigns") return jsonRes(200, CAMPAIGNS);
     if (url.endsWith("/drive-watch") && method === "GET") {
@@ -188,12 +204,24 @@ function wireFetch(config: ReturnType<typeof watchConfig> | null) {
   }) as unknown as typeof fetch;
 }
 
+/**
+ * ⛳ RE-EXPRESSED 2026-09-02, NOT WEAKENED. Owner: *"the selector shouldnt be a
+ * default selector, use the same selector components as the posting flow ...
+ * it should have the icon of the ugc deal, name, color stripe, boosted
+ * status"*. The deal picker was a native `<select>`, so these helpers drove it
+ * with `fireEvent.change`. It is a Radix `Select` mounting `DealOptionRow` now
+ * — the trigger is a `button role="combobox"` and the options only exist once
+ * it is open. The fact asserted is unchanged (this panel is showing THIS
+ * deal); only the way the control is operated has changed, because the control
+ * changed. Driven exactly as the batch composer's own deal dropdown is
+ * (components/posts/composer/__tests__/batch-entry-and-organiser.test.tsx).
+ */
 /** Mount, pick the campaign, and wait for the toggle to appear. */
 async function openPanel(config: ReturnType<typeof watchConfig> | null) {
   wireFetch(config);
   render(<DriveAutoPostSettings />);
-  await screen.findByRole("option", { name: "Mohammed Studies" });
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: CAMPAIGN_ID } });
+  fireEvent.click(await screen.findByTestId("drive-campaign-select"));
+  fireEvent.click(await screen.findByRole("option", { name: /Mohammed Studies/ }));
   return waitFor(() =>
     screen.getByRole("button", { name: config?.isActive ? /Pause/ : /Resume/ }),
   );

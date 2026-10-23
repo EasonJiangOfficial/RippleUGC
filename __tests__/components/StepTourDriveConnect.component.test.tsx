@@ -61,7 +61,20 @@ function installFetch() {
     if (url.includes("/api/user/plan")) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve({ isPro: true, driveLinked: false }),
+        // A genuinely paying account. 2026-08-15: StepTour's `canConnect` now
+        // reads `softwareFeaturesAvailable`, not `proFeaturesAvailable` — Drive
+        // auto-post moved into the "every software feature" bucket LITE also
+        // gets (owner: "give LITE everything except boosted"), so
+        // `proFeaturesAvailable` alone (which narrowed to VA seats) no longer
+        // unlocks Connect. Both fields are set to what a real paying-PRO
+        // server response looks like.
+        json: () =>
+          Promise.resolve({
+            isPro: true,
+            proFeaturesAvailable: true,
+            softwareFeaturesAvailable: true,
+            driveLinked: false,
+          }),
       } as unknown as Response);
     }
     return Promise.resolve({

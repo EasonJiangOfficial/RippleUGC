@@ -66,6 +66,8 @@
 import type { Prisma, SiteSettings } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { syncPostsForAccount } from "@/lib/providers";
+import { PfmFeedRetryDeferred } from "@/lib/providers/pfm-feed-retry";
+import { deferFailedAccount } from "@/lib/refresh/account-retry";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
@@ -90,7 +92,10 @@ import {
 } from "@/lib/worker-heartbeat";
 import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
-import { POPULAR_OR_LINKED_SELECTION_WHERE } from "@/lib/popular-creator-sync";
+import {
+  POPULAR_OR_LINKED_SELECTION_WHERE,
+  SCRAPE_ELIGIBLE_CREATOR_WHERE,
+} from "@/lib/popular-creator-sync";
 import { HANDLE_ALIVE_WHERE } from "@/lib/inspiration/handle-dead-state";
 import { utcDateKey } from "@/lib/date-utc";
 import {
@@ -420,6 +425,13 @@ async function runAutoRefreshViewsJob(
           await sleep(2000);
         } catch (err) {
           totalErrors++;
+          if (err instanceof PfmFeedRetryDeferred) {
+            try {
+              await deferFailedAccount(account, err.notBefore, now.toISOString().slice(0, 10));
+            } catch (enqueueError) {
+              console.error("[auto-refresh-views] Failed to persist account retry:", enqueueError);
+            }
+          }
           console.error(`[auto-refresh-views] Error syncing ${label}:`, err);
         }
       }
@@ -471,16 +483,29 @@ async function runAutoRefreshViewsJob(
  * lib/popular-creator-sync.ts for the underlying predicates
  * (ELIGIBLE_CAMPAIGN_LINK_WHERE / CAMPAIGN_LINKED_INSPIRATION_WHERE).
  *
- * FACEBOOK is also excluded here (in addition to YOUTUBE) — neither
- * platform has a working per-account scraper (see the unsupported-platform
- * branch in lib/scrape/refresh-public-creator.ts), so selecting them just
- * burns rotation slots on creators that always no-op. Item 2 of this PR
- * additionally stamps lastScrapedAt on that no-op path so any FACEBOOK rows
- * that slip through some other selection path still rotate out instead of
- * sorting oldest-first forever.
+ * FACEBOOK is excluded here — it is the ONE platform with no data source at
+ * all (see the unsupported-platform branch in
+ * lib/scrape/refresh-public-creator.ts), so selecting it just burns rotation
+ * slots on creators that always no-op. Item 2 of this PR additionally stamps
+ * lastScrapedAt on that no-op path so any FACEBOOK rows that slip through
+ * some other selection path still rotate out instead of sorting oldest-first
+ * forever.
+ *
+ * ⚠️ YOUTUBE IS NO LONGER EXCLUDED (2026-09-02). It has a real source now —
+ * the YouTube Data API v3 (lib/scrape/youtube-inspiration.ts, 3 quota units
+ * per creator) — and this rotation is what finally reaches the 66 YouTube
+ * rows that had never been scraped once. The exclusion lives in
+ * UNSYNCABLE_PLATFORMS (lib/popular-creator-sync.ts), reached through
+ * SCRAPE_ELIGIBLE_CREATOR_WHERE below, so removing YouTube there removed it
+ * from BOTH this rotation and the daily-sync selection at the same time.
  */
 export const STRAY_ROTATION_WHERE: Prisma.PublicCreatorWhereInput = {
-  platform: { notIn: ["YOUTUBE", "FACEBOOK"] },
+  // FACEBOOK is excluded UNLESS the row carries a live Post-for-Me source
+  // account, which refreshPublicCreator's PFM-preferred branch can refresh out
+  // of PlatformPost for free (see SCRAPE_ELIGIBLE_CREATOR_WHERE, the same
+  // object the daily-sync selection uses so the two cannot drift). In practice
+  // FACEBOOK can never qualify — that predicate's platform arm excludes it.
+  AND: [SCRAPE_ELIGIBLE_CREATOR_WHERE],
   ...HANDLE_ALIVE_WHERE,
   NOT: { OR: POPULAR_OR_LINKED_SELECTION_WHERE.OR },
 };
@@ -526,22 +551,58 @@ export async function runInspirationRefreshJob(
     // A permanently-failing creator therefore still stamps and rotates out.
     orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
     take: cap,
-    select: { id: true, username: true, platform: true },
+    // `lastScrapedAt` is selected for the same-day skip below, not just the
+    // ordering — see the dedup comment at the enqueue loop.
+    select: { id: true, username: true, platform: true, lastScrapedAt: true },
   });
 
+  // ── SAME-DAY DEDUP: the ROW is the record, the jobId is only the backstop ──
+  //
   // Date-keyed jobId (PR-A item 7): a UTC date key instead of Date.now() so
-  // BullMQ's jobId dedupe actually dedupes a same-day re-fired tick (e.g. a
-  // catch-up run after a missed hourly tick) against an already-queued job
-  // for the same creator. If the queue's removeOnComplete setting keeps
-  // completed jobs around for the day, a same-day re-fire becomes a no-op —
-  // that is the DESIRED semantics here (never double-queue the same creator
-  // on the same UTC day), not a bug.
-  const dateKey = utcDateKey(new Date());
+  // BullMQ's jobId dedupe dedupes a same-day re-fired tick (e.g. a catch-up
+  // run after a missed hourly tick) against an already-queued job for the
+  // same creator. Never double-queuing a creator on the same UTC day is the
+  // DESIRED semantics.
+  //
+  // ⚠️ THAT ID ALONE CANNOT CARRY IT. `scrapeQueue` sets
+  // `removeOnComplete: { count: 200 }` (lib/queue.ts) — a BOUNDED retention
+  // window, not a durable record. Past 200 completions in a UTC day the
+  // oldest `daily-<id>-<dateKey>` keys are EVICTED, `add()` stops being a
+  // no-op, and a later tick re-queues creators it already scraped today:
+  // doubled metered RapidAPI spend with no signal. Harmless below ~200
+  // creators/day and silently wrong above it, which is the worst shape a cost
+  // guard can have. Reconciling the two numbers just moves the line.
+  //
+  // So the dedup key lives where it is durable — on the ROW. Every TERMINAL
+  // scrape path stamps `lastScrapedAt` (the enumeration in the orderBy
+  // comment above; the rotation's fairness ordering already depends on that
+  // same invariant), so "scraped today" is a fact in Postgres that no
+  // retention window can evict. The jobId stays exactly as it was: it still
+  // collapses a re-fire against a job that is queued-but-not-yet-run, which
+  // is the one case the row cannot answer because nothing has stamped it yet.
+  //
+  // The two deliberate NON-stamping paths (bulk budget deferral, the 402
+  // rethrow) keep their rotation priority through this skip too — unstamped
+  // reads as "not scraped today", so they stay eligible, exactly as before.
+  const now = new Date();
+  const dateKey = utcDateKey(now);
+  let queued = 0;
+  let skippedSameDay = 0;
   for (const creator of creators) {
+    if (creator.lastScrapedAt && isSameUtcDay(creator.lastScrapedAt, now)) {
+      skippedSameDay += 1;
+      continue;
+    }
     await scrapeQueue.add(
       `daily-${creator.id}`,
       { creatorId: creator.id },
       { jobId: `daily-${creator.id}-${dateKey}` },
+    );
+    queued += 1;
+  }
+  if (skippedSameDay > 0) {
+    console.log(
+      `[inspiration-rotation] Skipped ${skippedSameDay} creator(s) already scraped on ${dateKey}`,
     );
   }
 
@@ -606,7 +667,12 @@ export async function runInspirationRefreshJob(
     }
   }
 
-  return creators.length;
+  // What was actually ENQUEUED, not what was selected — the caller prints this
+  // as "Queued N creators" into the heartbeat, and a same-day skip is not a
+  // queued creator. Saturation above deliberately still measures the
+  // SELECTION (`creators.length`): the cap is consumed by the query, not by
+  // how many of its rows turned out to still need work.
+  return queued;
 }
 
 /**
@@ -913,7 +979,9 @@ export async function runAutoRefreshViewsTick(options?: {
         });
 
         const base = `${result.totalUsers} users, ${result.totalSynced} posts synced, ${result.totalErrors} errors`;
-        const syncFailed = result.totalSynced === 0 && result.totalErrors > 0;
+        // Completion proves the pass finished, not that every account synced.
+        // Keep the daily completion timestamp even for partial failures.
+        const syncFailed = result.totalErrors > 0;
         const budgetMin = Math.round(result.deadlineMs / 60000);
         const eligible = result.totalUsers + result.usersRemaining;
         const coverageDays = worstCaseCoverageDays(result.totalUsers, eligible);
@@ -931,7 +999,7 @@ export async function runAutoRefreshViewsTick(options?: {
           lastRunAt: new Date().toISOString(),
           lastDurationMs: Date.now() - start,
           message: !result.truncated
-            ? base
+            ? `${syncFailed ? "Completed with errors: " : ""}${base}`
             : coverageDegraded
               ? `TRUNCATED at ${budgetMin}m budget — ${base}; ` +
                 `${result.usersRemaining} of ${eligible} user(s) not refreshed, and the ` +

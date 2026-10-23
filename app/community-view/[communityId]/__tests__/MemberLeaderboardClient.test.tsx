@@ -702,10 +702,7 @@ describe("MemberLeaderboardClient — community analytics visibility", () => {
     // No board rows at all — the current key is absent, and the stale one is
     // NOT silently reinterpreted as leaderboard entries.
     expect(screen.queryAllByTestId("lb-row")).toHaveLength(0);
-    // The board's own empty state, not a crash and not a stale render. (Regex,
-    // because this surface's empty copy is one sentence — "No members yet.
-    // You're early." — rather than a title/description pair.)
-    expect(screen.getByText(/No members yet/)).toBeTruthy();
+    expect(screen.getByText("No members yet")).toBeTruthy();
     // The page still renders (no crash) and the viewer's own card survives.
     expect(screen.getByText("Your stats")).toBeTruthy();
     expect(container.textContent).toBeTruthy();
@@ -763,7 +760,7 @@ describe("MemberLeaderboardClient — per-block visibility", () => {
     expect(screen.queryAllByTestId("lb-row")).toHaveLength(0);
     // The heading and the empty state are BOTH gone: an empty state would tell
     // the member the community has nobody in it, which is false.
-    expect(screen.queryByText(/No members yet/)).toBeNull();
+    expect(screen.queryByText("No members yet")).toBeNull();
     expect(screen.queryByText("Leaderboard")).toBeNull();
     // The member's own standing survives.
     expect(screen.getByText("#2")).toBeTruthy();

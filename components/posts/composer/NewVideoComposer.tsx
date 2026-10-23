@@ -47,6 +47,43 @@
  * non-null `postId`). Opening the tab and looking at it creates nothing. That
  * matters: pre-creating on click is exactly what built the 21-row `(untitled)`
  * wall this redesign exists to remove.
+ *
+ * ── The Plan path's editor handoff (owner, 2026-08-03, inverted 2026-08-08) ─
+ * *"if someone clicks the plan mode they should be able to upload assets,
+ * images, videos, sound effects, etc, and that should be sent to the editor for
+ * an optional auto editing stage, have a toggle for people to enable it."*
+ *
+ * ⚠️ AND THEN, 2026-08-08: *"there should be a toggle for auto editing on then
+ * it allows importing material which is required, for autoediting material is
+ * required not optional, if the toggle is off then dont allow user to upload
+ * material"* — plus the vocabulary correction that makes it make sense: *"auto
+ * editing is human editing… the creator is not editing, but the editor is doing
+ * it for them"*. The toggle is the PRECONDITION for the upload, not a modifier
+ * of it. Read `ComposerAssetsStep`'s docblock for the full inversion.
+ *
+ * That is the `assets` step (`ComposerAssetsStep`), Plan-only. It blocks ONLY
+ * when the toggle and the tray disagree.
+ * NOTHING about it is new plumbing:
+ *
+ *   - the presign → PUT → server-minted-key upload is the SAME
+ *     `POST /api/editing/requests/upload-url` the /editing board uses, so the
+ *     browser still never names a storage key and still cannot influence the
+ *     `kind`/`contentType`/`sizeBytes`/`filename` that reach the database;
+ *   - the request itself is the SAME `POST /api/editing/requests`, so the plan
+ *     gate, the shared readiness predicate, the `HeadObject` re-verification,
+ *     the atomic 4-credit charge and the refuse-and-discard cleanup are all the
+ *     existing ones. Sound effects needed no new MIME work: `AUDIO` was already
+ *     in the allowlist and already a legal `EditRequestAsset.kind`.
+ *
+ * The genuinely new parts are two columns: `EditRequest.scheduledPostId` (this
+ * composer already HAS a planner row, so the request points at it — the reverse
+ * of Q12.6's link, and what stops the delivered edit minting a second row) and
+ * the `autoEdit` pair (see lib/editor/auto-edit.ts).
+ *
+ * ⚠️ THE HANDOFF RUNS AFTER THE POST IS COMMITTED, AND CANNOT FAIL IT. The
+ * planner row is what the request points at, so it has to exist first; and a
+ * creator who has walked six screens must not lose the post because a paid
+ * add-on was refused. A refusal becomes a sentence on the success toast.
  */
 
 import {
@@ -55,7 +92,15 @@ import {
   usePostingPaused,
 } from "@/components/PostingPausedGate";
 import { resolveYouTubeTitle } from "@/lib/planner/youtube-title";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BOOSTED_MIN_LEAD_MINUTES,
+  HELD_BOOSTED_MIN_LEAD_MINUTES,
+  leadTimeRefusal,
+  scheduleLeadTime,
+} from "@/lib/scheduling/lead-time";
+import { postNeedsApproval } from "@/lib/approval/gate";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -106,13 +151,16 @@ import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { Toggle } from "@/components/ui/Toggle";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { AwaitingFinalVideoCard } from "@/components/posts/AwaitingFinalVideoCard";
+import {
+  AwaitingEditorRefreshProvider,
+  useAwaitingEditor,
+} from "@/components/posts/use-awaiting-editor";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import {
   canSeeAutoEditingUi,
   FINAL_VIDEO_AREA_TITLE,
-  FINAL_VIDEO_AREA_HINT,
   RAW_CLIPS_AREA_TITLE,
-  rawClipsAreaHint,
 } from "@/lib/editor/send-clips-copy";
 import {
   BatchOrganiseScreen,
@@ -147,8 +195,12 @@ import {
 } from "@/lib/planner/batch-handoff";
 import { uploadEditAssetFile } from "@/lib/upload/edit-asset-upload";
 import { safeJson } from "@/lib/safe-json";
+import { boostedBatchSummaryLine, boostedSaveNotice, type BoostedSaveNotice } from "@/components/posts/SwelloSubmissionStatus";
+import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
+import { startCreditTopup } from "@/components/credits/start-topup";
 import { campaignEdgeColors } from "@/lib/campaign-edge-color";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
+import { VideoCoverPicker } from "@/components/posts/VideoCoverPicker";
 import { formatHandle } from "@/lib/platform-display";
 import {
   COMPOSER_STEP_HINTS,
@@ -158,17 +210,79 @@ import {
   nextStep,
   platformGapMessage,
   previousStep,
+  showsAutoEditScheduleNotice,
   stepIndex,
   stepsForPath,
   type ComposerPath,
   type ComposerStepId,
   type PlatformSettingsGap,
+  batchRelaxesPlatforms,
 } from "@/lib/planner/composer-steps";
-import type { ReferenceVideoSnapshot } from "@/lib/planner/reference-video";
+// The 24-hour auto-editing notice. Declared next to the publish gates it warns
+// about (lib/posts/edit-gates.ts) so the promise and the enforcement are one
+// unit — that module is pure, with a type-only Prisma import, so it is safe in
+// a client bundle.
+import { AUTO_EDIT_SCHEDULE_NOTICE } from "@/lib/posts/edit-gates";
+import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
+import type {
+  ReferenceVideoSnapshot,
+  ReferenceVideoType,
+} from "@/lib/planner/reference-video";
+import { ComposerAssetsStep } from "@/components/posts/composer/ComposerAssetsStep";
+import {
+  PlatformGlyph,
+  PlatformsStep,
+} from "@/components/posts/composer/ComposerPlatformsStep";
+import {
+  batchPostLeadTime,
+  batchPlatformGaps,
+  seedBatchPostSettings,
+  resolveBatchPostSettings,
+  serializeBatchPostSettings,
+  type BatchPostSettings,
+  type BatchPostSettingsByRef,
+} from "@/components/posts/composer/batch-post-settings";
+import { boostedDealUncoveredMessage, type BoostedUncoveredReason } from "@/lib/plan/boosted-campaigns";
+import {
+  emptyRailNotice,
+  noAccountsSelectedNotice,
+  railSwitchNotice,
+} from "@/components/posts/PostRailChoice";
+import {
+  accountMatchesRail,
+  type DisplayRail,
+} from "@/lib/connected-account/rails";
+import type { PostRail } from "@/lib/credits/premium-post-cost";
+import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
+import { EditCostNote } from "@/components/credits/ActionCostNote";
+import {
+  DealEdge,
+  DealOptionRow,
+  dealEdgeStyle,
+} from "@/components/posts/composer/DealOptionRow";
+import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
+import { editorSubmitRefusal, type EditorSubmitRefusal } from "@/lib/editor/submit-refusal";
+import { EditorSubmitRefusalNotice } from "@/components/posts/EditorSubmitRefusalNotice";
+import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
+import type { SwelloLinkState } from "@/lib/swello/unavailable-copy";
+import type {
+  EditRequestGateDto,
+  StagedIngredient,
+} from "@/components/editing/edit-request-dto";
 
 // ─── Wire shapes ────────────────────────────────────────────────────────────
 
 export interface ComposerAccount {
+  readonly swelloTikTokDefaultsAvailable?: boolean;
+  readonly swelloYouTubeDefaultsAvailable?: boolean;
+  readonly swelloInstagramAvailable?: boolean;
+  readonly swelloFacebookCrosspostAvailable?: boolean;
+  /** Swello may post a trial reel for this Instagram account (GET /api/campaigns). */
+  readonly swelloTrialReelAvailable?: boolean;
+  /** Why a partner account is unavailable for Boosted posting (GET /api/campaigns). */
+  readonly swelloLinkState?: SwelloLinkState | null;
+  readonly boostedFacebookCrosspost?: boolean | null;
   readonly id: string;
   readonly platform: string;
   readonly username: string;
@@ -179,6 +293,18 @@ export interface ComposerAccount {
    * test fixture without it simply reads as healthy.
    */
   readonly tokenExpired?: boolean;
+  /**
+   * ⛳ WHICH RAIL THIS ACCOUNT IS ON, as the browser can see it.
+   *
+   * `"PARTNER"` marks an admin-set partner handle (`PARTNER_PROVIDER`), which
+   * is the boosted rail; anything else is the creator's own OAuth account, the
+   * normal rail. Read ONLY through `accountMatchesRail` — the safety predicate
+   * is the token, at the publish edge, and the browser never holds it.
+   *
+   * Optional so a cached payload or a fixture without it reads as "not a
+   * partner handle", the pre-2026-08-31 behaviour.
+   */
+  readonly provider?: string | null;
 }
 
 /**
@@ -221,6 +347,38 @@ export interface ComposerCampaign {
   /** Signed display URL for `Campaign.logo`, or null. */
   readonly logoUrl?: string | null;
   readonly connectedAccounts: ReadonlyArray<ComposerAccount>;
+  /**
+   * The owning brand, when a brand owns this deal.
+   *
+   * Read for ONE thing: does a brand own the approval decision on posts into
+   * it? When it does, the creator's per-post hold is inert server-side (the
+   * brand branch of `postNeedsApproval` wins and never reads the flag), so the
+   * batch panel says so instead of offering a control the server overrides.
+   * Absent on a stale payload → treated as the creator's own deal, which is
+   * the same direction `PlannerSlideout` fails.
+   */
+  readonly brandId?: string | null;
+  readonly requireApproval?: boolean | null;
+  readonly approvalMode?: string | null;
+  readonly brand?: { readonly orgType?: string | null } | null;
+  /**
+   * ⛳ IS THIS A BOOSTED CAMPAIGN? The rail belongs to the campaign, not the
+   * post. Absent/stale payload ⇒ treated as NOT boosted, the fail-safe
+   * direction (never stamp a partner rail the server would refuse).
+   */
+  readonly fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * ⛳ OWNER 2026-10-19. `false` on a boosted deal whose Boosted posting the
+   * plan no longer covers (from /api/campaigns). Absent/null = covered or N/A.
+   */
+  readonly boostedPostingCovered?: boolean | null;
+  /** Why it is uncovered: the plan, or an unpaid monthly charge. */
+  readonly boostedPostingUncoveredReason?: BoostedUncoveredReason | null;
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
 }
 
 export interface NewVideoComposerProps {
@@ -229,25 +387,30 @@ export interface NewVideoComposerProps {
   readonly onCreated: () => void;
   /** Opens the accounts modal — the only fix for "no accounts connected". */
   readonly onConnectAccounts: () => void;
+  /** Opens Accounts on the Drive watcher from the batch one-time scan tab. */
+  readonly onOpenDriveAutoPost?: () => void;
+  /**
+   * Does this creator's TIER have editing at all? `false` OMITS the `assets`
+   * step from the Plan flow entirely (owner, 2026-08-08: LITE's flow must "not
+   * include the auto editing part").
+   *
+   * ⚠️ `undefined` MEANS "NOT KNOWN YET" AND KEEPS THE STEP. The page learns it
+   * from `GET /api/user/plan`, which resolves after mount; defaulting to present
+   * is the fail-safe direction (see `ComposerFlowOptions.editingAvailable`).
+   * Read from `getPlanStatus().editingAvailable` — the SAME
+   * `isEditRequestEligiblePlan` predicate the server enforces with — so the flow
+   * a creator walks and the request the server would accept cannot disagree.
+   */
+  readonly editingAvailable?: boolean;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-function PlatformGlyph({ platform }: { readonly platform: string }) {
-  const cls = "w-4 h-4";
-  switch (platform.toUpperCase()) {
-    case "INSTAGRAM":
-      return <InstagramIcon className={`${cls} text-[var(--color-instagram)]`} />;
-    case "TIKTOK":
-      return <TikTokIcon className={`${cls} text-themed`} />;
-    case "YOUTUBE":
-      return <YouTubeIcon className={cls} />;
-    case "FACEBOOK":
-      return <FacebookIcon className={`${cls} text-[var(--chart-facebook)]`} />;
-    default:
-      return <Film className={`${cls} text-themed-dim`} />;
-  }
-}
+
+/** Same danger tokens `DateTimePicker` uses for its own lead-time refusal, so
+ *  the picker and the notice under it read as one control. */
+const LEAD_WARNING_CLASS =
+  "mt-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2.5 py-2 text-xs text-[var(--color-danger)]";
 
 /** `YYYY-MM-DDTHH:MM` for `<DateTimePicker />`, `minutes` from now. */
 function localDatetimeIn(minutes: number): string {
@@ -267,12 +430,41 @@ function localDatetimeAt(ms: number): string {
   )}:${pad(d.getMinutes())}`;
 }
 
+/**
+ * Accounts eligible to be pre-selected: a live (non-expired) token. This is
+ * the ONE predicate `availableAccounts` already enforced for what the
+ * platforms step could show at all — reused here, not re-derived, so
+ * "selectable" and "selected by default" can never disagree.
+ */
+function eligibleAccounts(
+  accounts: ReadonlyArray<ComposerAccount>,
+  /**
+   * ⛳ THE RAIL BEING SHOWN, or null where there is no rail switch to obey.
+   *
+   * ⚠️ EVERY SEEDING SITE MUST PASS THE RAIL OF THE CAMPAIGN IT IS SEEDING,
+   * not the rail of the campaign currently on screen. A seed that ticks the
+   * other rail's accounts leaves them SELECTED AND INVISIBLE — chosen targets
+   * the creator cannot see, which is the whole defect this filtering prevents.
+   */
+  rail?: DisplayRail | null,
+): ComposerAccount[] {
+  return accounts.filter(
+    (a) =>
+      // Seeds only: Snapchat is offered on Boosted but never preselected.
+      a.platform.toUpperCase() !== "SNAPCHAT" &&
+      selectablePlatform(a.platform, rail) && accountMatchesRail(a, rail ?? "NORMAL") &&
+      (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()),
+  );
+}
+
 // ─── Component ──────────────────────────────────────────────────────────────
 
 export function NewVideoComposer({
   campaigns,
   onCreated,
   onConnectAccounts,
+  onOpenDriveAutoPost,
+  editingAvailable,
 }: NewVideoComposerProps) {
   const toast = useToast();
 
@@ -280,16 +472,18 @@ export function NewVideoComposer({
    *  Plan-path fallback note. One fetch (a provider is mounted above on
    *  /posts/create; the hook fetches for itself anywhere else). */
   const clipsAccess = useSendClipsAccess();
+
   /** POSTING_PAUSED, from the shell provider. Closes the Post path and the
    * final "Schedule it" submit; the Plan path stays open. */
   const postingPausedNow = usePostingPaused();
 
   const [path, setPath] = useState<ComposerPath | null>(null);
   /**
-   * "Require approval before publishing", ON by default.
+   * "Require approval before publishing", OFF by default (owner, 2026-10-22:
+   * *"make require approval off by defualt instead of on"*, superseding the
+   * 2026-08-19 opt-out ruling). The default is `NEW_POST_REQUIRE_APPROVAL`.
    *
-   * Owner, 2026-08-19: *"this option should be on by defualt, make it opt out
-   * instead of opt in"*, and asked where: *"It should only appear in the post
+   * Where it renders (owner, 2026-08-19): *"It should only appear in the post
    * flow not the planning flow because the post flow requires you to upload
    * the final video. Just put it in the step that requires you to upload the
    * final video"*. So it renders on the `video` step, which only the POST path
@@ -303,8 +497,46 @@ export function NewVideoComposer({
    * on posts nobody ever made that decision for, silently stopping them from
    * publishing. Nothing here touches an existing row.
    */
-  const [requireApproval, setRequireApproval] = useState(true);
+  const [requireApproval, setRequireApproval] = useState(NEW_POST_REQUIRE_APPROVAL);
   const [step, setStep] = useState<ComposerStepId>("campaign");
+  /**
+   * Ties the visually-hidden Continue refusal to the button it refuses. Up
+   * here with the other hooks on purpose: the render below has several early
+   * `return`s before the footer, so a `useId` next to its use would be
+   * conditional.
+   */
+  const blockedReasonId = useId();
+  /** The "Batch plan vids" door. A sibling of `path` — see the fork below. */
+  const [batchOpen, setBatchOpen] = useState(false);
+  /**
+   * The batch POST door — many FINISHED videos, scheduled for real (owner,
+   * 2026-08: *"creators should be able to upload multiple finished videos and
+   * schedule them"*). A second sibling of `path`, for the same reason
+   * `batchOpen` is one.
+   */
+  const [batchPostOpen, setBatchPostOpen] = useState(false);
+  /**
+   * ⛳ WHICH SCREEN OF THE FORK IS SHOWING (owner, 2026-08: *"theres a plan
+   * video flow but there should be an option to bulk or single plan videos when
+   * you get onto the flow"*, then *"in the posting flow it should also ask
+   * batch or one"*).
+   *
+   * `"root"` is Post-or-Plan; `"plan-count"` and `"post-count"` are the
+   * one-or-many question, reached ONLY by picking Plan or Post respectively.
+   * They are screens of the fork, NOT `ComposerStepId`s: the step machine
+   * (`stepsForPath`/`nextStep`/`canAdvance`) is built around one decision per
+   * screen for ONE post, and "how many posts" is the question that decides
+   * whether that machine runs at all.
+   *
+   * ⚠️ TWO SCREENS, NOT ONE PARAMETERISED SCREEN. They look alike and they are
+   * not the same question: Plan's "many" plans targetless rows for FREE, Post's
+   * "many" schedules real posts that WILL publish and WILL charge. Copy, the
+   * panel behind it and the consequences all differ, and folding them into one
+   * component keyed by `path` would put that distinction behind a ternary.
+   */
+  const [fork, setFork] = useState<"root" | "plan-count" | "post-count">(
+    "root",
+  );
 
   // ─── ONE OR MANY (owner, 2026-08-20) ──────────────────────────────────────
   /**
@@ -424,6 +656,10 @@ export function NewVideoComposer({
 
   /** Which planned video's picker is open, or null. */
   const [pickerForRef, setPickerForRef] = useState<string | null>(null);
+  /** One optional editor note per board video, sent on its own hand-off. */
+  const [handOffNoteByRef, setHandOffNoteByRef] = useState<
+    Readonly<Record<string, string>>
+  >({});
 
   /**
    * ⛳ ONE CAPTION AND ONE SET OF HASHTAGS PER VIDEO, IN A BATCH.
@@ -467,14 +703,16 @@ export function NewVideoComposer({
    * invisible: a creator could see and set when the FIRST one went out, and
    * nothing else.
    *
-   * `pinnedTimesRef` is the refs whose time the creator typed themselves.
-   * Re-filling from the start time and the gap deliberately SKIPS those — see
-   * `fillTimes`.
+   * No batch-wide start or gap exists: changing one entry can never rewrite
+   * another video's time.
    */
   const [timesByRef, setTimesByRef] = useState<Readonly<Record<string, string>>>(
     {},
   );
-  const pinnedTimesRef = useRef<Set<string>>(new Set());
+
+  /** Publishing choices belong to the video, just like its deal and time. */
+  const [batchSettingsByRef, setBatchSettingsByRef] =
+    useState<BatchPostSettingsByRef>({});
 
   /**
    * ⛳ THE BATCH'S IDENTITY, MINTED ONCE AND NEVER CHANGED.
@@ -513,10 +751,10 @@ export function NewVideoComposer({
    *  would re-issue a key the board still points at. */
   const stagedKeyRef = useRef(0);
 
-  /** Hours between one batch item and the next. */
-  const [gapHours, setGapHours] = useState(24);
 
   /** Non-null once the run has finished: the results screen replaces the step. */
+  // ref → what the posting partner did with that batch row (spec §2.7, B8).
+  const [batchNotices, setBatchNotices] = useState<Readonly<Record<string, BoostedSaveNotice>>>({});
   const [outcomes, setOutcomes] = useState<readonly BatchHandoffOutcome[] | null>(
     null,
   );
@@ -524,20 +762,104 @@ export function NewVideoComposer({
 
   // ─── Collected values ─────────────────────────────────────────────────────
   const [postId, setPostId] = useState<string | null>(null);
+  /**
+   * ⛳ HAS THIS DRAFT ALREADY GONE TO AN EDITOR? (owner, 2026-08-27: *"when I
+   * say sent to editors the whole section should transform to 'awaiting final
+   * video' … also make sure to change this in the plannign flow too"*.)
+   *
+   * The SAME hook the planner slide-out's `RawClipsArea` uses, so the two
+   * flows cannot disagree about whether a job is out. It has to be here rather
+   * than inside the clips step's JSX because a hook cannot live under a
+   * `step === "clips"` condition; the answer is simply unused on every other
+   * step. A draft with no row yet (`postId === null`) reports "not awaiting"
+   * without fetching anything.
+   */
+  const clipsEditing = useAwaitingEditor(postId, clipsAccess.editorName ?? null);
   const [videoId, setVideoId] = useState<string | null>(null);
   const [videoName, setVideoName] = useState<string>("");
   const [caption, setCaption] = useState("");
   const [hashtags, setHashtags] = useState("");
   const [campaignId, setCampaignId] = useState("");
+  const campaignSeedConsumed = useRef(false);
   const [accountIds, setAccountIds] = useState<string[]>([]);
   // Default to tomorrow morning-ish rather than "now": a schedule time must be
   // in the future, and a pre-filled past time is a guaranteed error toast.
   const [scheduledAt, setScheduledAt] = useState(() => localDatetimeIn(60));
 
+  /**
+   * ⛳ "CREATE ON THIS DAY" ACTUALLY LANDS ON THAT DAY.
+   *
+   * `PostCalendar` has always pushed `/posts/create?scheduledAt=<iso>` from its
+   * eight click/double-click-to-create affordances, and NOTHING read the
+   * parameter — so a creator who double-clicked the 14th got a composer
+   * pre-filled with now + 60 minutes. A plausible WRONG date is worse than a
+   * blank one: it reads as answered, so nobody re-checks it, and the video
+   * publishes today instead of on the day they picked.
+   *
+   * Read from `window.location.search` in an effect rather than
+   * `useSearchParams()`: this component is rendered by a page that already owns
+   * the Suspense boundary, and an effect keeps the seed CLIENT-ONLY, so the
+   * server's `localDatetimeIn(60)` and the first client render still agree
+   * (a hydration mismatch on a `datetime-local` value is a real bug, not a
+   * warning).
+   *
+   * ⚠️ FUTURE-ONLY, and that is the whole guard. The calendar can be scrolled
+   * to any month, so "create on this day" on a PAST day would seed a time the
+   * finish check rejects — the exact "guaranteed error toast" the default
+   * above exists to avoid. A past day falls back to the default silently.
+   */
+  useEffect(() => {
+    const raw = new URLSearchParams(window.location.search).get("scheduledAt");
+    if (!raw) return;
+    const ms = new Date(raw).getTime();
+    if (!Number.isFinite(ms) || ms <= Date.now()) return;
+    setScheduledAt(localDatetimeAt(ms));
+    // Once, on mount. A later edit of the field is the creator's, and
+    // re-applying the URL would fight them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // The id and type are kept alongside the snapshot, not thrown away: the
+  // editor handoff needs `referenceVideoId` (Q12.3 makes it REQUIRED, and it is
+  // NOT NULL in the database) and `referenceVideoType`. The picker has always
+  // returned both — this state simply stopped discarding them.
   const [reference, setReference] = useState<{
+    readonly referenceVideoId: string;
+    readonly type: ReferenceVideoType;
     readonly snapshot: ReferenceVideoSnapshot;
   } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+
+  // ─── The Plan path's editor handoff (owner, 2026-08-03) ───────────────────
+  // Ingredients staged for an EditRequest, plus the OPTIONAL automated pass.
+  //
+  // ⚠️ `autoEdit` INITIALISES FALSE AND THAT IS STILL THE PRODUCT DECISION.
+  // It now means "have an editor edit this for me" (owner, 2026-08-08: "auto
+  // editing is human editing… the editor is doing it for them"), and OFF is the
+  // right default HERE because the creator WALKS onto the assets step — nothing
+  // they did asked for a paid editor job. (The planner-row slideout starts it
+  // ON, because there you got in by pressing "Send this to an editor".)
+  // `resetAll` puts it back to false for the same reason, so the second post of
+  // a session never inherits the first one's opt-in.
+  const [assets, setAssets] = useState<StagedIngredient[]>([]);
+  const [autoEdit, setAutoEdit] = useState(false);
+  const [editorVideoCount, setEditorVideoCount] = useState(1);
+  /**
+   * The creator's directions for the editor (owner, 2026-08-08: "allow a place
+   * for notes/directions along with material upload"). Lands on
+   * `EditRequest.notes`, which already existed and already reaches the editor's
+   * board — this is the input half that was missing.
+   */
+  const [editorNotes, setEditorNotes] = useState("");
+  const [assetsUploading, setAssetsUploading] = useState(false);
+  const [assetsError, setAssetsError] = useState<string | null>(null);
+  // The editing gate (plan + credit balance). Fetched LAZILY, the first time the
+  // creator actually reaches the assets step — never on mount. Most composer
+  // sessions are the Post path and never need it, and Q6's "the block must be
+  // visible BEFORE the user composes" is satisfied by having it in hand when
+  // that screen renders rather than by fetching it for everyone.
+  const [editGate, setEditGate] = useState<EditRequestGateDto | null>(null);
+  const gateFetchedRef = useRef(false);
 
   // Re-measure whenever the text or the step changes: the box is unmounted
   // between steps, so its height has to be set again on the way back in.
@@ -550,6 +872,25 @@ export function NewVideoComposer({
 
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
+  /**
+   * ⛳ THE LAST PLAN REFUSAL THE COMPOSER COULD NOT ACT ON.
+   *
+   * `POST /api/posts/draft` and `PATCH /api/posts/[id]` both answer a plan or
+   * trial refusal with `{ error, upgradeRequired: true }`, and the accounts
+   * gate answers with `{ error, code, nextHref }`. Both landed here as
+   * `toast.error(body.error)` — a sentence that says "upgrade" or "set one up
+   * at /campaigns", auto-dismissed after four seconds, with nothing to press
+   * and no way to get it back. `upgradeRequired` had ZERO consumers outside
+   * the join wizard and `nextHref` had none at all.
+   *
+   * Held as STATE rather than toasted because a refusal is a wall, not an
+   * event: it stays on screen until the creator resolves it or changes what
+   * they are doing. Cleared on the next successful attempt.
+   */
+  const [planRefusal, setPlanRefusal] = useState<{
+    readonly message: string;
+    readonly action: PlanRefusalAction | null;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -558,6 +899,13 @@ export function NewVideoComposer({
   const uploadAbortRef = useRef<AbortController | null>(null);
   // The REF is the real lock — two fast clicks both pass a state-only guard.
   const submittingRef = useRef(false);
+  const editSubmitKeyRef = useRef<string | null>(null);
+  const editorAttemptBodyRef = useRef<string | null>(null);
+  const editorContextRef = useRef<{ campaignId: typeof campaignId; reference: typeof reference } | null>(null);
+  const composerGenerationRef = useRef(0);
+  useEffect(() => () => { composerGenerationRef.current += 1; }, []);
+  const [pendingEditorPostId, setPendingEditorPostId] = useState<string | null>(null);
+  const [editorRefusal, setEditorRefusal] = useState<EditorSubmitRefusal | null>(null);
   const draftingRef = useRef(false);
 
   // Per-platform settings, keyed by accountId (same shape PlannerSlideout uses).
@@ -570,6 +918,10 @@ export function NewVideoComposer({
   const [instagramByAccount, setInstagramByAccount] = useState<
     Record<string, InstagramSettings>
   >({});
+  const [swelloDefaultsByAccount, setSwelloDefaultsByAccount] = useState<Record<string, boolean>>({});
+  const [swelloSoundByAccount, setSwelloSoundByAccount] = useState<Record<string, string>>({});
+  const [facebookByAccount, setFacebookByAccount] = useState<Record<string, boolean | null>>({});
+  const [trialReelByAccount, setTrialReelByAccount] = useState<Record<string, boolean>>({});
 
   // ─── Derived ──────────────────────────────────────────────────────────────
 
@@ -577,6 +929,172 @@ export function NewVideoComposer({
     () => campaigns.find((c) => c.id === campaignId) ?? null,
     [campaigns, campaignId],
   );
+
+  // The rail belongs to the campaign. No per-post switch.
+  //
+  // ⛔ `fulfilment` RAW. This is the ONLY thing this value feeds:
+  // `body.premiumRail`, which the finalize PATCH prices.
+  //
+  // ⛳ SINCE 2026-08-31 THE DISPLAY PREDICATE READS THE SAME COLUMN, so the
+  // mark and the price finally agree by construction. It used to also read
+  // `boostRequestedAt`, which meant a deal could LOOK boosted while its posts
+  // priced as normal. Keeping this read raw is still correct and still cheap;
+  // the DISPLAY sites read `isPartnerRailCampaign` — the mark and the charge
+  // are two
+  // different questions.
+  const composerCampaignBoosted = campaign?.fulfilment === "BOOSTED";
+  /**
+   * ⛳ THE CREATOR'S PER-POST RAIL CHOICE (owner, 2026-08-29: *"have the
+   * boosted and normal toggle on the posting and planning flow"*). Both flows
+   * run through this component, so one piece of state serves both.
+   *
+   * BOOSTED initially — the same answer the server gives an absent choice
+   * (`stampPremiumRail`'s `?? true`), so the default cannot drift between the
+   * two sides. Inert unless `composerCampaignBoosted`, which is the only case
+   * the toggle renders in.
+   */
+  const [rail, setRail] = useState<PostRail>("BOOSTED");
+  const premiumRail = composerCampaignBoosted && rail === "BOOSTED";
+  /** Boosted posting is paused on this deal (owner 2026-10-19). */
+  const dealUncovered = composerCampaignBoosted && campaign?.boostedPostingCovered === false;
+  const boostedUncovered = premiumRail && dealUncovered;
+  const uncoveredReason = campaign?.boostedPostingUncoveredReason ?? null;
+  /**
+   * Set when the rail is moved to Normal for the creator (below), so the flip
+   * effect does not announce a swap they did not make.
+   */
+  const autoRailRef = useRef(false);
+  /**
+   * ⛳ ON A PAUSED DEAL THE RAIL STARTS ON NORMAL. A Boosted default there is a
+   * submit that can only fail. Runs when the deal (or its coverage) changes,
+   * not on every rail change, so the creator can still pick Boosted and read
+   * why it is paused.
+   */
+  useEffect(() => {
+    if (!dealUncovered || rail === "NORMAL") return;
+    autoRailRef.current = true;
+    setRail("NORMAL");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `rail` is read, not watched: a creator's own Boosted pick must stick.
+  }, [dealUncovered, campaign?.id]);
+  /**
+   * ⛳ THE BOOSTED RAIL'S 3-HOUR FLOOR, IN THE UI (owner, 2026-08-31).
+   *
+   * A boosted post is posted BY HAND by a partner off the Google Sheet, so it
+   * needs three hours of lead time. This is derived from `premiumRail`, NOT
+   * held in its own state — so flipping the rail toggle re-derives it in the
+   * same render, the picker's floor moves with it, and the notice below the
+   * picker appears the moment a time that was fine on the normal rail stops
+   * being fine on the boosted one. The number itself is the server's constant
+   * (`lib/scheduling/lead-time.ts`); the picker and the API cannot disagree.
+   */
+  /**
+   * Will the server HOLD this post? The same gate it runs: the POST path sends
+   * the toggle; the Plan path's draft carries the new-post default. A held
+   * Boosted post needs 4 hours, not 3 (lead-time.ts HELD_BOOSTED_MIN_LEAD_MS).
+   */
+  const heldBoosted =
+    premiumRail &&
+    postNeedsApproval(campaign, {
+      creatorRequireApproval: path === "post" ? requireApproval : NEW_POST_REQUIRE_APPROVAL,
+    });
+  const boostedLeadMinutes = heldBoosted ? HELD_BOOSTED_MIN_LEAD_MINUTES : BOOSTED_MIN_LEAD_MINUTES;
+  const minLeadMinutes = premiumRail ? boostedLeadMinutes : 5;
+  /**
+   * ⛳ MOVE OUR OWN DEFAULT, NEVER THE CREATOR'S PICK.
+   *
+   * The composer opens at now + 60 min. On a boosted deal that is inside the
+   * 3-hour window, so the form would open already invalid and refuse the first
+   * click — a bad first impression of a rule the creator has not broken yet.
+   *
+   * ⚠️ THE `touched` REF IS THE WHOLE POINT. Once the creator has picked a
+   * time, this stops: a time they chose is theirs, and quietly sliding it three
+   * hours forward is exactly the silent rewrite the ruling forbids. Then
+   * `leadTimeWarning` says so out loud instead.
+   */
+  const scheduledTouchedRef = useRef(false);
+  useEffect(() => {
+    if (!premiumRail || scheduledTouchedRef.current) return;
+    const when = new Date(scheduledAt).getTime();
+    if (!Number.isNaN(when) && when - Date.now() < boostedLeadMinutes * 60_000) {
+      // +15 so a slow step-through does not land back inside the window.
+      setScheduledAt(localDatetimeIn(boostedLeadMinutes + 15));
+    }
+  }, [premiumRail, scheduledAt, boostedLeadMinutes]);
+  /**
+   * Non-null when the CURRENTLY PICKED time is inside the lead-time window.
+   * ⚠️ Shown, never auto-corrected: silently pushing the creator's chosen time
+   * three hours forward is the "silently rewrite it" the ruling forbids.
+   */
+  const leadTimeWarning = useMemo(() => {
+    const when = new Date(scheduledAt).getTime();
+    if (Number.isNaN(when)) return null;
+    const lead = scheduleLeadTime({ boosted: premiumRail, needsApproval: heldBoosted });
+    const nowMs = Date.now();
+    if (when - nowMs >= lead.ms) return null;
+    return leadTimeRefusal(lead, nowMs, (ms) =>
+      new Date(ms).toLocaleString(undefined, {
+        weekday: "short",
+        hour: "numeric",
+        minute: "2-digit",
+        month: "short",
+        day: "numeric",
+      }),
+    );
+  }, [scheduledAt, premiumRail, heldBoosted]);
+
+  /**
+   * ⛳ WHICH RAIL'S ACCOUNTS THE LIST SHOWS (owner, 2026-08-31: *"The account
+   * list should switch because boosted campaigns could have a different amount
+   * of accounts or different accounts connected than the normal posting"*).
+   *
+   * Null means "do not filter", and it is null in exactly the two cases where
+   * `rail` is not a creator's answer to anything:
+   *   NORMAL deal  no switch renders, and `rail` still holds its "BOOSTED"
+   *                initial value — filtering on it would empty a list that has
+   *                nothing to do with the partner.
+   *   A BATCH      every row carries its own deal, so `railChoice` renders no
+   *                switch there either (see it above). One filter over a union
+   *                of several deals would answer for rows it does not own.
+   *
+   * Takes the campaign as an argument rather than closing over the one on
+   * screen: the seeding paths run at the moment a DIFFERENT campaign is picked,
+   * when `composerCampaignBoosted` still describes the outgoing one.
+   */
+  const railForCampaign = useCallback(
+    (c?: { readonly fulfilment?: string | null } | null): DisplayRail | null =>
+      !batch && c?.fulfilment === "BOOSTED" ? rail : null,
+    [batch, rail],
+  );
+  const listRail = railForCampaign(campaign);
+
+  /**
+   * ⛳ FLIPPING THE TOGGLE MUST NOT KEEP A SELECTION FROM THE OTHER RAIL.
+   *
+   * The rails are DISJOINT (`accountMatchesRail`), so there is never an
+   * intersection to carry over: accounts ticked on one rail are simply not
+   * targets on the other. Leaving them ticked would send the post to accounts
+   * the creator can no longer SEE on this screen, which is the defect the whole
+   * filter exists to prevent.
+   *
+   * The picks are therefore REPLACED with the new rail's accounts — the same
+   * opt-out default `handleCampaignChange` already applies when the deal
+   * changes, so the platforms step is never left unsubmittable — and the swap
+   * is SAID OUT LOUD rather than happening quietly.
+   */
+  const railSeedRef = useRef(rail);
+  useEffect(() => {
+    if (!listRail) return;
+    if (railSeedRef.current === rail) return;
+    railSeedRef.current = rail;
+    setAccountIds(
+      eligibleAccounts(campaign?.connectedAccounts ?? [], listRail).map(
+        (a) => a.id,
+      ),
+    );
+    if (!autoRailRef.current) toast.info(railSwitchNotice());
+    autoRailRef.current = false;
+  }, [listRail, rail, campaign, toast]);
+
 
   const campaignById = useMemo(
     () => new Map(campaigns.map((c) => [c.id, c])),
@@ -697,11 +1215,16 @@ export function NewVideoComposer({
     const out: ComposerAccount[] = [];
     for (const a of pool) {
       if (composerAccountIsStale(a) || seen.has(a.id)) continue;
+      // ⛳ ONE RAIL AT A TIME. DISPLAY predicate on the display marker — the
+      // browser never holds `accessToken`; `assertApiRail` still guards the
+      // publish edge. Null `listRail` leaves the list exactly as it was.
+      // A PARTNER row (retired boosted rail) is never a target on a normal deal.
+      if (!selectablePlatform(a.platform, listRail) || !accountMatchesRail(a, listRail ?? "NORMAL")) continue;
       seen.add(a.id);
       out.push(a);
     }
     return out;
-  }, [batch, batchCampaignIds, campaignById, campaign]);
+  }, [batch, batchCampaignIds, campaignById, campaign, listRail]);
 
   /**
    * ⛳ THE ACCOUNTS, GROUPED BY UGC DEAL — owner, 2026-08-23: *"sort these
@@ -784,6 +1307,29 @@ export function NewVideoComposer({
     [accountIds, campaignById, campaignForRef],
   );
 
+  const resolvedBatchSettings = useCallback(
+    (ref: string) => {
+      const resolved = resolveBatchPostSettings({
+        ref,
+        settingsByRef: batchSettingsByRef,
+        campaignAccounts:
+          (campaignById.get(campaignForRef(ref))?.connectedAccounts ?? []).filter(account => !composerAccountIsStale(account)),
+      });
+      return { ...resolved, youtubeByAccount: Object.fromEntries(resolved.accounts.filter(account => account.platform === "YOUTUBE").map(account => [account.id, resolved.youtubeByAccount[account.id] ?? { ...DEFAULT_YOUTUBE_SETTINGS, title: resolveYouTubeTitle({ caption: captionByRef[ref] ?? "" }) || nameFor(ref) }])) };
+    },
+    [batchSettingsByRef, campaignById, campaignForRef, captionByRef, nameFor],
+  );
+
+  const updateBatchSettings = useCallback(
+    (ref: string, update: (current: BatchPostSettings) => BatchPostSettings) =>
+      setBatchSettingsByRef((previous) => {
+        const current = previous[ref];
+        if (!current) return previous;
+        return { ...previous, [ref]: update(current) };
+      }),
+    [],
+  );
+
   /**
    * The hashtags ONE planned video posts with.
    *
@@ -862,9 +1408,11 @@ export function NewVideoComposer({
         // paragraph — newline and all — into the title field. resolveYouTubeTitle
         // takes the caption's FIRST LINE, which is what YouTubePostSettings'
         // docblock always claimed this did, and falls back to the filename.
-        title: resolveYouTubeTitle({ caption }),
+        // The picked video's filename is the fallback, as on the server, so
+        // what is displayed is what the snapshot would derive.
+        title: resolveYouTubeTitle({ caption, videoName }),
       },
-    [youtubeByAccount, caption],
+    [youtubeByAccount, caption, videoName],
   );
 
   /**
@@ -886,7 +1434,8 @@ export function NewVideoComposer({
    * Instagram is absent on purpose: its settings are ALWAYS valid (a missing
    * entry just publishes a normal reel), so it has no late-failure shape.
    */
-  const settingsGaps = useMemo<ReadonlyArray<PlatformSettingsGap>>(() => {
+  const nativeSettingsGaps = useMemo<ReadonlyArray<PlatformSettingsGap>>(() => {
+    if (batch || premiumRail) return [];
     const gaps: PlatformSettingsGap[] = [];
     for (const a of tiktokSelected) {
       const s = tiktokByAccount[a.id];
@@ -909,17 +1458,24 @@ export function NewVideoComposer({
     // `tiktokSelected` / `youtubeSelected` are re-filtered every render, so
     // this memo re-runs every render. That is cheap and correct; what must
     // NOT churn is the effect below, which keys off the string instead.
-  }, [tiktokSelected, tiktokByAccount, youtubeSelected, resolveYouTube]);
+  }, [batch, premiumRail, tiktokSelected, tiktokByAccount, youtubeSelected, resolveYouTube]);
 
   /** Stable identity for the gap SET — the effect's real dependency. */
-  const settingsGapKey = settingsGaps
-    .map((g) => `${g.reason}:${g.username}`)
-    .join("|");
+  const singleSettings = useMemo(() => ({
+    rail: premiumRail ? "BOOSTED" as const : "NORMAL" as const,
+    selectedAccountIds: accountIds, accounts: selectedAccounts,
+    tiktokByAccount, youtubeByAccount: Object.fromEntries(youtubeSelected.map(account => [account.id, resolveYouTube(account.id)])), instagramByAccount,
+    facebookByAccount: Object.fromEntries(instagramSelected.map(account => [account.id, account.id in facebookByAccount ? facebookByAccount[account.id] : null])),
+    trialReelByAccount: Object.fromEntries(instagramSelected.filter(account => trialReelByAccount[account.id] === true).map(account => [account.id, true])),
+    swelloDefaultsByAccount, swelloSoundByAccount,
+  }), [premiumRail, accountIds, selectedAccounts, tiktokByAccount, youtubeSelected, resolveYouTube, instagramByAccount, instagramSelected, facebookByAccount, trialReelByAccount, swelloDefaultsByAccount, swelloSoundByAccount]);
 
   /**
-   * The flow's SHAPE is data-dependent: the campaign step exists only when
-   * choosing one is a real decision. Memoised so the "current step fell out of
-   * the flow" guard below has stable deps.
+   * The flow's SHAPE is data-dependent on TWO facts: the campaign step exists
+   * only when choosing one is a real decision, and the `assets` (editing) step
+   * exists only for a tier that HAS editing — LITE's is omitted entirely rather
+   * than shown-and-refused (owner, 2026-08-08). Memoised so the "current step
+   * fell out of the flow" guard below has stable deps.
    */
   const flowOptions = useMemo(
     () => ({
@@ -939,8 +1495,12 @@ export function NewVideoComposer({
       // everywhere again: no assignment, no clips surface of any kind.
       autoEditingAvailable:
         clipsAccess.status === "ready" &&
+        // `allowed` = an assignment OR a pool-eligible plan (owner,
+        // 2026-08-27). The clips step mounts SendClipsToEditorButton, which
+        // now carries "Ripple editors" as a destination, so a pool-eligible
+        // creator with no assignment has a working step.
         canSeeAutoEditingUi(
-          clipsAccess.hasAssignedEditor,
+          clipsAccess.allowed,
           clipsAccess.autoEditingEnabled,
         ),
       // Swaps the `campaign` step for the `videos` step — see
@@ -951,7 +1511,12 @@ export function NewVideoComposer({
       batch,
       campaigns.length,
       clipsAccess.status,
-      clipsAccess.hasAssignedEditor,
+      // ⚠️ `allowed`, MATCHING THE BODY. This read `hasAssignedEditor` while
+      // the body had already moved to `allowed` (owner, 2026-08-27), so a
+      // creator whose destination is the POOL could hold a flow computed from
+      // a stale answer — the step list is what decides whether the clips step
+      // exists at all.
+      clipsAccess.allowed,
       clipsAccess.autoEditingEnabled,
     ],
   );
@@ -1024,6 +1589,8 @@ export function NewVideoComposer({
   const batchCanHandOff =
     batch &&
     path === "plan" &&
+    // ⛔ `hasAssignedEditor`, not `allowed`: the BATCH hand-off has no pool
+    // rail and no charge point — see BatchSendToEditorPanel's guard.
     canSeeAutoEditingUi(
       clipsAccess.hasAssignedEditor,
       clipsAccess.autoEditingEnabled,
@@ -1035,6 +1602,22 @@ export function NewVideoComposer({
    * end of `runPlanItem` — and nothing about which screen renders.
    */
   const batchHandsOff = batchCanHandOff && autoEditing;
+
+  /**
+   * How many of the board's videos actually leave this step, and how many are
+   * on it at all.
+   *
+   * ⛳ IT IS THE SAME PREDICATE THE RUN USES, not a second count. `runPlanItem`
+   * only issues its `PATCH { footageAction: "HAND_OFF" }` for a row that got
+   * files (`item.files.length > 0`, built from `v.materialPaths`), so a video
+   * with an empty card is planned and never handed anywhere. Saying "3 videos
+   * go to Priya" over a board where one card is empty is exactly the promise
+   * the final button already refuses to make (see `batchHandoffLabel`'s
+   * every-video guard), and it must not be made three steps earlier either.
+   */
+  const batchVideosWithClips = board.filter(
+    (v) => v.materialPaths.length > 0,
+  ).length;
 
   /** The editor these clips go to. Same source of truth as the single flow's
    *  picker: the one `useSendClipsAccess` fetch, never a second list. */
@@ -1192,10 +1775,57 @@ export function NewVideoComposer({
     });
   }, [path, queue, staged, board, nameFor]);
 
+  /** Seed each row once. Later deal/rail edits replace only that row's targets. */
+  useEffect(() => {
+    if (!batch) return;
+    setBatchSettingsByRef((previous) => {
+      let changed = false;
+      const next = { ...previous };
+      for (const item of batchItems) {
+        if (next[item.ref]) continue;
+        const rowCampaign = campaignById.get(campaignForRef(item.ref));
+        const rowRail: PostRail =
+          rowCampaign?.fulfilment === "BOOSTED" ? "BOOSTED" : "NORMAL";
+        const rowAccounts = eligibleAccounts(
+          rowCampaign?.connectedAccounts ?? [],
+          rowRail,
+        );
+        next[item.ref] = seedBatchPostSettings(rowRail, rowAccounts);
+        changed = true;
+      }
+      return changed ? next : previous;
+    });
+  }, [batch, step, batchItems, campaignById, campaignForRef]);
+
   /** Every planned video carries a real time. A cleared box is the only way
    *  this is false, and it is a real reason to hold the batch. */
   const everyTimeSet =
     batchItems.length > 0 && batchItems.every((i) => timesByRef[i.ref]);
+
+  const batchLeadFor = useCallback((ref: string) => {
+    const rowCampaign = campaignById.get(campaignForRef(ref));
+    const rowSettings = resolvedBatchSettings(ref);
+    return batchPostLeadTime(rowSettings, {
+      campaign: rowCampaign,
+      creatorRequireApproval: rowSettings.creatorRequireApproval,
+      planning: path !== "post",
+    });
+  }, [campaignById, campaignForRef, path, resolvedBatchSettings]);
+
+  const batchLeadWarnings = useMemo(() => {
+    if (!batch) return {} as Readonly<Record<string, string>>;
+    const nowMs = Date.now();
+    return Object.fromEntries(
+      batchItems.flatMap((item) => {
+        const when = new Date(timesByRef[item.ref] ?? "").getTime();
+        const lead = batchLeadFor(item.ref);
+        if (!Number.isNaN(when) && when - nowMs >= lead.ms) return [];
+        return [[item.ref, leadTimeRefusal(lead, nowMs)]];
+      }),
+    );
+  }, [batch, batchItems, timesByRef, batchLeadFor]);
+  const everyBatchTimeValid =
+    everyTimeSet && Object.keys(batchLeadWarnings).length === 0;
 
   /**
    * ⛳ THE BULK FILL, AND WHAT IT REFUSES TO TOUCH.
@@ -1211,39 +1841,21 @@ export function NewVideoComposer({
    * flows around it, and the step says how many are pinned with one control to
    * release them. Nothing is ever lost without being asked.
    */
-  const fillTimes = useCallback(
-    (start: string, gap: number) => {
-      const base = new Date(start).getTime();
-      if (Number.isNaN(base)) return;
-      setTimesByRef((prev) => {
-        const next = { ...prev };
-        batchItems.forEach((item, i) => {
-          if (pinnedTimesRef.current.has(item.ref)) return;
-          next[item.ref] = localDatetimeAt(base + i * gap * 3_600_000);
-        });
-        return next;
-      });
-    },
-    [batchItems],
-  );
-
-  /** Keep the list filled as videos are added or the batch is entered. Only
-   *  ever writes a time that is MISSING, so it can never clobber a choice. */
+  /** Give a newly visible row its own safe default. Existing choices never move. */
   useEffect(() => {
     if (!batch || step !== "schedule") return;
-    const base = new Date(scheduledAt).getTime();
-    if (Number.isNaN(base)) return;
     setTimesByRef((prev) => {
       let changed = false;
       const next = { ...prev };
-      batchItems.forEach((item, i) => {
+      batchItems.forEach((item) => {
         if (next[item.ref]) return;
-        next[item.ref] = localDatetimeAt(base + i * gapHours * 3_600_000);
+        const lead = batchLeadFor(item.ref);
+        next[item.ref] = localDatetimeAt(Date.now() + lead.ms + 15 * 60_000);
         changed = true;
       });
       return changed ? next : prev;
     });
-  }, [batch, step, batchItems, scheduledAt, gapHours]);
+  }, [batch, step, batchItems, batchLeadFor]);
 
   /**
    * ⛳ THE DEFAULTS, WRITTEN ONCE AND ONLY WHERE THERE IS NOTHING.
@@ -1288,15 +1900,8 @@ export function NewVideoComposer({
   }, [batch, step, batchItems, referenceByRef, hashtagsForRef]);
 
   const setOneTime = useCallback((ref: string, value: string) => {
-    pinnedTimesRef.current.add(ref);
     setTimesByRef((prev) => ({ ...prev, [ref]: value }));
   }, []);
-
-  /** Give the fill back the videos it was told to leave alone. */
-  const releasePinnedTimes = useCallback(() => {
-    pinnedTimesRef.current = new Set();
-    fillTimes(scheduledAt, gapHours);
-  }, [fillTimes, gapHours, scheduledAt]);
 
   /**
    * Does this batch actually reach an editor?
@@ -1332,6 +1937,10 @@ export function NewVideoComposer({
     [batchHandsOff, batchItems, referenceByRef],
   );
 
+  const settingsGaps = batch ? batchItems.flatMap(item => batchPlatformGaps(resolvedBatchSettings(item.ref))) : premiumRail ? batchPlatformGaps(singleSettings) : nativeSettingsGaps;
+  const settingsGapKey = settingsGaps.map(g => `${g.reason}:${g.username}`).join("|");
+  const batchAccountIds = batchItems.every(item => resolvedBatchSettings(item.ref).selectedAccountIds.length > 0)
+    ? batchItems.flatMap(item => [...resolvedBatchSettings(item.ref).selectedAccountIds]) : [];
   const state = {
     campaignId,
     // In a POST batch the step machine's "is there a video?" question is
@@ -1341,29 +1950,100 @@ export function NewVideoComposer({
       ? (queue.find((q) => q.videoId)?.videoId ?? null)
       : videoId,
     caption,
-    accountIds,
+    accountIds: batch ? batchAccountIds : accountIds,
     scheduledAt,
+    // The `assets` step's completeness is the AGREEMENT of these two — see
+    // `canAdvance` in lib/planner/composer-steps.ts.
+    autoEdit,
+    assetCount: assets.length,
     settingsGaps,
     // Relaxes exactly one rule — "pick at least one account" on the platforms
     // step. It is how the retired third card's rows (no caption, no accounts)
     // survive inside the step machine. See `ComposerState.batch`.
-    batch,
+    //
+    // ⛳ PLAN PATH ONLY. Planning a row with no accounts is the whole point —
+    // the creator aims it later on the row. POSTING one is not: POST /api/posts
+    // refuses an item with no targets, so relaxing it here enabled Continue on
+    // an empty platforms step and then refused EVERY item at the end of the
+    // flow, after the creator had picked files, written a caption and set a
+    // time. The gate exists to catch that on the screen that fixes it.
+    batch: batchRelaxesPlatforms(path, batch),
     referenceGaps,
   };
   const isLastStep = path !== null && nextStep(path, step, flowOptions) === null;
 
+  /**
+   * Will THIS post actually be sent for an automated first pass, and is the
+   * creator standing on the screen where that matters?
+   *
+   * The rule lives in `lib/planner/composer-steps.ts` (pure, unit-tested) rather
+   * than inline, so the "only when auto-edit is ON" half cannot quietly become
+   * "always" in a JSX edit nobody can test.
+   */
+  const autoEditNoticeVisible = showsAutoEditScheduleNotice(step, {
+    path,
+    autoEdit,
+    assetCount: assets.length,
+  });
+
   // Auto-pick the only campaign there is — a picker with one option is not a
   // decision, it is a speed bump. This is exactly what lets `stepsForPath`
   // drop the campaign step for that creator without leaving the flow unscoped.
+  //
+  // Owner, 2026-08-10: platform selection is opt-OUT, not opt-in — every
+  // eligible account starts ticked. This is the one campaign-selection path
+  // that never runs through `onCampaignChange` below (it fires from an
+  // effect, not a click), so the same seeding has to happen here too or a
+  // one-campaign creator would land on the platforms step with nothing on.
   useEffect(() => {
-    if (!campaignId && campaigns.length === 1) setCampaignId(campaigns[0].id);
-  }, [campaigns, campaignId]);
+    // Campaign-page deep links seed once, only from the accessible roster.
+    // Wait for asynchronous roster loading, and never overwrite a user's edit.
+    if (!campaignSeedConsumed.current && campaigns.length > 0) {
+      campaignSeedConsumed.current = true;
+      const requestedId = new URLSearchParams(window.location.search).get("campaignId");
+      const requested = campaigns.find(campaign => campaign.id === requestedId);
+      if (!campaignId && requested) {
+        setCampaignId(requested.id);
+        setAccountIds(eligibleAccounts(requested.connectedAccounts, railForCampaign(requested)).map(account => account.id));
+        return;
+      }
+    }
+    if (!campaignId && campaigns.length === 1) {
+      setCampaignId(campaigns[0].id);
+      setAccountIds(
+        eligibleAccounts(
+          campaigns[0].connectedAccounts,
+          railForCampaign(campaigns[0]),
+        ).map((a) => a.id),
+      );
+    }
+  }, [campaigns, campaignId, railForCampaign]);
 
-  // `campaigns` arrives from a fetch and can change mid-flow (a refetch, a
-  // campaign created in another tab). If that removes the step we are standing
-  // on, `stepIndex` goes to -1 and `nextStep` returns null — which would make
-  // Continue read "Schedule it" and SUBMIT. Snap back to the first step
-  // instead; it is the only step guaranteed to exist.
+  // Both flow inputs arrive from fetches and can change MID-FLOW: `campaigns`
+  // on a refetch or a campaign created in another tab, and `editingAvailable`
+  // when the plan fetch resolves or the creator's plan changes under them (an
+  // upgrade in another tab, a trial lapsing). If that removes the step we are
+  // standing on, `stepIndex` goes to -1 and `nextStep` returns null — which
+  // would make Continue read "Schedule it" and SUBMIT. Snap back to the first
+  // step instead; it is the only step guaranteed to exist.
+  //
+  // ⚠️ WHAT A MID-COMPOSER PLAN CHANGE DOES, DECIDED EXPLICITLY:
+  //   · standing anywhere BUT `assets` when editing disappears → nothing
+  //     happens. The step vanishes from the dots and from `nextStep`; no state
+  //     is lost and the creator is not interrupted. This is the common case,
+  //     because `editingAvailable` normally resolves before a path is even
+  //     chosen.
+  //   · standing ON `assets` when it disappears → snapped to the first step.
+  //     Every collected value survives (they live in state, not in the step),
+  //     so this costs clicks, not work — and it is strictly better than the
+  //     alternative of leaving the creator on a screen that is no longer in
+  //     their flow, where Continue silently means Submit.
+  //   · editing APPEARING mid-flow (a LITE creator upgrades in another tab)
+  //     inserts the step ahead of them; they reach it by pressing Continue as
+  //     normal. Nothing snaps, because the step they are on still exists.
+  // The server is the authority either way: `POST /api/editing/requests`
+  // re-checks the tier, so a stale client can never actually place a request a
+  // LITE creator is not entitled to.
   useEffect(() => {
     if (!path || steps.length === 0) return;
     if (!steps.includes(step)) setStep(steps[0]);
@@ -1409,8 +2089,8 @@ export function NewVideoComposer({
   // render, so an array dep would re-open the panel on every render and the
   // user could never collapse it again.
   useEffect(() => {
-    if (settingsGapKey) setAdvancedOpen(true);
-  }, [settingsGapKey]);
+    if (settingsGapKey && !premiumRail) setAdvancedOpen(true);
+  }, [settingsGapKey, premiumRail]);
 
   // TikTok settings must EXIST for every selected TikTok account — the server
   // 400s a target without them (it has no safe default; TikTok's content
@@ -1428,6 +2108,22 @@ export function NewVideoComposer({
       return changed ? next : prev;
     });
   }, [tiktokSelected]);
+
+  // Fresh Boosted targets use the safe provider/account defaults without
+  // opening Advanced. Explicit user choices remain keyed in these maps and
+  // are never overwritten on rerender or when returning to the step.
+  useEffect(() => {
+    if (!premiumRail || batch) return;
+    setSwelloDefaultsByAccount(previous => {
+      const next = { ...previous };
+      let changed = false;
+      for (const account of selectedAccounts) {
+        const eligible = account.platform === "TIKTOK" ? account.swelloTikTokDefaultsAvailable === true : account.platform === "YOUTUBE" ? account.swelloYouTubeDefaultsAvailable === true : false;
+        if (eligible && !(account.id in next)) { next[account.id] = true; changed = true; }
+      }
+      return changed ? next : previous;
+    });
+  }, [batch, premiumRail, selectedAccounts]);
 
   // ─── Pre-flight errors ────────────────────────────────────────────────────
 
@@ -1480,10 +2176,15 @@ export function NewVideoComposer({
         if (res.status === 410) {
           toast.error("Creating posts is temporarily disabled.");
         } else if (res.status === 429) {
-          toast.error("Too many requests — wait a moment and try again.");
+          toast.error("Too many requests. Wait a moment and try again.");
         } else {
           const body = await safeJson<{ error?: string }>(res);
-          toast.error(body?.error ?? "Couldn't start a new post.");
+          const message = body?.error ?? "Couldn't start a new post.";
+          // A plan/trial/accounts-gate refusal becomes a panel with a real
+          // route; anything else keeps the toast it always had.
+          const action = planRefusalAction(body);
+          if (action) setPlanRefusal({ message, action });
+          else toast.error(message);
         }
         return null;
       }
@@ -1493,6 +2194,9 @@ export function NewVideoComposer({
         return null;
       }
       setPostId(draft.id);
+      // The wall came down: whatever the last refusal was, this call proves it
+      // no longer applies.
+      setPlanRefusal(null);
       return draft.id;
     } catch {
       toast.error("Network error starting a new post.");
@@ -1502,10 +2206,141 @@ export function NewVideoComposer({
     }
   }, [postId, campaignId, toast]);
 
+  /**
+   * ⛳ WHAT THE CREATOR TYPES SURVIVES CLOSING THE COMPOSER.
+   *
+   * Owner, 2026-08-31: *"As soon as a person enters the planning stage, once
+   * they change anything, including the post name, caption, whatever, it should
+   * be added to the post planner. It should save on there if they exit"*.
+   *
+   * ⚠️ NOTHING TYPED USED TO REACH THE SERVER UNTIL "Schedule it". `caption`
+   * and `hashtags` were component state and the ONLY write that carried them
+   * was `handleFinish`'s PATCH, six screens in. Close the composer on the
+   * caption step and the text was gone — and because the lazily-minted row is
+   * still `description: ""` / no video / no targets / NOT_STARTED, it was also
+   * a textbook empty shell: dismissable by the planner's row X and then hidden
+   * by `GET /api/posts` for good. No predicate could have saved that; there was
+   * nothing on the row to recognise.
+   *
+   * `usePlannerServerDraft` is the planner slideout's OWN debounced autosaver
+   * (lib/planner/draft-autosaver.ts) — diff-minimal, 500ms, and it flushes on
+   * unmount, which is exactly "it should save on there if they exit". Reused
+   * rather than reinvented so the composer and the slideout cannot drift.
+   *
+   * ⛔ SINGLE FLOWS ONLY. A batch has no row until `POST /api/posts/batch-plan`
+   * mints them all at submit, so there is nothing to PATCH and an autosave
+   * would have to invent one.
+   */
+  const { queueSave: queueDraftSave } = usePlannerServerDraft(postId, {
+    enabled: !batch,
+  });
+
+  /**
+   * ⚠️ THE MINT GATE IS NOT THE SAVE GATE, AND THAT IS THE WHOLE CARE HERE.
+   *
+   * Minting a row is what puts a line in someone's planner, so it may only ever
+   * happen on something a HUMAN typed. Every other value on this screen is one
+   * the app wrote for them and would litter the planner forever if it counted:
+   *
+   *   · `scheduledAt`  — defaults to now + 60 minutes (`localDatetimeIn`).
+   *   · `accountIds`   — every eligible account starts SELECTED (opt-out).
+   *   · `campaignId`   — auto-selected when the creator has exactly one.
+   *   · `hashtags`     — SEEDED from the campaign's defaults by the effect
+   *                      above, which is why the gate reads
+   *                      `hashtagsTouchedRef` (set synchronously by the input's
+   *                      own onChange) and not the value.
+   *
+   * That leaves the caption and typed hashtags, which are also the only two
+   * fields this screen owns that exist nowhere but component state. A video, a
+   * reference video and a clips hand-off all mint the row through their own
+   * paths already and all leave a column behind that says so.
+   *
+   * Once the row EXISTS the save gate opens all the way: clearing a caption you
+   * typed is itself a change, and a row that already exists cannot be littered
+   * twice.
+   */
+  const draftHasTypedContent =
+    caption.trim() !== "" || (hashtagsTouchedRef.current && hashtags.trim() !== "");
+
+  useEffect(() => {
+    if (batch) return;
+    if (!postId) {
+      // Nothing a human typed yet ⇒ no row. Opening the composer and closing it
+      // must leave the planner exactly as it was.
+      if (!draftHasTypedContent) return;
+      // Mint it and stop: `postId` is a dependency, so the save runs on the
+      // very next pass with the id in hand. Queuing here instead would race the
+      // POST — `createDraftAutosaver.send()` drops its pending body when it
+      // fires without an id.
+      void ensureDraft();
+      return;
+    }
+    queueDraftSave({
+      description: caption,
+      ...(hashtagsTouchedRef.current ? { hashtags: hashtags.trim() || null } : {}),
+    });
+  }, [
+    batch,
+    caption,
+    hashtags,
+    postId,
+    draftHasTypedContent,
+    ensureDraft,
+    queueDraftSave,
+  ]);
+
+  /**
+   * Campaign chosen. Re-seeds the account selection — but ONLY on a real
+   * change.
+   *
+   * ⚠️ The radio calls this on every CLICK, including a click on the campaign
+   * that is already selected, and there is a Back button into this step. So
+   * "clicked" is not "changed". Re-seeding unconditionally meant:
+   *
+   *     pick campaign A -> untick TikTok on the platforms step ->
+   *     Back -> click A again (it is already selected) -> TikTok is ticked
+   *     again, silently -> the post publishes to TikTok.
+   *
+   * A deselected platform coming back on its own is the worst kind of bug in
+   * this flow: it is invisible until the post is already live. Found by a
+   * Codex review of the opt-out-by-default change.
+   *
+   * On a genuine switch the re-seed is still right — accounts belong to a
+   * campaign, so carrying the old ids over would leave a foreign account
+   * ticked, and the opt-out default says the new campaign arrives fully
+   * selected rather than empty.
+   */
+  const handleCampaignChange = useCallback(
+    (id: string) => {
+      campaignSeedConsumed.current = true;
+      if (id === campaignId) return;
+      setCampaignId(id);
+      const next = campaigns.find((c) => c.id === id);
+      setAccountIds(
+        eligibleAccounts(
+          next ? next.connectedAccounts : [],
+          railForCampaign(next),
+        ).map((a) => a.id),
+      );
+    },
+    [campaignId, campaigns, railForCampaign],
+  );
+
   const resetAll = useCallback(() => {
+    composerGenerationRef.current += 1;
+    submittingRef.current = false;
+    setSubmitting(false);
+    editorAttemptBodyRef.current = null;
+    editorContextRef.current = null;
     setPath(null);
+    // All the way out, to Post-or-Plan. A reset is "start again", and landing
+    // back on one-or-many would strand a creator who wanted the other path.
+    setFork("root");
     setStep("campaign");
     setPostId(null);
+    setPendingEditorPostId(null);
+    setEditorRefusal(null);
+    editSubmitKeyRef.current = null;
     setVideoId(null);
     setVideoName("");
     setCaption("");
@@ -1516,11 +2351,37 @@ export function NewVideoComposer({
     // silently lose the campaign's default hashtags.
     setHashtags(campaign?.defaultHashtags?.trim() ?? "");
     hashtagsTouchedRef.current = false;
-    setAccountIds([]);
+    // Fresh arrival, opt-out default: every eligible account of the (surviving)
+    // campaign starts selected — see `eligibleAccounts`.
+    setAccountIds(
+      eligibleAccounts(campaign?.connectedAccounts ?? [], listRail).map(
+        (a) => a.id,
+      ),
+    );
     setScheduledAt(localDatetimeIn(60));
+    // These are per-post choices. A finished or abandoned draft must not make
+    // its Normal rail or approval choice the defaults for the next post. A
+    // deal whose Boosted posting is paused starts on Normal (owner 2026-10-19).
+    setRail(campaign?.fulfilment === "BOOSTED" && campaign?.boostedPostingCovered === false ? "NORMAL" : "BOOSTED");
+    setRequireApproval(NEW_POST_REQUIRE_APPROVAL);
     setReference(null);
     setUploadPct(0);
     setAdvancedOpen(false);
+    // The staged ingredients belong to the request that was just sent (or to
+    // the flow that was just abandoned) and must not leak into the next post.
+    // NOT discarded from storage here: on the success path the server now owns
+    // those objects, and blindly DELETEing them would destroy the ingredients
+    // of a request that was accepted moments ago. The abandonment case is the
+    // upload TTL sweep's job, exactly as it is for the /editing board.
+    setAssets([]);
+    setAssetsError(null);
+    // Back to OFF. Asking an editor to cut a video is per-request consent (and
+    // a per-request charge), so the second post of a session must not inherit
+    // the first one's. The brief goes with it — one post's directions are
+    // meaningless on the next.
+    setAutoEdit(false);
+    setEditorVideoCount(1);
+    setEditorNotes("");
     setTiktokByAccount({});
     setYoutubeByAccount({});
     setInstagramByAccount({});
@@ -1538,17 +2399,22 @@ export function NewVideoComposer({
     setCaptionByRef({});
     setHashtagsByRef({});
     setReferenceByRef({});
+    setHandOffNoteByRef({});
     setPickerForRef(null);
     setTimesByRef({});
-    pinnedTimesRef.current = new Set();
-    setGapHours(24);
+    setBatchSettingsByRef({});
+    setSwelloDefaultsByAccount({});
+    setSwelloSoundByAccount({});
+    setFacebookByAccount({});
+    setTrialReelByAccount({});
     setOutcomes(null);
+    setBatchNotices({});
     // ⛳ A FRESH BATCH IS A FRESH IDENTITY. Every staged item is gone, so the
     // next batch's refs are new and could not collide with the old claims
     // anyway — but carrying a spent id forward would make "which run is this"
     // unanswerable from the row.
     batchRunIdRef.current = "";
-  }, [campaign]);
+  }, [campaign, listRail]);
 
   // ─── Upload ───────────────────────────────────────────────────────────────
 
@@ -1779,8 +2645,9 @@ export function NewVideoComposer({
         // the batch cap. Its slot is gone, so the file goes with it.
         setQueue((qs) => qs.filter((q) => q.key !== videoId));
         setReferenceByRef(({ [videoId]: _r, ...rest }) => rest);
+        setHandOffNoteByRef(({ [videoId]: _n, ...rest }) => rest);
         setTimesByRef(({ [videoId]: _t, ...rest }) => rest);
-        pinnedTimesRef.current.delete(videoId);
+        setBatchSettingsByRef(({ [videoId]: _settings, ...rest }) => rest);
         return removeMaterialVideo(prev, videoId);
       }),
     [],
@@ -1845,6 +2712,17 @@ export function NewVideoComposer({
       };
       const cid = campaignForRef(ref);
       if (cid) body.campaignId = cid;
+      if (batch) {
+        const { accountIds: _accountIds, premiumRail: _premiumRail, ...platformBody } =
+          serializeBatchPostSettings(resolvedBatchSettings(ref));
+        Object.assign(body, platformBody);
+        return body;
+      }
+      if (premiumRail) {
+        const { accountIds: _ids, premiumRail: _rail, ...platformBody } = serializeBatchPostSettings(singleSettings);
+        Object.assign(body, platformBody);
+        return body;
+      }
       // Settings only for the accounts THIS video actually publishes to. A
       // setting for an account the row never targets is at best ignored and at
       // worst a 400.
@@ -1870,6 +2748,9 @@ export function NewVideoComposer({
     [
       accountsForRef,
       batch,
+      resolvedBatchSettings,
+      premiumRail,
+      singleSettings,
       campaignForRef,
       caption,
       captionOf,
@@ -1892,6 +2773,58 @@ export function NewVideoComposer({
    * retry cannot duplicate anything. That is why this path does not use the
    * draft-then-PATCH sequence the Plan batch below has to use.
    */
+  /**
+   * Attach the reference the creator picked on the reference step, to the row
+   * that now exists.
+   *
+   * ⛳ SHARED BY BOTH BATCH PATHS. It used to live inline inside `runPlanItem`
+   * only, so a POST batch silently discarded every per-video reference pick:
+   * the picker showed the reference's title, the creator pressed Schedule, and
+   * nothing was ever written. `runPostItem` now calls the same code.
+   *
+   * ⚠️ MUST RUN BEFORE THE CAPTION PATCH. Attaching a reference auto-fills an
+   * empty script and caption from it; running it afterwards would either lose
+   * the creator's caption or be silently dropped.
+   *
+   * Returns a sentence when the attach failed and `null` when it did not. A
+   * failure is CARRIED, never thrown: the row is already committed, so aborting
+   * here would skip the caption, the accounts and the hand-off for a video
+   * whose only problem is its reference.
+   */
+  const attachPendingReference = useCallback(
+    async (postId: string, ref: string): Promise<string | null> => {
+      const wanted = referenceByRef[ref];
+      if (!wanted) return null;
+      try {
+        const res =
+          wanted.kind === "catalogue"
+            ? await fetch(`/api/posts/${postId}/reference-video`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  type: wanted.type,
+                  referenceVideoId: wanted.referenceVideoId,
+                }),
+              })
+            : await fetch(`/api/posts/${postId}/reference-video/from-url`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ url: wanted.url }),
+              });
+        if (res.ok) return null;
+        const body = await safeJson<{ error?: unknown }>(res);
+        return res.status === 403
+          ? "This one was planned, but reference videos are a Pro feature so its reference did not attach."
+          : typeof body?.error === "string"
+            ? body.error
+            : "This one was planned but its reference did not attach. Open it to add it.";
+      } catch {
+        return "This one was planned but its reference did not attach. Open it to add it.";
+      }
+    },
+    [referenceByRef],
+  );
+
   const runPostItem = useCallback(
     async (
       item: { readonly ref: string; readonly videoId: string | null },
@@ -1917,17 +2850,38 @@ export function NewVideoComposer({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             ...batchCommonBody(item.ref),
+            ...serializeBatchPostSettings(resolvedBatchSettings(item.ref)),
             videoId: item.videoId,
-            accountIds,
             scheduledAt: at.toISOString(),
-            creatorRequireApproval: requireApproval,
+            creatorRequireApproval:
+              resolvedBatchSettings(item.ref).creatorRequireApproval ?? NEW_POST_REQUIRE_APPROVAL,
           }),
         });
         if (res.ok) {
+          // One real post per item, so one real `PREMIUM_POST` debit per item
+          // on a boosted deal — a batch charges what N single posts charge.
+          notifyCreditsChanged();
           const created = await safeJson<{ id?: string }>(res);
-          return { ref: item.ref, status: "created", postId: created?.id ?? "" };
+          const postId = created?.id ?? "";
+          // B8: a held, refused, blocked or unconfirmed Boosted save is never
+          // reported on its row as a plain success.
+          const notice = boostedSaveNotice(res.status, created, "");
+          setBatchNotices(prev => ({ ...prev, [item.ref]: notice }));
+          // The reference was picked before any row existed, so it attaches
+          // here — the same replay the Plan path does. A failure is carried on
+          // the row, never returned as `failed`: the post is committed, and a
+          // retry would mint a second one.
+          const referenceFailure = postId
+            ? await attachPendingReference(postId, item.ref)
+            : null;
+          return {
+            ref: item.ref,
+            status: "created",
+            postId,
+            ...(referenceFailure ? { handoffFailure: referenceFailure } : {}),
+          };
         }
-        const body = await safeJson<{ error?: unknown }>(res);
+        const body = await safeJson<{ error?: unknown; code?: unknown }>(res);
         // A 400 answers with `fieldErrors`, an OBJECT — never render it as a
         // sentence.
         const message =
@@ -1936,9 +2890,32 @@ export function NewVideoComposer({
             : "Ripple could not create this post.";
         if (res.status === 429) return fail("RATE_LIMITED", message);
         if (res.status === 403) return fail("DAY_CAP_REACHED", message);
-        // POSTING_PAUSED answers 410 AFTER the row is written, so the row
-        // EXISTS and we cannot see its id. `UNKNOWN_COMMIT` is exactly that
-        // state, and it is deliberately not retryable.
+        // ⛳ POSTING_PAUSED ANSWERS **503**, AND IT ANSWERS IT AFTER THE ROW,
+        // ITS TARGETS AND ITS BATCH CLAIM HAVE ALL COMMITTED
+        // (app/api/posts/route.ts ~:955 — deliberate, so the creator keeps
+        // their work; lib/posting/maintenance.ts POSTING_PAUSED_STATUS = 503).
+        //
+        // This branch used to read `res.status === 410`. Nothing in the app
+        // answers 410, so it was dead and every paused create fell through to
+        // the `>= 500` line below and was reported as `ROW_FAILED` — whose
+        // contract is the OPPOSITE of the truth ("no row exists"). Ten paused
+        // creates read "None were created: all 10 failed" while ten SCHEDULED
+        // rows sat in the planner waiting for the switch to clear, and
+        // `ROW_FAILED` is in `RETRYABLE_HANDOFF_FAILURE_CODES`, so the retry
+        // button offered to mint them again.
+        //
+        // Matched on the STATUS **and** the code, so an infrastructure 503
+        // (an edge/gateway refusal that never reached the route, and so
+        // committed nothing) still classifies as `ROW_FAILED`.
+        if (
+          res.status === 503 &&
+          typeof body?.code === "string" &&
+          body.code === "POSTING_PAUSED"
+        ) {
+          return fail("UNKNOWN_COMMIT", message);
+        }
+        // Kept as belt-and-braces for any future refusal that answers 410 Gone
+        // after committing: same state, same code.
         if (res.status === 410) return fail("UNKNOWN_COMMIT", message);
         if (res.status >= 500) return fail("ROW_FAILED", message);
         return fail("REFUSED", message);
@@ -1949,7 +2926,7 @@ export function NewVideoComposer({
         );
       }
     },
-    [accountIds, batchCommonBody, requireApproval],
+    [attachPendingReference, batchCommonBody, requireApproval, resolvedBatchSettings],
   );
 
   /**
@@ -2011,6 +2988,8 @@ export function NewVideoComposer({
               {
                 ref: item.ref,
                 scheduledAt: at.toISOString(),
+                premiumRail:
+                  resolvedBatchSettings(item.ref).rail === "BOOSTED",
                 // ⚠️ THIS VIDEO'S OWN CAMPAIGN, not the batch default. Owner:
                 // *"for vdieos I can also choose different campaigns for
                 // different videos"*. Sent PER ITEM, which is what
@@ -2048,6 +3027,9 @@ export function NewVideoComposer({
         // route answers one outcome per submitted item in the submitted order,
         // and this request submits exactly one — but reading it by ref is the
         // shape that stays correct if it ever submits more.
+        // `POST /api/posts/batch-plan` can raise a real `EditRequest` per item
+        // (its route.ts ~:254), which debits 4 `EDIT` credits.
+        notifyCreditsChanged();
         const planned = await safeJson<{
           outcomes?: { ref: string; postId?: string }[];
         }>(res);
@@ -2104,39 +3086,7 @@ export function NewVideoComposer({
        * committed, and returning early would skip the caption, the accounts and
        * the hand-off for a video whose only problem is its reference.
        */
-      let softFailure: string | null = null;
-      const wanted = referenceByRef[item.ref];
-      if (wanted) {
-        try {
-          const res =
-            wanted.kind === "catalogue"
-              ? await fetch(`/api/posts/${id}/reference-video`, {
-                  method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    type: wanted.type,
-                    referenceVideoId: wanted.referenceVideoId,
-                  }),
-                })
-              : await fetch(`/api/posts/${id}/reference-video/from-url`, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ url: wanted.url }),
-                });
-          if (!res.ok) {
-            const body = await safeJson<{ error?: unknown }>(res);
-            softFailure =
-              res.status === 403
-                ? "This one was planned, but reference videos are a Pro feature so its reference did not attach."
-                : typeof body?.error === "string"
-                  ? body.error
-                  : "This one was planned but its reference did not attach. Open it to add it.";
-          }
-        } catch {
-          softFailure =
-            "This one was planned but its reference did not attach. Open it to add it.";
-        }
-      }
+      const softFailure = await attachPendingReference(id, item.ref);
 
       /**
        * ⚠️ AN UPLOAD FAILURE IS CARRIED, NEVER RETURNED — the same contract the
@@ -2166,6 +3116,7 @@ export function NewVideoComposer({
       }
 
       try {
+        const rowSettings = resolvedBatchSettings(item.ref);
         const res = await fetch(`/api/posts/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -2189,9 +3140,10 @@ export function NewVideoComposer({
             // campaigns there is no single account set; `accountsForRef` is
             // what keeps that offer honest, so a video on campaign A is never
             // aimed at an account only campaign B owns.
-            ...(accountsForRef(item.ref).length > 0
-              ? { postToAccountIds: accountsForRef(item.ref) }
+            ...(rowSettings.selectedAccountIds.length > 0
+              ? { postToAccountIds: rowSettings.selectedAccountIds }
               : {}),
+            premiumRail: rowSettings.rail === "BOOSTED",
             scheduledAt: at.toISOString(),
           }),
         });
@@ -2243,6 +3195,9 @@ export function NewVideoComposer({
             // server re-checks it against the EditorAssignment row and
             // notifies ONLY them. Omitted when there is nothing to name.
             ...(editorId ? { handOffEditorUserId: editorId } : {}),
+            ...(handOffNoteByRef[item.ref]?.trim()
+              ? { handOffNotes: handOffNoteByRef[item.ref].trim() }
+              : {}),
           }),
         });
         if (!res.ok) {
@@ -2261,12 +3216,13 @@ export function NewVideoComposer({
       return landed(softFailure ?? undefined);
     },
     [
-      accountsForRef,
       batchCommonBody,
       batchHandsOff,
       campaignForRef,
       editorId,
+      handOffNoteByRef,
       referenceByRef,
+      resolvedBatchSettings,
     ],
   );
 
@@ -2281,13 +3237,23 @@ export function NewVideoComposer({
   const runBatch = useCallback(
     async (only?: readonly string[]) => {
       if (submittingRef.current) return;
+      const pending = only ? batchItems.filter(item => only.includes(item.ref)) : batchItems;
+      for (const item of pending) {
+        const settings = resolvedBatchSettings(item.ref);
+        const gap = batchPlatformGaps(settings)[0];
+        if ((path === "post" && settings.selectedAccountIds.length === 0) || gap) {
+          setStep("platforms");
+          setAdvancedOpen(true);
+          toast.error(gap ? platformGapMessage(gap) : `Pick at least one account for ${item.label}.`);
+          return;
+        }
+      }
       submittingRef.current = true;
       setRunning(true);
       try {
         const items = only
           ? batchItems.filter((i) => only.includes(i.ref))
           : batchItems;
-        const start = new Date(scheduledAt).getTime();
         const results: BatchHandoffOutcome[] = [];
         for (const item of items) {
           /**
@@ -2304,14 +3270,8 @@ export function NewVideoComposer({
            * item's place in the BATCH, never its place in this run: a retry of
            * item 4 must land on slot 4's time, not on the start time.
            */
-          const slot = batchItems.findIndex((b) => b.ref === item.ref);
           const chosen = new Date(timesByRef[item.ref] ?? "").getTime();
-          const wanted = Number.isNaN(chosen)
-            ? start + slot * gapHours * 3_600_000
-            : chosen;
-          // A long batch can outlive its own start time. The floor keeps the
-          // server's "must be in the future" rule from failing the tail.
-          const at = new Date(Math.max(wanted, Date.now() + 5 * 60_000));
+          const at = new Date(chosen);
           results.push(
             path === "post"
               ? await runPostItem(item, at)
@@ -2332,8 +3292,168 @@ export function NewVideoComposer({
         setRunning(false);
       }
     },
-    [batchItems, gapHours, path, runPlanItem, runPostItem, scheduledAt, timesByRef],
+    [batchItems, path, runPlanItem, runPostItem, timesByRef, resolvedBatchSettings, toast],
   );
+
+  // ─── Plan-path ingredients (owner, 2026-08-03) ────────────────────────────
+
+  /**
+   * Fetch the editing gate ONCE, lazily. Called when the assets step mounts.
+   *
+   * `gateFetchedRef` (not the state) is the lock — two renders in the same tick
+   * both see `editGate === null` and would both fetch.
+   */
+  const loadEditGate = useCallback(async (force = false) => {
+    if (gateFetchedRef.current && !force) return;
+    const generation = composerGenerationRef.current;
+    gateFetchedRef.current = true;
+    try {
+      const res = await fetch("/api/editing/requests", { cache: "no-store" });
+      if (!res.ok) return;
+      const body = await safeJson<{ gate?: EditRequestGateDto }>(res);
+      if (body?.gate && generation === composerGenerationRef.current) setEditGate(body.gate);
+    } catch {
+      // Silent. A missing gate leaves the step in its loading shape, which
+      // offers nothing and blocks nothing — the Plan flow stays walkable.
+    }
+  }, []);
+
+  /**
+   * Stage files for the editor.
+   *
+   * THE SAME TWO-PHASE HANDSHAKE THE MARKETPLACE HAS ALWAYS USED (it was the
+   * /editing board's; since 2026-08-08 it is also the planner row slideout's,
+   * via lib/editor/ingredient-upload-client.ts), and deliberately not a second
+   * upload path: presign (server-derived key, byte length bound INTO the
+   * signature) → PUT straight to storage → keep only the returned
+   * `storagePath`. The browser never names a key and never influences the
+   * `kind`, `contentType`, `sizeBytes` or `filename` that eventually reach the
+   * database — those are re-derived from the stored object at submit time.
+   *
+   * Files are uploaded ONE AT A TIME on purpose: `existingCount`/`existingBytes`
+   * are how the presign route applies the per-request caps, and a parallel
+   * fan-out would send the same stale totals with every call and sail past both.
+   */
+  const handleAssetFiles = useCallback(
+    async (files: FileList) => {
+      setAssetsError(null);
+      setAssetsUploading(true);
+      // Read from a local running copy rather than `assets`: the state updates
+      // below are async, so a second file in the same batch would otherwise be
+      // presigned against the totals from before the first one.
+      let staged = [...assets];
+      try {
+        for (const file of Array.from(files)) {
+          if (staged.length >= MAX_INGREDIENTS_PER_REQUEST) {
+            setAssetsError(
+              `A request can hold at most ${MAX_INGREDIENTS_PER_REQUEST} files.`,
+            );
+            break;
+          }
+          const presign = await fetch("/api/editing/requests/upload-url", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              filename: file.name,
+              contentType: file.type,
+              sizeBytes: file.size,
+              existingCount: staged.length,
+              existingBytes: staged.reduce((n, a) => n + a.sizeBytes, 0),
+            }),
+          });
+          const target = await safeJson<{
+            uploadUrl?: string;
+            storagePath?: string;
+            filename?: string;
+            kind?: StagedIngredient["kind"];
+            contentType?: string;
+            error?: string;
+          }>(presign);
+          if (!presign.ok || !target?.uploadUrl || !target.storagePath) {
+            // The route's `error` is already user-facing copy (unsupported
+            // type, too large, too many, plan not eligible).
+            setAssetsError(target?.error ?? "That file couldn't be uploaded.");
+            break;
+          }
+          const put = await fetch(target.uploadUrl, {
+            method: "PUT",
+            headers: { "Content-Type": target.contentType ?? file.type },
+            body: file,
+          });
+          if (!put.ok) {
+            setAssetsError("That upload didn't finish. Try again.");
+            break;
+          }
+          staged = [
+            ...staged,
+            {
+              storagePath: target.storagePath,
+              filename: target.filename ?? file.name,
+              kind: target.kind ?? "VIDEO",
+              sizeBytes: file.size,
+            },
+          ];
+          setAssets(staged);
+        }
+      } catch {
+        setAssetsError("Network error while uploading. Try again.");
+      } finally {
+        setAssetsUploading(false);
+      }
+    },
+    [assets],
+  );
+
+  /**
+   * Take a staged file back out.
+   *
+   * The bytes are DISCARDED AT THE MOMENT OF ABANDONMENT rather than left for
+   * the TTL sweep — same reasoning as the /editing board. The DELETE re-asserts
+   * ownership per key server-side, so this cannot become an
+   * arbitrary-object-deletion primitive.
+   */
+  const handleAssetRemove = useCallback((storagePath: string) => {
+    setAssets((prev) => prev.filter((a) => a.storagePath !== storagePath));
+    setAssetsError(null);
+    void fetch("/api/editing/requests/upload-url", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ storagePaths: [storagePath] }),
+    }).catch(() => undefined);
+  }, []);
+
+  /**
+   * ⛳ THE WAY OUT OF THE COMPOSER'S CREDIT WALL.
+   *
+   * When `assetsStepRefusal` reports INSUFFICIENT_CREDITS the whole assets step
+   * collapses to the refusal panel — no toggle, no uploader — so before this
+   * the creator had nothing to act on and only the sidebar to discover. It was
+   * the last unlinked credit wall in the product.
+   *
+   * ⚠️ `startCreditTopup`, NOT A `/credits` LINK. It preflights
+   * `GET /api/credits/packs` and REFUSES to navigate when nothing is sellable
+   * (no Stripe price configured) or the plan is not credit-metered — walking
+   * someone to a page that can only say no is the dead end that module exists
+   * to delete. The error is returned, never thrown, so it lands on the toast
+   * this flow already has.
+   *
+   * `"create"` is the origin TOKEN — not a path. Nothing here or on the server
+   * accepts a caller-supplied URL, so no caller can steer the redirect.
+   */
+  const handleBuyCredits = useCallback(async () => {
+    const res = await startCreditTopup("create");
+    if (!res.ok) toast.error(res.error);
+  }, [toast]);
+
+  // Fetch the editing gate the first time the assets step is reached — never
+  // on mount. Most composer sessions are the Post path and never touch this.
+  // `loadEditGate` is itself idempotent (a ref lock), so a re-render of the
+  // same step cannot re-fetch.
+  useEffect(() => {
+    // ⬅️ The step id is "clips" (lib/planner/composer-steps.ts); "assets" was
+    // its V2 name. The COMPONENT keeps its name — only the id was renamed.
+    if (step === "clips") void loadEditGate();
+  }, [step, loadEditGate]);
 
   // ─── Reference picker ─────────────────────────────────────────────────────
 
@@ -2347,8 +3467,123 @@ export function NewVideoComposer({
 
   // ─── Finish ───────────────────────────────────────────────────────────────
 
+  /**
+   * Send the staged ingredients to the editor pool, tied to `scheduledPostId`.
+   *
+   * ═══ IT REUSES `POST /api/editing/requests`. NO SECOND CREATE PATH. ══════
+   * The plan gate, the shared readiness predicate, the `HeadObject`
+   * re-verification of every uploaded object, the atomic 4-credit charge, and
+   * the refuse-and-discard cleanup all live behind that one endpoint. A
+   * composer-specific endpoint would have had to reproduce five things whose
+   * entire value is that there is one of each.
+   *
+   * ═══ IT NEVER FAILS THE POST ═════════════════════════════════════════════
+   * By the time this runs the planner row is committed and the creator's post
+   * IS planned. A refused request (out of credits, plan lapsed between the gate
+   * fetch and now, an object that vanished) therefore returns a note for the
+   * success toast rather than throwing: losing the ingredients is a real
+   * disappointment, losing the post they just spent five screens on would be a
+   * bug. The server discards the abandoned objects on its own refusal path.
+   *
+   * Returns a sentence to append to the success toast — "" when there is
+   * nothing extra to say.
+   */
+  const sendToEditor = useCallback(
+    async (scheduledPostId: string): Promise<boolean> => {
+      const generation = composerGenerationRef.current;
+      const source = editorContextRef.current ?? { campaignId, reference };
+      const referenceVideoId = source.reference?.referenceVideoId?.trim();
+      if (!referenceVideoId) {
+        // Q12.3: the reference video is REQUIRED, and it is NOT NULL in the
+        // database — a request without one cannot be persisted at all. The
+        // assets step says so before any file is accepted; this is the
+        // belt-and-braces for a reference cleared after uploading.
+        setEditorRefusal(editorSubmitRefusal({ error: "Choose a reference video before retrying the editing request." }));
+        return false;
+      }
+      try {
+        if (!editSubmitKeyRef.current) {
+          editSubmitKeyRef.current = crypto.randomUUID();
+        }
+        if (!editorAttemptBodyRef.current) editorAttemptBodyRef.current = JSON.stringify({
+            referenceVideoId,
+            referenceVideoType: source.reference?.type ?? null,
+            referenceVideoSnapshot: source.reference?.snapshot ?? null,
+            campaignId: source.campaignId || null,
+            caption: caption || null,
+            // The creator's directions (owner, 2026-08-08). Trimmed to null so
+            // an untouched textarea does not store an empty string the editor
+            // board would then render as a blank note block.
+            notes: editorNotes.trim() || null,
+            storagePaths: assets.map((a) => a.storagePath),
+            // The link that makes this request belong to the post just
+            // created, rather than minting a second planner row when the edit
+            // comes back. Re-proven against the session user server-side.
+            scheduledPostId,
+            // OFF unless the creator ticked the box on the assets step.
+            autoEdit,
+            videoCount: editorVideoCount,
+            clientKey: editSubmitKeyRef.current,
+          });
+        const res = await fetch("/api/editing/requests", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: editorAttemptBodyRef.current,
+        });
+        if (generation !== composerGenerationRef.current) { if (res.ok) notifyCreditsChanged(); return false; }
+        if (!res.ok) {
+          const refusal = editorSubmitRefusal(await safeJson(res));
+          if (generation !== composerGenerationRef.current) return false;
+          setEditorRefusal(refusal);
+          if (refusal.buyCredits) {
+            // This is a read invalidation, not a claim that this refused request spent credits.
+            notifyCreditsChanged();
+            void loadEditGate(true);
+          }
+          if (refusal.discarded || refusal.invalidFiles) {
+            const discarded = new Set<string>(JSON.parse(editorAttemptBodyRef.current!).storagePaths);
+            setAssets((current) => current.filter((asset) => !discarded.has(asset.storagePath)));
+            editSubmitKeyRef.current = null;
+            editorAttemptBodyRef.current = null;
+            setStep("clips");
+          }
+          return false;
+        }
+        // ONE sentence now, not two. The old pair said "queued for an
+        // automatic first pass" vs "your editor cuts it by hand" — which, in
+        // the owner's vocabulary, described the SAME thing in opposite words.
+        // Reaching this line at all means the toggle was on.
+        editSubmitKeyRef.current = null;
+        editorAttemptBodyRef.current = null;
+        // 4 `EDIT` credits, charged inside `createEditRequest`'s transaction.
+        notifyCreditsChanged();
+        setEditorRefusal(null);
+        return true;
+      } catch {
+        if (generation === composerGenerationRef.current) setEditorRefusal(editorSubmitRefusal(null));
+        return false;
+      }
+    },
+    [assets, autoEdit, editorVideoCount, campaignId, caption, editorNotes, reference, loadEditGate],
+  );
+
   const handleFinish = useCallback(async () => {
     if (submittingRef.current) return;
+    const generation = composerGenerationRef.current;
+
+    // The planner write already committed. Recovery must not schedule or debit it again.
+    if (pendingEditorPostId) {
+      if (!assets.length || !autoEdit) return;
+      submittingRef.current = true;
+      setSubmitting(true);
+      try {
+        if (await sendToEditor(pendingEditorPostId)) {
+          setPendingEditorPostId(null);
+          toast.success("Your material is with the editors.");
+          resetAll();
+          onCreated();
+        }
+      } finally { if (generation === composerGenerationRef.current) { submittingRef.current = false; setSubmitting(false); } }
+      return;
+    }
 
     // BELT AND BRACES. `canAdvance("platforms", …)` should make both of these
     // unreachable — they are re-checked because a client-side gate is not a
@@ -2360,7 +3595,16 @@ export function NewVideoComposer({
     // pointless.
     if (accountIds.length === 0) {
       setStep("platforms");
-      preflightError("Pick at least one account.");
+      // ⛳ SAME SENTENCE AS THE SLIDE-OUT, from the same helper — and it says
+      // which rail is empty rather than asking for a pick that cannot be made.
+      // The server refuses regardless (`accountIds` is `.min(1)` in
+      // app/api/posts/route.ts's `createSchema`); this is the advice.
+      preflightError(
+        noAccountsSelectedNotice({
+          rail: listRail,
+          railEmpty: availableAccounts.length === 0,
+        }),
+      );
       return;
     }
     const gap = settingsGaps[0];
@@ -2376,12 +3620,25 @@ export function NewVideoComposer({
       preflightError("Pick a schedule time in the future.");
       return;
     }
+    // The boosted floor, said BEFORE the request rather than after it. The
+    // server enforces the same rule from the same constant — this only spares
+    // the creator a round trip, it is not the enforcement.
+    if (leadTimeWarning) {
+      preflightError(leadTimeWarning);
+      return;
+    }
+    // Boosted posting is paused on this deal by the plan (owner 2026-10-19).
+    // The server refuses it with the same sentence; this spares the round trip.
+    if (boostedUncovered) {
+      preflightError(boostedDealUncoveredMessage(uncoveredReason));
+      return;
+    }
 
     submittingRef.current = true;
     setSubmitting(true);
     try {
       const id = await ensureDraft();
-      if (!id) return;
+      if (!id || generation !== composerGenerationRef.current) return;
 
       const body: Record<string, unknown> = {
         description: caption,
@@ -2394,6 +3651,15 @@ export function NewVideoComposer({
       // default from there would arm a hold the creator was never asked about.
       if (path === "post") body.creatorRequireApproval = requireApproval;
       if (videoId) body.videoId = videoId;
+      // ⛳ THE CHOSEN RAIL, AS A BOOLEAN. Omitting it on a normal pick would
+      // not mean "normal" — the server resolves an ABSENT choice with `?? true`
+      // and would put the post back on the boosted rail and charge for it. A
+      // deal that is not boosted still sends nothing: it has no choice.
+      if (composerCampaignBoosted) body.premiumRail = premiumRail;
+      if (premiumRail) {
+        const { accountIds: _ids, premiumRail: _rail, ...platformBody } = serializeBatchPostSettings(singleSettings);
+        Object.assign(body, platformBody);
+      } else {
       if (tiktokSelected.length > 0) {
         body.tiktokSettings = Object.fromEntries(
           tiktokSelected.map((a) => [a.id, tiktokByAccount[a.id]]),
@@ -2412,44 +3678,109 @@ export function NewVideoComposer({
           ]),
         );
       }
+      }
 
       const res = await fetch(`/api/posts/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+      if (generation !== composerGenerationRef.current) { if (res.ok) notifyCreditsChanged(); return; }
       if (!res.ok) {
         const err = await safeJson<{ error?: string }>(res);
-        toast.error(err?.error ?? "Couldn't schedule the post.");
+        const message = err?.error ?? "Couldn't schedule the post.";
+        const action = planRefusalAction(err);
+        if (action) setPlanRefusal({ message, action });
+        else toast.error(message);
         return;
       }
-      toast.success(
-        videoId ? "Scheduled — Ripple will post it for you." : "Added to your planner.",
-      );
+      setPlanRefusal(null);
+      // ⛳ B8: a Boosted save answers with its outcome beside the row. Read it
+      // before anything below can fail, so a held, blocked, refused or
+      // unconfirmed save is never announced as "Scheduled".
+      const savedBody = await safeJson<unknown>(res);
+      const savedNotice = boostedSaveNotice(res.status, savedBody, "");
+      // ⛳ SCHEDULED — AND CHARGED, if this is a boosted deal. The
+      // `PREMIUM_POST` debit lands in the same transaction as the targets, so
+      // every credit readout is stale from this instant until it is told.
+      notifyCreditsChanged();
+      // ── THE EDITOR HANDOFF, AFTER the post exists. ────────────────────
+      // Ordered deliberately: the planner row is what the request POINTS AT
+      // (`EditRequest.scheduledPostId`), so it must be committed first. And if
+      // this second call fails, the creator still has their planned post —
+      // whereas creating the request first and then failing to schedule would
+      // charge 4 credits for a request tied to nothing.
+      let handoffNote = "";
+      // BOTH terms, deliberately. `canAdvance` already guarantees the toggle
+      // and the tray agree, but the server refuses each mismatch on its own
+      // (AUTO_EDIT_WITHOUT_MATERIAL / MATERIAL_WITHOUT_AUTO_EDIT) and a
+      // handoff that can only be refused is 4 credits of anxiety and a scary
+      // toast. This is the client stating the same contract.
+      //
+      // A changed client tier cannot silently drop already-staged material.
+      // Let the server's fresh entitlement check refuse it and keep recovery open.
+      if (
+        path === "plan" &&
+        autoEdit &&
+        assets.length > 0
+      ) {
+        editorContextRef.current = { campaignId, reference };
+        setPendingEditorPostId(id);
+        if (!await sendToEditor(id)) return;
+        setPendingEditorPostId(null);
+        handoffNote = " Your material is with the editors.";
+      }
+
+      if (videoId && savedNotice.tone !== "success") {
+        // The honest sentence, not "Scheduled": held / sent and unconfirmed /
+        // blocked / refused. The post and its row exist either way.
+        toast[savedNotice.tone](savedNotice.message);
+      } else {
+        toast.success(
+          videoId
+            ? "Scheduled. Ripple will post it for you."
+            : `Added to your planner.${handoffNote}`,
+        );
+      }
       resetAll();
       onCreated();
     } catch (err) {
+      if (generation !== composerGenerationRef.current) return;
       toast.error(
         err instanceof Error ? err.message : "Network error scheduling the post.",
       );
     } finally {
-      submittingRef.current = false;
-      setSubmitting(false);
+      if (generation === composerGenerationRef.current) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
     }
   }, [
     accountIds,
+    boostedUncovered,
+    uncoveredReason,
+    pendingEditorPostId,
+    reference,
+    assets.length,
+    autoEdit,
     caption,
     campaignId,
+    editingAvailable,
     ensureDraft,
     hashtags,
     instagramByAccount,
     instagramSelected,
     onCreated,
+    path,
     preflightError,
+    premiumRail,
+    composerCampaignBoosted,
     resetAll,
     resolveYouTube,
     scheduledAt,
+    sendToEditor,
     settingsGaps,
+    singleSettings,
     tiktokByAccount,
     tiktokSelected,
     toast,
@@ -2671,8 +4002,10 @@ export function NewVideoComposer({
         ? clipsBlocked
           : // ⛳ EVERY VIDEO NEEDS A TIME, and this is the step that holds the
             // control. Only reachable by clearing a box: they arrive filled.
-            step === "schedule" && !everyTimeSet
-            ? "Give every video a date and time."
+            step === "schedule" && !everyBatchTimeValid
+            ? !everyTimeSet
+              ? "Give every video a date and time."
+              : "Move each highlighted video to its earliest allowed time."
             : null;
 
   /** Batch mode re-words two steps. Everything else reads the same on both
@@ -2710,7 +4043,7 @@ export function NewVideoComposer({
               // FILLS the blocks and every one of them is then editable, so a
               // sentence describing the old derived-times rule would be a lie
               // about a control the creator can see.
-              "Every video gets its own time. Fill them all at once, then change any of them."
+              "Every video gets its own date and time. Set each one here."
             : step === "reference"
               ? // ⚠️ THE EDITOR IS ONLY NAMED TO SOMEONE WHO HAS ONE. The
                 // standing rule is "no assignment, no editor language on any
@@ -2721,18 +4054,17 @@ export function NewVideoComposer({
                 batchCanHandOff
                 ? "A video going to your editor needs a reference to cut toward."
                 : "Optional. Pick a video to model each one on, or skip it."
-            : step === "platforms"
-              ? // ⛳ SAYS THE STEP IS OPTIONAL, because as of the batch merge it
-                // is — `ComposerState.batch` drops the "pick at least one" rule
-                // so a video can be planned now and aimed later. A Continue
-                // that is enabled with nothing picked, on a screen that does
-                // not say why, reads as a bug.
+            : step === "platforms" && path === "plan"
+              ? // ⛳ SAYS THE STEP IS OPTIONAL, because on the PLAN path it is —
+                // `ComposerState.batch` drops the "pick at least one" rule so a
+                // video can be planned now and aimed later. A Continue that is
+                // enabled with nothing picked, on a screen that does not say
+                // why, reads as a bug.
+                //
+                // Not shown on the POST path, where the step is required: the
+                // copy would be a promise the create call then breaks.
                 "Optional. Pick the accounts now, or leave it and choose them on each video later."
               : null;
-
-  const pinnedCount = batchItems.filter((i) =>
-    pinnedTimesRef.current.has(i.ref),
-  ).length;
 
   /**
    * One true sentence about when this batch goes out, at EVERY count.
@@ -2780,12 +4112,8 @@ export function NewVideoComposer({
    * start-plus-gap guess, so walking Back does not show them a date they
    * already overrode.
    */
-  const batchTimeLabel = (index: number, ref?: string): string | null => {
-    const pinned = ref ? new Date(timesByRef[ref] ?? "") : null;
-    const start =
-      pinned && !Number.isNaN(pinned.getTime())
-        ? pinned
-        : new Date(new Date(scheduledAt).getTime() + index * gapHours * 3_600_000);
+  const batchTimeLabel = (_index: number, ref?: string): string | null => {
+    const start = new Date(ref ? timesByRef[ref] ?? "" : "");
     if (Number.isNaN(start.getTime())) return null;
     return start.toLocaleString(undefined, {
       weekday: "short",
@@ -2798,6 +4126,34 @@ export function NewVideoComposer({
 
   return (
     <div className="mx-auto w-full max-w-2xl py-4 sm:py-6">
+      {/* ⛳ THE REFUSAL THE STATE ABOVE HELD, THAT NOTHING EVER READ.
+          `setPlanRefusal` was wired into both failure paths (`ensureDraft` and
+          the finish PATCH) but the panel was never mounted, so a plan/trial or
+          accounts-gate 403 un-busied the button and changed NOTHING on screen:
+          no toast (the toast is the `else` branch), no panel, no error. The
+          creator with a campaign but no linked account — a state this file
+          documents as normal and common — pressed Schedule and watched nothing
+          happen.
+
+          Placed here, above the progress dots rather than inside a step's
+          card, for the same reason `PostPlannerTable` puts it above its
+          toolbar: a refusal is a WALL that outlives the step you were on, and
+          it must survive the `goBack` the creator reaches for next. Same
+          component, same `planRefusalAction` decision — see
+          `components/accounts/AccountsContent.tsx` for the third caller. */}
+      {editorRefusal && <div className="mb-3 space-y-3">
+        <p className="text-body-sm text-themed">Your post is already saved in the planner. Only the editing request needs to be retried.</p>
+        <EditorSubmitRefusalNotice refusal={editorRefusal} onBuyCredits={handleBuyCredits} />
+        {pendingEditorPostId && assets.length > 0 ? <Button variant="secondary" disabled={submitting} onClick={() => void handleFinish()}>Retry editing request</Button> : null}
+      </div>}
+      {planRefusal && (
+        <PlanRefusalNotice
+          testId="composer-plan-refusal"
+          title={planRefusal.message}
+          action={planRefusal.action}
+          className="mb-3"
+        />
+      )}
       {/* Progress — dots, not a wizard chrome bar. Gone once the batch has
           run: there is nothing left to walk, and a Back button that could
           re-send ten posts is a trap. */}
@@ -2864,6 +4220,12 @@ export function NewVideoComposer({
             <BatchResults
               outcomes={outcomes}
               labels={batchLabels}
+              notices={batchNotices}
+              summaryLine={boostedBatchSummaryLine(
+                outcomes.flatMap(o => (o.status === "created" ? [batchNotices[o.ref]] : [])),
+                outcomes.filter(o => o.status === "failed").length,
+                path === "post" ? "scheduled" : "planned",
+              )}
               /* ⛳ "COULD hand off", not "did". A creator with an editor who
                  planned two videos and filmed neither needs to be told to add
                  the footage, which is the sentence this selects. Whether the
@@ -2887,13 +4249,7 @@ export function NewVideoComposer({
             <CampaignStep
               campaigns={campaigns}
               campaignId={campaignId}
-              onCampaignChange={(id) => {
-                setCampaignId(id);
-                // A different campaign means a different account roster —
-                // keeping the old ids would carry a selection the new
-                // campaign may not even own.
-                setAccountIds([]);
-              }}
+              onCampaignChange={handleCampaignChange}
             />
           )}
 
@@ -2927,17 +4283,25 @@ export function NewVideoComposer({
                     dealName:
                       campaigns.find((c) => c.id === campaignForRef(v.id))
                         ?.name ?? null,
+                    creatorRequireApproval:
+                      resolvedBatchSettings(v.id).creatorRequireApproval ?? NEW_POST_REQUIRE_APPROVAL,
+                    approvalRequiredByBrand: (() => {
+                      const rowCampaign = campaignById.get(campaignForRef(v.id));
+                      return Boolean(rowCampaign?.brandId && rowCampaign.brand?.orgType === "BRAND" && rowCampaign.requireApproval === true && rowCampaign.approvalMode !== "NONE");
+                    })(),
                   }))}
                   onAdd={addQueueFiles}
                   onRemove={removeQueueItem}
                   onAssign={assignQueueItem}
+                  onRequireApproval={(id, value) =>
+                    updateBatchSettings(id, (current) => ({ ...current, creatorRequireApproval: value }))
+                  }
                   blocked={batchBlockHere}
                 />
               ) : (
                 <UploadArea
                   testId="composer-final-video-area"
                   title={FINAL_VIDEO_AREA_TITLE}
-                  hint={FINAL_VIDEO_AREA_HINT}
                 >
                   <VideoStep
                     videoId={videoId}
@@ -2955,10 +4319,21 @@ export function NewVideoComposer({
                 </UploadArea>
               )}
 
-              {/* ── Require approval, ON by default ──────────────────────
+              {/* Cover for the finished cut. Only once there IS a cut — there
+                  is nothing to scrub before the upload lands. Batch rows get
+                  theirs on the caption step, next to that video's copy. */}
+              {!premiumRail && !batch && videoId && <VideoCoverPicker videoId={videoId} />}
+
+              {/* ── Require approval, OFF by default ─────────────────────
                   It sits on THIS step because this is the step that produces
-                  the file the hold would hold. Only the POST path has it. */}
-              <Toggle
+                  the file the hold would hold. Only the POST path has it.
+
+                  ⛔ NO `description`, on EITHER branch and on either of the
+                  batch/single wordings. Owner, 2026-08-31, from a screenshot:
+                  the "On: Ripple holds this post at Pending approval…"
+                  sentence is gone. The label plus the switch's own on/off
+                  state carry it. Do not put one back. */}
+              {!batch && <Toggle
                 checked={requireApproval}
                 onChange={setRequireApproval}
                 tone="blue"
@@ -2966,19 +4341,7 @@ export function NewVideoComposer({
                 className="rounded-xl border border-themed px-3 py-2.5 !mx-0"
                 testId="composer-require-approval"
                 label="Require approval before publishing"
-                description={
-                  // A batch arms this on EVERY row it creates, so the sentence
-                  // has to say so. One post's wording on ten posts reads like
-                  // a per-row control that is not there.
-                  batch
-                    ? requireApproval
-                      ? "On: Ripple holds every one of these at Pending approval. Each publishes once you approve it here, or someone approves it through its review link."
-                      : "Off: Ripple publishes these at their scheduled times without waiting for anyone."
-                    : requireApproval
-                      ? "On: Ripple holds this post at Pending approval. It publishes once you approve it here, or someone approves it through this post's review link."
-                      : "Off: Ripple publishes this post at its scheduled time without waiting for anyone."
-                }
-              />
+              />}
 
               {/* NO raw-clips area here. The `video` step is POST-ONLY
                   (POST_TAIL has "video" where PLAN_TAIL has "clips"; both
@@ -3009,12 +4372,22 @@ export function NewVideoComposer({
               whole batch, which made the mix the owner asked for — clips on
               one video, a finished cut on the next — impossible to express.
 
-              ⚠️ THIS WHOLE STEP IS ABSENT for a creator with no editor
-              assigned, not disabled and not empty. `stepsForPath` drops it, so
-              they never see a clips hand-off on this surface at all. That is
-              the standing rule and it is enforced in the step list, which is
-              the only place that cannot be forgotten at a call site. */}
-          {step === "clips" && batch && (
+              ⚠️ THIS WHOLE STEP IS ABSENT for a creator with NO DESTINATION,
+              not disabled and not empty. `stepsForPath` drops it, so they
+              never see a clips hand-off on this surface at all. That is the
+              standing rule and it is enforced in the step list, which is the
+              only place that cannot be forgotten at a call site.
+
+              ⚠️ "NO DESTINATION" STOPPED MEANING "NO ASSIGNED EDITOR" ON
+              2026-08-27, and the old wording here read as though it still did.
+              `stepsForPath` is driven by `clipsAccess.allowed`, which is an
+              assignment OR a pool-eligible plan, so a creator with nobody
+              assigned DOES stand on this step. Everything below that names a
+              destination is gated on `batchCanHandOff` (`hasAssignedEditor`),
+              which is the narrower of the two answers, so the two halves of
+              the step disagreed and the gap rendered as silence. The
+              `!batchCanHandOff` block below is the other half. */}
+          {step === "clips" && batch && !clipsEditing.awaiting && (
             <div className="space-y-4">
               {/* ── AUTO EDITING, ON BY DEFAULT ──────────────────────────
                   Owner, 2026-08-23: *"for this step I already told you
@@ -3029,14 +4402,24 @@ export function NewVideoComposer({
                   ⚠️ ABSENT, NOT DISABLED, for a creator with nobody assigned —
                   and for them this whole STEP is absent too, so there is no
                   editor language anywhere on their flow. */}
+              {/* ⛳ ONE DECISION, ONE CARD. Owner, 2026-08-27: *"this ui in
+                  the planning video flow is broken"* — part of what made it
+                  read as rubble was that "who edits these" arrived as TWO
+                  stacked bordered boxes above a third bordered dropzone above
+                  a stack of bordered video cards: five frames of equal weight
+                  and no hierarchy anywhere. The editor question is one
+                  question, so it is one frame, with the editor row hung under
+                  its own toggle on a hairline rather than floated beside it.
+                  The organiser then follows as the second and only other
+                  thing on the step. */}
               {batchCanHandOff && (
-                <div className="space-y-2">
+                <div className="rounded-xl border border-themed">
                   <Toggle
                     checked={autoEditing}
                     onChange={setAutoEditing}
                     tone="blue"
                     size="sm"
-                    className="rounded-xl border border-themed px-3 py-2.5 !mx-0"
+                    className="px-3 py-2.5 !mx-0"
                     testId="composer-batch-auto-editing"
                     label={
                       editorName
@@ -3058,7 +4441,7 @@ export function NewVideoComposer({
                       that are not being sent is noise. With exactly one editor
                       it still SAYS who, rather than making them guess. */}
                   {autoEditing && (
-                    <div className="flex items-center gap-2 rounded-xl border border-themed px-3 py-2">
+                    <div className="flex items-center gap-2 border-t border-themed px-3 py-2">
                       <span className="text-xs font-medium text-themed-muted">
                         Editor
                       </span>
@@ -3086,6 +4469,86 @@ export function NewVideoComposer({
                       )}
                     </div>
                   )}
+                  {/* ⛳ HOW MANY, AND WHEN. Owner, verbatim: *"Where is the
+                      button to send to the editor in the planning flow at this
+                      step? I don't understand what the point of it is if
+                      you're just gonna sort the clips and then not send it to
+                      the editor"*.
+
+                      The hand-off is real and it is three steps away — the
+                      LAST step's button reads "Send 3 videos to Priya Raman"
+                      (`batchHandoffLabel`) and `runPlanItem` issues the PATCH.
+                      Nothing on THIS screen said so, so a creator sorting
+                      clips had no way to know the sorting was for anything.
+                      This is the sentence, not a second send button: a button
+                      here would hand over a batch whose videos have no
+                      reference, no caption and no time yet. */}
+                  {autoEditing && (
+                    <p
+                      className="border-t border-themed px-3 py-2 text-xs text-themed-muted"
+                      data-testid="composer-batch-handoff-summary"
+                    >
+                      {batchVideosWithClips === 0
+                        ? "Nothing is assigned yet. A video with no clips on it is planned and stays in your Planner."
+                        : // ⚠️ THE SECOND SENTENCE IS CONDITIONAL. "The rest
+                          // stay in your Planner" over a board where every
+                          // card has clips names a remainder that does not
+                          // exist, which is how a true count starts reading
+                          // like a bug.
+                          `${batchVideosWithClips} of your ${board.length} video${board.length === 1 ? "" : "s"} ${batchVideosWithClips === 1 ? "has" : "have"} clips and ${batchVideosWithClips === 1 ? "goes" : "go"} to ${editorName ?? "your editor"} when you finish this flow.${batchVideosWithClips < board.length ? " The rest stay in your Planner." : ""}`}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* ⛔ THE POOL CREATOR, WHO SAW NOTHING AT ALL UNTIL NOW.
+                  ═════════════════════════════════════════════════════════════
+                  This step is in the flow when `clipsAccess.allowed` is true,
+                  and since the owner's 2026-08-27 ruling — *"on v2 though it
+                  doesnt matter if you have an assigned editor vs not, you as
+                  the creator should be able to submit videos to either your
+                  assigned editor or to Ripple editors"* — `allowed` is an OR:
+                  an assignment **or** a pool-eligible plan.
+
+                  Every control above it, though, is gated on
+                  `batchCanHandOff`, which is `hasAssignedEditor` and NOT
+                  `allowed`. So a pool-eligible creator with no assignment got
+                  the organiser, a bare Continue, and no mention of an editor,
+                  a destination or a cost anywhere: they sorted clips into a
+                  void. That is the report this block answers.
+
+                  ⛔ IT IS A SENTENCE, NOT A SEND BUTTON, AND THAT IS
+                  DELIBERATE. Batch-to-pool is a real feature and it is not
+                  built: `BatchSendToEditorEntry` documents why the rail is
+                  closed (N jobs at 4 credits each needs one quote and one
+                  refund path), and the one flow that DOES charge for a batch
+                  of pool edits — `BatchPlanPanel` → `POST /api/posts/batch-plan`
+                  → `assignBatchEditRequest` → `createEditRequest` — is mounted
+                  nowhere outside /review/harness. Wiring a button here would
+                  start charging N x 4 credits in a flow that charges nothing
+                  today, which is not a change this screen gets to make. What
+                  it CAN do is stop being silent about where the clips go.
+
+                  ⛔ THE FIGURE IS READ, NEVER TYPED. `EditCostNote` takes it
+                  off `/api/credits/balance` (`priceCredits("EDIT", 1)`), and
+                  renders NOTHING for an unmetered creator, so no LITE/FREE
+                  creator is quoted a price. */}
+              {!batchCanHandOff && (
+                <div
+                  className="rounded-xl border border-themed px-3 py-2.5"
+                  data-testid="composer-batch-pool-destination"
+                >
+                  <p className="text-sm font-medium text-themed">
+                    These go to Ripple editors, one video at a time
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-themed-muted">
+                    Sorting here puts each clip on the video it belongs to,
+                    and they stay on it in your Planner. You have no editor
+                    assigned, so a whole batch cannot go in one press yet. Open
+                    a video in your Planner when you are ready and use
+                    &quot;{clipsAccess.label}&quot;.
+                  </p>
+                  <EditCostNote className="mt-1.5" testId="composer-batch-pool-cost" />
                 </div>
               )}
               <BatchOrganiseScreen
@@ -3097,6 +4560,22 @@ export function NewVideoComposer({
                 onNewVideo={addBoardVideo}
                 onRemoveVideo={removeBoardVideo}
                 blocked={batchBlockHere}
+                // Only cards with clips: runPlanItem plans a clip-less video
+                // without the HAND_OFF PATCH, so its note would be dropped.
+                noteFor={
+                  batchHandsOff
+                    ? (id) =>
+                        batchItems?.find((it) => it.ref === id)?.files.length
+                          ? (handOffNoteByRef[id] ?? "")
+                          : null
+                    : undefined
+                }
+                onNoteChange={
+                  batchHandsOff
+                    ? (id, text) =>
+                        setHandOffNoteByRef((prev) => ({ ...prev, [id]: text }))
+                    : undefined
+                }
               />
             </div>
           )}
@@ -3119,9 +4598,29 @@ export function NewVideoComposer({
               videos={board}
               campaigns={campaigns}
               campaignFor={campaignForRef}
-              onCampaign={(id, campaignId) =>
-                setCampaignByRef((prev) => ({ ...prev, [id]: campaignId }))
-              }
+              /* THE SAME liveness predicate the platforms step selects with, so
+                 the count in this dropdown can never promise accounts the next
+                 screen refuses to offer. Identical to `CampaignStep`'s. */
+              accountCountFor={(id) => {
+                const c = campaignById.get(id);
+                return c
+                  ? c.connectedAccounts.filter(
+                      (a) => !composerAccountIsStale(a),
+                    ).length
+                  : null;
+              }}
+              onCampaign={(id, nextCampaignId) => {
+                setCampaignByRef(prev => ({ ...prev, [id]: nextCampaignId }));
+                const nextCampaign = campaignById.get(nextCampaignId);
+                const nextRail = nextCampaign?.fulfilment === "BOOSTED" ? "BOOSTED" : "NORMAL";
+                setBatchSettingsByRef(prev => ({
+                  ...prev,
+                  [id]: {
+                    ...seedBatchPostSettings(nextRail, eligibleAccounts(nextCampaign?.connectedAccounts ?? [], nextRail)),
+                    creatorRequireApproval: prev[id]?.creatorRequireApproval ?? NEW_POST_REQUIRE_APPROVAL,
+                  },
+                }));
+              }}
               /* ⛳ NAMING, ON BOTH BATCH PATHS FROM ONE PLACE. `stepsForPath`
                  heads every batch with this step, Plan and Post alike, so the
                  owner's *"allow naming videos for both batch flows"* is one
@@ -3135,11 +4634,33 @@ export function NewVideoComposer({
             />
           )}
 
-          {step === "clips" && !batch && (
+          {/* ── THE WHOLE CLIPS SECTION, REPLACED ONCE THE JOB IS OUT ────
+              Owner, 2026-08-27: *"when I say sent to editors the whole section
+              should transform to 'awaiting final video' … right now im able to
+              hit send clips to editor multiple times, also make sure to change
+              this in the plannign flow too aswell as the slideout"*.
+
+              This is the "plannign flow" half. It renders INSTEAD OF the upload
+              area, the hand-off panel, the send control AND the editor toggle
+              below, because every one of those is an offer to start a job that
+              has already started. Guarded on server state (`useAwaitingEditor`
+              reads the row and its `EditRequest`), never on a local "I pressed
+              send" flag, so a refresh shows the same thing. */}
+          {step === "clips" && clipsEditing.awaiting && (
+            <AwaitingFinalVideoCard
+              claimed={clipsEditing.claimed}
+              destinationName={clipsEditing.destinationName}
+              creditsCharged={clipsEditing.creditsCharged}
+              deadlineLabel={clipsEditing.deadlineLabel}
+              onCancel={clipsEditing.cancel}
+              cancelling={clipsEditing.cancelling}
+            />
+          )}
+
+          {step === "clips" && !batch && !clipsEditing.awaiting && assets.length === 0 && !assetsUploading && !pendingEditorPostId && (
             <UploadArea
               testId="composer-clips-step-area"
               title={RAW_CLIPS_AREA_TITLE}
-              hint={rawClipsAreaHint(clipsAccess.editorName)}
             >
               {/* MANY files, mixed types — not the one-video picker this step
                   used to render. Owner, 2026-08-19: *"for editing people are
@@ -3149,13 +4670,31 @@ export function NewVideoComposer({
                   it: the assets ARE the hand-off now, so there is no one video
                   id to pin onto the post first. */}
               <ClipsHandoffPanel postId={postId} ensurePostId={ensureDraft}>
-                <SendClipsToEditorButton
-                  postId={postId}
-                  ensurePostId={ensureDraft}
-                  creativePhase="NOT_STARTED"
-                  hasVideo={false}
-                  size="panel"
-                />
+                {/* ⛳ THE SEND CONTROL'S WAY BACK TO `clipsEditing`. This step
+                    frames its own UploadArea rather than mounting
+                    `RawClipsArea`, so it has to hand `refresh` down itself or
+                    this surface alone would keep the send button up after a
+                    successful send while the slide-out flipped correctly. Same
+                    provider, same hook, so the two flows cannot drift. */}
+                <AwaitingEditorRefreshProvider value={clipsEditing.refresh}>
+                  <SendClipsToEditorButton
+                    onChooseReference={() => setPickerOpen(true)}
+                    referenceVideoId={reference?.referenceVideoId ?? null}
+                    postId={postId}
+                    ensurePostId={ensureDraft}
+                    creativePhase="NOT_STARTED"
+                    hasVideo={false}
+                    beforeHandOff={async (_id, recipient) => {
+                      if (reference?.referenceVideoId)
+                        return null;
+                      // Open in place: changing steps would unmount the clips
+                      // panel and lose the creator's upload list and brief.
+                      setPickerOpen(true);
+                      return "Choose a reference video before sending clips to an editor.";
+                    }}
+                    size="panel"
+                  />
+                </AwaitingEditorRefreshProvider>
               </ClipsHandoffPanel>
             </UploadArea>
           )}
@@ -3269,6 +4808,62 @@ export function NewVideoComposer({
             />
           )}
 
+          {/* Owner 2026-08-08: "there should be a toggle for auto editing on
+              then it allows importing material which is required, for
+              autoediting material is required not optional, if the toggle is
+              off then dont allow user to upload material."
+
+              Its own step rather than a tray on the reference step — argued in
+              lib/planner/composer-steps.ts. It blocks ONLY when the toggle and
+              the tray disagree; with the toggle off (the default) a creator
+              still walks straight past, exactly as before. */}
+          {/* ⛔ SINGLE VIDEO ONLY, AND THE `!batch` IS THE 2026-08-27 FIX.
+              Owner, with a screenshot of the batch clips step: *"this ui in
+              the planning video flow is broken"*.
+
+              It was rendering UNDER the batch organiser, and in a batch every
+              one of its three parts was dead weight:
+                • `hasReferenceVideo={reference !== null}` is the SINGLE
+                  video's reference. A batch keeps its references in
+                  `referenceByRef` (one per row, set on the `reference` step),
+                  so `reference` is ALWAYS null here and the step ALWAYS
+                  refused — a permanent "ONE STEP BACK / Pick a reference
+                  first" plate wedged between the video list and the "New
+                  video" button it looked like it was about.
+                • the refusal disables the uploader, so the second dropzone
+                  under it could never accept a file. Two dropzones, one of
+                  them permanently dead.
+                • the "Have an editor edit this for me" checkbox duplicated
+                  the batch's OWN "Send these clips to …" toggle six inches
+                  above it, with the opposite default and no effect.
+              `canAdvance("clips", …)` is unaffected: its pairing rule is
+              `autoEdit === assetCount > 0`, and in a batch both stay at their
+              defaults (false, 0), so it reads true exactly as before. */}
+          {/* Keep an already-staged legacy upload on its original submission
+              path. Fresh drafts use only the handoff above; never mount both
+              uploaders or hide a transfer already in progress. */}
+          {step === "clips" && !batch && !clipsEditing.awaiting && (assets.length > 0 || assetsUploading || pendingEditorPostId !== null) && (
+            <ComposerAssetsStep
+              gate={editGate}
+              hasReferenceVideo={reference !== null}
+              assets={assets}
+              autoEdit={autoEdit}
+              videoCount={editorVideoCount}
+              onVideoCountChange={setEditorVideoCount}
+              notes={editorNotes}
+              uploading={assetsUploading}
+              error={assetsError}
+              onPickFiles={(files) => void handleAssetFiles(files)}
+              onRemove={handleAssetRemove}
+              onToggleAutoEdit={setAutoEdit}
+              onNotesChange={setEditorNotes}
+              // The row slideout deliberately does NOT pass this — it renders
+              // its own buy-credits button beneath the same step. See the prop's
+              // docblock in ComposerAssetsStep.
+              onBuyCredits={() => void handleBuyCredits()}
+            />
+          )}
+
           {/* Caption AND hashtags — one step, one Continue (owner,
               2026-08-02). They are one thought and they publish as one blob:
               the hashtags are appended to the description at posting time. */}
@@ -3281,9 +4876,9 @@ export function NewVideoComposer({
             <div className="space-y-3" data-testid="composer-batch-copy">
               <ul className="max-h-[28rem] space-y-3 overflow-y-auto">
                 {batchItems.map((item, i) => {
-                  const dealName =
-                    campaigns.find((c) => c.id === campaignForRef(item.ref))
-                      ?.name ?? null;
+                  const rowCampaign =
+                    campaigns.find((c) => c.id === campaignForRef(item.ref)) ?? null;
+                  const rowSettings = resolvedBatchSettings(item.ref);
                   const fromReference =
                     referenceByRef[item.ref]?.snapshot?.title?.trim();
                   return (
@@ -3299,9 +4894,12 @@ export function NewVideoComposer({
                         <span className="min-w-0 flex-1 truncate text-sm font-medium text-themed">
                           {item.label}
                         </span>
-                        {dealName && (
-                          <span className="shrink-0 text-xs text-themed-dim">
-                            {dealName}
+                        {rowCampaign && (
+                          <span className="min-w-0 max-w-full flex-1 sm:flex-none">
+                            <DealOptionRow
+                              compact
+                              campaign={{ ...rowCampaign, fulfilment: rowSettings.rail }}
+                            />
                           </span>
                         )}
                       </div>
@@ -3315,7 +4913,7 @@ export function NewVideoComposer({
                         }
                         rows={2}
                         maxLength={2200}
-                        placeholder="Say something about this video…"
+                        placeholder="Enter a caption for your video"
                         aria-label={`Caption for ${item.label}`}
                         data-testid={`composer-caption-${item.ref}`}
                         className="max-h-40 w-full resize-none overflow-y-auto rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
@@ -3350,13 +4948,19 @@ export function NewVideoComposer({
                           it freely.
                         </p>
                       )}
+                      {/* Cover choice rides with the copy for this video, so a
+                          batch is still one pass down the list. Only rows that
+                          already have an uploaded file can have one. */}
+                      {rowSettings.rail === "NORMAL" && item.videoId && (
+                        <VideoCoverPicker videoId={item.videoId} />
+                      )}
                     </li>
                   );
                 })}
               </ul>
               <p className="text-xs text-themed-dim">
                 Each video posts its own caption. Hashtags start from that
-                video&apos;s UGC deal — clear one to post without any.
+                video&apos;s UGC deal, clear one to post without any.
               </p>
             </div>
           )}
@@ -3390,7 +4994,7 @@ export function NewVideoComposer({
                   onChange={(e) => setCaption(e.target.value)}
                   rows={1}
                   maxLength={2200}
-                  placeholder="Say something about this video…"
+                  placeholder="Enter a caption for your video"
                   aria-label="Caption"
                   className="max-h-52 w-full resize-none overflow-y-auto rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3 text-sm text-themed placeholder:text-themed-dim transition-all focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
                 />
@@ -3425,20 +5029,92 @@ export function NewVideoComposer({
           )}
 
           {step === "platforms" && (
+            batch ? (
+              <div className="space-y-4" data-testid="composer-batch-platforms">
+                {batchItems.map((item) => {
+                  const rowCampaign = campaignById.get(campaignForRef(item.ref));
+                  const row = resolvedBatchSettings(item.ref);
+                  const rowAccounts = (rowCampaign?.connectedAccounts ?? []).filter(
+                    (account) =>
+                      !composerAccountIsStale(account) &&
+                      selectablePlatform(account.platform, row.rail) &&
+                      accountMatchesRail(account, row.rail),
+                  );
+                  const selected = rowAccounts.filter((account) =>
+                    row.selectedAccountIds.includes(account.id),
+                  );
+                  const setMap = <T,>(
+                    key: "tiktokByAccount" | "youtubeByAccount" | "instagramByAccount",
+                    action: React.SetStateAction<Record<string, T>>,
+                  ) => updateBatchSettings(item.ref, (current) => ({
+                    ...current,
+                    [key]: typeof action === "function"
+                      ? action(current[key] as Record<string, T>)
+                      : action,
+                  }));
+                  const youtubeForRow = (id: string) =>
+                    row.youtubeByAccount[id] ?? {
+                      ...DEFAULT_YOUTUBE_SETTINGS,
+                      title: resolveYouTubeTitle({ caption: captionOf(item.ref) }) || item.label,
+                    };
+                  return (
+                    <section key={item.ref} className="rounded-xl border border-themed p-3" data-testid={`composer-batch-platform-${item.ref}`}>
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div><p className="text-sm font-medium text-themed">{item.label}</p><p className="text-xs text-themed-dim">{rowCampaign?.name ?? "No UGC deal"}</p></div>
+                      </div>
+                      <PlatformsStep
+                        hasCampaigns={campaigns.length > 0}
+                        accounts={rowAccounts}
+                        accountIds={row.selectedAccountIds}
+                        onToggleAccount={(id) => updateBatchSettings(item.ref, (current) => ({ ...current, selectedAccountIds: current.selectedAccountIds.includes(id) ? current.selectedAccountIds.filter((x) => x !== id) : [...current.selectedAccountIds, id] }))}
+                        onConnectAccounts={onConnectAccounts}
+                        advancedOpen={advancedOpen}
+                        onToggleAdvanced={() => setAdvancedOpen((value) => !value)}
+                        tiktokSelected={selected.filter((account) => account.platform.toUpperCase() === "TIKTOK")}
+                        youtubeSelected={selected.filter((account) => account.platform.toUpperCase() === "YOUTUBE")}
+                        instagramSelected={selected.filter((account) => account.platform.toUpperCase() === "INSTAGRAM")}
+                        tiktokByAccount={row.tiktokByAccount}
+                        resolveYouTube={youtubeForRow}
+                        instagramByAccount={row.instagramByAccount}
+                        setTiktokByAccount={(action) => setMap("tiktokByAccount", action)}
+                        setYoutubeByAccount={(action) => setMap("youtubeByAccount", action)}
+                        setInstagramByAccount={(action) => setMap("instagramByAccount", action)}
+                      />
+                    </section>
+                  );
+                })}
+              </div>
+            ) : (
             <PlatformsStep
               hasCampaigns={campaigns.length > 0}
               accounts={availableAccounts}
               accountGroups={accountGroups}
+              /* THE SAME NODE the schedule step mounts — one rail state, one
+                 control, shown wherever the creator is. Here it sits directly
+                 above the list it rewrites, which is the point of the whole
+                 change; there it sits beside the price it sets. */
               /* ⛳ NO DEAL, NO ACCOUNTS TO OFFER — and it says why rather than
                  showing an empty list. The deal is what authorises an account,
                  so with none chosen anywhere there is genuinely nothing to
                  show. It does NOT block: the step is optional in a batch and
                  the accounts can be set on each video later. */
+              /* ⛳ AN EMPTY RAIL SAYS WHICH RAIL IS EMPTY. A boosted deal can
+                 hold partner handles and none of the creator's own, or the
+                 reverse, so the generic "No live accounts on this UGC deal
+                 yet." would be a flat lie on a deal that plainly has accounts.
+                 Deferred to the stale-account message when there is one: "these
+                 need reconnecting" is the more actionable fact. */
               emptyNote={
                 batch && batchCampaignIds.length === 0
                   ? "Each video posts to the accounts its own UGC deal allows. Pick a deal on the videos step, or choose the accounts later on each video."
-                  : undefined
+                  : listRail && staleAccounts.length === 0
+                    ? emptyRailNotice()
+                    : undefined
               }
+              /* Connecting an account IS the fix on the normal rail. It is NOT
+                 on the boosted rail: only the Ripple team can add a partner
+                 handle, so the button would be a false affordance. */
+              emptyNoteConnect={listRail === "NORMAL"}
               staleAccounts={staleAccounts}
               accountIds={accountIds}
               onToggleAccount={(id) =>
@@ -3461,6 +5137,7 @@ export function NewVideoComposer({
               setYoutubeByAccount={setYoutubeByAccount}
               setInstagramByAccount={setInstagramByAccount}
             />
+            )
           )}
 
           {step === "schedule" && (
@@ -3468,64 +5145,55 @@ export function NewVideoComposer({
               {/* ⛳ THE START TIME. For ONE post it is the time. For a batch it
                   is the top of the bulk fill below, and the videos' own blocks
                   are what actually publish. */}
-              <div className="space-y-1.5">
-                {batch && (
-                  <label className="block text-xs font-medium text-themed-muted">
-                    Start at
-                  </label>
-                )}
+              {!batch && <div className="space-y-1.5">
                 <DateTimePicker
                   value={scheduledAt}
                   onChange={(v) => {
+                    scheduledTouchedRef.current = true;
                     setScheduledAt(v);
-                    if (batch) fillTimes(v, gapHours);
                   }}
-                  min={localDatetimeIn(5)}
+                  min={localDatetimeIn(minLeadMinutes)}
+                  minLeadMinutes={minLeadMinutes}
                 />
-              </div>
-              {/* ⛳ THE GAP IS A BULK FILL NOW, NOT THE RULE — 2026-08-23.
-                  Owner: *"for this step there should be a block for each video
-                  and a time and date selector for each one"*. It used to be
-                  the ONLY control, and every video's time after the first was
-                  derived and invisible.
-
-                  It is kept and demoted rather than deleted: setting ten times
-                  by hand is exactly the tedium it prevents. Pressing it FILLS
-                  the blocks below, and every one of them is then editable on
-                  its own.
-
-                  ⚠️ HIDDEN AT ONE VIDEO. With nothing to space out, a control
-                  offering "1 week apart" acts on nothing. */}
-              {batch && batchItems.length > 1 && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="composer-batch-gap"
-                    className="block text-xs font-medium text-themed-muted"
+                {leadTimeWarning && (
+                  <p
+                    role="status"
+                    data-testid="lead-time-warning"
+                    className={LEAD_WARNING_CLASS}
                   >
-                    Fill them this far apart
-                  </label>
-                  <select
-                    id="composer-batch-gap"
-                    value={gapHours}
-                    onChange={(e) => {
-                      const gap = Number(e.target.value);
-                      setGapHours(gap);
-                      fillTimes(scheduledAt, gap);
-                    }}
-                    data-testid="composer-batch-gap"
-                    className="w-full rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3 text-sm text-themed"
-                  >
-                    <option value={1}>1 hour apart</option>
-                    <option value={3}>3 hours apart</option>
-                    <option value={6}>6 hours apart</option>
-                    <option value={12}>12 hours apart</option>
-                    <option value={24}>1 day apart</option>
-                    <option value={48}>2 days apart</option>
-                    <option value={168}>1 week apart</option>
-                  </select>
-                </div>
+                    {leadTimeWarning}
+                  </p>
+                )}
+              </div>}
+              {/*
+                Owner, verbatim: "for the scheduling section of the plan post
+                flow, if the person selected auto editing, mention how editing
+                might take up to 24 hours and to take that into account when
+                scheduling."
+
+                ⚠️ RE-ADDED 2026-08-26 — the V2/production merge kept
+                `autoEditNoticeVisible` and dropped the only place it was read,
+                so the flag went dead and the notice silently stopped
+                rendering. Pinned by
+                components/posts/composer/__tests__/auto-edit-schedule-notice.test.ts.
+
+                ONLY when auto-edit is genuinely on for THIS post, which needs
+                all three conditions — the Plan path (the Post path has no
+                editing request at all), at least one staged asset (with nothing
+                attached `sendToEditor` is never called, so the toggle is inert),
+                and the toggle itself. Those are the exact same three the
+                handoff in `handleFinish` runs on, so the notice appears if and
+                only if an auto-edit request will actually be raised.
+
+                The words live in lib/posts/edit-gates.ts next to the gates they
+                describe, so the promise made here and the hold enforced there
+                cannot drift apart.
+              */}
+              {autoEditNoticeVisible && (
+                <p className="text-control text-themed-muted">
+                  {AUTO_EDIT_SCHEDULE_NOTICE}
+                </p>
               )}
-
               {/* ⛳ ONE BLOCK PER PLANNED VIDEO, and the names match the two
                   material steps exactly — Video 1 is Video 1 all the way
                   through. A 40px row, not a card: N date pickers must not turn
@@ -3538,7 +5206,8 @@ export function NewVideoComposer({
                     className="max-h-72 overflow-y-auto rounded-md border border-themed sm:max-h-96"
                   >
                     {batchItems.map((item, i) => {
-                      const pinned = pinnedTimesRef.current.has(item.ref);
+                      const rowSettings = resolvedBatchSettings(item.ref);
+                      const rowLead = batchLeadFor(item.ref);
                       return (
                         <li
                           key={item.ref}
@@ -3550,11 +5219,6 @@ export function NewVideoComposer({
                           </span>
                           <span className="min-w-0 flex-1 truncate text-xs text-themed">
                             {item.label}
-                            {pinned && (
-                              <span className="ml-2 text-themed-dim">
-                                you set this
-                              </span>
-                            )}
                           </span>
                           {/* ⛳ THE APP'S OWN PICKER, NOT THE BROWSER'S —
                               owner, 2026-08-23: *"im not sure why youre using
@@ -3573,36 +5237,21 @@ export function NewVideoComposer({
                           <DateTimePicker
                             value={timesByRef[item.ref] ?? ""}
                             onChange={(v) => setOneTime(item.ref, v)}
-                            min={localDatetimeIn(5)}
+                            min={localDatetimeAt(Date.now() + rowLead.ms)}
+                            minLeadMinutes={rowLead.ms / 60_000}
                             size="sm"
                             className="shrink-0"
                             triggerAriaLabel={`Date and time for ${item.label}`}
                           />
+                          {batchLeadWarnings[item.ref] && (
+                            <p className="basis-full pl-8 text-xs text-[var(--color-danger)]" role="status" data-testid={`composer-batch-lead-${item.ref}`}>
+                              {batchLeadWarnings[item.ref]}
+                            </p>
+                          )}
                         </li>
                       );
                     })}
                   </ul>
-                  {/* ⛳ THE CONFLICT, NAMED RATHER THAN RESOLVED SILENTLY. A
-                      hand-set time survives a later change to the start time or
-                      the gap; this says so, and offers the one control that
-                      undoes it. */}
-                  {pinnedCount > 0 && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="flex-1 text-xs text-themed-dim">
-                        {pinnedCount === 1
-                          ? "1 of these has a time you set by hand. Filling them again leaves it alone."
-                          : `${pinnedCount} of these have times you set by hand. Filling them again leaves them alone.`}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={releasePinnedTimes}
-                        data-testid="composer-batch-times-reset"
-                        className="rounded-md border border-themed px-2 py-1 text-xs font-medium text-themed-muted transition-colors hover:bg-[var(--surface-hover)] hover:text-themed"
-                      >
-                        Fill them all again
-                      </button>
-                    </div>
-                  )}
                   {/* ⚠️ TRUE AT EVERY COUNT, INCLUDING ONE. This used to read
                       "1 video, from Sun, Aug 23, 12:17 PM to Sun, Aug 23,
                       12:17 PM" — a range whose two ends are the same instant.
@@ -3653,14 +5302,32 @@ export function NewVideoComposer({
 
         {!outcomes && (
         <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-themed pt-5">
+          {/* ── THE REFUSAL: OFF SCREEN, STILL ANNOUNCED ────────────────────
+              Owner, 2026-08-31, from a screenshot of "Upload a video to
+              continue." — the grey line beside a disabled Continue is gone
+              from the layout, but NOT from the DOM.
+
+              It was there for a reason that has not gone away: a greyed
+              control with only a `title` is dead on touch and unread by a
+              screen reader that never focuses a disabled button. So the
+              sentence is kept as visually-hidden text, wired to the button
+              with `aria-describedby`, with `title` on top for the pointer.
+
+              ⛔ Do not make `blockedReason` return null to hide it — see the
+              docblock on that function. The whole family of six behaves this
+              one way; do not give one of them a visible line back. */}
           {blocked && (
-            <span className="mr-auto text-xs text-themed-dim">{blocked}</span>
+            <span id={blockedReasonId} className="sr-only" data-testid="composer-blocked-reason">
+              {blocked}
+            </span>
           )}
           {isLastStep && <PostingPausedNote className="mr-auto" />}
           <Button
             type="button"
             variant="primary"
             onClick={goNext}
+            title={blocked ?? undefined}
+            aria-describedby={blocked ? blockedReasonId : undefined}
             // Only the LAST step publishes ("Schedule it"). Gating every step
             // would strand a creator mid-flow, and walking the flow is exactly
             // what maintenance mode keeps open.
@@ -3692,19 +5359,21 @@ export function NewVideoComposer({
             ) : isLastStep ? (
               <span className="inline-flex items-center gap-2">
                 <Check className="h-4 w-4" />
-                {!batch
-                  ? "Schedule it"
-                  : // ⛳ ONLY PROMISES THE EDITOR WHEN EVERY VIDEO IS GOING
-                    // THERE. A mixed batch — some with clips, some already cut
-                    // — schedules all of them and sends only the ones with
-                    // clips, so "Send 3 videos to Maya" would be a lie on the
-                    // one control that commits the batch.
-                    batchSendsClips &&
-                      batchItems.every((i) => i.files.length > 0)
+                {!batch ? (
+                  "Schedule it"
+                ) : (
+                  // ⛳ ONLY PROMISES THE EDITOR WHEN EVERY VIDEO IS GOING
+                  // THERE. A mixed batch — some with clips, some already cut —
+                  // schedules all of them and sends only the ones with clips,
+                  // so "Send 3 videos to Maya" would be a lie on the one
+                  // control that commits the batch.
+                  batchSendsClips &&
+                    batchItems.every((i) => i.files.length > 0)
                     ? batchHandoffLabel(batchItems.length, clipsAccess.editorName)
                     : `Schedule ${batchItems.length} video${
                         batchItems.length === 1 ? "" : "s"
-                      }`}
+                      }`
+                )}
               </span>
             ) : (
               "Continue"
@@ -3774,6 +5443,7 @@ export function NewVideoComposer({
             batch
               ? undefined
               : (id) => {
+                  campaignSeedConsumed.current = true;
                   setCampaignId(id);
                   // Accounts belong to a campaign — the same reset the
                   // platforms step does, so a switch can never leave a foreign
@@ -3782,7 +5452,11 @@ export function NewVideoComposer({
                 }
           }
           onPicked={(update) => {
-            setReference({ snapshot: update.snapshot });
+            setReference({
+              referenceVideoId: update.referenceVideoId,
+              type: update.type,
+              snapshot: update.snapshot,
+            });
             // The server auto-fills the draft's caption from the reference
             // (hashtags stripped) and its script from the stored transcript.
             // Reflect the caption here so the next step opens pre-filled
@@ -3844,15 +5518,19 @@ function PathCard({
  * A headed upload area. The heading is the whole point: it is what makes
  * "final video" and "raw clips" two different things instead of one box.
  */
+/**
+ * ⛔ NO `hint` PROP. Owner, 2026-08-31: *"remove the subtext"* on both the
+ * "Final video" and "Raw clips for your editor" cards. The prop is gone rather
+ * than passed an empty string, so a new sentence cannot be reintroduced by
+ * accident.
+ */
 function UploadArea({
   testId,
   title,
-  hint,
   children,
 }: {
   readonly testId: string;
   readonly title: string;
-  readonly hint: string;
   readonly children: React.ReactNode;
 }) {
   return (
@@ -3860,8 +5538,7 @@ function UploadArea({
       data-testid={testId}
       className="rounded-md border border-themed p-3"
     >
-      <h3 className="text-[13px] font-medium text-themed">{title}</h3>
-      <p className="mt-0.5 mb-2.5 text-[12px] text-themed-dim">{hint}</p>
+      <h3 className="mb-2.5 text-[13px] font-medium text-themed">{title}</h3>
       {children}
     </section>
   );
@@ -4011,7 +5688,8 @@ function ReferenceStep({
         </span>
       </button>
       <p className="text-center text-xs text-themed-dim">
-        Not sure yet? Skip this — you can add one from the row later.
+        Optional when posting yourself or using an assigned editor. Choose one
+        before sending clips to Ripple editors.
       </p>
     </div>
   );
@@ -4048,14 +5726,11 @@ function CampaignStep({
     >
       {campaigns.map((c) => {
         const selected = c.id === campaignId;
-        // ⚠️ THROUGH THE HELPER, NEVER `c.color` RAW — see `ComposerCampaign`.
-        const edge = campaignEdgeColors(c.color);
         // The SAME predicate the platforms step selects with, so this count
         // can never promise accounts the next screen refuses to offer.
         const live = c.connectedAccounts.filter(
           (a) => !composerAccountIsStale(a),
         ).length;
-        const defaults = c.defaultHashtags?.trim();
         return (
           <button
             key={c.id}
@@ -4063,63 +5738,29 @@ function CampaignStep({
             role="radio"
             aria-checked={selected}
             onClick={() => onCampaignChange(c.id)}
-            style={
-              {
-                "--campaign-edge": edge.light,
-                "--campaign-edge-dark": edge.dark,
-              } as React.CSSProperties
-            }
+            /* ⛳ THE DEAL'S OWN COLOUR, ITS LOGO, ITS ACCOUNT COUNT AND ITS
+               BOOSTED MARK ALL COME FROM `DealOptionRow` NOW. Owner,
+               2026-08-27: *"I like the single plan flow step of choosign the
+               campagin I like the component you have for that … the dropdown
+               needs to be custom with the deal name, logo, and boosted status
+               with the deal color aswell, match it to similar to the single
+               video plan flow"*. This screen is the one they liked, so it is
+               the one that was EXTRACTED — the batch step's dropdown now
+               mounts the identical row rather than a second copy of it. The
+               rendered result here is unchanged. */
+            style={dealEdgeStyle(c.color)}
             className={`relative flex w-full items-center gap-3 overflow-hidden rounded-xl border py-3 pl-4 pr-4 text-left transition-all ${
               selected
                 ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
                 : "border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)]"
             }`}
           >
-            {/* ⛳ THE CAMPAIGN'S OWN COLOUR, AS DATA. Owner, 2026-08-23: *"this
-                is kinda bland, show the camapign lgoo and the color somewhere
-                on each component"*.
-
-                A 3px bled edge, the SAME treatment and the same clamped tokens
-                the campaigns list already uses on its cards
-                (CampaignsPageContent) — turned to the left because these are
-                rows rather than cards. Not a third way of showing a campaign's
-                colour, and not the blue accent: colour here says WHICH
-                campaign, which is the documented exemption (NOTION-LAYER
-                conflict 2). */}
-            <span
-              aria-hidden
-              className="absolute inset-y-0 left-0 w-[3px] bg-[var(--campaign-edge)] dark:bg-[var(--campaign-edge-dark)]"
+            <DealEdge />
+            <DealOptionRow
+              campaign={c}
+              accountCount={live}
+              meta={c.defaultHashtags?.trim() || null}
             />
-            {/* The logo, 28px, inside the row's existing height so this adds
-                identity and not height. NO LOGO IS A REAL STATE, not a
-                failure: the tile keeps the campaign's own colour and shows its
-                initial, so it reads as this campaign rather than as a broken
-                image. `ImageWithFallback` covers the dead-URL case too, where
-                a raw <img> paints its alt text and ignores border-radius. */}
-            <span
-              className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[var(--surface-hover)]"
-              style={{ color: "var(--campaign-edge)" }}
-            >
-              <ImageWithFallback
-                src={c.logoUrl}
-                alt=""
-                className="h-full w-full object-cover"
-                fallback={
-                  <span className="text-[11px] font-semibold uppercase text-[var(--campaign-edge)] dark:text-[var(--campaign-edge-dark)]">
-                    {c.name.trim().charAt(0) || "?"}
-                  </span>
-                }
-              />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-themed">
-                {c.name}
-              </span>
-              <span className="block truncate text-xs text-themed-dim">
-                {live === 1 ? "1 account" : `${live} accounts`}
-                {defaults ? ` · ${defaults}` : ""}
-              </span>
-            </span>
             {selected && (
               <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
             )}
@@ -4129,285 +5770,15 @@ function CampaignStep({
     </div>
   );
 }
+// ⛳ THE PLATFORMS STEP LIVES IN `ComposerPlatformsStep.tsx`, AND SO DOES THE
+// GLYPH. Both were extracted so batch-post could not grow a second copy; the
+// catch-up merge left THIS file's copies in place and dropped the import, which
+// is precisely the drift the extraction exists to prevent (and the copy here
+// was the newer one — grouped-by-deal accounts, the stale-account reconnect
+// path, the "no deal picked" note, the themed Facebook glyph — so the shared
+// module took THAT body rather than the other way round).
+// Pinned by components/posts/composer/__tests__/advanced-settings-stay-mounted.
 
-// ─── Step ④ — platforms ─────────────────────────────────────────────────────
-
-function PlatformsStep({
-  hasCampaigns,
-  accounts,
-  accountGroups,
-  emptyNote,
-  staleAccounts,
-  accountIds,
-  onToggleAccount,
-  onConnectAccounts,
-  advancedOpen,
-  onToggleAdvanced,
-  tiktokSelected,
-  youtubeSelected,
-  instagramSelected,
-  tiktokByAccount,
-  resolveYouTube,
-  instagramByAccount,
-  setTiktokByAccount,
-  setYoutubeByAccount,
-  setInstagramByAccount,
-}: {
-  readonly hasCampaigns: boolean;
-  readonly accounts: ReadonlyArray<ComposerAccount>;
-  /**
-   * The same accounts, under their UGC deal. One group means one heading worth
-   * nothing, so the heading is dropped at that count — see the render.
-   */
-  readonly accountGroups: ReadonlyArray<{
-    readonly id: string;
-    readonly name: string | null;
-    readonly accounts: ReadonlyArray<ComposerAccount>;
-  }>;
-  /** Shown INSTEAD of the generic empty state when the reason is "no UGC deal
-   *  has been picked yet" — a different and more actionable fact. */
-  readonly emptyNote?: string;
-  /** Cannot publish. Rendered disabled, with the reason and a way out. */
-  readonly staleAccounts: ReadonlyArray<ComposerAccount>;
-  readonly accountIds: ReadonlyArray<string>;
-  readonly onToggleAccount: (id: string) => void;
-  readonly onConnectAccounts: () => void;
-  readonly advancedOpen: boolean;
-  readonly onToggleAdvanced: () => void;
-  readonly tiktokSelected: ReadonlyArray<ComposerAccount>;
-  readonly youtubeSelected: ReadonlyArray<ComposerAccount>;
-  readonly instagramSelected: ReadonlyArray<ComposerAccount>;
-  readonly tiktokByAccount: Record<string, TikTokSettings>;
-  /** The SAME resolver the gate and the submit body use — see its definition. */
-  readonly resolveYouTube: (accountId: string) => YouTubeSettings;
-  readonly instagramByAccount: Record<string, InstagramSettings>;
-  readonly setTiktokByAccount: React.Dispatch<
-    React.SetStateAction<Record<string, TikTokSettings>>
-  >;
-  readonly setYoutubeByAccount: React.Dispatch<
-    React.SetStateAction<Record<string, YouTubeSettings>>
-  >;
-  readonly setInstagramByAccount: React.Dispatch<
-    React.SetStateAction<Record<string, InstagramSettings>>
-  >;
-}) {
-  const hasAdvanced =
-    tiktokSelected.length + youtubeSelected.length + instagramSelected.length >
-    0;
-
-  return (
-    <div className="space-y-4">
-      {/* The campaign picker used to live here. It is step ① now (owner,
-          2026-08-02) — by the time this screen renders the flow is already
-          scoped, so this step is purely "which accounts". */}
-      {accounts.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-themed px-4 py-8 text-center">
-          <p className="text-sm text-themed-muted">
-            {/* ⛳ "NO DEAL PICKED" IS A DIFFERENT FACT from "no accounts", and
-                the fix is different too, so it gets its own sentence and no
-                Connect button. Offering "Connect an account" to someone whose
-                real problem is an unset deal is a false affordance. */}
-            {emptyNote
-              ? emptyNote
-              : staleAccounts.length > 0
-                ? staleAccounts.length === 1
-                  ? "This UGC deal's account needs to be reconnected before Ripple can publish to it."
-                  : `All ${staleAccounts.length} accounts on this UGC deal need to be reconnected before Ripple can publish to them.`
-                : hasCampaigns
-                  ? "No live accounts on this UGC deal yet."
-                  : "Create a UGC deal first, then connect an account to it."}
-          </p>
-          {/* Connecting an account IS the fix in both branches now: the
-              campaign is chosen before this screen exists, so the old
-              "pick a campaign above" case — where offering a connect would
-              have been a false affordance (§2.1) — can no longer occur. */}
-          {!emptyNote && (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="mt-3"
-              onClick={onConnectAccounts}
-            >
-              {staleAccounts.length > 0 ? "Reconnect" : "Connect an account"}
-            </Button>
-          )}
-        </div>
-      ) : (
-        /* ⛳ GROUPED BY UGC DEAL — owner: *"sort these better by ugc deal"*.
-           The deal is a heading, not a subtitle repeated on every row. At ONE
-           group the heading says nothing the step does not already imply, so
-           it is dropped and this renders as the flat list it always was. */
-        <div className="space-y-4">
-          {accountGroups.map((group) => (
-            <div key={group.id || "no-deal"} className="space-y-2">
-              {accountGroups.length > 1 && (
-                <p
-                  data-testid={`composer-account-group-${group.id || "none"}`}
-                  className="px-1 text-xs font-medium uppercase tracking-wide text-themed-dim"
-                >
-                  {group.name ?? "No UGC deal"}
-                </p>
-              )}
-              {group.accounts.map((a) => {
-            const selected = accountIds.includes(a.id);
-            return (
-              <button
-                key={a.id}
-                type="button"
-                onClick={() => onToggleAccount(a.id)}
-                aria-pressed={selected}
-                className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
-                  selected
-                    ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
-                    : "border-themed bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)]"
-                }`}
-              >
-                <PlatformGlyph platform={a.platform} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-themed">
-                    {formatHandle(a.username)}
-                  </span>
-                  {/* ⚠️ NO DEAL ON THE ROW ANY MORE — it is the heading above.
-                      Printing it on every row was the thing that made the list
-                      hard to read in the first place. */}
-                  <span className="block truncate text-xs capitalize text-themed-dim">
-                    {a.platform.toLowerCase()}
-                  </span>
-                </span>
-                {selected && (
-                  <Check className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
-                )}
-              </button>
-            );
-              })}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Dead accounts, shown rather than hidden. Disabled, so they cannot
-          become a publishing target, but named — "my account disappeared" is
-          a worse failure than "my account says why it is unavailable". */}
-      {accounts.length > 0 && staleAccounts.length > 0 && (
-        <div className="space-y-2">
-          {staleAccounts.map((a) => (
-            <div
-              key={a.id}
-              data-testid="composer-stale-account"
-              aria-disabled
-              className="flex w-full items-center gap-3 rounded-xl border border-dashed border-themed px-4 py-3 text-left opacity-60"
-            >
-              <PlatformGlyph platform={a.platform} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium text-themed">
-                  {formatHandle(a.username)}
-                </span>
-                <span className="block text-xs text-themed-dim">
-                  Needs reconnect before it can publish
-                </span>
-              </span>
-            </div>
-          ))}
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={onConnectAccounts}
-          >
-            Reconnect
-          </Button>
-        </div>
-      )}
-
-      {/* ── Advanced settings (§9 Q32) ──────────────────────────────────
-          Per-platform controls are moved BEHIND the fold, not cut. TikTok's
-          are load-bearing (the server refuses a TikTok target without them),
-          so the expander opens itself whenever a selected account's settings
-          are incomplete — the `settingsGapKey` effect in the parent. That
-          effect, not `handleFinish`, is what makes this comment true: the
-          finish handler runs on the SCHEDULE step, where opening a disclosure
-          that lives here reveals nothing. */}
-      {hasAdvanced && (
-        <div className="rounded-xl border border-themed">
-          <button
-            type="button"
-            onClick={onToggleAdvanced}
-            aria-expanded={advancedOpen}
-            className="flex w-full items-center gap-2 rounded-xl px-4 py-3 text-left text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
-          >
-            <span className="flex-1">Advanced settings</span>
-            <ChevronDown
-              className={`h-4 w-4 text-themed-dim transition-transform ${
-                advancedOpen ? "rotate-180" : ""
-              }`}
-              aria-hidden
-            />
-          </button>
-          {/* ⚠️ MOUNTED ALWAYS, HIDDEN WHEN COLLAPSED — not `{advancedOpen && …}`.
-              This panel is collapsed by default, and TikTokPostSettings owns
-              the effect that mirrors the account's creator_info
-              privacyLevelOptions onto `settings`. The submit gate
-              (isTikTokSettingsValid) requires that mirror. While the panel was
-              conditionally rendered, collapsed meant UNMOUNTED, the effect
-              never ran, the mirror stayed [] — and Schedule was refused with
-              "pick who can view this post" for a post whose privacy was
-              already Public. Opening the panel then showed Public, because the
-              <select> reads the live creator_info, so the message pointed at a
-              control that was visibly already set. Verified against the live
-              endpoint: it answers privacyLevelOptions
-              ["PUBLIC_TO_EVERYONE","SELF_ONLY"] for a Post-for-Me account, so
-              the data was never the problem — the mount was.
-              `hidden` keeps the children mounted (unlike a conditional), so
-              every per-platform effect runs from first render. */}
-          {(tiktokSelected.length > 0 ||
-            youtubeSelected.length > 0 ||
-            instagramSelected.length > 0) && (
-            <div
-              hidden={!advancedOpen}
-              className="space-y-5 border-t border-themed px-4 py-4">
-              {tiktokSelected.map((a) => (
-                <TikTokPostSettings
-                  key={a.id}
-                  accountId={a.id}
-                  username={a.username}
-                  settings={tiktokByAccount[a.id] ?? DEFAULT_TIKTOK_SETTINGS}
-                  onChange={(next) =>
-                    setTiktokByAccount((prev) => ({ ...prev, [a.id]: next }))
-                  }
-                />
-              ))}
-              {youtubeSelected.map((a) => (
-                <YouTubePostSettings
-                  key={a.id}
-                  accountId={a.id}
-                  username={a.username}
-                  settings={resolveYouTube(a.id)}
-                  onChange={(next) =>
-                    setYoutubeByAccount((prev) => ({ ...prev, [a.id]: next }))
-                  }
-                />
-              ))}
-              {instagramSelected.map((a) => (
-                <InstagramPostSettings
-                  key={a.id}
-                  accountId={a.id}
-                  username={a.username}
-                  settings={
-                    instagramByAccount[a.id] ?? DEFAULT_INSTAGRAM_SETTINGS
-                  }
-                  onChange={(next) =>
-                    setInstagramByAccount((prev) => ({ ...prev, [a.id]: next }))
-                  }
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
 
 
 /**
@@ -4430,7 +5801,7 @@ function PlatformsStep({
 function PlanFlowEditorHandoffNote() {
   const access = useSendClipsAccess();
   if (access.status !== "ready") return null;
-  if (!canSeeAutoEditingUi(access.hasAssignedEditor, access.autoEditingEnabled))
+  if (!canSeeAutoEditingUi(access.allowed, access.autoEditingEnabled))
     return null;
   return (
     <p

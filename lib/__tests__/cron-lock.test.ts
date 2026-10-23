@@ -1,24 +1,49 @@
 /**
  * Integration test for the Redis distributed cron lock (architecture P0-2).
  *
- * Runs against the REAL Redis pointed to by `REDIS_URL` in `.env.local`. It
- * proves the core horizontal-safety guarantee: when two worker replicas fire
- * the same cron tick concurrently, exactly ONE runs the body and the other
- * skips. It also covers auto-release after `fn`, a held lock blocking, and TTL
- * expiry freeing a stale lock.
+ * Runs against a LOOPBACK Redis only. It proves the core horizontal-safety
+ * guarantee: when two worker replicas fire the same cron tick concurrently,
+ * exactly ONE runs the body and the other skips. It also covers auto-release
+ * after `fn`, a held lock blocking, and TTL expiry freeing a stale lock.
  *
- * If `REDIS_URL` is unset and localhost Redis is unreachable, the suite skips
- * itself rather than failing — CI without Redis stays green.
+ * ⛔ IT USED TO RUN AGAINST WHATEVER `REDIS_URL` POINTED AT, AND ON THIS
+ * MACHINE THAT IS PRODUCTION (2026-08-31). `.env.local` pairs a LOCAL database
+ * with the PRODUCTION Redis at `junction.proxy.rlwy.net`, and `dotenv/config`
+ * above loads it. So every ordinary unit-suite run was opening a connection to
+ * production Redis and writing `lock:cron:test-*` keys into it — from a laptop,
+ * on a file nobody thought of as an integration test.
+ *
+ * The rail is now the same one `integration/redis.ts` enforces for the real
+ * integration suite: LOOPBACK HOSTS ONLY, and `rediss://` refused outright. A
+ * production Redis is always a remote TLS host, so it can no longer be reached
+ * from here even if `REDIS_URL` leaks in again.
+ *
+ * If no loopback Redis is reachable the suite skips itself rather than failing,
+ * so CI without Redis stays green — that contract is unchanged.
  */
 import "dotenv/config";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import IORedis from "ioredis";
-import { withCronLock, closeCronLock } from "@/lib/cron-lock";
+import { withCronLock, closeCronLock, getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
+import { getKeyPrefix } from "@/lib/redis-namespace";
+
+/**
+ * Hosts accepted as an obviously-disposable test Redis. Mirrors
+ * `ALLOWED_TEST_HOSTS` in `integration/redis.ts`; anything else (Railway,
+ * Upstash, any cloud host) is refused.
+ */
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "redis"]);
 
 /** Probe Redis once so we can skip cleanly when it is not available. */
 async function redisReachable(): Promise<boolean> {
   const url = process.env.REDIS_URL ?? "redis://localhost:6379";
   const parsed = new URL(url);
+  // ⛔ THE RAIL. Refuse anything that is not loopback, and refuse TLS outright.
+  // Skipping is the correct outcome: this is a unit-suite file, and a remote
+  // Redis here means production. See the header.
+  if (parsed.protocol === "rediss:" || !LOOPBACK_HOSTS.has(parsed.hostname)) {
+    return false;
+  }
   const probe = new IORedis({
     host: parsed.hostname,
     port: Number(parsed.port) || 6379,
@@ -63,6 +88,11 @@ beforeAll(async () => {
     tls: parsed.protocol === "rediss:" ? {} : undefined,
     maxRetriesPerRequest: 2,
     lazyConnect: true,
+    // The lock client namespaces its keys per environment
+    // (lib/redis-namespace.ts). The inspector reads and writes the SAME keys
+    // by their bare names below, so it MUST carry the same prefix — reader and
+    // writer disagreeing is exactly the bug the namespace exists to prevent.
+    keyPrefix: getKeyPrefix(),
   });
   await inspector.connect();
 });
@@ -250,5 +280,39 @@ describe("withCronLock — Redis distributed lock (integration)", () => {
     await expect(
       withCronLock(name, 5_000, async () => 42),
     ).resolves.toEqual({ ran: true, result: 42 });
+  });
+});
+
+describe("getRetryDeadline / setRetryDeadline — persisted 'do not retry before X' (integration)", () => {
+  it("round-trips a deadline through real Redis, and 0 means unset", async () => {
+    if (!available) return;
+    const name = uniqueName("deadline");
+    expect(await getRetryDeadline(name)).toBe(0);
+
+    const until = Date.now() + 60_000;
+    await setRetryDeadline(name, until);
+    expect(await getRetryDeadline(name)).toBe(until);
+  });
+
+  it("is namespaced separately from the mutual-exclusion lock of the same name", async () => {
+    if (!available) return;
+    const name = uniqueName("shared-name");
+    await withCronLock(name, 5_000, async () => "ran");
+    // The lock released after fn — its own key must be gone...
+    expect(await inspector.get(`lock:cron:${name}`)).toBeNull();
+    // ...and a deadline under the SAME logical name is a totally different
+    // key, unaffected by the lock ever having existed.
+    expect(await getRetryDeadline(name)).toBe(0);
+    await setRetryDeadline(name, Date.now() + 5_000);
+    expect(await inspector.get(`deadline:cron:${name}`)).not.toBeNull();
+  });
+
+  it("the stored key expires on its own (Redis TTL), matching the deadline", async () => {
+    if (!available) return;
+    const name = uniqueName("ttl");
+    await setRetryDeadline(name, Date.now() + 1_000);
+    const ttl = await inspector.ttl(`deadline:cron:${name}`);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(2); // ~1s deadline, rounded up
   });
 });

@@ -6,7 +6,7 @@
  * row the page labelled "Ready to send".
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { EditingQueueView } from "@/components/creator-editing/EditingQueueView";
 import { ToastProvider } from "@/lib/toast-context";
 
@@ -34,6 +34,7 @@ const CLIPS_ONLY = {
   editStartedAt: null,
   editorDeliveredAt: null,
   videoId: null,
+  referenceVideoId: "reference-1",
   editedVideo: null,
   editedVideoUrl: null,
   campaignLogo: null,
@@ -91,7 +92,18 @@ describe("clips-only READY_TO_SEND on /editing", () => {
         <EditingQueueView />
       </ToastProvider>,
     );
-    const button = await screen.findByRole("button", { name: "Send clips to Sam" });
+    /**
+     * ⚠️ SCOPED TO THE QUEUE, and it has to be as of 2026-08-28. The submit
+     * panel above the queue is now EXPANDED on arrival (owner: *"It should just
+     * be expanded in the first place"*), so it mounts its OWN
+     * `SendClipsToEditorButton` with the same accessible name. An unscoped
+     * query matches two controls and the assertion below would be about
+     * whichever came first. The claim this file makes is about the ROW.
+     */
+    const queue = await screen.findByTestId("editing-jobs");
+    const button = await within(queue).findByRole("button", {
+      name: "Send clips to Sam",
+    });
     expect(button).toBeTruthy();
     expect((button as HTMLButtonElement).disabled).toBe(false);
   });

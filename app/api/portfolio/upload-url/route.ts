@@ -9,6 +9,7 @@
  * submit payload. Rate-limited per IP; validates MIME + size.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { portfolioAssetKey } from "@/lib/portfolio/asset-paths";
 import { z } from "zod";
 import { createId } from "@paralleldrive/cuid2";
 import { createSignedUploadUrl } from "@/lib/storage";
@@ -104,7 +105,10 @@ export async function POST(req: NextRequest) {
 
   // Path prefix is non-guessable; submit re-validates the prefix.
   const assetId = createId();
-  const storagePath = `portfolio-assets/${assetId}.${extFor(contentType)}`;
+  // Built by the SAME module that validates it on the way back in — see
+  // lib/portfolio/asset-paths.ts. Hand-rolling the template here is how the
+  // minted shape and the accepted shape drift apart.
+  const storagePath = portfolioAssetKey(assetId, extFor(contentType));
 
   try {
     // Task #131: bind the validated `sizeBytes` into the signature so the cap

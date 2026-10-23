@@ -22,7 +22,7 @@
  * sentinel now actually appears in the WHERE clause of BOTH branches
  * (explicit-videoIds backfill AND the default creator-scope poll).
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -47,6 +47,7 @@ vi.mock("bullmq", () => ({
   Job: class {},
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
 }));
 vi.mock("@/lib/alerts/wrappers", () => ({
@@ -106,6 +107,7 @@ import {
   CLAIM_STALE_MS,
   ENRICH_INTERVAL_MS,
   STALLED_INTERVAL_MS,
+  popularCreatorEnrichRepeatableRegistration,
 } from "../popular-creator-enrich";
 
 describe("popular-creator-enrich worker — creator scope widening (PR-A item 3)", () => {
@@ -236,4 +238,25 @@ describe("popular-creator-enrich worker — ASR deferral gate (F4)", () => {
     const cutoffUsage = SRC.match(/asrDeferralCutoff/g) ?? [];
     expect(cutoffUsage.length).toBeGreaterThanOrEqual(2); // declared + interpolated
   });
+});
+
+/**
+ * ⛳ WAIT FOR THE MODULE'S OWN BOOT WORK BEFORE RUNNING ANYTHING.
+ *
+ * Importing this worker module starts its repeatable registration, which
+ * console.logs when it settles. Unawaited, that log can land while vitest is
+ * closing the worker:
+ *
+ *   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+ *   "onUserConsoleLog" was pending
+ *
+ * — ZERO failed tests and exit 1, which the push gate correctly refuses. It is
+ * a race, so it surfaces on whichever importing file loses it on a busy box;
+ * that is why every importer gets this, not just the one that happened to fail.
+ *
+ * Not a sleep and not a retry: the promise IS the work, so awaiting it is
+ * deterministic.
+ */
+beforeAll(async () => {
+  await popularCreatorEnrichRepeatableRegistration;
 });

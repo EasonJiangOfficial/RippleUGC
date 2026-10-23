@@ -14,6 +14,7 @@ const upsert = vi.fn();
 const findUnique = vi.fn();
 const deleteMany = vi.fn();
 const $transaction = vi.fn();
+const feedUpdateMany = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaignMessaging: {
@@ -22,6 +23,9 @@ vi.mock("@/lib/prisma", () => ({
     },
     creatorApprovalChannel: {
       deleteMany: (...a: unknown[]) => deleteMany(...a),
+    },
+    discordTrendingFeedConfig: {
+      updateMany: (...a: unknown[]) => feedUpdateMany(...a),
     },
     $transaction: (...a: unknown[]) => $transaction(...a),
   },
@@ -45,6 +49,7 @@ describe("saveDiscordConnection", () => {
     upsert.mockReset().mockResolvedValue({ id: "cm-1", campaignId: "camp-brand-1" });
     findUnique.mockReset().mockResolvedValue(null); // default: no existing row
     deleteMany.mockReset().mockResolvedValue({ count: 0 });
+    feedUpdateMany.mockReset().mockResolvedValue({ count: 0 });
     $transaction
       .mockReset()
       .mockImplementation((ops: unknown) => Promise.all(ops as Promise<unknown>[]));

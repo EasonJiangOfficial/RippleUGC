@@ -6,12 +6,14 @@ import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { DashboardTikTokBusinessNotice } from "@/components/accounts/TikTokBusinessReconnectNotice";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Confetti } from "@/components/ui/Confetti";
 import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
 import { HiddenCampaignDisclosure } from "@/components/dashboard/HiddenCampaignDisclosure";
 import { AnimatedNumber, formatCompactNumber } from "@/app/dashboard/animated-number";
+import { fmtCompact } from "@/app/dashboard/format";
 import { EngagementCard } from "@/app/dashboard/EngagementCard";
 import { SectionHeading } from "@/app/community/dashboard/charts/TrendsSection";
 import { useToast } from "@/lib/toast-context";
@@ -213,12 +215,6 @@ interface InstagramInsightsResponse {
 
 function sumSeries(series: readonly DashboardAccountInsightDataPoint[]): number {
   return series.reduce((sum, p) => sum + p.value, 0);
-}
-
-function fmtCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
 }
 
 /**
@@ -724,6 +720,10 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-5">
+      {/* Renders nothing unless this creator actually has a TikTok account
+          still on the old connection (owner: "Tell people to reconnect their
+          TikTok if they have one on the dashboard"). */}
+      <DashboardTikTokBusinessNotice />
       {/* Greeting + Actions */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div className="min-w-0">
@@ -750,7 +750,7 @@ export default function DashboardPage() {
         <div className="flex flex-col items-start gap-2 sm:items-end">
         {/* ONE control row (owner: "This is too cramped. Move the time
             selector to the same row as the button"): the page-level analytics
-            range selector and the Refresh Views button SHARE the row —
+            range selector and the Refresh views button SHARE the row —
             selector first, action button on the trailing edge. `flex-wrap`
             collapses the cluster gracefully on narrow widths. The range
             selector drives every windowed card on the page; All time is the
@@ -758,7 +758,7 @@ export default function DashboardPage() {
             while impersonating (the leader sees the creator's full
             dashboard). */}
         {(showRefreshControls || !gated) && (
-          <div className="flex flex-wrap items-center justify-start gap-3 sm:justify-end">
+          <div className="flex min-w-0 flex-wrap items-center justify-start gap-3 sm:justify-end">
             {!gated && (
               <SegmentedTabs
                 options={DASHBOARD_RANGE_TABS}
@@ -791,7 +791,7 @@ export default function DashboardPage() {
                         <RefreshCw className="h-4 w-4" />
                       </span>
                     )}
-                    Refresh Views
+                    Refresh views
                   </Button>
                   {showRefreshPulse && (
                     <motion.span
@@ -998,7 +998,7 @@ export default function DashboardPage() {
                absence. THIS is the dashboard's one filled accent (spec §6):
                a creator with no campaign data has exactly one thing to do
                here, and it was rendering as a grey plate while blue sat on a
-               section eyebrow and the heatmap legend. Refresh Views is a
+               section eyebrow and the heatmap legend. Refresh views is a
                maintenance control and steps down to the ghost variant.
 
                It does NOT reserve the chart's 220px. Screenshot-checked at
@@ -1006,20 +1006,18 @@ export default function DashboardPage() {
                card on a new creator's dashboard into 300px of void, which is
                the opposite of "one focal point per screen" — the focal point
                was the hole. An empty card should be short. */
-            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
-              <Folders className="h-6 w-6 text-themed-dim" aria-hidden="true" />
-              <p className="text-body-sm font-medium text-themed">
-                No UGC deal data yet
-              </p>
-              <p className="max-w-xs text-caption leading-relaxed text-themed-muted">
-                Views land here once a UGC deal of yours has published posts.
-              </p>
-              <Link href="/campaigns" className="mt-1">
-                <Button variant="primary" size="sm">
-                  Create a UGC deal
-                </Button>
-              </Link>
-            </div>
+            /* ⚠️ ONE QUIET LINE. Owner, 2026-08-28: *"what is this get rid of
+               this"* — about the PROMO this used to be: an icon, a heading, a
+               sentence and a filled "Create a UGC deal" button, stacked in the
+               middle of the dashboard's widest card.
+               A dashboard reports what happened. A card with nothing to report
+               says so in one line; it does not advertise. The creator reaches
+               UGC Deals from the nav and from onboarding, so nothing is lost.
+               The CARD itself stays — removing it entirely made the owner ask
+               where the graph had gone, which is the other failure mode. */
+            <p className="py-6 text-center text-body-sm text-themed-muted">
+              Views land here once a UGC deal of yours has published posts.
+            </p>
           )}
         </Card>
       </motion.div>

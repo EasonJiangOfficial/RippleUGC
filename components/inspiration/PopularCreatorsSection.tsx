@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { Star, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { SectionHeader } from "./SectionHeader";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { ErrorRetry } from "./ErrorRetry";
 import {
@@ -23,14 +23,19 @@ import {
 } from "@/lib/inspiration/popular-creator-sort";
 
 /**
- * Bumped from 10 → 24 (owner follow-up, 2026-07-26): promoting 121
- * externally-sourced creators took the popular-creator count from 43 to
- * 164, and 10/page made that 17 pages of clicking. 24 fills 8 rows of the
- * 3-wide desktop grid per page; paired with the search box + sort control
- * below, finding a specific creator no longer requires paging through most
- * of the list.
+ * Owner, 2026-08-28: *"Load limit on this should be nine"*. Nine fills exactly
+ * three rows of the 3-wide desktop grid, so the page never ends on a ragged
+ * part-row. The grid is responsive — `grid-cols-1 sm:grid-cols-2
+ * lg:grid-cols-3` — so 9 is 3 full rows at >=1024px, 4 full rows + 1 at the
+ * 2-wide tablet width, and 9 stacked cards on mobile. Only the desktop case is
+ * exact, which is the one the owner was looking at.
+ *
+ * This supersedes the 2026-07-26 bump to 24, which existed because 164 popular
+ * creators at 10/page was a lot of clicking. The search box + sort control
+ * below are what make a smaller page workable — finding a specific creator
+ * does not depend on the page size.
  */
-const PAGE_SIZE = 24;
+const PAGE_SIZE = 9;
 
 interface PopularCreatorsSectionProps {
   /** Currently-selected niche id, or null for "All" — owned by the page. */
@@ -129,7 +134,10 @@ export function PopularCreatorsSection({
   return (
     <section className="space-y-5" aria-labelledby="popular-creators-heading">
       {/* Owner, 2026-08 ("same with this remove the mini text and the counter
-          of creators"): no eyebrow and no "N creators" pill. Description kept. */}
+          of creators"): no eyebrow and no "N creators" pill.
+          ⛔ AND NO `description` since 2026-08-31 — screenshotted, captioned
+          *"remove this subtext"*. The heading carries it; the cards, skeleton
+          or <EmptyState> below always fill the block. Do not put one back. */}
       <SectionHeader
         icon={Star}
         accent="amber"
@@ -138,7 +146,6 @@ export function PopularCreatorsSection({
             Popular <em>creators</em>
           </>
         }
-        description="Hand-picked accounts worth studying: their best videos, grouped by niche."
       />
 
       {loading ? (

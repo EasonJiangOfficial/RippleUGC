@@ -132,6 +132,13 @@ interface AskPollResponse {
    *  on any older API response shape. Always sanitized server-side, but
    *  re-sanitized here too since this crossed the wire as JSON. */
   citations?: AskCitation[];
+  /**
+   * ⛔ THERE IS NO `proposalId` FIELD, AND ADDING ONE WOULD BE THE WRONG FIX.
+   * `TrendAskQuery.answer` is the worker's ONLY channel to this panel, so a
+   * proposal id travels INSIDE `answer` as a trailing marker and is split off
+   * by `extractAskProposalMarker`. See its docblock in
+   * lib/inspiration/ask-intent.ts.
+   */
 }
 
 /** Shape of GET /api/inspiration/ask/[id] — the poll route, also used to
@@ -192,8 +199,9 @@ export interface AskPanelProps {
   /**
    * Which agent this creator gets. Defaults to "full" so every existing call
    * site and both review harnesses render EXACTLY as they do today —
-   * `InspirationCreatorsPage` only mounts this behind its own `isMax` gate, so
-   * the default is already the truth there.
+   * `InspirationCreatorsPage` passes the real level down (2026-08-29: resolved
+   * from `proFeaturesAvailable` / `softwareFeaturesAvailable`, the server's own
+   * predicates), so the default is only ever a test-harness convenience.
    *
    * ⚠️ PASSED IN, NEVER FETCHED HERE. Adding a `/api/user/plan` fetch to this
    * component's mount would mean every AskPanel test's fetch mock (which throws
@@ -261,6 +269,8 @@ export function AskPanel({
    * a help answer.
    */
   const submittingRef = useRef(false);
+  /** Last engine that actually answered. Follow-ups inherit it. */
+  const lastRouteRef = useRef<RippleAgentRoute | null>(null);
 
   const cancelActivePoll = useCallback(() => {
     if (pollTokenRef.current) pollTokenRef.current.cancelled = true;
@@ -326,11 +336,25 @@ export function AskPanel({
   // cap/ordering rule). Fetched ONCE here and passed down to
   // AskPanelFullPage so both surfaces render the identical chip set instead
   // of each fetching (and each risking a different fallback moment).
+  // Carries `id` alongside `name` purely so AskProposalCard can NAME the
+  // campaign a proposal lands in — the confirm card must say which campaign
+  // before the click, the proposal blob carries only the id, and this list is
+  // already in memory. `buildAskSuggestions` ignores the extra field.
   const [suggestionCampaigns, setSuggestionCampaigns] = useState<
-    { name: string }[]
+    { id: string; name: string }[]
   >([]);
   const [suggestionNiches, setSuggestionNiches] = useState<{ name: string }[]>(
     [],
+  );
+  /**
+   * `campaignId -> name`, for `AskProposalCard`'s summary block. Derived from
+   * the list ALREADY fetched above rather than fetched again: the confirm card
+   * must NAME the deal before the click, and the proposal blob carries only an
+   * id. Empty until that fetch answers, which the card reports honestly.
+   */
+  const campaignNames = useMemo(
+    () => Object.fromEntries(suggestionCampaigns.map((c) => [c.id, c.name])),
+    [suggestionCampaigns],
   );
 
   useEffect(() => {
@@ -350,7 +374,7 @@ export function AskPanel({
         setSuggestionCampaigns(
           data
             .filter((c) => c.brand?.orgType !== COMMUNITY_ORG_TYPE)
-            .map((c) => ({ name: c.name })),
+            .map((c) => ({ id: c.id, name: c.name })),
         );
       } catch {
         // Leave suggestionCampaigns empty — general chips still show.
@@ -373,13 +397,12 @@ export function AskPanel({
     };
   }, []);
 
+  // Niches ONLY: since the 2026-09-02 cut to four starters the two question
+  // chips are the niche one and a general one, so campaigns no longer feed
+  // this builder (they still feed the write pills below). See ask-shared.tsx.
   const suggestions = useMemo(
-    () =>
-      buildAskSuggestions({
-        campaigns: suggestionCampaigns,
-        niches: suggestionNiches,
-      }),
-    [suggestionCampaigns, suggestionNiches],
+    () => buildAskSuggestions({ niches: suggestionNiches }),
+    [suggestionNiches],
   );
 
   /**
@@ -752,8 +775,8 @@ export function AskPanel({
    *
    * A creator with no research entitlement is routed to help unconditionally —
    * not refused. The help agent has always been available on every plan, and
-   * the tier plate plus the docked upgrade notice already say what a Max plan
-   * adds. Sending them into a 403 instead would be a dead end.
+   * the tier plate plus the docked upgrade notice already say what the next
+   * plan up adds. Sending them into a 403 instead would be a dead end.
    */
   async function submit(question: string) {
     const trimmed = question.trim();
@@ -766,7 +789,9 @@ export function AskPanel({
       await submitHelp(trimmed);
       return;
     }
-    if ((await resolveRoute(trimmed)) === "help") {
+    const route = await resolveRoute(trimmed);
+    lastRouteRef.current = route;
+    if (route === "help") {
       await submitHelp(trimmed);
       return;
     }
@@ -795,7 +820,10 @@ export function AskPanel({
       const res = await fetch("/api/agent/route-intent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: trimmed }),
+        body: JSON.stringify({
+          message: trimmed,
+          priorRoute: lastRouteRef.current,
+        }),
       });
       if (res.ok) {
         const body = (await res.json()) as {
@@ -807,7 +835,7 @@ export function AskPanel({
     } catch {
       // Deliberately silent — see the docblock.
     }
-    return classifyRippleAgentRoute(trimmed);
+    return classifyRippleAgentRoute(trimmed, lastRouteRef.current);
   }
 
   /**
@@ -949,7 +977,16 @@ export function AskPanel({
       const startRes = await fetch("/api/inspiration/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: trimmed }),
+        body: JSON.stringify({
+          question: trimmed,
+          // "This week" means the USER'S week. Every timestamp the agent
+          // filters on is a UTC instant, so the server cannot resolve a local
+          // week boundary on its own — the browser is the only place that
+          // knows the offset. Same field and convention as the planner's
+          // /api/posts/ensure-daily call, for the same reason. See
+          // lib/inspiration/ask-time.ts.
+          tzOffsetMinutes: new Date().getTimezoneOffset(),
+        }),
       });
       const body = (await startRes.json()) as AskStartResponse & {
         error?: string;
@@ -1010,7 +1047,7 @@ export function AskPanel({
               at that width for the same reason. */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
             <div className="flex items-start gap-3.5">
-              <span className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] sm:flex">
+              <span className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-control bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] sm:flex">
                 <Sparkles
                   className="h-5 w-5 text-[var(--link)]"
                   aria-hidden
@@ -1022,23 +1059,17 @@ export function AskPanel({
                     className="h-1 w-1 rounded-full bg-[var(--text-faint)]"
                     aria-hidden
                   />
-                  Research console
+                  {canResearch ? "Research console" : "Help console"}
                 </p>
                 <h2
                   id="ask-heading"
                   className="text-lg font-medium leading-tight tracking-[-0.012em] text-themed"
                 >
-                  Ask the research agent
+                  {/* Only MAX gets the research agent; every other plan that
+                      reaches this page (PRO, Lite UGM students) is answered by
+                      the help agent, so the heading must not promise research. */}
+                  {canResearch ? "Ask the research agent" : "Ask the Ripple assistant"}
                 </h2>
-                <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
-                  Every answer is grounded in real trending videos, creators,
-                  and formats
-                  <span className="hidden sm:inline">
-                    {" "}
-                    from your niches, with sources you can open
-                  </span>
-                  .
-                </p>
               </div>
             </div>
 
@@ -1213,7 +1244,7 @@ export function AskPanel({
                       className={
                         turn.role === "user"
                           ? "max-w-[80%] rounded-2xl rounded-br-sm bg-[var(--color-primary)] px-4 py-2.5 text-sm text-[var(--color-primary-foreground)]"
-                          : "w-full max-w-[95%] space-y-3"
+                          : "w-full min-w-0 max-w-[95%] space-y-3"
                       }
                     >
                       {turn.role === "user" ? (
@@ -1227,7 +1258,10 @@ export function AskPanel({
                             citations={turn.citations ?? []}
                           />
                           {turn.proposalId && (
-                            <AskProposalCard proposalId={turn.proposalId} />
+                            <AskProposalCard
+                              proposalId={turn.proposalId}
+                              campaignNames={campaignNames}
+                            />
                           )}
                           {turn.helpRouted &&
                             turn.sourceQuestion &&
@@ -1281,7 +1315,7 @@ export function AskPanel({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onFocus={expandToFullPage}
-                placeholder="Ask about hooks, formats, creators, or what's trending…"
+                placeholder="Ask anything, or paste a TikTok or Instagram link for its script…"
                 // NOT disabled while an answer is in flight — a wait can run
                 // 18 minutes and there is no reason the next question can't be
                 // drafted meanwhile. The send button still holds (and submit()
@@ -1346,6 +1380,7 @@ export function AskPanel({
         input={input}
         suggestions={suggestions}
         actionSuggestions={actionSuggestions}
+        campaignNames={campaignNames}
         access={access}
         busy={busy}
         canEscalate={canResearch && !busy}

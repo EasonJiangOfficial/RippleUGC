@@ -90,16 +90,23 @@ import {
   parseReminderBody,
 } from "@/lib/org/creator-reminders";
 import { parseLogBody, parseEntryDate } from "@/lib/org/progress-log";
+import { getTrendingDropsEnabled } from "@/lib/site-settings";
+import { getPublisher } from "@/lib/redis-pubsub";
+import { enqueueTrendManualTrigger } from "@/lib/queue";
+import { getDiscordMembershipConfig } from "@/lib/discord/community-config";
 import { resolveCreatorFromChannel } from "./channel-map";
 import {
   STAFF_ROLE_ENV,
   checkStaffRole,
   resolveOrgFromGuild,
 } from "./guild-org";
+import { handlePaid } from "./paid";
 import {
   CREATOR_OPTION,
   NOTE_COMMAND_NAME,
+  PAID_COMMAND_NAME,
   REMIND_COMMAND_NAME,
+  TRENDING_COMMAND_NAME,
   TEXT_OPTION,
   WHAT_OPTION,
   WHEN_OPTION,
@@ -108,6 +115,7 @@ import {
   autocompleteReply,
   commandActorId,
   commandName,
+  deferredEphemeralReply,
   ephemeralReply,
   focusedOption,
   stringOption,
@@ -148,7 +156,7 @@ function unlinkedReply(): InteractionResponse {
       "",
       `Link this Discord account to your Ripple login (sign in first, then approve): ${discordLinkUrl()}`,
       "",
-      "Then run the command again — it takes one click and you only do it once.",
+      "Then run the command again: it takes one click and you only do it once.",
     ].join("\n"),
   );
 }
@@ -172,7 +180,7 @@ function noOrgsReply(): InteractionResponse {
 function staffRoleUnconfiguredReply(): InteractionResponse {
   return ephemeralReply(
     [
-      "I can see which org this server belongs to, but I don't know who counts as staff here — so I haven't saved anything.",
+      "I can see which org this server belongs to, but I don't know who counts as staff here, so I haven't saved anything.",
       "",
       `Set \`${STAFF_ROLE_ENV}\` to your staff Discord role id(s) (comma-separated) in the Ripple deployment, then run this again.`,
       "",
@@ -184,7 +192,7 @@ function staffRoleUnconfiguredReply(): InteractionResponse {
 /** The reply when the caller holds none of the configured staff roles. */
 function notStaffReply(): InteractionResponse {
   return ephemeralReply(
-    "You don't have a staff role in this server, so I haven't saved anything. If that's wrong, ask an admin to give you the staff role — or link your Ripple account if you're already an owner or manager there.",
+    "You don't have a staff role in this server, so I haven't saved anything. If that's wrong, ask an admin to give you the staff role, or link your Ripple account if you're already an owner or manager there.",
   );
 }
 
@@ -201,7 +209,7 @@ function orgSuffix(actor: DiscordActor, org: ActingOrg): string {
 /** The reply when no roster member matches what was typed. Never a no-op. */
 function unknownCreatorReply(typed: string): InteractionResponse {
   return ephemeralReply(
-    `No one on your roster matches \`${typed.slice(0, 60)}\`, so I haven't saved anything. Start typing the name and pick them from the list that appears — that list only ever shows your own members.`,
+    `No one on your roster matches \`${typed.slice(0, 60)}\`, so I haven't saved anything. Start typing the name and pick them from the list that appears; that list only ever shows your own members.`,
   );
 }
 
@@ -211,7 +219,7 @@ function ambiguousCreatorReply(
   candidates: readonly RosterTarget[],
 ): InteractionResponse {
   const lines = candidates.map(
-    (c) => `• ${creatorLabel(c)} — ${c.org.orgName}`,
+    (c) => `• ${creatorLabel(c)}, ${c.org.orgName}`,
   );
   return ephemeralReply(
     [
@@ -229,7 +237,7 @@ function ambiguousCreatorReply(
  */
 function noChannelCreatorReply(): InteractionResponse {
   return ephemeralReply(
-    "I don't know who this is about, so I haven't saved anything. This channel isn't linked to anyone on your roster — add `creator:` and pick them from the list, or map this channel to a creator in your brand's Discord settings.",
+    "I don't know who this is about, so I haven't saved anything. This channel isn't linked to anyone on your roster. Add `creator:` and pick them from the list, or map this channel to a creator in your brand's Discord settings.",
   );
 }
 
@@ -240,7 +248,7 @@ function ambiguousChannelReply(
   return ephemeralReply(
     [
       `This channel is linked to ${candidates.length} people, so I won't guess and haven't saved anything:`,
-      ...candidates.map((c) => `• ${creatorLabel(c)} — ${c.org.orgName}`),
+      ...candidates.map((c) => `• ${creatorLabel(c)}, ${c.org.orgName}`),
       "",
       "Add `creator:` to say which one you mean.",
     ].join("\n"),
@@ -335,7 +343,7 @@ function attributionNote(
   org: ActingOrg,
 ): string {
   if (resolved.attribution === "self") return "";
-  return `\n_Recorded as **${org.orgName}** — your Discord account isn't linked to a Ripple login, so I can't sign it as you. Link it here if you'd like your name on these: ${discordLinkUrl()}_`;
+  return `\n_Recorded as **${org.orgName}**. Your Discord account isn't linked to a Ripple login, so I can't sign it as you. Link it here if you'd like your name on these: ${discordLinkUrl()}_`;
 }
 
 /**
@@ -464,7 +472,7 @@ async function handleRemind(
   });
   if (live >= MAX_LIVE_REMINDERS_PER_CREATOR) {
     return ephemeralReply(
-      `${creatorLabel(target)} already has ${MAX_LIVE_REMINDERS_PER_CREATOR} open reminders — clear some on the site first.`,
+      `${creatorLabel(target)} already has ${MAX_LIVE_REMINDERS_PER_CREATOR} open reminders. Clear some on the site first.`,
     );
   }
 
@@ -488,7 +496,7 @@ async function handleRemind(
   // creator is a guess about intent; naming both is what makes either one
   // correctable in the same second rather than three days later.
   return ephemeralReply(
-    `Reminder set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)}${sourceNote(source)} on **${when.date}** — “${body.body}”.\nIt'll show on your team's dashboard that morning, with a Complete button. **Everyone on your team can see it; ${creatorLabel(target)} cannot.**${attributionNote(resolved, target.org)}`,
+    `Reminder set for **${creatorLabel(target)}**${orgSuffix(actor, target.org)}${sourceNote(source)} on **${when.date}**: “${body.body}”.\nIt'll show on your team's dashboard that morning, with a Complete button. **Everyone on your team can see it; ${creatorLabel(target)} cannot.**${attributionNote(resolved, target.org)}`,
   );
 }
 
@@ -549,8 +557,132 @@ async function handleNote(
   // "only you". Wording it exactly is what stops someone writing something here
   // they believed no colleague would read.
   return ephemeralReply(
-    `Private note added to **${creatorLabel(target)}**'s timeline${orgSuffix(actor, target.org)}${sourceNote(source)} — “${body.body}”.\nYou and your team can see it on the website. **${creatorLabel(target)} cannot.**${attributionNote(resolved, target.org)}`,
+    `Private note added to **${creatorLabel(target)}**'s timeline${orgSuffix(actor, target.org)}${sourceNote(source)}: “${body.body}”.\nYou and your team can see it on the website. **${creatorLabel(target)} cannot.**${attributionNote(resolved, target.org)}`,
   );
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// `/trending` — U8 of tmp/PLAN-discord-trending-drops.md, plan §8.3.
+//
+// A DELIBERATELY DIFFERENT authorization shape from /remind and /note: this
+// command has NOTHING to do with the roster or `requireActor`'s
+// guild-resolves-an-org model. It resolves by CHANNEL (channelId is
+// @unique on DiscordTrendingFeedConfig, so this is exactly one config or
+// none — resolveOrgFromGuild is deliberately NOT used here, see plan I-8),
+// and its authority check is the SAME staff-role gate /remind and /note
+// fall back to when there's no linked Ripple account — reused verbatim,
+// not re-implemented.
+//
+// This route does the CHEAP checks only (kill switch, staff role, config
+// lookup, cooldown — all DB/Redis reads, no Discord HTTP calls) and then
+// hands the real work (selection + claim + per-video enqueue + the
+// interaction follow-up) to the worker via `discordTrendDropQueue`,
+// returning a type-5 DEFERRED reply immediately. See lib/queue.ts's queue
+// doc comment and worker/trending-drops.ts's `runManualTrigger` for why:
+// even though the selection/claim work is normally fast, it is NOT
+// guaranteed to fit Discord's 3-second window on a cold Lambda + cold
+// Prisma connection (plan §8.3), and — more importantly — a route handler
+// cannot reliably keep running after it returns a response, so anything
+// that must happen AFTER a deferred ack has to live in a durable queue.
+// ═══════════════════════════════════════════════════════════════════════
+
+/** Redis `SET ... EX ... NX` cooldown window (plan §8.3 step 4) — the same
+ *  primitive lib/transcribe-budget.ts's once-per-day alert dedupe uses. Stops
+ *  one staff member burning ASR budget and rate-limit headroom on repeat
+ *  invocations. */
+const TRENDING_COOLDOWN_SECONDS = 300;
+
+/** Resolve just the GUILD ID backing a feed config, for the defense-in-depth
+ *  cross-guild comparison (plan §8.3 step 3: "should never fire" — snowflakes
+ *  are globally unique). Deliberately does NOT decrypt a bot token or make
+ *  any Discord call; it only needs the guild id to compare. */
+async function resolveTrendingFeedGuildId(
+  config: { readonly brandId: string | null },
+): Promise<string | null> {
+  if (config.brandId) {
+    const row = await prisma.campaignMessaging.findFirst({
+      where: {
+        platform: "DISCORD",
+        campaign: { brandId: config.brandId, userId: config.brandId, archivedAt: null },
+      },
+      select: { guildId: true },
+    });
+    return row?.guildId ?? null;
+  }
+  const membership = getDiscordMembershipConfig();
+  return membership.configured ? membership.value.guildId : null;
+}
+
+async function handleTrending(interaction: CommandInteraction): Promise<InteractionResponse> {
+  // 1) Kill switch — fresh, before anything else (plan §8.3 step 1).
+  const dropsEnabled = await getTrendingDropsEnabled({ fresh: true });
+  if (!dropsEnabled) {
+    return ephemeralReply("Trending drops are turned off right now.");
+  }
+
+  // 2) Authorization — the SAME staff-role gate /remind and /note fall back
+  // to (checkStaffRole, guild-org.ts). Guild membership is NEVER
+  // authorization on its own — see that file's docstring.
+  const staff = checkStaffRole(interaction);
+  if (staff.kind === "unconfigured") return staffRoleUnconfiguredReply();
+  if (staff.kind === "not-staff") return notStaffReply();
+
+  const channelId = interaction.channel_id;
+  if (!channelId) {
+    return ephemeralReply("I can't tell which channel this is, so I haven't queued anything.");
+  }
+
+  // 3) Config resolution — BY CHANNEL. channelId is @unique, so this is
+  // exactly one config or none (plan §8.3 step 3, I-8).
+  const config = await prisma.discordTrendingFeedConfig.findFirst({
+    where: { channelId, enabled: true },
+  });
+  if (!config) {
+    return ephemeralReply(
+      "This channel doesn't have a trending-drops feed set up. Ask an admin to add one in Discord settings.",
+    );
+  }
+  if (config.blockedAt) {
+    return ephemeralReply(
+      "This feed is currently blocked (a permission or token problem) — ask an admin to check Discord settings and retry.",
+    );
+  }
+  const configGuildId = await resolveTrendingFeedGuildId(config);
+  if (configGuildId && interaction.guild_id && configGuildId !== interaction.guild_id) {
+    // Defense-in-depth only — should never fire (plan §8.3 step 3).
+    return ephemeralReply("This channel's trending feed doesn't belong to this server.");
+  }
+
+  // 4) Cooldown (plan §8.3 step 4).
+  const claimed = await getPublisher().set(
+    `trending:cooldown:${channelId}`,
+    "1",
+    "EX",
+    TRENDING_COOLDOWN_SECONDS,
+    "NX",
+  );
+  if (claimed !== "OK") {
+    return ephemeralReply("A drop is already queued for this channel — give it a few minutes.");
+  }
+
+  // 5) Hand off + defer. This route NEVER selects, claims, or writes
+  // lastDropDay — see prisma/__tests__/discord-trending-drops-spine-migration.test.ts.
+  const applicationId =
+    interaction.application_id || process.env.DISCORD_APP_ID || process.env.DISCORD_CLIENT_ID;
+  const interactionToken = interaction.token;
+  if (!applicationId || !interactionToken) {
+    console.error("[discord/trending] missing application_id or interaction token on the payload");
+    return ephemeralReply("Something's misconfigured on my end — try again in a bit.");
+  }
+
+  await enqueueTrendManualTrigger({
+    feedConfigId: config.id,
+    interactionToken,
+    applicationId,
+    requestedAt: new Date().toISOString(),
+  });
+
+  return deferredEphemeralReply();
 }
 
 /**
@@ -562,6 +694,21 @@ export async function handleDiscordCommand(
   interaction: CommandInteraction,
 ): Promise<InteractionResponse> {
   const name = commandName(interaction);
+
+  // /trending has its OWN authorization model (channel + staff role, not
+  // requireActor's guild-resolves-an-org roster model) — handled before
+  // requireActor is ever called.
+  if (name === TRENDING_COMMAND_NAME) return handleTrending(interaction);
+
+  // ⚠️ /paid LIKEWISE BYPASSES requireActor, AND THAT IS NOT A LOOSENING.
+  // requireActor grants authority from ORG membership or a guild STAFF ROLE —
+  // both of which an editor or a brand manager can hold. Settling a payout
+  // needs strictly more than that: Ripple `adminRole === "ADMIN"`, in the
+  // Ripple guild, in a mapped editor channel. lib/discord/commands/paid.ts
+  // checks all three itself, so routing it through requireActor first would
+  // add a WEAKER gate in front of a stronger one, not a second one.
+  if (name === PAID_COMMAND_NAME) return handlePaid(interaction);
+
   if (name !== REMIND_COMMAND_NAME && name !== NOTE_COMMAND_NAME) {
     return ephemeralReply("I don't know that command.");
   }
@@ -578,7 +725,7 @@ export async function handleDiscordCommand(
 function choiceFor(actor: DiscordActor, target: RosterTarget): AutocompleteChoice {
   const base = creatorLabel(target);
   return {
-    name: actor.orgs.length > 1 ? `${base} — ${target.org.orgName}` : base,
+    name: actor.orgs.length > 1 ? `${base}, ${target.org.orgName}` : base,
     value: encodeTargetValue(target.org.orgId, target.creatorId),
   };
 }
@@ -616,7 +763,7 @@ export async function handleDiscordAutocomplete(
   if (gate.reply) {
     return autocompleteReply([
       {
-        name: "I can't reach a roster for you here — press Enter to see why",
+        name: "I can't reach a roster for you here. Press Enter to see why",
         value: focused.query || "?",
       },
     ]);

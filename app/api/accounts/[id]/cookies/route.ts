@@ -8,7 +8,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { encrypt, decrypt } from "@/lib/encrypt";
 import { z } from "zod";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const COOKIE_LIFETIME: Record<string, number> = {
   INSTAGRAM: 90, // days
@@ -164,5 +164,5 @@ async function deleteHandler(
   return NextResponse.json({ success: true });
 }
 
-export const POST = withJsonErrorBoundary("accounts/[id]/cookies POST", postHandler);
-export const DELETE = withJsonErrorBoundary("accounts/[id]/cookies DELETE", deleteHandler);
+export const POST = routeHandler("accounts/[id]/cookies POST", postHandler);
+export const DELETE = routeHandler("accounts/[id]/cookies DELETE", deleteHandler);

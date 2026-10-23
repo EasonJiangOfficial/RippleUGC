@@ -20,6 +20,24 @@ interface ModalProps {
    * `SLIDEOUT_LAYER_ELEVATED` on InspirationPickerPanel.
    */
   layer?: ModalLayer;
+  /**
+   * Accessible name of the close button. Defaults to English "Close" so every
+   * existing caller is unchanged; an editor-side caller passes the translated
+   * string (lib/i18n/en/workspace.ts, "overlay.close"). NOT `useEditorT` in
+   * here: this modal renders on creator surfaces product-wide, and the hook is
+   * only safe in a component that never renders inside the editor provider for
+   * a creator, which has not been established for this one.
+   */
+  closeLabel?: string;
+  /**
+   * Chromeless body: no padding, no title row, no built-in close button. The
+   * caller draws its own header and close control (e.g. a full-bleed video
+   * with an overlaid X). Backdrop, Escape, focus trap and scroll lock are
+   * unchanged. Pair with `labelledBy` so the dialog still has a name.
+   */
+  bare?: boolean;
+  /** id of the element that names the dialog (`aria-labelledby`). */
+  labelledBy?: string;
 }
 
 /** Root z-index class for one modal stacking layer. */
@@ -56,6 +74,9 @@ export const Modal = ({
   children,
   size = "lg",
   layer = MODAL_LAYER_BASE,
+  closeLabel = "Close",
+  bare = false,
+  labelledBy,
 }: ModalProps) => {
   // Portal to <body>: layout wrappers (e.g. AppLayout's `main` with
   // `relative z-10`) create stacking contexts that trap the modal's z-50
@@ -111,6 +132,7 @@ export const Modal = ({
             ref={panelRef}
             role="dialog"
             aria-modal="true"
+            aria-labelledby={labelledBy}
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -125,9 +147,11 @@ export const Modal = ({
             // makes any over-tall content scroll internally instead.
             className={`modal-panel relative flex w-full flex-col ${SIZE_CLASS[size]} glass-panel overflow-hidden shadow-2xl`}
           >
-            {/* Liquid blob in modal background */}
-            <div className="absolute top-0 right-0 -mr-16 -mt-16 w-32 h-32 rounded-full bg-blue-600/20 blur-3xl pointer-events-none" />
-            <div className="absolute bottom-0 left-0 -ml-16 -mb-16 w-32 h-32 rounded-full bg-blue-500/20 blur-3xl pointer-events-none" />
+            {/* The two blurred "liquid blob" glows that used to sit in these
+                corners are GONE, not recoloured. They were the liquid-glass
+                idiom the V2.1 language replaced: depth here is structural (the
+                panel's own frame), never a coloured glow. Tinting them to a
+                token would have kept the glow and just changed its hue. */}
 
             {/* `min-h-0` lets this flex child shrink below its content's
                 natural size so `overflow-y-auto` actually gets to scroll
@@ -136,6 +160,9 @@ export const Modal = ({
                 `min-height: auto`, i.e. their content size). A short modal's
                 content never reaches this cap, so this box never grows a
                 scrollbar or changes size for any currently-working modal. */}
+            {bare ? (
+              <div className="relative z-10 min-h-0 flex-1 overflow-y-auto">{children}</div>
+            ) : (
             <div className="relative z-10 min-h-0 flex-1 overflow-y-auto p-6">
               <div className="flex items-center justify-between mb-6">
                 {title && (
@@ -145,7 +172,7 @@ export const Modal = ({
                 )}
                 <button
                   onClick={onClose}
-                  aria-label="Close"
+                  aria-label={closeLabel}
                   className="rounded-full p-2 text-themed-muted bg-themed-hover hover:text-themed transition-colors"
                 >
                   <X size={20} />
@@ -153,6 +180,7 @@ export const Modal = ({
               </div>
               <div>{children}</div>
             </div>
+            )}
           </motion.div>
         </div>
       )}

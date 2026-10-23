@@ -1,5 +1,4 @@
 "use client";
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 /**
  * Email-confirmation form for the public `/portfolio/[id]/keep` relay.
@@ -17,6 +16,9 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
  * portfolio. We never reveal whether an email is on file.
  */
 import { useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 interface KeepLiveFormProps {
   portfolioId: string;
@@ -28,6 +30,8 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<FormState>("idle");
   const [message, setMessage] = useState<string | null>(null);
+  /** Kept permanently — hide the form so it cannot be re-submitted. */
+  const [done, setDone] = useState(false);
 
   const onSubmit = async (
     e: React.FormEvent<HTMLFormElement>,
@@ -127,7 +131,7 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
         <p
           role="status"
           aria-live="polite"
-          className="rounded-lg bg-[var(--surface-secondary)] px-3 py-2 text-sm text-[var(--glass-text-muted)]"
+          className="border-l-2 border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2 text-body-sm text-themed-muted"
         >
           {message}
         </p>

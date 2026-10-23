@@ -6,9 +6,10 @@
  * CreatorEditorRoster. Owner: planner + New video + slideout share the gate.
  *
  * THE SERVER IS THE AUTHORITY. `sendClips` comes straight from
- * lib/editor/editing-access.ts `resolveSendClipsAccess` — Pro/Max OR an
- * org-assigned editor, so a Lite creator WITH an assigned editor is allowed.
- * No surface may recompute that rule from a plan string.
+ * lib/editor/editing-access.ts `resolveSendClipsAccess` — an org-assigned
+ * editor OR a pool-eligible plan (owner, 2026-08-27), so a Lite creator WITH
+ * an assigned editor is allowed and a Pro creator with none is too. No
+ * surface may recompute that rule from a plan string: read `allowed`.
  *
  * The provider is an OPTIMISATION, not a requirement: it shares one fetch
  * across the many planner rows on /posts/create. `useSendClipsAccess` fetches
@@ -82,6 +83,9 @@ const LOADING: SendClipsAccessState = {
   label: SEND_CLIPS_FALLBACK_LABEL,
   editors: [],
   defaultEditorUserId: null,
+  // FAIL CLOSED while the answer is unknown. `status: "loading"` already gates
+  // every caller, but a `true` here would light the pool option for one tick.
+  poolEligible: false,
   autoEditingEnabled: true,
   remainingPostsToday: null,
 };
@@ -136,6 +140,7 @@ function parseSendClips(data: unknown): SendClipsAccess {
       label: SEND_CLIPS_FALLBACK_LABEL,
       editors: [],
       defaultEditorUserId: null,
+      poolEligible: false,
     };
   }
   const row = raw as {
@@ -145,6 +150,7 @@ function parseSendClips(data: unknown): SendClipsAccess {
     label?: unknown;
     editors?: unknown;
     defaultEditorUserId?: unknown;
+    poolEligible?: unknown;
   };
   const editors = parseEditors(row.editors);
   const editorName =
@@ -165,6 +171,9 @@ function parseSendClips(data: unknown): SendClipsAccess {
       editors.some((e) => e.userId === row.defaultEditorUserId)
         ? row.defaultEditorUserId
         : (editors[0]?.userId ?? null),
+    // `=== true`, like `allowed` above: an older payload that predates the
+    // field must not open Ripple's pool. Fail closed.
+    poolEligible: row.poolEligible === true,
   };
 }
 

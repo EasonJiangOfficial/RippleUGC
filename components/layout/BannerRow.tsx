@@ -23,6 +23,13 @@
  *   `notice`   — "something needs your attention" (posting paused, reconnect).
  *     The plain card surface, with only the 2px inset edge and the icon
  *     carrying the colour, so a notice never out-shouts an identity row.
+ *   `tint`     — the SAME tinted plate as `identity`, for the rare notice that
+ *     is meant to be seen at a glance rather than read (the platform-degraded
+ *     advisory: owner 2026-09-01 asked for a coloured background there, and on
+ *     a `notice` row the only colour is a 2px edge no one notices). It is a
+ *     separate name from `identity` because the row is NOT an identity row —
+ *     nobody is acting as anybody — and a future reader must not conclude that
+ *     it is.
  *
  * Tone is the SEMANTIC trio plus the accent (spec §2) and nothing else:
  * danger for a session that can write as someone else, warning for read-only
@@ -88,17 +95,20 @@ export function BannerRow({
   icon: Icon,
   testId,
   collapsible = false,
+  centered = false,
   onDismiss,
   dismissLabel,
   action,
   children,
 }: {
   tone: BannerTone;
-  emphasis?: "identity" | "notice";
+  emphasis?: "identity" | "notice" | "tint";
   icon: LucideIcon;
   testId?: string;
   /** Clamp the message to two lines below `sm`, with a Show more toggle. */
   collapsible?: boolean;
+  /** Center announcement content independently of its dismiss control. */
+  centered?: boolean;
   onDismiss?: () => void;
   dismissLabel?: string;
   /** Trailing control (an Exit button, a status pill). */
@@ -118,18 +128,31 @@ export function BannerRow({
         // Tailwind 3.4 compiles `bg-[var(--x)]/NN` to ZERO CSS, so alpha on a
         // token can only come from color-mix (spec §7).
         background:
-          emphasis === "identity"
-            ? `color-mix(in srgb, ${token} 13%, var(--surface))`
-            : "var(--surface)",
+          emphasis === "notice"
+            ? "var(--surface)"
+            : `color-mix(in srgb, ${token} 13%, var(--surface))`,
         boxShadow: `inset 2px 0 0 ${token}`,
       }}
     >
-      {/* pr-14 reserves the width of GlobalNotificationBell, which is
-          `fixed top-2.5 right-3 z-40` and therefore floats over whichever row
-          happens to be at the top of the stack. Reserved on EVERY row (not just
-          the first) so the rows can appear in any combination without one of
-          them sliding under the bell. If the bell moves, move this with it. */}
-      <div className="mx-auto flex max-w-[1600px] items-start gap-2.5 py-2 pl-4 pr-14">
+      {/* sm:pr-14 keeps the right end of every row clear of the workspace
+          shell's bell, which is `fixed right-3 top-2.5 z-40 hidden lg:block`
+          (components/layout/WorkspaceShell.tsx, /editor and /va) and so floats
+          over whichever row is at the top of the stack. Reserved on EVERY row
+          (not just the first) so the rows can appear in any combination
+          without one of them sliding under it. If that bell moves, move this
+          with it. AppLayout's own bell is in flow BELOW the stack
+          (GlobalNotificationBell.tsx), so it needs nothing here.
+
+          Below `sm` nothing is pinned over the rows (that bell is lg-only), so
+          a phone gets the 48px back: pr-2, and the X sits at the edge.
+
+          `centered` below `sm`: the X is absolute in the top-right corner, in
+          the same column as every sibling row's X, and pr-14 keeps the text out
+          from under it. py-3 puts its 44px target's centre on the first line.
+          It used to sit in a 48px band of its own above the message, an empty
+          strip on every phone. */}
+      <div className={cn("relative mx-auto flex max-w-[1600px] items-start gap-2.5", centered ? "py-3 pl-4 pr-14 sm:px-24 sm:py-2" : "py-2 pl-4 pr-2 sm:pr-14")}>
+        <div className={centered ? "flex min-w-0 flex-1 items-start justify-center gap-2.5" : "contents"}>
         <Icon
           className="mt-[3px] h-3.5 w-3.5 shrink-0"
           style={{ color: token }}
@@ -142,12 +165,16 @@ export function BannerRow({
              like a copy defect. */
           data-testid={testId ? `${testId}-message` : undefined}
           className={cn(
-            "min-w-0 flex-1 text-caption leading-snug text-themed-body",
+            "min-w-0 text-caption leading-snug text-themed-body",
+            // Balanced lines on a phone, where a centred message wraps to
+            // three or four and would otherwise end on one orphaned word.
+            centered ? "text-center max-sm:text-balance" : "flex-1",
             collapsible && !expanded && "line-clamp-2 sm:line-clamp-none",
           )}
         >
           {children}
         </p>
+        </div>
         {collapsible && (
           <button
             type="button"
@@ -163,7 +190,7 @@ export function BannerRow({
             type="button"
             onClick={onDismiss}
             aria-label={dismissLabel}
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:h-6 sm:w-6"
+            className={cn("inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:h-6 sm:w-6", centered && "absolute right-2 top-0 sm:right-14 sm:top-1/2 sm:-translate-y-1/2")}
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>

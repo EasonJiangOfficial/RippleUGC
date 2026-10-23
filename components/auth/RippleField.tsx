@@ -6,7 +6,18 @@ import { cn } from "@/lib/utils";
 /**
  * RippleField — pixel-grid water panel for the auth pages.
  *
- * Physically-inspired ripples on a white field: every disturbance spawns an
+ * V2.1: the field is a DISPLAY SURFACE — the near-black instrument fill
+ * `--loud` (#0C1428) with the wave train in `--loud-link`, the lifted Klein
+ * that is readable on it (#7C96FF, 6.69:1). Both are fixed, in both themes:
+ * "an instrument screen does not change with the room lights" (visual
+ * spec § Color tokens). This also closes a real Night defect —
+ * the field used to read `--color-primary` onto a hardcoded WHITE ground, so
+ * the dark auth pages showed a blinding white panel next to a near-black form
+ * column. Nothing here is brand-themed: no auth route mounts a
+ * BrandThemeInjector (`/community/login` is the layout's public-route escape
+ * hatch, which returns children before the injector).
+ *
+ * Physically-inspired ripples on that field: every disturbance spawns an
  * expanding wave PACKET — a bright crest followed by a trailing train of
  * rings (a cosine under an asymmetric gaussian envelope) — that travels at
  * constant speed, widens as it disperses, and loses energy to damping plus
@@ -58,6 +69,21 @@ function readFieldBg(): string {
       .trim() || FIELD_BG_FALLBACK
   );
 }
+
+function readRippleRgb(): string {
+  const primary =
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--color-primary")
+      .trim() || "#2563eb";
+  return hexToRgb(primary);
+}
+
+function hexToRgb(hex: string): string {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  if (!m) return "37, 99, 235";
+  return `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}`;
+}
+
 /** A crest below this height is invisible — the fade-out death threshold. */
 const MIN_VISIBLE = 0.012;
 const HEIGHT_GAIN = 0.6;
@@ -96,20 +122,6 @@ function makeDrop(cx: number, cy: number, kind: DropKind, born: number): Drop {
     sigma: 1.3 + r() * 0.7,
     damp: 0.00026 + r() * 0.00024,
   };
-}
-
-function readRippleRgb(): string {
-  const primary =
-    getComputedStyle(document.documentElement)
-      .getPropertyValue("--color-primary")
-      .trim() || "#2563eb";
-  return hexToRgb(primary);
-}
-
-function hexToRgb(hex: string): string {
-  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
-  if (!m) return "37, 99, 235";
-  return `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}`;
 }
 
 export function RippleField({ className }: { className?: string }) {
@@ -200,9 +212,9 @@ export function RippleField({ className }: { className?: string }) {
     };
 
     /**
-     * Render the pixel grid from the height field. Crests brighten toward the
-     * brand blue; troughs dip below the resting checker so waves read as real
-     * water. Two faint ambient plane waves add continuous surface motion.
+     * Render the pixel grid from the height field. Crests brighten toward
+     * lifted Klein; troughs dip below the resting checker so waves read as
+     * real water. Two faint ambient plane waves add continuous surface motion.
      */
     const drawPixelField = (now: number) => {
       const cell = PIXEL - GAP;

@@ -32,7 +32,26 @@ import { formatHandle } from "@/lib/platform-display";
 
 export interface FirstRunChecklistProps {
   readonly hasCampaign: boolean;
+  /**
+   * ⛳ "LINKED", NOT MERELY CONNECTED — an account that is live AND bound to a
+   * non-archived campaign, i.e. the exact predicate the server's posting gate
+   * enforces (`lib/posts/require-linked-account-campaign.ts`).
+   */
   readonly hasAccount: boolean;
+  /**
+   * A live connection exists at the ACCOUNT level but nothing is bound to a
+   * campaign — `hasAccount` is false while a connection is plainly visible.
+   *
+   * THE SILENT DEAD END THIS NAMES. Without it, step 2 reads "Connect a TikTok
+   * or Instagram account" and stays unticked next to an account the creator can
+   * see in the list, with no sentence anywhere explaining what is missing. That
+   * is reachable two ways even after the connect flow was made campaign-scoped:
+   * choosing "No campaign" on the accounts surface, and any account connected
+   * before that fix. The step still is not done — the gate is deliberate and
+   * unweakened — but the creator is now told WHY and sent to the one control
+   * that resolves it.
+   */
+  readonly hasUnlinkedAccount?: boolean;
   readonly onConnectAccounts: () => void;
   /** Switches the page to the New video tab. */
   readonly onStartVideo: () => void;
@@ -41,9 +60,13 @@ export interface FirstRunChecklistProps {
 export function FirstRunChecklist({
   hasCampaign,
   hasAccount,
+  hasUnlinkedAccount = false,
   onConnectAccounts,
   onStartVideo,
 }: FirstRunChecklistProps) {
+  // Only meaningful while step 2 is the blocker: once an account IS linked the
+  // step is done and the alternate sentence would be a lie.
+  const needsLinking = hasUnlinkedAccount && !hasAccount;
   const steps = [
     {
       label: "Set up a UGC deal",
@@ -57,7 +80,9 @@ export function FirstRunChecklist({
       ),
     },
     {
-      label: "Connect a TikTok or Instagram account",
+      label: needsLinking
+        ? "Put your connected account on a campaign"
+        : "Connect a TikTok or Instagram account",
       done: hasAccount,
       action: (
         <Button
@@ -66,7 +91,7 @@ export function FirstRunChecklist({
           size="sm"
           onClick={onConnectAccounts}
         >
-          Connect account
+          {needsLinking ? "Choose a campaign" : "Connect account"}
         </Button>
       ),
     },
@@ -170,9 +195,21 @@ export function TrendingInspirationStrip() {
       <h2 className="mt-2 text-[15px] font-medium text-themed">
         Nothing lined up yet
       </h2>
-      <p className="mt-0.5 text-[13px] text-themed-muted">
-        Need an idea? Here&apos;s what&apos;s moving right now.
-      </p>
+      {/* ⛳ TIED TO THE TILES (2026-09-03). The line promises something the
+          grid below is about to show, so on any run where the grid is empty it
+          was a promise with nothing under it. That is now a REACHABLE state
+          rather than a network hiccup: `/api/inspiration/trending` returns 403
+          to LITE since the owner moved the library to PRO (*"limit the
+          inspiration page to pro and max plan no lite"*), and this strip is on
+          the Auto Poster page every LITE creator sees. One condition, so the
+          empty state degrades to its heading instead of to a broken sentence.
+          ⛔ NOT an upsell: this is a planner nudge, and the page that sells the
+          library is /inspiration, which has the real upgrade gate. */}
+      {items.length > 0 && (
+        <p className="mt-0.5 text-[13px] text-themed-muted">
+          Need an idea? Here&apos;s what&apos;s moving right now.
+        </p>
+      )}
 
       {/* Width-capped ON PURPOSE. A 9:16 tile in a full-width 4-up grid is
           ~550px tall at 1440px, which turns a "need an idea?" nudge into the

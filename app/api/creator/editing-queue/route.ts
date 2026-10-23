@@ -1,3 +1,5 @@
+import { postEditorContacts } from "@/lib/editor/post-editor-contact";
+import type { AssignedEditorContact } from "@/lib/editor/editor-contact-types";
 /**
  * GET /api/creator/editing-queue — everything this creator has out at an editor,
  * and everything the editor has sent back that still needs a decision.
@@ -22,7 +24,11 @@ import { resolveActingUserId } from "@/lib/community/acting-user";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { resolveSendClipsAccess } from "@/lib/editor/editing-access";
 import { resolveEditingPageAccess } from "@/lib/editor/editing-page-access";
-import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
+import {
+  OUT_AT_EDITOR_WHERE,
+  EDIT_REQUEST_OPEN_STATUSES,
+  OPEN_PAID_EDIT_REQUEST_WHERE,
+} from "@/lib/posts/editor-hold";
 import {
   resolveEditingState,
   type CreatorEditingState,
@@ -40,6 +46,7 @@ import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 const MAX_ROWS = 200;
 
 export interface EditingQueueRow {
+  readonly editorContact?: AssignedEditorContact | null;
   readonly id: string;
   readonly description: string;
   readonly scheduledAt: string;
@@ -47,6 +54,8 @@ export interface EditingQueueRow {
   readonly editorName: string | null;
   /** "IN_PROGRESS" once the editor started; the block reads it as "started". */
   readonly editorState: string;
+  /** Server-authoritative capability: pool CLAIMED and named started work are false. */
+  readonly withdrawable: boolean;
   /** How many times the creator has sent the cut back. 0 on a first pass. */
   readonly editRevisionCount: number;
   /** Clips/images/sounds attached for the editor (PostEditAsset rows). */
@@ -60,6 +69,7 @@ export interface EditingQueueRow {
   readonly editStartedAt: string | null;
   readonly editorDeliveredAt: string | null;
   readonly videoId: string | null;
+  readonly referenceVideoId: string | null;
   /**
    * `ScheduledPost.status`. The row block feeds it to
    * `SendClipsToEditorButton`, which refuses to offer a hand-off on a post
@@ -129,8 +139,8 @@ export async function GET() {
   // TWO access reads, because they answer two different questions and merging
   // them is the defect this route was corrected for.
   //
-  //   `resolveEditingPageAccess` — MAY THEY OPEN THIS PAGE. Any creator in an
-  //       org that employs an editor, assigned or not (owner, 2026-08-19).
+  //   `resolveEditingPageAccess` — MAY THEY OPEN THIS PAGE. An assigned
+  //       editor, a pool-eligible plan, or a job in flight (owner, 2026-08-27).
   //       `visible` drives BOTH the page guard and the sidebar row, which reads
   //       this exact field, so the row and the page cannot disagree.
   //
@@ -145,7 +155,7 @@ export async function GET() {
   const visible = pageAccess.visible && user.autoEditingEnabled !== false;
 
   // Prefilter is a strict SUPERSET of the two hold predicates: reason 1 is
-  // `creativePhase === EDITING`, reason 2 always needs a non-null
+  // a named job clock (OUT_AT_EDITOR_WHERE), reason 2 always needs a non-null
   // `editedVideoId`, plus the hard editor stamps that outlive both. The
   // predicates below do the real deciding.
   //
@@ -158,7 +168,7 @@ export async function GET() {
     where: {
       userId: userId!,
       OR: [
-        { creativePhase: EDITOR_HOLD_PHASE },
+        OUT_AT_EDITOR_WHERE,
         { editedVideoId: { not: null } },
         // Clips staged on a post that has not been sent yet. Without this arm
         // the material a creator drops in on this page is invisible until they
@@ -173,6 +183,21 @@ export async function GET() {
         { editorState: { not: "NOT_STARTED" } },
         { editorDeliveredAt: { not: null } },
         { editRevisionCount: { gt: 0 } },
+        // ⛳ A LIVE EditRequest ON THIS ROW — editing-intake-09.
+        //
+        // The pool rail writes no job marker to `ScheduledPost`: its intake
+        // only moves the card to Editing (a label), and `batch-plan` rows carry
+        // their material on `EditRequestAsset` rather than `PostEditAsset`.
+        // Every arm above reads a post job column, so the five
+        // rows a batch planned with `autoEdit` (20 credits) were not on this
+        // page at all. This arm is what fetches them; `resolveEditingState`
+        // below is what names them.
+        //
+        // `OPEN_PAID_EDIT_REQUEST_WHERE` is the SAME frozen predicate the
+        // publish hold uses (lib/posts/editor-hold.ts) — reused rather than
+        // respelled, so "the job is still out" cannot mean one thing to the
+        // publish gate and another to the creator's board.
+        OPEN_PAID_EDIT_REQUEST_WHERE,
       ],
     },
     // NEWEST first. It was `asc` when the read could only return live rows;
@@ -190,6 +215,7 @@ export async function GET() {
       status: true,
       creativePhase: true,
       videoId: true,
+      referenceVideoId: true,
       editedVideoId: true,
       editorState: true,
       editRevisionCount: true,
@@ -216,6 +242,11 @@ export async function GET() {
       editAssets: { select: { kind: true } },
       editClaimDueAt: true,
       editDeliveryDueAt: true,
+      // editing-intake-09. `take: 1` because the question is boolean — is a
+      // paid job still out on this row — not "how many".
+      plannedEditRequests: {
+        select: { id: true, status: true },
+      },
       // At most one break is OPEN per post (partial unique index). Taking one
       // row is the whole question: is this post paused right now.
       editBreaks: { where: { endedAt: null }, select: { id: true }, take: 1 },
@@ -240,11 +271,14 @@ export async function GET() {
         ).map((u) => [u.id, u.name?.trim() || null] as const),
   );
 
+  const editorContacts = await postEditorContacts(userId!, posts.map((post) => post.id));
+
   const toRow = (
     p: (typeof posts)[number],
     state: CreatorEditingState,
   ): EditingQueueRow => ({
     id: p.id,
+    editorContact: editorContacts.get(p.id) ?? null,
     state,
     status: p.status,
     description: p.description,
@@ -254,11 +288,15 @@ export async function GET() {
       (p.editedByUserId ? editorNames.get(p.editedByUserId) : null) ??
       access.editorName,
     editorState: p.editorState,
+    withdrawable:
+      state === "AWAITING_EDITOR" &&
+      !p.plannedEditRequests.some((request) => request.status === "CLAIMED"),
     editRevisionCount: p.editRevisionCount,
     editAssetCount: p._count.editAssets,
     editStartedAt: p.editStartedAt?.toISOString() ?? null,
     editorDeliveredAt: p.editorDeliveredAt?.toISOString() ?? null,
     videoId: p.videoId,
+    referenceVideoId: p.referenceVideoId ?? null,
     editedVideo: p.editedVideo
       ? { id: p.editedVideo.id, filename: p.editedVideo.filename }
       : null,
@@ -273,6 +311,8 @@ export async function GET() {
       p as unknown as ProjectableScheduledPost,
       // The creator owns this footage, so the raw URL is theirs to have.
       true,
+      // ...and the hand-off note is the one they wrote.
+      { creatorView: true },
     ),
   });
 
@@ -291,6 +331,8 @@ export async function GET() {
     const state = resolveEditingState({
       ...p,
       editAssetCount: p._count.editAssets,
+      // editing-intake-09 — the one editing fact that is not a post column.
+      hasLivePoolRequest: p.plannedEditRequests.some((r) => EDIT_REQUEST_OPEN_STATUSES.some((status) => status === r.status)),
     });
     if (state) rows.push(toRow(p, state));
   }
@@ -300,6 +342,10 @@ export async function GET() {
     editorName: access.editorName,
     // What the page needs to know to offer the ASK instead of the hand-off.
     hasAssignedEditor: access.hasAssignedEditor,
+    // ⚠️ AND WHETHER RIPPLE'S POOL IS A DESTINATION (owner, 2026-08-27).
+    // Without it the page would show "ask your org for an editor" to a Pro
+    // creator who can already send work to Ripple's editors today.
+    poolEligible: access.poolEligible,
     orgs: pageAccess.orgs,
     rows,
   });

@@ -46,7 +46,8 @@ import { buildCreatorDigest } from "@/lib/community/discord-digest";
 const CID = "creator1";
 const BRAND_A = "brandA";
 const BRAND_B = "brandB";
-// Mid-July: 31 days in the month, so 1 video/day at $10 = $310 for the month.
+// Mid-July: a month is a flat 30 days (owner, 2026-10-21), so 1 video/day at
+// $10 = $300 for the month, even though July has 31 days.
 const NOW = new Date("2026-07-15T08:00:00.000Z");
 
 function campaign(over: Record<string, unknown> = {}) {
@@ -112,7 +113,7 @@ const TWO_BRANDS = [
 ];
 
 describe("digest projected income scope", () => {
-  it("a BRAND digest projects only that brand's deals ($310, not $3,410)", async () => {
+  it("a BRAND digest projects only that brand's deals ($300, not $3,300)", async () => {
     setCampaigns(TWO_BRANDS);
     const d = await buildCreatorDigest({
       brandId: BRAND_A,
@@ -120,7 +121,7 @@ describe("digest projected income scope", () => {
       now: NOW,
       scopeBrandId: BRAND_A,
     });
-    expect(d.income).toEqual({ monthly: 310, daily: 10 });
+    expect(d.income).toEqual({ monthly: 300, daily: 10 });
     // ... and it asked the DB for one brand, rather than filtering after.
     const projCall = prismaMock.campaign.findMany.mock.calls.find(
       (c: any[]) => c[0]?.select?.paymentPerVideo,
@@ -135,7 +136,7 @@ describe("digest projected income scope", () => {
   it("a COMMUNITY digest stays global (unscoped), exactly like its views path", async () => {
     setCampaigns(TWO_BRANDS);
     const d = await buildCreatorDigest({ brandId: BRAND_A, creatorId: CID, now: NOW });
-    expect(d.income).toEqual({ monthly: 3410, daily: 110 });
+    expect(d.income).toEqual({ monthly: 3300, daily: 110 });
     const projCall = prismaMock.campaign.findMany.mock.calls.find(
       (c: any[]) => c[0]?.select?.paymentPerVideo,
     );
@@ -192,7 +193,7 @@ describe("digest projected income scope", () => {
       now: NOW,
       scopeBrandId: BRAND_A,
     });
-    // The finances page reads $40/post: 1 video x $40 today, x 31 days.
-    expect(d.income).toEqual({ monthly: 1240, daily: 40 });
+    // The finances page reads $40/post: 1 video x $40 today, x 30 days.
+    expect(d.income).toEqual({ monthly: 1200, daily: 40 });
   });
 });

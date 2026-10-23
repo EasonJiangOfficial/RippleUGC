@@ -34,14 +34,14 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { createNotification } from "@/lib/notification-service";
 import { resolveEditingPageAccess } from "@/lib/editor/editing-page-access";
 
 /** Seats that can actually make the assignment. */
 const CAN_ASSIGN_ROLES = ["OWNER", "MANAGER", "HEAD_EDITOR"] as const;
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "creator/editing-queue/request-editor",
   async () => {
     const { userId, error } = await requireSession();
@@ -72,16 +72,26 @@ export const POST = withJsonErrorBoundary(
       );
     }
 
-    const [creator, leads] = await Promise.all([
+    const orgIds = access.orgs.map((o) => o.id);
+    const [creator, leads, orgAccounts] = await Promise.all([
       prisma.user.findUnique({ where: { id: userId! }, select: { name: true } }),
       prisma.brandTeamMember.findMany({
         where: {
-          brandId: { in: access.orgs.map((o) => o.id) },
+          brandId: { in: orgIds },
           role: { in: [...CAN_ASSIGN_ROLES] },
         },
         select: { userId: true, brandId: true },
       }),
+      // The Team page exists TWICE, once per lens, and there is no `/team`.
+      // Which one this org's leadership actually has decides the link.
+      prisma.user.findMany({
+        where: { id: { in: orgIds } },
+        select: { id: true, isCoachingAccount: true },
+      }),
     ]);
+    const coachingOrgIds = new Set(
+      orgAccounts.filter((o) => o.isCoachingAccount).map((o) => o.id),
+    );
 
     const name = creator?.name?.trim() || "A creator";
     // The org ACCOUNT is always told, not only its team rows: a small community
@@ -97,7 +107,7 @@ export const POST = withJsonErrorBoundary(
         type: "EDITOR_ASSIGNMENT_REQUESTED",
         title: "A creator is waiting for an editor",
         body: `${name} asked to be assigned an editor so they can send clips for editing.`,
-        linkUrl: "/team",
+        linkUrl: coachingOrgIds.has(brandId) ? "/community/team" : "/brand/team",
         dedupeKey: `editor-request:${userId}:${brandId}:${day}`,
       });
     }

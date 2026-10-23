@@ -33,9 +33,24 @@ const enqueueEmail = vi.hoisted(() =>
 );
 
 vi.mock("@/lib/prisma", () => {
-  const matchWhere = (row: any, where: any) =>
-    Object.entries(where ?? {}).every(([k, v]) => row[k] === v);
+  const matchWhere = (row: any, where: any): boolean =>
+    Object.entries(where ?? {}).every(([k, v]) => {
+      if (k === "scheduledPost") {
+        const parent = store.posts.get(row.scheduledPostId);
+        return Boolean(parent) && matchWhere(parent, v);
+      }
+      if (k === "plannedEditRequests") {
+        const statuses = (v as any).none.status.in;
+        return !(row.plannedEditRequests ?? []).some((request: any) => statuses.includes(request.status));
+      }
+      if (k === "batchEditRequest") {
+        const statuses = (v as any).isNot.status.in;
+        return !row.batchEditRequest || !statuses.includes(row.batchEditRequest.status);
+      }
+      return row[k] === v;
+    });
   const prisma = {
+    user: { findUnique: vi.fn(async () => ({ plan: "LITE", trialDecisionMade: true })) },
     scheduledPost: {
       findUnique: vi.fn(async ({ where }: any) => {
         const p = store.posts.get(where.id);
@@ -118,9 +133,11 @@ function seedHeldPost(
   extra: Partial<Record<string, unknown>> = {},
 ) {
   store.posts.set(id, {
+    publishTransport: null,
     id,
     userId: "creator-1",
     status: "PENDING_APPROVAL",
+    videoId: "finished-video",
     scheduledAt: new Date(Date.now() + 60_000),
     campaignId: "camp-1",
     publishJobId: null,
@@ -152,6 +169,24 @@ beforeEach(() => {
   enqueueEmail.mockReset();
   enqueueEmail.mockResolvedValue({ outboxId: "ob-1", deduped: false });
   process.env.NEXTAUTH_URL = "https://app.rippleugc.test";
+});
+
+describe("unfinished footage cannot be approved through any decision caller", () => {
+  it.each([
+    { videoId: null },
+    // Out at an editor = the named job's claim clock (2026-10-13).
+    { creativePhase: "EDITING", editClaimDueAt: new Date("2099-01-01T00:00:00Z") },
+    { videoId: "raw", editedVideoId: "finished" },
+    { plannedEditRequests: [{ status: "AVAILABLE" }] },
+    { creativePhase: "FILMING", plannedEditRequests: [{ status: "CLAIMED" }] },
+  ])("keeps approval pending and enqueues nothing for %j", async (unfinished) => {
+    seedHeldPost("not-ready", unfinished);
+    const result = await handleApprovalDecision("not-ready", null, "APPROVED", "creator-1", "Creator");
+    expect(result).toEqual({ success: false, error: "The final video must be delivered and attached before this post can be approved." });
+    expect(store.posts.get("not-ready").status).toBe("PENDING_APPROVAL");
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(enqueueEmail).not.toHaveBeenCalled();
+  });
 });
 
 describe("REJECTED — reason persistence (atomic claim)", () => {

@@ -1,3 +1,22 @@
+-- ⚠️ EVERY CREATE BELOW IS IDEMPOTENT, AND THAT IS LOAD-BEARING.
+--
+-- The 2026-08-26 catch-up merge brought BOTH authorings of these features into
+-- one chain: this main-side migration, and an EARLIER-SORTING V2 migration that
+-- creates the same objects. `prisma migrate deploy` applies in DIRECTORY-NAME
+-- order, so on an EMPTY database the V2 file runs first and this one then hit
+-- `42701 column "openToEditorApplications" of relation "User" already exists`
+-- (P3018), which then P3009-blocks every later migration. Reproduced against a
+-- real Postgres on 2026-08-26, not inferred.
+--
+-- The V2 files are already fully idempotent; this side was not. Guarding here
+-- makes the chain replay from zero in EITHER order, which is what
+-- `prisma/__tests__/migration-apply-order.adversarial.test.ts` enforces.
+--
+-- ⛳ Production has ALREADY APPLIED this migration (verified read-only against
+-- `_prisma_migrations`), and the V2-side twin is still PENDING there. Adding a
+-- guard changes no applied schema: every statement here is a no-op against a
+-- database that already has these objects.
+
 -- Discord: the auto-provisioned private-channel ledger.
 --
 -- WHY THIS EXISTS
@@ -26,7 +45,7 @@
 -- real server.
 
 -- ─── 1. Provisioned private-channel ledger ──────────────────────────────────
-CREATE TABLE "DiscordMemberProvision" (
+CREATE TABLE IF NOT EXISTS "DiscordMemberProvision" (
     "id"               TEXT NOT NULL,
     "guildId"          TEXT NOT NULL,
     "discordUserId"    TEXT NOT NULL,
@@ -49,19 +68,33 @@ CREATE TABLE "DiscordMemberProvision" (
 -- makes a rejoin, a duplicate tick, or two worker replicas physically unable to
 -- mint a second channel pair for one member. Removing it does not make the
 -- sweep slower, it makes it create duplicate channels in a live guild.
-CREATE UNIQUE INDEX "DiscordMemberProvision_guildId_discordUserId_key"
+CREATE UNIQUE INDEX IF NOT EXISTS "DiscordMemberProvision_guildId_discordUserId_key"
   ON "DiscordMemberProvision"("guildId", "discordUserId");
 
-CREATE INDEX "DiscordMemberProvision_userId_idx"
+CREATE INDEX IF NOT EXISTS "DiscordMemberProvision_userId_idx"
   ON "DiscordMemberProvision"("userId");
 
-CREATE INDEX "DiscordMemberProvision_guildId_provisionedAt_idx"
+CREATE INDEX IF NOT EXISTS "DiscordMemberProvision_guildId_provisionedAt_idx"
   ON "DiscordMemberProvision"("guildId", "provisionedAt");
 
-ALTER TABLE "DiscordMemberProvision"
-  ADD CONSTRAINT "DiscordMemberProvision_userId_fkey"
-  FOREIGN KEY ("userId") REFERENCES "User"("id")
-  ON DELETE SET NULL ON UPDATE CASCADE;
+-- The EARLIER-SORTING V2 twin 20260803090000_discord_member_provisioning creates
+-- this table with the SAME columns, so on an empty database it wins the CREATE
+-- above and also already installed this FK. `ADD CONSTRAINT` takes no
+-- IF NOT EXISTS, so it is guarded on pg_constraint — the idiom the V2 files use.
+-- No-op against production, which already has the constraint.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'DiscordMemberProvision_userId_fkey'
+      AND conrelid = to_regclass('public."DiscordMemberProvision"')
+  ) THEN
+    ALTER TABLE "DiscordMemberProvision"
+      ADD CONSTRAINT "DiscordMemberProvision_userId_fkey"
+      FOREIGN KEY ("userId") REFERENCES "User"("id")
+      ON DELETE SET NULL ON UPDATE CASCADE;
+  END IF;
+END $$;
 
 -- ─── 2. Row-Level Security for the NEW table ────────────────────────────────
 -- The baseline's catalog-driven RLS sweep ran at ITS apply time and cannot

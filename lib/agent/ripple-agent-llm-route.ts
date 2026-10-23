@@ -183,6 +183,8 @@ A QUESTION CAN BE RESEARCH. It does not have to contain a request, a command or 
 
 WHEN UNSURE, ANSWER "help" AND LOWER THE CONFIDENCE. A wrong help answer costs the creator one second and one click to escalate. A wrong research answer costs them minutes and one of their few hourly runs.
 
+If the user content starts with "Previous engine: research", this message is a follow-up in a research thread. A refinement, constraint, or continuation of that request ("similar start not exact words", "different creators", "more like those") is research even when it names no video, creator, or format. A product how-to is still help.
+
 READING THE MESSAGE
 
 Creators type fast and misspell things. Read through typos, missing apostrophes, missing punctuation and odd word order. Never require a keyword.

@@ -5,6 +5,11 @@
  * cannot execute other commands.
  */
 import IORedis from "ioredis";
+import {
+  getKeyPrefix,
+  postEventsChannel,
+  transcriptEventsChannel,
+} from "@/lib/redis-namespace";
 
 let pubClient: IORedis | null = null;
 
@@ -33,6 +38,10 @@ export function getPublisher(): IORedis {
       ...parseRedisOpts(),
       maxRetriesPerRequest: null,
       lazyConnect: true,
+      // Namespaced per environment (lib/redis-namespace.ts): a laptop must
+      // never read or write PRODUCTION's keys. Production keeps `""` — the key
+      // names it has today — so nothing live is renamed or orphaned.
+      keyPrefix: getKeyPrefix(),
     });
     // Attach a listener so 'error' events don't crash the process (Node's
     // default for an unhandled 'error' event is to throw). This client is
@@ -74,6 +83,7 @@ export function createSubscriber(): IORedis {
     ...parseRedisOpts(),
     maxRetriesPerRequest: null,
     lazyConnect: true,
+    keyPrefix: getKeyPrefix(),
   });
   // See getPublisher() above for the full rationale — silent, not a
   // log-the-first-one compromise. Each call here creates a fresh,
@@ -100,11 +110,50 @@ export function publishPostEvent(
 ): void {
   try {
     const pub = getPublisher();
-    pub.publish(`post-events:${postId}`, JSON.stringify(data)).catch((err) => {
+    pub.publish(postEventsChannel(postId), JSON.stringify(data)).catch((err) => {
       console.error("[redis-pubsub] Publish failed:", err);
     });
   } catch (err) {
     // Redis may be unreachable — fail gracefully
     console.error("[redis-pubsub] Could not publish:", err);
+  }
+}
+
+/**
+ * Announce that a reference video's transcript job finished.
+ *
+ * Published by the transcribe worker; consumed by the SSE relay in
+ * `app/api/transcribe/events/route.ts`, which the client opens the moment
+ * `/api/transcribe` answers 202. It replaces a WAIT with a PUSH: the poll
+ * schedule (`components/posts/transcript-poll.ts`) can sit on an
+ * already-finished transcript for a whole backoff interval, which on a
+ * 3-second job is most of the latency the user actually feels.
+ *
+ * The payload deliberately carries NO transcript text — only "go read it".
+ * The client re-POSTs `/api/transcribe`, which returns the persisted row
+ * through the SAME authenticated, cache- and budget-aware contract it already
+ * trusts. So this channel can never become a side door that hands transcript
+ * text to a subscriber the route itself would not have served.
+ *
+ * Fire-and-forget, exactly like {@link publishPostEvent}: the poll stays as
+ * the fallback, so a Redis hiccup here costs latency, never a result.
+ */
+export function publishTranscriptEvent(
+  videoId: string,
+  referenceType: string,
+  data: { status: "ready" | "failed" },
+): void {
+  try {
+    const pub = getPublisher();
+    pub
+      .publish(
+        transcriptEventsChannel(videoId, referenceType),
+        JSON.stringify(data),
+      )
+      .catch((err) => {
+        console.error("[redis-pubsub] Transcript publish failed:", err);
+      });
+  } catch (err) {
+    console.error("[redis-pubsub] Could not publish transcript event:", err);
   }
 }

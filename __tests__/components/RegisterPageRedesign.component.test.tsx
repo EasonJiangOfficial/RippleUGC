@@ -32,6 +32,10 @@ vi.mock("next-auth/react", () => ({
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush }),
+  // The page reads the editor-arrival flag from the query DURING RENDER (not
+  // in an effect), so this mock is required — without it every render here
+  // throws. Served from window.location so it reflects whatever URL a test set.
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
 import RegisterPage from "@/app/register/page";
@@ -161,7 +165,7 @@ describe("RegisterPage (redesigned) Google OAuth and chrome", () => {
 
     await waitFor(() =>
       expect(mockSignIn).toHaveBeenCalledWith("google", {
-        callbackUrl: "/dashboard",
+        callbackUrl: "/auth/continue?next=%2Fdashboard",
       }),
     );
     expect(fetchMock).not.toHaveBeenCalled();

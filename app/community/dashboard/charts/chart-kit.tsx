@@ -32,9 +32,11 @@ import type {
   KpiDelta,
   MomentumRow,
 } from "@/lib/community/dashboard-types";
+import { Avatar as UiAvatar } from "@/components/ui/Avatar";
 // The single compact-number implementation (pure module, no client boundary —
 // see the re-export below).
 import { fmtCompact } from "@/components/leaderboard/format";
+import { formatCompactCount } from "@/lib/format-views";
 
 // ───────────────────────────── palette ──────────────────────────────────
 //
@@ -133,8 +135,9 @@ export function fmtCurrency(n: number): string {
 export function fmtCurrencyCompact(n: number): string {
   const v = Number(n ?? 0);
   const abs = Math.abs(v);
-  if (abs >= 1_000_000) return `$${(v / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `$${(v / 1_000).toFixed(1)}K`;
+  // Sign stays INSIDE the `$` ("$-1.2K") — that is what this axis has always
+  // rendered. Ladder, carry rule and B tier: formatCompactCount.
+  if (abs >= 1_000) return `$${v < 0 ? "-" : ""}${formatCompactCount(abs)}`;
   return `$${Math.round(v)}`;
 }
 
@@ -212,7 +215,7 @@ export const GRID_STROKE = "var(--chart-grid)";
 // ───────────────────────────── ChartCard ────────────────────────────────
 
 interface ChartCardProps {
-  title: string;
+  title: ReactNode;
   subtitle?: string;
   icon: ComponentType<{ className?: string }>;
   /** CSS color for the icon chip tint — pass a `--chart-*` var for consistency. */
@@ -299,7 +302,7 @@ export function ChartCard({
               </p>
             )}
           </div>
-          {action && <div className="ml-auto shrink-0">{action}</div>}
+          {action && <div className="ml-auto min-w-0">{action}</div>}
         </div>
         {/* ONE code path for both height modes — never a branch that changes
             the wrapper depth. Callers may switch `height` between a number
@@ -410,28 +413,14 @@ interface AvatarProps {
   size?: number;
 }
 
-/** Member avatar with letter fallback — mirrors the table/leaderboard style. */
+/**
+ * Member avatar. This used to be a twelfth hand-rolled copy of the same
+ * "image, else first initial on a grey circle" idiom; it now delegates to the
+ * one `ui/Avatar` primitive (square plate, mono monogram, 1–2 letters). The
+ * prop names stay `name`/`image` so the ~20 chart call sites are untouched.
+ */
 export function Avatar({ name, image, size = 32 }: AvatarProps) {
-  const dim = { width: size, height: size };
-  if (image) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={image}
-        alt={name ?? "Member"}
-        className="rounded-full object-cover shrink-0"
-        style={dim}
-      />
-    );
-  }
-  return (
-    <div
-      className="rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted shrink-0"
-      style={dim}
-    >
-      {(name ?? "?")[0]?.toUpperCase()}
-    </div>
-  );
+  return <UiAvatar name={name} src={image} size={size} />;
 }
 
 // ─────────────────────────────── DeltaPill ──────────────────────────────
@@ -448,7 +437,11 @@ interface DeltaPillProps {
  * down, neutral flat; `null` deltaPct renders a "New" badge (no prior baseline).
  */
 export function DeltaPill({ direction, deltaPct, size = "sm" }: DeltaPillProps) {
-  const pad = size === "md" ? "px-2.5 py-1 text-sm" : "px-2 py-0.5 text-xs";
+  // V2.1 § Status: "Never a filled pill. Tag variant: 1px current-color border,
+  // 2px radius, transparent fill." So the tone drives the TEXT colour and the
+  // border inherits it via `border-current`.
+  const pad = size === "md" ? "px-2 py-0.5 text-body-sm" : "px-1.5 py-px text-micro";
+  const base = `inline-flex items-center gap-1 rounded-sm border border-current bg-transparent font-mono uppercase tabular-nums ${pad}`;
 
   if (deltaPct === null) {
     return (
@@ -462,6 +455,8 @@ export function DeltaPill({ direction, deltaPct, size = "sm" }: DeltaPillProps) 
 
   const isUp = direction === "up";
   const isDown = direction === "down";
+  // --chart-positive / --chart-negative are the SEMANTIC trend tokens (green
+  // up, red down) — deliberately not the Klein accent, which means action.
   const tone = isUp
     ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
     : isDown
@@ -470,9 +465,7 @@ export function DeltaPill({ direction, deltaPct, size = "sm" }: DeltaPillProps) 
   const arrow = isUp ? "▲" : isDown ? "▼" : "-";
 
   return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full font-medium tabular-nums ${pad} ${tone}`}
-    >
+    <span className={`${base} ${tone}`}>
       <span aria-hidden>{arrow}</span>
       {Math.abs(deltaPct)}%
     </span>
@@ -651,9 +644,10 @@ export function RankedBarList({ items, limit = 8 }: RankedBarListProps) {
                 {row.display}
               </span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-secondary)]">
+            {/* Square-ended bar: radius 0, no pills (visual spec § edge). */}
+            <div className="h-1.5 w-full overflow-hidden bg-[var(--surface-secondary)]">
               <motion.div
-                className="h-full rounded-full"
+                className="h-full"
                 style={{ background: row.color }}
                 initial={{ width: 0 }}
                 animate={{ width: `${pct}%` }}
@@ -673,7 +667,94 @@ export function RankedBarList({ items, limit = 8 }: RankedBarListProps) {
 
 // ─────────────────────────────── WindowToggle ───────────────────────────
 
-const WINDOW_OPTIONS: { value: DashboardWindow; label: string }[] = [
+export interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+  /** Lucide (or any) icon component, leading the label. */
+  icon?: ComponentType<{ className?: string }>;
+}
+
+interface SegmentedGroupProps<T extends string> {
+  label: string;
+  value: T;
+  onChange: (v: T) => void;
+  options: readonly SegmentedOption<T>[];
+  /** Dim + ignore clicks while a refetch is in flight. */
+  disabled?: boolean;
+  className?: string;
+}
+
+/**
+ * The ONE segmented control for the chart bands. Three identical hand-rolled
+ * copies of this existed (the 30d/90d trend range, the Trends cadence
+ * Calendar/Bars switch, and the Campaigns views/earnings re-sort), each with
+ * its own `surface-secondary p-0.5` tray and a `shadow-sm` active chip.
+ *
+ * ⚠️ THE 2026-08-26 CATCH-UP MERGE REGRESSED THIS, AND THIS RESTORES IT.
+ * Generalising the three copies into one control was right; taking the V2.1
+ * draft's LOOK with it was not. `origin/main`'s `WindowToggle` — the control
+ * this replaced, and still the reference — renders the tray:
+ *
+ *     flex items-center gap-1 rounded-lg surface-secondary p-0.5
+ *     active:  bg-[var(--surface)] text-themed shadow-sm
+ *     idle:    text-themed-muted hover:text-themed
+ *
+ * The merge brought the V2.1 draft instead: a `--border-strong` frame,
+ * hairline `divide-x`, radius 0, and the active segment filled with saturated
+ * Klein. That is the same drift the owner reported on /campaigns/[id], and
+ * production has since settled the question in two other places —
+ * `SegmentedTabs` in components/dashboard/RangeControls.tsx (#1460) and
+ * `AdminSegmented` in app/admin/components/AdminPrimitives.tsx (#1437) both
+ * render the tray. A filter is not the one chromatic action on a view.
+ *
+ * Production's classes are restored verbatim; only `text-xs` becomes the named
+ * `text-control` role (same 12px) that `typography-hierarchy` polices.
+ *
+ * Still deliberately NOT built on `ui/Tabs`: these are toggle BUTTONS
+ * (`role="group"` + `aria-pressed`), not a tablist switching panels, and two
+ * of the three need the `disabled` dim `ui/Tabs` has no prop for.
+ */
+export function SegmentedGroup<T extends string>({
+  label,
+  value,
+  onChange,
+  options,
+  disabled,
+  className = "",
+}: SegmentedGroupProps<T>) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className={`inline-flex items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity duration-state ease-state ${
+        disabled ? "pointer-events-none opacity-60" : ""
+      } ${className}`}
+    >
+      {options.map((o) => {
+        const Icon = o.icon;
+        const active = o.value === value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(o.value)}
+            className={`nums inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-control font-medium transition-colors duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
+              active
+                ? "bg-[var(--surface)] text-themed shadow-sm"
+                : "text-themed-muted hover:text-themed"
+            }`}
+          >
+            {Icon && <Icon className="h-3.5 w-3.5" />}
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const WINDOW_OPTIONS: readonly SegmentedOption<DashboardWindow>[] = [
   { value: "30d", label: "30d" },
   { value: "90d", label: "90d" },
 ];
@@ -690,6 +771,9 @@ interface WindowToggleProps {
  * Trends section heading (not the page header) so its scope is self-evident — the
  * all-time hero KPIs and the all-time creators/campaigns/content bands are
  * intentionally NOT affected by it.
+ *
+ * Now just `SegmentedGroup` with the range options bound — the bespoke tray it
+ * used to render is gone.
  */
 export function WindowToggle({ value, onChange, disabled }: WindowToggleProps) {
   return (

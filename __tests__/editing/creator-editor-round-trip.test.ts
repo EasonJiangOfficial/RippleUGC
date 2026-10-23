@@ -32,6 +32,8 @@ import { CREATOR_SELF_SCOPED_API_ROUTES } from "@/lib/creator/api-prefixes";
 
 const NOW = new Date("2026-08-25T16:00:00.000Z");
 const EDITOR = "editor-1";
+import { startDeadlinePatch, finishDeadlinePatch } from "@/lib/editor/deadlines";
+
 const RAW = "vid-raw";
 const CUT_1 = "vid-cut-1";
 const CUT_2 = "vid-cut-2";
@@ -105,6 +107,7 @@ function applyEditor(
   if (!plan.ok) throw new Error(plan.message);
   if (plan.idempotent) return row;
   const next: Row = { ...row, ...plan.patch };
+  Object.assign(next, action === "FINISH" ? finishDeadlinePatch() : startDeadlinePatch(NOW));
   if (action === "FINISH" && deliveredVideoId) {
     next.editedVideoId = deliveredVideoId;
     next.editorDeliveredAt = NOW;

@@ -35,29 +35,25 @@ import type {
   CampaignCreatorVideo,
   CampaignLeaderboardResponse,
 } from "@/lib/campaigns/creator-leaderboard/types";
+import { Avatar } from "@/components/ui/Avatar";
 import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
-import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 
 function fmtNum(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return Math.round(n).toLocaleString();
+  if (n < 1_000) return Math.round(n).toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function fmtPct(rate: number): string {
   return `${(rate * 100).toFixed(1)}%`;
 }
 
-function Avatar({ name, image }: { name: string | null; image: string | null }) {
-  return (
-    <UserAvatar
-      image={image}
-      name={name}
-      alt={name ?? "Creator"}
-      className="h-9 w-9 shrink-0 rounded-full"
-    />
-  );
-}
+// The avatar plate is the shared `components/ui/Avatar` (square, hairline
+// border, mono monogram) — same primitive as both shared leaderboard views.
+// The local <img>/initial-circle fork this file used to carry is NOT coming
+// back.
 
 function RankBadge({ rank }: { rank: number }) {
   if (rank === 1)
@@ -138,7 +134,7 @@ function VideoCard({ video }: { video: CampaignCreatorVideo }) {
       <div className="p-2 flex items-center justify-between gap-2 text-xs">
         <span className="flex items-center gap-1 text-themed font-semibold tabular-nums">
           <Eye className="w-3 h-3 text-themed-dim" />
-          {fmtNum(video.views)}
+          {formatViewCount(video.views)}
         </span>
         <span className="flex items-center gap-1 text-themed-muted tabular-nums">
           <Heart className="w-3 h-3 text-themed-dim" />
@@ -171,7 +167,13 @@ function CreatorRow({
         } ${expanded ? "rounded-t-xl" : "rounded-xl"}`}
       >
         <RankBadge rank={row.rank} />
-        <Avatar name={row.name} image={row.image} />
+        {/* Decorative by design (aria-hidden, alt="") — the name is right
+            beside it, so a screen reader must not say it twice. */}
+        <Avatar
+          name={row.isViewer ? "You" : row.name}
+          src={row.image}
+          size={36}
+        />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
             <p className="text-sm font-semibold text-themed truncate">

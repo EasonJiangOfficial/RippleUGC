@@ -107,12 +107,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const COMPOSER = "Ask about hooks, formats, creators, or what's trending…";
-
 /** Type a question into the inline console and send it. */
 async function ask(question: string) {
   const user = userEvent.setup();
-  const box = screen.getByPlaceholderText(COMPOSER);
+  // A completed research answer opens full-page chat with different copy.
+  // Both views expose exactly one visible composer textbox.
+  const box = screen.getByRole("textbox");
   await user.type(box, question);
   await user.click(screen.getByRole("button", { name: "Send question" }));
 }
@@ -136,6 +136,22 @@ describe("the Ripple agent routes one composer to two engines", () => {
     expect(posts).toHaveLength(0);
   });
 
+  it("a research follow-up that names no corpus noun still hits the research queue", async () => {
+    render(<AskPanel />);
+    await ask("What are the trending hooks right now?");
+    await waitFor(() =>
+      expect(screen.getByText("Researched answer.")).toBeInTheDocument(),
+    );
+    await ask("they dont have to be the same exact words but similar start");
+    await waitFor(() => {
+      const posts = callsTo("/api/inspiration/ask").filter(
+        (c) => (c[1] as RequestInit | undefined)?.method === "POST",
+      );
+      expect(posts).toHaveLength(2);
+    });
+    expect(callsTo("/api/help/chat")).toHaveLength(0);
+  });
+
   it("a research question still POSTs the same body and polls the same row", async () => {
     render(<AskPanel />);
     await ask("What are the trending hooks right now?");
@@ -147,9 +163,13 @@ describe("the Ripple agent routes one composer to two engines", () => {
       (c) => (c[1] as RequestInit | undefined)?.method === "POST",
     );
     expect(posts).toHaveLength(1);
-    // The exact shape the route has always received: `question`, nothing else.
+    // The exact shape the route receives — still `toEqual`, so an extra field
+    // is still a failure. `tzOffsetMinutes` joined `question` in 2026-08 so
+    // "this week" resolves in the CREATOR's day, not UTC: the route's zod
+    // schema takes it and `AskPanelFullPage.test.tsx` pins that it is sent.
     expect(bodyOf(posts[0])).toEqual({
       question: "What are the trending hooks right now?",
+      tzOffsetMinutes: expect.any(Number),
     });
     expect(callsTo(`/api/inspiration/ask/${ROW_ID}`).length).toBeGreaterThan(0);
     // And the help brain never saw a corpus question.
@@ -222,6 +242,7 @@ describe("the Ripple agent routes one composer to two engines", () => {
       expect(posts).toHaveLength(1);
       expect(bodyOf(posts[0])).toEqual({
         question: "How do I connect a TikTok account?",
+        tzOffsetMinutes: expect.any(Number),
       });
     });
   });

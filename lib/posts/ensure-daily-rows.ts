@@ -35,8 +35,12 @@
  * ANTI-RUNAWAY BOUND
  * ──────────────────
  * Unfilled rows accumulate day to day. To stop an idle creator from piling up
- * forever, if a campaign already has ≥ MAX_UNFILLED_AUTO_ROWS EMPTY unfilled
+ * forever, if a campaign already has ≥ 120 EMPTY unfilled
  * drafts (videoId null AND no targets), we create 0 for it today.
+ *
+ * This is a plan-independent generation safety ceiling, not a creator planning
+ * quota. Manual draft creation remains separately rate-limited and can exceed
+ * it; this job alone stops adding empty shells once the campaign reaches 120.
  *
  * RACE TOLERANCE
  * ──────────────
@@ -46,16 +50,19 @@
  * and user-deletable) — we deliberately do not take a heavier lock.
  */
 import { prisma } from "@/lib/prisma";
+import { createScheduledPostRows } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 
 /**
  * Cap on accumulated EMPTY unfilled drafts (videoId null AND no targets) per
- * campaign. Once a campaign holds this many, daily generation stops adding
- * more until the creator fills or deletes some. 30 ≈ ten days at 3/day.
+ * campaign. Once a campaign holds this many, daily
+ * generation stops adding more until the creator fills or deletes some.
+ * The 120 ceiling preserves the largest existing safety bound for every plan;
+ * it is not enforced by the manual draft route.
  */
-export const MAX_UNFILLED_AUTO_ROWS = 30;
+export const MAX_UNFILLED_AUTO_ROWS = 120;
 
 /** Local-day window expressed as a UTC half-open interval `[startUtc, endUtc)`. */
 export interface LocalDayWindow {
@@ -171,11 +178,10 @@ interface DraftRowInput {
   readonly status: "SCHEDULED";
   readonly creativePhase: "NOT_STARTED";
   /**
-   * Approval defaults ON for a brand-new row (owner directive). These rows
-   * carry no video and so can never publish as they stand, but the planner
-   * slide-out reads the PERSISTED column to draw its toggle — leaving it NULL
-   * is what made the control render OFF on an auto-filled day. Written
-   * explicitly; see NEW_POST_REQUIRE_APPROVAL for why never as a column default.
+   * Approval default for a brand-new row: NEW_POST_REQUIRE_APPROVAL (OFF since
+   * owner 2026-10-22). These rows carry no video and so can never publish as
+   * they stand; the planner slide-out reads the PERSISTED column to draw its
+   * toggle, so the default is written explicitly; see NEW_POST_REQUIRE_APPROVAL for why never as a column default.
    */
   readonly creatorRequireApproval: boolean;
   readonly sortOrder: number;
@@ -241,6 +247,36 @@ export async function ensureDailyRows(
     (c) =>
       c.dailyVideos > 0 && isCampaignEligibleForDay(c.createdAt, window),
   );
+  if (eligible.length === 0) return { created: 0 };
+
+  // ⛳ THE ACCOUNTS GATE, PER CAMPAIGN (owner, 2026-08-14) — the root-cause
+  // half of the fix; see lib/posts/require-linked-account-campaign.ts for the
+  // whole-user version this complements at the creation routes.
+  //
+  // THIS is what stops the specific bug that motivated both: production held
+  // 1,334 overdue ScheduledPost rows with no video and no PostTarget — empty
+  // planner shells generated, day after day, for a campaign nothing was ever
+  // connected to. A campaign with `dailyVideos > 0` but zero LIVE linked
+  // accounts must generate ZERO shell rows here. Do not relax this back to
+  // "any active campaign" — accumulating unfillable rows forever is exactly
+  // the bug this filter exists to stop, and it is invisible in the moment
+  // (each row alone looks harmless) which is why it went unnoticed this long.
+  const linkedAccountCampaignIds = new Set(
+    (
+      await prisma.connectedAccount.findMany({
+        where: {
+          userId,
+          disconnectedAt: null,
+          campaignId: { in: eligible.map((c) => c.id) },
+        },
+        select: { campaignId: true },
+        distinct: ["campaignId"],
+      })
+    )
+      .map((a) => a.campaignId)
+      .filter((id): id is string => id !== null),
+  );
+  eligible = eligible.filter((c) => linkedAccountCampaignIds.has(c.id));
   if (eligible.length === 0) return { created: 0 };
 
   // Hygiene: legacy empty shells tied to isMaster templates (created before
@@ -368,7 +404,24 @@ export async function ensureDailyRows(
       }
 
       if (rows.length > 0) {
-        await tx.scheduledPost.createMany({ data: rows });
+        // Shared scheduling layer (lib/scheduling/create.ts) — batch variant.
+        // Videoless, targetless, no publish job.
+        //
+        // ⚠️ NOTE for the credits implementer: this path is reached from a
+        // WORKER CRON as well as from the client. `runDailyDiscordDigest` →
+        // `prepareCreatorForDigest` calls it, so a naive "a row costs a
+        // credit" rule would start charging users from a Discord digest.
+        await createScheduledPostRows(
+          {
+            origin: "PLANNER_DAILY_ROWS",
+            userId,
+            campaignId: campaign.id,
+            hasVideo: false,
+            hasTargets: false,
+            willPublish: false,
+          },
+          () => tx.scheduledPost.createMany({ data: rows }),
+        );
         total += rows.length;
       }
     }

@@ -67,6 +67,16 @@ vi.mock("@/lib/queue", () => ({
 vi.mock("@/lib/connected-account/claim-guard", () => ({
   findConflictingClaim: vi.fn().mockResolvedValue(null),
 }));
+// The row write moved into one transaction (lib/connected-account/
+// youtube-direct-connect.ts, tested on its own). It hands back the saved row,
+// which is what the after() sync below is scheduled with.
+vi.mock("@/lib/connected-account/youtube-direct-connect", () => ({
+  saveYouTubeDirectConnection: async (args: unknown) => ({
+    ok: true,
+    account: await mocks.prisma.connectedAccount.upsert(args),
+    convertedFrom: null,
+  }),
+}));
 // Happy path: not a trial-recycle (no fingerprint conflict).
 vi.mock("@/lib/connected-account/trial-fingerprint", () => ({
   recordFingerprintAndEnforce: vi.fn().mockResolvedValue({ recycled: false }),

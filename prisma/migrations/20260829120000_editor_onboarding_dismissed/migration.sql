@@ -1,0 +1,12 @@
+-- The editor onboarding page's DISPLAY-ONLY stamp (/editor/onboarding).
+--
+-- Additive, defaultless and nullable, exactly like the creator pair in
+-- 20260828120000_creator_roadmap_display_stamps: no backfill, no existing row
+-- changes behaviour, replays from empty. NULL means "not dismissed", which is
+-- the correct state for every row that exists today.
+--
+-- It is NOT a completion flag. "EditorProfile"."onboardingCompletedAt" stays the
+-- truth for the acknowledged brief, and the roadmap's Discord / PayPal / tax
+-- steps stay live predicates. This column only decides whether the onboarding
+-- page and its nav row are shown.
+ALTER TABLE "EditorProfile" ADD COLUMN IF NOT EXISTS "onboardingDismissedAt" TIMESTAMP(3);

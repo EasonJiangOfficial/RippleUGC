@@ -24,7 +24,11 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getPublicUrl, headObject } from "@/lib/storage";
 import { normalizeSlug } from "@/lib/portfolio/slug";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import {
+  isPortfolioBrandLogoPath,
+  PORTFOLIO_BRAND_LOGO_PREFIX,
+} from "@/lib/portfolio/asset-paths";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 /**
  * Task #131: MUST mirror `ALLOWED_MIME`/`MAX_SIZE` in
@@ -40,7 +44,9 @@ const LOGO_ALLOWED_MIME = new Set([
   "image/svg+xml",
 ]);
 const LOGO_MAX_SIZE = 5 * 1024 * 1024; // 5 MB
-const LOGO_PATH_PREFIX = "portfolio-assets/brand-logos/";
+// Re-exported from the shared module so this route and its older twin
+// (app/api/admin/portfolio-brands/route.ts) cannot drift apart again.
+const LOGO_PATH_PREFIX = PORTFOLIO_BRAND_LOGO_PREFIX;
 
 const SOURCES: PortfolioBrandSource[] = ["ADMIN", "USER_SUBMITTED"];
 const STATUSES: PortfolioBrandStatus[] = ["PENDING", "APPROVED", "REJECTED"];
@@ -48,7 +54,7 @@ const STATUSES: PortfolioBrandStatus[] = ["PENDING", "APPROVED", "REJECTED"];
 // ─── GET ─────────────────────────────────────────────────────────────────────
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const sourceParam = req.nextUrl.searchParams.get("source");
@@ -97,7 +103,7 @@ const createSchema = z.object({
 });
 
 async function postHandler(req: NextRequest) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const body = await req.json().catch(() => null);
@@ -116,7 +122,14 @@ async function postHandler(req: NextRequest) {
   // this admin's own upload-url call could have minted is accepted, and only
   // after `headObject` confirms real bytes exist there within the allowlisted
   // type/size — never the request body's (absent) claims about them.
-  if (!data.logoPath.startsWith(LOGO_PATH_PREFIX)) {
+  //
+  // UPGRADED 2026-08-28 from `startsWith(LOGO_PATH_PREFIX)` to the full shape
+  // check. A bare prefix test is satisfied by
+  // `portfolio-assets/brand-logos/../../<someone-elses-prefix>/x`, which S3
+  // stores literally but which any normalising hop can collapse back out of the
+  // prefix. `isPortfolioBrandLogoPath` pins the remainder to exactly
+  // `<cuid2>.<ext>`, so nothing survives to climb with.
+  if (!isPortfolioBrandLogoPath(data.logoPath)) {
     return NextResponse.json({ error: "Invalid logo path" }, { status: 400 });
   }
   const head = await headObject(data.logoPath);
@@ -168,7 +181,7 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ brand });
 }
 
-export const POST = withJsonErrorBoundary("admin/portfolio-builder/brands POST", postHandler);
+export const POST = routeHandler("admin/portfolio-builder/brands POST", postHandler);
 
 // ─── PATCH — update / moderate / merge ───────────────────────────────────────
 
@@ -190,7 +203,7 @@ const updateSchema = z
   });
 
 async function patchHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const body = await req.json().catch(() => null);
@@ -232,6 +245,18 @@ async function patchHandler(req: NextRequest) {
   }
 
   // ── Standard update / moderation path. ──
+  //
+  // THE SAME CHECK THE POST HANDLER MAKES. This was the second door onto
+  // `logoPath` and it had no lock at all: POST validated the key and PATCH
+  // wrote whatever it was sent, so the guard above bought nothing — an admin
+  // could create a brand with a legitimate logo and then PATCH the column to
+  // any key in the shared bucket, which `getPublicUrl` then publishes on the
+  // portfolio site. Every writer of a storage key must validate; see
+  // `__tests__/security/storage-key-writers-guard.test.ts`.
+  if (rest.logoPath !== undefined && !isPortfolioBrandLogoPath(rest.logoPath)) {
+    return NextResponse.json({ error: "Invalid logo path" }, { status: 400 });
+  }
+
   const updated = await prisma.portfolioBrand.update({
     where: { id },
     data: {
@@ -260,12 +285,12 @@ async function patchHandler(req: NextRequest) {
   return NextResponse.json({ brand: updated });
 }
 
-export const PATCH = withJsonErrorBoundary("admin/portfolio-builder/brands PATCH", patchHandler);
+export const PATCH = routeHandler("admin/portfolio-builder/brands PATCH", patchHandler);
 
 // ─── DELETE ──────────────────────────────────────────────────────────────────
 
 async function deleteHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const id = req.nextUrl.searchParams.get("id");
@@ -285,4 +310,4 @@ async function deleteHandler(req: NextRequest) {
   return NextResponse.json({ deleted: true });
 }
 
-export const DELETE = withJsonErrorBoundary("admin/portfolio-builder/brands DELETE", deleteHandler);
+export const DELETE = routeHandler("admin/portfolio-builder/brands DELETE", deleteHandler);

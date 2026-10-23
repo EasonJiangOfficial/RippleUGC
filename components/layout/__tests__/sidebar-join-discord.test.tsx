@@ -68,8 +68,8 @@ vi.mock("@/lib/admin/use-admin-impersonation", () => ({
 }));
 
 import { SidebarContent } from "@/components/layout/Sidebar";
+import { DISCORD_LINK_START_PATH } from "@/lib/discord/link-status";
 
-const DISCORD_URL = "https://discord.gg/KCC4QztBh";
 const DISMISS_KEY = "ripple:joinDiscordDismissed";
 
 const fetchMock = vi.fn((_url: RequestInfo | URL, _init?: RequestInit) =>
@@ -107,7 +107,10 @@ beforeEach(() => {
     if (href.includes("/api/user/profile") && (!init?.method || init.method === "GET")) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve({ joinDiscordDismissed: false }),
+        json: () =>
+          Promise.resolve({
+            joinDiscordDismissed: false,
+          }),
       });
     }
     return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
@@ -115,24 +118,48 @@ beforeEach(() => {
 });
 
 describe("Sidebar · Join Discord card", () => {
-  it("renders an anchor with the exact invite href, target=_blank and rel=noopener noreferrer", async () => {
+  it("renders an in-tab anchor to the Discord link flow, not a public invite", async () => {
     stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
     render(<SidebarContent />);
 
     // No local cache present — the card only appears once the server
     // reconciliation fetch resolves (async), hence findByRole.
-    const link = await screen.findByRole("link", { name: /join our discord community/i });
-    expect(link.getAttribute("href")).toBe(DISCORD_URL);
-    expect(link.getAttribute("target")).toBe("_blank");
-    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(link.textContent).toMatch(/join discord/i);
+    const link = await screen.findByRole("link", { name: /connect your discord account/i });
+    expect(link.getAttribute("href")).toBe(DISCORD_LINK_START_PATH);
+    // In-tab: the OAuth start route 302s to Discord and back.
+    expect(link.getAttribute("target")).toBeNull();
+    expect(link.textContent).toMatch(/connect discord/i);
+    expect(link.textContent).not.toMatch(/join/i);
+  });
+
+  it("never offers the public invite, even when the profile GET still carries one", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL, init?: RequestInit) => {
+      const href = String(url);
+      if (href.includes("/api/user/profile") && (!init?.method || init.method === "GET")) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              joinDiscordDismissed: false,
+              discordCommunityInviteUrl: "https://discord.gg/rotated-by-operator",
+            }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
+    const { container } = render(<SidebarContent />);
+
+    const link = await screen.findByRole("link", { name: /connect your discord account/i });
+    expect(link.getAttribute("href")).toBe(DISCORD_LINK_START_PATH);
+    expect(container.innerHTML).not.toContain("discord.gg");
   });
 
   it("renders ABOVE the account/profile menu button in DOM order", async () => {
     stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
     render(<SidebarContent />);
 
-    const discordLink = await screen.findByRole("link", { name: /join our discord community/i });
+    const discordLink = await screen.findByRole("link", { name: /connect your discord account/i });
     const profileButton = screen.getByRole("button", { name: "User menu" });
 
     // DOCUMENT_POSITION_FOLLOWING (4) set on the comparison result means
@@ -145,13 +172,13 @@ describe("Sidebar · Join Discord card", () => {
   it("renders for a CREATOR nav session", async () => {
     stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
     render(<SidebarContent />);
-    expect(await screen.findByRole("link", { name: /join our discord community/i })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: /connect your discord account/i })).toBeTruthy();
   });
 
   it("renders for a BRAND nav session", async () => {
     stubSession({ id: "brand-1", role: "BRAND", orgType: "BRAND", name: "Acme", email: "acme@example.com" });
     render(<SidebarContent />);
-    expect(await screen.findByRole("link", { name: /join our discord community/i })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: /connect your discord account/i })).toBeTruthy();
   });
 
   it("renders for a COMMUNITY nav session", async () => {
@@ -163,7 +190,7 @@ describe("Sidebar · Join Discord card", () => {
       email: "leader@example.com",
     });
     render(<SidebarContent />);
-    expect(await screen.findByRole("link", { name: /join our discord community/i })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: /connect your discord account/i })).toBeTruthy();
   });
 
   it("does NOT render in the collapsed icon rail (no room for the fixed h-14 promo pill)", () => {
@@ -171,7 +198,7 @@ describe("Sidebar · Join Discord card", () => {
     render(<SidebarContent collapsed onToggleCollapse={vi.fn()} />);
     // Collapsed never mounts JoinDiscordCard at all (Sidebar guards it with
     // `{!collapsed && ...}`), so there's no pending fetch to wait out either.
-    expect(screen.queryByRole("link", { name: /join our discord community/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /connect your discord account/i })).toBeNull();
   });
 });
 
@@ -195,7 +222,7 @@ describe("Sidebar · Join Discord card · server-side dismissal (cross-device)",
     await waitFor(() => {
       expect(window.localStorage.getItem(DISMISS_KEY)).toBe("1");
     });
-    expect(screen.queryByRole("link", { name: /join our discord community/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /connect your discord account/i })).toBeNull();
   });
 
   it("fails OPEN (still shows the card) if the server reconciliation fetch errors", async () => {
@@ -209,7 +236,7 @@ describe("Sidebar · Join Discord card · server-side dismissal (cross-device)",
     stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
     render(<SidebarContent />);
 
-    expect(await screen.findByRole("link", { name: /join our discord community/i })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: /connect your discord account/i })).toBeTruthy();
   });
 });
 
@@ -218,14 +245,14 @@ describe("Sidebar · Join Discord card · dismiss X", () => {
     stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
     render(<SidebarContent />);
 
-    expect(await screen.findByRole("button", { name: /dismiss join discord/i })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /dismiss connect discord/i })).toBeTruthy();
   });
 
   it("clicking the X hides the card, does not navigate to Discord, and PATCHes the permanent flag", async () => {
     stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
     render(<SidebarContent />);
 
-    const dismissBtn = await screen.findByRole("button", { name: /dismiss join discord/i });
+    const dismissBtn = await screen.findByRole("button", { name: /dismiss connect discord/i });
     // fireEvent.click returns the underlying element.dispatchEvent() result,
     // which is `false` for a cancelable event iff preventDefault() was
     // called during dispatch — the direct, propagation-order-independent
@@ -236,8 +263,8 @@ describe("Sidebar · Join Discord card · dismiss X", () => {
     const dispatchResult = fireEvent.click(dismissBtn);
 
     expect(dispatchResult).toBe(false);
-    expect(screen.queryByRole("link", { name: /join our discord community/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /dismiss join discord/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /connect your discord account/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /dismiss connect discord/i })).toBeNull();
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -255,7 +282,7 @@ describe("Sidebar · Join Discord card · dismiss X", () => {
     const user = userEvent.setup();
     render(<SidebarContent />);
 
-    const dismissBtn = await screen.findByRole("button", { name: /dismiss join discord/i });
+    const dismissBtn = await screen.findByRole("button", { name: /dismiss connect discord/i });
     dismissBtn.focus();
     expect(dismissBtn).toHaveFocus();
 
@@ -265,7 +292,7 @@ describe("Sidebar · Join Discord card · dismiss X", () => {
     // proven above to call preventDefault/stopPropagation.
     await user.keyboard("{Enter}");
 
-    expect(screen.queryByRole("link", { name: /join our discord community/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /connect your discord account/i })).toBeNull();
   });
 
   it("persists dismissal to localStorage and stays dismissed across remount", async () => {
@@ -273,7 +300,7 @@ describe("Sidebar · Join Discord card · dismiss X", () => {
     const user = userEvent.setup();
     const { unmount } = render(<SidebarContent />);
 
-    await user.click(await screen.findByRole("button", { name: /dismiss join discord/i }));
+    await user.click(await screen.findByRole("button", { name: /dismiss connect discord/i }));
     expect(window.localStorage.getItem(DISMISS_KEY)).toBe("1");
 
     unmount();
@@ -282,7 +309,7 @@ describe("Sidebar · Join Discord card · dismiss X", () => {
     // synchronous, so the card must never render, not even a flash before
     // a fetch resolves.
     render(<SidebarContent />);
-    expect(screen.queryByRole("link", { name: /join our discord community/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /connect your discord account/i })).toBeNull();
   });
 
   it("survives localStorage throwing (Safari private mode): card still renders and the X still hides it for the session", async () => {
@@ -301,13 +328,13 @@ describe("Sidebar · Join Discord card · dismiss X", () => {
     const user = userEvent.setup();
 
     expect(() => render(<SidebarContent />)).not.toThrow();
-    expect(await screen.findByRole("link", { name: /join our discord community/i })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: /connect your discord account/i })).toBeTruthy();
 
     await expect(
-      user.click(await screen.findByRole("button", { name: /dismiss join discord/i })),
+      user.click(await screen.findByRole("button", { name: /dismiss connect discord/i })),
     ).resolves.not.toThrow();
 
-    expect(screen.queryByRole("link", { name: /join our discord community/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /connect your discord account/i })).toBeNull();
 
     getSpy.mockRestore();
     setSpy.mockRestore();
@@ -315,11 +342,11 @@ describe("Sidebar · Join Discord card · dismiss X", () => {
 });
 
 describe("Sidebar · Join Discord card · dismiss via the CTA itself", () => {
-  it("clicking 'Join Discord' (not the X) also persists the permanent dismissal", async () => {
+  it("clicking 'Connect Discord' (not the X) also persists the permanent dismissal", async () => {
     stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
     render(<SidebarContent />);
 
-    const link = await screen.findByRole("link", { name: /join our discord community/i });
+    const link = await screen.findByRole("link", { name: /connect your discord account/i });
     // jsdom does not implement real navigation for an external target=_blank
     // anchor, so a plain click is safe here and exercises the SAME onClick
     // side-effect handler the X uses, minus preventDefault (the CTA is
@@ -400,6 +427,11 @@ describe("JoinDiscordCard — V2.1 treatment", () => {
     // should read as Discord.
     expect(source).toContain("#5865F2");
     expect(source).toContain("shadow-[inset_2px_0_0_#5865F2]");
+  });
+
+  it("holds no public invite at all (it starts the link flow instead)", () => {
+    expect(source).not.toMatch(/discord\.gg|DISCORD_INVITE_URL|community-config/);
+    expect(source).toContain("DISCORD_LINK_START_PATH");
   });
 
   it("sits on the shared surface + hairline tokens like the other footer cards", () => {

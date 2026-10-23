@@ -26,6 +26,7 @@
  * ────────────────────────────────────────────────────────────────────────────
  */
 import { getPublicUrl } from "@/lib/storage";
+import { EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
 import { resolvePublishHashtags } from "@/lib/posts/final-caption";
 import { REVIEW_DECIDED_VIA_PUBLIC_LINK } from "./constants";
 import type {
@@ -93,8 +94,14 @@ export const PUBLIC_REVIEW_SELECT = {
   // cut or the creator's raw clips?" — see `rawFootageOnly` in ./gate.ts. They
   // are read by `resolveReviewLink` to refuse the request outright, so they can
   // never reach `toPublicReviewView` at all.
-  creativePhase: true,
+  creativePhase: true, editClaimDueAt: true, editDeliveryDueAt: true,
   editedVideoId: true,
+  // Same class, third column: reason 3 of the hold (a paid Ripple-pool edit is
+  // AVAILABLE or CLAIMED) moves NEITHER of the two above, so without this the
+  // gate failed open and a brand could approve the creator's RAW clips while
+  // the paid cut was being made. DECISION-ONLY, never serialized.
+  plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+  batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
   rejectionReason: true,
   // The reviewer's OWN note, whichever way they decided. Echoed back (gated on
   // PUBLIC_LINK provenance, exactly as `rejectionReason` already is) so a
@@ -104,7 +111,12 @@ export const PUBLIC_REVIEW_SELECT = {
   reviewLinkExpiresAt: true,
   reviewLinkRevokedAt: true,
   autoFeedbackOverride: true,
-  // Display name ONLY, plus the owner's account-wide link kill switch (read by
+  // DECISION-ONLY (never serialized as itself). Derives `approveSpendsCredits`
+  // so the anonymous Approve button can say it spends the creator's credits.
+  // A rate or balance would be money on a public endpoint; this is a boolean
+  // consequence of the button, same class as `availableActions`.
+  premiumRail: true,
+  // Display name ONLY, plus the owner's account-wide link kill switch (read by)
   // the gate on every request, never serialized). `email` is deliberately
   // absent: the brief allows a display name and nothing further of the
   // creator's PII.
@@ -156,6 +168,8 @@ export interface PublicReviewRow {
   referenceVideoSnapshot: unknown;
   videoId: string | null;
   creativePhase: string | null;
+  editClaimDueAt?: Date | null;
+  editDeliveryDueAt?: Date | null;
   editedVideoId: string | null;
   rejectionReason: string | null;
   reviewFeedback: string | null;
@@ -163,6 +177,11 @@ export interface PublicReviewRow {
   reviewLinkExpiresAt: Date | null;
   reviewLinkRevokedAt: Date | null;
   autoFeedbackOverride: boolean | null;
+  /**
+   * Optional so a partial fixture (the public-route test's `okRow`) still
+   * typechecks. Absent / null ⇒ the post is not on the partner rail.
+   */
+  premiumRail?: boolean | null;
   user: { name: string | null; reviewLinksDisabled: boolean } | null;
   campaign: {
     name: string;
@@ -424,6 +443,10 @@ export function availableActionsFor(
  *                      this surface.
  *  - `expiresAt`       The link's own expiry, so the page can warn before it
  *                      dies. Reveals nothing about the post.
+ *  - `approveSpendsCredits` Whether Approve will debit the creator. A boolean
+ *                      consequence of the button (same class as
+ *                      `availableActions`), never an amount, plan, or balance.
+ *                      Derived from `premiumRail`, which is never serialized.
  */
 /**
  * The live overlay for the reference video, loaded separately because the
@@ -452,8 +475,9 @@ function publicHashtags(row: PublicReviewRow): readonly string[] {
   return raw
     .split(/\s+/)
     .map((t) => t.trim())
-    .filter((t) => t.length > 0 && t !== "#")
-    .map((t) => (t.startsWith("#") ? t : `#${t}`));
+    .filter((t) => t.length > 0 && t !== "#" && t !== "@")
+    // An @mention is an account, not a hashtag: keep it as typed.
+    .map((t) => (t.startsWith("#") || t.startsWith("@") ? t : `#${t}`));
 }
 
 /** Platform ENUMS, deduped, order preserved. Never the accounts behind them. */
@@ -580,5 +604,8 @@ export function toPublicReviewView(
         ? (row.scheduledAt?.toISOString() ?? null)
         : null,
     reference: publicReference(row, referenceStats),
+    // ⛔ Always false since boosted posting ended (owner 2026-10-21): no
+    // approval charges credits any more. See PublicReviewView#approveSpendsCredits.
+    approveSpendsCredits: false,
   };
 }

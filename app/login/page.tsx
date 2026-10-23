@@ -1,5 +1,6 @@
 "use client";
 
+import { isCreatorLoginCandidate, loginContinuationHref } from "@/lib/auth/login-continuation-href";
 import { useState } from "react";
 import { signIn, signOut } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -45,10 +46,9 @@ export default function LoginPage() {
   // is honored; absolute, protocol-relative, backslash, encoded-control-char,
   // and userinfo "@" payloads fall back to /dashboard. rawCallback is kept raw
   // for the coach-landing default-vs-deeplink check below.
-  // Default landing = Auto Poster (the creator home). Google OAuth can't
-  // know the role pre-auth; non-creator sessions get bounced to their own
-  // workspace by the role guards, same as the old /dashboard default did.
-  const callbackUrl = safeInternalPath(rawCallback, "/posts/create");
+  // Google learns the role after authentication. The continuation checks the
+  // server offer before the callback, then preserves the account home.
+  const callbackUrl = loginContinuationHref(rawCallback);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -93,6 +93,11 @@ export default function LoginPage() {
     const sessionRes = await fetch("/api/auth/session");
     const session = await sessionRes.json();
     const role = session?.user?.role;
+    if (!sessionRes.ok || !["CREATOR", "BRAND", "VA"].includes(role)) {
+      setError("We couldn't check your account. Please try again.");
+      setIsLoading(false);
+      return;
+    }
 
     if (role === "BRAND") {
       // The creator login never leaves a BRAND session active.
@@ -133,7 +138,8 @@ export default function LoginPage() {
     // fast double-tap can't fire a SECOND login before navigation completes
     // (Codex). The component unmounts on navigation, so the spinner never sticks.
     const sessionUser = session?.user as AccountHomeUser | undefined;
-    router.push(resolveLoginRedirect(sessionUser, rawCallback));
+    const destination = resolveLoginRedirect(sessionUser, rawCallback);
+    router.push(isCreatorLoginCandidate(sessionUser) ? loginContinuationHref(destination) : destination);
     router.refresh();
   };
 

@@ -27,7 +27,9 @@ import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { trendIngestQueue, type TrendIngestJobData } from "@/lib/queue";
 import { ingestNiche } from "@/lib/inspiration/ingest";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
+import { withCronLock } from "@/lib/cron-lock";
+import { keepRegistered } from "./repeatable-registration";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -359,6 +361,7 @@ const trendIngestWorker = new Worker<TrendIngestJobData>(
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 2,
     stalledInterval: 5 * 60 * 1000,
     maxStalledCount: 2,
@@ -375,12 +378,65 @@ trendIngestWorker.on("failed", (job, err) => {
   console.error(`[trend-ingest] Job ${job?.id} failed:`, err.message);
 });
 
-// Register the repeatable fan-out tick — clear any stale schedulers first.
-(async () => {
-  try {
+// Register the repeatable fan-out tick.
+// ⛔ SINGLE-FLIGHT, AND REMOVE ONLY WHAT IS STALE.
+//
+// This was remove-ALL-then-add, unlocked, at module load. Two replicas booting
+// 200 ms apart both ran it; if the second died between the remove and the add
+// (a rolling deploy, an OOM, a SIGKILL) the queue was left with ZERO
+// repeatables, enrichment silently stopped until the next boot, and NOTHING
+// alerted — the heartbeats for these lanes are written by the enrich crons
+// themselves, so the gap erases its own signal.
+//
+// The rule worker/index.ts's `drive-watch-register` already states and follows:
+// registration is single-flight across replicas (a cron lock), it removes only
+// repeatables of THIS job name whose interval no longer matches, and it does
+// not re-add when a correct one already exists — so a healthy schedule is never
+// flapped and a lock we lose costs nothing.
+// ⛳ EXPORTED, NOT `void`ed (2026-09-06) — and the reason is a flaky push gate,
+// not style. This promise settles AFTER a test that imports this module has
+// finished, and its console.log then fires into a closing worker:
+//
+//   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+//   "onUserConsoleLog" was pending
+//
+// — the "#745 class" CLAUDE.md describes: ZERO failed tests and exit 1. The
+// post-merge canary classifies that as `teardown` and does not page, but
+// `~/.claude/bin/test-gate` decides on the child's real exit code (by design,
+// and correctly — its whole premise is that proof cannot come from parsed
+// text), so a push gets REFUSED for a run in which nothing failed. Measured:
+// `Tests 42848 passed | 0 failed` -> `test-gate: RED (exit 1)`.
+//
+// Exporting the handle changes NOTHING about production: the registration
+// still starts at module load, on the same tick, with the same lock and the
+// same catch. It only gives a test something to await, which is the difference
+// between a log landing before teardown and during it.
+//
+// ⛳ THE STANDING GAP IS CLOSED (2026-09-06, QA A8): `keepRegistered` re-runs
+// this registration every 15 minutes for the life of the process. It used to
+// run ONCE at module load with nothing to retry it, and `withCronLock` fails
+// CLOSED on a Redis error (lib/cron-lock.ts:329-339 warns and returns
+// `{ ran: false }` WITHOUT throwing, so the old `.catch` never fired either) —
+// so a Redis blip during boot left this queue with zero repeatables until the
+// next deploy, silently. The body below is single-flight, remove-only-stale
+// and a no-op when a correct repeatable exists, so re-running it is free.
+// Four sibling modules take the same helper.
+export const trendIngestRepeatableRegistration = keepRegistered("trend-ingest", () => withCronLock(
+  "trend-ingest-repeatable-register",
+  5 * 60 * 1000,
+  async () => {
     const repeatables = await trendIngestQueue.getRepeatableJobs();
-    for (const r of repeatables) {
-      await trendIngestQueue.removeRepeatableByKey(r.key);
+    const mine = repeatables.filter((r) => r.name === "fanout");
+    for (const r of mine) {
+      if (Number(r.every) !== INGEST_INTERVAL_MS) {
+        await trendIngestQueue.removeRepeatableByKey(r.key);
+      }
+    }
+    if (mine.some((r) => Number(r.every) === INGEST_INTERVAL_MS)) {
+      console.log(
+        "[trend-ingest] Repeatable fan-out already registered — leaving in place",
+      );
+      return;
     }
     await trendIngestQueue.add(
       "fanout",
@@ -392,10 +448,8 @@ trendIngestWorker.on("failed", (job, err) => {
         INGEST_INTERVAL_MS / 60_000,
       )} min)`,
     );
-  } catch (err) {
-    console.error("[trend-ingest] Failed to register repeatable job:", err);
-  }
-})();
+  },
+));
 
 console.log("[trend-ingest] Ready — listening for trend-ingest jobs");
 

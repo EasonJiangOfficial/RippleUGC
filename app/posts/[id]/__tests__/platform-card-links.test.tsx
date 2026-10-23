@@ -171,6 +171,17 @@ beforeEach(() => {
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 describe("post detail page — platform card click-through", () => {
+  it.each(["verified", "missing", "cancelled"])("Swello %s receipt never uses the native-ID fallback", async mode => {
+    const payload = { ...POST_PAYLOAD, publishTransport: "SWELLO", targets: [{ ...POST_PAYLOAD.targets[0], status: mode === "cancelled" ? "CANCELLED" : "PUBLISHED", platformPostId: "instagram_provider_id", providerStatus: mode === "verified" ? "posted" : null, providerPermalink: mode === "verified" ? "https://www.instagram.com/reel/verified/" : null, remoteScheduledFor: "2026-06-09T11:17:00.000Z" }] };
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => payload })) as unknown as typeof fetch;
+    render(<PostDetailPage />);
+    await screen.findByText("@iggy");
+    const link = screen.queryByRole("link", { name: /@iggy/ });
+    if (mode === "verified") {
+      expect(link).toHaveAttribute("href", "https://www.instagram.com/reel/verified/");
+      expect(screen.getByLabelText(/INSTAGRAM.*@iggy.*posted/)).toBeInTheDocument();
+    } else expect(link).toBeNull();
+  });
   it("links each PUBLISHED target to its live post via the shared URL builder", async () => {
     render(<PostDetailPage />);
 

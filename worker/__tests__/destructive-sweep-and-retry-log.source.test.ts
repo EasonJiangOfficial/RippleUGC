@@ -95,20 +95,24 @@ describe("F17 — the drive-import cleanup confirms the rollback before compensa
   });
 
   it("performs the video delete ONLY under a negative, non-throwing witness", () => {
-    // Ordering INSIDE the catch block (the file's earlier no-publishable-targets
-    // branch has its own, unrelated prisma.video.delete — don't match that one).
+    // Ordering INSIDE the catch block; other callers use the same helper but
+    // do not establish this unknown-commit witness boundary.
     const iWitness = catchBlock().indexOf("where: { videoId: video.id }");
     const iUnverified = catchBlock().indexOf(
       "const unverified = committed === undefined;",
     );
     const iDelete = catchBlock().indexOf(
-      "prisma.video.delete({ where: { id: video.id } })",
+      "await cleanupUncommittedDriveVideo(",
     );
     expect(iWitness).toBeGreaterThan(-1);
     expect(iUnverified).toBeGreaterThan(iWitness);
     expect(iDelete).toBeGreaterThan(iUnverified);
-    // …and the delete has to sit inside the `if (!unverified)` guard.
-    expect(catchBlock()).toMatch(/if \(!unverified\) \{[\s\S]*prisma\.video\.delete/);
+    // Exactly one cleanup call, inside the negative-witness guard, scoped to
+    // this upload. The helper separately locks/rechecks references before delete.
+    expect(catchBlock().match(/await cleanupUncommittedDriveVideo\(/g)).toHaveLength(1);
+    expect(catchBlock()).toMatch(/if \(!unverified\) \{\s*await cleanupUncommittedDriveVideo\(\s*\{ id: video\.id, userId: folder\.userId, storagePath \},\s*deleteStorageObject,\s*\);\s*\}/);
+    expect(catchBlock()).not.toContain("prisma.video.delete(");
+    expect(catchBlock()).not.toContain("await deleteStorageObject(");
   });
 
   it("adopts a committed post instead of deleting it", () => {

@@ -1,7 +1,11 @@
 /**
- * "REQUIRE APPROVAL BEFORE PUBLISHING" DEFAULTS **ON**, OPT-OUT.
+ * "REQUIRE APPROVAL BEFORE PUBLISHING" DEFAULTS **OFF**, OPT-IN.
  *
- * Owner, repeatedly: *"how many times do I have to tell you this? This should
+ * ⚠️ SPEC CHANGE, owner 2026-10-22: *"make require approval off by defualt
+ * instead of on"*. This supersedes the earlier directive quoted below; the
+ * default flipped from `true` to `false`, everything else here is unchanged.
+ *
+ * Earlier (superseded) owner directive: *"how many times do I have to tell you this? This should
  * be enabled by default on the Post Planner Slide-out. It should be enabled by
  * default and should be opt-out"*.
  *
@@ -14,7 +18,7 @@
  * A column `@default(true)`, a backfill, or a read path that treats NULL as
  * `true` would arm approval on 6,144 live posts at once and stop them
  * publishing. THE DEFAULT LIVES AT THE POINT OF CREATION — every path that
- * MINTS a row writes `true` explicitly, and NULL keeps meaning "never set" and
+ * MINTS a row writes `NEW_POST_REQUIRE_APPROVAL` explicitly, and NULL keeps meaning "never set" and
  * keeps behaving exactly as it does today.
  *
  * This file holds both halves: the new-row default, and the NULL invariant that
@@ -25,12 +29,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { readFileSync } from "node:fs";
+import { walkFiles } from "@/__tests__/helpers/walk-files";
 import { join } from "node:path";
 
 const store = vi.hoisted(() => ({ posts: [] as Array<Record<string, unknown>>, seq: 0 }));
 
 const txStub = vi.hoisted(() => ({
   scheduledPost: {
+    findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+      store.posts.find(post => post.id === where.id) ?? null,
+    ),
     create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
       const id = `id-${++store.seq}`;
       const rec = { id, ...data, targets: [], campaign: null, user: { name: "C", email: "c@x.com" } };
@@ -84,8 +92,16 @@ const campaignFindFirst = vi.hoisted(() =>
   }),
 );
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  // The route commits the row, its debit and its batch claim in ONE
+  // transaction, so the stub has to hand a client to the callback. Pass-through
+  // (the same client), which is all this file needs: nothing here throws, so
+  // there is no rollback to model — the rollback itself is pinned in
+  // __tests__/api/posts-route-batch-idempotency.test.ts.
+  const prismaStub: Record<string, unknown> = {
+    $queryRaw: vi.fn(async () => []),
+    // These native Instagram fixtures have no persisted Swello consent.
+    postTarget: { findFirst: vi.fn(async () => null) },
     user: { findUnique: vi.fn(async () => ({ id: "creator-1", plan: "FREE" })) },
     video: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; userId: string } }) =>
@@ -95,6 +111,11 @@ vi.mock("@/lib/prisma", () => ({
       ),
     },
     connectedAccount: {
+      // The accounts gate (lib/posts/require-linked-account-campaign.ts) runs
+      // before every other create precondition and counts the caller's linked
+      // accounts. One linked account, so the gate passes and this file keeps
+      // testing the approval default rather than the gate.
+      count: vi.fn(async () => 1),
       findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
         where.id.in.includes("acc-1")
           ? [{ id: "acc-1", userId: "creator-1", platform: "INSTAGRAM", disconnectedAt: null }]
@@ -103,8 +124,11 @@ vi.mock("@/lib/prisma", () => ({
     },
     campaign: { findFirst: campaignFindFirst },
     scheduledPost: txStub.scheduledPost,
-  },
-}));
+  };
+  prismaStub.$transaction = async (fn: (tx: unknown) => unknown) =>
+    fn(prismaStub);
+  return { prisma: prismaStub };
+});
 
 import { POST } from "@/app/api/posts/route";
 import { postNeedsApproval } from "@/lib/approval/gate";
@@ -143,28 +167,28 @@ beforeEach(() => {
 
 // ─── The default, at the point of creation ──────────────────────────────────
 
-describe("POST /api/posts — a new post requires approval by default", () => {
-  it("writes creatorRequireApproval: true when the client sends nothing", async () => {
+describe("POST /api/posts — a new post does NOT require approval by default", () => {
+  it("writes creatorRequireApproval: false when the client sends nothing", async () => {
     const res = await POST(req({}));
     expect(res.status).toBe(201);
     const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
-    expect(data.creatorRequireApproval).toBe(true);
+    expect(data.creatorRequireApproval).toBe(false);
   });
 
-  it("holds that post at PENDING_APPROVAL instead of SCHEDULED", async () => {
+  it("schedules that post (SCHEDULED, not PENDING_APPROVAL)", async () => {
     // The operational consequence, asserted rather than assumed: with the
-    // default on, a new post does NOT go out unattended.
+    // default off, a new post goes out on schedule unless the creator opts in.
     await POST(req({}));
     const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
-    expect(data.status).toBe("PENDING_APPROVAL");
+    expect(data.status).toBe("SCHEDULED");
   });
 
-  it("IS OPT-OUT — an explicit false is honoured and the post stays SCHEDULED", async () => {
-    const res = await POST(req({ creatorRequireApproval: false }));
+  it("IS OPT-IN — an explicit true is honoured and the post is held at PENDING_APPROVAL", async () => {
+    const res = await POST(req({ creatorRequireApproval: true }));
     expect(res.status).toBe(201);
     const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
-    expect(data.creatorRequireApproval).toBe(false);
-    expect(data.status).toBe("SCHEDULED");
+    expect(data.creatorRequireApproval).toBe(true);
+    expect(data.status).toBe("PENDING_APPROVAL");
   });
 
   it("never writes NULL for a new row", async () => {
@@ -199,14 +223,21 @@ describe("existing NULL rows keep behaving exactly as they do today", () => {
 
   it("no migration backfills the column", () => {
     // A backfill is the other way the 6,144 could be armed.
-    const { execSync } = require("node:child_process") as typeof import("node:child_process");
-    const hits = execSync(
-      "grep -rl creatorRequireApproval prisma/migrations || true",
-      { cwd: process.cwd(), encoding: "utf8" },
-    ).trim();
-    const files = hits ? hits.split("\n") : [];
+    const files = walkFiles("prisma/migrations").filter(file => readFileSync(file, "utf8").includes("creatorRequireApproval"));
     for (const f of files) {
-      const sql = readFileSync(join(process.cwd(), f), "utf8");
+      const raw = readFileSync(join(process.cwd(), f), "utf8");
+      // ⚠️ STATEMENTS ONLY — `--` COMMENT LINES ARE STRIPPED FIRST.
+      // The column is now cited by NAME in the prose of four LATER migrations,
+      // as the worked example of why a nullable column takes no default. Two of
+      // them say the word "default" within 80 characters of the citation
+      // ("a boolean-with-default only encodes two", "re-defaulted"), so
+      // matching the raw file flagged a migration that alters a DIFFERENT
+      // table and touches nothing. Stripping the comments narrows this to
+      // executable SQL, which is the only thing that can arm the 6,144 rows.
+      const sql = raw
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith("--"))
+        .join("\n");
       expect(sql).not.toMatch(/UPDATE[\s\S]*creatorRequireApproval/i);
       expect(sql).not.toMatch(/creatorRequireApproval[\s\S]{0,80}(SET )?DEFAULT/i);
     }
@@ -218,8 +249,8 @@ describe("existing NULL rows keep behaving exactly as they do today", () => {
 describe("the default applies on EVERY creation path, not one of five", () => {
   const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 
-  it("the constant is the single authority and is true", () => {
-    expect(NEW_POST_REQUIRE_APPROVAL).toBe(true);
+  it("the constant is the single authority and is false", () => {
+    expect(NEW_POST_REQUIRE_APPROVAL).toBe(false);
   });
 
   it.each([
@@ -232,6 +263,6 @@ describe("the default applies on EVERY creation path, not one of five", () => {
     expect(src).toContain('from "@/lib/posts/new-post-defaults"');
     expect(src).toMatch(/creatorRequireApproval[:,][\s\S]{0,60}NEW_POST_REQUIRE_APPROVAL|NEW_POST_REQUIRE_APPROVAL[\s\S]{0,40}creatorRequireApproval|z\.boolean\(\)\.default\(NEW_POST_REQUIRE_APPROVAL\)/);
     // Nobody restates the literal — that is how the paths drift apart.
-    expect(src).not.toMatch(/creatorRequireApproval: true,/);
+    expect(src).not.toMatch(/creatorRequireApproval: (true|false),/);
   });
 });

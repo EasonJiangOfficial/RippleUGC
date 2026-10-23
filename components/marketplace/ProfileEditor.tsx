@@ -329,7 +329,14 @@ export function ProfileEditor() {
             Edit how brands see you.
           </p>
         </div>
-        {shareUrl && (
+        {/* ⚠️ `!hidden` IS LOAD-BEARING. `/portfolio/<slug>` 404s for a hidden
+            creator — `resolveCreatorBySlug` filters `marketplaceHidden: false`
+            with NO session, so there is no owner bypass and the page 404s for
+            the creator themselves too. Rendering this button while hidden
+            offered the one person who WILL click it a link to their own 404,
+            and contradicted the warning three cards down that says "nothing
+            links to it". */}
+        {shareUrl && !hidden && (
           <a
             href={shareUrl}
             target="_blank"
@@ -350,7 +357,6 @@ export function ProfileEditor() {
           <SettingsCardHeader
             icon={User}
             title="Basics"
-            description="Name, headline, bio, and public contact."
           />
           <div className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -364,7 +370,6 @@ export function ProfileEditor() {
               </Field>
               <Field
                 label="Headline"
-                hint="One line shown on your card and portfolio hero."
               >
                 <Input
                   value={headline}
@@ -387,7 +392,6 @@ export function ProfileEditor() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field
                 label="Public contact email"
-                hint="Add a public contact email to show Connect with me. Not your login email."
               >
                 <Input
                   type="email"
@@ -398,7 +402,7 @@ export function ProfileEditor() {
                 />
               </Field>
               {data.hasPortfolio ? (
-                <Field label="Search tags" hint="Comma-separated. Helps brands find you.">
+                <Field label="Search tags">
                   <Input
                     value={tags}
                     onChange={(e) => setTags(e.target.value)}
@@ -416,7 +420,6 @@ export function ProfileEditor() {
           <SettingsCardHeader
             icon={Tag}
             title="Niches"
-            description="Add the niches you work in. These show on your public portfolio."
           />
           {niches.length > 0 && (
             <ul className="mb-4 flex flex-wrap gap-2">
@@ -473,12 +476,13 @@ export function ProfileEditor() {
           )}
         </Card>
 
-        {data.slug && shareUrl && (
+        {/* Hidden ⇒ no share card either: handing a brand this URL sends them
+            to a 404. Same reason as the header button above. */}
+        {data.slug && shareUrl && !hidden && (
           <Card className="p-4">
             <SettingsCardHeader
               icon={Link2}
               title="Share link"
-              description="Copy this link to share your portfolio with brands."
             />
             <div className="flex items-center gap-3">
               <a
@@ -501,7 +505,6 @@ export function ProfileEditor() {
             <SettingsCardHeader
               icon={BarChart3}
               title="Live preview"
-              description="Your stats and work are pulled live from your connected accounts. This is what brands see."
             />
             <div className="flex flex-wrap gap-6">
               {display.stats.totalViews && (
@@ -562,7 +565,6 @@ export function ProfileEditor() {
             icon={Building2}
             meaning="brand"
             title="UGC Deal(s)"
-            description="Deals you join or create show here automatically. Uncheck to hide one from your public portfolio. Open UGC Deal(s) start unchecked until you pick them."
           />
           {pickerRows.length === 0 && openCatalog === null ? (
             <p className="text-sm text-themed-muted">Loading open UGC Deal(s)…</p>
@@ -658,23 +660,37 @@ export function ProfileEditor() {
         </Card>
 
         <Card className="p-4">
+          {/* ⚠️ THERE IS NO PUBLIC CREATOR MARKETPLACE TO BE LISTED IN.
+              `app/marketplace/page.tsx` has called `notFound()` since the owner
+              took the directory down on 2026-07-17, and the API 404s with it.
+              This copy went on promising discovery for another five weeks.
+              What `User.marketplaceHidden` STILL genuinely controls is the
+              creator's own `/portfolio/<slug>` page (lib/marketplace/public-about.ts
+              filters on it) and whether a brand or community roster shows a link
+              to it — so that, and only that, is what this card describes.
+ */}
           <SettingsCardHeader
             icon={EyeOff}
             title="Visibility"
-            description="Your portfolio is shown in the public creator marketplace by default, so brands can discover you. Turn this on to hide yourself."
           />
+          {/* ⛔ THE DESCRIPTION DOES NOT SAY "for anyone but you". There is no
+              owner bypass anywhere in this path: `getPublicCreatorProfile` →
+              `resolveCreatorBySlug` filters `marketplaceHidden: false` with no
+              session at all, and app/portfolio/[slug]/page.tsx `notFound()`s on
+              a null profile — so a hidden creator 404s on their OWN page. The
+              warning below already said "isn't visible to anyone"; this line
+              was the half that disagreed. */}
           <Toggle
             checked={hidden}
             onChange={setHidden}
-            label="Hide me from the marketplace"
-            description="When on, you won't appear in the directory and your public portfolio page won't be visible."
+            label="Hide my public portfolio"
           />
           {hidden && (
             <div className="mt-4 rounded-xl border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] p-4">
               <p className="text-sm text-themed">
                 You&apos;re hidden. Your public portfolio
                 {data.slug ? ` (${sharePath(data.slug)})` : ""} isn&apos;t visible
-                and you won&apos;t show up in the directory.
+                to anyone, and nothing links to it.
               </p>
             </div>
           )}
@@ -684,7 +700,6 @@ export function ProfileEditor() {
           <SettingsCardHeader
             icon={SlidersHorizontal}
             title="What brands see"
-            description="Turn stats and charts on or off. Defaults are all on."
           />
           <div className="space-y-4">
             <div>

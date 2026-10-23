@@ -17,6 +17,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trophy } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
+import { PageHeader } from "@/components/ui/PageHeader";
 import type { CommunityLeaderboardEntry } from "@/lib/community/types";
 import { CreatorLeaderboard } from "@/components/leaderboard/CreatorLeaderboard";
 import { CommunityLeaderboard } from "../CommunityLeaderboard";

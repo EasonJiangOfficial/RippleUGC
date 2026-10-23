@@ -69,8 +69,24 @@ describe("Brand onboarding tour · the invite demo mirrors the shipped surface",
 
   it("the demo shows the sent-invites list the retired brand card lacked", () => {
     const tour = flatSource(TOUR);
-    // The section heading the real card renders above the list.
-    expect(tour).toContain('<h2 className="text-base font-semibold text-themed">Invites</h2>');
+    // The section heading the real card renders above the list. DERIVED, not
+    // restated: this used to pin the literal
+    // `<h2 className="text-base font-semibold text-themed">Invites</h2>`, which
+    // the V2.1 restyle invalidated the moment the real card moved to
+    // `text-heading-3` — a guard that only ever asserted a frozen class string
+    // cannot survive its own subject being restyled, and would have had to be
+    // deleted. REPLACED instead: the demo must still HEAD the list "Invites",
+    // and its shared header component must carry the SAME title treatment the
+    // real card gives that <h2>, whatever that treatment currently is.
+    const headingClass = flatSource(REAL_CARD).match(
+      /<h2 className="([^"]*)">Invites<\/h2>/,
+    )?.[1];
+    expect(
+      headingClass,
+      "the real card still heads its list with <h2>Invites</h2>",
+    ).toBeTruthy();
+    expect(tour).toContain('title="Invites"');
+    expect(tour).toContain(headingClass!);
     // Status labels come from the real badge helper, not from a copy here, so
     // renaming a status in the component fails this.
     const pending = inviteStatusBadge({

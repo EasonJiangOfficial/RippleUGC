@@ -1,3 +1,4 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 /**
  * The anonymous decisions: APPROVE and DENY — each with OPTIONAL feedback.
  *
@@ -76,7 +77,13 @@ export type ReviewActionResult =
       readonly ok: false;
       readonly status: number;
       readonly error: string;
+      /** A boosted refusal code (BOOSTED_APPROVAL_TOO_LATE, BOOSTED_MIN_LEAD_TIME). */
+      readonly code?: string;
     };
+
+/** A held Boosted post already scheduled with Swello is decidable here too
+ * (spec §2.2): approval is only the posting gate. */
+const HELD_AT_SWELLO_TRANSPORTS = ["SWELLO", "SWELLO_PENDING"];
 
 /** Post statuses that mean "approved" for idempotency purposes. */
 const APPROVED_STATUSES = new Set([
@@ -130,6 +137,7 @@ export async function applyReviewLinkDecision(
     where: { id: postId },
     select: {
       status: true,
+      publishTransport: true,
       rejectionReason: true,
       reviewDecidedVia: true,
       // The CREATOR, for the in-app denial notification below.
@@ -176,6 +184,10 @@ export async function applyReviewLinkDecision(
     }
   }
 
+  if (!isLegacyPublishTransport(current) && !HELD_AT_SWELLO_TRANSPORTS.includes(current.publishTransport ?? "")) {
+    return { ok: false, status: 409, error: "This post cannot be changed through this review link." };
+  }
+
   // ── State-machine guard ─────────────────────────────────────────────────
   // Only a genuinely pending post can be decided. Approving an already-decided,
   // withdrawn, cancelled, failed, or draft post fails cleanly here rather than
@@ -213,6 +225,9 @@ export async function applyReviewLinkDecision(
   const stamp = await prisma.scheduledPost.updateMany({
     where: {
       id: postId,
+      // The transport read above, pinned: a legacy row stays legacy, a held
+      // Boosted row stays with Swello.
+      publishTransport: current.publishTransport,
       status: "PENDING_APPROVAL",
       // Token IDENTITY: this must still be the very link the caller presented.
       // A rotation (which mints a new token) invalidates this decision.
@@ -334,8 +349,9 @@ export async function applyReviewLinkDecision(
       typeof result.error === "string" && result.error.startsWith("Post is already");
     return {
       ok: false,
-      status: conflict ? 409 : 400,
+      status: conflict || result.code === "BOOSTED_APPROVAL_TOO_LATE" ? 409 : 400,
       error: conflict ? "This video is no longer awaiting review." : (result.error ?? "Could not apply your decision."),
+      ...(result.code ? { code: result.code } : {}),
     };
   }
 
@@ -362,8 +378,8 @@ export async function applyReviewLinkDecision(
             // reviewer left something for the creator. Quote it, exactly as the
             // denial arm below already does.
             note
-            ? `Someone with the public review link approved this video and left a note: ${note}. It publishes in 30 minutes — open the post to cancel if this was not expected.`
-            : "Someone with the public review link approved this video. It publishes in 30 minutes — open the post to cancel if this was not expected."
+            ? `Someone with the public review link approved this video and left a note: ${note}. It publishes in 30 minutes. Open the post and use "Undo approval" to stop it — undoing does not refund credits already spent.`
+            : `Someone with the public review link approved this video. It publishes in 30 minutes. Open the post and use "Undo approval" to stop it — undoing does not refund credits already spent.`
           : denialWasReasoned
             ? "Someone with the public review link requested changes on this video."
             : "Someone with the public review link denied this video. No reason was given.",
@@ -386,18 +402,28 @@ export async function applyReviewLinkDecision(
     // POST /api/posts/[id]/review-link/cancel — the creator-scoped cancel that
     // shipped alongside this branch precisely so the instruction is true.
     //
-    // Deduped per post: a genuine re-decision after a cancel is a new event,
-    // but a retry is not. Best-effort — the decision has already happened and
-    // must stand regardless of whether the notification writes.
+    // ⚠️ DEDUPED PER **DECISION**, NOT PER POST — AND THE OLD COMMENT HERE WAS
+    // WRONG (2026-08-15). It read "a genuine re-decision after a cancel is a new
+    // event, but a retry is not" while the key was a bare `${postId}`, which
+    // cannot tell those two apart: both produce the same key, so the SECOND
+    // decision was silently swallowed and the creator was told nothing about an
+    // anonymous link holder scheduling a publish for the second time.
+    //
+    // `stampedAt` is the provenance timestamp this very call wrote in the atomic
+    // stamp above, so it is one value per APPLIED decision. An idempotent replay
+    // never reaches this code (it returns at the replay branch), and a genuine
+    // re-decision after `cancelLinkApproval` writes a new stamp and therefore a
+    // new key. Best-effort — the decision has already happened and must stand
+    // regardless of whether the notification writes.
     createNotification({
       userId: current.userId,
       type: "BRAND_APPROVED",
       title: "Your video was approved via its review link",
       body: note
-        ? `Someone with this post's review link approved it and left a note: ${note}. It publishes in 30 minutes — open the post to cancel if this was not expected.`
-        : "Someone with this post's review link approved it. It publishes in 30 minutes — open the post to cancel if this was not expected.",
+        ? `Someone with this post's review link approved it and left a note: ${note}. It publishes in 30 minutes. Open the post and use "Undo approval" to stop it — undoing does not refund credits already spent.`
+        : `Someone with this post's review link approved it. It publishes in 30 minutes. Open the post and use "Undo approval" to stop it — undoing does not refund credits already spent.`,
       linkUrl: `/posts/${postId}`,
-      dedupeKey: `review-link-approved:${postId}`,
+      dedupeKey: `review-link-approved:${postId}:${stampedAt.getTime()}`,
     }).catch(() => {});
   } else if (decision === "APPROVED" && note && current.userId) {
     // ── BRAND-CAMPAIGN APPROVE **WITH A NOTE** ──────────────────────────────
@@ -414,10 +440,10 @@ export async function applyReviewLinkDecision(
     createNotification({
       userId: current.userId,
       type: "BRAND_APPROVED",
-      title: "Your video was approved — with a note",
+      title: "Your video was approved, with a note",
       body: `A reviewer approved this video and left a note: ${note}`,
       linkUrl: `/posts/${postId}`,
-      dedupeKey: `review-link-approved:${postId}`,
+      dedupeKey: `review-link-approved:${postId}:${stampedAt.getTime()}`,
     }).catch(() => {});
   }
 
@@ -450,10 +476,14 @@ export async function applyReviewLinkDecision(
         ? `A reviewer asked for changes: ${reason!.trim()}`
         : "A reviewer denied this video through the brand review link. No reason was given.",
       linkUrl: `/posts/${postId}`,
-      // One notification per decision, not per retry. The timestamp is the
-      // decision's, so an idempotent replay (which returns before reaching this
-      // code at all) and a genuine re-decision stay distinguishable.
-      dedupeKey: `review-link-denied:${postId}`,
+      // ONE NOTIFICATION PER DECISION, NOT PER POST. The old key was a bare
+      // `${postId}` under a comment claiming "the timestamp is the decision's" —
+      // it was not, no timestamp was in the key, so a legitimate SECOND denial
+      // (reachable because `cancelLinkApproval` exists to undo the first
+      // decision) collided with the first and was dropped. `stampedAt` is the
+      // provenance instant this call wrote; an idempotent replay returns before
+      // reaching this code at all, so retries still collapse to one row.
+      dedupeKey: `review-link-denied:${postId}:${stampedAt.getTime()}`,
     }).catch(() => {});
   }
 

@@ -84,3 +84,20 @@ describe("brand approval card while posting is paused", () => {
     expect(screen.queryByTestId("posting-paused-note")).toBeNull();
   });
 });
+
+// Spec change 2026-10-21: boosted posting ended and approval never spends
+// credits, so the card quotes no price, even for an old boosted post.
+describe("brand approval card price", () => {
+  it("an old boosted Instagram + Snapchat post shows no credit price", () => {
+    render(
+      <PostingPausedProvider paused={false}>
+        <ApprovalCard post={{ ...POST, premiumRail: true, facebookCrosspostUnits: 1, targets: [
+          { id: "t-1", connectedAccount: { id: "acc-1", platform: "INSTAGRAM", username: "@a" } },
+          { id: "t-2", connectedAccount: { id: "acc-2", platform: "SNAPCHAT", username: "@b" } },
+        ] } as ApprovalQueuePost} onApprove={vi.fn()} onReject={vi.fn()} />
+      </PostingPausedProvider>,
+    );
+    expect(screen.queryByText(/Approving spends/)).toBeNull();
+    expect(screen.queryByTestId("approve-spends-credits")).toBeNull();
+  });
+});

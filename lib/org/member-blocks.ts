@@ -523,7 +523,7 @@ export const MEMBER_BLOCKS: readonly MemberBlock[] = [
     key: "course",
     label: "Course",
     description:
-      "The Course tab and its lessons. Off: the tab is gone and every member course route stops answering — your own course editor is unaffected.",
+      "The Course tab and its lessons. Off: the tab is gone and every member course route stops answering; your own course editor is unaffected.",
     kind: "master",
     coveredByAnalyticsMaster: false,
     placement: "navbar",
@@ -574,6 +574,11 @@ export const MEMBER_BLOCK_KEYS: ReadonlySet<MemberBlockKey> = new Set(
  */
 export const ANALYTICS_MASTER_BLOCK_KEYS: ReadonlySet<MemberBlockKey> = new Set(
   MEMBER_BLOCKS.filter((b) => b.coveredByAnalyticsMaster).map((b) => b.key),
+);
+
+/** Blocks a member can actually see. Leader-only cards stay off this list. */
+export const MEMBER_SURFACE_BLOCKS: readonly MemberBlock[] = MEMBER_BLOCKS.filter(
+  (block) => !block.surfaces || block.surfaces.includes("member"),
 );
 
 /** Top-level toggles on the Creators tab (children nest under their parent). */

@@ -370,7 +370,7 @@ async function reconcileFinalization(
 }
 
 export async function POST(_req: NextRequest, { params }: Params) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:invoices");
   if (auth.error) return auth.error;
   const { id } = await params;
 

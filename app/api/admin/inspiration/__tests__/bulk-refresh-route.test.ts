@@ -62,7 +62,7 @@ describe("POST /api/admin/inspiration — Bulk Refresh creator selection", () =>
 
     expect(prismaMock.publicCreator.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { platform: { not: "YOUTUBE" } },
+        where: { platform: { not: "FACEBOOK" } },
         orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
       }),
     );

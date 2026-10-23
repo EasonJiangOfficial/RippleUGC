@@ -64,7 +64,7 @@ function validBrief(over: Record<string, unknown> = {}) {
     niches: ["beauty"],
     handles: [{ platform: "INSTAGRAM", handle: "jane" }],
     profilePic: {
-      storagePath: "portfolio-assets/new.jpg",
+      storagePath: "portfolio-assets/newzzzzzzzzzzzzzzzzzzzzz.jpg",
       mimeType: "image/jpeg",
       sizeBytes: 1000,
     },
@@ -88,7 +88,7 @@ function existingPortfolio(over: Record<string, unknown> = {}) {
     formData: { displayName: "Jane (old)" },
     regenerationCount: 0,
     regenLimit: 5,
-    assets: [{ storagePath: "portfolio-assets/old.jpg" }],
+    assets: [{ storagePath: "portfolio-assets/oldzzzzzzzzzzzzzzzzzzzzz.jpg" }],
     ...over,
   };
 }
@@ -220,7 +220,7 @@ describe("PUT brief — save + regenerate", () => {
     expect(updateArgs.data.assets.create).toEqual([
       expect.objectContaining({
         kind: "PROFILE_PIC",
-        storagePath: "portfolio-assets/new.jpg",
+        storagePath: "portfolio-assets/newzzzzzzzzzzzzzzzzzzzzz.jpg",
       }),
     ]);
 
@@ -237,10 +237,10 @@ describe("PUT brief — save + regenerate", () => {
 
     // The removed old asset's S3 object is deleted; the new one is NOT.
     expect(mocks.deleteStorageObject).toHaveBeenCalledWith(
-      "portfolio-assets/old.jpg",
+      "portfolio-assets/oldzzzzzzzzzzzzzzzzzzzzz.jpg",
     );
     expect(mocks.deleteStorageObject).not.toHaveBeenCalledWith(
-      "portfolio-assets/new.jpg",
+      "portfolio-assets/newzzzzzzzzzzzzzzzzzzzzz.jpg",
     );
   });
 

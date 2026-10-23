@@ -11,12 +11,24 @@
  * publish worker.
  *
  * Atomic claim (hardening fix): before any provider call `drainOutbox`
- * flips a row PENDING → SENDING with an optimistic `updateMany` keyed on the
- * row id + status. Only the single drainer whose claim returns count===1
- * proceeds, so two overlapping or stalled-redelivered drains can never both
- * send the same row. A row stuck in SENDING (a drainer crashed mid-send) is
- * re-claimed once it is older than `SENDING_STALE_MS`. (`status` is free-text
- * in the schema, so SENDING needs no migration.)
+ * flips a row PENDING → `SENDING:<claimedAtMs>:<nonce>` with an optimistic
+ * `updateMany` keyed on the row id + THE EXACT STATUS IT READ. Only the single
+ * drainer whose claim returns count===1 proceeds, so two overlapping or
+ * stalled-redelivered drains can never both send the same row. A row stuck in
+ * SENDING (a drainer crashed mid-send) is re-claimed once ITS CLAIM is older
+ * than `SENDING_STALE_MS`. (`status` is free-text in the schema, so this needs
+ * no migration.)
+ *
+ * ⚠️ THE STALENESS TEST KEYS ON THE CLAIM, NEVER ON `createdAt`, AND THAT IS A
+ * MONEY BUG WHEN IT DOES NOT. `createdAt` is when the mail was ENQUEUED, so on
+ * any backlog older than ten minutes — a replica without RESEND_API_KEY skips
+ * the drain entirely and one forms in exactly that shape — the "this is a crash
+ * orphan" predicate is satisfied the instant a live drainer claims the row, and
+ * the claim does not move `createdAt`. Two drainers both got count===1 and both
+ * called the provider. Resend's Idempotency-Key hid it; the SES fallback has no
+ * idempotency at all, so the documented degraded mode (Resend systemically
+ * down) really did deliver a second "you were paid" e-mail. The claim now
+ * carries its own timestamp, which the claim itself moves.
  *
  * Fallback policy (THE post-mortem #12 codex revision):
  *   - Resend returns `sent` → mark SENT, store providerMessageId
@@ -41,6 +53,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { warmupReminderAccounts, warmupReminderSelect } from "@/lib/posts/warmup-reminder-eligibility";
 import { computeFingerprint, recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
@@ -75,8 +88,14 @@ export interface EnqueueEmailInput {
    * recipient (`to`) — e.g. a brand's action emailing a creator is owned by
    * the brand. Optional: omitting it means the drain meters the eventual
    * send as system:email-unattributed rather than guessing from `to`.
+   *
+   * Accepts an explicit `null` as well as being omitted, and they mean the same
+   * thing: unattributed. A producer that has a nullable owner in hand (an
+   * EditRequest detached from a deleted creator, say) can pass it straight
+   * through instead of laundering it into `undefined` at the call site. The
+   * write below already normalises both to NULL.
    */
-  costOwnerUserId?: string;
+  costOwnerUserId?: string | null;
 }
 
 export interface EnqueueEmailResult {
@@ -177,12 +196,40 @@ const MAX_RETRYABLE_ATTEMPTS = 6;
 const STATUS_SENDING = "SENDING";
 
 /**
- * A row stuck in SENDING longer than this is a crash orphan (the drainer died
+ * One claim's transient status: `SENDING:<claimedAtMs>:<nonce>`.
+ *
+ * The nonce is what makes the CAS below exclusive — two drainers that read the
+ * SAME stale value both `updateMany` on it, but they write DIFFERENT values, so
+ * exactly one gets count===1. The timestamp is what makes the crash-orphan
+ * window honest: it moves with the claim, which `createdAt` never did.
+ */
+function newSendingClaim(now: number): string {
+  return `${STATUS_SENDING}:${now}:${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * When the drainer holding this row claimed it, or `null` for a status that
+ * carries no claim time — a legacy bare `SENDING` written before this format
+ * (treated as re-claimable; the `createdAt` pre-filter already proved it aged).
+ */
+function claimedAtOf(status: string): number | null {
+  if (!status.startsWith(`${STATUS_SENDING}:`)) return null;
+  const ms = Number.parseInt(status.split(":")[1] ?? "", 10);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * A row whose CLAIM is older than this is a crash orphan (the drainer died
  * mid-send) and is safe to re-claim. A healthy drain advances SENDING → a
  * terminal/PENDING state within milliseconds-to-seconds (the per-row loop is
  * fully awaited), so this window cannot collide with a live in-flight send in
- * another replica. We key it off `createdAt` because the EmailOutbox model has
- * no `updatedAt` column (and adding one would need a migration).
+ * another replica.
+ *
+ * ⛔ MEASURED FROM THE CLAIM (`claimedAtOf`), NOT FROM `createdAt` — see the
+ * file header. `createdAt` is the ENQUEUE time and never moves, so keying the
+ * re-claim on it made every aged row look orphaned the moment it was claimed.
+ * The EmailOutbox model has no `claimedAt` column, so the claim time rides in
+ * the free-text `status` and needs no migration.
  */
 const SENDING_STALE_MS = 10 * 60 * 1000;
 
@@ -234,12 +281,21 @@ export async function drainOutbox(
   // drainer claimed them then died before reaching a terminal/PENDING state).
   // The atomic per-row claim below makes selecting SENDING rows safe even if a
   // live drainer is still working one — only the claim winner proceeds.
-  const staleSendingBefore = new Date(Date.now() - SENDING_STALE_MS);
+  const claimCutoff = Date.now() - SENDING_STALE_MS;
+  const staleSendingBefore = new Date(claimCutoff);
   const rows = await prisma.emailOutbox.findMany({
     where: {
       OR: [
         { status: "PENDING" },
-        { status: STATUS_SENDING, createdAt: { lt: staleSendingBefore } },
+        // `startsWith` because the claim carries its time and nonce in the
+        // value. `createdAt` stays here as the CHEAP PRE-FILTER only (it is
+        // half of the `[status, createdAt]` index and it bounds how many
+        // in-flight rows can crowd a batch); the claim time below is what
+        // actually decides whether a row is a crash orphan.
+        {
+          status: { startsWith: STATUS_SENDING },
+          createdAt: { lt: staleSendingBefore },
+        },
       ],
     },
     orderBy: { createdAt: "asc" },
@@ -253,20 +309,30 @@ export async function drainOutbox(
   let skipped = 0;
 
   for (const row of rows) {
-    // Atomic claim: flip PENDING/stale-SENDING → SENDING for THIS row only.
-    // `updateMany` returns count===1 only for the single drainer that won the
-    // row; everyone else gets count===0 and must skip it — no provider call,
-    // no double-send. This is the migration-free equivalent of
+    // A LIVE claim, not a crash orphan: another drainer is inside the provider
+    // call for this row right now. The `createdAt` pre-filter above cannot tell
+    // those apart — on an aged backlog it matches every claimed row — so the
+    // claim's own timestamp is what refuses it here, BEFORE the CAS.
+    const claimedAt = claimedAtOf(row.status);
+    if (claimedAt !== null && claimedAt > claimCutoff) {
+      skipped++;
+      continue;
+    }
+
+    // Atomic claim: flip THIS row from THE EXACT STATUS WE READ to a fresh
+    // claim. `updateMany` returns count===1 only for the single drainer that
+    // won the row; everyone else gets count===0 and must skip it — no provider
+    // call, no double-send. This is the migration-free equivalent of
     // `SELECT … FOR UPDATE SKIP LOCKED`.
+    //
+    // ⚠️ THE PREDICATE MUST BE A VALUE THE CLAIM ITSELF MOVES. It used to
+    // re-state `{PENDING} OR {SENDING ∧ createdAt < stale}` — and a claim never
+    // moves `createdAt`, so on an aged row the losing drainer's predicate was
+    // still true after the winner wrote it and BOTH sent. Comparing against
+    // `row.status` and writing a nonce makes the CAS real for every row age.
     const claim = await prisma.emailOutbox.updateMany({
-      where: {
-        id: row.id,
-        OR: [
-          { status: "PENDING" },
-          { status: STATUS_SENDING, createdAt: { lt: staleSendingBefore } },
-        ],
-      },
-      data: { status: STATUS_SENDING },
+      where: { id: row.id, status: row.status },
+      data: { status: newSendingClaim(Date.now()) },
     });
     if (claim.count !== 1) {
       // Another drainer claimed this row first — leave it to them.
@@ -417,6 +483,68 @@ async function processOutboxRow(
     ? (row.attempts as AttemptRecord[])
     : [];
 
+  // Recheck persisted ownership at delivery, including old queued reminders.
+  if (row.messageKey.startsWith("warmup-reminder:")) {
+    const postId = row.messageKey.slice("warmup-reminder:".length);
+    const post = postId ? await prisma.scheduledPost.findUnique({
+      where: { id: postId }, select: { ...warmupReminderSelect,
+        user: { select: { email: true, name: true, emailOnPostReminder: true } },
+        campaign: { select: { name: true } },
+      },
+    }) : null;
+    const accounts = warmupReminderAccounts(post);
+    if (!post || accounts.length === 0 || !post.user.emailOnPostReminder ||
+        !post.user.email || normaliseEmail(post.user.email) !== normaliseEmail(row.to)) {
+      await prisma.emailOutbox.update({ where: { id: row.id }, data: {
+        status: "FAILED", failedAt: new Date(), lastError: "warmup-ineligible",
+      } });
+      return "failed";
+    }
+    // Rebuild old queued HTML: mixed targets may have changed since enqueue.
+    // Dynamic import avoids the notifications -> outbox module cycle at load.
+    const { renderWarmupReminderHtml } = await import("@/lib/notifications");
+    const rendered = renderWarmupReminderHtml(post.id, post.campaign?.name ?? "your campaign", accounts, { firstName: post.user.name });
+    row = { ...row, subject: rendered.subject, htmlBody: rendered.html };
+  }
+
+  // Daily video target (lib/targets/daily-target-reminders.ts): re-count at
+  // SEND time, so a creator who posted after the row was queued is not nagged
+  // ("target-met"), and one who turned the switch off, left scope or crossed
+  // local midnight is not either ("daily-target-ineligible"). A row that does
+  // go out is rendered fresh: today's counts and money, a new unsubscribe
+  // token, and the List-Unsubscribe headers only these emails carry.
+  let headers: Record<string, string> | undefined;
+  if (row.messageKey.startsWith("daily-target:")) {
+    // Dynamic import, like the warm-up render above: no module cycle at load.
+    const { renderDailyTargetForSend } = await import("@/lib/targets/daily-target-reminders");
+    const fresh = await renderDailyTargetForSend(row.messageKey, row.to).catch((err: unknown) => ({
+      error: err instanceof Error ? err.message : String(err),
+    }));
+    if ("error" in fresh) {
+      // A failed read (a DB timeout) is not a verdict: back to PENDING for the
+      // next drain, on the same retry budget as a throttled provider, instead
+      // of a stuck SENDING claim and a meta-alert. The slot's grace hour still
+      // bounds it ("daily-target-stale").
+      const tries = [...attempts, {
+        provider: "(daily-target-recheck)", attemptedAt: new Date().toISOString(), status: "retryable", error: fresh.error,
+      } satisfies AttemptRecord];
+      const giveUp = tries.filter((a) => a.status === "retryable").length >= MAX_RETRYABLE_ATTEMPTS;
+      await prisma.emailOutbox.update({ where: { id: row.id }, data: {
+        ...(giveUp ? { status: "FAILED", failedAt: new Date() } : { status: "PENDING" }),
+        lastError: `daily-target-recheck: ${fresh.error}`, attempts: toJsonValue(tries),
+      } });
+      return giveUp ? "failed" : "retry";
+    }
+    if ("skip" in fresh) {
+      await prisma.emailOutbox.update({ where: { id: row.id }, data: {
+        status: "FAILED", failedAt: new Date(), lastError: fresh.skip,
+      } });
+      return "failed";
+    }
+    row = { ...row, subject: fresh.subject, htmlBody: fresh.html };
+    headers = fresh.headers;
+  }
+
   // 1. Suppression check — normalise BOTH sides of the lookup (FIX_TASKS
   // HIGH: "Email suppression silently bypassed for mixed-case stored emails").
   // The query side is lowercased (`normalisedTo`); the stored side is matched
@@ -463,6 +591,7 @@ async function processOutboxRow(
       subject: row.subject,
       html: row.htmlBody,
       messageKey: row.messageKey,
+      ...(headers ? { headers } : {}),
     });
 
     attempts.push({
@@ -658,6 +787,21 @@ async function processOutboxRow(
         messageKey: row.messageKey,
         attempts,
       },
+    });
+    return "failed";
+  }
+
+  // A rejected payload is not evidence that the recipient address is bad.
+  // In particular, Resend's invalid-subject 4xx followed by an SES IAM denial
+  // used to produce EMAIL_RECIPIENT_REJECTED for a healthy recipient.
+  const subjectFailure = definiteFailures.find((a) => /invalid message subject/i.test(a.error ?? ""));
+  if (subjectFailure) {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.INTERNAL_NOTIFICATIONS,
+      code: ALERT_CODES.EMAIL_DELIVERY_FAILED,
+      message: `Email payload rejected by ${subjectFailure.provider}: ${subjectFailure.error}`,
+      context: { outboxId: row.id, messageKey: row.messageKey, attempts },
     });
     return "failed";
   }

@@ -13,7 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { SectionHeader } from "./SectionHeader";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { ErrorRetry } from "./ErrorRetry";
 import { AffiliationTag } from "@/components/ui/AffiliationTag";

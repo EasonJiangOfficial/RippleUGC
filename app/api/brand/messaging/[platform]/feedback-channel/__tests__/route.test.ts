@@ -9,8 +9,13 @@
  *    connected → current value.
  *  - PUT: persists { channelId, channelName }; null turns the feature off
  *    (and clears the stale name); invalid bodies 400; not connected 404.
+ *  - CROSS-TENANT WRITE: a channel snowflake from a FOREIGN guild/workspace is
+ *    refused before it is persisted. The Discord bot token on every row is the
+ *    same shared bot, so a row-scoped lookup alone would let a brand aim the
+ *    official bot at another tenant's channel. Fails closed on an unverifiable
+ *    channel list and on a half-connected row.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 const mockRequireBrandSession = vi.hoisted(() => vi.fn());
@@ -24,16 +29,62 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
+// The channel guard is exercised for real — only the provider HTTP calls and
+// the token decrypt are stubbed, so a test that persists a foreign channel id
+// really would have to get past the guard.
+const mockDiscordFetchChannels = vi.hoisted(() => vi.fn());
+const mockSlackFetchChannels = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/messaging/discord", () => ({
+  fetchChannels: (...args: unknown[]) => mockDiscordFetchChannels(...args),
+}));
+vi.mock("@/lib/messaging/slack", () => ({
+  fetchChannels: (...args: unknown[]) => mockSlackFetchChannels(...args),
+}));
+vi.mock("@/lib/encrypt", () => ({
+  decrypt: (v: string) => `dec(${v})`,
+  encrypt: (v: string) => `enc(${v})`,
+}));
+
 import { GET, PUT } from "@/app/api/brand/messaging/[platform]/feedback-channel/route";
 
 const BRAND = "brand-1";
 
-/** Owning brand user fixtures for the setup MAX+ gate (EFFECTIVE_PLAN_SELECT). */
+/** The brand's OWN connection row: its guild only contains `chan-9`. */
+const OWN_CONNECTION = {
+  id: "cm-1",
+  feedbackChannelId: null,
+  feedbackChannelName: null,
+  guildId: "guild-own",
+  botAccessToken: "cipher-bot",
+  slackBotToken: "cipher-slack",
+} as const;
+
+/** Owning brand user fixtures for the setup PRO+ gate (EFFECTIVE_PLAN_SELECT). */
 const PLAN_USER = {
   MAX: { plan: "MAX", trialEndsAt: null, stripeSubscriptionId: "sub_max", trialDecisionMade: true },
   ADMIN: { plan: "ADMIN", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   FREE: { plan: "FREE", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   PRO: { plan: "PRO", trialEndsAt: null, stripeSubscriptionId: "sub_pro", trialDecisionMade: true },
+  LITE: { plan: "LITE", trialEndsAt: null, stripeSubscriptionId: "sub_lite", trialDecisionMade: true },
+  // Expired trial, undecided, no paid sub → effectivePlan FREE even though the
+  // stored column still says MAX. The gate must key off the EFFECTIVE plan.
+  TRIAL_LAPSED: {
+    plan: "MAX",
+    trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+    stripeSubscriptionId: null,
+    trialDecisionMade: false,
+  },
+  // ACTIVE trial, undecided, no paid sub → effectivePlan MAX. It was refused
+  // here between 2026-08-14 ("the trial is 5 videos, not the PRO/MAX feature
+  // set") and 2026-08-31, when the owner overrode that: *"Trial gets max
+  // feature set"*. The trial-funded denial is gone from
+  // `isSoftwareFeatureEligible` (lib/plan-entitlement.ts), so it is ADMITTED.
+  TRIAL_ACTIVE: {
+    plan: "MAX",
+    trialEndsAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    stripeSubscriptionId: null,
+    trialDecisionMade: false,
+  },
 } as const;
 
 function ctx(platform = "discord") {
@@ -55,12 +106,11 @@ function getReq() {
 beforeEach(() => {
   vi.clearAllMocks();
   mockRequireBrandSession.mockResolvedValue({ brandId: BRAND, error: null });
-  mockPrisma.campaignMessaging.findFirst.mockResolvedValue({
-    id: "cm-1",
-    feedbackChannelId: null,
-    feedbackChannelName: null,
-  });
+  mockPrisma.campaignMessaging.findFirst.mockResolvedValue({ ...OWN_CONNECTION });
   mockPrisma.campaignMessaging.update.mockResolvedValue({});
+  // The brand's own workspace holds exactly these channels.
+  mockDiscordFetchChannels.mockResolvedValue([{ id: "chan-9", name: "feedback" }]);
+  mockSlackFetchChannels.mockResolvedValue([{ id: "C123", name: "feedback" }]);
   // Default owning brand user is MAX so the existing "set channel" paths pass
   // the plan gate; the plan-gate suite overrides this per-case.
   mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.MAX });
@@ -79,7 +129,14 @@ describe("feedback-channel · authz", () => {
     await GET(getReq(), ctx());
     expect(mockPrisma.campaignMessaging.findFirst).toHaveBeenCalledWith({
       where: { platform: "DISCORD", campaign: { brandId: BRAND, userId: BRAND } },
-      select: { id: true, feedbackChannelId: true, feedbackChannelName: true },
+      select: {
+        id: true,
+        feedbackChannelId: true,
+        feedbackChannelName: true,
+        guildId: true,
+        botAccessToken: true,
+        slackBotToken: true,
+      },
     });
   });
 
@@ -184,7 +241,71 @@ describe("feedback-channel · PUT", () => {
   });
 });
 
-describe("feedback-channel · plan gate (setup is MAX+)", () => {
+describe("feedback-channel · cross-tenant channel guard", () => {
+  const VICTIM_CHANNEL = "987654321098765432"; // a channel in ANOTHER org's guild
+
+  it("ATTACK: a MAX brand cannot aim the shared bot at a channel in another tenant's guild", async () => {
+    // The attacker's own guild holds only chan-9. The victim snowflake is one
+    // the SHARED Ripple bot can reach, but not through this connection.
+    const res = await PUT(
+      putReq({ channelId: VICTIM_CHANNEL, channelName: "general" }),
+      ctx(),
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/not in this workspace/i);
+    // The whole point: nothing is persisted, so lib/messaging/feedback.ts can
+    // never later send to it.
+    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  it("ATTACK (slack): a channel outside the connected workspace is refused", async () => {
+    const res = await PUT(putReq({ channelId: "C_FOREIGN" }), ctx("slack"));
+    expect(res.status).toBe(400);
+    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  it("validates against THIS connection's own guild, using its own bot token", async () => {
+    // The live env bot token wins when set (resolveDiscordBotToken); unset it
+    // so this exercises the row's stored copy.
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
+    await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(mockDiscordFetchChannels).toHaveBeenCalledWith(
+      "dec(cipher-bot)",
+      "guild-own",
+    );
+    expect(mockSlackFetchChannels).not.toHaveBeenCalled();
+  });
+
+  it("fails CLOSED when the channel list cannot be read (502, nothing written)", async () => {
+    mockDiscordFetchChannels.mockRejectedValue(new Error("discord 500"));
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(res.status).toBe(502);
+    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  it("fails CLOSED on a half-connected row (no guild id / no bot token)", async () => {
+    mockPrisma.campaignMessaging.findFirst.mockResolvedValue({
+      ...OWN_CONNECTION,
+      guildId: null,
+    });
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(res.status).toBe(400);
+    expect(mockDiscordFetchChannels).not.toHaveBeenCalled();
+    expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  it("turning the feature OFF never needs the channel list (no guard call)", async () => {
+    const res = await PUT(putReq({ channelId: null }), ctx());
+    expect(res.status).toBe(200);
+    expect(mockDiscordFetchChannels).not.toHaveBeenCalled();
+    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledWith({
+      where: { id: "cm-1" },
+      data: { feedbackChannelId: null, feedbackChannelName: null },
+    });
+  });
+});
+
+describe("feedback-channel · plan gate (setup is PRO+)", () => {
   it("resolves the OWNING brand user's plan (brandId), not a session plan", async () => {
     await PUT(putReq({ channelId: "chan-9" }), ctx());
     expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({
@@ -198,16 +319,76 @@ describe("feedback-channel · plan gate (setup is MAX+)", () => {
     const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({
-      error: "Auto-feedback via Discord & Slack is a Max feature. Upgrade to access it.",
+      // ⬅️ COPY CHANGED 2026-08-15 with the second widening — the message may
+      // not keep naming a tier list the gate no longer enforces.
+      error:
+        "Auto-feedback via Discord & Slack needs a paid plan. Upgrade to access it.",
     });
     expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
   });
 
-  it("PRO brand ENABLING a channel → 403, row NOT written (Max+, not self-serve Pro)", async () => {
+  // ── INVERTED 2026-08 ──────────────────────────────────────────────────
+  // This case read "PRO brand ENABLING a channel → 403, row NOT written
+  // (Max+, not self-serve Pro)". The owner has since directed that PRO and MAX
+  // carry the same feature access, so the assertion is inverted rather than
+  // deleted: PRO now WRITES the row. Its send-time twin
+  // (lib/messaging/__tests__/dispatcher-shared-feedback.test.ts) was inverted
+  // in the same commit — a brand that can enable the channel here but gets no
+  // messages there is the bug both halves exist to prevent.
+  it("PRO brand ENABLING a channel → 200, row written (was 403 until 2026-08)", async () => {
     mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.PRO });
     const res = await PUT(putReq({ channelId: "chan-9", channelName: "x" }), ctx());
+    expect(res.status).toBe(200);
+    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledWith({
+      where: { id: "cm-1" },
+      data: { feedbackChannelId: "chan-9", feedbackChannelName: "x" },
+    });
+  });
+
+  // ── INVERTED AGAIN 2026-08-15 ─────────────────────────────────────────
+  // Was "LITE brand ENABLING a channel → 403, row NOT written", on the
+  // reasoning that LITE sits outside PRO_TIER_PLANS by design. The owner moved
+  // the line: *"give LITE everything except boosted."* Auto-feedback is a
+  // webhook post — pure software, zero credits on any tier, no human — so it
+  // falls on the software side of that ruling and the gate moved to
+  // `isSoftwareFeatureEligible`. Its send-time twin
+  // (lib/messaging/__tests__/dispatcher-shared-feedback.test.ts) was inverted in
+  // the same commit; a brand that can enable a channel here but gets no
+  // messages there is the exact bug both halves exist to prevent.
+  it("LITE brand ENABLING a channel → 200, row written (was 403 until 2026-08-15)", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.LITE });
+    const res = await PUT(putReq({ channelId: "chan-9", channelName: "x" }), ctx());
+    expect(res.status).toBe(200);
+    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledWith({
+      where: { id: "cm-1" },
+      data: { feedbackChannelId: "chan-9", feedbackChannelName: "x" },
+    });
+  });
+
+  it("a LAPSED MAX trial (stored MAX, effective FREE) → 403, row NOT written", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.TRIAL_LAPSED });
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
     expect(res.status).toBe(403);
     expect(mockPrisma.campaignMessaging.update).not.toHaveBeenCalled();
+  });
+
+  // ── INVERTED 2026-08-31 ───────────────────────────────────────────────
+  // Was "an ACTIVE trial (stored MAX, effective MAX) → 403, row NOT written —
+  // the trial is 5 videos, not the PRO/MAX feature set", pinning the
+  // 2026-08-14 ruling. Owner, 2026-08-31, verbatim: *"Trial gets max feature
+  // set"*; the trial-funded denial is deleted from `isSoftwareFeatureEligible`
+  // (commit a2355efb3). Inverted, not deleted, and its send-time twin
+  // (lib/messaging/__tests__/dispatcher-shared-feedback.test.ts) was inverted
+  // with it — a brand that can enable a channel here but gets no messages
+  // there is the exact bug both halves exist to prevent.
+  it("an ACTIVE trial (stored MAX, effective MAX) → 200, row written (was 403 until 2026-08-31)", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...PLAN_USER.TRIAL_ACTIVE });
+    const res = await PUT(putReq({ channelId: "chan-9" }), ctx());
+    expect(res.status).toBe(200);
+    expect(mockPrisma.campaignMessaging.update).toHaveBeenCalledWith({
+      where: { id: "cm-1" },
+      data: { feedbackChannelId: "chan-9", feedbackChannelName: null },
+    });
   });
 
   it("a missing brand user (no row) → 403, fail closed", async () => {
@@ -258,4 +439,9 @@ describe("feedback-channel · plan gate (setup is MAX+)", () => {
       data: { feedbackChannelId: null, feedbackChannelName: null },
     });
   });
+});
+
+// Undo the blank DISCORD_BOT_TOKEN stub even when an assertion fails.
+afterEach(() => {
+  vi.unstubAllEnvs();
 });

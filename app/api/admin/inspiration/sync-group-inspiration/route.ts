@@ -15,23 +15,15 @@ import {
   reconcileAllGroupInspirations,
   reconcileGroupInspiration,
 } from "@/lib/brand-inspiration";
-import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { adminFanOutRateLimit } from "@/lib/admin/fanout-rate-limit";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(req: NextRequest) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
-  const rl = await checkRateLimit(`admin-sync-group-inspiration:${userId}`, {
-    maxRequests: 3,
-    windowSec: 60,
-  });
-  if (!rl.allowed) {
-    return NextResponse.json(
-      { error: "Too many requests. Wait a minute and try again." },
-      { status: 429 },
-    );
-  }
+  const limited = await adminFanOutRateLimit("sync-group-inspiration", userId, 3);
+  if (limited) return limited;
 
   const masterCampaignId =
     req.nextUrl.searchParams.get("masterCampaignId")?.trim() || undefined;
@@ -60,7 +52,7 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ ok: true, scope: "all", ...result });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "admin/inspiration/sync-group-inspiration POST",
   postHandler,
 );

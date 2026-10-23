@@ -104,6 +104,15 @@ describe("sanitizeAskCitations", () => {
    * array-typed field the AskCitation interfaces declare. Adding a `T[]` field
    * to a citation interface without listing it here re-opens the exact crash
    * this module exists to prevent, so the suite — not a user — should catch it.
+   *
+   * 2026-08: the citation interfaces gained an `extends AskCitationWindowMarker`
+   * clause (the out-of-window label added for the "trending 2mo ago under a
+   * this-week answer" report). The old locator matched the literal string
+   * `export interface X {` and so stopped finding them ENTIRELY — a drift guard
+   * that silently scans nothing is worse than none. Fixed rather than relaxed,
+   * and STRENGTHENED while here: it now follows the `extends` chain, so an
+   * array field added to a SHARED base interface is covered too, and it asserts
+   * it actually found array fields so it can never go vacuous again.
    */
   it("normalizes every array field the AskCitation interfaces declare", () => {
     const askSrc = readFileSync(
@@ -115,24 +124,49 @@ describe("sanitizeAskCitations", () => {
       "utf8",
     );
 
+    /** `{ body, bases }` of `export interface <name> [extends A, B] { … }`. */
+    function readInterface(name: string): { body: string; bases: string[] } {
+      const header = new RegExp(
+        `export interface ${name}(?:\\s+extends\\s+([^{]+?))?\\s*\\{`,
+      ).exec(askSrc);
+      expect(header, `${name} not found in ask.ts`).not.toBeNull();
+      const start = header!.index;
+      const bases = (header![1] ?? "")
+        .split(",")
+        .map((b) => b.trim())
+        .filter(Boolean);
+      return { body: askSrc.slice(start, askSrc.indexOf("\n}", start)), bases };
+    }
+
+    /** Array-typed fields declared by an interface AND everything it extends. */
+    function arrayFieldsOf(name: string, seen = new Set<string>()): string[] {
+      if (seen.has(name)) return [];
+      seen.add(name);
+      const { body, bases } = readInterface(name);
+      // `foo: Array<…>` or `foo: T[]` at the top level of the interface body.
+      const own = [
+        ...body.matchAll(/^\s{2}(\w+)\??:\s*(?:Array<|[\w.]+\[\])/gm),
+      ].map((m) => m[1]!);
+      return [...own, ...bases.flatMap((b) => arrayFieldsOf(b, seen))];
+    }
+
+    let checked = 0;
     for (const iface of [
       "AskVideoCitation",
       "AskCreatorCitation",
       "AskFormatCitation",
     ]) {
-      const start = askSrc.indexOf(`export interface ${iface} {`);
-      expect(start, `${iface} not found in ask.ts`).toBeGreaterThan(-1);
-      const body = askSrc.slice(start, askSrc.indexOf("\n}", start));
-      // `foo: Array<…>` or `foo: T[]` at the top level of the interface body.
-      const arrayFields = [
-        ...body.matchAll(/^\s{2}(\w+)\??:\s*(?:Array<|[\w.]+\[\])/gm),
-      ].map((m) => m[1]);
-      for (const field of arrayFields) {
+      for (const field of arrayFieldsOf(iface)) {
+        checked++;
         expect(
           sanitizerSrc.includes(`"${field}"`),
           `${iface}.${field} is an array field but is missing from ARRAY_FIELDS_BY_KIND`,
         ).toBe(true);
       }
     }
+    // Non-vacuous: AskFormatCitation really does declare `nicheNames` and
+    // `exampleVideos`, so a locator that finds nothing fails here rather than
+    // passing quietly.
+    expect(checked).toBeGreaterThanOrEqual(2);
   });
 });

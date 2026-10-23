@@ -46,28 +46,42 @@ import { JoinStepConnect } from "@/components/campaigns/wizard/JoinStepConnect";
 import { StepHashtags } from "@/components/onboarding/StepHashtags";
 import { StepDailyLimit } from "@/components/onboarding/StepDailyLimit";
 import { StepPay } from "@/components/onboarding/StepPay";
+import type { PayLaneKey } from "@/components/campaigns/PayStructureForm";
 import {
   parseWizardCampaign,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
 import {
-  clampCreateStep,
   TOTAL_CREATE_STEPS,
   CONNECT_ACCOUNTS_STEP,
+  type BasicsDraft,
+  type StepDraft,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import {
   JOIN_FIRST_STEP,
-  joinFirstStep,
+  resolveVisibleStep,
   isStepReadOnly,
   isBrandReplica,
   interpretPreviewResponse,
   interpretJoinResponse,
+  PREVIEW_LOAD_TIMEOUT_MS,
 } from "@/components/campaigns/wizard/join-wizard-core";
 import {
   readWizardConnectState,
   persistWizardConnectState,
   clearWizardConnectState,
 } from "@/components/campaigns/wizard/wizard-connect-persist";
+
+/**
+ * The pay lanes a BRAND-sponsored master owns, frozen on step 4 for CASE A
+ * only (see the `lockedLanes` prop below). Module-level so the array identity
+ * is stable across renders and the set is stated in exactly one place.
+ */
+const PAY_LANES_BRAND_OWNED: readonly PayLaneKey[] = [
+  "counting",
+  "retainer",
+  "flatRate",
+];
 
 /** Platforms the inline connect step offers (mirrors the /accounts set). */
 type WizardPlatform = "instagram" | "tiktok" | "youtube" | "facebook";
@@ -164,17 +178,57 @@ export default function JoinCampaignWizardPage() {
   // The master id (= the preview's id) is the commit target for the finish POST
   // AND the sessionStorage persistence key across the OAuth round-trip.
   const masterIdRef = useRef<string | null>(null);
-  // Platforms the joiner has connected inline so far — the finish-time
+  // Platforms the joiner has connected inline so far — the FALLBACK finish-time
   // auto-attach hint. Lowercase; a ref so a connect completion updates it
   // synchronously before the finish body is built.
   const connectedPlatformsRef = useRef<Set<string>>(new Set());
+  // ConnectedAccount ids the joiner EXPLICITLY ticked on step 5 — the PRIMARY
+  // finish-time attach instruction. A ref for the same reason: the tick handler
+  // must be visible to the finish body without an async state flush.
+  const selectedAccountIdsRef = useRef<readonly string[]>([]);
   // Mirror of `step` for persistence reads outside the render cycle.
   const stepRef = useRef(step);
   useEffect(() => {
     stepRef.current = step;
   }, [step]);
+  // The Step-1 name/color draft (JoinStepBasics, CASE B only). Continuous —
+  // NOT a one-shot resume seed — so it survives both a refresh AND an
+  // in-session Back/Forward: JoinStepBasics has no partial-save mechanism at
+  // all before Continue (unlike hashtags/daily-limit, which PATCH the real
+  // campaign), so this is the only thing keeping a typed rename alive across
+  // either kind of round trip. Mirrored into a ref for persistState's
+  // synchronous reads, same pattern as stepRef.
+  const [basicsDraft, setBasicsDraft] = useState<BasicsDraft | undefined>(undefined);
+  const basicsDraftRef = useRef(basicsDraft);
+  useEffect(() => {
+    basicsDraftRef.current = basicsDraft;
+  }, [basicsDraft]);
+  // The Review step's personal-notes draft — same continuous reasoning as
+  // basicsDraft: notes are never PATCHed mid-wizard, only merged into `edits`
+  // at Finish, so nothing else keeps a typed-but-unfinished note alive.
+  const [notesDraft, setNotesDraft] = useState<string | undefined>(undefined);
+  const notesDraftRef = useRef(notesDraft);
+  useEffect(() => {
+    notesDraftRef.current = notesDraft;
+  }, [notesDraft]);
+  // Live, not-yet-saved edits on whichever of hashtags/daily-limit is
+  // CURRENTLY showing — a refresh-only safety net (create-wizard-core.ts's
+  // StepDraft doc), cleared on every step transition. Unlike basicsDraft/
+  // notesDraft this does NOT need in-session Back/Forward survival: once
+  // Continue is clicked the value is durable via the real campaign/editsRef,
+  // so a plain ref (write-only outside render) is enough.
+  const stepDraftRef = useRef<StepDraft>({});
+  // One-shot seed for the leaf that's about to mount right after a resume.
+  const [resumedStepDraft, setResumedStepDraft] = useState<StepDraft>({});
   // Guard against a double preview fetch (React strict-mode dev double-invoke).
   const startedRef = useRef(false);
+  // Bumped on every loadPreview() call and on unmount; a response whose
+  // generation no longer matches is stale (superseded by a Retry, or the
+  // page unmounted) and must not touch state.
+  const loadGenerationRef = useRef(0);
+  // The in-flight preview fetch's controller, so Retry (or unmount) can abort
+  // a still-pending request instead of leaving it to resolve into the void.
+  const previewControllerRef = useRef<AbortController | null>(null);
 
   /**
    * Persist the wizard's resumable state (step + edits + connected platforms)
@@ -182,150 +236,237 @@ export default function JoinCampaignWizardPage() {
    * (mobile / popup-blocked) restores it. Client-only — no DB write, so an
    * abandoned wizard still commits nothing.
    */
-  const persistState = useCallback((stepOverride?: number) => {
-    const masterId = masterIdRef.current;
-    if (!masterId) return;
-    persistWizardConnectState(masterId, {
-      step: stepOverride ?? stepRef.current,
-      edits: editsRef.current,
-      connectedPlatforms: Array.from(connectedPlatformsRef.current),
-    });
-  }, []);
+  const persistState = useCallback(
+    (stepOverride?: number) => {
+      const masterId = masterIdRef.current;
+      if (!masterId) return;
+      persistWizardConnectState(masterId, {
+        step: stepOverride ?? stepRef.current,
+        edits: editsRef.current,
+        connectedPlatforms: Array.from(connectedPlatformsRef.current),
+        selectedAccountIds: selectedAccountIdsRef.current,
+        ...(basicsDraftRef.current ? { basicsDraft: basicsDraftRef.current } : {}),
+        ...(Object.keys(stepDraftRef.current).length > 0
+          ? { stepDraft: stepDraftRef.current }
+          : {}),
+        ...(notesDraftRef.current !== undefined
+          ? { notesDraft: notesDraftRef.current }
+          : {}),
+      });
+    },
+    [],
+  );
 
-  useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
+  /**
+   * Load (or re-load, on Retry) the entry preview. ZERO writes. Bounded by
+   * PREVIEW_LOAD_TIMEOUT_MS via AbortController so a hung request (never
+   * resolves, never rejects) cannot leave `phase` stuck at "loading" forever
+   * — see PREVIEW_LOAD_TIMEOUT_MS's doc comment for the incident this fixes.
+   * The ENTIRE body (including the "ready" seeding below) runs inside the
+   * try so an unexpected throw anywhere in this path lands on the error
+   * card, never on an un-terminated spinner.
+   */
+  const loadPreview = useCallback(() => {
+    loadGenerationRef.current += 1;
+    const myGeneration = loadGenerationRef.current;
+    previewControllerRef.current?.abort();
+    const controller = new AbortController();
+    previewControllerRef.current = controller;
+    const timeoutId = setTimeout(
+      () => controller.abort(),
+      PREVIEW_LOAD_TIMEOUT_MS,
+    );
+    const stale = () => loadGenerationRef.current !== myGeneration;
 
-    // NO unmount-cancel flag here, deliberately. `startedRef` already makes
-    // this preview run exactly once, so React's dev double-invoke (mount ->
-    // cleanup -> mount) never starts a second attempt. A cancel flag set by
-    // that first cleanup would therefore silence the ONLY attempt, and the
-    // wizard would sit on "Loading the campaign..." forever with no terminal
-    // state. Settling state after unmount is a no-op in React 19; a page that
-    // never leaves `loading` is not.
     void (async () => {
-      const search = new URLSearchParams(window.location.search);
-      const masterId = search.get("master");
-      if (!masterId) {
-        setErrorMessage("No UGC deal was specified to join.");
-        setPhase("error");
-        return;
-      }
-      masterIdRef.current = masterId;
-
-      // ENTRY = read-only preview (ZERO writes). Seed the wizard from it.
-      let outcome;
       try {
-        const res = await fetch(
-          `/api/campaigns/joinable/${encodeURIComponent(masterId)}`,
+        const search = new URLSearchParams(window.location.search);
+        const masterId = search.get("master");
+        if (!masterId) {
+          if (!stale()) {
+            setErrorMessage("No UGC deal was specified to join.");
+            setPhase("error");
+          }
+          return;
+        }
+        masterIdRef.current = masterId;
+
+        // ENTRY = read-only preview (ZERO writes). Seed the wizard from it.
+        let outcome;
+        try {
+          const res = await fetch(
+            `/api/campaigns/joinable/${encodeURIComponent(masterId)}`,
+            { signal: controller.signal },
+          );
+          const body: unknown = await res.json().catch(() => null);
+          outcome = interpretPreviewResponse(res.ok, res.status, body);
+        } catch (err) {
+          outcome = {
+            kind: "error" as const,
+            message:
+              err instanceof DOMException && err.name === "AbortError"
+                ? "Timed out waiting for the UGC deal to load. Check your connection and retry."
+                : "Couldn't reach the server. Check your connection and retry.",
+          };
+        }
+        if (stale()) return;
+
+        if (outcome.kind === "notCreator") {
+          setErrorMessage(outcome.message);
+          setPhase("notCreator");
+          return;
+        }
+        if (outcome.kind === "error") {
+          setErrorMessage(outcome.message);
+          setPhase("error");
+          return;
+        }
+
+        // ready — seed client-held state from the previewed master config, THEN
+        // restore any persisted wizard state (an OAuth round-trip resumes here).
+        const saved = readWizardConnectState(masterId);
+        const justConnected = normalizeReturnedPlatform(search.get("success"));
+        // A same-tab connect FAILURE returns with ?error=<code> (no ?success) —
+        // surface it on the connect step so the creator can retry (P2-2). The
+        // callback also appends ?platform=<slug> (post_for_me_failed only) and
+        // ?detail=<slug> — carry both so JoinStepConnect can render the SAME
+        // platform-aware copy the desktop-popup path gets, instead of always
+        // falling back to the generic message on this same-tab path.
+        const errorParam = search.get("error");
+        const errorPlatformParam = search.get("platform");
+        const errorDetailParam = search.get("detail");
+        // A same-tab SUCCESS may also carry ?notice=<code> (a plan downgrade such
+        // as trial_recycled) — thread it to the connect step so the wizard shows
+        // the downgrade instead of silently dropping it (D2).
+        const noticeParam = search.get("notice");
+
+        const restoredEdits = saved?.edits ?? {};
+        editsRef.current = { ...restoredEdits };
+        const connected = new Set<string>(
+          (saved?.connectedPlatforms ?? []).map((p) => p.toLowerCase()),
         );
-        const body: unknown = await res.json().catch(() => null);
-        outcome = interpretPreviewResponse(res.ok, res.status, body);
+        if (justConnected) connected.add(justConnected);
+        connectedPlatformsRef.current = connected;
+        // The accounts the joiner had ticked before the OAuth round-trip unloaded
+        // the page. Restored verbatim; JoinStepConnect prunes any that are no
+        // longer claimable on its first refresh.
+        selectedAccountIdsRef.current = saved?.selectedAccountIds ?? [];
+
+        // Re-apply the joiner's edits over the freshly-previewed master so later
+        // steps prefill from the edited values (the preview is re-fetched every
+        // mount; the edits are the client-held layer on top).
+        const seededCampaign =
+          Object.keys(restoredEdits).length > 0
+            ? parseWizardCampaign({ ...outcome.campaign, ...restoredEdits }) ??
+              outcome.campaign
+            : outcome.campaign;
+
+        // A same-tab connect return (success OR failure) lands on the connect
+        // step; otherwise restore the saved step (or the first visible step
+        // on a fresh entry).
+        const targetStep =
+          justConnected || errorParam
+            ? CONNECT_ACCOUNTS_STEP
+            : (saved?.step ?? JOIN_FIRST_STEP);
+
+        const resolvedStep = resolveVisibleStep(targetStep, outcome.brandSponsored, 1);
+        setCampaign(seededCampaign);
+        setBrandSponsored(outcome.brandSponsored);
+        setStep(resolvedStep);
+        setBasicsDraft(saved?.basicsDraft);
+        setNotesDraft(saved?.notesDraft);
+        // The live current-step draft only matters if we land back on the
+        // EXACT step that captured it — a same-tab OAuth/error return forces
+        // the connect step regardless of where the draft was captured, in
+        // which case applying it here would be stale.
+        if (saved?.stepDraft && resolvedStep === (saved?.step ?? JOIN_FIRST_STEP)) {
+          setResumedStepDraft(saved.stepDraft);
+        }
+        setJustConnectedPlatform(justConnected);
+        setConnectError(errorParam);
+        setConnectErrorPlatform(errorPlatformParam);
+        setConnectErrorDetail(errorDetailParam);
+        setConnectNotice(noticeParam);
+        setPhase("ready");
+
+        // Scrub the one-shot ?success / ?error / ?platform / ?detail / ?notice
+        // params so a manual refresh doesn't re-run the post-connect reconcile,
+        // re-show the failure, or re-show the notice (master stays so the
+        // wizard still resolves).
+        if (
+          search.get("success") ||
+          search.get("error") ||
+          search.get("platform") ||
+          search.get("detail") ||
+          search.get("notice")
+        ) {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("success");
+          url.searchParams.delete("error");
+          url.searchParams.delete("platform");
+          url.searchParams.delete("detail");
+          url.searchParams.delete("notice");
+          window.history.replaceState({}, "", url.pathname + url.search);
+        }
       } catch {
-        outcome = {
-          kind: "error" as const,
-          message: "Couldn't reach the server. Check your connection and retry.",
-        };
-      }
-      if (outcome.kind === "notCreator") {
-        setErrorMessage(outcome.message);
-        setPhase("notCreator");
-        return;
-      }
-      if (outcome.kind === "error") {
-        setErrorMessage(outcome.message);
-        setPhase("error");
-        return;
-      }
-
-      // ready — seed client-held state from the previewed master config, THEN
-      // restore any persisted wizard state (an OAuth round-trip resumes here).
-      const saved = readWizardConnectState(masterId);
-      const justConnected = normalizeReturnedPlatform(search.get("success"));
-      // A same-tab connect FAILURE returns with ?error=<code> (no ?success) —
-      // surface it on the connect step so the creator can retry (P2-2). The
-      // callback also appends ?platform=<slug> (post_for_me_failed only) and
-      // ?detail=<slug> — carry both so JoinStepConnect can render the SAME
-      // platform-aware copy the desktop-popup path gets, instead of always
-      // falling back to the generic message on this same-tab path.
-      const errorParam = search.get("error");
-      const errorPlatformParam = search.get("platform");
-      const errorDetailParam = search.get("detail");
-      // A same-tab SUCCESS may also carry ?notice=<code> (a plan downgrade such
-      // as trial_recycled) — thread it to the connect step so the wizard shows
-      // the downgrade instead of silently dropping it (D2).
-      const noticeParam = search.get("notice");
-
-      const restoredEdits = saved?.edits ?? {};
-      editsRef.current = { ...restoredEdits };
-      const connected = new Set<string>(
-        (saved?.connectedPlatforms ?? []).map((p) => p.toLowerCase()),
-      );
-      if (justConnected) connected.add(justConnected);
-      connectedPlatformsRef.current = connected;
-
-      // Re-apply the joiner's edits over the freshly-previewed master so later
-      // steps prefill from the edited values (the preview is re-fetched every
-      // mount; the edits are the client-held layer on top).
-      const seededCampaign =
-        Object.keys(restoredEdits).length > 0
-          ? parseWizardCampaign({ ...outcome.campaign, ...restoredEdits }) ??
-            outcome.campaign
-          : outcome.campaign;
-
-      const floor = joinFirstStep(outcome.brandSponsored);
-      // A same-tab connect return (success OR failure) lands on the connect
-      // step; otherwise restore the saved step (or the campaign's first step on
-      // a fresh entry).
-      const targetStep =
-        justConnected || errorParam
-          ? CONNECT_ACCOUNTS_STEP
-          : saved?.step ?? floor;
-
-      setCampaign(seededCampaign);
-      setBrandSponsored(outcome.brandSponsored);
-      setStep(Math.max(floor, clampCreateStep(targetStep)));
-      setJustConnectedPlatform(justConnected);
-      setConnectError(errorParam);
-      setConnectErrorPlatform(errorPlatformParam);
-      setConnectErrorDetail(errorDetailParam);
-      setConnectNotice(noticeParam);
-      setPhase("ready");
-
-      // Scrub the one-shot ?success / ?error / ?platform / ?detail / ?notice
-      // params so a manual refresh doesn't re-run the post-connect reconcile,
-      // re-show the failure, or re-show the notice (master stays so the
-      // wizard still resolves).
-      if (
-        search.get("success") ||
-        search.get("error") ||
-        search.get("platform") ||
-        search.get("detail") ||
-        search.get("notice")
-      ) {
-        const url = new URL(window.location.href);
-        url.searchParams.delete("success");
-        url.searchParams.delete("error");
-        url.searchParams.delete("platform");
-        url.searchParams.delete("detail");
-        url.searchParams.delete("notice");
-        window.history.replaceState({}, "", url.pathname + url.search);
+        // Belt-and-suspenders: ANY uncaught throw in the block above (a bug
+        // in a "pure" helper, a browser API misbehaving) must still resolve
+        // to the error card, never leave `phase` on "loading" forever.
+        if (!stale()) {
+          setErrorMessage(
+            "Couldn't load this UGC deal. Refresh and try again.",
+          );
+          setPhase("error");
+        }
+      } finally {
+        clearTimeout(timeoutId);
       }
     })();
   }, []);
 
+  // Re-run the preview load from the error card. Resets to the determinate
+  // wait state first (mirrors AccessCheckFailedCard's onRetry contract).
+  const retryLoadPreview = useCallback(() => {
+    setErrorMessage("");
+    setPhase("loading");
+    loadPreview();
+  }, [loadPreview]);
+
+  useEffect(() => {
+    if (startedRef.current) return;
+    startedRef.current = true;
+    // NO unmount-cancel/abort here, deliberately. `startedRef` already makes
+    // this preview run exactly once, so React's dev double-invoke (mount ->
+    // cleanup -> mount) never starts a second attempt. A cleanup that bumped
+    // `loadGenerationRef` (or aborted the controller) would therefore silence
+    // the ONLY attempt: the in-flight response would see `stale()` and set no
+    // phase at all, leaving the page on the loader forever with no terminal
+    // state. Settling state after unmount is a no-op in React 19; a page that
+    // never leaves `loading` is not. The generation counter still guards the
+    // RETRY path, which is where a second concurrent load can actually happen.
+    loadPreview();
+  }, [loadPreview]);
+
   const goToStep = useCallback(
     (next: number) => {
-      // Never fall below this campaign's first visible step (CASE A: 2 — step
-      // 1 is brand-owned and skipped; CASE B: 1 — step 1 is now shown) or past
-      // the review step. `brandSponsored` defaults locked pre-preview, so the
-      // floor is safe even before the master resolves.
-      const floor = joinFirstStep(brandSponsored);
-      const clamped = Math.max(floor, clampCreateStep(next));
-      setStep(clamped);
-      // Persist the new step so an OAuth round-trip from the connect step
-      // resumes exactly here.
-      persistState(clamped);
+      setStep((current) => {
+        // Walk over the ONE case-dependent skip (CASE A's brand-owned name &
+        // color) in whichever direction this jump is heading, so a Next past
+        // it or a Back into it both land on the nearest VISIBLE step instead
+        // of a screen this campaign never shows. `brandSponsored` defaults
+        // locked pre-preview, so this is safe even before the master resolves.
+        const direction = next >= current ? 1 : -1;
+        const resolved = resolveVisibleStep(next, brandSponsored, direction);
+        // Leaving the step that owned any live current-step draft — the
+        // value is durable via campaign/editsRef by now, or was never saved;
+        // either way it must not survive onto a different step.
+        stepDraftRef.current = {};
+        setResumedStepDraft({});
+        // Persist the new step so an OAuth round-trip from the connect step
+        // resumes exactly here.
+        persistState(resolved);
+        return resolved;
+      });
     },
     [brandSponsored, persistState],
   );
@@ -348,6 +489,18 @@ export default function JoinCampaignWizardPage() {
     [persistState],
   );
 
+  // Live edits on whichever of hashtags/daily-limit is CURRENTLY showing —
+  // reported on every keystroke so a refresh doesn't lose a value typed but
+  // not yet Continued past. Pay's live draft isn't wired for the same reason
+  // as the create wizard's (no single onChange surface, shared with Finances).
+  const persistStepDraft = useCallback(
+    (patch: StepDraft) => {
+      stepDraftRef.current = patch;
+      persistState();
+    },
+    [persistState],
+  );
+
   // The connect step reports each platform the creator connects — record it
   // (drives the finish-time auto-attach) and persist immediately.
   const handlePlatformConnected = useCallback(
@@ -355,6 +508,17 @@ export default function JoinCampaignWizardPage() {
       const next = new Set(connectedPlatformsRef.current);
       next.add(platform.toLowerCase());
       connectedPlatformsRef.current = next;
+      persistState();
+    },
+    [persistState],
+  );
+
+  // The connect step reports which of the creator's OWN accounts they ticked
+  // for this campaign — the primary finish-time attach instruction. Recorded +
+  // persisted immediately so an OAuth round-trip does not discard the choice.
+  const handleSelectedAccountIdsChange = useCallback(
+    (ids: readonly string[]) => {
+      selectedAccountIdsRef.current = ids;
       persistState();
     },
     [persistState],
@@ -376,11 +540,15 @@ export default function JoinCampaignWizardPage() {
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            // The edits accumulator PLUS the platforms connected inline (the
-            // finish-time auto-attach hint — server re-derives the accounts).
+            // The edits accumulator PLUS the finish-time attach instruction:
+            // the accounts the joiner explicitly PICKED (authoritative — the
+            // server re-fetches each id under a userId fence), and the
+            // platforms connected inline as the fallback for any platform no
+            // pick covered.
             body: JSON.stringify({
               ...editsRef.current,
               connectedPlatforms: Array.from(connectedPlatformsRef.current),
+              connectedAccountIds: selectedAccountIdsRef.current,
             }),
           },
         );
@@ -397,10 +565,6 @@ export default function JoinCampaignWizardPage() {
         // Committed — the persisted wizard state is spent; clear it so a later
         // visit to this master starts fresh.
         clearWizardConnectState(masterId);
-        // Carry any "couldn't attach — bound elsewhere" outcome to the campaign
-        // page via the shared be_* channel so it surfaces there (never blocks
-        // the join). Redirect BEFORE clearing `finishing` — the page unmounts,
-        // so the button stays disabled through navigation (no double-submit).
         const dest = withBoundElsewhereQuery(
           `/campaigns/${outcome.campaignId}`,
           (body as { boundElsewhere?: unknown } | null)?.boundElsewhere,
@@ -505,7 +669,13 @@ export default function JoinCampaignWizardPage() {
               <Button
                 variant="primary"
                 className="flex-1"
-                onClick={() => window.location.reload()}
+                // `retryLoadPreview`, NOT `window.location.reload()`. The
+                // reload variant threw away the whole client (and any
+                // ?success/?error round-trip params it had not scrubbed yet)
+                // to re-run one GET, and left `retryLoadPreview` dead in this
+                // file. Re-running the preview in place is the recoverable
+                // terminal state this card exists for.
+                onClick={retryLoadPreview}
               >
                 Try again
               </Button>
@@ -521,12 +691,24 @@ export default function JoinCampaignWizardPage() {
   const brandControlled = isBrandReplica(brandSponsored);
 
   return (
-    <CreateWizardShell step={step} onExit={requestExit}>
+    <CreateWizardShell
+      step={step}
+      onExit={requestExit}
+      onStepClick={finishing ? undefined : goToStep}
+    >
       {step === 1 && !brandControlled && (
         <JoinStepBasics
           campaign={campaign}
           onSave={saveCampaign}
           onNext={() => goToStep(2)}
+          draftName={basicsDraft?.name}
+          draftColor={basicsDraft?.color}
+          onDraftChange={(name, color) => {
+            const next = { name, color };
+            setBasicsDraft(next);
+            basicsDraftRef.current = next;
+            persistState();
+          }}
         />
       )}
       {step === 2 && (
@@ -534,7 +716,12 @@ export default function JoinCampaignWizardPage() {
           campaign={campaign}
           onSave={saveCampaign}
           onNext={() => goToStep(3)}
+          // A brand replica skips name & color, so hashtags is its first step.
+          onBack={brandControlled ? undefined : () => goToStep(1)}
           readOnly={isStepReadOnly(brandSponsored, 2)}
+          stepNumber={2}
+          draftValue={resumedStepDraft.defaultHashtags}
+          onDraftChange={(value) => persistStepDraft({ defaultHashtags: value })}
         />
       )}
       {step === 3 && (
@@ -544,6 +731,9 @@ export default function JoinCampaignWizardPage() {
           onNext={() => goToStep(4)}
           onBack={() => goToStep(2)}
           readOnly={isStepReadOnly(brandSponsored, 3)}
+          stepNumber={3}
+          draftValue={resumedStepDraft.dailyVideos}
+          onDraftChange={(value) => persistStepDraft({ dailyVideos: value })}
         />
       )}
       {step === 4 && (
@@ -553,19 +743,38 @@ export default function JoinCampaignWizardPage() {
           onNext={() => goToStep(5)}
           onBack={() => goToStep(3)}
           readOnly={isStepReadOnly(brandSponsored, 4)}
-          // The join finish-commit's schema (JoinEdits / finishSchema in
-          // components/campaigns/wizard/join-wizard-core.ts) accepts base pay,
-          // view bonuses and CPM — but NOT viewAggregationMode/viewFreezeDays/
-          // retainerEnabled/retainerAmount/flatRateEnabled/flatRateAmount.
-          // Rendering those editable would let a joiner change them and have
-          // the change silently dropped, so they display the master's real
-          // values, frozen.
+          stepNumber={4}
+          // WHO ACTUALLY OWNS THESE THREE LANES (owner report 2026-08: "there
+          // are two options that are locked and only set by campaign, which
+          // doesn't even make sense because these are open campaigns. There are
+          // no brands controlling them").
           //
-          // The flat rate is the most important of the three to freeze: it is
-          // a ONE-TIME payment the brand commits to, and a joiner who could
-          // raise it would be editing the size of a payment that can only ever
-          // be made once.
-          lockedLanes={["counting", "retainer", "flatRate"]}
+          // This used to be an UNCONDITIONAL freeze, and the reason was a
+          // SCHEMA limitation, not a business rule: the finish-commit schema
+          // (finishSchema / JoinEdits) did not declare viewAggregationMode /
+          // viewFreezeDays / retainerEnabled / retainerAmount / flatRateEnabled
+          // / flatRateAmount, so an editable control would have taken money
+          // input and dropped it in zod's unknown-key strip. Presenting that to
+          // a joiner as "Set by the campaign" — on a community campaign with no
+          // brand anywhere near it — was the bug. The commit now ACCEPTS all
+          // six, so the lock is scoped to the case where it is TRUE.
+          //
+          // CASE A brand-SPONSORED: the brand committed to these numbers, so
+          // they stay frozen. The whole step is already `readOnly` here; this
+          // prop is the belt to that suspenders, and it is what keeps the FLAT
+          // RATE safe — a ONE-TIME payment a joiner who could raise it would be
+          // resizing when it can only ever be made once. buildReplicaData's
+          // brand strip is the server-side backstop either way.
+          //
+          // CASE B NOT sponsored: the replica is the creator's OWN campaign.
+          // PATCH /api/campaigns/[id] already lets them edit every one of these
+          // the second the join finishes, so freezing them for the length of
+          // one wizard bought nothing and lied about why.
+          lockedLanes={
+            isBrandReplica(brandSponsored)
+              ? PAY_LANES_BRAND_OWNED
+              : undefined
+          }
         />
       )}
       {step === 5 && masterIdRef.current && (
@@ -578,6 +787,8 @@ export default function JoinCampaignWizardPage() {
           initialNotice={connectNotice}
           onPersistBeforeRedirect={() => persistState(CONNECT_ACCOUNTS_STEP)}
           onPlatformConnected={handlePlatformConnected}
+          initialSelectedAccountIds={selectedAccountIdsRef.current}
+          onSelectedAccountIdsChange={handleSelectedAccountIdsChange}
           onNext={() => goToStep(6)}
           onBack={() => goToStep(4)}
         />
@@ -585,8 +796,13 @@ export default function JoinCampaignWizardPage() {
       {step === 6 && (
         <JoinStepReview
           campaign={campaign}
-          initialNotes={null}
+          initialNotes={notesDraft ?? null}
           onSaveNotes={(notes) => saveCampaign({ notes })}
+          onNotesChange={(value) => {
+            setNotesDraft(value);
+            notesDraftRef.current = value;
+            persistState();
+          }}
           onFinish={handleFinish}
           onBack={() => goToStep(5)}
           finishing={finishing}

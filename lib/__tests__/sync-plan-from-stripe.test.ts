@@ -51,6 +51,8 @@ vi.mock("@/lib/campaign-archive", () => ({
 
 import { syncPlanFromStripe } from "@/lib/plan";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
+import { needsTrialDecision } from "@/lib/trial-gate";
+import { effectivePlan } from "@/lib/plan-entitlement";
 
 /** Build a Stripe subscription-list response with a single sub. */
 function subList(id: string, priceId: string | null, cancelAt: number | null = null) {
@@ -91,7 +93,7 @@ describe("syncPlanFromStripe — optimistic lock (no-clobber)", () => {
     // The WHERE clause must pin the expected subscription id (sub_old) AND the
     // observed plan (so a concurrent same-customer sync can't clobber).
     expect(mockUserUpdateMany).toHaveBeenCalledWith({
-      where: { id: "u1", stripeSubscriptionId: "sub_old", plan: "PRO" },
+      where: { id: "u1", stripeSubscriptionId: "sub_old", stripeCustomerId: "cus_1", plan: "PRO" },
       data: expect.objectContaining({ plan: "PRO", stripeSubscriptionId: "sub_new" }),
     });
   });
@@ -133,11 +135,20 @@ describe("syncPlanFromStripe — optimistic lock (no-clobber)", () => {
     const result = await syncPlanFromStripe("u1");
 
     expect(result).toEqual({ success: true });
-    // The autoWarmup-disable side effect must NOT run when the downgrade lost.
+    // No connectedAccount write runs when the downgrade lost the CAS.
     expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("runs the autoWarmup cascade only when the downgrade actually applied", async () => {
+  // TOMBSTONE + INVERSION (2026-08-08): "runs the autoWarmup cascade only when
+  // the downgrade actually applied" asserted the WINNING branch wrote
+  // `connectedAccount.updateMany({ where: { userId }, data: { autoWarmup:
+  // false } })` — a downgrade to FREE had to disable auto-warmup on every
+  // account, and the guarded `count === 1` was what stopped it from firing on a
+  // lost race. `ConnectedAccount.autoWarmup` was dropped with the in-app warmup
+  // product. Inverted: the winning branch must now write NOTHING to
+  // connectedAccount, which is the only way this file can still fail if the
+  // cascade is reintroduced.
+  it("runs NO connectedAccount cascade even when the downgrade applies (the autoWarmup cascade is gone)", async () => {
     mockUserFindUnique.mockResolvedValue({
       plan: "MAX",
       stripeCustomerId: "cus_1",
@@ -149,15 +160,120 @@ describe("syncPlanFromStripe — optimistic lock (no-clobber)", () => {
       .mockResolvedValueOnce(EMPTY)
       .mockResolvedValueOnce(EMPTY);
     mockUserUpdateMany.mockResolvedValue({ count: 1 });
-    mockConnectedAccountUpdateMany.mockResolvedValue({ count: 2 });
 
     const result = await syncPlanFromStripe("u1");
 
     expect(result).toEqual({ success: true });
-    expect(mockConnectedAccountUpdateMany).toHaveBeenCalledWith({
-      where: { userId: "u1" },
-      data: { autoWarmup: false },
+    // The downgrade itself still lands…
+    expect(mockUserUpdateMany).toHaveBeenCalled();
+    // …with no connectedAccount side effect.
+    expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("syncPlanFromStripe — customer-linked MAX without a subscription marker", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockUserFindUnique.mockResolvedValue({
+      plan: "MAX", stripeCustomerId: "cus_1", stripeSubscriptionId: null,
+      trialEndsAt: new Date("2026-09-01T00:00:00Z"),
     });
+  });
+
+  it("proves nonpayment after checking active, trialing, grace, and all statuses", async () => {
+    mockSubscriptionsList.mockResolvedValueOnce(EMPTY).mockResolvedValueOnce(EMPTY)
+      .mockResolvedValueOnce(EMPTY).mockResolvedValueOnce({ data: [], has_more: false });
+    await expect(syncPlanFromStripe("u1")).resolves.toEqual({
+      success: true, verifiedUnpaidCustomerId: "cus_1",
+    });
+    expect(mockSubscriptionsList).toHaveBeenCalledTimes(4);
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("heals a missed paid webhook and provides no downgrade proof", async () => {
+    mockSubscriptionsList.mockResolvedValueOnce(subList("sub_paid", "price_max"));
+    mockPlanForPriceId.mockReturnValue("MAX");
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    mockRestoreCampaignsOnUpgrade.mockResolvedValue(undefined);
+    await expect(syncPlanFromStripe("u1")).resolves.toEqual({ success: true });
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "u1", stripeSubscriptionId: null, stripeCustomerId: "cus_1", plan: "MAX" },
+      data: expect.objectContaining({ stripeSubscriptionId: "sub_paid" }),
+    }));
+  });
+
+  it("atomically completes an expired accepted rollout when a paid subscription is verified", async () => {
+    const acceptedAt = new Date("2026-09-01T00:00:00Z");
+    mockUserFindUnique.mockResolvedValue({
+      plan: "FREE", stripeCustomerId: "cus_1", stripeSubscriptionId: null,
+      creatorTrialAcceptedAt: acceptedAt, creatorTrialCompletedAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValueOnce(subList("sub_paid", "price_max"));
+    mockPlanForPriceId.mockReturnValue("MAX");
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    mockRestoreCampaignsOnUpgrade.mockResolvedValue(undefined);
+    await expect(syncPlanFromStripe("u1")).resolves.toEqual({ success: true });
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: "u1", plan: "FREE", stripeSubscriptionId: null, stripeCustomerId: "cus_1",
+        creatorTrialAcceptedAt: acceptedAt, creatorTrialCompletedAt: null,
+      }),
+      data: expect.objectContaining({
+        plan: "MAX", stripeSubscriptionId: "sub_paid",
+        creatorTrialCompletedAt: expect.any(Date),
+      }),
+    }));
+    const completedAt = mockUserUpdateMany.mock.calls[0][0].data.creatorTrialCompletedAt as Date;
+    const healed = {
+      plan: "MAX" as const, stripeSubscriptionId: "sub_paid", trialEndsAt: new Date("2026-09-08T00:00:00Z"),
+      trialDecisionMade: false, creatorTrialAcceptedAt: acceptedAt, creatorTrialCompletedAt: completedAt,
+    };
+    expect(needsTrialDecision(healed)).toBe(false);
+    expect(effectivePlan(healed)).toBe("MAX");
+  });
+
+  it("does not attach an old customer's paid subscription after checkout swaps customer IDs", async () => {
+    mockSubscriptionsList.mockResolvedValueOnce(subList("sub_old_customer", "price_max"));
+    mockPlanForPriceId.mockReturnValue("MAX");
+    mockUserUpdateMany.mockImplementation(async (args) => ({
+      count: args.where.stripeCustomerId === "cus_new" ? 1 : 0,
+    }));
+    mockRestoreCampaignsOnUpgrade.mockResolvedValue(undefined);
+    await expect(syncPlanFromStripe("u1")).resolves.toEqual({ success: true });
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ stripeCustomerId: "cus_1", stripeSubscriptionId: null, plan: "MAX" }),
+      data: expect.objectContaining({ stripeSubscriptionId: "sub_old_customer" }),
+    }));
+    await expect(mockUserUpdateMany.mock.results[0].value).resolves.toEqual({ count: 0 });
+  });
+
+  it("pins the customer ID in the trialing subscription heal", async () => {
+    mockSubscriptionsList.mockResolvedValueOnce(EMPTY).mockResolvedValueOnce(subList("sub_trial", "price_max"));
+    mockPlanForPriceId.mockReturnValue("MAX");
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    await expect(syncPlanFromStripe("u1")).resolves.toEqual({ success: true });
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ stripeCustomerId: "cus_1", stripeSubscriptionId: null }),
+      data: expect.objectContaining({ stripeSubscriptionId: "sub_trial" }),
+    }));
+  });
+
+  it("withholds downgrade proof on an ambiguous or paginated subscription list", async () => {
+    mockSubscriptionsList.mockResolvedValueOnce(EMPTY).mockResolvedValueOnce(EMPTY)
+      .mockResolvedValueOnce(EMPTY).mockResolvedValueOnce({
+        data: [{ status: "incomplete" }], has_more: false,
+      });
+    await expect(syncPlanFromStripe("u1")).resolves.toEqual({ success: true });
+    mockSubscriptionsList.mockReset();
+    mockSubscriptionsList.mockResolvedValueOnce(EMPTY).mockResolvedValueOnce(EMPTY)
+      .mockResolvedValueOnce(EMPTY).mockResolvedValueOnce({ data: [], has_more: true });
+    await expect(syncPlanFromStripe("u1")).resolves.toEqual({ success: true });
+  });
+
+  it("withholds downgrade proof when Stripe fails", async () => {
+    mockSubscriptionsList.mockRejectedValueOnce(new Error("Stripe unavailable"));
+    await expect(syncPlanFromStripe("u1")).resolves.toMatchObject({ success: false });
   });
 });
 
@@ -228,7 +344,7 @@ describe("syncPlanFromStripe — FREE user heal (dropped checkout webhook)", () 
     // ALSO pins plan=FREE so a second concurrent heal (which also reads FREE)
     // can't both write — the first flips off FREE and the second's guard misses.
     expect(mockUserUpdateMany).toHaveBeenCalledWith({
-      where: { id: "u1", stripeSubscriptionId: null, plan: "FREE" },
+      where: { id: "u1", stripeSubscriptionId: null, stripeCustomerId: "cus_1", plan: "FREE" },
       data: expect.objectContaining({ plan: "PRO", stripeSubscriptionId: "sub_real" }),
     });
   });
@@ -296,7 +412,7 @@ describe("syncPlanFromStripe — heal-path plan guard (concurrent heal)", () => 
     expect(result).toEqual({ success: true });
     // The WHERE pins both the null sub id AND the observed plan.
     expect(mockUserUpdateMany).toHaveBeenCalledWith({
-      where: { id: "u1", stripeSubscriptionId: null, plan: "FREE" },
+      where: { id: "u1", stripeSubscriptionId: null, stripeCustomerId: "cus_1", plan: "FREE" },
       data: expect.objectContaining({ plan: "PRO", stripeSubscriptionId: "sub_real" }),
     });
   });

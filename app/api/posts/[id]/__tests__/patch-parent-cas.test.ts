@@ -35,6 +35,9 @@ const {
   postQueueRemoveMock,
   postTargetUpdateManyMock,
   postTargetCountMock,
+  editRequestUpdateManyMock,
+  refundEditRequestCreditsMock,
+  notifyCreatorRequestCancelledMock,
   postNeedsApprovalMock,
   revokeLinksForVideoMock,
   txQueryRawMock,
@@ -48,6 +51,9 @@ const {
   postQueueRemoveMock: vi.fn(),
   postTargetUpdateManyMock: vi.fn(),
   postTargetCountMock: vi.fn(),
+  editRequestUpdateManyMock: vi.fn(),
+  refundEditRequestCreditsMock: vi.fn(),
+  notifyCreatorRequestCancelledMock: vi.fn(),
   postNeedsApprovalMock: vi.fn(),
   revokeLinksForVideoMock: vi.fn(),
   // The FOR UPDATE probe inside the F5/F7 locked transactions. Overriding it lets
@@ -65,6 +71,7 @@ const {
     connectedAccount: { findMany: vi.fn() },
     postTarget: { findMany: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
     engagementSession: { findMany: vi.fn(), updateMany: vi.fn() },
+    editRequest: { updateMany: vi.fn() },
     user: { findUnique: vi.fn() },
     // Re-hold / release / delete now run their target + job mutations inside a
     // `SELECT … FOR UPDATE` transaction. The mock delegates every tx method to the
@@ -119,6 +126,14 @@ vi.mock("@/lib/notification-service", () => ({
   notifyEditorsVideoHandedOff: vi.fn(),
   notifyVaVideoScheduled: vi.fn(),
 }));
+vi.mock("@/lib/editor/requests", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/editor/requests")>();
+  return {
+    ...actual,
+    refundEditRequestCredits: (...args: unknown[]) => refundEditRequestCreditsMock(...args),
+    notifyCreatorRequestCancelled: (...args: unknown[]) => notifyCreatorRequestCancelledMock(...args),
+  };
+});
 vi.mock("@/lib/alerts/record", async () =>
   (await import("@/__tests__/helpers/alerts-record-mock")).alertsRecordMock({
     recordAlert: vi.fn(),
@@ -142,10 +157,18 @@ type Row = {
   scheduledAt: Date;
   publishJobId: string | null;
   creativePhase: string;
+  editorState: string;
+  editedVideoId: string | null;
+  editedByUserId: string | null;
+  editStartedAt: Date | null;
+  editDoneAt: Date | null;
+  editClaimDueAt: Date | null;
+  editDeliveryDueAt: Date | null;
+  plannedEditRequests: Array<{ id: string; status: string }>;
   sortOrder: number;
   footageApprovedAt: Date | null;
-  warmupScheduled: boolean;
   manualPostUrls: unknown;
+  publishTransport?: null;
 };
 
 const PAST = new Date(Date.now() - 60 * 60 * 1000);
@@ -161,10 +184,18 @@ function makeRow(over: Partial<Row> = {}): Row {
     scheduledAt: PAST,
     publishJobId: OLD_JOB,
     creativePhase: "ERROR",
+    editorState: "NOT_STARTED",
+    editedVideoId: null,
+    editedByUserId: null,
+    editStartedAt: null,
+    editDoneAt: null,
+    editClaimDueAt: null,
+    editDeliveryDueAt: null,
+    plannedEditRequests: [],
     sortOrder: 0,
     footageApprovedAt: null,
-    warmupScheduled: false,
     manualPostUrls: null,
+    publishTransport: null,
     ...over,
   };
 }
@@ -172,6 +203,7 @@ function makeRow(over: Partial<Row> = {}): Row {
 // The ACTUAL current DB row + the (possibly older) snapshot the handler reads.
 let currentRow: Row;
 let staleRead: Row;
+let rejectScheduledPostAfterEditCancellation: boolean;
 
 function makeReq(body: unknown): NextRequest {
   return new NextRequest(`http://localhost/api/posts/${POST_ID}`, {
@@ -190,6 +222,7 @@ beforeEach(() => {
   // Default: no race — the row the handler reads IS the current row.
   currentRow = makeRow();
   staleRead = { ...currentRow };
+  rejectScheduledPostAfterEditCancellation = false;
 
   prismaMock.scheduledPost.findFirst.mockImplementation(async () => staleRead);
   // The CAS: only writes (count 1) when the where-tuple still matches currentRow.
@@ -197,6 +230,9 @@ beforeEach(() => {
     (a: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
       updateManyMock(a);
       const { where, data } = a;
+      if (rejectScheduledPostAfterEditCancellation && currentRow.plannedEditRequests.some(r => r.status === "CANCELLED")) {
+        return Promise.resolve({ count: 0 });
+      }
       // Compare ONLY the predicates the caller actually supplied — a real
       // `updateMany` filters on the keys in its `where`, not on a fixed tuple.
       // Every pre-existing test passes status + publishJobId, so their
@@ -208,7 +244,17 @@ beforeEach(() => {
         (!("status" in where) || where.status === currentRow.status) &&
         (!("publishJobId" in where) ||
           where.publishJobId === currentRow.publishJobId) &&
-        (!("videoId" in where) || where.videoId === currentRow.videoId);
+        (!("videoId" in where) || where.videoId === currentRow.videoId) &&
+        (!("creativePhase" in where) || where.creativePhase === currentRow.creativePhase) &&
+        (!("editorState" in where) || where.editorState === currentRow.editorState) &&
+        (!("editedVideoId" in where) || where.editedVideoId === currentRow.editedVideoId) &&
+        (!("editClaimDueAt" in where) || where.editClaimDueAt === currentRow.editClaimDueAt) &&
+        (!("editDeliveryDueAt" in where) || where.editDeliveryDueAt === currentRow.editDeliveryDueAt) &&
+        (!("plannedEditRequests" in where) ||
+          !currentRow.plannedEditRequests.some(request => ["AVAILABLE", "CLAIMED"].includes(request.status))) &&
+        (!("NOT" in where) ||
+          !(currentRow.editClaimDueAt || currentRow.editDeliveryDueAt ||
+            (currentRow.creativePhase === "EDITING" && currentRow.plannedEditRequests.length === 0)));
       if (!match) return Promise.resolve({ count: 0 });
       currentRow = { ...currentRow, ...data } as Row;
       return Promise.resolve({ count: 1 });
@@ -242,7 +288,25 @@ beforeEach(() => {
   });
   prismaMock.engagementSession.findMany.mockResolvedValue([]);
   prismaMock.engagementSession.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.editRequest.updateMany.mockImplementation((a: {
+    where: { id?: { in?: string[] }; status?: string };
+    data: { status?: string };
+  }) => {
+    editRequestUpdateManyMock(a);
+    const ids = new Set(a.where.id?.in ?? []);
+    let count = 0;
+    currentRow = { ...currentRow, plannedEditRequests: currentRow.plannedEditRequests.map(request => {
+      if (ids.has(request.id) && request.status === a.where.status) {
+        count += 1;
+        return { ...request, status: a.data.status ?? request.status };
+      }
+      return request;
+    }) };
+    return Promise.resolve({ count });
+  });
   prismaMock.user.findUnique.mockResolvedValue({ id: USER_ID, plan: "FREE" });
+  refundEditRequestCreditsMock.mockResolvedValue(4);
+  notifyCreatorRequestCancelledMock.mockResolvedValue(undefined);
 
   postQueueGetJobMock.mockResolvedValue({ remove: postQueueRemoveMock });
   postQueueAddMock.mockResolvedValue(undefined);
@@ -256,20 +320,32 @@ beforeEach(() => {
   // the by-id job clear/flip, and the target demote/promote all operate on the one
   // `currentRow` and record on the same spies as the non-tx paths.
   prismaMock.$transaction.mockImplementation(
-    async (fn: (tx: unknown) => Promise<unknown>) =>
-      fn({
+    async (fn: (tx: unknown) => Promise<unknown>) => {
+      const before = { ...currentRow, plannedEditRequests: currentRow.plannedEditRequests.map(r => ({ ...r })) };
+      try {
+        return await fn({
         $queryRaw: txQueryRawMock,
+        editRequest: { updateMany: prismaMock.editRequest.updateMany },
         scheduledPost: {
           findUnique: prismaMock.scheduledPost.findUnique,
           update: prismaMock.scheduledPost.update,
           updateMany: prismaMock.scheduledPost.updateMany,
+        },
+        campaign: {
+          findUnique: prismaMock.campaign.findUnique,
+          findFirst: prismaMock.campaign.findFirst,
         },
         postTarget: {
           findMany: prismaMock.postTarget.findMany,
           updateMany: prismaMock.postTarget.updateMany,
           count: prismaMock.postTarget.count,
         },
-      }),
+        });
+      } catch (error) {
+        currentRow = before;
+        throw error;
+      }
+    },
   );
 });
 
@@ -287,6 +363,100 @@ function statusWrites(): string[] {
 }
 
 describe("PATCH /api/posts/[id] — parent write CAS against a concurrent publish", () => {
+  it("cancels a staged post that is not with an editor", async () => {
+    currentRow = makeRow({ status: "SCHEDULED", creativePhase: "FILMING" });
+    staleRead = { ...currentRow };
+
+    const res = await PATCH(makeReq({ status: "CANCELLED" }), { params });
+
+    expect(res.status).toBe(200);
+    expect(currentRow.status).toBe("CANCELLED");
+  });
+
+  it("atomically cancels and refunds an unclaimed pool request with its post", async () => {
+    currentRow = makeRow({
+      status: "SCHEDULED",
+      creativePhase: "FILMING",
+      plannedEditRequests: [{ id: "request-1", status: "AVAILABLE" }],
+    });
+    staleRead = { ...currentRow, plannedEditRequests: [...currentRow.plannedEditRequests] };
+
+    const res = await PATCH(makeReq({ status: "CANCELLED" }), { params });
+
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toMatchObject({ status: "CANCELLED", editingCreditsRefunded: 4 });
+    expect(currentRow.plannedEditRequests).toEqual([{ id: "request-1", status: "CANCELLED" }]);
+    expect(refundEditRequestCreditsMock).toHaveBeenCalledWith("request-1", USER_ID);
+  });
+
+  it("refuses cancellation after a pool editor claims the request", async () => {
+    currentRow = makeRow({
+      status: "SCHEDULED",
+      creativePhase: "FILMING",
+      plannedEditRequests: [{ id: "request-1", status: "CLAIMED" }],
+    });
+    staleRead = { ...currentRow, plannedEditRequests: [...currentRow.plannedEditRequests] };
+
+    const res = await PATCH(makeReq({ status: "CANCELLED" }), { params });
+
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toMatchObject({ code: "EDITOR_JOB_ACTIVE" });
+    expect(editRequestUpdateManyMock).not.toHaveBeenCalled();
+  });
+
+  it("rolls the request withdrawal back when the post cancellation CAS loses", async () => {
+    currentRow = makeRow({
+      status: "SCHEDULED",
+      creativePhase: "FILMING",
+      plannedEditRequests: [{ id: "request-1", status: "AVAILABLE" }],
+    });
+    staleRead = { ...currentRow, plannedEditRequests: [...currentRow.plannedEditRequests] };
+    rejectScheduledPostAfterEditCancellation = true;
+
+    const res = await PATCH(makeReq({ status: "CANCELLED" }), { params });
+
+    expect(res.status).toBe(409);
+    expect(currentRow.status).toBe("SCHEDULED");
+    expect(currentRow.plannedEditRequests).toEqual([{ id: "request-1", status: "AVAILABLE" }]);
+    expect(refundEditRequestCreditsMock).not.toHaveBeenCalled();
+  });
+
+  it("cancels a named job that the editor has not started and clears its hold", async () => {
+    currentRow = makeRow({
+      status: "SCHEDULED",
+      creativePhase: "EDITING",
+      editedByUserId: "editor-1",
+      editClaimDueAt: new Date(Date.now() + 60_000),
+    });
+    staleRead = { ...currentRow };
+
+    const res = await PATCH(makeReq({ status: "CANCELLED" }), { params });
+
+    expect(res.status).toBe(200);
+    expect(currentRow).toMatchObject({
+      status: "CANCELLED",
+      creativePhase: "FILMING",
+      editedByUserId: null,
+      editClaimDueAt: null,
+      editDeliveryDueAt: null,
+    });
+  });
+
+  it("refuses cancellation while a named editor is working", async () => {
+    currentRow = makeRow({
+      status: "SCHEDULED",
+      creativePhase: "EDITING",
+      editorState: "IN_PROGRESS",
+      editDeliveryDueAt: new Date(Date.now() + 60_000),
+    });
+    staleRead = { ...currentRow };
+
+    const res = await PATCH(makeReq({ status: "CANCELLED" }), { params });
+
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toMatchObject({ code: "EDITOR_JOB_ACTIVE" });
+  });
+
   it("REGRESSION (roll-up first): a retry that already rolled the parent up to PUBLISHED is NOT overwritten back to SCHEDULED — 409, no job, no target writes", async () => {
     // The handler read the row while it was still FAILED (its own top-of-handler
     // read is stale). By the time it writes, a concurrent retry has published the
@@ -588,7 +758,7 @@ describe("PATCH /api/posts/[id] — parent write CAS against a concurrent publis
       description: "",
       video: null,
       engagementSessions: [],
-      _count: { targets: 0 },
+      _count: { targets: 0 }, publishTransport: null,
     });
     // By the time the soft-cancel writes, the row is live (PUBLISHED under a job).
     currentRow = makeRow({ status: "PUBLISHED", publishJobId: NEWER_JOB, creativePhase: "POSTED" });
@@ -602,54 +772,41 @@ describe("PATCH /api/posts/[id] — parent write CAS against a concurrent publis
     expect(currentRow.publishJobId).toBe(NEWER_JOB);
   });
 
-  it("INVARIANT (warmup clear, reschedule path): route.ts:2355 writes EXACTLY { warmupScheduled: false } — never status/publishJobId/scheduledAt", async () => {
-    // route.ts:2355 clears warmupScheduled on a reschedule whose warmup-eligible
-    // targets dropped to zero. It is deliberately left UN-CAS'd — safe ONLY
-    // because its payload touches nothing but the boolean flag (it therefore
-    // cannot manufacture the published-but-SCHEDULED class). Pin that with an
-    // EXACT-object assertion so a future edit adding a status/publishJobId/
-    // scheduledAt key to the payload goes red.
-    currentRow = makeRow({ status: "FAILED", publishJobId: OLD_JOB, warmupScheduled: true });
+  // ══ TOMBSTONE + INVERSION (2026-08-08) ═════════════════════════════════════
+  //
+  // TWO cases lived here: "INVARIANT (warmup clear, reschedule path)" and
+  // "INVARIANT (warmup clear, CANCELLED path)". Both pinned an UN-CAS'd by-id
+  // `scheduledPost.update` whose payload was EXACTLY `{ warmupScheduled: false }`
+  // — deliberately left un-CAS'd, and safe ONLY because it touched nothing but
+  // that boolean, so it could never manufacture the published-but-SCHEDULED
+  // class this whole file exists to prevent.
+  //
+  // `ScheduledPost.warmupScheduled` was dropped with the in-app warmup product,
+  // so both writes are gone. The INVARIANT THEY PROTECTED IS NOT — it is now
+  // stronger and asserted directly: the reschedule and CANCELLED paths must make
+  // NO un-CAS'd by-id parent write at all.
+  it("INVARIANT (reschedule path): makes NO un-CAS'd by-id parent write at all", async () => {
+    currentRow = makeRow({ status: "FAILED", publishJobId: OLD_JOB });
     staleRead = { ...currentRow };
-    // canEnqueue target count > 0, but ZERO warmup-eligible targets (the eligible
-    // query carries a connectedAccount filter) → the flag is recomputed to false.
-    prismaMock.postTarget.count.mockImplementation(
-      (a: { where?: { connectedAccount?: unknown } }) => {
-        postTargetCountMock();
-        return Promise.resolve(a?.where?.connectedAccount ? 0 : 1);
-      },
-    );
 
     const res = await PATCH(makeReq({ scheduledAt: futureIso() }), { params });
 
     expect(res.status).toBe(200);
-    // The ONLY by-id scheduledPost.update in the reschedule path is this clear.
-    expect(updateMock).toHaveBeenCalledTimes(1);
-    expect(updateMock).toHaveBeenCalledWith({
-      where: { id: POST_ID },
-      data: { warmupScheduled: false },
-    });
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
-  it("INVARIANT (warmup clear, CANCELLED path): route.ts:2375 writes EXACTLY { warmupScheduled: false }", async () => {
-    // Same invariant on the status=CANCELLED branch — the only by-id parent write
-    // left in that path, and safe only because it carries the flag and nothing else.
+  it("INVARIANT (CANCELLED path): makes NO un-CAS'd by-id parent write at all", async () => {
     currentRow = makeRow({
       status: "SCHEDULED",
       publishJobId: OLD_JOB,
       scheduledAt: new Date(Date.now() + 60 * 60 * 1000),
-      warmupScheduled: true,
     });
     staleRead = { ...currentRow };
 
     const res = await PATCH(makeReq({ status: "CANCELLED" }), { params });
 
     expect(res.status).toBe(200);
-    expect(updateMock).toHaveBeenCalledTimes(1);
-    expect(updateMock).toHaveBeenCalledWith({
-      where: { id: POST_ID },
-      data: { warmupScheduled: false },
-    });
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
   it("INVARIANT (parent write): the reschedule parent-write payload carries NO publishJobId key — the reHold/release CAS predicates depend on it", async () => {
@@ -697,7 +854,7 @@ describe("detach (videoId: null) disarms the row", () => {
       status: "SCHEDULED",
       publishJobId: OLD_JOB,
       videoId: "vid-1",
-      creativePhase: "NOT_STARTED",
+      creativePhase: "NOT_STARTED", publishTransport: null,
     });
     staleRead = { ...currentRow };
     postQueueGetJobMock.mockResolvedValue({ remove: postQueueRemoveMock });
@@ -722,7 +879,7 @@ describe("detach (videoId: null) disarms the row", () => {
   });
 
   it("does NOT disarm when the PATCH leaves the video alone", async () => {
-    currentRow = makeRow({ status: "SCHEDULED", publishJobId: OLD_JOB, videoId: "vid-1" });
+    currentRow = makeRow({ status: "SCHEDULED", publishJobId: OLD_JOB, videoId: "vid-1", publishTransport: null });
     staleRead = { ...currentRow };
 
     await PATCH(makeReq({ description: "just a caption edit" }), { params });
@@ -734,7 +891,7 @@ describe("detach (videoId: null) disarms the row", () => {
   it("is a no-op on a row that had no video to begin with", async () => {
     currentRow = makeRow({
       status: "SCHEDULED", publishJobId: OLD_JOB, videoId: null,
-      creativePhase: "NOT_STARTED",
+      creativePhase: "NOT_STARTED", publishTransport: null,
     });
     staleRead = { ...currentRow };
 

@@ -15,7 +15,7 @@
  * hardened one — this suite proves the duplication is now collapsed to the
  * one shared, digit-boundary-safe `mentionsHttpCode` implementation.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll } from "vitest";
 
 // The module constructs a BullMQ Worker and registers a repeatable job at
 // import time; neither is under test here, so both are stubbed to no-ops —
@@ -36,6 +36,7 @@ vi.mock("@/lib/queue", () => ({
   },
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
 }));
 vi.mock("@/lib/inspiration/ingest", () => ({ ingestNiche: vi.fn() }));
@@ -52,7 +53,10 @@ vi.mock("@/lib/alerts/record", async () =>
   }),
 );
 
-import { classifyTrendIngestError } from "@/worker/trend-ingest";
+import {
+  classifyTrendIngestError,
+  trendIngestRepeatableRegistration,
+} from "@/worker/trend-ingest";
 import { ALERT_CODES } from "@/lib/alerts/registry";
 
 describe("classifyTrendIngestError", () => {
@@ -108,4 +112,26 @@ describe("classifyTrendIngestError", () => {
       classifyTrendIngestError(new Error("Unexpected token in JSON")),
     ).toBeUndefined();
   });
+});
+
+/**
+ * ⛳ WAIT FOR THE MODULE'S OWN BOOT WORK BEFORE RUNNING ANYTHING.
+ *
+ * Importing `@/worker/trend-ingest` starts its repeatable registration, which
+ * console.logs when it settles. Unawaited, that log can land while vitest is
+ * closing the worker:
+ *
+ *   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+ *   "onUserConsoleLog" was pending
+ *
+ * — ZERO failed tests and exit 1, which the push gate correctly refuses. It is
+ * a race, so it surfaces on whichever importing file loses it; that is why
+ * every importer gets this, not just the one that happened to fail. These two
+ * files were MISSED by the first pass because they import via the `@/worker/…`
+ * alias rather than a relative path, and the fix scanned only relative imports.
+ *
+ * Not a sleep: the promise IS the work, so awaiting it is deterministic.
+ */
+beforeAll(async () => {
+  await trendIngestRepeatableRegistration;
 });

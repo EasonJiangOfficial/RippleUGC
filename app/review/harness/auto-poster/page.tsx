@@ -11,7 +11,7 @@ import type { HarnessWorldName } from "@/e2e/visual/fixtures/auto-poster";
  * deploy always run with NODE_ENV=production): this route only renders under
  * `next dev`. It ships stubbed fixture data only — never a live query.
  *
- * `?world=populated|firstRun|emptyQueue|oneCampaign|noCampaigns|driveWatching`
+ * `?world=populated|firstRun|emptyQueue|oneCampaign|noCampaigns|driveWatching|boostedDeal|normalDeal`
  * selects which situation to render; the redesign's empty states are
  * SITUATIONAL, so one screenshot proves nothing about the others.
  * `oneCampaign`/`noCampaigns` exist for the composer's campaign step, whose
@@ -34,7 +34,12 @@ export default async function AutoPosterHarnessPage({
     world === "emptyQueue" ||
     world === "oneCampaign" ||
     world === "noCampaigns" ||
-    world === "driveWatching"
+    world === "driveWatching" ||
+    world === "boostedDeal" ||
+    world === "boostedProvider" ||
+    world === "boostedPublished" ||
+    world === "normalDeal" ||
+    world === "earnings"
       ? world
       : "populated";
 

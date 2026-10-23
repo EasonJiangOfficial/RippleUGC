@@ -149,7 +149,7 @@ export async function POST(req: NextRequest) {
   ) {
     return NextResponse.json(
       {
-        error: `Your payout account is already set up for ${lockedCountry}. The payout country can't be changed after setup — please contact support if you need to change it.`,
+        error: `Your payout account is already set up for ${lockedCountry}. The payout country can't be changed after setup. Please contact support if you need to change it.`,
       },
       { status: 409 },
     );

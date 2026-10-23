@@ -14,8 +14,7 @@
  *    lands them on the org workspace), and keeps the default FREE plan with
  *    NO trial — a coach is an org-side role, not a creator subscription, so
  *    it must never consume or require a plan tier (`needsTrialDecision` is
- *    false when `trialEndsAt` is null, so the trial gate never fires however
- *    many posts the seat makes).
+ *    false when `trialEndsAt` is null, so the trial gate never fires).
  *
  *  - Invited email HAS an account (creator or otherwise) → their password,
  *    plan, role, and flags are NEVER touched. We only add the BrandTeamMember
@@ -38,6 +37,7 @@ import { defaultEmailOnCreatorAlertsForRole } from "@/lib/team/manage";
 import {
   findCrossOrgConfinedSeat,
   isConfinedStaffRole,
+  preserveCreatorAccess,
 } from "@/lib/team/seat-conflict";
 import {
   sendTeamCredentialsEmail,
@@ -261,6 +261,12 @@ export async function inviteTeamMember(
       if (isUniqueViolation(err)) return { status: "conflict" };
       throw err;
     }
+
+    // A confined seat (VA/EDITOR/HEAD_EDITOR) would otherwise lock an existing
+    // CREATOR out of their own account via the middleware confinement — see
+    // preserveCreatorAccess in lib/team/seat-conflict.ts. Runs AFTER the seat
+    // exists so we never widen an account whose seat failed to create.
+    await preserveCreatorAccess(prisma, existingUser.id, role);
 
     const emailDelivered = await sendTeamEmail(() =>
       sendTeamAddedEmail({ to: existingUser.email, orgId, orgName, orgKind }),

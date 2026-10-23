@@ -34,7 +34,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/shadcn/badge";
 import { motion } from "framer-motion";
 import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil, ChevronDown } from "lucide-react";
-import { FacebookIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { FacebookIcon, SnapchatIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,10 +50,12 @@ import { safeJson } from "@/lib/safe-json";
 import {
   isPopupDefinitelyOpen,
   launchOAuthWithPopupFallback,
+  watchPopupClosed,
 } from "@/lib/oauth-popup";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
+import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import {
   CONNECT_PHASE1_MAX_ATTEMPTS,
@@ -75,6 +77,9 @@ import {
   PLATFORM_LABELS,
   platformLabel,
 } from "@/lib/community/platform-labels";
+import { TikTokBusinessReconnectNotice } from "@/components/accounts/TikTokBusinessReconnectNotice";
+import { BoostEndedNotice } from "@/components/campaigns/BoostEndedNotice";
+import { isPartnerRailAccount } from "@/lib/connected-account/rails";
 
 /**
  * Post-For-Me connect-failure copy — platform + detail-slug aware.
@@ -103,13 +108,13 @@ function pfmFailureCopy(
   if (detail === "cancelled") return "Connection was cancelled.";
   if (detail === "no_valid_accounts") {
     if (platform === "facebook") {
-      return "No connectable Facebook Page was found — make sure this Facebook login manages a Facebook Page and grant Page access during login.";
+      return "No connectable Facebook Page was found. Make sure this Facebook login manages a Facebook Page and grant Page access during login.";
     }
     if (platform === "instagram") {
-      return "No professional Instagram account was found — reconnect using an Instagram Business or Creator account, then grant permission during login.";
+      return "No professional Instagram account was found. Reconnect using an Instagram Business or Creator account, then grant permission during login.";
     }
     if (platform === "tiktok") {
-      return "No TikTok account could be linked — please try connecting again.";
+      return "No TikTok account could be linked. Please try connecting again.";
     }
     return "No connectable account was found for that login. Please try again.";
   }
@@ -130,16 +135,27 @@ function connectToastLabel(platform: string | null | undefined): string {
   return PLATFORM_LABELS[key as keyof typeof PLATFORM_LABELS] ?? "Account";
 }
 
-function formatCompactNumber(value: number): string {
+export function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
-  if (value >= 1_000_000_000) {
-    return `${(value / 1_000_000_000).toFixed(value % 1_000_000_000 === 0 ? 0 : 1)}B`;
+  // Conditional decimals: an exact multiple prints "1M", everything else
+  // "1.5M". `value % div === 0` alone cannot express that, because it cannot
+  // see a value that CARRIED into this unit: 999,999,950 clears the B
+  // threshold with a huge remainder, yet it displays as a whole "1B" — the
+  // `.99995` thresholds put it here precisely because it rounds to 1.0. So a
+  // value BELOW its own divisor is whole by construction. (Keeping the
+  // divisor literal in the division is also what keeps
+  // __tests__/no-private-compact-ladder.guard.test.ts able to see this ladder.)
+  if (value >= 1_000_000_000 * 0.99995) {
+    const whole = value % 1_000_000_000 === 0 || value < 1_000_000_000;
+    return `${(value / 1_000_000_000).toFixed(whole ? 0 : 1)}B`;
   }
-  if (value >= 1_000_000) {
-    return `${(value / 1_000_000).toFixed(value % 1_000_000 === 0 ? 0 : 1)}M`;
+  if (value >= 1_000_000 * 0.99995) {
+    const whole = value % 1_000_000 === 0 || value < 1_000_000;
+    return `${(value / 1_000_000).toFixed(whole ? 0 : 1)}M`;
   }
-  if (value >= 1_000) {
-    return `${(value / 1_000).toFixed(value % 1_000 === 0 ? 0 : 1)}K`;
+  if (value >= 1_000 * 0.99995) {
+    const whole = value % 1_000 === 0 || value < 1_000;
+    return `${(value / 1_000).toFixed(whole ? 0 : 1)}K`;
   }
   return String(value);
 }
@@ -148,6 +164,14 @@ interface Campaign {
   id: string;
   name: string;
   color: string | null;
+  /** Absent on stale payloads → treated as not boosted. */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * Server-computed (GET /api/campaigns): this deal was boosted before boosted
+   * posting ended and has no account of the creator's own yet. Optional so an
+   * older payload shows no prompt.
+   */
+  boostEnded?: boolean;
 }
 
 interface ConnectedAccount {
@@ -155,10 +179,16 @@ interface ConnectedAccount {
   platform: string;
   username: string;
   platformUserId: string;
-  provider: "META_DIRECT" | "TIKTOK_DIRECT" | "YOUTUBE_DIRECT" | "POST_FOR_ME";
+  provider: "META_DIRECT" | "TIKTOK_DIRECT" | "YOUTUBE_DIRECT" | "POST_FOR_ME" | "PARTNER";
+  /** Server-authored: provider === "PARTNER". Never derived from accessToken. */
+  partnerManaged?: boolean;
   tokenExpiresAt: string | null;
   createdAt: string;
   tokenExpired: boolean;
+  /** Server-computed: still on Post for Me's legacy `tiktok` connection and
+   * has to be connected again. NOT a health signal — the credential is fine.
+   * See lib/providers/pfm-tiktok-business.ts. */
+  needsTikTokBusinessReconnect?: boolean;
   tokenExpiresInDays: number | null;
   cookieLinked: boolean;
   cookieExpired: boolean;
@@ -193,16 +223,38 @@ interface ConnectedAccount {
  * same PFM hosted-auth flow used for every other platform), so the
  * exclusion is removed — any flagged platform now gets the button.
  */
+/** Platforms whose direct access tokens outlive no more than a day. */
+const SHORT_LIVED_TOKEN_PLATFORMS: ReadonlySet<string> = new Set(["TIKTOK", "YOUTUBE"]);
+
+function isPartnerManagedAccount(account: { provider?: string }): boolean {
+  // ONE display predicate for "this is a partner/boosted handle" — the same
+  // `isPartnerRailAccount` the composer rails read. This wrapper stays only as
+  // the local name every call site in this file already uses.
+  return isPartnerRailAccount(account);
+}
+
 export function shouldShowReconnectButton(
-  account: Pick<ConnectedAccount, "tokenExpired">,
+  account: Pick<ConnectedAccount, "tokenExpired"> &
+    Partial<Pick<ConnectedAccount, "provider" | "needsTikTokBusinessReconnect">>,
 ): boolean {
-  // ONE reason to reconnect: the stored credential is dead
-  // (lib/accounts/token-expired.ts). There used to be a second,
-  // `needsProviderReconnect`, meaning "stored against an aggregator other
-  // than the default one" — but publishing routes per-row on
-  // ConnectedAccount.provider, so those accounts publish fine and must NOT be
-  // told to reconnect. Removed 2026-08-20; do not reintroduce it.
-  return account.tokenExpired;
+  // A PARTNER handle has no creator-held credential at all — the Ripple
+  // partner attaches and runs it. Telling the creator to "reconnect" one is a
+  // permanent, unactionable banner. Never offer it.
+  if (isPartnerManagedAccount(account)) return false;
+  // Reason 1: the stored credential is dead (lib/accounts/token-expired.ts).
+  // There used to be another, `needsProviderReconnect`, meaning "stored
+  // against an aggregator other than the default one" — but publishing routes
+  // per-row on ConnectedAccount.provider, so those accounts publish fine and
+  // must NOT be told to reconnect. Removed 2026-08-20; do not reintroduce it.
+  //
+  // Reason 2: the account is on the OLD TikTok connection type and has to be
+  // connected again on the Business rail (lib/providers/pfm-tiktok-business.ts).
+  // This lives HERE, per the note on the badge below, rather than growing a
+  // second Reconnect control beside this one: the inline notice explains WHY,
+  // this button is the single thing you click. It also means the TikTok
+  // Business reconnect inherits the campaign-carrying click handler, so
+  // reconnecting can never silently detach the account from its UGC deal.
+  return account.tokenExpired || account.needsTikTokBusinessReconnect === true;
 }
 
 export interface AccountsContentProps {
@@ -249,6 +301,59 @@ export function AccountsContent({
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
   // const [proxyAccount, setProxyAccount] = useState<ConnectedAccount | null>(null); // re-enable with proxy UI
   const [isPro, setIsPro] = useState(false);
+  /**
+   * ⛳ THE CAMPAIGN THE NEXT CONNECT BINDS TO — the fix for the first-run dead
+   * loop (2026-08-14).
+   *
+   * WHAT WAS BROKEN. The Auto Poster's first-run checklist step 2 ("Connect a
+   * TikTok or Instagram account") opens THIS surface, and this surface launched
+   * `/api/oauth/<platform>` with NO campaignId. The server-side posting gate
+   * (`lib/posts/require-linked-account-campaign.ts`) requires an account BOUND
+   * to a campaign, so the account the checklist told the creator to connect
+   * could never tick the checklist's own box — and creating a video then 403'd
+   * with "Set one up at /campaigns", pointing at a campaign they already had.
+   * The only escapes were the per-account `<select>` further down this page or
+   * connecting from inside `/campaigns/[id]`.
+   *
+   * WHY THIS DOES NOT VIOLATE THE OAUTH INVARIANT. The rule in
+   * `lib/oauth-pfm-pending-attach.ts` is that the ACCOUNT-LEVEL flow — the one
+   * started with no campaign — "must never write a campaignId", and it still
+   * does not: `setPfmPendingAttach` returns early on a null campaign, and that
+   * is exactly what happens when this value is `""`. What changes here is that
+   * the accounts surface now THREADS a campaign the way `/campaigns/[id]`
+   * already does (`app/campaigns/[id]/page.tsx` launches
+   * `/api/oauth/<platform>?campaignId=<id>`), so the connect is campaign-scoped
+   * by intent rather than accidentally account-level. The OAuth route
+   * re-validates ownership of the id before embedding it in state, so a forged
+   * value cannot bind another creator's campaign.
+   *
+   * THREE STATES, and the third one matters. `null` = not decided yet (the
+   * campaign list has not loaded, or it was empty); `""` = the creator
+   * DELIBERATELY chose "No campaign", which preserves the account-level connect
+   * the invariant above protects; a non-empty id = bind to that campaign. The
+   * null/"" split exists so the auto-default below can only ever fire on a
+   * genuinely undecided selection — collapsing them would let a refetch (one
+   * runs after every connect poll) silently re-bind an account the creator had
+   * just chosen to leave unbound.
+   *
+   * The default is the creator's first campaign — `/api/campaigns` is ordered
+   * `createdAt: asc` and already excludes archived and master rows, which is
+   * the same set the posting gate accepts — because the overwhelmingly common
+   * case is one campaign, and that should need no decision at all.
+   */
+  const [connectCampaignId, setConnectCampaignId] = useState<string | null>(
+    null,
+  );
+  /**
+   * Did `/api/campaigns` actually ANSWER? "We asked and got nothing back" is
+   * not evidence of a creator with no campaigns — and the notice below tells
+   * them to go make one. On a 500 that would be a false instruction shown to
+   * someone with three campaigns, which is the same "unknown rendered as
+   * brand-new" failure the Auto Poster's own setup gate is documented against
+   * (app/posts/create/page.tsx, `setupUnknown`). Unknown ⇒ say nothing.
+   */
+  const [campaignsAnswered, setCampaignsAnswered] = useState(false);
+  const boostEndedDeals = campaigns.filter((c) => c.boostEnded === true);
 
   // Connect-flow UI state. connectingPlatform → a placeholder card with a
   // spinner while the account binds; syncingAccountIds → a loading bar on
@@ -275,6 +380,14 @@ export function AccountsContent({
     "instagram" | "tiktok" | "youtube" | "facebook" | null
   >(null);
   const pollingActiveRef = useRef(false);
+  // Campaign to bind the NEXT connect to. Set by a per-account Reconnect
+  // click (the account's own campaign) and cleared by the platform dropdown's
+  // account-level connects, which have no campaign. A ref, not state: it is
+  // read inside `runConnect` in the same gesture the modal confirms, so a
+  // re-render is neither needed nor wanted. Without it the Reconnect button
+  // rebound the account to nothing — the creator reconnected and their
+  // campaign lost the account anyway.
+  const connectCampaignIdRef = useRef<string | null>(null);
   // True while an OAuth popup is in-flight. Lets the popup-closed watchdog
   // + the hard-cap timeout know a connect is still pending so they only
   // act when no completion signal has arrived yet.
@@ -327,11 +440,17 @@ export function AccountsContent({
     interval: number | null;
     timeouts: number[];
   }>({ interval: null, timeouts: [] });
+  /** Disposer for the current `watchPopupClosed` poll (idempotent, safe to
+   * call when nothing is being watched). Cleared alongside the timers so the
+   * watcher can never outlive the connect it belongs to, or the component. */
+  const closeWatchRef = useRef<() => void>(() => {});
   const clearConnectTimers = useCallback(() => {
     const { interval, timeouts } = connectTimersRef.current;
     if (interval !== null) window.clearInterval(interval);
     for (const t of timeouts) window.clearTimeout(t);
     connectTimersRef.current = { interval: null, timeouts: [] };
+    closeWatchRef.current();
+    closeWatchRef.current = () => {};
   }, []);
   useEffect(() => () => clearConnectTimers(), [clearConnectTimers]);
 
@@ -340,7 +459,16 @@ export function AccountsContent({
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setIsPro(d?.isPro || d?.trial?.isTrialing || false))
+      // ⚠️ 2026-08-14 — `proFeaturesAvailable`, NOT `isPro || trial.isTrialing`.
+      // The eighth surface of the entitlement drift fixed in ba532a40. Its only
+      // consumer today is the commented-out Auto Warmup block below, so this
+      // was harmless — which is precisely why it had to be fixed now: whoever
+      // un-comments that block would otherwise wake up a Pro control for a
+      // trial-funded creator that `isProTierFeatureEligible` then refuses,
+      // reintroducing the exact drift by restoring old UI rather than by
+      // writing new UI. Same server field every other client gate reads
+      // (GET /api/user/plan, lib/plan.ts getPlanStatus).
+      .then((d) => setIsPro(Boolean(d?.proFeaturesAvailable)))
       .catch(() => {});
   }, []);
 
@@ -375,7 +503,7 @@ export function AccountsContent({
     // fresh trial was revoked. Surfaced alongside the "connected!" toast.
     if (searchParams.get("notice") === "trial_recycled") {
       toast.error(
-        "This account was used on a previous RippleUGC account, so your free trial doesn't carry over — you're on the Free plan. Upgrade anytime to unlock Pro/Max.",
+        "This account was used on a previous RippleUGC account, so your free trial doesn't carry over. You're on the Free plan. Upgrade anytime to unlock Pro/Max.",
       );
     }
 
@@ -614,8 +742,12 @@ export function AccountsContent({
       if (res.ok) {
         const data = await safeJson<ConnectedAccount[]>(res);
         if (data === null) return [];
-        setAccounts(data);
-        return data;
+        // Boosted posting ended 2026-10-21. A PARTNER row (the retired boosted
+        // rail's token-less handle) can neither be posted to nor managed by the
+        // creator, so it is never listed.
+        const own = data.filter((a) => !isPartnerManagedAccount(a));
+        setAccounts(own);
+        return own;
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
@@ -658,7 +790,24 @@ export function AccountsContent({
       platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | "FACEBOOK",
     );
 
-    const launch = launchOAuthWithPopupFallback(`/api/oauth/${platform}`);
+    // ⛳ CAMPAIGN-SCOPED BY DEFAULT (see `connectCampaignId`'s docblock). The
+    // same shape `/campaigns/[id]` and the signup wizard's StepAccounts already
+    // launch, so all three connect entry points now produce an account the
+    // posting gate accepts. An empty/undecided selection falls back to the
+    // bare account-level URL — byte-identical to the old behaviour, and the
+    // path `lib/oauth-pfm-pending-attach.ts` requires to write no campaignId.
+    //
+    // TWO SOURCES, REF FIRST. A per-account Reconnect click sets
+    // `connectCampaignIdRef` to THAT account's campaign, and must win — without
+    // it the reconnect rebound the account to whatever the page-level dropdown
+    // happened to show. The dropdown's own connects clear the ref to null, so
+    // they fall through to the "Posts go to" selection here.
+    const campaignId = connectCampaignIdRef.current ?? connectCampaignId;
+    const launch = launchOAuthWithPopupFallback(
+      campaignId
+        ? `/api/oauth/${platform}?campaignId=${encodeURIComponent(campaignId)}`
+        : `/api/oauth/${platform}`,
+    );
 
     // Mobile path — OR a desktop popup the browser BLOCKED (window.open →
     // null), which launchOAuthWithPopupFallback converts into the same same-tab
@@ -671,34 +820,52 @@ export function AccountsContent({
 
     const popup = launch.window;
 
-    // Watchdog 1: when the popup closes, give the signal a grace window to
-    // arrive; if it doesn't, force the poll.
-    if (popup) {
-      const iv = window.setInterval(() => {
-        let closed = false;
-        try {
-          closed = popup.closed;
-        } catch {
-          closed = false;
-        }
-        if (!closed) return;
-        window.clearInterval(iv);
-        const t = window.setTimeout(() => {
-          if (!pollingActiveRef.current && oauthPendingRef.current) {
-            oauthPendingRef.current = false;
-            void runConnectPolling(platform);
-          }
-        }, CONNECT_POPUP_CLOSED_GRACE_MS);
-        connectTimersRef.current.timeouts.push(t);
-      }, 1000);
-      connectTimersRef.current.interval = iv;
-      // Safety: stop watching the popup after 10 min even if it never closes.
-      const safety = window.setTimeout(
-        () => window.clearInterval(iv),
-        10 * 60 * 1000,
-      );
-      connectTimersRef.current.timeouts.push(safety);
-    }
+    // Watchdog 1: the user closed the popup. CANCEL — clear the spinner.
+    //
+    // Reported by the owner: exiting the OAuth window left the card stuck on
+    // "Connecting … account" with a loading bar. This branch was the cause. It
+    // used to force-start `runConnectPolling`, and phase 1 of that loop falls
+    // back to "any account of this platform" when it can't spot a brand-new
+    // row. On a RECONNECT — and on any connect for a platform the creator
+    // already has an account on — that fallback matched the pre-existing row
+    // on the very first attempt, so an ABANDONED connect walked straight into
+    // phase 2 and painted a "Syncing…" progress bar over an account nobody had
+    // touched, for up to 20 × 3s. Cancelling is what the user asked for and
+    // what actually happened.
+    //
+    // We still reconcile once before clearing, because the popup closing is
+    // ALSO how a genuine success looks when no signal can reach this tab (PFM's
+    // hosted redirect, or COOP severing window.opener). That case gets its row
+    // from the refetch below — it just no longer fakes a feed sync to get it.
+    //
+    // Mechanism: `watchPopupClosed`, the one documented popup-close watcher,
+    // replacing the hand-rolled interval that used to live here. It treats an
+    // unreadable (COOP-severed) handle as STILL OPEN, so a cross-origin access
+    // error can never fire a false cancel; the hard cap below stays the
+    // backstop for a handle that never becomes readable again. The mobile /
+    // popup-blocked redirect path returned above, before any of this — there is
+    // no popup to watch and the page is unloading.
+    closeWatchRef.current = watchPopupClosed(popup, () => {
+      const t = window.setTimeout(() => {
+        // A real signal landed inside the grace window, or a poll is already
+        // running — leave both alone.
+        if (!oauthPendingRef.current || pollingActiveRef.current) return;
+        oauthPendingRef.current = false;
+        setConnectingPlatform(null);
+        // One reconcile + refetch, so a connect that DID complete without a
+        // signal still shows up. Fire-and-forget; failures are silent because
+        // the spinner is already gone.
+        void fetch("/api/accounts/sync-from-pfm", { method: "POST" })
+          .catch(() => {})
+          .finally(() => {
+            if (isMountedRef.current) {
+              void fetchAccounts(abortControllerRef.current?.signal);
+            }
+          });
+        clearConnectTimers();
+      }, CONNECT_POPUP_CLOSED_GRACE_MS);
+      connectTimersRef.current.timeouts.push(t);
+    });
 
     // Watchdog 2: hard cap on the spinner. If polling hasn't started by
     // CONNECT_SPINNER_CAP_MS, clear loading state so the user is never
@@ -872,6 +1039,16 @@ export function AccountsContent({
       if (res.ok) {
         const data = await res.json();
         setCampaigns(data);
+        // Default the connect target to the first campaign, but ONLY while the
+        // selection is still undecided (`null`). An explicit "" ("No campaign")
+        // or an explicit pick survives every later refetch — and there is one
+        // after each connect poll.
+        if (Array.isArray(data) && data.length > 0) {
+          setConnectCampaignId((prev) =>
+            prev === null ? (data[0] as Campaign).id : prev,
+          );
+        }
+        if (Array.isArray(data)) setCampaignsAnswered(true);
       }
     } catch (err) {
       console.error(err);
@@ -1042,6 +1219,42 @@ export function AccountsContent({
               is the SAME gated entry point every button called before, so the
               warmed-up-account warning still fires for every platform, every
               time (useConnectWithWarning has no per-platform opt-out). */}
+          {/* ⛳ WHERE THE NEXT CONNECT LANDS. Sits BEFORE the Connect dropdown
+              because it is read first: the creator picks the destination, then
+              the platform. Hidden entirely when there are no campaigns — there
+              is nothing to choose, and the notice below the header says what
+              to do instead.
+
+              DESIGN (docs/design/ripple-v2-visual-spec.md): the label is a
+              micro mono caps eyebrow (a quiet, non-interactive label — caps
+              are legal here and only here); the select is a control, so it is
+              sentence case at 36px height with a 1px load-bearing border and
+              radius 0. No pill, no fill. */}
+          {campaigns.length > 0 && (
+            <label className="flex items-center gap-2">
+              <span className="text-micro font-mono uppercase text-themed-muted">
+                Posts go to
+              </span>
+              <select
+                data-testid="connect-campaign-target"
+                aria-label="UGC Deal the next connected account joins"
+                value={connectCampaignId ?? ""}
+                onChange={(e) => setConnectCampaignId(e.target.value)}
+                className="h-9 max-w-[12rem] rounded-none border border-themed bg-transparent px-2 text-sm text-themed focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+              >
+                {campaigns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+                {/* Last, not first: binding is the outcome that works, so the
+                    deliberate account-level connect must be a choice the
+                    creator scrolls to rather than the one they land on. */}
+                <option value="">No UGC Deal</option>
+              </select>
+            </label>
+          )}
+          {(
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -1067,7 +1280,10 @@ export function AccountsContent({
               <DropdownMenuItem
                 data-tutorial="connect-instagram"
                 className="gap-2"
-                onSelect={() => startConnect("instagram")}
+                onSelect={() => {
+                  connectCampaignIdRef.current = null;
+                  startConnect("instagram");
+                }}
               >
                 <Instagram className="h-4 w-4 text-instagram" />
                 Instagram
@@ -1075,7 +1291,10 @@ export function AccountsContent({
               <DropdownMenuItem
                 data-tutorial="connect-tiktok"
                 className="gap-2"
-                onSelect={() => startConnect("tiktok")}
+                onSelect={() => {
+                  connectCampaignIdRef.current = null;
+                  startConnect("tiktok");
+                }}
               >
                 <TikTokIcon className="h-4 w-4" />
                 TikTok
@@ -1083,7 +1302,10 @@ export function AccountsContent({
               <DropdownMenuItem
                 data-tutorial="connect-youtube"
                 className="gap-2"
-                onSelect={() => startConnect("youtube")}
+                onSelect={() => {
+                  connectCampaignIdRef.current = null;
+                  startConnect("youtube");
+                }}
               >
                 <YouTubeIcon className="h-4 w-4" />
                 YouTube
@@ -1091,17 +1313,52 @@ export function AccountsContent({
               <DropdownMenuItem
                 data-tutorial="connect-facebook"
                 className="gap-2"
-                onSelect={() => startConnect("facebook")}
+                onSelect={() => {
+                  connectCampaignIdRef.current = null;
+                  startConnect("facebook");
+                }}
               >
                 <FacebookIcon className="h-4 w-4" />
                 Facebook
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          )}
           {headerAccessory}
         </div>
       </div>
 
+      {/* ⛳ "CONNECT AN ACCOUNT" IS MEANINGLESS BEFORE A CAMPAIGN EXISTS, and
+          saying nothing was half the dead loop: a creator with no campaign
+          connected an account here, saw it listed, and then got a 403 on their
+          first video pointing at a campaign they had never made.
+
+          Connect is deliberately NOT disabled. Blocking it would trade one dead
+          end for another (a creator who genuinely wants an account-level
+          connection, or one for whom /campaigns is failing, would have no way
+          forward at all), and the account they connect is still recoverable
+          through the per-account campaign picker on its card. What was missing
+          was the ORDER, stated plainly, with the campaign step one press away.
+          The first-run checklist already enforces the same order — it shows
+          only "Set up a campaign" until one exists — so this is the same
+          sentence for the creator who reached this surface by another door. */}
+      {campaignsAnswered && campaigns.length === 0 && (
+        <PlanRefusalNotice
+          testId="accounts-no-campaign-notice"
+          label="Set up first"
+          title="Connect an account to a UGC Deal, not to nothing."
+          detail="A UGC Deal is where your posts go. Make one first, then connect: the account joins it automatically and you can post straight away."
+          action={{ href: "/campaigns", label: "Set up a UGC Deal" }}
+        />
+      )}
+
+      {/* ⛳ A deal that was boosted before boosted posting ended (owner
+          2026-10-21: "Convert + in-app prompt"). No second Connect menu here
+          (review UI-3): the header above already has one, and the notice
+          links to the converted deal, whose own Connect cards bind to it. */}
+      {boostEndedDeals.map((deal) => (
+        <BoostEndedNotice key={deal.id} dealName={deal.name} dealHref={`/campaigns/${deal.id}`} />
+      ))}
 
       <div
         data-tutorial="accounts-list"
@@ -1159,7 +1416,10 @@ export function AccountsContent({
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: i * 0.1 }}
             >
-              <Card className="flex h-full flex-col p-4">
+              <Card
+                className="flex h-full flex-col p-4"
+                data-testid={`account-card-${account.id}`}
+              >
                 {(() => {
                   const platform = account.platform.toUpperCase();
                   // Was `charAt(0) + slice(1).toLowerCase()`, which rendered
@@ -1196,6 +1456,8 @@ export function AccountsContent({
                       <YouTubeIcon className="h-4 w-4" />
                     ) : platform === "FACEBOOK" ? (
                       <FacebookIcon className="h-4 w-4" />
+                    ) : platform === "SNAPCHAT" ? (
+                      <SnapchatIcon className="h-4 w-4" />
                     ) : (
                       <TikTokIcon className="h-4 w-4" />
                     );
@@ -1316,7 +1578,11 @@ export function AccountsContent({
                             /* The pulse is gone: a badge that throbs is
                                decoration, and the word plus the danger plate
                                already say it. */
-                            <Badge variant="destructive">
+                            <Badge
+                              variant={
+                                account.tokenExpired ? "destructive" : "warning"
+                              }
+                            >
                               <ShieldAlert aria-hidden="true" />
                               {/* POST_FOR_ME accounts: PFM auto-refreshes the
                                   underlying OAuth token transparently, so this
@@ -1329,24 +1595,38 @@ export function AccountsContent({
                                   state instead. Direct-provider accounts still
                                   show the literal, accurate "Token Expired"
                                   for a real tokenExpiresAt-based expiry. */}
-                              {reconnectBadgeLabel(account.provider)}
+                              {account.tokenExpired
+                                ? reconnectBadgeLabel(account.provider)
+                                : /* Reason 2 (TikTok Business rail): the
+                                     credential is FINE and the account is not
+                                     in trouble, so it must not borrow the
+                                     dead-credential wording. Warning, not
+                                     danger, and it names the action. */
+                                  "Reconnect needed"}
                             </Badge>
                           )}
-                          {!shouldShowReconnectButton(account) &&
+                          {!isPartnerManagedAccount(account) &&
+                            !shouldShowReconnectButton(account) &&
                             account.tokenExpiresInDays !== null &&
                             account.tokenExpiresInDays < 7 &&
-                            // TikTok's 24h tokens always read as "expires in
-                            // 0d" — only show the warning badge for platforms
-                            // with multi-day token windows.
-                            account.platform.toUpperCase() !== "TIKTOK" && (
+                            // TikTok's 24h and YouTube's 1h tokens always read
+                            // as "expires in 0d" (they refresh on demand) —
+                            // only show the warning badge for platforms with
+                            // multi-day token windows.
+                            !SHORT_LIVED_TOKEN_PLATFORMS.has(
+                              account.platform.toUpperCase(),
+                            ) && (
                               <Badge variant="warning">
                                 Expires in {account.tokenExpiresInDays}d
                               </Badge>
                             )}
-                          {!shouldShowReconnectButton(account) &&
+                          {!isPartnerManagedAccount(account) &&
+                            !shouldShowReconnectButton(account) &&
                             (account.tokenExpiresInDays === null ||
                               account.tokenExpiresInDays >= 7 ||
-                              account.platform.toUpperCase() === "TIKTOK") && (
+                              SHORT_LIVED_TOKEN_PLATFORMS.has(
+                                account.platform.toUpperCase(),
+                              )) && (
                               <Badge variant="success">Active</Badge>
                             )}
                         </div>
@@ -1394,19 +1674,28 @@ export function AccountsContent({
                     <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                     UGC Deal
                   </label>
-                  <select
-                    aria-label="UGC Deal"
-                    value={account.campaignId ?? ""}
-                    onChange={(e) => handleCampaignChange(account.id, e.target.value)}
-                    className="glass-input h-11 w-full px-2.5 text-control focus:outline-none sm:h-9"
-                  >
-                    <option value="">No UGC deal</option>
-                    {campaigns.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                  {/* Partner handles are admin-bound: the Ripple team decides
+                      which UGC Deal they post for, so the creator gets the
+                      fact, not a picker that cannot be honoured. */}
+                  {isPartnerManagedAccount(account) ? (
+                    <p className="text-body-sm text-themed">
+                      {account.campaign?.name ?? "Assigned by the Ripple team"}
+                    </p>
+                  ) : (
+                    <select
+                      aria-label="UGC Deal"
+                      value={account.campaignId ?? ""}
+                      onChange={(e) => handleCampaignChange(account.id, e.target.value)}
+                      className="glass-input h-11 w-full px-2.5 text-control focus:outline-none sm:h-9"
+                    >
+                      <option value="">No UGC deal</option>
+                      {campaigns.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
 
@@ -1474,6 +1763,26 @@ export function AccountsContent({
                 </div>
                 */}
 
+                {account.needsTikTokBusinessReconnect && (
+                  /* The banner and the dashboard both send creators HERE to
+                     reconnect, so the reason has to be readable on the card
+                     itself. Per account, never blanket.
+
+                     ABOVE the footer, at the card's full width — inside the
+                     footer's button row it collapsed into a ~170px column of
+                     one-word lines next to the buttons. */
+                  <TikTokBusinessReconnectNotice
+                    className="mt-4"
+                    handles={[account.username]}
+                    /* No action of its own. `shouldShowReconnectButton` now
+                       covers this account, so the card's Reconnect button is
+                       the one control — and it is the one that carries
+                       `account.campaignId`. The notice's own link launched a
+                       connect with NO campaign, which is how a reconnect
+                       silently detached an account from its UGC deal. */
+                    hideAction
+                  />
+                )}
                 <div className="mt-4 flex flex-col gap-2 border-t border-themed pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
                   <span className="min-w-0 truncate text-label text-themed-dim">
                     Connected {format(new Date(account.createdAt), "MMM d")}
@@ -1490,6 +1799,10 @@ export function AccountsContent({
                       first" — an instruction the UI did not let you follow.
                       Healthy accounts are unchanged: they show Disconnect
                       alone, exactly as before. */}
+                  {/* Nothing here is the creator's to do on a partner handle:
+                      they hold no credential to reconnect, and cannot detach
+                      what an admin attached. */}
+                  {!isPartnerManagedAccount(account) && (
                   <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
                     {shouldShowReconnectButton(account) && (
                       /* The one filled accent a card ever shows, and only when
@@ -1497,15 +1810,19 @@ export function AccountsContent({
                       <Button
                         size="sm"
                         className="w-full shrink-0 sm:w-auto"
-                        onClick={() =>
+                        onClick={() => {
+                          // Carry the account's OWN campaign, so the
+                          // reconnected row lands back on it instead of
+                          // orphaned.
+                          connectCampaignIdRef.current = account.campaignId;
                           startConnect(
                             account.platform.toLowerCase() as
                               | "instagram"
                               | "tiktok"
                               | "youtube"
                               | "facebook",
-                          )
-                        }
+                          );
+                        }}
                       >
                         <RefreshCw className="w-4 h-4 mr-1.5" />
                         Reconnect
@@ -1528,6 +1845,7 @@ export function AccountsContent({
                       Disconnect
                     </Button>
                   </div>
+                  )}
                 </div>
               </Card>
             </motion.div>

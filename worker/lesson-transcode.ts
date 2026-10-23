@@ -42,7 +42,7 @@ import {
   getFfprobeBin,
   isMediaDecodeFailure,
 } from "@/lib/posting/transcode-for-instagram";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -161,6 +161,7 @@ const lessonTranscodeWorker = new Worker<LessonTranscodeJobData>(
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     // ONE. An encode saturates whatever cores it is given, so a second
     // concurrent job makes both slower rather than doubling throughput, and it
     // doubles peak scratch-disk use — two 5 GB sources plus two renditions is

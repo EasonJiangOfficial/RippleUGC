@@ -1,86 +1,197 @@
 /**
- * Landing page workflow strip — "Editing" and "Warming Up Account" switch
- * from the "You" chip to the "Automated" chip with a small "Coming Soon"
- * label underneath (owner-approved small-UI batch, 2026-07-24). A
- * `comingSoon` flag keeps them distinguishable from the genuinely-shipped
- * automated steps (Finding Inspiration, Posting, Tracking Payment), which
- * must NOT carry the flag or the label.
+ * Landing page workflow strip — THE WHOLE STRIP IS GONE, and so is every
+ * "Coming Soon" label it once carried.
  *
- * ═══ COUNTS ARE 2 AGAIN — THE LANDING PAGE WAS REVERTED ═════════════════
- * The Ripple x Linear redesign rendered ONE responsive `TIMELINE_STEPS` const,
- * so these counts were tightened from 2 to 1. PR #1446 then held the marketing
- * page back at production's version, which restores the two duplicate step
- * lists (the desktop `TIMELINE_STEPS` const and the mobile compact vertical
- * timeline). The guard was not reverted with it, so `main` has been red on
- * this file since — every failure reading "expected 1, got 2".
+ * ═══ WHY THIS GUARD FLIPPED A SECOND TIME ══════════════════════════════════
+ * Round one: the file PINNED `comingSoon: true` on "Editing" and "Warming Up
+ * Account" and a 9px "Coming Soon" line on each. Owner directive 2026-08-08,
+ * with a screenshot of this exact strip: *"in v2 remove commign soon from
+ * everything"*. The flag, both render branches and the label were deleted and
+ * this suite was inverted to pin their absence.
  *
- * Going back to 2 is NOT the guard getting weaker. With two hand-maintained
- * copies of the same six steps, "both say the same thing" is the only property
- * worth pinning, and it is the exact drift this suite was originally written
- * to catch. When the page next dedupes, tighten these back to 1.
+ * Round two, and the reason this file reads the way it does now — owner,
+ * 2026-09-03, pointing at the strip itself (the "WORKFLOW" eyebrow, "You
+ * create. We handle the rest.", the six steps and the three stat cards):
+ * *"get rid of this section"*. Then, for everything else between the hero and
+ * the pricing block: *"lowkey get rid of everything ... except for the new
+ * sections im telling you to make"*.
  *
- * Every product fact it pins is unchanged and still checked — which two steps
- * carry `comingSoon`, which three do not, that Filming is the sole "You" step
- * backing the "5 of 6" copy, and that the label is gated on the flag rather
- * than hardcoded. Only the duplication count moved.
+ * ⛔ SO THIS SUITE IS NOT DELETED AND IS NOT SKIPPED, and that is deliberate.
+ * The `comingSoon` flag has been re-added to this page ONCE already after
+ * being removed, and the words it prints go straight to the marketing page.
+ * A guard whose subject was deleted still has a job: it now proves the strip
+ * did not quietly grow back, WITH its label, on a page nobody re-reads.
  *
- * app/page.tsx is a "use client" component (framer-motion, browser-only nav
- * state), so a full jsdom render is slower and more fragile than reading the
- * source. This mirrors the repo's static-source guard convention
- * (app/__tests__/landing-nav-no-marketplace.test.ts, landing-no-ai-feedback.test.ts).
+ * ⚠️ WHAT MOVED, so a reader does not go looking for a hole:
+ *   · The repo-wide "Coming Soon" ban (every live surface under `app/` +
+ *     `components/`) lives in `__tests__/design/no-coming-soon.test.ts` and is
+ *     derived from the tree. It is the stronger guard and it is untouched.
+ *   · The 26 `workflow.*` catalogue keys are deleted from all five locales;
+ *     `lib/i18n/__tests__/id-catalogue.test.ts` carries the ledger and the
+ *     lowered floor.
+ *
+ * `app/LandingClient.tsx` is a heavy "use client" component (framer-motion,
+ * browser-only nav state, a canvas hero), so a full jsdom render is both slow
+ * and fragile. This mirrors the repo's static-source guard convention
+ * (`landing-nav-no-marketplace.test.ts`, `landing-no-ai-feedback.test.ts`).
  */
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
+import { stripComments } from "../../__tests__/design/strip-comments";
 
-const source = readFileSync(new URL("../page.tsx", import.meta.url), "utf8");
+const raw = readFileSync(new URL("../LandingClient.tsx", import.meta.url), "utf8");
+// Comments are stripped for every LIVE-code assertion: the tombstone inside
+// LandingClient, and this suite's own explanation, legitimately name the
+// retired flag and the deleted copy while explaining why they are retired.
+// Matching raw text would fail on prose — the repo's standing rule for source
+// guards.
+const source = stripComments(raw);
 
-describe("landing workflow strip — 'Coming Soon' Automated steps", () => {
-  it("the one step list marks Editing and Warming Up Account automated:true + comingSoon:true", () => {
-    const editingEntries = source.match(
-      /\{ step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true \}/g,
-    );
-    const warmupEntries = source.match(
-      /\{ step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true \}/g,
-    );
-    // TWO lists — the desktop const and the mobile compact timeline. Both are
-    // pinned so they cannot drift apart; a count of 1 would mean one copy was
-    // edited and the other left behind.
-    expect(editingEntries).toHaveLength(2);
-    expect(warmupEntries).toHaveLength(2);
-
-    // No stale `automated: false` entry for either step survives anywhere.
-    expect(source).not.toContain('{ step: "Editing", icon: LayoutGrid, automated: false }');
-    expect(source).not.toContain(
-      '{ step: "Warming Up Account", icon: Zap, automated: false }',
-    );
-  });
-
-  it("genuinely-shipped automated steps do NOT carry comingSoon", () => {
-    expect(source).toContain('{ step: "Finding Inspiration", icon: Sparkles, automated: true }');
-    expect(source).toContain('{ step: "Tracking Payment", icon: DollarSign, automated: true }');
-    expect(source).toContain(
-      '{ step: "Posting", icon: CloudUpload, automated: true, note: "Doesn\'t affect views" }',
+describe("the landing workflow strip is deleted (owner, 2026-09-03)", () => {
+  it("the stripper still works on this file (guards the guard)", () => {
+    // If stripComments ever returned "" (or ate the whole file), every
+    // absence assertion below would pass vacuously. `stripComments` preserves
+    // offsets by blanking rather than removing, so the lengths must match.
+    expect(raw.length).toBeGreaterThan(20_000);
+    expect(source.length).toBe(raw.length);
+    // ⚠️ THE POSITIVE CONTROL IS NOW A SURVIVING SECTION, not a deleted one.
+    // It used to be the Filming step literal, which is exactly the string this
+    // file now forbids — a control has to be something that is still true.
+    expect(source).toContain('id="pricing"');
+    expect(source).toContain("<HeroRivers />");
+    // Independent of this page's contents: the matcher DOES fire on live code
+    // and does NOT fire on the same words in a comment.
+    expect(stripComments("const x = { comingSoon: true };")).toMatch(/comingSoon/);
+    expect(stripComments("// comingSoon\n/* Coming Soon */\n")).not.toMatch(
+      /coming[^A-Za-z]{0,8}soon/i,
     );
   });
 
-  it("the render gates its 'Coming Soon' label on the comingSoon flag, never hardcoding it", () => {
-    // One guard + one label per list, so two of each.
-    const guards = source.match(/\{"comingSoon" in item && item\.comingSoon \? \(/g);
-    expect(guards).toHaveLength(2);
-    const labels = source.match(/>Coming Soon<\/p>/g);
-    expect(labels).toHaveLength(2);
+  it("no live code carries a comingSoon flag or a 'Coming Soon' label", () => {
+    expect(source).not.toMatch(/comingSoon/);
+    expect(source).not.toMatch(/coming[^A-Za-z]{0,8}soon/i);
+    expect(source).not.toMatch(/>Coming Soon<\/p>/);
+    // The render branches that read the flag are gone too — not just the data.
+    expect(source).not.toMatch(/"comingSoon" in item/);
   });
 
-  it("Filming stays the sole non-automated ('You') step — matches the '5 of 6' stat copy", () => {
-    expect(source).toContain('{ step: "Filming", icon: Play, automated: false }');
-    // One `automated: false` per list (Filming, twice) — Editing and Warming
-    // Up Account do not count against the "5 of 6" figure in either copy.
-    const falseEntries = source.match(/automated: false/g);
-    expect(falseEntries).toHaveLength(2);
-    // And the copy those six entries have to agree with is really on the page.
-    // The reverted page renders it as an animated counter rather than the
-    // redesign's plain `value: "5 of 6"` string — once per list, so twice.
-    const fiveOfSix = source.match(/<AnimatedCounter value=\{5\} \/> of 6/g);
-    expect(fiveOfSix).toHaveLength(2);
+  it("neither step list exists any more — no step data, in either copy", () => {
+    // The strip shipped the SAME six steps twice: a desktop `TIMELINE_STEPS`
+    // const and a mobile inline array. Both are gone, so neither the const nor
+    // a single `step:` entry may survive.
+    expect(source).not.toMatch(/TIMELINE_STEPS/);
+    expect(source).not.toMatch(/TIMELINE_STEP_KEYS/);
+    expect(source).not.toMatch(/\bstep:\s*"/);
+    expect(source).not.toMatch(/\bautomated:\s*(true|false)/);
+    for (const label of [
+      "Finding Inspiration",
+      "Filming",
+      "Warming Up Account",
+      "Tracking Payment",
+      "Doesn't affect views",
+    ]) {
+      expect(source).not.toContain(label);
+    }
+  });
+
+  it("the strip's own copy and its catalogue keys are gone from the page", () => {
+    // Owner: *"get rid of this section"*, framing the eyebrow, the headline
+    // and the three stat cards under it.
+    for (const key of [
+      "workflow.eyebrow",
+      "workflow.headingLead",
+      "workflow.headingAccent",
+      "workflow.subhead",
+      "workflow.stepsAutomated",
+      "workflow.savedPerMonth",
+      "workflow.extraEarning",
+      "workflow.maxNote",
+      "workflow.maxEarningsNote",
+      "workflow.tagAutomated",
+      "workflow.tagYou",
+    ]) {
+      expect(source).not.toContain(key);
+    }
+    // No `workflow.*` key at all, so a NEW one cannot be added back either.
+    expect(source).not.toMatch(/["']workflow\./);
+    expect(source).not.toContain("You create. We handle");
+    // The animated stat counters the strip owned went with it.
+    expect(source).not.toMatch(/AnimatedCounter/);
+  });
+
+  it("the four other sections named in the same walkthrough are gone too", () => {
+    /**
+     * ⚠️ ONE SUITE, FIVE SECTIONS, ON PURPOSE. They were deleted in a single
+     * instruction and they share one failure mode: a revert of
+     * `app/LandingClient.tsx` brings them ALL back at once. Splitting them
+     * across five files would mean five reds saying the same thing, and four
+     * of those files would have had to be invented today.
+     *
+     * Owner, verbatim, in order down the page: *"get rid of this too"*
+     * (SCHEDULING), *"get rid of this"* (EARNINGS), *"and this"* (DASHBOARD),
+     * *"and this get rid of it"* (AUTO-SCHEDULE).
+     */
+    for (const prefix of [
+      "scheduling.",
+      "earningsSection.",
+      "dashboard.",
+      "drive.",
+      "more.",
+      "finalCta.",
+      "logos.",
+    ]) {
+      expect(source).not.toContain(`"${prefix}`);
+    }
+    for (const copy of [
+      "Schedule once, publish",
+      "dollar you earn",
+      "command center",
+      "Drop videos in Drive",
+      "Now posting",
+    ]) {
+      expect(source).not.toContain(copy);
+    }
+    // The anchors those sections owned, and therefore the nav/footer links
+    // that pointed at them. A link to a dead `#` anchor scrolls nowhere and
+    // reports success, which is worse than no link.
+    expect(source).not.toContain('id="features"');
+    expect(source).not.toContain('id="how-it-works"');
+    expect(source).not.toContain('href="#features"');
+    expect(source).not.toContain('href="#how-it-works"');
+    expect(source).not.toContain("nav.features");
+    expect(source).not.toContain("nav.howItWorks");
+    expect(source).not.toContain("footer.features");
+    expect(source).not.toContain("footer.howItWorks");
+  });
+
+  it("what the owner KEPT is still mounted, in order", () => {
+    /**
+     * ⛔ THE POINT OF THIS CASE. Every assertion above is an absence, and a
+     * file deleted down to `export default function () { return null }` would
+     * satisfy all of them. Owner: *"lowkey get rid of everything EXCEPT for
+     * the new sections im telling you to make"* — so the keep list is as much
+     * of the instruction as the delete list, and it is pinned here by source
+     * ORDER, not merely by presence.
+     */
+    // ⚠️ `<WordStack />` IS IN THIS LIST NOW. It is the one thing the owner
+    // asked to be BUILT in the same instruction that deleted everything else
+    // (*"except for the new sections im telling you to make"*), so a deletion
+    // sweep that took it out with the rest would satisfy every absence above
+    // and still be wrong. Its own behaviour is pinned by
+    // `components/landing/__tests__/word-stack-motion.test.ts`; what this
+    // line pins is that it is MOUNTED, and mounted between the hero and the
+    // pricing block rather than anywhere else.
+    const order = [
+      "<nav",
+      "<HeroRivers />",
+      "<WordStack />",
+      'id="pricing"',
+      "<footer",
+    ].map((needle) => {
+      const at = source.indexOf(needle);
+      expect(at, `${needle} is missing from the landing page`).toBeGreaterThan(-1);
+      return at;
+    });
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 });

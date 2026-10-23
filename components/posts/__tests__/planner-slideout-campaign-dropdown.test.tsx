@@ -61,7 +61,7 @@ const campaigns = [
     name: "Summer Drop",
     color: "#3b82f6",
     connectedAccounts: [
-      { id: "acct-1", platform: "TIKTOK", username: "summer1", tokenExpiresAt: null },
+      { id: "acct-1", platform: "TIKTOK", username: "summer1", boostedFacebookCrosspost: null, tokenExpiresAt: null },
     ],
   },
   {
@@ -69,13 +69,13 @@ const campaigns = [
     name: "Fall Launch",
     color: "#22c55e",
     connectedAccounts: [
-      { id: "acct-2", platform: "INSTAGRAM", username: "fall1", tokenExpiresAt: null },
+      { id: "acct-2", platform: "INSTAGRAM", username: "fall1", boostedFacebookCrosspost: null, tokenExpiresAt: null },
       // Expired token — must be filtered OUT of the re-seeded selection.
       {
         id: "acct-3",
         platform: "TIKTOK",
         username: "fall2-expired",
-        tokenExpiresAt: "2020-01-01T00:00:00.000Z",
+        boostedFacebookCrosspost: null, tokenExpiresAt: "2020-01-01T00:00:00.000Z",
       },
     ],
   },
@@ -232,7 +232,20 @@ describe("PlannerSlideout — an already-assigned campaign is still changeable",
     expect(screen.queryByTestId("account-checkbox-acct-3")).not.toBeInTheDocument();
   });
 
-  it("falls back to a static tag with a visible reason when there is no OTHER campaign to switch to", async () => {
+  /**
+   * ⛳ REWRITTEN 2026-08-31, not deleted. The owner looked at this exact state
+   * on the rendered page and said, of the reason line under the pill,
+   * *"remove this"* — a switcher that cannot switch does not need a sentence
+   * explaining that it cannot. So the assertion that USED to live here
+   * (`getByText("No other UGC deals available to switch to")`) now asserts the
+   * opposite, deliberately.
+   *
+   * What this case still pins, and why the test is kept: the fallback must
+   * render the deal's IDENTITY (the pill) and must NOT render a combobox. That
+   * is the actual contract — a fixed deal is still named, it just stops
+   * pretending to be a control. Only the explanatory line went.
+   */
+  it("falls back to a static pill, with no combobox and no reason line, when there is no OTHER campaign to switch to", async () => {
     render(
       <PlannerSlideout
         {...slideoutProps({
@@ -249,7 +262,7 @@ describe("PlannerSlideout — an already-assigned campaign is still changeable",
     expect(await screen.findByText("Summer Drop")).toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(
-      screen.getByText("No other UGC deals available to switch to"),
-    ).toBeInTheDocument();
+      screen.queryByText("No other UGC deals available to switch to"),
+    ).not.toBeInTheDocument();
   });
 });

@@ -158,10 +158,10 @@ export function ApprovalModeCard() {
 
         {requireApproval && (
           <div data-testid="approval-mode-picker">
-            <label className="text-sm text-themed-muted mb-2 block">
+            <label className="mb-2 block font-mono text-micro uppercase text-themed-muted">
               Where do you want to review held posts?
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {MODE_OPTIONS.map((opt) => {
                 const active = mode === opt.value;
                 const Icon = opt.icon;
@@ -172,7 +172,10 @@ export function ApprovalModeCard() {
                     data-testid={`approval-mode-${opt.value}`}
                     aria-pressed={active}
                     onClick={() => setMode(opt.value)}
-                    className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors ${
+                    // Selection is a Klein job: the `sel` tint plus a 2px
+                    // inset accent edge — the same selected-row treatment the
+                    // spec gives tables. No tinted fill, no rounded chip.
+                    className={`flex items-center gap-2 border px-3 py-2.5 text-body-sm font-medium transition-colors duration-state ease-state ${
                       active
                         ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]"
                         : "border-themed text-themed-muted hover:text-themed hover:bg-themed-hover"
@@ -184,7 +187,7 @@ export function ApprovalModeCard() {
                 );
               })}
             </div>
-            <p className="mt-2 text-xs text-themed-dim">
+            <p className="mt-2 text-body-sm text-themed-dim">
               {MODE_OPTIONS.find((o) => o.value === mode)?.blurb}
               {(mode === "DISCORD" || mode === "SLACK") &&
                 " Connect a workspace and map creators to channels in Messaging below. Held posts still appear in the on-site queue as a backstop."}

@@ -11,7 +11,7 @@ import {
   invalidateReferralSettingsCache,
 } from "@/lib/referral/settings";
 import type { ReferralProgramSettingsDto } from "@/lib/referral/types";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const stripeIdSchema = z.string().max(255).nullish();
 const rewardCentsSchema = z.number().int().min(0).max(100_000);
@@ -19,10 +19,12 @@ const rewardCentsSchema = z.number().int().min(0).max(100_000);
 const patchSchema = z.object({
   enabled: z.boolean().optional(),
   referrerRewardCents: rewardCentsSchema.optional(),
+  referrerRewardLiteCents: rewardCentsSchema.optional(),
   referrerRewardProCents: rewardCentsSchema.optional(),
   referrerRewardMaxCents: rewardCentsSchema.optional(),
   attributionWindowDays: z.number().int().min(1).max(90).optional(),
   minWithdrawalCents: z.number().int().min(500).max(100_000).optional(),
+  // Legacy/history fields. Kept API-compatible; checkout never spends them.
   stripeCouponId: stripeIdSchema,
   stripePromotionCodeId: stripeIdSchema,
 });
@@ -32,6 +34,7 @@ function toDto(row: Awaited<ReturnType<typeof getReferralProgramSettings>>): Ref
     id: row.id,
     enabled: row.enabled,
     referrerRewardCents: row.referrerRewardCents,
+    referrerRewardLiteCents: row.referrerRewardLiteCents,
     referrerRewardProCents: row.referrerRewardProCents,
     referrerRewardMaxCents: row.referrerRewardMaxCents,
     attributionWindowDays: row.attributionWindowDays,
@@ -43,7 +46,7 @@ function toDto(row: Awaited<ReturnType<typeof getReferralProgramSettings>>): Ref
 }
 
 export async function GET(_req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:referrals");
   if (error) return error;
 
   const settings = await getReferralProgramSettings();
@@ -51,7 +54,7 @@ export async function GET(_req: NextRequest) {
 }
 
 async function patchHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:referrals");
   if (error) return error;
 
   const body = await req.json().catch(() => ({}));
@@ -75,4 +78,4 @@ async function patchHandler(req: NextRequest) {
   return NextResponse.json(toDto(updated));
 }
 
-export const PATCH = withJsonErrorBoundary("admin/referrals/settings PATCH", patchHandler);
+export const PATCH = routeHandler("admin/referrals/settings PATCH", patchHandler);

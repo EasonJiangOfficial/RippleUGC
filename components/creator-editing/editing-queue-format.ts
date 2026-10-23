@@ -1,3 +1,4 @@
+import { isOutAtEditor, type EditorHoldRow } from "@/lib/posts/editor-hold";
 /**
  * The `/editing` state vocabulary and its copy. Pure — no React, no transport —
  * so every label the creator reads is testable without a DOM, and the SERVER
@@ -100,7 +101,7 @@ export const CREATOR_EDITING_STATES = [
 export type CreatorEditingState = (typeof CREATOR_EDITING_STATES)[number];
 
 /** The columns the state is derived from. Exactly the editor round trip. */
-export interface EditingStateRow {
+export interface EditingStateRow extends EditorHoldRow {
   readonly creativePhase?: string | null;
   /** How many clips/images/sounds the creator has attached (PostEditAsset). */
   readonly editAssetCount?: number | null;
@@ -111,6 +112,26 @@ export interface EditingStateRow {
   readonly editRevisionCount?: number | null;
   /** `ScheduledPost.status`. Decides whether an ask is still open. */
   readonly status?: string | null;
+  /**
+   * ⚠️ THE ONE EDITING FACT THAT DOES NOT LIVE ON `ScheduledPost` —
+   * editing-intake-09.
+   *
+   * TRUE when this post has an `EditRequest` still out with the editors
+   * (AVAILABLE or CLAIMED). The pool rail stamps no job clock on the post
+   * (its intake only moves the card to Editing, lib/editor/requests.ts), and
+   * the column is a label, because the pool's job is `EditRequest` and not the
+   * post's columns. Reading the row alone therefore made the board say
+   * "Not sent yet — Send clips to Ripple editors · 4 credits", with a live
+   * send button, over a job the creator had already paid for and a pool editor
+   * had already claimed.
+   *
+   * Rather than teach the pool arm to stamp a job marker on the post,
+   * the READ joins the request: `app/api/creator/editing-queue/route.ts`
+   * selects the open requests and passes this flag in. Omitted/undefined keeps
+   * every existing caller (the planner slideout, the tests) on exactly the
+   * behaviour they had.
+   */
+  readonly hasLivePoolRequest?: boolean | null;
 }
 
 /**
@@ -174,9 +195,8 @@ function editorTouched(row: EditingStateRow): boolean {
  * populated instead of emptying itself the moment a post publishes.
  *
  * ⚠️ It does NOT narrow "out at the editor". `lib/editor/videos.ts` keys the
- * editor's own dashboard on `creativePhase: "EDITING"` and nothing else, so
- * every row this still admits is a row an editor is really looking at. Dropping
- * live phase-EDITING rows would make the two pages disagree about the same job.
+ * editor's own dashboard on the same `isOutAtEditor` job clocks, so every row
+ * this still admits is a row an editor is really looking at.
  */
 export function resolveEditingState(
   row: EditingStateRow,
@@ -184,7 +204,7 @@ export function resolveEditingState(
   const edited = row.editedVideoId ?? null;
   if (edited) return row.videoId === edited ? "IN_USE" : "DELIVERED";
   const open = !SETTLED_STATUSES.has(row.status ?? "");
-  if (row.creativePhase === "EDITING") {
+  if (isOutAtEditor(row)) {
     if (!open && !editorTouched(row)) return null;
     if (row.editorState === "IN_PROGRESS") return "EDITOR_WORKING";
     return (row.editRevisionCount ?? 0) > 0 ? "REVISING" : "AWAITING_EDITOR";
@@ -192,9 +212,30 @@ export function resolveEditingState(
   // Clips are staged on the post but it has not gone anywhere. Without this
   // the material a creator dropped in would be invisible until they pressed
   // send, and a withdrawal would make a post vanish off the page entirely.
-  const staged =
-    row.creativePhase === "NOT_STARTED" || row.creativePhase === "FILMING";
-  if (open && staged && (row.editAssetCount ?? 0) > 0) return "READY_TO_SEND";
+  // ⛳ A LIVE POOL REQUEST OUTRANKS "Not sent yet" — editing-intake-09.
+  //
+  // BEFORE the staged branch, and that ORDER is the fix: a pool send leaves
+  // the row's clips in the tray, so both conditions hold
+  // at once and whichever is read first decides what the creator is told. The
+  // paid, claimed job is the true one. AWAITING_EDITOR is the honest name for
+  // it (nobody has started; the card renders "with the editors") and it is a
+  // state the IN_PROGRESS tab already knows, so no new vocabulary is minted.
+  //
+  // ⚠️ ALSO the branch that puts BATCH rows on the board at all. A row planned
+  // by `POST /api/posts/batch-plan` is `NOT_STARTED` with its material on
+  // `EditRequestAsset`, so `editAssetCount` is 0 and every branch above and
+  // below dropped it — five paid jobs, 20 credits, and nothing on the page
+  // that names them.
+  if (open && row.hasLivePoolRequest === true) return "AWAITING_EDITOR";
+
+  // Column-free (owner, 2026-10-13: Editing is "just a stage"): a card dragged
+  // into Editing or Feedback with clips on it is still waiting to be sent.
+  // Not-out-at-an-editor and no-live-pool-request are settled above. A round
+  // an editor already FINISHED (or is working) is not "ready to send" — HAND_OFF
+  // refuses DONE — so it falls to the editorTouched branch below. NOT_STARTED
+  // with a bumped revision count (a re-staged revision) stays here.
+  const unworked = (row.editorState ?? "NOT_STARTED") === "NOT_STARTED";
+  if (open && unworked && (row.editAssetCount ?? 0) > 0) return "READY_TO_SEND";
 
   /**
    * LAST, and strictly additive: every row reaching here would otherwise be
@@ -279,6 +320,14 @@ export const CREATOR_EDITING_STATE_META: Record<
   CreatorEditingState,
   CreatorEditingStateMeta
 > = {
+  /**
+   * ⚠️ THE LABEL IS NOT DRAWN ON THE CREATOR'S CARD. Owner, 2026-09-01:
+   * *"not sent yet and ready to send tell the same message, not sent yet keep
+   * that delete the other one"*. `EditingJobsList` suppresses the badge for
+   * this one state and the metadata line carries "Not sent yet" as a pill.
+   * The entry stays because the vocabulary must be total (the editor's table
+   * mirrors it key for key) — it is just no longer painted.
+   */
   READY_TO_SEND: {
     label: "Ready to send",
     tone: "text-themed-muted",
@@ -302,13 +351,43 @@ export const CREATOR_EDITING_STATE_META: Record<
     tone: "text-[var(--color-warning)]",
     needsYou: false,
   },
+  /**
+   * ⚠️ IT IS NOT CALLED "Delivered" ANY MORE, AND THAT IS THE FIX FOR A REAL
+   * COLLISION. Owner, 2026-09-01: *"for the deliverd appears twice instead of
+   * on post figure out a tasteful solution"*. The IN_USE rename below took the
+   * word "Delivered", and the "All" filter on the jobs list draws both states
+   * in one column, so two different things wore one green word side by side.
+   *
+   * ⚠️ THE FIX IS THAT THE TWO WORDS DIFFER, NOT WHICH TWO WORDS THEY ARE.
+   * This briefly read "Review the cut", naming the decision the row asks for.
+   * The owner overruled it, 2026-09-01: *"in use and delivered are fine
+   * statuses just use those as the labels"*. The collision is still solved —
+   * "Delivered" and "In use" are different words — and the state names are
+   * what he reads them as, so the badges now say them.
+   *
+   * The state is still `DELIVERED`: the enum, the column derivation and the
+   * editor's own catalogue key were never touched by any of this.
+   */
   DELIVERED: {
     label: "Delivered",
-    tone: "text-[var(--color-success)]",
+    // ⚠️ AMBER, NOT GREEN, AND THE HUE IS HALF THE FIX. Two green badges in
+    // one list read as the same thing at a glance even after the words differ.
+    // Green now means SETTLED on this page and nothing else (IN_USE,
+    // EDITOR_FINISHED); amber means somebody still owes a move (REVISING here
+    // too). Colour is never the only carrier — the word says it as well.
+    tone: "text-[var(--color-warning)]",
     needsYou: true,
   },
   IN_USE: {
-    label: "On the post",
+    // Owner, 2026-09-01, twice. First *"rename 'on the post' to 'delivered'"*,
+    // which landed on the word DELIVERED already had. Then, once both states
+    // were on screen together: *"in use and delivered are fine statuses just
+    // use those as the labels"*. So this is the STATE NAME, and the other half
+    // of the old collision went back to being the state name too.
+    //
+    // WORDS ONLY, throughout: `IN_USE` is still videoId === editedVideoId, the
+    // condition that releases the publish hold in lib/posts/editor-hold.ts.
+    label: "In use",
     tone: "text-[var(--color-success)]",
     needsYou: false,
   },
@@ -340,10 +419,23 @@ export function stateNote(
 ): string {
   const who = row.editorName?.trim() || "Your editor";
   switch (state) {
-    case "READY_TO_SEND": {
-      const n = row.editAssetCount ?? 0;
-      return `${n} file${n === 1 ? "" : "s"} attached. Nothing has gone to an editor yet.`;
-    }
+    case "READY_TO_SEND":
+      /**
+       * ⛳ THE ROW ALREADY SAYS BOTH HALVES. Owner, 2026-08-28: *"It's hella
+       * cramped and it's hella wordy"*.
+       *
+       * It read `"{n} files attached. Nothing has gone to an editor yet."` and
+       * `EditingJobsList` prints the file count as a chip ("3 clips · 0 refs")
+       * and the state as its own line ("Not sent yet") DIRECTLY ABOVE this
+       * sentence — seen rendered, both facts twice on one card.
+       *
+       * ⛔ NOW EMPTY. Owner, 2026-09-01: *"add anything else send it remove
+       * that text"*. The row prints "Not sent yet" as a pill and the button
+       * below it says "Send clips to Ripple editors", so the instruction was
+       * a third telling of the same thing. Callers must not render an empty
+       * paragraph — `EditingQueueView` gates on a non-empty note.
+       */
+      return "";
     case "AWAITING_EDITOR":
       return `${who} has this and has not started on it yet.`;
     case "EDITOR_WORKING": {
@@ -356,12 +448,18 @@ export function stateNote(
       const round = (row.editRevisionCount ?? 0) + 1;
       return `You asked for changes, so it went back to ${who}. This is round ${round}.`;
     }
-    case "DELIVERED": {
-      const since = elapsedLabel(row.editorDeliveredAt, now);
-      return since
-        ? `${who} sent the finished cut back ${since}. This post will not publish until you pick a video.`
-        : `${who} sent the finished cut back. This post will not publish until you pick a video.`;
-    }
+    case "DELIVERED":
+      /**
+       * ⛳ ONE CLAUSE, NOT TWO. The dropped half was `"{who} sent the finished
+       * cut back {since}."` — and the row above it already carries the
+       * DELIVERED badge, the counterpart and "Waiting on you 9h". What is kept
+       * is the CONSEQUENCE, which nothing else on the card states and which is
+       * why this row is asking the creator for a decision at all.
+       *
+       * `who` and `elapsedLabel` are deliberately no longer read here; both
+       * are still on the row, drawn by `EditingJobsList`.
+       */
+      return "This post will not publish until you pick a video.";
     case "IN_USE":
       return "The edited cut is the video this post publishes.";
     case "EDITOR_FINISHED":

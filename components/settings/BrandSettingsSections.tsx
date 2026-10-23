@@ -20,6 +20,7 @@
  *    coupling is preserved exactly.
  */
 import { useEffect, useState, useCallback } from "react";
+import { countHashtags, MAX_HASHTAGS, normalizeTags } from "@/lib/hashtags";
 import { fullLogout } from "@/lib/auth/logout";
 import { Card } from "@/components/shadcn/card";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
@@ -215,15 +216,8 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
       const website = settings.brandWebsite.trim();
       if (website) payload.brandWebsite = website;
 
-      // Keep at most 5 tags, each with a leading "#", joined by spaces.
-      const cappedHashtags =
-        settings.programHashtags
-          .split(/\s+/)
-          .map((t) => t.trim())
-          .filter((t) => t.length > 0)
-          .slice(0, 5)
-          .map((t) => (t.startsWith("#") ? t : `#${t}`))
-          .join(" ") || null;
+      // At most 5 hashtags (bare words get a "#"); @mentions kept as typed.
+      const cappedHashtags = normalizeTags(settings.programHashtags);
 
       // Unify campaign name/color with brand identity so creators see consistent
       // naming and colors (campaign.name = brandName, campaign.color = brandColors.primary).
@@ -563,7 +557,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
           {/* Default Hashtags */}
           <div>
             <label className="text-sm text-themed-muted mb-1.5 block">
-              Default Hashtags
+              Default Hashtags &amp; @mentions
             </label>
             <Input
               icon={Hash}
@@ -571,21 +565,22 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
               onChange={(e) =>
                 setSettings({ ...settings, programHashtags: e.target.value })
               }
-              placeholder="#brand #ugc #fyp"
+              placeholder="#brand #ugc #fyp @yourbrand"
               disabled={disabled}
             />
             {(() => {
-              const tagCount = settings.programHashtags
-                .split(/\s+/)
-                .filter((t) => t.trim().length > 0).length;
-              const overLimit = tagCount > 5;
+              // Bare words become hashtags on save, so count after normalising.
+              const tagCount = countHashtags(
+                normalizeTags(settings.programHashtags, Infinity) ?? "",
+              );
+              const overLimit = tagCount > MAX_HASHTAGS;
               return (
                 <p
                   className={`mt-1 text-xs ${
                     overLimit ? "text-[var(--color-danger)]" : "text-themed-dim"
                   }`}
                 >
-                  {tagCount}/5 hashtags · used on every creator post in this program
+                  {tagCount}/{MAX_HASHTAGS} hashtags · @mentions don&apos;t count · used on every creator post in this program
                 </p>
               );
             })()}
@@ -670,7 +665,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                       setColors({ ...colors, primary: e.target.value })
                     }
                     disabled={disabled}
-                    className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
+                    className="h-12 w-12 cursor-pointer rounded-control border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
                   />
                 </div>
                 <Input
@@ -699,7 +694,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                       setColors({ ...colors, secondary: e.target.value })
                     }
                     disabled={disabled}
-                    className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
+                    className="h-12 w-12 cursor-pointer rounded-control border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
                   />
                 </div>
                 <Input
@@ -729,7 +724,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                     setColors({ ...colors, background: e.target.value })
                   }
                   disabled={disabled}
-                  className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
+                  className="h-12 w-12 cursor-pointer rounded-control border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
                 />
                 <Input
                   value={colors.background}
@@ -772,7 +767,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
               Preview
             </label>
             <div
-              className="rounded-lg p-4 border border-themed"
+              className="rounded-card p-4 border border-themed"
               style={
                 colors.background
                   ? { backgroundColor: colors.background }

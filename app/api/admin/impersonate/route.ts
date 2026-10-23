@@ -3,7 +3,7 @@
  * (full act-as) session.
  *
  * Authorization & guards:
- *  1. Caller must be an ADMIN via `requireAdmin()` — the exact guard every
+ *  1. Caller must be a FULL admin via a bare `requireAdmin()` — see the guard.
  *     admin route uses (middleware additionally gates /api/admin/* on the
  *     token's adminRole). requireAdmin never swaps, so this always sees the
  *     REAL admin.
@@ -41,6 +41,18 @@ const bodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  /**
+   * ⚠️ BARE `requireAdmin()` — FULL ADMIN ONLY, and that is a FIX, not a
+   * tightening for its own sake. This used to ask for `manage.impersonate`,
+   * which admitted a scoped admin and then wrote a real
+   * AdminImpersonationSession row and a signed cookie — while every consumer
+   * of that cookie re-checks the ACTOR's database `adminRole === "ADMIN"`, so
+   * the act-as swap never actually happened. The grant minted audit rows and
+   * nothing else: fail-closed, but a lie on the grant screen. The grant string
+   * is retired (RETIRED_ADMIN_GRANTS in lib/admin/surfaces.ts) rather than
+   * wired up, because impersonation is the highest-blast-radius action in the
+   * panel and full-admin-only is the right default for it.
+   */
   const { userId: adminId, error } = await requireAdmin();
   if (error) return error;
 

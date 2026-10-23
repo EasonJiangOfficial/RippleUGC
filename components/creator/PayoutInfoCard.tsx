@@ -355,9 +355,9 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
           className="flex items-center gap-3 w-full text-left"
           aria-expanded={expanded}
         >
-          <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
-          <h2 className="text-base font-semibold text-themed">
-            How you get paid — {brandName}
+          <DollarSign className="h-5 w-5 text-[var(--color-success)]" />
+          <h2 className="text-heading-3 text-themed">
+            How you get paid: {brandName}
           </h2>
           {savedMethod && (
             <Badge variant="success" className="ml-auto">
@@ -382,9 +382,9 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
               className="overflow-hidden"
             >
               <div className="pt-4 mt-4 border-t border-themed">
-                <p className="text-sm text-themed-muted mb-5">
+                <p className="mb-5 text-body text-themed-muted">
                   Choose how {brandName} pays you. Switching takes effect for
-                  your next pay cycle — only visible to this brand.
+                  your next pay cycle, only visible to this brand.
                 </p>
 
                 {loading ? (
@@ -392,7 +392,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                     <Spinner />
                   </div>
                 ) : noMethodsAvailable ? (
-                  <p className="text-sm text-themed-dim italic py-2">
+                  <p className="py-2 text-body italic text-themed-muted">
                     {/* A JSX text child's LEADING whitespace is trimmed, so a
                         bare "{brandName} hasn't…" here silently swallows the
                         space right after the expression (pinned bug, fixed
@@ -438,7 +438,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                     )}
 
                     {onlyMethod && (
-                      <p className="text-xs text-themed-dim">
+                      <p className="text-body-sm text-themed-muted">
                         {brandName} pays creators via{" "}
                         <span className="font-semibold text-themed">
                           {METHOD_LABEL[onlyMethod]}
@@ -452,7 +452,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                       <div className="space-y-3">
                         <div className="flex items-center gap-2">
                           <Landmark className="h-4 w-4 text-themed-dim" />
-                          <span className="text-xs text-themed-dim font-medium">
+                          <span className="font-mono text-micro uppercase text-themed-muted">
                             Stripe status
                           </span>
                           <Badge
@@ -470,7 +470,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                         {!stripeReady && (
                           <Link
                             href="/settings"
-                            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-primary)] hover:underline"
+                            className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--link)] underline-offset-2 hover:underline"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
                             {stripeStatus && stripeStatus !== "NOT_STARTED"
@@ -478,14 +478,14 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                               : "Set up Stripe in Settings"}
                           </Link>
                         )}
-                        <p className="text-xs text-themed-dim">
+                        <p className="text-body-sm text-themed-muted">
                           Stripe handles your bank details and identity
-                          verification — {brandName} never sees them.
+                          verification. {brandName} never sees them.
                         </p>
                       </div>
                     ) : method === "PAYPAL" ? (
                       <div className="space-y-2">
-                        <label className="text-xs text-themed-dim font-medium">
+                        <label className="font-mono text-micro uppercase text-themed-muted">
                           PayPal email
                         </label>
                         <Input
@@ -500,7 +500,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                     ) : (
                       <div className="space-y-4">
                         <div className="space-y-2">
-                          <label className="text-xs text-themed-dim font-medium">
+                          <label className="font-mono text-micro uppercase text-themed-muted">
                             Wise email
                           </label>
                           <Input
@@ -520,10 +520,10 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                         <div className="space-y-2">
                           <label
                             htmlFor="wise-payout-currency"
-                            className="flex items-center gap-2 text-xs text-themed-dim font-medium"
+                            className="flex items-center gap-2 font-mono text-micro uppercase text-themed-muted"
                           >
                             Get paid in
-                            <span className="rounded-full border border-themed px-1.5 py-0.5 text-[10px] font-normal uppercase tracking-wide text-themed-dim">
+                            <span className="rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase">
                               Optional
                             </span>
                           </label>
@@ -531,12 +531,12 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             id="wise-payout-currency"
                             value={wiseCurrency}
                             onChange={(e) => setWiseCurrency(e.target.value)}
-                            className="glass-input h-10 w-full rounded-xl px-3 text-sm text-themed"
+                            className="glass-input h-9 w-full px-3 text-body text-themed"
                           >
                             <optgroup label="Available">
                               {AVAILABLE_PAYOUT_CURRENCIES.map((c) => (
                                 <option key={c.code} value={c.code}>
-                                  {c.code} — {c.name}
+                                  {c.code}: {c.name}
                                 </option>
                               ))}
                             </optgroup>
@@ -546,29 +546,29 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             <optgroup label="Needs bank details we don't collect">
                               {BANK_DETAIL_PAYOUT_CURRENCIES.map((c) => (
                                 <option key={c.code} value={c.code}>
-                                  {c.code} — {c.name}
+                                  {c.code}: {c.name}
                                 </option>
                               ))}
                             </optgroup>
                           </select>
                           {currencyIssue ? (
-                            <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
-                              <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                            <div className="flex items-start gap-2.5 border border-[var(--hairline)] border-l-2 border-l-[var(--color-warning)] p-3">
+                              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
                               <div className="space-y-2">
-                                <p className="text-xs leading-relaxed text-amber-800 dark:text-amber-200">
+                                <p className="text-body-sm leading-relaxed text-themed">
                                   {currencyIssue}
                                 </p>
                                 <button
                                   type="button"
                                   onClick={() => setWiseCurrency(DEFAULT_PAYOUT_CURRENCY)}
-                                  className="text-xs font-semibold text-amber-700 underline underline-offset-2 hover:text-amber-800 dark:text-amber-300 dark:hover:text-amber-200"
+                                  className="text-body-sm font-medium text-[var(--link)] underline underline-offset-2"
                                 >
                                   Switch back to US Dollar
                                 </button>
                               </div>
                             </div>
                           ) : wiseCurrency === DEFAULT_PAYOUT_CURRENCY ? (
-                            <p className="text-xs text-themed-dim">
+                            <p className="text-body-sm text-themed-muted">
                               Leave this as US Dollar unless you&apos;d rather be
                               paid in your own currency.
                             </p>
@@ -577,8 +577,8 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             // advice. Say what their choice actually means —
                             // including that the delivered amount can move,
                             // since the USD figure is the one that's fixed.
-                            <p className="text-xs text-themed-dim">
-                              {brandName} still sends US Dollars — Wise converts
+                            <p className="text-body-sm text-themed-muted">
+                              {brandName} still sends US Dollars. Wise converts
                               them to {wiseCurrency} at their rate on the day
                               your payout arrives, so the exact amount you
                               receive can vary.
@@ -586,7 +586,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                           )}
                         </div>
                         <div className="space-y-2">
-                          <label className="text-xs text-themed-dim font-medium">
+                          <label className="font-mono text-micro uppercase text-themed-muted">
                             Wise payment link (optional)
                           </label>
                           <Input
@@ -597,7 +597,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             onChange={(e) => setWiseLink(e.target.value)}
                             autoComplete="off"
                           />
-                          <p className="text-xs text-themed-dim">
+                          <p className="text-body-sm text-themed-muted">
                             Get a link at{" "}
                             <a
                               href="https://wise.com/pay/me"
@@ -614,7 +614,7 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                     )}
 
                     {validationError && (
-                      <p className="text-xs text-red-400 font-medium">
+                      <p className="text-body-sm font-medium text-[var(--color-danger)]">
                         {validationError}
                       </p>
                     )}
@@ -672,10 +672,10 @@ function MethodRadio({ label, value, current, onSelect }: MethodRadioProps) {
       type="button"
       onClick={() => onSelect(value)}
       className={
-        "flex-1 h-10 rounded-xl border text-sm font-medium transition-all " +
+        "h-9 flex-1 border text-body-sm font-medium transition-colors duration-state ease-state " +
         (selected
-          ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
-          : "border-themed text-themed-muted hover:text-themed bg-themed-hover")
+          ? "border-[var(--accent-fill-border)] bg-[var(--accent-fill)] text-[var(--accent-fill-label)]"
+          : "border-[var(--border-strong)] text-themed-muted hover:text-themed")
       }
       aria-pressed={selected}
     >

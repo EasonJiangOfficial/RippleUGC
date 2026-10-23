@@ -14,29 +14,21 @@
  *
  * Returns { queued: <number-of-pending-videos> }.
  *
- * Admin-only via requireAdmin(). Rate-limited to 1 call/min per admin so an
+ * Admin-only via requireAdmin("page:inspiration-content"). Rate-limited to 1 call/min per admin so an
  * accidental double-click doesn't enqueue duplicate batch ticks.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { popularCreatorEnrichQueue } from "@/lib/queue";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { adminFanOutRateLimit } from "@/lib/admin/fanout-rate-limit";
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
-  const rl = await checkRateLimit(`admin-bulk-enrich-creators:${userId}`, {
-    maxRequests: 1,
-    windowSec: 60,
-  });
-  if (!rl.allowed) {
-    return NextResponse.json(
-      { error: "Too many requests. Wait a minute and try again." },
-      { status: 429 },
-    );
-  }
+  const limited = await adminFanOutRateLimit("bulk-enrich-creators", userId);
+  if (limited) return limited;
 
   const nicheId = req.nextUrl.searchParams.get("nicheId")?.trim() || undefined;
 

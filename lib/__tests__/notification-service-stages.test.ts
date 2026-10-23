@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const createMock = vi.hoisted(() => vi.fn());
+const findNotificationMock = vi.hoisted(() => vi.fn());
 const userMock = vi.hoisted(() => vi.fn());
 const enqueueMock = vi.hoisted(() => vi.fn());
 const autoPingCreatorMock = vi.hoisted(() => vi.fn());
@@ -11,7 +12,7 @@ const autoPingWinMock = vi.hoisted(() => vi.fn());
 const creatorAlertTypeMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({
-  prisma: { notification: { create: createMock }, user: { findUnique: userMock } },
+  prisma: { notification: { create: createMock, findUnique: findNotificationMock }, user: { findUnique: userMock } },
 }));
 vi.mock("@/lib/email/outbox", () => ({ enqueueEmail: enqueueMock }));
 vi.mock("@/lib/alerts/auto-ping", () => ({
@@ -36,6 +37,7 @@ import {
 beforeEach(() => {
   vi.clearAllMocks();
   createMock.mockResolvedValue({ id: "notif-1" });
+  findNotificationMock.mockResolvedValue(null);
   userMock.mockResolvedValue({ email: "user@test.com" });
   enqueueMock.mockResolvedValue(undefined);
   autoPingCreatorMock.mockResolvedValue(1);
@@ -56,6 +58,51 @@ describe("stage isolation", () => {
       userId: "u1", type: "T", title: "t", body: "b", dedupeKey: "k",
     });
     expect(r.deduped).toBe(true);
+  });
+
+  it("avoids repeat inserts for a persisted dedupe key across sweep ticks", async () => {
+    findNotificationMock.mockResolvedValue({ id: "existing" });
+    const input = { userId: "u1", type: "POST_HELD_EDIT_GATE", title: "Held", body: "Still held", dedupeKey: "post-held-edit-gate:p1:EDIT_DELIVERED", skipEmail: true };
+    const [first, second] = await Promise.all([
+      createNotification(input), createNotification(input),
+    ]);
+    expect(first).toMatchObject({ ok: true, deduped: true });
+    expect(second).toMatchObject({ ok: true, deduped: true });
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it("concurrent first writers still resolve the unique-key race", async () => {
+    createMock
+      .mockResolvedValueOnce({ id: "winner" })
+      .mockRejectedValueOnce({ code: "P2002", meta: { target: ["dedupeKey"] } });
+    const input = { userId: "u1", type: "POST_HELD_EDIT_GATE", title: "Held", body: "Still held", dedupeKey: "post-held-edit-gate:p1:EDIT_DELIVERED", skipEmail: true };
+    const results = await Promise.all([createNotification(input), createNotification(input)]);
+    expect(results).toEqual([
+      { ok: true, notificationId: "winner" },
+      { ok: true, deduped: true },
+    ]);
+    expect(createMock).toHaveBeenCalledTimes(2);
+    expect(enqueueMock).not.toHaveBeenCalled();
+  });
+
+  it("does not hide a different unique constraint failure", async () => {
+    createMock.mockRejectedValueOnce(Object.assign(new Error("id collision"), {
+      code: "P2002", meta: { target: ["id"] },
+    }));
+    const result = await createNotification({
+      userId: "u1", type: "T", title: "t", body: "b", dedupeKey: "k", skipEmail: true,
+    });
+    expect(result).toEqual({ ok: false, error: "id collision" });
+    expect(enqueueMock).not.toHaveBeenCalled();
+  });
+
+  it("reports a dedupe lookup failure without attempting an insert", async () => {
+    findNotificationMock.mockRejectedValueOnce(new Error("lookup unavailable"));
+    const result = await createNotification({
+      userId: "u1", type: "T", title: "t", body: "b", dedupeKey: "k", skipEmail: true,
+    });
+    expect(result).toEqual({ ok: false, error: "lookup unavailable" });
+    expect(createMock).not.toHaveBeenCalled();
   });
 
   it("createNotification never pings Discord", async () => {

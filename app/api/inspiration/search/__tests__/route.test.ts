@@ -16,7 +16,7 @@ const { requireProUserMock, searchTrendVideosMock, MissingOpenAIKeyError } =
     };
   });
 
-vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
+vi.mock("@/lib/plan", () => ({ requireInspirationUser: requireProUserMock }));
 vi.mock("@/lib/inspiration/search", () => ({
   searchTrendVideos: searchTrendVideosMock,
   MissingOpenAIKeyError,

@@ -16,6 +16,7 @@ const store = vi.hoisted(() => ({ posts: [] as Array<Record<string, unknown>>, s
 
 const txStub = vi.hoisted(() => ({
   scheduledPost: {
+    findUnique: vi.fn(async ({ where }: { where: { id: string } }) => store.posts.find(post => post.id === where.id) ?? null),
     create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
       const id = `id-${++store.seq}`;
       const rec = { id, ...data, targets: [], campaign: null, user: { name: "C", email: "c@x.com" } };
@@ -78,8 +79,8 @@ const campaignFindFirst = vi.hoisted(() =>
   }),
 );
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
+vi.mock("@/lib/prisma", () => {
+  const prismaStub: Record<string, unknown> = {
     user: { findUnique: vi.fn(async () => ({ id: "brand-1", plan: "FREE" })) },
     video: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; userId: string } }) =>
@@ -94,11 +95,23 @@ vi.mock("@/lib/prisma", () => ({
           ? [{ id: "acc-1", userId: "brand-1", platform: "INSTAGRAM", disconnectedAt: null }]
           : [],
       ),
+      // `count` backs the accounts-gate
+      // (lib/posts/require-linked-account-campaign.ts) — this suite is about
+      // the org-root guard, so the gate is satisfied by default.
+      count: vi.fn(async () => 1),
     },
     campaign: { findFirst: campaignFindFirst },
     scheduledPost: txStub.scheduledPost,
-  },
-}));
+    /**
+     * The credit debit joins the insert's transaction (lib/scheduling/hooks.ts),
+     * so the non-managed create path now opens one. The callback runs inline
+     * against this same stub, preserving the exact call sequence this suite was
+     * written against.
+     */
+    $transaction: async (fn: (tx: unknown) => unknown) => fn(prismaStub),
+  };
+  return { prisma: prismaStub };
+});
 
 import { POST } from "@/app/api/posts/route";
 

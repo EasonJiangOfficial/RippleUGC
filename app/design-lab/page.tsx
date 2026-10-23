@@ -476,7 +476,7 @@ function Showcase() {
         </div>
       </Section>
 
-      <Section title="RippleLoader — inline variant">
+      <Section title="RippleLoader: inline variant">
         <RippleLoader variant="inline" />
         <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
           in a button:
@@ -486,7 +486,7 @@ function Showcase() {
         </span>
       </Section>
 
-      <Section title="RippleLoader — full-screen drop (bounded preview)">
+      <Section title="RippleLoader: full-screen drop (bounded preview)">
         <div className="relative h-64 w-full max-w-md overflow-hidden rounded-lg border">
           <RippleLoader variant="drop" className="absolute" />
         </div>

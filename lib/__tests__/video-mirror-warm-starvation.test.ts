@@ -41,6 +41,7 @@ vi.mock("bullmq", () => {
   return { Queue };
 });
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getRedisConnection: vi.fn().mockReturnValue({}),
 }));
 

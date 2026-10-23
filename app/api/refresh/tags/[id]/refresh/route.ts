@@ -3,19 +3,19 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { enqueueTagRefresh } from "@/lib/refresh/enqueue-tag-refresh";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
 async function postHandler(_req: NextRequest, { params }: Params) {
   // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
-  const { error: adminError } = await requireAdmin();
+  const { error: adminError } = await requireAdmin("page:refresh-tags");
   if (adminError) return adminError;
 
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const { id: tagId } = await params;
@@ -51,4 +51,4 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   });
 }
 
-export const POST = withJsonErrorBoundary("refresh/tags/[id]/refresh POST", postHandler);
+export const POST = routeHandler("refresh/tags/[id]/refresh POST", postHandler);

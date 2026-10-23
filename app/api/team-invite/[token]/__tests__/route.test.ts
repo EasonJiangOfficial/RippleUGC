@@ -136,7 +136,7 @@ describe("GET /api/team-invite/[token] — validity", () => {
   });
 
   it("falls back to 'the team' when both brandName and name are null", async () => {
-    stubRow({ brand: { brandName: null, name: null, orgType: "BRAND" } });
+    stubRow({ brand: { brandName: null, name: null, orgType: "BRAND", editorsMayWorkOutside: true } });
     expect((await (await GET(greq(), params())).json()).orgName).toBe("the team");
   });
 

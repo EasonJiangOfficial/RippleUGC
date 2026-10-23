@@ -19,6 +19,7 @@
  */
 import IORedis from "ioredis";
 import { createHmac, timingSafeEqual } from "crypto";
+import { getKeyPrefix } from "@/lib/redis-namespace";
 
 // ─── Tunables ────────────────────────────────────────────────────────────────
 
@@ -42,7 +43,11 @@ let redis: IORedis | null = null;
 function getRedis(): IORedis {
   if (!redis) {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-    redis = new IORedis(url, { maxRetriesPerRequest: 1, lazyConnect: true });
+    redis = new IORedis(url, {
+      maxRetriesPerRequest: 1,
+      lazyConnect: true,
+      keyPrefix: getKeyPrefix(),
+    });
     redis.on("error", () => {}); // suppress connection errors; callers fail-closed
   }
   return redis;

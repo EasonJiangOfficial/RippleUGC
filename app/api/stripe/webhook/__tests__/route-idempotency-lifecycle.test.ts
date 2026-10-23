@@ -197,7 +197,7 @@ describe("POST /api/stripe/webhook — idempotency + lifecycle edges", () => {
         where: {
           id: "user_1",
           stripeSubscriptionId: "sub_A",
-          plan: { in: ["PRO", "MAX"] },
+          plan: { in: ["LITE", "PRO", "MAX"] },
         },
         data: expect.objectContaining({ plan: "FREE", trialEndsAt: null }),
       }),

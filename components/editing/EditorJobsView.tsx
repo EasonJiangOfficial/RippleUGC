@@ -1,17 +1,112 @@
 "use client";
 
 /**
- * The editor's side of the editing jobs list.
+ * /editor/jobs — EVERYTHING THE EDITOR HAS IN FLIGHT, in one place.
  *
- * It is a FETCH plus a heading. Every decision about order, badges, tint and
+ * ⛔ THE P0 THIS FIXES (2026-08-27): `EditorClaimedJobsPanel` and
+ * `EditorDeliveredJobsPanel` were exported by EditorMarketplaceBoard and
+ * RENDERED BY NOTHING. The board's own comment pointed at `/editor/queue`, a
+ * route that does not exist. So an editor claimed a job on the marketplace,
+ * the row vanished from the pool, and no surface anywhere could deliver it.
+ * Both panels are mounted here, and this is the first time either has rendered
+ * in production.
+ *
+ * THREE SECTIONS, ONE PAGE, in the order work moves through them:
+ *   1. Assigned jobs      `EditTask` rows from /api/editor/jobs.
+ *   2. Marketplace jobs   `EditRequest` rows this editor CLAIMED. Deliver here.
+ *   3. Delivered by you   terminal, last, EXPANDED by default (owner,
+ *                          2026-08-31 — it used to open collapsed).
+ *
+ * ⚠️ TWO TRANSPORTS, ON PURPOSE, AND NEITHER IS NEW. `/api/editor/jobs` (below)
+ * and `useEditorRequests()` (EditorMarketplaceView.tsx) read two genuinely
+ * different models — see EditorClaimedJobsPanel's docblock for why they must
+ * not share a row renderer. `useEditorRequests` is REUSED, not re-written, so
+ * this page and the marketplace quote ONE payload; two independent reads of
+ * the same endpoint is exactly how the two surfaces reported different numbers
+ * for one fact before.
+ *
+ * ⚠️ THE CAPACITY NUMBER IS THE SERVER'S, NEVER `claimed.length`. The bucket is
+ * scope-filtered and page-capped; the cap counts every CLAIMED row with this
+ * editor's id on it, in scope or out. Deriving "N of 6" from the list would
+ * make this page MORE PERMISSIVE than the server. It is read-only here —
+ * `CapacityStrip` stays on the marketplace, because it is a constraint on
+ * CLAIMING and claiming happens there.
+ *
+ * The assigned half is a FETCH plus a heading. Every decision about order, badges, tint and
  * plain-time lines belongs to `EditingJobsList` and `lib/editing/jobs-list.ts`,
  * shared with the creator's `/editing`. If this file ever grows a rule about
  * what a state means, that rule is in the wrong place: the two surfaces drifting
  * apart is precisely what the shared component exists to prevent.
  */
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { EditingJobsList } from "@/components/editing/EditingJobsList";
+import { PageHeader } from "@/components/ui/PageHeader";
+import {
+  EditorClaimedJobsPanel,
+  EditorDeliveredJobsPanel,
+} from "@/components/editor/EditorMarketplaceBoard";
+import { useEditorRequests } from "@/components/editor/EditorMarketplaceView";
 import type { EditingJobRow } from "@/lib/editing/jobs-list";
+import { useEditorOnboardingRoadmap } from "@/components/editor/useEditorOnboardingRoadmap";
+import { AutoEditGateNoticeBody } from "@/components/discord/AutoEditGateNotice";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+
+/**
+ * THE DISCORD WARNING, ON THE PAGE THE EDITOR IS ON EVERY DAY.
+ *
+ * Owner, 2026-08-27, verbatim: *"also the editor should get a warning to
+ * connect to the ripple disocrd if they havent, it shoudl show a button to
+ * connect discord becuase requesting payment and talking about other stuff will
+ * happen through discord"*.
+ *
+ * ═══ NOTHING IS REBUILT ════════════════════════════════════════════════════
+ * The gate object is `roadmap.discord` — the SAME `EditorPayoutDiscordGate`
+ * the onboarding roadmap's step 1 and `/editor/settings` read — and it renders
+ * through the SAME `AutoEditGateNoticeBody`. One component and one gate means
+ * the three surfaces can never say different things about the same editor.
+ *
+ * ⚠️ SILENT ON `indeterminate` — `userActionable === false` means the answer is
+ * about OUR bot (misconfigured / rate limited / unreachable), not about this
+ * editor. A warning strip that appears because our Discord bot fell over is a
+ * support ticket, not a nudge, and the editor can do nothing about it. It is
+ * also silent while the roadmap is loading or errored: same fail-open rule as
+ * `app/editor/layout.tsx`'s lock.
+ */
+function EditorDiscordWarning() {
+  const t = useEditorT("jobs");
+  const { status, roadmap, refresh } = useEditorOnboardingRoadmap();
+  if (status !== "ready" || roadmap === null) return null;
+  const gate = roadmap.discord;
+  if (gate.allowed || !gate.userActionable) return null;
+
+  return (
+    <div
+      data-testid="editor-jobs-discord-warning"
+      className="surface-card p-4 shadow-[inset_2px_0_0_var(--color-warning)]"
+    >
+      {/* The gate's own sentence and its own CTA — never a second copy. The
+          CTA is a plain anchor inside the body: /api/oauth/discord/link answers
+          a 302 to discord.com, which fetch() would follow into an opaque CORS
+          failure. */}
+      <AutoEditGateNoticeBody gate={gate} onRetry={refresh} className="border-0 bg-transparent p-0 shadow-none" />
+      {/* Two keys, because a <Link> sits inside the sentence and no
+          interpolation can carry a React node. "Discord" is a proper noun and
+          never moves; the full stop after the link stays structural JSX so it
+          is not underlined with the link text. */}
+      <p className="mt-3 text-control text-themed-dim">
+        {t("view.discord.note")}{" "}
+        <Link
+          href="/editor/onboarding"
+          className="font-medium text-[var(--link)] underline-offset-2 hover:underline"
+        >
+          {t("view.discord.cta")}
+        </Link>
+        .
+      </p>
+    </div>
+  );
+}
 
 /**
  * WHAT THIS EDITOR MAY DO TO THIS ROW, and nothing beyond it.
@@ -24,16 +119,24 @@ import type { EditingJobRow } from "@/lib/editing/jobs-list";
  *
  *   AWAITING_EDITOR / REVISING -> START     (a revision resets editorState, so
  *                                            "back for changes" starts again)
- *   EDITOR_WORKING             -> PAUSE or RESUME, and FINISH
+ *   EDITOR_WORKING             -> FINISH
  *   everything else            -> nothing. DELIVERED is with the creator,
  *                                 IN_USE and EDITOR_FINISHED are over, and
  *                                 READY_TO_SEND never left the creator.
  *
- * ⚠️ PAUSE IS NOT A STATE. It opens and closes an `EditBreak`; the row stays
- * EDITOR_WORKING throughout, which is why `paused` picks between two controls
- * inside that one state rather than being a state of its own.
+ * ⛔ NO PAUSE / RESUME. Owner, 2026-08-26: *"there should be no pause button
+ * what does pause even mean"*. The `EditBreak` model, the PATCH actions and the
+ * net-time maths STAY — `editNetMs` / `editBreakCount` on rows paused before
+ * today feed the editor dashboard's "avg edit" metric and its edit-time
+ * distribution, and deleting them would rewrite historic numbers. With no
+ * control, no new break is ever opened.
+ *
+ * `row.paused` is therefore no longer read here ON PURPOSE: a row left paused
+ * by the old UI offers exactly FINISH, and FINISH closes the open break under
+ * the post's lock (see the FINISH branch of /api/editor/videos/[id]). Nothing
+ * can get stuck.
  */
-type JobAction = "START" | "PAUSE" | "RESUME" | "FINISH";
+type JobAction = "START" | "FINISH";
 
 /**
  * Same cadence as the creator `/editing` queue and the planner. A silent
@@ -43,6 +146,9 @@ type JobAction = "START" | "PAUSE" | "RESUME" | "FINISH";
 export const EDITOR_JOBS_POLL_MS = 15_000;
 
 export function jobActionsFor(
+  // `paused` stays in the signature: every caller passes a whole row, and the
+  // field is still real data on it — it is simply no longer an input to the
+  // decision now that Pause/Resume are gone.
   row: Pick<EditingJobRow, "state" | "paused">,
 ): JobAction[] {
   switch (row.state) {
@@ -50,18 +156,21 @@ export function jobActionsFor(
     case "REVISING":
       return ["START"];
     case "EDITOR_WORKING":
-      return [row.paused ? "RESUME" : "PAUSE", "FINISH"];
+      return ["FINISH"];
     default:
       return [];
   }
 }
 
-const ACTION_LABEL: Record<JobAction, string> = {
-  START: "Start editing",
-  PAUSE: "Pause",
-  RESUME: "Resume",
-  FINISH: "Finish",
-};
+/**
+ * CATALOGUE KEYS, not sentences: a module constant has no hook to read the
+ * editor's language from. `as const` keeps each value a literal type, which is
+ * what lets `t()` still refuse a key the English catalogue does not define.
+ */
+const ACTION_KEY = {
+  START: "view.action.start",
+  FINISH: "view.action.finish",
+} as const satisfies Record<JobAction, string>;
 
 /**
  * FINISH is the one irreversible control here: it stamps the round, stops both
@@ -92,6 +201,7 @@ function RowActions({
   readonly row: EditingJobRow;
   readonly onDone: () => void;
 }) {
+  const t = useEditorT("jobs");
   const [busy, setBusy] = useState<JobAction | null>(null);
   // NOT a toast, on purpose: the failure is said on the row it belongs to,
   // which is also where the retry is.
@@ -122,8 +232,8 @@ function RowActions({
       if (!res.ok) {
         setFailed(
           res.status === 403
-            ? "This job is not assigned to you."
-            : "That did not go through. Try again.",
+            ? t("view.action.error.notYours")
+            : t("view.action.error.failed"),
         );
         return;
       }
@@ -132,7 +242,7 @@ function RowActions({
       // once and only the server knows the whole answer.
       onDone();
     } catch {
-      setFailed("Network error. Try again.");
+      setFailed(t("view.action.error.network"));
     } finally {
       setBusy(null);
     }
@@ -154,7 +264,7 @@ function RowActions({
               : "border border-themed text-themed hover:bg-[var(--surface-hover)]",
           ].join(" ")}
         >
-          {busy === action ? "Working" : ACTION_LABEL[action]}
+          {busy === action ? t("view.action.working") : t(ACTION_KEY[action])}
         </button>
       ))}
       {failed ? (
@@ -171,6 +281,7 @@ function RowActions({
 }
 
 export function EditorJobsView() {
+  const t = useEditorT("jobs");
   const [rows, setRows] = useState<readonly EditingJobRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -182,18 +293,20 @@ export function EditorJobsView() {
     }
     try {
       const res = await fetch("/api/editor/jobs");
-      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
+      if (!res.ok) {
+        throw new Error(t("view.load.error.status", { status: res.status }));
+      }
       const body = (await res.json()) as { rows?: EditingJobRow[] };
       setRows(body.rows ?? []);
       if (mode === "refresh") setError(null);
     } catch (e) {
       if (mode === "initial") {
-        setError(e instanceof Error ? e.message : "Something went wrong.");
+        setError(e instanceof Error ? e.message : t("view.load.error.unknown"));
       }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load("initial");
@@ -215,24 +328,75 @@ export function EditorJobsView() {
     };
   }, [load]);
 
-  return (
-    <div className="space-y-4" data-testid="editor-jobs-page">
-      <div>
-        <h1 className="text-heading-3 text-themed">Jobs</h1>
-        <p className="mt-1 max-w-prose text-body-sm text-themed-muted">
-          Every job your clients have sent you, with the ones waiting on you at
-          the top.
-        </p>
-      </div>
+  const {
+    queue,
+    loading: requestsLoading,
+    loadError: requestsError,
+    onDeliver,
+    onLoadAssets,
+    onLoadPerformance,
+    refresh: refreshRequests,
+  } = useEditorRequests();
 
+  const capacity = queue?.capacity;
+  const claimed = queue?.claimed ?? [];
+  const delivered = queue?.delivered ?? [];
+
+  return (
+    <div className="flex w-full flex-col gap-8" data-testid="editor-jobs-page">
+      <EditorDiscordWarning />
+      {/* ONE heading size across every editor page. This hand-rolled a
+          `text-heading-3` h1 while /editor/marketplace and /editor/orgs used
+          `PageHeader`'s `text-heading-1` — three sizes across five pages. */}
+      {/* ⛔ NO `description`. It read "Everything you have in flight. Assigned
+          client work first, then the marketplace jobs you claimed, then what
+          you have already handed back." — a narration of the section order,
+          above the section headings that already show it. Owner, 2026-08-27:
+          *"this is way too wordy no one is going to read this"*. */}
+      <PageHeader
+        title={t("view.title")}
+        actions={
+          capacity ? (
+            <span
+              data-testid="editor-jobs-capacity"
+              className="font-mono text-label uppercase tabular-nums text-themed-muted"
+            >
+              {t("view.capacity", {
+                active: capacity.activeClaims,
+                max: capacity.maxActiveClaims,
+              })}
+            </span>
+          ) : undefined
+        }
+      />
+
+      <section className="flex flex-col gap-3">
+        {/* ONE section-heading size across this page: `text-heading-3 text-themed`
+            (24px). It was 12px `font-mono text-label uppercase` and before that
+            10px `text-micro`. Owner, 2026-08-31, twice: *"nothing is this small
+            anywhere"*, then again after the 12px pass: *"why is delivered by
+            you still small"*.
+
+            ⚠️ 12px was the wrong target. It matched the page's OWN siblings,
+            but the lede paragraph under each heading is `text-body-sm` (15px),
+            so the heading stayed smaller than its own body copy. Nowhere else
+            in the product is a section `<h2>` mono uppercase: they are
+            `text-heading-3` (24px) or `text-body-sm` (15px). Uppercase mono
+            also reads as a LABEL at any size, which is half of why it looked
+            small. Keep all three sections on this class. The capacity chips
+            beside them stay `text-label` — those really are labels. */}
+        <h2 className="text-heading-3 text-themed">
+          {t("view.assigned.heading")}{" "}
+          <span className="tabular-nums">({rows.length})</span>
+        </h2>
       <EditingJobsList
         viewer="EDITOR"
         rows={rows}
         loading={loading}
         error={error}
         onRetry={() => void load("initial")}
-        emptyTitle="No jobs yet"
-        emptyBody="When a client you are assigned to sends clips for editing, the job shows up here with how long it has been waiting."
+        emptyTitle={t("view.empty.title")}
+        emptyBody={t("view.empty.body")}
         // The editor's own listing of the creator's hand-off files. The route
         // re-checks the assignment and is the authority.
         assetsEndpoint={(postId) =>
@@ -241,6 +405,28 @@ export function EditorJobsView() {
         renderRowActions={(row) => (
           <RowActions row={row} onDone={() => void load("refresh")} />
         )}
+      />
+      </section>
+
+      {/* The claimed marketplace jobs. This panel owns its own slide-out and
+          the whole three-hop delivery flow; it only needs the rows, the
+          server's capacity, and the transport callbacks. */}
+      <EditorClaimedJobsPanel
+        rows={claimed}
+        capacity={capacity}
+        loading={requestsLoading}
+        loadError={requestsError}
+        onDeliver={onDeliver}
+        onLoadAssets={onLoadAssets}
+        onRefresh={refreshRequests}
+      />
+
+      {/* Terminal and LAST, expanded by default — its own docblock specifies
+          exactly this, and it renders nothing at all when empty. */}
+      <EditorDeliveredJobsPanel
+        rows={delivered}
+        onLoadPerformance={onLoadPerformance}
+        onRefresh={refreshRequests}
       />
     </div>
   );

@@ -17,7 +17,7 @@
  * .add(...)` registration) turns every test below red — confirmed by the
  * executor before restoring the fix.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -36,6 +36,7 @@ vi.mock("bullmq", () => ({
   Job: class {},
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
 }));
 vi.mock("@/lib/alerts/wrappers", () => ({
@@ -69,6 +70,17 @@ const { queueAddMock } = vi.hoisted(() => ({
     ) => Promise<{ id: string }>
   >(async () => ({ id: "tick" })),
 }));
+// The boot registration now runs under a Redis cron lock so two replicas
+// cannot remove-then-add concurrently (a replica dying mid-swap used to leave
+// the queue with ZERO repeatables). No Redis here — run the body inline.
+vi.mock("@/lib/cron-lock", () => ({
+  withCronLock: async (
+    _name: string,
+    _ttlMs: number,
+    fn: () => Promise<unknown>,
+  ) => ({ ran: true, result: await fn() }),
+}));
+
 vi.mock("@/lib/queue", () => ({
   formatDiscoveryQueue: { add: vi.fn() },
   popularCreatorEnrichQueue: {
@@ -114,6 +126,7 @@ import {
   STRAY_SWEEP_JOB_NAME,
   STRAY_SWEEP_INTERVAL_MS,
   ENRICH_INTERVAL_MS,
+  popularCreatorEnrichRepeatableRegistration,
 } from "../popular-creator-enrich";
 
 describe("popular-creator-enrich worker — stray sweep registration (FINDING 1)", () => {
@@ -167,4 +180,25 @@ describe("popular-creator-enrich worker — stray sweep registration (FINDING 1)
     expect(SRC).toMatch(/AND\s*\(\s*pc\."isPopular"\s*=\s*true\s*\n\s*OR EXISTS/);
     expect(SRC).not.toMatch(/AND\s+true\s*$/m);
   });
+});
+
+/**
+ * ⛳ WAIT FOR THE MODULE'S OWN BOOT WORK BEFORE RUNNING ANYTHING.
+ *
+ * Importing this worker module starts its repeatable registration, which
+ * console.logs when it settles. Unawaited, that log can land while vitest is
+ * closing the worker:
+ *
+ *   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+ *   "onUserConsoleLog" was pending
+ *
+ * — ZERO failed tests and exit 1, which the push gate correctly refuses. It is
+ * a race, so it surfaces on whichever importing file loses it on a busy box;
+ * that is why every importer gets this, not just the one that happened to fail.
+ *
+ * Not a sleep and not a retry: the promise IS the work, so awaiting it is
+ * deterministic.
+ */
+beforeAll(async () => {
+  await popularCreatorEnrichRepeatableRegistration;
 });

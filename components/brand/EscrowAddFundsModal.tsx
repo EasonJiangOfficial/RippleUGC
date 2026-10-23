@@ -72,7 +72,7 @@ const METHODS: {
     value: "ACH_DEBIT",
     label: "Bank (ACH)",
     icon: Landmark,
-    tag: "Recommended — cheap",
+    tag: "Recommended, cheap",
     note: "0.8% fee, capped at $5. Funds available in 1–3 business days.",
   },
   {

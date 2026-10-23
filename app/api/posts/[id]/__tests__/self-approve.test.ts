@@ -279,3 +279,29 @@ describe("self-approve — decision failures surface honestly", () => {
     expect(res.status).toBe(400);
   });
 });
+
+// B8 + spec §2.4: the boosted outcome reaches the slideout, and the approval
+// deadline refusal is a 409 the UI can name.
+describe("self-approve — the boosted outcome (B8)", () => {
+  it("returns held:false and the Swello outcome for a Boosted post at Swello", async () => {
+    store.posts.set("p1", makePost("p1"));
+    decisionResult.value = { success: true, swello: "AT_SWELLO" };
+    const res = await selfApprove(req(), ctx("p1"));
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ ok: true, held: false, swello: "AT_SWELLO" });
+  });
+  it("answers 409 BOOSTED_APPROVAL_TOO_LATE after the approval deadline", async () => {
+    store.posts.set("p1", makePost("p1"));
+    decisionResult.value = { success: false, error: "Approval came after the deadline, so this post was taken off the schedule. Pick a new time.", code: "BOOSTED_APPROVAL_TOO_LATE" };
+    const res = await selfApprove(req(), ctx("p1"));
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toEqual({ error: "Approval came after the deadline, so this post was taken off the schedule. Pick a new time.", code: "BOOSTED_APPROVAL_TOO_LATE" });
+  });
+  it("answers 400 BOOSTED_MIN_LEAD_TIME with the earliest time (B1)", async () => {
+    store.posts.set("p1", makePost("p1"));
+    decisionResult.value = { success: false, error: "too soon", code: "BOOSTED_MIN_LEAD_TIME", earliestAt: "2099-01-01T03:00:00.000Z" };
+    const res = await selfApprove(req(), ctx("p1"));
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toMatchObject({ code: "BOOSTED_MIN_LEAD_TIME", earliestAt: "2099-01-01T03:00:00.000Z" });
+  });
+});

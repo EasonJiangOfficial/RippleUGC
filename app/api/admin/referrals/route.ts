@@ -19,7 +19,7 @@ const VALID_STATUSES = new Set<ReferralAttributionStatus>([
 ]);
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:referrals");
   if (error) return error;
 
   const { searchParams } = new URL(req.url);

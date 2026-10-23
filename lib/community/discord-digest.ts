@@ -32,8 +32,9 @@
  * embed, omitting any section with no data so a quiet day stays short.
  */
 import { prisma } from "@/lib/prisma";
-import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken } from "@/lib/messaging/discord-bot-token";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { countDoneByDeal } from "@/lib/targets/daily-target";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import { getCreatorTodosForLeader } from "@/lib/community/creator-todos";
 import { isTodosAndWeeklyGoalsEnabledForOrg } from "@/lib/org/todos-weekly-goals-guard";
@@ -50,6 +51,7 @@ import {
 } from "@/lib/posts/ensure-daily-rows";
 import { TREND_ALERT_GROUP } from "@/lib/alerts/creator-trends/catalog";
 import { sendDigestMessage } from "@/lib/messaging/discord";
+import { formatCompact } from "@/lib/community/digest-compact";
 import type { DiscordEmbed, DiscordEmbedField } from "@/lib/messaging/discord";
 
 const DAY_MS = 86_400_000;
@@ -176,8 +178,10 @@ export interface CreatorDigestData {
   readonly videosTodayByBrand: readonly DigestBrandVideoGroup[];
   /**
    * Projected income (month + today) from `projectCreatorIncome` — the SAME
-   * `buildProjection` the creator's finances page runs, so the two numbers
-   * cannot disagree. null when it is UNDERIVABLE (no creator campaigns, or no
+   * `buildProjection` the creator's finances page runs. It reads LIVE deals
+   * only, so in a month where a deal was archived the finances page's figure
+   * (which counts that deal's pre-archive days) is higher; otherwise the two
+   * agree. null when it is UNDERIVABLE (no creator campaigns, or no
    * base pay rate on any of them); the embed then omits both lines rather than
    * printing $0, which would read as "you will earn nothing".
    */
@@ -249,15 +253,17 @@ async function getVideosDueTodayByBrand(
     totalDue: number;
   }>();
 
+  // Done = the daily target's ONE definition (lib/targets/daily-target.ts):
+  // live videos plus Ripple posts WITH a video landing today. It used to count
+  // every ScheduledPost in the window, and prepareCreatorForDigest had just
+  // filled that window with empty planner rows, so it read "0 left" for every
+  // deal with a linked account however little had been filmed.
+  const done = await countDoneByDeal(
+    campaigns.map((c) => ({ id: c.id, start: window.startUtc, end: window.endUtc })),
+    now,
+  );
   for (const c of campaigns) {
-    const todayCount = await prisma.scheduledPost.count({
-      where: {
-        userId: creatorId,
-        campaignId: c.id,
-        scheduledAt: { gte: window.startUtc, lt: window.endUtc },
-      },
-    });
-    const dueToday = Math.max(0, c.dailyVideos - todayCount);
+    const dueToday = Math.max(0, c.dailyVideos - (done.get(c.id) ?? 0));
     const brandKey = c.brandId ?? "personal";
     const brandLabel = c.brand
       ? c.brand.brandName || c.brand.name || "Brand"
@@ -470,7 +476,10 @@ export async function buildCreatorDigest({
 
 /**
  * Whether the org has a usable DISCORD connection and whether THIS creator has a
- * deliverable channel (a per-creator mapping, or the org's fallback channel).
+ * deliverable channel — a per-creator `CreatorApprovalChannel` mapping, and
+ * nothing else. There is no shared/org fallback (`resolveDigestChannelId`
+ * removed it deliberately: a personal digest must never land in a channel other
+ * members can read), so do not describe one here again.
  * Lightweight (booleans only — never decrypts the token); the leader UI uses it
  * to warn "connect Discord" / "map a channel" instead of silently no-op'ing.
  */
@@ -572,6 +581,13 @@ export interface OrgDiscordConn {
   /** True for a COMMUNITY org → unscoped global views + day-over-day delta.
    *  False for a BRAND org → brand-scoped views, no delta. */
   isCommunity: boolean;
+  /** The Discord guild (server) this connection is for. Added for the
+   *  Discord trending-drops feature (tmp/PLAN-discord-trending-drops.md §9.1,
+   *  §9.3): channel validation needs the guild to scope `fetchChannels` and
+   *  to defend against cross-guild IDOR. Strictly additive — was already
+   *  selected below and simply discarded before this change; every existing
+   *  caller ignores an unused object field. */
+  guildId: string;
 }
 
 /** Resolve + decrypt an org's DISCORD connection (its master campaign's
@@ -600,11 +616,10 @@ export async function resolveOrgDiscordConnection(
   ]);
   if (!integration?.botAccessToken || !integration.guildId) return null;
 
-  let botToken: string;
-  try {
-    botToken = decrypt(integration.botAccessToken);
-  } catch (err) {
-    console.error(`[discord-digest] undecryptable bot token for org ${brandId}:`, err);
+  const botToken = resolveDiscordBotToken(integration.botAccessToken);
+  if (!botToken) {
+    // Null here means env DISCORD_BOT_TOKEN is unset AND the stored copy failed to decrypt.
+    console.error(`[discord-digest] DISCORD_BOT_TOKEN unset and stored bot token undecryptable for org ${brandId}`);
     return null;
   }
 
@@ -613,6 +628,7 @@ export async function resolveOrgDiscordConnection(
     botToken,
     orgName: org?.brandName ?? org?.name ?? "Your community",
     isCommunity: org?.orgType === COMMUNITY_ORG_TYPE,
+    guildId: integration.guildId,
   };
 }
 
@@ -699,17 +715,6 @@ export async function sendCreatorDigestNow({
   }
 }
 
-/** Compact number for a chat message: 812 · 3.9K · 10.9M. Server-safe (no
- *  "use client" import — calling a client-module formatter from the worker/route
- *  would throw at runtime). */
-export function formatCompact(n: number): string {
-  const v = Math.max(0, Math.round(n));
-  if (v < 1000) return String(v);
-  // Guard at 999_500 (not 1_000_000) so a value that would round to "1000K"
-  // (e.g. 999_999) promotes into the M branch → "1M".
-  if (v < 999_500) return `${(v / 1000).toFixed(1)}K`.replace(".0K", "K");
-  return `${(v / 1_000_000).toFixed(1)}M`.replace(".0M", "M");
-}
 
 /** Discord embed-field values cap at 1024 chars. */
 function clampField(value: string): string {
@@ -783,7 +788,7 @@ export function formatDigestEmbed(
   if (d.income) {
     fields.push({
       name: "💰 Projected income this month",
-      value: `${money(d.income.monthly)}\nIf you post every video on every deal. Base pay only, so bonuses and CPM are not counted.`,
+      value: `${money(d.income.monthly)}\nBase pay × daily target × 30 days, on every deal. Bonuses and CPM are not counted.`,
     });
     fields.push({ name: "💵 Projected income today", value: money(d.income.daily) });
   }
@@ -824,3 +829,6 @@ export function formatDigestEmbed(
     footer: { text: `${orgName} · RippleUGC` },
   };
 }
+
+/** Re-exported for existing callers; the ladder lives in digest-compact.ts. */
+export { formatCompact };

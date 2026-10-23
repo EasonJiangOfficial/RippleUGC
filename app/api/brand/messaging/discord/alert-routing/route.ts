@@ -23,7 +23,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
-import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken, discordListError } from "@/lib/messaging/discord-bot-token";
 import * as discord from "@/lib/messaging/discord";
 import {
   buildRoutingMatrix,
@@ -78,14 +78,18 @@ export async function GET(): Promise<NextResponse> {
   }
 
   try {
-    const channels = await discord.fetchChannels(
-      decrypt(connection.botAccessToken),
-      connection.guildId,
-    );
+    const token = resolveDiscordBotToken(connection.botAccessToken);
+    if (!token) throw new Error("Discord bot token unavailable");
+    const channels = await discord.fetchChannels(token, connection.guildId);
     return NextResponse.json({ connected: true, channels, ...saved });
   } catch (err) {
     console.error("[brand/messaging/discord/alert-routing] list failed:", err);
-    return NextResponse.json({ connected: true, channels: [], ...saved });
+    return NextResponse.json({
+      connected: true,
+      channels: [],
+      listError: discordListError(err),
+      ...saved,
+    });
   }
 }
 
@@ -189,10 +193,9 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
     }
     let ownChannelIds: ReadonlySet<string>;
     try {
-      const channels = await discord.fetchChannels(
-        decrypt(connection.botAccessToken),
-        connection.guildId,
-      );
+      const token = resolveDiscordBotToken(connection.botAccessToken);
+      if (!token) throw new Error("Discord bot token unavailable");
+      const channels = await discord.fetchChannels(token, connection.guildId);
       ownChannelIds = new Set(channels.map((c) => c.id));
     } catch (err) {
       console.error(
@@ -200,7 +203,7 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
         err,
       );
       return NextResponse.json(
-        { error: "Could not verify the target channel — try again" },
+        { error: "Could not verify the target channel. Try again" },
         { status: 502 },
       );
     }

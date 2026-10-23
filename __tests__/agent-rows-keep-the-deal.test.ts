@@ -68,52 +68,163 @@ vi.mock("@/lib/session", () => ({
 }));
 vi.mock("@/lib/plan", () => ({
   requireMaxUser: vi.fn(async () => ({ userId: OWNER, error: null })),
-  remainingPostsToday: vi.fn(async () => null),
+  /**
+   * ⚠️ 2026-08-31 — THE PROPOSAL READ DOOR MOVED GUARD, so this mock grew a
+   * second entry rather than swapping one. This comment used to read *"the
+   * proposal read door is gated on the SOFTWARE-feature predicate, not
+   * `requireMaxUser` — the research agent is a LITE feature"*, and that stopped
+   * being true when the owner ruled *"Allow the new pro plan to have the
+   * inspiration page but don't allow them to have the ripple agent"* (commit
+   * a2355efb3): `GET /api/inspiration/ask/proposal/[id]` now calls
+   * `requireResearchAgentUser` (MAX / ADMIN / active trial), and LITE moved
+   * with PRO.
+   *
+   * BOTH entries are needed and neither is redundant — this suite spans two
+   * doors with two different gates:
+   *   · the proposal READ door  → `requireResearchAgentUser`
+   *   · `POST /api/posts/batch-plan` (the WRITE door) → `requireSoftwareFeatureUser`
+   * The tier boundary itself is not what this file pins; both are admitted so
+   * the end-to-end deal-id property is what fails when it breaks.
+   */
+  requireResearchAgentUser: vi.fn(async () => ({ userId: OWNER, error: null })),
+  requireSoftwareFeatureUser: vi.fn(async () => ({ userId: OWNER, error: null })),
+  // Production turned the daily allowance into an object read through
+  // `batchGateRemaining`; `null` here means "no cap", which is what this test
+  // wants — the cap is not the property under test.
+  remainingPostsToday: vi.fn(async () => ({
+    limit: Infinity,
+    usedToday: 0,
+    remaining: Infinity,
+  })),
+  batchGateRemaining: vi.fn(() => null),
+  /**
+   * ⚠️ ADDED WITH THE RESTORED ROUTE (V2 catch-up, 2026-08-26). The trial gate
+   * (owner ruling, commit 47137870d) runs on every batch-plan request and this
+   * mock omitted its reader, so vitest threw on the missing export and the
+   * route 500'd before it reached the campaign this file is about.
+   *
+   * `limit: Infinity` is the NOT-ON-TRIAL shape `remainingTrialPosts` really
+   * returns for a funded creator (lib/plan.ts:456), so the gate short-circuits
+   * exactly as it does in production rather than being stubbed away. Same
+   * stance as `remainingPostsToday` above: the cap is not the property here.
+   * The trial gate's own behaviour is owned by its own suites.
+   */
+  remainingTrialPosts: vi.fn(async () => ({
+    limit: Infinity,
+    used: 0,
+    remaining: Infinity,
+  })),
+  trialPostBudgetSpentReason: vi.fn(() => "trial spent"),
+  trialPostBudgetExtraReason: vi.fn(() => "trial short"),
+  EFFECTIVE_PLAN_SELECT: {},
+  effectivePlan: vi.fn(() => "MAX"),
 }));
 vi.mock("@/lib/admin/impersonation", () => ({
   guardAdminImpersonation: vi.fn(async () => null),
 }));
 vi.mock("@/lib/feature-flags", () => ({ PLANNER_OPTIMISTIC_DRAFTS: true }));
 
+/**
+ * ⚠️ THE FIXTURE WAS RESHAPED FOR THE RESTORED ROUTE (V2 catch-up, 2026-08-26),
+ * AND NOTHING THIS FILE ASSERTS MOVED.
+ *
+ * The three end-to-end cases below started 500ing on
+ * `Cannot read properties of undefined (reading 'count')` — thrown inside
+ * `hasLinkedAccountCampaign`, before the write door ever looked at a campaign.
+ * That is a MISSING STUB, not a contract change: the mock below is the whole of
+ * Prisma for this suite, so any model the route touches and this object omits
+ * is `undefined`.
+ *
+ * Three shapes had to follow the restored V2 route:
+ *
+ *   1. `connectedAccount.count` — the linked-account creation gate
+ *      (lib/posts/require-linked-account-campaign.ts) runs on every creation
+ *      route. Never stubbed here at all; a fresh omission, not a drift.
+ *   2. `batchOperation.create` — V2 records the durable identity through
+ *      `recordBatchOperation(tx, …)` as its OWN insert. The production re-port
+ *      wrote it as a nested `batchOperations: { create }` relation off the post,
+ *      which is what the old `data.batchOperations.create` read expected.
+ *   3. `$transaction` takes a CALLBACK, not an array of thunks. V2 opens one
+ *      transaction PER ITEM (`$transaction(async (tx) => …)`) so item 13 failing
+ *      leaves items 1-12 committed; the array form was the batched production
+ *      shape. Both are accepted below, so this fixture cannot silently rot again
+ *      if the route's transaction shape is revisited.
+ *
+ * `store.claims` is still recorded, from whichever of the two paths writes it,
+ * because a future case may want to assert the durable identity.
+ */
 type Queued = () => { id: string };
 
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
-    campaign: {
-      // The propose tool's owner-scoped name lookup.
-      findMany: vi.fn(async () => [DEAL]),
-      // The write door's ownership re-check.
-      findFirst: vi.fn(async ({ where }: { where: { id: string } }) =>
-        where.id === DEAL.id
-          ? { id: DEAL.id, userId: OWNER, brandId: null }
-          : null,
-      ),
-    },
-    trendVideo: { findMany: vi.fn(async () => []) },
-    publicCreatorVideo: { findMany: vi.fn(async () => []) },
-    batchOperation: {
-      findMany: vi.fn(async () => []),
-    },
-    scheduledPost: {
-      create: vi.fn(
-        ({ data }: { data: Record<string, unknown> }): Queued =>
-          () => {
-            const claim = (
-              data.batchOperations as { create: Record<string, string> }
-            ).create;
-            const id = `post-${++store.seq}`;
-            store.posts.push({ id, ...data });
-            store.claims.push({
-              ...(claim as unknown as (typeof store.claims)[number]),
-              postId: id,
-            });
-            return { id };
-          },
-      ),
-    },
-    $transaction: vi.fn(async (queued: Queued[]) => queued.map((run) => run())),
+const makeRow = (data: Record<string, unknown>) => {
+  const id = `post-${++store.seq}`;
+  store.posts.push({ id, ...data });
+  // The production re-port's nested-relation form, kept so either shape records.
+  const nested = (data.batchOperations as { create?: Record<string, string> } | undefined)
+    ?.create;
+  if (nested) {
+    store.claims.push({
+      ...(nested as unknown as (typeof store.claims)[number]),
+      postId: id,
+    });
+  }
+  return { id };
+};
+
+const prismaMock: Record<string, never> | Record<string, unknown> = {
+  campaign: {
+    // The propose tool's owner-scoped name lookup.
+    findMany: vi.fn(async () => [DEAL]),
+    // The write door's ownership re-check.
+    findFirst: vi.fn(async ({ where }: { where: { id: string } }) =>
+      where.id === DEAL.id
+        ? { id: DEAL.id, userId: OWNER, brandId: null }
+        : null,
+    ),
+    findUnique: vi.fn(async () => null),
   },
-}));
+  // The creation gate: this creator HAS a linked account on a live campaign, so
+  // the route proceeds to the thing this file is actually about.
+  connectedAccount: { count: vi.fn(async () => 1) },
+  // ⛳ ADDED 2026-08-31 with the route's lapsed-trial refusal, which reads the
+  // user row on EVERY batch (it used to be read only when a row was marked
+  // premium or sent to the editors). A PAID creator: `stripeSubscriptionId`
+  // short-circuits `needsTrialDecision` before the clock is consulted, so this
+  // file keeps testing deal resolution and not the trial.
+  user: {
+    findUnique: vi.fn(async () => ({
+      id: OWNER,
+      plan: "PRO",
+      trialEndsAt: null,
+      trialDecisionMade: false,
+      stripeSubscriptionId: "sub_test",
+      scheduledPosts: [],
+    })),
+  },
+  trendVideo: { findMany: vi.fn(async () => []) },
+  publicCreatorVideo: { findMany: vi.fn(async () => []) },
+  video: { findMany: vi.fn(async () => []) },
+  batchOperation: {
+    findMany: vi.fn(async () => []),
+    findUnique: vi.fn(async () => null),
+    create: vi.fn(async ({ data }: { data: Record<string, string> }) => {
+      store.claims.push(data as unknown as (typeof store.claims)[number]);
+      return data;
+    }),
+  },
+  scheduledPost: {
+    create: vi.fn(async ({ data }: { data: Record<string, unknown> }) =>
+      makeRow(data),
+    ),
+  },
+  $transaction: vi.fn(
+    async (arg: Queued[] | ((tx: unknown) => Promise<unknown>)) =>
+      typeof arg === "function"
+        ? await arg(prismaMock)
+        : arg.map((run) => run()),
+  ),
+};
+
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
 const { executeProposeTool } = await import("@/worker/inspiration-ask");
 const { GET: readProposal } = await import(
@@ -187,7 +298,15 @@ async function planThroughConfirm(
       }),
     }),
   );
-  expect(res.status).toBe(201);
+  /**
+   * ⚠️ WAS `201` (V2 catch-up, 2026-08-26). The batch-plan contract was
+   * reconciled onto V2's 200-family success codes across ~60 tests; the
+   * production re-port's 201 is the shape that lost. The PROPERTY this line
+   * carries is unchanged and is the reason it is here at all: the confirm door
+   * must SUCCEED, so that the campaignId assertions below are read off rows
+   * that really committed rather than passing vacuously on an empty store.
+   */
+  expect(res.status).toBe(200);
 
   // 4. the rows, read back.
   return {

@@ -7,7 +7,7 @@ const { prismaMock } = vi.hoisted(() => ({
     roadmapWeek: { findMany: vi.fn() },
     roadmapStepProgress: { findMany: vi.fn() },
     brandMembership: { findFirst: vi.fn(), findMany: vi.fn() },
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), findMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -68,6 +68,56 @@ describe("getMemberRoadmapProgressForLeader (IDOR-guarded single member)", () =>
     prismaMock.brandMembership.findFirst.mockResolvedValue({ joinedAt: JOIN, creator: { name: "Alice" } });
     prismaMock.roadmap.findUnique.mockResolvedValue({ id: "r1", title: "Onboarding", published: false });
     expect(await getMemberRoadmapProgressForLeader("b1", "m1", NOW)).toBeNull();
+  });
+
+  // Attribution (RoadmapStepProgress.completedByUserId) — added so leader
+  // check-off is distinguishable from a member's own completion.
+  describe("completedByUserId / completedByName attribution", () => {
+    it("surfaces null completedByUserId/completedByName for a step the member completed themselves", async () => {
+      prismaMock.brandMembership.findFirst.mockResolvedValue({ joinedAt: JOIN, creator: { name: "Alice" } });
+      prismaMock.roadmap.findUnique.mockResolvedValue({ id: "r1", title: "Onboarding", published: true });
+      prismaMock.roadmapStep.findMany.mockResolvedValue([
+        { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-05"), completedByUserId: null }], lessons: [], fields: [] },
+      ]);
+
+      const p = await getMemberRoadmapProgressForLeader("b1", "m1", NOW);
+
+      expect(p!.steps[0].completedByUserId).toBeNull();
+      expect(p!.steps[0].completedByName).toBeNull();
+      expect(prismaMock.user.findMany).not.toHaveBeenCalled(); // no completer id to resolve
+    });
+
+    it("resolves the completer's name for a step a LEADER completed on the member's behalf", async () => {
+      prismaMock.brandMembership.findFirst.mockResolvedValue({ joinedAt: JOIN, creator: { name: "Alice" } });
+      prismaMock.roadmap.findUnique.mockResolvedValue({ id: "r1", title: "Onboarding", published: true });
+      prismaMock.roadmapStep.findMany.mockResolvedValue([
+        { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-05"), completedByUserId: "leader-1" }], lessons: [], fields: [] },
+      ]);
+      prismaMock.user.findMany.mockResolvedValue([{ id: "leader-1", name: "Coach Sam" }]);
+
+      const p = await getMemberRoadmapProgressForLeader("b1", "m1", NOW);
+
+      expect(prismaMock.user.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ["leader-1"] } },
+        select: { id: true, name: true },
+      });
+      expect(p!.steps[0].completedByUserId).toBe("leader-1");
+      expect(p!.steps[0].completedByName).toBe("Coach Sam");
+    });
+
+    it("batches distinct completer ids across multiple steps into ONE query", async () => {
+      prismaMock.brandMembership.findFirst.mockResolvedValue({ joinedAt: JOIN, creator: { name: "Alice" } });
+      prismaMock.roadmap.findUnique.mockResolvedValue({ id: "r1", title: "Onboarding", published: true });
+      prismaMock.roadmapStep.findMany.mockResolvedValue([
+        { id: "s1", kind: "TODO", title: "A", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-05"), completedByUserId: "leader-1" }], lessons: [], fields: [] },
+        { id: "s2", kind: "TODO", title: "B", description: null, week: 1, startDayOffset: null, dueDayOffset: 0, progress: [{ completedAt: new Date("2026-06-06"), completedByUserId: "leader-1" }], lessons: [], fields: [] },
+      ]);
+      prismaMock.user.findMany.mockResolvedValue([{ id: "leader-1", name: "Coach Sam" }]);
+
+      await getMemberRoadmapProgressForLeader("b1", "m1", NOW);
+
+      expect(prismaMock.user.findMany).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

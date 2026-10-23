@@ -760,8 +760,11 @@ async function handleTransferReversalEvent(
           userId: payment.brandId,
           type: "PAYMENT_FAILED",
           title: "Wise payout needs attention",
-          body: `We received a Wise ${eventType.replace("transfers#", "")} event for a creator payout. Please review this payment — manual reconciliation may be required.`,
-          linkUrl: `/brand/payments/${payment.id}`,
+          body: `We received a Wise ${eventType.replace("transfers#", "")} event for a creator payout. Please review this payment: manual reconciliation may be required.`,
+          // The list, not `/brand/payments/${payment.id}` — there is no
+          // per-payment page (`app/brand/payments/[id]` has never existed), so
+          // the deep link this and the two effects below used to build 404'd.
+          linkUrl: "/brand/payments",
         });
       }
 
@@ -917,7 +920,7 @@ async function handleTransferStateChange(
           type: "PAYMENT_CONFIRMED",
           title: "Payment received",
           body: `Your payout of $${payment.amount.toFixed(2)} ${payment.currency} has been confirmed.`,
-          linkUrl: `/creator/payments`,
+          linkUrl: "/finances",
         });
       } else if (statusChanged && kind === "FAILED" && payment.brandId) {
         effects.push({
@@ -928,7 +931,7 @@ async function handleTransferStateChange(
           type: "PAYMENT_FAILED",
           title: "Payout failed",
           body: `A Wise payout to your creator did not complete (${state}). Please review and retry.`,
-          linkUrl: `/brand/payments/${payment.id}`,
+          linkUrl: "/brand/payments",
         });
       }
 
@@ -969,8 +972,8 @@ async function handleTransferStateChange(
               userId: payment.brandId,
               type: "PAYMENT_FAILED",
               title: "Creator payout reversed",
-              body: `A Wise payout that already completed for a creator was reversed (${state}). The money was returned but the creator still shows as paid — please review and remediate manually.`,
-              linkUrl: `/brand/payments/${payment.id}`,
+              body: `A Wise payout that already completed for a creator was reversed (${state}). The money was returned but the creator still shows as paid. Please review and remediate manually.`,
+              linkUrl: "/brand/payments",
             });
           }
         }

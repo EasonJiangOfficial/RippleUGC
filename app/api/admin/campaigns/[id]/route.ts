@@ -13,6 +13,7 @@
  * Admin-only. Plan: docs/plans/admin-campaigns-and-join.md.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { normalizeTags } from "@/lib/hashtags";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
@@ -114,7 +115,7 @@ type Params = { params: Promise<{ id: string }> };
  * most common one, with matching/total counts so the admin sees the spread.
  */
 export async function GET(_req: NextRequest, { params }: Params) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:campaigns");
   if (auth.error) return auth.error;
   const { id } = await params;
 
@@ -204,7 +205,7 @@ function mostCommonHashtags(
 }
 
 export async function PATCH(req: NextRequest, { params }: Params) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:campaigns");
   if (auth.error) return auth.error;
   const { id } = await params;
 
@@ -282,18 +283,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (data.brandContactNote !== undefined && campaign.brandId !== null)
     updateData.brandContactNote = data.brandContactNote;
   if (data.defaultHashtags !== undefined) {
-    if (data.defaultHashtags === null) {
-      updateData.defaultHashtags = null;
-    } else {
-      // Max 5 tags server-side, each #-prefixed (same rule as the brand route).
-      const tags = data.defaultHashtags
-        .split(/\s+/)
-        .map((t) => t.trim())
-        .filter((t) => t.length > 0)
-        .slice(0, 5)
-        .map((t) => (t.startsWith("#") ? t : `#${t}`));
-      updateData.defaultHashtags = tags.length > 0 ? tags.join(" ") : null;
-    }
+    // Max 5 hashtags server-side, bare words #-prefixed, @mentions kept as
+    // typed and uncounted (same rule as the brand route, lib/hashtags.ts).
+    updateData.defaultHashtags =
+      data.defaultHashtags === null ? null : normalizeTags(data.defaultHashtags);
   }
 
   // Bonus lanes are freely combinable (owner 2026-07-22): view bonuses, CPM,
@@ -524,7 +517,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 }
 
 export async function DELETE(_req: NextRequest, { params }: Params) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:campaigns");
   if (auth.error) return auth.error;
   const { id } = await params;
 

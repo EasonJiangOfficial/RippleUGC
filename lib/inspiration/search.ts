@@ -20,6 +20,9 @@ import {
 } from "./trends";
 import { diversifyByCreator, MAX_VIDEOS_PER_CREATOR } from "./diversify";
 import { popularCreatorExistsSql } from "./trending-creator-filter";
+// Lives in ./ask-scripts.ts, not here, so that module keeps this one's
+// OpenAI/Redis transitive graph out of its own — see the note there.
+import { canonicalHandleList } from "./ask-scripts";
 
 // Re-exported from their new home (lib/inspiration/diversify.ts) so existing
 // importers — and the planner picker, which must NOT pull search.ts's OpenAI /
@@ -177,6 +180,37 @@ export interface SearchFilters {
    * embedding so the corpus stays the enriched one.
    */
   orderBy?: "similarity" | "viewCount";
+  /**
+   * Restrict to videos by these EXACT creator handles — "get me @x's top 10".
+   *
+   * Exact, not fuzzy, on purpose. The only handle predicate this codebase had
+   * before was `creator.username contains <token>` inside
+   * ./ask.ts#popularCreatorVideoSearch, which is a keyword-recall heuristic:
+   * it matches @x, @x_official and @notx alike, so a request scoped to ONE
+   * creator could not be expressed at all.
+   *
+   * Handles are canonicalised on the way in (./creator-identity.ts —
+   * `@LJ_Tradez` → `lj_tradez`) and compared against `LOWER("creatorHandle")`.
+   * `TrendVideo.creatorHandle` carries no canonical-form guarantee — unlike
+   * `PublicCreator.username`, whose schema comment pins it to
+   * `lower(btrim(strip-@(raw)))` — so the fold has to happen in the query.
+   *
+   * An EMPTY array is ignored rather than matching nothing: "no handles asked
+   * for" and "handles asked for, none valid" both mean the caller did not
+   * narrow by creator, and a silent empty result set is the failure mode this
+   * module's other filters are documented to avoid.
+   */
+  creatorHandles?: readonly string[];
+  /**
+   * Only rows that carry a non-empty ASR transcript.
+   *
+   * A corpus filter, not a projection: `TrendVideoSearchResult` deliberately
+   * does NOT gain a transcript field, because it feeds `formatVideoBlock` and
+   * every existing Ask citation path. Script TEXT has one door —
+   * ./ask-scripts.ts. Roughly 59% of `TrendVideo` rows have a transcript
+   * (measured 2026-08-16), so this is a real narrowing, not a no-op.
+   */
+  hasTranscript?: boolean;
 }
 
 export class MissingOpenAIKeyError extends Error {
@@ -272,6 +306,22 @@ export async function searchTrendVideos(
       popularCreatorExistsSql(`"TrendVideo"`, {
         campaignIds: filters.popularCampaignIds,
       }),
+    );
+  }
+  // Exact creator scoping — see SearchFilters#creatorHandles. Both sides are
+  // folded because the stored column is not guaranteed canonical.
+  const handles = canonicalHandleList(filters.creatorHandles);
+  if (handles.length > 0) {
+    conditions.push(
+      Prisma.sql`LOWER("creatorHandle") IN (${Prisma.join(handles)})`,
+    );
+  }
+  // See SearchFilters#hasTranscript. `btrim(...) <> ''` because the enrich
+  // worker can land an empty string where ASR produced no words, and a row
+  // with an empty script is not a row with a script.
+  if (filters.hasTranscript) {
+    conditions.push(
+      Prisma.sql`"transcript" IS NOT NULL AND btrim("transcript") <> ''`,
     );
   }
   const whereSql = Prisma.join(conditions, " AND ");

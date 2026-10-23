@@ -24,7 +24,7 @@
  *      chart bundle so importing it is cheap);
  *   2. no emoji medal renders on either community leaderboard, and the rank
  *      chip both views produce is BYTE-IDENTICAL for the same rank;
- *   3. exactly ONE `RankBadge` implementation backs the community pair.
+ *   3. exactly ONE `RankBadge` implementation exists in the tree.
  *
  * …and, most importantly, that unifying the LOOK did not unify the DATA:
  *
@@ -39,7 +39,8 @@
  * the member view turns 2 and 3 RED; reverting the platforms line to
  * `row.platforms.join(" · ")` turns 1 RED; adding `totalEarnings` to the peer
  * shape turns 3 RED; widening the server projection to send `followers` or
- * `platforms` to peers turns 3 RED.
+ * `platforms` to peers turns 3 RED; changing either view's chip alone turns the
+ * byte-identity assertion RED.
  */
 import { readFileSync, readdirSync, statSync } from "fs";
 import path from "path";
@@ -124,6 +125,7 @@ function sampleResponse(): MemberViewResponse {
         isViewer: false,
       },
     ],
+
     viewerStats: {
       rank: 2,
       creatorId: VIEWER,
@@ -196,13 +198,13 @@ describe("student leaderboard · platform names are LABELS, not the Prisma enum"
   });
 
   it("uses the SAME map the community dashboard charts use — not a fourth copy", async () => {
-    // The hard constraint: the repo already carries several `*_PLATFORM_LABELS`
-    // maps and must not gain another. chart-kit — which every community chart
-    // imports PLATFORM_LABELS from — now RE-EXPORTS this exact object rather
-    // than declaring its own, so a change to one is a change to both. IDENTITY
-    // (`toBe`), not deep-equality: two separate literals with the same contents
-    // would pass `toEqual` and would be precisely the duplication this asserts
-    // against.
+    // The brief's hard constraint: the repo already carries several
+    // `*_PLATFORM_LABELS` maps and must not gain another. chart-kit — which
+    // every community chart imports PLATFORM_LABELS from — now RE-EXPORTS this
+    // exact object rather than declaring its own, so a change to one is a
+    // change to both. IDENTITY (`toBe`), not deep-equality: two separate
+    // literals with the same contents would pass `toEqual` and would be
+    // precisely the duplication this asserts against.
     const chartKit = await import(
       "@/app/community/dashboard/charts/chart-kit"
     );
@@ -235,8 +237,8 @@ describe("community leaderboards · one rank chip, no emoji medals", () => {
   });
 
   it("produces a BYTE-IDENTICAL chip in the student view and the team view", async () => {
-    // The whole point: same rank ⇒ same markup, because it is the same
-    // component. Compare the real rendered elements, not the source.
+    // The whole point of the lane: same rank ⇒ same markup, because it is the
+    // same component. Compare the real rendered elements, not the source.
     const student = await renderStudentView();
     // Deliberately the "Your stats" CARD's chip, not a board row's: the board
     // now literally renders RankedCreatorRows, so comparing a board row to a
@@ -258,7 +260,7 @@ describe("community leaderboards · one rank chip, no emoji medals", () => {
     expect(teamChip.outerHTML).toBe(studentHtml);
   });
 
-  it("keeps the podium semantics and the hue rule the team view already had", () => {
+  it("keeps the podium semantics the team view already had", () => {
     render(
       <RankedCreatorRows
         entries={[1, 2, 3, 4].map((i) => ({
@@ -275,14 +277,17 @@ describe("community leaderboards · one rank chip, no emoji medals", () => {
     expect(chips[1].getAttribute("data-medal")).toBe("silver");
     expect(chips[2].getAttribute("data-medal")).toBe("bronze");
     expect(chips[3].getAttribute("data-medal")).toBeNull();
-    // The chip MOVED into the shared barrel; it was NOT restyled. Only #1
-    // carries the gold "top" hue, exactly as
-    // `components/leaderboard/__tests__/CreatorLeaderboard.test.tsx` already
-    // pins — asserted again HERE because it is now the STUDENT view's chip too.
-    expect(chips[0].className).toContain("amber");
-    expect(chips[1].className).not.toContain("amber");
-    expect(chips[2].className).not.toContain("amber");
-    expect(chips[3].className).not.toContain("amber");
+    // …and ONLY #1 carries the gold "top" hue — the breadth main's copy of this
+    // guard asserted, kept, but RE-POINTED from raw `amber-400` to the token.
+    // The V2 lane tokenised this chip to `--color-warning` and deleted the
+    // sibling's hardcoded-palette allowlist entry; raw amber cannot respond to
+    // Day/Night, so asserting it would re-litigate that decision via a test.
+    expect(chips[0].className).toContain("--color-warning");
+    expect(chips[0].className).not.toContain("amber");
+    for (const chip of chips.slice(1)) {
+      expect(chip.className).not.toContain("--color-warning");
+      expect(chip.className).not.toContain("amber");
+    }
   });
 });
 
@@ -357,7 +362,8 @@ describe("student leaderboard · the re-widening is narrow, and MONEY never cros
     expect(alice.querySelector("[aria-expanded]")).toBeNull();
     expect(within(alice).queryByRole("button")).toBeNull();
     // …and no PLATFORM reaches a peer row either — `platforms` is one of the
-    // fields the server projection still refuses to send.
+    // fields the server projection still refuses to send. (Ported from main's
+    // copy of this suite at the production -> V2 merge.)
     for (const label of Object.values(PLATFORM_LABELS)) {
       expect(alice.textContent ?? "").not.toContain(label);
     }
@@ -441,18 +447,19 @@ function sourceFiles(): string[] {
 
 const SOURCES = sourceFiles();
 
-/** Comment-stripped source for `rel`, via the SHARED quote-aware scanner
- *  (`__tests__/design/strip-comments.ts`).
+/** Comment-stripped source for `rel`, via the repo's SHARED quote-aware
+ *  scanner.
  *
  *  Do not re-roll this as a regex pair. The obvious
- *  `replace(/\/\*[\s\S]*?\*\//g,"").replace(/\/\/.*$/gm,"")` is wrong in a way
- *  that fails SILENTLY AND OPEN: the block-comment pass runs first, so a `//`
- *  line comment whose prose happens to contain the characters of a block
- *  opener is read as one, and everything up to the next `*` + `/` — real code
- *  included — is eaten. A ratchet then comes back clean on a file that is a
- *  live offender. The shared scanner walks left-to-right and is quote-aware, so
- *  whichever opener comes FIRST wins; `__tests__/design/strip-comments.test.ts`
- *  pins that difference on a synthetic fixture so it cannot regress. */
+ *  `replace(/\/\*[\s\S]*?\*\//g,"").replace(/\/\/.*$/gm,"")` is WRONG in a way
+ *  that fails silently and open: this very file first shipped with it, and
+ *  `components/campaigns/CampaignCreatorLeaderboard.tsx` has a `//` comment
+ *  whose prose contains the characters `components/leaderboard/*`. The
+ *  block-comment pass runs FIRST, reads that as a comment OPENER, and eats
+ *  4,160 characters of REAL CODE up to the next `*` + `/` — including that
+ *  file's `RankBadge` and all three of its medal emoji. Both scans below came
+ *  back clean on a file that was a live offender. The shared scanner walks
+ *  left-to-right and is quote-aware, so whichever opener comes first wins. */
 function sourceOf(rel: string): string {
   return stripComments(readFileSync(path.join(REPO_ROOT, rel), "utf8"));
 }
@@ -471,9 +478,42 @@ describe("leaderboard parity · source-derived (from the tree)", () => {
     expect(SOURCES.filter((f) => f.includes("__tests__"))).toEqual([]);
   });
 
+  it("PROVES the shared stripper is the reason the scan sees the campaign board", () => {
+    // Regression pin for the bug this file shipped with. The naive two-pass
+    // regex stripper runs its BLOCK pass first, so a LINE comment whose prose
+    // contains the characters `/*` reads as a block opener and eats every byte
+    // of real code up to the next `*/`. If this file ever goes back to the
+    // regex form, this fails LOUDLY instead of the ratchets quietly passing on
+    // a blinded scan.
+    //
+    // ⛳ THE DEMONSTRATION IS SELF-CONTAINED NOW. It used to point at
+    // CampaignCreatorLeaderboard.tsx, whose `//` comment happened to contain
+    // `components/leaderboard/*`. That comment has since been reworded, so the
+    // "bug" half started passing on the naive stripper too — a guard whose
+    // failure mode is a neighbouring file's prose is a guard that retires
+    // itself silently. The input class is spelled out here instead, and the
+    // REAL file is still asserted below so the live scan stays proven.
+    const poisoned = [
+      "// see components/leaderboard/*",
+      "function RankBadge() { return null; }",
+      "/* an ordinary block comment */",
+    ].join("\n");
+    const naive = poisoned
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/(^|[^:])\/\/.*$/gm, "$1");
+    expect(naive).not.toMatch(/function\s+RankBadge\b/); // the bug…
+    expect(stripComments(poisoned)).toMatch(/function\s+RankBadge\b/); // …and the fix
+
+    // …and the shared scanner really does see the campaign board's own badge
+    // in the tree, which is what every ratchet below depends on.
+    expect(
+      sourceOf("components/campaigns/CampaignCreatorLeaderboard.tsx"),
+    ).toMatch(/function\s+RankBadge\b/);
+  });
+
   it("leaves the COMMUNITY pair with no RankBadge of its own — it imports the shared one", () => {
-    // The actual contract. The member view used to DEFINE a RankBadge; now
-    // neither community leaderboard does, and both reach for the same one.
+    // The lane's actual contract. The member view used to DEFINE a RankBadge;
+    // now neither community leaderboard does, and both reach for the same one.
     const MEMBER_VIEW =
       "app/community-view/[communityId]/MemberLeaderboardClient.tsx";
     for (const rel of [MEMBER_VIEW, "components/leaderboard/RankedCreatorRows.tsx"]) {
@@ -489,14 +529,12 @@ describe("leaderboard parity · source-derived (from the tree)", () => {
   /**
    * RATCHET — the other RankBadge forks.
    *
-   * Same reasoning as the emoji ratchet below: this change unified the
-   * COMMUNITY pair and left the campaign / brand / public-community boards
-   * alone on purpose (a different design context, different guards, and a
-   * wider blast radius than one change should take). Recorded, not ignored,
+   * Same reasoning as the emoji ratchet below: this lane unified the COMMUNITY
+   * pair and left the campaign boards alone on purpose. Recorded, not ignored,
    * and asserted by EQUALITY so a new fork is caught and a fixed one forces
    * its entry off. Entries come OFF, never ON.
    */
-  it("confines the remaining RankBadge forks to the known boards", () => {
+  it("confines the remaining RankBadge forks to the campaign boards", () => {
     const definers = SOURCES.filter((rel) =>
       /(?:function|const)\s+RankBadge\b/.test(sourceOf(rel)),
     );
@@ -523,10 +561,11 @@ describe("leaderboard parity · source-derived (from the tree)", () => {
   /**
    * RATCHET — emoji medals elsewhere in the product.
    *
-   * This change fixed the COMMUNITY pair properly and deliberately did NOT
-   * half-convert the campaign / onboarding / brand surfaces. They are recorded
-   * here rather than ignored, and the assertion is EQUALITY, not a subset, so
-   * it moves in both directions:
+   * This lane fixed the COMMUNITY pair properly and deliberately did NOT
+   * half-convert the campaign/onboarding surfaces (a different design context,
+   * different guards, and a wider blast radius than one lane should take).
+   * They are recorded here rather than ignored, and the assertion is EQUALITY,
+   * not a subset, so it moves in both directions:
    *
    *   · a NEW surface growing emoji medals   → RED (regression caught)
    *   · one of these getting fixed           → RED until its entry is deleted
@@ -539,7 +578,6 @@ describe("leaderboard parity · source-derived (from the tree)", () => {
       "app/onboarding/brand/page.tsx",
       "components/campaigns/CampaignCreatorLeaderboard.tsx",
       "components/campaigns/CampaignLeaderboard.tsx",
-      "components/org/CreatorRankBadge.tsx",
     ]);
   });
 });

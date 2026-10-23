@@ -1,0 +1,53 @@
+# Verifier ledger — stream boosted-rail-v (adversarial re-run of the boosted-rail hunt, 2026-09-05)
+
+Lane: `QA_LANE=boosted_rail_v QA_PORT=3105 QA_STUB_PORT=4105` (3101/4101 were held by the live `workers_crons` lane, so the derived
+Redis is `ripple-qa-redis-boosted_rail_v` on :63806; the stale exited container from an earlier 3101 attempt was removed first).
+Database `ripplev2_qa_boosted_rail_v`, reset from the template before start (`reset-lane-db.sh boosted_rail_v`). No worker
+(`WORKER_ROLES` n/a): every sweep was a direct call with an injected clock from `scratchpad/qa-hunt/boosted-rail-v/*.mts`
+(`recover.mts <+min>`, `writeback.mts`, `br04-sweep.mts`, `br06-sticky.mts`, `a12a3.mts`). Guard checked: `__qaPreflightInstalled === true`.
+Accounts: seed `creator-boosted-rail@` (MAX, 190-credit grant), `legacy-pro@` (PRO, NO CreditAccount), `creator-tenancy@` (LITE),
+`creator-journey@` (trial), `creator-boosted-writeback@` (second tenant), `admin@`; minted `qa-br-victim`, `qa-brv-*` users/campaigns,
+8 Video rows `qa-brv-vid-1..8`, two partner handles on `qa-br-max-c3` (TIKTOK `partner_c3v_tt`, YOUTUBE `partner_c3v_yt`).
+Stub knobs armed only on :4105 and reset between scenarios. Reconciler (`QA_RECONCILE_IGNORE=qa-user-creator-workers-crons`):
+GREEN after the B4/C3/C7 money moves and GREEN at the end (ALL SIX INVARIANTS HELD, twice).
+
+## Verdicts on the hunter's findings (each replayed from the repro alone)
+- boosted-rail-01 — CONFIRMED, SERIOUS. Act-as `qa-br-victim` → POST /boosted-picker {boostIds:[qa-br-victim-c1]} → 200 `{"ok":true,"entitledCount":3,"results":[{"campaignId":"qa-br-victim-c1","ok":true}]}`, Campaign.fulfilment BOOSTED; same jar POST /campaigns/qa-br-victim-c2/boost → 403 "This action is disabled while logged in as another user…".
+- boosted-rail-02 — CONFIRMED, SERIOUS. Replica boosted → admin attach `partner_qa_tt` (id cmtomcyjc0007s5vjjxanoh1o, provider PARTNER, accessToken "") → admin DELETE /boost 200 → campaignId still the replica; creator DELETE /campaigns/<replica>/accounts/<id> 200 (campaignId null), PATCH /api/accounts/<id> {campaignId:qa-br-max-c4} 200, DELETE /api/accounts/<id> 200 (row gone). GET /api/accounts showed partnerManaged:true before that.
+- boosted-rail-03 — CONFIRMED, BLOCKER (rubric: a paid request that can strand; creator has no door). SHEET_WRITTEN premium post at now-30d: PATCH cancel 409 boosted-freeze-cancel, DELETE 409 boosted-freeze-delete, reschedule 409 boosted-freeze-reschedule, copy "locked at 09:51 ET on 2026-08-06 and goes live at 12:51 ET on 2026-08-06". At now-25h: admin DELETE /boost 200 (24h grace), creator cancel still 409. Note: lib/scheduling/lead-time.ts docblock calls the past-slot freeze "the protective answer… needs no special case" — a code-level intent, not an owner ruling in registers.md; the un-boost path's 24h grace contradicts it.
+- boosted-rail-04 — CONFIRMED, SERIOUS. `br04-sweep.mts`: PRO user, c1 free + c2 paid, balance 10, SHEET_WRITTEN premium post on c2 at injectedNow+2h → runBoostedCampaignCharges({now}) → {charged:0,suspended:1}; c2 NORMAL/boostedAt null; post still SCHEDULED/SHEET_WRITTEN/premiumRail true; notification "Boosting stopped on a8 deal 2 … moved back to normal API posting…".
+- boosted-rail-05 — CONFIRMED, SERIOUS. Three own POST_FOR_ME accounts on NORMAL qa-br-max-c3 + a normal-rail SCHEDULED post targeting IG → POST /boost 200 → all three campaignId NULL, PostTarget still points at IG, Notification count 0→0, GET /api/campaigns/qa-br-max-c3 → connectedAccounts:[] _count.connectedAccounts 0. billing.ts:608-611 detaches "so the bind guard allows the write" — the guard was narrowed 2026-08-29 (campaign-bind-guard.ts:96-112) to allow own OAuth accounts; the detach is a leftover.
+- boosted-rail-06 — CONFIRMED, SERIOUS. `br06-sticky.mts` on a fresh PRO user: c1 free, c2/c3 30 each; refundCreditsInTx(BOOSTED_CAMPAIGN/c2, 30) ok → stickyPaidCampaignIds = [c2,c3]; plan MAX, quote for c4 chargeCredits 0 / remainingIncluded 2; next-cycle sweep charged:2 chargedCredits:60 included:2; ledger DEBIT c2 2026-10-05 after the REFUND.
+- boosted-rail-07 — CONFIRMED, SERIOUS. legacy-pro boosts qa-br-pro-c3 (free) → admin attach `partner_c3_tt` → creator DELETE handle 403 ADMIN_CONTROLLED → POST /archive 200 {deactivated:true} → fulfilment BOOSTED + archivedAt set → same DELETE 200, campaignId NULL → GET /api/admin/campaigns/boosted omits c3; SystemAlert for c3 = only CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH. Nuance: admin-connect-policy.ts:117-125 documents "archived … assumed torn down at the partner, so it falls back to the creator" — the assumption is coded, the teardown/notification is not.
+- boosted-rail-08 — CONFIRMED, BLOCKER. Control (whole-minute slot, appendTimeoutAfterWrite): 201 + scheduleWarning, SHEET_PENDING; recovery +6m → confirmedAlreadyWritten:1, one row; staff fill → writeback settled:1, post PUBLISHED/SHEET_PUBLISHED. With seconds (2026-09-05T23:55:15.762Z): recovery +6m → reWritten:1, the real row `SUPERSEDED … this post moved to 2026-09-05T23:55:15.762Z` (its own time) + a duplicate; writeback ticks: missingFromSheet every time; staff fill BOTH rows → still missingFromSheet, post stays SCHEDULED/SHEET_WRITTEN, DEBIT -0.5 held.
+- boosted-rail-09..16 — BLOCKED for this verifier: the FINDINGS payload delivered to me was cut off inside -08; only the ledger one-liners exist. Two of them were cheap enough to replay from the ledger: BR-12 (E1) CONFIRMED — admin act-as creator POST /api/posts premium → 201, creator balance 186.5→186, PATCH 200, nothing on the post names the admin; BR-13 (C10) CONFIRMED — after PATCH cancel the retracted row's video_url → 302 to a signed MinIO URL; after DELETE → 404.
+
+## Hunter tests (__tests__/qa/boosted-rail, vitest.qa.config.ts): 9/9 red, each on the exact defect assertion (no import/mocking failures)
+- br-01: mocks the guard to 403 and asserts it is called → green once the picker calls guardAdminImpersonation. Sound.
+- br-02: fake prisma only honours `updateMany({where:{id:{in}}})` (fake-boosted-prisma.ts:256-270); a fix that detaches with a different where shape (e.g. by campaignId + accessToken) stays red for the wrong reason.
+- br-03: pins the fix into `boostedChangeFrozenFrom` (lead-time.ts) and pins the bound to `UNBOOST_FROZEN_POST_GRACE_MS` from billing.ts (import direction lead-time→billing); a route-level fix (allow cancel/delete when overdue) leaves it red.
+- br-05: sound against the fake; green once the boost-time detach is removed or limited to token-less rows.
+- br-06: fake ledger returns DEBIT+REFUND rows; green for any net>0 or type-filtered fix. Sound.
+- br-07: pins the fix into campaignConnectMode; a fix that instead un-boosts/detaches/alerts on archive leaves it red.
+- br-08/-09: pins the identity into handoffSheetRowKey round-tripping through utcToEtCells/etCellsToUtc; a fix that rounds seconds at the POST door leaves -08 red, and a fix that keys rows by post_id alone (one LIVE row per post) makes the `.not.toBe` in -09 red. The DST case cannot go green without a tz-disambiguated cell.
+
+## Completeness pass — checklist lines the hunter marked PASS, re-run here
+- A2 — pass. legacy-pro (no CreditAccount): first live boost free (c3 archived does not count); paid boost → 402 `{"error":"no credit balance: 30 credit(s) required","reason":"INSUFFICIENT_CREDITS",…}`, no CreditAccount/ledger row created, campaign NORMAL. LITE → 403 PLAN_NOT_ELIGIBLE. Trial: 1st 200 free, 2nd 403 TRIAL_BOOST_CAP.
+- A3 — pass (`a12a3.mts`). Concurrent same-campaign: one chargedCredits 30, one alreadyBoosted; concurrent c3+c4 at the PRO ceiling: c3 charged, c4 PLAN_BOOST_CAP; exactly two ledger rows.
+- A6 (cap half) — pass. Pick 3 with 2 remaining → 400 "You can pick at most 2 more…"; foreign id → per-item NOT_FOUND, not written; 3 free slots consumed with zero BOOSTED_CAMPAIGN ledger rows.
+- A12 — pass. 48 (createdAt × now) cells incl. 29/30/31 Jan, 28 Feb, 31 Dec, 1 Mar and the year boundary: nextChargeAt == nextBillingCycleKey and cycleKey == billingCycleKey every time.
+- B1 — pass. Premium on NORMAL c4 → 400 PREMIUM_REQUIRES_BOOSTED_CAMPAIGN; partner TT + own FB → 400 ACCOUNT_RAIL_MISMATCH naming "FACEBOOK @qa_boosted_rail_facebook"; normal-rail post with own FB on boosted c3 → 201 with a real publishJobId in this lane's Redis (both rails coexist; by design, owner 2026-09-04).
+- B2 — pass. +2h59m → 400 BOOSTED_MIN_LEAD_TIME with earliestAt; postNow:true → same 400; +3h02m → 201.
+- B3 — pass. 1 target DEBIT -0.5, 2 targets DEBIT -1 (`scheduled-post:<id>:POST`, memo "2 platform(s)").
+- B4 — pass. Drop a target (field is `postToAccountIds`) → REFUND 0.5 `…:sync@1/0`; add back → DEBIT -0.5 `…:sync@1/0.5`; premiumRail:false → 409 boosted-campaign-rail-locked; DELETE → REFUND 1 `…:sync@1/0` and the row RETRACTED. (Refund-INSERT-failure branch not re-driven.)
+- C3 — pass. append 500 → 201 + scheduleWarning, SHEET_PENDING, DEBIT -0.5, alert SHEET_HANDOFF_PENDING_STALE (ERROR, "api/posts (POST)"); recovery +2m stillPending; +6m armed stillPending; disarmed → reWritten, exactly one row, still one DEBIT, alert left unresolved.
+- C4 control — pass (see -08).
+- C7 — pass. Reschedule → old row SUPERSEDED, new row appended; update=500 → 502 handoff-write-failed "The new time was saved but our publishing partner could not be told…", new time saved, SHEET_PENDING, no new append; recovery converges (both old rows SUPERSEDED, one live).
+- E2 — pass. Second tenant on boost/GET/quote/handle DELETE/archive/post PATCH/post DELETE → 404 everywhere, nothing written (GET /boost quote 200 with a zero shape, no leak).
+- E5 — pass. Reconciler green twice.
+
+## Missed (found here, not in the hunter's list)
+- boosted-rail-v-01 — MINOR. PATCH /api/posts/<id> with `{}` or with only unknown fields (e.g. `{"accountIds":[…]}`, `{"foo":1}`) answers 409 `{"error":"This post changed while you were editing it. It may have just published. Refresh and try again.","reason":"stale-write"}` on an untouched SHEET_WRITTEN post. Repro: lane as above, creator jar, any premium SHEET_WRITTEN post, `curl -X PATCH -d '{}'`. Suspected cause: app/api/posts/[id]/route.ts:3508-3514 — `updateMany({where:{id,status,publishJobId}, data: casData})` with an empty casData returns count 0 and is read as a lost CAS. Invariant: a no-op is not a conflict; the copy tells the creator a post "may have just published".
+
+## Not reached
+- A4, A5 Drive half, A8 dedupe/LITE halves, A9, A11 billing half, B5 (beyond -03), B6, C1 column audit, C2, C5, C6, C8, C9, C10 (only -13 replay), C11, E1 partner-call, E3, E4 — out of the eight-line budget; the D section belongs to boosted-writeback.

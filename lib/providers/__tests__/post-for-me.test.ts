@@ -21,6 +21,16 @@ import {
 } from "vitest";
 import type { ConnectedAccount } from "@prisma/client";
 
+/**
+ * PFM's feed carries `posted_at` on every real item, and the sync now
+ * REFUSES an item without one rather than reading it as "posted now"
+ * (ticket d0615eb0). Fixtures below state a recent, in-window timestamp so
+ * they keep exercising the branch they are about.
+ */
+const PFM_POSTED_AT = new Date(
+  Date.now() - 2 * 24 * 60 * 60 * 1000,
+).toISOString();
+
 const ORIGINAL_ENV = process.env;
 const mockAxiosPost = vi.fn();
 const mockAxiosGet = vi.fn();
@@ -41,6 +51,12 @@ vi.mock("axios", async () => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
     postViewSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
@@ -764,8 +780,8 @@ describe("POST_FOR_ME provider", () => {
       mockAxiosGet.mockResolvedValueOnce({
         data: {
           data: [
-            { platform: "instagram", platform_post_id: null, metrics: {} },
-            { platform: "instagram", platform_post_id: "ig_ok", metrics: { likes: 1 } },
+            { platform: "instagram", platform_post_id: null, posted_at: PFM_POSTED_AT, metrics: {} },
+            { platform: "instagram", platform_post_id: "ig_ok", posted_at: PFM_POSTED_AT, metrics: { likes: 1 } },
           ],
           meta: { cursor: null, has_more: false },
         },
@@ -795,7 +811,7 @@ describe("POST_FOR_ME provider", () => {
         .mockResolvedValueOnce({
           data: {
             data: [
-              { platform: "instagram", platform_post_id: "p1", metrics: {}, media: [] },
+              { platform: "instagram", platform_post_id: "p1", posted_at: PFM_POSTED_AT, metrics: {}, media: [] },
             ],
             meta: { cursor: "cur-2", has_more: true },
           },
@@ -803,7 +819,7 @@ describe("POST_FOR_ME provider", () => {
         .mockResolvedValueOnce({
           data: {
             data: [
-              { platform: "instagram", platform_post_id: "p2", metrics: {}, media: [] },
+              { platform: "instagram", platform_post_id: "p2", posted_at: PFM_POSTED_AT, metrics: {}, media: [] },
             ],
             meta: { cursor: "cur-3", has_more: true },
           },
@@ -811,7 +827,7 @@ describe("POST_FOR_ME provider", () => {
         .mockResolvedValueOnce({
           data: {
             data: [
-              { platform: "instagram", platform_post_id: "p3", metrics: {}, media: [] },
+              { platform: "instagram", platform_post_id: "p3", posted_at: PFM_POSTED_AT, metrics: {}, media: [] },
             ],
             meta: { cursor: null, has_more: false },
           },
@@ -821,9 +837,16 @@ describe("POST_FOR_ME provider", () => {
 
       const result = await postForMeProvider.syncPosts(
         makeAccount({ platform: "INSTAGRAM" }),
+        { includeFeedCoverage: true },
       );
 
       expect(result.synced).toBe(3);
+      expect(result.feedCoverage).toEqual({
+        complete: true,
+        observedAt: expect.any(String),
+        platformPostIds: ["p1", "p2", "p3"],
+        refreshedPlatformPostIds: ["p1", "p2", "p3"],
+      });
       expect(mockAxiosGet).toHaveBeenCalledTimes(3);
       // cursor passed on requests 2 + 3
       const call2Params = (mockAxiosGet.mock.calls[1][1] as { params: Record<string, string> }).params;
@@ -840,7 +863,7 @@ describe("POST_FOR_ME provider", () => {
       const EXPECTED_MAX_PAGES = 40;
       mockAxiosGet.mockResolvedValue({
         data: {
-          data: [{ platform: "instagram", platform_post_id: "loop", metrics: {}, media: [] }],
+          data: [{ platform: "instagram", platform_post_id: "loop", posted_at: PFM_POSTED_AT, metrics: {}, media: [] }],
           meta: { cursor: "next", has_more: true },
         },
       });
@@ -850,11 +873,13 @@ describe("POST_FOR_ME provider", () => {
 
       const result = await postForMeProvider.syncPosts(
         makeAccount({ platform: "INSTAGRAM" }),
+        { includeFeedCoverage: true },
       );
 
       // N pages × 1 item — should stop at the cap, not loop forever.
       expect(mockAxiosGet).toHaveBeenCalledTimes(EXPECTED_MAX_PAGES);
       expect(result.synced).toBe(EXPECTED_MAX_PAGES);
+      expect(result.feedCoverage?.complete).toBe(false);
       // Truncation MUST surface in logs so it's diagnosable — silent
       // truncation is what produced the original "Sync but new vids missing"
       // bug. Don't let this regress.
@@ -862,6 +887,29 @@ describe("POST_FOR_ME provider", () => {
         expect.stringMatching(/feed truncated at MAX_PAGES/),
       );
       warnSpy.mockRestore();
+    });
+
+    it("does not claim complete coverage when has_more lacks a continuation cursor", async () => {
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [{ platform: "instagram", platform_post_id: "partial", posted_at: PFM_POSTED_AT, metrics: {}, media: [] }],
+          meta: { cursor: null, has_more: true },
+        },
+      });
+      mockPlatformPostUpsert.mockResolvedValue({});
+      const { postForMeProvider } = await import("../post-for-me");
+
+      const result = await postForMeProvider.syncPosts(
+        makeAccount({ platform: "INSTAGRAM" }),
+        { includeFeedCoverage: true },
+      );
+
+      expect(result.feedCoverage).toEqual({
+        complete: false,
+        observedAt: expect.any(String),
+        platformPostIds: ["partial"],
+        refreshedPlatformPostIds: ["partial"],
+      });
     });
 
     it("handles a single page with 50 items efficiently (batch upsert)", async () => {

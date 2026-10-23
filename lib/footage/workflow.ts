@@ -1,7 +1,8 @@
 /**
  * Creator footage workflow — pure state machine for hand-off and feedback.
  *
- *   FILMING  --HAND_OFF-->         EDITING  (requires uploaded video)
+ *   any column --HAND_OFF-->       EDITING  (requires footage, refused only
+ *                                            while a job is already out)
  *   FEEDBACK --APPROVE-->          FEEDBACK  (stamped footageApprovedAt)
  *   FEEDBACK --REQUEST_REVISION--> EDITING  (editor sub-state reset)
  *
@@ -16,10 +17,18 @@
  * Prisma write (app/api/posts/[id]/route.ts, lib/va/brand-decision.ts) stamps
  * them with NO diff of its own.
  *
- * ⛔ A deadline is NOT a publish gate. `lib/posts/editor-hold.ts` remains the
- * single authority on whether a post is held at an editor, and it reads none
- * of these columns.
+ * ⛔ `lib/posts/editor-hold.ts` remains the single authority on whether a post
+ * is held at an editor; these clocks ARE its named-job signal.
+ *
+ * HAND_OFF never reads the column (owner, 2026-10-13: Editing is "just a
+ * stage"). A creator may drag a card into Editing by hand and still send it.
  */
+import {
+  hasOpenPaidEditRequest,
+  hasUnacceptedEdit,
+  isOutAtEditor,
+  type EditorHoldRow,
+} from "@/lib/posts/editor-hold";
 import {
   handOffDeadlinePatch,
   revisionDeadlinePatch,
@@ -34,7 +43,12 @@ export const FOOTAGE_ACTIONS = [
 
 export type FootageAction = (typeof FOOTAGE_ACTIONS)[number];
 
-export interface FootageRowState {
+/**
+ * The job fields (clocks, open requests, delivered cut) come from
+ * {@link EditorHoldRow}. HAND_OFF refuses on them; a caller that omits them
+ * reads as "no job", so the HAND_OFF caller must pass them.
+ */
+export interface FootageRowState extends EditorHoldRow {
   creativePhase: string;
   editorState: string;
   hasVideo: boolean;
@@ -74,11 +88,35 @@ export function planFootageTransition(
   const { creativePhase, editorState, hasVideo, footageApprovedAt, editRevisionCount } = current;
 
   if (action === "HAND_OFF") {
-    if (creativePhase !== "FILMING" && creativePhase !== "NOT_STARTED") {
+    if (isOutAtEditor(current)) {
       return {
         ok: false,
         status: 409,
-        message: "Only a planned or filming video can be sent to your editor.",
+        message: "These clips are already with your editor.",
+      };
+    }
+    if (hasOpenPaidEditRequest(current)) {
+      return {
+        ok: false,
+        status: 409,
+        message: "These clips are already with Ripple editors.",
+      };
+    }
+    if (hasUnacceptedEdit(current)) {
+      return {
+        ok: false,
+        status: 409,
+        message: "Your editor sent a finished video back. Use it, keep your original, or ask for a revision first.",
+      };
+    }
+    // A finished round goes back through REQUEST_REVISION. A fresh send would
+    // reset editRevisionCount to 0 and the next revision would reuse round 1's
+    // PostRevisionEvent / PostEditDelivery keys (P2002 → "already sent").
+    if (editorState === "DONE") {
+      return {
+        ok: false,
+        status: 409,
+        message: "Your editor already finished this video. Ask them for changes instead.",
       };
     }
     if (!hasVideo) {

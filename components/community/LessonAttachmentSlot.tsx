@@ -135,7 +135,7 @@ export function LessonAttachmentSlot({
       {filled && (
         <button
           onClick={onRemove}
-          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-red-400/70 hover:text-red-400 focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-[color-mix(in_srgb,var(--color-danger)_70%,transparent)] hover:text-[var(--color-danger)] focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
           aria-label={`Remove ${noun}`}
         >
           <Trash2 className="h-3 w-3" />

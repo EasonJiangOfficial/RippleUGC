@@ -83,6 +83,9 @@ const META: Record<
   },
 };
 
+/** Section label — micro caps mono, the spec's label voice. */
+const SECTION_LABEL = "mb-3 font-mono text-micro uppercase text-themed-muted";
+
 export function MessagingIntegrationCard({
   platform,
   lens = "brand",
@@ -175,7 +178,7 @@ export function MessagingIntegrationCard({
             : `Daily digest sent to ${n} creator${n === 1 ? "" : "s"}`,
         );
       } else {
-        toast.error("Could not send digests — check the Discord connection");
+        toast.error("Could not send digests. Check the Discord connection");
       }
     } catch {
       toast.error("Could not send digests");
@@ -185,13 +188,17 @@ export function MessagingIntegrationCard({
   }, [toast]);
 
   return (
-    <div className="surface-card border border-themed rounded-2xl p-5">
+    // `surface-card` already supplies the fill, the hairline and radius 0 —
+    // the extra `border border-themed rounded-2xl` was re-declaring both.
+    <div className="surface-card p-5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <Icon className={`h-5 w-5 ${meta.accent}`} />
           <div>
-            <h3 className="text-sm font-semibold text-themed">{meta.label}</h3>
-            <p className="text-xs text-themed-dim">
+            <h3 className="text-body-sm font-semibold text-themed">
+              {meta.label}
+            </h3>
+            <p className="text-body-sm text-themed-dim">
               {PURPOSE_BY_LENS[lens](meta.label)}
             </p>
           </div>
@@ -200,6 +207,7 @@ export function MessagingIntegrationCard({
         {loading ? (
           <Spinner size="sm" />
         ) : connected ? (
+          // Status is typographic, never a filled pill (visual spec § Status).
           <span
             data-testid={`${slug}-connected`}
             className="inline-flex items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] px-2.5 py-1 text-xs font-medium"
@@ -224,10 +232,8 @@ export function MessagingIntegrationCard({
       )}
 
       {!loading && connected && (
-        <div className="mt-5 pt-5 border-t border-themed">
-          <p className="text-xs uppercase tracking-wider text-themed-dim mb-3">
-            Channel mapping
-          </p>
+        <div className="mt-5 border-t border-themed pt-5">
+          <p className={SECTION_LABEL}>Channel mapping</p>
           <ChannelMappingTable
             platform={platform}
             creators={creators}
@@ -240,10 +246,8 @@ export function MessagingIntegrationCard({
       )}
 
       {!loading && connected && (
-        <div className="mt-5 pt-5 border-t border-themed">
-          <p className="text-xs uppercase tracking-wider text-themed-dim mb-3">
-            Shared feedback channel
-          </p>
+        <div className="mt-5 border-t border-themed pt-5">
+          <p className={SECTION_LABEL}>Shared feedback channel</p>
           <SharedFeedbackChannelPicker
             platform={platform}
             channels={channels}
@@ -256,12 +260,10 @@ export function MessagingIntegrationCard({
       )}
 
       {!loading && connected && platform === "DISCORD" && (
-        <div className="mt-5 pt-5 border-t border-themed">
-          <p className="text-xs uppercase tracking-wider text-themed-dim mb-3">
-            Daily digest
-          </p>
+        <div className="mt-5 border-t border-themed pt-5">
+          <p className={SECTION_LABEL}>Daily digest</p>
           <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-themed-dim">
+            <p className="text-body-sm text-themed-dim">
               Creates today&apos;s planner rows, builds each creator&apos;s digest
               (roadmap, wins, videos by brand), and sends it now.
             </p>

@@ -87,6 +87,7 @@ import { useToast } from "@/lib/toast-context";
 import { InlineVideoPlayer } from "@/components/inspiration/InlineVideoPlayer";
 import { VideoInsightsPanel } from "@/components/inspiration/VideoInsightsPanel";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
+import { TranscriptStatusLine } from "@/components/posts/TranscriptStatusLine";
 import { VideoTranscriptSection } from "@/components/inspiration/VideoTranscriptSection";
 import { type ReferenceVideoSnapshot } from "@/lib/planner/reference-video";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
@@ -213,6 +214,7 @@ function AddToPlannerBody({
     transcriptError,
     transcriptStatus,
     budgetExhausted,
+    pollExpired,
     requestTranscript,
   } = useReferenceTranscript({
     referenceType: refType,
@@ -554,15 +556,14 @@ function AddToPlannerBody({
               )
             }
           >
-            {transcriptStatus && (
-              <span
-                className="block text-[10px] text-themed-dim"
-                role="status"
-                aria-live="polite"
-              >
-                {transcriptStatus}
-              </span>
-            )}
+            <TranscriptStatusLine
+              status={transcriptStatus}
+              onResume={
+                pollExpired && !budgetExhausted
+                  ? () => void requestTranscript()
+                  : null
+              }
+            />
             {transcriptError && (
               <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] p-3 text-xs text-[var(--color-danger)]">
                 {transcriptError}

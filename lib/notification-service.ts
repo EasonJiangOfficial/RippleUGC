@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail } from "@/lib/email/outbox";
 import { appUrl } from "@/lib/email/app-url";
@@ -89,17 +90,37 @@ export async function createInAppNotification(
 ): Promise<InAppNotificationResult> {
   const { userId, type, title, body, linkUrl, dedupeKey } = params;
   try {
+    // Long-running sweeps revisit the same key every tick. Prisma logs a
+    // P2002 before our catch can classify it, so avoid the expected collision.
+    // The unique constraint below still resolves concurrent first writers.
+    if (dedupeKey) {
+      const existing = await prisma.notification.findUnique({
+        where: { dedupeKey },
+        select: { id: true },
+      });
+      if (existing) return { ok: true, deduped: true };
+    }
     const created = await prisma.notification.create({
       data: { userId, type, title, body, linkUrl, dedupeKey },
       select: { id: true },
     });
     return { ok: true, notificationId: created.id };
   } catch (err) {
+    const uniqueTarget =
+      typeof err === "object" && err !== null
+        ? (err as { meta?: { target?: unknown } }).meta?.target
+        : undefined;
     if (
       dedupeKey &&
       typeof err === "object" &&
       err !== null &&
-      (err as { code?: string }).code === "P2002"
+      (err as { code?: string }).code === "P2002" &&
+      // Prisma versions and test doubles may omit target. A known different
+      // unique constraint is a real DB failure, even with a supplied key.
+      (uniqueTarget == null ||
+        (Array.isArray(uniqueTarget)
+          ? uniqueTarget.includes("dedupeKey")
+          : String(uniqueTarget).includes("dedupeKey")))
     ) {
       return { ok: true, deduped: true };
     }
@@ -211,7 +232,7 @@ export async function notifyPayoutSent(
   const brand = params.brandName ?? "the brand";
   const title = "Payout on the way";
   const body = `Your payout of ${formatAmount(params.amount, params.currency ?? "USD")} from ${brand} is on the way!`;
-  const linkUrl = params.linkUrl ?? "/creator/earnings";
+  const linkUrl = params.linkUrl ?? "/finances";
   const inbox = await createInAppNotification({
     userId: params.userId, type: "PAYOUT_SENT", title, body, linkUrl,
   });
@@ -238,7 +259,7 @@ export async function notifyPayoutConfirmed(
   const brand = params.brandName ?? "the brand";
   const title = "Payout delivered";
   const body = `Your payout of ${formatAmount(params.amount, params.currency ?? "USD")} from ${brand} has been delivered.`;
-  const linkUrl = params.linkUrl ?? "/creator/earnings";
+  const linkUrl = params.linkUrl ?? "/finances";
   const inbox = await createInAppNotification({
     userId: params.userId, type: "PAYOUT_CONFIRMED", title, body, linkUrl,
   });
@@ -246,6 +267,45 @@ export async function notifyPayoutConfirmed(
   const email = await maybeEnqueueNotificationEmail({
     userId: params.userId, notificationId: inbox.notificationId,
     type: "PAYOUT_CONFIRMED", title, body, linkUrl,
+  });
+  return {
+    ok: true,
+    notificationId: inbox.notificationId,
+    ...(email.emailError ? { emailError: email.emailError } : {}),
+  };
+}
+
+
+export async function notifyPayoutInfoReminder(params: {
+  userId: string;
+  brandName?: string;
+  amount: number;
+  currency?: string;
+  linkUrl?: string;
+  dedupeKey: string;
+}): Promise<NotificationResult> {
+  const brand = params.brandName ?? "a brand";
+  const title = "Add your payout details";
+  const body =
+    `${brand} is ready to pay you ${formatAmount(params.amount, params.currency ?? "USD")}. ` +
+    "Add your PayPal or Wise details so they can send it.";
+  const linkUrl = params.linkUrl ?? "/settings";
+  const inbox = await createInAppNotification({
+    userId: params.userId,
+    type: "PAYOUT_INFO_REMINDER",
+    title,
+    body,
+    linkUrl,
+    dedupeKey: params.dedupeKey,
+  });
+  if (!inbox.ok || inbox.deduped || !inbox.notificationId) return inbox;
+  const email = await maybeEnqueueNotificationEmail({
+    userId: params.userId,
+    notificationId: inbox.notificationId,
+    type: "PAYOUT_INFO_REMINDER",
+    title,
+    body,
+    linkUrl,
   });
   return {
     ok: true,
@@ -325,23 +385,31 @@ export async function notifyPostFailed(
 }
 
 /**
- * The TikTok active-creator cap auto-retry exhausted its budget (~5 days of
- * ~24h-spaced replays) and the target is left FAILED. The creator was already
- * told the post failed at initial publish; this is the "we kept trying and
- * TikTok is still over its limit" follow-up so they know it won't self-heal.
- * In-app inbox only (skipEmail) — the message is informational, not urgent.
+ * The TikTok active-creator cap auto-retry exhausted its bounded budget
+ * (~12.5h of escalating replays, see lib/posts/cap-retry.ts) and the target is
+ * left FAILED. The cap limits how many DISTINCT creators may post through
+ * Ripple's TikTok app in a 24h window — it is shared, it is not the creator's
+ * account, and it is lifted by RIPPLE requesting a quota increase, not by the
+ * creator waiting or clicking Retry. The copy therefore never tells them to
+ * "try again later". In-app inbox only — informational, not urgent.
+ *
+ * Deduped per target so the sweep's give-up branch and retryPublishTarget's
+ * exhausted branch (now that the manual Retry button is reachable on a capped
+ * target) can both call this without stacking inbox entries.
  */
 export async function notifyCapRetryGaveUp(
-  params: PostNotifyParams,
+  params: PostNotifyParams & { targetId?: string },
 ): Promise<NotificationResult> {
   return createInAppNotification({
     userId: params.userId,
     type: "POST_FAILED",
     title: "TikTok post couldn't be published",
     body:
-      "We retried your TikTok post automatically for ~5 days, but TikTok's " +
-      "publishing app is still over its daily limit. Open the post to try again later.",
+      "Ripple retried your TikTok post automatically, but TikTok's cap on how many " +
+      "creators can post through Ripple's TikTok app stayed full. Nothing is wrong " +
+      "with your account or your video. Ripple has to raise that cap with TikTok.",
     linkUrl: `/posts/${params.postId}`,
+    dedupeKey: `publish-cap-gaveup:${params.targetId ?? params.postId}`,
   });
 }
 
@@ -404,8 +472,8 @@ export async function notifyRoadmapStepReminder(params: {
   const type = overdue ? "ROADMAP_STEP_OVERDUE" : "ROADMAP_STEP_DUE";
   const title = overdue ? "Roadmap step overdue" : "Roadmap step due today";
   const body = overdue
-    ? `"${stepTitle}" is past due — open your roadmap to complete it.`
-    : `"${stepTitle}" is due today — open your roadmap to complete it.`;
+    ? `"${stepTitle}" is past due. Open your roadmap to complete it.`
+    : `"${stepTitle}" is due today. Open your roadmap to complete it.`;
   const linkUrl = "/community/roadmap";
   const inbox = await createInAppNotification({
     userId, type, title, body, linkUrl,
@@ -430,8 +498,8 @@ export async function notifyTodoReminder(params: {
   const type = overdue ? "TODO_OVERDUE" : "TODO_DUE";
   const notifTitle = overdue ? "To-do overdue" : "To-do due today";
   const body = overdue
-    ? `Your to-do "${title}" is past due — open your dashboard to complete it.`
-    : `Your to-do "${title}" is due today — open your dashboard to complete it.`;
+    ? `Your to-do "${title}" is past due. Open your dashboard to complete it.`
+    : `Your to-do "${title}" is due today. Open your dashboard to complete it.`;
   const linkUrl = "/community/dashboard";
   const inbox = await createInAppNotification({
     userId, type, title: notifTitle, body, linkUrl,
@@ -448,15 +516,65 @@ export async function notifyTodoReminder(params: {
 
 export async function notifyWeeklyGoalReminder(params: {
   userId: string; goalId: string; dueDay: number; title: string; overdue: boolean;
+  /**
+   * The goal's ASSIGNING community/brand id — scopes the Discord auto-ping,
+   * exactly as `notifyTodoReminder` above does.
+   *
+   * ⛳ WITHOUT IT THE TOGGLE COULD NEVER FIRE. `autoPingCreatorAlert` returns 0
+   * on its very first line when `orgId` is missing ("FAIL SAFE: without a
+   * source org we don't know which org's Discord this alert belongs to"), so a
+   * community leader who switched "ping weekly goals" on watched every sibling
+   * alert type work and this one silently do nothing. `WeeklyGoal.brandId`
+   * already exists and the sweep already filters on it — it just was not
+   * threaded through. Undefined for a creator's OWN personal goal (brandId
+   * null), which belongs to no org and correctly pings nowhere.
+   */
+  orgId?: string;
 }): Promise<NotificationResult> {
-  const { userId, goalId, dueDay, title, overdue } = params;
+  const { userId, goalId, dueDay, title, overdue, orgId } = params;
   const type = overdue ? "WEEKLY_GOAL_OVERDUE" : "WEEKLY_GOAL_DUE";
   const notifTitle = overdue ? "Weekly goal overdue" : "Weekly goal due today";
-  const body = overdue ? `Your weekly goal "${title}" is past due — open your dashboard to complete it.` : `Your weekly goal "${title}" is due today — open your dashboard to complete it.`;
+  const body = overdue ? `Your weekly goal "${title}" is past due. Open your dashboard to complete it.` : `Your weekly goal "${title}" is due today. Open your dashboard to complete it.`;
   const linkUrl = "/dashboard";
   const inbox = await createInAppNotification({ userId, type, title: notifTitle, body, linkUrl, dedupeKey: `weeklygoal-${overdue ? "overdue" : "due"}:${goalId}:${dueDay}` });
-  if (inbox.ok && !inbox.deduped) await maybePingCreatorAlert({ userId, type, title: notifTitle, body, linkUrl });
+  if (inbox.ok && !inbox.deduped) await maybePingCreatorAlert({ userId, type, orgId, title: notifTitle, body, linkUrl });
   return inbox;
+}
+
+/**
+ * A finished, ready post that missed its slot by more than
+ * `MAX_OVERDUE_MS` (7 days) and will therefore NEVER auto-publish.
+ *
+ * ⛳ THE OTHER HALF OF `SCHEDULED_POSTS_STRANDED`. `recoverOverdueScheduledPosts`
+ * deliberately refuses to publish content that stale — "each needs a human
+ * decision (publish late or cancel)" — and it asked that decision of an
+ * OPERATOR, through a SystemAlert, while the person whose video it is was told
+ * nothing on any surface: the post detail still read SCHEDULED with a date
+ * eight days in the past, and the planner still filed it under "UP NEXT".
+ *
+ * Dedupe is per POST, not per day: the row is ancient forever once it crosses
+ * the floor, so a per-day key would mail the creator every morning until they
+ * acted. `createNotification`'s permanent P2002 dedupe makes this exactly one
+ * message per stranded post, however many sweep ticks see it.
+ *
+ * The way forward is real and already on the page — "Change Time" re-slots it
+ * and the sweep picks it up again — so the copy names it.
+ */
+export async function notifyCreatorPostStranded(params: {
+  userId: string;
+  scheduledPostId: string;
+}): Promise<NotificationResult> {
+  const { userId, scheduledPostId } = params;
+  return createNotification({
+    userId,
+    type: "POST_NEEDS_RESCHEDULE",
+    title: "A scheduled post missed its time",
+    body:
+      "This post's video is ready, but its scheduled time passed more than a week ago, so Ripple did not " +
+      "publish it late on its own. Open the post and pick a new time to publish it, or cancel it.",
+    linkUrl: `/posts/${scheduledPostId}`,
+    dedupeKey: `post-stranded:${scheduledPostId}`,
+  });
 }
 
 // ─── Campaign-change alerts (a brand/admin edited a campaign the creator is in) ─
@@ -560,6 +678,12 @@ export async function notifyEditorsVideoHandedOff(params: {
    * true here too, so an unassigned id notifies no one.
    */
   editorUserId?: string | null;
+  /**
+   * Creator's hand-off note. Appended to the body ONLY on a named hand-off
+   * (`editorUserId` set): the legacy fan-out reaches editors it was not
+   * written for. Absent keeps the body and dedupe key byte-identical.
+   */
+  note?: string | null;
 }): Promise<void> {
   const assignments = await prisma.editorAssignment.findMany({
     where: {
@@ -577,9 +701,15 @@ export async function notifyEditorsVideoHandedOff(params: {
   const creatorName = creator?.name?.trim() || "A creator";
   const label = normalizeVideoLabel(params.videoLabel);
   const title = "Video ready for editing";
-  const body = `${creatorName} handed off "${label}" for editing.`;
+  const note = params.editorUserId ? params.note?.trim() : undefined;
+  const body = note
+    ? `${creatorName} handed off "${label}" for editing. Notes: ${note}`
+    : `${creatorName} handed off "${label}" for editing.`;
   const linkUrl = "/editor";
   const type = "EDITOR_VIDEO_HANDOFF";
+  const noteKey = note
+    ? `:n:${createHash("sha256").update(note).digest("hex").slice(0, 12)}`
+    : "";
 
   for (const { editorUserId } of assignments) {
     await createNotification({
@@ -588,7 +718,8 @@ export async function notifyEditorsVideoHandedOff(params: {
       title,
       body,
       linkUrl,
-      dedupeKey: `editor-handoff:${params.postId}:${editorUserId}`,
+      // A re-send with a NEW note must notify again; the same note dedupes.
+      dedupeKey: `editor-handoff:${params.postId}:${editorUserId}${noteKey}`,
     });
   }
 }
@@ -691,7 +822,7 @@ export async function notifyEditorThroughputStrong(params: {
   videosEdited7d: number;
 }): Promise<void> {
   const title = "Strong editing week";
-  const body = `You finished ${params.videosEdited7d} video${params.videosEdited7d === 1 ? "" : "s"} in the last 7 days — great momentum.`;
+  const body = `You finished ${params.videosEdited7d} video${params.videosEdited7d === 1 ? "" : "s"} in the last 7 days, great momentum.`;
   await createNotification({
     userId: params.editorUserId,
     type: "EDITOR_THROUGHPUT_STRONG",
@@ -719,37 +850,17 @@ export async function notifyEditorQueueReminder(params: {
 }
 
 
-export async function notifyVaThroughputStrong(params: {
-  vaUserId: string;
-  warmupCompleted7d: number;
-}): Promise<void> {
-  const title = "Strong warmup week";
-  const body = `You completed ${params.warmupCompleted7d} warmup${params.warmupCompleted7d === 1 ? "" : "s"} in the last 7 days — great momentum.`;
-  await createNotification({
-    userId: params.vaUserId,
-    type: "VA_WARMUP_STRONG",
-    title,
-    body,
-    linkUrl: "/va",
-    dedupeKey: `va-throughput-strong:${params.vaUserId}:${new Date().toISOString().slice(0, 10)}`,
-  });
-}
-
-export async function notifyVaQueueReminder(params: {
-  vaUserId: string;
-  warmupTodayPending: number;
-}): Promise<void> {
-  const title = "Warmup tasks waiting";
-  const body = `${params.warmupTodayPending} warmup task${params.warmupTodayPending === 1 ? "" : "s"} still open today.`;
-  await createNotification({
-    userId: params.vaUserId,
-    type: "VA_WARMUP_BACKLOG",
-    title,
-    body,
-    linkUrl: "/va",
-    dedupeKey: `va-queue-reminder:${params.vaUserId}:${new Date().toISOString().slice(0, 10)}`,
-  });
-}
+/*
+ * TOMBSTONE (2026-08-08): `notifyVaThroughputStrong` ("Strong warmup week — you
+ * completed N warmups in the last 7 days") and `notifyVaQueueReminder`
+ * ("Warmup tasks waiting — N warmup tasks still open today") lived here. Both
+ * were fired by the deleted `va-trend-alerts` cron off `WarmupTask` counts, and
+ * wrote Notification rows of type `VA_WARMUP_STRONG` / `VA_WARMUP_BACKLOG`.
+ * Gone with the in-app warmup product — see lib/posts/warmup-gate.ts.
+ *
+ * Historical Notification rows may still carry those `type` values; nothing
+ * reads the type as a closed union, so they render as ordinary inbox rows.
+ */
 
 export async function notifyVaVideoScheduled(params: {
   creatorUserId: string;
@@ -769,7 +880,7 @@ export async function notifyVaVideoScheduled(params: {
   const creatorName = creator?.name?.trim() || "A creator";
   const label = normalizeVideoLabel(params.videoLabel);
   const title = "Video scheduled";
-  const body = `${creatorName} scheduled "${label}" — review warmup and posting prep.`;
+  const body = `${creatorName} scheduled "${label}". Review warmup and posting prep.`;
   const linkUrl = "/va";
   const type = "VA_VIDEO_SCHEDULED";
 

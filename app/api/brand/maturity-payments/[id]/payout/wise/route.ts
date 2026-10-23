@@ -239,7 +239,7 @@ async function dispatchEscrowBackedWise(p: {
     return NextResponse.json(
       {
         error:
-          "Payouts are temporarily paused by Ripple. No money was sent and nothing about this payment changed — it will be paid once payouts resume.",
+          "Payouts are temporarily paused by Ripple. No money was sent and nothing about this payment changed. It will be paid once payouts resume.",
         reason: "ESCROW_KILL_SWITCH",
       },
       { status: 503 },
@@ -269,7 +269,7 @@ async function dispatchEscrowBackedWise(p: {
     return NextResponse.json(
       {
         error:
-          "This payout is temporarily on hold — Ripple's Wise treasury balance could not cover it right now. No money was sent. Try again shortly.",
+          "This payout is temporarily on hold: Ripple's Wise treasury balance could not cover it right now. No money was sent. Try again shortly.",
         reason: decision.reason,
       },
       { status: 409 },
@@ -391,7 +391,7 @@ async function dispatchEscrowBackedWise(p: {
     return NextResponse.json(
       {
         error:
-          "This payout could not be sent — the escrow funds reserved for it were already " +
+          "This payout could not be sent: the escrow funds reserved for it were already " +
           "drawn down by a later settlement wave, so this settlement's escrow reservation " +
           "no longer covers it. No money was sent. Top the brand's escrow balance up so a " +
           "later settlement wave can re-cover this amount.",
@@ -455,7 +455,7 @@ async function dispatchEscrowBackedWise(p: {
       type: "PAYOUT_SENT",
       title: "Your payout is on the way!",
       body: `$${p.amountUsd.toFixed(2)} USD has been sent to your Wise account.`,
-      linkUrl: `/creator/payments`,
+      linkUrl: "/finances",
     });
     return NextResponse.json({
       ok: true,
@@ -575,7 +575,7 @@ async function dispatchNonEscrowWise(p: {
         error:
           reservation.reason === "unknown_balance"
             ? "We couldn't confirm your Wise balance, so no payout was sent. Check your Wise connection and try again."
-            : `Your available Wise balance is short of the $${requiredUsd} needed for this payout. No money was sent — top up your Wise balance and try again.`,
+            : `Your available Wise balance is short of the $${requiredUsd} needed for this payout. No money was sent. Top up your Wise balance and try again.`,
         reason: reservation.reason,
       },
       { status: 409 },
@@ -738,7 +738,7 @@ async function dispatchNonEscrowWise(p: {
     type: "PAYOUT_SENT",
     title: "Your payout is on the way!",
     body: `$${p.amountUsd.toFixed(2)} USD has been sent to your Wise account.`,
-    linkUrl: `/creator/payments`,
+    linkUrl: "/finances",
   });
   return NextResponse.json({
     ok: true,

@@ -5,7 +5,10 @@
  *
  * New Ripple creators are NO LONGER forced here: AppLayout auto-completes
  * `onboardingCompleted` and lands them on Auto Poster (`/posts/create`),
- * where the Ripple setup roadmap covers campaign / drive / accounts.
+ * where the Ripple setup roadmap covers campaign / accounts / planner /
+ * publish. ("drive" was a step in that roadmap until 2026-08-08; the owner
+ * dropped the Google Drive requirement — see the tombstone in
+ * lib/creator/onboarding-roadmap-shared.ts. Drive itself still works.)
  * This page remains for Settings "Replay Setup Guide" (re-arms the flag
  * then routes here). Brands are bounced to `/onboarding/brand`.
  *
@@ -16,8 +19,10 @@
  *   3. Daily video limit                       → PATCH /api/campaigns/[id]
  *   4. Pay structure (base + view bonuses)     → PATCH /api/campaigns/[id]
  *   5. Connect Instagram/TikTok (skippable)    → existing PFM OAuth flow
- *   6. Tour of the essentials (campaign page, planner, Google Drive link,
- *      finances) ending in "Go to your campaign".
+ *   6. Tour of the essentials (campaign page, Auto Poster, OPTIONAL Google
+ *      Drive link, finances) ending in "Go to your campaign". Step 6 has
+ *      never blocked on Drive and, since 2026-08-08, no longer implies it is
+ *      required — see components/onboarding/StepTour.tsx.
  *
  * Resumable with NO new columns: an existing campaign skips step 1 and
  * pre-fills every field; a localStorage marker restores the exact step after
@@ -160,7 +165,7 @@ export default function OnboardingPage() {
         setCampaign((prev) => updated ?? prev);
         return null;
       } catch {
-        return "Failed to save — check your connection and try again";
+        return "Failed to save. Check your connection and try again";
       }
     },
     [campaign],
@@ -201,7 +206,7 @@ export default function OnboardingPage() {
 
   if (!ready) {
     return (
-      <div className="relative min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
+      <div className="relative min-h-screen flex items-center justify-center bg-[var(--background)]">
         <RippleLoader variant="drop" label="Setting things up…" className="absolute" />
       </div>
     );

@@ -1,0 +1,216 @@
+{
+  "_note": "Measured read-only from Swello 2026-10-19: GET /v1/creators account rows (creators 42 and 58) and the GET /v1/posts?platform=snapchat page data.",
+  "creatorAccounts": [
+    {
+      "id": 747,
+      "username": "kenthustles",
+      "platform": "snapchat",
+      "status": "Active",
+      "schedulable": true,
+      "unschedulable_reason": null,
+      "facebook_linked": false,
+      "external_ref": null
+    },
+    {
+      "id": 749,
+      "username": "kentinvests",
+      "platform": "instagram",
+      "status": "Active",
+      "schedulable": true,
+      "unschedulable_reason": null,
+      "facebook_linked": true,
+      "trial_reel_eligible": true,
+      "external_ref": null
+    },
+    {
+      "id": 831,
+      "username": "_krishdoesstuff_",
+      "platform": "instagram",
+      "status": "Active",
+      "schedulable": true,
+      "unschedulable_reason": null,
+      "facebook_linked": true,
+      "trial_reel_eligible": true,
+      "external_ref": null
+    },
+    {
+      "id": 833,
+      "username": "krish.university42",
+      "platform": "instagram",
+      "status": "Active",
+      "schedulable": true,
+      "unschedulable_reason": null,
+      "facebook_linked": true,
+      "trial_reel_eligible": true,
+      "external_ref": null
+    },
+    {
+      "id": 682,
+      "username": "krishdoesai",
+      "platform": "instagram",
+      "status": "Active",
+      "schedulable": true,
+      "unschedulable_reason": null,
+      "facebook_linked": true,
+      "trial_reel_eligible": false,
+      "external_ref": null
+    },
+    {
+      "id": 590,
+      "username": "krishdoesai",
+      "platform": "tiktok",
+      "status": "Active",
+      "schedulable": true,
+      "unschedulable_reason": null,
+      "facebook_linked": false,
+      "external_ref": null
+    }
+  ],
+  "snapchatPostsPage": {
+    "object": "list",
+    "posts": [
+      {
+        "object": "post",
+        "id": "snapchat_61",
+        "platform": "snapchat",
+        "account": "kenthustles",
+        "account_id": 747,
+        "account_external_ref": null,
+        "content_id": 19687,
+        "url": null,
+        "caption": "this method is still unpatched.. try it out!! 🤑💰🥵 #sidehustle #onlinemoney #ai #sidehustleai",
+        "posted_at": "2026-10-17",
+        "posted_at_source": "scheduled",
+        "status": "queued",
+        "failure_reason": null,
+        "late": true,
+        "scheduled_for": "2026-10-17T16:12:00Z",
+        "updated_at": "2026-10-16T01:51:58.504234Z",
+        "stats": {
+          "views": null,
+          "likes": null,
+          "comments": null
+        }
+      },
+      {
+        "object": "post",
+        "id": "snapchat_62",
+        "platform": "snapchat",
+        "account": "kenthustles",
+        "account_id": 747,
+        "account_external_ref": null,
+        "content_id": 19688,
+        "url": null,
+        "caption": "Instructions that anyone can follow! #sidehustle #onlinemoney #ai #sidehustleai",
+        "posted_at": "2026-10-17",
+        "posted_at_source": "scheduled",
+        "status": "queued",
+        "failure_reason": null,
+        "late": true,
+        "scheduled_for": "2026-10-17T21:25:00Z",
+        "updated_at": "2026-10-16T01:51:50.023557Z",
+        "stats": {
+          "views": null,
+          "likes": null,
+          "comments": null
+        }
+      },
+      {
+        "object": "post",
+        "id": "snapchat_63",
+        "platform": "snapchat",
+        "account": "kenthustles",
+        "account_id": 747,
+        "account_external_ref": null,
+        "content_id": 19689,
+        "url": null,
+        "caption": "20 minutes a day and consistency is all you need 🙌 #sidehustle #onlinemoney #ai #sidehustleai",
+        "posted_at": "2026-10-17",
+        "posted_at_source": "scheduled",
+        "status": "queued",
+        "failure_reason": null,
+        "late": true,
+        "scheduled_for": "2026-10-18T03:30:00Z",
+        "updated_at": "2026-10-16T01:51:34.990217Z",
+        "stats": {
+          "views": null,
+          "likes": null,
+          "comments": null
+        }
+      },
+      {
+        "object": "post",
+        "id": "snapchat_58",
+        "platform": "snapchat",
+        "account": "kenthustles",
+        "account_id": 747,
+        "account_external_ref": null,
+        "content_id": 19684,
+        "url": null,
+        "caption": "if you wanna know how I did it… comment KREA #sidehustle #onlinemoney #ai #sidehustleai",
+        "posted_at": "2026-10-16",
+        "posted_at_source": "scheduled",
+        "status": "queued",
+        "failure_reason": null,
+        "late": true,
+        "scheduled_for": "2026-10-16T04:08:00Z",
+        "updated_at": "2026-10-16T01:52:52.329797Z",
+        "stats": {
+          "views": null,
+          "likes": null,
+          "comments": null
+        }
+      },
+      {
+        "object": "post",
+        "id": "snapchat_59",
+        "platform": "snapchat",
+        "account": "kenthustles",
+        "account_id": 747,
+        "account_external_ref": null,
+        "content_id": 19685,
+        "url": null,
+        "caption": "no way this side hustle is actually unpatched #sidehustle #onlinemoney #ai #sidehustleai",
+        "posted_at": "2026-10-16",
+        "posted_at_source": "scheduled",
+        "status": "queued",
+        "failure_reason": null,
+        "late": true,
+        "scheduled_for": "2026-10-16T20:24:00Z",
+        "updated_at": "2026-10-16T01:52:34.326619Z",
+        "stats": {
+          "views": null,
+          "likes": null,
+          "comments": null
+        }
+      },
+      {
+        "object": "post",
+        "id": "snapchat_60",
+        "platform": "snapchat",
+        "account": "kenthustles",
+        "account_id": 747,
+        "account_external_ref": null,
+        "content_id": 19686,
+        "url": null,
+        "caption": "Let me save you some time and make you some money. this professor is crazy #sidehustle #onlinemoney #ai #sidehustleai",
+        "posted_at": "2026-10-16",
+        "posted_at_source": "scheduled",
+        "status": "queued",
+        "failure_reason": null,
+        "late": true,
+        "scheduled_for": "2026-10-17T02:42:00Z",
+        "updated_at": "2026-10-16T01:52:12.759471Z",
+        "stats": {
+          "views": null,
+          "likes": null,
+          "comments": null
+        }
+      }
+    ],
+    "total": 6,
+    "has_more": false,
+    "next_cursor": null,
+    "metrics_as_of": "2026-10-19T06:45:03.572Z"
+  }
+}

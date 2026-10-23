@@ -18,7 +18,7 @@ import {
   STUDENT_VIEW_COOKIE,
   verifyStudentViewToken,
 } from "@/lib/community/student-view-cookie";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler() {
   const { userId, error } = await requireSession();
@@ -56,7 +56,7 @@ async function postHandler() {
   return res;
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "community/student-view/exit POST",
   postHandler,
 );

@@ -20,7 +20,7 @@ import {
 } from "@/lib/inspiration/thumbnail-proxy";
 import { timeAgo } from "@/lib/relative-time";
 import { SectionHeader } from "./SectionHeader";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { ErrorRetry } from "./ErrorRetry";
 import { CopyLinkButton } from "./CopyLinkButton";
@@ -30,8 +30,17 @@ import { formatCompact } from "./format";
 // TrendingNowSection ⇄ AddToPlannerSlideout import cycle (TDZ crash).
 import { trendingThumbType, type TrendingItem } from "./trending-item";
 import { formatHandle } from "@/lib/platform-display";
+import { INSPIRATION_VIDEO_PARAM } from "@/lib/inspiration/deep-link";
 
-const PAGE_SIZE = 10;
+/**
+ * Owner, 2026-08-28: *"make the load limit for this section on the inspo page
+ * 8 vids"*. This constant is the ONLY thing that decides how many tiles the
+ * section shows at a time — `/api/inspiration/trending` returns the whole
+ * velocity-ranked feed (capped server-side, default 24) and paging is done
+ * here, so the number is not enforced twice. It also matches the skeleton
+ * grid's `count={8}`, so the loading state is now the same size as the feed.
+ */
+const PAGE_SIZE = 8;
 
 
 type RecencyRange = "daily" | "weekly" | "all";
@@ -50,6 +59,8 @@ const RECENCY_DAYS: Record<RecencyRange, number | null> = {
 interface TrendingNowSectionProps {
   /** Currently-selected niche id, or null for "All" — owned by the page. */
   selectedNiche: string | null;
+  /** `?video=<id>` from the URL: open the slide-out on this video on load. */
+  deepLinkVideoId?: string | null;
   /** Human-readable name of the selected niche, for empty-state copy. */
   selectedNicheName: string | null;
 }
@@ -65,6 +76,7 @@ interface TrendingNowSectionProps {
 export function TrendingNowSection({
   selectedNiche,
   selectedNicheName,
+  deepLinkVideoId = null,
 }: TrendingNowSectionProps) {
   const [items, setItems] = useState<TrendingItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -125,6 +137,33 @@ export function TrendingNowSection({
     setPage(1);
   }, [fetchFeed, selectedNiche, recencyRange]);
 
+  // Deep link (`/inspiration?video=<id>`, lib/inspiration/deep-link.ts — the
+  // Discord trending drop posts it): open the slide-out on that video. Fetched
+  // by id, so it opens even when the video is not on the grid's first page.
+  // An unknown or removed id drops the param and leaves the plain library.
+  useEffect(() => {
+    if (!deepLinkVideoId) return;
+    let cancelled = false;
+    fetch(`/api/inspiration/trending/${encodeURIComponent(deepLinkVideoId)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        if (data?.item) setActiveItem(data.item as TrendingItem);
+        else clearDeepLinkParam();
+      })
+      .catch(() => {
+        if (!cancelled) clearDeepLinkParam();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [deepLinkVideoId]);
+
+  const closeSlideout = useCallback(() => {
+    setActiveItem(null);
+    clearDeepLinkParam();
+  }, []);
+
   return (
     <section
       ref={sectionRef}
@@ -132,8 +171,11 @@ export function TrendingNowSection({
       aria-labelledby="trending-now-heading"
     >
       {/* Owner, 2026-08 ("remove live feed and video counter"): no eyebrow and
-          no "N videos" pill. The description line stays — he asked about the
-          mini text above the title, not the supporting copy under it. */}
+          no "N videos" pill.
+          ⛔ AND NO `description` since 2026-08-31 — the owner screenshotted this
+          block captioned *"remove this subtext"*. The heading carries it. The
+          grid / skeleton / <EmptyState> below always fills the block, so the
+          heading is never left over blank space. Do not put one back. */}
       <SectionHeader
         icon={Flame}
         accent="orange"
@@ -142,7 +184,6 @@ export function TrendingNowSection({
             Trending <em>now</em>
           </>
         }
-        description="The fastest-moving videos from popular creators, ranked by views per hour and weighted for recency."
       />
 
       <div
@@ -183,7 +224,6 @@ export function TrendingNowSection({
       ) : items.length === 0 ? (
         <EmptyState
           icon={Flame}
-          pulsing
           title={
             selectedNicheName
               ? `No popular-creator trends in ${selectedNicheName} yet`
@@ -236,7 +276,7 @@ export function TrendingNowSection({
           purely logical. */}
       <AddToPlannerSlideout
         item={activeItem}
-        onClose={() => setActiveItem(null)}
+        onClose={closeSlideout}
       />
     </section>
   );
@@ -380,4 +420,16 @@ function TrendingVideoCard({
       </div>
     </GlassCard>
   );
+}
+
+/**
+ * Drop `?video=` from the address bar with replaceState: closing the deep-linked
+ * slide-out must not leave a URL that reopens it on reload, and must not add a
+ * history entry (Back still leaves the page, as it would have before).
+ */
+function clearDeepLinkParam() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has(INSPIRATION_VIDEO_PARAM)) return;
+  url.searchParams.delete(INSPIRATION_VIDEO_PARAM);
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
 }

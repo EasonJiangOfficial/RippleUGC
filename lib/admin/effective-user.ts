@@ -42,6 +42,18 @@ interface SessionUserShape {
   name?: string | null;
   email?: string | null;
   image?: string | null;
+  /**
+   * ⛳ DECLARED HERE SO THE SWAP CANNOT SILENTLY MISS THEM AGAIN.
+   *
+   * `lib/auth.ts` puts both of these on `session.user`, but neither was in this
+   * interface — so the spread below carried the REAL ADMIN's grant array and
+   * dual-account flag straight into the acted-as identity, under `adminRole:
+   * "USER"`, and TypeScript could not see the omission. No server route reads
+   * either field off a swapped session today, which is the only reason this was
+   * not already a live privilege leak; the next one to do so would inherit it.
+   */
+  adminCapabilities?: unknown[];
+  isCreatorEnabled?: boolean;
 }
 
 export interface EffectiveSessionResult {
@@ -101,6 +113,7 @@ export async function resolveEffectiveSession(
       adminRole: true,
       onboardingCompleted: true,
       isCoachingAccount: true,
+      isCreatorEnabled: true,
     },
   });
   // Target deleted mid-session, or (belt-and-braces) promoted to admin since
@@ -131,6 +144,15 @@ export async function resolveEffectiveSession(
     // The target is never an admin (start + validation both enforce it) and
     // the admin's own privileges must not leak into the acted-as identity.
     adminRole: "USER",
+    // ⛔ THE OTHER TWO HALVES OF THAT SENTENCE, which the code did not honour.
+    // `adminCapabilities` is the admin's fine-grained grant array and
+    // `isCreatorEnabled` their dual-account flag; both rode through the spread
+    // untouched because neither was in the override list (nor, until now, in
+    // `SessionUserShape`). An acted-as identity holds NO admin grants — an
+    // empty array, never the target's own (a non-admin has none) and never the
+    // admin's.
+    adminCapabilities: [],
+    isCreatorEnabled: target.isCreatorEnabled,
     teamMemberships: targetTeamMemberships ?? [],
   };
 

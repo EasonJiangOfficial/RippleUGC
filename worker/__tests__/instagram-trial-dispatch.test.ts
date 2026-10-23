@@ -29,8 +29,9 @@ type PlatformLike = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 function buildInstagramPublishOptions(
   platform: PlatformLike,
   target: IgTarget,
+  premiumRail = false,
 ): { trialReelType: IgTrialReelType } | undefined {
-  return platform === "INSTAGRAM" && target.igTrialReelType
+  return platform === "INSTAGRAM" && target.igTrialReelType && !premiumRail
     ? {
         trialReelType: target.igTrialReelType as IgTrialReelType,
       }
@@ -75,6 +76,16 @@ describe("worker dispatch — PublishOptions.instagram", () => {
       buildInstagramPublishOptions("YOUTUBE", {
         igTrialReelType: "performance",
       }),
+    ).toBeUndefined();
+  });
+
+  it("returns undefined on boosted / phone posting even if the column is set", () => {
+    expect(
+      buildInstagramPublishOptions(
+        "INSTAGRAM",
+        { igTrialReelType: "manual" },
+        true,
+      ),
     ).toBeUndefined();
   });
 

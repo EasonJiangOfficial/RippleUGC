@@ -1,9 +1,10 @@
 "use client";
 
-import { motion } from "framer-motion";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Toggle, type ToggleTone } from "@/components/ui/Toggle";
+import { tabClass } from "@/components/ui/Tabs";
+import { motion } from "framer-motion";
 
 /**
  * AdminPrimitives — small shared building blocks used across every admin
@@ -73,6 +74,18 @@ interface AdminSegmentedProps<T extends string> {
   size?: "sm" | "md";
 }
 
+/**
+ * The V2.1 segmented control: a load-bearing `--border-strong` frame, hairline
+ * dividers between cells, radius 0, and the active cell filled with Klein and
+ * labelled in its contrast-measured white — the same control the design-language
+ * specimen's Day/Night switch uses. The per-cell classes come from
+ * `tabClass("segmented", …)` in `components/ui/Tabs`, so admin cannot drift.
+ *
+ * Gone: the `layoutId` spring pill, its `shadow-sm` and its ring. A sliding
+ * plate is ambience, and depth here is the frame (visual spec § Space, edge,
+ * depth). Icons are still rendered — ui/Tabs' segmented variant has no icon
+ * slot, which is the one reason this is not simply `<Tabs variant="segmented">`.
+ */
 export function AdminSegmented<T extends string>({
   options,
   value,
@@ -137,6 +150,13 @@ interface AdminSubViewTabsProps<T extends string> {
   ariaLabel: string;
 }
 
+/**
+ * Sub-view switcher. This WAS a second, byte-similar copy of `AdminSegmented`
+ * — same tablist, same pill, different prop names (`items/active` rather than
+ * `options/value`) and a required icon. It is now an adapter over the one
+ * implementation, so the two controls can never diverge again. The prop shape
+ * is unchanged, so no call site moved.
+ */
 export function AdminSubViewTabs<T extends string>({
   items,
   active,

@@ -215,14 +215,14 @@ const SPECS: readonly LimitSpec[] = [
   },
   {
     id: "s3:storage",
-    label: "S3 video storage (bytes)",
+    label: "Tracked video storage (partial S3 estimate)",
     unit: "bytes",
     period: "absolute",
     limitEnv: "S3_STORAGE_BYTES_LIMIT",
     // Placeholder budget ceiling (S3 has no hard cap). CONFIRM intended
     // storage budget in bytes.
     limitDefault: 500 * GiB,
-    hasUsageApi: false, // authoritative from SUM(Video.sizeBytes), not S3 API
+    hasUsageApi: false, // partial SUM(Video.sizeBytes), not a bucket inventory
   },
   {
     id: "redis:memory",

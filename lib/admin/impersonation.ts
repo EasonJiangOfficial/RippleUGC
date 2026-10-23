@@ -225,6 +225,24 @@ export async function startAdminImpersonation(
   // expires. Starting a new session supersedes any prior one, so the old
   // row is stamped ended in the same transaction that opens the new one.
   const row = await prisma.$transaction(async (tx) => {
+    // ⛔ THE TRANSACTION ALONE DOES NOT GIVE "ONE LIVE SESSION". Under READ
+    // COMMITTED — Postgres's default, and Prisma's — two concurrent starts each
+    // see only the PRE-EXISTING live set in their `updateMany` and NEITHER sees
+    // the other's uncommitted insert, so all N inserts land live. An admin
+    // double-clicking "Log in as" (or a client retrying a timed-out start) left
+    // 3 live rows for one admin: the audit table then reports overlapping live
+    // sessions, and Exit closes only the one whose id is in the cookie the
+    // browser kept — the other cookies keep validating all four server-side
+    // conjuncts until some LATER start happens to sweep them.
+    //
+    // There is no unique partial index on (adminId) WHERE endedAt IS NULL to
+    // lean on (adding one is a migration this unit does not own), so serialize
+    // the starts for one admin with a transaction-scoped advisory lock. It is
+    // held to COMMIT and taken by every writer of this invariant, so the second
+    // transaction's `updateMany` runs after the first has committed and sees
+    // its row. `hashtext` keys the lock on the admin, so two DIFFERENT admins
+    // starting at once never contend.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('admin-impersonation-start'), hashtext(${adminId}))`;
     await tx.adminImpersonationSession.updateMany({
       where: { adminId, endedAt: null },
       data: { endedAt: new Date() },
@@ -292,6 +310,61 @@ export async function endAdminImpersonation(
   });
 
   return { cookie: clearCookie };
+}
+
+/**
+ * Clear the act-as cookie AND close its audit row using the COOKIE ITSELF as
+ * the authority, with no session and no admin wall in the way.
+ *
+ * ⛳ WHY A SECOND EXIT PATH EXISTS. `endAdminImpersonation` binds the row close
+ * to the LIVE session user, which is correct for the admin panel's Exit button
+ * — and unreachable for the one caller that needs it most. An admin DEMOTED
+ * mid-session is 403'd by the coarse admin wall on every /api/admin/** route
+ * including `impersonate/exit` (whose own docblock says it is exempt from
+ * `requireAdmin` precisely so this cannot happen), so they were left holding a
+ * signed act-as cookie for the rest of its 2h life with no way to drop it —
+ * and the `AdminImpersonationSession` row stayed `endedAt: null` FOREVER, so
+ * the panel's "who is acting as whom" was wrong from then on.
+ *
+ * SAFE WITHOUT A SESSION CHECK, because the only thing it can do is REVOKE.
+ * The cookie is proof of possession of a signed claim, the row is closed only
+ * when it is still live AND its `adminId` matches that claim, and closing it is
+ * the documented server-side revocation ("every copy of the cookie stops
+ * validating on the next request"). There is no state an attacker holding the
+ * cookie could reach with this that they could not already reach by simply
+ * discarding it — except that the audit trail now closes correctly.
+ *
+ * Returns the cookie-clearing directive, or `null` when no cookie was set.
+ */
+export async function clearAdminImpersonationByCookie(): Promise<{
+  cookie: ResponseCookie;
+} | null> {
+  let raw: string | undefined;
+  try {
+    const { cookies } = await import("next/headers");
+    const store = await cookies();
+    raw = store.get(ADMIN_IMPERSONATION_COOKIE)?.value;
+  } catch {
+    raw = undefined;
+  }
+  if (!raw) return null;
+
+  const claim = await verifyAdminImpersonationToken(raw);
+  if (claim) {
+    // Best-effort: the browser must lose the cookie even if this write fails.
+    await prisma.adminImpersonationSession
+      .updateMany({
+        where: { id: claim.sessionId, adminId: claim.adminId, endedAt: null },
+        data: { endedAt: new Date() },
+      })
+      .catch((e) => {
+        console.error(
+          "[admin-impersonation] could not close audit row on cookie clear:",
+          e instanceof Error ? e.message : e,
+        );
+      });
+  }
+  return { cookie: buildCookie("", 0) };
 }
 
 /**

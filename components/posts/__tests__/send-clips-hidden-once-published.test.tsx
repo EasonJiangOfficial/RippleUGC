@@ -25,6 +25,8 @@ import {
   EDITOR_HOLD_PHASE,
   canSendClipsToEditor,
 } from "@/lib/posts/editor-hold";
+
+const CLOCK = "2099-01-01T00:00:00.000Z";
 import { POST_STATUSES } from "@/lib/posts/status-transitions";
 
 vi.mock("@/components/ImpersonationBanner", () => ({
@@ -64,13 +66,41 @@ describe("canSendClipsToEditor", () => {
     );
   });
 
-  it("still hides a row that is already out at the editor", () => {
+  it("still hides a row whose job is already out (clock, open request, or cut awaiting a choice)", () => {
+    for (const job of [
+      { editClaimDueAt: CLOCK },
+      { editDeliveryDueAt: CLOCK },
+      { plannedEditRequests: [{ status: "CLAIMED" }] },
+      { videoId: "raw", editedVideoId: "cut" },
+    ]) {
+      expect(
+        canSendClipsToEditor({ status: "SCHEDULED", creativePhase: EDITOR_HOLD_PHASE, ...job }),
+      ).toBe(false);
+    }
+  });
+
+  it("F2: hides on a round the editor already FINISHED (editorState DONE)", () => {
     expect(
-      canSendClipsToEditor({
-        status: "SCHEDULED",
-        creativePhase: EDITOR_HOLD_PHASE,
-      }),
+      canSendClipsToEditor({ status: "SCHEDULED", creativePhase: "FEEDBACK", editorState: "DONE" }),
     ).toBe(false);
+    expect(
+      canSendClipsToEditor({ status: "SCHEDULED", creativePhase: "FILMING", editorState: "DONE" }),
+    ).toBe(false);
+  });
+
+  it("F3: hides while the server says a paid pool request is open", () => {
+    expect(
+      canSendClipsToEditor({ status: "SCHEDULED", creativePhase: EDITOR_HOLD_PHASE, openPaidEditRequest: true }),
+    ).toBe(false);
+  });
+
+  it("OFFERS on a SCHEDULED card the creator dragged into Editing with no job", () => {
+    // Owner, 2026-10-13: *"it's just a stage doesnt mean I need to send clips
+    // to editor to do it"*. The column never gates the send.
+    expect(
+      canSendClipsToEditor({ status: "SCHEDULED", creativePhase: EDITOR_HOLD_PHASE }),
+    ).toBe(true);
+    expect(canSendClipsToEditor({ status: "SCHEDULED", creativePhase: "FEEDBACK" })).toBe(true);
   });
 
   it("fails OPEN with no status — the composer mounts before a row exists", () => {
@@ -121,6 +151,10 @@ describe("SendClipsToEditorButton status gate", () => {
     });
     expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
     expect(screen.queryByTestId("send-clips-editor-picker")).toBeNull();
+    // 2026-08-31: this testid now marks a VISUALLY HIDDEN node (the owner had
+    // the grey sentence removed from the layout; `aria-describedby` keeps it
+    // for screen readers). So `null` here still means what it always meant —
+    // the whole surface is absent, not merely unstyled.
     expect(screen.queryByTestId("send-clips-refusal-reason")).toBeNull();
     expect(container.textContent).not.toContain("Send clips to Sam");
   });

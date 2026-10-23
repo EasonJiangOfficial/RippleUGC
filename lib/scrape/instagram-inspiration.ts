@@ -454,7 +454,10 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   // strictly safer than break-on-first-hit and costs nothing in API
   // calls (we'd page until limit anyway) — same approach the PFM walker
   // uses. (codex round-2 P1.)
-  const cutoffEnabled = incremental !== undefined;
+  // `cutoffDays: null` means "never skip a post for its age" — the
+  // inspiration library's setting, so an old post it already shows still
+  // picks up a current view count. See incremental-sync.ts#cutoffDays.
+  const cutoffEnabled = incremental !== undefined && incremental.cutoffDays !== null;
   const knownIds = incremental?.knownPlatformPostIds ?? new Set<string>();
   const cutoffBoundary = cutoffEnabled
     ? cutoffDateFor(incremental?.cutoffDays ?? DEFAULT_CUTOFF_DAYS)

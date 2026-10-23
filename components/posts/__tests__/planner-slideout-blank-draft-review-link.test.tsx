@@ -74,7 +74,7 @@ function slideoutProps(over: Record<string, unknown> = {}) {
         id: "acc-1",
         platform: "TIKTOK",
         username: "creator1",
-        tokenExpiresAt: null,
+        boostedFacebookCrosspost: null, tokenExpiresAt: null,
       },
     ],
     prefillDate: "2026-06-09",

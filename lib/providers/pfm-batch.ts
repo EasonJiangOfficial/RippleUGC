@@ -1,4 +1,40 @@
-type PfmPlatform = "instagram" | "tiktok" | "youtube" | "facebook";
+import type { MediaCover } from "./types";
+
+// `tiktok_business` is PFM's SECOND TikTok connection type, not a second
+// platform — see lib/providers/pfm-tiktok-business.ts. Its posting payload is
+// identical: PFM's PostConfigurationsDto points BOTH the `tiktok` key and the
+// `tiktok_business` key at the same TiktokConfigurationDto (verified against
+// api.postforme.dev/docs, 2026-09-01), so there is one config builder below,
+// only the KEY differs.
+type PfmPlatform =
+  | "instagram"
+  | "tiktok"
+  | "tiktok_business"
+  | "youtube"
+  | "facebook";
+
+/**
+ * The ONE place a PFM `media[]` item is built, for both the single and the
+ * batched create. `SocialPostMediaDto` (verified against the live spec at
+ * https://api.postforme.dev/docs, 2026-08-31) carries `thumbnail_url` and
+ * `thumbnail_timestamp_ms` on the MEDIA object — not per platform — so a cover
+ * set here applies wherever the media is attached.
+ *
+ * No cover => the object is `{ url }` and nothing else, byte-identical to what
+ * we sent before covers existed. The two fields are mutually exclusive and the
+ * union type makes both-at-once unrepresentable; do not widen it to a plain
+ * object with two optional fields.
+ */
+export function buildPfmMediaItem(
+  url: string,
+  cover?: MediaCover,
+): Record<string, unknown> {
+  if (cover?.imageUrl) return { url, thumbnail_url: cover.imageUrl };
+  if (typeof cover?.frameMs === "number") {
+    return { url, thumbnail_timestamp_ms: cover.frameMs };
+  }
+  return { url };
+}
 
 type PlatformInput =
   | "INSTAGRAM"
@@ -67,6 +103,7 @@ function platformSlug(platform: PlatformInput): PfmPlatform {
   if (
     normalized === "instagram" ||
     normalized === "tiktok" ||
+    normalized === "tiktok_business" ||
     normalized === "youtube" ||
     normalized === "facebook"
   ) {
@@ -97,7 +134,7 @@ function platformConfiguration(
     };
   }
 
-  if (platform === "tiktok") {
+  if (platform === "tiktok" || platform === "tiktok_business") {
     if (!options.tiktok) {
       throw new Error("TikTok batch publish requires options.tiktok");
     }
@@ -134,7 +171,7 @@ export function buildBatchPublishBody(
   caption: string,
   videoUrl: string,
   externalId: string,
-  options?: { platformCaption?: string },
+  options?: { platformCaption?: string; cover?: MediaCover },
 ): object {
   const platformCaption = options?.platformCaption ?? caption;
   if (targets.length === 0) {
@@ -161,7 +198,7 @@ export function buildBatchPublishBody(
   return {
     caption,
     social_accounts: socialAccounts,
-    media: [{ url: videoUrl }],
+    media: [buildPfmMediaItem(videoUrl, options?.cover)],
     external_id: externalId,
     platform_configurations,
   };

@@ -30,6 +30,7 @@ interface PlatformPostSeed {
   platformPostId: string;
   platform: Platform;
   linkedGroupId: string | null;
+  facebookCrosspostTargetId?: string;
   /**
    * Campaign of the post's account. Defaults to a shared
    * "campaign-default" so legacy tests keep grouping — posts only ever
@@ -111,11 +112,9 @@ vi.mock("@/lib/prisma", () => {
         }
         // Query A: scheduled-target resolution —
         // where.scheduledPostTargetId.in = [synthTid, ...]
-        const wantIds = new Set<string>(where.scheduledPostTargetId.in);
+        const wantIds = new Set<string>(where.scheduledPostTargetId?.in ?? where.OR?.flatMap((clause: { scheduledPostTargetId?: { in: string[] }; facebookCrosspostTargetId?: { in: string[] } }) => clause.scheduledPostTargetId?.in ?? clause.facebookCrosspostTargetId?.in ?? []) ?? []);
         return store.platformPosts
-          .filter((p) =>
-            wantIds.has(synthTid(p.connectedAccountId, p.platformPostId)),
-          )
+          .filter((p) => wantIds.has(p.facebookCrosspostTargetId ?? synthTid(p.connectedAccountId, p.platformPostId)))
           .map((p) => ({
             id: p.id,
             connectedAccount: {
@@ -301,6 +300,18 @@ describe("linkFromScheduledPosts", () => {
     const result = await linkFromScheduledPosts(store.userId);
     expect(result.groupsCreated).toBe(1);
     expect(result.linksCreated).toBe(2);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["pp-fb", "pp-ig"]);
+  });
+
+  it("groups an exact Facebook cross-post relation with its single Instagram target", async () => {
+    const targetId = synthTid("acc-ig", "ig-media");
+    store.scheduled = [{ id: "sp1", videoId: "v1", targets: [{ connectedAccountId: "acc-ig", platformPostId: "ig-media" }] }];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null },
+      { id: "pp-fb", connectedAccountId: "acc-ig", platformPostId: "fb-media", platform: "FACEBOOK", linkedGroupId: null, facebookCrosspostTargetId: targetId },
+    ];
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result).toMatchObject({ groupsCreated: 1, linksCreated: 2 });
     expect(store.createdGroups[0].postIds.sort()).toEqual(["pp-fb", "pp-ig"]);
   });
 

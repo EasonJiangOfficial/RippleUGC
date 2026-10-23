@@ -24,9 +24,9 @@ interface Summary {
 }
 
 const STATUS_COLOR: Record<Status, string> = {
-  done: "text-emerald-500",
-  overdue: "text-red-500",
-  due: "text-amber-500",
+  done: "text-[var(--color-success)]",
+  overdue: "text-[var(--color-danger)]",
+  due: "text-[var(--color-warning)]",
   upcoming: "text-themed-dim",
 };
 
@@ -77,9 +77,9 @@ export function MemberAssignedWeeklyGoalsView({ communityId }: { communityId: st
           <li key={g.id} className="flex items-start gap-2.5 text-sm">
             <button onClick={() => void toggle(g)} className="mt-0.5 shrink-0" aria-label={g.completedAt ? "Mark incomplete" : "Mark complete"}>
               {g.completedAt ? (
-                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />
               ) : g.status === "overdue" ? (
-                <AlertCircle className="h-4 w-4 text-red-500" />
+                <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" />
               ) : (
                 <Circle className={`h-4 w-4 ${STATUS_COLOR[g.status]}`} />
               )}

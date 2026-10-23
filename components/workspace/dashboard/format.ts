@@ -1,3 +1,4 @@
+import type { Translator } from "@/lib/i18n/catalogue";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 
 export function withPeriod(label: string, period: WorkspacePeriod): string {
@@ -46,18 +47,31 @@ export function formatDayTick(key: string): string {
 }
 
 /** Relative-ish timestamp for activity feed rows. */
-export function formatActivityTime(iso: string): string {
+export function formatActivityTime(
+  iso: string,
+  /**
+   * ⚠️ OPTIONAL. Without it the English literals below are the answer, which
+   * is what every caller outside `EditorLocaleProvider` wants. The DATE branch
+   * at the end is still en-US: month names come from `toLocaleDateString`, not
+   * from this catalogue, and localising them is a separate change to every
+   * date on the surface rather than a string swap here.
+   */
+  t?: Translator<"workspace">,
+): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   const now = Date.now();
   const diffMs = now - date.getTime();
   const mins = Math.floor(diffMs / 60_000);
-  if (mins < 1) return "Just now";
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1) return t ? t("activity.justNow") : "Just now";
+  if (mins < 60)
+    return t ? t("activity.minutesAgo", { count: mins }) : `${mins}m ago`;
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
+  if (hrs < 24)
+    return t ? t("activity.hoursAgo", { count: hrs }) : `${hrs}h ago`;
   const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days}d ago`;
+  if (days < 7)
+    return t ? t("activity.daysAgo", { count: days }) : `${days}d ago`;
   return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",

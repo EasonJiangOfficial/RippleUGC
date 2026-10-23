@@ -20,7 +20,7 @@ import { SYNTHETIC_PROBE_FINGERPRINT } from "@/lib/alerts/synthetic-health";
 import { persistentWarnStateWhere } from "@/lib/alerts/persistent-warn";
 
 export async function GET(): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  const guard = await requireAdmin("page:system-health");
   if (guard.error) return guard.error;
 
   const now = new Date();

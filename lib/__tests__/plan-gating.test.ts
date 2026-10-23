@@ -1,27 +1,35 @@
 /**
  * Tests for plan gating logic — trial status, sync protection, plan enforcement.
  * Covers the core logic from lib/plan.ts without needing a database.
+ *
+ * ⚠️ INVERTED, NOT DELETED (2026-08-15). This used to mirror a DATE-based
+ * `computePlanStatus` (`trialEndsAt > now`, `daysLeft` ceil). Owner ruling:
+ * the trial is 5 posted videos with no clock. The helper below now matches
+ * `lib/plan.ts#getPlanStatus`: a past `trialEndsAt` ends nothing; the budget
+ * does. `daysLeft` is gone — clients render `postsRemaining`.
  */
 import { describe, it, expect } from "vitest";
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
-// Mirror the trial/plan logic from lib/plan.ts
 interface UserPlanData {
   plan: string;
   stripeSubscriptionId: string | null;
   stripeCustomerId: string | null;
   trialEndsAt: Date | null;
+  trialPostsPublished?: number;
 }
 
-function computePlanStatus(user: UserPlanData, now: Date = new Date()) {
+function computePlanStatus(user: UserPlanData) {
   const isPro = user.plan === "PRO" || user.plan === "MAX";
-  const isTrialing = user.trialEndsAt !== null && user.trialEndsAt.getTime() > now.getTime();
-  const trialExpired = user.trialEndsAt !== null && user.trialEndsAt.getTime() <= now.getTime();
-  const trialUser = user.plan === "MAX" && !user.stripeSubscriptionId && isTrialing;
-  const daysLeft = isTrialing
-    ? Math.max(0, Math.ceil((user.trialEndsAt!.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)))
-    : 0;
+  const hasTrial = user.trialEndsAt !== null;
+  const posted = user.trialPostsPublished ?? 0;
+  const trialBudgetSpent = hasTrial && posted >= TRIAL_FREE_POSTS;
+  const isTrialing = hasTrial && !trialBudgetSpent;
+  const trialExpired = trialBudgetSpent && !user.stripeSubscriptionId;
+  const trialUser = isTrialing && !user.stripeSubscriptionId;
+  const postsRemaining = Math.max(0, TRIAL_FREE_POSTS - posted);
 
-  return { isPro, isTrialing, trialExpired, trialUser, daysLeft };
+  return { isPro, isTrialing, trialExpired, trialUser, postsRemaining };
 }
 
 function shouldSyncDowngrade(user: UserPlanData): boolean {
@@ -33,33 +41,38 @@ function shouldSyncDowngrade(user: UserPlanData): boolean {
 }
 
 describe("Plan gating — trial status computation", () => {
-  const now = new Date("2026-04-07T12:00:00Z");
+  const PAST = new Date("2026-04-01T12:00:00Z");
+  const FUTURE = new Date("2026-04-14T12:00:00Z");
 
-  it("identifies active trial user (MAX, no subscription, trial not expired)", () => {
+  it("identifies an active trial user even when trialEndsAt is in the past", () => {
     const user: UserPlanData = {
       plan: "MAX",
       stripeSubscriptionId: null,
       stripeCustomerId: null,
-      trialEndsAt: new Date("2026-04-14T12:00:00Z"), // 7 days from now
+      trialEndsAt: PAST,
+      trialPostsPublished: 0,
     };
-    const status = computePlanStatus(user, now);
+    const status = computePlanStatus(user);
     expect(status.trialUser).toBe(true);
     expect(status.isPro).toBe(true);
     expect(status.isTrialing).toBe(true);
-    expect(status.daysLeft).toBe(7);
+    expect(status.trialExpired).toBe(false);
+    expect(status.postsRemaining).toBe(TRIAL_FREE_POSTS);
   });
 
-  it("identifies expired trial user", () => {
+  it("identifies a spent trial by the post count, not the date", () => {
     const user: UserPlanData = {
       plan: "MAX",
       stripeSubscriptionId: null,
       stripeCustomerId: null,
-      trialEndsAt: new Date("2026-04-06T12:00:00Z"), // yesterday
+      trialEndsAt: FUTURE,
+      trialPostsPublished: TRIAL_FREE_POSTS,
     };
-    const status = computePlanStatus(user, now);
+    const status = computePlanStatus(user);
     expect(status.trialUser).toBe(false);
+    expect(status.isTrialing).toBe(false);
     expect(status.trialExpired).toBe(true);
-    expect(status.daysLeft).toBe(0);
+    expect(status.postsRemaining).toBe(0);
   });
 
   it("identifies paid Pro user (has subscription)", () => {
@@ -69,10 +82,11 @@ describe("Plan gating — trial status computation", () => {
       stripeCustomerId: "cus_123",
       trialEndsAt: null,
     };
-    const status = computePlanStatus(user, now);
+    const status = computePlanStatus(user);
     expect(status.isPro).toBe(true);
     expect(status.trialUser).toBe(false);
     expect(status.isTrialing).toBe(false);
+    expect(status.trialExpired).toBe(false);
   });
 
   it("identifies free user", () => {
@@ -82,43 +96,47 @@ describe("Plan gating — trial status computation", () => {
       stripeCustomerId: null,
       trialEndsAt: null,
     };
-    const status = computePlanStatus(user, now);
+    const status = computePlanStatus(user);
     expect(status.isPro).toBe(false);
     expect(status.trialUser).toBe(false);
-    expect(status.daysLeft).toBe(0);
+    expect(status.postsRemaining).toBe(TRIAL_FREE_POSTS);
   });
 
-  it("trial with 1 day left shows daysLeft = 1", () => {
+  it("4 of 5 posted still leaves the trial open", () => {
     const user: UserPlanData = {
       plan: "MAX",
       stripeSubscriptionId: null,
       stripeCustomerId: null,
-      trialEndsAt: new Date("2026-04-08T11:00:00Z"), // ~23 hours from now, ceil = 1
+      trialEndsAt: PAST,
+      trialPostsPublished: TRIAL_FREE_POSTS - 1,
     };
-    const status = computePlanStatus(user, now);
-    expect(status.daysLeft).toBe(1);
+    const status = computePlanStatus(user);
+    expect(status.postsRemaining).toBe(1);
     expect(status.trialUser).toBe(true);
+    expect(status.trialExpired).toBe(false);
   });
 
-  it("trial expiring in 1 hour shows daysLeft = 1 (ceil)", () => {
+  it("a paid subscriber is never trialExpired even after 5 posted videos", () => {
     const user: UserPlanData = {
       plan: "MAX",
-      stripeSubscriptionId: null,
-      stripeCustomerId: null,
-      trialEndsAt: new Date("2026-04-07T13:00:00Z"), // 1 hour from now
+      stripeSubscriptionId: "sub_live",
+      stripeCustomerId: "cus_123",
+      trialEndsAt: PAST,
+      trialPostsPublished: TRIAL_FREE_POSTS,
     };
-    const status = computePlanStatus(user, now);
-    expect(status.daysLeft).toBe(1);
+    const status = computePlanStatus(user);
+    expect(status.trialExpired).toBe(false);
+    expect(status.trialUser).toBe(false);
   });
 
   it("user with stripeCustomerId but no subscription is still a trial user", () => {
     const user: UserPlanData = {
       plan: "MAX",
       stripeSubscriptionId: null,
-      stripeCustomerId: "cus_old", // leftover from previous checkout
-      trialEndsAt: new Date("2026-04-14T12:00:00Z"),
+      stripeCustomerId: "cus_old",
+      trialEndsAt: FUTURE,
     };
-    const status = computePlanStatus(user, now);
+    const status = computePlanStatus(user);
     expect(status.trialUser).toBe(true);
   });
 });
@@ -166,28 +184,28 @@ describe("Plan gating — sync protection", () => {
 });
 
 describe("Plan gating — trial progress bar calculation", () => {
-  it("returns 1.0 (full) at 7 days left", () => {
-    const progress = Math.max(0, Math.min(1, 7 / 7));
+  it("returns 1.0 (full) with all 5 videos unspent", () => {
+    const progress = Math.max(0, Math.min(1, TRIAL_FREE_POSTS / TRIAL_FREE_POSTS));
     expect(progress).toBe(1);
   });
 
-  it("returns 0.5 at 3.5 days left", () => {
-    const progress = Math.max(0, Math.min(1, 3.5 / 7));
-    expect(progress).toBe(0.5);
+  it("returns 0.4 with 2 of 5 videos left", () => {
+    const progress = Math.max(0, Math.min(1, 2 / TRIAL_FREE_POSTS));
+    expect(progress).toBe(0.4);
   });
 
-  it("returns 0 at 0 days left", () => {
-    const progress = Math.max(0, Math.min(1, 0 / 7));
+  it("returns 0 at 0 videos left", () => {
+    const progress = Math.max(0, Math.min(1, 0 / TRIAL_FREE_POSTS));
     expect(progress).toBe(0);
   });
 
   it("clamps negative values to 0", () => {
-    const progress = Math.max(0, Math.min(1, -1 / 7));
+    const progress = Math.max(0, Math.min(1, -1 / TRIAL_FREE_POSTS));
     expect(progress).toBe(0);
   });
 
   it("clamps values above 1 to 1", () => {
-    const progress = Math.max(0, Math.min(1, 10 / 7));
+    const progress = Math.max(0, Math.min(1, 10 / TRIAL_FREE_POSTS));
     expect(progress).toBe(1);
   });
 });

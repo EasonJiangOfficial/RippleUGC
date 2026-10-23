@@ -161,6 +161,25 @@ vi.mock("@/lib/refresh/targets", () => ({
   deleteCampaignRefreshLinks: vi.fn(async () => 0),
 }));
 
+// ⛔ INSPIRATION FAN-OUT IS STUBBED — same reason as
+// __tests__/stress/invite-flow-scale.test.ts, and as every test under
+// app/api/invites/[token]/accept/__tests__/ already does.
+//
+// The prisma fake above models `publicCreator.upsert` / `inspirationSource.upsert`
+// but not `brandMembership.findMany`, so the REAL
+// `syncBrandInspirationForCreator` threw
+// "TypeError: prisma.brandMembership.findMany is not a function" on the accept.
+// It catches and logs its own errors by design (the fan-out must never fail an
+// accept), so this printed a stack trace to stderr on a suite that exited 0 —
+// noise indistinguishable from a real failure to any gate that reads output
+// rather than the exit code.
+//
+// Nothing is weakened: this file asserts membership, campaign copy, status codes
+// and notifications, and has no assertion on the fan-out.
+vi.mock("@/lib/brand-inspiration", () => ({
+  autoAddBrandCreatorsAsInspirationSources: vi.fn(async () => undefined),
+}));
+
 
 // The accept route now plan-cap-gates new-campaign creation; this onboarding
 // flow isn't about the cap, so always-allow. Cap coverage lives in

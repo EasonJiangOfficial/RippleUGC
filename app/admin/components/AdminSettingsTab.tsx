@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
@@ -20,6 +20,7 @@ import {
   Check,
   X,
   Send,
+  ShieldCheck,
 } from "lucide-react";
 import {
   SettingField,
@@ -28,6 +29,10 @@ import {
 } from "./AdminUI";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import { AdminToggle } from "./AdminPrimitives";
+import { DiscordTrendingFeedSettings } from "@/components/alerts/DiscordTrendingFeedSettings";
+import { AdminDiscordHealthCard } from "./AdminDiscordHealthCard";
+import { ToastProvider } from "@/lib/toast-context";
+import { ToastWrapper } from "@/components/ui/ToastWrapper";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -170,7 +175,7 @@ function BrandBillingSettingsGroup({
     const amount = brand.seatCount * seatPrice;
     if (amount <= 0) {
       setInvoiceResult(
-        "Error: Cannot send invoice — amount is $0. Check seat count and per-seat price.",
+        "Error: Cannot send invoice. Amount is $0. Check seat count and per-seat price.",
       );
       return;
     }
@@ -256,7 +261,7 @@ function BrandBillingSettingsGroup({
       iconBg="bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)]"
       iconColor="text-[var(--color-success)]"
       title="Brand billing defaults"
-      hint="Per-seat price and Calendly link used by brand invoicing"
+      hint="Per-seat price and Calendly link. Save each field here; Save site settings does not save these fields."
       className="lg:col-span-2"
     >
       {/* Per-seat price */}
@@ -425,6 +430,13 @@ function BrandBillingSettingsGroup({
   );
 }
 
+// ─── Creator onboarding — the partner-call booking link: REMOVED ─────────────
+// ⛔ Boosted posting ended (owner, 2026-10-21). The partner call attached a
+// boosted deal's partner accounts, and /api/creator/partner-call is 410 on
+// every verb, so its admin editor went with it (review UI-3, 2026-10-22). The
+// `partnerCallBookingUrl` setting stays in the schema and in the snapshot
+// filter below; nothing reads it.
+
 function syncOrchestratorHour(
   settingsForm: SiteSettingsData,
   hour: number,
@@ -447,6 +459,27 @@ export default function AdminSettingsTab({
   onSetSettingsForm,
   onSaveSettings,
 }: AdminSettingsTabProps) {
+  const savedSiteSnapshot = useRef<string | null>(null);
+  const pendingSiteSnapshot = useRef<string | null>(null);
+  const lastSaveSuccess = useRef(false);
+  const siteSnapshot = settingsForm ? JSON.stringify(Object.fromEntries(
+    Object.entries(settingsForm).filter(([key]) => ![
+      "brandSeatPriceUsd", "brandCalendlyUrl", "partnerCallBookingUrl",
+    ].includes(key)),
+  )) : null;
+  if (savedSiteSnapshot.current === null && siteSnapshot) savedSiteSnapshot.current = siteSnapshot;
+  const saveJustCompleted = saveSuccess && !lastSaveSuccess.current;
+  const comparisonSnapshot = saveJustCompleted
+    ? pendingSiteSnapshot.current ?? savedSiteSnapshot.current
+    : savedSiteSnapshot.current;
+  useEffect(() => {
+    if (saveJustCompleted && pendingSiteSnapshot.current) {
+      savedSiteSnapshot.current = pendingSiteSnapshot.current;
+      pendingSiteSnapshot.current = null;
+    }
+    lastSaveSuccess.current = saveSuccess;
+  }, [saveJustCompleted, saveSuccess]);
+  const siteDirty = comparisonSnapshot !== null && siteSnapshot !== comparisonSnapshot;
   return (
     <motion.div
       key="settings"
@@ -472,6 +505,19 @@ export default function AdminSettingsTab({
             icon={Settings}
             accent="blue"
           />
+
+          <Card className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 border-themed bg-[var(--surface-primary)] px-4 py-3">
+            <div>
+              <p className="text-sm text-themed">Site settings</p>
+              <p className="text-xs text-themed-muted">Save the site controls below here. Brand billing, creator onboarding, and Discord feed each save in their own card.</p>
+            </div>
+            <div className="flex items-center gap-3">
+              {siteDirty ? <span role="status" className="text-xs text-themed-muted">Unsaved site settings</span> : saveSuccess && <span role="status" className="inline-flex items-center gap-1 text-xs text-[var(--color-success)]"><CheckCircle2 className="h-4 w-4" />Site settings saved</span>}
+              <Button type="button" variant="primary" size="sm" onClick={() => { pendingSiteSnapshot.current = siteSnapshot; onSaveSettings(); }} isLoading={saving} disabled={saving}>
+                <Save className="mr-2 h-4 w-4" />Save site settings
+              </Button>
+            </div>
+          </Card>
 
           <div className="grid gap-6 lg:grid-cols-2">
             {/* Engagement bot (pre/post scroll windows) card removed — the
@@ -732,14 +778,14 @@ export default function AdminSettingsTab({
                 label="Automatic Connect payouts"
                 description={
                   settingsForm.stripeConnectEnabled
-                    ? "ON — closing a pay cycle debits the brand's bank via ACH and pays Connect-eligible creators automatically."
-                    : "OFF — new cycles fall back to manual PayPal/Wise payouts (the brand pays each creator with Pay Now)."
+                    ? "ON: closing a pay cycle debits the brand's bank via ACH and pays Connect-eligible creators automatically."
+                    : "OFF: new cycles fall back to manual PayPal/Wise payouts (the brand pays each creator with Pay Now)."
                 }
               />
               <p className="mt-2 text-xs leading-relaxed text-themed-muted">
                 Turning this off routes newly closed cycles to manual payout AND
                 pauses the automatic creator transfers of already-debited cycles
-                (funds collected, creators not yet paid) — those stay paused until
+                (funds collected, creators not yet paid). Those stay paused until
                 you re-enable, then resume. It does not claw back transfers already
                 sent. While off, stranded cycles are surfaced as admin alerts, not
                 advanced.
@@ -765,13 +811,13 @@ export default function AdminSettingsTab({
                 label="Automatic Wise batch payouts"
                 description={
                   settingsForm.wiseAutoBatchEnabled
-                    ? "ON — closing a Wise-routed pay cycle pays eligible creators from the brand's own Wise balance in one batch."
-                    : "OFF — new Wise-routed cycles fall back to the manual Wise/PayPal lane and no batch is sent."
+                    ? "ON: closing a Wise-routed pay cycle pays eligible creators from the brand's own Wise balance in one batch."
+                    : "OFF: new Wise-routed cycles fall back to the manual Wise/PayPal lane and no batch is sent."
                 }
               />
               <p className="mt-2 text-xs leading-relaxed text-themed-muted">
                 Gates the AUTOMATIC lane only. Turning it off stops NEW batch
-                sends — it does not cancel Wise transfers already sent for an
+                sends. It does not cancel Wise transfers already sent for an
                 in-flight batch, nor does it stop a manual Pay Now (that is the
                 emergency stop below).
               </p>
@@ -788,13 +834,13 @@ export default function AdminSettingsTab({
                   label="Allow Wise sends (emergency stop)"
                   description={
                     settingsForm.wiseAllSendsEnabled
-                      ? "ON — Wise sends are permitted. This is the FINAL gate checked immediately before every transfer create and fund."
-                      : "OFF — EVERY Wise send is halted right now, including manual Pay Now and any in-flight batch's next transfer. Flip this off first to stop all Wise money."
+                      ? "ON: Wise sends are permitted. This is the FINAL gate checked immediately before every transfer create and fund."
+                      : "OFF: EVERY Wise send is halted right now, including manual Pay Now and any in-flight batch's next transfer. Flip this off first to stop all Wise money."
                   }
                 />
                 <p className="mt-2 text-xs leading-relaxed text-themed-muted">
                   Global kill switch for ALL Wise money movement. Distinct from
-                  the automatic-batch switch above — this also stops manual Pay
+                  the automatic-batch switch above. This also stops manual Pay
                   Now. Seeded OFF (fail-closed): no Wise money moves until you
                   turn it on.
                 </p>
@@ -816,7 +862,7 @@ export default function AdminSettingsTab({
                   placeholder="brand_abc123, brand_def456"
                 />
                 <p className="mt-2 text-xs leading-relaxed text-themed-muted">
-                  Leave EMPTY to allow ALL brands to use Wise — the two switches
+                  Leave EMPTY to allow ALL brands to use Wise. The two switches
                   above are the only gate. Add brand ids ONLY to run a restricted
                   canary: Wise is then limited to the listed brands and every other
                   brand is blocked. Ids are trimmed and de-duped on save.
@@ -843,50 +889,78 @@ export default function AdminSettingsTab({
                 label="Allow PayPal sends (emergency stop)"
                 description={
                   settingsForm.paypalAllSendsEnabled
-                    ? "ON — PayPal sends are permitted. This is the FINAL gate checked immediately before every payout dispatch."
-                    : "OFF — EVERY brand-credentialed PayPal send is halted right now, including manual Pay Now. Flip this back on to resume PayPal money."
+                    ? "ON: PayPal sends are permitted. This is the FINAL gate checked immediately before every payout dispatch."
+                    : "OFF: EVERY brand-credentialed PayPal send is halted right now, including manual Pay Now. Flip this back on to resume PayPal money."
                 }
               />
               <p className="mt-2 text-xs leading-relaxed text-themed-muted">
                 Global kill switch for brand-credentialed PayPal money movement
-                only — Ripple&apos;s own escrow PayPal sends are stopped
+                only. Ripple&apos;s own escrow PayPal sends are stopped
                 separately by the escrow kill switch. Unlike the Wise switch
                 above, this one is seeded ON: PayPal payouts are live today, so
                 turning this off is a deliberate brake, not restoring a safe
                 default.
               </p>
             </SettingsGroup>
+
+            <SettingsGroup
+              icon={Banknote}
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
+              title="Discord trending drops"
+              hint="Platform kill switch for automated + /trending video drops into Discord servers"
+              className="lg:col-span-2"
+            >
+              <AdminToggle
+                checked={settingsForm.trendingDropsEnabled}
+                onChange={(next) =>
+                  onSetSettingsForm({
+                    ...settingsForm,
+                    trendingDropsEnabled: next,
+                  })
+                }
+                label="Allow Discord trending drops"
+                description={
+                  settingsForm.trendingDropsEnabled
+                    ? "ON: enabled org feeds may post trending videos to their Discord channel, checked fresh at the point of every send."
+                    : "OFF: no trending-video drop is posted anywhere, scheduled or /trending, right now. Fails closed by default: this must be turned on deliberately."
+                }
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                Global switch for the whole feature. Seeded OFF: shipping this
+                does not start posting into any server. Per-org feeds also
+                need their own opt-in before anything is delivered.
+              </p>
+            </SettingsGroup>
+
+            <SettingsGroup
+              icon={ShieldCheck}
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
+              title="Discord health"
+              hint="Live, read-only checks against Ripple's own Discord server"
+              className="lg:col-span-2"
+            >
+              <AdminDiscordHealthCard />
+            </SettingsGroup>
+
+            <div className="lg:col-span-2">
+              {/* DiscordTrendingFeedSettings calls useToast(), and app/admin has
+                  no ToastProvider ancestor (AppLayout — which mounts one — is
+                  not used under /admin). A LOCAL provider + renderer keeps this
+                  card self-contained without adding a global one. */}
+              <ToastProvider>
+                <DiscordTrendingFeedSettings
+                  apiBase="/api/admin/discord-trending-feed"
+                  title="Platform trending feed (Ripple's own Discord)"
+                  description="Automatically post trending videos into a channel in Ripple's own Discord server. Off by default: nothing posts until you turn it on below. The kill switch above still gates every send."
+                  notConnectedMessage="Set the platform Discord bot's env vars to enable."
+                />
+                <ToastWrapper />
+              </ToastProvider>
+            </div>
           </div>
 
-          {/* Save action */}
-          <Card className="flex items-center justify-between gap-3 px-5 py-4">
-            <div className="text-xs text-themed-muted">
-              Changes apply immediately after saving.
-            </div>
-            <div className="flex items-center gap-3">
-              {saveSuccess && (
-                <motion.span
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  className="inline-flex items-center gap-1 text-sm font-medium text-[var(--color-success)]"
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                  Saved
-                </motion.span>
-              )}
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={onSaveSettings}
-                isLoading={saving}
-                disabled={saving}
-              >
-                <Save className="mr-2 h-4 w-4" />
-                Save settings
-              </Button>
-            </div>
-          </Card>
         </>
       )}
     </motion.div>

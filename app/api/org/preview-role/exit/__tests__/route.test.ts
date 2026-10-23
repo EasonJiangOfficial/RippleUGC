@@ -3,6 +3,7 @@
  * Requires a session, closes the live audit row, and clears the cookie.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
 
 process.env.NEXTAUTH_SECRET = "test-secret-exit";
 
@@ -44,7 +45,7 @@ describe("POST /api/org/preview-role/exit", () => {
       userId: null,
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     });
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/org/preview-role/exit", { method: "POST" }));
     expect(res.status).toBe(401);
     expect(mockPrisma.previewRoleSession.updateMany).not.toHaveBeenCalled();
   });
@@ -61,7 +62,7 @@ describe("POST /api/org/preview-role/exit", () => {
       get: (n: string) => (n === PREVIEW_ROLE_COOKIE ? { value: token } : undefined),
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/org/preview-role/exit", { method: "POST" }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, home: "/community/dashboard" });
 
@@ -81,7 +82,7 @@ describe("POST /api/org/preview-role/exit", () => {
 
   it("still clears the cookie when no valid preview cookie is present", async () => {
     mockCookies.mockResolvedValue({ get: () => undefined });
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/org/preview-role/exit", { method: "POST" }));
     expect(res.status).toBe(200);
     expect(mockPrisma.previewRoleSession.updateMany).not.toHaveBeenCalled();
     expect(res.cookies.get(PREVIEW_ROLE_COOKIE)!.maxAge).toBe(0);

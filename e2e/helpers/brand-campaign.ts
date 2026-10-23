@@ -16,19 +16,22 @@ import { expect, type Page } from "@playwright/test";
 /** Brand name seeded by e2e/seed-brand-platform.ts. */
 export const SEEDED_BRAND_NAME = "Acme Corp";
 
-/**
- * Navigate to the creator's brand campaign detail page. Throws if the
- * Partnered Brands card is absent — that IS a seeding failure, and it should
- * fail loudly rather than skip.
- */
+/** Resolve the creator's seeded brand by identity, then use its current title.
+ * Campaign labels can differ from the owning organization's name. */
+export async function seededBrandCampaign(page: Page): Promise<{ id: string; name: string }> {
+  const response = await page.request.get("/api/campaigns");
+  expect(response.ok()).toBe(true);
+  const campaigns = await response.json() as Array<{ id: string; name: string; brand?: { brandName?: string } }>;
+  const matches = campaigns.filter((campaign) => campaign.brand?.brandName === SEEDED_BRAND_NAME);
+  expect(matches, "One seeded campaign for this creator and brand").toHaveLength(1);
+  return matches[0];
+}
+
 export async function openBrandCampaign(page: Page): Promise<void> {
+  const campaign = await seededBrandCampaign(page);
   await page.goto("/campaigns");
-
-  const brandCard = page
-    .getByRole("button", { name: new RegExp(SEEDED_BRAND_NAME, "i") })
-    .first();
-  await expect(brandCard).toBeVisible({ timeout: 15_000 });
-  await brandCard.click();
-
-  await page.waitForURL(/\/campaigns\/[^/]+$/, { timeout: 15_000 });
+  const card = page.getByRole("button").filter({ has: page.getByRole("heading", { name: campaign.name, exact: true }) });
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await card.click();
+  await page.waitForURL(`**/campaigns/${campaign.id}`, { timeout: 15_000 });
 }

@@ -47,17 +47,45 @@ vi.mock("framer-motion", () => {
   };
 });
 
+const paySubmission = vi.hoisted(() => ({ fields: {} as Record<string, unknown> }));
 const pushSpy = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushSpy, replace: vi.fn() }),
 }));
 
+// Mirrors the real StepPay's contract: Continue saves first and only advances
+// when that returns null. It is the door the campaign row is created behind
+// (see the persistence boundary in app/campaigns/new/page.tsx).
 vi.mock("@/components/onboarding/StepPay", () => ({
-  StepPay: ({ onNext, onBack }: { onNext: () => void; onBack: () => void }) => {
+  StepPay: ({
+    onSave,
+    onNext,
+    onBack,
+  }: {
+    onSave: (d: Record<string, unknown>) => Promise<string | null>;
+    onNext: () => void;
+    onBack: () => void;
+  }) => {
     const React = require("react");
+    const [err, setErr] = React.useState(null);
     return React.createElement("div", null, [
-      React.createElement("button", { key: "n", onClick: onNext }, "pay-continue"),
+      React.createElement(
+        "button",
+        {
+          key: "n",
+          onClick: async () => {
+            const msg = await onSave(paySubmission.fields);
+            if (msg) {
+              setErr(msg);
+              return;
+            }
+            onNext();
+          },
+        },
+        "pay-continue",
+      ),
       React.createElement("button", { key: "b", onClick: onBack }, "pay-back"),
+      err ? React.createElement("p", { key: "e", role: "alert" }, err) : null,
     ]);
   },
 }));
@@ -73,7 +101,7 @@ vi.mock("@/components/onboarding/StepAccounts", () => ({
 
 import CreateCampaignWizardPage from "@/app/campaigns/new/page";
 
-const CREATE_KEY = "ripple-create-campaign-progress";
+const CREATE_KEY = "ripple-create-campaign-progress-v2";
 
 function ownCampaign(overrides: Record<string, unknown> = {}) {
   return {
@@ -104,7 +132,7 @@ interface FetchConfig {
   deleteFailFirst?: boolean;
 }
 
-let calls: { url: string; method: string }[];
+let calls: { url: string; method: string; body?: unknown }[];
 
 function installFetch(config: FetchConfig = {}) {
   const limit = config.limit ?? { used: 0, limit: null };
@@ -117,13 +145,24 @@ function installFetch(config: FetchConfig = {}) {
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
-      calls.push({ url, method });
+      calls.push({
+        url,
+        method,
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
       const ok = (body: unknown, status = 200) =>
         ({ ok: true, status, json: async () => body }) as Response;
       const notFound = () =>
         ({ ok: false, status: 404, json: async () => ({ error: "Not found" }) }) as Response;
 
       if (url === "/api/campaigns/limit") return ok(limit);
+
+      if (url === "/api/campaigns" && method === "POST") {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        const created = ownCampaign({ id: "created1", ...body });
+        campaigns["created1"] = created;
+        return ok(created, 201);
+      }
 
       const m = url.match(/^\/api\/campaigns\/([^/]+)$/);
       if (m) {
@@ -158,8 +197,25 @@ function installFetch(config: FetchConfig = {}) {
   );
 }
 
-function seedDraft(campaignId: string, step: number) {
-  window.localStorage.setItem(CREATE_KEY, JSON.stringify({ campaignId, step }));
+function seedDraft(
+  campaignId: string | null,
+  step: number,
+  extras?: {
+    basicsDraft?: { name: string; color: string };
+    stepDraft?: { defaultHashtags?: string; dailyVideos?: number };
+    pending?: Record<string, unknown>;
+  },
+) {
+  window.localStorage.setItem(
+    CREATE_KEY,
+    JSON.stringify({
+      campaignId,
+      step,
+      ...(extras?.basicsDraft ? { basicsDraft: extras.basicsDraft } : {}),
+      ...(extras?.stepDraft ? { stepDraft: extras.stepDraft } : {}),
+      ...(extras?.pending ? { pending: extras.pending } : {}),
+    }),
+  );
 }
 function rawDraft(): unknown {
   const raw = window.localStorage.getItem(CREATE_KEY);
@@ -168,6 +224,7 @@ function rawDraft(): unknown {
 
 describe("CreateCampaignWizard · abandonment cluster", () => {
   beforeEach(() => {
+  paySubmission.fields = {};
     vi.restoreAllMocks();
     pushSpy.mockReset();
     window.localStorage.clear();
@@ -190,8 +247,9 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
 
   it("advances a connect-step (5) draft to review once the campaign has a connected account (mobile loop fix)", async () => {
     // The mobile draft loop: the OAuth redirect attached the account but landed
-    // on /campaigns/<id>, leaving the draft pinned at step 5. On resume, the
-    // re-fetched campaign already has an account → jump to review, not "Connect".
+    // on /campaigns/<id>, leaving the draft pinned at the connect step. On
+    // resume, the re-fetched campaign already has an account → jump to
+    // review, not "Connect".
     seedDraft("existing1", 5);
     installFetch({
       campaigns: {
@@ -208,7 +266,8 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     await screen.findByRole("heading", { name: /review & finish/i });
     // Never re-showed the connect step's stub.
     expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
-    // The advance is persisted so a later refresh doesn't drop back to step 5.
+    // The advance is persisted so a later refresh doesn't drop back to the
+    // connect step.
     expect(rawDraft()).toEqual({ campaignId: "existing1", step: 6 });
   });
 
@@ -229,8 +288,8 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     expect(rawDraft()).toEqual({ campaignId: "existing1", step: 5 });
   });
 
-  it("clears a stored draft whose campaign is gone (404) and starts fresh at Step 1", async () => {
-    seedDraft("gone1", 3);
+  it("clears a stored draft whose campaign is gone (404) and starts fresh at Step 1 (name & color)", async () => {
+    seedDraft("gone1", 2);
     installFetch({ campaigns: { gone1: "404" }, limit: { used: 0, limit: null } });
 
     render(<CreateCampaignWizardPage />);
@@ -242,15 +301,18 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
   });
 
   it("clears the draft on finish", async () => {
+    // Resuming directly at Review (6).
     seedDraft("existing1", 6);
     installFetch({ campaigns: { existing1: ownCampaign() } });
 
     render(<CreateCampaignWizardPage />);
     await screen.findByRole("heading", { name: /review & finish/i });
 
-    await userEvent.click(screen.getByRole("button", { name: /go to UGC deal/i }));
+    await userEvent.click(screen.getByRole("button", { name: /^go to UGC deal$/i }));
     expect(pushSpy).toHaveBeenCalledWith("/campaigns/existing1");
     expect(rawDraft()).toBeNull();
+    // Spec change 2026-10-21: Finish never charges a boost any more.
+    expect(calls.some((c) => /\/boost/.test(c.url))).toBe(false);
   });
 
   it("Discard deletes the draft row (frees the slot) and clears the marker", async () => {
@@ -326,7 +388,7 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
   });
 
   it("does NOT resume a draft whose fetched campaign is brand-linked (brandId != null) — clears + fresh", async () => {
-    seedDraft("brandcamp", 3);
+    seedDraft("brandcamp", 2);
     installFetch({
       campaigns: { brandcamp: ownCampaign({ id: "brandcamp", brandId: "brand-x" }) },
       limit: { used: 0, limit: null },
@@ -335,7 +397,8 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     render(<CreateCampaignWizardPage />);
 
     // A brand-linked row is not a create-your-own draft — clear it and start
-    // fresh at Step 1 (this guards the parsed.brandId === null resume gate).
+    // fresh at Step 1 / name & color (this guards the parsed.brandId === null
+    // resume gate).
     await screen.findByRole("heading", { name: /create your UGC deal/i });
     expect(rawDraft()).toBeNull();
     expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(true);
@@ -379,4 +442,210 @@ describe("CreateCampaignWizard · abandonment cluster", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("pay-continue")).not.toBeInTheDocument();
   });
+});
+
+// Owner, 2026-08-14: "if I refresh mid creating campaign it should store my
+// answers and remember which step i was at" — "with all the answers loaded
+// in". A real browser refresh re-mounts the whole React tree from scratch;
+// seeding localStorage BEFORE render() (as every test above already does for
+// a post-creation resume) is the faithful way to simulate that here.
+describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    pushSpy.mockReset();
+    window.localStorage.clear();
+  });
+
+  // Spec change 2026-10-21: the "Normal or boosted" step went, so every stored
+  // step index moved down by one. A draft under the old key is not resumed
+  // one screen late; the wizard starts fresh.
+  it("ignores a draft stored under the pre-retirement key and starts fresh", async () => {
+    window.localStorage.setItem(
+      "ripple-create-campaign-progress",
+      JSON.stringify({ campaignId: null, step: 2, fulfilment: "BOOSTED", basicsDraft: { name: "Old", color: "#111111" } }),
+    );
+    installFetch();
+
+    render(<CreateCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
+    expect(screen.getByLabelText(/UGC Deal name/i)).toHaveValue("");
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  });
+
+  it("PRE-creation: refreshing after typing a name/color at Step 1 (never persisted) restores Step 1 with the typed values loaded in", async () => {
+    seedDraft(null, 1, {
+      basicsDraft: { name: "Half Typed", color: "#10b981" },
+    });
+    installFetch();
+
+    render(<CreateCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
+    expect(screen.getByLabelText(/UGC Deal name/i)).toHaveValue("Half Typed");
+    expect(
+      screen.getByRole("button", { name: /use color #10b981/i }),
+    ).toBeInTheDocument();
+
+    // Continuing from a resumed pre-creation draft still writes NOTHING — it
+    // just walks on to the next buffered step.
+    await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    expect(calls.some((c) => c.method !== "GET")).toBe(false);
+  });
+
+  it("PRE-creation: a draft carrying buffered answers resumes at the pay step with them loaded, and creates ONE row carrying them all", async () => {
+    // The owner's "middle of creation" state, faithfully: four screens of
+    // answers, still zero rows in the database.
+    seedDraft(null, 4, {
+      basicsDraft: { name: "Buffered", color: "#10b981" },
+      pending: { defaultHashtags: "#kept", dailyVideos: 6 },
+    });
+    installFetch();
+
+    render(<CreateCampaignWizardPage />);
+    await screen.findByText("pay-continue");
+    expect(calls.some((c) => c.method !== "GET")).toBe(false);
+
+    // Back to the daily-limit step: the buffered value, not the default.
+    await userEvent.click(screen.getByText("pay-back"));
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    expect(screen.getByText("6 videos per day")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+
+    // Crossing the boundary creates exactly one row with the create-schema
+    // fields, and follows with a PATCH for the rest.
+    await screen.findByText("pay-continue");
+    await userEvent.click(screen.getByText("pay-continue"));
+    await screen.findByText("accounts-continue");
+
+    const posts = calls.filter(
+      (c) => c.url === "/api/campaigns" && c.method === "POST",
+    );
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toEqual({
+      name: "Buffered",
+      color: "#10b981",
+      defaultHashtags: "#kept",
+    });
+    const patches = calls.filter(
+      (c) => c.url === "/api/campaigns/created1" && c.method === "PATCH",
+    );
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({ dailyVideos: 6 });
+  });
+
+  it("PRE-creation: a hand-edited draft claiming the connect step is clamped back — no step can be reached without a row", async () => {
+    seedDraft(null, 5, {
+      basicsDraft: { name: "Tampered", color: "#111111" },
+    });
+    installFetch();
+
+    render(<CreateCampaignWizardPage />);
+
+    // Lands on the pay step (the last client-only one), never the connect step.
+    await screen.findByText("pay-continue");
+    expect(screen.queryByText("accounts-continue")).not.toBeInTheDocument();
+  });
+
+  it("PRE-creation cap re-check: if the cap was hit since the draft was saved, resuming shows the upgrade screen, not a name form", async () => {
+    seedDraft(null, 1, { basicsDraft: { name: "X", color: "#111111" } });
+    installFetch({ limit: { used: 1, limit: 1 } });
+
+    render(<CreateCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /UGC Deal limit reached/i });
+    expect(screen.queryByLabelText(/UGC Deal name/i)).not.toBeInTheDocument();
+  });
+
+  it("Cancel from a PRE-creation draft clears it — the next visit does not resume a ghost", async () => {
+    seedDraft(null, 1);
+    installFetch();
+
+    render(<CreateCampaignWizardPage />);
+    await screen.findByRole("heading", { name: /create your UGC deal/i });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /back to UGC deals/i }),
+    );
+    expect(pushSpy).toHaveBeenCalledWith("/campaigns");
+    expect(rawDraft()).toBeNull();
+  });
+
+  it("POST-creation: a value typed but not yet Continued past on the daily-limit step survives a refresh", async () => {
+    seedDraft("existing1", 3, { stepDraft: { dailyVideos: 9 } });
+    installFetch({ campaigns: { existing1: ownCampaign({ dailyVideos: 2 }) } });
+
+    render(<CreateCampaignWizardPage />);
+
+    // Shows the TYPED-but-unsaved 9, not the last-saved 2.
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    expect(screen.getByText("9 videos per day")).toBeInTheDocument();
+  });
+
+  it("POST-creation: a value typed but not yet Continued past on the hashtags step survives a refresh", async () => {
+    seedDraft("existing1", 2, {
+      stepDraft: { defaultHashtags: "#unsaved" },
+    });
+    installFetch({ campaigns: { existing1: ownCampaign({ defaultHashtags: "#old" }) } });
+
+    render(<CreateCampaignWizardPage />);
+
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    expect(screen.getByLabelText(/hashtags/i)).toHaveValue("#unsaved");
+  });
+
+  it("the current-step draft is dropped once the user navigates away — Back from daily-limit to hashtags never shows a stale value", async () => {
+    seedDraft("existing1", 3, { stepDraft: { dailyVideos: 9 } });
+    installFetch({
+      campaigns: { existing1: ownCampaign({ defaultHashtags: "#saved", dailyVideos: 2 }) },
+    });
+
+    render(<CreateCampaignWizardPage />);
+    await screen.findByRole("heading", { name: /daily video limit/i });
+    expect(screen.getByText("9 videos per day")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /^back$/i }));
+    await screen.findByRole("heading", { name: /default hashtags/i });
+    // The real, saved value — not a leaked/stale stepDraft from the step we left.
+    expect(screen.getByLabelText(/hashtags/i)).toHaveValue("#saved");
+    // The persisted draft no longer carries the stale dailyVideos value either.
+    expect((rawDraft() as { stepDraft?: unknown })?.stepDraft).toBeUndefined();
+  });
+
+});
+
+it("returns a duplicate-name refusal to the name field while retaining all buffered answers", async () => {
+  paySubmission.fields = { paymentPerVideo: 3 };
+  seedDraft(null, 4, { basicsDraft: { name: "Existing deal", color: "#10b981" }, pending: { defaultHashtags: "#keep", dailyVideos: 6 } });
+  installFetch();
+  const normalFetch = globalThis.fetch;
+  const posted: any[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/campaigns" && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)); posted.push(body);
+      if (body.name === "Existing deal") return { ok: false, status: 409, json: async () => ({ error: "A UGC deal with that name already exists" }) } as Response;
+    }
+    return normalFetch(url, init);
+  }));
+  render(<CreateCampaignWizardPage />);
+  await userEvent.click(await screen.findByText("pay-continue"));
+  await screen.findByRole("heading", { name: /create your UGC deal/i });
+  expect(screen.getByRole("alert")).toHaveTextContent("A UGC deal with that name already exists");
+  expect(screen.getByLabelText(/UGC Deal name/i)).toHaveValue("Existing deal");
+  const stored = JSON.parse(localStorage.getItem("ripple-create-campaign-progress-v2")!);
+  expect(stored.step).toBe(1);
+  expect(stored.pending).toMatchObject({ defaultHashtags: "#keep", dailyVideos: 6, paymentPerVideo: 3 });
+  await userEvent.clear(screen.getByLabelText(/UGC Deal name/i));
+  await userEvent.type(screen.getByLabelText(/UGC Deal name/i), "Unique deal");
+  expect(screen.queryByRole("alert")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+  await screen.findByRole("heading", { name: /default hashtags/i });
+  await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+  await screen.findByRole("heading", { name: /daily video limit/i });
+  await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+  await userEvent.click(await screen.findByText("pay-continue"));
+  await screen.findByText("accounts-continue");
+  expect(posted).toHaveLength(2);
+  expect(posted[1].name).toBe("Unique deal");
 });

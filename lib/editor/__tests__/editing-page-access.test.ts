@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * WHO SEES `/editing`.
  *
@@ -7,10 +8,25 @@
  * editors assigned to creators htey dont see a place to submit clips for videos
  * to be edited across all surfaces and also dont see the editing page"*.
  *
- * So: an ASSIGNED editor opens the page. Belonging to an org that employs one
- * no longer does. The one exception is an editing job already IN FLIGHT, which
- * keeps the page open after the assignment is taken away so a post held by
- * `lib/posts/editor-hold.ts` is never stranded with no way to finish it.
+ * ⚠️ AMENDED AGAIN 2026-08-27. Owner: *"on v2 though it doesnt matter if you
+ * have an assigned editor vs not, you as the creator should be able to submit
+ * videos to either your assigned editor or to Ripple editors"*. A THIRD arm
+ * was added — a POOL-ELIGIBLE PLAN — because a creator who can send work to
+ * Ripple's editors needs the page that tracks it.
+ *
+ * ⚠️ THE 2026-08-19 RULING STAYS DEAD. `orgHasEditors` is STILL not an arm.
+ * Being near an editor is not having one, and the cases below still prove it.
+ *
+ * So: an ASSIGNED editor, a POOL-ELIGIBLE PLAN, or an editing job already IN
+ * FLIGHT. That last one keeps the page open after the assignment is taken away
+ * so a post held by `lib/posts/editor-hold.ts` is never stranded with no way to
+ * finish it.
+ *
+ * ⚠️ EVERY CASE IN THIS FILE RUNS ON A **FREE** CREATOR unless it says
+ * otherwise (see the `userFindUnique` default below). That is what keeps the
+ * pre-2026-08-27 expectations honest rather than merely passing: they still
+ * assert exactly what they always asserted, about a creator the new arm does
+ * not reach.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -18,12 +34,14 @@ const campaignFindMany = vi.hoisted(() => vi.fn());
 const assignmentFindFirst = vi.hoisted(() => vi.fn());
 const teamFindMany = vi.hoisted(() => vi.fn());
 const postFindMany = vi.hoisted(() => vi.fn());
+const userFindUnique = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     campaign: { findMany: (...a: unknown[]) => campaignFindMany(...a) },
     editorAssignment: { findFirst: (...a: unknown[]) => assignmentFindFirst(...a) },
     brandTeamMember: { findMany: (...a: unknown[]) => teamFindMany(...a) },
     scheduledPost: { findMany: (...a: unknown[]) => postFindMany(...a) },
+    user: { findUnique: (...a: unknown[]) => userFindUnique(...a) },
   },
 }));
 
@@ -35,7 +53,25 @@ beforeEach(() => {
   assignmentFindFirst.mockResolvedValue(null);
   teamFindMany.mockResolvedValue([]);
   postFindMany.mockResolvedValue([]);
+  // FREE by default — not pool-eligible, so the 2026-08-27 arm is OFF for
+  // every case that does not deliberately switch it on.
+  userFindUnique.mockResolvedValue({
+    plan: "FREE",
+    trialEndsAt: null,
+    stripeSubscriptionId: null,
+    trialDecisionMade: true,
+  });
 });
+
+/** A PRO creator — pool-eligible, so Ripple's editors are a destination. */
+function poolEligible() {
+  userFindUnique.mockResolvedValue({
+    plan: "PRO",
+    trialEndsAt: null,
+    stripeSubscriptionId: "sub_1",
+    trialDecisionMade: true,
+  });
+}
 
 /** An org that employs an editor, with this creator in it. */
 function inAStaffedOrg() {
@@ -43,20 +79,50 @@ function inAStaffedOrg() {
   teamFindMany.mockResolvedValue([{ brand: { id: "b1", name: "Acme" } }]);
 }
 
-describe("resolveEditingPageAccess — an assignment is required", () => {
-  // ⚠️ THE BEHAVIOUR CHANGE. This exact case used to expect `visible: true`.
-  it("CLOSES the page for an unassigned creator, even in an org that employs editors (2026-08-21)", async () => {
+describe("resolveEditingPageAccess — a destination is required", () => {
+  // ⚠️ THIS CASE HAS SURVIVED BOTH REVERSALS UNCHANGED, and that is why it is
+  // the load-bearing one. 2026-08-19 made it `visible: true` (org membership);
+  // 2026-08-21 made it `visible: false`; 2026-08-27 widened the rule AGAIN and
+  // it is STILL false, because the creator is FREE and `orgHasEditors` was
+  // never restored as an arm. It is the guard that stops the pool arm being
+  // mistaken for a re-widening to org membership.
+  it("CLOSES the page for an unassigned FREE creator, even in an org that employs editors (2026-08-21, still true 2026-08-27)", async () => {
     inAStaffedOrg();
     const access = await resolveEditingPageAccess("c1");
     expect(access).toMatchObject({
       visible: false,
       orgHasEditors: true,
       hasAssignedEditor: false,
+      poolEligible: false,
       hasInFlightEditing: false,
       // Still REPORTED, so the ask card can name who would assign. It just no
       // longer decides `visible` on its own.
       orgs: [{ id: "b1", name: "Acme" }],
     });
+  });
+
+  // THE NEW ARM (2026-08-27). Its counterpart is the case directly above:
+  // same org, same absent assignment, only the PLAN differs.
+  it("OPENS the page for an unassigned POOL-ELIGIBLE creator — Ripple editors are their destination (2026-08-27)", async () => {
+    inAStaffedOrg();
+    poolEligible();
+    const access = await resolveEditingPageAccess("c1");
+    expect(access).toMatchObject({
+      visible: true,
+      poolEligible: true,
+      hasAssignedEditor: false,
+      hasInFlightEditing: false,
+    });
+  });
+
+  // FAILS CLOSED. No User row at all cannot resolve to a plan, and must not
+  // open the pool.
+  it("closes the page when the plan cannot be read at all", async () => {
+    inAStaffedOrg();
+    userFindUnique.mockResolvedValue(null);
+    const access = await resolveEditingPageAccess("c1");
+    expect(access.poolEligible).toBe(false);
+    expect(access.visible).toBe(false);
   });
 
   it("opens the page for an assigned creator", async () => {
@@ -112,7 +178,8 @@ describe("resolveEditingPageAccess — an assignment is required", () => {
 describe("resolveEditingPageAccess — the in-flight exception", () => {
   it("keeps the page open when a post is still AT the editor and the assignment is gone", async () => {
     postFindMany.mockResolvedValue([
-      { creativePhase: "EDITING", videoId: "v1", editedVideoId: null },
+      // At the editor = the named job's clock (2026-10-13), not the column.
+      { creativePhase: "EDITING", editClaimDueAt: new Date("2099-01-01T00:00:00Z"), videoId: "v1", editedVideoId: null },
     ]);
     const access = await resolveEditingPageAccess("c1");
     expect(access.hasAssignedEditor).toBe(false);
@@ -153,7 +220,7 @@ describe("resolveEditingPageAccess — the in-flight exception", () => {
     const arg = postFindMany.mock.calls[0][0];
     expect(arg.where.userId).toBe("c1");
     expect(arg.where.OR).toEqual([
-      { creativePhase: "EDITING" },
+      OUT_AT_EDITOR_WHERE,
       { editedVideoId: { not: null } },
     ]);
     expect(arg.take).toBe(200);

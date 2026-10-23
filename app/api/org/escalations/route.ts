@@ -19,7 +19,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireOrgSession } from "@/lib/brand-auth";
 import { parseOrgKindParam } from "@/lib/org/member-statuses";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   ESCALATION_LIST_SELECT,
   ESCALATION_ORDER_BY,
@@ -71,4 +71,4 @@ async function getHandler(req: NextRequest) {
   });
 }
 
-export const GET = withJsonErrorBoundary("org/escalations GET", getHandler);
+export const GET = routeHandler("org/escalations GET", getHandler);

@@ -566,7 +566,7 @@ describe("POST /api/unified-videos/create — brand-lock money-safety guard", ()
     expect(res.status).toBe(403);
     const body = await res.json();
     expect(body.error).toBe(
-      "Your brand set this payout amount — ask them to change it.",
+      "Your brand set this payout amount. Ask them to change it.",
     );
     // The erase never happened: no group formed, no flag propagated.
     expect(store.createdGroups).toHaveLength(0);

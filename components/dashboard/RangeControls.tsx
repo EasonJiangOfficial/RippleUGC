@@ -16,11 +16,31 @@ import { DateField } from "@/components/ui/DateField";
  *     (buttons additionally carry the `disabled` attribute);
  *   - `CustomRangePicker` moved verbatim (same aria-labels, classes, min/max
  *     cross-constraints).
+ *
+ * V2.1 restyle (unit 3.1): the segmented control now borrows `ui/Tabs`'
+ * exported `tabClass("segmented", …)` and its `--border-strong` frame rather
+ * than growing a third look. The primitive itself is NOT swapped in: `Tabs`
+ * hardcodes `role="tablist"`/`aria-selected`, and these are `role="group"`
+ * + `aria-pressed` toggle groups asserted as such by the creator dashboard
+ * and both leader dashboards. Inputs move onto `.glass-input`, the canonical
+ * flat field, and their labels onto the spec's micro-caps mono.
  */
+
+import { useId } from "react";
+import { tabClass } from "@/components/ui/Tabs";
 
 export interface SegmentedTabOption<T extends string> {
   value: T;
   label: string;
+  /**
+   * ⛳ THIS SEGMENT IS THE PREMIUM RAIL, so when it is the SELECTED one it
+   * wears the product's boosted colour instead of the neutral fill. Only
+   * meaningful together with `emphasis` (see that prop). Blue means BOOSTED
+   * everywhere else on the deal page (the BOOSTED chip, the Klein left edge on
+   * the partner-run cards), so painting the "Normal posting" segment blue when
+   * IT is selected would spend the one colour the page reserves for one thing.
+   */
+  accent?: boolean;
 }
 
 export interface SegmentedTabsProps<T extends string> {
@@ -45,10 +65,50 @@ export interface SegmentedTabsProps<T extends string> {
    * the `gap-*` value and nothing else.
    */
   fill?: boolean;
-  /** `"xs"` is the stat-tile scale (10px labels) — see the Earnings tile. */
+  /** `"xs"` is the compact stat-tile geometry — see the Earnings tile. */
   size?: "default" | "xs";
+  /**
+   * ⛳ THE RAIL SWITCH IS NOT A FILTER STRIP (owner, 2026-09-01: *"make these
+   * toggles more noticible theyre too small and have no color or
+   * differentiation"*).
+   *
+   * The default geometry is a 12px quiet strip whose selected cell is white on
+   * near-white with a hairline shadow — correct for a dashboard range filter
+   * that must not out-shout its own chart, and far too quiet for the control
+   * that decides which RAIL a UGC Deal posts on. `emphasis` gives that control
+   * a real target (44px, the shell's mobile minimum), body-sm labels, a framed
+   * track, and a SELECTED cell that is filled rather than merely lighter.
+   *
+   * ⛔ IT IS STILL A SEGMENTED CONTROL, NOT A SWITCH. Owner, 2026-08-31:
+   * *"It should not be like a switch toggle. It should just be like both of
+   * them are there and then you switch between them"*. Both labels stay on
+   * screen and the unselected one keeps full-strength text (`text-themed`, not
+   * `text-themed-muted`) so it reads as the other choice rather than as a
+   * disabled one.
+   */
+  emphasis?: boolean;
   /** Extra classes on the group container (spacing only). */
   className?: string;
+  /**
+   * Render a real RADIO GROUP instead of the default `role="group"` of
+   * `aria-pressed` toggle buttons.
+   *
+   * ⛳ WHY THIS EXISTS (2026-08-31). The default shape is a set of independent
+   * toggles, which is honest for a FILTER strip but wrong for a control that
+   * picks one of N mutually exclusive things: a screen reader announces
+   * "pressed", not "selected 1 of 2", and there is no arrow-key movement
+   * between the cells. `PostRailChoice` picks the rail a post goes out on, so
+   * it takes this mode.
+   *
+   * It is a NATIVE `<input type="radio">` per cell (visually hidden inside its
+   * label), so roving tab order, arrow keys, Home/End and the selected-state
+   * announcement all come from the browser rather than from a hand-rolled
+   * keydown handler. The existing callers are untouched: the default is still
+   * the button/`aria-pressed` group their tests assert.
+   */
+  radio?: boolean;
+  /** With `radio`, each cell's input gets `data-testid={`${testIdPrefix}-${value}`}`. */
+  testIdPrefix?: string;
 }
 
 /** Segmented pill control, styled like the Top-videos range tabs. */
@@ -61,13 +121,24 @@ export function SegmentedTabs<T extends string>({
   disableButtons = false,
   fill = false,
   size = "default",
+  emphasis = false,
   className = "",
+  radio = false,
+  testIdPrefix,
 }: SegmentedTabsProps<T>) {
   const xs = size === "xs";
+  // One radio NAME per mounted control, so two segmented controls on one page
+  // (the planner slide-out and the composer both mount a rail picker) are two
+  // independent groups instead of one group of four.
+  const groupName = useId();
   const container = [
-    "flex items-center p-0.5 surface-secondary transition-opacity",
+    "flex items-center surface-secondary transition-opacity",
+    emphasis ? "p-1" : "p-0.5",
     fill ? "w-full gap-0.5" : "flex-wrap gap-1",
     xs ? "rounded-md border border-themed" : "rounded-lg",
+    // A framed track, so the control reads as one object at a glance instead
+    // of two words floating on the page ground.
+    emphasis ? "border border-themed" : "",
     disabled ? "pointer-events-none opacity-60" : "",
     className,
   ].join(" ");
@@ -76,26 +147,84 @@ export function SegmentedTabs<T extends string>({
     // Equal widths, and `min-w-0`/`truncate` so a long label shrinks its own
     // segment instead of stealing width from its neighbours.
     fill ? "flex-1 basis-0 min-w-0 truncate text-center" : "",
-    xs ? "rounded-sm px-1.5 py-0.5 text-[10px]" : "rounded-md px-2.5 py-1 text-xs",
+    // ⛳ `text-control`, NOT `text-[10px]`. The merge put back an off-scale raw
+    // size here. This is a segmented CONTROL, and the V2.2 control-scale rule
+    // is that every control takes the `control` step (12px, one below
+    // `body-sm`) — the same step `tabClass("segmented")` above already emits
+    // and the same one `ui/Button` asserts for every size. 10px is the
+    // micro-caps treatment reserved for quiet, non-interactive labels, so a
+    // raw size here made the toggle a fourth type scale of its own. The
+    // COMPACT GEOMETRY is what protects the stat tile's truncation room, and
+    // that is unchanged.
+    xs
+      ? "rounded-sm px-1.5 py-0.5 text-control"
+      : emphasis
+        // `min-h-11` is 44px, the shell's mobile touch target, and the same
+        // height at 1440 — the owner's complaint was that it is too small to
+        // notice, which is true on a desktop too.
+        ? "rounded-md px-4 min-h-11 text-body-sm"
+        : "rounded-md px-2.5 py-1 text-xs",
   ].join(" ");
+  const active = emphasis
+    ? "bg-[var(--surface)] text-themed border border-[var(--border-strong)] shadow-sm"
+    : "bg-[var(--surface)] text-themed shadow-sm";
+  /**
+   * ⛳ THE SELECTED PREMIUM SEGMENT IS KLEIN-FILLED. `--color-primary`
+   * (#0a66ed) on `--color-primary-foreground` (#ffffff) is 5.08:1 — the ratio
+   * app/globals.css already writes out for this exact pair — in BOTH themes,
+   * because both tokens are theme-independent here. ⛔ Never an alpha suffix
+   * on the token (`bg-[var(--color-primary)]/30` emits no CSS at all in this
+   * Tailwind version); `color-mix` where a tint is wanted.
+   */
+  const activeAccent =
+    "bg-[var(--color-primary)] text-[var(--color-primary-foreground,#ffffff)] border border-[var(--color-primary)] shadow-sm";
+  const idle = emphasis
+    // Full-strength text: this is the other CHOICE, not a disabled control.
+    ? "text-themed border border-transparent hover:bg-[var(--surface-hover)]"
+    : "text-themed-muted hover:text-themed";
+  const activeClass = (t: SegmentedTabOption<T>) =>
+    emphasis && t.accent ? activeAccent : active;
+  // The label carries the ring because the input it wraps is `sr-only`; the
+  // button variant keeps its own `focus-visible:` classes from `segment`.
+  const labelRing =
+    "inline-flex items-center justify-center cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--ring)] has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-[var(--background)]";
   return (
-    <div role="group" aria-label={ariaLabel} className={container}>
-      {options.map((t) => (
-        <button
-          key={t.value}
-          type="button"
-          aria-pressed={value === t.value}
-          disabled={disableButtons ? disabled : undefined}
-          onClick={() => onChange(t.value)}
-          className={`${segment} ${
-            value === t.value
-              ? "bg-[var(--surface)] text-themed shadow-sm"
-              : "text-themed-muted hover:text-themed"
-          }`}
-        >
-          {t.label}
-        </button>
-      ))}
+    <div
+      role={radio ? "radiogroup" : "group"}
+      aria-label={ariaLabel}
+      className={container}
+    >
+      {options.map((t) =>
+        radio ? (
+          <label
+            key={t.value}
+            className={`${segment} ${labelRing} ${value === t.value ? activeClass(t) : idle}`}
+          >
+            <input
+              type="radio"
+              className="sr-only"
+              name={groupName}
+              value={t.value}
+              checked={value === t.value}
+              disabled={disableButtons ? disabled : undefined}
+              data-testid={testIdPrefix ? `${testIdPrefix}-${t.value}` : undefined}
+              onChange={() => onChange(t.value)}
+            />
+            {t.label}
+          </label>
+        ) : (
+          <button
+            key={t.value}
+            type="button"
+            aria-pressed={value === t.value}
+            disabled={disableButtons ? disabled : undefined}
+            onClick={() => onChange(t.value)}
+            className={`${segment} ${value === t.value ? activeClass(t) : idle}`}
+          >
+            {t.label}
+          </button>
+        ),
+      )}
     </div>
   );
 }
@@ -129,9 +258,11 @@ export function CustomRangePicker({
   startAriaLabel = "Custom range start",
   endAriaLabel = "Custom range end",
 }: CustomRangePickerProps) {
+  const labelCls =
+    "flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted";
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <label className="flex items-center gap-1.5 text-xs text-themed-dim">
+      <label className={labelCls}>
         <span>From</span>
         <DateField
           ariaLabel={startAriaLabel}
@@ -144,7 +275,7 @@ export function CustomRangePicker({
           className="min-w-[9.5rem]"
         />
       </label>
-      <label className="flex items-center gap-1.5 text-xs text-themed-dim">
+      <label className={labelCls}>
         <span>To</span>
         <DateField
           ariaLabel={endAriaLabel}
@@ -190,14 +321,14 @@ export function CampaignFilterSelect({
 }: CampaignFilterSelectProps) {
   if (options.length === 0) return null;
   return (
-    <label className="flex items-center gap-1.5 text-xs text-themed-dim">
+    <label className="flex items-center gap-1.5">
       <span className="sr-only">{ariaLabel}</span>
       <select
         aria-label={ariaLabel}
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
-        className="max-w-[11rem] truncate rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60"
+        className="glass-input max-w-[11rem] truncate px-2 py-1 text-body-sm disabled:opacity-60"
       >
         <option value="">All UGC deals</option>
         {options.map((c) => (

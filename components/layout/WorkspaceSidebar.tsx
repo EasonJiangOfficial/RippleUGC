@@ -5,10 +5,12 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
  * Shared sidebar for the ORG-STAFF workspaces (/editor + /va).
  *
  * It reuses the SAME visual language as the creator {@link Sidebar} — Ripple
- * logo header, the rounded nav items with the framer-motion active pill + blue
- * left-edge indicator, and the bottom profile menu (theme toggle + sign out) —
- * so editors/VAs get the app shell chrome instead of a bare top bar. It is a
- * deliberately SEPARATE component from the creator Sidebar because:
+ * logo header, nav items whose active state is the V2.1 selection mark (the
+ * `--sel` tint plus a 2px Klein inset edge, animated between items by
+ * framer-motion's shared layout), and the bottom profile menu (theme toggle +
+ * sign out) — so editors/VAs get the app shell chrome instead of a bare top
+ * bar. It is a deliberately SEPARATE component from the creator Sidebar
+ * because:
  *
  *   - MONEY-SAFETY: editors/VAs must NEVER see earnings/pay. The creator
  *     Sidebar fetches /api/user/plan, renders Finances, upgrade CTAs and plan
@@ -17,23 +19,26 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
  *     vetted by the /editor + /va layouts (no Finances, no Payments, no
  *     connected-account handles).
  *   - The nav is role-scoped and passed in as `navItems`, with a `roleLabel`
- *     pill acting as the role indicator beside the logo.
+ *     tag acting as the role indicator beside the logo.
  *
  * Auth/role is enforced server-side (middleware.ts + requireEditor/requireVa);
  * this only draws chrome.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { cn } from "@/lib/utils";
+import { avatarInitials } from "@/components/ui/Avatar";
+import { RippleWordmark } from "./AppShellFrame";
 import {
   ChevronUp,
   Clapperboard,
 
   LogOut,
   Moon,
+  Settings as SettingsIcon,
   PanelLeft,
   PanelLeftClose,
   Sun,
@@ -50,6 +55,7 @@ import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
 import { useToast } from "@/lib/toast-context";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import {
   WorkspaceAssigneeNav,
@@ -64,6 +70,15 @@ import {
 
 export type { WorkspaceAssigneeNavConfig };
 
+/**
+ * Where the assignee list renders relative to `navItems`. "top" (the
+ * pre-existing, still-default position — VA) puts it above the page links;
+ * "bottom" (editor) puts it after them, since a reference list should not
+ * push primary navigation down/off-screen. This is the ONE ordering
+ * authority — a caller sets the prop, nobody reorders via CSS.
+ */
+export type WorkspaceAssigneeNavPosition = "top" | "bottom";
+
 export interface WorkspaceNavItem {
   name: string;
   href: string;
@@ -71,7 +86,7 @@ export interface WorkspaceNavItem {
 }
 
 interface WorkspaceSidebarContentProps {
-  /** Role indicator shown as a pill beside the logo (e.g. "Editor", "VA"). */
+  /** Role indicator shown as a tag beside the logo (e.g. "Editor", "VA"). */
   roleLabel: string;
   /** Landing route the logo links to (e.g. "/editor", "/va"). */
   homeHref: string;
@@ -80,6 +95,25 @@ interface WorkspaceSidebarContentProps {
   /** Optional nested assignee list (students / creators). */
   assigneeNav?: WorkspaceAssigneeNavConfig;
   assigneeNavPosition?: "top" | "bottom";
+  /**
+   * Optional Settings route for this workspace. Rendered as the FIRST entry of
+   * the account menu below, NOT as a nav row (owner, 2026-08-27: *"editor
+   * settings shoudl be in the [account] popup"*). Absent ⇒ the menu is exactly
+   * what it was: theme toggle + sign out.
+   */
+  settingsHref?: string;
+  /**
+   * A control rendered in the sidebar footer, directly ABOVE the account menu
+   * and OUTSIDE the scrolling nav, so it is on screen from the first paint
+   * without a scroll and without opening a menu.
+   *
+   * The editor passes its language selector here (owner: *"Make sure there's a
+   * language selector in the nav bar"*). Somebody who cannot read English
+   * cannot navigate an English nav to reach a Settings page, so the one
+   * control that fixes that has to be in the nav itself. Every other caller
+   * (VA) omits it and renders byte-identical to before.
+   */
+  navExtra?: ReactNode;
   onNavigate?: () => void;
   /** Toggles the desktop icon-rail collapse (desktop shell only). */
   onToggleCollapse?: () => void;
@@ -95,6 +129,8 @@ export const WorkspaceSidebarContent = ({
   navItems,
   assigneeNav,
   assigneeNavPosition = "top",
+  settingsHref,
+  navExtra,
   onNavigate,
   onToggleCollapse,
   collapsed = false,
@@ -104,6 +140,13 @@ export const WorkspaceSidebarContent = ({
   const { data: session, update } = useSession();
   const toast = useToast();
   const { theme, toggle } = useTheme();
+  /**
+   * ⚠️ SHARED WITH /va, WHICH MOUNTS NO `EditorLocaleProvider`. `useEditorT`
+   * returns the ENGLISH translator when it finds no provider, so the VA
+   * sidebar renders byte-identical English and only the editor shell, which
+   * IS inside the provider, changes language.
+   */
+  const t = useEditorT("workspace");
   const [menuOpen, setMenuOpen] = useState(false);
   const [creatorSaving, setCreatorSaving] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -112,12 +155,10 @@ export const WorkspaceSidebarContent = ({
     session?.user?.name || session?.user?.email || "Staff";
   const userEmail = session?.user?.email ?? "";
   const userImage = session?.user?.image ?? null;
-  const initials = userName
-    .split(" ")
-    .map((w) => w[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
+  // `avatarInitials` (components/ui/Avatar) is the one monogram helper — the
+  // inline copies this file used to carry had the `??` bug that renders a
+  // blank plate for an empty name.
+  const initials = avatarInitials(session?.user?.name, userEmail);
 
   // Dual-account: a staffer (editor/VA) who opted INTO a creator account gets a
   // "Creator" switch to their own creator dashboard. Gated on brand access +
@@ -174,7 +215,7 @@ export const WorkspaceSidebarContent = ({
     if (result.sessionRefreshed) {
       toast.success(
         placedOnMax
-          ? "Creator account enabled — you're on the MAX plan."
+          ? "Creator account enabled. You're on the MAX plan."
           : "Creator account enabled.",
       );
       // Only jump once the session claim reflects the flag — otherwise
@@ -183,8 +224,8 @@ export const WorkspaceSidebarContent = ({
     } else {
       toast.success(
         placedOnMax
-          ? "Creator account enabled — you're on the MAX plan. Access may take a few minutes to activate."
-          : "Creator account enabled — access may take a few minutes to activate.",
+          ? "Creator account enabled. You're on the MAX plan. Access may take a few minutes to activate."
+          : "Creator account enabled. Access may take a few minutes to activate.",
       );
     }
   };
@@ -201,7 +242,7 @@ export const WorkspaceSidebarContent = ({
     toast.success(
       result.sessionRefreshed
         ? "Creator account disabled. Your creator data is untouched."
-        : "Creator account disabled — the change may take a few minutes to apply.",
+        : "Creator account disabled. The change may take a few minutes to apply.",
     );
   };
 
@@ -384,7 +425,7 @@ export const WorkspaceSidebarContent = ({
                   className="relative z-10 h-4 w-4 shrink-0 text-themed-dim transition-colors duration-state ease-state group-hover:text-themed-muted"
                   aria-hidden="true"
                 />
-                <span className="relative z-10">Creator</span>
+                <span className="relative z-10">{t("shell.account.creator")}</span>
               </Link>
             )}
 
@@ -402,7 +443,7 @@ export const WorkspaceSidebarContent = ({
                   <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} className="relative z-10 shrink-0" />
                 )}
                 <span className="relative z-10 text-left">
-                  Disable creator account
+                  {t("shell.account.disableCreator")}
                 </span>
               </button>
             )}
@@ -410,8 +451,24 @@ export const WorkspaceSidebarContent = ({
         )}
       </nav>
 
-      {/* Profile menu — theme toggle + sign out ONLY. No plan / billing /
-          settings entries (org-staff accounts have none). */}
+      {/* Profile menu — Settings (when the workspace HAS one), theme toggle,
+          sign out. No plan / billing entries: org-staff accounts have none.
+
+          Settings arrives as `settingsHref` rather than as a nav row, owner
+          2026-08-27: *"editor settings shoudl be in the [account] popup"*. A
+          workspace that passes nothing (VA) renders the menu unchanged. */}
+      {navExtra ? (
+        <div
+          data-testid="workspace-nav-extra"
+          className={cn(
+            "relative z-10 shrink-0 border-t border-themed bg-[var(--surface)] py-2",
+            collapsed ? "px-2" : "px-3",
+          )}
+        >
+          {navExtra}
+        </div>
+      ) : null}
+
       <div className="relative z-10 shrink-0 border-t border-themed bg-[var(--surface)] p-3" ref={menuRef}>
         <AnimatePresence>
           {menuOpen && (
@@ -419,15 +476,34 @@ export const WorkspaceSidebarContent = ({
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
-              transition={{ duration: 0.15 }}
-              // Opaque background: --surface is only 6% opacity in dark mode
-              // (a glass token meant to sit over a blurred backdrop), so this
-              // floating menu needs a solid surface in both themes.
+              transition={{ duration: 0.2 }}
+              // Opaque + load-bearing edge. --surface is the sidebar's own fill,
+              // so a floating menu drawn on it would be invisible without one:
+              // Day keeps the raised white, Night lifts to the ink `--elevated`
+              // the spec gives popovers (chalk on it 11.62:1). Depth is the
+              // border, never a blur — `shadow-xl` is off-language.
               className={cn(
                 "overlay-shadow absolute bottom-full z-50 mb-2 rounded-md border border-themed bg-[var(--glass-bg)] p-1",
                 collapsed ? "left-2 min-w-[190px]" : "left-3 right-3",
               )}
             >
+              {settingsHref && (
+                <>
+                  <Link
+                    href={settingsHref}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onNavigate?.();
+                    }}
+                    data-testid="workspace-account-settings"
+                    className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
+                  >
+                    <SettingsIcon className="h-4 w-4" />
+                    {t("shell.account.settings")}
+                  </Link>
+                  <div className="my-1 border-t border-themed" />
+                </>
+              )}
               <button
                 onClick={toggle}
                 className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
@@ -437,7 +513,9 @@ export const WorkspaceSidebarContent = ({
                 ) : (
                   <Moon className="h-4 w-4" />
                 )}
-                {theme === "dark" ? "Light Mode" : "Dark Mode"}
+                {theme === "dark"
+                  ? t("shell.account.lightMode")
+                  : t("shell.account.darkMode")}
               </button>
               <div className="my-1 border-t border-themed" />
               <button
@@ -445,7 +523,7 @@ export const WorkspaceSidebarContent = ({
                 className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-[var(--color-danger)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] lg:min-h-0"
               >
                 <LogOut className="h-4 w-4" />
-                Sign out
+                {t("shell.account.signOut")}
               </button>
             </motion.div>
           )}
@@ -455,7 +533,8 @@ export const WorkspaceSidebarContent = ({
           const profileBtn = (
             <button
               onClick={() => setMenuOpen((p) => !p)}
-              aria-label="User menu"
+              aria-label={t("shell.account.menu")}
+              data-testid="workspace-account-menu"
               aria-expanded={menuOpen}
               className={cn(
                 "group flex w-full items-center rounded-md text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed",
@@ -485,7 +564,7 @@ export const WorkspaceSidebarContent = ({
                   </div>
                   <ChevronUp
                     className={cn(
-                      "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-200",
+                      "h-3.5 w-3.5 shrink-0 text-themed-dim transition-transform duration-reveal ease-state",
                       menuOpen && "rotate-180",
                     )}
                   />
@@ -513,6 +592,10 @@ interface WorkspaceSidebarProps {
   navItems: readonly WorkspaceNavItem[];
   assigneeNav?: WorkspaceAssigneeNavConfig;
   assigneeNavPosition?: "top" | "bottom";
+  /** See {@link WorkspaceSidebarContentProps.settingsHref}. */
+  settingsHref?: string;
+  /** See {@link WorkspaceSidebarContentProps.navExtra}. */
+  navExtra?: ReactNode;
   onToggleCollapse?: () => void;
   collapsed?: boolean;
 }
@@ -523,13 +606,15 @@ export const WorkspaceSidebar = ({
   navItems,
   assigneeNav,
   assigneeNavPosition,
+  settingsHref,
+  navExtra,
   onToggleCollapse,
   collapsed = false,
 }: WorkspaceSidebarProps) => {
   return (
     <aside
       className={cn(
-        "flex h-full flex-col bg-[var(--surface)] border-r border-themed relative z-20 transition-[width] duration-200 ease-out",
+        "relative z-20 flex h-full flex-col border-r border-themed bg-[var(--surface)] transition-[width] duration-reveal ease-state",
         collapsed ? "w-16" : "w-60",
       )}
     >
@@ -539,6 +624,8 @@ export const WorkspaceSidebar = ({
         navItems={navItems}
         assigneeNav={assigneeNav}
         assigneeNavPosition={assigneeNavPosition}
+        settingsHref={settingsHref}
+        navExtra={navExtra}
         onToggleCollapse={onToggleCollapse}
         collapsed={collapsed}
       />

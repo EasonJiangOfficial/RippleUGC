@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { CreatorOnboardingRoadmapCard } from "../CreatorOnboardingRoadmapCard";
 
 vi.mock("../useCreatorOnboardingRoadmap", () => ({
@@ -16,11 +16,22 @@ import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 
 const mockHook = useCreatorOnboardingRoadmap as unknown as ReturnType<typeof vi.fn>;
 
+/**
+ * UPDATED 2026-08-08 — the middle entry used to be
+ * `{ id: "drive", title: "Connect posting source", href: "/posts/create" }`.
+ * The owner dropped the Google Drive onboarding requirement ("I'm moving away
+ * from that onto just using Ripple"), so the step is gone from
+ * `CreatorOnboardingStepId` entirely. It is replaced here by the "publish"
+ * step, which INHERITED its job — "this is how videos get in" — and whose
+ * href now points at the in-Ripple composer (`?tab=new`, the "Choose a video
+ * file" drop zone wired to POST /api/videos/presign). The fixture keeps three
+ * steps so every index-based case below still exercises first / middle / last.
+ */
 const roadmap = {
   steps: [
-    { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: false, skipped: false },
-    { id: "drive", title: "Connect posting source", description: "d", href: "/posts/create", completed: false, skipped: false },
+    { id: "campaign", title: "Set up your deal", description: "d", href: "/campaigns", completed: false, skipped: false },
     { id: "accounts", title: "Connect your accounts", description: "d", href: ACCOUNTS_SURFACE_PATH, completed: false, skipped: false },
+    { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create?tab=new", completed: false, skipped: false },
   ],
   trail: [
     { status: "upcoming" as const, completed: false },
@@ -30,7 +41,7 @@ const roadmap = {
   done: 0,
   total: 3,
   pct: 0,
-  nextStep: { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: false, skipped: false },
+  nextStep: { id: "campaign", title: "Set up your deal", description: "d", href: "/campaigns", completed: false, skipped: false },
   focusMode: true,
   requiresDrive: false,
   driveLinked: false,
@@ -48,7 +59,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
     mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
     expect(screen.getByText("Getting started")).toBeInTheDocument();
-    expect(screen.getByText("Set up your campaign")).toBeInTheDocument();
+    expect(screen.getByText("Set up your deal")).toBeInTheDocument();
   });
 
   /**
@@ -89,7 +100,16 @@ describe("CreatorOnboardingRoadmapCard", () => {
     render(<CreatorOnboardingRoadmapCard compact />);
 
     expect(screen.getByText("Getting started")).toBeInTheDocument();
-    expect(screen.getByText("Connect your accounts")).toBeInTheDocument();
+    // UPDATED 2026-09-04 — this used to assert "Connect your accounts", i.e.
+    // that compact mode listed EVERY outstanding step. It does not any more:
+    // owner, *"I don't want the onboarding thing to look kind of bloated"*, so
+    // the dense placement names the CURRENT step and nothing else. The property
+    // this case exists for is unchanged and is what is asserted: the card is
+    // still on screen with work outstanding, instead of vanishing the moment
+    // focusMode cleared.
+    expect(screen.getByTestId("roadmap-compact-current")).toHaveTextContent(
+      "Publish your first video",
+    );
   });
 
   it("hides in compact mode when onboarding complete", () => {
@@ -114,17 +134,85 @@ describe("CreatorOnboardingRoadmapCard", () => {
     });
     render(<CreatorOnboardingRoadmapCard compact alwaysShow />);
     expect(screen.getByText("Getting started")).toBeInTheDocument();
-    expect(screen.getByText("You're all set — full dashboard unlocked.")).toBeInTheDocument();
+    expect(screen.getByText("You're all set: full dashboard unlocked.")).toBeInTheDocument();
   });
 
-  it("says 'Connect posting source', never 'Connect Google Drive', anywhere in the checklist", () => {
+
+  const completed = {
+    ...roadmap,
+    steps: roadmap.steps.map((s) => ({ ...s, completed: true })),
+    focusMode: false,
+    done: 3,
+    pct: 100,
+    nextStep: null,
+  };
+
+  it("a finished roadmap on the permanent page (non-compact) still lists its steps", () => {
+    mockHook.mockReturnValue({ roadmap: completed, loading: false, reload: vi.fn() });
+    render(<CreatorOnboardingRoadmapCard alwaysShow />);
+
+    expect(screen.getByText("You're all set: full dashboard unlocked.")).toBeInTheDocument();
+    expect(screen.getByText("Set up your deal")).toBeInTheDocument();
+    expect(screen.getByText("Connect your accounts")).toBeInTheDocument();
+    expect(screen.getByText("Publish your first video")).toBeInTheDocument();
+  });
+
+  it("...while the finished INLINE card stays a one-liner", () => {
+    mockHook.mockReturnValue({ roadmap: completed, loading: false, reload: vi.fn() });
+    render(<CreatorOnboardingRoadmapCard compact alwaysShow />);
+
+    expect(screen.getByText("You're all set: full dashboard unlocked.")).toBeInTheDocument();
+    expect(screen.queryByText("Set up your deal")).toBeNull();
+  });
+
+  // SPEC CHANGE (owner 2026-10-21: "boosted posting no longer exists"). The
+  // Benson call was the Boosted partner's account-connection call, so the
+  // accounts step goes back to the creator's own Start link, on every plan.
+  it("uses Start, never the Benson booking link, when accounts is current in compact mode", () => {
+    mockHook.mockReturnValue({
+      roadmap: {
+        ...roadmap,
+        nextStep: roadmap.steps[1],
+        partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    render(<CreatorOnboardingRoadmapCard compact />);
+    const current = within(screen.getByTestId("roadmap-compact-current"));
+    expect(current.queryByRole("link", { name: "Book a call with Benson" })).toBeNull();
+    expect(current.getByRole("link", { name: "Start" })).toHaveAttribute("href", roadmap.steps[1].href);
+    expect(current.queryByText("Only for Pro and Max plans.")).toBeNull();
+  });
+
+  /**
+   * INVERTED 2026-08-08. This case used to REQUIRE "Connect posting source" to
+   * be present (the 2026-07-22 rename of "Connect Google Drive", PR #924). The
+   * owner has since dropped Google Drive as an onboarding obligation, so the
+   * assertion flips: NEITHER string may appear. The rename history is
+   * preserved in the step-id tombstone in
+   * lib/creator/onboarding-roadmap-shared.ts.
+   *
+   * This does NOT mean Drive is gone from the product — it is still reachable
+   * from the Auto Poster's "Your accounts" button. It means it is not homework.
+   */
+  it("no longer nags about a posting source: neither 'Connect posting source' nor 'Connect Google Drive' appears", () => {
     mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
     const { container } = render(<CreatorOnboardingRoadmapCard />);
-    expect(screen.getByText("Connect posting source")).toBeInTheDocument();
+    expect(container.textContent).not.toContain("Connect posting source");
     expect(container.textContent).not.toContain("Connect Google Drive");
+    expect(container.textContent).not.toContain("Google Drive");
   });
 
-  it("'Set up your campaign' (the nextStep) CTAs navigate PLAIN to /campaigns — the Campaigns TAB it used to spotlight is gone", () => {
+  /**
+   * ⛳ 2026-09-05: each of these cases used to assert the SAME href twice — on
+   * the row's own Start link, and on the "Continue: {title}" line under the
+   * list. That line is gone (it repeated the open row's title one line below
+   * it, pointing where the row's own link already pointed), so only the row's
+   * link is left to assert. The property each case exists for — which href a
+   * step's CTA carries — is untouched.
+   */
+  it("'Set up your deal' (the nextStep) CTA navigates PLAIN to /campaigns — the Campaigns TAB it used to spotlight is gone", () => {
     // The Auto Poster redesign cut the Campaigns tab (§4 — two tabs only) and
     // /campaigns went back to being its own route. There is no control on the
     // destination to flash, so this step joins "accounts" in navigating with
@@ -132,42 +220,187 @@ describe("CreatorOnboardingRoadmapCard", () => {
     // the CTA would look identical to silently losing the spotlight.
     mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
-    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute(
-      "href",
-      "/campaigns",
-    );
-    expect(screen.getByRole("link", { name: /Continue: Set up your campaign/ })).toHaveAttribute(
+    expect(within(screen.getByTestId("onboarding-step-campaign")).getByRole("link", { name: "Start" })).toHaveAttribute(
       "href",
       "/campaigns",
     );
   });
 
-  it("'Connect posting source' CTA (as nextStep) spotlights the posting-source button on the Auto Poster", () => {
-    const driveNext = {
-      ...roadmap,
-      nextStep: roadmap.steps[1], // drive
-    };
-    mockHook.mockReturnValue({ roadmap: driveNext, loading: false, reload: vi.fn() });
-    render(<CreatorOnboardingRoadmapCard />);
-    const expectedHref = "/posts/create?spotlight=connect-posting-source";
-    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute("href", expectedHref);
-    expect(screen.getByRole("link", { name: /Continue: Connect posting source/ })).toHaveAttribute(
-      "href",
-      expectedHref,
-    );
+  /**
+   * INVERTED 2026-08-08. This case used to be "'Connect posting source' CTA
+   * (as nextStep) spotlights the posting-source button on the Auto Poster" and
+   * asserted `/posts/create?spotlight=connect-posting-source`. That was the
+   * LAST entry in `SPOTLIGHT_TARGETS`; removing the drive step emptied the
+   * map, so the property worth pinning is now the opposite one — no checklist
+   * CTA smuggles a `?spotlight=` param any more.
+   *
+   * It is a real guard, not a tautology: re-adding any entry to
+   * SPOTLIGHT_TARGETS for a step in this fixture turns it red.
+   */
+  it("NO checklist CTA carries a ?spotlight= param any more (SPOTLIGHT_TARGETS is empty)", () => {
+    for (const step of roadmap.steps) {
+      mockHook.mockReturnValue({
+        roadmap: { ...roadmap, nextStep: step },
+        loading: false,
+        reload: vi.fn(),
+      });
+      const { unmount } = render(<CreatorOnboardingRoadmapCard />);
+      expect(within(screen.getByTestId(`onboarding-step-${step.id}`)).getByRole("link", { name: "Start" })).toHaveAttribute("href", step.href);
+      expect(document.body.innerHTML).not.toContain("spotlight=");
+      unmount();
+    }
   });
 
-  it("'Connect your accounts' CTA (as nextStep) navigates PLAIN — no spotlight param (destination has 4 ambiguous connect buttons)", () => {
+  it("'Connect your accounts' uses the creator's own Start link, even with a booking URL set", () => {
     const accountsNext = {
       ...roadmap,
-      nextStep: roadmap.steps[2], // accounts
+      nextStep: roadmap.steps[1], // accounts
+      partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
     };
     mockHook.mockReturnValue({ roadmap: accountsNext, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
-    expect(screen.getByRole("link", { name: "Start" })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
-    expect(screen.getByRole("link", { name: /Continue: Connect your accounts/ })).toHaveAttribute(
+    const row = within(screen.getByTestId("onboarding-step-accounts"));
+    expect(row.getByRole("link", { name: "Start" })).toHaveAttribute("href", roadmap.steps[1].href);
+    expect(row.queryByRole("link", { name: "Book a call with Benson" })).toBeNull();
+    expect(row.queryByText("Only for Pro and Max plans.")).toBeNull();
+  });
+
+  it("shows no Benson link and no plan note when the booking URL is absent (LITE)", () => {
+    mockHook.mockReturnValue({
+      roadmap: { ...roadmap, nextStep: roadmap.steps[1], partnerCallBookingUrl: null },
+      loading: false,
+      reload: vi.fn(),
+    });
+    render(<CreatorOnboardingRoadmapCard />);
+    const row = within(screen.getByTestId("onboarding-step-accounts"));
+    expect(row.queryByRole("link", { name: "Book a call with Benson" })).toBeNull();
+    expect(row.queryByText("Only for Pro and Max plans.")).toBeNull();
+  });
+
+  /**
+   * REPLACEMENT FOR THE DELETED DRIVE STEP — the point of the whole change.
+   *
+   * Drive was how videos got IN. With the step gone, the roadmap must still
+   * name a way in, and it must be the in-Ripple one. "Publish your first
+   * video" now links to `/posts/create?tab=new`: the Auto Poster's DEFAULT
+   * tab, whose first control is a full-width "Choose a video file" drop zone
+   * backed by `POST /api/videos/presign` (a signed Supabase upload). A bare
+   * "/posts/create" would work today only because "new" happens to be the
+   * fallback tab; the explicit param is what makes it not depend on that.
+   */
+  it("the 'Publish your first video' CTA points at the in-Ripple uploader (?tab=new), which is what replaced Drive", () => {
+    const publishNext = {
+      ...roadmap,
+      nextStep: roadmap.steps[2], // publish
+    };
+    mockHook.mockReturnValue({ roadmap: publishNext, loading: false, reload: vi.fn() });
+    render(<CreatorOnboardingRoadmapCard />);
+    expect(within(screen.getByTestId("onboarding-step-publish")).getByRole("link", { name: "Start" })).toHaveAttribute(
       "href",
-      ACCOUNTS_SURFACE_PATH,
+      "/posts/create?tab=new",
     );
   });
+
+  it("Discord Start begins the join, not /settings", () => {
+    mockHook.mockReturnValue({
+      roadmap: {
+        ...roadmap,
+        steps: [
+          {
+            id: "discord",
+            title: "Join the Ripple Discord",
+            description: "d",
+            href: "/settings",
+            completed: false,
+            skipped: false,
+          },
+          ...roadmap.steps,
+        ],
+        nextStep: {
+          id: "discord",
+          title: "Join the Ripple Discord",
+          description: "d",
+          href: "/settings",
+          completed: false,
+          skipped: false,
+        },
+        discord: {
+          allowed: false,
+          reason: "not_linked",
+          actionLabel: "Connect Discord",
+          joinUrl: "https://discord.gg/ripple",
+          userActionable: true,
+        },
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    render(<CreatorOnboardingRoadmapCard />);
+    // ⛳ 2026-09-05 — SAME PROPERTY, NEW PLACE. The join CTA used to be a
+    // "Start" link in the row plus a duplicate under the list; owner, on a
+    // /roadmap screenshot: *"There should be a 'Connect to Discord' button on
+    // the Discord step. Why is it all the way at the bottom?"* So the panel is
+    // the row's action now, and what is asserted is unchanged: the way into the
+    // join is the link route, never /settings.
+    const row = screen.getByTestId("onboarding-step-discord");
+    const panel = within(row).getByTestId("discord-join-value-panel");
+    const connect = within(panel).getByRole("link", { name: /Connect Discord/ });
+    expect(connect).toHaveAttribute("href", "/api/oauth/discord/link");
+    // And no second copy of it anywhere on the card.
+    expect(screen.queryAllByTestId("discord-join-value-panel")).toHaveLength(1);
+    expect(screen.queryByTestId("roadmap-discord-start")).toBeNull();
+  });
+
+  it("NOTHING renders below the list any more — no Discord panel, no 'Continue:' line", () => {
+    // Owner: *"Why is it all the way at the bottom?"* Both blocks that used to
+    // sit under the eight rows are gone, so the card ENDS with the list. That
+    // is asserted structurally rather than by string, because a new bottom
+    // block would slip past any single string this case could name.
+    const discordStep = { id: "discord", title: "Join the Ripple Discord", description: "d", href: "/settings", completed: false, skipped: false };
+    mockHook.mockReturnValue({
+      roadmap: {
+        ...roadmap,
+        steps: [discordStep, ...roadmap.steps],
+        nextStep: discordStep,
+        discord: {
+          allowed: false,
+          reason: "not_linked",
+          actionLabel: "Connect Discord",
+          joinUrl: "https://discord.gg/ripple",
+          userActionable: true,
+        },
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    const { container } = render(<CreatorOnboardingRoadmapCard />);
+    const card = container.firstElementChild!;
+    expect(card.lastElementChild?.tagName).toBe("UL");
+    // And the one Discord panel there is sits INSIDE the list, in its row.
+    const panel = container.querySelector("#discord-join-value-panel")!;
+    expect(card.lastElementChild!.contains(panel)).toBe(true);
+    expect(container.textContent).not.toContain("Continue:");
+  });
+
+  it("the fixture case still works: with NO gate the row keeps a plain Start link", () => {
+    // `roadmap.discord` is absent on a harness fixture and on a stale client.
+    // An absent gate claims nothing, so the panel does not render — and the row
+    // must not be left with no way forward.
+    mockHook.mockReturnValue({
+      roadmap: {
+        ...roadmap,
+        steps: [
+          { id: "discord", title: "Join the Ripple Discord", description: "d", href: "/settings", completed: false, skipped: false },
+          ...roadmap.steps,
+        ],
+        nextStep: { id: "discord", title: "Join the Ripple Discord", description: "d", href: "/settings", completed: false, skipped: false },
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    render(<CreatorOnboardingRoadmapCard />);
+    expect(screen.queryByTestId("discord-join-value-panel")).toBeNull();
+    expect(screen.getByTestId("roadmap-discord-start")).toBeInTheDocument();
+  });
+
 });

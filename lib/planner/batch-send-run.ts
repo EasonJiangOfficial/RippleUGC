@@ -69,9 +69,18 @@ export interface BatchSendDeps {
    * rather than replaced: they are the only thing on screen that says what to
    * change.
    */
+  /**
+   * ⛳ `ref` IS THE BOARD ROW, and it is here because the reference video is
+   * PER VIDEO (owner, 2026-08-28: *"Each single video should have a reference
+   * video"*). The pool rail attaches that video's own reference before it
+   * hands off, and `postId` alone cannot say which board card minted the row.
+   */
   readonly handOff: (
     postId: string,
     editorUserId: string | null,
+    ref: string,
+    /** This video's own hand-off note, trimmed; omitted when blank. */
+    note?: string,
   ) => Promise<string | null>;
 }
 
@@ -91,6 +100,8 @@ export interface BatchSendArgs {
   /** The editor the creator picked, or `null` to let the server default. */
   readonly editorUserId: string | null;
   readonly deps: BatchSendDeps;
+  /** Optional per-video hand-off note, keyed by video id. Sent as `handOffNotes`. */
+  readonly notes?: Readonly<Record<string, string>>;
   /** Re-run only these video ids. Omit for the whole board. */
   readonly only?: readonly string[];
   readonly onProgress?: (p: BatchSendProgress) => void;
@@ -119,7 +130,7 @@ function draftFailure(ref: string, err: unknown): BatchHandoffOutcome {
 export async function runBatchSendToEditor(
   args: BatchSendArgs,
 ): Promise<readonly BatchHandoffOutcome[]> {
-  const { videos, material, editorUserId, deps, only, onProgress, onOutcome } =
+  const { videos, material, editorUserId, deps, notes, only, onProgress, onOutcome } =
     args;
   const byPath = new Map(material.map((m) => [m.storagePath, m]));
   const board = only ? videos.filter((v) => only.includes(v.id)) : videos;
@@ -182,7 +193,10 @@ export async function runBatchSendToEditor(
 
     onProgress?.({ ref, phase: "handoff" });
     try {
-      const refusal = await deps.handOff(postId, editorUserId);
+      const note = notes?.[ref]?.trim();
+      const refusal = note
+        ? await deps.handOff(postId, editorUserId, ref, note)
+        : await deps.handOff(postId, editorUserId, ref);
       record(
         refusal
           ? { ref, status: "created", postId, handoffFailure: refusal }
@@ -240,7 +254,7 @@ export function browserBatchSendDeps(
       if (!body.id) throw new Error("Ripple could not start a post for this one.");
       return body.id;
     },
-    handOff: async (postId, editorUserId) => {
+    handOff: async (postId, editorUserId, _ref, note) => {
       const res = await fetch(`/api/posts/${encodeURIComponent(postId)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -250,6 +264,7 @@ export function browserBatchSendDeps(
           // re-checks it against the EditorAssignment row and notifies ONLY
           // them. Omitted when there is nothing to name.
           ...(editorUserId ? { handOffEditorUserId: editorUserId } : {}),
+          ...(note ? { handOffNotes: note } : {}),
         }),
       });
       if (res.ok) return null;

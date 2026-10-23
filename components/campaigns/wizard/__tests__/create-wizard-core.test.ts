@@ -7,13 +7,19 @@ import { describe, it, expect } from "vitest";
 import {
   CREATE_WIZARD_STEPS,
   TOTAL_CREATE_STEPS,
+  BASICS_STEP,
   CONNECT_ACCOUNTS_STEP,
+  LAST_CLIENT_ONLY_STEP,
   clampCreateStep,
+  splitCreatePayload,
+  draftWizardCampaign,
+  readPendingFields,
   resolveResumeStep,
   fmtViews,
   summarizeHashtags,
   summarizePay,
   dailyVideosLabel,
+  createWizardStepLabel,
 } from "@/components/campaigns/wizard/create-wizard-core";
 import type { WizardCampaign } from "@/components/onboarding/wizard-core";
 
@@ -48,7 +54,10 @@ function campaign(overrides: Partial<WizardCampaign> = {}): WizardCampaign {
 }
 
 describe("create-wizard-core · step registry", () => {
-  it("has exactly six ordered steps ending in review", () => {
+  it("has exactly six ordered steps, name & color first, no fulfilment step", () => {
+    // Owner, 2026-10-21: "boosted campaigns no longer exist". The 2026-08-14
+    // "Normal or boosted" first step is gone; INVERTED back to the six-step
+    // order this assertion held before it.
     expect(TOTAL_CREATE_STEPS).toBe(6);
     expect(CREATE_WIZARD_STEPS).toHaveLength(6);
     expect(CREATE_WIZARD_STEPS.map((s) => s.id)).toEqual([
@@ -59,6 +68,7 @@ describe("create-wizard-core · step registry", () => {
       "accounts",
       "review",
     ]);
+    expect(CREATE_WIZARD_STEPS.map((s) => s.label).join(" ")).not.toMatch(/boost/i);
   });
 
   it("step ids are unique (no accidental duplicate)", () => {
@@ -66,14 +76,24 @@ describe("create-wizard-core · step registry", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("keeps the reused-onboarding-leaf order: hashtags=2, daily=3, pay=4, accounts=5", () => {
-    // These 1-based indices MUST match the hardcoded "Step N" kickers in the
-    // reused onboarding leaves; a reorder here would desync the on-screen
-    // numbering.
+  it("keeps the reused-onboarding-leaf order: basics=1, hashtags=2, daily=3, pay=4, accounts=5", () => {
+    // These 1-based indices MUST match the "Step N" kicker each reused
+    // onboarding leaf renders via its `stepNumber` prop (the create/join
+    // wizards pass one; onboarding itself doesn't, keeping its own numbering).
+    expect(CREATE_WIZARD_STEPS[0].id).toBe("basics");
     expect(CREATE_WIZARD_STEPS[1].id).toBe("hashtags");
     expect(CREATE_WIZARD_STEPS[2].id).toBe("daily-limit");
     expect(CREATE_WIZARD_STEPS[3].id).toBe("pay");
     expect(CREATE_WIZARD_STEPS[4].id).toBe("accounts");
+  });
+
+  it("BASICS_STEP and CONNECT_ACCOUNTS_STEP are derived, not hand-typed", () => {
+    expect(BASICS_STEP).toBe(1);
+    expect(CONNECT_ACCOUNTS_STEP).toBe(5);
+  });
+
+  it("the accounts step is always Connect accounts (no partner-call swap since boosted ended)", () => {
+    expect(createWizardStepLabel(CONNECT_ACCOUNTS_STEP)).toBe("Connect accounts");
   });
 });
 
@@ -107,13 +127,14 @@ describe("create-wizard-core · resolveResumeStep (mobile draft-loop fix)", () =
 
   it("advances a connect-step draft to review once an account is connected", () => {
     // Mobile: connect redirected away and attached the account, but the draft
-    // is still pinned at step 5 → jump past it to review (6) so it can finish.
-    expect(resolveResumeStep(5, true)).toBe(TOTAL_CREATE_STEPS);
+    // is still pinned at the connect step. Jump past it to review so it can
+    // finish.
+    expect(resolveResumeStep(CONNECT_ACCOUNTS_STEP, true)).toBe(TOTAL_CREATE_STEPS);
   });
 
-  it("keeps a connect-step draft with NO connected account exactly at step 5", () => {
-    // A genuinely in-progress draft is never skipped forward.
-    expect(resolveResumeStep(5, false)).toBe(5);
+  it("keeps a connect-step draft with NO connected account exactly at the connect step", () => {
+    // A genuinely in-progress draft is never fast-forwarded.
+    expect(resolveResumeStep(CONNECT_ACCOUNTS_STEP, false)).toBe(CONNECT_ACCOUNTS_STEP);
   });
 
   it("does not fast-forward an earlier step even once an account exists", () => {
@@ -123,12 +144,12 @@ describe("create-wizard-core · resolveResumeStep (mobile draft-loop fix)", () =
   });
 
   it("leaves a review-step draft on review regardless of accounts", () => {
-    expect(resolveResumeStep(6, true)).toBe(6);
-    expect(resolveResumeStep(6, false)).toBe(6);
+    expect(resolveResumeStep(TOTAL_CREATE_STEPS, true)).toBe(TOTAL_CREATE_STEPS);
+    expect(resolveResumeStep(TOTAL_CREATE_STEPS, false)).toBe(TOTAL_CREATE_STEPS);
   });
 
   it("clamps an out-of-range step before deciding", () => {
-    expect(resolveResumeStep(99, false)).toBe(6);
+    expect(resolveResumeStep(99, false)).toBe(TOTAL_CREATE_STEPS);
     expect(resolveResumeStep(0, true)).toBe(1);
   });
 });
@@ -156,6 +177,12 @@ describe("create-wizard-core · summarizeHashtags", () => {
     expect(
       summarizeHashtags(campaign({ defaultHashtags: "#fyp #studytok #a" })),
     ).toEqual(["#fyp", "#studytok", "#a"]);
+  });
+
+  it("lists @mentions alongside hashtags, in typed order", () => {
+    expect(
+      summarizeHashtags(campaign({ defaultHashtags: "#fyp @nike words #a" })),
+    ).toEqual(["#fyp", "@nike", "#a"]);
   });
 });
 
@@ -200,5 +227,91 @@ describe("create-wizard-core · dailyVideosLabel", () => {
 
   it("pluralises otherwise", () => {
     expect(dailyVideosLabel(campaign({ dailyVideos: 4 }))).toBe("4 videos / day");
+  });
+});
+
+// ─── The persistence boundary (owner, 2026-08-26) ───────────────────────────
+// "if a ugc deal is in the middle of creation but doesnt finish it shouldnt
+// show up it should be discarded". Nothing is written before the connect step,
+// so these helpers are what carry the buffered answers into the one create.
+describe("create-wizard persistence boundary", () => {
+  it("stops one step before the connect step — the first step that needs a row", () => {
+    expect(LAST_CLIENT_ONLY_STEP).toBe(CONNECT_ACCOUNTS_STEP - 1);
+    expect(CREATE_WIZARD_STEPS[LAST_CLIENT_ONLY_STEP - 1].id).toBe("pay");
+    expect(CREATE_WIZARD_STEPS[CONNECT_ACCOUNTS_STEP - 1].id).toBe("accounts");
+  });
+
+  it("splits buffered fields into POST's schema and the follow-up PATCH — nothing is dropped", () => {
+    const { create, patch } = splitCreatePayload({
+      name: "Study",
+      color: "#2563eb",
+      description: "d",
+      defaultHashtags: "#a",
+      dailyVideos: 3,
+      paymentPerVideo: 12,
+    });
+    expect(create).toEqual({
+      name: "Study",
+      color: "#2563eb",
+      description: "d",
+      defaultHashtags: "#a",
+    });
+    expect(patch).toEqual({ dailyVideos: 3, paymentPerVideo: 12 });
+    // Every buffered key lands in exactly one of the two bags.
+    expect([...Object.keys(create), ...Object.keys(patch)].sort()).toEqual(
+      [
+        "color",
+        "dailyVideos",
+        "defaultHashtags",
+        "description",
+        "name",
+        "paymentPerVideo",
+      ].sort(),
+    );
+  });
+
+  it("keeps a CLEARED (null) create-schema field out of the POST body but a nullable config field in the PATCH", () => {
+    // POST /api/campaigns has no nullable fields; PATCH does.
+    const { create, patch } = splitCreatePayload({
+      name: "X",
+      defaultHashtags: null,
+      cpmRate: null,
+    });
+    expect(create).toEqual({ name: "X" });
+    expect(patch).toEqual({ cpmRate: null });
+  });
+
+  it("builds an in-memory draft campaign with NO id — it is not a row and must never be mistaken for one", () => {
+    const draft = draftWizardCampaign(
+      { name: "Study", color: "#10b981" },
+      { defaultHashtags: "#a #b", dailyVideos: 4 },
+    );
+    expect(draft.id).toBe("");
+    expect(draft.brandId).toBeNull();
+    expect(draft.name).toBe("Study");
+    expect(draft.color).toBe("#10b981");
+    expect(draft.defaultHashtags).toBe("#a #b");
+    expect(draft.dailyVideos).toBe(4);
+    // Unanswered facets fall back to the same defaults a fresh row would have.
+    expect(draft.paymentPerVideo).toBeNull();
+    expect(draft.cpmViewUnit).toBe(1000);
+  });
+
+  it("never lets a buffered value override the identity fields", () => {
+    const draft = draftWizardCampaign(
+      { name: "Real", color: "#111111" },
+      { id: "spoofed", brandId: "brand-x", name: "Spoofed" },
+    );
+    expect(draft.id).toBe("");
+    expect(draft.brandId).toBeNull();
+    expect(draft.name).toBe("Real");
+  });
+
+  it("rejects a non-object buffered bag from storage rather than trusting it", () => {
+    expect(readPendingFields(null)).toBeUndefined();
+    expect(readPendingFields("nope")).toBeUndefined();
+    expect(readPendingFields([1, 2])).toBeUndefined();
+    expect(readPendingFields({})).toBeUndefined();
+    expect(readPendingFields({ dailyVideos: 3 })).toEqual({ dailyVideos: 3 });
   });
 });

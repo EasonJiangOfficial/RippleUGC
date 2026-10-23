@@ -28,6 +28,8 @@ import {
 import { ReviewLinkShare } from "./ReviewLinkShare";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import { formatHandle } from "@/lib/platform-display";
+import { SnapchatIcon } from "@/components/ui/PlatformIcon";
+import { formatCompactCount } from "@/lib/format-views";
 
 const TikTokIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 448 512" fill="currentColor">
@@ -44,9 +46,10 @@ const InstagramIcon = ({ className }: { className?: string }) => (
 );
 
 function fmtViews(n: number) {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 export interface PostCardTarget {
@@ -93,6 +96,32 @@ export interface PostCardProps {
   ultraScriptDroppedAt?: string | null;
   referenceVideoId?: string | null;
   script?: string | null;
+  /**
+   * Staff-sheet handoff marker (`ScheduledPost.publishHandoff`). A handed-off
+   * row stays `status: SCHEDULED` until writeback settles it, so the card
+   * must read THIS field — not status alone — or the creator sees a post
+   * that is already in the staff queue as still "scheduled".
+   *
+   * Spec Q10: never say a human is involved. "In progress" is the same
+   * promise the ordinary PUBLISHING badge makes.
+   */
+  publishHandoff?: string | null;
+}
+
+/** Creator-visible in-flight states of the staff-sheet rail. */
+export const STAFF_HANDOFF_IN_PROGRESS_STATES = [
+  "SHEET_PENDING",
+  "SHEET_WRITTEN",
+] as const;
+
+export const STAFF_HANDOFF_IN_PROGRESS_LABEL = "In progress";
+
+export function isStaffHandoffInProgress(
+  publishHandoff: string | null | undefined,
+): boolean {
+  return (
+    publishHandoff === "SHEET_PENDING" || publishHandoff === "SHEET_WRITTEN"
+  );
 }
 
 export function PostCard({
@@ -109,12 +138,14 @@ export function PostCard({
   ultraScriptDroppedAt = null,
   referenceVideoId = null,
   script = null,
+  publishHandoff = null,
 }: PostCardProps) {
   const router = useRouter();
   const igTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "instagram");
   const ttTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "tiktok");
   const ytTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "youtube");
   const fbTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "facebook");
+  const scTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "snapchat");
   const totalViews = targets.reduce((s, t) => s + (t.viewCount ?? 0), 0);
   const targetlessStatusArgs = {
     status,
@@ -127,6 +158,17 @@ export function PostCard({
     script,
   };
   const incomplete = isTargetlessIncomplete(targetlessStatusArgs);
+  // ⛔ THE MARKER ALONE IS NOT "IN FLIGHT" — THE POST HAS TO STILL BE GOING OUT
+  // (2026-09-05, boosted-writeback-04.) Nothing in the repo ever writes
+  // `publishHandoff` back to null (lib/sheets/handoff-recovery.ts says so in as
+  // many words), so a post the creator CANCELLED keeps SHEET_WRITTEN forever
+  // and wore the same in-flight badge as a live handoff. SCHEDULED is the only
+  // status a handed-off post sits at while a human still owes it a publish:
+  // PENDING_APPROVAL is handled by the branch above, PUBLISHED /
+  // PARTIALLY_PUBLISHED are the settle's own crash window and must read as
+  // published, and CANCELLED / REJECTED / FAILED must read as themselves.
+  const handoffInProgress =
+    isStaffHandoffInProgress(publishHandoff) && status === "SCHEDULED";
 
   // Platform handles, collapsed into ONE muted line in the right-hand cell.
   // Previously four separate stacked blocks — each an icon + @handle + view
@@ -169,6 +211,13 @@ export function PostCard({
       Icon: Facebook,
       iconClass: "text-[var(--chart-facebook)]",
       label: formatHandle(fbTarget.connectedAccount.username),
+      href: null,
+    },
+    scTarget && {
+      key: "snapchat",
+      Icon: SnapchatIcon,
+      iconClass: "text-themed",
+      label: formatHandle(scTarget.connectedAccount.username),
       href: null,
     },
   ].filter(Boolean) as ReadonlyArray<{
@@ -265,6 +314,19 @@ export function PostCard({
             <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
             <span className="truncate">{PENDING_APPROVAL_LABEL}</span>
           </span>
+        ) : handoffInProgress ? (
+          // Staff-sheet rail. The row stays `status: SCHEDULED` until
+          // writeback settles it, so this must win over the raw SCHEDULED
+          // badge AND over the targetless pill (staff already own the row).
+          // Same visual as PUBLISHING — Q10 forbids naming the human on the
+          // other side, so the label is only "In progress".
+          <Badge
+            variant="warning"
+            className="max-w-full gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium"
+          >
+            <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-warning)]" />
+            <span className="truncate">{STAFF_HANDOFF_IN_PROGRESS_LABEL}</span>
+          </Badge>
         ) : incomplete ? (
           // Task #129 — a targetless SCHEDULED post can never publish (the
           // worker throws on zero targets), so it must not read as a

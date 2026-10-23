@@ -142,6 +142,8 @@ vi.mock("@/lib/prisma", () => {
           .filter((h) => accountIds.includes(h.accountId))
           .map((h) => ({
             id: h.platformPostId,
+            platform: h.platform,
+            facebookCrosspostTargetId: null,
             connectedAccountId: h.accountId,
             unifiedVideoLink:
               store.links.find((l) => l.platformPostId === h.platformPostId) ??

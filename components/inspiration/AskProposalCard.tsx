@@ -60,6 +60,60 @@
  * "0 credits now" above the button. Main has no per-row charge and credits are
  * permanently forbidden here, so the affordance is DELETED rather than blanked
  * — a zeroed price still teaches a creator that a price exists.
+ *
+ * ═══ THE SUMMARY BLOCK — WHAT THE PRESS DOES, ABOVE THE BUTTON ══════════════
+ * Restored from V2 (2026-08-26) after the catch-up merge took production's
+ * simpler layout wholesale. Two rows, and BOTH are read off the values this
+ * card will actually send:
+ *
+ *   • Campaign — `data.campaignId`, the id the confirm body carries, NAMED via
+ *     the `campaignNames` map the panel already holds. An id the panel cannot
+ *     name is reported as exactly that; the card never prints a raw id and
+ *     never guesses a name.
+ *   • Schedule — the span of the `scheduledAt` instants of the TICKED rows.
+ *     Not a promise: those instants were computed server-side at proposal time
+ *     and are posted back verbatim, so this line cannot drift from the door.
+ *
+ * ═══ THE THIRD ROW — `Stage` — IS BACK (2026-08-26) ═════════════════════════
+ * It was dropped in the catch-up-merge repair under a four-part ruling: that
+ * nothing SET a phase, nothing SERVED one, nothing WROTE one, and that `POSTED`
+ * was not permanent anyway, so the row would have printed "Not started" for
+ * every proposal that could exist and its warning would have been false. That
+ * ruling was correct on the tree it was written against and is now stale on
+ * three of its four legs. The pair-or-neither guard in
+ * `__tests__/AskProposalCard.summary.test.tsx` is what caught the day it turned:
+ *
+ *   • SERVED. `GET /api/inspiration/ask/proposal/[id]` echoes
+ *     `phase: proposal.phase ?? null`, and its own docblock now reads *"⛔ THE
+ *     CARD MUST PRINT THIS BEFORE THE BUTTON"*.
+ *   • WRITTEN. `POST /api/posts/batch-plan` takes `creativePhase` on its body
+ *     (`z.enum(CREATIVE_PHASES).optional()`) and resolves it through `phaseRow`,
+ *     V2's helper, which is back: a `POSTED` row is born
+ *     `status: "PUBLISHED"`.
+ *   • PERMANENT. `PUBLISHED` has an EMPTY user-transition list
+ *     (lib/posts/status-transitions.ts), so a row born there cannot be moved
+ *     back to `SCHEDULED` and Ripple can never publish it. Leg 4 of the old
+ *     ruling was about `PATCH /api/posts/[id]`, which still writes
+ *     `creativePhase` alone — but that is a DIFFERENT door and says nothing
+ *     about a row this card mints.
+ *
+ * Only leg 1 survives: `worker/inspiration-ask.ts` still never calls
+ * `normalizeProposalPhase`, so today the served phase is almost always null and
+ * the row reads "Not started". That is a TRUE statement about where the rows
+ * land, not a lie, and V2's reason for showing it at every stage holds: a row
+ * that appears in a planner section the creator did not expect is a row they go
+ * looking for. The warning sentence stays gated to `POSTED` alone.
+ *
+ * ⛔ AND THE CARD SENDS WHAT IT SHOWS. V2's card confirmed through the
+ * `{ proposalId }` door, where the SERVER rebuilt the body from Redis and put
+ * `proposal.phase` on it. This card posts the plain `{ batchRunId, items }`
+ * body instead, which carries no phase — so restoring the row alone would have
+ * printed "Posted" over a door that mints `NOT_STARTED`, the same lie the old
+ * ruling refused, merely inverted. `creativePhase` is therefore on the confirm
+ * body below, spread exactly like `campaignId`, and the Stage row is read off
+ * the same value. Every row of this summary is a value the press actually
+ * sends; that is the rule the block is built on and the row is not an
+ * exception.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -75,6 +129,10 @@ import {
 } from "lucide-react";
 
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+// TYPE ONLY. `creative-phase.ts` is pure data and a value import would be safe,
+// but nothing here needs one: the labels below are their own map, so importing
+// the type keeps this file's runtime graph unchanged.
+import type { CreativePhase } from "@/lib/planner/creative-phase";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { formatHandle } from "@/lib/platform-display";
 import { notifyPlannerRefresh } from "@/lib/planner/refresh";
@@ -116,6 +174,13 @@ interface AddResponse {
   createdAt: string;
   campaignId: string | null;
   batchRunId: string;
+  /**
+   * The planner stage every confirmed row lands in, echoed by the read door.
+   * `null`, or absent on a blob minted before the field existed, both mean the
+   * column default (`NOT_STARTED`) — which is why the confirm body below
+   * spreads it on truthiness rather than on `!== undefined`.
+   */
+  phase?: CreativePhase | null;
   items: ProposalItem[];
   /**
    * Retrieval PADDED rather than matched — the question's keywords hit
@@ -194,7 +259,100 @@ function formatSlot(iso: string): string {
   });
 }
 
-export function AskProposalCard({ proposalId }: { proposalId: string }) {
+/**
+ * Which UGC deal the rows land in.
+ *
+ * ⛳ A DEAL THE PANEL CANNOT NAME IS SAID PLAINLY. The creator learns a deal IS
+ * involved and the card does not invent which one — and a raw cuid is never
+ * shown, because an id on a confirm card is a question, not an answer.
+ */
+export function campaignLabel(
+  campaignId: string | null,
+  names: Readonly<Record<string, string>> | undefined,
+): string {
+  if (!campaignId) return "Not tied to a UGC deal";
+  return names?.[campaignId] ?? "One of your UGC deals";
+}
+
+/**
+ * The Stage row's value — the planner section these rows land in.
+ *
+ * Sentence case, matching the planner's own phase pills, so the creator reads
+ * the same word here that they will see on the row afterwards.
+ *
+ * Restored from V2 (d797a53da) unchanged, labels included.
+ */
+const PHASE_LABELS: Readonly<Record<CreativePhase, string>> = {
+  NOT_STARTED: "Not started",
+  FILMING: "Filming",
+  EDITING: "Editing",
+  FEEDBACK: "Feedback",
+  ERROR: "Publish error",
+  POSTED: "Posted",
+};
+
+export function phaseLabel(phase: CreativePhase | null | undefined): string {
+  return PHASE_LABELS[phase ?? "NOT_STARTED"];
+}
+
+/**
+ * ⛔ THE ONE SENTENCE THIS CARD OWES THE CREATOR, and the reason the Stage row
+ * exists at all.
+ *
+ * Every other stage is a label they can change in a click. `POSTED` is not: the
+ * confirm door writes those rows as already published (`phaseRow`,
+ * app/api/posts/batch-plan/route.ts) precisely so Ripple can never post a video
+ * the creator already posted themselves — and that is permanent, because
+ * `PUBLISHED` has an empty user-transition list. A creator who pressed confirm
+ * without reading this would find rows they cannot schedule.
+ *
+ * Returned as a whole string, and rendered only for POSTED: a warning shown
+ * beside every stage is a warning nobody reads by the third time.
+ *
+ * Restored from V2 (d797a53da). The sentence is V2's, verbatim.
+ */
+export function phaseConsequence(
+  phase: CreativePhase | null | undefined,
+): string | null {
+  if (phase !== "POSTED") return null;
+  return "These go in as already posted, so Ripple will not post them for you. That cannot be undone on these rows.";
+}
+
+/**
+ * The Schedule row's value — the span of the slots the press will send.
+ *
+ * ⛳ DERIVED FROM THE INSTANTS THEMSELVES, never from a cadence description.
+ * The server computed these at proposal time and the confirm body posts them
+ * back unchanged, so the only way this line can be wrong is if the rows are.
+ * Follows the tick boxes, because the tick boxes are what decide the batch.
+ */
+export function scheduleSummary(items: readonly ProposalItem[]): string {
+  const slots = items
+    .map((i) => i.scheduledAt)
+    .filter((s) => !Number.isNaN(new Date(s).getTime()))
+    .sort();
+  if (slots.length === 0) return "No rows selected";
+  const first = formatSlot(slots[0]!);
+  if (slots.length === 1) return first;
+  return `${first} – ${formatSlot(slots[slots.length - 1]!)}`;
+}
+
+export interface AskProposalCardProps {
+  /** The opaque id the agent handed back. The card fetches everything else. */
+  proposalId: string;
+  /**
+   * `campaignId -> display name`, built by the panel from the `/api/campaigns`
+   * list it already fetched for its suggestion chips. A MAP rather than a
+   * resolved name because the panel does not learn which deal is involved until
+   * this card's own fetch answers. A miss is said plainly — see `campaignLabel`.
+   */
+  campaignNames?: Readonly<Record<string, string>>;
+}
+
+export function AskProposalCard({
+  proposalId,
+  campaignNames,
+}: AskProposalCardProps) {
   const [data, setData] = useState<ProposalResponse | null>(null);
   const [loading, setLoading] = useState(true);
   /** A dead proposal, or a refusal from the write door. ONE sentence, always. */
@@ -324,6 +482,12 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
         body: JSON.stringify({
           batchRunId: data.batchRunId,
           ...(data.campaignId ? { campaignId: data.campaignId } : {}),
+          // ⛳ THE VALUE THE STAGE ROW PRINTS, ON THE BODY THAT PRINTS IT.
+          // The door resolves this through `phaseRow`, so `POSTED` mints
+          // `status: "PUBLISHED"` and the consequence sentence above the button
+          // is true. Omitted when null/absent so the door takes its own
+          // default — the same truthiness spread `campaignId` gets.
+          ...(data.phase ? { creativePhase: data.phase } : {}),
           items: picked.map((i) => ({
             ref: i.ref,
             scheduledAt: i.scheduledAt,
@@ -492,7 +656,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
         className="rounded-xl border border-themed surface-secondary p-3.5"
       >
         <p className="flex items-center gap-2 text-sm font-medium text-themed">
-          <Trash2 className="h-4 w-4 text-blue-600" aria-hidden />
+          <Trash2 className="h-4 w-4 text-[var(--color-primary)]" aria-hidden />
           Remove {data.items.length}{" "}
           {data.items.length === 1 ? "row" : "rows"} from your planner
         </p>
@@ -533,7 +697,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
         {error && (
           <p
             role="alert"
-            className="mt-3 rounded-lg border border-red-500/40 px-3 py-2 text-sm text-themed"
+            className="mt-3 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] px-3 py-2 text-sm text-themed"
             style={{
               backgroundColor:
                 "color-mix(in srgb, var(--color-danger) 12%, transparent)",
@@ -570,11 +734,66 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
   }
 
   return (
-    <div className="rounded-xl border border-themed surface-secondary p-3.5">
+    // `ask-proposal-card` / `ask-proposal-confirm` below are the two hooks
+    // `__tests__/AskPanel-proposal-marker` uses to prove the [[ripple-proposal]]
+    // marker is stripped from the prose AND summons this card. Production's
+    // rebuild of this component dropped them (the marker guard shipped on the
+    // V2 branch, against the older card); they are test hooks only.
+    <div
+      data-testid="ask-proposal-card"
+      className="rounded-xl border border-themed surface-secondary p-3.5"
+    >
       <p className="flex items-center gap-2 text-sm font-medium text-themed">
         <Sparkles className="h-4 w-4 text-themed-dim" aria-hidden />
         Add {count} {count === 1 ? "row" : "rows"} to your planner
       </p>
+
+      {/* ⛳ WHAT THE PRESS DOES, ABOVE THE BUTTON AND NEVER BEHIND A TOGGLE.
+          A two-column GRID rather than a stack of flex rows: at 390px the
+          schedule value wraps, and with flex rows the continuation line hangs
+          under the LABEL instead of under its own value. A fixed label column
+          keeps every value on one left edge. */}
+      <dl
+        data-testid="ask-proposal-summary"
+        className="mt-2.5 grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-1 text-xs leading-relaxed"
+      >
+        <dt className="text-themed-dim">UGC deal</dt>
+        <dd className="text-themed" data-testid="ask-proposal-campaign">
+          {campaignLabel(data.campaignId, campaignNames)}
+        </dd>
+        <dt className="text-themed-dim">Schedule</dt>
+        <dd className="text-themed" data-testid="ask-proposal-schedule">
+          {scheduleSummary(data.items.filter((i) => selected.has(i.ref)))}
+        </dd>
+        {/* WHICH PLANNER SECTION THESE LAND IN. Shown for every stage, not just
+            the interesting ones: a row that appears in a section the creator
+            did not expect is a row they go looking for. `POSTED` additionally
+            gets the consequence sentence below, because it is the only stage
+            that also decides whether Ripple may ever publish the row. */}
+        <dt className="text-themed-dim">Stage</dt>
+        <dd className="text-themed" data-testid="ask-proposal-phase">
+          {phaseLabel(data.phase)}
+        </dd>
+      </dl>
+
+      {/* ⛔ THE POSTED CONSEQUENCE — ABOVE THE BUTTON, NEVER BEHIND A TOGGLE.
+          The only irreversible thing this card can do, so it gets the one piece
+          of colour on the panel and a `role="note"` rather than a quiet grey
+          line under the summary.
+
+          ⚠️ `color-mix`, NOT `bg-[var(--color-warning)]/8`. Tailwind 3.4
+          compiles the slash form against a CSS variable to ZERO CSS, silently.
+          Tokens, not palette literals, so the note is theme-aware without a
+          `dark:` twin. */}
+      {phaseConsequence(data.phase) && (
+        <p
+          role="note"
+          data-testid="ask-proposal-phase-consequence"
+          className="mt-2 rounded-md border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_7%,transparent)] px-2.5 py-1.5 text-xs leading-relaxed text-themed"
+        >
+          {phaseConsequence(data.phase)}
+        </p>
+      )}
 
       <ul className="mt-3 space-y-2">
         {data.items.map((item) => {
@@ -715,6 +934,7 @@ export function AskProposalCard({ proposalId }: { proposalId: string }) {
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         <button
           type="button"
+          data-testid="ask-proposal-confirm"
           onClick={() => void confirm()}
           disabled={confirming || count === 0 || Boolean(data.blocked)}
           className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[var(--color-primary)] px-3.5 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"

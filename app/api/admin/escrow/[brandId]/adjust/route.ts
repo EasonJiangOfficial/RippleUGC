@@ -25,7 +25,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import {
   postManualEscrowAdjustment,
   ManualAdjustmentAmountInvalidError,
@@ -91,7 +91,7 @@ const adjustSchema = z.object({
 });
 
 async function postHandler(req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  const guard = await requireAdmin("escrow.adjust");
   if (guard.error) return guard.error;
   const adminUserId = guard.userId!;
 
@@ -191,7 +191,7 @@ async function postHandler(req: NextRequest, { params }: Params): Promise<NextRe
     }
     if (err instanceof StaleEscrowVersionError) {
       return NextResponse.json(
-        { error: "The account changed concurrently — please retry." },
+        { error: "The account changed concurrently. Please retry." },
         { status: 409 },
       );
     }
@@ -199,4 +199,4 @@ async function postHandler(req: NextRequest, { params }: Params): Promise<NextRe
   }
 }
 
-export const POST = withJsonErrorBoundary("admin/escrow/[brandId]/adjust POST", postHandler);
+export const POST = routeHandler("admin/escrow/[brandId]/adjust POST", postHandler);

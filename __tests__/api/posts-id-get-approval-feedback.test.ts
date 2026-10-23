@@ -246,3 +246,26 @@ describe("GET /api/posts/[id] — approval feedback payload", () => {
     consoleErrorSpy.mockRestore();
   });
 });
+
+describe("GET /api/posts/[id] — the send control learns a paid pool job is out", () => {
+  // F3 (2026-10-13): the relation is stripped from the payload, so without
+  // this flag the post page re-offered "Send clips" after a pool send and the
+  // press 409'd "These clips are already with Ripple editors".
+  it.each([
+    ["an AVAILABLE planned request", { plannedEditRequests: [{ status: "AVAILABLE", autoEdit: false }] }, true],
+    ["a CLAIMED batch request", { plannedEditRequests: [], batchEditRequest: { id: "b1", status: "CLAIMED" } }, true],
+    ["only a DELIVERED request", { plannedEditRequests: [{ status: "DELIVERED", autoEdit: false }] }, false],
+    ["no request", { plannedEditRequests: [] }, false],
+  ])("openPaidEditRequest with %s", async (_label, rel, expected) => {
+    store.posts.push({
+      id: "post-pool", userId: "creator-1", status: "SCHEDULED",
+      scheduledAt: new Date("2026-06-05T10:00:00Z"), createdAt: new Date("2026-06-01T10:00:00Z"),
+      description: "cap", ...rel,
+    });
+    const res = await GET(req, ctx("post-pool"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.openPaidEditRequest).toBe(expected);
+    expect(body.plannedEditRequests).toBeUndefined();
+  });
+});

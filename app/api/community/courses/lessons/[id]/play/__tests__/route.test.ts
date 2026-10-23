@@ -56,7 +56,7 @@ function ctx() {
 /** A real, published video lesson owned by community B. */
 function publishedLessonInB() {
   return {
-    videoPath: "communities/B/lesson-x.mp4",
+    videoPath: "community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000001.mp4",
     pdfPath: null,
     textContent: null,
     durationSec: 120,
@@ -129,7 +129,7 @@ describe("GET .../lessons/[id]/play · cross-community existence oracle (J3-2)",
       asset: "video",
     });
     expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith(
-      "communities/B/lesson-x.mp4",
+      "community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000001.mp4",
     );
   });
 });
@@ -142,8 +142,8 @@ describe("GET .../lessons/[id]/play · cross-community existence oracle (J3-2)",
 describe("GET .../lessons/[id]/play · ?asset selects between coexisting formats", () => {
   function videoAndPdfLesson() {
     return {
-      videoPath: "communities/B/lesson-x.mp4",
-      pdfPath: "communities/B/lesson-x.pdf",
+      videoPath: "community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000001.mp4",
+      pdfPath: "community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000002.pdf",
       textContent: "also has text",
       durationSec: 120,
       module: { course: { brandId: "community-b", published: true } },
@@ -172,7 +172,7 @@ describe("GET .../lessons/[id]/play · ?asset selects between coexisting formats
     const res = await GET(reqWith("pdf"), ctx());
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ url: "https://signed.example/x.pdf", asset: "pdf" });
-    expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith("communities/B/lesson-x.pdf");
+    expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith("community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000002.pdf");
   });
 
   it("asset=video signs the video", async () => {
@@ -181,7 +181,7 @@ describe("GET .../lessons/[id]/play · ?asset selects between coexisting formats
       url: "https://signed.example/lesson-x",
       asset: "video",
     });
-    expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith("communities/B/lesson-x.mp4");
+    expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith("community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000001.mp4");
   });
 
   it("omitting asset prefers the video (unchanged default for un-updated callers)", async () => {
@@ -236,9 +236,9 @@ describe("GET .../lessons/[id]/play · serves the transcoded rendition, falls ba
 
   function lessonWith(videoRenditionPath: string | null | undefined) {
     return {
-      videoPath: "community-courses/b/lesson-x/uuid.mp4",
+      videoPath: "community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000003.mp4",
       videoRenditionPath,
-      pdfPath: "community-courses/b/lesson-x/uuid.pdf",
+      pdfPath: "community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000004.pdf",
       textContent: null,
       durationSec: 600,
       module: { course: { brandId: "community-b", published: true } },
@@ -256,21 +256,21 @@ describe("GET .../lessons/[id]/play · serves the transcoded rendition, falls ba
 
   it("signs the RENDITION, not the 2.55 GB original, once one exists", async () => {
     mockGetLessonForPlayback.mockResolvedValue(
-      lessonWith("community-courses/b/lesson-x/uuid.web.mp4"),
+      lessonWith("community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000003.web.mp4"),
     );
     const res = await GET(reqWith("video"), ctx());
     expect(res.status).toBe(200);
     expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith(
-      "community-courses/b/lesson-x/uuid.web.mp4",
+      "community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000003.web.mp4",
     );
     expect(mockCreateSignedDownloadUrl).not.toHaveBeenCalledWith(
-      "community-courses/b/lesson-x/uuid.mp4",
+      "community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000003.mp4",
     );
   });
 
   it("keeps the response SHAPE unchanged so every existing client is untouched", async () => {
     mockGetLessonForPlayback.mockResolvedValue(
-      lessonWith("community-courses/b/lesson-x/uuid.web.mp4"),
+      lessonWith("community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000003.web.mp4"),
     );
     const res = await GET(reqWith("video"), ctx());
     expect(await res.json()).toEqual({
@@ -284,7 +284,7 @@ describe("GET .../lessons/[id]/play · serves the transcoded rendition, falls ba
     const res = await GET(reqWith("video"), ctx());
     expect(res.status).toBe(200);
     expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith(
-      "community-courses/b/lesson-x/uuid.mp4",
+      "community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000003.mp4",
     );
   });
 
@@ -293,18 +293,18 @@ describe("GET .../lessons/[id]/play · serves the transcoded rendition, falls ba
     const res = await GET(reqWith("video"), ctx());
     expect(res.status).toBe(200);
     expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith(
-      "community-courses/b/lesson-x/uuid.mp4",
+      "community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000003.mp4",
     );
   });
 
   it("a rendition never leaks into the PDF slot", async () => {
     mockGetLessonForPlayback.mockResolvedValue(
-      lessonWith("community-courses/b/lesson-x/uuid.web.mp4"),
+      lessonWith("community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000003.web.mp4"),
     );
     const res = await GET(reqWith("pdf"), ctx());
     expect(res.status).toBe(200);
     expect(mockCreateSignedDownloadUrl).toHaveBeenCalledWith(
-      "community-courses/b/lesson-x/uuid.pdf",
+      "community-courses/community-b/lesson-x/00000000-0000-4000-8000-000000000004.pdf",
     );
   });
 

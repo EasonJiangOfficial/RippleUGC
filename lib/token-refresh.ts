@@ -353,6 +353,25 @@ export async function refreshYouTubeToken(
 export async function refreshAccountToken(
   account: ConnectedAccount
 ): Promise<void> {
+  // ⛔ AGGREGATOR ROWS ARE NEVER REFRESHED BY US — the guard `ensureFreshAccountToken`
+  // (the sync path, 30 lines down) has always had and this dispatcher never did.
+  //
+  // POST_FOR_ME / OUTSTAND hold and rotate the real platform credential
+  // themselves; our `accessToken` is a marker (lib/providers/placeholder-token.ts)
+  // and our `tokenExpiresAt` is meaningless for them. Without this, a PFM row
+  // carrying a stale `tokenExpiresAt` (the shape a direct→PFM migration leaves
+  // behind) took the publish worker's `tokenExpiresAt < now` branch and:
+  //   - TIKTOK threw "No refresh token for TikTok account …" before any provider
+  //     call, silently removing the target from an otherwise-healthy publish;
+  //   - FACEBOOK fell through the bare `else` below into the INSTAGRAM refresh
+  //     flow and threw "Legacy decrypt failed".
+  // Both surfaced to the creator as "reconnect your account" — advice that can
+  // never fix it, because the next connect writes the same placeholder.
+  //
+  // A no-op (not a throw): every caller treats a returning refresh as success,
+  // which is the truth here — there was nothing of ours to refresh.
+  if (holdsPlaceholderToken(account.provider)) return;
+
   if (account.platform === "TIKTOK") {
     await refreshTikTokToken(account);
   } else if (account.platform === "YOUTUBE") {

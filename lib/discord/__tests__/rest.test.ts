@@ -15,11 +15,16 @@ import {
   fetchGuildMember,
   listGuildMembers,
   createGuildChannel,
+  deleteChannel,
   postChannelMessage,
+  postChannelEmbed,
+  DISCORD_FLAG_SUPPRESS_NOTIFICATIONS,
+  addGuildMember,
   addGuildMemberRole,
   removeGuildMemberRole,
+  removeGuildMember,
   MAX_RETRY_AFTER_MS,
-  DISCORD_REST_API,
+  DISCORD_API,
 } from "../rest";
 import { MessagingApiError } from "@/lib/messaging/http";
 
@@ -145,7 +150,7 @@ describe("fetchGuildMember", () => {
     expect(out.ok).toBe(true);
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_REST_API}/guilds/111111111111111111/members/222222222222222222`);
+    expect(url).toBe(`${DISCORD_API}/guilds/111111111111111111/members/222222222222222222`);
     expect(init.method).toBe("GET");
     expect((init.headers as Record<string, string>).Authorization).toBe("Bot bot-tok");
   });
@@ -207,7 +212,7 @@ describe("createGuildChannel", () => {
     });
     expect(out.ok).toBe(true);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_REST_API}/guilds/111111111111111111/channels`);
+    expect(url).toBe(`${DISCORD_API}/guilds/111111111111111111/channels`);
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string).name).toBe("support-x-2222");
   });
@@ -265,7 +270,7 @@ describe("addGuildMemberRole", () => {
 
     expect(out.ok).toBe(true);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_REST_API}/guilds/g1/members/u1/roles/r1`);
+    expect(url).toBe(`${DISCORD_API}/guilds/g1/members/u1/roles/r1`);
     expect(init.method).toBe("PUT");
     expect(init.headers.Authorization).toBe("Bot bot-token");
   });
@@ -297,7 +302,7 @@ describe("removeGuildMemberRole — the revoke half", () => {
 
     expect(out.ok).toBe(true);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`${DISCORD_REST_API}/guilds/g1/members/u1/roles/r1`);
+    expect(url).toBe(`${DISCORD_API}/guilds/g1/members/u1/roles/r1`);
     expect(init.method).toBe("DELETE");
     expect(init.headers.Authorization).toBe("Bot bot-token");
   });
@@ -319,6 +324,48 @@ describe("removeGuildMemberRole — the revoke half", () => {
     expect(out.ok).toBe(false);
     if (out.ok) throw new Error("unreachable");
     expect(out.failure.kind).toBe("unavailable");
+  });
+});
+
+describe("removeGuildMember — the free-tier kick", () => {
+  it("DELETEs the member path (no role segment) with the bot token", async () => {
+    fetchMock.mockResolvedValue(res(null, 204));
+    expect(await removeGuildMember("bot-token", "g1", "u/1")).toEqual({ ok: true, value: null });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DISCORD_API}/guilds/g1/members/u%2F1`);
+    expect(init.method).toBe("DELETE");
+    expect(init.headers.Authorization).toBe("Bot bot-token");
+    expect(init.headers["X-Audit-Log-Reason"]).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("sends an optional audit-log reason, URL-encoded", async () => {
+    fetchMock.mockResolvedValue(res(null, 204));
+    await removeGuildMember("bot-token", "g1", "u1", "Ripple: not linked by the deadline");
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers["X-Audit-Log-Reason"]).toBe("Ripple%3A%20not%20linked%20by%20the%20deadline");
+    expect(init.headers.Authorization).toBe("Bot bot-token");
+  });
+
+  it("treats a 404 as already gone", async () => {
+    fetchMock.mockResolvedValue(res({ code: 10007, message: "Unknown Member" }, 404));
+    expect(await removeGuildMember("bot-token", "g1", "u1")).toEqual({ ok: true, value: null });
+  });
+
+  it("reports a 403 (no Kick Members, or role too low) as `forbidden`", async () => {
+    fetchMock.mockResolvedValue(res({ message: "Missing Permissions" }, 403));
+    const out = await removeGuildMember("bot-token", "g1", "u1");
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("forbidden");
+  });
+
+  it("surfaces a 429 with its wait and does not retry", async () => {
+    fetchMock.mockResolvedValue(res({ retry_after: 2 }, 429));
+    const out = await removeGuildMember("bot-token", "g1", "u1");
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure).toMatchObject({ kind: "rate_limited", retryAfterMs: 2000 });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
 
@@ -356,5 +403,108 @@ describe("⛔ THIS MODULE NEVER RETRIES AND NEVER SLEEPS", () => {
     expect(out.ok).toBe(false);
     if (out.ok) throw new Error("unreachable");
     expect(out.failure.kind).toBe("unavailable");
+  });
+});
+
+describe("addGuildMember — the automatic join", () => {
+  it("PUTs with the BOT token in the header and the USER token in the body", async () => {
+    // Both halves are required by Discord and each proves a different thing:
+    // the header that our app is asking, the body that the person agreed.
+    fetchMock.mockResolvedValue(res(null, 201));
+    const out = await addGuildMember("bot-token", "g1", "u1", "user-access-token");
+
+    expect(out.ok).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${DISCORD_API}/guilds/g1/members/u1`);
+    expect(init.method).toBe("PUT");
+    expect(init.headers.Authorization).toBe("Bot bot-token");
+    expect(JSON.parse(init.body as string)).toEqual({
+      access_token: "user-access-token",
+    });
+  });
+
+  it("treats an ALREADY-A-MEMBER 204 with an empty body as success", async () => {
+    // Discord's PUT members is idempotent: 201 on a fresh join, 204 and NO
+    // BODY when they are already in. Reading that as an error would tell a
+    // member they failed to join a server they are standing in.
+    fetchMock.mockResolvedValue(res(null, 204));
+    const out = await addGuildMember("bot-token", "g1", "u1", "tok");
+    expect(out.ok).toBe(true);
+  });
+
+  it("reports a 403 as `forbidden` — our bot is missing a permission", async () => {
+    fetchMock.mockResolvedValue(
+      res({ message: "Missing Permissions", code: 50013 }, 403),
+    );
+    const out = await addGuildMember("bot-token", "g1", "u1", "tok");
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("forbidden");
+  });
+
+  it("classifies a rate limit and a 5xx distinctly", async () => {
+    fetchMock.mockResolvedValue(res({ retry_after: 2, global: false }, 429));
+    const limited = await addGuildMember("bot-token", "g1", "u1", "tok");
+    expect(limited.ok).toBe(false);
+    if (limited.ok) throw new Error("unreachable");
+    expect(limited.failure.kind).toBe("rate_limited");
+
+    fetchMock.mockResolvedValue(res({ message: "server go boom" }, 502));
+    const down = await addGuildMember("bot-token", "g1", "u1", "tok");
+    expect(down.ok).toBe(false);
+    if (down.ok) throw new Error("unreachable");
+    expect(down.failure.kind).toBe("unavailable");
+  });
+
+  it("NEVER puts the user access token in a failure message", async () => {
+    // The failure is built from Discord's RESPONSE. If it ever quoted our own
+    // request body, one 400 would write a live OAuth token into a log.
+    fetchMock.mockResolvedValue(res({ message: "Bad", code: 50035 }, 400));
+    const out = await addGuildMember("bot-token", "g1", "u1", "SUPER-SECRET-TOKEN");
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("unreachable");
+    expect(JSON.stringify(out.failure)).not.toContain("SUPER-SECRET-TOKEN");
+  });
+
+  it("never throws on a network failure", async () => {
+    fetchMock.mockRejectedValue(new Error("ECONNRESET"));
+    const out = await addGuildMember("bot-token", "g1", "u1", "tok");
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("unreachable");
+    expect(out.failure.kind).toBe("unavailable");
+  });
+});
+
+describe("deleteChannel", () => {
+  it("deletes exactly the encoded channel with a bounded request", async () => {
+    fetchMock.mockResolvedValue(res({},200));
+    expect(await deleteChannel("test-token", "channel/id")).toEqual({ok:true,value:true});
+    expect(fetchMock).toHaveBeenCalledWith(`${DISCORD_API}/channels/channel%2Fid`, expect.objectContaining({method:"DELETE",signal:expect.any(AbortSignal)}));
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+  it("treats a deleted channel's 404 as complete", async () => {
+    fetchMock.mockResolvedValue(res({code:10003,message:"Unknown Channel"},404));
+    expect(await deleteChannel("test-token", "old")).toEqual({ok:true,value:true});
+  });
+  it("surfaces 429 and does not retry inside the transport", async () => {
+    fetchMock.mockResolvedValue(res({retry_after:2,global:true},429));
+    expect(await deleteChannel("test-token", "room")).toMatchObject({ok:false,failure:{kind:"rate_limited",retryAfterMs:2000,global:true}});
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe("postChannelEmbed — the @silent send", () => {
+  const body = () => JSON.parse(String(fetchMock.mock.calls[0][1].body));
+  it("sends SUPPRESS_NOTIFICATIONS (1<<12) when silent, so a backfill pings no phone", async () => {
+    fetchMock.mockResolvedValueOnce(res({ id: "m1" }));
+    await postChannelEmbed("tok", "chan", { title: "t" }, "n1", { silent: true });
+    expect(DISCORD_FLAG_SUPPRESS_NOTIFICATIONS).toBe(4096);
+    expect(body().flags).toBe(4096);
+    expect(body().allowed_mentions).toEqual({ parse: [] });
+  });
+  it("sends no flags by default, so the daily drop still notifies", async () => {
+    fetchMock.mockResolvedValueOnce(res({ id: "m1" }));
+    await postChannelEmbed("tok", "chan", { title: "t" }, "n1");
+    expect(body().flags).toBeUndefined();
   });
 });
