@@ -1,9 +1,14 @@
 /**
- * ⛳ EVERY FRESH CREATOR PLANNER ROW IS BORN WITH THE APPROVAL HOLD SET.
+ * ⛳ EVERY FRESH CREATOR PLANNER ROW IS BORN WITH THE SHARED APPROVAL DEFAULT.
  *
- * Owner, 2026-08-10: *"this should be on by default not off it should be opt
- * out not opt in"* — the slide-out's "Require approval before publishing"
- * toggle, rendered OFF.
+ * ⚠️ SPEC CHANGE, owner 2026-10-22: *"make require approval off by defualt
+ * instead of on"*. The shared constant is now `false`, so every fresh row is
+ * born with the hold explicitly OFF. The filename predates that ruling; the
+ * property it guards — every seam writes the ONE shared constant — is unchanged.
+ *
+ * History: owner, 2026-08-10: *"this should be on by default not off it should
+ * be opt out not opt in"* — the slide-out's "Require approval before
+ * publishing" toggle, rendered OFF.
  *
  * ─── Why the default cannot live in the component ──────────────────────────
  * `PlannerSlideout` already had `useState(true)`. It never applied, because
@@ -31,7 +36,7 @@
  * "Import it; never restate the literal, or the paths drift" — so the old
  * substring is now the thing the codebase forbids, not the thing it wants.
  * `app/api/posts/__tests__/new-post-approval-default.test.ts` owns the wider
- * property (the constant is `true`, ALL FOUR paths import it, and none of them
+ * property (the constant is `false`, ALL FOUR paths import it, and none of them
  * restates the literal) and asserts the NULL invariant behaviourally. What is
  * left here, and what this file keeps, is the two seams that have no
  * handler-level test of their own.
@@ -55,7 +60,7 @@ const read = (p: string) => fs.readFileSync(path.join(ROOT, p), "utf8");
 const ENSURE_DAILY = read("lib/posts/ensure-daily-rows.ts");
 const BATCH_PLAN = read("app/api/posts/batch-plan/route.ts");
 
-describe("fresh creator planner rows hold approval by default", () => {
+describe("fresh creator planner rows take the shared approval default", () => {
   it("the daily placeholder rows set it", () => {
     // Guard the guard: this file must still be the thing that builds row data.
     expect(ENSURE_DAILY).toContain("createMany");
@@ -94,17 +99,20 @@ describe("fresh creator planner rows hold approval by default", () => {
     expect(BATCH_PLAN).toContain("creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL");
   });
 
-  it("neither seam writes a literal false — that would clobber, not default", () => {
+  it("neither seam restates a literal — the constant is the only default", () => {
     for (const src of [ENSURE_DAILY, BATCH_PLAN]) {
+      // A literal `false` is the default's VALUE now, but restating it is how
+      // the seams drift from the shared constant. (`true` is not scanned: the
+      // batch-plan route cites it in a comment about an old regression.)
       expect(src).not.toContain("creatorRequireApproval: false");
     }
   });
 
-  it("GUARDS THE GUARD: the shared constant they import is still ON", () => {
+  it("GUARDS THE GUARD: the shared constant they import is OFF", () => {
     // Without this, both scans above would stay green if someone flipped the
-    // constant to false — the whole point of hoisting it is that ONE edit moves
-    // every path, which cuts both ways.
-    expect(NEW_POST_REQUIRE_APPROVAL).toBe(true);
+    // constant back to true — the whole point of hoisting it is that ONE edit
+    // moves every path, which cuts both ways. Owner 2026-10-22: OFF.
+    expect(NEW_POST_REQUIRE_APPROVAL).toBe(false);
     for (const src of [ENSURE_DAILY, BATCH_PLAN]) {
       expect(src).toContain('from "@/lib/posts/new-post-defaults"');
     }

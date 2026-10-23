@@ -1257,6 +1257,9 @@ describe("per-video UGC deal, end to end", () => {
       target: { files: [videoFile("approval.mp4")] },
     });
     await waitFor(() => expect(screen.getByTestId("batch-queue-when-video-1")).toBeTruthy());
+    // Spec change 2026-10-22 (owner: "make require approval off by defualt
+    // instead of on"): the hold is opt-in now, so arm it to reach the floor.
+    await user.click(screen.getByTestId("composer-require-approval-video-1"));
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
     await user.click(advance()); // -> schedule
@@ -1484,11 +1487,13 @@ describe("the Post batch still publishes", () => {
     expect(screen.queryByTestId("composer-require-approval")).toBeNull();
     const firstApproval = screen.getByTestId("composer-require-approval-video-1");
     const secondApproval = screen.getByTestId("composer-require-approval-video-2");
-    expect(firstApproval).toHaveAttribute("aria-checked", "true");
+    // Spec change 2026-10-22: the creator's own hold defaults OFF; the brand
+    // row still reads ON (and locked) because the brand requires it.
+    expect(firstApproval).toHaveAttribute("aria-checked", "false");
     expect(secondApproval).toHaveAttribute("aria-checked", "true");
     expect(secondApproval).toBeDisabled();
     await user.click(firstApproval);
-    expect(firstApproval).toHaveAttribute("aria-checked", "false");
+    expect(firstApproval).toHaveAttribute("aria-checked", "true");
     expect(secondApproval).toHaveAttribute("aria-checked", "true");
 
     await user.click(advance());
@@ -1509,7 +1514,7 @@ describe("the Post batch still publishes", () => {
     expect(within(screen.getByTestId("composer-batch-platform-video-2")).queryByRole("radio")).toBeNull();
     await user.click(screen.getByRole("button", { name: /^Back/ })); // -> caption
     await user.click(screen.getByRole("button", { name: /^Back/ })); // -> files
-    expect(screen.getByTestId("composer-require-approval-video-1")).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("composer-require-approval-video-1")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("composer-require-approval-video-2")).toHaveAttribute("aria-checked", "true");
   });
 
@@ -1549,7 +1554,9 @@ describe("the Post batch still publishes", () => {
     await waitFor(() =>
       expect(screen.getByTestId("batch-queue-when-video-2")).toBeTruthy(),
     );
-    await user.click(screen.getByTestId("composer-require-approval-video-1"));
+    // Spec change 2026-10-22: both rows start OFF; arming the SECOND row's hold
+    // keeps the per-row contract (one row held, one not) pinned.
+    await user.click(screen.getByTestId("composer-require-approval-video-2"));
 
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
@@ -1568,8 +1575,8 @@ describe("the Post batch still publishes", () => {
       JSON.parse(String((c[1] as RequestInit).body)),
     );
     expect(bodies.map((b) => b.videoId)).toEqual(["vid-1", "vid-2"]);
-    // Turning off the first row's approval hold can move only that row to its
-    // shorter valid default; the submitted times remain independently keyed.
+    // Arming only the second row's approval hold can move only that row to
+    // its longer valid default; the submitted times remain independently keyed.
     expect(new Date(bodies[0].scheduledAt).getTime()).toBeLessThan(
       new Date(bodies[1].scheduledAt).getTime(),
     );

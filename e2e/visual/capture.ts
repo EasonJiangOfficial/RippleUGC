@@ -599,6 +599,24 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // Post path, the final-video step — where "Require approval before
+    // publishing" lives. Owner 2026-10-22: it opens OFF on a new post.
+    slug: "auto-poster-composer-post-final-video",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.getByRole("button", { name: /^Just one/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+      await page.getByRole("button", { name: "Continue" }).click(); // reference -> final video
+      await page.getByTestId("composer-require-approval").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(250);
+    },
+  },
+  {
     // Caption AND hashtags on ONE screen (owner: "combine caption and hashtags
     // in the same phase"), with the campaign's defaults already seeded — the
     // dependency that makes the campaign-first ordering worth it.
@@ -1279,6 +1297,31 @@ const SURFACES: Surface[] = [
     slug: "campaign-account-status",
     path: "/review/harness/campaign-account-status",
   },
+  // ═══ Deal page: Facebook Page picker (2026-10-22) ═══
+  // One Page per deal, picked from every Page the creator has. The dropdown is
+  // opened by clicking the real trigger.
+  { slug: "facebook-page-picker", path: "/review/harness/facebook-page-picker?state=selected" },
+  {
+    slug: "facebook-page-picker-open",
+    path: "/review/harness/facebook-page-picker?state=selected",
+    action: async (page) => {
+      await page.getByTestId("facebook-page-picker").click();
+      await page.getByRole("listbox").waitFor();
+      await page.waitForTimeout(250);
+    },
+  },
+  { slug: "facebook-page-picker-prompt", path: "/review/harness/facebook-page-picker?state=prompt" },
+  {
+    slug: "facebook-page-picker-prompt-open",
+    path: "/review/harness/facebook-page-picker?state=prompt",
+    action: async (page) => {
+      await page.getByTestId("facebook-page-picker").click();
+      await page.getByRole("listbox").waitFor();
+      await page.waitForTimeout(250);
+    },
+  },
+  { slug: "facebook-page-picker-blocked", path: "/review/harness/facebook-page-picker?state=blocked" },
+  { slug: "facebook-page-picker-single", path: "/review/harness/facebook-page-picker?state=single" },
   // ═══ Deal page: ONE deal settings card under the accounts (2026-10-21) ═══
   // Revenue Tracking + Default Hashtags & @mentions + Posting Target, framed
   // by stand-ins for the platform grid above and the deal performance card below
@@ -2334,25 +2377,102 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
-
-  // ── Creator-side "Require approval before publishing" (owner 2026-07-29) ──
-  // The toggle defaults ON, so `?state=on` IS the composer as it opens. The
-  // `off` capture drives the REAL toggle rather than feeding a different
-  // fixture, so it proves the interaction produces the state (Post now becomes
-  // usable again, the schedule label reverts) rather than proving a prop.
+  // Owner 2026-10-22: a Drive attach cleared the link and Schedule then asked
+  // for a Drive link. Drive tab with a pasted link, the attached card after
+  // the REAL "Attach from Drive" click, then the REAL Schedule click.
   {
-    slug: "planner-creator-approval-on",
-    path: "/review/harness/planner-creator-approval?state=on",
+    slug: "planner-drive-attach-before",
+    path: "/review/harness/planner-drive-attach",
     settleMs: 500,
     action: async (page) => {
-      await page
-        .getByTestId("creator-require-approval-toggle")
-        .scrollIntoViewIfNeeded();
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      const input = page.getByPlaceholder("https://drive.google.com/file/d/...");
+      await input.fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await input.scrollIntoViewIfNeeded();
       await page.waitForTimeout(150);
     },
   },
   {
-    slug: "planner-creator-approval-off",
+    slug: "planner-drive-attach-attached",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      await page
+        .getByPlaceholder("https://drive.google.com/file/d/...")
+        .fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await page.getByRole("button", { name: "Attach from Drive" }).click();
+      const card = page.getByText("Attached from Drive, ready to schedule");
+      await card.waitFor({ timeout: 10_000 });
+      await card.scrollIntoViewIfNeeded();
+      // Let the attach toast leave so it does not cover the panel header.
+      await page.getByText("Video attached from Drive", { exact: true }).waitFor({ state: "detached", timeout: 15_000 });
+    },
+  },
+  // Back on the Drive tab after the attach: the box is empty, and the line
+  // under it says which video Schedule will use.
+  {
+    slug: "planner-drive-attach-drive-tab",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      await page
+        .getByPlaceholder("https://drive.google.com/file/d/...")
+        .fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await page.getByRole("button", { name: "Attach from Drive" }).click();
+      await page.getByText("Attached from Drive, ready to schedule").waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      const note = page.getByText("gym-routine-final.mp4 is attached. Paste a link to replace it.");
+      await note.waitFor({ timeout: 5_000 });
+      await note.scrollIntoViewIfNeeded();
+      // Let the attach toast leave so it does not cover the panel header.
+      await page.getByText("Video attached from Drive", { exact: true }).waitFor({ state: "detached", timeout: 15_000 });
+    },
+  },
+  {
+    slug: "planner-drive-attach-scheduled",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      await page
+        .getByPlaceholder("https://drive.google.com/file/d/...")
+        .fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await page.getByRole("button", { name: "Attach from Drive" }).click();
+      const card = page.getByText("Attached from Drive, ready to schedule");
+      await card.waitFor({ timeout: 10_000 });
+      await page.getByText("Video attached from Drive", { exact: true }).waitFor({ state: "detached", timeout: 15_000 });
+      await page.getByRole("button", { name: /schedule post/i }).click();
+      // The success toast (any of the five schedule messages) must mount,
+      // never the "Please enter a Google Drive link." refusal.
+      const toastText = page
+        .getByText(/Locked in\.|Scheduled!|All set\.|Done! Your content|Posted to the calendar/)
+        .first();
+      await toastText.waitFor({ timeout: 10_000 });
+      // It mounts at opacity 0 and springs in; shoot it once fully painted.
+      await page.waitForFunction(
+        () =>
+          Array.from(document.querySelectorAll("[aria-live]")).some(
+            (el) =>
+              getComputedStyle(el).opacity === "1" &&
+              /Locked in\.|Scheduled!|All set\.|Done! Your content|Posted to the calendar/.test(el.textContent ?? ""),
+          ),
+        undefined,
+        { timeout: 5_000 },
+      );
+      await card.scrollIntoViewIfNeeded();
+    },
+  },
+
+  // ── Creator-side "Require approval before publishing" ──────────────────────
+  // Owner 2026-10-22: "make require approval off by defualt instead of on". The
+  // toggle defaults OFF, so `?state=off` IS the composer as it opens. The `on`
+  // capture drives the REAL toggle rather than feeding a different fixture, so
+  // it proves the interaction produces the state (Post now locks out, the
+  // schedule label is relabelled) rather than proving a prop.
+  {
+    slug: "planner-creator-approval-on",
     path: "/review/harness/planner-creator-approval?state=on",
     settleMs: 500,
     action: async (page) => {
@@ -2360,6 +2480,17 @@ const SURFACES: Surface[] = [
       await toggle.scrollIntoViewIfNeeded();
       await toggle.click();
       await page.waitForTimeout(250);
+    },
+  },
+  {
+    slug: "planner-creator-approval-off",
+    path: "/review/harness/planner-creator-approval?state=off",
+    settleMs: 500,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
     },
   },
   {
@@ -2373,7 +2504,7 @@ const SURFACES: Surface[] = [
   // existed could not have its approval changed — the owner turned it on and
   // the review page still said "No approval needed". These three prove the
   // control now exists on a live post, reads the PERSISTED value rather than
-  // the compose form's default-ON state, and sits alongside (not instead of)
+  // the compose form's new-post default, and sits alongside (not instead of)
   // the release control on a held post.
   {
     slug: "planner-existing-approval-off",
@@ -2483,14 +2614,12 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    // ⛳ WHAT A "+ Add" ROW LOOKS LIKE SINCE 2026-08-10 — approval is opt-out
-    // (owner: "this should be on by default not off it should be opt out not
-    // opt in"). POST /api/posts/draft now writes `creatorRequireApproval: true`
-    // at creation, so the row is flagged while still SCHEDULED — nothing HOLDS
-    // a row that has no targets yet. This is the frame that replaces
-    // `planner-draft-approval-off` as the everyday planner state; that one is
-    // kept because legacy rows created before this change still read null.
-    slug: "planner-draft-approval-fresh-default-on",
+    // ⛳ WHAT A "+ Add" ROW LOOKS LIKE SINCE 2026-10-22 — approval is opt-in
+    // (owner: "make require approval off by defualt instead of on"). POST
+    // /api/posts/draft writes `creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL`
+    // (false) at creation, so the row opens with the toggle OFF. Before this
+    // ruling the slug was `planner-draft-approval-fresh-default-on`.
+    slug: "planner-draft-approval-fresh-default-off",
     path: "/review/harness/planner-creator-approval?state=draft-fresh",
     settleMs: 600,
     action: async (page) => {

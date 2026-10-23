@@ -148,8 +148,12 @@ describe("the delivered cut fills the final-video slot without releasing the hol
 });
 
 /**
- * Owner, 2026-08-19: *"this option should be on by defualt, make it opt out
- * instead of opt in"*, and on placement: *"It should only appear in the post
+ * ⚠️ SPEC CHANGE, owner 2026-10-22: *"make require approval off by defualt
+ * instead of on"* — supersedes the 2026-08-19 default-ON ruling. The toggle now
+ * starts from `NEW_POST_REQUIRE_APPROVAL` (false). Placement is unchanged.
+ *
+ * Owner, 2026-08-19 (default part superseded): *"this option should be on by
+ * defualt, make it opt out instead of opt in"*, and on placement: *"It should only appear in the post
  * flow not the planning flow ... Just put it in the step that requires you to
  * upload the final video"*.
  *
@@ -159,11 +163,12 @@ describe("the delivered cut fills the final-video slot without releasing the hol
  * silently stops them publishing. The default is therefore a CLIENT default for
  * a post being created, and an existing row's stored value always wins.
  */
-describe("require-approval defaults ON for NEW posts only", () => {
-  it("the Post flow's video step carries the toggle, defaulted on", () => {
+describe("require-approval takes the shared OFF default for NEW posts only", () => {
+  it("the Post flow's video step carries the toggle, defaulted off", () => {
     const t = src("components/posts/composer/NewVideoComposer.tsx");
     expect(t).toContain('testId="composer-require-approval"');
-    expect(t).toContain("const [requireApproval, setRequireApproval] = useState(true)");
+    expect(t).toContain("const [requireApproval, setRequireApproval] = useState(NEW_POST_REQUIRE_APPROVAL)");
+    expect(t).not.toContain("setRequireApproval(true)");
     const step = t.slice(
       t.indexOf('testId="composer-final-video-area"'),
       t.indexOf('testId="composer-clips-step-area"'),
