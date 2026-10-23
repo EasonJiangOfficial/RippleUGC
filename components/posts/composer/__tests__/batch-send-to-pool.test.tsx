@@ -295,14 +295,15 @@ describe("what the press costs, said before the press", () => {
     render(panel(GATE(100, 1)));
     await buildBoard(3);
 
-    const note = await screen.findByTestId("batch-send-cost");
     // 3 videos, 1 included: 2 paid x 7 = 14. A component holding today's real
     // rate (4) would read "8 credits"; one pricing all three would read 21.
-    expect(note.textContent).toBe(
-      "2 videos go past this month's included edits: 14 credits.",
-    );
-    expect(screen.getByTestId("batch-send-submit")).toHaveTextContent("· 14 credits");
-    expect(note.textContent).not.toContain("21 credits");
+    const submitLabel = await screen.findByText(/· 14 credits/);
+    expect(screen.getByTestId("batch-send-submit")).toContainElement(submitLabel);
+    expect(screen.getByTestId("batch-send-submit")).not.toHaveTextContent("21 credits");
+    // SPEC CHANGE 2026-10-23 (one home per figure, no helper sentences): the
+    // paid figure lives only on the button. The second cost line is gone.
+    expect(screen.queryByTestId("batch-send-cost")).toBeNull();
+    expect(screen.getAllByText(/14 credits/)).toHaveLength(1);
 
     await pickReferenceOnEveryCard();
     expect((screen.getByTestId("batch-send-submit") as HTMLButtonElement).disabled)
@@ -319,10 +320,10 @@ describe("what the press costs, said before the press", () => {
       fireEvent.click(screen.getByTestId("batch-organise-new-video"));
     });
 
-    const note = await screen.findByTestId("batch-send-cost");
-    expect(note.textContent).toContain("14 credits");
+    // SPEC CHANGE 2026-10-23: the figure lives only on the submit button.
+    await screen.findByText(/· 14 credits/);
     expect(screen.getByTestId("batch-send-submit")).toHaveTextContent("14 credits");
-    expect(note.textContent).not.toContain("21 credits");
+    expect(screen.getByTestId("batch-send-submit")).not.toHaveTextContent("21 credits");
   });
 
   it("shows no credit figure to a creator outside the credit system", async () => {

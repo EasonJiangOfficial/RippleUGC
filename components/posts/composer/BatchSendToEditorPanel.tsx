@@ -728,16 +728,11 @@ export function BatchSendToEditorPanel({
       </div>
       {poolError && <p role="alert" className="mt-2 text-caption text-[var(--color-danger)]">{poolError} <button type="button" className="underline" onClick={() => void run()}>Retry</button></p>}
       {toPool && ingredientCount > MAX_INGREDIENTS_PER_REQUEST && <p className="mt-2 text-caption text-[var(--color-danger)]">One editing job can hold {MAX_INGREDIENTS_PER_REQUEST} source files. Remove {ingredientCount - MAX_INGREDIENTS_PER_REQUEST} to send this batch.</p>}
-      {/* ⛔ A FIGURE APPEARS ONLY PAST THE MONTH'S INCLUDED EDITS. Inside the
-          allowance (and on a named editor, which is never charged) nothing is
-          printed. Past it, ONE line carries the paid figure and nothing else. */}
-      {toPool && paidUnits > 0 && !poorForBatch ? (
-        <p className="mt-2 text-caption text-themed" data-testid="batch-send-cost">
-          {paidUnits === 1
-            ? `1 video goes past this month's included edits: ${credits(totalCredits)}.`
-            : `${paidUnits} videos go past this month's included edits: ${credits(totalCredits)}.`}
-        </p>
-      ) : null}
+      {/* ⛔ A FIGURE APPEARS ONLY PAST THE MONTH'S INCLUDED EDITS, and only as
+          the submit button's suffix above. Inside the allowance (and on a
+          named editor, which is never charged) nothing is printed. No second
+          cost line: one home per figure (owner, 2026-10-20) and no helper
+          sentences (2026-10-23 ruling). */}
       {/* ⛔ THE MONTHLY_EDIT_LIMIT WALL, REFUSED BEFORE ANYTHING IS CHARGED AND
           AS ONE THING. The debit happens per video inside `createEditRequest`,
           so a batch allowed to run "as far as the balance stretches" would
