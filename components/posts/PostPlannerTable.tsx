@@ -1493,6 +1493,10 @@ export function PostPlannerTable({
             : p,
         ),
       );
+      // An in-flight "Add video" row keeps its client slot but is not on the
+      // server yet: sending its temp: id would 403 the whole batch.
+      const persisted = rebalanced.filter((r) => !isOptimisticDraft(r.id));
+      if (persisted.length === 0) return;
       try {
         const res = await fetch("/api/posts/rebalance-sort-order", {
           method: "POST",
@@ -1500,7 +1504,7 @@ export function PostPlannerTable({
           body: JSON.stringify({
             phase,
             campaignId,
-            sortOrders: rebalanced,
+            sortOrders: persisted,
           }),
         });
         if (!res.ok) {
@@ -1651,7 +1655,7 @@ export function PostPlannerTable({
 
       try {
         const results = await Promise.all(
-          sections.map((s) =>
+          persistableSections(sections).map((s) =>
             fetch("/api/posts/rebalance-sort-order", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -1725,7 +1729,7 @@ export function PostPlannerTable({
     void (async () => {
       try {
         await Promise.all(
-          sectionsToPersist.map((s) =>
+          persistableSections(sectionsToPersist).map((s) =>
             fetch("/api/posts/rebalance-sort-order", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -3636,6 +3640,21 @@ interface RowProps {
    * Drive watch folder, so the "Awaiting video" chip can explain that the
    * slot fills automatically from Drive.
    */
+}
+
+/**
+ * The batches to POST to /api/posts/rebalance-sort-order, minus every in-flight
+ * "Add video" row (`temp:` id). That row keeps its optimistic client slot, but
+ * the server has no such id, and one in a batch 403s the whole batch. The
+ * server's section does not hold it either, so the full-section check still
+ * passes. A batch left empty is dropped (the endpoint rejects an empty one).
+ */
+function persistableSections<S extends { readonly rows: ReadonlyArray<{ readonly id: string }> }>(
+  sections: ReadonlyArray<S>,
+): S[] {
+  return sections
+    .map((s) => ({ ...s, rows: s.rows.filter((r) => !isOptimisticDraft(r.id)) }))
+    .filter((s) => s.rows.length > 0);
 }
 
 /**

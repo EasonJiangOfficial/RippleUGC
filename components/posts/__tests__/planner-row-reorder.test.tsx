@@ -826,3 +826,63 @@ describe("Show less: drops among a kept row, and polls", () => {
     expect(within(group()).getByRole("button", { name: `Show all (${total + 1})` })).toBeTruthy();
   });
 });
+
+describe("an in-flight Add video row never reaches a rebalance batch", () => {
+  const cases: Array<{ name: string; groupMode: string; sortMode: string | null; ranks?: boolean; addBar: () => HTMLElement }> = [
+    {
+      name: "[grouped, date sort] the drag-start seed",
+      groupMode: "phase",
+      sortMode: null,
+      addBar: () =>
+        within(document.querySelector('[data-deal-key="c-teamily"]') as HTMLElement).getByTestId(
+          "add-post-footer-NOT_STARTED-c-teamily",
+        ),
+    },
+    {
+      name: "[flat, date sort] the drag-start seed",
+      groupMode: "none",
+      sortMode: null,
+      addBar: () => screen.getByTestId("add-post-footer-upNext"),
+    },
+    {
+      name: "[grouped, custom] the tight-gap drop rebalance",
+      groupMode: "phase",
+      sortMode: "custom",
+      ranks: true,
+      addBar: () =>
+        within(document.querySelector('[data-deal-key="c-teamily"]') as HTMLElement).getByTestId(
+          "add-post-footer-NOT_STARTED-c-teamily",
+        ),
+    },
+  ];
+  for (const c of cases) {
+    it(`${c.name} sends no temp: id`, async () => {
+      window.localStorage.setItem("planner:groupMode", c.groupMode);
+      if (c.sortMode) window.localStorage.setItem("planner:sortMode", c.sortMode);
+      else window.localStorage.removeItem("planner:sortMode");
+      if (c.ranks) {
+        seedRows([
+          ["row-01", "c-teamily", 4],
+          ["row-02", "c-teamily", 3],
+          ["row-03", "c-teamily", 2],
+          ["row-04", "c-teamily", 1],
+        ]);
+      } else {
+        seed(4, { chronological: true });
+      }
+      await renderBoard(4);
+      let release!: () => void;
+      draftGate = new Promise((r) => (release = r));
+      fireEvent.click(c.addBar());
+      await waitFor(() => expect(screen.getAllByTestId("planner-row")).toHaveLength(5));
+      installLayout();
+      const real = screen.getAllByTestId("planner-row").findIndex((r) => /row-\d+/.test(r.textContent ?? ""));
+      await dragRow(real, rowCenterY(real + 1));
+      await waitFor(() => expect(rebalances.length).toBeGreaterThan(0));
+      for (const b of rebalances) expect(b.ids.filter((id) => id.startsWith("temp:"))).toEqual([]);
+      expect(toast.info).not.toHaveBeenCalledWith("Synced with latest order");
+      await act(async () => release());
+      await waitFor(() => expect(shownOrder()).toContain("fresh-1"));
+    });
+  }
+});
