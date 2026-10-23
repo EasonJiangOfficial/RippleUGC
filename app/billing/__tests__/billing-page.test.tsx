@@ -387,13 +387,16 @@ describe("the credits row", () => {
     expect(screen.queryByRole("link", { name: /get more/i })).not.toBeInTheDocument();
   });
 
-  it("a metered creator with no credit account yet gets no row rather than a zero", async () => {
+  // SPEC CHANGE 2026-10-23: plans grant no credits, so a PRO/MAX creator who
+  // never bought a pack has no account. They see 0 and Get more (as the
+  // sidebar chip does), not a hidden row.
+  it("a metered creator with no credit account yet sees 0 and Get more", async () => {
     mockCreditView.mockResolvedValue({ hasAccount: false, balanceCredits: 0 });
     await renderPage();
 
     // A pure read: it must never create a CreditAccount as a side effect.
     expect(mockCreditView).toHaveBeenCalledWith("u1");
-    expect(screen.queryByRole("link", { name: /get more/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /get more/i })).toHaveAttribute("href", "/credits");
   });
 });
 

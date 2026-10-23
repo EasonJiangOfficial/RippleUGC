@@ -126,14 +126,16 @@ export default async function BillingPage() {
   const expiry = formatDate(user.planExpiresAt);
 
   // The credits row is for metered PRO/MAX only. A pure read: it never
-  // creates a CreditAccount. LITE, FREE and admins get no row.
+  // creates a CreditAccount. LITE, FREE and admins get no row. A PRO/MAX
+  // creator with no account yet (plans grant nothing since 2026-10-23, so
+  // that is everyone who never bought a pack) sees 0 and Get more, as the
+  // sidebar chip does.
   const creditView = await readAdminCreditView(userId);
   const spendableCredits =
-    !isCreditExemptUser(user) &&
-    plan !== "ADMIN" &&
-    isCreditMeteredPlan(plan) &&
-    creditView.hasAccount
-      ? creditView.balanceCredits
+    !isCreditExemptUser(user) && plan !== "ADMIN" && isCreditMeteredPlan(plan)
+      ? creditView.hasAccount
+        ? creditView.balanceCredits
+        : 0
       : null;
 
   const currentRank = isSellable(plan) ? TIER_ORDER.indexOf(plan) : -1;
