@@ -313,7 +313,7 @@ describe("popupCloseOrRedirect — the visible result page (owner: less wordy, i
 
   it("says so when the account was connected but not added to the campaign", async () => {
     const html = await render(CASES[2][1], "instagram", true, CASES[2][4]);
-    expect(html).toContain("Not added to this campaign.");
+    expect(html).toContain("Not added to this UGC deal.");
     // The campaign name stays out of the visible copy (attacker-forgeable).
     expect(html.replace(/<script[\s\S]*?<\/script>/g, "")).not.toContain("Growth\"");
   });

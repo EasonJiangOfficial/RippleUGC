@@ -171,7 +171,7 @@ function callbackOutcome(
     return {
       title: `${label ?? "Account"} connected`,
       line: boundElsewhere
-        ? "Not added to this campaign. Close this window."
+        ? "Not added to this UGC deal. Close this window."
         : "You can close this window.",
       tone: "ok",
     };
