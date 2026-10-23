@@ -1,0 +1,234 @@
+// @vitest-environment jsdom
+/**
+ * Owner report 2026-10-22: "theres supposed to be 10 vids from youtube but why
+ * arent they showing up". A YouTube-only deal's 10 videos sat under
+ * "Unmatched (10)" while the panel opened on an empty "Matched (0)" tab.
+ *
+ *  D1  The panel opens on Unmatched when nothing is matched yet (once the
+ *      first load lands), and a tab the user clicked survives a refetch.
+ *  D2  Every video on ONE platform = nothing to match: no tabs, no builder,
+ *      no match controls, just the videos as one list (same rows, sort,
+ *      payout chips, Mark Irrelevant). A second platform brings the tabs back.
+ *  D4  The multi-platform empty Matched tab carries no instruction sentence.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+const state = vi.hoisted(() => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}));
+
+vi.mock("framer-motion", () => {
+  const React = require("react");
+  const cache = new Map<string, unknown>();
+  const passthrough = (tag: string) => {
+    if (!cache.has(tag)) {
+      cache.set(
+        tag,
+        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
+          const { initial, animate, exit, transition, whileTap, whileHover, ...rest } = props;
+          return React.createElement(tag, { ...rest, ref });
+        }),
+      );
+    }
+    return cache.get(tag);
+  };
+  return {
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+  };
+});
+vi.mock("@/lib/toast-context", () => ({ useToast: () => state.toast }));
+vi.mock("@/components/ImpersonationBanner", () => ({
+  useImpersonation: () => ({ readOnly: false, viewingName: null }),
+}));
+
+import {
+  ManualMatchPanel,
+  creatorMatchPanelEndpoints,
+} from "@/components/campaigns/ManualMatchPanel";
+
+const CAMPAIGN_ID = "camp-1";
+const noop = () => {};
+
+function post(id: string, platform: string, i: number) {
+  return {
+    id,
+    platform,
+    username: `${platform.toLowerCase()}_${i}`,
+    caption: `video ${i}`,
+    mediaUrl: null,
+    viewCount: 100 + i,
+    likeCount: 0,
+    commentCount: 0,
+    postedAt: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(),
+    hashStatus: "hashed",
+  };
+}
+const youtube10 = () =>
+  Array.from({ length: 10 }, (_, i) => post(`yt-${i}`, "YOUTUBE", i));
+
+function group() {
+  const member = (p: string, n: number) => ({
+    linkId: `lk-${p}`,
+    platformPostId: `pp-${p}`,
+    platform: p,
+    username: `${p.toLowerCase()}_grouped`,
+    caption: "grouped",
+    mediaUrl: null,
+    viewCount: n,
+    likeCount: 0,
+    commentCount: 0,
+    postedAt: "2026-01-01T00:00:00.000Z",
+    manualOverride: false,
+  });
+  return {
+    id: "uv-1",
+    label: null,
+    videoId: null,
+    createdAt: "2026-01-02T00:00:00.000Z",
+    platformPosts: [member("INSTAGRAM", 10), member("TIKTOK", 20)],
+    aggregated: { totalViews: 30, totalLikes: 0, totalComments: 0, platformCount: 2, postCount: 2 },
+  };
+}
+
+/** Routes the panel's two list endpoints to the CURRENT `data`, so a test can
+ *  swap the server's answer between loads. Earnings answer 500 unless set. */
+function installFetch(data: {
+  matched: unknown[];
+  unmatched: unknown[];
+  earnings?: unknown;
+}) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const ok = (payload: unknown) => new Response(JSON.stringify(payload), { status: 200 });
+    if (url.startsWith("/api/unified-videos/unmatched"))
+      return ok({ items: data.unmatched, total: data.unmatched.length, page: 1, limit: 100 });
+    if (url.startsWith("/api/unified-videos?"))
+      return ok({ items: data.matched, total: data.matched.length, page: 1, limit: 50 });
+    if (url.endsWith("/videos/earnings") && data.earnings) return ok(data.earnings);
+    return new Response(JSON.stringify({ error: "boom" }), { status: 500 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function Panel(props: { refreshToken?: number; readOnly?: boolean }) {
+  return (
+    <ManualMatchPanel
+      open
+      variant="inline"
+      payoutAttributionLens="creator"
+      endpoints={creatorMatchPanelEndpoints(CAMPAIGN_ID)}
+      creatorIrrelevantUrl={(id) => `/api/posts/${id}/irrelevant`}
+      onClose={noop}
+      onMatched={noop}
+      {...props}
+    />
+  );
+}
+
+const tabButton = (name: RegExp) => screen.queryByRole("button", { name });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("D1 — opens on the videos", () => {
+  it("opens on Unmatched when nothing is matched yet", async () => {
+    installFetch({ matched: [], unmatched: [post("ig-1", "INSTAGRAM", 1), post("tt-1", "TIKTOK", 2)] });
+    render(<Panel />);
+    expect(await screen.findByText("@instagram_1")).toBeInTheDocument();
+    expect(screen.getByText("@tiktok_2")).toBeInTheDocument();
+    expect(screen.queryByText("No matched videos yet")).toBeNull();
+    expect(tabButton(/unmatched \(2\)/i)).toBeInTheDocument();
+  });
+
+  it("still opens on Matched when there are groups", async () => {
+    installFetch({ matched: [group()], unmatched: [post("ig-1", "INSTAGRAM", 1)] });
+    render(<Panel />);
+    expect(await screen.findByText("@instagram_grouped")).toBeInTheDocument();
+    expect(screen.queryByText("@instagram_1")).toBeNull();
+  });
+
+  it("keeps the tab the user clicked across a refetch", async () => {
+    const fetchMock = installFetch({
+      matched: [],
+      unmatched: [post("ig-1", "INSTAGRAM", 1), post("tt-1", "TIKTOK", 2)],
+    });
+    const view = render(<Panel refreshToken={0} />);
+    await screen.findByText("@instagram_1");
+
+    fireEvent.click(tabButton(/^matched \(0\)/i)!);
+    expect(screen.getByText("No matched videos yet")).toBeInTheDocument();
+    // D4: the empty state is the one line, no instruction sentence.
+    expect(screen.queryByText(/switch to the unmatched tab/i)).toBeNull();
+
+    const before = fetchMock.mock.calls.length;
+    view.rerender(<Panel refreshToken={1} />);
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
+    await waitFor(() => expect(fetchMock.mock.results.length).toBe(fetchMock.mock.calls.length));
+    expect(screen.getByText("No matched videos yet")).toBeInTheDocument();
+    expect(screen.queryByText("@instagram_1")).toBeNull();
+  });
+});
+
+describe("D2 — one platform is one list", () => {
+  it("shows all 10 YouTube videos as one list with no tabs and no match controls", async () => {
+    installFetch({ matched: [], unmatched: youtube10() });
+    render(<Panel />);
+    expect(await screen.findByTestId("single-platform-list")).toBeInTheDocument();
+    for (let i = 0; i < 10; i++) expect(screen.getByText(`@youtube_${i}`)).toBeInTheDocument();
+
+    expect(tabButton(/matched \(/i)).toBeNull();
+    expect(tabButton(/unmatched \(/i)).toBeNull();
+    expect(screen.queryByText("No matched videos yet")).toBeNull();
+    expect(screen.queryByText(/click cards to build a match/i)).toBeNull();
+    expect(screen.queryByText("None unmatched")).toBeNull();
+    expect(screen.queryByRole("button", { name: /match \d+ group/i })).toBeNull();
+    // The count lives in the host's section heading, never repeated here.
+    expect(screen.queryByText(/\(10\)/)).toBeNull();
+    // Rows are not selection targets — nothing to match against.
+    expect(screen.getByText("@youtube_0").closest("button")).toBeNull();
+    // Same actions the unmatched rows carry.
+    expect(screen.getAllByText("Mark Irrelevant")).toHaveLength(10);
+    expect(screen.getByRole("combobox", { name: "Sort videos" })).toBeInTheDocument();
+  });
+
+  it("sorts the one list with the shared sort", async () => {
+    installFetch({ matched: [], unmatched: youtube10() });
+    render(<Panel />);
+    await screen.findByTestId("single-platform-list");
+    const handles = () =>
+      screen.getAllByText(/^@youtube_\d$/).map((n) => n.textContent);
+    expect(handles()[0]).toBe("@youtube_9"); // most recent first
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort videos" }), {
+      target: { value: "oldest" },
+    });
+    expect(handles()[0]).toBe("@youtube_0");
+  });
+
+  it("read-only keeps the list but drops Mark Irrelevant", async () => {
+    installFetch({ matched: [], unmatched: youtube10() });
+    render(<Panel readOnly />);
+    await screen.findByTestId("single-platform-list");
+    expect(screen.queryByText("Mark Irrelevant")).toBeNull();
+    expect(screen.getByText("@youtube_3")).toBeInTheDocument();
+  });
+
+  it("brings the tabs back when a second platform's videos arrive", async () => {
+    const data = { matched: [] as unknown[], unmatched: youtube10() as unknown[] };
+    const fetchMock = installFetch(data);
+    const view = render(<Panel refreshToken={0} />);
+    await screen.findByTestId("single-platform-list");
+
+    data.unmatched = [...youtube10(), post("ig-1", "INSTAGRAM", 20)];
+    view.rerender(<Panel refreshToken={1} />);
+    expect(await screen.findByRole("button", { name: /unmatched \(11\)/i })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalled();
+    expect(screen.queryByTestId("single-platform-list")).toBeNull();
+    // D1 already put the panel on Unmatched, where the builder now lives.
+    expect(screen.getByText("@instagram_20")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /match 0 group/i })).toBeInTheDocument();
+  });
+});

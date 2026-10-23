@@ -167,7 +167,31 @@ function makePost(
   };
 }
 
-function campaignFixture(scheduledPosts: PostFixture[] = []) {
+/** A connected account on `platform` — only the fields the page reads. */
+function account(platform: string) {
+  return {
+    id: `acct-${platform}`,
+    platform,
+    username: `creator_${platform.toLowerCase()}`,
+    platformUserId: `pu-${platform}`,
+    provider: "POST_FOR_ME",
+    tokenExpiresAt: null,
+    cookieLinked: false,
+    cookieExpired: false,
+    cookieExpiresInDays: null,
+    autoWarmup: false,
+    createdAt: "2026-05-01T00:00:00.000Z",
+  };
+}
+
+// The platform strip lists only the deal's connected platforms, so every
+// fixture that drives it connects Instagram + TikTok by default.
+const IG_TT = ["INSTAGRAM", "TIKTOK"];
+
+function campaignFixture(
+  scheduledPosts: PostFixture[] = [],
+  platforms: string[] = IG_TT,
+) {
   return {
     id: "camp-1",
     name: "Spring Push",
@@ -187,13 +211,19 @@ function campaignFixture(scheduledPosts: PostFixture[] = []) {
     defaultHashtags: null,
     notes: null,
     dailyVideos: 1,
-    connectedAccounts: [],
+    connectedAccounts: platforms.map(account),
     scheduledPosts,
-    _count: { scheduledPosts: scheduledPosts.length, connectedAccounts: 0 },
+    _count: {
+      scheduledPosts: scheduledPosts.length,
+      connectedAccounts: platforms.length,
+    },
   };
 }
 
-function mockFetch(scheduledPosts: PostFixture[] = []) {
+function mockFetch(
+  scheduledPosts: PostFixture[] = [],
+  platforms: string[] = IG_TT,
+) {
   const res = (ok: boolean, body: unknown, status = ok ? 200 : 404) =>
     Promise.resolve({
       ok,
@@ -205,7 +235,7 @@ function mockFetch(scheduledPosts: PostFixture[] = []) {
   const f = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url === "/api/campaigns/camp-1")
-      return res(true, campaignFixture(scheduledPosts));
+      return res(true, campaignFixture(scheduledPosts, platforms));
     if (url.includes("/refresh-views"))
       return res(true, { refreshesRemaining: 1, maxRefreshes: 1, isAdmin: false });
     if (url.includes("/videos")) return res(true, { videos: [] });
@@ -240,7 +270,7 @@ function paginationNav() {
   });
 }
 
-// The campaign detail page has a SECOND "Instagram"/"Tiktok"/"All Platforms"
+// The campaign detail page has a SECOND "Instagram"/"TikTok"/"All Platforms"
 // pill row for the analytics chart (chartPlatform) with identical labels —
 // scope queries to the Scheduled Posts section's own container so the two
 // don't collide.
@@ -399,5 +429,100 @@ describe("CampaignDetailPage — Scheduled Posts pagination", () => {
 
     expect(screen.getAllByTestId("post-card")).toHaveLength(PAGE_SIZE);
     expect(paginationNav()).toBeNull();
+  });
+});
+
+/**
+ * The platform strip follows the deal's connected platforms (owner report
+ * 2026-10-22: a YouTube-only deal showed "All Platforms | Instagram | Tiktok"
+ * — two filters for platforms it has no account on, and none for the one it
+ * has). Options: All + one per connected platform, in the order Instagram,
+ * TikTok, YouTube, Facebook; hidden below two platforms; a vanished selection
+ * falls back to All.
+ */
+describe("CampaignDetailPage — Scheduled Posts platform strip", () => {
+  function platformTabs() {
+    return within(
+      within(scheduledPostsSection()).getByRole("tablist", { name: "Post platform" }),
+    )
+      .getAllByRole("tab")
+      .map((t) => t.textContent);
+  }
+
+  it("lists All plus each connected platform, in the fixed order", async () => {
+    mockFetch([makePost(1)], ["YOUTUBE", "TIKTOK", "INSTAGRAM"]);
+    await renderPage();
+    expect(platformTabs()).toEqual(["All Platforms", "Instagram", "TikTok", "YouTube"]);
+  });
+
+  it("offers Facebook when a Facebook account is connected", async () => {
+    mockFetch([makePost(1)], ["FACEBOOK", "INSTAGRAM"]);
+    await renderPage();
+    expect(platformTabs()).toEqual(["All Platforms", "Instagram", "Facebook"]);
+  });
+
+  it("YouTube actually filters the list", async () => {
+    mockFetch(
+      [
+        makePost(1, { platform: "instagram" }),
+        makePost(2, { platform: "youtube" }),
+        makePost(3, { platform: "tiktok" }),
+      ],
+      ["INSTAGRAM", "TIKTOK", "YOUTUBE"],
+    );
+    await renderPage();
+    expect(screen.getAllByTestId("post-card")).toHaveLength(3);
+    fireEvent.click(
+      within(scheduledPostsSection()).getByRole("tab", { name: "YouTube" }),
+    );
+    const cards = screen.getAllByTestId("post-card");
+    expect(cards.map((c) => c.getAttribute("data-post-id"))).toEqual(["post-2"]);
+  });
+
+  it("hides the platform strip with one platform; the sort strip stays", async () => {
+    mockFetch([makePost(1, { platform: "youtube" })], ["YOUTUBE"]);
+    await renderPage();
+    const section = scheduledPostsSection();
+    expect(within(section).queryByRole("tablist", { name: "Post platform" })).toBeNull();
+    expect(within(section).getByRole("tablist", { name: "Post order" })).toBeTruthy();
+    expect(screen.getAllByTestId("post-card")).toHaveLength(1);
+  });
+
+  it("falls back to All when the selected platform's account is removed", async () => {
+    const posts = [
+      makePost(1, { platform: "instagram" }),
+      makePost(2, { platform: "youtube" }),
+      makePost(3, { platform: "tiktok" }),
+    ];
+    const base = mockFetch(posts, ["INSTAGRAM", "TIKTOK", "YOUTUBE"]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+        init?.method === "DELETE"
+          ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) } as Response)
+          : base(input),
+      ),
+    );
+    vi.stubGlobal("confirm", () => true);
+    await renderPage();
+
+    fireEvent.click(
+      within(scheduledPostsSection()).getByRole("tab", { name: "YouTube" }),
+    );
+    expect(screen.getAllByTestId("post-card")).toHaveLength(1);
+
+    // Unlink the YouTube account (the Disconnect control in its row).
+    const ytRow = screen
+      .getAllByRole("button", { name: "Disconnect account" })
+      .find((b) => b.closest("div")?.parentElement?.textContent?.includes("creator_youtube"));
+    expect(ytRow).toBeTruthy();
+    fireEvent.click(ytRow!);
+
+    await waitFor(() =>
+      expect(platformTabs()).toEqual(["All Platforms", "Instagram", "TikTok"]),
+    );
+    const all = within(scheduledPostsSection()).getByRole("tab", { name: "All Platforms" });
+    expect(all.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getAllByTestId("post-card")).toHaveLength(3);
   });
 });

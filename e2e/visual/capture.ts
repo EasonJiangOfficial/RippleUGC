@@ -127,6 +127,19 @@ async function stubDealOutlook(page: Page): Promise<void> {
 }
 
 const SURFACES: Surface[] = [
+  // ═══ Deal page: Posted Videos + the Scheduled Posts platform strip ═══════
+  // The REAL deal page over a stub. single = YouTube only (one list, no tabs,
+  // no platform strip); multi-unmatched opens on Unmatched; multi-groups opens
+  // on Matched. Both multi cases show All | Instagram | TikTok | YouTube.
+  ...(["single", "multi-unmatched", "multi-groups"] as const).map((c) => ({
+    slug: `deal-videos-${c}`,
+    path: `/review/harness/deal-videos/${c}`,
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByRole("heading", { name: "Posted Videos" }).waitFor();
+      await page.getByText("Total payout").waitFor();
+    },
+  })),
   // ═══ Deal page: the Boosted Facebook cross-post switch ═══════════════════
   // Four states of the real BoostedAccountCards Facebook card. ON is a saved
   // choice even before the page is linked, so the status line (not a locked
