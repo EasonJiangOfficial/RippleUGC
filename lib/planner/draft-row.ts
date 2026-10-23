@@ -125,6 +125,14 @@ export function reconcileOptimisticDraft<T extends OptimisticPost>(
     }
     return [...posts, realPost];
   }
+  // A poll that landed after the server committed the draft (but before this
+  // response) already holds the real row. Swapping the temp row in as well
+  // would list it twice: drop the temp row, refresh the real one in place.
+  if (posts.some((p) => p.id === realPost.id)) {
+    return posts
+      .filter((p) => p.id !== tempId)
+      .map((p) => (p.id === realPost.id ? realPost : p));
+  }
   const next = posts.slice();
   next[idx] = realPost;
   return next;

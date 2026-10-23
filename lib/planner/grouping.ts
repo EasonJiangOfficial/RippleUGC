@@ -135,6 +135,24 @@ export function brandGroupKey(campaign: PlannerCampaign | undefined | null): str
 }
 
 /**
+ * The order rows render in inside a deal group: sortOrder DESC, then
+ * scheduledAt DESC, then id. Exported so the drop rebalance re-codes exactly
+ * this order (lib/planner/sort-order.ts `buildFlatDropRebalancePlan`).
+ */
+export function compareGroupedPosts(
+  a: { readonly id: string; readonly sortOrder?: number | null; readonly scheduledAt?: string | null },
+  b: { readonly id: string; readonly sortOrder?: number | null; readonly scheduledAt?: string | null },
+): number {
+  const sa = a.sortOrder ?? -Infinity;
+  const sb = b.sortOrder ?? -Infinity;
+  if (sa !== sb) return sb - sa;
+  const ta = new Date(a.scheduledAt ?? 0).getTime();
+  const tb = new Date(b.scheduledAt ?? 0).getTime();
+  if (ta !== tb) return tb - ta;
+  return a.id.localeCompare(b.id);
+}
+
+/**
  * Build the full two-level structure: posts grouped by creative phase,
  * then by brand. Empty phase groups are skipped.
  */
@@ -188,15 +206,7 @@ export function groupPosts(
         // manufacture determinism the server didn't already provide. Add
         // an `id` tiebreak so a full tie still sorts the same way every
         // time, matching the server's `orderBy` in app/api/posts/route.ts.
-        posts: [...g.posts].sort((a, b) => {
-          const sa = a.sortOrder ?? -Infinity;
-          const sb = b.sortOrder ?? -Infinity;
-          if (sa !== sb) return sb - sa;
-          const ta = new Date(a.scheduledAt).getTime();
-          const tb = new Date(b.scheduledAt).getTime();
-          if (ta !== tb) return tb - ta;
-          return a.id.localeCompare(b.id);
-        }),
+        posts: [...g.posts].sort(compareGroupedPosts),
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
     const totalPosts = brandGroups.reduce((acc, g) => acc + g.posts.length, 0);
@@ -219,15 +229,7 @@ export function groupPosts(
         // Hardening #9 — see the identical comment on the block above:
         // add an `id` tiebreak so a full sortOrder+scheduledAt tie is
         // still deterministic.
-        posts: [...g.posts].sort((a, b) => {
-          const sa = a.sortOrder ?? -Infinity;
-          const sb = b.sortOrder ?? -Infinity;
-          if (sa !== sb) return sb - sa;
-          const ta = new Date(a.scheduledAt).getTime();
-          const tb = new Date(b.scheduledAt).getTime();
-          if (ta !== tb) return tb - ta;
-          return a.id.localeCompare(b.id);
-        }),
+        posts: [...g.posts].sort(compareGroupedPosts),
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
     const totalPosts = brandGroups.reduce((acc, g) => acc + g.posts.length, 0);

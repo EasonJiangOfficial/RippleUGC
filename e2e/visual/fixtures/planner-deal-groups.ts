@@ -86,3 +86,17 @@ export const ADD_PER_DEAL_POSTS = [
 ];
 
 export const ADD_PER_DEAL_COLLAPSED = ["brand:NOT_STARTED:c-invo"];
+
+/**
+ * `?state=reorder` — the owner's 2026-10-23 screenshot: one Teamily group in
+ * Not started, more rows than ROW_LIMIT_PER_BRAND, dates not chronological
+ * (custom order). The harness keeps a session-storage "server" so a drop,
+ * a reload and an "Add video" behave as they do against the API.
+ */
+export const REORDER_CAMPAIGNS = [deal("c-teamily", "Teamily", "#ec4899")];
+
+export const REORDER_POSTS = Array.from({ length: 12 }, (_, i) => ({
+  ...row("c-teamily", "NOT_STARTED", `Teamily video ${i + 1}`),
+  scheduledAt: `2026-11-${String(10 + ((i * 5) % 9)).padStart(2, "0")}T${String(14 + (i % 7)).padStart(2, "0")}:00:00.000Z`,
+  sortOrder: (12 - i) * 10_000,
+}));

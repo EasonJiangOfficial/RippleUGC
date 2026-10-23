@@ -3,7 +3,7 @@
  *
  * THE BUG THIS PINS: in the flat (default) Planner, merely GRABBING a row —
  * before any drop — visibly scrambled the list. `buildCustomOrderSeed` stamps
- * each (phase, campaign) section INDEPENDENTLY, so two sections both received
+ * each deal group INDEPENDENTLY, so two groups both received
  * `(n-i)*10000`. That is fine in the grouped view, where only within-section
  * order is ever compared, but the flat view sorts GLOBALLY by `sortOrder DESC`,
  * so the colliding ranks tied and interleaved:
@@ -108,9 +108,21 @@ describe("buildFlatCustomOrderSeed", () => {
   });
 
   it("DOCUMENTS why the grouped seed cannot be used here", () => {
-    // Not a style assertion — this is the exact collision that produced the
+    // Not a style assertion — this is the collision that produced the
     // scramble, kept so nobody 'simplifies' the two seeds back into one.
-    const { byId } = buildCustomOrderSeed(displayed, never);
+    // Since 2026-10-23 the grouped seed lays one run per DEAL GROUP, so two
+    // deals of one brand no longer collide; two deal groups still do, and the
+    // flat view compares them globally.
+    const twoGroups = [
+      {
+        phase: "NOT_STARTED" as const,
+        brandGroups: [
+          { posts: displayed[0].brandGroups[0].posts.slice(0, 3) },
+          { posts: displayed[0].brandGroups[0].posts.slice(3) },
+        ],
+      },
+    ];
+    const { byId } = buildCustomOrderSeed(twoGroups, never);
     expect(byId.get("A3")).toBe(byId.get("B3"));
     expect(globalOrder(byId)).not.toEqual(displayOrder);
   });

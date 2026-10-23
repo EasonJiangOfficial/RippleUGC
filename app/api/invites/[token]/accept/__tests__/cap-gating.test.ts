@@ -170,3 +170,26 @@ describe("POST /api/invites/[token]/accept — plan-cap gating on new campaign",
     expect(campaignUpdateMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("POST /api/invites/[token]/accept — a COMMUNITY invite is not a UGC deal", () => {
+  // Owner, 2026-10-23: joining a community must never hit the UGC deal cap. The
+  // row this creates is brand-linked to a COMMUNITY org, which
+  // ownActiveCampaignWhere already leaves out of the count.
+  it("accepts for a creator AT their UGC deal cap, without running the cap", async () => {
+    brandInviteFindUniqueMock.mockResolvedValue({
+      ...pendingInvite(),
+      brand: { id: BRAND_ID, brandName: "UGM", name: "UGM", orgType: "COMMUNITY" },
+    });
+    campaignFindFirstMock.mockResolvedValue(null);
+    canCreateCampaignMock.mockResolvedValue({ allowed: false, reason: "Free includes 1 UGC Deal" });
+    campaignCreateMock.mockResolvedValue({ id: "new-camp-1" });
+
+    const res = await POST(acceptReq(), {
+      params: Promise.resolve({ token: TOKEN }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(canCreateCampaignMock).not.toHaveBeenCalled();
+    expect(campaignCreateMock).toHaveBeenCalledTimes(1);
+  });
+});

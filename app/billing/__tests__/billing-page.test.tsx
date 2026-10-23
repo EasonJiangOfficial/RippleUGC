@@ -254,6 +254,16 @@ describe("the page tells a customer where they stand", () => {
     ]);
   });
 
+  it("a FREE account's plan reads 'Trial ended', never 'Free' (owner, 2026-10-23: \"there is no free tier\")", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      user({ plan: "FREE", stripeSubscriptionId: null, stripePriceId: null }),
+    );
+    await renderPage();
+    const name = screen.getByTestId("billing-plan-name");
+    expect(name).toHaveTextContent("Trial ended");
+    expect(name.textContent).not.toMatch(/free/i);
+  });
+
   it("a LITE monthly subscriber is offered Pro and Max, plus the yearly switch", async () => {
     mockUserFindUnique.mockResolvedValue(
       user({ plan: "LITE", stripePriceId: "price_lite_month", stripePriceAmountCents: 4900 }),

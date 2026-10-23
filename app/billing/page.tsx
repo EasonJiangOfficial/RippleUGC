@@ -159,7 +159,8 @@ export default async function BillingPage() {
   return (
     <BillingView
       planName={
-        isSellable(plan) ? PLANS[plan].name : plan === "ADMIN" ? "Admin" : "Free"
+        // FREE is the lapsed-trial state, never a plan name (owner, 2026-10-23).
+        isSellable(plan) ? PLANS[plan].name : plan === "ADMIN" ? "Admin" : "Trial ended"
       }
       plan={plan}
       billed={billed}

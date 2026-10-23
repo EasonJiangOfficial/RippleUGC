@@ -23,7 +23,11 @@ import { planUpgradeOffer } from "@/lib/plan/upgrade-offer";
 import { BillingActions, type BillingActionsProps } from "./BillingActions";
 
 export interface BillingViewProps {
-  /** Display name of the effective plan — "Pro", "Max", "Lite", "Free". */
+  /**
+   * Display name of the effective plan — "Pro", "Max", "Lite", "Admin", or
+   * "Trial ended" for FREE. Never "Free": FREE is the lapsed-trial state, not a
+   * plan (owner, 2026-10-23: "there is no free tier").
+   */
   readonly planName: string;
   /**
    * The effective plan itself, which decides WHICH TIER IS SOLD below the
