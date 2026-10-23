@@ -1283,9 +1283,34 @@ const SURFACES: Surface[] = [
     slug: "campaign-account-status",
     path: "/review/harness/campaign-account-status",
   },
+  // ═══ Deal page: Facebook Page picker (2026-10-22) ═══
+  // One Page per deal, picked from every Page the creator has. The dropdown is
+  // opened by clicking the real trigger.
+  { slug: "facebook-page-picker", path: "/review/harness/facebook-page-picker?state=selected" },
+  {
+    slug: "facebook-page-picker-open",
+    path: "/review/harness/facebook-page-picker?state=selected",
+    action: async (page) => {
+      await page.getByTestId("facebook-page-picker").click();
+      await page.getByRole("listbox").waitFor();
+      await page.waitForTimeout(250);
+    },
+  },
+  { slug: "facebook-page-picker-prompt", path: "/review/harness/facebook-page-picker?state=prompt" },
+  {
+    slug: "facebook-page-picker-prompt-open",
+    path: "/review/harness/facebook-page-picker?state=prompt",
+    action: async (page) => {
+      await page.getByTestId("facebook-page-picker").click();
+      await page.getByRole("listbox").waitFor();
+      await page.waitForTimeout(250);
+    },
+  },
+  { slug: "facebook-page-picker-blocked", path: "/review/harness/facebook-page-picker?state=blocked" },
+  { slug: "facebook-page-picker-single", path: "/review/harness/facebook-page-picker?state=single" },
   // ═══ Deal page: ONE deal settings card under the accounts (2026-10-21) ═══
   // Revenue Tracking + Default Hashtags & @mentions + Posting Target, framed
-  // by stand-ins for the platform grid above and the Post Activity card below
+  // by stand-ins for the platform grid above and the deal performance card below
   // (nothing follows the activity chart any more). The editors are opened by
   // clicking the real Edit controls, not by a fixture flag.
   {
@@ -1329,6 +1354,60 @@ const SURFACES: Surface[] = [
     path: "/review/harness/deal-revenue-gap?page=1&brand=1&earnings=some&hashtags=empty",
     settleMs: 600,
   },
+  // ═══ Deal page: ONE "UGC Deal performance" card (2026-10-22) ═══
+  // The engagement card and Post Activity merged: the tiles pick the metric,
+  // one range + platform control drives all of them. Real controls clicked.
+  { slug: "deal-performance", path: "/review/harness/deal-performance", settleMs: 400 },
+  {
+    slug: "deal-performance-views",
+    path: "/review/harness/deal-performance",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "deal-performance-tiktok",
+    path: "/review/harness/deal-performance",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByRole("group", { name: "Performance platform" }).getByRole("button", { name: "TikTok" }).click();
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "deal-performance-tiktok-unlinked",
+    path: "/review/harness/deal-performance?case=tiktok-unlinked",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByRole("group", { name: "Performance platform" }).getByRole("button", { name: "TikTok" }).click();
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  { slug: "deal-performance-no-accounts", path: "/review/harness/deal-performance?case=no-accounts", settleMs: 400 },
+  {
+    slug: "deal-performance-no-accounts-views",
+    path: "/review/harness/deal-performance?case=no-accounts",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "deal-performance-error",
+    path: "/review/harness/deal-performance?case=error",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  { slug: "deal-performance-loading", path: "/review/harness/deal-performance?case=loading", settleMs: 400 },
+  { slug: "deal-performance-posts-error", path: "/review/harness/deal-performance?case=posts-error", settleMs: 400 },
   { slug: "popular-creator-panel", path: "/review/harness/popular-creator-panel" },
   { slug: "popular-creator-card", path: "/review/harness/popular-creator-card" },
   { slug: "pay-flat-rate", path: "/review/harness/pay-flat-rate" },
@@ -2282,6 +2361,93 @@ const SURFACES: Surface[] = [
       await removeButton.scrollIntoViewIfNeeded();
       await removeButton.click();
       await page.waitForTimeout(400);
+    },
+  },
+  // Owner 2026-10-22: a Drive attach cleared the link and Schedule then asked
+  // for a Drive link. Drive tab with a pasted link, the attached card after
+  // the REAL "Attach from Drive" click, then the REAL Schedule click.
+  {
+    slug: "planner-drive-attach-before",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      const input = page.getByPlaceholder("https://drive.google.com/file/d/...");
+      await input.fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await input.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "planner-drive-attach-attached",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      await page
+        .getByPlaceholder("https://drive.google.com/file/d/...")
+        .fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await page.getByRole("button", { name: "Attach from Drive" }).click();
+      const card = page.getByText("Attached from Drive, ready to schedule");
+      await card.waitFor({ timeout: 10_000 });
+      await card.scrollIntoViewIfNeeded();
+      // Let the attach toast leave so it does not cover the panel header.
+      await page.getByText("Video attached from Drive", { exact: true }).waitFor({ state: "detached", timeout: 15_000 });
+    },
+  },
+  // Back on the Drive tab after the attach: the box is empty, and the line
+  // under it says which video Schedule will use.
+  {
+    slug: "planner-drive-attach-drive-tab",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      await page
+        .getByPlaceholder("https://drive.google.com/file/d/...")
+        .fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await page.getByRole("button", { name: "Attach from Drive" }).click();
+      await page.getByText("Attached from Drive, ready to schedule").waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      const note = page.getByText("gym-routine-final.mp4 is attached. Paste a link to replace it.");
+      await note.waitFor({ timeout: 5_000 });
+      await note.scrollIntoViewIfNeeded();
+      // Let the attach toast leave so it does not cover the panel header.
+      await page.getByText("Video attached from Drive", { exact: true }).waitFor({ state: "detached", timeout: 15_000 });
+    },
+  },
+  {
+    slug: "planner-drive-attach-scheduled",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      await page
+        .getByPlaceholder("https://drive.google.com/file/d/...")
+        .fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await page.getByRole("button", { name: "Attach from Drive" }).click();
+      const card = page.getByText("Attached from Drive, ready to schedule");
+      await card.waitFor({ timeout: 10_000 });
+      await page.getByText("Video attached from Drive", { exact: true }).waitFor({ state: "detached", timeout: 15_000 });
+      await page.getByRole("button", { name: /schedule post/i }).click();
+      // The success toast (any of the five schedule messages) must mount,
+      // never the "Please enter a Google Drive link." refusal.
+      const toastText = page
+        .getByText(/Locked in\.|Scheduled!|All set\.|Done! Your content|Posted to the calendar/)
+        .first();
+      await toastText.waitFor({ timeout: 10_000 });
+      // It mounts at opacity 0 and springs in; shoot it once fully painted.
+      await page.waitForFunction(
+        () =>
+          Array.from(document.querySelectorAll("[aria-live]")).some(
+            (el) =>
+              getComputedStyle(el).opacity === "1" &&
+              /Locked in\.|Scheduled!|All set\.|Done! Your content|Posted to the calendar/.test(el.textContent ?? ""),
+          ),
+        undefined,
+        { timeout: 5_000 },
+      );
+      await card.scrollIntoViewIfNeeded();
     },
   },
 

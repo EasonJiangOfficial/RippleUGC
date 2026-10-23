@@ -1170,6 +1170,9 @@ export function PlannerSlideout({
   const [persistedVideoId, setPersistedVideoId] = useState<string | null>(null);
   const [persistedVideoFilename, setPersistedVideoFilename] = useState<string | null>(null);
   const [driveUrl, setDriveUrl] = useState("");
+  // The video id "Attach from Drive" attached this session; the attached card
+  // reads it only for its copy ("Attached from Drive ...").
+  const [driveAttachedVideoId, setDriveAttachedVideoId] = useState<string | null>(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
   // Uploaded-video duration in seconds, captured from the <video> element's
   // metadata. Passed into TikTokPostSettings for CSG Point 1 enforcement
@@ -2516,6 +2519,14 @@ export function PlannerSlideout({
       );
       setUploadProgress(100);
       setDriveUrl("");
+      // Owner, 2026-10-22: *"after it's done attaching the link clears and
+      // when I try to scheudle it asks me to attach a drive link"*. Once
+      // attached, a Drive video is an attached video like a file upload: show
+      // it in the File tab's attached card, which Schedule reuses as-is.
+      setDriveAttachedVideoId(videoId);
+      // Same reset every other mode switch does (the tab buttons, onUsed).
+      resetSwelloInstagram();
+      setUploadMode("file");
       toast.success("Video attached from Drive");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to attach video");
@@ -2705,10 +2716,20 @@ export function PlannerSlideout({
       return;
     }
 
+    // The Schedule button is disabled while these run, but Enter in a field
+    // still submits the form. A submit during a Drive attach would download
+    // the link again and finalize a second time.
+    if (isUploading || isSubmitting) {
+      toast.info("Still working on your video. Try again in a moment.");
+      return;
+    }
+
     if (uploadMode === "file" && !file && !persistedVideoId) {
       return toast.error("Please select a video file.");
     }
-    if (uploadMode === "drive" && !driveUrl.trim()) {
+    // An attached video (persistedVideoId) satisfies the Drive tab too: the
+    // attach clears the link box, so an empty box is not "no video".
+    if (uploadMode === "drive" && !driveUrl.trim() && !persistedVideoId) {
       return toast.error("Please enter a Google Drive link.");
     }
     if (selectedAccounts.size === 0) {
@@ -2833,7 +2854,9 @@ export function PlannerSlideout({
 
       let videoId: string;
 
-      if (uploadMode === "drive") {
+      // A typed link is downloaded; an empty Drive box with an attached video
+      // falls through to the persisted-video reuse below (no re-download).
+      if (uploadMode === "drive" && driveUrl.trim()) {
         const progressInterval = setInterval(() => {
           setUploadProgress((prev) => Math.min(prev + 8, 85));
         }, 500);
@@ -5212,7 +5235,9 @@ export function PlannerSlideout({
                     <p className="text-xs text-themed-dim">
                       {persistedVideoId === existingPost?.editedVideo?.id
                         ? "Your editor's cut, ready to schedule"
-                        : "Uploaded earlier, ready to schedule"}
+                        : persistedVideoId === driveAttachedVideoId
+                          ? "Attached from Drive, ready to schedule"
+                          : "Uploaded earlier, ready to schedule"}
                     </p>
                   </div>
                   <button
@@ -5339,6 +5364,16 @@ export function PlannerSlideout({
                 className="w-full"
                 disabled={isUploading}
               />
+              {/* Schedule from an empty Drive box reuses the attached video
+                  (persistedVideoId), so this tab must say one is attached. */}
+              {persistedVideoId && !driveUrl.trim() && (
+                <p className="flex items-start gap-1.5 text-xs text-themed-dim">
+                  <CheckCircle2 className="w-3.5 h-3.5 mt-px shrink-0 text-[var(--color-success)]" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {persistedVideoFilename ?? "A video"} is attached. Paste a link to replace it.
+                  </span>
+                </p>
+              )}
               {/* ⛔ No "Paste a Google Drive share link ..." line. Owner,
                   2026-08-31: *"remove the subtext"*. The input's own
                   placeholder already shows a Drive URL. */}

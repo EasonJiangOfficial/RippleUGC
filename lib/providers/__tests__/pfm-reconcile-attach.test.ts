@@ -15,6 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mockAxiosGet = vi.fn();
 const mockFindUnique = vi.fn();
 const mockFindFirst = vi.fn();
+// The Facebook attach plan's row read (facebookAttachPlan). Empty unless a
+// fixture seeds it, so every non-Facebook case reads nothing.
+const mockFindMany = vi.fn().mockResolvedValue([]);
 const mockUpsert = vi.fn();
 const mockUpdateMany = vi.fn();
 const mockCampaignFindFirst = vi.fn();
@@ -36,6 +39,7 @@ vi.mock("@/lib/prisma", () => ({
     connectedAccount: {
       findUnique: (...args: unknown[]) => mockFindUnique(...args),
       findFirst: (...args: unknown[]) => mockFindFirst(...args),
+      findMany: (...args: unknown[]) => mockFindMany(...args),
       upsert: (...args: unknown[]) => mockUpsert(...args),
       updateMany: (...args: unknown[]) => mockUpdateMany(...args),
     },
@@ -621,6 +625,13 @@ describe("reconcilePfmAccounts — SCOPE FENCE: case-(c) bound_elsewhere only on
       const pid = args.where.userId_platform_platformUserId.platformUserId;
       return existingByPid[pid] ?? null;
     });
+    // The same rows, as the Facebook attach plan reads them.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    mockFindMany.mockImplementation(async (args: any) =>
+      ((args.where.OR?.[0]?.platformUserId?.in ?? []) as string[])
+        .filter((pid) => existingByPid[pid])
+        .map((pid) => ({ platformUserId: pid, ...existingByPid[pid] })),
+    );
     // One-per-platform conflict check: a DIFFERENT live account holds the slot
     // only when the fixture asks for it.
     mockFindFirst.mockResolvedValue(opts.conflict ? { id: "slot-holder" } : null);
