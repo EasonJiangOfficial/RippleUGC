@@ -83,6 +83,7 @@ describe("the month and the week are decided once", () => {
   });
 });
 
+// SPEC CHANGE 2026-10-23: the typeform is deleted; its flow-only cases went with it.
 describe("computeEarnings at the defaults", () => {
   const r = computeEarnings(FLOW_DEFAULTS);
 

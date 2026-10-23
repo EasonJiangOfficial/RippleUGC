@@ -70,6 +70,7 @@ describe("creatorOnboardingBounce agrees with the nav rules", () => {
     }
     // …and the roadmap really is unfinished, so this is the escape doing the
     // work rather than the "finished" short-circuit above it.
+    // SPEC CHANGE 2026-10-23: the credits step is removed, so the next step is inspiration.
     // The first unfinished step is `inspiration` (its visit stamp is the one
     // thing this fixture leaves out).
     expect(roadmap.nextStep?.id).toBe("inspiration");

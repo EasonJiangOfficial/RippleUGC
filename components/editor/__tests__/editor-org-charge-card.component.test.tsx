@@ -67,6 +67,7 @@ describe("EditorOrgChargeCard", () => {
     expect(container.querySelector("[data-testid=editor-org-charge]")).toBeNull();
   });
 
+  // SPEC CHANGE 2026-10-23: editor-side pay labels move to dollars; the credits column is gone.
   it("shows finished videos per creator in dollars only", async () => {
     vi.stubGlobal(
       "fetch",

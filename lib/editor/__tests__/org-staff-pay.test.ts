@@ -119,6 +119,7 @@ describe("orgChargeProduct", () => {
   });
 });
 
+// SPEC CHANGE 2026-10-23: editor-side pay labels move to dollars; credits fields are dropped.
 describe("resolveOrgChargeVideoRate", () => {
   it("uses the default when there is no override", () => {
     expect(
@@ -139,6 +140,7 @@ describe("resolveOrgChargeVideoRate", () => {
   });
 });
 
+// SPEC CHANGE 2026-10-23: amounts are dollars only, so the unit argument is gone.
 describe("parseOrgChargeAmount", () => {
   it("stores a two-decimal dollar amount as cents", () => {
     expect(parseOrgChargeAmount("3.50")).toEqual({ ok: true, cents: 350 });
@@ -233,6 +235,7 @@ describe("claim does not mint EditorEarning for an assigned org editor", () => {
   });
 });
 
+// SPEC CHANGE 2026-10-23: rows carry dollars only; creditsPerVideoCents is stored as 0.
 describe("listEditorOrgChargeOrgs", () => {
   beforeEach(() => fake.reset());
 

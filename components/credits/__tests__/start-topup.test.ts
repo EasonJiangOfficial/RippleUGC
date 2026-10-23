@@ -120,6 +120,7 @@ describe("startCreditTopup", () => {
     const res = await startCreditTopup("create");
 
     expect(res.ok).toBe(false);
+    // SPEC CHANGE 2026-10-23: the pinned top-up refusal (pinned interface 6).
     if (!res.ok) expect(res.error).toBe("Credit packs come with Pro and Max.");
     expect(window.location.href).toBe("https://app.test/posts/create");
   });

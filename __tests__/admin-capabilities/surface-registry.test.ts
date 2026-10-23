@@ -79,6 +79,7 @@ describe("every admin PAGE on disk is claimed or explicitly allowlisted", () => 
    */
   const FULL_ADMIN_PAGES = ["/admin"];
 
+  // SPEC CHANGE 2026-10-23: the credit calculator is deleted with plan credits.
   it("has no credit calculator surface, grant or page left", () => {
     expect(Object.keys(ADMIN_SURFACES)).not.toContain("credit-calculator");
     expect(ADMIN_GRANTS).not.toContain("page:credit-calculator");
@@ -129,6 +130,7 @@ describe("the grant list", () => {
       ADMIN_SURFACES[id].actions.map((a) => `${id}.${a}`),
     );
     expect(ADMIN_GRANTS.length).toBe(pages.length + actions.length);
+    // SPEC CHANGE 2026-10-23: 20 -> 19 surfaces, the calculator is deleted.
     // 19 surfaces, one of them (Admins) deliberately
     // ungrantable, 10 actions.
     expect(ADMIN_SURFACE_IDS.length).toBe(19);

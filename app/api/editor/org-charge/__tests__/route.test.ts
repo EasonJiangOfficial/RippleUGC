@@ -84,6 +84,7 @@ describe("PATCH /api/editor/org-charge", () => {
       patchRequest({
         userId: "ed_other",
         brandId: ORG_A,
+        // SPEC CHANGE 2026-10-23: editor-side pay labels move to dollars.
         // A stale client may still send this. It is IGNORED; the column is 0.
         creditsPerVideo: "5.00",
         usdPerVideo: "40.00",
@@ -125,6 +126,7 @@ describe("PATCH /api/editor/org-charge", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.orgs[0].creators[0].videos[0].usesDefault).toBe(false);
+    // SPEC CHANGE 2026-10-23: per-video overrides are dollars only.
     // $3.50 typed -> 350 cents stored -> "3.50" shown.
     expect(body.orgs[0].creators[0].videos[0].usdCents).toBe(350);
     expect(body.orgs[0].creators[0].videos[0].usdLabel).toBe("3.50");

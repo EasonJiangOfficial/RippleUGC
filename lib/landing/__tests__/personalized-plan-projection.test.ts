@@ -127,6 +127,7 @@ describe("no threshold may be hard-coded in copy — the crossover moves", () =>
   });
 });
 
+// SPEC CHANGE 2026-10-23: pickBestPlanNetOfPrice and exceedsPhysicalDay were typeform-only and are deleted.
 describe("THE INVARIANT — it can be flat, it can never go down, it is never NaN", () => {
   /** The corners of INPUT_LIMITS, plus the answers that broke earlier drafts. */
   const L = INPUT_LIMITS;

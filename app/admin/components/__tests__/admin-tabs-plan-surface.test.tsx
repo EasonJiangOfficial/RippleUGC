@@ -209,6 +209,7 @@ describe("AdminManageTab — the trial pill (owner: 'the trial time is 7 days')"
     expect(container.textContent).not.toMatch(/posts left/i);
   });
 
+  // SPEC CHANGE 2026-10-23: trials hold no credits, so the pill counts edits (pinned interface 4).
   it("shows the free edits used out of the trial's five", () => {
     const { container } = renderManage([row({ trialEditsRemaining: 3 })]);
     const pill = trialPill(container);
@@ -216,6 +217,7 @@ describe("AdminManageTab — the trial pill (owner: 'the trial time is 7 days')"
     expect(pill.textContent).not.toMatch(/\bcr\b/);
   });
 
+  // SPEC CHANGE 2026-10-23: trialCreditsRemaining is renamed trialEditsRemaining.
   it("renders no edits figure when the count is unavailable", () => {
     const { container } = renderManage([row({ trialEditsRemaining: null })]);
     const pill = trialPill(container);
@@ -258,6 +260,7 @@ describe("AdminManageTab — the trial pill (owner: 'the trial time is 7 days')"
     fireEvent.click(trialPill(container));
     const message = String(promptSpy.mock.calls[0]?.[0] ?? "");
     expect(message).toMatch(/number of DAYS/);
+    // SPEC CHANGE 2026-10-23: no trial credit grant exists to mention.
     // No credit-grant sentence: the trial is edits and days, never credits.
     expect(message).not.toMatch(/credit/i);
     promptSpy.mockRestore();

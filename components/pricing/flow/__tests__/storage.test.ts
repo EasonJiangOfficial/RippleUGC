@@ -15,6 +15,7 @@ import {
 beforeEach(() => window.localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
 
+// SPEC CHANGE 2026-10-23: the typeform is deleted; only readInterval/writeInterval stay.
 describe("the remembered billing interval", () => {
   it("is monthly on a first visit", () => {
     expect(readInterval()).toBe("monthly");

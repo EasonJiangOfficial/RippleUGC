@@ -157,6 +157,7 @@ function renderClaimedPanel(
   );
 }
 
+// SPEC CHANGE 2026-10-23: editor-side pay labels move to dollars.
 it("uses today's quote only for open work and recorded pay for old claims", () => {
   const open = renderBoard({ queue: queue({ available: [job({ videoCount: 3 })] }) });
   expect(screen.getByTestId("editor-output-pay-summary").textContent).toContain("For Ripple-paid work: $10.50");

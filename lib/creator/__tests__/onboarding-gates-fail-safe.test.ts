@@ -116,6 +116,7 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     expect(r.steps.filter((s) => !s.skipped).some((s) => s.id === "discord")).toBe(false);
   });
 
+  // SPEC CHANGE 2026-10-23: the credits onboarding step is removed from every list in this file.
   it("an unconfigured deployment leaves nextStep exactly where it was: campaign", () => {
     const r = buildCreatorOnboardingRoadmap({ ...newCreator, discordJoinConfigured: false });
     expect(r.nextStep?.id).toBe("campaign");

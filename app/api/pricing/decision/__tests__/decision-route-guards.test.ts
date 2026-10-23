@@ -20,6 +20,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "fs";
 import { join } from "path";
 
+// SPEC CHANGE 2026-10-23: Lite is sold again, so the lite route rejoins the list.
 /** Every route under app/api/pricing/decision that touches subscription state. */
 const DECISION_ROUTES = ["free", "lite", "pro", "max"] as const;
 
