@@ -1627,11 +1627,9 @@ export async function enqueueFilmstrip(videoId: string): Promise<void> {
   // the corpse survived. Only `failed` is a corpse: a completed job is
   // retained on purpose so a late poll can still read its verdict.
   //
-  // ⚠️ THIS ALONE DOES NOT GIVE THE CREATOR A RETRY. `app/api/videos/[id]/
-  // filmstrip/route.ts` calls this only when `getJob()` returns null, and
-  // returns terminal `failed` when a failed job exists — so nothing on the
-  // read path ever reaches here to replace the corpse. That route is a
-  // separate owner's file; this makes the retry POSSIBLE, it does not wire it.
+  // `app/api/videos/[id]/filmstrip/route.ts` calls this when there is no job,
+  // and again for a FAILED job older than its retry cooldown — that second
+  // call is what this corpse swap exists for.
   await addWithoutCorpse(
     filmstripQueue,
     "video-filmstrip",

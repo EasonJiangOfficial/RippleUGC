@@ -21,7 +21,7 @@ import {
 } from "@/lib/posts/cover-render";
 import { buildProbeArgs } from "@/lib/posts/filmstrip";
 import {
-  createSignedDownloadUrl,
+  downloadToLocalFile,
   objectExists,
   uploadLocalFile,
 } from "@/lib/storage";
@@ -33,8 +33,6 @@ const execFileAsync = promisify(execFile);
 
 /** One seeked frame grab. A minute means the read is wedged, not slow. */
 const FFMPEG_TIMEOUT_MS = 60_000;
-/** Two ffmpeg-side reads (probe, then grab) share this URL. */
-const SOURCE_URL_TTL_SEC = 10 * 60;
 
 /**
  * The real ffmpeg + S3 wiring. Exported as `coverStillDeps` because
@@ -42,7 +40,7 @@ const SOURCE_URL_TTL_SEC = 10 * 60;
  * not duplicate this bundle.
  */
 export const coverStillDeps: CoverRenderDeps = {
-  signUrl: (storagePath) => createSignedDownloadUrl(storagePath, SOURCE_URL_TTL_SEC),
+  downloadSource: downloadToLocalFile,
   probe: async (url) => {
     const { stdout } = await execFileAsync(await getFfprobeBin(), buildProbeArgs(url), {
       maxBuffer: 1024 * 1024,

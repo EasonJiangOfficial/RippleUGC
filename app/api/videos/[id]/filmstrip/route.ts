@@ -54,6 +54,9 @@ import {
 
 type Params = { params: Promise<{ id: string }> };
 
+/** How long a failed render stays the answer before a fresh ask re-runs it. */
+const FILMSTRIP_FAILED_RETRY_AFTER_MS = 10 * 60_000;
+
 /** The reasons the picker knows how to explain. Anything else is generic. */
 function failureReason(outcome: unknown): string {
   const reason = (outcome as FilmstripOutcome | null)?.ok === false
@@ -105,6 +108,23 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     if (state === "completed") {
       return NextResponse.json(
         { status: "failed", reason: failureReason(job.returnvalue) },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    // A FAILED job is an infra failure that already used its retries. Kept so
+    // 2-second polls do not re-run doomed work — but kept forever it would also
+    // hide a fixed worker. Once it is old enough, a fresh ask replaces it
+    // (`enqueueFilmstrip` swaps out a failed corpse). Found live 2026-10-23:
+    // every video whose render died to the static-ffmpeg DNS crash stayed
+    // "could not read frames" after any fix, because nothing ever re-ran it.
+    // ponytail: fixed cooldown, a per-video attempt counter if retries get costly.
+    if (
+      state === "failed" &&
+      Date.now() - (job.finishedOn ?? 0) > FILMSTRIP_FAILED_RETRY_AFTER_MS
+    ) {
+      await enqueueFilmstrip(id);
+      return NextResponse.json(
+        { status: "pending" },
         { headers: { "Cache-Control": "no-store" } },
       );
     }

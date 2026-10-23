@@ -30,14 +30,24 @@
  * unknown — no filmstrip means no slider at all, which is why the fake
  * 1000 ms track cannot come back.
  *
+ * ── Why the source is DOWNLOADED first, never handed to ffmpeg as a URL ───
+ * ⛔ The worker's ffmpeg/ffprobe are the @ffmpeg-installer/@ffprobe-installer
+ * STATIC builds (johnvansickle). Statically linked glibc cannot resolve a
+ * hostname: given an `http(s)://<host>/…` input they SEGFAULT in the DNS
+ * lookup, exit with an EMPTY stderr, and the job logs only
+ * `Command failed: …/ffprobe … https://…amazonaws.com/…`. Every filmstrip job
+ * in production died that way (2026-10-17 → 10-23: 5 videos, 10 attempts,
+ * 0 sprites) and the picker said "We could not read frames from this video"
+ * for every video. Reproduced on the shipped 5.2.0 binary: a local file
+ * works, `tls://<ip>` works, `http://<hostname>` crashes. So the job copies
+ * the object to local disk with the S3 SDK (what `lesson-transcode` has
+ * always done) and ffmpeg only ever opens a local path.
+ *
  * ── Why frames are seeked, not decoded straight through ───────────────────
- * Each still is a separate `-ss <t> -i <presigned url>` run. `-ss` BEFORE
- * `-i` is an input seek, so ffmpeg RANGE-REQUESTS its way to that timestamp
- * and pulls a GOP instead of the file: a 2 GB source costs about the same as
- * a 20 MB one, and neither is ever downloaded whole. A single
- * `-vf fps=..,tile=..` pass would be one process but a full decode of every
- * byte, which is exactly the multi-GB CPU-bound shape that belongs on the
- * worker and nowhere near a request.
+ * Each still is a separate `-ss <t> -i <local file>` run. `-ss` BEFORE `-i`
+ * is an input seek, so ffmpeg jumps to the keyframe instead of decoding from
+ * byte zero. A single `-vf fps=..,tile=..` pass would be one process but a
+ * full decode of every byte.
  *
  * ── Where it runs ─────────────────────────────────────────────────────────
  * The Railway worker, via `filmstripQueue` (see lib/queue.ts and
@@ -258,9 +268,9 @@ export function buildProbeArgs(url: string): string[] {
 /**
  * One still, at one timestamp.
  *
- * `-ss` sits BEFORE `-i` deliberately: that is an INPUT seek, which for an
- * http(s) input makes ffmpeg range-request its way to the keyframe rather than
- * decode from byte zero. Moving it after `-i` would turn every tile into a
+ * `-ss` sits BEFORE `-i` deliberately: that is an INPUT seek, which makes
+ * ffmpeg jump to the keyframe rather than decode from byte zero. `url` is a
+ * LOCAL path — never a URL (see "Why the source is DOWNLOADED first"). Moving it after `-i` would turn every tile into a
  * full decode of the preceding video and is the single easiest way to make
  * this job unaffordable.
  */
@@ -338,8 +348,10 @@ export interface FilmstripDeps {
     storagePath: string;
     durationSec: number | null;
   } | null>;
-  signUrl(storagePath: string): Promise<string>;
-  probe(url: string): Promise<unknown>;
+  /** Copy the source object to a local path. ffmpeg never gets a URL — see
+   *  "Why the source is DOWNLOADED first" above. */
+  downloadSource(storagePath: string, localPath: string): Promise<void>;
+  probe(input: string): Promise<unknown>;
   runFfmpeg(args: string[]): Promise<void>;
   uploadLocalFile(
     key: string,
@@ -395,27 +407,28 @@ export async function runFilmstripJob(
   const video = await deps.readVideo(data.videoId);
   if (!video) return { ok: false, reason: "missing-video" };
 
-  const url = await deps.signUrl(video.storagePath);
-
-  // A source ffprobe cannot open at all throws here, which is an INFRA-shaped
-  // failure (a signed URL that expired, a network blip) and is allowed to
-  // retry. A source it CAN open but which has no video stream is a media
-  // verdict, and that returns terminally two lines below.
-  const probe = parseFilmstripProbe(await deps.probe(url));
-  if (probe.width === null || probe.height === null) {
-    return { ok: false, reason: "no-video-stream" };
-  }
-  if (probe.durationMs === null) {
-    return { ok: false, reason: "no-duration" };
-  }
-
-  const durationMs = probe.durationMs;
-  const frames = filmstripFrameCount(durationMs);
-  const offsets = filmstripOffsetsMs(durationMs, frames);
-  const tile = filmstripTileSize(probe.width, probe.height);
-
   const dir = await deps.makeTempDir();
   try {
+    const url = deps.joinPath(dir, "source");
+    await deps.downloadSource(video.storagePath, url);
+
+    // A source ffprobe cannot open at all throws here, which is an INFRA-shaped
+    // failure (a download that broke off) and is allowed to retry. A source it
+    // CAN open but which has no video stream is a media verdict, and that
+    // returns terminally two lines below.
+    const probe = parseFilmstripProbe(await deps.probe(url));
+    if (probe.width === null || probe.height === null) {
+      return { ok: false, reason: "no-video-stream" };
+    }
+    if (probe.durationMs === null) {
+      return { ok: false, reason: "no-duration" };
+    }
+
+    const durationMs = probe.durationMs;
+    const frames = filmstripFrameCount(durationMs);
+    const offsets = filmstripOffsetsMs(durationMs, frames);
+    const tile = filmstripTileSize(probe.width, probe.height);
+
     await mapWithConcurrency(
       offsets,
       FILMSTRIP_FRAME_CONCURRENCY,
