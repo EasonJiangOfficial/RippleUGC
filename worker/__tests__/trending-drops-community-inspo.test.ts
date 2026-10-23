@@ -15,11 +15,13 @@
  *   - CAP: the per-run cap bounds selection; a community's mirror is never
  *     cut by it, and a feed it cut short is not stamped as served.
  *   - RATE LIMITS: a 429 pauses its channel (or, when global, every channel)
- *     for retry_after, instead of walking every next job into the same limit.
+ *     for retry_after, instead of walking every next job into the same limit,
+ *     measured in REAL time (Date is faked here, and moved with `at()`).
+ *   - RESUME: Ripple's own rows first, then org rows oldest claim first.
  *
  * Discord REST and every store are mocked; deliver.ts's state machine is real.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const h = vi.hoisted(() => ({
   prisma: {
@@ -85,6 +87,13 @@ import { CHANNEL_REFUSED_BLOCK_REASON } from "@/lib/discord/trending/deliver";
 const NOW = new Date("2026-10-22T15:00:00.000Z");
 const TODAY_START = new Date(dayIndex(NOW) * 86_400_000);
 
+/** Move the real clock (faked Date) to NOW + offset, and return that time. */
+function at(offsetMs: number): Date {
+  const d = new Date(NOW.getTime() + offsetMs);
+  vi.setSystemTime(d);
+  return d;
+}
+
 const PLATFORM = { id: "ripple", brandId: null, channelId: "ripple-chan", cadence: "DAILY", lastDropDay: 5, recencyDays: 14, maxPerDrop: 3, enabled: true, blockedAt: null };
 const COMMUNITY_A = { id: "cfg-a", brandId: "community-a", channelId: "chan-a", cadence: "DAILY", lastDropDay: null, recencyDays: 14, maxPerDrop: 3, enabled: true, blockedAt: null };
 const COMMUNITY_B = { id: "cfg-b", brandId: "community-b", channelId: "chan-b", cadence: "DAILY", lastDropDay: null, recencyDays: 14, maxPerDrop: 3, enabled: true, blockedAt: null };
@@ -143,8 +152,14 @@ function deliveryRow(config: Record<string, unknown>, over: Record<string, unkno
   };
 }
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   resetTrendDropRateLimits();
   h.getTrendingDropsEnabled.mockResolvedValue(true);
   h.postFormatsDigest.mockResolvedValue({ status: "empty" });
@@ -301,13 +316,8 @@ describe("a refused community channel stops until the leader re-saves", () => {
   it("the resume cron never re-enqueues rows of a switched-off or blocked ORG feed; Ripple's own rows still go", async () => {
     h.prisma.discordTrendDelivery.findMany.mockResolvedValue([]);
     await runTrendingDropResumeSweep(NOW);
-    expect(h.prisma.discordTrendDelivery.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          AND: [{ OR: [{ config: { brandId: null } }, { config: { enabled: true, blockedAt: null } }] }],
-        }),
-      }),
-    );
+    const wheres = h.prisma.discordTrendDelivery.findMany.mock.calls.map((c) => c[0].where.config);
+    expect(wheres).toEqual([{ brandId: null }, { brandId: { not: null }, enabled: true, blockedAt: null }]);
   });
 
   it.each([
@@ -402,7 +412,7 @@ describe("the community formats digest honours the same stops", () => {
     fakeLedger();
     h.prisma.discordTrendingFeedConfig.findMany.mockResolvedValue([PLATFORM, COMMUNITY_A, COMMUNITY_B]);
     h.select.mockResolvedValue([]);
-    await runTrendingDropSweep(new Date(NOW.getTime() + 1_000));
+    await runTrendingDropSweep(at(1_000));
 
     const digestChannels = h.postFormatsDigest.mock.calls.map((c) => c[0].channelId);
     expect(digestChannels).toEqual(["ripple-chan", "chan-b"]);
@@ -420,7 +430,7 @@ describe("the community formats digest honours the same stops", () => {
     await runTrendingDropSweep(NOW);
 
     h.prisma.discordTrendDelivery.findUnique.mockResolvedValueOnce(deliveryRow(COMMUNITY_B, { id: "d9" }));
-    await processTrendDropJob({ kind: "deliver", deliveryId: "d9" }, new Date(NOW.getTime() + 1_000));
+    await processTrendDropJob({ kind: "deliver", deliveryId: "d9" }, at(1_000));
     expect(h.rest.postChannelEmbed).not.toHaveBeenCalled();
   });
 });
@@ -445,19 +455,19 @@ describe("rate limits across channels", () => {
     // Another drop for the SAME channel, inside the window: no Discord call, no attempt burnt.
     h.prisma.discordTrendDelivery.update.mockClear();
     h.prisma.discordTrendDelivery.findUnique.mockResolvedValueOnce(deliveryRow(COMMUNITY_A, { id: "d2" }));
-    await processTrendDropJob({ kind: "deliver", deliveryId: "d2" }, new Date(NOW.getTime() + 1_000));
+    await processTrendDropJob({ kind: "deliver", deliveryId: "d2" }, at(1_000));
     expect(h.rest.postChannelEmbed).toHaveBeenCalledTimes(1);
     expect(h.prisma.discordTrendDelivery.update).not.toHaveBeenCalled();
 
     // A DIFFERENT channel is not paused.
     h.rest.postChannelEmbed.mockResolvedValue({ ok: true, value: { id: "m3" } });
     h.prisma.discordTrendDelivery.findUnique.mockResolvedValueOnce(deliveryRow(COMMUNITY_B, { id: "d3" }));
-    await processTrendDropJob({ kind: "deliver", deliveryId: "d3" }, new Date(NOW.getTime() + 1_000));
+    await processTrendDropJob({ kind: "deliver", deliveryId: "d3" }, at(1_000));
     expect(h.rest.postChannelEmbed).toHaveBeenLastCalledWith("org-tok", "chan-b", expect.any(Object), expect.any(String), expect.any(Object));
 
     // Once retry_after has passed, the paused channel sends again.
     h.prisma.discordTrendDelivery.findUnique.mockResolvedValueOnce(deliveryRow(COMMUNITY_A, { id: "d2" }));
-    await processTrendDropJob({ kind: "deliver", deliveryId: "d2" }, new Date(NOW.getTime() + 2_500));
+    await processTrendDropJob({ kind: "deliver", deliveryId: "d2" }, at(2_500));
     expect(h.rest.postChannelEmbed).toHaveBeenLastCalledWith("org-tok", "chan-a", expect.any(Object), expect.any(String), expect.any(Object));
   });
 
@@ -468,13 +478,13 @@ describe("rate limits across channels", () => {
 
     for (const config of [COMMUNITY_B, PLATFORM]) {
       h.prisma.discordTrendDelivery.findUnique.mockResolvedValueOnce(deliveryRow(config, { id: `d-${config.id}` }));
-      await processTrendDropJob({ kind: "deliver", deliveryId: `d-${config.id}` }, new Date(NOW.getTime() + 1_000));
+      await processTrendDropJob({ kind: "deliver", deliveryId: `d-${config.id}` }, at(1_000));
     }
     expect(h.rest.postChannelEmbed).toHaveBeenCalledTimes(1);
 
     h.rest.postChannelEmbed.mockResolvedValue({ ok: true, value: { id: "m9" } });
     h.prisma.discordTrendDelivery.findUnique.mockResolvedValueOnce(deliveryRow(PLATFORM, { id: "d9" }));
-    await processTrendDropJob({ kind: "deliver", deliveryId: "d9" }, new Date(NOW.getTime() + 2_500));
+    await processTrendDropJob({ kind: "deliver", deliveryId: "d9" }, at(2_500));
     expect(h.rest.postChannelEmbed).toHaveBeenCalledTimes(2);
   });
 
@@ -490,13 +500,97 @@ describe("rate limits across channels", () => {
     h.prisma.discordTrendDelivery.findUnique.mockResolvedValueOnce(
       deliveryRow(COMMUNITY_A, { id: "d1b", status: "THREAD_CREATED", discordMessageId: "m1", threadId: "thread-1", chunkCount: 1 }),
     );
-    await processTrendDropJob({ kind: "deliver", deliveryId: "d1b" }, new Date(NOW.getTime() + 1_000));
+    await processTrendDropJob({ kind: "deliver", deliveryId: "d1b" }, at(1_000));
     expect(h.rest.postThreadMessage).toHaveBeenCalledTimes(1);
 
     // The parent channel is not paused.
     h.rest.postChannelEmbed.mockResolvedValue({ ok: true, value: { id: "m2" } });
     h.prisma.discordTrendDelivery.findUnique.mockResolvedValueOnce(deliveryRow(COMMUNITY_A, { id: "d2" }));
-    await processTrendDropJob({ kind: "deliver", deliveryId: "d2" }, new Date(NOW.getTime() + 1_000));
+    await processTrendDropJob({ kind: "deliver", deliveryId: "d2" }, at(1_000));
     expect(h.rest.postChannelEmbed).toHaveBeenCalledWith("org-tok", "chan-a", expect.any(Object), expect.any(String), expect.any(Object));
+  });
+});
+
+// ─── Review repairs ───────────────────────────────────────────────────────
+
+describe("rate-limit pauses run on the real clock, not the sweep's start", () => {
+  const globalLimit = { status: "failed", errorKind: "rate_limited", failure: { kind: "rate_limited", retryAfterMs: 5_000, global: true, message: "slow down" } };
+
+  it("a global pause that ends DURING the sweep no longer skips the later community digests", async () => {
+    fakeLedger();
+    h.prisma.discordTrendingFeedConfig.findMany.mockResolvedValue([PLATFORM, COMMUNITY_A, COMMUNITY_B]);
+    h.select.mockResolvedValue([]);
+    h.postFormatsDigest.mockResolvedValueOnce(globalLimit).mockResolvedValue({ status: "empty" });
+    // Each community's connection lookup takes 6 s of real time: the 5 s pause is over by then.
+    h.resolveOrgDiscordConnection.mockImplementation(async (orgId: string) => {
+      vi.setSystemTime(Date.now() + 6_000);
+      return { messagingId: `cm-${orgId}`, botToken: "org-tok", guildId: `guild-${orgId}` };
+    });
+
+    await runTrendingDropSweep(NOW);
+
+    expect(h.postFormatsDigest.mock.calls.map((c) => c[0].channelId)).toEqual(["ripple-chan", "chan-a", "chan-b"]);
+  });
+
+  it("a pause is stamped from the moment of the 429, not from a sweep that started long before", async () => {
+    fakeLedger();
+    h.prisma.discordTrendingFeedConfig.findMany.mockResolvedValue([PLATFORM]);
+    h.select.mockResolvedValue([]);
+    h.postFormatsDigest.mockResolvedValue({
+      status: "failed",
+      errorKind: "rate_limited",
+      failure: { kind: "rate_limited", retryAfterMs: 5_000, global: false, message: "slow down" },
+    });
+    at(60_000); // the sweep's `now` is a minute old when Ripple's digest gets the 429
+    await runTrendingDropSweep(NOW);
+
+    // Two seconds later, a drop into the same channel still waits.
+    h.prisma.discordTrendDelivery.findUnique.mockResolvedValueOnce(deliveryRow(PLATFORM));
+    await processTrendDropJob({ kind: "deliver", deliveryId: "d1" }, at(62_000));
+    expect(h.rest.postChannelEmbed).not.toHaveBeenCalled();
+  });
+});
+
+describe("a community mirrors only a Ripple run that finished", () => {
+  it("Ripple's run failing part-way: no community claims a partial set, and none is stamped", async () => {
+    const rows = fakeLedger();
+    const realCreate = h.prisma.discordTrendDelivery.create.getMockImplementation()!;
+    h.prisma.discordTrendDelivery.create.mockImplementation(async (args: { data: Record<string, unknown> }) => {
+      if (args.data.feedConfigId === PLATFORM.id && args.data.mediaIdentity === "TIKTOK:2") throw new Error("db hiccup");
+      return realCreate(args);
+    });
+    h.prisma.discordTrendingFeedConfig.findMany.mockResolvedValue([PLATFORM, COMMUNITY_A, COMMUNITY_B]);
+    h.select.mockResolvedValue(DROPS);
+
+    const summary = await runTrendingDropSweep(NOW);
+
+    expect(rows.map((r) => `${r.feedConfigId}:${r.mediaIdentity}`)).toEqual([`${PLATFORM.id}:TIKTOK:1`]);
+    const stamped = h.prisma.discordTrendingFeedConfig.update.mock.calls.filter((c) => "lastDropDay" in c[0].data);
+    expect(stamped).toEqual([]);
+    expect(h.postFormatsDigest).not.toHaveBeenCalled();
+    expect(summary).toMatchObject({ errors: 1, skipped: 2 });
+  });
+});
+
+describe("the resume cron's order", () => {
+  it("Ripple's own rows first, then org rows oldest claim first, inside one cap", async () => {
+    h.prisma.discordTrendDelivery.findMany
+      .mockResolvedValueOnce([{ id: "ripple-1" }])
+      .mockResolvedValueOnce([{ id: "org-old" }, { id: "org-new" }]);
+    const out = await runTrendingDropResumeSweep(NOW);
+
+    const [ripple, orgs] = h.prisma.discordTrendDelivery.findMany.mock.calls.map((c) => c[0]);
+    expect(ripple).toMatchObject({ orderBy: { claimedAt: "asc" }, take: TREND_DROP_ENQUEUES_PER_RUN_CAP });
+    expect(orgs).toMatchObject({ orderBy: { claimedAt: "asc" }, take: TREND_DROP_ENQUEUES_PER_RUN_CAP - 1 });
+    expect(h.enqueueTrendDelivery.mock.calls.map((c) => c[0])).toEqual(["ripple-1", "org-old", "org-new"]);
+    expect(out).toEqual({ enqueued: 3 });
+  });
+
+  it("Ripple's rows filling the cap leave no slot to hand out", async () => {
+    h.prisma.discordTrendDelivery.findMany.mockResolvedValueOnce(
+      Array.from({ length: TREND_DROP_ENQUEUES_PER_RUN_CAP }, (_, i) => ({ id: `r${i}` })),
+    );
+    await runTrendingDropResumeSweep(NOW);
+    expect(h.prisma.discordTrendDelivery.findMany).toHaveBeenCalledTimes(1);
   });
 });

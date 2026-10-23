@@ -81,19 +81,33 @@ export async function refuseInspoWrite(req: NextRequest): Promise<NextResponse |
   return guardAdminImpersonation();
 }
 
+/** A refused drop claimed longer ago than this stays refused: it is stale
+ *  news, and a leader who fixes the channel later gets today's drops, not a
+ *  backlog in one burst. */
+export const REVIVE_WINDOW_MS = 3 * 86_400_000;
+
 /**
- * Re-queue the deliveries a channel stop refused (BLOCKED_PERMISSION). After
- * a channel change only the never-posted ones: a posted one's message is in
- * the old channel. Returns how many.
+ * Re-queue the deliveries a channel stop refused (BLOCKED_PERMISSION). Only
+ * the refusals that named the channel or the token (channelBlockFor's rule,
+ * plus a 401): a 404 on a thread or a chunk is one deleted message and would
+ * only refuse again. Only recent ones ({@link REVIVE_WINDOW_MS}). After a
+ * channel change only the never-posted ones: a posted one's message is in the
+ * old channel. Returns how many.
  */
 export async function reviveRefusedDeliveries(
   feedConfigId: string,
   onlyNeverPosted: boolean,
+  now: Date = new Date(),
 ): Promise<number> {
   const refused = await prisma.discordTrendDelivery.findMany({
     where: {
       feedConfigId,
       status: "BLOCKED_PERMISSION",
+      claimedAt: { gte: new Date(now.getTime() - REVIVE_WINDOW_MS) },
+      OR: [
+        { lastErrorKind: { in: ["forbidden", "unauthorized"] } },
+        { lastErrorKind: "not_found", failedPhase: "EMBED" },
+      ],
       ...(onlyNeverPosted ? { discordMessageId: null } : {}),
     },
     select: { id: true },

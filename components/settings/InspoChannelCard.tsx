@@ -10,14 +10,22 @@
  * to /settings?inspo=<status>. That param is announced once and stripped.
  *
  * Owner rules: minimal UI, no helper sentences, status as a chip, nothing said
- * twice. So `off` and `paused` get no chip (the switch already says it; the
- * leader cannot change Ripple's own drops), a server that was never connected
- * gets no chip (the Connect button already says it), and a channel's "(can't
- * post)" is left off the selected one (the chip says it).
+ * twice. So `off` gets no chip (the switch already says it), a server that was
+ * never connected gets no chip (the Connect button already says it), and a
+ * channel's "(can't post)" is left off the selected one (the chip says it).
+ * `paused` (switch on, Ripple's own drops off) gets a neutral "Paused": the
+ * switch reads on there, so without it the card would look like Posting.
  *
  * Saves are immediate: picking a channel or flipping the switch PUTs. A bad
  * status gets ONE fix (`view.recovery`): Retry re-saves the same channel (it
- * lifts a stop), Reconnect installs the bot again (it re-grants permissions).
+ * lifts a stop and re-reads the channel's permissions), Reconnect installs the
+ * bot again (it re-grants permissions). Discord not answering gets Retry too
+ * (load again).
+ *
+ * Focus: a save never takes a control away from the keyboard. The control
+ * that started it stays focusable (aria-disabled, the press ignored) instead
+ * of going natively disabled, and when a Retry disappears with the fixed
+ * status, focus moves to the card's first control instead of <body>.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Lightbulb } from "lucide-react";
@@ -36,7 +44,8 @@ import type { InspoChannelStatus, InspoChannelView } from "@/lib/community/inspo
 export const INSPO_CHANNEL_API = "/api/community/inspo-channel";
 export const INSPO_CONNECT_PATH = "/api/community/inspo-channel/connect";
 
-type Busy = "connect" | "save" | "retry" | "disconnect" | null;
+export type InspoBusy = "connect" | "save" | "retry" | "disconnect" | null;
+type Busy = InspoBusy;
 
 const LOAD_FAILED = { label: "Couldn't load", tone: "warning" };
 
@@ -44,6 +53,7 @@ const CHIP: Partial<Record<InspoChannelStatus, { label: string; tone: string }>>
   posting: { label: "Posting", tone: "success" },
   missing_permission: { label: "Missing permission", tone: "warning" },
   disconnected: { label: "Disconnected", tone: "danger" },
+  paused: { label: "Paused", tone: "neutral" },
   // Discord did not answer the listing: the same chip as our own load failing.
   unknown: LOAD_FAILED,
 };
@@ -79,6 +89,7 @@ function normalizeView(raw: Partial<InspoChannelView> | null): InspoChannelView 
     guildName: typeof raw?.guildName === "string" ? raw.guildName : null,
     channels: Array.isArray(raw?.channels) ? raw.channels : [],
     channelId: typeof raw?.channelId === "string" ? raw.channelId : null,
+    channelName: typeof raw?.channelName === "string" ? raw.channelName : null,
     enabled: raw?.enabled === true,
     status: (raw?.status as InspoChannelStatus) ?? "disconnected",
     recovery: raw?.recovery === "retry" || raw?.recovery === "reconnect" ? raw.recovery : null,
@@ -130,7 +141,35 @@ export function InspoChannelCardView({
   onReload,
 }: InspoChannelCardViewProps) {
   const chip = view === "error" ? LOAD_FAILED : view?.connected ? CHIP[view.status] : undefined;
-  const locked = readOnly || busy !== null;
+  const pending = busy !== null;
+  const locked = readOnly || pending;
+
+  // A control that STARTS a save stays focusable while it runs: aria-disabled
+  // and an ignored press, never native `disabled`, which drops focus to
+  // <body>. readOnly is permanent, so it still disables for real.
+  const cardRef = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
+  const guarded = (kind: Busy, fn: () => void, then?: "refocus") => ({
+    "aria-disabled": pending || undefined,
+    "aria-busy": (kind !== null && busy === kind) || undefined,
+    disabled: readOnly,
+    onClick: () => {
+      if (pending) return;
+      if (then) refocus.current = true;
+      fn();
+    },
+  });
+  // A Retry that worked is gone from the new view; put focus back in the card.
+  useEffect(() => {
+    if (!refocus.current || busy !== null || view === null) return;
+    refocus.current = false;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    cardRef.current
+      ?.querySelector<HTMLElement>("select:not([disabled]), button:not([disabled]):not([aria-disabled=true])")
+      ?.focus();
+  }, [view, busy]);
+  const spinner = (kind: Busy) =>
+    busy === kind && <RippleLoader variant="inline" hideLabel color="current" label="Loading" className="mr-2" />;
 
   // Keyboard steps through a closed select stay a local draft until Enter or
   // blur, so arrowing past three channels is one save, not three. A pointer
@@ -147,15 +186,17 @@ export function InspoChannelCardView({
   };
 
   return (
-    <Card className="p-4" data-testid="inspo-channel-card">
+    <Card ref={cardRef} className="p-4" data-testid="inspo-channel-card">
       <SettingsCardHeader
         icon={Lightbulb}
         meaning="idea"
         title="Inspo channel"
         action={
           // Always mounted, so a status change is announced (a live region
-          // added together with its text is not).
+          // added together with its text is not). The ONE live region: it
+          // also carries the loading announcement.
           <span role="status">
+            {view === null && <span className="sr-only">Loading</span>}
             {chip && (
               <span
                 data-testid="inspo-channel-status"
@@ -172,23 +213,16 @@ export function InspoChannelCardView({
       />
 
       {view === null ? (
-        <div className="flex h-9 items-center" role="status">
+        <div className="flex h-9 items-center" aria-hidden>
           <RippleLoader variant="inline" hideLabel color="current" size={16} />
-          <span className="sr-only">Loading</span>
         </div>
       ) : view === "error" ? (
-        <Button variant="secondary" size="sm" onClick={onReload} data-testid="inspo-channel-reload">
+        <Button variant="secondary" size="sm" {...guarded(null, onReload, "refocus")} data-testid="inspo-channel-reload">
           Retry
         </Button>
       ) : !view.connected ? (
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={onConnect}
-          isLoading={busy === "connect"}
-          disabled={readOnly || busy !== null}
-          data-testid="inspo-channel-connect"
-        >
+        <Button variant="primary" size="sm" {...guarded("connect", onConnect)} data-testid="inspo-channel-connect">
+          {spinner("connect")}
           <DiscordIcon className="mr-1.5 h-4 w-4" />
           Connect Discord
         </Button>
@@ -211,7 +245,16 @@ export function InspoChannelCardView({
               disabled={readOnly || view.channels.length === 0}
               onKeyDown={(e) => {
                 if (e.key === "Enter") commit(draft);
-                else if (STEP_KEYS.has(e.key)) stepping.current = true;
+                else if (e.key === "Escape") {
+                  // Back out of a keyboard step: the saved channel stands.
+                  stepping.current = false;
+                  setDraft(null);
+                } else if (STEP_KEYS.has(e.key)) stepping.current = true;
+              }}
+              // A native popup (macOS opens one on ArrowDown) can swallow the
+              // Enter keydown that picks; its keyup still reaches the select.
+              onKeyUp={(e) => {
+                if (e.key === "Enter" && draft !== null) commit(draft);
               }}
               onPointerDown={() => {
                 stepping.current = false;
@@ -227,7 +270,11 @@ export function InspoChannelCardView({
             >
               {!view.channelId && <option value="">Pick a channel</option>}
               {view.channelId && !view.channels.some((c) => c.id === view.channelId) && (
-                <option value={view.channelId}>Unknown channel</option>
+                // Not in the listing (Discord unreachable, the bot lost, or
+                // the channel gone): the name it was saved with, not a guess.
+                <option value={view.channelId}>
+                  {view.channelName ? `#${view.channelName}` : "Unknown channel"}
+                </option>
               )}
               {view.channels.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -244,24 +291,25 @@ export function InspoChannelCardView({
               testId="inspo-channel-toggle"
               // A 44px-tall hit area around the 24px track (touch target).
               switchClassName="before:absolute before:inset-x-0 before:-inset-y-2.5"
-              disabled={locked || !view.channelId || view.channels.length === 0}
+              disabled={readOnly || !view.channelId || view.channels.length === 0}
+              busy={pending}
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
             {confirmingDisconnect ? (
               <>
-                <Button variant="ghost" size="sm" onClick={onCancelDisconnect} disabled={busy !== null}>
+                {/* The ask button is gone: focus lands here, not on <body>. */}
+                <Button variant="ghost" size="sm" onClick={onCancelDisconnect} disabled={locked} autoFocus>
                   Cancel
                 </Button>
                 <Button
                   variant="danger"
                   size="sm"
-                  onClick={onDisconnect}
-                  isLoading={busy === "disconnect"}
-                  disabled={locked}
+                  {...guarded("disconnect", onDisconnect)}
                   data-testid="inspo-channel-disconnect-confirm"
                 >
+                  {spinner("disconnect")}
                   Disconnect
                 </Button>
               </>
@@ -271,10 +319,20 @@ export function InspoChannelCardView({
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={onRetry}
-                    isLoading={busy === "retry"}
-                    disabled={locked}
+                    {...guarded("retry", onRetry, "refocus")}
                     data-testid="inspo-channel-retry"
+                  >
+                    {spinner("retry")}
+                    Retry
+                  </Button>
+                )}
+                {view.status === "unknown" && (
+                  // Discord did not answer the listing: load again.
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    {...guarded(null, onReload, "refocus")}
+                    data-testid="inspo-channel-reload"
                   >
                     Retry
                   </Button>
@@ -283,11 +341,10 @@ export function InspoChannelCardView({
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={onConnect}
-                    isLoading={busy === "connect"}
-                    disabled={locked}
+                    {...guarded("connect", onConnect)}
                     data-testid="inspo-channel-reconnect"
                   >
+                    {spinner("connect")}
                     Reconnect
                   </Button>
                 )}

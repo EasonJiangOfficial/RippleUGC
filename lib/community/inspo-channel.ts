@@ -109,9 +109,10 @@ export function botChannelPermissions(input: {
 /**
  * The chip. The owner's three are `posting`, `missing_permission` and
  * `disconnected`. The rest exist so the chip never says Posting when nothing
- * will post, and the card draws no chip for them: `off` (no channel, or the
- * switch is off) and `paused` (Ripple's own drops are switched off). `unknown`
- * (Discord did not answer the channel listing) draws the card's one
+ * will post: `off` (no channel, or the switch is off) draws no chip, the
+ * switch says it; `paused` (switch on, Ripple's own drops switched off) draws
+ * a neutral "Paused", since the on switch alone would read as Posting;
+ * `unknown` (Discord did not answer the channel listing) draws the card's one
  * "Couldn't load" chip.
  */
 export type InspoChannelStatus =
@@ -123,9 +124,9 @@ export type InspoChannelStatus =
   | "unknown";
 
 /** The ONE fix the card offers for a bad status: re-save the channel
- *  (`retry`, which lifts a channel stop) or install the bot again
- *  (`reconnect`, which re-grants its server permissions). null = nothing in
- *  Ripple fixes it (a channel overwrite in Discord, or pick another channel). */
+ *  (`retry`, which lifts a channel stop and re-reads the channel's
+ *  permissions) or install the bot again (`reconnect`, which re-grants its
+ *  server permissions). null = nothing to fix. */
 export type InspoRecovery = "retry" | "reconnect" | null;
 
 export interface InspoChannelOption {
@@ -141,6 +142,9 @@ export type GuildAccess = "ok" | "lost" | "unknown";
 
 export interface InspoFeedState {
   readonly channelId: string;
+  /** The name it had when it was saved: what the card shows while Discord's
+   *  listing is unavailable. */
+  readonly channelName?: string | null;
   readonly enabled: boolean;
   readonly blockedAt: Date | null;
   readonly blockedCode: number | null;
@@ -171,15 +175,13 @@ export function deriveInspoChannelStatus(input: {
 
 /** Which fix the card offers ({@link InspoRecovery}). `grantOk` = the bot's
  *  server-wide permissions cover a drop (null = unreadable). */
-export function inspoRecoveryFor(
-  status: InspoChannelStatus,
-  grantOk: boolean | null,
-  feed: InspoFeedState | null,
-): InspoRecovery {
+export function inspoRecoveryFor(status: InspoChannelStatus, grantOk: boolean | null): InspoRecovery {
   if (status === "disconnected") return "reconnect";
   if (status !== "missing_permission") return null;
   if (grantOk === false) return "reconnect"; // also lifts a stop (finishCommunityDiscordInstall)
-  return feed?.blockedAt ? "retry" : null;
+  // A stop, or a channel overwrite the leader fixes in Discord: either way the
+  // re-save re-reads the channel, lifts a stop, and answers with the new chip.
+  return "retry";
 }
 
 // ─── Reads ──────────────────────────────────────────────────────────────────
@@ -263,6 +265,8 @@ export interface InspoChannelView {
   readonly guildName: string | null;
   readonly channels: readonly InspoChannelOption[];
   readonly channelId: string | null;
+  /** The saved channel's name as it was saved (see InspoFeedState). */
+  readonly channelName: string | null;
   readonly enabled: boolean;
   readonly status: InspoChannelStatus;
   readonly recovery: InspoRecovery;
@@ -302,9 +306,10 @@ async function assembleView(
     guildName: conn?.guildName ?? null,
     channels: guild.channels,
     channelId: feed?.channelId ?? null,
+    channelName: feed?.channelName ?? null,
     enabled: feed?.enabled ?? false,
     status,
-    recovery: inspoRecoveryFor(status, guild.grantOk, feed),
+    recovery: inspoRecoveryFor(status, guild.grantOk),
   };
 }
 
@@ -327,6 +332,80 @@ export type SaveInspoChannelResult =
 
 function isUniqueViolation(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: unknown }).code === "P2002";
+}
+
+/** Which unique a P2002 hit. Prisma spells `meta.target` as the column list or
+ *  the index name, by connector; both name the column. */
+function uniqueTarget(err: unknown): string {
+  const target = (err as { meta?: { target?: unknown } }).meta?.target;
+  return Array.isArray(target) ? target.join(",") : String(target ?? "");
+}
+
+/**
+ * The write half of {@link saveInspoChannel}, against the row as it is now.
+ *
+ * channelId is @unique, and a switched-off feed of ANOTHER org can still name
+ * this channel: that org disconnected or moved server, and its row keeps the
+ * channel id so a reconnect never posts twice. The channel was just listed in
+ * THIS community's server, and a server is connected to one org only
+ * (CampaignMessaging.guildId is unique), so that org cannot post here any
+ * more: its row is released (deleted with its ledger) in the same transaction.
+ * A live feed, or Ripple's own, still holds the channel (409).
+ */
+async function writeInspoFeed(
+  params: { communityId: string; userId: string; enabled: boolean | undefined },
+  match: InspoChannelOption,
+) {
+  const [existing, holder] = await Promise.all([
+    prisma.discordTrendingFeedConfig.findUnique({
+      where: { brandId: params.communityId },
+      select: { id: true, channelId: true, enabled: true },
+    }),
+    prisma.discordTrendingFeedConfig.findUnique({
+      where: { channelId: match.id },
+      select: { id: true, brandId: true, enabled: true },
+    }),
+  ]);
+  const enabled = params.enabled ?? existing?.enabled ?? true;
+
+  const release =
+    holder && holder.brandId !== null && holder.brandId !== params.communityId && !holder.enabled
+      ? prisma.discordTrendingFeedConfig.deleteMany({ where: { id: holder.id, enabled: false } })
+      : null;
+  const upsert = prisma.discordTrendingFeedConfig.upsert({
+    where: { brandId: params.communityId },
+    create: {
+      brandId: params.communityId,
+      channelId: match.id,
+      channelName: match.name,
+      enabled,
+      createdByUserId: params.userId,
+    },
+    update: {
+      channelId: match.id,
+      channelName: match.name,
+      enabled,
+      blockedAt: null,
+      blockedReason: null,
+      blockedCode: null,
+    },
+  });
+  const closeOldChannel =
+    existing && existing.channelId !== match.id
+      ? prisma.discordTrendDelivery.updateMany({
+          where: {
+            feedConfigId: existing.id,
+            discordMessageId: { not: null },
+            status: { notIn: ["COMPLETE", "FAILED_TERMINAL"] },
+          },
+          data: { status: "FAILED_TERMINAL", nextAttemptAt: null, lastErrorKind: "channel_changed" },
+        })
+      : null;
+
+  if (!release && !closeOldChannel) return { existing, saved: await upsert };
+  const ops = [release, upsert, closeOldChannel].filter((op) => op !== null);
+  const results = await prisma.$transaction(ops);
+  return { existing, saved: results[release ? 1 : 0] as Awaited<typeof upsert> };
 }
 
 /**
@@ -363,52 +442,23 @@ export async function saveInspoChannel(params: {
     return { ok: false, status: 400, error: "Pick a text channel in your server that the bot can see" };
   }
 
-  const existing = await prisma.discordTrendingFeedConfig.findUnique({
-    where: { brandId: params.communityId },
-    select: { id: true, channelId: true, enabled: true },
-  });
-  const enabled = params.enabled ?? existing?.enabled ?? true;
-
-  const upsert = prisma.discordTrendingFeedConfig.upsert({
-    where: { brandId: params.communityId },
-    create: {
-      brandId: params.communityId,
-      channelId: match.id,
-      channelName: match.name,
-      enabled,
-      createdByUserId: params.userId,
-    },
-    update: {
-      channelId: match.id,
-      channelName: match.name,
-      enabled,
-      blockedAt: null,
-      blockedReason: null,
-      blockedCode: null,
-    },
-  });
-  const closeOldChannel =
-    existing && existing.channelId !== match.id
-      ? prisma.discordTrendDelivery.updateMany({
-          where: {
-            feedConfigId: existing.id,
-            discordMessageId: { not: null },
-            status: { notIn: ["COMPLETE", "FAILED_TERMINAL"] },
-          },
-          data: { status: "FAILED_TERMINAL", nextAttemptAt: null, lastErrorKind: "channel_changed" },
-        })
-      : null;
-
-  let saved;
+  const write = () => writeInspoFeed(params, match);
+  let written;
   try {
-    saved = closeOldChannel ? (await prisma.$transaction([upsert, closeOldChannel]))[0] : await upsert;
+    written = await write().catch((err: unknown) => {
+      // Two first saves raced to create the org's one row (@@unique([brandId])):
+      // the other made it, so this one is an update now. Once.
+      if (isUniqueViolation(err) && uniqueTarget(err).includes("brandId")) return write();
+      throw err;
+    });
   } catch (err) {
-    // channelId is @unique: another org's feed already posts there.
+    // channelId is @unique: a live feed elsewhere already posts there.
     if (isUniqueViolation(err)) {
       return { ok: false, status: 409, error: "That channel is already linked to another feed" };
     }
     throw err;
   }
+  const { existing, saved } = written;
 
   const revived =
     existing && saved.enabled

@@ -204,24 +204,21 @@ describe("botGuildPermissions — what the install grants", () => {
 });
 
 describe("inspoRecoveryFor — ONE fix per cause", () => {
-  const blocked = { channelId: "c1", enabled: true, blockedAt: new Date(), blockedCode: 403 };
-  const live = { ...blocked, blockedAt: null, blockedCode: null };
-
   it("Reconnect for disconnected, and whenever the install itself lacks a drop permission", () => {
-    expect(inspoRecoveryFor("disconnected", null, live)).toBe("reconnect");
-    expect(inspoRecoveryFor("missing_permission", false, live)).toBe("reconnect");
-    expect(inspoRecoveryFor("missing_permission", false, blocked)).toBe("reconnect");
+    expect(inspoRecoveryFor("disconnected", null)).toBe("reconnect");
+    expect(inspoRecoveryFor("missing_permission", false)).toBe("reconnect");
   });
 
-  it("Retry for a stop when the install is fine (the leader fixed it in Discord)", () => {
-    expect(inspoRecoveryFor("missing_permission", true, blocked)).toBe("retry");
-    expect(inspoRecoveryFor("missing_permission", null, blocked)).toBe("retry");
+  it("Retry for every other Missing permission: a stop, or a channel overwrite fixed in Discord", () => {
+    // The re-save re-reads the channel and lifts a stop, so it is also how the
+    // leader checks an overwrite fix without reloading the page.
+    expect(inspoRecoveryFor("missing_permission", true)).toBe("retry");
+    expect(inspoRecoveryFor("missing_permission", null)).toBe("retry");
   });
 
-  it("nothing for a channel overwrite (fixed in Discord) or a healthy feed", () => {
-    expect(inspoRecoveryFor("missing_permission", true, live)).toBeNull();
+  it("nothing for a healthy, switched-off or paused feed, or an unreadable listing (the card reloads that)", () => {
     for (const status of ["posting", "off", "paused", "unknown"] as const) {
-      expect(inspoRecoveryFor(status, false, blocked)).toBeNull();
+      expect(inspoRecoveryFor(status, false)).toBeNull();
     }
   });
 });

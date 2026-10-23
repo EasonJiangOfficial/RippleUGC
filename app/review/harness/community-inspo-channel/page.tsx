@@ -1,7 +1,7 @@
 "use client";
 
 import { notFound } from "next/navigation";
-import { InspoChannelCardView } from "@/components/settings/InspoChannelCard";
+import { InspoChannelCardView, type InspoBusy } from "@/components/settings/InspoChannelCard";
 import type { InspoChannelView } from "@/lib/community/inspo-channel";
 
 /**
@@ -23,6 +23,7 @@ const BASE: InspoChannelView = {
   guildName: "Acme Creators",
   channels: CHANNELS,
   channelId: "111111",
+  channelName: "inspo-drops",
   enabled: true,
   status: "posting",
   recovery: null,
@@ -33,15 +34,19 @@ const NOT_CONNECTED: InspoChannelView = {
   guildName: null,
   channels: [],
   channelId: null,
+  channelName: null,
   enabled: false,
   status: "disconnected",
   recovery: null,
 };
 
+/** Linked to #general, which the bot cannot post in. */
+const GENERAL = { ...BASE, channelId: "222222", channelName: "general", status: "missing_permission" as const };
+
 const STATES: {
   label: string;
   view: InspoChannelView | "error" | null;
-  busy?: "connect";
+  busy?: InspoBusy;
   readOnly?: boolean;
   confirm?: boolean;
 }[] = [
@@ -49,27 +54,19 @@ const STATES: {
   { label: "load failed", view: "error" },
   { label: "not connected", view: NOT_CONNECTED },
   { label: "connecting", view: NOT_CONNECTED, busy: "connect" },
-  { label: "connected, no channel", view: { ...BASE, channelId: null, enabled: false, status: "off" } },
+  { label: "connected, no channel", view: { ...BASE, channelId: null, channelName: null, enabled: false, status: "off" } },
   { label: "posting", view: BASE },
+  { label: "saving (switch keeps focus)", view: BASE, busy: "save" },
   { label: "off", view: { ...BASE, enabled: false, status: "off" } },
   { label: "paused (Ripple drops off)", view: { ...BASE, status: "paused" } },
   { label: "missing permission: stopped (Retry)", view: { ...BASE, status: "missing_permission", recovery: "retry" } },
-  {
-    label: "missing permission: install lacks it (Reconnect)",
-    view: { ...BASE, channelId: "222222", status: "missing_permission", recovery: "reconnect" },
-  },
-  {
-    label: "missing permission: channel overwrite (fix in Discord)",
-    view: { ...BASE, channelId: "222222", status: "missing_permission", recovery: null },
-  },
+  { label: "retrying", view: { ...BASE, status: "missing_permission", recovery: "retry" }, busy: "retry" },
+  { label: "missing permission: install lacks it (Reconnect)", view: { ...GENERAL, recovery: "reconnect" } },
+  { label: "missing permission: channel overwrite (Retry)", view: { ...GENERAL, recovery: "retry" } },
   { label: "disconnected (bot lost)", view: { ...BASE, channels: [], status: "disconnected", recovery: "reconnect" } },
   { label: "Discord unreachable", view: { ...BASE, channels: [], status: "unknown" } },
   { label: "confirm disconnect", view: BASE, confirm: true },
-  {
-    label: "view-as read-only",
-    view: { ...BASE, channelId: "222222", status: "missing_permission", recovery: "reconnect" },
-    readOnly: true,
-  },
+  { label: "view-as read-only", view: { ...GENERAL, recovery: "reconnect" }, readOnly: true },
 ];
 
 export default function CommunityInspoChannelHarness() {

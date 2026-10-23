@@ -145,6 +145,12 @@ type DeliveryRow = DiscordTrendDelivery & { config: DiscordTrendingFeedConfig };
 // if sends ever run in a second process. Proactive X-RateLimit-* bucket
 // tracking is skipped: lib/messaging/http.ts drops response headers, and
 // concurrency 1 stays well under a channel's 5-per-5s.
+//
+// Pauses are kept and checked in REAL time (Date.now()), never against the
+// caller's `now`: the sweep and a job's phase loop pass one `now` from their
+// start, so a pause checked against it never expired inside the loop (one
+// global 429 skipped every later digest of the sweep), and one stamped from it
+// could already be over in real time when the next job read it.
 const GLOBAL_RATE_LIMIT = "*";
 const rateLimitedUntil = new Map<string, number>();
 
@@ -153,16 +159,16 @@ export function resetTrendDropRateLimits(): void {
   rateLimitedUntil.clear();
 }
 
-function isRateLimited(target: string, now: Date): boolean {
-  const t = now.getTime();
+function isRateLimited(target: string): boolean {
+  const t = Date.now();
   return (
     (rateLimitedUntil.get(GLOBAL_RATE_LIMIT) ?? 0) > t || (rateLimitedUntil.get(target) ?? 0) > t
   );
 }
 
-function noteRateLimit(failure: DiscordFailure, target: string, now: Date): void {
+function noteRateLimit(failure: DiscordFailure, target: string): void {
   if (failure.kind !== "rate_limited") return;
-  rateLimitedUntil.set(failure.global ? GLOBAL_RATE_LIMIT : target, now.getTime() + failure.retryAfterMs);
+  rateLimitedUntil.set(failure.global ? GLOBAL_RATE_LIMIT : target, Date.now() + failure.retryAfterMs);
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -301,6 +307,8 @@ export async function runTrendingDropSweep(
         ).map((u) => u.id),
   );
   let platformDrops: DropCandidate[] | null = null;
+  // Ripple's own run threw part-way: what it claimed is not the day's set.
+  let platformFailed = false;
 
   let configsDue = 0;
   let claimed = 0;
@@ -319,6 +327,13 @@ export async function runTrendingDropSweep(
 
     const isCommunityFeed = config.brandId !== null && communityIds.has(config.brandId);
     if (!isCommunityFeed && selected >= TREND_DROP_ENQUEUES_PER_RUN_CAP) {
+      skipped++;
+      continue;
+    }
+    // A community mirrors Ripple's run. When that run failed, mirroring would
+    // stamp the day with an empty or partial set; left unstamped, a re-run of
+    // the sweep mirrors the whole day, exactly as it re-runs Ripple's own.
+    if (isCommunityFeed && platformFailed) {
       skipped++;
       continue;
     }
@@ -377,6 +392,7 @@ export async function runTrendingDropSweep(
       }
     } catch (err) {
       errors++;
+      if (config.brandId === null) platformFailed = true;
       console.error(
         `[discord-trend-drop] sweep failed for config ${config.id}:`,
         err instanceof Error ? err.message : err,
@@ -397,7 +413,7 @@ export async function runTrendingDropSweep(
       // trend-drop worker, so it honours the same 429 pause (skipped, it is not
       // claimed; tomorrow's digest carries the formats). ponytail: inline, not
       // queued: one embed per community per day, sequential.
-      if (isCommunityFeed && isRateLimited(config.channelId, now)) continue;
+      if (isCommunityFeed && isRateLimited(config.channelId)) continue;
       const outcome = await postFormatsDigest({
         feedConfigId: config.id,
         channelId: config.channelId,
@@ -408,7 +424,7 @@ export async function runTrendingDropSweep(
       });
       console.log(`[discord-format-digest] config ${config.id}: ${outcome.status}`);
       if (outcome.status === "failed") {
-        noteRateLimit(outcome.failure, config.channelId, now);
+        noteRateLimit(outcome.failure, config.channelId);
         // A refused digest is a refused embed into the same channel: stop the
         // community feed exactly as a refused drop does (chip: Missing
         // permission), instead of sending into it again every day.
@@ -441,20 +457,37 @@ export async function runTrendingDropSweep(
 export async function runTrendingDropResumeSweep(
   now: Date = new Date(),
 ): Promise<{ enqueued: number }> {
-  const rows = await prisma.discordTrendDelivery.findMany({
-    where: {
-      status: { in: [...RESUMABLE_STATUSES] },
-      OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
-      // An ORG feed that is switched off, disconnected or blocked keeps its
-      // rows where they are (runDeliveryLoop refuses them too), instead of
-      // re-enqueueing them every 5 minutes forever. They resume on their own
-      // once the feed is live again. Ripple's own feed (brandId null) is
-      // re-enqueued exactly as before.
-      AND: [{ OR: [{ config: { brandId: null } }, { config: { enabled: true, blockedAt: null } }] }],
-    },
+  const due = {
+    status: { in: [...RESUMABLE_STATUSES] },
+    OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+  };
+  // Ripple's own channel first, then every org feed's rows, oldest claim
+  // first. A stable order: with every community's rows under the same cap, an
+  // unordered take handed the slots to an arbitrary mix on every tick, and
+  // could leave Ripple's channel waiting behind them.
+  // ponytail: a row that always returns early (its connection never resolves)
+  // keeps its old slot; past 500 of those the newest rows wait. Push their
+  // nextAttemptAt out on that early return if it ever happens at scale.
+  const ripple = await prisma.discordTrendDelivery.findMany({
+    where: { ...due, config: { brandId: null } },
+    orderBy: { claimedAt: "asc" },
     select: { id: true },
     take: TREND_DROP_ENQUEUES_PER_RUN_CAP,
   });
+  const orgs =
+    ripple.length < TREND_DROP_ENQUEUES_PER_RUN_CAP
+      ? await prisma.discordTrendDelivery.findMany({
+          // An ORG feed that is switched off, disconnected or blocked keeps its
+          // rows where they are (runDeliveryLoop refuses them too), instead of
+          // re-enqueueing them every 5 minutes forever. They resume on their
+          // own once the feed is live again.
+          where: { ...due, config: { brandId: { not: null }, enabled: true, blockedAt: null } },
+          orderBy: { claimedAt: "asc" },
+          select: { id: true },
+          take: TREND_DROP_ENQUEUES_PER_RUN_CAP - ripple.length,
+        })
+      : [];
+  const rows = [...ripple, ...orgs];
   for (const row of rows) await enqueueTrendDelivery(row.id);
   return { enqueued: rows.length };
 }
@@ -784,7 +817,7 @@ async function sendEmbedPhase(
     await prisma.discordTrendDelivery.update({ where: { id: row.id }, data: patch });
     return true;
   }
-  noteRateLimit(result.failure, channelId, now);
+  noteRateLimit(result.failure, channelId);
   const outcome = applyFailureResult(toDeliveryState(row), "EMBED", toPhaseFailure(result.failure), now);
   await applyFailureOutcome(row, outcome, now);
   return false;
@@ -849,7 +882,7 @@ async function createThreadPhase(
     await prisma.discordTrendDelivery.update({ where: { id: row.id }, data: patch });
     return true;
   }
-  noteRateLimit(result.failure, channelId, now);
+  noteRateLimit(result.failure, channelId);
   const outcome = applyFailureResult(toDeliveryState(row), "THREAD", toPhaseFailure(result.failure), now);
   await applyFailureOutcome(row, outcome, now);
   return false;
@@ -879,7 +912,7 @@ async function sendChunkPhase(
     await prisma.discordTrendDelivery.update({ where: { id: row.id }, data: patch });
     return true;
   }
-  noteRateLimit(result.failure, row.threadId, now);
+  noteRateLimit(result.failure, row.threadId);
   const outcome = applyFailureResult(toDeliveryState(row), "CHUNKS", toPhaseFailure(result.failure), now);
   await applyFailureOutcome(row, outcome, now);
   return false;
@@ -907,7 +940,7 @@ async function giveUpTranscriptPhase(
     `Script isn't available for this one: ${row.postUrl}`,
   );
   if (!result.ok) {
-    noteRateLimit(result.failure, channelId, now);
+    noteRateLimit(result.failure, channelId);
     console.error(
       `[discord-trend-drop] failed to post the no-script notice for delivery ${row.id}:`,
       result.failure.message,
@@ -945,7 +978,7 @@ async function reconcilePhase(
           return true;
         }
         if (!check.ok && check.failure.kind === "rate_limited") {
-          noteRateLimit(check.failure, channelId, now);
+          noteRateLimit(check.failure, channelId);
           return false; // retry the read after the pause, never a blind second create
         }
       }
@@ -995,7 +1028,7 @@ export async function runDeliveryLoop(deliveryId: string, now: Date): Promise<vo
       action.type !== "blocked" &&
       action.type !== "done" &&
       action.type !== "resolve_transcript" &&
-      isRateLimited(action.type === "send_chunk" ? (row.threadId ?? channelId) : channelId, now)
+      isRateLimited(action.type === "send_chunk" ? (row.threadId ?? channelId) : channelId)
     ) {
       return; // Discord asked us to wait (see noteRateLimit); the resume cron retries
     }

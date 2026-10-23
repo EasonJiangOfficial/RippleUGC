@@ -5,8 +5,9 @@
  * immediate saves, ONE fix per bad status (Retry re-saves the same channel,
  * Reconnect installs again), Disconnect needs a confirm, the ?inspo= outcome
  * is announced once and stripped, a read-only "View as" session can change
- * nothing, a failed load never looks like "not connected", and keyboard steps
- * through the channel select save once.
+ * nothing, a failed load never looks like "not connected", keyboard steps
+ * through the channel select save once (Escape backs out), and a save never
+ * drops keyboard focus to <body>.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
@@ -32,6 +33,7 @@ function view(over: Record<string, unknown> = {}) {
     guildName: "Acme Creators",
     channels: CHANNELS,
     channelId: "111111",
+    channelName: "inspo",
     enabled: true,
     status: "posting",
     recovery: null,
@@ -71,9 +73,13 @@ describe("InspoChannelCard", () => {
     expect(screen.queryByTestId("inspo-channel-select")).toBeNull();
     expect(connect).not.toBeDisabled();
     // The hop itself is window.location.assign(INSPO_CONNECT_PATH); jsdom
-    // cannot navigate, so this pins the connecting state it leaves behind.
+    // cannot navigate, so this pins the connecting state it leaves behind:
+    // busy, and still focusable (never native-disabled mid-action).
     fireEvent.click(connect);
-    expect(screen.getByTestId("inspo-channel-connect")).toBeDisabled();
+    const connecting = screen.getByTestId("inspo-channel-connect");
+    expect(connecting.getAttribute("aria-disabled")).toBe("true");
+    expect(connecting.getAttribute("aria-busy")).toBe("true");
+    expect(connecting).not.toBeDisabled();
     expect(INSPO_CONNECT_PATH).toBe("/api/community/inspo-channel/connect");
   });
 
@@ -113,12 +119,14 @@ describe("InspoChannelCard", () => {
     expect(screen.queryByTestId("inspo-channel-retry")).toBeNull();
   });
 
-  it("missing permission from a channel overwrite: no Retry, no Reconnect (it is fixed in Discord)", async () => {
-    await mount(view({ channelId: "222222", status: "missing_permission", recovery: null }));
+  it("missing permission from a channel overwrite: fixed in Discord, then Retry re-checks it (same channel)", async () => {
+    await mount(view({ channelId: "222222", channelName: "general", status: "missing_permission", recovery: "retry" }));
     await screen.findByTestId("inspo-channel-status");
-    expect(screen.queryByTestId("inspo-channel-retry")).toBeNull();
     expect(screen.queryByTestId("inspo-channel-reconnect")).toBeNull();
-    expect(screen.getByTestId("inspo-channel-disconnect")).toBeTruthy();
+    fetchMock.mockImplementationOnce(() => reply(view({ channelId: "222222", channelName: "general" })));
+    fireEvent.click(screen.getByTestId("inspo-channel-retry"));
+    await waitFor(() => expect(putBody()).toEqual({ channelId: "222222" }));
+    expect((await screen.findByTestId("inspo-channel-status")).textContent).toBe("Posting");
   });
 
   it("the chip alone says the SELECTED channel can't post; other refusing channels keep their tag", async () => {
@@ -134,22 +142,37 @@ describe("InspoChannelCard", () => {
     expect(tagged).toEqual(["#inspo", "#general (can't post)", "#news (can't post)"]);
   });
 
-  it("disconnected: the switch reads off, and the ONE fix is Reconnect", async () => {
+  const selectOptions = () =>
+    [...(screen.getByTestId("inspo-channel-select") as HTMLSelectElement).options].map((o) => o.textContent);
+
+  it("disconnected: the switch reads off, the ONE fix is Reconnect, and the linked channel keeps its name", async () => {
     await mount(view({ channels: [], status: "disconnected", recovery: "reconnect" }));
     expect((await screen.findByTestId("inspo-channel-status")).textContent).toBe("Disconnected");
     expect(screen.getByTestId("inspo-channel-toggle").getAttribute("aria-checked")).toBe("false");
     expect(screen.getByTestId("inspo-channel-reconnect")).toBeTruthy();
+    expect(selectOptions()).toEqual(["#inspo"]);
   });
 
-  it("paused (Ripple's own drops are off): no chip — not one of the owner's three, and not the leader's to change", async () => {
+  it("paused (switch on, Ripple's own drops off): a neutral Paused chip, so it never looks like Posting", async () => {
     await mount(view({ status: "paused" }));
-    await screen.findByTestId("inspo-channel-select");
-    expect(screen.queryByTestId("inspo-channel-status")).toBeNull();
+    expect((await screen.findByTestId("inspo-channel-status")).textContent).toBe("Paused");
+    expect(screen.queryByTestId("inspo-channel-retry")).toBeNull();
   });
 
-  it("Discord unreachable: Couldn't load, never Posting", async () => {
+  it("Discord unreachable: Couldn't load + Retry (load again), never Posting; the saved channel keeps its name", async () => {
     await mount(view({ channels: [], status: "unknown" }));
     expect((await screen.findByTestId("inspo-channel-status")).textContent).toBe("Couldn't load");
+    expect(selectOptions()).toEqual(["#inspo"]);
+    fetchMock.mockImplementationOnce(() => reply(view()));
+    fireEvent.click(screen.getByTestId("inspo-channel-reload"));
+    await waitFor(() => expect(screen.getByTestId("inspo-channel-status").textContent).toBe("Posting"));
+    expect(fetchMock.mock.calls.filter((c) => c[0] === "/api/community/inspo-channel" && !c[1]?.method)).toHaveLength(2);
+  });
+
+  it("a saved channel with no stored name, missing from the listing, still reads Unknown channel", async () => {
+    await mount(view({ channels: [], channelName: null, status: "unknown" }));
+    await screen.findByTestId("inspo-channel-status");
+    expect(selectOptions()).toEqual(["Unknown channel"]);
   });
 
   it("a refused save shows the server's message and keeps the old state", async () => {
@@ -220,14 +243,79 @@ describe("InspoChannelCard", () => {
     await waitFor(() => expect(screen.queryByTestId("inspo-channel-card")).toBeNull());
   });
 
-  it("status and loading are announced: the chip sits in a role=status region, the spinner has a name", async () => {
+  it("status and loading are announced through ONE role=status region", async () => {
     let resolveFirst: (v: unknown) => void = () => {};
     fetchMock.mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)));
     render(<InspoChannelCard />);
+    const card = screen.getByTestId("inspo-channel-card");
+    expect(card.querySelectorAll("[role=status]")).toHaveLength(1);
     expect(screen.getByText("Loading").closest("[role=status]")).not.toBeNull();
     resolveFirst(await reply(view()));
     const chip = await screen.findByTestId("inspo-channel-status");
     expect(chip.closest("[role=status]")).not.toBeNull();
+    expect(card.querySelectorAll("[role=status]")).toHaveLength(1);
+    expect(screen.queryByText("Loading")).toBeNull();
+  });
+
+  it("the switch keeps keyboard focus while its save runs, and a second press is ignored", async () => {
+    await mount(view());
+    const toggle = await screen.findByTestId("inspo-channel-toggle");
+    let finish: (v: unknown) => void = () => {};
+    fetchMock.mockImplementationOnce(() => new Promise((r) => (finish = r)));
+    toggle.focus();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-busy")).toBe("true"));
+    expect(toggle).not.toBeDisabled();
+    expect(toggle.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(toggle);
+    fireEvent.click(toggle);
+    expect(fetchMock.mock.calls.filter((c) => c[1]?.method === "PUT")).toHaveLength(1);
+    finish(await reply(view({ enabled: false, status: "off" })));
+    await waitFor(() => expect(toggle.getAttribute("aria-busy")).toBeNull());
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("Retry keeps focus while it runs; when the fixed view drops it, focus moves to the card's first control", async () => {
+    await mount(view({ status: "missing_permission", recovery: "retry" }));
+    const retry = await screen.findByTestId("inspo-channel-retry");
+    let finish: (v: unknown) => void = () => {};
+    fetchMock.mockImplementationOnce(() => new Promise((r) => (finish = r)));
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry.getAttribute("aria-busy")).toBe("true"));
+    expect(retry).not.toBeDisabled();
+    expect(document.activeElement).toBe(retry);
+    finish(await reply(view()));
+    await waitFor(() => expect(screen.queryByTestId("inspo-channel-retry")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("inspo-channel-select")));
+  });
+
+  it("Disconnect's confirm puts focus on Cancel, not on <body>", async () => {
+    await mount(view());
+    fireEvent.click(await screen.findByTestId("inspo-channel-disconnect"));
+    expect(document.activeElement?.textContent).toBe("Cancel");
+  });
+
+  it("Escape backs out of a keyboard step: nothing is saved, the saved channel shows again", async () => {
+    await mount(view());
+    const select = (await screen.findByTestId("inspo-channel-select")) as HTMLSelectElement;
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.change(select, { target: { value: "222222" } });
+    expect(select.value).toBe("222222");
+    fireEvent.keyDown(select, { key: "Escape" });
+    await waitFor(() => expect(select.value).toBe("111111"));
+    fireEvent.blur(select);
+    expect(fetchMock.mock.calls.some((c) => c[1]?.method === "PUT")).toBe(false);
+  });
+
+  it("an Enter whose keydown a native popup swallowed still commits the pick on keyup", async () => {
+    await mount(view());
+    const select = (await screen.findByTestId("inspo-channel-select")) as HTMLSelectElement;
+    fetchMock.mockImplementationOnce(() => reply(view({ channelId: "222222" })));
+    fireEvent.keyDown(select, { key: "ArrowDown" }); // macOS: opens the popup
+    fireEvent.change(select, { target: { value: "222222" } }); // the popup's pick
+    fireEvent.keyUp(select, { key: "Enter" });
+    await waitFor(() => expect(putBody()).toEqual({ channelId: "222222" }));
   });
 
   it("keyboard steps through the closed select save ONCE, on Enter or blur; the select keeps focus while saving", async () => {

@@ -2,7 +2,7 @@
  * POST /api/brand/messaging/discord/trending-feed/retry — the "Retry now"
  * action (U9 of tmp/PLAN-discord-trending-drops.md, §9.1).
  *
- * Clears the org's `blockedAt`/`blockedReason` circuit breaker (set on a 401
+ * Clears the org's `blockedAt`/`blockedReason`/`blockedCode` circuit breaker (set on a 401
  * — a bad/revoked bot token, plan §7) and re-enqueues every
  * BLOCKED_PERMISSION delivery under this config so the resume picks up
  * exactly where it stopped.
@@ -38,7 +38,7 @@ export async function POST(): Promise<NextResponse> {
 
   await prisma.discordTrendingFeedConfig.update({
     where: { id: config.id },
-    data: { blockedAt: null, blockedReason: null },
+    data: { blockedAt: null, blockedReason: null, blockedCode: null },
   });
 
   const blocked = await prisma.discordTrendDelivery.findMany({

@@ -90,6 +90,7 @@ import {
   isConfigDue,
   toPhaseFailure,
   buildTrendDropEmbed,
+  resetTrendDropRateLimits,
   TREND_DROP_ENQUEUES_PER_RUN_CAP,
 } from "@/worker/trending-drops";
 import { inspirationVideoUrl } from "@/lib/inspiration/deep-link";
@@ -101,6 +102,8 @@ const TODAY = dayIndex(NOW);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The 429 pauses are module state: one test's rate limit must not pause the next.
+  resetTrendDropRateLimits();
   prismaMock.user.findMany.mockResolvedValue([]);
   getTrendingDropsEnabledMock.mockResolvedValue(true);
   postFormatsDigestMock.mockResolvedValue({ status: "empty" });
@@ -442,7 +445,10 @@ describe("runTrendingDropSweep", () => {
 
 describe("runTrendingDropResumeSweep", () => {
   it("scans CLAIMED plus the plan's five statuses, and gates on nextAttemptAt", async () => {
-    prismaMock.discordTrendDelivery.findMany.mockResolvedValue([{ id: "d1" }, { id: "d2" }]);
+    // Ripple's own rows, then the org feeds' rows (worker/trending-drops.ts).
+    prismaMock.discordTrendDelivery.findMany
+      .mockResolvedValueOnce([{ id: "d1" }])
+      .mockResolvedValueOnce([{ id: "d2" }]);
 
     const summary = await runTrendingDropResumeSweep(NOW);
 

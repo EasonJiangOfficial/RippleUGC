@@ -4,8 +4,9 @@
  * inspo drops, posted into a channel of the community's own Discord server.
  *
  *   GET     → InspoChannelView: { connected, guildName, channels[{id,name,canPost}],
- *             channelId, enabled, status }. `status` is the chip:
- *             posting | missing_permission | disconnected | off | paused.
+ *             channelId, channelName, enabled, status, recovery }. `status` is
+ *             the chip: posting | missing_permission | disconnected | off |
+ *             paused | unknown. Rate-limited per community (429).
  *   PUT     body { channelId, enabled? } → link / re-save. A re-save also
  *             clears a Missing-permission stop (lib/community/inspo-channel.ts).
  *   DELETE  → disconnect the community's Discord server. This is the same
@@ -25,12 +26,25 @@ import { requireCommunityLeader } from "@/lib/community/auth";
 import { refuseInspoWrite } from "@/lib/community/inspo-install";
 import { loadInspoChannel, saveInspoChannel } from "@/lib/community/inspo-channel";
 import { removeDiscordConnection } from "@/lib/messaging/connect";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
+
+/** GETs per community per minute. Each one is up to four Discord reads on
+ *  Ripple's ONE bot token, whose global limit Ripple's own drops share, so a
+ *  reload loop is cut off here before it spends it. */
+const GET_LIMIT = { maxRequests: 20, windowSec: 60 };
 
 export async function GET(): Promise<NextResponse> {
   const leader = await requireCommunityLeader();
   if (leader.error) return leader.error;
+  const limit = await checkRateLimit(`community-inspo-channel:${leader.communityId}`, GET_LIMIT);
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Try again shortly" },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } },
+    );
+  }
   return NextResponse.json(await loadInspoChannel(leader.communityId));
 }
 

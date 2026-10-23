@@ -19,6 +19,7 @@ const {
   getTrendingDropsEnabled,
   enqueueTrendDelivery,
   removeDiscordConnection,
+  checkRateLimit,
   db,
 } = vi.hoisted(() => ({
   requireCommunityLeader: vi.fn(),
@@ -33,9 +34,10 @@ const {
   getTrendingDropsEnabled: vi.fn(),
   enqueueTrendDelivery: vi.fn(),
   removeDiscordConnection: vi.fn(),
+  checkRateLimit: vi.fn(),
   db: {
     campaignMessaging: { findUnique: vi.fn() },
-    discordTrendingFeedConfig: { findUnique: vi.fn(), upsert: vi.fn(), count: vi.fn() },
+    discordTrendingFeedConfig: { findUnique: vi.fn(), upsert: vi.fn(), count: vi.fn(), deleteMany: vi.fn() },
     discordTrendDelivery: { findMany: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
   },
@@ -49,6 +51,7 @@ vi.mock("@/lib/site-settings", () => ({ getTrendingDropsEnabled }));
 vi.mock("@/lib/queue", () => ({ enqueueTrendDelivery }));
 vi.mock("@/lib/messaging/connect", () => ({ removeDiscordConnection }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
+vi.mock("@/lib/rate-limit", () => ({ checkRateLimit }));
 
 import { GET, PUT, DELETE } from "../route";
 import { READ_ONLY_PREVIEW_COOKIES } from "@/lib/community/clear-preview-cookies";
@@ -110,6 +113,8 @@ beforeEach(() => {
   db.$transaction.mockImplementation((ops: Promise<unknown>[]) => Promise.all(ops));
   getTrendingDropsEnabled.mockResolvedValue(true);
   removeDiscordConnection.mockResolvedValue({ removed: true });
+  checkRateLimit.mockResolvedValue({ allowed: true, remaining: 19, retryAfterSec: 0 });
+  db.discordTrendingFeedConfig.deleteMany.mockResolvedValue({ count: 1 });
 
   rest.listGuildChannels.mockResolvedValue({
     ok: true,
@@ -200,6 +205,7 @@ describe("GET", () => {
         { id: NO_THREADS_CHAN, name: "no-threads", canPost: false },
       ],
       channelId: CHAN,
+      channelName: "inspo",
       enabled: true,
       status: "posting",
       recovery: null,
@@ -234,15 +240,31 @@ describe("GET", () => {
     expect(await (await GET()).json()).toMatchObject({ status: "missing_permission", recovery: "reconnect" });
   });
 
-  it("no fix offered for a channel overwrite: the install is fine, the channel denies it", async () => {
+  it("Retry for a channel overwrite: the install is fine, the leader fixes the channel in Discord, then re-checks", async () => {
     db.discordTrendingFeedConfig.findUnique.mockResolvedValue(feed({ channelId: NO_THREADS_CHAN }));
-    expect(await (await GET()).json()).toMatchObject({ status: "missing_permission", recovery: null });
+    expect(await (await GET()).json()).toMatchObject({ status: "missing_permission", recovery: "retry" });
   });
 
-  it("unknown, never posting, when Discord does not answer the listing", async () => {
+  it("unknown, never posting, when Discord does not answer the listing; the saved channel keeps its name", async () => {
     db.discordTrendingFeedConfig.findUnique.mockResolvedValue(feed());
     rest.listGuildChannels.mockResolvedValue({ ok: false, failure: { kind: "unavailable", message: "x" } });
-    expect(await (await GET()).json()).toMatchObject({ status: "unknown", recovery: null, channels: [] });
+    expect(await (await GET()).json()).toMatchObject({
+      status: "unknown",
+      recovery: null,
+      channels: [],
+      channelId: CHAN,
+      channelName: "inspo",
+    });
+  });
+
+  it("429 past the per-community limit, before any Discord call (the bot token's global limit is shared)", async () => {
+    checkRateLimit.mockResolvedValue({ allowed: false, remaining: 0, retryAfterSec: 12 });
+    const res = await GET();
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("12");
+    expect(checkRateLimit).toHaveBeenCalledWith(`community-inspo-channel:${COMMUNITY}`, { maxRequests: 20, windowSec: 60 });
+    expect(rest.listGuildChannels).not.toHaveBeenCalled();
+    expect(resolveOrgDiscordConnection).not.toHaveBeenCalled();
   });
 
   it("disconnected with no connection, and no Discord call at all", async () => {
@@ -316,7 +338,15 @@ describe("PUT", () => {
       blockedCode: null,
     });
     expect(db.discordTrendDelivery.findMany).toHaveBeenCalledWith({
-      where: { feedConfigId: "feed-1", status: "BLOCKED_PERMISSION" },
+      where: {
+        feedConfigId: "feed-1",
+        status: "BLOCKED_PERMISSION",
+        claimedAt: { gte: expect.any(Date) },
+        OR: [
+          { lastErrorKind: { in: ["forbidden", "unauthorized"] } },
+          { lastErrorKind: "not_found", failedPhase: "EMBED" },
+        ],
+      },
       select: { id: true },
     });
     expect(db.discordTrendDelivery.updateMany).toHaveBeenCalledWith({
@@ -331,7 +361,7 @@ describe("PUT", () => {
     db.discordTrendingFeedConfig.findUnique.mockResolvedValue({ id: "feed-1", channelId: NO_THREADS_CHAN, enabled: true });
     await PUT(req("PUT", { channelId: CHAN }));
     expect(db.discordTrendDelivery.findMany).toHaveBeenCalledWith({
-      where: { feedConfigId: "feed-1", status: "BLOCKED_PERMISSION", discordMessageId: null },
+      where: expect.objectContaining({ feedConfigId: "feed-1", status: "BLOCKED_PERMISSION", discordMessageId: null }),
       select: { id: true },
     });
   });
@@ -368,6 +398,58 @@ describe("PUT", () => {
   it("409 when another feed already posts into that channel", async () => {
     db.discordTrendingFeedConfig.upsert.mockRejectedValue(Object.assign(new Error("dup"), { code: "P2002" }));
     expect((await PUT(req("PUT", { channelId: CHAN }))).status).toBe(409);
+  });
+
+  it.each([
+    ["column list", ["brandId"]],
+    ["index name", "DiscordTrendingFeedConfig_brandId_key"],
+  ])("two racing first saves (P2002 on brandId, %s): the loser saves as an update, not a 409", async (_shape, target) => {
+    db.discordTrendingFeedConfig.upsert
+      .mockRejectedValueOnce(Object.assign(new Error("dup"), { code: "P2002", meta: { target } }))
+      .mockImplementationOnce(async ({ update }: { update: Record<string, unknown> }) => feed(update));
+    const res = await PUT(req("PUT", { channelId: CHAN }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).status).toBe("posting");
+    expect(db.discordTrendingFeedConfig.upsert).toHaveBeenCalledTimes(2);
+  });
+
+  it("a P2002 on channelId is still the 409, and is not retried", async () => {
+    db.discordTrendingFeedConfig.upsert.mockRejectedValue(
+      Object.assign(new Error("dup"), { code: "P2002", meta: { target: ["channelId"] } }),
+    );
+    const res = await PUT(req("PUT", { channelId: CHAN }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe("That channel is already linked to another feed");
+    expect(db.discordTrendingFeedConfig.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  describe("a channel still named by another org's switched-off feed", () => {
+    function rows(holder: Record<string, unknown> | null) {
+      db.discordTrendingFeedConfig.findUnique.mockImplementation(async ({ where }: { where: Record<string, string> }) =>
+        where.channelId === CHAN ? holder : null,
+      );
+    }
+
+    it("is released in the same transaction: that org disconnected, and this server is THIS community's now", async () => {
+      rows({ id: "feed-old", brandId: "other-org", enabled: false });
+      const res = await PUT(req("PUT", { channelId: CHAN }));
+      expect(res.status).toBe(200);
+      expect(db.discordTrendingFeedConfig.deleteMany).toHaveBeenCalledWith({ where: { id: "feed-old", enabled: false } });
+      expect(db.$transaction).toHaveBeenCalledTimes(1);
+      const [ops] = db.$transaction.mock.calls[0] as [unknown[]];
+      expect(ops).toHaveLength(2); // the release, then the upsert
+      expect((await res.json()).channelId).toBe(CHAN);
+    });
+
+    it.each([
+      ["a LIVE feed of another org", { id: "feed-live", brandId: "other-org", enabled: true }],
+      ["Ripple's own feed", { id: "feed-ripple", brandId: null, enabled: false }],
+      ["this community's own feed", { id: "feed-1", brandId: COMMUNITY, enabled: false }],
+    ])("is never released from %s", async (_label, holder) => {
+      rows(holder);
+      await PUT(req("PUT", { channelId: CHAN }));
+      expect(db.discordTrendingFeedConfig.deleteMany).not.toHaveBeenCalled();
+    });
   });
 });
 
