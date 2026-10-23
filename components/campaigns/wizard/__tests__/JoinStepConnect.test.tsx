@@ -1539,7 +1539,7 @@ describe("step 5 lists the creator's OWN accounts, and never claims they are att
     expect(props.onSelectedAccountIdsChange).toHaveBeenLastCalledWith([]);
   });
 
-  it("one account per platform: picking a SECOND Instagram replaces the first", async () => {
+  it("multiple accounts per platform: picking a second Instagram retains both", async () => {
     installFetch();
     currentAccounts = [
       { id: "ig-a", platform: "INSTAGRAM", username: "handle_a", campaignId: null },
@@ -1553,12 +1553,10 @@ describe("step 5 lists the creator's OWN accounts, and never claims they are att
     );
     await userEvent.click(screen.getByRole("checkbox", { name: /handle_b/ }));
 
-    // The server enforces one ACTIVE account per platform per campaign, so
-    // offering two would be another promise it could not keep.
-    expect(props.onSelectedAccountIdsChange).toHaveBeenLastCalledWith(["ig-b"]);
+    expect(props.onSelectedAccountIdsChange).toHaveBeenLastCalledWith(["ig-a", "ig-b"]);
     expect(screen.getByRole("checkbox", { name: /handle_a/ })).toHaveAttribute(
       "aria-checked",
-      "false",
+      "true",
     );
   });
 

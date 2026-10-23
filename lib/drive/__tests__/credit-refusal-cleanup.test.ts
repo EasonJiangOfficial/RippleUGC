@@ -105,7 +105,8 @@ describe("Drive worker marker lifecycle", () => {
       fillBlock.indexOf("if (!claimed)"),
     );
     expect(claimTx).toContain("prisma.$transaction");
-    expect(claimTx).toContain("tx.scheduledPost.updateMany");
+    expect(claimTx).toContain("claimDriveSlotInTx(tx, folder, claimArgs)");
+    expect(readFileSync(new URL("../folder-queue.ts", import.meta.url), "utf8")).toContain("tx.scheduledPost.updateMany");
     expect(claimTx).toContain("tx.video.updateMany");
   });
 

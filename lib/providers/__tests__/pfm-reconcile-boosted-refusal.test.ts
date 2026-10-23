@@ -243,7 +243,7 @@ describe("a creator CAN connect their own accounts to a boosted campaign", () =>
     expect(mockCampaignFindMany).not.toHaveBeenCalled();
   });
 
-  it("lets a just-connected account take the slot from the creator's own account", async () => {
+  it("adds the just-connected account without detaching the creator's other account", async () => {
     // The slot-eviction path is unchanged when BOTH accounts are the creator's.
     existingRow = null;
     mockFindFirst.mockResolvedValue({
@@ -254,10 +254,7 @@ describe("a creator CAN connect their own accounts to a boosted campaign", () =>
 
     await reconcile("camp_boosted");
 
-    expect(mockUpdate).toHaveBeenCalledWith({
-      where: { id: OWN_OAUTH_ROW.id },
-      data: { campaignId: null },
-    });
+    expect(mockUpdate).not.toHaveBeenCalled();
     expect(boundCampaignId()).toBe("camp_boosted");
   });
 });
@@ -273,23 +270,14 @@ describe("a creator CAN connect their own accounts to a boosted campaign", () =>
 // a third component: the RAIL (`sameRailWhere`).
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the platform slot is per RAIL, so both sets fit on one deal", () => {
-  it("the conflict probe asks only about API-RAIL accounts", async () => {
+  it("does not treat a platform as an occupied account slot", async () => {
     existingRow = OWN_OAUTH_ROW;
     mockCampaignFindMany.mockResolvedValue([BOOSTED]);
 
     await reconcile("camp_boosted");
 
-    const probe = mockFindFirst.mock.calls[0][0] as {
-      where: Record<string, unknown>;
-    };
-    expect(probe.where).toMatchObject({
-      campaignId: "camp_boosted",
-      platform: "INSTAGRAM",
-      disconnectedAt: null,
-      // ⛳ THE CHANGE. Without this the partner's row matches and the creator's
-      // own account never reaches the slot.
-      accessToken: { not: "" },
-    });
+    expect(mockFindFirst).not.toHaveBeenCalled();
+    expect(boundCampaignId()).toBe("camp_boosted");
   });
 
   it("a partner Instagram in the partner slot does NOT block the creator's own Instagram", async () => {
@@ -353,8 +341,8 @@ describe("a PFM connect still cannot touch a PARTNER account", () => {
     await reconcile("camp_boosted");
 
     expect(mockUpdate).not.toHaveBeenCalled();
-    // …and the just-connected account does not silently take the slot either.
-    expect(boundCampaignId()).toBeNull();
+    // The creator account joins alongside the partner; neither is detached.
+    expect(boundCampaignId()).toBe("camp_boosted");
   });
 
   it("refuses even when the row is unreadable — unproven is not allowed", async () => {

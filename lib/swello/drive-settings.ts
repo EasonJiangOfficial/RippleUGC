@@ -72,8 +72,8 @@ export async function lockDriveFolderInTx(tx: Prisma.TransactionClient, input: {
 }) {
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${input.userId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${input.campaignId} FOR UPDATE`;
-  await tx.$queryRaw`SELECT id FROM "DriveWatchFolder" WHERE "campaignId"=${input.campaignId} FOR UPDATE`;
-  const current = await tx.driveWatchFolder.findUnique({ where: { campaignId: input.campaignId } });
+  if (input.existing) await tx.$queryRaw`SELECT id FROM "DriveWatchFolder" WHERE id=${input.existing.id} AND "campaignId"=${input.campaignId} FOR UPDATE`;
+  const current = input.existing ? await tx.driveWatchFolder.findUnique({ where: { id: input.existing.id, campaignId: input.campaignId, userId: input.userId } }) : null;
   if (input.existing ? !current || current.id !== input.existing.id || current.userId !== input.userId || current.updatedAt.getTime() !== input.existing.updatedAt.getTime() : current !== null) {
     throw new DriveSwelloSettingsRefusal("Drive settings changed during this operation. Please retry.");
   }
@@ -136,7 +136,7 @@ export async function lockDriveImportSettingsInTx(tx: Prisma.TransactionClient, 
   }
   const accounts = await tx.connectedAccount.findMany({ where: {
     id: { in: folder.postToAccountIds }, userId: folder.userId, disconnectedAt: null,
-    ...(hasExplicitSwelloIntent(folder) ? { campaignId: folder.campaignId } : {}),
+    campaignId: folder.campaignId,
     ...sameRailWhere(!stampPremiumRail(campaign.fulfilment === "BOOSTED", current.premiumRail)),
   }, select: { id: true, platform: true, username: true } });
   if (accounts.length !== new Set(folder.postToAccountIds).size) {

@@ -514,14 +514,16 @@ const RUNBOOK_PATH = fileURLToPath(
 // and 20261023110000_plan_credits_expiry (data only: plan credits expired,
 // owner chose "expire"). Production counts in §1 are from a 2026-10-23
 // read-only read; no _prisma_migrations read from this branch.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 203;
+// Read-only refresh 2026-10-23T20:32:19.457Z (origin/main): all 201 prior local
+// names applied; zero unresolved. That read covers every name listed above.
+// 203 -> 204 on 2026-10-23: forward-merge of origin/main brings
+// 20261022180000_deal_account_sets (#1849, phase 1, pending on production at
+// that read). Pending now: it, then the two credits migrations above.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 204;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261019120000_campaign_boost_unpaid_at",
-  "20261022100000_boosted_retirement_data",
-  "20261022120000_discord_trending_feed_one_per_org",
-  "20261022180000_user_daily_target_reminders",
+  "20261022180000_deal_account_sets",
   "20261023100000_monthly_edit_limits",
   "20261023110000_plan_credits_expiry",
 ];

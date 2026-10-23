@@ -290,31 +290,35 @@ async function postHandler(req: NextRequest, { params }: Params) {
     updated = outcome.account;
     detachedId = outcome.detachedId;
   } else {
-    // Enforce 1 account per platform per campaign PER RAIL. On a boosted deal the
-    // partner's handle and the creator's own OAuth account for the SAME platform
-    // are two different slots — that is what lets the deal post both ways. See
-    // `sameRailWhere`. On a normal deal there are no partner handles, so this
-    // reads exactly as the old one-per-platform rule.
-    const existingSamePlatform = await prisma.connectedAccount.findFirst({
-      where: {
-        campaignId,
-        platform: account.platform,
-        disconnectedAt: null,
-        id: { not: accountId },
-        ...sameRailAsWhere(account),
-      },
-      select: { username: true },
-    });
-    if (existingSamePlatform) {
-      return NextResponse.json(
-        {
-          error: campaignPlatformTakenMessage(
-            account.platform,
-            existingSamePlatform.username,
-          ),
+    // Creator accounts may share a platform; Facebook Pages retain explicit switching.
+    if (account.provider === "PARTNER" || account.platform === "FACEBOOK") {
+      // Enforce 1 account per platform per campaign PER RAIL. On a boosted deal the
+      // partner's handle and the creator's own OAuth account for the SAME platform
+      // are two different slots — that is what lets the deal post both ways. See
+      // `sameRailWhere`. On a normal deal there are no partner handles, so this
+      // reads exactly as the old one-per-platform rule.
+      const existingSamePlatform = await prisma.connectedAccount.findFirst({
+        where: {
+          campaignId,
+          platform: account.platform,
+          disconnectedAt: null,
+          id: { not: accountId },
+          ...sameRailAsWhere(account),
         },
-        { status: 409 }
-      );
+        select: { username: true },
+      });
+      if (existingSamePlatform) {
+        return NextResponse.json(
+          {
+            error: campaignPlatformTakenMessage(
+              account.platform,
+              existingSamePlatform.username,
+            ),
+          },
+          { status: 409 }
+        );
+      }
+
     }
 
     updated = await prisma.connectedAccount.update({

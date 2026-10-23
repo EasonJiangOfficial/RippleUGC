@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     campaign: { findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
-    driveWatchFolder: { findUnique: vi.fn() },
+    driveWatchFolder: { findMany: vi.fn(), findUnique: vi.fn() },
   },
 }));
 
@@ -130,6 +130,10 @@ function viewingAs(scopeOrgId: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.prisma.driveWatchFolder.findMany.mockImplementation(async (args) => {
+    const folder = await mocks.prisma.driveWatchFolder.findUnique(args);
+    return folder ? [folder] : [];
+  });
   mocks.prisma.driveWatchFolder.findUnique.mockResolvedValue(WATCH_FOLDER);
   // connectedAccountScopeWhere -> resolveScopeOwnedMasterIds: the acting user
   // owns no standalone-master replicas by default (ownedMasterIds -> []), so the

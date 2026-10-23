@@ -1,3 +1,4 @@
+import { DRIVE_FOLDER_ROLLOUT_MESSAGE, isDriveFolderRolloutRefusal } from "@/lib/drive/folder-rollout";
 /**
  * GET /api/oauth/google-drive/callback
  * Exchanges Google OAuth code for tokens, encrypts and stores them
@@ -38,7 +39,7 @@ export async function GET(req: NextRequest) {
       // not a generic /campaigns landing.
       const stateForResume = new URL(req.url).searchParams.get("state");
       const resumeCampaignId = stateForResume?.includes(":")
-        ? stateForResume.split(":").slice(1).join(":")
+        ? stateForResume.split(":")[1]
         : null;
       return sessionExpiredResponse(
         req,
@@ -70,7 +71,9 @@ export async function GET(req: NextRequest) {
   }
 
   // Extract campaignId from the state param (format: "nonce:campaignId")
-  const campaignId = state?.includes(":") ? state!.split(":").slice(1).join(":") : null;
+  const campaignId = state?.includes(":") ? state!.split(":")[1] : null;
+
+  const watchFolderId = state?.split(":")[2] ?? null;
 
   if (errorParam || !code) {
     return popupCloseOrRedirect(
@@ -132,24 +135,19 @@ export async function GET(req: NextRequest) {
     const encryptedRefresh = refreshToken ? encrypt(refreshToken) : null;
     const tokenExpiry = addSeconds(new Date(), expiresIn);
 
-    // Upsert the DriveWatchFolder with the new tokens
-    await prisma.driveWatchFolder.upsert({
-      where: { campaignId },
-      create: {
-        userId: userId!,
-        campaignId,
-        folderId: "",       // will be set when user picks a folder
-        folderName: "",     // will be set when user picks a folder
-        driveAccessToken: encryptedAccess,
-        driveRefreshToken: encryptedRefresh,
-        driveTokenExpiry: tokenExpiry,
-        isActive: false,    // not active until folder is selected
-      },
-      update: {
-        driveAccessToken: encryptedAccess,
-        ...(encryptedRefresh ? { driveRefreshToken: encryptedRefresh } : {}),
-        driveTokenExpiry: tokenExpiry,
-      },
+    // Revalidate the selected folder after OAuth; never rotate a sibling's credentials.
+    await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${campaignId} AND "userId"=${userId!} FOR UPDATE`;
+      const folders = watchFolderId === "new" ? [] : await tx.driveWatchFolder.findMany({
+        where: { campaignId, userId: userId!, ...(watchFolderId ? { id: watchFolderId } : {}) }, take: 2,
+      });
+      if (folders.length > 1 || (watchFolderId && watchFolderId !== "new" && !folders.length)) {
+        throw new Error("Choose a Drive folder and reconnect it");
+      }
+      const existing = folders[0];
+      const tokens = { driveAccessToken: encryptedAccess, ...(encryptedRefresh ? { driveRefreshToken: encryptedRefresh } : {}), driveTokenExpiry: tokenExpiry };
+      if (existing) await tx.driveWatchFolder.update({ where: { id: existing.id, campaignId, userId: userId! }, data: tokens });
+      else await tx.driveWatchFolder.create({ data: { userId: userId!, campaignId, folderId: "", folderName: "", ...tokens, isActive: false } });
     });
 
     return popupCloseOrRedirect(
@@ -160,7 +158,7 @@ export async function GET(req: NextRequest) {
     );
   } catch (err: unknown) {
     const detail =
-      err instanceof Error ? err.message : "Unknown error";
+      isDriveFolderRolloutRefusal(err) ? DRIVE_FOLDER_ROLLOUT_MESSAGE : err instanceof Error ? err.message : "Unknown error";
     console.error("[google-drive/callback] OAuth error:", detail);
     const errorMsg = encodeURIComponent(detail);
     return popupCloseOrRedirect(

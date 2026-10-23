@@ -1,11 +1,13 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-10-19 22:40:26 UTC read-only refresh:**
-the candidate has 198 migration directories. All 197 older local names are
-applied in production (including `20261019100000_attach_kent_snapchat_krea`, applied with #1817 at 2026-10-19 12:59:18 UTC);
-only `20261019120000_campaign_boost_unpaid_at` is pending, with zero unresolved
-rows. No production write was performed. This
-supersedes historical pending counts below. Repeat §6 before applying any migration.
+**Latest verified snapshot — 2026-10-23 20:32:19 UTC read-only refresh:**
+The candidate has 202 local migration directories. All 201 prior local names
+are applied in production; the ledger has 409 distinct successful migrations and
+zero unresolved. The sole pending local migration is
+`20261022180000_deal_account_sets`. No production write was performed.
+This branch then adds `20261023100000_monthly_edit_limits` and
+`20261023110000_plan_credits_expiry` (204 directories, 3 pending; §1).
+Repeat §6 before applying any migration. This supersedes historical counts below.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
 prior Swello and planner properties migrations, including the approved
@@ -144,10 +146,9 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 203 migration
-   directories and 6 pending** against the 2026-10-19 22:40:26 UTC read-only refresh, plus the Boosted retirement data
-   migration, the community Inspo channel migration and the daily target reminder columns, all added 2026-10-22, and
-   the monthly edit limits and the plan credits expiry, added 2026-10-23 (the figures §1 states, and the
+   both move. **The current local candidate carries 204 migration
+   directories and 3 pending** against the 2026-10-23 20:32:19 UTC read-only refresh, plus the monthly edit limits
+   and the plan credits expiry, added on this branch 2026-10-23 (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -156,12 +157,10 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** (6 as of 2026-10-23: `20261019120000_campaign_boost_unpaid_at`, then
-   `20261022100000_boosted_retirement_data`, which writes the column the first one adds, then
-   `20261022120000_discord_trending_feed_one_per_org`, then `20261022180000_user_daily_target_reminders`, two
-   additive `User` columns, then `20261023100000_monthly_edit_limits`, two additive `SiteSettings` columns, then
-   `20261023110000_plan_credits_expiry`, data only. Run §1's Boosted retirement pre-flight counts, §1's
-   one-feed-per-org duplicate check and §1's plan credits expiry pre-flight before the deploy).
+2. **The current pending migrations in §1** (3 as of 2026-10-23: `20261022180000_deal_account_sets`, from
+   `origin/main` (#1849); follow [the staged account-set rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md). Then
+   `20261023100000_monthly_edit_limits`, two additive `SiteSettings` columns, then
+   `20261023110000_plan_credits_expiry`, data only. Run §1's plan credits expiry pre-flight before the deploy).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -450,24 +449,22 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-19 22:40:26 UTC read-only refresh, plus three migrations added 2026-10-22 and two added 2026-10-23
+### Current production snapshot — 2026-10-23 20:32:19 UTC read-only refresh, plus two migrations added 2026-10-23
 
-`prisma/migrations/` has **203** migration directories in this branch. A fresh
-read-only production query on 2026-10-19 verified all 197 older local names applied and zero
-unresolved migrations. `20261022100000_boosted_retirement_data`,
-`20261022120000_discord_trending_feed_one_per_org`, `20261022180000_user_daily_target_reminders`,
-`20261023100000_monthly_edit_limits` and `20261023110000_plan_credits_expiry` were added after that read, and no
-`_prisma_migrations` read was made from this branch, so repeat §6 before the deploy.
-**6 are pending** in the local candidate:
+`prisma/migrations/` has **204** migration directories in this branch. A fresh
+read-only production query (2026-10-23 20:32:19 UTC) verified all 201 prior local names applied, 409 distinct
+successful migrations in the ledger and zero unresolved migrations. `20261023100000_monthly_edit_limits` and
+`20261023110000_plan_credits_expiry` were added on this branch after that read, so repeat §6 before the deploy.
+**3 are pending** in the local candidate:
 
 ```text
-20261019120000_campaign_boost_unpaid_at
-20261022100000_boosted_retirement_data
-20261022120000_discord_trending_feed_one_per_org
-20261022180000_user_daily_target_reminders
+20261022180000_deal_account_sets
 20261023100000_monthly_edit_limits
 20261023110000_plan_credits_expiry
 ```
+
+`20261022180000_deal_account_sets` is phase 1 only. It keeps the legacy campaignId unique index so
+old OAuth clients remain safe during release. See [the staged rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
 
 `20261023100000_monthly_edit_limits` is additive only (owner 2026-10-23: "Just offer editing services for Pro and
 Max. Don't offer any credits."): `SiteSettings.proMonthlyEditLimit INTEGER DEFAULT 7` and
