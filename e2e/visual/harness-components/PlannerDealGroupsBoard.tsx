@@ -10,18 +10,30 @@
 import { useState } from "react";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import {
+  ADD_PER_DEAL_CAMPAIGNS,
+  ADD_PER_DEAL_COLLAPSED,
+  ADD_PER_DEAL_POSTS,
   DEAL_GROUP_CAMPAIGNS,
   DEAL_GROUP_COLLAPSED,
   DEAL_GROUP_POSTS,
 } from "@/e2e/visual/fixtures/planner-deal-groups";
 
+/** `?state=add-per-deal` swaps in the per-deal add-bar board; `&mode=flat`
+ *  renders the same rows in the flat date view. */
 function install() {
+  const params = new URLSearchParams(window.location.search);
+  const perDeal = params.get("state") === "add-per-deal";
+  const campaigns = perDeal ? ADD_PER_DEAL_CAMPAIGNS : DEAL_GROUP_CAMPAIGNS;
+  const posts = perDeal ? ADD_PER_DEAL_POSTS : DEAL_GROUP_POSTS;
   try {
-    window.localStorage.setItem("planner:groupMode", "phase");
+    window.localStorage.setItem(
+      "planner:groupMode",
+      params.get("mode") === "flat" ? "none" : "phase",
+    );
     window.localStorage.setItem("planner:sortMode", "custom");
     window.localStorage.setItem(
       "planner-table-deviations-v2:anon",
-      JSON.stringify(DEAL_GROUP_COLLAPSED),
+      JSON.stringify(perDeal ? ADD_PER_DEAL_COLLAPSED : DEAL_GROUP_COLLAPSED),
     );
     window.localStorage.removeItem("planner-deal-order-v1:anon");
   } catch {
@@ -37,8 +49,8 @@ function install() {
         json: async () => body,
         text: async () => JSON.stringify(body),
       }) as unknown as Response;
-    if (url.includes("/api/campaigns")) return json(DEAL_GROUP_CAMPAIGNS);
-    if (url.includes("/api/posts")) return json(DEAL_GROUP_POSTS);
+    if (url.includes("/api/campaigns")) return json(campaigns);
+    if (url.includes("/api/posts")) return json(posts);
     return json({});
   }) as typeof fetch;
 }
