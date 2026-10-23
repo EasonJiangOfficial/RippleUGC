@@ -227,8 +227,7 @@ function esc(s: string): string {
  * `opts` is OPTIONAL so no call site breaks silently — but every call site
  * passes it explicitly, because an optional arg means tsc will NOT flag a
  * route someone forgot, and a forgotten route keeps the wrong copy in silence.
- * Default stays "popup", so an unstamped legacy hit renders today's copy
- * byte-for-byte.
+ * Default stays "popup", so an unstamped legacy hit renders the popup copy.
  */
 export function pfmAccountChoiceInterstitial(
   req: NextRequest,
@@ -255,18 +254,27 @@ export function pfmAccountChoiceInterstitial(
     normalizeTransport(continueUrl.searchParams.get(OAUTH_TRANSPORT_PARAM));
   const isPopup = transport === "popup";
 
-  // "Not the account you want?" — the switch instruction, per transport.
-  const switchAdvice = isPopup
-    ? `close this popup, switch accounts or use a private window, then start Connect again`
-    : `switch accounts in this tab or use a private window first, then start Connect again`;
+  // PRESENTATION (owner, 2026-10-22: "way too wordy, express this in terms of
+  // ui"). Above the fold: title, one line, the Instagram checklist, the button,
+  // one transport hint. Everything situational sits behind closed <details>
+  // rows — native disclosure, because this page has no CSP nonce for inline
+  // JS. No inputs, no forms, no brand logos: this is served from /api/oauth and
+  // Google Safe Browsing has flagged HTML served from there as deceptive.
+  // Users don't know Post for Me, so the copy never names it.
 
   // Where the user ends up after authorizing, per transport.
-  const returnNote = isPopup
-    ? `This opens in a new window or tab to log in. Once you're done there, come back to this page (or RippleUGC) to continue.`
-    : `This continues in this tab. Once ${esc(label)} is done you'll land back on RippleUGC automatically. You don't need to close anything.`;
+  const hint = isPopup
+    ? `Finish in this window, then return to RippleUGC.`
+    : `You'll land back on RippleUGC when done.`;
+
+  // "Wrong account?" for non-Instagram platforms — the switch instruction, per
+  // transport (there is no popup to close on the same-tab path).
+  const switchAdvice = isPopup
+    ? `Close this popup, switch accounts, then connect again.`
+    : `Switch accounts in this tab, then connect again.`;
 
   // INSTAGRAM-only: Meta's account picker silently shows nothing for
-  // ineligible accounts, with no error explaining why — this callout
+  // ineligible accounts, with no error explaining why — the checklist
   // front-loads the requirement so the user doesn't get stuck staring at
   // an empty picker. The specific requirements depend on which PFM
   // connection method is pinned (see buildAuthRedirectUrl in
@@ -275,17 +283,13 @@ export function pfmAccountChoiceInterstitial(
   // connection_type): "facebook" requires a linked Facebook Page;
   // "instagram" (the default, Login with Instagram) does NOT — stating
   // the Facebook Page requirement under that method would be false and
-  // would wrongly tell eligible creators they can't connect. Wording
-  // mirrors the existing pfmFailureCopy() IG message in
-  // components/campaigns/wizard/JoinStepConnect.tsx for consistency.
+  // would wrongly tell eligible creators they can't connect.
   // Personal Instagram logins hit Meta's "switch account" dead-end even when
-  // that login IS the UGC account. We cannot bypass Meta/PFM; document the
-  // two workarounds next to the Business/Creator requirement.
+  // that login IS the UGC account. We cannot bypass Meta/PFM; the
+  // "Told to switch account?" row documents the two workarounds.
   //
-  // Until now this block was PROSE ONLY — it described "use a private window"
-  // and "switch accounts" and then offered exactly one control: Continue,
-  // straight back into the dead-end the paragraph had just described. The two
-  // actions below make it recoverable.
+  // The "Wrong account?" row offers ACTIONS, not prose: a logout link and a
+  // copyable recovery URL.
   //
   // THE COPYABLE URL IS THE IN-APP SURFACE, NOT THE OAUTH-START URL. That is
   // the whole point and it is easy to get wrong: a private window has no
@@ -304,82 +308,106 @@ export function pfmAccountChoiceInterstitial(
     ? `${origin}/campaigns/${encodeURIComponent(opts.campaignId)}`
     : `${origin}${ACCOUNTS_SURFACE_PATH}`;
 
-  const instagramPersonalSwitchNote = `
-        <p><strong>If Instagram tells you to switch:</strong> a Personal account already logged in in this browser cannot continue, even if it is the UGC account you want. Either convert that logged-in account to <strong>Creator</strong>, then use the <strong>3 dots</strong> menu to switch accounts and continue; or log into your UGC Instagram account in this browser first, then switch it to Creator or Business when Instagram prompts you.</p>
-        <a class="secondary" href="https://www.instagram.com/accounts/logout/" target="_blank" rel="noopener noreferrer">Log out of Instagram</a>
-        <p class="hint">Opens in a new tab: log out, come back here, press Continue.</p>
-        <p class="hint">Or paste this into a private window and connect there:</p>
-        <code>${esc(recoveryUrl)}</code>`;
+  const isInstagram = platform === "INSTAGRAM";
+  const check = `<svg class="ck" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="10"/><path d="M6 10.4l2.6 2.6L14 7.6" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const checklist = isInstagram
+    ? `
+      <section class="card" aria-label="Instagram requirements">
+        <ul class="checks">
+          <li>${check}<span>Business or Creator account</span></li>
+          <li>${check}<span>${
+            resolvePfmInstagramConnectionType() === "facebook"
+              ? "Linked to a Facebook Page"
+              : "Sign in on Instagram, not Facebook"
+          }</span></li>
+          <li>${check}<span>Approve every permission</span></li>
+        </ul>
+        <p class="foot">RippleUGC never sees your password.</p>
+      </section>`
+    : "";
 
-  const instagramRequirements =
-    platform === "INSTAGRAM"
-      ? resolvePfmInstagramConnectionType() === "facebook"
-        ? `
-      <div class="callout">
-        <h2>Before you continue</h2>
-        <p>Meta's account picker only lists Instagram accounts that meet all of these. If yours doesn't, the picker will look empty with no explanation:</p>
-        <ul>
-          <li>Instagram <strong>Business</strong> or <strong>Creator</strong> account</li>
-          <li>Linked to a Facebook Page</li>
-          <li>Approve <strong>every</strong> permission on Meta's login screens</li>
-        </ul>
-        ${instagramPersonalSwitchNote}
-      </div>`
-        : `
-      <div class="callout">
-        <h2>Before you continue</h2>
-        <p>Meta's login only proceeds for Instagram accounts that meet all of these. If yours doesn't, it will fail with no explanation:</p>
-        <ul>
-          <li>Instagram <strong>Business</strong> or <strong>Creator</strong> account</li>
-          <li>You sign in on <strong>Instagram's own site</strong> with your Instagram account, not through Facebook. RippleUGC never sees or stores your password.</li>
-          <li>Approve <strong>every</strong> permission on Meta's login screens</li>
-        </ul>
-        ${instagramPersonalSwitchNote}
-      </div>`
-      : "";
+  const wrongAccountBody = isInstagram
+    ? `
+          <a class="secondary" href="https://www.instagram.com/accounts/logout/" target="_blank" rel="noopener noreferrer">Log out of Instagram</a>
+          <p>Then press Continue. Or open this in a private window:</p>
+          <code>${esc(recoveryUrl)}</code>`
+    : `
+          <p>${switchAdvice}</p>`;
+
+  const switchRow = isInstagram
+    ? `
+      <details>
+        <summary>Told to switch account?</summary>
+        <div class="body">
+          <p>Personal accounts can't connect. Either:</p>
+          <ol>
+            <li>Make the signed-in account Creator, then switch via the 3 dots.</li>
+            <li>Sign in to your UGC account first, then pick Creator or Business.</li>
+          </ol>
+        </div>
+      </details>`
+    : "";
 
   return new NextResponse(
     `<!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Confirm ${label} Account</title>
+    <title>Connect ${label} - RippleUGC</title>
     <style>
-      body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 32px; color: #111827; background: #fff; }
-      main { max-width: 420px; margin: 0 auto; }
-      h1 { font-size: 20px; line-height: 1.25; margin: 0 0 12px; }
-      p { font-size: 14px; line-height: 1.5; color: #4b5563; margin: 0 0 16px; }
-      a.primary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border-radius: 8px; background: #111827; color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; }
-      a.secondary { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 14px; border-radius: 8px; background: transparent; border: 1px solid #d1d5db; color: #111827; text-decoration: none; font-size: 13px; font-weight: 600; margin: 0 0 8px; }
-      code { display: block; word-break: break-all; user-select: all; -webkit-user-select: all; font-size: 12px; background: #e5e7eb; color: #111827; padding: 10px; border-radius: 8px; margin: 0; }
-      .callout { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px 16px; margin: 0 0 16px; }
-      .callout h2 { font-size: 14px; line-height: 1.25; margin: 0 0 6px; color: #111827; }
-      .callout p { font-size: 13px; margin: 0 0 8px; }
-      .callout ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #4b5563; }
-      .callout li { margin: 0 0 2px; }
-      .hint { font-size: 13px; line-height: 1.45; color: #6b7280; margin: 0 0 6px; }
-      .note { font-size: 13px; color: #6b7280; }
+      :root { --ink: #111827; --muted: #6b7280; --line: #e5e7eb; --plate: #f9fafb; --bg: #fff; --chip: #e5e7eb; }
+      * { box-sizing: border-box; }
+      body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 40px 16px; color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
+      main { max-width: 400px; margin: 0 auto; }
+      h1 { font-size: 22px; line-height: 1.2; letter-spacing: -0.01em; margin: 0 0 6px; }
+      p { font-size: 14px; line-height: 1.5; color: var(--muted); margin: 0; }
+      .lede { margin: 0 0 20px; }
+      .card { background: var(--plate); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0 0 20px; }
+      .checks { list-style: none; margin: 0; padding: 0; }
+      .checks li { display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 1.35; padding: 6px 0; }
+      .ck { flex: none; }
+      .ck circle { fill: var(--ink); }
+      .ck path { stroke: var(--bg); }
+      .foot { font-size: 12px; margin: 8px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
+      a.primary { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 48px; padding: 0 16px; border-radius: 10px; background: var(--ink); color: var(--bg); text-decoration: none; font-size: 15px; font-weight: 600; }
+      a.primary:focus-visible, a.secondary:focus-visible, summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+      .hint { font-size: 13px; text-align: center; margin: 10px 0 28px; }
+      .more { border-top: 1px solid var(--line); }
+      details { border-bottom: 1px solid var(--line); }
+      summary { display: flex; align-items: center; justify-content: space-between; min-height: 48px; cursor: pointer; list-style: none; font-size: 14px; font-weight: 500; color: var(--ink); }
+      summary::-webkit-details-marker { display: none; }
+      summary::after { content: ""; width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); margin: -4px 4px 0 12px; }
+      details[open] summary::after { transform: rotate(-135deg); margin-top: 4px; }
+      .body { padding: 0 0 16px; display: grid; gap: 10px; }
+      .body p, .body ol { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 0; }
+      .body ol { padding-left: 18px; display: grid; gap: 4px; }
+      a.secondary { display: inline-flex; align-items: center; justify-content: center; justify-self: start; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); color: var(--ink); text-decoration: none; font-size: 13px; font-weight: 600; }
+      code { display: block; word-break: break-all; user-select: all; -webkit-user-select: all; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--chip); color: var(--ink); padding: 10px 12px; border-radius: 8px; }
       @media (prefers-color-scheme: dark) {
-        body { background: #0b0b0c; color: #f4f4f5; }
-        p { color: #a1a1aa; }
-        a.primary { background: #f4f4f5; color: #0b0b0c; }
-        a.secondary { border-color: #3f3f46; color: #f4f4f5; }
-        code { background: #27272a; color: #f4f4f5; }
-        .callout { background: #18181b; border-color: #27272a; }
-        .callout h2 { color: #f4f4f5; }
-        .callout ul { color: #a1a1aa; }
-        .hint, .note { color: #a1a1aa; }
+        :root { --ink: #f4f4f5; --muted: #a1a1aa; --line: #27272a; --plate: #18181b; --bg: #0b0b0c; --chip: #27272a; }
       }
     </style>
   </head>
   <body>
     <main>
-      <h1>Confirm the ${label} account first</h1>
-      <p>Post for Me may use the ${label} account already signed in to this browser. If that is not the account you want to connect, ${switchAdvice}.</p>
-      <p>Already connected this ${label} account? It lives under <strong>Accounts</strong>. Reconnecting shows no new login screen. To add a <em>different</em> ${label} account, sign in as that account or use a private window first.</p>${instagramRequirements}
-      <p class="note">${returnNote}</p>
+      <h1>Connect ${label}</h1>
+      <p class="lede">Uses the ${label} account in this browser.</p>${checklist}
       <a class="primary" href="${href}">Continue to ${label}</a>
+      <p class="hint">${hint}</p>
+      <div class="more">
+      <details>
+        <summary>Wrong account?</summary>
+        <div class="body">${wrongAccountBody}
+        </div>
+      </details>${switchRow}
+      <details>
+        <summary>Already connected?</summary>
+        <div class="body">
+          <p>It's under Accounts. Reconnecting skips the login screen.</p>
+        </div>
+      </details>
+      </div>
     </main>
   </body>
 </html>`,

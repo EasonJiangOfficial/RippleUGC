@@ -93,6 +93,26 @@ describe("pfm_return cookie validation", () => {
 });
 
 
+/** Text a user sees before opening any <details>: <summary> labels count,
+ * disclosure bodies, <head> and the SVG icons do not. */
+function visibleWords(html: string): string[] {
+  const body = /<body>([\s\S]*)<\/body>/.exec(html)?.[1] ?? "";
+  return body
+    .replace(/<details>\s*<summary>([\s\S]*?)<\/summary>[\s\S]*?<\/details>/g, " $1 ")
+    .replace(/<svg[\s\S]*?<\/svg>/g, " ")
+    .replace(/<[^>]+>/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/** The inner HTML of the <details> row whose summary is `label`. */
+function detailsRow(html: string, label: string): string | null {
+  const re = new RegExp(
+    `<details>\\s*<summary>${label.replace(/[?]/g, "\\?")}</summary>([\\s\\S]*?)</details>`,
+  );
+  return re.exec(html)?.[1] ?? null;
+}
+
 describe("pfmAccountChoiceInterstitial", () => {
   const ORIGINAL_ENV = process.env;
 
@@ -105,85 +125,144 @@ describe("pfmAccountChoiceInterstitial", () => {
     process.env = ORIGINAL_ENV;
   });
 
-  it("returns HTML with confirm link for Instagram", () => {
+  it("returns HTML with the confirm link as the primary button", () => {
     const req = new NextRequest(
       "https://app.example.com/api/oauth/instagram?campaignId=c1",
     );
     const res = pfmAccountChoiceInterstitial(req, "INSTAGRAM");
     expect(res.headers.get("content-type")).toContain("text/html");
     return res.text().then((body) => {
-      expect(body).toContain("Confirm the Instagram account first");
-      expect(body).toContain(`${PFM_CONFIRM_PARAM}=1`);
+      expect(body).toContain("<h1>Connect Instagram</h1>");
+      expect(body).toContain(
+        `<a class="primary" href="/api/oauth/instagram?campaignId=c1&amp;${PFM_CONFIRM_PARAM}=1">Continue to Instagram</a>`,
+      );
     });
   });
 
-  it("Instagram gets the Business/Creator + login requirements callout, with NO Facebook Page mention, under the default (Login with Instagram) connection type", () => {
+  it("puts the Continue button ABOVE every <details> row (near the top, not the bottom)", async () => {
+    const html = await pfmAccountChoiceInterstitial(
+      new NextRequest("https://app.example.com/api/oauth/instagram"),
+      "INSTAGRAM",
+    ).text();
+    expect(html.indexOf('class="primary"')).toBeGreaterThan(0);
+    expect(html.indexOf('class="primary"')).toBeLessThan(html.indexOf("<details>"));
+  });
+
+  it("Instagram gets the 3-row checklist with check icons and NO Facebook Page row under the default (Login with Instagram) connection type", () => {
     const req = new NextRequest(
       "https://app.example.com/api/oauth/instagram?campaignId=c1",
     );
     const res = pfmAccountChoiceInterstitial(req, "INSTAGRAM");
     return res.text().then((body) => {
-      expect(body).toContain("Before you continue");
-      expect(body).toContain("Business");
-      expect(body).toContain("Creator");
+      const rows = [...body.matchAll(/<li><svg class="ck"[\s\S]*?<\/svg><span>([^<]*)<\/span><\/li>/g)].map((m) => m[1]);
+      expect(rows).toEqual([
+        "Business or Creator account",
+        "Sign in on Instagram, not Facebook",
+        "Approve every permission",
+      ]);
+      for (const row of rows) expect(row.split(" ").length).toBeLessThanOrEqual(6);
       expect(body).not.toContain("Facebook Page");
-      // The callout still tells the creator they sign in with Instagram
-      // rather than Facebook, but a RippleUGC-hosted page carrying Instagram
-      // branding must NEVER instruct credential entry — that reads as
-      // impersonation to Google Safe Browsing. Sign-in happens on
-      // instagram.com, and the copy has to say so.
-      expect(body).toContain("Instagram's own site");
-      expect(body).toContain("never sees or stores your password");
+      // The copy still tells the creator they sign in on Instagram, but a
+      // RippleUGC-hosted page must NEVER instruct credential entry — that
+      // reads as impersonation to Google Safe Browsing.
+      expect(body).toContain("RippleUGC never sees your password.");
       expect(body).not.toContain("username and password");
-      expect(body).toContain("Approve");
-      expect(body).toContain("If Instagram tells you to switch");
-      expect(body).toContain("3 dots");
+      expect(detailsRow(body, "Told to switch account?")).toContain("3 dots");
     });
   });
 
-  it("Instagram gets the Business/Creator + linked Facebook Page requirements callout when POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE=facebook", () => {
+  it("Instagram's checklist says 'Linked to a Facebook Page' when POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE=facebook", () => {
     process.env.POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE = "facebook";
     const req = new NextRequest(
       "https://app.example.com/api/oauth/instagram?campaignId=c1",
     );
     const res = pfmAccountChoiceInterstitial(req, "INSTAGRAM");
     return res.text().then((body) => {
-      expect(body).toContain("Before you continue");
-      expect(body).toContain("Business");
-      expect(body).toContain("Creator");
-      expect(body).toContain("Facebook Page");
-      expect(body).toContain("Approve");
-      expect(body).toContain("If Instagram tells you to switch");
-      expect(body).toContain("3 dots");
+      expect(body).toContain("<span>Business or Creator account</span>");
+      expect(body).toContain("<span>Linked to a Facebook Page</span>");
+      expect(body).not.toContain("Sign in on Instagram, not Facebook");
+      expect(body).toContain("<span>Approve every permission</span>");
+      expect(detailsRow(body, "Told to switch account?")).toContain("3 dots");
     });
   });
 
   it.each(["TIKTOK", "YOUTUBE"] as const)(
-    "%s does NOT get the Instagram-specific requirements callout",
+    "%s gets the same structure without the Instagram checklist or switch row",
     (platform) => {
       const req = new NextRequest(
         `https://app.example.com/api/oauth/${platform.toLowerCase()}?campaignId=c1`,
       );
       const res = pfmAccountChoiceInterstitial(req, platform);
       return res.text().then((body) => {
-        expect(body).not.toContain("Before you continue");
+        expect(body).not.toContain('class="checks"');
         expect(body).not.toContain("Facebook Page");
-        expect(body).not.toContain("If Instagram tells you to switch");
+        expect(body).not.toContain("never sees your password");
+        expect(detailsRow(body, "Told to switch account?")).toBeNull();
+        expect(detailsRow(body, "Wrong account?")).not.toBeNull();
+        expect(detailsRow(body, "Already connected?")).not.toBeNull();
       });
     },
   );
 
-  it.each(["INSTAGRAM", "TIKTOK", "YOUTUBE"] as const)(
-    "%s gets the new-window/tab return note",
-    (platform) => {
-      const req = new NextRequest(
-        `https://app.example.com/api/oauth/${platform.toLowerCase()}?campaignId=c1`,
-      );
-      const res = pfmAccountChoiceInterstitial(req, platform);
-      return res.text().then((body) => {
-        expect(body).toContain("new window or tab");
-        expect(body).toContain("come back to this page");
-      });
+  it("collapses the situational help into closed <details> rows with short summaries", async () => {
+    const html = await pfmAccountChoiceInterstitial(
+      new NextRequest("https://app.example.com/api/oauth/instagram"),
+      "INSTAGRAM",
+    ).text();
+    const summaries = [...html.matchAll(/<summary>([^<]*)<\/summary>/g)].map((m) => m[1]);
+    expect(summaries).toEqual([
+      "Wrong account?",
+      "Told to switch account?",
+      "Already connected?",
+    ]);
+    // Closed by default.
+    expect(html).not.toMatch(/<details[^>]*\bopen\b/);
+    expect(detailsRow(html, "Already connected?")).toContain(
+      "It's under Accounts. Reconnecting skips the login screen.",
+    );
+    const steps = [...(detailsRow(html, "Told to switch account?") ?? "").matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1]);
+    expect(steps).toHaveLength(2);
+    for (const step of steps) expect(step.split(" ").length).toBeLessThanOrEqual(13);
+  });
+
+  it("never names Post for Me (users don't know it)", async () => {
+    for (const platform of ["INSTAGRAM", "TIKTOK", "YOUTUBE"] as const) {
+      const html = await pfmAccountChoiceInterstitial(
+        new NextRequest(`https://app.example.com/api/oauth/${platform.toLowerCase()}`),
+        platform,
+      ).text();
+      expect(html).not.toContain("Post for Me");
+    }
+  });
+
+  it("looks nothing like a credential form (Safe Browsing): no inputs, forms, scripts or images", async () => {
+    for (const platform of ["INSTAGRAM", "TIKTOK", "YOUTUBE"] as const) {
+      const html = await pfmAccountChoiceInterstitial(
+        new NextRequest(`https://app.example.com/api/oauth/${platform.toLowerCase()}`),
+        platform,
+      ).text();
+      expect(html).not.toMatch(/<(input|form|textarea|select|button|script|img)\b/i);
+      expect(html.match(/password/gi) ?? []).toHaveLength(platform === "INSTAGRAM" ? 1 : 0);
+    }
+  });
+
+  it.each([
+    ["INSTAGRAM", undefined, 46],
+    ["INSTAGRAM", "facebook", 46],
+    ["TIKTOK", undefined, 30],
+    ["YOUTUBE", undefined, 30],
+  ] as const)(
+    "%s (connection type %s) stays under the visible-word budget of %i before any <details> opens",
+    async (platform, connectionType, budget) => {
+      if (connectionType) process.env.POST_FOR_ME_INSTAGRAM_CONNECTION_TYPE = connectionType;
+      for (const transport of ["popup", "redirect"] as const) {
+        const html = await pfmAccountChoiceInterstitial(
+          new NextRequest(`https://app.example.com/api/oauth/${platform.toLowerCase()}`),
+          platform,
+          { transport },
+        ).text();
+        expect(visibleWords(html).length).toBeLessThanOrEqual(budget);
+      }
     },
   );
 });
@@ -203,52 +282,62 @@ describe("pfmAccountChoiceInterstitial", () => {
  * off `?transport=`.
  * ------------------------------------------------------------------ */
 describe("pfmAccountChoiceInterstitial — transport-aware copy", () => {
-  function body(url: string, opts?: { transport?: "popup" | "redirect" }) {
-    return pfmAccountChoiceInterstitial(
-      new NextRequest(url),
-      "INSTAGRAM",
-      opts,
-    ).text();
+  const POPUP_HINT = "Finish in this window, then return to RippleUGC.";
+  const TAB_HINT = "You'll land back on RippleUGC when done.";
+
+  function body(
+    url: string,
+    opts?: { transport?: "popup" | "redirect" },
+    platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE" = "INSTAGRAM",
+  ) {
+    return pfmAccountChoiceInterstitial(new NextRequest(url), platform, opts).text();
   }
 
-  it("an UNSTAMPED URL keeps the popup copy byte-for-byte (back-compatible default)", async () => {
+  it("an UNSTAMPED URL keeps the popup copy (back-compatible default)", async () => {
     const html = await body("https://app.example.com/api/oauth/instagram");
-    expect(html).toContain("close this popup");
-    expect(html).toContain("new window or tab");
+    expect(html).toContain(POPUP_HINT);
+    expect(html).not.toContain(TAB_HINT);
   });
 
   it("transport=popup renders the popup copy explicitly", async () => {
     const html = await body(
       "https://app.example.com/api/oauth/instagram?campaignId=c1&transport=popup",
     );
-    expect(html).toContain("close this popup");
-    expect(html).toContain("new window or tab");
-    expect(html).toContain("come back to this page");
+    expect(html).toContain(`<p class="hint">${POPUP_HINT}</p>`);
+    const tiktok = await body(
+      "https://app.example.com/api/oauth/tiktok?transport=popup",
+      undefined,
+      "TIKTOK",
+    );
+    expect(detailsRow(tiktok, "Wrong account?")).toContain(
+      "Close this popup, switch accounts, then connect again.",
+    );
   });
 
   it("transport=redirect renders SAME-TAB copy and never mentions a popup or a new window", async () => {
     const html = await body(
       "https://app.example.com/api/oauth/instagram?campaignId=c1&transport=redirect",
     );
-    expect(html).toContain("switch accounts in this tab");
-    expect(html).toContain("This continues in this tab");
-    expect(html).toContain("land back on RippleUGC");
-    // The two strings that were flat-out wrong on this path.
-    expect(html).not.toContain("close this popup");
-    expect(html).not.toContain("new window or tab");
+    expect(html).toContain(`<p class="hint">${TAB_HINT}</p>`);
+    // The two things that were flat-out wrong on this path.
+    expect(html).not.toMatch(/popup/i);
+    expect(html).not.toContain("new window");
+    expect(html).not.toContain(POPUP_HINT);
   });
 
   it.each(["TIKTOK", "YOUTUBE"] as const)(
     "%s branches on transport too (not an Instagram-only fix)",
     async (platform) => {
-      const html = await pfmAccountChoiceInterstitial(
-        new NextRequest(
-          `https://app.example.com/api/oauth/${platform.toLowerCase()}?transport=redirect`,
-        ),
+      const html = await body(
+        `https://app.example.com/api/oauth/${platform.toLowerCase()}?transport=redirect`,
+        undefined,
         platform,
-      ).text();
-      expect(html).not.toContain("close this popup");
-      expect(html).toContain("This continues in this tab");
+      );
+      expect(html).not.toMatch(/popup/i);
+      expect(html).toContain(TAB_HINT);
+      expect(detailsRow(html, "Wrong account?")).toContain(
+        "Switch accounts in this tab, then connect again.",
+      );
     },
   );
 
@@ -257,15 +346,16 @@ describe("pfmAccountChoiceInterstitial — transport-aware copy", () => {
       "https://app.example.com/api/oauth/instagram?transport=popup",
       { transport: "redirect" },
     );
-    expect(html).toContain("This continues in this tab");
-    expect(html).not.toContain("close this popup");
+    expect(html).toContain(TAB_HINT);
+    // The href still carries the stale ?transport=popup query; the COPY must not.
+    expect(html.replace(/href="[^"]*"/g, "")).not.toMatch(/popup/i);
   });
 
   it("a garbage transport value falls back to the safe popup copy", async () => {
     const html = await body(
       "https://app.example.com/api/oauth/instagram?transport=carrier-pigeon",
     );
-    expect(html).toContain("close this popup");
+    expect(html).toContain(POPUP_HINT);
   });
 });
 
@@ -274,11 +364,11 @@ describe("pfmAccountChoiceInterstitial — transport-aware copy", () => {
  *
  * The "if Instagram tells you to switch" block described two workarounds and
  * then offered exactly one control — Continue, straight back into the dead end
- * it had just described. These tests pin the two escape hatches, and pin the
- * one thing that would quietly re-break it: the copyable URL must be the
- * IN-APP surface, never the OAuth-start URL (requireSession returns a bare
- * JSON 401 there, so pasting it into a private window — the exact workaround
- * the copy recommends — would dead-end again).
+ * it had just described. These tests pin the two escape hatches (now inside the
+ * "Wrong account?" row), and pin the one thing that would quietly re-break it:
+ * the copyable URL must be the IN-APP surface, never the OAuth-start URL
+ * (requireSession returns a bare JSON 401 there, so pasting it into a private
+ * window — the exact workaround the copy recommends — would dead-end again).
  * ------------------------------------------------------------------ */
 describe("pfmAccountChoiceInterstitial — recovery actions", () => {
   const ORIGINAL_ENV = process.env;
@@ -300,19 +390,20 @@ describe("pfmAccountChoiceInterstitial — recovery actions", () => {
     ).text();
   }
 
-  it("offers a logout link that opens safely in a new tab", async () => {
-    const html = await igBody();
-    expect(html).toContain("https://www.instagram.com/accounts/logout/");
+  it("offers a logout link, inside 'Wrong account?', that opens safely in a new tab", async () => {
+    const row = detailsRow(await igBody(), "Wrong account?") ?? "";
+    expect(row).toContain("https://www.instagram.com/accounts/logout/");
+    expect(row).toContain(">Log out of Instagram</a>");
     // target=_blank without rel=noopener hands the opened tab a window.opener
     // reference back to this page.
-    expect(html).toContain('rel="noopener noreferrer"');
-    expect(html).toContain('target="_blank"');
+    expect(row).toContain('rel="noopener noreferrer"');
+    expect(row).toContain('target="_blank"');
   });
 
   it("offers the CAMPAIGN surface as the copyable URL when a campaignId is passed", async () => {
-    const html = await igBody({ campaignId: "camp_7" });
-    expect(html).toContain("https://app.example.com/campaigns/camp_7");
-    expect(html).toContain("private window");
+    const row = detailsRow(await igBody({ campaignId: "camp_7" }), "Wrong account?") ?? "";
+    expect(row).toContain("<code>https://app.example.com/campaigns/camp_7</code>");
+    expect(row).toContain("private window");
   });
 
   it("falls back to the accounts surface, not the deleted /accounts route", async () => {
@@ -350,12 +441,12 @@ describe("pfmAccountChoiceInterstitial — recovery actions", () => {
         { campaignId: "camp_7" },
       ).text();
       expect(html).not.toContain("instagram.com/accounts/logout");
-      expect(html).not.toContain("If Instagram tells you to switch");
+      expect(html).not.toContain("Told to switch account?");
       expect(html).not.toContain("<code>");
     },
   );
 
-  it("renders a dark-mode block (the PFM interstitial had none)", async () => {
+  it("renders a dark-mode block", async () => {
     const html = await igBody();
     expect(html).toContain("prefers-color-scheme: dark");
   });
