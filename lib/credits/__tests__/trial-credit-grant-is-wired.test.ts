@@ -145,11 +145,10 @@ describe("TRIAL_CREDIT_GRANT — derived, and WIRED", () => {
     // ⛔ This used to pin the OPPOSITE: each path that stamps a fresh
     // `User.trialEndsAt` had to call grantTrialCredits. The owner withdrew
     // trial credits, so each must now stamp the trial and grant nothing.
-    // (scripts/migrate-pre-v2-users-to-trial.ts is a one-off V1 sweep outside
-    // this change and is not asserted either way.)
     for (const parts of [
       ["app", "api", "admin", "route.ts"], // the operator trialDays control
       ["lib", "connected-account", "trial-restore.ts"], // admin false-positive undo
+      ["scripts", "migrate-pre-v2-users-to-trial.ts"], // the V1 sweep (2026-10-23 ruling)
     ]) {
       expect(read(...parts), parts.join("/")).not.toMatch(/^\s*import[^;]*grantTrialCredits/m);
       expect(read(...parts), parts.join("/")).not.toMatch(/grantTrialCredits\(/);
