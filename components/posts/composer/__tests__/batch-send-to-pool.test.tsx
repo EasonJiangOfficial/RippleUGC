@@ -48,6 +48,10 @@ import {
   RIPPLE_POOL_TARGET,
 } from "@/lib/editor/send-clips-copy";
 
+const startCreditTopup = vi.fn(async () => ({ ok: true as const }));
+vi.mock("@/components/credits/start-topup", () => ({
+  startCreditTopup: (...a: unknown[]) => (startCreditTopup as (...x: unknown[]) => unknown)(...a),
+}));
 vi.mock("@/lib/upload/edit-asset-upload", () => ({
   uploadEditAssetFile: vi.fn(async () => ({ ok: true })),
 }));
@@ -130,9 +134,25 @@ const METERED = (balanceCredits: number) => ({
   lowBalance: false,
 });
 
+/**
+ * The edit gate the panel prices from. SEVEN per edit, never four. `monthly` is
+ * the included edits left this month: editing comes with Pro and Max, so only
+ * videos past it cost anything.
+ */
+const GATE = (balanceCredits: number, monthlyEditsRemaining: number | null) => ({
+  planEligible: true,
+  creditMetered: true,
+  balanceCredits,
+  requiredCredits: 7,
+  accountStatus: "ACTIVE" as const,
+  plan: "PRO",
+  monthlyEditsRemaining,
+});
+
 function serve(balance: unknown, access: unknown = POOL_ONLY) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    // The panel's own GET of the edit gate; the transport tests do not use it.
     const body = url.startsWith("/api/credits/balance") ? balance : access;
     return {
       ok: true,
@@ -241,35 +261,49 @@ async function pickReferenceOnEveryCard() {
 }
 
 describe("what the press costs, said before the press", () => {
-  const panel = () => (
-    <BatchSendToEditorPanel onSent={() => {}} onCancel={() => {}} />
+  const panel = (gate?: ReturnType<typeof GATE> | null) => (
+    <BatchSendToEditorPanel onSent={() => {}} onCancel={() => {}} gate={gate} />
   );
 
   it("quotes nothing at all while the board is empty", async () => {
     serve(METERED(100));
-    render(panel());
+    render(panel(GATE(100, 0)));
     expect(await screen.findByTestId("batch-send-panel")).toBeTruthy();
     // One empty video, no clips on it: nothing is going anywhere, so there is
     // no total to quote and a figure here would be a price for zero work.
     expect(screen.queryByTestId("batch-send-cost")).toBeNull();
   });
 
-  it("quotes N x the SERVED rate, never a number of its own", async () => {
+  it("IN LIMIT: inside the month's included edits there is no figure, no cost line, no refusal", async () => {
+    serve(METERED(0));
+    render(panel(GATE(0, 5)));
+    await buildBoard(3);
+    await pickReferenceOnEveryCard();
+
+    const submit = screen.getByTestId("batch-send-submit");
+    expect(submit.textContent).not.toMatch(/credit|·|\d+ credits/);
+    expect(submit.textContent).toContain(RIPPLE_POOL_LABEL);
+    expect(screen.queryByTestId("batch-send-cost")).toBeNull();
+    expect(screen.queryByTestId("batch-send-insufficient")).toBeNull();
+    expect(screen.queryByTestId("batch-send-buy-credits")).toBeNull();
+    // Even with a zero balance: nothing is owed, so nothing is short.
+    expect((submit as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("OVER LIMIT: only the videos past the allowance are priced, at the SERVED rate", async () => {
     serve(METERED(100));
-    render(panel());
+    render(panel(GATE(100, 1)));
     await buildBoard(3);
 
     const note = await screen.findByTestId("batch-send-cost");
-    // 3 x 7. A component holding today's real rate (4) would read "12 credits"
-    // here and fail, which is the entire point of serving 7.
-    expect(note.textContent).toContain("21 credits");
-    expect(screen.getByTestId("batch-send-submit")).toHaveTextContent("21 credits");
-    expect(note.textContent).toContain("7 credits each");
-    expect(note.textContent).toContain(RIPPLE_POOL_LABEL);
-    expect(note.textContent).toContain("as one editing job");
+    // 3 videos, 1 included: 2 paid x 7 = 14. A component holding today's real
+    // rate (4) would read "8 credits"; one pricing all three would read 21.
+    expect(note.textContent).toBe(
+      "2 videos go past this month's included edits: 14 credits.",
+    );
+    expect(screen.getByTestId("batch-send-submit")).toHaveTextContent("· 14 credits");
+    expect(note.textContent).not.toContain("21 credits");
 
-    // With a reference on EACH of the three, the control is live and the quote
-    // it is standing next to is the one the creator is about to pay.
     await pickReferenceOnEveryCard();
     expect((screen.getByTestId("batch-send-submit") as HTMLButtonElement).disabled)
       .toBe(false);
@@ -277,7 +311,7 @@ describe("what the press costs, said before the press", () => {
 
   it("prices only the videos that actually have clips on them", async () => {
     serve(METERED(100));
-    render(panel());
+    render(panel(GATE(100, 0)));
     await buildBoard(2);
     // A third card with nothing on it comes back `handoffSkipped` and never
     // reaches `createEditRequest`, so it must not appear in the total.
@@ -293,28 +327,63 @@ describe("what the press costs, said before the press", () => {
 
   it("shows no credit figure to a creator outside the credit system", async () => {
     serve({ metered: false, plan: "LITE" });
-    render(panel());
+    render(panel({ ...GATE(0, 0), creditMetered: false }));
     await buildBoard(2);
     expect(screen.queryByTestId("batch-send-cost")).toBeNull();
     expect(screen.queryByTestId("batch-send-insufficient")).toBeNull();
   });
 
-  it("refuses the WHOLE batch when the balance will not cover it, and says by how much", async () => {
+  it("OVER LIMIT without the credits: the pinned refusal, the buy button, a dead send", async () => {
     serve(METERED(10));
-    render(panel());
+    render(panel(GATE(10, 0)));
     await buildBoard(3);
 
     // ⛔ 3 x 7 = 21 against 10. Never "send two and refuse the third".
     const refusal = await screen.findByTestId("batch-send-insufficient");
-    expect(refusal.textContent).toContain("21 credits");
-    expect(refusal.textContent).toContain("10 credits");
-    expect(refusal.textContent).toContain("11 credits");
-    // The submit is DISABLED, never hidden — a control that vanishes with no
-    // reason is the defect this area has already shipped twice.
-    expect((screen.getByTestId("batch-send-submit") as HTMLButtonElement).disabled)
-      .toBe(true);
+    expect(refusal.textContent).toContain(
+      "This month's edits are used. Buy a credit pack for more.",
+    );
+    // The submit is DISABLED, never hidden, and its label carries no price.
+    const submit = screen.getByTestId("batch-send-submit") as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    expect(submit.textContent).not.toMatch(/credit/);
     // And the quote is not shown twice in two different tones.
     expect(screen.queryByTestId("batch-send-cost")).toBeNull();
+
+    startCreditTopup.mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("batch-send-buy-credits"));
+    });
+    expect(startCreditTopup).toHaveBeenCalledWith("create");
+  });
+
+  it("an unknown allowance prices at zero: no figure, nothing blocked", async () => {
+    serve(METERED(0));
+    render(panel(null));
+    await buildBoard(2);
+    expect(screen.queryByTestId("batch-send-cost")).toBeNull();
+    expect(screen.queryByTestId("batch-send-insufficient")).toBeNull();
+    expect(screen.getByTestId("batch-send-submit").textContent).not.toMatch(/credit/);
+  });
+
+  it("an assigned editor never shows a suffix, not even Free", async () => {
+    serve(METERED(0), {
+      sendClips: {
+        allowed: true,
+        hasAssignedEditor: true,
+        poolEligible: false,
+        editors: [{ userId: "editor-1", name: "Priya" }],
+        editorName: "Priya",
+        defaultEditorUserId: "editor-1",
+      },
+      autoEditing: { enabled: true },
+      remainingPostsToday: null,
+    });
+    render(panel(GATE(0, 0)));
+    await buildBoard(2);
+    const submit = await screen.findByTestId("batch-send-submit");
+    expect(submit.textContent).toContain("Priya");
+    expect(submit.textContent).not.toMatch(/Free|credit|·/);
   });
 
   it("will not send without the reference every EditRequest needs", async () => {
@@ -554,6 +623,8 @@ describe("paid public-pool batch", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith("/api/credits/balance") || url.startsWith("/api/creator/editors")) return base(input);
+      // The panel's own GET of the edit gate is not a submission.
+      if (url === "/api/editing/requests" && !init?.method) return base(input);
       const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
       calls.push({ url, body });
       if (url === "/api/posts/draft") return { ok: true, json: async () => ({ id: `post-${++nextPost}` }) };

@@ -4044,6 +4044,37 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(500);
     },
   },
+  // ── EDITING IS PART OF PRO AND MAX (2026-10-23) ──────────────────────────
+  // A credit figure appears only on a send button past the month's included
+  // edits; the buy action appears only on the over-limit refusal.
+  {
+    // PRO, in the allowance: "Send to editors", no figure, no balance readout.
+    slug: "planner-edit-request-pro-in-limit",
+    path: "/review/harness/planner-edit-request?case=assembling",
+  },
+  {
+    // PRO, 3 videos with 2 included: ONE paid, so "Send to editors · 4 credits".
+    slug: "planner-edit-request-pro-over-limit-credits",
+    path: "/review/harness/planner-edit-request?case=multi-composing",
+  },
+  ...(["pool-in-limit", "pool-over-limit", "pool-no-credits", "assigned"] as const).map(
+    (kase) => ({
+      slug: `edit-batch-send-${kase}`,
+      path: `/review/harness/planner-edit-request/batch-send?case=${kase}`,
+      settleMs: 500,
+      action: async (page: Page) => {
+        await fillHandOffBoard(page, 3);
+        await page.waitForTimeout(300);
+      },
+    }),
+  ),
+  {
+    // Uncharged vs charged: the "N credits charged" chip and the cancel
+    // confirmation's refund sentence exist only on the charged card.
+    slug: "edit-awaiting-final-video-charged-vs-not",
+    path: "/review/harness/planner-edit-request/awaiting",
+    settleMs: 400,
+  },
 ];
 
 const HANDOFF_NOTE =

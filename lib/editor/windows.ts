@@ -111,10 +111,15 @@ export const EDITOR_DELIVERY_PROMISE = `Once an editor takes your job, the finis
 /**
  * What happens while nobody has taken it yet. Stated alongside the promise so
  * "within N hours" is never read as "N hours from now".
+ *
+ * ⚠️ NO CREDIT CLAUSE (2026-10-23). Editing is included in Pro and Max, so most
+ * requests move no credits at all and "your credits come back" would be false
+ * for them. The refund sentence lives only where money actually moved
+ * (`creditsCharged > 0`).
  */
 export const EDITOR_CLAIM_WINDOW_NOTE = `If no editor takes it within ${hoursPhrase(
   EDIT_REQUEST_CLAIM_WINDOW_HOURS,
-)}, it is cancelled and your credits come back.`;
+)}, it is cancelled.`;
 
 /**
  * The WORST CASE from the moment of submission — the pool wait plus the

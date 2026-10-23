@@ -16,7 +16,6 @@ import { render, screen, cleanup } from "@testing-library/react";
 import { SidebarCredits } from "@/components/credits/SidebarCredits";
 import { CreditBalanceCard } from "@/components/credits/CreditBalanceCard";
 import {
-  EditCostNote,
   PremiumPostCostNote,
   PremiumPostCostSuffix,
 } from "@/components/credits/ActionCostNote";
@@ -117,17 +116,6 @@ describe("balance card", () => {
 });
 
 describe("cost notes", () => {
-  it("EditCostNote — admin: Included for admins; creator: a price", async () => {
-    stubBalance(ADMIN);
-    const first = render(<EditCostNote />);
-    expect((await screen.findByTestId("edit-cost-note")).textContent).toBe(`${INCLUDED_FOR_ADMINS}.`);
-    first.unmount();
-
-    stubBalance(CREATOR);
-    render(<EditCostNote />);
-    expect((await screen.findByTestId("edit-cost-note")).textContent).toContain("Costs 4 credits");
-  });
-
   // Posting costs no credits since 2026-10-21 (editing only), so the posting
   // notes are silent for admins and creators alike.
   it("posting notes render nothing for an admin or a creator", async () => {
@@ -149,7 +137,6 @@ describe("cost notes", () => {
     stubBalance(LITE);
     const { container } = render(
       <>
-        <EditCostNote />
         <PremiumPostCostNote partnerRail boostLive platformCount={2} />
         <PremiumPostCostSuffix partnerRail boostLive platformCount={2} />
       </>,

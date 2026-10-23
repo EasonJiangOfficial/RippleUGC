@@ -94,7 +94,6 @@ import { TrendingInspirationStrip } from "@/components/posts/PlannerEmptyState";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
 import { EarningsCalendar } from "@/components/finances/EarningsCalendar";
 import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
-import { CreditBalanceCard } from "@/components/credits/CreditBalanceCard";
 import { startCreditTopup } from "@/components/credits/start-topup";
 import { SectionErrorBoundary } from "@/components/ui/SectionErrorBoundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";

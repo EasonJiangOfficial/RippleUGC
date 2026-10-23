@@ -1875,11 +1875,10 @@ describe("the clips step says where the clips are going", () => {
     expect(card.textContent).toContain("Ripple editors");
     // WHERE the send actually happens today, so the sorting is not a void.
     expect(card.textContent).toContain("Planner");
-    // ⛔ READ, NEVER TYPED. The fixture rate is 7, a number the rate table has
-    // never charged, so a literal `4` in the component fails here.
-    expect(
-      screen.getByTestId("composer-batch-pool-cost").textContent,
-    ).toContain("7 credits");
+    // NO PRICE (2026-10-23): editing is included in Pro and Max, so the
+    // destination card quotes no credit figure at all.
+    expect(screen.queryByTestId("composer-batch-pool-cost")).toBeNull();
+    expect(card.textContent).not.toMatch(/credit/i);
 
     // The assigned-editor rail is absent, not merely disabled: there is no
     // editor to name.

@@ -534,6 +534,12 @@ export interface CreatorRequestClaimedEmail {
   clocks: JobClocks;
   linkPath: string;
   now: Date;
+  /**
+   * Credits this job actually took. The "your credits go back" sentence is
+   * rendered ONLY when this is above 0: editing is included in Pro and Max, so
+   * most requests moved no money and the sentence would be false for them.
+   */
+  creditsCharged?: number;
 }
 
 /**
@@ -558,7 +564,9 @@ export function buildCreatorRequestClaimedEmail(
     ),
     para(escapeHtml(d.sentence)),
     para(
-      "If it doesn't come back in time, we return it to the pool automatically and tell you, and if nobody else takes it, your credits go back.",
+      (p.creditsCharged ?? 0) > 0
+        ? "If it doesn't come back in time, we return it to the pool automatically and tell you, and if nobody else takes it, your credits go back."
+        : "If it doesn't come back in time, we return it to the pool automatically and tell you.",
     ),
     emailButton(link(p.linkPath), "View the request"),
     creatorFootnote(),
@@ -619,6 +627,8 @@ export interface CreatorRequestReturnedEmail {
   creatorName: string | null;
   title: string | null;
   linkPath: string;
+  /** See {@link CreatorRequestClaimedEmail.creditsCharged}: the credit sentences need > 0. */
+  creditsCharged?: number;
 }
 
 export function buildCreatorRequestReturnedEmail(
@@ -632,7 +642,9 @@ export function buildCreatorRequestReturnedEmail(
       `The editor who claimed <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> didn't deliver in time, so it's been reopened for another editor to pick up.`,
     ),
     para(
-      "<strong>You were not charged again.</strong> If nobody claims it this time round, it's cancelled and your credits go back automatically.",
+      (p.creditsCharged ?? 0) > 0
+        ? "<strong>You were not charged again.</strong> If nobody claims it this time round, it's cancelled and your credits go back automatically."
+        : "If nobody claims it this time round, it's cancelled.",
     ),
     emailButton(link(p.linkPath), "View the request"),
     creatorFootnote(),
@@ -681,14 +693,19 @@ export interface CreatorRequestCancelledEmail {
 export function buildCreatorRequestCancelledEmail(
   p: CreatorRequestCancelledEmail,
 ): MarketplaceEmail {
+  // The refund paragraph exists only when money moved. At 0 there is nothing
+  // to report, and saying "nothing was charged" is a sentence about credits
+  // the creator never saw.
   const refund =
     p.refundedCredits > 0
       ? `<strong style="color:${EMAIL_BRAND.ink};">${p.refundedCredits} credit${p.refundedCredits === 1 ? "" : "s"}</strong> went straight back to your balance.`
-      : "Nothing was charged for this one, so there is nothing to refund.";
+      : null;
   const delivery = p.cause === "DELIVERY_TIMEOUT";
   const byCreator = p.cause === "CREATOR";
   const title = byCreator
-    ? "Edit request withdrawn, and refunded"
+    ? refund
+      ? "Edit request withdrawn, and refunded"
+      : "Edit request withdrawn"
     : delivery
       ? "Edit request cancelled: the editor didn't deliver"
       : "Edit request cancelled: nobody claimed it";
@@ -703,7 +720,7 @@ export function buildCreatorRequestCancelledEmail(
           ? `An editor claimed <strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> and the delivery window ran out before a cut came back. It had already been re-offered once, so it's now cancelled.`
           : `<strong style="color:${EMAIL_BRAND.ink};">${jobLabel(p.title)}</strong> sat in the pool until its claim window ran out and no editor took it.`,
     ),
-    para(refund),
+    refund ? para(refund) : "",
     para(
       byCreator
         ? "This is just your receipt — there is nothing for you to do. Send the clips again whenever you are ready."

@@ -52,6 +52,8 @@ const BROKE: EditRequestGateDto = {
   requiredCredits: 4,
   accountStatus: "ACTIVE",
   trialEditsRemaining: null,
+  // The month's included edits are spent, so the next one is paid.
+  monthlyEditsRemaining: 0,
 };
 
 const BUTTON = "composer-assets-buy-credits";
@@ -105,7 +107,7 @@ describe("the button is on the CREDIT branch and no other", () => {
     renderStep({
       gate: { ...BROKE, planEligible: false, balanceCredits: 500 },
     });
-    expect(screen.getByText(/Editing requests are on Pro and Max/)).toBeTruthy();
+    expect(screen.getByText("Editing comes with Pro and Max.")).toBeTruthy();
     expect(screen.queryByTestId(BUTTON)).toBeNull();
   });
 
@@ -137,7 +139,7 @@ describe("the button is on the CREDIT branch and no other", () => {
     // PostEditRequestPanel already shows "Buy top-up credits" directly beneath
     // this step. Passing a handler there would stack the same action twice.
     renderStep({ onBuyCredits: undefined });
-    expect(screen.getByText(/You need 3 more credits/)).toBeTruthy();
+    expect(screen.getByText("This month's edits are used. Buy a credit pack for more.")).toBeTruthy();
     expect(screen.queryByTestId(BUTTON)).toBeNull();
   });
 });
