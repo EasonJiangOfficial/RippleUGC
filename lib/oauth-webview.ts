@@ -13,6 +13,10 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import {
+  CONNECT_PAGE_CSS,
+  CONNECT_PLATFORM_LABELS,
+} from "@/lib/oauth-page-style";
 
 /** Query flag the interstitial's "Continue anyway" link sets to bypass the
  * guard on the next hit — so detection can never become a hard wall. */
@@ -70,14 +74,6 @@ export function providerBlocksWebview(platform: string): boolean {
   ].includes(platform.toLowerCase());
 }
 
-const PLATFORM_LABELS: Record<string, string> = {
-  instagram: "Instagram",
-  tiktok: "TikTok",
-  youtube: "YouTube",
-  facebook: "Facebook",
-  "google-drive": "Google Drive",
-};
-
 /** HTML-attribute-encode — safe inside `href="..."` / text. */
 function esc(s: string): string {
   return s
@@ -93,13 +89,18 @@ function esc(s: string): string {
  * it is CSP-safe with no nonce dependency). Shows the connect URL to copy and a
  * "Continue anyway" link that re-hits the SAME start route with
  * `webview_ack=1`, preserving every existing param (campaignId / returnUrl /
- * transport / pfm_confirm_account). Styled like `pfmAccountChoiceInterstitial`.
+ * transport / pfm_confirm_account). Shares `pfmAccountChoiceInterstitial`'s CSS.
+ *
+ * Above the fold: title, one line, the three steps. The copy link and the
+ * Continue-anyway escape hatch sit behind closed <details> rows (native
+ * disclosure, no JS). Continue anyway is the fallback, not the advice, so it
+ * is not the page's headline button.
  */
 export function webviewOpenInBrowserInterstitial(
   req: NextRequest,
   platform: string,
 ): NextResponse {
-  const label = PLATFORM_LABELS[platform.toLowerCase()] ?? "your account";
+  const label = CONNECT_PLATFORM_LABELS[platform.toLowerCase()] ?? "Your account";
 
   const continueUrl = new URL(req.url);
   continueUrl.searchParams.set(WEBVIEW_ACK_PARAM, "1");
@@ -117,36 +118,40 @@ export function webviewOpenInBrowserInterstitial(
 
   return new NextResponse(
     `<!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Open in your browser to connect</title>
-    <style>
-      body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 32px; color: #111827; background: #fff; }
-      main { max-width: 440px; margin: 0 auto; }
-      h1 { font-size: 20px; line-height: 1.25; margin: 0 0 12px; }
-      p { font-size: 14px; line-height: 1.5; color: #4b5563; margin: 0 0 16px; }
-      code { display: block; word-break: break-all; user-select: all; -webkit-user-select: all; font-size: 12px; background: #f3f4f6; color: #111827; padding: 12px; border-radius: 8px; margin: 0 0 20px; }
-      .primary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border-radius: 8px; background: #111827; color: #fff; text-decoration: none; font-size: 14px; font-weight: 600; }
-      .secondary { display: inline-block; margin-top: 16px; font-size: 13px; color: #6b7280; }
-      @media (prefers-color-scheme: dark) {
-        body { background: #0b0b0c; color: #f4f4f5; }
-        p { color: #a1a1aa; }
-        code { background: #18181b; color: #f4f4f5; }
-        .primary { background: #f4f4f5; color: #0b0b0c; }
-        .secondary { color: #a1a1aa; }
-      }
-    </style>
+    <title>Open in your browser - RippleUGC</title>
+    <style>${CONNECT_PAGE_CSS}</style>
   </head>
   <body>
     <main>
-      <h1>Open in your browser to connect ${esc(label)}</h1>
-      <p>Instagram, TikTok and Google block account connections inside in-app browsers. Tap the ••• menu and choose &quot;Open in Safari&quot; (iPhone) or &quot;Open in Chrome&quot; (Android), then start Connect again.</p>
-      <p>Or copy this link and paste it into your browser:</p>
-      <code>${esc(pasteUrl)}</code>
-      <a class="primary" href="${esc(continueHref)}">Continue anyway</a>
-      <div class="secondary">Only continue here if your in-app browser lets you finish signing in.</div>
+      <h1>Open in your browser</h1>
+      <p class="lede">${esc(label)} can't connect inside this app.</p>
+      <section class="card" aria-label="Steps">
+        <ol class="steps">
+          <li><span>Tap &bull;&bull;&bull; at the top</span></li>
+          <li><span>Choose Open in browser</span></li>
+          <li><span>Connect again</span></li>
+        </ol>
+      </section>
+      <div class="more">
+      <details>
+        <summary>Copy the link instead</summary>
+        <div class="body">
+          <p>Paste it into Safari or Chrome:</p>
+          <code>${esc(pasteUrl)}</code>
+        </div>
+      </details>
+      <details>
+        <summary>Stay in this app?</summary>
+        <div class="body">
+          <p>Only if sign-in works here.</p>
+          <a class="secondary" href="${esc(continueHref)}">Continue anyway</a>
+        </div>
+      </details>
+      </div>
     </main>
   </body>
 </html>`,

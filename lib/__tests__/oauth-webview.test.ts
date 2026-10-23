@@ -135,3 +135,64 @@ describe("webviewOpenInBrowserInterstitial", () => {
     expect(body).toContain(`${WEBVIEW_ACK_PARAM}=1`);
   });
 });
+
+/** Text a user sees before opening any <details>: <summary> labels count,
+ * disclosure bodies and tags do not. */
+function visibleWords(html: string): string[] {
+  const body = /<body>([\s\S]*)<\/body>/.exec(html)?.[1] ?? "";
+  return body
+    .replace(/<details>\s*<summary>([\s\S]*?)<\/summary>[\s\S]*?<\/details>/g, " $1 ")
+    .replace(/<[^>]+>/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function detailsRow(html: string, label: string): string | null {
+  const re = new RegExp(
+    `<details>\\s*<summary>${label.replace(/[?]/g, "\\?")}</summary>([\\s\\S]*?)</details>`,
+  );
+  return re.exec(html)?.[1] ?? null;
+}
+
+describe("webviewOpenInBrowserInterstitial — less wordy, in terms of UI", () => {
+  const reqFor = (platform: string, ua: string) =>
+    new NextRequest(
+      `https://app.example.com/api/oauth/${platform}?campaignId=c1&transport=redirect`,
+      { headers: { "user-agent": ua } },
+    );
+
+  it.each([
+    ["instagram", "Instagram", INSTAGRAM_WEBVIEW],
+    ["tiktok", "TikTok", TIKTOK_WEBVIEW],
+  ])("%s: title, one line, three steps, under 30 visible words", async (platform, label, ua) => {
+    const html = await webviewOpenInBrowserInterstitial(reqFor(platform, ua), platform).text();
+    expect(/<h1>([\s\S]*?)<\/h1>/.exec(html)?.[1]).toBe("Open in your browser");
+    expect(html).toContain(`<p class="lede">${label} can't connect inside this app.</p>`);
+    expect(html.match(/<li>/g) ?? []).toHaveLength(3);
+    expect(visibleWords(html).length).toBeLessThanOrEqual(30);
+    expect(html).toContain("prefers-color-scheme: dark");
+    expect(html).not.toMatch(/<(form|input|img|script)\b/i);
+  });
+
+  it("puts the copy link and Continue anyway behind closed <details> rows", async () => {
+    const html = await webviewOpenInBrowserInterstitial(reqFor("instagram", INSTAGRAM_WEBVIEW), "instagram").text();
+    expect(html).not.toMatch(/<details[^>]*\bopen\b/);
+    expect(detailsRow(html, "Copy the link instead")).toMatch(new RegExp(`<code>https?://[^<]+${ACCOUNTS_SURFACE_PATH.replace(/[?]/g, "\\?")}</code>`));
+    const stay = detailsRow(html, "Stay in this app?") ?? "";
+    expect(stay).toContain('class="secondary"');
+    expect(stay).toContain(`${WEBVIEW_ACK_PARAM}=1`);
+    expect(stay).toContain(">Continue anyway</a>");
+  });
+
+  it("HTML-encodes the continue href (no attribute breakout)", async () => {
+    const res = webviewOpenInBrowserInterstitial(
+      new NextRequest(`https://app.example.com/api/oauth/instagram?campaignId=c1&x='"><b>`, {
+        headers: { "user-agent": INSTAGRAM_WEBVIEW },
+      }),
+      "instagram",
+    );
+    const html = await res.text();
+    expect(html).not.toContain('"><b>');
+    expect(html).toContain("&amp;");
+  });
+});
