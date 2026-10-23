@@ -1858,6 +1858,35 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(250);
     },
   },
+  // Owner, 2026-10-23: "there should be add new vid button for every
+  // category there isnt one for teamily". Teamily (12 rows, over the cap)
+  // above Zeta in Not started, Invo collapsed, empty phases below. Each
+  // expanded deal group ends with its own add bar.
+  {
+    slug: "planner-add-per-deal",
+    path: "/review/harness/planner-deal-groups?state=add-per-deal",
+    settleMs: 700,
+  },
+  {
+    slug: "planner-add-per-deal-show-all",
+    path: "/review/harness/planner-deal-groups?state=add-per-deal",
+    settleMs: 700,
+    action: async (page) => {
+      // The theme context is shared across viewports and Show all persists in
+      // its localStorage, so the second viewport may already be expanded.
+      const showLess = page.getByRole("button", { name: "Show less" });
+      const showAll = page.getByRole("button", { name: "Show all (12)" });
+      await showLess.or(showAll).first().waitFor();
+      if (await showAll.isVisible()) await showAll.click();
+      await showLess.waitFor();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    slug: "planner-add-per-deal-flat",
+    path: "/review/harness/planner-deal-groups?state=add-per-deal&mode=flat",
+    settleMs: 700,
+  },
   // Campaign picker dropdown (owner: "what happened to this being a
   // dropdown"), backported from V2's shadcn Select. Real PlannerSlideout,
   // `needsCampaignPicker` path (no campaign pre-assigned), four campaigns

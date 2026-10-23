@@ -63,3 +63,26 @@ export const DEAL_GROUP_POSTS = [
 
 /** Personal Brand starts collapsed under Not started, as on the screenshot. */
 export const DEAL_GROUP_COLLAPSED = ["brand:NOT_STARTED:c-personal"];
+
+/**
+ * `?state=add-per-deal` — the owner's 2026-10-23 board: Teamily over
+ * ROW_LIMIT_PER_BRAND rows in Not started with another deal below it (each
+ * group ends with its own add bar), plus a collapsed third deal.
+ */
+export const ADD_PER_DEAL_CAMPAIGNS = [
+  deal("c-teamily", "Teamily", "#ec4899"),
+  deal("c-invo", "Invo", "#22c55e"),
+  deal("c-zeta", "Zeta", "#a855f7"),
+];
+
+export const ADD_PER_DEAL_POSTS = [
+  ...Array.from({ length: 12 }, (_, i) =>
+    row("c-teamily", "NOT_STARTED", `Teamily family vlog idea ${i + 1}`),
+  ),
+  row("c-zeta", "NOT_STARTED", "Zeta app walkthrough"),
+  row("c-zeta", "NOT_STARTED", "Zeta: three tips in 30 seconds"),
+  row("c-invo", "NOT_STARTED", "Invo invoice in 30 seconds"),
+  row("c-teamily", "FILMING", "Teamily kitchen take"),
+];
+
+export const ADD_PER_DEAL_COLLAPSED = ["brand:NOT_STARTED:c-invo"];
