@@ -29,7 +29,6 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Zap, Rocket, Check, X, ArrowUp } from "lucide-react";
 import {
   PRICING,
-  computePlanEarnings,
   formatPrice,
 } from "@/lib/pricing-display";
 // The plan prose moved into the `landing` namespace (the `plan.*` / `trial.*`
@@ -389,8 +388,6 @@ function LandingPageBody() {
     writeInterval(next ? "yearly" : "monthly");
   };
   const [showContact, setShowContact] = useState(false);
-  // Earning-potential headline uses the Max plan (highest capacity).
-  const maxEarnings = computePlanEarnings("max");
   const [contactForm, setContactForm] = useState({ name: "", email: "", company: "", message: "" });
   const [contactStatus, setContactStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
 
@@ -781,7 +778,7 @@ function LandingPageBody() {
           im telling you to make"*.
 
           WHAT THE LANDING PAGE IS NOW, in order, and nothing else:
-            nav → HeroRivers → WordStack → #pricing (typeform + plans) → footer.
+            nav → HeroRivers → WordStack → #pricing (plans) → footer.
 
           Deleted here: the "Now posting" logo strip, the workflow automation
           timeline, the four solo feature sections under `#features`, the

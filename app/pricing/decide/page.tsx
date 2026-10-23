@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   COMMUNITY_FUNDING_ENDED_BODY,
   COMMUNITY_FUNDING_ENDED_HEADLINE,
@@ -19,7 +20,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { Table, type TableColumn } from "@/components/ui/Table";
-import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { TRIAL_GRANT_EDITS } from "@/lib/credits/trial-grant";
 import {
   PLAN_CARD_LINES,
@@ -57,8 +57,8 @@ type Action = SoldTier | null;
  * ⛔ THERE IS NO TYPEFORM HERE ANY MORE (owner, 2026-10-23: *"get rid of the
  * typeform thing and just show the pricing cards"*). The earnings questions,
  * their saved answers, the `earningsAnsweredAt` stamp and the per-user storage
- * scope went with it. The cards always render, with the generic
- * `PlanEarningsBadge` figure (the same one `/pricing` shows).
+ * scope went with it. The cards always render. The generic earnings badge
+ * went too (it was built from the questionnaire's model).
  *
  * ⚠️ A REAL COPY DEFECT, not a restyle: this page hand-wrote its own
  * CARD_HIGHLIGHTS and advertised Max as including "AI Video Feedback" and a
@@ -83,6 +83,13 @@ type Action = SoldTier | null;
  * user straight back to this same page. Removing the exit entirely was still
  * not an option (a gate with no way out is a support ticket), so the exit is
  * now Sign out, not a fake downgrade.
+ *
+ * ═══ NO QUESTIONNAIRE, AND A VISIBLE LOG OUT (owner, 2026-10-23) ══════════
+ * *"remove the typeform from everywhere"* and, stuck on this page after an
+ * expired trial, *"allow me to log out"*. The cards show in every state, with
+ * their generic content, and "Log out" sits top right in every state
+ * (loading included). This route is shell-less, so without it a walled user
+ * had no way off the page at all.
  */
 export default function PricingDecidePage() {
   const router = useRouter();
@@ -210,8 +217,7 @@ export default function PricingDecidePage() {
    * Is this visit FORCED? False for the pre-cutoff cohort member who followed
    * the warning banner here of their own accord — and without an exit that
    * visitor is trapped on a page whose only other controls are three
-   * checkouts. (The `signOut` exit the docblock above describes is the WALLED
-   * user's exit and is not rendered on this page at all today.)
+   * checkouts. The walled user's exit is "Log out" (`logOut`, below).
    */
   const [walled, setWalled] = useState(true);
 
@@ -305,8 +311,52 @@ export default function PricingDecidePage() {
 
   const handleSignOut = useCallback(async () => {
     setSigningOut(true);
-    await signOut({ callbackUrl: "/login" });
+    try {
+      await signOut({ callbackUrl: "/login" });
+    } catch {
+      // This is the walled user's only exit, so a failed sign-out must leave
+      // it clickable rather than disabled until a reload.
+      setSigningOut(false);
+    }
   }, []);
+
+  /**
+   * THE WAY OFF THIS PAGE, in every state. Owner, 2026-10-23, stuck here after
+   * an expired trial: *"allow me to log out"*. /pricing/decide renders without
+   * the app shell, so the sidebar's Log Out is not here; this is.
+   */
+  const logOut = (
+    <button
+      type="button"
+      onClick={handleSignOut}
+      disabled={signingOut}
+      className="pointer-events-auto shrink-0 whitespace-nowrap rounded-sm text-[13px] text-[var(--text-muted)] transition-colors duration-state ease-state hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] disabled:opacity-60"
+    >
+      Log out
+    </button>
+  );
+
+  /**
+   * The loader's veil (components/shadcn/ripple-overlay.ts) is appended to
+   * <body> at z-index 60, above this page's own stacking context, so the
+   * loading states portal their Log out to <body> at z-70. After mount only:
+   * there is no <body> to portal into during the server render.
+   *
+   * Same column and inset as the loaded header (max-w-[1080px] px-6 under
+   * py-12 sm:py-16), so Log out does not jump when the cards arrive.
+   */
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const logOutOverLoader = mounted
+    ? createPortal(
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-[70]">
+          <div className="mx-auto flex w-full max-w-[1080px] justify-end px-6 pt-12 sm:pt-16">
+            {logOut}
+          </div>
+        </div>,
+        document.body,
+      )
+    : null;
 
   const choosePaid = useCallback(
     async (tier: SoldTier) => {
@@ -351,18 +401,31 @@ export default function PricingDecidePage() {
   if (confirming) {
     // variant="drop" is itself the full-page state (fixed inset-0 on the
     // themed ground), so it needs no centering wrapper of its own.
-    return <RippleLoader variant="drop" label="Confirming your subscription" />;
+    return (
+      <>
+        <RippleLoader variant="drop" label="Confirming your subscription" />
+        {logOutOverLoader}
+      </>
+    );
   }
 
   if (cohort === null) {
-    return <RippleLoader variant="drop" label="Loading your plan" />;
+    return (
+      <>
+        <RippleLoader variant="drop" label="Loading your plan" />
+        {logOutOverLoader}
+      </>
+    );
   }
 
   if (trialOffer) {
     return (
       <div className="w-full py-12 sm:py-16">
         <div className="mx-auto w-full max-w-[1080px] px-6">
-          <h1 className="text-[32px] font-normal leading-tight text-[var(--text-primary)]">{trialEndsAt ? "Continue your free trial" : "Try Ripple free for 7 days"}</h1>
+          <div className="flex items-start justify-between gap-6">
+            <h1 className="text-[32px] font-normal leading-tight text-[var(--text-primary)]">{trialEndsAt ? "Continue your free trial" : "Try Ripple free for 7 days"}</h1>
+            {logOut}
+          </div>
           <p className="mt-3 max-w-[620px] text-[15px] leading-relaxed text-[var(--text-muted)]">
             {trialEndsAt ? `Your trial runs until ${new Date(trialEndsAt).toLocaleDateString()}.` : `Full Max, with ${TRIAL_GRANT_EDITS} edited videos. No card needed.`}
           </p>
@@ -374,7 +437,6 @@ export default function PricingDecidePage() {
           )}
           {subscribed && <p className="mt-3 text-sm text-[var(--text-muted)]">Starting this trial does not change your current subscription billing. When you choose a new plan, unused paid time is credited toward it.</p>}
         </div>
-        {/* The buttons, directly. There is no form in front of them. */}
         <div className="mx-auto mt-8 w-full max-w-[1080px] space-y-4 px-6">
           <button type="button" disabled={startingTrial} onClick={startTrial} className="rounded-md bg-[var(--accent-fill)] px-6 py-3 text-sm font-semibold text-[var(--accent-fill-label)] disabled:opacity-50">
             {startingTrial ? "Opening your trial…" : trialEndsAt ? "Continue free trial" : "Start my free trial"}
@@ -435,11 +497,9 @@ export default function PricingDecidePage() {
 
   return (
     <div className="w-full py-12 sm:py-16">
-      {/* The explanation and payment choices use the product column. The
-          question stage below does not: its changing water ground is a page
-          section, not a card, and must reach both viewport edges. */}
       <div className="mx-auto w-full max-w-[1080px] px-6">
-        {/* ── One focal heading, left-aligned ─────────────────────────── */}
+        {/* ── One focal heading, left-aligned; Log out top right ──────── */}
+        <div className="flex items-start justify-between gap-6">
         <div className="max-w-[620px]">
           <p className="text-[13px] text-[var(--color-warning)]">
             {cohort === "community"
@@ -480,6 +540,8 @@ export default function PricingDecidePage() {
               Not now, back to my dashboard
             </Link>
           )}
+        </div>
+        {logOut}
         </div>
 
         {/* ── THE PRE-V2 LOYALTY DISCOUNT ──────────────────────────────
@@ -551,8 +613,7 @@ export default function PricingDecidePage() {
               Yearly
             </span>
             {/* Neutral, not the success token: a discount label is a LABEL, not
-            state (spec §2). The single "money goes up" signal on this view is
-            PlanEarningsBadge. */}
+            state (spec §2). */}
             {/* Reads off the exported max (ANNUAL_DISCOUNT_PERCENT in
             lib/pricing-display.ts), never a literal, so it cannot drift. */}
             <span className="text-[13px] text-[var(--text-faint)]">
@@ -612,9 +673,8 @@ export default function PricingDecidePage() {
                           deleted line ("the price of N UGC videos at $25 each")
                           was false in all six tier x interval cases — it
                           rounded, so it claimed $349 = 14 x $25 = $350 and
-                          $119 = 5 x $25 = $125. `PlanEarningsBadge` below
-                          prints the generic modelled figure, the same one
-                          `/pricing` shows.
+                          $119 = 5 x $25 = $125. (The earnings badge that sat
+                          under it went with the questionnaire, 2026-10-23.)
 
                           `dir="ltr"` keeps the `$` in front of the figure in
                           RTL locales; `formatPrice` keeps a future $107.50 from
@@ -653,7 +713,6 @@ export default function PricingDecidePage() {
                           ? `$${c.price.yearlyTotal.toLocaleString("en-US")}/year billed annually`
                           : "Billed monthly. Cancel anytime."}
                       </p>
-                      <PlanEarningsBadge plan={c.key} className="mt-4" />
                     </>
                   ) : null}
 
@@ -740,7 +799,7 @@ export default function PricingDecidePage() {
           <p className="mt-4 text-[13px] text-[var(--text-faint)]">
             You can upgrade or downgrade anytime from Settings.
           </p>
-        </div>
+      </div>
     </div>
   );
 }

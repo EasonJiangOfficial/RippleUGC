@@ -359,6 +359,53 @@ describe("⛔ THERE IS NO TYPEFORM IN FRONT OF THE CARDS (owner, 2026-10-23)", (
     }
   });
 
+  it("is still ONE addressable section, and its anchor clears the nav", () => {
+    expect(pricingCode).toContain('<section id="pricing" data-landing-anchor>');
+    expect(pricingCode).not.toContain('id="plans"');
+    expect(pricingCode).not.toContain('id="plan-questions"');
+    expect(pricingCode).not.toContain('href="#plan-questions"');
+    expect(pricingCode).not.toContain("scrollSnapAlign");
+    expect(
+      readFileSync(join(process.cwd(), "app/globals.css"), "utf8"),
+    ).toMatch(
+      /\[data-landing-anchor\]\s*\{[^}]*scroll-margin-top:\s*max\(var\(--nav-height\),\s*68px\)/,
+    );
+  });
+
+  it("⛔ IS SCOPED TO THE LANDING TYPEFORM — /pricing is not gated", () => {
+    /*
+     * His instruction is about the form on `/`. The other two pricing
+     * surfaces are separate routes that render their own cards, and gating
+     * them would hide pricing product-wide and take it out of the crawlable
+     * HTML everywhere at once.
+     *
+     * ⚠️ THE CRAWLER COST OF THE LANDING GATE IS REAL AND WAS FLAGGED, NOT
+     * TRADED AWAY: `/` is client-rendered, so its HTML no longer contains a
+     * price. These two routes are what keeps prices indexable.
+     */
+    for (const route of ["app/pricing/page.tsx", "app/pricing/decide/page.tsx"]) {
+      const other = readFileSync(join(process.cwd(), route), "utf8");
+      expect(other).not.toContain("{flowAnswers ? (");
+      // The gate's own copy is deleted everywhere; these routes never had it.
+      expect(other).not.toContain('t("pricing.lockedHeading")');
+      expect(other).not.toContain('t("pricing.lockedHeadingLead")');
+    }
+  });
+});
+
+describe("the pricing section order", () => {
+  // Ruling 2026-10-23: there is no flow before the price any more. What is left
+  // of the order is the toggle, then the cards, then the trial CTA inside them.
+  it("orders the section: toggle, then cards, then the trial CTA", () => {
+    const toggle = pricingSection.indexOf('t("flow.cards.monthly")');
+    const cards = pricingSection.indexOf("md:grid-cols-3");
+    expect(toggle).toBeGreaterThan(-1);
+    expect(toggle).toBeLessThan(cards);
+    expect(pricingSection.indexOf('t("pricing.trialCtaMax"')).toBeGreaterThan(
+      cards,
+    );
+  });
+
   it("has deleted the rejected views x CPM slider treatment entirely", () => {
     // Owner: *"This is just wrong. Creators get a base pay."* It must not
     // survive behind a flag or as a second section.
