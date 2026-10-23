@@ -982,7 +982,22 @@ describe("ManualMatchPanel — thumbnails click through to the video", () => {
 describe("silent reload keeps stale earnings on a failed earnings fetch", () => {
   it("refreshToken reload with a failing earnings endpoint keeps the payout chips", async () => {
     const matched = { items: [] };
-    const unmatched = { items: [] };
+    // Videos on two platforms: zero videos shows no payout row at all (F1).
+    const unmatchedPost = (id: string, platform: string) => ({
+      id,
+      platform,
+      username: `${platform.toLowerCase()}_user`,
+      caption: id,
+      mediaUrl: null,
+      viewCount: 1,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: "2026-01-01T00:00:00.000Z",
+      hashStatus: "hashed",
+    });
+    const unmatched = {
+      items: [unmatchedPost("p-ig", "INSTAGRAM"), unmatchedPost("p-tt", "TIKTOK")],
+    };
     const earnings = {
       videos: [
         {
@@ -1126,7 +1141,7 @@ describe("ManualMatchPanel — matched-videos pagination (5 per page)", () => {
     return fetchMock;
   }
 
-  it("empty list: no matched groups → empty state, no pagination controls", async () => {
+  it("empty list: no matched groups and no videos → the one empty line, no tabs, no pagination controls", async () => {
     installMatchedFetch(0);
     render(
       <ManualMatchPanel
@@ -1137,7 +1152,8 @@ describe("ManualMatchPanel — matched-videos pagination (5 per page)", () => {
         onMatched={noop}
       />,
     );
-    expect(await screen.findByText("No matched videos yet")).toBeInTheDocument();
+    expect(await screen.findByText("No videos yet")).toBeInTheDocument();
+    expect(screen.queryByText(/^Matched \(/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("navigation", { name: "Matched videos pagination" }),
     ).not.toBeInTheDocument();

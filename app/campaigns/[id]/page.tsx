@@ -25,11 +25,22 @@ import {
 } from "@/components/dashboard/RangeControls";
 
 /** Scheduled-Posts filter strips (ui/Tabs, segmented). */
+// The platform strip lists only the platforms the deal has an account on, in
+// this order, and hides itself below two (one platform = nothing to filter).
 const POST_PLATFORM_TABS: readonly TabItem<PlatformFilter>[] = [
-  { id: "ALL", label: "All Platforms" },
   { id: "instagram", label: "Instagram" },
-  { id: "tiktok", label: "Tiktok" },
+  { id: "tiktok", label: "TikTok" },
+  { id: "youtube", label: "YouTube" },
+  { id: "facebook", label: "Facebook" },
 ];
+const ALL_PLATFORMS_TAB: TabItem<PlatformFilter> = { id: "ALL", label: "All Platforms" };
+function postPlatformTabsFor(
+  accounts: readonly { platform: string }[],
+): TabItem<PlatformFilter>[] {
+  const have = new Set(accounts.map((a) => a.platform.toLowerCase()));
+  const tabs = POST_PLATFORM_TABS.filter((t) => have.has(t.id));
+  return tabs.length >= 2 ? [ALL_PLATFORMS_TAB, ...tabs] : [ALL_PLATFORMS_TAB];
+}
 const SORT_TABS: readonly TabItem<SortOption>[] = [
   { id: "recent", label: "Recent" },
   { id: "upcoming", label: "Upcoming" },
@@ -133,8 +144,14 @@ import { format, isBefore, startOfDay, startOfMonth } from "date-fns";
 import { formatHandle } from "@/lib/platform-display";
 import { formatCompactCount } from "@/lib/format-views";
 
+/** A PARTNER handle (the old boosted rail's token-less row, told apart by the
+ *  server-computed `partnerManaged` marker). */
+function isPartnerAccount(a: ConnectedAccount): boolean {
+  return a.partnerManaged ?? a.provider === "PARTNER";
+}
+
 type SortOption = "recent" | "upcoming" | "oldest";
-type PlatformFilter = "ALL" | "instagram" | "tiktok";
+type PlatformFilter = "ALL" | "instagram" | "tiktok" | "youtube" | "facebook";
 
 // Scheduled Posts list is paginated client-side (campaign.scheduledPosts is
 // already fully loaded with the campaign fetch — no separate limit/offset
@@ -549,6 +566,23 @@ export default function CampaignDetailPage() {
   useEffect(() => {
     setPostsPage(1);
   }, [platformFilter, sort]);
+  // Partner rows are never shown (see THE DEAL'S ACCOUNTS), so they never earn
+  // a filter either.
+  const postPlatformTabs = postPlatformTabsFor(
+    (campaign?.connectedAccounts ?? []).filter((a) => !isPartnerAccount(a)),
+  );
+  const postPlatformKey = postPlatformTabs.map((t) => t.id).join(",");
+  // The selected platform's account went away (or the deal dropped below two
+  // platforms and the strip hid): fall back to All rather than filter the list
+  // by a platform the strip no longer offers.
+  const activePlatformFilter: PlatformFilter = postPlatformKey
+    .split(",")
+    .includes(platformFilter)
+    ? platformFilter
+    : "ALL";
+  useEffect(() => {
+    if (activePlatformFilter !== platformFilter) setPlatformFilter("ALL");
+  }, [activePlatformFilter, platformFilter]);
   const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
   // Bumped on every successful re-read of the deal, so the performance card
   // refetches its engagement stats after a connect, a refresh or a sync.
@@ -2093,8 +2127,6 @@ export default function CampaignDetailPage() {
   // token-less row, told apart by the server-computed `partnerManaged` marker)
   // is never shown: the creator cannot post to it or disconnect it
   // (`refuseAdminControlledCampaignWrite`), so it would only be a dead card.
-  const isPartnerAccount = (a: ConnectedAccount) =>
-    a.partnerManaged ?? a.provider === "PARTNER";
   const normalAccounts = campaign.connectedAccounts.filter(
     (a) => !isPartnerAccount(a),
   );
@@ -2134,8 +2166,8 @@ export default function CampaignDetailPage() {
   // first row cut. Both sides now read one exported list.
   const filteredPosts = posts.filter((post) => {
     if (isFinishedCampaignPostStatus(post.status)) return false;
-    if (platformFilter === "ALL") return true;
-    return post.targets.some((t) => t.connectedAccount.platform.toLowerCase() === platformFilter);
+    if (activePlatformFilter === "ALL") return true;
+    return post.targets.some((t) => t.connectedAccount.platform.toLowerCase() === activePlatformFilter);
   });
   // Actionable rows the server could not fit in its window. Rendered beside the
   // count badge so a display limit is never mistaken for the total.
@@ -3147,13 +3179,23 @@ export default function CampaignDetailPage() {
                   (segmented), so they carry role="tablist"/role="tab" and the
                   V2 control type scale instead of a bespoke pill row. */}
               <div className="flex flex-wrap gap-2 mb-4">
-                <Tabs
-                  variant="segmented"
-                  label="Post platform"
-                  value={platformFilter}
-                  onChange={setPlatformFilter}
-                  items={POST_PLATFORM_TABS}
-                />
+                {postPlatformTabs.length > 1 && (
+                  <Tabs
+                    variant="segmented"
+                    label="Post platform"
+                    value={activePlatformFilter}
+                    onChange={setPlatformFilter}
+                    items={postPlatformTabs}
+                    // Five segments overflow a phone: the pill scrolls
+                    // sideways instead of wrapping a segment onto a second row,
+                    // and its right edge fades so the cut-off one reads as more.
+                    className={`max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none] [&>button]:shrink-0 [&>button]:whitespace-nowrap ${
+                      postPlatformTabs.length > 4
+                        ? "[mask-image:linear-gradient(to_right,black_80%,transparent)] sm:[mask-image:none]"
+                        : ""
+                    }`}
+                  />
+                )}
                 <Tabs
                   variant="segmented"
                   label="Post order"
