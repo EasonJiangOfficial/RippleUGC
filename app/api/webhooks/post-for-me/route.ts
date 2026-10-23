@@ -27,6 +27,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import {
   consumePfmPendingAttach,
+  peekPfmPendingAttach,
   recordPfmLinkedAccount,
 } from "@/lib/oauth-pfm-pending-attach";
 import { decideCampaignAttach } from "@/lib/providers/pfm-reconcile";
@@ -247,6 +248,18 @@ async function handleAccountEvent(
     return NextResponse.json({ ok: true, skipped: "youtube_direct" });
   }
 
+  // ⛔ FACEBOOK NEVER BINDS FROM HERE (owner 2026-10-22: "it just auto
+  // assigns it"). Meta grants several Pages per approval and PFM sends one
+  // event per Page — before its own list shows the others — so no single
+  // event can tell "the only Page" from "the first of three". The reconcile
+  // (OAuth callback + the deal page's poll) sees every Page and decides
+  // (`facebookAttachPlan`). The intent is still read here, as the signal that
+  // a deal connect is in flight: a soft-disconnected Page coming back during
+  // one comes back UNASSIGNED, never onto its stale deal beside that deal's
+  // live Page. PEEKED, not consumed: every Page event of the approval needs it.
+  const facebookDealConnect =
+    platform === "FACEBOOK" && (await peekPfmPendingAttach(userId, platform)) !== null;
+
   const account = await prisma.connectedAccount.upsert({
     where: {
       userId_platform_platformUserId: { userId, platform, platformUserId },
@@ -291,6 +304,9 @@ async function handleAccountEvent(
       accessToken: placeholderToken,
       tokenExpiresAt: null,
       disconnectedAt: null,
+      ...(facebookDealConnect && priorRow?.disconnectedAt != null
+        ? { campaignId: null }
+        : {}),
     },
   });
 
@@ -361,7 +377,8 @@ async function handleAccountEvent(
   // row actively bound to a DIFFERENT campaign. So a spurious token-refresh
   // `updated` for an in-use account can never be hijacked onto an abandoned
   // connect's campaign.
-  const pendingCampaignId = await consumePfmPendingAttach(userId, platform);
+  const pendingCampaignId =
+    platform === "FACEBOOK" ? null : await consumePfmPendingAttach(userId, platform);
   if (pendingCampaignId) {
     // Re-validate ownership (the intent could be stale / the campaign deleted).
     const camp = await prisma.campaign.findFirst({
