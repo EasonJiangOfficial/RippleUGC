@@ -13,17 +13,23 @@
  * permission simply re-blocks on the next delivery attempt — one wasted
  * round-trip, no worse outcome. None of the sibling settings routes make a
  * live Discord call to verify a save either.
+ *
+ * BRAND only: a community lifts its stop by re-saving its "Inspo channel"
+ * (/api/community/inspo-channel), the route with the community write guards.
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { enqueueTrendDelivery } from "@/lib/queue";
+import { assertCommunityAllowed } from "@/lib/community/gating";
 
 export const runtime = "nodejs";
 
 export async function POST(): Promise<NextResponse> {
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
+  const community = await assertCommunityAllowed(brandId);
+  if (community) return community;
 
   const config = await prisma.discordTrendingFeedConfig.findFirst({ where: { brandId } });
   if (!config) {

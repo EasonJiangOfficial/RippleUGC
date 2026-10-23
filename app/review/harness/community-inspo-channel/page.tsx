@@ -25,6 +25,7 @@ const BASE: InspoChannelView = {
   channelId: "111111",
   enabled: true,
   status: "posting",
+  recovery: null,
 };
 
 const NOT_CONNECTED: InspoChannelView = {
@@ -34,20 +35,41 @@ const NOT_CONNECTED: InspoChannelView = {
   channelId: null,
   enabled: false,
   status: "disconnected",
+  recovery: null,
 };
 
-const STATES: { label: string; view: InspoChannelView | null; busy?: "connect"; readOnly?: boolean; confirm?: boolean }[] = [
+const STATES: {
+  label: string;
+  view: InspoChannelView | "error" | null;
+  busy?: "connect";
+  readOnly?: boolean;
+  confirm?: boolean;
+}[] = [
   { label: "loading", view: null },
+  { label: "load failed", view: "error" },
   { label: "not connected", view: NOT_CONNECTED },
   { label: "connecting", view: NOT_CONNECTED, busy: "connect" },
   { label: "connected, no channel", view: { ...BASE, channelId: null, enabled: false, status: "off" } },
   { label: "posting", view: BASE },
   { label: "off", view: { ...BASE, enabled: false, status: "off" } },
   { label: "paused (Ripple drops off)", view: { ...BASE, status: "paused" } },
-  { label: "missing permission", view: { ...BASE, channelId: "222222", status: "missing_permission" } },
-  { label: "disconnected (bot lost)", view: { ...BASE, channels: [], status: "disconnected" } },
+  { label: "missing permission: stopped (Retry)", view: { ...BASE, status: "missing_permission", recovery: "retry" } },
+  {
+    label: "missing permission: install lacks it (Reconnect)",
+    view: { ...BASE, channelId: "222222", status: "missing_permission", recovery: "reconnect" },
+  },
+  {
+    label: "missing permission: channel overwrite (fix in Discord)",
+    view: { ...BASE, channelId: "222222", status: "missing_permission", recovery: null },
+  },
+  { label: "disconnected (bot lost)", view: { ...BASE, channels: [], status: "disconnected", recovery: "reconnect" } },
+  { label: "Discord unreachable", view: { ...BASE, channels: [], status: "unknown" } },
   { label: "confirm disconnect", view: BASE, confirm: true },
-  { label: "view-as read-only", view: { ...BASE, channelId: "222222", status: "missing_permission" }, readOnly: true },
+  {
+    label: "view-as read-only",
+    view: { ...BASE, channelId: "222222", status: "missing_permission", recovery: "reconnect" },
+    readOnly: true,
+  },
 ];
 
 export default function CommunityInspoChannelHarness() {
@@ -69,6 +91,7 @@ export default function CommunityInspoChannelHarness() {
             onAskDisconnect={NOOP}
             onCancelDisconnect={NOOP}
             onDisconnect={NOOP}
+            onReload={NOOP}
           />
         </section>
       ))}

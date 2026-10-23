@@ -9,6 +9,10 @@
  *     (drop, channel), and a second sweep claims nothing (the real unique key);
  *   - a leader's re-save clears a Missing-permission stop and revives the
  *     refused delivery;
+ *   - a re-save onto a NEW channel closes the deliveries already posted in the
+ *     old one, in the same transaction, and leaves the never-posted ones;
+ *   - the resume cron parks a switched-off community feed's rows but still
+ *     re-enqueues Ripple's own (the real Prisma filter, not a mock's echo);
  *   - disconnect switches the feed off.
  * Discord REST and the queue are mocked: nothing leaves the box.
  *
@@ -42,7 +46,7 @@ vi.mock("@/lib/admin/impersonation", () => ({ guardAdminImpersonation: vi.fn() }
 
 import { prisma as db } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
-import { runTrendingDropSweep } from "@/worker/trending-drops";
+import { runTrendingDropResumeSweep, runTrendingDropSweep } from "@/worker/trending-drops";
 import { saveInspoChannel } from "@/lib/community/inspo-channel";
 import { removeDiscordConnection } from "@/lib/messaging/connect";
 import { INSPO_REQUIRED_PERMISSIONS } from "@/lib/community/inspo-install";
@@ -220,6 +224,71 @@ describe("the leader links a channel, the sweep fans Ripple's drops out", () => 
       nextAttemptAt: null,
     });
     expect(h.enqueueTrendDelivery).toHaveBeenCalledWith(refused.id, { force: true });
+  });
+
+  it("a re-save onto a NEW channel closes what already posted in the old one; never-posted rows stay", async () => {
+    const community = await db.discordTrendingFeedConfig.findUniqueOrThrow({ where: { brandId: COMMUNITY } });
+    const row = (mediaIdentity: string) => ({
+      feedConfigId: community.id,
+      mediaIdentity,
+      sourceType: "TREND_VIDEO",
+      sourceId: `${R}-x`,
+      postUrl: `https://x/${R}/x`,
+      trigger: "SCHEDULED",
+      nonce: `${R}n`.slice(0, 16),
+    });
+    const posted = await db.discordTrendDelivery.create({
+      data: { ...row(`TIKTOK:${R}-posted`), status: "EMBED_SENT", discordMessageId: "870000000000000001" },
+    });
+    const fresh = await db.discordTrendDelivery.create({ data: row(`TIKTOK:${R}-fresh`) });
+    try {
+      const out = await saveInspoChannel({ communityId: COMMUNITY, userId: COMMUNITY, channelId: CHAN_2, enabled: undefined });
+      expect(out.ok).toBe(true);
+      expect(await db.discordTrendDelivery.findUniqueOrThrow({ where: { id: posted.id } })).toMatchObject({
+        status: "FAILED_TERMINAL",
+        lastErrorKind: "channel_changed",
+        nextAttemptAt: null,
+      });
+      expect((await db.discordTrendDelivery.findUniqueOrThrow({ where: { id: fresh.id } })).status).toBe("CLAIMED");
+      expect((await db.discordTrendingFeedConfig.findUniqueOrThrow({ where: { id: community.id } })).channelId).toBe(CHAN_2);
+    } finally {
+      await db.discordTrendDelivery.deleteMany({ where: { id: { in: [posted.id, fresh.id] } } });
+    }
+  });
+
+  it("the resume cron parks a switched-off community feed's rows, and still re-enqueues Ripple's own", async () => {
+    const community = await db.discordTrendingFeedConfig.findUniqueOrThrow({ where: { brandId: COMMUNITY } });
+    const make = (feedConfigId: string, tag: string) =>
+      db.discordTrendDelivery.create({
+        data: {
+          feedConfigId,
+          mediaIdentity: `TIKTOK:${R}-${tag}`,
+          sourceType: "TREND_VIDEO",
+          sourceId: `${R}-${tag}`,
+          postUrl: `https://x/${R}/${tag}`,
+          trigger: "SCHEDULED",
+          nonce: `${R}${tag}`.slice(0, 16),
+          status: "RETRYABLE",
+        },
+      });
+    const ripple = await make(platformFeedId, "resume-ripple");
+    const parked = await make(community.id, "resume-community");
+    await db.discordTrendingFeedConfig.updateMany({
+      where: { id: { in: [platformFeedId, community.id] } },
+      data: { enabled: false },
+    });
+    try {
+      await runTrendingDropResumeSweep(new Date());
+      const enqueued = h.enqueueTrendDelivery.mock.calls.map((c) => c[0]);
+      expect(enqueued).toContain(ripple.id);
+      expect(enqueued).not.toContain(parked.id);
+    } finally {
+      await db.discordTrendingFeedConfig.updateMany({
+        where: { id: { in: [platformFeedId, community.id] } },
+        data: { enabled: true },
+      });
+      await db.discordTrendDelivery.deleteMany({ where: { id: { in: [ripple.id, parked.id] } } });
+    }
   });
 
   it("disconnect removes the connection and switches the feed off, keeping its ledger", async () => {

@@ -19,7 +19,7 @@
 import { prisma } from "@/lib/prisma";
 import { appUrl } from "@/lib/email/app-url";
 import { listPublishedTrendingFormats, type TrendingFormatView } from "@/lib/inspiration/trending-formats";
-import { postChannelEmbed, type DiscordEmbed, type DiscordResult } from "@/lib/discord/rest";
+import { postChannelEmbed, type DiscordEmbed, type DiscordFailure, type DiscordResult } from "@/lib/discord/rest";
 import { mintNonce } from "./deliver";
 
 export const FORMAT_NO_REPEAT_DAYS = 14;
@@ -28,7 +28,9 @@ export type FormatDigestOutcome =
   | { readonly status: "already_claimed" }
   | { readonly status: "empty" }
   | { readonly status: "sent"; readonly formatIds: readonly string[]; readonly messageId: string }
-  | { readonly status: "failed"; readonly errorKind: string };
+  /** `failure` lets the sweep honour a 429 and stop a refusing community
+   *  channel (worker/trending-drops.ts), as it does for a drop. */
+  | { readonly status: "failed"; readonly errorKind: string; readonly failure: DiscordFailure };
 
 /** Pure: drop recently posted formats, newest trend first, take `max`. */
 export function pickFormatsForDigest(
@@ -156,7 +158,7 @@ export async function postFormatsDigest(
     console.error(
       `[discord-format-digest] feed ${input.feedConfigId}: send failed (${result.failure.kind}): ${result.failure.message}`,
     );
-    return { status: "failed", errorKind: result.failure.kind };
+    return { status: "failed", errorKind: result.failure.kind, failure: result.failure };
   }
 
   await db.discordFormatDigest.update({

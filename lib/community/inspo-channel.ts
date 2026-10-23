@@ -17,14 +17,17 @@
 import { prisma } from "@/lib/prisma";
 import { resolveOrgDiscordConnection } from "@/lib/community/discord-digest";
 import { getTrendingDropsEnabled } from "@/lib/site-settings";
-import { enqueueTrendDelivery } from "@/lib/queue";
 import {
   fetchCurrentUser,
   fetchGuildMember,
   fetchGuildRoles,
   listGuildChannels,
 } from "@/lib/discord/rest";
-import { INSPO_REQUIRED_PERMISSIONS, PERM_VIEW_CHANNEL } from "@/lib/community/inspo-install";
+import {
+  INSPO_REQUIRED_PERMISSIONS,
+  PERM_VIEW_CHANNEL,
+  reviveRefusedDeliveries,
+} from "@/lib/community/inspo-install";
 
 // ─── Permissions (pure) ─────────────────────────────────────────────────────
 
@@ -49,6 +52,23 @@ export interface PermissionOverwrite {
 }
 
 /**
+ * The bot's server-wide permissions: @everyone plus its own roles, before any
+ * channel overwrite (ADMINISTRATOR = all). This is what the install grants, so
+ * when it lacks a drop permission, connecting again is the fix.
+ */
+export function botGuildPermissions(input: {
+  guildId: string;
+  botRoleIds: readonly string[];
+  roles: readonly { id: string; permissions?: string }[];
+}): bigint {
+  let base = ZERO;
+  for (const role of input.roles) {
+    if (role.id === input.guildId || input.botRoleIds.includes(role.id)) base |= bits(role.permissions);
+  }
+  return (base & PERM_ADMINISTRATOR) !== ZERO ? ALL_PERMISSIONS : base;
+}
+
+/**
  * The bot's effective permissions in ONE channel — Discord's documented order:
  * @everyone role, then the bot's roles (ADMINISTRATOR short-circuits to all),
  * then the channel's @everyone overwrite, then its role overwrites (every deny,
@@ -62,11 +82,8 @@ export function botChannelPermissions(input: {
   roles: readonly { id: string; permissions?: string }[];
   overwrites: readonly PermissionOverwrite[];
 }): bigint {
-  let base = ZERO;
-  for (const role of input.roles) {
-    if (role.id === input.guildId || input.botRoleIds.includes(role.id)) base |= bits(role.permissions);
-  }
-  if ((base & PERM_ADMINISTRATOR) !== ZERO) return ALL_PERMISSIONS;
+  const base = botGuildPermissions(input);
+  if (base === ALL_PERMISSIONS) return ALL_PERMISSIONS;
 
   let perms = base;
   const everyone = input.overwrites.find((o) => o.id === input.guildId);
@@ -91,16 +108,25 @@ export function botChannelPermissions(input: {
 
 /**
  * The chip. The owner's three are `posting`, `missing_permission` and
- * `disconnected`; `off` (no channel, or the switch is off) and `paused`
- * (Ripple's own drops are switched off, so nothing posts anywhere) exist so the
- * chip never says Posting when nothing will post.
+ * `disconnected`. The rest exist so the chip never says Posting when nothing
+ * will post, and the card draws no chip for them: `off` (no channel, or the
+ * switch is off) and `paused` (Ripple's own drops are switched off). `unknown`
+ * (Discord did not answer the channel listing) draws the card's one
+ * "Couldn't load" chip.
  */
 export type InspoChannelStatus =
   | "disconnected"
   | "missing_permission"
   | "off"
   | "paused"
-  | "posting";
+  | "posting"
+  | "unknown";
+
+/** The ONE fix the card offers for a bad status: re-save the channel
+ *  (`retry`, which lifts a channel stop) or install the bot again
+ *  (`reconnect`, which re-grants its server permissions). null = nothing in
+ *  Ripple fixes it (a channel overwrite in Discord, or pick another channel). */
+export type InspoRecovery = "retry" | "reconnect" | null;
 
 export interface InspoChannelOption {
   readonly id: string;
@@ -131,14 +157,29 @@ export function deriveInspoChannelStatus(input: {
 }): InspoChannelStatus {
   const { connected, access, feed, channel } = input;
   if (!connected || access === "lost") return "disconnected";
-  if (feed?.blockedAt) {
+  // Switched off says it all, wherever its old channel is (a disconnect, then
+  // a different server, leaves an off feed pointing into the old one).
+  if (!feed || !feed.enabled) return "off";
+  if (feed.blockedAt) {
     return feed.blockedCode === 403 || feed.blockedCode === 404 ? "missing_permission" : "disconnected";
   }
-  if (!feed) return "off";
-  if (access === "ok" && (!channel || channel.canPost === false)) return "missing_permission";
-  if (!feed.enabled) return "off";
+  if (access === "unknown") return "unknown"; // never Posting on a listing we could not read
+  if (!channel || channel.canPost === false) return "missing_permission";
   if (!input.platformLive) return "paused";
   return "posting";
+}
+
+/** Which fix the card offers ({@link InspoRecovery}). `grantOk` = the bot's
+ *  server-wide permissions cover a drop (null = unreadable). */
+export function inspoRecoveryFor(
+  status: InspoChannelStatus,
+  grantOk: boolean | null,
+  feed: InspoFeedState | null,
+): InspoRecovery {
+  if (status === "disconnected") return "reconnect";
+  if (status !== "missing_permission") return null;
+  if (grantOk === false) return "reconnect"; // also lifts a stop (finishCommunityDiscordInstall)
+  return feed?.blockedAt ? "retry" : null;
 }
 
 // ─── Reads ──────────────────────────────────────────────────────────────────
@@ -149,17 +190,21 @@ export function deriveInspoChannelStatus(input: {
  * bot-token reads: channels, roles, the bot's own user, its member record. If
  * the role reads fail the channels still list, with canPost null.
  */
-export async function readGuildChannels(
-  botToken: string,
-  guildId: string,
-): Promise<{ access: GuildAccess; channels: InspoChannelOption[] }> {
+export interface GuildChannels {
+  readonly access: GuildAccess;
+  readonly channels: InspoChannelOption[];
+  /** The bot's server-wide grant covers a drop; null = unreadable. */
+  readonly grantOk: boolean | null;
+}
+
+export async function readGuildChannels(botToken: string, guildId: string): Promise<GuildChannels> {
   const listed = await listGuildChannels(botToken, guildId);
   if (!listed.ok) {
     const lost =
       listed.failure.kind === "unauthorized" ||
       listed.failure.kind === "forbidden" ||
       listed.failure.kind === "not_found";
-    return { access: lost ? "lost" : "unknown", channels: [] };
+    return { access: lost ? "lost" : "unknown", channels: [], grantOk: null };
   }
   // GUILD_TEXT (0) and GUILD_ANNOUNCEMENT (5): the channels a thread can be
   // started from a message in, same set lib/messaging/discord.ts posts to.
@@ -174,6 +219,7 @@ export async function readGuildChannels(
     return {
       access: "ok",
       channels: text.map((c) => ({ id: c.id, name: c.name ?? c.id, canPost: null })),
+      grantOk: null,
     };
   }
 
@@ -193,7 +239,12 @@ export async function readGuildChannels(
       canPost: (perms & INSPO_REQUIRED_PERMISSIONS) === INSPO_REQUIRED_PERMISSIONS,
     });
   }
-  return { access: "ok", channels };
+  const grant = botGuildPermissions({ guildId, botRoleIds: member.value.roles ?? [], roles: roles.value });
+  return {
+    access: "ok",
+    channels,
+    grantOk: (grant & INSPO_REQUIRED_PERMISSIONS) === INSPO_REQUIRED_PERMISSIONS,
+  };
 }
 
 /** Ripple's own drops are on: the kill switch, and an enabled, unblocked
@@ -214,6 +265,7 @@ export interface InspoChannelView {
   readonly channelId: string | null;
   readonly enabled: boolean;
   readonly status: InspoChannelStatus;
+  readonly recovery: InspoRecovery;
 }
 
 interface LoadedConnection {
@@ -234,23 +286,25 @@ async function loadConnection(communityId: string): Promise<LoadedConnection | n
 
 async function assembleView(
   conn: LoadedConnection | null,
-  guild: { access: GuildAccess; channels: InspoChannelOption[] },
+  guild: GuildChannels,
   feed: InspoFeedState | null,
 ): Promise<InspoChannelView> {
   const channel = feed ? guild.channels.find((c) => c.id === feed.channelId) : undefined;
+  const status = deriveInspoChannelStatus({
+    connected: conn !== null,
+    access: guild.access,
+    feed,
+    channel,
+    platformLive: await platformDropsLive(),
+  });
   return {
     connected: conn !== null,
     guildName: conn?.guildName ?? null,
     channels: guild.channels,
     channelId: feed?.channelId ?? null,
     enabled: feed?.enabled ?? false,
-    status: deriveInspoChannelStatus({
-      connected: conn !== null,
-      access: guild.access,
-      feed,
-      channel,
-      platformLive: await platformDropsLive(),
-    }),
+    status,
+    recovery: inspoRecoveryFor(status, guild.grantOk, feed),
   };
 }
 
@@ -259,9 +313,9 @@ export async function loadInspoChannel(communityId: string): Promise<InspoChanne
     loadConnection(communityId),
     prisma.discordTrendingFeedConfig.findUnique({ where: { brandId: communityId } }),
   ]);
-  const guild = conn
+  const guild: GuildChannels = conn
     ? await readGuildChannels(conn.botToken, conn.guildId)
-    : { access: "ok" as const, channels: [] };
+    : { access: "ok", channels: [], grantOk: null };
   return assembleView(conn, guild, feed);
 }
 
@@ -282,8 +336,11 @@ function isUniqueViolation(err: unknown): boolean {
  * channel, the worker blocked the feed (chip: Missing permission), the leader
  * fixed it in Discord and saves again. So a save clears the block and, when
  * the feed is on, revives the refused deliveries: every one when the channel
- * is unchanged, only the never-posted ones when it changed (a posted one's
- * message and thread live in the OLD channel).
+ * is unchanged, only the never-posted ones when it changed.
+ *
+ * A NEW channel also closes, in the same write, every unfinished delivery that
+ * already posted its embed: that message (and its thread) lives in the OLD
+ * channel, so resuming it against the new one could only 404.
  */
 export async function saveInspoChannel(params: {
   communityId: string;
@@ -312,26 +369,39 @@ export async function saveInspoChannel(params: {
   });
   const enabled = params.enabled ?? existing?.enabled ?? true;
 
+  const upsert = prisma.discordTrendingFeedConfig.upsert({
+    where: { brandId: params.communityId },
+    create: {
+      brandId: params.communityId,
+      channelId: match.id,
+      channelName: match.name,
+      enabled,
+      createdByUserId: params.userId,
+    },
+    update: {
+      channelId: match.id,
+      channelName: match.name,
+      enabled,
+      blockedAt: null,
+      blockedReason: null,
+      blockedCode: null,
+    },
+  });
+  const closeOldChannel =
+    existing && existing.channelId !== match.id
+      ? prisma.discordTrendDelivery.updateMany({
+          where: {
+            feedConfigId: existing.id,
+            discordMessageId: { not: null },
+            status: { notIn: ["COMPLETE", "FAILED_TERMINAL"] },
+          },
+          data: { status: "FAILED_TERMINAL", nextAttemptAt: null, lastErrorKind: "channel_changed" },
+        })
+      : null;
+
   let saved;
   try {
-    saved = await prisma.discordTrendingFeedConfig.upsert({
-      where: { brandId: params.communityId },
-      create: {
-        brandId: params.communityId,
-        channelId: match.id,
-        channelName: match.name,
-        enabled,
-        createdByUserId: params.userId,
-      },
-      update: {
-        channelId: match.id,
-        channelName: match.name,
-        enabled,
-        blockedAt: null,
-        blockedReason: null,
-        blockedCode: null,
-      },
-    });
+    saved = closeOldChannel ? (await prisma.$transaction([upsert, closeOldChannel]))[0] : await upsert;
   } catch (err) {
     // channelId is @unique: another org's feed already posts there.
     if (isUniqueViolation(err)) {
@@ -340,27 +410,10 @@ export async function saveInspoChannel(params: {
     throw err;
   }
 
-  let revived = 0;
-  if (existing && saved.enabled) {
-    const channelChanged = existing.channelId !== saved.channelId;
-    const refused = await prisma.discordTrendDelivery.findMany({
-      where: {
-        feedConfigId: saved.id,
-        status: "BLOCKED_PERMISSION",
-        ...(channelChanged ? { discordMessageId: null } : {}),
-      },
-      select: { id: true },
-    });
-    if (refused.length > 0) {
-      await prisma.discordTrendDelivery.updateMany({
-        where: { id: { in: refused.map((r) => r.id) } },
-        // nextAction() resumes from the row's own failedPhase, untouched here.
-        data: { status: "RETRYABLE", nextAttemptAt: null },
-      });
-      for (const r of refused) await enqueueTrendDelivery(r.id, { force: true });
-      revived = refused.length;
-    }
-  }
+  const revived =
+    existing && saved.enabled
+      ? await reviveRefusedDeliveries(saved.id, existing.channelId !== saved.channelId)
+      : 0;
 
   return { ok: true, view: await assembleView(conn, guild, saved), revived };
 }

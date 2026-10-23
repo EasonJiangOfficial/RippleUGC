@@ -28,11 +28,17 @@ vi.mock("@/lib/prisma", () => ({
 const enqueueTrendDelivery = vi.fn();
 vi.mock("@/lib/queue", () => ({ enqueueTrendDelivery: (...a: unknown[]) => enqueueTrendDelivery(...a) }));
 
+const assertCommunityAllowed = vi.fn();
+vi.mock("@/lib/community/gating", () => ({
+  assertCommunityAllowed: (...a: unknown[]) => assertCommunityAllowed(...a),
+}));
+
 import { POST } from "@/app/api/brand/messaging/discord/trending-feed/retry/route";
 
 beforeEach(() => {
   vi.clearAllMocks();
   requireBrandSession.mockResolvedValue({ brandId: "brand1", userId: "brand1", teamRole: "OWNER", error: null });
+  assertCommunityAllowed.mockResolvedValue(null);
 });
 
 it("propagates a non-authority-seat refusal", async () => {
@@ -74,5 +80,15 @@ it("clears the block even with nothing to re-enqueue", async () => {
   const res = await POST();
   const json = await res.json();
   expect(json).toEqual({ success: true, reenqueued: 0 });
+  expect(enqueueTrendDelivery).not.toHaveBeenCalled();
+});
+
+it("refuses a COMMUNITY org: it lifts its stop by re-saving its Inspo channel", async () => {
+  const refusal = new Response(JSON.stringify({ error: "Not available for communities" }), { status: 403 });
+  assertCommunityAllowed.mockResolvedValue(refusal);
+  const res = await POST();
+  expect(res).toBe(refusal as unknown as Response);
+  expect(assertCommunityAllowed).toHaveBeenCalledWith("brand1");
+  expect(updateConfig).not.toHaveBeenCalled();
   expect(enqueueTrendDelivery).not.toHaveBeenCalled();
 });

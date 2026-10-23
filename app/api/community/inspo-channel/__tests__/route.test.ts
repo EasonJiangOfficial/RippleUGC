@@ -37,6 +37,7 @@ const {
     campaignMessaging: { findUnique: vi.fn() },
     discordTrendingFeedConfig: { findUnique: vi.fn(), upsert: vi.fn(), count: vi.fn() },
     discordTrendDelivery: { findMany: vi.fn(), updateMany: vi.fn() },
+    $transaction: vi.fn(),
   },
 }));
 
@@ -106,6 +107,7 @@ beforeEach(() => {
   );
   db.discordTrendDelivery.findMany.mockResolvedValue([]);
   db.discordTrendDelivery.updateMany.mockResolvedValue({ count: 0 });
+  db.$transaction.mockImplementation((ops: Promise<unknown>[]) => Promise.all(ops));
   getTrendingDropsEnabled.mockResolvedValue(true);
   removeDiscordConnection.mockResolvedValue({ removed: true });
 
@@ -200,6 +202,7 @@ describe("GET", () => {
       channelId: CHAN,
       enabled: true,
       status: "posting",
+      recovery: null,
     });
     // Scoped to THIS community's connection and guild only.
     expect(resolveOrgDiscordConnection).toHaveBeenCalledWith(COMMUNITY);
@@ -212,11 +215,34 @@ describe("GET", () => {
     expect((await (await GET()).json()).status).toBe("missing_permission");
   });
 
-  it("missing_permission after the worker stopped the feed on a 403", async () => {
+  it("missing_permission after the worker stopped the feed on a 403; the fix offered is Retry", async () => {
     db.discordTrendingFeedConfig.findUnique.mockResolvedValue(
       feed({ blockedAt: new Date(), blockedCode: 403 }),
     );
-    expect((await (await GET()).json()).status).toBe("missing_permission");
+    expect(await (await GET()).json()).toMatchObject({ status: "missing_permission", recovery: "retry" });
+  });
+
+  it("the fix offered is Reconnect when the install itself lacks the thread permissions (an Alerts-page install)", async () => {
+    db.discordTrendingFeedConfig.findUnique.mockResolvedValue(feed());
+    rest.fetchGuildRoles.mockResolvedValue({
+      ok: true,
+      value: [
+        { id: GUILD, name: "@everyone", position: 0, permissions: "0" },
+        { id: BOT_ROLE, name: "Ripple", position: 1, permissions: "19456" },
+      ],
+    });
+    expect(await (await GET()).json()).toMatchObject({ status: "missing_permission", recovery: "reconnect" });
+  });
+
+  it("no fix offered for a channel overwrite: the install is fine, the channel denies it", async () => {
+    db.discordTrendingFeedConfig.findUnique.mockResolvedValue(feed({ channelId: NO_THREADS_CHAN }));
+    expect(await (await GET()).json()).toMatchObject({ status: "missing_permission", recovery: null });
+  });
+
+  it("unknown, never posting, when Discord does not answer the listing", async () => {
+    db.discordTrendingFeedConfig.findUnique.mockResolvedValue(feed());
+    rest.listGuildChannels.mockResolvedValue({ ok: false, failure: { kind: "unavailable", message: "x" } });
+    expect(await (await GET()).json()).toMatchObject({ status: "unknown", recovery: null, channels: [] });
   });
 
   it("disconnected with no connection, and no Discord call at all", async () => {
@@ -308,6 +334,27 @@ describe("PUT", () => {
       where: { feedConfigId: "feed-1", status: "BLOCKED_PERMISSION", discordMessageId: null },
       select: { id: true },
     });
+  });
+
+  it("a NEW channel closes, in the same transaction, every unfinished delivery already posted in the OLD one", async () => {
+    db.discordTrendingFeedConfig.findUnique.mockResolvedValue({ id: "feed-1", channelId: NO_THREADS_CHAN, enabled: true });
+    expect((await PUT(req("PUT", { channelId: CHAN }))).status).toBe(200);
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+    expect(db.discordTrendDelivery.updateMany).toHaveBeenCalledWith({
+      where: {
+        feedConfigId: "feed-1",
+        discordMessageId: { not: null },
+        status: { notIn: ["COMPLETE", "FAILED_TERMINAL"] },
+      },
+      data: { status: "FAILED_TERMINAL", nextAttemptAt: null, lastErrorKind: "channel_changed" },
+    });
+  });
+
+  it("the SAME channel closes nothing", async () => {
+    db.discordTrendingFeedConfig.findUnique.mockResolvedValue({ id: "feed-1", channelId: CHAN, enabled: true });
+    await PUT(req("PUT", { channelId: CHAN }));
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.discordTrendDelivery.updateMany).not.toHaveBeenCalled();
   });
 
   it("switching it off revives nothing", async () => {

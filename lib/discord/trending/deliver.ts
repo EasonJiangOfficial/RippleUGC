@@ -399,13 +399,13 @@ export function applyFailureResult(
   }
 }
 
-/** `blockedReason` for {@link channelBlockFor}. Shown as-is on the brand
- *  feed card and the admin panel, so it says what to do. */
+/** `blockedReason` for {@link channelBlockFor}. Community feeds only, whose
+ *  "Inspo channel" card re-saves the channel (Retry), so it says what to do. */
 export const CHANNEL_REFUSED_BLOCK_REASON =
   "Discord refused a post into this channel (a missing permission, or the channel is gone). Fix it in Discord, then save the channel again.";
 
 /**
- * The ORG-feed channel stop (community "Inspo channel",
+ * The COMMUNITY-feed channel stop (the "Inspo channel",
  * handoffs/2026-10-22-community-discord-inspo-channel.md D3). `applyFailureResult`
  * makes a 403/404 BLOCKED_PERMISSION on ONE delivery; nothing stopped the
  * channel, so every later drop was attempted, refused and alerted again. This
@@ -419,8 +419,8 @@ export const CHANNEL_REFUSED_BLOCK_REASON =
  * deleted it): that stays a per-delivery block, and the channel keeps posting.
  *
  * Pure, like the rest of this core. The caller applies it to the config row,
- * and only for org feeds (brandId set): Ripple's own feed keeps its old
- * per-delivery behaviour.
+ * and only for COMMUNITY feeds: Ripple's own feed and BRAND org feeds keep the
+ * per-delivery block and their "Retry now" (which never re-saves the channel).
  */
 export function channelBlockFor(
   patch: DeliveryPatch,

@@ -6,25 +6,33 @@
  * Proves: the state must name THIS community AND THIS leader; a forged or
  * re-labelled state saves nothing; read-only and act-as sessions save
  * nothing; the guild bound is the one Discord's GRANT names; it lands on
- * /settings?inspo=<status>, never the brand destination; and a community
- * state never reaches the brand branch.
+ * /settings?inspo=<status>, never the brand destination, and never as raw
+ * JSON; a community state never reaches the brand branch; and a completed
+ * install lifts a channel stop on the live feed.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
-const { requireCommunityLeader, requireBrandSession, guardAdminImpersonation, saveDiscordConnection, httpRequest } =
+const { requireCommunityLeader, requireBrandSession, guardAdminImpersonation, saveDiscordConnection, httpRequest, db, enqueueTrendDelivery } =
   vi.hoisted(() => ({
     requireCommunityLeader: vi.fn(),
     requireBrandSession: vi.fn(),
     guardAdminImpersonation: vi.fn(),
     saveDiscordConnection: vi.fn(),
     httpRequest: vi.fn(),
+    db: {
+      discordTrendingFeedConfig: { findUnique: vi.fn(), update: vi.fn() },
+      discordTrendDelivery: { findMany: vi.fn(), updateMany: vi.fn() },
+    },
+    enqueueTrendDelivery: vi.fn(),
   }));
 vi.mock("@/lib/community/auth", () => ({ requireCommunityLeader }));
 vi.mock("@/lib/brand-auth", () => ({ requireBrandSession }));
 vi.mock("@/lib/admin/impersonation", () => ({ guardAdminImpersonation }));
 vi.mock("@/lib/messaging/connect", () => ({ saveDiscordConnection }));
 vi.mock("@/lib/messaging/http", () => ({ httpRequest, MessagingApiError: class extends Error {} }));
+vi.mock("@/lib/prisma", () => ({ prisma: db }));
+vi.mock("@/lib/queue", () => ({ enqueueTrendDelivery }));
 
 import { GET } from "../route";
 import { createBrandOAuthState } from "@/lib/messaging/oauth-state";
@@ -59,6 +67,8 @@ beforeEach(() => {
   guardAdminImpersonation.mockResolvedValue(null);
   saveDiscordConnection.mockResolvedValue({ id: "cm-1", campaignId: "c-1" });
   httpRequest.mockResolvedValue({ guild: { id: GUILD, name: "Crew HQ" } });
+  db.discordTrendingFeedConfig.findUnique.mockResolvedValue(null);
+  db.discordTrendDelivery.findMany.mockResolvedValue([]);
 });
 afterEach(() => {
   delete process.env.NEXTAUTH_SECRET;
@@ -106,11 +116,38 @@ describe("community install callback", () => {
     expect(saveDiscordConnection).not.toHaveBeenCalled();
   });
 
-  it("a non-leader session gets requireCommunityLeader's refusal and nothing is saved", async () => {
-    const refusal = NextResponse.json({ error: "Community access required" }, { status: 403 });
-    requireCommunityLeader.mockResolvedValue({ userId: null, communityId: null, error: refusal });
-    expect(await GET(callback({ code: "c1", guild_id: GUILD, state: communityState() }))).toBe(refusal);
+  it("a non-leader (or lapsed) session lands on inspo=invalid_state, never raw JSON, and nothing is saved", async () => {
+    for (const status of [401, 403] as const) {
+      const refusal = NextResponse.json({ error: "nope" }, { status });
+      requireCommunityLeader.mockResolvedValue({ userId: null, communityId: null, error: refusal });
+      const res = await GET(callback({ code: "c1", guild_id: GUILD, state: communityState() }));
+      expect(location(res)).toBe("/settings?inspo=invalid_state");
+    }
     expect(saveDiscordConnection).not.toHaveBeenCalled();
+  });
+
+  it("a completed install lifts a channel stop on the live feed and re-queues what it refused", async () => {
+    db.discordTrendingFeedConfig.findUnique.mockResolvedValue({ id: "feed-1", enabled: true, blockedAt: new Date() });
+    db.discordTrendDelivery.findMany.mockResolvedValue([{ id: "d1" }]);
+    const res = await GET(callback({ code: "c1", guild_id: GUILD, state: communityState() }));
+    expect(location(res)).toBe("/settings?inspo=connected");
+    expect(db.discordTrendingFeedConfig.update).toHaveBeenCalledWith({
+      where: { id: "feed-1" },
+      data: { blockedAt: null, blockedReason: null, blockedCode: null },
+    });
+    expect(db.discordTrendDelivery.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["d1"] } },
+      data: { status: "RETRYABLE", nextAttemptAt: null },
+    });
+    expect(enqueueTrendDelivery).toHaveBeenCalledWith("d1", { force: true });
+  });
+
+  it("leaves a switched-off feed (a new server switches it off) and a refused install alone", async () => {
+    db.discordTrendingFeedConfig.findUnique.mockResolvedValue({ id: "feed-1", enabled: false, blockedAt: new Date() });
+    await GET(callback({ code: "c1", guild_id: GUILD, state: communityState() }));
+    db.discordTrendingFeedConfig.findUnique.mockResolvedValue({ id: "feed-1", enabled: true, blockedAt: new Date() });
+    await GET(callback({ code: "c1", guild_id: "800000000000000999", state: communityState() })); // guild_mismatch
+    expect(db.discordTrendingFeedConfig.update).not.toHaveBeenCalled();
   });
 
   it("a read-only preview or an admin act-as saves nothing", async () => {

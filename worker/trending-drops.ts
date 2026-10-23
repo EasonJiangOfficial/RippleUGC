@@ -216,6 +216,20 @@ async function resolveDeliveryConnection(
   return membership.configured ? membership.value : null;
 }
 
+/** A COMMUNITY org's feed (its "Inspo channel", D3). Only those stop
+ *  channel-wide on a refusal; Ripple's own feed and BRAND org feeds keep the
+ *  per-delivery block and their "Retry now". */
+async function isCommunityFeedConfig(
+  config: Pick<DiscordTrendingFeedConfig, "brandId">,
+): Promise<boolean> {
+  if (config.brandId === null) return false;
+  const org = await prisma.user.findUnique({
+    where: { id: config.brandId },
+    select: { orgType: true },
+  });
+  return org?.orgType === COMMUNITY_ORG_TYPE;
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // ─── Scheduled sweep (§8.1) — the ONLY writer of lastDropDay ─────────────
 // ─────────────────────────────────────────────────────────────────────────
@@ -290,6 +304,12 @@ export async function runTrendingDropSweep(
 
   let configsDue = 0;
   let claimed = 0;
+  // The per-run cap bounds SELECTION: Ripple's own feed and BRAND org feeds. A
+  // community feed only mirrors Ripple's drops, a set Ripple's maxPerDrop
+  // already bounds, so its claims neither count against the cap nor get cut by
+  // it. Counted with the rest, ~166 communities filled the cap and every one
+  // after them lost the day, and this sweep runs once a day.
+  let selected = 0;
   let skipped = 0;
   let errors = 0;
 
@@ -297,12 +317,12 @@ export async function runTrendingDropSweep(
     if (!isConfigDue(config, now, todayDay)) continue;
     configsDue++;
 
-    if (claimed >= TREND_DROP_ENQUEUES_PER_RUN_CAP) {
+    const isCommunityFeed = config.brandId !== null && communityIds.has(config.brandId);
+    if (!isCommunityFeed && selected >= TREND_DROP_ENQUEUES_PER_RUN_CAP) {
       skipped++;
       continue;
     }
 
-    const isCommunityFeed = config.brandId !== null && communityIds.has(config.brandId);
     try {
       let candidates: readonly DropCandidate[];
       if (isCommunityFeed) {
@@ -316,8 +336,12 @@ export async function runTrendingDropSweep(
         });
       }
 
+      let cut = false;
       for (const candidate of candidates) {
-        if (claimed >= TREND_DROP_ENQUEUES_PER_RUN_CAP) break;
+        if (!isCommunityFeed && selected >= TREND_DROP_ENQUEUES_PER_RUN_CAP) {
+          cut = true;
+          break;
+        }
         const claim = await claimTrendDelivery(
           prisma,
           {
@@ -333,6 +357,7 @@ export async function runTrendingDropSweep(
         if (claim.claimed) {
           await enqueueTrendDelivery(claim.delivery.id);
           claimed++;
+          if (!isCommunityFeed) selected++;
         }
         // already_claimed -> a concurrent /trending (or a prior tick) beat
         // us to this exact (config, media) pair. Not an error; skip silently.
@@ -340,11 +365,16 @@ export async function runTrendingDropSweep(
 
       // Stamp REGARDLESS of whether anything was eligible today (plan §4.1:
       // "it posts nothing, logs it, and stamps lastDropDay anyway" — a quiet
-      // day is a correct outcome, not a failure to retry).
-      await prisma.discordTrendingFeedConfig.update({
-        where: { id: config.id },
-        data: { lastDropDay: todayDay, lastDropAt: now },
-      });
+      // day is a correct outcome, not a failure to retry). Except when the cap
+      // cut this feed short: that is not a served day, and unstamped it stays
+      // first in the fairness order instead of reading as done.
+      if (cut) skipped++;
+      else {
+        await prisma.discordTrendingFeedConfig.update({
+          where: { id: config.id },
+          data: { lastDropDay: todayDay, lastDropAt: now },
+        });
+      }
     } catch (err) {
       errors++;
       console.error(
@@ -363,6 +393,11 @@ export async function runTrendingDropSweep(
       if (!(await getTrendingDropsEnabled({ fresh: true }))) continue;
       const conn = await resolveDeliveryConnection(config);
       if (!conn) continue;
+      // A community digest is one more send from this process, next to the
+      // trend-drop worker, so it honours the same 429 pause (skipped, it is not
+      // claimed; tomorrow's digest carries the formats). ponytail: inline, not
+      // queued: one embed per community per day, sequential.
+      if (isCommunityFeed && isRateLimited(config.channelId, now)) continue;
       const outcome = await postFormatsDigest({
         feedConfigId: config.id,
         channelId: config.channelId,
@@ -372,6 +407,21 @@ export async function runTrendingDropSweep(
         now,
       });
       console.log(`[discord-format-digest] config ${config.id}: ${outcome.status}`);
+      if (outcome.status === "failed") {
+        noteRateLimit(outcome.failure, config.channelId, now);
+        // A refused digest is a refused embed into the same channel: stop the
+        // community feed exactly as a refused drop does (chip: Missing
+        // permission), instead of sending into it again every day.
+        const channelBlock = isCommunityFeed
+          ? channelBlockFor(
+              { status: "BLOCKED_PERMISSION", lastErrorKind: outcome.failure.kind, failedPhase: "EMBED" },
+              now,
+            )
+          : null;
+        if (channelBlock) {
+          await prisma.discordTrendingFeedConfig.update({ where: { id: config.id }, data: channelBlock });
+        }
+      }
     } catch (err) {
       errors++;
       console.error(
@@ -395,11 +445,12 @@ export async function runTrendingDropResumeSweep(
     where: {
       status: { in: [...RESUMABLE_STATUSES] },
       OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
-      // A feed that is switched off, disconnected or blocked keeps its rows
-      // where they are (runDeliveryLoop refuses them too), instead of
+      // An ORG feed that is switched off, disconnected or blocked keeps its
+      // rows where they are (runDeliveryLoop refuses them too), instead of
       // re-enqueueing them every 5 minutes forever. They resume on their own
-      // once the feed is live again.
-      config: { enabled: true, blockedAt: null },
+      // once the feed is live again. Ripple's own feed (brandId null) is
+      // re-enqueued exactly as before.
+      AND: [{ OR: [{ config: { brandId: null } }, { config: { enabled: true, blockedAt: null } }] }],
     },
     select: { id: true },
     take: TREND_DROP_ENQUEUES_PER_RUN_CAP,
@@ -527,11 +578,11 @@ async function applyFailureOutcome(
   }
 
   if (outcome.delivery.status === "BLOCKED_PERMISSION") {
-    // An org feed whose CHANNEL refused the post stops here until its leader
-    // re-saves it (the community chip reads "Missing permission"). Ripple's
-    // own feed (brandId null) keeps the per-delivery block it always had.
-    const channelBlock = row.config.brandId !== null ? channelBlockFor(outcome.delivery, now) : null;
-    if (channelBlock) {
+    // A COMMUNITY feed whose CHANNEL refused the post stops here until its
+    // leader re-saves it (the chip reads "Missing permission"). Ripple's own
+    // feed and BRAND org feeds keep the per-delivery block and "Retry now".
+    const channelBlock = channelBlockFor(outcome.delivery, now);
+    if (channelBlock && (await isCommunityFeedConfig(row.config))) {
       await prisma.discordTrendingFeedConfig.update({
         where: { id: row.feedConfigId },
         data: channelBlock,
@@ -924,11 +975,12 @@ export async function runDeliveryLoop(deliveryId: string, now: Date): Promise<vo
       include: { config: true },
     });
     if (!row) return; // deleted underneath us — nothing to do
-    // Switched off, disconnected (removeDiscordConnection switches the feed
-    // off) or blocked: send nothing. The row keeps its state and resumes when
-    // the feed is live again. `=== false`, not `!enabled`: the column is
+    // An ORG feed switched off, disconnected (removeDiscordConnection switches
+    // the feed off) or blocked: send nothing. The row keeps its state and
+    // resumes when the feed is live again. Ripple's own feed (brandId null)
+    // keeps its old behaviour. `=== false`, not `!enabled`: the column is
     // non-null, and a partial test double without it means "not switched off".
-    if (row.config.enabled === false || row.config.blockedAt) return;
+    if (row.config.brandId !== null && (row.config.enabled === false || row.config.blockedAt)) return;
 
     const conn = await resolveDeliveryConnection(row.config);
     if (!conn) {

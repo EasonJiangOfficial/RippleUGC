@@ -16,8 +16,13 @@
  * GETs that write, so this guard checks those cookies itself. Admin "Log in as"
  * is writable everywhere by design; here it is refused, because installing a
  * bot into somebody's server is theirs to do.
+ *
+ * It also lifts a channel stop: a re-save (lib/community/inspo-channel.ts) and
+ * a completed install both re-queue what the stop refused.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { enqueueTrendDelivery } from "@/lib/queue";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import { READ_ONLY_PREVIEW_COOKIES } from "@/lib/community/clear-preview-cookies";
 import { READ_ONLY_SESSION_CODE } from "@/lib/community/mutation-guard";
@@ -76,6 +81,54 @@ export async function refuseInspoWrite(req: NextRequest): Promise<NextResponse |
   return guardAdminImpersonation();
 }
 
+/**
+ * Re-queue the deliveries a channel stop refused (BLOCKED_PERMISSION). After
+ * a channel change only the never-posted ones: a posted one's message is in
+ * the old channel. Returns how many.
+ */
+export async function reviveRefusedDeliveries(
+  feedConfigId: string,
+  onlyNeverPosted: boolean,
+): Promise<number> {
+  const refused = await prisma.discordTrendDelivery.findMany({
+    where: {
+      feedConfigId,
+      status: "BLOCKED_PERMISSION",
+      ...(onlyNeverPosted ? { discordMessageId: null } : {}),
+    },
+    select: { id: true },
+  });
+  if (refused.length === 0) return 0;
+  await prisma.discordTrendDelivery.updateMany({
+    where: { id: { in: refused.map((r) => r.id) } },
+    // nextAction() resumes from the row's own failedPhase, untouched here.
+    data: { status: "RETRYABLE", nextAttemptAt: null },
+  });
+  for (const r of refused) await enqueueTrendDelivery(r.id, { force: true });
+  return refused.length;
+}
+
+/**
+ * After a completed install into the SAME server: a stop on the community's
+ * live feed is lifted and its refusals re-queued. Connecting again is the fix
+ * the card offers for a stop (a fresh bot token after a 401, or the missing
+ * thread permissions), so it has to clear it; a feed still refused just stops
+ * again on its next send. A new server already switched the feed off
+ * (saveDiscordConnection), so this skips it.
+ */
+async function liftInspoStopAfterInstall(communityId: string): Promise<void> {
+  const feed = await prisma.discordTrendingFeedConfig.findUnique({
+    where: { brandId: communityId },
+    select: { id: true, enabled: true, blockedAt: true },
+  });
+  if (!feed?.enabled || !feed.blockedAt) return;
+  await prisma.discordTrendingFeedConfig.update({
+    where: { id: feed.id },
+    data: { blockedAt: null, blockedReason: null, blockedCode: null },
+  });
+  await reviveRefusedDeliveries(feed.id, false);
+}
+
 /** The Discord authorize URL for one leader's install. */
 export function inspoInstallUrl(params: {
   clientId: string;
@@ -111,8 +164,10 @@ export async function finishCommunityDiscordInstall(
   const back = (status: string) =>
     NextResponse.redirect(`${baseUrl}${INSPO_RETURN_PATH}?inspo=${status}`);
 
+  // A browser hop, so every outcome is a redirect the card can announce, never
+  // raw JSON (a lapsed session, or a state that only claims to be community).
   const leader = await requireCommunityLeader();
-  if (leader.error) return leader.error;
+  if (leader.error) return back("invalid_state");
   if (await refuseInspoWrite(req)) return back("read_only");
 
   if (searchParams.get("error")) return back("denied");
@@ -122,5 +177,12 @@ export async function finishCommunityDiscordInstall(
     return back("invalid_state");
   }
 
-  return back(await completeDiscordBotInstall(leader.communityId, searchParams, baseUrl));
+  const status = await completeDiscordBotInstall(leader.communityId, searchParams, baseUrl);
+  if (status === "connected") {
+    // The server IS connected; a failed lift must not turn that into an error.
+    await liftInspoStopAfterInstall(leader.communityId).catch((err) =>
+      console.error("[community/inspo-install] could not lift the channel stop:", err),
+    );
+  }
+  return back(status);
 }

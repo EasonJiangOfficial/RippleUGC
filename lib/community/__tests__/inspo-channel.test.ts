@@ -14,7 +14,9 @@ vi.mock("@/lib/queue", () => ({ enqueueTrendDelivery: vi.fn() }));
 
 import {
   botChannelPermissions,
+  botGuildPermissions,
   deriveInspoChannelStatus,
+  inspoRecoveryFor,
 } from "@/lib/community/inspo-channel";
 import {
   INSPO_REQUIRED_PERMISSIONS,
@@ -162,7 +164,14 @@ describe("deriveInspoChannelStatus — the chip", () => {
 
   it("does not claim a permission problem it could not check", () => {
     expect(deriveInspoChannelStatus({ ...ok, channel: { id: "c1", name: "inspo", canPost: null } })).toBe("posting");
-    expect(deriveInspoChannelStatus({ ...ok, access: "unknown", channel: undefined })).toBe("posting");
+  });
+
+  it("unknown, never posting, when Discord did not answer the listing", () => {
+    expect(deriveInspoChannelStatus({ ...ok, access: "unknown", channel: undefined })).toBe("unknown");
+    // A stop is in OUR database, so it still shows while Discord is away.
+    expect(
+      deriveInspoChannelStatus({ ...ok, access: "unknown", channel: undefined, feed: { ...feed, blockedAt: new Date(), blockedCode: 403 } }),
+    ).toBe("missing_permission");
   });
 
   it("off: no channel linked yet, or the switch is off", () => {
@@ -170,7 +179,49 @@ describe("deriveInspoChannelStatus — the chip", () => {
     expect(deriveInspoChannelStatus({ ...ok, feed: { ...feed, enabled: false } })).toBe("off");
   });
 
+  it("off, not Missing permission, for a switched-off feed whose channel is in a previous server", () => {
+    // Disconnect, then connect a different server: the off feed still names the old channel.
+    expect(deriveInspoChannelStatus({ ...ok, feed: { ...feed, enabled: false }, channel: undefined })).toBe("off");
+    expect(
+      deriveInspoChannelStatus({ ...ok, feed: { ...feed, enabled: false, blockedAt: new Date(), blockedCode: 403 } }),
+    ).toBe("off");
+  });
+
   it("paused: everything is set, but Ripple's own drops are off, so nothing will post", () => {
     expect(deriveInspoChannelStatus({ ...ok, platformLive: false })).toBe("paused");
+  });
+});
+
+describe("botGuildPermissions — what the install grants", () => {
+  it("is @everyone plus the bot's roles, before any channel overwrite; Administrator is everything", () => {
+    const roles = [{ id: GUILD, permissions: PERM_VIEW_CHANNEL.toString() }, { id: BOT_ROLE, permissions: "2048" }];
+    expect(botGuildPermissions({ guildId: GUILD, botRoleIds: [BOT_ROLE], roles })).toBe(PERM_VIEW_CHANNEL | BigInt(2048));
+    expect(
+      (botGuildPermissions({ guildId: GUILD, botRoleIds: [BOT_ROLE], roles: [{ id: BOT_ROLE, permissions: "8" }] }) &
+        INSPO_REQUIRED_PERMISSIONS) === INSPO_REQUIRED_PERMISSIONS,
+    ).toBe(true);
+  });
+});
+
+describe("inspoRecoveryFor — ONE fix per cause", () => {
+  const blocked = { channelId: "c1", enabled: true, blockedAt: new Date(), blockedCode: 403 };
+  const live = { ...blocked, blockedAt: null, blockedCode: null };
+
+  it("Reconnect for disconnected, and whenever the install itself lacks a drop permission", () => {
+    expect(inspoRecoveryFor("disconnected", null, live)).toBe("reconnect");
+    expect(inspoRecoveryFor("missing_permission", false, live)).toBe("reconnect");
+    expect(inspoRecoveryFor("missing_permission", false, blocked)).toBe("reconnect");
+  });
+
+  it("Retry for a stop when the install is fine (the leader fixed it in Discord)", () => {
+    expect(inspoRecoveryFor("missing_permission", true, blocked)).toBe("retry");
+    expect(inspoRecoveryFor("missing_permission", null, blocked)).toBe("retry");
+  });
+
+  it("nothing for a channel overwrite (fixed in Discord) or a healthy feed", () => {
+    expect(inspoRecoveryFor("missing_permission", true, live)).toBeNull();
+    for (const status of ["posting", "off", "paused", "unknown"] as const) {
+      expect(inspoRecoveryFor(status, false, blocked)).toBeNull();
+    }
   });
 });
