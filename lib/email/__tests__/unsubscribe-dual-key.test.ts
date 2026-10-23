@@ -83,3 +83,24 @@ describe("unsubscribe tokens across a key rotation", () => {
     expect(verifyUnsubscribeToken(`${token.slice(0, token.lastIndexOf("."))}.AAAA`)).toBeNull();
   });
 });
+
+describe("a malformed ENCRYPTION_KEY_PREVIOUS on the verify path", () => {
+  it("warns once, naming the var and never the value", async () => {
+    vi.resetModules(); // fresh warn-once state in lib/encrypt
+    const mod = await import("@/lib/email/unsubscribe");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      keys(OLD);
+      const token = mod.createUnsubscribeToken("u9")!;
+      keys(NEW, `${OLD}\n`);
+      expect(mod.verifyUnsubscribeToken(token)).toBeNull();
+      expect(mod.verifyUnsubscribeToken(token)).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+      const msg = String(warn.mock.calls[0][0]);
+      expect(msg).toContain("ENCRYPTION_KEY_PREVIOUS");
+      expect(msg).not.toContain(OLD);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});

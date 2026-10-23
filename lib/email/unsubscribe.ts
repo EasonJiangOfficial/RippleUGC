@@ -18,7 +18,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { appUrl } from "@/lib/email/app-url";
-import { parseKey } from "@/lib/encrypt";
+import { parseOptionalKey } from "@/lib/encrypt";
 
 /**
  * How long a link in an old email keeps working. Long, because the mail
@@ -32,16 +32,13 @@ const PURPOSE = "daily-target";
 
 /**
  * The unsubscribe HMAC key derived from env var `name`, or null when the var is
- * unset, blank or not a valid key (parseKey's rule: 64 hex). A whitespace or
- * placeholder value would give a key anyone can compute, so it never counts.
+ * unset, blank or not a valid key (parseKey's rule: 64 hex; a malformed one logs a
+ * warning naming the var). A whitespace or placeholder value would give a key
+ * anyone can compute, so it never counts.
  * The HMAC input stays the raw hex string, so links already emailed still verify.
  */
 function deriveKey(name: string): Buffer | null {
-  try {
-    if (!parseKey(name)) return null;
-  } catch {
-    return null;
-  }
+  if (!parseOptionalKey(name)) return null;
   return createHmac("sha256", process.env[name]!).update("rippleugc:email-unsubscribe:v1").digest();
 }
 

@@ -150,3 +150,44 @@ describe("parseKey", () => {
     expect(decrypt(ct)).toBe("primary-row");
   });
 });
+
+describe("a malformed ENCRYPTION_KEY_PREVIOUS is not silent", () => {
+  /** A fresh lib/encrypt module, so its warn-once state starts empty. */
+  async function freshEncrypt() {
+    vi.resetModules();
+    return import("@/lib/encrypt");
+  }
+
+  it("warns once, naming the var and never the value", async () => {
+    const mod = await freshEncrypt();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const ct = encryptUnder(OLD, "old-token");
+      vi.stubEnv("ENCRYPTION_KEY", NEW);
+      vi.stubEnv("ENCRYPTION_KEY_PREVIOUS", `${OLD}\n`); // a CLI paste with a trailing newline
+      expect(() => mod.decrypt(ct)).toThrow();
+      expect(() => mod.decrypt(ct)).toThrow();
+      expect(warn).toHaveBeenCalledTimes(1);
+      const msg = String(warn.mock.calls[0][0]);
+      expect(msg).toContain("ENCRYPTION_KEY_PREVIOUS");
+      expect(msg).not.toContain(OLD);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("no warning when PREVIOUS is unset or valid", async () => {
+    const mod = await freshEncrypt();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const ct = encryptUnder(OLD, "old-token");
+      vi.stubEnv("ENCRYPTION_KEY", NEW);
+      expect(() => mod.decrypt(ct)).toThrow();
+      vi.stubEnv("ENCRYPTION_KEY_PREVIOUS", OLD);
+      expect(mod.decrypt(ct)).toBe("old-token");
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});

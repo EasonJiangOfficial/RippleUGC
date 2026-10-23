@@ -25,6 +25,7 @@ import {
   CIPHERTEXT_TARGETS,
   migrateTarget,
   verifyTarget,
+  fatalMessage,
   type CliOptions,
   type RotationKeys,
 } from "../rotate-encryption-key";
@@ -396,6 +397,53 @@ describe("migrateTarget — compare-and-swap writes", () => {
   });
 });
 
+describe("ConnectedAccount plaintext is tolerated only on META_DIRECT rows", () => {
+  const keys: RotationKeys = { oldKey: OLD_KEY, newKey: NEW_KEY };
+  const CA = CIPHERTEXT_TARGETS.find((t) => t.model === "connectedAccount")!;
+  const empty = { refreshToken: null, pageAccessToken: null, browserCookies: null, proxyUrl: null };
+
+  it("META_DIRECT plaintext is notCiphertext; the same value on another provider fails", async () => {
+    const rows: Row[] = [
+      { id: "a1", provider: "META_DIRECT", accessToken: "EAAplaintext", ...empty },
+      { id: "a2", provider: "POST_FOR_ME", accessToken: "truncated-or-stripped", ...empty },
+    ];
+    const { prisma, writes } = fakePrisma("connectedAccount", rows);
+    const delegate = (prisma as unknown as Record<string, { findMany(args: unknown): Promise<Row[]> }>).connectedAccount;
+    const findMany = vi.spyOn(delegate, "findMany");
+    const tally = await migrateTarget(prisma, CA, keys, OPTS);
+    expect(tally).toMatchObject({ scanned: 2, notCiphertext: 1, unexpectedPlaintext: 1 });
+    expect(writes).toHaveLength(0);
+    // The real findMany returns only selected fields, so provider must be selected.
+    expect((findMany.mock.calls[0][0] as { select: Record<string, boolean> }).select.provider).toBe(true);
+    expect(await verifyTarget(prisma, CA, keys, OPTS)).toEqual({ ok: 0, failed: 1, notCiphertext: 1 });
+  });
+});
+
+describe("fatalMessage (the FATAL line never echoes Prisma query arguments)", () => {
+  const ct = encryptWithKey("secret-token", OLD_KEY);
+
+  it("prints only the class and code of a Prisma error", () => {
+    const validation = Object.assign(new Error(`Invalid updateMany() where { driveAccessToken: "${ct}" }`), {
+      name: "PrismaClientValidationError",
+    });
+    const known = Object.assign(new Error(`Unique constraint, value ${ct}`), {
+      name: "PrismaClientKnownRequestError",
+      code: "P2002",
+    });
+    expect(fatalMessage(validation)).toMatch(/^PrismaClientValidationError \(message withheld/);
+    expect(fatalMessage(known)).toMatch(/^PrismaClientKnownRequestError P2002 /);
+    for (const e of [validation, known]) {
+      expect(fatalMessage(e)).not.toContain(ct);
+      expect(fatalMessage(e)).not.toContain("secret-token");
+    }
+  });
+
+  it("keeps the script's own messages, and never prints a non-Error", () => {
+    expect(fatalMessage(new Error("No target matches --table foo"))).toBe("No target matches --table foo");
+    expect(fatalMessage(ct)).not.toContain(ct);
+  });
+});
+
 describe("backwardsKeysWarning (a run at step 1 reads the fallback keys backwards)", () => {
   const fallback = parseRotationKeysFromEnv({ ENCRYPTION_KEY: OLD_KEY, ENCRYPTION_KEY_PREVIOUS: NEW_KEY });
   const allNew = { alreadyNew: 5, migrated: 0, migratedLegacy: 0, raced: 0 };
@@ -460,6 +508,8 @@ describe("CIPHERTEXT_TARGETS inventory", () => {
   it("plaintext is tolerated only in ConnectedAccount.accessToken (the META_DIRECT rows)", () => {
     const allowed = CIPHERTEXT_TARGETS.flatMap((t) => (t.plaintextAllowed ?? []).map((c) => `${t.model}.${c}`));
     expect(allowed).toEqual(["connectedAccount.accessToken"]);
+    const ca = CIPHERTEXT_TARGETS.find((t) => t.model === "connectedAccount")!;
+    expect(ca.plaintextOnlyWhen).toEqual({ provider: "META_DIRECT" });
   });
 
   it("every target declares its NOT NULL columns so nulls are skipped correctly", () => {

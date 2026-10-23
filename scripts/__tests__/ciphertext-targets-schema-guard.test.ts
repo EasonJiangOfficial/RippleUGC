@@ -10,7 +10,7 @@
  * or comment).
  */
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { CIPHERTEXT_TARGETS, scanWhere } from "../rotate-encryption-key";
 
@@ -67,6 +67,26 @@ function encryptedSchemaFields(schema: string): string[] {
  */
 const UNMARKED_ENCRYPTED = ["ConnectedAccount.accessToken", "ConnectedAccount.refreshToken"];
 
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+/**
+ * Object keys assigned straight from encrypt(): `foo: encrypt(x)`.
+ * ponytail: sees only that direct shape; `const enc = encrypt(x); ... { foo: enc }`
+ * slips past. Add a schema comment ("encrypted") on such a column instead.
+ */
+function encryptAssignedKeys(source: string): string[] {
+  return [...source.matchAll(/\b(\w+)\s*:\s*(?:await\s+)?encrypt\(/g)].map((m) => m[1]);
+}
+
+/** Every key assigned from encrypt() in lib/, app/ and worker/ (tests excluded). */
+function appEncryptAssignedKeys(): string[] {
+  return ["lib", "app", "worker"].flatMap((dir) =>
+    (readdirSync(`${ROOT}${dir}`, { recursive: true }) as string[])
+      .filter((f) => /\.tsx?$/.test(f) && !/(^|\/)__tests__\//.test(f) && !f.includes("node_modules"))
+      .flatMap((f) => encryptAssignedKeys(readFileSync(`${ROOT}${dir}/${f}`, "utf8"))),
+  );
+}
+
 /** `Model.field` for every column the rotation script migrates. */
 const targeted = new Set(
   CIPHERTEXT_TARGETS.flatMap((t) =>
@@ -113,6 +133,18 @@ describe("CIPHERTEXT_TARGETS covers every encrypted schema column", () => {
       const where = JSON.stringify(scanWhere(t));
       for (const c of t.notNull ?? []) expect(where).not.toContain(`"${c}"`);
     }
+  });
+
+  it("every `key: encrypt(...)` in app code names a CIPHERTEXT_TARGETS column", () => {
+    const keys = appEncryptAssignedKeys();
+    expect(keys).toEqual(expect.arrayContaining(["accessToken", "driveAccessToken", "refreshToken"]));
+    const columns = new Set(CIPHERTEXT_TARGETS.flatMap((t) => t.columns));
+    expect([...new Set(keys)].filter((k) => !columns.has(k))).toEqual([]);
+  });
+
+  it("the call-site scanner catches an unmarked new column", () => {
+    const src = "await prisma.foo.update({ data: { apiSecret: encrypt(s), other: 1, token: await encrypt(t) } });";
+    expect(encryptAssignedKeys(src)).toEqual(["apiSecret", "token"]);
   });
 
   it("the scanner catches a new *Encrypted field and a commented one", () => {

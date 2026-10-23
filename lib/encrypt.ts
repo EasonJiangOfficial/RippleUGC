@@ -44,6 +44,29 @@ export function parseKey(name: string): Buffer | null {
   return Buffer.from(hex, "hex");
 }
 
+const warnedMalformed = new Set<string>();
+
+/**
+ * parseKey for an optional key: a malformed value counts as unset, and logs one
+ * warning per process that names the var (never its value). A trailing newline
+ * from a CLI paste is the usual cause; without the warning, every row under that
+ * key just fails with a generic GCM auth error.
+ */
+export function parseOptionalKey(name: string): Buffer | null {
+  try {
+    return parseKey(name);
+  } catch {
+    if (!warnedMalformed.has(name)) {
+      warnedMalformed.add(name);
+      console.warn(
+        `[encrypt] ${name} is set but is not a 64-character hex key, so it is ignored. ` +
+          "Check it for whitespace or a trailing newline.",
+      );
+    }
+    return null;
+  }
+}
+
 function getKey(): Buffer {
   const key = parseKey("ENCRYPTION_KEY");
   if (!key) {
@@ -92,13 +115,8 @@ function decryptGcm(ciphertext: string): string {
     return decryptGcmWith(key, ciphertext);
   } catch (err) {
     // Parsed only on a miss, so a bad PREVIOUS cannot break rows the primary key reads.
-    // A malformed PREVIOUS counts as unset: the caller sees the primary error, as before.
-    let previous: Buffer | null;
-    try {
-      previous = parseKey("ENCRYPTION_KEY_PREVIOUS");
-    } catch {
-      throw err;
-    }
+    // A malformed PREVIOUS counts as unset (with one warning): the caller sees the primary error.
+    const previous = parseOptionalKey("ENCRYPTION_KEY_PREVIOUS");
     if (!previous) throw err;
     try {
       return decryptGcmWith(previous, ciphertext);

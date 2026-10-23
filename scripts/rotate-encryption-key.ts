@@ -33,8 +33,9 @@
  *     rows and is tallied `raced`, not overwritten; the verify pass checks it.
  *   • A value that is neither `gcm:` nor CryptoJS (`U2FsdGVk…`) is tallied
  *     `not-ciphertext`. It is expected, and never fails the run, only in a
- *     target's `plaintextAllowed` columns (ConnectedAccount.accessToken: the
- *     META_DIRECT plaintext tokens). Anywhere else it is tallied
+ *     target's `plaintextAllowed` columns and rows matching `plaintextOnlyWhen`
+ *     (ConnectedAccount.accessToken on provider=META_DIRECT rows: 3 plaintext
+ *     tokens on production). Anywhere else it is tallied
  *     `unexpectedPlaintext` and fails the run (and verify): a stripped prefix,
  *     a truncated value, or a secret written without encrypt().
  *   • The run logs which env var each key came from (names only). Run it after
@@ -297,6 +298,21 @@ export interface CiphertextTarget {
   notNull?: string[];
   /** Columns where a stored plaintext (not ciphertext) is expected and not fatal. */
   plaintextAllowed?: string[];
+  /** Narrows `plaintextAllowed` to rows whose fields equal these values. */
+  plaintextOnlyWhen?: Record<string, string>;
+}
+
+/** True when a plaintext in `col` of `row` is expected (counted, not fatal). */
+export function plaintextOk(target: CiphertextTarget, col: string, row: Record<string, unknown>): boolean {
+  if (!target.plaintextAllowed?.includes(col)) return false;
+  return Object.entries(target.plaintextOnlyWhen ?? {}).every(([k, v]) => row[k] === v);
+}
+
+/** The findMany select: id, every target column, and the `plaintextOnlyWhen` fields. */
+function selectFor(target: CiphertextTarget): Record<string, boolean> {
+  const select: Record<string, boolean> = { id: true };
+  for (const col of [...target.columns, ...Object.keys(target.plaintextOnlyWhen ?? {})]) select[col] = true;
+  return select;
 }
 
 /** Rows worth scanning: any target column non-null. */
@@ -321,6 +337,7 @@ export const CIPHERTEXT_TARGETS: CiphertextTarget[] = [
     ],
     notNull: ["accessToken"],
     plaintextAllowed: ["accessToken"], // META_DIRECT stores 3 plaintext tokens
+    plaintextOnlyWhen: { provider: "META_DIRECT" },
   },
   { model: "campaignMessaging", columns: ["botAccessToken", "slackBotToken"] },
   { model: "driveWatchFolder", columns: ["driveAccessToken", "driveRefreshToken"] },
@@ -421,8 +438,7 @@ export async function migrateTarget(
   const tally = newTally();
   // Same key on both sides: nothing to rotate, so never write (classify only).
   const write = !opts.dryRun && keys.oldKey !== keys.newKey;
-  const select: Record<string, boolean> = { id: true };
-  for (const col of target.columns) select[col] = true;
+  const select = selectFor(target);
   const where = scanWhere(target);
 
   let cursorId: string | null = null;
@@ -469,7 +485,7 @@ export async function migrateTarget(
             tally.legacyNoSecret++;
             break;
           case "not-ciphertext":
-            if (target.plaintextAllowed?.includes(col)) tally.notCiphertext++;
+            if (plaintextOk(target, col, row)) tally.notCiphertext++;
             else tally.unexpectedPlaintext++;
             break;
           case "undecryptable":
@@ -515,8 +531,7 @@ export async function verifyTarget(
   opts: CliOptions,
 ): Promise<{ ok: number; failed: number; notCiphertext: number }> {
   const delegate = (prisma as Record<string, Delegate>)[target.model];
-  const select: Record<string, boolean> = { id: true };
-  for (const col of target.columns) select[col] = true;
+  const select = selectFor(target);
   const where = scanWhere(target);
 
   let ok = 0;
@@ -537,7 +552,7 @@ export async function verifyTarget(
         const value = row[col];
         if (value == null || typeof value !== "string" || value.length === 0) continue;
         if (!value.startsWith(GCM_PREFIX) && !value.startsWith(LEGACY_PREFIX)) {
-          if (target.plaintextAllowed?.includes(col)) notCiphertext++;
+          if (plaintextOk(target, col, row)) notCiphertext++;
           else failed++;
         } else if (tryDecrypt(value, keys.newKey) !== null) ok++;
         else failed++;
@@ -631,6 +646,19 @@ async function main(): Promise<number> {
   return hardErrors > 0 ? 1 : 0;
 }
 
+/**
+ * The FATAL line for an error. A Prisma error's message can echo the query's
+ * arguments, and a CAS write holds both the old and the new ciphertext, so for
+ * those only the class name and error code are printed.
+ */
+export function fatalMessage(err: unknown): string {
+  if (!(err instanceof Error)) return "non-Error value thrown (not printed)";
+  const code = (err as { code?: unknown }).code;
+  const isPrisma = err.name.startsWith("Prisma") || (typeof code === "string" && /^P\d{4}$/.test(code));
+  if (!isPrisma) return err.message;
+  return `${err.name}${typeof code === "string" ? ` ${code}` : ""} (message withheld: it can echo query arguments)`;
+}
+
 // ─── Direct-run guard (mode-agnostic; false under vitest so tests are pure) ───
 const invokedDirectly =
   !!process.argv[1] &&
@@ -640,9 +668,7 @@ if (invokedDirectly) {
   main()
     .then((code) => process.exit(code))
     .catch((err: unknown) => {
-      // Message only — never a value. Callers should not put secrets in messages.
-      const msg = err instanceof Error ? err.message : String(err);
-      process.stderr.write(`[rotate-encryption-key] FATAL: ${msg}\n`);
+      process.stderr.write(`[rotate-encryption-key] FATAL: ${fatalMessage(err)}\n`);
       process.exit(1);
     });
 }

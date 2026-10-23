@@ -9,6 +9,11 @@
 > writes. Rotate `ENCRYPTION_KEY` with no freeze, in this order, on **every**
 > carrier (Vercel and every Railway worker) before the next step:
 >
+> 0. Confirm every carrier runs a build that contains the dual-key change
+>    (`lib/encrypt.ts` reads `ENCRYPTION_KEY_PREVIOUS`). Check the deployed
+>    commit on Vercel and on each Railway worker; workers deploy separately. A
+>    carrier on older code ignores PREVIOUS: after step 2 it would write NEW but
+>    could not read any OLD row until the script finishes.
 > 1. Set `ENCRYPTION_KEY_PREVIOUS=NEW` everywhere and redeploy. Hosts still
 >    encrypt with OLD but can already read NEW.
 > 2. Swap: `ENCRYPTION_KEY=NEW` and `ENCRYPTION_KEY_PREVIOUS=OLD` everywhere,
@@ -16,9 +21,15 @@
 > 3. Run the script with that same env (it falls back to
 >    `ENCRYPTION_KEY`/`ENCRYPTION_KEY_PREVIOUS`): `--dry-run`, then a real run.
 >    The log names the env var each key came from. `raced` and `notCiphertext`
->    (ConnectedAccount.accessToken only: 3 META_DIRECT plaintext tokens) are
->    expected and not errors; `unexpectedPlaintext` anywhere else fails the run.
->    A "keys are backwards" warning on a first run means step 2 is not done.
+>    (ConnectedAccount.accessToken on META_DIRECT rows only) are expected and
+>    not errors; `unexpectedPlaintext` anywhere else fails the run. Check that
+>    `notCiphertext` is 3 (the META_DIRECT plaintext tokens on production); a
+>    higher count needs a look before step 5. `raced` on
+>    DriveWatchFolder is expected noise: an in-flight app refresh then misses
+>    its own compare-and-swap, re-reads, and calls Google once more. No data is
+>    lost. A "keys are backwards" warning on a first run means step 2 is not
+>    done. If a host logs `ENCRYPTION_KEY_PREVIOUS is set but is not a
+>    64-character hex key`, fix that value (often a trailing newline) first.
 > 4. Verify: `--verify-only` must report `verifyFailed=0`.
 > 5. Drop `ENCRYPTION_KEY_PREVIOUS` everywhere and redeploy. In a **leak**
 >    rotation (the Railway incident), do this right after verify passes: while
