@@ -17,7 +17,7 @@ const {
   prismaMock: {
     campaign: { findFirst: vi.fn() },
     driveWatchFolder: {
-      findUnique: vi.fn(),
+      findMany: vi.fn(),
       update: vi.fn(),
     },
   },
@@ -101,7 +101,7 @@ beforeEach(() => {
     brandId: null,
     archivedAt: null,
   });
-  prismaMock.driveWatchFolder.findUnique.mockResolvedValue(folderRow());
+  prismaMock.driveWatchFolder.findMany.mockResolvedValue([folderRow()]);
 });
 
 describe("PATCH refuses an empty 'one caption for all' before any write", () => {
@@ -116,7 +116,7 @@ describe("PATCH refuses an empty 'one caption for all' before any write", () => 
   });
 
   it.each([null, false])("filename mode saves without changing stored consent (%s)", async marker => {
-    prismaMock.driveWatchFolder.findUnique.mockResolvedValue(folderRow({ swelloUseAccountDefaults: marker }));
+    prismaMock.driveWatchFolder.findMany.mockResolvedValue([folderRow({ swelloUseAccountDefaults: marker })]);
     prismaMock.driveWatchFolder.update.mockResolvedValue(
       folderRow({ captionMode: DRIVE_CAPTION_MODE_FILENAME, customCaption: null, swelloUseAccountDefaults: marker }),
     );
@@ -130,7 +130,7 @@ describe("PATCH refuses an empty 'one caption for all' before any write", () => 
     expect(saved.igFacebookCrosspost).toBeNull();
     expect(saved.tiktokSoundUrl).toBeNull();
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: marker, igFacebookCrosspost: null, tiktokSoundUrl: null, swelloTrialReel: null },
+      where: { id: "wf-1", campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: marker, igFacebookCrosspost: null, tiktokSoundUrl: null, swelloTrialReel: null },
       data: {
         captionMode: DRIVE_CAPTION_MODE_FILENAME,
         customCaption: null,

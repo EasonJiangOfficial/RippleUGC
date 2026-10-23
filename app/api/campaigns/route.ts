@@ -114,7 +114,7 @@ export async function GET(req: NextRequest) {
       // else read the name off THIS list — `DriveAutoPostSettings` is
       // self-contained and fetches its own `/api/campaigns/:id/drive-watch`
       // for the folder name — so the field came out with it.
-      driveWatchFolder: {
+      driveWatchFolders: {
         select: { isActive: true },
       },
       _count: {
@@ -192,6 +192,8 @@ export async function GET(req: NextRequest) {
   const serialized = await Promise.all(
     scopedCampaigns.map(async (c) => ({
       ...c,
+      driveWatchFolder: (c.driveWatchFolders ?? []).length ? { isActive: (c.driveWatchFolders ?? []).some(folder => folder.isActive) } : null,
+      driveWatchFolders: undefined,
       boostEnded: boostEndedIds.has(c.id),
       boostedPostingCovered:
         c.fulfilment === "BOOSTED" ? (boostedCoverage?.covered.has(c.id) ?? false) : null,

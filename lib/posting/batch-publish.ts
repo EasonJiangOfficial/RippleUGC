@@ -1,3 +1,4 @@
+import { assertPublishContextCurrent } from "@/lib/posting/publish-context";
 import type { ConnectedAccount, PostTarget } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { refreshAccountToken } from "@/lib/token-refresh";
@@ -136,6 +137,7 @@ export async function publishBatchForPost(
     }
 
     const claimOutcome = await claimTargetForPublishing(
+      post.id,
       post.campaignId,
       target,
       account,
@@ -347,11 +349,13 @@ async function refreshExpiredTokenIfNeeded(
 }
 
 async function claimTargetForPublishing(
+  postId: string,
   campaignId: string | null,
   target: TargetWithAccount,
   account: ConnectedAccount,
 ): Promise<TargetClaim> {
   return prisma.$transaction(async (tx) => {
+    await assertPublishContextCurrent(tx, postId, campaignId);
     const claim = await tx.postTarget.updateMany({
       where: { id: target.id, status: { in: ["SCHEDULED", "FAILED"] } },
       data: { status: "PUBLISHING" },

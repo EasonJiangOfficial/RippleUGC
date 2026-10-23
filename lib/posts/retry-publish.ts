@@ -1,3 +1,4 @@
+import { assertPublishContextCurrent, MAX_PUBLISH_CONTEXT_RESTARTS, PublishContextChangedError } from "@/lib/posting/publish-context";
 import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
 
@@ -125,7 +126,7 @@ export type RetryPublishResult =
 export async function retryPublishTarget(params: {
   postId: string;
   targetId: string;
-}): Promise<RetryPublishResult> {
+}, contextRestarts = 0): Promise<RetryPublishResult> {
   const { postId, targetId } = params;
 
   // POSTING MAINTENANCE MODE: refuse before ANY read or write. The target
@@ -467,7 +468,9 @@ export async function retryPublishTarget(params: {
     | { kind: "claim-lost" }
     | { kind: "campaign-gone"; reason: string };
 
-  const outcome: ClaimOutcome = await prisma.$transaction(async (tx) => {
+  let outcome: ClaimOutcome;
+  try {
+  outcome = await prisma.$transaction(async (tx) => {
     // (1) Acquire the PARENT row lock FIRST — a lock-only SELECT ... FOR UPDATE,
     // NOT a write. Using a lock-only read (rather than moving the updatedAt touch
     // up here) means a claim-lost outcome — where the target was snatched by a
@@ -475,7 +478,7 @@ export async function retryPublishTarget(params: {
     // parent updatedAt bump. The updatedAt touch still happens below, once the
     // claim is won, exactly as before. Matches the retarget tx's FOR UPDATE
     // primitive so the two establish the same parent→target lock order.
-    await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
+    await assertPublishContextCurrent(tx, postId, post.campaignId);
 
     // (2) Claim the target FAILED → PUBLISHING (child row lock, now taken AFTER
     // the parent). Predicate unchanged: a lost race → count 0 → claim-lost.
@@ -522,6 +525,12 @@ export async function retryPublishTarget(params: {
 
     return { kind: "ok" };
   });
+
+  } catch (error) {
+    if (!(error instanceof PublishContextChangedError)) throw error;
+    if (contextRestarts < MAX_PUBLISH_CONTEXT_RESTARTS) return retryPublishTarget(params, contextRestarts + 1);
+    return { ok: false, status: 409, error: "This post changed UGC deals while retrying. Please try again." };
+  }
 
   if (outcome.kind === "claim-lost") {
     return {

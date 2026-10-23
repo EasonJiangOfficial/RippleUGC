@@ -44,11 +44,12 @@
  */
 import { DriveAutoPostSettings } from "@/components/posts/DriveAutoPostSettings";
 
-export type DriveDealPickerWorld = "missing" | "set";
+export type DriveDealPickerWorld = "missing" | "set" | "multiple";
 
 export const DRIVE_DEAL_PICKER_WORLDS: readonly DriveDealPickerWorld[] = [
   "missing",
   "set",
+  "multiple",
 ];
 
 const CAMPAIGN_ID = "camp-sleep";
@@ -63,6 +64,7 @@ const LOGO =
   );
 
 const ACCOUNTS = [
+  { id: "acct-yt", platform: "YOUTUBE", username: "sleepgummies", tokenExpiresAt: null, provider: "POST_FOR_ME" },
   {
     id: "acct-ig",
     platform: "INSTAGRAM",
@@ -91,7 +93,7 @@ function campaigns(world: DriveDealPickerWorld) {
       defaultHashtags: world === "set" ? "#sleep #gummies #ugc" : null,
       brandId: null,
       brand: null,
-      connectedAccounts: ACCOUNTS,
+      connectedAccounts: world === "multiple" ? [...ACCOUNTS, ...ACCOUNTS.map(account => ({ ...account, id: account.id + "-second", username: "second_handle" }))] : ACCOUNTS,
     },
     {
       id: "camp-coldbrew",
@@ -103,7 +105,7 @@ function campaigns(world: DriveDealPickerWorld) {
       defaultHashtags: "#coldbrew #coffee",
       brandId: null,
       brand: null,
-      connectedAccounts: ACCOUNTS,
+      connectedAccounts: world === "multiple" ? [...ACCOUNTS, ...ACCOUNTS.map(account => ({ ...account, id: account.id + "-second", username: "second_handle" }))] : ACCOUNTS,
     },
     {
       id: "camp-trail",
@@ -115,7 +117,7 @@ function campaigns(world: DriveDealPickerWorld) {
       defaultHashtags: null,
       brandId: null,
       brand: null,
-      connectedAccounts: ACCOUNTS,
+      connectedAccounts: world === "multiple" ? [...ACCOUNTS, ...ACCOUNTS.map(account => ({ ...account, id: account.id + "-second", username: "second_handle" }))] : ACCOUNTS,
     },
   ];
 }
@@ -140,7 +142,7 @@ const WATCH_FOLDER = {
   premiumRail: null,
   postWindowStartHour: null,
   postWindowEndHour: null,
-  postToAccountIds: ["acct-ig", "acct-tt"],
+  postToAccountIds: ["acct-ig", "acct-tt", "acct-yt"],
   driveConnected: true,
   tiktokPrivacyLevel: "PUBLIC_TO_EVERYONE",
   tiktokAllowComment: true,
@@ -148,9 +150,9 @@ const WATCH_FOLDER = {
   tiktokAllowStitch: false,
   tiktokIsBrandOrganic: false,
   tiktokIsBrandedContent: false,
-  youtubePrivacy: null,
+  youtubePrivacy: "public",
   youtubeCategoryId: null,
-  youtubeMadeForKids: null,
+  youtubeMadeForKids: false,
   igTrialReelType: null,
   captionMode: "filename",
   customCaption: null,
@@ -166,6 +168,7 @@ function installStubFetch(world: DriveDealPickerWorld) {
     const url = String(
       typeof input === "string" ? input : ((input as Request).url ?? input),
     );
+    if (url.includes("tiktok-creator-info")) return json({ creatorNickname: "Channel", creatorUsername: "channel", creatorAvatarUrl: null, privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"], commentDisabled: false, duetDisabled: false, stitchDisabled: false, maxVideoPostDurationSec: 600 });
     if (url.startsWith("/api/user/plan")) {
       return json({
         isPro: true,
@@ -179,6 +182,11 @@ function installStubFetch(world: DriveDealPickerWorld) {
       return json({ eligible: true, allowed: true });
     }
     if (url.startsWith("/api/drive/folders")) return json({ folders: [] });
+    if (url.includes("/drive-watch") && url.includes("list=1")) return json(world === "multiple" ? [
+      { id: WATCH_FOLDER.id, folderName: "First channel · Ready", isActive: true },
+      { id: "wf-second", folderName: "Second channel · Ready", isActive: true },
+    ] : world === "set" ? [{ id: WATCH_FOLDER.id, folderName: WATCH_FOLDER.folderName, isActive: true }] : []);
+    if (url.includes("/drive-watch") && world === "multiple") return json(url.includes("wf-second") ? { ...WATCH_FOLDER, id: "wf-second", folderName: "Second channel · Ready", postToAccountIds: ACCOUNTS.map(account => account.id + "-second") } : { ...WATCH_FOLDER, folderName: "First channel · Ready" });
     if (url.includes("/drive-watch")) {
       return world === "set"
         ? json(WATCH_FOLDER)

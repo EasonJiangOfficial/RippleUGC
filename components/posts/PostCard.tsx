@@ -141,11 +141,6 @@ export function PostCard({
   publishHandoff = null,
 }: PostCardProps) {
   const router = useRouter();
-  const igTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "instagram");
-  const ttTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "tiktok");
-  const ytTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "youtube");
-  const fbTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "facebook");
-  const scTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "snapchat");
   const totalViews = targets.reduce((s, t) => s + (t.viewCount ?? 0), 0);
   const targetlessStatusArgs = {
     status,
@@ -179,54 +174,21 @@ export function PostCard({
     iconClass: string;
     label: string;
     href: string | null;
-  }> = [
-    igTarget && {
-      key: "instagram",
-      Icon: InstagramIcon,
-      iconClass: "text-[var(--link)]",
-      label: formatHandle(igTarget.connectedAccount.username),
-      href: null,
-    },
-    ttTarget && {
-      key: "tiktok",
-      Icon: TikTokIcon,
-      iconClass: "text-themed-muted",
-      label: formatHandle(ttTarget.connectedAccount.username),
-      href: null,
-    },
-    ytTarget && {
-      key: "youtube",
-      Icon: Youtube,
-      iconClass: "text-[var(--color-danger)]",
-      label: formatHandle(ytTarget.connectedAccount.username),
-      // Same rule as before: only a PUBLISHED YouTube target with a real
-      // platform post id gets a link out.
-      href:
-        status === "PUBLISHED" && ytTarget.platformPostId
-          ? `https://youtu.be/${ytTarget.platformPostId}`
-          : null,
-    },
-    fbTarget && {
-      key: "facebook",
-      Icon: Facebook,
-      iconClass: "text-[var(--chart-facebook)]",
-      label: formatHandle(fbTarget.connectedAccount.username),
-      href: null,
-    },
-    scTarget && {
-      key: "snapchat",
-      Icon: SnapchatIcon,
-      iconClass: "text-themed",
-      label: formatHandle(scTarget.connectedAccount.username),
-      href: null,
-    },
-  ].filter(Boolean) as ReadonlyArray<{
-    key: string;
-    Icon: React.ComponentType<{ className?: string }>;
-    iconClass: string;
-    label: string;
-    href: string | null;
-  }>;
+  }> = targets.flatMap(target => {
+    const platform = target.connectedAccount.platform.toLowerCase();
+    const presentations: Record<string, { Icon: React.ComponentType<{ className?: string }>; iconClass: string }> = {
+      instagram: { Icon: InstagramIcon, iconClass: "text-[var(--link)]" },
+      tiktok: { Icon: TikTokIcon, iconClass: "text-themed-muted" },
+      youtube: { Icon: Youtube, iconClass: "text-[var(--color-danger)]" },
+      facebook: { Icon: Facebook, iconClass: "text-[var(--chart-facebook)]" },
+      snapchat: { Icon: SnapchatIcon, iconClass: "text-themed" },
+    };
+    const presentation = presentations[platform];
+    return presentation ? [{ key: target.id, ...presentation,
+      label: formatHandle(target.connectedAccount.username),
+      href: platform === "youtube" && status === "PUBLISHED" && target.platformPostId ? `https://youtu.be/${target.platformPostId}` : null,
+    }] : [];
+  });
 
   return (
     <div

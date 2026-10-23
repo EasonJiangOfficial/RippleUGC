@@ -24,6 +24,7 @@ import { useToast } from "@/lib/toast-context";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 interface DriveWatchConfig {
+  id: string;
   campaignId: string;
   campaignName: string;
   folderId: string;
@@ -123,7 +124,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
       const json = (await res.json()) as { configs: DriveWatchConfig[] };
       setConfigs(json.configs);
       setDrafts(
-        Object.fromEntries(json.configs.map((c) => [c.campaignId, toDraft(c)])),
+        Object.fromEntries(json.configs.map((c) => [c.id, toDraft(c)])),
       );
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : t("common.error.generic"));
@@ -148,25 +149,25 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
     const map: Record<string, boolean> = {};
     if (!configs) return map;
     for (const c of configs) {
-      const patch = buildPatch(c.campaignId, c, drafts[c.campaignId] ?? toDraft(c));
-      map[c.campaignId] = Object.keys(patch).length > 1; // more than campaignId
+      const patch = buildPatch(c.campaignId, c, drafts[c.id] ?? toDraft(c));
+      map[c.id] = Object.keys(patch).length > 1; // more than campaignId
     }
     return map;
   }, [configs, drafts]);
 
   const save = useCallback(
     async (config: DriveWatchConfig) => {
-      const draft = drafts[config.campaignId];
+      const draft = drafts[config.id];
       if (!draft) return;
       const patch = buildPatch(config.campaignId, config, draft);
       if (Object.keys(patch).length <= 1) return; // nothing changed
 
-      setSavingId(config.campaignId);
+      setSavingId(config.id);
       try {
         const res = await fetch(`/api/editor/creators/${creatorId}/drive-watch`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(patch),
+          body: JSON.stringify({ ...patch, watchFolderId: config.id }),
         });
         const body = await res.json().catch(() => null);
         if (!res.ok) {
@@ -176,12 +177,12 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
         const updated = body as DriveWatchConfig & { driveValidationWarning?: string };
         setConfigs((prev) =>
           (prev ?? []).map((c) =>
-            c.campaignId === config.campaignId ? { ...c, ...updated } : c,
+            c.id === config.id ? { ...c, ...updated } : c,
           ),
         );
         setDrafts((prev) => ({
           ...prev,
-          [config.campaignId]: toDraft({ ...config, ...updated }),
+          [config.id]: toDraft({ ...config, ...updated }),
         }));
         if (updated.driveValidationWarning) {
           toast.warning(updated.driveValidationWarning);
@@ -231,10 +232,10 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
       ) : (
         <div className="space-y-6">
           {configs.map((c) => {
-            const draft = drafts[c.campaignId] ?? toDraft(c);
+            const draft = drafts[c.id] ?? toDraft(c);
             return (
               <div
-                key={c.campaignId}
+                key={c.id}
                 className="border border-[var(--hairline)] p-4"
               >
                 <div className="mb-4 flex items-center justify-between gap-2">
@@ -284,32 +285,32 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
                   <Input
                     label={t("drive.field.mainId")}
                     value={draft.folderId}
-                    onChange={(e) => setField(c.campaignId, "folderId", e.target.value)}
+                    onChange={(e) => setField(c.id, "folderId", e.target.value)}
                   />
                   <Input
                     label={t("drive.field.mainName")}
                     value={draft.folderName}
-                    onChange={(e) => setField(c.campaignId, "folderName", e.target.value)}
+                    onChange={(e) => setField(c.id, "folderName", e.target.value)}
                   />
                   <Input
                     label={t("drive.field.readyId")}
                     value={draft.readyFolderId}
-                    onChange={(e) => setField(c.campaignId, "readyFolderId", e.target.value)}
+                    onChange={(e) => setField(c.id, "readyFolderId", e.target.value)}
                   />
                   <Input
                     label={t("drive.field.readyName")}
                     value={draft.readyFolderName}
-                    onChange={(e) => setField(c.campaignId, "readyFolderName", e.target.value)}
+                    onChange={(e) => setField(c.id, "readyFolderName", e.target.value)}
                   />
                   <Input
                     label={t("drive.field.rawId")}
                     value={draft.rawFolderId}
-                    onChange={(e) => setField(c.campaignId, "rawFolderId", e.target.value)}
+                    onChange={(e) => setField(c.id, "rawFolderId", e.target.value)}
                   />
                   <Input
                     label={t("drive.field.rawName")}
                     value={draft.rawFolderName}
-                    onChange={(e) => setField(c.campaignId, "rawFolderName", e.target.value)}
+                    onChange={(e) => setField(c.id, "rawFolderName", e.target.value)}
                   />
                 </div>
 
@@ -317,8 +318,8 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
                   <Button
                     size="sm"
                     onClick={() => void save(c)}
-                    isLoading={savingId === c.campaignId}
-                    disabled={!dirtyById[c.campaignId]}
+                    isLoading={savingId === c.id}
+                    disabled={!dirtyById[c.id]}
                   >
                     {t("drive.save")}
                   </Button>

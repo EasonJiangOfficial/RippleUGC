@@ -12,7 +12,7 @@ import {
  * not a function and the page renders the error boundary. Only the component
  * export is meant to cross that boundary.
  */
-const WORLDS: readonly DriveDealPickerWorld[] = ["missing", "set"];
+const WORLDS: readonly DriveDealPickerWorld[] = ["missing", "set", "multiple"];
 
 /**
  * Visual-verification harness — the Drive panel's UGC Deal picker, its default

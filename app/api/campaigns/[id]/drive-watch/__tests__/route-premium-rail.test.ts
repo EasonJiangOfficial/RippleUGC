@@ -41,11 +41,11 @@ const { requireProUserMock, prismaMock, verifyDriveFoldersMock } = vi.hoisted(
     prismaMock: {
       $queryRaw: vi.fn(async () => []),
       $transaction: vi.fn(),
-      swelloAccountMapping: { findUnique: vi.fn(), count: vi.fn() },
-      campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
+      swelloAccountMapping: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn() },
+      campaign: { findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn() },
       connectedAccount: { findMany: vi.fn() },
       driveWatchFolder: {
-        findUnique: vi.fn(),
+        findMany: vi.fn(), findUnique: vi.fn(),
         create: vi.fn(),
         update: vi.fn(),
         delete: vi.fn(),
@@ -136,6 +136,10 @@ function row(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  prismaMock.driveWatchFolder.findMany.mockImplementation(async (args) => {
+    const folder = await prismaMock.driveWatchFolder.findUnique(args);
+    return folder ? [folder] : [];
+  });
   vi.spyOn(console, "warn").mockImplementation(() => {});
   requireProUserMock.mockResolvedValue({ userId: USER_ID, error: null });
   prismaMock.campaign.findFirst.mockResolvedValue({

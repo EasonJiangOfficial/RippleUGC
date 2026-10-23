@@ -95,6 +95,7 @@ const store = vi.hoisted(() => ({
   // returns 409 for a target that is non-FAILED at read time, so it never
   // reaches the tx).
   forceClaimLost: false,
+  onParentLock: null as (() => void) | null,
 }));
 
 vi.mock("@/lib/prisma", () => {
@@ -113,7 +114,8 @@ vi.mock("@/lib/prisma", () => {
           ? "scheduledPost.forUpdate"
           : "queryRaw:other",
       );
-      return [];
+      store.onParentLock?.();
+      return store.post ? [{ id: store.post.id, campaignId: store.post.campaignId }] : [];
     },
     scheduledPost: {
       findFirst: async () => store.post,
@@ -276,6 +278,7 @@ beforeEach(() => {
   store.connectedAccountUpdateManyCalls = [];
   store.txCalls = [];
   store.forceClaimLost = false;
+  store.onParentLock = null;
   mockScheduleTransientRetry.mockResolvedValue({
     scheduled: true,
     nextAt: new Date(Date.now() + 10 * 60 * 1000),
@@ -1254,5 +1257,42 @@ describe("retryPublishTarget — the chosen cover survives the replay", () => {
       cover?: unknown;
     };
     expect(opts.cover).toBeUndefined();
+  });
+});
+
+
+describe("campaign moves invalidate a retry snapshot before any target claim", () => {
+  it("restarts all preflight after an atomic same-policy move and publishes once", async () => {
+    mockPublishForAccount.mockResolvedValue({ platformPostId: "fresh-retry" });
+    store.post = { ...store.post, campaignId: "old-deal" };
+    let moves = 0;
+    store.onParentLock = () => {
+      if (moves++ === 0) store.post = { ...store.post, campaignId: "new-deal" };
+    };
+    const result = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(result.ok).toBe(true);
+    expect(store.txCalls.filter(call => call === "scheduledPost.forUpdate")).toHaveLength(2);
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+    expect(store.target.status).toBe("PUBLISHED");
+  });
+  it("reruns policy gates after a move and preserves the failed target on refusal", async () => {
+    store.post = { ...store.post, campaignId: "old-deal" };
+    store.onParentLock = () => { store.post = { ...store.post, campaignId: "new-deal", premiumRail: true }; };
+    const result = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(result.ok).toBe(false);
+    expect(store.target.status).toBe("FAILED");
+    expect(store.txCalls).not.toContain("postTarget.updateMany");
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+  });
+  it("bounds repeated moves without a claim or provider call", async () => {
+    let moves = 0;
+    store.post = { ...store.post, campaignId: "deal-0" };
+    store.onParentLock = () => { store.post = { ...store.post, campaignId: `deal-${++moves}` }; };
+    const result = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(result).toMatchObject({ ok: false, status: 409 });
+    expect(moves).toBe(3);
+    expect(store.target.status).toBe("FAILED");
+    expect(store.txCalls).not.toContain("postTarget.updateMany");
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
   });
 });

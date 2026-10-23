@@ -40,8 +40,7 @@ const {
     prismaMock: {
       campaign: { findFirst: vi.fn() },
       driveWatchFolder: {
-        findMany: vi.fn(),
-        findUnique: vi.fn(),
+        findMany: vi.fn(), findUnique: vi.fn(),
         update: vi.fn(),
       },
     },
@@ -99,6 +98,7 @@ const EXISTING_ROW = {
 
 // Narrow shape the route selects on update (never includes tokens).
 const UPDATED_ROW = {
+  id: "wf-1",
   campaignId: "camp1",
   folderId: "main1",
   folderName: "Renamed",
@@ -177,6 +177,11 @@ describe("editor destination changes preserve creator sound consent", () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  prismaMock.driveWatchFolder.findMany.mockImplementation(async args => {
+    if (args.select) return [UPDATED_ROW];
+    const folder = await prismaMock.driveWatchFolder.findUnique(args);
+    return folder ? [folder] : [];
+  });
   // Default: caller is neither editor nor admin (authenticated but unpermitted).
   requireEditorMock.mockResolvedValue(editorErr(403, "Editor access required"));
   requireAdminMock.mockResolvedValue(adminErr(403, "Forbidden"));
@@ -198,20 +203,10 @@ beforeEach(() => {
   );
   prismaMock.driveWatchFolder.findUnique.mockResolvedValue({ ...EXISTING_ROW });
   prismaMock.driveWatchFolder.update.mockResolvedValue({ ...UPDATED_ROW });
-  prismaMock.driveWatchFolder.findMany.mockResolvedValue([
-    {
-      campaignId: "camp1",
-      folderId: "main1",
-      folderName: "Main",
-      rawFolderId: "raw1",
-      rawFolderName: "Raw",
-      readyFolderId: "ready1",
-      readyFolderName: "Ready",
-      isActive: true,
-      driveTokenExpiry: new Date("2026-08-01T00:00:00.000Z"),
-      campaign: { id: "camp1", name: "Camp One" },
-    },
-  ]);
+  prismaMock.driveWatchFolder.findMany.mockImplementation(async args => {
+    const folder = await prismaMock.driveWatchFolder.findUnique(args);
+    return folder ? [{ ...folder, campaign: { id: "camp1", name: "Camp One" } }] : [];
+  });
 });
 
 // ─── PATCH: authz matrix ──────────────────────────────────────────────────────

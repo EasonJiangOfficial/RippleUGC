@@ -30,7 +30,7 @@ const { requireProUserMock, prismaMock, verifyDriveFoldersMock } = vi.hoisted(()
     campaign: { findFirst: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
     driveWatchFolder: {
-      findUnique: vi.fn(),
+      findMany: vi.fn(), findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
@@ -107,6 +107,10 @@ let warnSpy: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  prismaMock.driveWatchFolder.findMany.mockImplementation(async (args) => {
+    const folder = await prismaMock.driveWatchFolder.findUnique(args);
+    return folder ? [folder] : [];
+  });
   warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
   requireProUserMock.mockResolvedValue({ userId: USER_ID, error: null });
   prismaMock.campaign.findFirst.mockResolvedValue({

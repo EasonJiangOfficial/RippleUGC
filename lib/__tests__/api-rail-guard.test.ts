@@ -375,8 +375,9 @@ describe("every campaign platform-slot query is rail-aware", () => {
     ["app/api/accounts/[id]/route.ts", "sameRailAsWhere("],
     // the join wizard's inline connect
     ["lib/campaign/attach-wizard-accounts.ts", "API_RAIL"],
-    // the PFM reconcile / OAuth callback path — the main writer of set two
+    // the PFM reconcile / OAuth callback path — Facebook retains its slot guard
     ["lib/providers/pfm-reconcile.ts", "sameRailWhere(true)"],
+
     // the admin's own attach, which claims the PARTNER slot
     ["lib/connected-account/admin-connect.ts", "sameRailWhere("],
   ])("%s narrows its slot query by rail", (file, marker) => {

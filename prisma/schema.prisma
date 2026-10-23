@@ -1824,7 +1824,7 @@ model Campaign {
   scheduledPosts        ScheduledPost[]
   payments              Payment[]
   campaignRefreshLinks  CampaignRefreshLink[]
-  driveWatchFolder      DriveWatchFolder?
+  driveWatchFolders     DriveWatchFolder[]
   payCycles             PayCycle[]
   documents             CampaignDocument[]
   brandInvites          BrandInvite[]
@@ -2284,6 +2284,8 @@ enum PublishHandoff {
 }
 
 model ScheduledPost {
+  /// Import/queue provenance. Stable across deal consolidation; null for manual posts.
+  driveWatchFolderId String?
   plannerValues PlannerRowValues?
   swelloOperations SwelloOperation[]
   id              String     @id @default(cuid())
@@ -4796,7 +4798,7 @@ model DriveWatchFolder {
   igFacebookCrosspost Boolean?
   id         String @id @default(cuid())
   userId     String
-  campaignId String @unique // one watch folder per campaign
+  campaignId String // independent watch folders per campaign
   folderId   String // Google Drive folder ID
   folderName String // Display name
 
@@ -4916,6 +4918,8 @@ model DriveWatchFolder {
   campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([campaignId])
+  @@unique([campaignId, folderId])
 }
 
 // ─── User Feedback (help widget submissions) ────────────────────────────────

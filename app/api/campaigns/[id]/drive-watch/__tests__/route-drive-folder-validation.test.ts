@@ -38,7 +38,7 @@ const {
       campaign: { findFirst: vi.fn() },
       connectedAccount: { findMany: vi.fn() },
       driveWatchFolder: {
-        findUnique: vi.fn(),
+        findMany: vi.fn(), findUnique: vi.fn(),
         create: vi.fn(),
         update: vi.fn(),
         delete: vi.fn(),
@@ -148,6 +148,10 @@ function folderMeta(overrides: Partial<Record<string, unknown>> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  prismaMock.driveWatchFolder.findMany.mockImplementation(async (args) => {
+    const folder = await prismaMock.driveWatchFolder.findUnique(args);
+    return folder ? [folder] : [];
+  });
   requireProUserMock.mockResolvedValue({ userId: USER_ID, error: null });
   requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
   resolveActingUserIdMock.mockResolvedValue({
@@ -247,7 +251,7 @@ describe("valid Drive FOLDER id saves (verification passes, no warning)", () => 
       "READY_id-02",
     );
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, swelloTrialReel: null, tiktokSoundUrl: null },
+      where: { id: "wf-1", campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, swelloTrialReel: null, tiktokSoundUrl: null },
       data: { readyFolderId: "READY_id-02" },
     });
     const body = await res.json();
@@ -269,7 +273,7 @@ describe("valid Drive FOLDER id saves (verification passes, no warning)", () => 
     expect(getValidDriveAccessTokenMock).not.toHaveBeenCalled();
     expect(getDriveFileMetadataMock).not.toHaveBeenCalled();
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, swelloTrialReel: null, tiktokSoundUrl: null },
+      where: { id: "wf-1", campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, swelloTrialReel: null, tiktokSoundUrl: null },
       data: { readyFolderId: null },
     });
   });
@@ -645,7 +649,7 @@ describe("#SEC-5 credential swap between validate and write → 409", () => {
     expect(body.error).toMatch(/Drive account changed/i);
     // The write was attempted with the credential guard on the where clause.
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, swelloTrialReel: null, tiktokSoundUrl: null, driveRefreshToken: "enc-refresh-A" },
+      where: { id: "wf-1", campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, swelloTrialReel: null, tiktokSoundUrl: null, driveRefreshToken: "enc-refresh-A" },
       data: expect.objectContaining({ readyFolderId: "READY_id-02" }),
     });
   });
@@ -669,7 +673,7 @@ describe("#SEC-5 credential swap between validate and write → 409", () => {
 
     expect(res.status).toBe(200);
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, swelloTrialReel: null, tiktokSoundUrl: null, driveRefreshToken: "enc-refresh-A" },
+      where: { id: "wf-1", campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, swelloTrialReel: null, tiktokSoundUrl: null, driveRefreshToken: "enc-refresh-A" },
       data: expect.objectContaining({ readyFolderId: "READY_id-02" }),
     });
   });
@@ -712,7 +716,7 @@ describe("#SEC-5 credential swap between validate and write → 409", () => {
     expect(res.status).toBe(200);
     // Plain where — the driveRefreshToken guard is absent on an unverified save.
     expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith({
-      where: { campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, swelloTrialReel: null, tiktokSoundUrl: null },
+      where: { id: "wf-1", campaignId: CAMPAIGN_ID, swelloUseAccountDefaults: null, igFacebookCrosspost: null, swelloTrialReel: null, tiktokSoundUrl: null },
       data: { readyFolderId: "READY_id-02" },
     });
   });
