@@ -1267,7 +1267,7 @@ const SURFACES: Surface[] = [
   },
   // ═══ Deal page: ONE deal settings card under the accounts (2026-10-21) ═══
   // Revenue Tracking + Default Hashtags & @mentions + Posting Target, framed
-  // by stand-ins for the platform grid above and the Post Activity card below
+  // by stand-ins for the platform grid above and the deal performance card below
   // (nothing follows the activity chart any more). The editors are opened by
   // clicking the real Edit controls, not by a fixture flag.
   {
@@ -1311,6 +1311,60 @@ const SURFACES: Surface[] = [
     path: "/review/harness/deal-revenue-gap?page=1&brand=1&earnings=some&hashtags=empty",
     settleMs: 600,
   },
+  // ═══ Deal page: ONE "UGC Deal performance" card (2026-10-22) ═══
+  // The engagement card and Post Activity merged: the tiles pick the metric,
+  // one range + platform control drives all of them. Real controls clicked.
+  { slug: "deal-performance", path: "/review/harness/deal-performance", settleMs: 400 },
+  {
+    slug: "deal-performance-views",
+    path: "/review/harness/deal-performance",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "deal-performance-tiktok",
+    path: "/review/harness/deal-performance",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByRole("group", { name: "Performance platform" }).getByRole("button", { name: "TikTok" }).click();
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "deal-performance-tiktok-unlinked",
+    path: "/review/harness/deal-performance?case=tiktok-unlinked",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByRole("group", { name: "Performance platform" }).getByRole("button", { name: "TikTok" }).click();
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  { slug: "deal-performance-no-accounts", path: "/review/harness/deal-performance?case=no-accounts", settleMs: 400 },
+  {
+    slug: "deal-performance-no-accounts-views",
+    path: "/review/harness/deal-performance?case=no-accounts",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "deal-performance-error",
+    path: "/review/harness/deal-performance?case=error",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  { slug: "deal-performance-loading", path: "/review/harness/deal-performance?case=loading", settleMs: 400 },
+  { slug: "deal-performance-posts-error", path: "/review/harness/deal-performance?case=posts-error", settleMs: 400 },
   { slug: "popular-creator-panel", path: "/review/harness/popular-creator-panel" },
   { slug: "popular-creator-card", path: "/review/harness/popular-creator-card" },
   { slug: "pay-flat-rate", path: "/review/harness/pay-flat-rate" },
