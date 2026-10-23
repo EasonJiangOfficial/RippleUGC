@@ -23,6 +23,7 @@ import { V1_MIGRATION_NOTICE_SELECT } from "@/lib/plan/v1-migration-notice";
 import { discordCommunityInviteUrl } from "@/lib/discord/community-config";
 import { creatorDiscordSupportChannelUrl } from "@/lib/creator/onboarding-roadmap";
 import { z } from "zod";
+import { isValidTimeZone } from "@/lib/targets/daily-target";
 
 /**
  * Normalize a nullable string field to a persisted value: an empty/blank string
@@ -54,6 +55,11 @@ const updateSchema = z
     emailOnPostReminder: z.boolean().optional(),
     emailOnCreatorAlerts: z.boolean().optional(),
     emailOnPerformance: z.boolean().optional(),
+    emailOnDailyTarget: z.boolean().optional(),
+    // The browser's IANA zone (Intl...resolvedOptions().timeZone), sent on app
+    // load when the stored one is missing or different. The daily target
+    // reminders send at THIS zone's 08:00 / 14:00 / 19:00.
+    timezone: z.string().refine(isValidTimeZone, "Invalid time zone").optional(),
     autoLoadTrendingFormats: z.boolean().optional(),
     // Dashboard-blocks self-hide (2026-07-17) — mirrors the org-level
     // showMemberDashboardRoadmap/Todos toggles but scoped to just this
@@ -130,6 +136,8 @@ const updateSchema = z
       v.emailOnPostReminder !== undefined ||
       v.emailOnCreatorAlerts !== undefined ||
       v.emailOnPerformance !== undefined ||
+      v.emailOnDailyTarget !== undefined ||
+      v.timezone !== undefined ||
       v.autoLoadTrendingFormats !== undefined ||
       v.hideDashboardRoadmap !== undefined ||
       v.hideDashboardTodos !== undefined ||
@@ -181,6 +189,8 @@ export async function PATCH(req: NextRequest) {
     emailOnPostReminder?: boolean;
     emailOnCreatorAlerts?: boolean;
     emailOnPerformance?: boolean;
+    emailOnDailyTarget?: boolean;
+    timezone?: string;
     autoLoadTrendingFormats?: boolean;
     hideDashboardRoadmap?: boolean;
     hideDashboardTodos?: boolean;
@@ -214,6 +224,12 @@ export async function PATCH(req: NextRequest) {
     data.emailOnCreatorAlerts = parsed.data.emailOnCreatorAlerts;
   if (parsed.data.emailOnPerformance !== undefined)
     data.emailOnPerformance = parsed.data.emailOnPerformance;
+  if (parsed.data.emailOnDailyTarget !== undefined)
+    data.emailOnDailyTarget = parsed.data.emailOnDailyTarget;
+  // Under admin "Log in as" this would store the ADMIN's browser zone on the
+  // creator, moving their reminders to the admin's clock. Skip it there.
+  if (parsed.data.timezone !== undefined && !actingAsTarget)
+    data.timezone = parsed.data.timezone;
   if (parsed.data.autoLoadTrendingFormats !== undefined)
     data.autoLoadTrendingFormats = parsed.data.autoLoadTrendingFormats;
   if (parsed.data.hideDashboardRoadmap !== undefined)
@@ -286,6 +302,8 @@ export async function PATCH(req: NextRequest) {
       emailOnPostReminder: true,
       emailOnCreatorAlerts: true,
       emailOnPerformance: true,
+      emailOnDailyTarget: true,
+      timezone: true,
       autoLoadTrendingFormats: true,
       hideDashboardRoadmap: true,
       hideDashboardTodos: true,
@@ -365,6 +383,8 @@ export async function GET() {
       emailOnPostReminder: true,
       emailOnCreatorAlerts: true,
       emailOnPerformance: true,
+      emailOnDailyTarget: true,
+      timezone: true,
       autoLoadTrendingFormats: true,
       hideDashboardRoadmap: true,
       hideDashboardTodos: true,
