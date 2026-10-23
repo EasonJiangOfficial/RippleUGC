@@ -29,9 +29,14 @@ describe("notifyHeldCreditsOnUnmeteredPlan", () => {
         userId: "u1",
         type: "CREDITS_HELD",
         dedupeKey: "credits-held-unmetered:u1:LITE:sub_1",
+        // SPEC CHANGED 2026-10-23: held credits are purchased credits that
+        // work again on Pro or Max, so the link is Billing, not /credits.
+        linkUrl: "/billing",
       }),
     );
-    expect(notify.createNotification.mock.calls[0][0].body).toContain("12 credits");
+    expect(notify.createNotification.mock.calls[0][0].body).toBe(
+      "12 credits stay on your account. They work again on Pro or Max.",
+    );
   });
 
   it("stays quiet when there is nothing to hold", async () => {

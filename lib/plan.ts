@@ -1404,21 +1404,10 @@ export async function getPlanStatus(userId: string) {
   const isPro = plan === "PRO" || plan === "MAX" || isAdmin;
   const isMax = plan === "MAX" || isAdmin;
   const trialUser = isTrialing;
-  // The trial's credit balance — see `creditsRemaining` on the payload below.
-  // Trial accounts only; `null` for everybody else. Dynamic import so the
-  // credit module is not pulled into every plan read.
-  //
-  // ⚠️ FAIL-QUIET, LIKE EVERY OTHER CREDIT READOUT. `SidebarCredits` documents
-  // the rule: a balance that will not load renders NOTHING, never a 0 — the
-  // fail-zero lie tells a funded creator they cannot post. Here the stake is
-  // higher, because this payload also carries `needsDecision`, `plan` and the
-  // whole nav's entitlements: a credit hiccup must never take the plan read
-  // down with it. `null` means "not shown", which the rail already handles.
-  const trialCreditsRemaining = trialUser
-    ? await import("@/lib/credits/account")
-        .then(async (m) => (await m.getCreditBalance(userId)).balanceCredits)
-        .catch(() => null)
-    : null;
+  // ⛔ ALWAYS NULL (owner, 2026-10-23: *"Don't offer any credits."*). A trial
+  // holds no credit balance any more, so the rail has no number to show.
+  // Kept on the payload so its shape does not move.
+  const trialCreditsRemaining: number | null = null;
   // ⛳ THE WIND-DOWN SPLITS THIS OBJECT, AND THE SPLIT IS THE ENFORCEMENT.
   // `postsPerDay` follows the OVERRIDE because `canCreatePost` does (40 for a
   // wound-down member). `campaigns` follows the STORED tier because

@@ -278,9 +278,6 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole | "vercel-cron"> = 
   // Hourly S3 retention sweep — registered under `roles.has("housekeeping")`
   // in worker/index.ts (the `cron.schedule("0 * * * *")` clip-retention block).
   "clip-retention-sweep": "housekeeping",
-  // Both daily money crons are registered under `roles.has("housekeeping")`
-  // in worker/index.ts, so that is the role whose absence makes them stale.
-  "credit-cycle-rollover": "housekeeping",
   // The third money cron — the 5-minute edit-request refund sweep, registered
   // under `roles.has("housekeeping")` in worker/index.ts.
   "edit-request-timeout-sweep": "housekeeping",
