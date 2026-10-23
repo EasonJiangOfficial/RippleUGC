@@ -36,6 +36,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import * as discord from "@/lib/messaging/discord";
+import { discordListError } from "@/lib/messaging/discord-bot-token";
 import { getDiscordMembershipConfig } from "@/lib/discord/community-config";
 import { validateTrendingFeedInput } from "@/lib/discord/trending/validate";
 
@@ -101,7 +102,13 @@ export async function GET(): Promise<NextResponse> {
     return NextResponse.json({ connected: true, channels, config: configJson, missingEnvVars: [] });
   } catch (err) {
     console.error("[admin/discord-trending-feed] list failed:", err);
-    return NextResponse.json({ connected: true, channels: [], config: configJson, missingEnvVars: [] });
+    return NextResponse.json({
+      connected: true,
+      channels: [],
+      listError: discordListError(err),
+      config: configJson,
+      missingEnvVars: [],
+    });
   }
 }
 

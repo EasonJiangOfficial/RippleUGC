@@ -224,6 +224,9 @@ beforeEach(() => {
 
 describe("shared feedback channel — reasoned reject posts the community embed", () => {
   it("sends via Discord with the decrypted token, the shared channel, and the feedback payload", async () => {
+    // The live env bot token wins when set (resolveDiscordBotToken); unset it
+    // so this exercises the row's stored copy.
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
     seedHeldPost("post-1");
     seedDiscordIntegration();
 
@@ -240,6 +243,7 @@ describe("shared feedback channel — reasoned reject posts the community embed"
     expect(res.success).toBe(true);
     expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
     const [token, channelId, info] = discordFeedbackSend.mock.calls[0];
+    vi.unstubAllEnvs();
     expect(token).toBe("dec(enc-discord-token)");
     expect(channelId).toBe("feedback-channel-1");
     expect(info).toMatchObject({

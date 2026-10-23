@@ -127,6 +127,14 @@ async function stubDealOutlook(page: Page): Promise<void> {
 }
 
 const SURFACES: Surface[] = [
+  // ═══ Trending video drops card: channels listed / listing refused ═══════
+  // Owner 2026-10-22: "It doesn't show the channel." A refused listing now
+  // reads "Couldn't load channels" + Retry, never an empty picker.
+  ...(["channels", "list-error"] as const).map((state) => ({
+    slug: `discord-trending-feed-${state}`,
+    path: `/review/harness/discord-trending-feed?state=${state}`,
+    settleMs: 600,
+  })),
   // ═══ Deal page: the Boosted Facebook cross-post switch ═══════════════════
   // Four states of the real BoostedAccountCards Facebook card. ON is a saved
   // choice even before the page is linked, so the status line (not a locked

@@ -22,6 +22,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken } from "@/lib/messaging/discord-bot-token";
 import { getPublicUrl } from "@/lib/storage";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
@@ -144,8 +145,10 @@ export async function postSharedRejectionFeedback(
       }
       try {
         if (integration.platform === "DISCORD" && integration.botAccessToken) {
+          const token = resolveDiscordBotToken(integration.botAccessToken);
+          if (!token) throw new Error("Discord bot token unavailable");
           await discord.sendFeedbackMessage(
-            decrypt(integration.botAccessToken),
+            token,
             integration.feedbackChannelId,
             info,
           );

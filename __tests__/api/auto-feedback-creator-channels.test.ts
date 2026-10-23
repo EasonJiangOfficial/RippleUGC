@@ -210,10 +210,14 @@ describe("PUT — the channel id is guild/workspace scoped (cross-tenant write)"
   });
 
   it("scopes the channel list to THIS connection's own guild + token", async () => {
+    // The live env bot token wins when set (resolveDiscordBotToken); unset it
+    // so this exercises the row's stored copy.
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
     await PUT(
       body({ creatorUserId: "creatorA", channelId: "own-chan" }),
       ctx("discord"),
     );
+    vi.unstubAllEnvs();
     // Decrypted token, and the connection's OWN guildId — not a global list.
     expect(workspace.discordCalls).toEqual([["bot-token", "guild-own"]]);
   });

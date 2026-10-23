@@ -37,6 +37,8 @@ interface TrendingFeedResponse {
   connected: boolean;
   channels: readonly AvailableChannel[];
   config: FeedConfig | null;
+  /** Set when Discord refused or failed the channel listing (401/403/other). */
+  listError?: "unauthorized" | "forbidden" | "unavailable";
   /** Admin (platform-feed) variant only — names of missing env vars when `connected` is false. */
   missingEnvVars?: readonly string[];
 }
@@ -92,6 +94,8 @@ export function DiscordTrendingFeedSettings({
   const [loading, setLoading] = useState(true);
   const [connected, setConnected] = useState(false);
   const [channels, setChannels] = useState<readonly AvailableChannel[]>([]);
+  const [listFailed, setListFailed] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [config, setConfig] = useState<FeedConfig | null>(null);
   const [missingEnvVars, setMissingEnvVars] = useState<readonly string[]>([]);
   const [selectedChannelId, setSelectedChannelId] = useState<string>(NONE);
@@ -102,13 +106,13 @@ export function DiscordTrendingFeedSettings({
   const [retrying, setRetrying] = useState(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch(apiBase);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json: TrendingFeedResponse = await res.json();
       setConnected(!!json.connected);
       setChannels(json.channels ?? []);
+      setListFailed(!!json.listError);
       setConfig(json.config);
       setMissingEnvVars(json.missingEnvVars ?? []);
       if (json.config) {
@@ -217,19 +221,42 @@ export function DiscordTrendingFeedSettings({
             >
               Channel
             </label>
-            <select
-              id="trending-feed-channel"
-              className={FIELD_CONTROL}
-              value={selectedChannelId}
-              onChange={(e) => setSelectedChannelId(e.target.value)}
-            >
-              <option value={NONE}>Select a channel…</option>
-              {channelOptions.map((c) => (
-                <option key={c.id} value={c.id}>
-                  #{c.name}
-                </option>
-              ))}
-            </select>
+            {listFailed ? (
+              // Never an empty picker that reads as "no channels" (2026-10-22).
+              <div className="flex items-center gap-3">
+                <span className="text-body-sm text-[var(--color-warning)]" role="status">
+                  Couldn&apos;t load channels
+                </span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  isLoading={reloading}
+                  disabled={reloading}
+                  onClick={async () => {
+                    setReloading(true);
+                    await load();
+                    setReloading(false);
+                  }}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <select
+                id="trending-feed-channel"
+                className={FIELD_CONTROL}
+                value={selectedChannelId}
+                onChange={(e) => setSelectedChannelId(e.target.value)}
+              >
+                <option value={NONE}>Select a channel…</option>
+                {channelOptions.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    #{c.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div className="flex items-center justify-between gap-4">

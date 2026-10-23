@@ -92,6 +92,9 @@ beforeEach(() => {
 
 describe("PUT wins-channel — guild-scoped validation", () => {
   it("rejects a channel id that is not in the caller's own guild (the attack)", async () => {
+    // The live env bot token wins when set (resolveDiscordBotToken); unset it
+    // so this exercises the row's stored copy.
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
     const res = await put({
       channelId: "victim-guild-channel",
       channelName: "general",
@@ -100,6 +103,7 @@ describe("PUT wins-channel — guild-scoped validation", () => {
     expect(res.status).toBe(400);
     // The write must never happen.
     expect(store.updates).toHaveLength(0);
+    vi.unstubAllEnvs();
     // It was checked against THIS connection's guild, with its own bot token.
     expect(discordLib.fetchChannels).toHaveBeenCalledWith(
       "plain:enc-token",

@@ -265,7 +265,11 @@ describe("feedback-channel · cross-tenant channel guard", () => {
   });
 
   it("validates against THIS connection's own guild, using its own bot token", async () => {
+    // The live env bot token wins when set (resolveDiscordBotToken); unset it
+    // so this exercises the row's stored copy.
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
     await PUT(putReq({ channelId: "chan-9" }), ctx());
+    vi.unstubAllEnvs();
     expect(mockDiscordFetchChannels).toHaveBeenCalledWith(
       "dec(cipher-bot)",
       "guild-own",

@@ -23,7 +23,7 @@
  * connection (userId == orgId) — no IDOR, no cross-org sends.
  */
 import { prisma } from "@/lib/prisma";
-import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken } from "@/lib/messaging/discord-bot-token";
 import * as discord from "@/lib/messaging/discord";
 import {
   resolveAlertTarget,
@@ -95,12 +95,8 @@ async function send(
   embed: discord.DiscordEmbed,
 ): Promise<boolean> {
   if (!connection.botAccessToken) return false;
-  let token: string;
-  try {
-    token = decrypt(connection.botAccessToken);
-  } catch {
-    return false;
-  }
+  const token = resolveDiscordBotToken(connection.botAccessToken);
+  if (!token) return false;
   try {
     await discord.sendDigestMessage({ botAccessToken: token, channelId }, embed);
     return true;
