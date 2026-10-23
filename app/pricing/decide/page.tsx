@@ -20,24 +20,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { Table, type TableColumn } from "@/components/ui/Table";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
-import { EarningsFlow } from "@/components/pricing/EarningsFlow";
-import {
-  clearAnswers,
-  isStale,
-  readAnswers,
-  writeAnswers,
-  type SavedAnswers,
-} from "@/components/pricing/flow/storage";
-import type { PlanNeeds } from "@/components/pricing/flow/recommend";
-import {
-  computePersonalizedPlanProjection,
-  type EarningsFlowInput,
-} from "@/lib/landing/earnings-flow";
-import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
-import {
-  DECIDE_POSTING_OPTIONS_SUMMARY,
-  PostingRailsNote,
-} from "@/components/pricing/PostingRailsNote";
+import { TRIAL_GRANT_EDITS } from "@/lib/credits/trial-grant";
 import {
   PLAN_CARD_LINES,
   PLAN_CARD_TAGLINES,
@@ -58,17 +41,24 @@ type Action = SoldTier | null;
  * Forced pricing decision page (post-trial, and now post-free-plan-retirement).
  *
  * Trial users are on MAX during the trial. When it ends they must choose:
- * Keep Max (checkout) or Downgrade to Pro (checkout). ⬅️ Lite is off sale
- * (owner, 2026-10-21: *"Old plans exactly"*), so it is no longer a choice here.
- * The card is never charged until they pick a paid tier. TrialGate routes
+ * Keep Max (checkout), Downgrade to Pro (checkout), or step down to Lite
+ * (checkout). Lite is a sold plan again (owner, 2026-10-23: *"make sure lite
+ * plan is still a thing"*). The card is never charged until they pick a paid
+ * tier. TrialGate routes
  * expired-trial users here and blocks the rest of the app until they decide.
  *
  * ═══ RIPPLE x LINEAR redesign ══════════════════════════════════════════════
  * Three filled blue buttons stood side by side here, which is spec §6 broken
  * three times over. Only ONE choice is being recommended — Max, the plan the
  * user is already on and the one the badge calls out — so Max keeps the filled
- * accent and Pro becomes a neutral ghost. Every button still fires the
- * same handler it did before.
+ * accent and Pro and Lite become neutral ghosts. Every button still fires
+ * the same handler it did before.
+ *
+ * ⛔ THERE IS NO TYPEFORM HERE ANY MORE (owner, 2026-10-23: *"get rid of the
+ * typeform thing and just show the pricing cards"*). The earnings questions,
+ * their saved answers, the `earningsAnsweredAt` stamp and the per-user storage
+ * scope went with it. The cards always render, with the generic
+ * `PlanEarningsBadge` figure (the same one `/pricing` shows).
  *
  * ⚠️ A REAL COPY DEFECT, not a restyle: this page hand-wrote its own
  * CARD_HIGHLIGHTS and advertised Max as including "AI Video Feedback" and a
@@ -256,144 +246,11 @@ export default function PricingDecidePage() {
     null,
   );
 
-  /**
-   * ═══ THE TYPEFORM GATE — OWNER RULING ═══════════════════════════════════
-   *
-   * *"this decide screen should now lead with the type form. The only
-   * exception to this is if, in local storage, it's marked as if a creator has
-   * already filled it out on the landing page or somewhere else. That's the
-   * only exception and then obviously that data should be loaded on the decide
-   * screen based on their data, like how much they would be projected to make
-   * using ripple."*
-   *
-   * So it is ONE CHECK, not a hierarchy:
-   *
-   *     answers in localStorage  →  the cards, with THEIR projection on them
-   *     no answers               →  run the form first
-   *
-   * It is the SAME `<EarningsFlow />` the landing page mounts and the same
-   * `localStorage` key — one form, two surfaces. A visitor who answered on the
-   * landing page is not asked again here, which is the whole requirement.
-   *
-   * ⚠️ `null` MEANS "NOT READ YET", NOT "NO ANSWERS". Reading storage during
-   * render is a hydration mismatch, so the read is an effect and the gate
-   * holds until it has run. Without that distinction the page would flash the
-   * form at every visitor who has already answered.
-   */
-  const [answers, setAnswers] = useState<SavedAnswers | null>(null);
-  const [gate, setGate] = useState<"reading" | "form" | "cards">("reading");
-  /** Their stale answers, pre-filled into the form for a re-consent. */
-  const [prefill, setPrefill] = useState<EarningsFlowInput | undefined>();
-  const [prefillNeeds, setPrefillNeeds] = useState<PlanNeeds | undefined>();
-
-  /**
-   * ═══ WHOSE ANSWERS ARE THESE? — THE BUG THIS SOLVES ═════════════════════
-   *
-   * MEASURED, and it is worse than the owner's ask. "Have they filled it out"
-   * was decided entirely by ONE UNSCOPED `localStorage` key. `clearAnswers()`
-   * had zero production callers and sign-out did not call it. So on a SHARED
-   * BROWSER: creator A answers and signs out; creator B signs in, has NEVER
-   * filled the form out, silently SKIPS it, and is shown CREATOR A'S EARNINGS
-   * PROJECTION — under a line reading "Based on the numbers you gave us".
-   *
-   * `userScope` is this session's own user id, off the same GET /api/user/plan
-   * payload the page already blocks on. It scopes the key
-   * (`ripple.earnings.answers:<id>`), so B cannot read A's answers at all.
-   *
-   * ⚠️ UNDEFINED IS A REAL STATE AND IT IS THE SAFE ONE. The payload failed,
-   * or this is a read-only "View as" (which returns before the id is attached).
-   * `readAnswers(undefined)` then falls back to the anonymous key — exactly the
-   * behaviour this page has always had — and nothing is written under anyone's
-   * id.
-   */
-  const [userScope, setUserScope] = useState<string | undefined>();
-
-  /**
-   * ═══ THE DURABLE FACT: HAS THIS *PERSON* EVER FINISHED THE FORM? ════════
-   * `User.earningsAnsweredAt`, off the same payload. Null = no server record.
-   *
-   * ⛔ IT DOES NOT GRANT A SKIP, AND THAT IS A DELIBERATE PRODUCT CALL, not an
-   * omission. Only a TIMESTAMP is stored server-side — the answers stay in
-   * `localStorage` by the owner's 2026-09-03 ruling. So a creator who answered
-   * on their laptop and opens this page on their phone has a DATE and NO
-   * ANSWERS. Letting the date skip the form would put the GENERIC plan ceilings
-   * on the cards under "Based on the numbers you gave us on 12 Mar" — a
-   * sentence that would then be false about the only thing it asserts. Being
-   * asked six questions again is worse than nothing; being shown numbers that
-   * are not yours and told they are is worse than that.
-   *
-   * ⛳ SO THE RULE IS ONE-DIRECTIONAL: the server record can only ever ADD a
-   * reason to run the form, never remove one. Today it adds none, and this
-   * field is read for exactly one thing — see `firstTimer` below.
-   */
-  const [answeredAtServer, setAnsweredAtServer] = useState<string | null>(null);
-
-  /**
-   * A genuine first-timer: the server has no record that this person has ever
-   * completed the form. Distinct from "this browser has no answers", which is
-   * the only question that could be asked before.
-   */
-  const firstTimer = answeredAtServer === null;
-
-  /*
-   * ⬅️ THE `?direction=` SWITCH IS GONE (2026-09-04). It chose between three
-   * ambience skins the owner asked to see side by side on 2026-09-03 and then
-   * rejected: *"For this typeform can you get rid of these weird graphs?"*
-   * The three folders under components/pricing/flow/directions/, their CSS
-   * blocks and the review harness went with it. There is one flow again, and
-   * its motion is the water transition in components/pricing/flow/water.ts.
-   */
-
-  /**
-   * ⚠️ THE READ IS STILL AN EFFECT, AND STILL FOR THE HYDRATION REASON.
-   * Reading `localStorage` during render is a mismatch, so `gate: "reading"`
-   * means NOT READ YET — not "no answers" — and the page holds behind the
-   * loader until it resolves. Without that distinction it flashes the form at
-   * every visitor who has already answered.
-   *
-   * ⬅️ WHAT MOVED (2026-09-10): it used to run on mount with no argument.
-   * It now runs with the user id from GET /api/user/plan, because an unscoped
-   * read is what let creator B see creator A's projection on a shared browser.
-   * That costs NO extra spinner: the page was already behind the loader until
-   * that same payload landed (`cohort === null`, just below).
-   */
-  const resolveGate = useCallback((scope: string | undefined) => {
-    // Every failure mode of localStorage — blocked, private window, corrupt,
-    // hand-edited, wrong version — comes back as `null` from readAnswers, and
-    // they all resolve the same way: RUN THE FORM. Never a blank screen and
-    // never a projection built on a shape we did not validate.
-    const saved = readAnswers(scope);
-    if (!saved) return setGate("form");
-    if (isStale(saved.answeredAt)) {
-      setPrefillNeeds(saved.needs);
-      // ⛔ An old projection is never presented as current. The form leads,
-      // PRE-FILLED, and one pass of Next confirms it. A re-consent, not a
-      // re-interrogation.
-      setPrefill(saved.answers);
-      return setGate("form");
-    }
-    setAnswers(saved);
-    setGate("cards");
-  }, []);
-
-  /** "12 Mar" — the date they last stated these numbers. */
-  const answeredOn = answers
-    ? new Date(answers.answeredAt).toLocaleDateString(undefined, {
-        day: "numeric",
-        month: "short",
-      })
-    : "";
-
   useEffect(() => {
     // The ?status=success path renders its own full-page loader and then
     // navigates away — it never shows this copy, so don't make it wait.
     if (confirming) {
       setCohort("trial");
-      // This path renders its own full-page loader and navigates away, so the
-      // gate is never consulted — but it is resolved anyway. A `gate` left on
-      // "reading" is a permanent spinner if that navigation ever fails to
-      // happen, and "never read" is not a state this page may end a turn in.
-      resolveGate(undefined);
       return;
     }
     let cancelled = false;
@@ -401,24 +258,7 @@ export default function PricingDecidePage() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled) return;
-        if (!data) {
-          // No payload, so no identity. Read the anonymous key — the exact
-          // behaviour this page had before it was scoped — rather than trapping
-          // somebody who has already answered behind six questions again.
-          resolveGate(undefined);
-          return setCohort("trial");
-        }
-        // ⛳ IDENTITY FIRST, THEN THE STORAGE READ. Both come off this one
-        // payload, so the answers can never be read under the wrong id.
-        const scope =
-          typeof data.userScope === "string" ? data.userScope : undefined;
-        setUserScope(scope);
-        setAnsweredAtServer(
-          typeof data.earningsAnsweredAt === "string"
-            ? data.earningsAnsweredAt
-            : null,
-        );
-        resolveGate(scope);
+        if (!data) return setCohort("trial");
         // Set only for a Creator Catalyst member whose comped access has
         // ended (lib/plan-expiry.ts). Absent on every other payload.
         setTrialOffer(data.creatorTrialOfferAvailable === true);
@@ -449,14 +289,11 @@ export default function PricingDecidePage() {
       .catch(() => {
         if (cancelled) return;
         setCohort("trial");
-        // Same reasoning as the `!data` branch above: an unidentifiable visitor
-        // falls back to the anonymous key rather than being re-interrogated.
-        resolveGate(undefined);
       });
     return () => {
       cancelled = true;
     };
-  }, [confirming, resolveGate]);
+  }, [confirming]);
 
   /**
    * The card CTAs ("Keep Max", "Downgrade to Pro", the "Your trial plan" badge)
@@ -468,60 +305,8 @@ export default function PricingDecidePage() {
 
   const handleSignOut = useCallback(async () => {
     setSigningOut(true);
-    // ⛳ THE PRODUCTION CALLER `clearAnswers()` NEVER HAD. Signing out leaves
-    // this browser to the next person; an unconsumed ANONYMOUS answer set is
-    // exactly what they would adopt. No argument on purpose — the SCOPED keys
-    // stay, because they are already unreadable by anyone else and wiping them
-    // would ask a returning creator on their own laptop to answer six questions
-    // again for nothing.
-    clearAnswers();
     await signOut({ callbackUrl: "/login" });
   }, []);
-
-  /**
-   * ═══ ONE COMPLETION HANDLER, FOR BOTH COHORTS ═══════════════════════════
-   * The trial-offer branch and the everyone-else branch each mounted their own
-   * `<EarningsFlow />`, and they had already drifted — only one passed
-   * `prefilledNote`, so the trial cohort's re-consent ran with no caption
-   * explaining why it was asking again. Both now render the SAME element
-   * (`earningsFlow`, below) and land here.
-   */
-  const handleComplete = useCallback(
-    (completed: EarningsFlowInput, completedNeeds: PlanNeeds) => {
-      const answeredAt = new Date().toISOString();
-
-      // `<EarningsFlow />` has already written the ANONYMOUS key — it is
-      // mounted by the landing page too and has no business knowing about
-      // sessions. Adopt that write under this user, then consume the original.
-      //
-      // ⚠️ ORDER MATTERS: copy first, delete second. Reversed, a quota
-      // rejection between the two steps loses the answers outright. This order
-      // can at worst leave both, which the next read resolves to the scoped one.
-      if (userScope) {
-        writeAnswers(completed, completedNeeds, answeredAt, userScope);
-        clearAnswers();
-      }
-
-      // ⛳ THE ONE SERVER WRITE, AND IT IS ONLY EVER FROM HERE — `onComplete`,
-      // never `onExit`. The X is an exit and a creator who exited has answered
-      // nothing. The route stamps `now()` set-once; it carries no body, so
-      // there is nothing here that could backdate or forge a completion.
-      //
-      // Fire-and-forget by design. A failed stamp costs one re-ask on another
-      // device later; blocking the reveal on it, or showing an error for it,
-      // would spend the visitor's attention on a fact they never asked for.
-      void fetch("/api/user/plan", { method: "POST" }).catch(() => {});
-
-      setAnswers({
-        v: 2,
-        answers: completed,
-        needs: completedNeeds,
-        answeredAt,
-      });
-      setGate("cards");
-    },
-    [userScope],
-  );
 
   const choosePaid = useCallback(
     async (tier: SoldTier) => {
@@ -563,54 +348,13 @@ export default function PricingDecidePage() {
     [interval],
   );
 
-  /**
-   * ═══ THE TYPEFORM, DEFINED EXACTLY ONCE ═════════════════════════════════
-   * Two render branches below mount it — the Creator Catalyst trial-offer
-   * cohort and everybody else — and they had DRIFTED: the trial branch omitted
-   * `prefilledNote`, so a trial-cohort creator whose 90-day-stale answers were
-   * pre-filled got the questions again with nothing saying why. One element,
-   * rendered in two places, cannot disagree with itself.
-   *
-   * ⚠️ THE X IS STILL AN EXIT (`onExit`). The rule is that the form comes
-   * first, not that a paywall gets no way out. Skipping lands on the cards with
-   * the GENERIC ceilings, because somebody who answered nothing has no personal
-   * number to show — the honest result of skipping, not a punishment for it.
-   * ⛔ And `onExit` writes NOTHING, server-side or local. Only `onComplete`
-   * records that this person finished.
-   */
-  const earningsFlow =
-    gate === "form" ? (
-      <div className="mt-8 w-full" data-testid="pricing-decide-flow">
-        <EarningsFlow
-          initialAnswers={prefill}
-          initialNeeds={prefillNeeds}
-          prefilledNote={
-            prefill
-              ? "Still about right? Update anything that has changed."
-              : firstTimer
-                ? null
-                : // ⛳ THE ONE THING THE SERVER RECORD CHANGES ON SCREEN. This
-                  // person HAS finished the form — just not in this browser.
-                  // Only the timestamp is stored server-side (the answers are
-                  // local, by the owner's ruling), so we cannot hand their
-                  // numbers back, and showing generic ceilings under "the
-                  // numbers you gave us" would be false. We ask again and say
-                  // exactly why, rather than pretending this is their first time.
-                  "You've answered these before. They save in your browser, not your account, so this device needs them again."
-          }
-          onExit={() => setGate("cards")}
-          onComplete={handleComplete}
-        />
-      </div>
-    ) : null;
-
   if (confirming) {
     // variant="drop" is itself the full-page state (fixed inset-0 on the
     // themed ground), so it needs no centering wrapper of its own.
     return <RippleLoader variant="drop" label="Confirming your subscription" />;
   }
 
-  if (cohort === null || gate === "reading") {
+  if (cohort === null) {
     return <RippleLoader variant="drop" label="Loading your plan" />;
   }
 
@@ -620,7 +364,7 @@ export default function PricingDecidePage() {
         <div className="mx-auto w-full max-w-[1080px] px-6">
           <h1 className="text-[32px] font-normal leading-tight text-[var(--text-primary)]">{trialEndsAt ? "Continue your free trial" : "Try Ripple free for 7 days"}</h1>
           <p className="mt-3 max-w-[620px] text-[15px] leading-relaxed text-[var(--text-muted)]">
-            {trialEndsAt ? `Your trial runs until ${new Date(trialEndsAt).toLocaleDateString()}. Keep exploring Max with your remaining trial credits.` : `Explore Max with ${TRIAL_CREDIT_GRANT} credits for editing. No card is needed to start. Choose a plan when your trial ends.`}
+            {trialEndsAt ? `Your trial runs until ${new Date(trialEndsAt).toLocaleDateString()}.` : `Full Max, with ${TRIAL_GRANT_EDITS} edited videos. No card needed.`}
           </p>
           {loyaltyPercentOff !== null && loyaltyPercentOff > 0 && (
             <div className="mt-5 inline-block max-w-full rounded-md border border-[var(--glass-border)] bg-[var(--surface)] px-3 py-2">
@@ -630,23 +374,31 @@ export default function PricingDecidePage() {
           )}
           {subscribed && <p className="mt-3 text-sm text-[var(--text-muted)]">Starting this trial does not change your current subscription billing. When you choose a new plan, unused paid time is credited toward it.</p>}
         </div>
-        {earningsFlow ?? (
-          <div className="mx-auto mt-8 w-full max-w-[1080px] space-y-4 px-6">
-            <button type="button" disabled={startingTrial} onClick={startTrial} className="rounded-md bg-[var(--accent-fill)] px-6 py-3 text-sm font-semibold text-[var(--accent-fill-label)] disabled:opacity-50">
-              {startingTrial ? "Opening your trial…" : trialEndsAt ? "Continue free trial" : "Start my free trial"}
-            </button>
-            <button type="button" onClick={() => setTrialOffer(false)} className="block text-sm text-[var(--text-muted)] underline">Choose a paid plan instead</button>
-            {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
-          </div>
-        )}
+        {/* The buttons, directly. There is no form in front of them. */}
+        <div className="mx-auto mt-8 w-full max-w-[1080px] space-y-4 px-6">
+          <button type="button" disabled={startingTrial} onClick={startTrial} className="rounded-md bg-[var(--accent-fill)] px-6 py-3 text-sm font-semibold text-[var(--accent-fill-label)] disabled:opacity-50">
+            {startingTrial ? "Opening your trial…" : trialEndsAt ? "Continue free trial" : "Start my free trial"}
+          </button>
+          <button type="button" onClick={() => setTrialOffer(false)} className="block text-sm text-[var(--text-muted)] underline">Choose a paid plan instead</button>
+          {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
+        </div>
       </div>
     );
   }
 
-  // Order: Pro (left) · Max (right) — ascending. Every card is a real
-  // checkout; the decline path is the link rendered under the grid, not a
-  // card. ⬅️ Lite is off sale (2026-10-21) and is not offered here.
+  // Order: Lite (left) · Pro (middle) · Max (right) — ascending, matching
+  // SOLD_TIERS. Every card is a real checkout; the decline path is the link
+  // rendered under the grid, not a card.
   const cards = [
+    {
+      key: "lite" as const,
+      label: "Lite",
+      price: PRICING.lite,
+      badge: "",
+      cta: hadTrial ? "Continue with Lite" : "Choose Lite",
+      onClick: () => choosePaid("lite"),
+      primary: false,
+    },
     {
       key: "pro" as const,
       label: "Pro",
@@ -711,19 +463,12 @@ export default function PricingDecidePage() {
               : hadTrial
                 ? trialEndsAt
                   ? trialEndingBody(new Date(trialEndsAt))
-                  : "You've been on Max during your trial. Keep it, or step down to Pro."
-                : "Pick the plan you want to post on. Pro and Max both post to your accounts."}{" "}
+                  : "You've been on Max during your trial. Keep it, step down to Pro, or step down to Lite."
+                : "Pick the plan you want to post on. Lite, Pro and Max all post to your accounts."}{" "}
             <span className="text-[var(--text-body)]">
               No charge until you pick a paid plan.
             </span>
           </p>
-          {/* THE POSTING FACT. Without it a buyer reads the credit numbers
-            below as their posting budget: posting is free, credits are for
-            editing only. */}
-          <PostingRailsNote
-            summary={DECIDE_POSTING_OPTIONS_SUMMARY}
-            className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]"
-          />
           {/* THE WAY BACK, for a visit nobody forced. Only rendered when the app
             is not actually gated, so the walled user still has no exit that
             would bounce them straight back here. */}
@@ -775,48 +520,8 @@ export default function PricingDecidePage() {
         )}
       </div>
 
-      {/*
-        ═══ THE TYPEFORM COMES BEFORE THE PAYMENT ═══════════════════════════
-        Owner: *"If they haven't filled out the type form yet, then make them
-        do that first before they see the payment."*
-
-        ⚠️ IT GATES THE PAYMENT, NOT THE PAGE. The block above is the WALL'S
-        OWN EXPLANATION — which of the three cohorts this visitor is, and why
-        they are here. Putting six questions in front of that would show a
-        walled creator a questionnaire with no statement of why they cannot
-        post, which is the one sentence they actually came for. Everything
-        below this line is the payment: the billing toggle, the three
-        checkouts and the comparison table.
-
-        ⚠️ THE X IS STILL AN EXIT. The rule is that the form comes first, not
-        that a paywall gets no way out — a gated page whose only controls are
-        three checkouts and six questions is a support ticket. Skipping lands
-        on the cards with the GENERIC ceilings, because a visitor who answered
-        nothing has no personal number to show. That is the honest result of
-        skipping, not a punishment for it.
-      */}
-      {earningsFlow ?? (
-        <div className="mx-auto w-full max-w-[1080px] px-6">
-          {/* Where these numbers came from, and how to correct them. Quiet, but
-          never absent: a projection with no date beside it reads as current
-          however old it is. */}
-          {answers ? (
-            <p className="mt-6 text-[13px] text-[var(--text-faint)]">
-              Based on the numbers you gave us on {answeredOn}.{" "}
-              <button
-                type="button"
-                onClick={() => {
-                  setPrefill(answers.answers);
-                  setPrefillNeeds(answers.needs);
-                  setGate("form");
-                }}
-                className="text-[var(--link)] underline underline-offset-2"
-              >
-                Update them
-              </button>
-            </p>
-          ) : null}
-
+      {/* The payment: the billing toggle and the three choices. */}
+      <div className="mx-auto w-full max-w-[1080px] px-6">
           {/* ── Billing interval ────────────────────────────────────────── */}
           <div className="mt-8 flex items-center gap-3">
             <span
@@ -855,8 +560,8 @@ export default function PricingDecidePage() {
             </span>
           </div>
 
-          {/* ── The two choices ─────────────────────────────────────────── */}
-          <div className="mt-8 grid max-w-[860px] grid-cols-1 items-stretch gap-4 md:grid-cols-2">
+          {/* ── The three choices ───────────────────────────────────────── */}
+          <div className="mt-8 grid grid-cols-1 items-stretch gap-4 md:grid-cols-3">
             {cards.map((c) => {
               const monthly = c.price
                 ? yearly
@@ -906,9 +611,8 @@ export default function PricingDecidePage() {
                           was false in all six tier x interval cases — it
                           rounded, so it claimed $349 = 14 x $25 = $350 and
                           $119 = 5 x $25 = $125. `PlanEarningsBadge` below
-                          computes what THIS visitor would make from the answers
-                          they actually gave, which is the comparison the owner
-                          asked for and the one that is true.
+                          prints the generic modelled figure, the same one
+                          `/pricing` shows.
 
                           `dir="ltr"` keeps the `$` in front of the figure in
                           RTL locales; `formatPrice` keeps a future $107.50 from
@@ -947,19 +651,7 @@ export default function PricingDecidePage() {
                           ? `$${c.price.yearlyTotal.toLocaleString("en-US")}/year billed annually`
                           : "Billed monthly. Cancel anytime."}
                       </p>
-                      <PlanEarningsBadge
-                        plan={c.key}
-                        className="mt-4"
-                        activeDeals={answers?.needs.deals}
-                        projection={
-                          answers
-                            ? computePersonalizedPlanProjection(
-                                answers.answers,
-                                c.key,
-                              )
-                            : undefined
-                        }
-                      />
+                      <PlanEarningsBadge plan={c.key} className="mt-4" />
                     </>
                   ) : null}
 
@@ -1038,14 +730,13 @@ export default function PricingDecidePage() {
           )}
 
           {/* ⬅️ THE FULL COMPARISON GRID IS GONE (2026-10-21). It restated
-              every figure the two cards above already print (owner,
-              2026-10-20: *"dont have ui repeating same info multiple
-              times"*), and with two tiers the cards ARE the comparison. */}
+              every figure the cards above already print (owner, 2026-10-20:
+              *"dont have ui repeating same info multiple times"*), so the
+              cards ARE the comparison. */}
           <p className="mt-4 text-[13px] text-[var(--text-faint)]">
             You can upgrade or downgrade anytime from Settings.
           </p>
         </div>
-      )}
     </div>
   );
 }

@@ -32,7 +32,7 @@
  * `/pricing` gets the correction too.
  *
  * ⛔ IT DELIBERATELY DOES NOT CHECK THE `flow.*` / `badge.*` KEYS. Those were
- * EXTRACTED from `EarningsFlow.tsx` and `PlanEarningsBadge.tsx` — the
+ * EXTRACTED from the deleted earnings typeform and `PlanEarningsBadge.tsx` — the
  * catalogue is their only home now, so there is no second copy to drift from.
  */
 import { describe, expect, it } from "vitest";
@@ -41,12 +41,9 @@ import { landingPricing } from "@/lib/i18n/en/landing/pricing";
 import { interpolate } from "@/lib/i18n/catalogue";
 import {
   PLAN_CARD_LINES,
-  PLAN_RAILS_SUMMARY,
   SOLD_TIERS,
   type SoldTier,
 } from "@/lib/pricing-display";
-import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
-import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import {
   TRIAL_FREE_POSTS,
@@ -69,14 +66,10 @@ const PLAN_VARS: Record<SoldTier, Record<string, string | number>> = {
   },
   pro: {
     posts: PLAN_LIMITS.pro.postsPerDay,
-    credits: MONTHLY_CREDIT_ALLOTMENT.PRO,
-    boosted: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
     deals: PLAN_LIMITS.pro.campaigns,
   },
   max: {
     posts: PLAN_LIMITS.max.postsPerDay,
-    credits: MONTHLY_CREDIT_ALLOTMENT.MAX,
-    boosted: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
     // MAX has a finite deal cap again (10) since 2026-10-21, so its card names it.
     deals: PLAN_LIMITS.max.campaigns,
   },
@@ -139,14 +132,28 @@ describe("landing pricing catalogue mirrors the shared pricing modules", () => {
     },
   );
 
-  it("no plan.line string hand-types a cap, a credit count or a boosted count", () => {
+  it("no plan.line string hand-types a cap, and none names a credit", () => {
     // Every number is a token. A digit in the English template is a number a
     // translator would copy and the ledger would not. "4x planner runway" is
     // copy (lib/plan/max-benefits.ts writes "Four times" out too).
     for (const [key, value] of Object.entries(landingPricing)) {
       if (!key.startsWith("plan.line.")) continue;
       expect(value.replace(/4x/, ""), key).not.toMatch(/\d/);
+      // SPEC CHANGE 2026-10-23 (owner: "Don't offer any credits."): a plan
+      // card line states no credit allotment, so neither the word nor the
+      // `{credits}` token may appear in any card string.
+      expect(value, key).not.toMatch(/credit/i);
     }
+  });
+
+  it("Lite, Pro and Max each have their card lines, and only Lite and Pro have an absence", () => {
+    for (const tier of ["lite", "pro", "max"] as const) {
+      expect(
+        Object.keys(landingPricing).filter((k) => k.startsWith(`plan.line.${tier}.`)).length,
+        tier,
+      ).toBeGreaterThan(0);
+    }
+    expect(Object.keys(landingPricing).some((k) => k.startsWith("plan.not.max."))).toBe(false);
   });
 
   it("the deleted card copy is gone from the catalogue, not parked", () => {
@@ -155,8 +162,24 @@ describe("landing pricing catalogue mirrors the shared pricing modules", () => {
     }
   });
 
-  it("the two-rails sentence matches PLAN_RAILS_SUMMARY", () => {
-    expect(english("plan.railsSummary")).toBe(PLAN_RAILS_SUMMARY);
+  it("the posting-rails sentence and the typeform keys are gone from the catalogue", () => {
+    // SPEC CHANGE 2026-10-23: `plan.railsSummary` mirrored PLAN_RAILS_SUMMARY,
+    // which no longer exists (plans sell no credits). The typeform's own
+    // `flow.*` keys went with the typeform; only the toggle's and the
+    // capacity lines' keys have a reader left.
+    const keys = Object.keys(landingPricing);
+    expect(keys).not.toContain("plan.railsSummary");
+    expect(keys).not.toContain("plan.recommendedForYou");
+    const readFlow = keys.filter((k) => k.startsWith("flow.")).sort();
+    expect(readFlow).toEqual([
+      "flow.capacity.limit",
+      "flow.capacity.manual",
+      "flow.capacity.scenario",
+      "flow.cards.billedYearly",
+      "flow.cards.intervalAria",
+      "flow.cards.monthly",
+      "flow.cards.yearly",
+    ]);
   });
 
   it("the trial sentences match app/trial-copy.ts", () => {

@@ -26,7 +26,7 @@ import {
 export const metadata: Metadata = {
   title: "Edit for Ripple | Ripple",
   description:
-    "Claim short-form editing jobs from a live queue. Earn 3.5 credits per delivered edit, one credit is one US dollar, withdraw by PayPal.",
+    "Claim short-form editing jobs from a live queue. Earn $3.50 per delivered edit, withdraw by PayPal.",
 };
 
 export default function EditorsPage() {

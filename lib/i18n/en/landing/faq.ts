@@ -11,7 +11,10 @@
  * byte-for-byte to `EDITOR_DELIVERY_PROMISE` + `EDITOR_CLAIM_WINDOW_NOTE`.
  *
  * ⚠️ NO WARM-UP. It was the boosted rail's real phones, and that rail has
- * ended (owner, 2026-10-21). Credits pay for editing only.
+ * ended (owner, 2026-10-21). Plans sell editing, not credits (owner,
+ * 2026-10-23: *"Just offer editing services for Pro and Max. Don't offer any
+ * credits."*), so there is no "What are credits?" item; the one credit figure
+ * left is the pack price of an extra edit, in the editing answer.
  *
  * ⚠️ NO EM DASHES, matching every other landing fragment.
  */
@@ -23,7 +26,7 @@ export const landingFaq = {
   "faq.group.start": "Getting started",
   "faq.group.posting": "Posting",
   "faq.group.editing": "Editing",
-  "faq.group.plans": "Plans and credits",
+  "faq.group.plans": "Plans",
   "faq.group.accounts": "Accounts and support",
 
   "faq.start.what.q": "What is Ripple?",
@@ -35,25 +38,21 @@ export const landingFaq = {
     "Instagram, TikTok, YouTube and Facebook. You connect each one in the Accounts panel, through that platform's own login.",
 
   "faq.posting.how.q": "How does posting work?",
-  "faq.posting.how.a": "Upload a video, write the caption, pick your accounts and a time. Ripple posts it for you at that time. Posting is on every plan and never costs a credit, up to your plan's daily limit.",
+  "faq.posting.how.a": "Upload a video, write the caption, pick your accounts and a time. Ripple posts it for you at that time. Posting is on every plan, up to your plan's daily limit.",
 
 
   "faq.editing.how.q": "How does editing work?",
-  "faq.editing.how.a":
-    "Attach your raw clips to a post and send them to Ripple editors, or to your own assigned editor. Send one video, or many at once. The finished video comes back onto the post, and revisions are free and unlimited. Ripple editors cost {editCredits} credits per video, taken when you send the job. Your assigned editor costs no credits.",
+  "faq.editing.how.a": "Pro and Max include monthly editing. Need more? Buy a credit pack ({editCredits} credits an edit).",
 
   "faq.editing.time.q": "How long does an edit take?",
   "faq.editing.time.a":
-    "Once an editor takes your job, the finished video comes back within {deliveryHours} hours. If no editor takes it within {claimHours} hours, it is cancelled and your credits come back.",
+    "Once an editor takes your job, the finished video comes back within {deliveryHours} hours. If no editor takes it within {claimHours} hours, it is cancelled.",
 
   "faq.plans.price.q": "How much does Ripple cost?",
-  "faq.plans.price.a": "There are two plans, Pro and Max, billed monthly or yearly. Both include posting to all four platforms and editing. Max adds more UGC deals, more posts a day and the AI research agent. Answer the questions in Pricing above to see what each one costs you. There is no free plan.",
-
-  "faq.plans.credits.q": "What are credits?",
-  "faq.plans.credits.a": "One credit is one US dollar. Credits pay for one thing: Ripple editors, at {editCredits} credits a video. Pro and Max include credits every month, and you can buy more in credit packs.",
+  "faq.plans.price.a": "There are three plans, billed monthly or yearly. Every plan posts to all four platforms. Pro and Max add editing done for you, and Max adds the most UGC deals and the AI research agent. See Pricing above for what each one costs. There is no free plan.",
 
   "faq.plans.trial.q": "Is there a free trial?",
-  "faq.plans.trial.a": "Yes. {days} days of full Max access, no card required. It comes with credits for {edits} edited videos. When the {days} days are up you pick a plan to keep going. Nothing is charged automatically.",
+  "faq.plans.trial.a": "Yes. {days} days of full Max access, no card required, with {edits} edited videos. When the {days} days are up you pick a plan to keep going. Nothing is charged automatically.",
 
   "faq.plans.cancel.q": "Can I cancel any time?",
   "faq.plans.cancel.a":

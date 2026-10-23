@@ -4015,6 +4015,35 @@ const SURFACES: Surface[] = [
     path: "/review/harness/view-as-leftovers",
     settleMs: 600,
   },
+  // ── Lite / Pro / Max plan cards, no typeform (owner, 2026-10-23) ──────────
+  // /pricing/decide through the live-subscriber harness (it stubs the one
+  // GET /api/user/plan payload and mounts the REAL page). The trial offer
+  // shows its buttons directly; "Choose a paid plan instead" opens the three
+  // cards. Nothing here clicks a checkout.
+  {
+    slug: "pricing-decide-plans",
+    path: "/review/harness/pricing-decide-live-subscriber?subscribed=0",
+    settleMs: 800,
+  },
+  {
+    slug: "pricing-decide-trial-new",
+    path: "/review/harness/pricing-decide-live-subscriber?subscribed=0&offer=1",
+    settleMs: 800,
+  },
+  {
+    slug: "pricing-decide-trial-continuing",
+    path: "/review/harness/pricing-decide-live-subscriber?subscribed=0&offer=1&continuing=1",
+    settleMs: 800,
+  },
+  {
+    slug: "pricing-decide-trial-then-plans",
+    path: "/review/harness/pricing-decide-live-subscriber?subscribed=0&offer=1",
+    settleMs: 800,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Choose a paid plan instead" }).click();
+      await page.waitForTimeout(500);
+    },
+  },
 ];
 
 const HANDOFF_NOTE =

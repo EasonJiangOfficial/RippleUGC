@@ -6,19 +6,24 @@
  * sends { tier, interval } and Stripe bills the real amount. Keep these in
  * sync with the Stripe dashboard prices.
  *
- * ═══ CURRENT DECISION — owner, 2026-10-21: "Old plans exactly" ════════════
- * Boosted posting has ended, and the prices go back to the pre-V2 values
- * (commit 5280b18a0, the 2026-07-02 price raise):
+ * ═══ CURRENT DECISION — owner, 2026-10-23: LITE IS A SOLD PLAN AGAIN ═════
+ * Boosted posting has ended, and the prices are the pre-V2 values (commit
+ * 5280b18a0, the 2026-07-02 price raise) plus LITE:
  *
+ *   LITE $49 a month, or $44 a month billed yearly ($528 a year)
  *   PRO  $69 a month, or $49 a month billed yearly ($588 a year)
  *   MAX  $99 a month, or $79 a month billed yearly ($948 a year)
  *
- * The tiers SOLD are PRO and MAX ({@link SOLD_TIERS}). LITE is OFF SALE: its
- * keys stay in every price record below, at the values its existing
- * subscribers pay ($49, or $44 a month billed yearly), so a LITE account can
- * still be described until it switches plan. Existing PRO/MAX subscribers on
- * the retired V2 prices move to these prices at their next renewal
- * (lib/stripe/subscription-price-restore.ts).
+ * The tiers SOLD are LITE, PRO and MAX ({@link SOLD_TIERS}). Owner,
+ * 2026-10-23: *"make sure lite plan is still a thing and shows up on landing
+ * page, also get rid of the typeform thing and just show the pricing cards"*.
+ * Existing PRO/MAX subscribers on the retired V2 prices move to these prices
+ * at their next renewal (lib/stripe/subscription-price-restore.ts).
+ *
+ * CREDITS ARE NOT SOLD WITH A PLAN. Owner, 2026-10-23: *"Just offer editing
+ * services for Pro and Max. Don't offer any credits."* No plan card prints a
+ * credit count; PRO and MAX say "Video editing done for you". (Credit packs
+ * for extra edits are a separate purchase, not a plan feature.)
  *
  * FREE is NOT a sold tier and must never be added. It survives only as an
  * INTERNAL, COMPUTED terminal state ("no active subscription" → no access)
@@ -33,36 +38,25 @@
  * throws at import time if it disagrees with the declared one. `yearlyTotal`
  * is always DERIVED (`yearlyMonthly × 12`), never a second hand-typed figure.
  */
-import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import {
   computePlanCeiling,
   type PlanCeiling,
 } from "@/lib/landing/earnings-flow";
 import { MAX_ONLY_BENEFIT_LABELS } from "@/lib/plan/max-benefits";
-import {
-  PLAN_LIMITS,
-  PLAN_RAILS_SUMMARY,
-  type PlanFeature,
-} from "./plan-features";
+import { PLAN_LIMITS, type PlanFeature } from "./plan-features";
 
 /**
- * A tier that has a DISPLAY price: the two on sale plus LITE, which is off
- * sale but still billed to its existing subscribers.
- *
- * ⚠️ DECLARED, NOT DERIVED FROM `SOLD_TIERS`, because every price record keeps
- * its `lite` key. Iterate {@link SOLD_TIERS} for anything shown as a choice.
+ * A tier that has a DISPLAY price. Every member is on sale ({@link SOLD_TIERS}).
  * `free` is not a member, so adding a `free` key to any record is a TYPE ERROR.
  */
 export type SoldTier = "lite" | "pro" | "max";
 
 /**
- * The tiers that are actually SOLD — PRO and MAX (owner, 2026-10-21). `lite`
- * and `free` are deliberately absent; see the module header. Order is
- * ascending, and it is the display order on every pricing surface.
+ * The tiers that are actually SOLD: LITE, PRO and MAX (owner, 2026-10-23).
+ * `free` is deliberately absent; see the module header. Order is ascending,
+ * and it is the display order on every pricing surface.
  */
-// Typed as `SoldTier[]`, not a literal tuple, so code written for the wider
-// type (a `tier !== "lite"` filter, say) still compiles while it is migrated.
-export const SOLD_TIERS: readonly SoldTier[] = ["pro", "max"];
+export const SOLD_TIERS: readonly SoldTier[] = ["lite", "pro", "max"];
 
 /* ═══ TIER INHERITANCE — "Everything in Pro, plus:" ═══════════════════════
  *
@@ -71,14 +65,17 @@ export const SOLD_TIERS: readonly SoldTier[] = ["pro", "max"];
  * compute the difference from the same data the cards render, so changing a
  * limit in `PLAN_LIMITS` moves the cards on its own.
  *
- * PRO is the entry tier on sale, so it inherits from nothing and lists its
- * features in full; MAX inherits from PRO.
+ * LITE and PRO both inherit from nothing, and that is on purpose. LITE posts
+ * 40 a day against PRO's 10, so "Everything in Lite, plus:" on the PRO card
+ * would be false: PRO has LESS posting than LITE. Each lists its features in
+ * full. MAX inherits from PRO.
  */
 
 /** The tier one step down the ladder, or `null` for the entry tier. */
 export const TIER_BELOW: Readonly<Record<SoldTier, SoldTier | null>> = {
   lite: null,
-  // LITE is off sale, so PRO is the entry tier and inherits from nothing.
+  // NOT "lite": LITE's 40 posts a day is MORE than PRO's 10, so "Everything in
+  // Lite, plus:" would promise PRO something it does not have.
   pro: null,
   max: "pro",
 };
@@ -167,10 +164,7 @@ export interface TierDisplayPrice {
   annualDiscountPercent: number;
 }
 
-/**
- * Monthly list price per tier — owner, 2026-10-21: "Old plans exactly". LITE
- * is off sale; its key is what its existing subscribers pay.
- */
+/** Monthly list price per tier — owner, 2026-10-21: "Old plans exactly", plus LITE back on sale (2026-10-23). */
 export const MONTHLY_LIST_PRICE: Readonly<Record<SoldTier, number>> =
   Object.freeze({
     lite: 49,
@@ -183,7 +177,7 @@ export const MONTHLY_LIST_PRICE: Readonly<Record<SoldTier, number>> =
  * {@link MONTHLY_LIST_PRICE} so both halves of one decision read together.
  *
  * Yearly totals this implies (`× 12`, what Stripe must actually bill):
- * PRO $588, MAX $948 (and LITE $528 for its existing subscribers).
+ * LITE $528, PRO $588, MAX $948.
  */
 export const YEARLY_MONTHLY_PRICE: Readonly<Record<SoldTier, number>> =
   Object.freeze({
@@ -207,7 +201,7 @@ export const ANNUAL_DISCOUNT_PERCENT: Readonly<Record<SoldTier, number>> =
     max: 20,
   });
 
-/** The largest declared discount on a tier ON SALE — for "up to N% off" copy that can't claim one number for every tier. */
+/** The largest declared discount on a tier — for "up to N% off" copy that can't claim one number for every tier. */
 export const ANNUAL_DISCOUNT_PERCENT_MAX = Math.max(
   ...SOLD_TIERS.map((tier) => ANNUAL_DISCOUNT_PERCENT[tier]),
 );
@@ -367,39 +361,36 @@ export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
 };
 
 /**
- * Three bullet highlights per tier — derived from PLAN_LIMITS and the credit
- * allotments, never hand-written.
+ * Three bullet highlights per tier — derived from PLAN_LIMITS, never
+ * hand-written.
  */
 export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
   lite: [
     campaignLabel(PLAN_LIMITS.lite.campaigns),
     `${PLAN_LIMITS.lite.postsPerDay} posts / day`,
-    // ⛔ Never the word "credit": LITE is outside the credit system.
     "Google Drive batch import",
   ],
   pro: [
     campaignLabel(PLAN_LIMITS.pro.campaigns),
     `${PLAN_LIMITS.pro.postsPerDay} posts / day`,
-    `${MONTHLY_CREDIT_ALLOTMENT.PRO} editing credits / month`,
+    "Video editing done for you",
   ],
   max: [
     campaignLabel(PLAN_LIMITS.max.campaigns),
     `${PLAN_LIMITS.max.postsPerDay} posts / day`,
-    `${MONTHLY_CREDIT_ALLOTMENT.MAX} editing credits / month`,
+    "Video editing done for you",
   ],
 };
 
 /**
  * Full included-feature lists for the pricing cards. Every number is DERIVED
- * from PLAN_LIMITS or MONTHLY_CREDIT_ALLOTMENT; every feature is a row the
- * tier holds in PLAN_FEATURES.
+ * from PLAN_LIMITS; every feature is a row the tier holds in PLAN_FEATURES.
  *
  * MAX's list is a strict superset of PRO's: a bullet written word for word on
  * both is inherited under "Everything in Pro, plus:" (tierDeltaBulletIndexes),
  * so a feature added to one list without the other is how a card starts lying.
  */
 export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
-  // LITE is off sale; kept so an existing LITE subscriber's plan can be shown.
   lite: [
     `${PLAN_LIMITS.lite.postsPerDay} video uploads per day`,
     campaignLabel(PLAN_LIMITS.lite.campaigns),
@@ -412,18 +403,16 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
     campaignLabel(PLAN_LIMITS.pro.campaigns),
     "Auto-post to Instagram, TikTok, YouTube & Facebook",
     `${PLAN_LIMITS.pro.refreshesPerDay} view refreshes per day`,
-    `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month for editing`,
     "Google Drive batch import",
     "Video inspiration scraper",
     // Owner, 2026-09-04: *"Editing is only included in the Pro and Max plans"*.
-    "Video editing done for you (auto-editing and editor requests)",
+    "Video editing done for you",
   ],
   max: [
     `${PLAN_LIMITS.max.postsPerDay} posts per day`,
     campaignLabel(PLAN_LIMITS.max.campaigns),
     "Auto-post to Instagram, TikTok, YouTube & Facebook",
     `${PLAN_LIMITS.max.refreshesPerDay} view refreshes per day`,
-    `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month for editing`,
     "Google Drive batch import",
     "Video inspiration scraper",
     // MAX is the only tier with the research agent (owner, 2026-08-31).
@@ -432,21 +421,13 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
     // already stated above in this card's own words; anything after them is a
     // MAX-only benefit with no other bullet.
     ...MAX_ONLY_BENEFIT_LABELS.slice(3),
-    "Video editing done for you (auto-editing and editor requests)",
+    "Video editing done for you",
   ],
 };
 
 /**
- * The posting sentence, re-exported for the pricing surfaces, which already
- * import this module for `PRICING`. It lives in lib/plan-features.ts beside
- * the table it explains. Posting never costs credits; credits are for editing.
- */
-export { PLAN_RAILS_SUMMARY };
-
-/**
- * Features absent on LITE, stated as the CAPABILITY the buyer misses. LITE is
- * off sale; the list stays for an existing LITE subscriber's own plan card.
- * The research agent is deliberately absent (owner, 2026-09-02: *"It should
+ * Features absent on LITE, stated as the CAPABILITY the buyer misses. The
+ * research agent is deliberately absent (owner, 2026-09-02: *"It should
  * not mention not having the ripple agent."*); the comparison table states it.
  */
 export const PLAN_LANDING_NOT_INCLUDED_LITE = [
@@ -467,8 +448,8 @@ export const PLAN_LANDING_NOT_INCLUDED_PRO = [
  * to read all this") ═══════════════════════════════════════════════════════
  *
  * A card is: the name, the monthly price, at most FIVE short noun lines, and
- * the things the tier above adds. Every number is DERIVED from `PLAN_LIMITS`
- * and `MONTHLY_CREDIT_ALLOTMENT`, the same records the app enforces.
+ * the things the tier above adds. Every number is DERIVED from `PLAN_LIMITS`,
+ * the record the app enforces. No line states a credit count.
  */
 export const PLAN_CARD_LINES: Readonly<
   Record<SoldTier, { get: readonly string[]; not: readonly string[] }>
@@ -488,7 +469,6 @@ export const PLAN_CARD_LINES: Readonly<
       `${PLAN_LIMITS.pro.postsPerDay} posts a day`,
       `${PLAN_LIMITS.pro.campaigns} UGC deals`,
       "Video editing done for you",
-      `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month`,
       "Inspiration library",
     ],
     not: ["AI research agent"],
@@ -498,7 +478,6 @@ export const PLAN_CARD_LINES: Readonly<
       `${PLAN_LIMITS.max.postsPerDay} posts a day`,
       `${PLAN_LIMITS.max.campaigns} UGC deals`,
       "Video editing done for you",
-      `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month`,
       "AI research agent",
     ],
     not: [],
@@ -517,18 +496,6 @@ export function phonePostingLineIndex(
   return PLAN_CARD_LINES[plan][section].findIndex((line) =>
     /phone post/i.test(line),
   );
-}
-
-/**
- * WHICH "What you get" ROW CARRIES THE CREDITS `i`, PER TIER. `-1` on a tier
- * with no credits row (LITE, which is outside the credit system).
- *
- * ⚠️ IT MATCHES THE ENGLISH SOURCE ROW, NOT THE RENDERED ONE: `PLAN_CARD_LINES`
- * is the English source of the same list in the same order, so an index taken
- * from it lands on the right row in every locale.
- */
-export function creditsLineIndex(plan: SoldTier): number {
-  return PLAN_CARD_LINES[plan].get.findIndex((line) => /credits/i.test(line));
 }
 
 /**

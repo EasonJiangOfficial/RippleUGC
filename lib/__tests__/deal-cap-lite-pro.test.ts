@@ -5,8 +5,8 @@
  * Owner, 2026-09-02: *"limit the pro UGC deals to Just Five total ... for the
  * light plan, limited to three"*. SUPERSEDED 2026-10-21 — owner: *"revert the
  * prices to the previous versions"*, answered "Old plans exactly": the pre-V2
- * caps are back (PRO 3, MAX 10). LITE is off sale; its existing subscribers
- * keep 3. Boosted deals no longer exist, so the old "boosted is a subset of the
+ * caps are back (PRO 3, MAX 10). LITE is a sold plan again (owner,
+ * 2026-10-23) and keeps 3. Boosted deals no longer exist, so the old "boosted is a subset of the
  * total" chain (claim 3) went with them.
  *
  *   1. THE NUMBERS. A cap that drifts silently is a card that lies.

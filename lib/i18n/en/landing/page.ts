@@ -3,7 +3,7 @@
  *
  * OWNED BY the page extraction of the landing i18n split. The sibling
  * fragments are `./demo.ts` (components/landing/InteractiveDemo.tsx) and
- * `./pricing.ts` (components/pricing/EarningsFlow.tsx + PlanEarningsBadge).
+ * `./pricing.ts` (components/pricing/PlanEarningsBadge + the landing plan cards).
  * All three are spread into ONE flat `landing` namespace by `./index.ts`, so a
  * key defined twice is a TYPE error rather than a silent last-one-wins.
  *
@@ -233,9 +233,7 @@ export const landingPage = {
   // COUNT that lib/trial-gate.ts does not enforce.
   //
   // ⚠️ CONSEQUENCE, RECORDED RATHER THAN PATCHED: with the START HERE card
-  // deleted and the plan cards now gated behind the flow, NOTHING mentions
-  // the free trial above the reveal. The only trial copy left is on the Max
-  // card's button, which the visitor reaches after finishing the questions.
+  // deleted, the only trial copy on the page is on the Max card's button.
   //
   // ⬅️ THE GATE'S OWN COPY IS ALSO GONE NOW. `pricing.lockedHeading` (later
   // split into `…Lead` + `…Accent`) and `pricing.lockedCta` were the band that
@@ -270,13 +268,13 @@ export const landingPage = {
          content was a button pointing back up at the first one had nothing
          left to say.
 
-     ⚠️ THE GATE'S GUARANTEE DID NOT GO WITH ITS COPY. The plan cards are
-     still a conditional render behind `flowAnswers`, and there is now no
-     second block to scroll to at all — see app/LandingClient.tsx.
+     ⬅️ 2026-10-23 SUPERSEDES THE GATE. The earnings typeform itself is gone
+     (owner: *"get rid of the typeform thing and just show the pricing
+     cards"*), so the cards always render and there is no flow to finish.
 
      Deleted from all five catalogues in the same commit; nothing parked as
-     pending. `pricing.costEyebrow` below SURVIVES — it labels the cards in
-     the finished state and is still rendered. */
+     pending. `pricing.costEyebrow` below SURVIVES — it is the section's
+     eyebrow over the toggle and the cards. */
   "pricing.costEyebrow": "And what it costs",
   // ⚠️ TWO KEYS, ONE SENTENCE (B2). The serif accent goes on the PAYOFF —
   // "see it." — and the sans lead is what makes it read as an accent. Split
@@ -302,7 +300,7 @@ export const landingPage = {
   //
   // ⚠️ NO TOKEN LEFT, AND THAT IS DELIBERATE, NOT A LOST NUMBER. The caption
   // directly under the button is `pricing.trialNoCard` + `pricing.trialFinePrint`
-  // — "No card required. {days} days free, with credits for {edits} edited videos." — so the
+  // — "No card required. {days} days free, with {edits} edited videos." — so the
   // button was printing the duration immediately above a line that prints it.
   // The 7 is stated ONCE now, in the place that also carries "no card".
   //
@@ -315,7 +313,7 @@ export const landingPage = {
   // takes no payment method. It was step 1 of the deleted card ("Sign up, no
   // card.") and it now sits under the Max button.
   "pricing.trialNoCard": "No card required.",
-  "pricing.trialFinePrint": "{days} days free, with credits for {edits} edited videos.",
+  "pricing.trialFinePrint": "{days} days free, with {edits} edited videos.",
   "pricing.badgeMostPopular": "MOST POPULAR",
   "pricing.badgePowerCreator": "POWER CREATOR",
   /* ═══ TOMBSTONE: EIGHT KEYS DELETED 2026-09-04, WHEN THE CARDS GOT SIMPLE ═══
