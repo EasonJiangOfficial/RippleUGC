@@ -144,9 +144,10 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 201 migration
-   directories and 4 pending** against the 2026-10-19 22:40:26 UTC read-only refresh, plus the Boosted retirement data
-   migration, the community Inspo channel migration and the daily target reminder columns, all added 2026-10-22 (the figures §1 states, and the
+   both move. **The current local candidate carries 203 migration
+   directories and 6 pending** against the 2026-10-19 22:40:26 UTC read-only refresh, plus the Boosted retirement data
+   migration, the community Inspo channel migration and the daily target reminder columns, all added 2026-10-22, and
+   the monthly edit limits and the plan credits expiry, added 2026-10-23 (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -155,11 +156,12 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** (4 as of 2026-10-22: `20261019120000_campaign_boost_unpaid_at`, then
+2. **The current pending migrations in §1** (6 as of 2026-10-23: `20261019120000_campaign_boost_unpaid_at`, then
    `20261022100000_boosted_retirement_data`, which writes the column the first one adds, then
    `20261022120000_discord_trending_feed_one_per_org`, then `20261022180000_user_daily_target_reminders`, two
-   additive `User` columns. Run §1's Boosted retirement pre-flight counts and §1's one-feed-per-org duplicate
-   check before the deploy).
+   additive `User` columns, then `20261023100000_monthly_edit_limits`, two additive `SiteSettings` columns, then
+   `20261023110000_plan_credits_expiry`, data only. Run §1's Boosted retirement pre-flight counts, §1's
+   one-feed-per-org duplicate check and §1's plan credits expiry pre-flight before the deploy).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -448,21 +450,72 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-19 22:40:26 UTC read-only refresh, plus three migrations added 2026-10-22
+### Current production snapshot — 2026-10-19 22:40:26 UTC read-only refresh, plus three migrations added 2026-10-22 and two added 2026-10-23
 
-`prisma/migrations/` has **201** migration directories in this branch. A fresh
+`prisma/migrations/` has **203** migration directories in this branch. A fresh
 read-only production query on 2026-10-19 verified all 197 older local names applied and zero
 unresolved migrations. `20261022100000_boosted_retirement_data`,
-`20261022120000_discord_trending_feed_one_per_org` and `20261022180000_user_daily_target_reminders` were added after that read, and no
+`20261022120000_discord_trending_feed_one_per_org`, `20261022180000_user_daily_target_reminders`,
+`20261023100000_monthly_edit_limits` and `20261023110000_plan_credits_expiry` were added after that read, and no
 `_prisma_migrations` read was made from this branch, so repeat §6 before the deploy.
-**4 are pending** in the local candidate:
+**6 are pending** in the local candidate:
 
 ```text
 20261019120000_campaign_boost_unpaid_at
 20261022100000_boosted_retirement_data
 20261022120000_discord_trending_feed_one_per_org
 20261022180000_user_daily_target_reminders
+20261023100000_monthly_edit_limits
+20261023110000_plan_credits_expiry
 ```
+
+`20261023100000_monthly_edit_limits` is additive only (owner 2026-10-23: "Just offer editing services for Pro and
+Max. Don't offer any credits."): `SiteSettings.proMonthlyEditLimit INTEGER DEFAULT 7` and
+`SiteSettings.maxMonthlyEditLimit INTEGER DEFAULT 11`, both `ADD COLUMN IF NOT EXISTS`, nullable (NULL = unlimited).
+The DEFAULT fills the one existing row, so Pro includes 7 edits and Max 11 per billing period from the moment it
+applies. It cannot fail on apply. Each edit over the limit debits 4 purchased credits.
+
+`20261023110000_plan_credits_expiry` is data only (owner 2026-10-23, asked what happens to granted plan credits:
+"expire"). One `DO` block: every ACTIVE `CreditAccount` with `balanceCredits > 0`, no `TOPUP` ledger entry and no
+`CreditCycleEvent` (`cycleKey` `plan-credits-retired-2026-10-23`, `EXPIRY`) gets the credit-account advisory lock
+(same key and order as `lib/credits/tx.ts`), a row lock, one `EXPIRY` ledger entry for the whole balance, one
+`CreditCycleEvent`, and balance + plan pile set to 0 with `version + 1`. FROZEN accounts and any account that ever
+bought a pack are left alone. A second run changes 0 rows.
+
+**Plan credits expiry pre-flight (read-only, before the deploy).** Expected production figures are from the
+2026-10-23 read-only read.
+
+```sql
+-- 1. Accounts the file expires, and the credits: expect 117 accounts, 17,171 credits, 3,717 in the plan pile.
+SELECT count(*), sum("balanceCredits"), sum("planBalanceCredits") FROM "CreditAccount" a
+ WHERE a."balanceCredits" > 0 AND a."status" = 'ACTIVE'
+   AND NOT EXISTS (SELECT 1 FROM "CreditLedgerEntry" e WHERE e."creditAccountId" = a."id" AND e."type" = 'TOPUP');
+-- 2. Purchased packs: expect 0.
+SELECT count(*) FROM "CreditLedgerEntry" WHERE "type" = 'TOPUP';
+-- 3. FROZEN accounts: expect 0.
+SELECT count(*) FROM "CreditAccount" WHERE "status" = 'FROZEN';
+-- 4. Open charged edit requests (a later refund would hand back expired credits): expect 0.
+SELECT count(*) FROM "EditRequest" WHERE "status" IN ('AVAILABLE', 'CLAIMED') AND "creditsCharged" > 0 AND "refundedAt" IS NULL;
+-- 5. SiteSettings rows (the limit DEFAULT fills each one): expect 1.
+SELECT count(*) FROM "SiteSettings";
+-- 6. Accounts whose cached balance does not match the ledger (the EXPIRY keeps any gap): expect 0.
+SELECT count(*) FROM "CreditAccount" a
+ WHERE a."balanceCredits" <> COALESCE((SELECT sum(e."amountCredits") FROM "CreditLedgerEntry" e WHERE e."creditAccountId" = a."id"), 0);
+```
+
+A non-zero answer to 2, 3, 4 or 6 is resolved by hand before the deploy. **Post-deploy re-check:** the OLD Railway
+worker can still grant plan credits until it redeploys, so once all three Railway services run the new commit, run:
+
+```sql
+-- Expect 0. A GRANT the old worker wrote after the expiry is plan credit the file did not see.
+SELECT count(*) FROM "CreditLedgerEntry" e
+ WHERE e."type" = 'GRANT'
+   AND e."createdAt" > (SELECT min(c."createdAt") FROM "CreditCycleEvent" c WHERE c."cycleKey" = 'plan-credits-retired-2026-10-23');
+```
+
+If any appear, the fix is `expireCycleCredits` (lib/credits/cycle.ts) for each of those users with a NEW
+`cycleKey` (e.g. `plan-credits-retired-2026-10-23-late`). Never re-run this file: `migrate deploy` will not run an
+applied migration again, and the `cycleKey` guard already marks those accounts as done.
 
 `20261022120000_discord_trending_feed_one_per_org` is additive (community Inspo channel,
 handoffs/2026-10-22-community-discord-inspo-channel.md): it adds the nullable

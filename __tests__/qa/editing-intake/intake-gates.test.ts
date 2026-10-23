@@ -57,6 +57,13 @@ vi.mock("@/lib/prisma", () => ({
     return fakeRef.client;
   },
 }));
+// Included monthly edits (owner, 2026-10-23). `remaining: 0` = every video is
+// over the month's limit and paid, which is the money the controls below
+// assert. The real count runs on Postgres in monthly-edit-budget.db.test.ts.
+const monthlyEdits = vi.hoisted(() => ({ remaining: 0 as number | null }));
+vi.mock("@/lib/editor/monthly-edit-budget", () => ({
+  remainingMonthlyEdits: vi.fn(async () => monthlyEdits.remaining),
+}));
 vi.mock("@/lib/notification-service", () => ({
   createNotification: vi.fn(async () => ({ ok: true, notificationId: "n1" })),
 }));
@@ -115,6 +122,19 @@ describe("editing-intake-02 — auto-editing switched OFF must refuse every subm
     const res = await submit("u_on", "PRO", 1);
     expect(res.ok).toBe(true);
     expect(res.ok && res.creditsCharged).toBe(4);
+  });
+
+  it("control — inside the month's included edits the same submit is created and charges 0", async () => {
+    fake.seedUser({ id: "u_on_free", plan: "PRO", ...({ autoEditingEnabled: true } as object) });
+    await fake.seedCredits("u_on_free", 0);
+    monthlyEdits.remaining = 7;
+    try {
+      const res = await submit("u_on_free", "PRO", 1);
+      expect(res).toMatchObject({ ok: true, creditsCharged: 0 });
+      expect(fake.credits.ledgerEntries.size).toBe(0);
+    } finally {
+      monthlyEdits.remaining = 0;
+    }
   });
 
   it("editing-intake-02 — with the switch OFF the same submit still charges 4 credits and creates the job", async () => {

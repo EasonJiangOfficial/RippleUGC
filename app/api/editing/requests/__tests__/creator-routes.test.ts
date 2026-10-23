@@ -95,6 +95,14 @@ vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: vi.fn(async () => ({ allowed: true })),
 }));
 
+// Included monthly edits (2026-10-23). `remaining: 0` = every video is paid,
+// which is the money this suite asserts; tests that need included edits set it.
+// The real count is proven on Postgres in monthly-edit-budget.db.test.ts.
+const monthlyEdits = vi.hoisted(() => ({ remaining: 0 as number | null }));
+vi.mock("@/lib/editor/monthly-edit-budget", () => ({
+  remainingMonthlyEdits: vi.fn(async () => monthlyEdits.remaining),
+}));
+
 vi.mock("@/lib/notification-service", () => ({
   createNotification: vi.fn(async () => ({ ok: true, notificationId: "n1" })),
 }));
@@ -155,6 +163,7 @@ beforeEach(() => {
   s3.deleteStorageObjects.mockResolvedValue({ deleted: 0, errors: [] });
   s3Holds();
   asCreator();
+  monthlyEdits.remaining = 0;
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -425,7 +434,8 @@ describe("POST /api/editing/requests", () => {
     );
     expect(res.status).toBe(402);
     const body = await res.json();
-    expect(body.reason).toBe("INSUFFICIENT_CREDITS");
+    expect(body.reason).toBe("MONTHLY_EDIT_LIMIT");
+    expect(body.error).toBe("This month's edits are used. Buy a credit pack for more.");
     expect(body.shortfallCredits).toBe(2);
     expect(body.requiredCredits).toBe(4);
 
@@ -438,6 +448,38 @@ describe("POST /api/editing/requests", () => {
     ).toHaveLength(0);
 
     // It is refused BEFORE we even HEAD the objects — the block precedes the work.
+    expect(s3.headObject).not.toHaveBeenCalled();
+  });
+
+  // Owner, 2026-10-23: editing is included with Pro and Max up to the admin's
+  // monthly limit. A zero balance must not block an edit the plan includes.
+  it("an edit inside the monthly limit goes through on a 0 balance, charging nothing", async () => {
+    await seedCreator("MAX", 0);
+    monthlyEdits.remaining = 1;
+    const res = await SUBMIT(
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [OWN] }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, creditsCharged: 0 });
+    expect(fake.editRequests.size).toBe(1);
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+  });
+
+  it("the pre-check prices only the videos over the limit", async () => {
+    await seedCreator("MAX", 2);
+    monthlyEdits.remaining = 2;
+    const res = await SUBMIT(
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [OWN], videoCount: 3 }),
+    );
+    expect(res.status).toBe(402);
+    expect(await res.json()).toMatchObject({
+      reason: "MONTHLY_EDIT_LIMIT",
+      error: "This month's edits are used. Buy a credit pack for more.",
+      requiredCredits: 4,
+      balanceCredits: 2,
+      shortfallCredits: 2,
+    });
+    expect(fake.editRequests.size).toBe(0);
     expect(s3.headObject).not.toHaveBeenCalled();
   });
 
@@ -494,6 +536,7 @@ describe("POST /api/editing/requests", () => {
     expect(res.status).toBe(403);
     const body = await res.json();
     expect(body.reason).toBe("PLAN_NOT_ELIGIBLE");
+    expect(body.error).toBe("Editing comes with Pro and Max.");
     // The upsell half (owner, 2026-09-04: *"Editing is only included in the
     // Pro and Max plans"*) — the sentence AND a way out.
     expect(body.upgradeRequired).toBe(true);

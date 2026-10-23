@@ -97,6 +97,9 @@ function defaultSiteSettings(): SiteSettings {
     maxFreeRefreshes: 1,
     maxProRefreshes: 3,
     maxMaxRefreshes: 5,
+    // Included edits per billing period. Mirrors the schema defaults.
+    proMonthlyEditLimit: 7,
+    maxMonthlyEditLimit: 11,
     viewFreezeDays: 14,
     maintenanceMode: false,
     stripeConnectEnabled: true,

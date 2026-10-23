@@ -1576,7 +1576,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         const status =
           offer.blocked.reason === "TRIAL_EDIT_LIMIT"
             ? 403
-            : offer.blocked.reason === "INSUFFICIENT_CREDITS" ||
+            : offer.blocked.reason === "MONTHLY_EDIT_LIMIT" ||
                 offer.blocked.reason === "ACCOUNT_FROZEN"
               ? 402
               : 400;

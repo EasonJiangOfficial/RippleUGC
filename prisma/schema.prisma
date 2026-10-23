@@ -3011,6 +3011,11 @@ model SiteSettings {
   maxFreeRefreshes  Int     @default(1)
   maxProRefreshes   Int     @default(3)
   maxMaxRefreshes   Int     @default(5)
+  // Edits included each billing period (owner, 2026-10-23: editing comes with
+  // Pro and Max; an admin sets the limit). NULL = unlimited. An edit over the
+  // limit debits purchased credits (lib/editor/monthly-edit-budget.ts).
+  proMonthlyEditLimit Int? @default(7)
+  maxMonthlyEditLimit Int? @default(11)
   viewFreezeDays    Int     @default(14)
   maintenanceMode   Boolean @default(false)
 
