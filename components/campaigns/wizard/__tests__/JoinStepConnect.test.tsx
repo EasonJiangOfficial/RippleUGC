@@ -504,7 +504,9 @@ describe("D2 — trial_recycled plan-downgrade notice surfaces in the wizard (ne
 
     const notice = await screen.findByTestId("connect-notice");
     expect(notice).toHaveTextContent(/your free trial doesn't carry over/i);
-    expect(notice).toHaveTextContent(/free plan/i);
+    // Owner, 2026-10-23: "there is no free tier" — never name a Free plan.
+    expect(notice).toHaveTextContent(/Choose Lite, Pro or Max/);
+    expect(notice).not.toHaveTextContent(/free plan/i);
     // Distinct from the error banner: role=status, NOT role=alert.
     expect(notice).toHaveAttribute("role", "status");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
