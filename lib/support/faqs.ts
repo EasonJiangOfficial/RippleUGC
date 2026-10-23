@@ -66,11 +66,6 @@ export interface SupportFaqSection {
   readonly items: readonly SupportFaq[];
 }
 
-/** `0.5 -> "$0.50"`. One credit is exactly $1.00 (lib/credits/cash-value.ts). */
-function dollars(credits: number): string {
-  return `$${credits.toFixed(2)}`;
-}
-
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
@@ -89,29 +84,12 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
       title: "Credits",
       items: [
         {
-          id: "what-are-credits",
-          question: "What is a credit?",
+          id: "more-edits",
+          question: "Can I get more edits?",
           answer: [
-            "One credit is one US dollar. Credits are a prepaid balance you spend on one thing only: editing.",
-            `Only ${meteredPlans.join(" and ")} hold credits. On Lite there is no credit balance at all: Lite sits outside the credit system, so nothing on Lite can spend one.`,
+            `Pro and Max include monthly editing. Need more? Buy a credit pack (${plural(editCredits, "credit")} an edit). Packs are for ${meteredPlans.join(" and ")} only, and packs you buy never expire.`,
           ],
-          link: { href: "/credits", label: "See your balance and buy more" },
-        },
-        {
-          id: "what-costs-credits",
-          question: "What costs credits, and what is free?",
-          answer: [
-            "Auto-posting is free on every plan, however many posts you schedule. Credits buy exactly one thing: editing.",
-            `Editing costs ${plural(editCredits, "credit")} (${dollars(editCredits)}) per video.`,
-            "If you never send a video for editing, you never spend a credit.",
-          ],
-        },
-        {
-          id: "credits-expire",
-          question: "Do my credits expire?",
-          answer: [
-            "No. Credits roll over and nothing expires at the end of a billing cycle. Your monthly credits are added to what you already have; they never replace it.",
-          ],
+          link: { href: "/credits", label: "Buy a credit pack" },
         },
       ],
     },
@@ -138,7 +116,7 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           id: "who-can-edit",
           question: "Who can use editing?",
           answer: [
-            `Ripple's editors are on ${meteredPlans.join(" and ")}. On any plan, if an editor is assigned to you, you can send your clips to that editor.`,
+            `Ripple's editors are on ${meteredPlans.join(" and ")}, with monthly editing included. Lite has no included editing. On any plan, if an editor is assigned to you, you can send your clips to that editor.`,
           ],
           link: { href: "/editing", label: "Go to Editing" },
         },
@@ -147,7 +125,6 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           question: "How does editing work?",
           answer: [
             "You send a video and a brief from the Editing page. It goes into the queue, an editor claims it, and they deliver the cut back to you there.",
-            `The ${plural(editCredits, "credit")} come off your balance when you make the request, not when the edit lands. If the charge cannot go through, the request is never created, so you are never billed for a request that does not exist.`,
           ],
           link: { href: "/editing", label: "Request an edit" },
         },
@@ -186,7 +163,7 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
             // ⚠️ THE DAY COUNT IS DERIVED FROM `TRIAL_DURATION_MS`, NEVER TYPED.
             `Your trial ends ${plural(TRIAL_TOTAL_DAYS, "day")} after it starts. That is the only thing that ends it.`,
             `Posting is free on every plan, so publishing does not use the trial up. However many videos you send out, the trial runs its ${plural(TRIAL_TOTAL_DAYS, "day")}.`,
-            `The trial's credits cover about ${TRIAL_FREE_POSTS} videos edited and posted, at ${plural(editCredits, "credit")} an edit. When the ${plural(TRIAL_TOTAL_DAYS, "day")} are up you pick a plan before you carry on. Nothing is charged automatically.`,
+            `The trial includes ${TRIAL_FREE_POSTS} edited videos. When the ${plural(TRIAL_TOTAL_DAYS, "day")} are up you pick a plan before you carry on. Nothing is charged automatically.`,
           ],
           link: { href: "/pricing", label: "See the plans" },
         },

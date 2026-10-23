@@ -52,6 +52,19 @@ describe("HELP_SYSTEM_PROMPT", () => {
     expect(HELP_SYSTEM_PROMPT).toContain("Feedback tab");
   });
 
+  it("states the 2026-10-23 editing and credit-pack rules, with no plan credit clauses", () => {
+    expect(HELP_SYSTEM_PROMPT).toContain("No Ripple editors unless an editor is assigned. No credit packs.");
+    expect(HELP_SYSTEM_PROMPT).toContain("Ripple's editors, with monthly editing included.");
+    expect(HELP_SYSTEM_PROMPT).toContain("Ripple's editors with more monthly editing, and the AI research agent.");
+    expect(HELP_SYSTEM_PROMPT).toContain("Plans include no credits. Pro and Max can buy credit packs");
+    expect(HELP_SYSTEM_PROMPT).toContain("edited videos.");
+    expect(HELP_SYSTEM_PROMPT).toContain("no credit card needed");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("What credits buy");
+    expect(HELP_SYSTEM_PROMPT).not.toMatch(/credits\/month/);
+    // Route paths (/campaigns) stay; the prose says "UGC deal(s)".
+    expect(HELP_SYSTEM_PROMPT.replace(/\/campaigns\S*/g, "")).not.toMatch(/campaign/i);
+  });
+
   it("says the research agent can remove and detach, not only add", () => {
     expect(HELP_SYSTEM_PROMPT).toMatch(/clear EMPTY rows/i);
     expect(HELP_SYSTEM_PROMPT).toMatch(/EXISTING rows/i);
