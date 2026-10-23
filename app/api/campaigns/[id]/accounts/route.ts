@@ -7,6 +7,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
+import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
+import { sameRailAsWhere } from "@/lib/connected-account/rails";
 import { prisma } from "@/lib/prisma";
 import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
 import {
@@ -16,12 +18,10 @@ import {
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
-import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
 import {
   refuseAdminControlledCampaignWrite,
   adminControlledCampaignWriteResponse,
 } from "@/lib/connected-account/campaign-bind-guard";
-import { sameRailAsWhere } from "@/lib/connected-account/rails";
 
 const schema = z.object({
   accountId: z.string().min(1),
@@ -101,6 +101,9 @@ async function postHandler(req: NextRequest, { params }: Params) {
   );
   if (refusal) return adminControlledCampaignWriteResponse(refusal);
 
+
+  // Creator OAuth accounts may share a platform; partner bindings retain their slot guard.
+  if (account.provider === "PARTNER") {
   // Enforce 1 account per platform per campaign PER RAIL. On a boosted deal the
   // partner's handle and the creator's own OAuth account for the SAME platform
   // are two different slots — that is what lets the deal post both ways. See
@@ -126,6 +129,8 @@ async function postHandler(req: NextRequest, { params }: Params) {
       },
       { status: 409 }
     );
+  }
+
   }
 
   const updated = await prisma.connectedAccount.update({

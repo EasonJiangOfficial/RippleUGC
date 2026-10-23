@@ -98,7 +98,7 @@ describe("the worker loads the facts reason 3 reads", () => {
 
 describe("the hold is re-asserted by Postgres inside the claim", () => {
   it("the atomic claim's WHERE spreads NO_OPEN_PAID_EDIT_REQUEST_WHERE", () => {
-    const claim = at("const claim = await prisma.scheduledPost.updateMany({");
+    const claim = at("claim = await prisma.$transaction(async tx => {");
     // Bounded window: the claim statement itself, not the publish machinery
     // that follows it.
     const body = CODE.slice(claim, claim + 900);
@@ -116,7 +116,7 @@ describe("the hold is re-asserted by Postgres inside the claim", () => {
   it("the claim keeps its existing compare-and-set — the fragment ADDS, never replaces", () => {
     // Losing `publishJobId` or the status set here would re-open the
     // double-publish race the fragment sits beside.
-    const claim = at("const claim = await prisma.scheduledPost.updateMany({");
+    const claim = at("claim = await prisma.$transaction(async tx => {");
     const body = CODE.slice(claim, claim + 900);
     expect(body).toMatch(/publishJobId:\s*post\.publishJobId/);
     expect(body).toMatch(/status:\s*\{\s*in:\s*\["SCHEDULED",\s*"PUBLISHING"\]\s*\}/);
@@ -125,14 +125,14 @@ describe("the hold is re-asserted by Postgres inside the claim", () => {
 
   it("the pre-check still PRECEDES the claim — a held post is never flipped to PUBLISHING", () => {
     expect(at("editorHoldReason(post)")).toBeLessThan(
-      at("const claim = await prisma.scheduledPost.updateMany({"),
+      at("claim = await prisma.$transaction(async tx => {"),
     );
   });
 
   it("a zero-row claim aborts rather than publishing anyway", () => {
     // With the fragment in the WHERE, `count === 0` is now ALSO how a
     // last-millisecond pool request stops the publish.
-    const claim = at("const claim = await prisma.scheduledPost.updateMany({");
+    const claim = at("claim = await prisma.$transaction(async tx => {");
     const body = CODE.slice(claim, claim + 1400);
     expect(body).toMatch(/if\s*\(claim\.count\s*===\s*0\)/);
     expect(body).toMatch(/\breturn;/);
@@ -149,7 +149,7 @@ describe("the hold is re-asserted by Postgres inside the claim", () => {
    * truth-to-user protocol, and it is cheap: the branch is already the rare one.
    */
   it("a zero-row claim NAMES the pool hold when that is what refused it", () => {
-    const claim = at("const claim = await prisma.scheduledPost.updateMany({");
+    const claim = at("claim = await prisma.$transaction(async tx => {");
     const body = CODE.slice(claim, claim + 2600);
     // It re-reads the relation rather than trusting the stale snapshot — the
     // whole point of this branch is that the row changed under us.

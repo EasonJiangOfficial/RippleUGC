@@ -42,7 +42,7 @@ vi.mock("@/lib/prisma", () => ({
       findMany: (...a: unknown[]) => h.findManyPosts(...a),
       count: (...a: unknown[]) => h.countPosts(...a),
     },
-    driveWatchFolder: { findFirst: (...a: unknown[]) => h.findFirstFolder(...a) },
+    driveWatchFolder: { findMany: async (...a: unknown[]) => { const folder = await h.findFirstFolder(...a); return folder ? [folder] : []; } },
     connectedAccount: { findMany: (...a: unknown[]) => h.findManyAccounts(...a) },
     $transaction: (...a: unknown[]) => h.$transaction(...a),
   },

@@ -18,7 +18,8 @@ const {
   requireProUserMock: vi.fn(),
   prismaMock: {
     campaign: { findFirst: vi.fn() },
-    driveWatchFolder: { upsert: vi.fn() },
+    $queryRaw: vi.fn(), $transaction: vi.fn(),
+    driveWatchFolder: { create: vi.fn(), update: vi.fn(), findMany: vi.fn() },
   },
   verifyOAuthNonceMock: vi.fn(),
   axiosPostMock: vi.fn(),
@@ -56,6 +57,8 @@ function makeReq(): NextRequest {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  prismaMock.$transaction.mockImplementation(cb => cb(prismaMock));
+  prismaMock.driveWatchFolder.findMany.mockResolvedValue([]);
   // Hermetic: the handler builds redirect URLs from these env vars.
   process.env.NEXTAUTH_URL = "http://localhost:3000";
   process.env.GOOGLE_CLIENT_ID = "test-client-id";
@@ -75,7 +78,7 @@ describe("GET /api/oauth/google-drive/callback — Pro gate", () => {
     // None of the OAuth handshake / token storage runs for a Free user.
     expect(verifyOAuthNonceMock).not.toHaveBeenCalled();
     expect(axiosPostMock).not.toHaveBeenCalled();
-    expect(prismaMock.driveWatchFolder.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
   });
 
   it("proceeds past the gate for a Pro user", async () => {
@@ -88,13 +91,13 @@ describe("GET /api/oauth/google-drive/callback — Pro gate", () => {
     axiosPostMock.mockResolvedValue({
       data: { access_token: "at", refresh_token: "rt", expires_in: 3600 },
     });
-    prismaMock.driveWatchFolder.upsert.mockResolvedValue({});
+    prismaMock.driveWatchFolder.create.mockResolvedValue({});
 
     const res = await GET(makeReq());
     // Pro user gets the success redirect, and the token exchange + upsert ran.
     expect(res.status).toBe(200);
     expect(axiosPostMock).toHaveBeenCalled();
-    expect(prismaMock.driveWatchFolder.upsert).toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.create).toHaveBeenCalled();
   });
 });
 
@@ -119,7 +122,7 @@ describe("GET /api/oauth/google-drive/callback — archived campaign", () => {
     expect(body.url).toContain("error=campaign_not_found");
     // No token exchange and no persistence for an archived target.
     expect(axiosPostMock).not.toHaveBeenCalled();
-    expect(prismaMock.driveWatchFolder.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
   });
 
   it("scopes the campaign lookup to non-archived (archivedAt: null)", async () => {
@@ -146,7 +149,7 @@ describe("GET /api/oauth/google-drive/callback — archived campaign", () => {
 
     expect(res.status).toBe(403);
     expect(prismaMock.campaign.findFirst).not.toHaveBeenCalled();
-    expect(prismaMock.driveWatchFolder.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
   });
 });
 
@@ -191,7 +194,7 @@ describe("GET /api/oauth/google-drive/callback — session absent (401) degrades
     expect(res.status).not.toBe(401);
     // No token exchange / DB write for a session-absent request.
     expect(axiosPostMock).not.toHaveBeenCalled();
-    expect(prismaMock.driveWatchFolder.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
   });
 
   it("plan-denied (403) is UNCHANGED — a real authz denial keeps its JSON 403 (not session-expired)", async () => {
@@ -203,4 +206,42 @@ describe("GET /api/oauth/google-drive/callback — session absent (401) degrades
     expect(res.status).toBe(403);
     expect(sessionExpiredResponse).not.toHaveBeenCalled();
   });
+});
+
+
+it("reconnects only an explicitly selected sibling folder", async () => {
+  requireProUserMock.mockResolvedValue({ userId: "user-1", error: null });
+  verifyOAuthNonceMock.mockResolvedValue(true);
+  prismaMock.campaign.findFirst.mockResolvedValue({ id: "camp-1", userId: "user-1" });
+  axiosPostMock.mockResolvedValue({ data: { access_token: "qa-access", refresh_token: "qa-refresh", expires_in: 3600 } });
+  prismaMock.driveWatchFolder.findMany.mockResolvedValue([{ id: "second-folder" }]);
+  const response = await GET(new NextRequest("http://localhost/api/oauth/google-drive/callback?code=abc&state=nonce:camp-1:second-folder"));
+  expect((await response.json()).ok).toBe(true);
+  expect(prismaMock.driveWatchFolder.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { campaignId: "camp-1", userId: "user-1", id: "second-folder" } }));
+  expect(prismaMock.driveWatchFolder.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "second-folder", campaignId: "camp-1", userId: "user-1" } }));
+  expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
+});
+it("refuses a legacy ambiguous reconnect instead of rotating sibling credentials", async () => {
+  requireProUserMock.mockResolvedValue({ userId: "user-1", error: null });
+  verifyOAuthNonceMock.mockResolvedValue(true);
+  prismaMock.campaign.findFirst.mockResolvedValue({ id: "camp-1", userId: "user-1" });
+  axiosPostMock.mockResolvedValue({ data: { access_token: "qa-access", refresh_token: "qa-refresh", expires_in: 3600 } });
+  prismaMock.driveWatchFolder.findMany.mockResolvedValue([{ id: "first" }, { id: "second" }]);
+  const response = await GET(makeReq());
+  expect((await response.json()).ok).toBe(false);
+  expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
+  expect(prismaMock.driveWatchFolder.create).not.toHaveBeenCalled();
+});
+
+it("safely refuses a second folder while the legacy rollout index remains", async () => {
+  requireProUserMock.mockResolvedValue({ userId: "user-1", error: null });
+  verifyOAuthNonceMock.mockResolvedValue(true);
+  prismaMock.campaign.findFirst.mockResolvedValue({ id: "camp-1", userId: "user-1" });
+  axiosPostMock.mockResolvedValue({ data: { access_token: "qa-token", expires_in: 3600 } });
+  prismaMock.driveWatchFolder.create.mockRejectedValueOnce({ code: "P2002", meta: { target: ["campaignId"] } });
+  const response = await GET(new NextRequest("http://localhost/api/oauth/google-drive/callback?code=abc&state=nonce:camp-1:new"));
+  const body = await response.json();
+  expect(body.ok).toBe(false);
+  expect(decodeURIComponent(body.url)).toContain("after the account-set rollout finishes");
+  expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
 });

@@ -239,11 +239,9 @@ describe("a BOOSTED campaign carries BOTH sets of accounts", () => {
     guardSeesBoosted();
     seedAttachable();
     await call();
-    // The occupancy probe is the SECOND connectedAccount.findFirst (the first
-    // is the ownership fetch).
-    expect(mocks.prisma.connectedAccount.findFirst.mock.calls[1][0]).toMatchObject({
-      where: { campaignId: "c1", platform: "INSTAGRAM", accessToken: { not: "" } },
-    });
+    // Multiple creator accounts are allowed; no platform occupancy probe runs.
+    expect(mocks.prisma.connectedAccount.findFirst).toHaveBeenCalledTimes(1);
+    expect(mocks.prisma.connectedAccount.update).toHaveBeenCalled();
   });
 
   it("the refusal happens AFTER the ownership 404 — a stranger learns nothing", async () => {

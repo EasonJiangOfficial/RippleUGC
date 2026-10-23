@@ -44,7 +44,6 @@ import {
 } from "@/lib/providers/pfm-backoff";
 import type { ConnectedAccount, Platform } from "@prisma/client";
 import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
-import { sameRailWhere } from "@/lib/connected-account/rails";
 
 interface PfmSocialAccount {
   id: string;
@@ -548,7 +547,6 @@ export async function reconcilePfmAccounts(args: {
   const accountsToSync: ConnectedAccount[] = [];
   // Track platforms whose campaign slot a just-connected account has already
   // claimed this run, so only the first new account per platform takes it.
-  const claimedPlatforms = new Set<Platform>();
 
   for (const sa of pfmAccounts) {
     const platform = PLATFORM_SLUG_TO_ENUM[sa.platform];
@@ -572,10 +570,6 @@ export async function reconcilePfmAccounts(args: {
     // token (lib/providers/youtube-rollout.ts `pfmMayOverwriteRow`).
     if (!pfmMayOverwriteRow(existing)) continue;
 
-    // One IG + one TikTok per campaign. If the target campaign already has
-    // an active account on this platform, don't write campaignId — the new
-    // account stays orphaned for the user to assign via the dropdown.
-    //
     // REGRESSION FENCE (the wrong-platform connect bug): only ever attach an
     // account to the campaign when it is on the SAME platform the user
     // actually clicked to connect (connectedPlatform). Before the May-2026
@@ -604,139 +598,9 @@ export async function reconcilePfmAccounts(args: {
         ? null
         : requestedCampaignId;
     canAttach = canAttach && attachCampaignId !== null;
-    // A NEWLY-connected account on the just-connected platform is the one the
-    // user explicitly chose in PFM's chooser for THIS campaign — it must win
-    // the slot over any older account already bound there.
-    const isJustConnected =
-      !existing &&
-      connectedPlatform != null &&
-      platform === connectedPlatform &&
-      !claimedPlatforms.has(platform);
-    // Centralized attach decision (shared with the PFM webhook via
-    // decideCampaignAttach) — applied ONLY after canAttach has cleared the
-    // platform-match + one-per-platform-conflict gates below. Replaces the old
-    // adopt-only rule: a reconnect of a SOFT-DISCONNECTED row now re-points to
-    // the requested campaign instead of silently reactivating on a stale one,
-    // and an actively-bound-elsewhere row is reported (never moved). Declared
-    // here (before the conflict check) so the stale-reconnect branch below can
-    // set it directly instead of falling through to the empty-spread default,
-    // which is what let a soft-disconnected row reactivate on its OLD
-    // campaignId with zero signal (see the branch's comment).
+    // Each explicitly connected identity keeps its own campaign binding. A
+    // second handle on the same platform never evicts an existing handle.
     let attachCampaignData: { campaignId: string | null } | Record<string, never> = {};
-    if (canAttach && attachCampaignId) {
-      // PER-RAIL SLOT (2026-08-29). Every account this reconciler places is a
-      // Post-for-Me OAuth account — API-rail by construction (the upsert below
-      // always writes `encrypt("pfm:<id>")`, never empty). So the slot it
-      // competes for is the API-rail slot, and a boosted deal's token-less
-      // PARTNER handle on the same platform is simply not in the running: it
-      // holds the OTHER slot. That is the change that lets one deal carry two
-      // sets of accounts (`sameRailWhere`).
-      //
-      // ⚠️ THE `mayMoveAccount(conflict)` BRANCH BELOW STAYS. It is now
-      // unreachable through this query for a partner handle, and it stays as
-      // the fail-closed backstop for anything that reaches it another way — a
-      // guard that is load-bearing is not deleted because one caller stopped
-      // feeding it.
-      const conflict = await prisma.connectedAccount.findFirst({
-        where: {
-          campaignId: attachCampaignId,
-          platform,
-          disconnectedAt: null,
-          ...sameRailWhere(true),
-          ...(existing?.id ? { NOT: { id: existing.id } } : {}),
-        },
-        // `campaignId` is here only so the bind guard sees both ends of the
-        // eviction; it is `attachCampaignId` by the where-clause above.
-        select: { id: true, campaignId: true },
-      });
-      if (conflict) {
-        if (isJustConnected && !(await mayMoveAccount([attachCampaignId], conflict))) {
-          // ⛔ THE SLOT IS HELD BY THE PARTNER'S HANDLE ON A BOOSTED DEAL.
-          // Evicting it is the detach this guard exists to stop — a creator's
-          // stray reconnect must never unbind the account an admin set. The
-          // just-connected account does NOT take the slot either; it upserts
-          // orphaned, exactly like any other account that loses a conflict.
-          canAttach = false;
-        } else if (isJustConnected) {
-          // Move the previously-bound account off this campaign so the
-          // just-connected pick takes the slot (it stays connected, just
-          // orphaned for reassignment).
-          await prisma.connectedAccount.update({
-            where: { id: conflict.id },
-            data: { campaignId: null },
-          });
-          claimedPlatforms.add(platform);
-        } else if (existing && existing.disconnectedAt != null) {
-          // RECONNECT-INTO-OCCUPIED-SLOT (residual bug from #838): a
-          // SOFT-DISCONNECTED row being explicitly reconnected (we're inside
-          // `canAttach`, which already required connectedPlatform to match —
-          // this can't fire from passive reconcile) targets a campaign whose
-          // platform slot is actively held by a DIFFERENT account. Never
-          // steal that slot (that's the isJustConnected branch above, locked)
-          // — but also never let the upsert below silently reactivate the row
-          // on its STALE pre-disconnect campaignId, which is what happened
-          // before this fix: canAttach went false, attachCampaignData stayed
-          // `{}`, and the update spread nothing, so `disconnectedAt: null`
-          // cleared the soft-disconnect while `campaignId` kept whatever
-          // value was already in the row — reactivating it onto a campaign
-          // the caller never asked for, with no outcome surfaced anywhere.
-          // Fix: reactivate the row ORPHANED (campaignId: null) — connected,
-          // unassigned, exactly like a slot-losing just-connected account —
-          // and report it via boundElsewhere so the client renders an
-          // explicit state instead of the old silent no-op. Outcome shape
-          // reuses BoundElsewhereOutcome with the REQUESTED campaign's
-          // id/name (not the slot-holder's): the row isn't bound to anything
-          // now, but the requested campaign is the one the user was trying
-          // to reach and couldn't, which is what the "already connected to
-          // <campaign>" card needs to explain why nothing happened.
-          //
-          // RACE FIX: this branch is reachable CONCURRENTLY — the campaign
-          // page fires a mount passive/attach reconcile AND the connect poll's
-          // attach reconcile at nearly the same instant for the same account.
-          // The old read (`existing`) → write (upsert) → push sequence was
-          // non-atomic, so both callers could observe the soft-disconnect,
-          // both orphan the row, and both emit a slot_occupied outcome (a
-          // double report). Guard the disconnected→orphaned transition with a
-          // single `updateMany` asserting the EXACT pre-state (this row, this
-          // user, still disconnected, still on the same stale campaignId). At
-          // most one concurrent caller can flip it, and ONLY that caller
-          // (count === 1) reports the outcome; a caller that lost the race
-          // (count === 0) pushes nothing new — the winner already reported it.
-          // Default isolation suffices: the predicate can match once. The
-          // upsert below still runs and idempotently re-asserts
-          // `campaignId: null` (kept so the existing R3 assertions on the
-          // upsert's `update` payload hold, and so the row's username/token
-          // stay fresh).
-          canAttach = false;
-          attachCampaignData = { campaignId: null };
-          const claim = await prisma.connectedAccount.updateMany({
-            where: {
-              id: existing.id,
-              userId,
-              disconnectedAt: { not: null },
-              campaignId: existing.campaignId,
-            },
-            data: { campaignId: null, disconnectedAt: null },
-          });
-          if (claim.count === 1) {
-            const requestedCamp = await prisma.campaign.findFirst({
-              where: { id: attachCampaignId, userId },
-              select: { name: true },
-            });
-            boundElsewhere.push({
-              platform,
-              campaignId: attachCampaignId,
-              campaignName: requestedCamp?.name ?? null,
-              reason: "slot_occupied",
-            });
-          }
-        } else {
-          canAttach = false;
-        }
-      } else if (isJustConnected) {
-        claimedPlatforms.add(platform);
-      }
-    }
 
     if (canAttach && attachCampaignId) {
       const decision = decideCampaignAttach(existing, attachCampaignId);

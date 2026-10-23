@@ -98,6 +98,7 @@ async function authorizeCreatorDriveWatch(creatorId: string): Promise<CallerAuth
  * when Drive is disconnected (a save would then persist ids UNVERIFIED).
  */
 interface EditorWatchRow {
+  id: string;
   campaignId: string;
   folderId: string;
   folderName: string;
@@ -112,6 +113,7 @@ interface EditorWatchRow {
 
 function sanitizeEditorWatchRow(wf: EditorWatchRow) {
   return {
+    id: wf.id,
     campaignId: wf.campaignId,
     campaignName: wf.campaign.name,
     folderId: wf.folderId,
@@ -128,6 +130,7 @@ function sanitizeEditorWatchRow(wf: EditorWatchRow) {
 // Explicit projection — tokens are NEVER loaded from the DB, so they can never
 // leak into a response.
 const EDITOR_WATCH_SELECT = {
+  id: true,
   campaignId: true,
   folderId: true,
   folderName: true,
@@ -171,6 +174,7 @@ export async function GET(
 // or active flag (those stay creator-owned on the campaign route). `null` on the
 // ULTRA ids clears them (→ single-folder behavior), mirroring the campaign PATCH.
 const editorPatchSchema = z.object({
+  watchFolderId: z.string().min(1).optional(),
   campaignId: z.string().min(1),
   folderId: DRIVE_FOLDER_ID.optional(),
   folderName: FOLDER_NAME.optional(),
@@ -226,9 +230,12 @@ export async function PATCH(
     return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
-  const existing = await prisma.driveWatchFolder.findUnique({
-    where: { campaignId },
+  const folders = await prisma.driveWatchFolder.findMany({
+    where: { campaignId, userId: creatorId, ...(parsed.data.watchFolderId ? { id: parsed.data.watchFolderId } : {}) },
+    take: 2,
   });
+  if (folders.length > 1) return NextResponse.json({ error: "Choose a Drive folder" }, { status: 409 });
+  const existing = folders[0] ?? null;
   if (!existing) {
     return NextResponse.json(
       { error: "No Drive watch folder configured for this UGC deal" },
@@ -337,6 +344,7 @@ export async function PATCH(
   try {
     updated = await prisma.driveWatchFolder.update({
       where: {
+        id: existing.id,
         campaignId,
         swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null,
         igFacebookCrosspost: existing.igFacebookCrosspost ?? null,

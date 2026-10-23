@@ -39,9 +39,13 @@ export async function GET(req: NextRequest) {
   }
 
   // Load the watch folder to get the stored Drive access token
-  const watchFolder = await prisma.driveWatchFolder.findFirst({
-    where: { campaignId, userId: userId! },
+  const watchFolderId = new URL(req.url).searchParams.get("watchFolderId");
+  const folders = await prisma.driveWatchFolder.findMany({
+    where: { campaignId, userId: userId!, campaign: { userId: userId! }, ...(watchFolderId ? { id: watchFolderId } : {}) }, take: 2,
   });
+  if (folders.length > 1) return NextResponse.json({ error: "Choose a Drive folder" }, { status: 409 });
+  if (watchFolderId && !folders.length) return NextResponse.json({ error: "Drive folder not found" }, { status: 404 });
+  const watchFolder = folders[0];
 
   if (!watchFolder?.driveAccessToken) {
     return NextResponse.json(

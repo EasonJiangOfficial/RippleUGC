@@ -134,6 +134,7 @@ vi.mock("@/lib/prisma", () => {
         return { count: matched.length };
       },
     },
+    $queryRaw: vi.fn(async () => []),
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
   };
   return { prisma };

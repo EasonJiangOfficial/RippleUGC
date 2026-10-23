@@ -4,6 +4,8 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
+import { sameRailAsWhere } from "@/lib/connected-account/rails";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { removeCreatorFromBrandInspiration } from "@/lib/brand-inspiration";
@@ -13,12 +15,10 @@ import {
   emitRecomputedPostStatus,
   type RecomputeOutcome,
 } from "@/lib/posts/recompute-status";
-import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
 import {
   refuseAdminControlledCampaignWrite,
   adminControlledCampaignWriteResponse,
 } from "@/lib/connected-account/campaign-bind-guard";
-import { sameRailAsWhere } from "@/lib/connected-account/rails";
 
 const patchSchema = z.object({
   /**
@@ -98,6 +98,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
     }
 
+
+    // Creator OAuth accounts may share a platform; partner bindings retain their slot guard.
+    if (account.provider === "PARTNER") {
     // Enforce 1 account per platform per campaign PER RAIL — a boosted deal
     // holds the partner's handle AND the creator's own OAuth account for the
     // same platform, in two separate slots (see `sameRailWhere`). A normal deal
@@ -123,6 +126,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         { status: 409 }
       );
     }
+    }
+
   }
 
   // Manual username override is only meaningful for TikTok-via-PFM (the

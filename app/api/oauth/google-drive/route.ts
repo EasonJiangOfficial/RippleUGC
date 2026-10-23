@@ -18,6 +18,7 @@ import {
 } from "@/lib/oauth-webview";
 import { logOAuthFailure } from "@/lib/oauth-telemetry";
 import crypto from "crypto";
+import { prisma } from "@/lib/prisma";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 
@@ -52,10 +53,15 @@ export async function GET(req: NextRequest) {
     return webviewOpenInBrowserInterstitial(req, "google-drive");
   }
 
+  const watchFolderId = searchParams.get("watchFolderId");
+  if (watchFolderId && watchFolderId !== "new") {
+    const folder = await prisma.driveWatchFolder.findFirst({ where: { id: watchFolderId, campaignId, userId: userId! }, select: { id: true } });
+    if (!folder) return NextResponse.json({ error: "Drive folder not found" }, { status: 404 });
+  }
   // Generate nonce and store in Redis for CSRF verification on callback
   const nonce = crypto.randomUUID();
   await storeOAuthNonce(userId!, nonce);
-  const state = `${nonce}:${campaignId}`;
+  const state = `${nonce}:${campaignId}${watchFolderId ? `:${watchFolderId}` : ""}`;
 
   const redirectUri = `${process.env.NEXTAUTH_URL}/api/oauth/google-drive/callback`;
   const params = new URLSearchParams({

@@ -376,7 +376,7 @@ describe("every campaign platform-slot query is rail-aware", () => {
     // the join wizard's inline connect
     ["lib/campaign/attach-wizard-accounts.ts", "API_RAIL"],
     // the PFM reconcile / OAuth callback path — the main writer of set two
-    ["lib/providers/pfm-reconcile.ts", "sameRailWhere(true)"],
+
     // the admin's own attach, which claims the PARTNER slot
     ["lib/connected-account/admin-connect.ts", "sameRailWhere("],
   ])("%s narrows its slot query by rail", (file, marker) => {

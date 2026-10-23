@@ -109,6 +109,7 @@ export interface OpenSlotQueryArgs {
   readonly orderBy: Array<{ scheduledAt: "asc" } | { createdAt: "asc" }>;
   readonly select: {
     readonly id: true;
+    readonly driveWatchFolderId: true;
     readonly description: true;
     readonly hashtags: true;
     readonly scheduledAt: true;
@@ -153,6 +154,7 @@ export function openSlotQueryArgs(input: OpenSlotQueryInput): OpenSlotQueryArgs 
     orderBy: [{ scheduledAt: "asc" }, { createdAt: "asc" }],
     select: {
       id: true,
+      driveWatchFolderId: true,
       description: true,
       hashtags: true,
       scheduledAt: true,
@@ -232,6 +234,7 @@ export interface RollbackSlotClaimArgs {
     readonly status: { readonly in: FillOwnedStatus[] };
   };
   readonly data: {
+    readonly driveWatchFolderId: string | null;
     readonly videoId: null;
     readonly filledFromDriveAt: null;
     readonly description: string;
@@ -268,6 +271,7 @@ export function rollbackSlotClaimArgs(
     },
     data: {
       videoId: null,
+      driveWatchFolderId: input.slot.driveWatchFolderId ?? null,
       filledFromDriveAt: null,
       description: input.slot.description,
       hashtags: input.slot.hashtags,
@@ -301,6 +305,7 @@ export function normalizeForSlotMatch(value: string): string {
 }
 
 export interface SlotCandidate {
+  readonly driveWatchFolderId?: string | null;
   readonly id: string;
   readonly description: string;
   readonly hashtags: string | null;

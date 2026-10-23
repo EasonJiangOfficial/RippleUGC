@@ -1,3 +1,4 @@
+import { DRIVE_FOLDER_ROLLOUT_MESSAGE, isDriveFolderRolloutRefusal } from "@/lib/drive/folder-rollout";
 /**
  * GET    /api/campaigns/[id]/drive-watch — get watch folder config (or null)
  * POST   /api/campaigns/[id]/drive-watch — link a Drive folder to this campaign
@@ -156,7 +157,9 @@ async function resolveRailCheckedAccountIds({
   submittedIds,
   callerUserId,
   boosted,
+  campaignId,
 }: {
+  campaignId: string;
   submittedIds: readonly string[];
   callerUserId: string;
   /** The folder's EFFECTIVE rail after this write — `stampPremiumRail`'s answer. */
@@ -171,7 +174,7 @@ async function resolveRailCheckedAccountIds({
     prisma.connectedAccount.findMany({
       // `sameRailWhere(apiRail)` — the boosted rail is the token-LESS one, so
       // the API-rail flag is the negation of the boosted flag.
-      where: { id: { in: ids }, ...sameRailWhere(!boosted) },
+      where: { id: { in: ids }, campaignId, ...sameRailWhere(!boosted) },
       select: { id: true },
     }),
   ]);
@@ -277,10 +280,23 @@ function sanitizeWatchFolder(wf: {
   };
 }
 
+/** An omitted selector is safe only for a single-folder deal. Never pick a sibling. */
+async function selectedWatchFolder(req: NextRequest, campaignId: string, userId: string) {
+  const watchFolderId = new URL(req.url).searchParams.get("watchFolderId");
+  const folders = await prisma.driveWatchFolder.findMany({
+    where: { campaignId, userId, ...(watchFolderId ? { id: watchFolderId } : {}) },
+    orderBy: { id: "asc" },
+    take: 2,
+  });
+  if (folders.length > 1) return { error: NextResponse.json({ error: "Choose a Drive folder", code: "DRIVE_FOLDER_REQUIRED" }, { status: 409 }), folder: null };
+  if (watchFolderId && !folders.length) return { error: NextResponse.json({ error: "Drive folder not found" }, { status: 404 }), folder: null };
+  return { error: null, folder: folders[0] ?? null };
+}
+
 // ─── GET ──────────────────────────────────────────────────────────────────────
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const {
@@ -310,9 +326,13 @@ export async function GET(
     return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
-  const watchFolder = await prisma.driveWatchFolder.findUnique({
-    where: { campaignId: id },
-  });
+  if (new URL(req.url).searchParams.get("list") === "1") {
+    const folders = await prisma.driveWatchFolder.findMany({ where: { campaignId: id, userId: userId! }, select: { id: true, folderName: true, isActive: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+    return NextResponse.json(folders);
+  }
+  const selection = await selectedWatchFolder(req, id, userId!);
+  if (selection.error) return selection.error;
+  const watchFolder = selection.folder;
 
   if (!watchFolder) {
     return NextResponse.json(null);
@@ -556,6 +576,7 @@ export async function POST(
   // `resolveRailCheckedAccountIds`.
   const resolvedAccounts = await resolveRailCheckedAccountIds({
     submittedIds: submittedPostToAccountIds,
+    campaignId: id,
     callerUserId: userId!,
     boosted: stampPremiumRail(campaignIsBoosted(campaign), premiumRail),
   });
@@ -608,9 +629,9 @@ export async function POST(
 
   // Check if a watch folder already exists for this campaign (may have been
   // created during OAuth with empty folder info)
-  const existing = await prisma.driveWatchFolder.findUnique({
-    where: { campaignId: id },
-  });
+  const selection = await selectedWatchFolder(req, id, userId!);
+  if (selection.error) return selection.error;
+  const existing = selection.folder;
 
   // R2 (raw-guard): reject a config whose EFFECTIVE (post-merge) READY folder
   // aliases the main or RAW folder — that would auto-import unedited footage.
@@ -682,7 +703,7 @@ export async function POST(
   if (existing) {
     try {
       watchFolder = await withDriveConsentValidation(existing, userId!, campaign, { ...platformDefaults, ...ultraFolderFields, folderId, postToAccountIds }, tx => tx.driveWatchFolder.update({
-        where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, swelloTrialReel: existing.swelloTrialReel ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...postCredentialGuard },
+        where: { id: existing.id, campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, swelloTrialReel: existing.swelloTrialReel ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...postCredentialGuard },
         data: {
           folderId,
           folderName,
@@ -725,7 +746,10 @@ export async function POST(
         ...ultraFolderFields,
       },
     }));
-    } catch (error) { if (error instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(error); throw error; }
+    } catch (error) {
+      if (isDriveFolderRolloutRefusal(error)) return NextResponse.json({ error: DRIVE_FOLDER_ROLLOUT_MESSAGE, code: "DRIVE_FOLDER_ROLLOUT_PENDING" }, { status: 409 });
+      if (error instanceof DriveSwelloSettingsRefusal) return driveConsentRefusal(error); throw error;
+    }
   }
 
   const postPayload = sanitizeWatchFolder(watchFolder);
@@ -934,9 +958,9 @@ export async function PATCH(
     });
   }
 
-  const existing = await prisma.driveWatchFolder.findUnique({
-    where: { campaignId: id },
-  });
+  const selection = await selectedWatchFolder(req, id, userId!);
+  if (selection.error) return selection.error;
+  const existing = selection.folder;
   if (!existing) {
     return refusePatch({
       campaignId: id,
@@ -1104,6 +1128,7 @@ export async function PATCH(
       // actually be in force, not the one being replaced.
       const resolvedAccounts = await resolveRailCheckedAccountIds({
         submittedIds: idsAfterPatch,
+        campaignId: id,
         callerUserId: userId!,
         boosted: stampPremiumRail(
           campaignIsBoosted(campaign),
@@ -1247,7 +1272,7 @@ export async function PATCH(
   let updated;
   try {
     updated = await withDriveConsentValidation(existing, userId!, campaign, data, tx => tx.driveWatchFolder.update({
-      where: { campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, swelloTrialReel: existing.swelloTrialReel ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...patchCredentialGuard },
+      where: { id: existing.id, campaignId: id, swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null, igFacebookCrosspost: existing.igFacebookCrosspost ?? null, swelloTrialReel: existing.swelloTrialReel ?? null, tiktokSoundUrl: existing.tiktokSoundUrl ?? null, ...patchCredentialGuard },
       data,
     }));
   } catch (err) {
@@ -1283,7 +1308,7 @@ export async function PATCH(
 // ─── DELETE ───────────────────────────────────────────────────────────────────
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { userId, error } = await requireSession();
@@ -1296,9 +1321,9 @@ export async function DELETE(
     return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
-  const existing = await prisma.driveWatchFolder.findUnique({
-    where: { campaignId: id },
-  });
+  const selection = await selectedWatchFolder(req, id, userId!);
+  if (selection.error) return selection.error;
+  const existing = selection.folder;
   if (!existing) {
     return NextResponse.json(
       { error: "No Drive watch folder configured for this UGC deal" },
@@ -1306,7 +1331,7 @@ export async function DELETE(
     );
   }
 
-  await prisma.driveWatchFolder.delete({ where: { campaignId: id } });
+  await prisma.driveWatchFolder.delete({ where: { id: existing.id, campaignId: id } });
 
   return NextResponse.json({ ok: true });
 }
