@@ -517,7 +517,24 @@ async function processOutboxRow(
   if (row.messageKey.startsWith("daily-target:")) {
     // Dynamic import, like the warm-up render above: no module cycle at load.
     const { renderDailyTargetForSend } = await import("@/lib/targets/daily-target-reminders");
-    const fresh = await renderDailyTargetForSend(row.messageKey, row.to);
+    const fresh = await renderDailyTargetForSend(row.messageKey, row.to).catch((err: unknown) => ({
+      error: err instanceof Error ? err.message : String(err),
+    }));
+    if ("error" in fresh) {
+      // A failed read (a DB timeout) is not a verdict: back to PENDING for the
+      // next drain, on the same retry budget as a throttled provider, instead
+      // of a stuck SENDING claim and a meta-alert. The slot's grace hour still
+      // bounds it ("daily-target-stale").
+      const tries = [...attempts, {
+        provider: "(daily-target-recheck)", attemptedAt: new Date().toISOString(), status: "retryable", error: fresh.error,
+      } satisfies AttemptRecord];
+      const giveUp = tries.filter((a) => a.status === "retryable").length >= MAX_RETRYABLE_ATTEMPTS;
+      await prisma.emailOutbox.update({ where: { id: row.id }, data: {
+        ...(giveUp ? { status: "FAILED", failedAt: new Date() } : { status: "PENDING" }),
+        lastError: `daily-target-recheck: ${fresh.error}`, attempts: toJsonValue(tries),
+      } });
+      return giveUp ? "failed" : "retry";
+    }
     if ("skip" in fresh) {
       await prisma.emailOutbox.update({ where: { id: row.id }, data: {
         status: "FAILED", failedAt: new Date(), lastError: fresh.skip,

@@ -37,6 +37,11 @@ describe("unsubscribe token", () => {
     expect(verifyUnsubscribeToken(createUnsubscribeToken("u1"))).toEqual({ userId: "u1" });
   });
 
+  it("still works from a months-old email (the mail client's one-click POST uses it too)", () => {
+    const minted = Date.now() - 180 * 24 * 60 * 60 * 1000;
+    expect(verifyUnsubscribeToken(createUnsubscribeToken("u1", minted))).toEqual({ userId: "u1" });
+  });
+
   it("refuses an expired token", () => {
     const minted = Date.now() - UNSUBSCRIBE_TTL_MS - 1000;
     expect(verifyUnsubscribeToken(createUnsubscribeToken("u1", minted))).toBeNull();
@@ -79,10 +84,10 @@ describe("/api/email/unsubscribe", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('<form method="post"');
-    expect(html).toContain("Turn off");
-    // The switch also stops the inbox nudges, so the page says so.
+    // One question and one button: nothing the title already says.
     expect(html).toContain("Turn off daily video target reminders?");
-    expect(html).toContain("by email and on Ripple");
+    expect(html).toContain(">Turn off</button>");
+    expect(html).not.toContain("<p");
     expect(prismaMock.user.updateMany).not.toHaveBeenCalled();
   });
 
@@ -90,7 +95,9 @@ describe("/api/email/unsubscribe", () => {
     const res = await POST(req("POST", createUnsubscribeToken("u1")!));
     expect(res.status).toBe(200);
     expect(prismaMock.user.updateMany).toHaveBeenCalledWith({ where: { id: "u1" }, data: { emailOnDailyTarget: false } });
-    expect(await res.text()).toContain("Daily video target reminders are off. Turn them back on in Settings.");
+    const html = await res.text();
+    expect(html).toContain("Daily video target reminders are off</h1>");
+    expect(html).not.toContain("<p"); // no sentence repeating the button
   });
 
   it("the email footer says the link opens a page (the turn-off is a second click)", async () => {

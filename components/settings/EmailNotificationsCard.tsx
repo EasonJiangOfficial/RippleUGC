@@ -129,7 +129,7 @@ export function EmailNotificationsCard({
               Daily video target reminders
             </p>
             <p className="text-xs text-themed-muted mt-0.5">
-              Morning email, then email and Ripple nudges at 2 PM and 7 PM if a UGC deal is behind.
+              Morning plan, then 2 PM and 7 PM reminders if a UGC deal is behind.
             </p>
           </div>
           <input

@@ -181,7 +181,7 @@ describe("the 14:00 check, end to end", () => {
     const key = `daily-target:${id("creator")}:2026-10-22:CHECK_1`;
     const rows = await prisma.notification.findMany({ where: { userId: id("creator") } });
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ type: "DAILY_TARGET_BEHIND", dedupeKey: key, linkUrl: "/posts/create", title: "1 UGC deal still needs videos today" });
+    expect(rows[0]).toMatchObject({ type: "DAILY_TARGET_BEHIND", dedupeKey: key, linkUrl: "/posts/create", title: "1 UGC deal still needs a video today" });
     expect(rows[0].body).toMatch(/^Deal B: 1 more or lose ~\$\d/);
     const mail = await prisma.emailOutbox.findMany({ where: { messageKey: { startsWith: `daily-target:${P}` } } });
     expect(mail.map((m) => m.messageKey)).toEqual([key]);
@@ -210,6 +210,17 @@ describe("the 14:00 check, end to end", () => {
     const summary = await runDailyTargetReminders(new Date("2026-10-22T19:00:00Z")); // 15:00 New York
     expect(summary.cleared).toBe(1);
     expect(await prisma.notification.count({ where: { userId: id("creator") } })).toBe(0);
+  });
+
+  it("a creator who turned the reminders off loses the nag on the next tick", async () => {
+    await prisma.notification.create({
+      data: {
+        userId: id("off"), type: "DAILY_TARGET_BEHIND", title: "1 UGC deal still needs a video today", body: "Deal off: 1 more",
+        dedupeKey: `daily-target:${id("off")}:2026-10-22:CHECK_1`,
+      },
+    });
+    await runDailyTargetReminders(new Date("2026-10-22T20:00:00Z")); // 16:00 New York, no slot due
+    expect(await prisma.notification.count({ where: { userId: id("off") } })).toBe(0);
   });
 });
 

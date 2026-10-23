@@ -52,6 +52,16 @@ describe("TimezoneSync", () => {
     expect(localStorage.getItem("ripple.tz.u1")).toBeNull();
   });
 
+  it("does not re-send, from this tab, a zone the server refused (400)", async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 400 });
+    const first = render(<TimezoneSync userId="u1" />);
+    await waitFor(() => expect(sessionStorage.getItem("ripple.tz.refused")).toBe(zone));
+    first.unmount();
+    render(<TimezoneSync userId="u1" />);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem("ripple.tz.u1")).toBeNull();
+  });
+
   it("does not remember a refused save", async () => {
     fetchMock.mockResolvedValue({ ok: false });
     render(<TimezoneSync userId="u1" />);

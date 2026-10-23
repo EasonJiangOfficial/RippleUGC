@@ -86,6 +86,29 @@ describe("send-time recheck", () => {
     expect(provider.send.mock.calls[0][0]).toMatchObject({ subject: "Today: 2 videos across 1 UGC deal", html: "<p>fresh</p>", headers: HEADERS });
   });
 
+  it("a recheck that throws (DB timeout) puts the row back to PENDING, no meta-alert", async () => {
+    prismaMock.emailOutbox.findMany.mockResolvedValue([row("daily-target:u1:2026-10-22:CHECK_1")]);
+    renderMock.mockRejectedValue(new Error("connection timeout"));
+    const { recordAlert } = await import("@/lib/alerts/record");
+    const provider = stub();
+    const result = await drainOutbox({ providers: [provider] });
+    expect(result).toMatchObject({ retried: 1, failed: 0 });
+    expect(provider.send).not.toHaveBeenCalled();
+    expect(recordAlert).not.toHaveBeenCalled();
+    expect(prismaMock.emailOutbox.update.mock.calls[0][0].data).toMatchObject({
+      status: "PENDING",
+      lastError: "daily-target-recheck: connection timeout",
+    });
+  });
+
+  it("gives up after the retry budget instead of looping on a recheck that keeps throwing", async () => {
+    const tried = Array.from({ length: 5 }, () => ({ provider: "(daily-target-recheck)", attemptedAt: "x", status: "retryable" }));
+    prismaMock.emailOutbox.findMany.mockResolvedValue([{ ...row("daily-target:u1:2026-10-22:CHECK_1"), attempts: tried }]);
+    renderMock.mockRejectedValue(new Error("connection timeout"));
+    expect((await drainOutbox({ providers: [stub()] })).failed).toBe(1);
+    expect(prismaMock.emailOutbox.update.mock.calls[0][0].data).toMatchObject({ status: "FAILED" });
+  });
+
   it("leaves every other email alone: no recheck, no headers", async () => {
     prismaMock.emailOutbox.findMany.mockResolvedValue([row("post-success:p1")]);
     const provider = stub();
@@ -122,6 +145,7 @@ describe("providers carry headers only when given", () => {
     expect(mime).toContain(`List-Unsubscribe: ${HEADERS["List-Unsubscribe"]}\r\n`);
     expect(mime).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n");
     expect(mime).toContain("To: mia@qa.local\r\n");
+    expect(mime).toMatch(/\r\nDate: \w{3}, \d{2} \w{3} \d{4} \d{2}:\d{2}:\d{2} \+0000\r\n/);
     expect(mime.split("\r\n\r\n")[1].replace(/\r\n/g, "")).toBe(Buffer.from("<p>hi</p>").toString("base64"));
     expect(simple.kind).toBe("simple");
   });

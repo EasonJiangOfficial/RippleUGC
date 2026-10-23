@@ -15,8 +15,12 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { appUrl } from "@/lib/email/app-url";
 
-/** How long a link in an old email keeps working. */
-export const UNSUBSCRIBE_TTL_MS = 60 * 24 * 60 * 60 * 1000;
+/**
+ * How long a link in an old email keeps working. Long, because the mail
+ * client's own one-click button (RFC 8058 POST) uses it too, and the only
+ * thing a token can do is turn one reminder type off.
+ */
+export const UNSUBSCRIBE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 
 /** The one list this token can turn off today. */
 const PURPOSE = "daily-target";

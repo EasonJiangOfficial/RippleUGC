@@ -3,6 +3,11 @@
  * short" email + inbox row. Owner rules: short and plain, "UGC deal" (never
  * "campaign"), no figure said twice in one message. Money is an ESTIMATE for
  * display only (the earnings calendar's Money Lost rate ladder).
+ *
+ * Deliberately shorter than the 2026-10-22 brief (R5 "target · done · worth",
+ * subject "Today: {N} videos across {D} UGC deals"; R6 "1 of 2 · post 1
+ * more"): each row says only what is still owed and its price, because the
+ * owner's rules are "no figure twice" and, the same day, "way too wordy".
  */
 import { emailButton, emailHeading, emailShell, EMAIL_BRAND } from "@/lib/email/brand";
 import { escapeHtml } from "@/lib/email/video-card";
@@ -17,16 +22,22 @@ export interface DealLine {
   rate: number;
 }
 
-/** Whole dollars ("~$65", "~$1,200"); cents under a dollar ("~$0.40"), never "$0". */
-export function approxMoney(amount: number): string {
-  if (amount < 1) return `~$${Math.max(0.01, amount).toFixed(2)}`;
-  return `~$${Math.round(amount).toLocaleString("en-US")}`;
+/** Whole dollars ("~$65", "~$1,200"); null under a dollar, where a stake reads as trivial. */
+export function approxMoney(amount: number): string | null {
+  return amount >= 1 ? `~$${Math.round(amount).toLocaleString("en-US")}` : null;
 }
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** "1 more or lose ~$65": the shortfall and its price (no "1 of 2": the shortfall already says it). */
-const moreOrLose = (l: DealLine) => `${l.short} more or lose ${approxMoney(l.short * l.rate)}`;
+/** "1 more or lose ~$65" (no "1 of 2": the shortfall already says it); "1 more" under $1. */
+const moreOrLose = (l: DealLine) => {
+  const money = approxMoney(l.short * l.rate);
+  return money ? `${l.short} more or lose ${money}` : `${l.short} more`;
+};
+
+/** "a video" when one video in all is owed, else "videos" (the rows carry the counts). */
+const videosOwed = (open: readonly DealLine[]) =>
+  open.reduce((n, l) => n + l.short, 0) === 1 ? "a video" : "videos";
 
 function dealTable(rows: { name: string; detail: string }[]): string {
   const cells = rows
@@ -56,20 +67,21 @@ export function buildDailyTargetMorning(
 ): { subject: string; html: string } | null {
   const open = lines.filter((l) => l.short > 0);
   if (open.length === 0) return null;
-  const rows = open.map((l) => ({
-    name: l.name,
-    detail: `${count(l.short, "video")} · worth ${approxMoney(l.short * l.rate)}`,
-  }));
+  const rows = open.map((l) => {
+    const money = approxMoney(l.short * l.rate);
+    return { name: l.name, detail: count(l.short, "video") + (money ? ` · worth ${money}` : "") };
+  });
   return {
-    subject: `${dealsNeed(open.length)} videos today`,
+    subject: `${dealsNeed(open.length)} ${videosOwed(open)} today`,
     html: emailShell(emailHeading("Your videos for today") + dealTable(rows) + openAutoPoster(), 520, { unsubscribeUrl }),
   };
 }
 
 /**
- * The bell clips its body at two lines (a 351px panel on a phone): two deals,
- * short names, no "post" (the title already says it), then "+N more".
- * "Glow Serum: 1 more or lose ~$65 · Frase: 2 more or lose ~$36 · +1 more"
+ * The bell clips its body at two lines (a 351px panel on a phone): the two
+ * biggest deals, short names, no "post" (the title already says it) and no
+ * "+N more" (the title already counts the deals).
+ * "Glow Serum: 1 more or lose ~$65 · Frase: 2 more or lose ~$36"
  */
 const BELL_DEALS = 2;
 const BELL_NAME_MAX = 20;
@@ -83,11 +95,10 @@ export function buildDailyTargetCheck(
 ): { title: string; body: string; subject: string; html: string } | null {
   const short = lines.filter((l) => l.short > 0).sort((a, b) => b.short * b.rate - a.short * a.rate);
   if (short.length === 0) return null;
-  const title = `${count(short.length, "UGC deal")} still need${short.length === 1 ? "s" : ""} videos today`;
+  const title = `${count(short.length, "UGC deal")} still need${short.length === 1 ? "s" : ""} ${videosOwed(short)} today`;
   const top = short
     .slice(0, BELL_DEALS)
     .map((l) => `${clipName(l.name)}: ${moreOrLose(l)}`);
-  if (short.length > BELL_DEALS) top.push(`+${short.length - BELL_DEALS} more`);
   const rows = short.map((l) => ({ name: l.name, detail: `Post ${moreOrLose(l)}` }));
   return {
     title,

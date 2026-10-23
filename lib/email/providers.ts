@@ -138,6 +138,7 @@ export function rawMime(from: string, args: EmailProviderSendArgs): string {
     `From: ${headerValue(from)}`,
     `To: ${headerValue(args.to)}`,
     `Subject: ${subject}`,
+    `Date: ${new Date().toUTCString().replace(/GMT$/, "+0000")}`, // SES sets Message-ID itself
     "MIME-Version: 1.0",
     ...Object.entries(args.headers ?? {}).map(([k, v]) => `${headerValue(k).replace(/[^A-Za-z0-9-]/g, "")}: ${headerValue(v)}`),
     "Content-Type: text/html; charset=UTF-8",

@@ -21,7 +21,7 @@ import {
   type RateRow,
 } from "@/lib/finances/platform-rate";
 import { MIN_LOSS_RATE_PER_VIDEO, lossRateLadder, type PayCell } from "@/lib/finances/earnings-calendar";
-import { POSTING_WALL_SELECT, postingWallReason } from "@/lib/plan";
+import { POSTING_WALL_SELECT, postingWallReason } from "@/lib/plan/posting-wall";
 import { toNum, toNumOrNull } from "@/lib/money";
 import { countDoneByDeal, resolveTimeZone, zonedClock, zonedDayWindow } from "@/lib/targets/daily-target";
 import { buildDailyTargetCheck, buildDailyTargetMorning, type DealLine } from "@/lib/email/daily-target";
@@ -51,7 +51,7 @@ export function dailyTargetKey(userId: string, day: string, slot: DailyTargetSlo
 export function parseDailyTargetKey(key: string): { userId: string; day: string; slot: DailyTargetSlot } | null {
   const [prefix, userId, day, slot] = key.split(":");
   if (prefix !== "daily-target" || !userId || !/^\d{4}-\d{2}-\d{2}$/.test(day ?? "")) return null;
-  return slot && slot in SLOT_HOURS ? { userId, day, slot: slot as DailyTargetSlot } : null;
+  return slot && Object.hasOwn(SLOT_HOURS, slot) ? { userId, day, slot: slot as DailyTargetSlot } : null;
 }
 
 interface DealTerms {
@@ -83,6 +83,10 @@ export interface CreatorDay {
  * deal that is theirs (not a master, not archived, not the org-root row, not a
  * COMMUNITY deal), has a target, has a live linked account, and existed
  * before their local day began. Two batched reads.
+ *
+ * The deliverable-address gate covers the bell row too, on purpose (brief R2:
+ * one scope, one switch): a bounced address silences both channels until the
+ * address is fixed.
  */
 export async function loadCreatorDays(now: Date, userIds?: readonly string[]): Promise<CreatorDay[]> {
   const campaigns = await prisma.campaign.findMany({
@@ -156,8 +160,12 @@ export async function loadCreatorDays(now: Date, userIds?: readonly string[]): P
   return out;
 }
 
-/** How long a priced deal-day is reused (the sweep, its grace tick, each send-time render). */
-const RATE_MEMO_MS = 60 * 60 * 1000;
+/**
+ * How long a priced deal-day is reused: the whole local day (the key carries
+ * the day), so the all-time read below runs about once per creator per day,
+ * not on every hourly tick that re-checks their bell row.
+ */
+const RATE_MEMO_MS = 24 * 60 * 60 * 1000;
 const rateMemo = new Map<string, { at: number; rate: number }>();
 const memoKey = (dealId: string, day: string) => `${dealId}|${day}`;
 
@@ -173,9 +181,11 @@ export function resetDailyTargetRateMemo(): void {
  *
  * The ladder's levels 2 and 4 are ALL-TIME averages, so the read has no lower
  * date bound (the calendar reads the same history via priorPayByDeal). It is
- * paid once per deal-day per hour, not once per email: the outbox renders
+ * paid once per deal-day, not once per tick or per email: the outbox renders
  * each email again at send time, in this same worker process.
- * ponytail: per-process memo, 1h; a stale rate is display only.
+ * ponytail: per-process memo, a day; today's own posts move the 30-day
+ * average only slightly and the rate is display only. Size unmeasured on
+ * production: pre-aggregate the sums in SQL if this read ever shows up slow.
  */
 async function ratesByDeal(creators: readonly CreatorDay[], now: Date): Promise<Map<string, number>> {
   const out = new Map<string, number>();

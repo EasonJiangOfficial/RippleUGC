@@ -16,7 +16,7 @@ import {
   type SyncedVideoRow,
 } from "@/lib/targets/daily-target";
 import { dailyTargetKey, dueSlot, parseDailyTargetKey } from "@/lib/targets/daily-target-reminders";
-import { approxMoney } from "@/lib/email/daily-target";
+import { approxMoney, buildDailyTargetCheck, buildDailyTargetMorning } from "@/lib/email/daily-target";
 
 const DAY = { start: new Date("2026-10-22T04:00:00Z"), end: new Date("2026-10-23T04:00:00Z") }; // ET day
 const DEALS = [{ id: "deal-a", ...DAY }, { id: "deal-b", ...DAY }];
@@ -206,13 +206,34 @@ describe("slots", () => {
     expect(parseDailyTargetKey(key)).toEqual({ userId: "cuser1", day: "2026-10-22", slot: "CHECK_1" });
     expect(parseDailyTargetKey("daily-target:cuser1:2026-10-22:LUNCH")).toBeNull();
     expect(parseDailyTargetKey("warmup-reminder:x")).toBeNull();
+    // Inherited keys are not slots.
+    expect(parseDailyTargetKey("daily-target:cuser1:2026-10-22:toString")).toBeNull();
+    expect(parseDailyTargetKey("daily-target:cuser1:2026-10-22:constructor")).toBeNull();
   });
 });
 
 describe("money copy", () => {
-  it("rounds to whole dollars, and shows cents under a dollar instead of inventing ~$1", () => {
+  it("rounds to whole dollars, and says nothing under a dollar", () => {
     expect(approxMoney(65.2)).toBe("~$65");
     expect(approxMoney(1200)).toBe("~$1,200");
-    expect(approxMoney(0.4)).toBe("~$0.40");
+    expect(approxMoney(0.4)).toBeNull();
+  });
+
+  const line = (name: string, short: number, rate: number) => ({ name, target: short, done: 0, short, rate });
+
+  it("drops a sub-dollar stake instead of showing a trivial ~$0.40", () => {
+    const morning = buildDailyTargetMorning([line("Phrasely", 1, 0.4), line("Glow Serum", 2, 32.5)])!;
+    expect(morning.html).toContain("1 video</div>");
+    expect(morning.html).toContain("2 videos · worth ~$65");
+    expect(morning.html).not.toContain("$0");
+    const check = buildDailyTargetCheck([line("Phrasely", 1, 0.4)])!;
+    expect(check.body).toBe("Phrasely: 1 more");
+  });
+
+  it("says 'a video' when one video in all is owed", () => {
+    expect(buildDailyTargetCheck([line("Glow Serum", 1, 65)])!.title).toBe("1 UGC deal still needs a video today");
+    expect(buildDailyTargetMorning([line("Glow Serum", 1, 65)])!.subject).toBe("1 UGC deal needs a video today");
+    expect(buildDailyTargetCheck([line("A", 1, 5), line("B", 1, 5)])!.title).toBe("2 UGC deals still need videos today");
+    expect(buildDailyTargetCheck([line("A", 2, 5)])!.title).toBe("1 UGC deal still needs videos today");
   });
 });

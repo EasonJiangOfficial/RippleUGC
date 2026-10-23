@@ -12,13 +12,20 @@
  * tick (the row dedupes, the email is still missing and goes out).
  * The email is re-checked at send time (lib/email/outbox.ts).
  *
+ * A slot that found nothing to say at its own hour is decided: the grace
+ * hour does not re-ask it, so a check never lands at 3 PM because a post
+ * failed at 2:30.
+ *
  * The bell holds at most ONE of these rows, and only while it is true: every
- * tick deletes a row once the creator has caught up, a row from an earlier
- * day, and the 2 PM row when the 7 PM one replaces it.
+ * tick deletes a row once the creator has caught up or left scope (switch
+ * off, unsubscribed, bounced, plan wall, no deal left), a row from an earlier
+ * day, and the 2 PM row when the 7 PM one replaces it; a row it keeps is
+ * rewritten to the current counts.
  */
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail } from "@/lib/email/outbox";
 import { createInAppNotification } from "@/lib/notification-service";
+import { buildDailyTargetCheck } from "@/lib/email/daily-target";
 import {
   composeDailyTargetMessage,
   dailyTargetKey,
@@ -26,12 +33,25 @@ import {
   dueSlot,
   loadCreatorDays,
   parseDailyTargetKey,
+  SLOT_HOURS,
 } from "@/lib/targets/daily-target-reminders";
 
 /** Same order as the other reminder sweeps' caps (weekly goals 500). */
 export const DAILY_TARGET_SENDS_PER_RUN_CAP = 500;
 
 const BELL_TYPE = "DAILY_TARGET_BEHIND";
+
+/**
+ * Slot keys evaluated at their own hour with nothing to say.
+ * ponytail: per process; a restart forgets them, and then the grace hour asks
+ * once more, which is the missed-tick case it exists for anyway.
+ */
+const decidedEmpty = new Set<string>();
+
+/** Test hook. */
+export function resetDailyTargetDecided(): void {
+  decidedEmpty.clear();
+}
 
 export interface DailyTargetReminderSummary {
   due: number;
@@ -49,13 +69,12 @@ export async function runDailyTargetReminders(now: Date = new Date()): Promise<D
     const slot = dueSlot(c.hour);
     return slot ? [{ creator: c, slot, key: dailyTargetKey(c.userId, c.day, slot) }] : [];
   });
-  const bellRows =
-    creators.length === 0
-      ? []
-      : await prisma.notification.findMany({
-          where: { type: BELL_TYPE, userId: { in: creators.map((c) => c.userId) } },
-          select: { id: true, userId: true, dedupeKey: true },
-        });
+  // Every creator's row, not only in-scope ones: a creator who left scope
+  // still has to lose the nag. At most one row per creator, so a small read.
+  const bellRows = await prisma.notification.findMany({
+    where: { type: BELL_TYPE },
+    select: { id: true, userId: true, dedupeKey: true, title: true, body: true },
+  });
   if (due.length === 0 && bellRows.length === 0) return { due: 0, emails: 0, inApp: 0, deferred: 0, cleared: 0 };
 
   const sent = new Set(
@@ -68,7 +87,7 @@ export async function runDailyTargetReminders(now: Date = new Date()): Promise<D
           })
         ).map((r) => r.messageKey),
   );
-  const unsent = due.filter((d) => !sent.has(d.key));
+  const unsent = due.filter((d) => !sent.has(d.key) && !decidedEmpty.has(d.key));
   const todo = unsent.slice(0, DAILY_TARGET_SENDS_PER_RUN_CAP);
   const deferred = unsent.length - todo.length;
   if (deferred > 0) {
@@ -90,7 +109,12 @@ export async function runDailyTargetReminders(now: Date = new Date()): Promise<D
   const current = new Map<string, string>(); // userId -> the bell row to keep
   for (const { creator, slot, key } of todo) {
     const message = composeDailyTargetMessage(creator.userId, slot, lines.get(creator.userId) ?? [], now);
-    if (!message) continue; // every deal done (morning) / none short (checks)
+    if (!message) {
+      // Every deal done (morning) / none short (checks). Only at the slot's own
+      // hour: a grace-hour run is a missed tick, and that is its one chance.
+      if (creator.hour === SLOT_HOURS[slot]) decidedEmpty.add(key);
+      continue;
+    }
     if (message.inApp) {
       const row = await createInAppNotification({
         userId: creator.userId,
@@ -109,7 +133,7 @@ export async function runDailyTargetReminders(now: Date = new Date()): Promise<D
 
   const dayOf = new Map(creators.map((c) => [c.userId, c.day]));
   const stale = bellRows.filter((r) => {
-    if (!lines.has(r.userId)) return true; // caught up: the nag is no longer true
+    if (!lines.has(r.userId)) return true; // caught up or out of scope: no longer true
     const keep = current.get(r.userId);
     if (keep) return r.dedupeKey !== keep; // a newer row replaced it
     return parseDailyTargetKey(r.dedupeKey ?? "")?.day !== dayOf.get(r.userId); // an earlier day's
@@ -117,5 +141,15 @@ export async function runDailyTargetReminders(now: Date = new Date()): Promise<D
   if (stale.length > 0) {
     await prisma.notification.deleteMany({ where: { id: { in: stale.map((r) => r.id) } } });
   }
+  // A kept row still says what is owed NOW: "3 more" turns into "1 more".
+  const goneIds = new Set(stale.map((r) => r.id));
+  for (const r of bellRows) {
+    if (goneIds.has(r.id)) continue;
+    const text = buildDailyTargetCheck(lines.get(r.userId) ?? []);
+    if (text && (text.title !== r.title || text.body !== r.body)) {
+      await prisma.notification.update({ where: { id: r.id }, data: { title: text.title, body: text.body } });
+    }
+  }
+  if (decidedEmpty.size > 10_000) decidedEmpty.clear(); // keys are per day; a clear costs one grace re-ask
   return { due: due.length, emails, inApp, deferred, cleared: stale.length };
 }
