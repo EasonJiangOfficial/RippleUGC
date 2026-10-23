@@ -61,9 +61,10 @@ beforeEach(() => {
   mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
 });
 
-async function get(range = "7") {
+async function get(range = "7", tz?: string) {
+  const q = tz ? `&tz=${encodeURIComponent(tz)}` : "";
   const res = await GET(
-    new NextRequest(`http://localhost/api/campaigns/camp-1/stats?range=${range}`),
+    new NextRequest(`http://localhost/api/campaigns/camp-1/stats?range=${range}${q}`),
     { params: Promise.resolve({ id: "camp-1" }) },
   );
   return res.json();
@@ -100,6 +101,48 @@ describe("GET /api/campaigns/[id]/stats — platform breakdown", () => {
       const split = Object.values(p.byPlatform).reduce((a, m) => a + m.views, 0);
       expect(split).toBe(p.views);
     }
+  });
+
+  it("buckets by the viewer's ?tz= day: the last bucket is THEIR today (review F1)", async () => {
+    mocks.prisma.$queryRaw.mockResolvedValue([]);
+    // UTC+14 and UTC-11: at most one of them shares today's UTC date, so a
+    // UTC-only bucketer fails at least one of these at any hour.
+    for (const tz of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+      mocks.prisma.$queryRaw.mockClear();
+      const body = await get("7", tz);
+      const today = new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
+      expect(body.timeseries).toHaveLength(7);
+      expect(body.timeseries[6].date).toBe(today);
+      // The zone reaches SQL as a bound value, not spliced into the text.
+      const [strings, ...values] = mocks.prisma.$queryRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+      expect(values).toContain(tz);
+      expect(strings.join("?")).not.toContain(tz);
+      expect(strings.join("?")).toMatch(/AT TIME ZONE 'UTC'\) AT TIME ZONE \?::text/);
+    }
+  });
+
+  it("an invalid or offset-style ?tz= falls back to UTC", async () => {
+    mocks.prisma.$queryRaw.mockResolvedValue([]);
+    for (const tz of ["+05:00", "Not/AZone", "'; DROP TABLE x; --"]) {
+      mocks.prisma.$queryRaw.mockClear();
+      const body = await get("7", tz);
+      expect(body.timeseries[6].date).toBe(dayKey(0));
+      const values = (mocks.prisma.$queryRaw.mock.calls[0] as unknown[]).slice(1);
+      expect(values).toContain("UTC");
+      expect(values).not.toContain(tz);
+    }
+  });
+
+  it("no longer runs the unused all-time aggregate (review F7)", async () => {
+    mocks.prisma.$queryRaw.mockResolvedValue([]);
+    const body = await get();
+    expect(mocks.prisma.platformPost.aggregate).not.toHaveBeenCalled();
+    expect(body).not.toHaveProperty("viewCount");
   });
 
   it("days with no posts carry an empty split, not a missing one", async () => {

@@ -14,7 +14,12 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
-import { subDays } from "date-fns";
+import { format, subDays } from "date-fns";
+
+const impersonation = vi.hoisted(() => ({ readOnly: false }));
+vi.mock("@/components/ImpersonationBanner", () => ({
+  useImpersonation: () => ({ readOnly: impersonation.readOnly, viewingName: null }),
+}));
 
 vi.mock("recharts", () => {
   const Null = () => null;
@@ -24,7 +29,9 @@ vi.mock("recharts", () => {
         {children}
       </div>
     ),
-    Area: ({ dataKey }: { dataKey: string }) => <i data-testid="area" data-key={dataKey} />,
+    Area: ({ dataKey, stackId }: { dataKey: string; stackId?: string }) => (
+      <i data-testid="area" data-key={dataKey} data-stack={stackId ?? ""} />
+    ),
     XAxis: Null,
     YAxis: Null,
     CartesianGrid: Null,
@@ -36,32 +43,35 @@ vi.mock("recharts", () => {
 import {
   CampaignStatsCard,
   buildEngagementRows,
+  buildPostRows,
   type PostActivityEntry,
 } from "@/components/campaigns/CampaignStatsCard";
 
 const now = new Date();
 const iso = (daysAgo: number) => subDays(now, daysAgo).toISOString();
 
-// 7d: 4 · 30d: 5 · 90d: 6 (a post to two platforms counts once on each).
-// Instagram 30d: 3 · TikTok 30d: 2.
+// Posts (each post ONCE) — 7d: 3 · 30d: 4 · 90d: 5. Per platform a post to
+// two platforms counts on each: Instagram 30d: 3 · TikTok 30d: 2.
+// The failed and cancelled posts never count (review F2).
 const POSTS: PostActivityEntry[] = [
   { date: iso(0), platforms: ["instagram"] },
   { date: iso(0), platforms: ["tiktok"] },
   { date: iso(2), platforms: ["instagram", "tiktok"] },
   { date: iso(20), platforms: ["instagram"] },
   { date: iso(60), platforms: ["tiktok"] },
+  { date: iso(1), platforms: ["instagram"], status: "FAILED" },
+  { date: iso(3), platforms: ["tiktok"], status: "CANCELLED" },
 ];
 
 const zero = { views: 0, likes: 0, comments: 0, shares: 0, saved: 0 };
 const m = (views: number) => ({ ...zero, views, likes: views / 10 });
 
-/** 90 UTC-day points like the API; values placed by position from the end.
+/** 90 day points like the API returns for ?tz=<the viewer's zone>, keyed by
+ *  the LOCAL day; values placed by position from the end.
  *  Views — 7d: 150 · 30d: 450 · 90d: 950 · TikTok 30d: 50 · TikTok 90d: 550. */
 function timeseries() {
   return Array.from({ length: 90 }, (_, i) => {
     const daysAgo = 89 - i;
-    const d = new Date();
-    d.setUTCDate(d.getUTCDate() - daysAgo);
     const byPlatform: Record<string, typeof zero> = {};
     if (daysAgo === 0) {
       byPlatform.INSTAGRAM = m(100);
@@ -70,7 +80,7 @@ function timeseries() {
     if (daysAgo === 10) byPlatform.INSTAGRAM = m(300);
     if (daysAgo === 40) byPlatform.TIKTOK = m(500);
     const total = Object.values(byPlatform).reduce((a, x) => a + x.views, 0);
-    return { date: d.toISOString().slice(0, 10), ...m(total), byPlatform };
+    return { date: format(subDays(new Date(), daysAgo), "yyyy-MM-dd"), ...m(total), byPlatform };
   });
 }
 
@@ -103,13 +113,17 @@ function mockStats(body: unknown, ok = true) {
 const tile = (k: string) => screen.getByTestId(`metric-tile-${k}`);
 const value = (k: string) => screen.getByTestId(`metric-value-${k}`).textContent;
 
-/** Sum of every value the chart draws: rows x drawn series. */
-function charted(): number {
-  const rows = JSON.parse(screen.getByTestId("area-chart").getAttribute("data-rows")!) as Array<
+const chartRows = () =>
+  JSON.parse(screen.getByTestId("area-chart").getAttribute("data-rows")!) as Array<
     Record<string, number | string>
   >;
+const sumLine = (k: string) => chartRows().reduce((t, r) => t + Number(r[k] ?? 0), 0);
+/** The drawn line a tile sums: the Total line when drawn, else the one line. */
+function charted(): number {
   const keys = screen.getAllByTestId("area").map((a) => a.getAttribute("data-key")!);
-  return rows.reduce((t, r) => t + keys.reduce((s, k) => s + Number(r[k] ?? 0), 0), 0);
+  if (keys.includes("total")) return sumLine("total");
+  expect(keys).toHaveLength(1);
+  return sumLine(keys[0]);
 }
 const drawnKeys = () => screen.getAllByTestId("area").map((a) => a.getAttribute("data-key"));
 
@@ -133,8 +147,8 @@ describe("Deal performance card — tiles select the chart", () => {
       expect(tile(k).getAttribute("aria-pressed")).toBe("false");
     }
     expect(screen.getByTestId("performance-chart").getAttribute("data-metric")).toBe("posts");
-    expect(value("posts")).toBe("5");
-    expect(charted()).toBe(5);
+    expect(value("posts")).toBe("4");
+    expect(charted()).toBe(4);
     expect(screen.getByTestId("performance-range-caption").textContent).toBe("Last 30 days");
   });
 
@@ -167,8 +181,8 @@ describe("Deal performance card — one range + one platform control for every m
     await renderReady();
     fireEvent.click(within(screen.getByRole("group", { name: "Performance range" })).getByRole("button", { name: "7d" }));
     expect(screen.getByTestId("performance-range-caption").textContent).toBe("Last 7 days");
-    expect(value("posts")).toBe("4");
-    expect(charted()).toBe(4);
+    expect(value("posts")).toBe("3");
+    expect(charted()).toBe(3);
     expect(value("views")).toBe("150");
     fireEvent.click(tile("views"));
     expect(charted()).toBe(150);
@@ -176,7 +190,7 @@ describe("Deal performance card — one range + one platform control for every m
     fireEvent.click(within(screen.getByRole("group", { name: "Performance range" })).getByRole("button", { name: "90d" }));
     expect(value("views")).toBe("950");
     expect(charted()).toBe(950);
-    expect(value("posts")).toBe("6");
+    expect(value("posts")).toBe("5");
   });
 
   it("the platform filter applies to Posts and to engagement alike", async () => {
@@ -187,7 +201,7 @@ describe("Deal performance card — one range + one platform control for every m
       "Instagram",
       "TikTok",
     ]);
-    expect(drawnKeys()).toEqual(["instagram", "tiktok"]);
+    expect(drawnKeys()).toEqual(["instagram", "tiktok", "total"]);
 
     fireEvent.click(within(group).getByRole("button", { name: "TikTok" }));
     expect(screen.getByTestId("performance-range-caption").textContent).toBe("Last 30 days · TikTok");
@@ -204,7 +218,7 @@ describe("Deal performance card — one range + one platform control for every m
     expect(value("posts")).toBe("3");
   });
 
-  it("every drawn series has a number on every day — a missing key is a gap in a stacked area", async () => {
+  it("every drawn series has a number on every day — a missing key is a gap in the area", async () => {
     await renderReady();
     for (const k of ["posts", "views"]) {
       fireEvent.click(tile(k));
@@ -244,7 +258,10 @@ describe("Deal performance card — one range + one platform control for every m
     fireEvent.click(within(screen.getByRole("group", { name: "Performance range" })).getByRole("button", { name: "7d" }));
     fireEvent.click(within(screen.getByRole("group", { name: "Performance range" })).getByRole("button", { name: "90d" }));
     expect(f).toHaveBeenCalledTimes(1);
-    expect(String((f.mock.calls[0] as unknown[])[0])).toBe("/api/campaigns/camp-1/stats?range=90");
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(String((f.mock.calls[0] as unknown[])[0])).toBe(
+      `/api/campaigns/camp-1/stats?range=90&tz=${encodeURIComponent(tz)}`,
+    );
   });
 });
 
@@ -254,7 +271,7 @@ describe("Deal performance card — no fake zeros", () => {
     for (const k of ["views", "likes", "comments", "shares", "saved"]) {
       expect(value(k)).toBe("—");
     }
-    expect(value("posts")).toBe("5");
+    expect(value("posts")).toBe("4");
     expect(screen.getByTestId("engagement-hint").textContent).toMatch(/connect an account/i);
 
     fireEvent.click(tile("views"));
@@ -269,11 +286,46 @@ describe("Deal performance card — no fake zeros", () => {
     expect(screen.getByTestId("engagement-hint").textContent).toMatch(/first sync/i);
   });
 
-  it("no posts at all: Posts reads 0 and the chart says so, with the schedule link", async () => {
+  it("no posts at all: Posts reads 0 and the chart says so, with a schedule link for THIS deal", async () => {
     await renderReady(stats(), []);
     expect(value("posts")).toBe("0");
     expect(screen.getByTestId("performance-chart-empty").textContent).toMatch(/no posts yet/i);
-    expect(screen.getByRole("link", { name: /schedule your first post/i })).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: /schedule your first post/i }).getAttribute("href"),
+    ).toBe("/posts/create?campaignId=camp-1");
+  });
+
+  it("no schedule link on a deactivated deal or in read-only view-as (review F8)", async () => {
+    mockStats(stats());
+    const { unmount } = render(<CampaignStatsCard campaignId="camp-1" postEntries={[]} canSchedule={false} />);
+    await waitFor(() => expect(screen.queryAllByTestId(/^metric-value-/)).toHaveLength(6));
+    expect(screen.getByTestId("performance-chart-empty").textContent).toMatch(/no posts yet/i);
+    expect(screen.queryByRole("link", { name: /schedule your first post/i })).toBeNull();
+    unmount();
+
+    impersonation.readOnly = true;
+    try {
+      await renderReady(stats(), []);
+      expect(screen.queryByRole("link", { name: /schedule your first post/i })).toBeNull();
+    } finally {
+      impersonation.readOnly = false;
+    }
+  });
+
+  it("graph-data failed: Posts reads — with an inline retry, never a fake 0 (review F6)", async () => {
+    mockStats(stats());
+    const retry = vi.fn();
+    render(<CampaignStatsCard campaignId="camp-1" postEntries={[]} postsError onRetryPosts={retry} />);
+    await waitFor(() => expect(value("views")).toBe("450"));
+    expect(value("posts")).toBe("—");
+    const empty = screen.getByTestId("performance-chart-empty");
+    expect(empty.textContent).toMatch(/couldn't load this deal's posts/i);
+    expect(empty.textContent).not.toMatch(/no posts yet/i);
+    fireEvent.click(within(empty).getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledTimes(1);
+    // Engagement keeps working beside it.
+    fireEvent.click(tile("views"));
+    expect(charted()).toBe(450);
   });
 });
 
@@ -282,7 +334,7 @@ describe("Deal performance card — API error stays inline", () => {
     const f = mockStats({ error: "Stats are down." }, false);
     render(<CampaignStatsCard campaignId="camp-1" postEntries={POSTS} />);
     await waitFor(() => expect(value("views")).toBe("—"));
-    expect(value("posts")).toBe("5");
+    expect(value("posts")).toBe("4");
     expect(screen.getByTestId("engagement-hint").textContent).toBe("Stats are down.");
     expect(screen.getByTestId("performance-chart").getAttribute("data-metric")).toBe("posts");
 
@@ -290,6 +342,72 @@ describe("Deal performance card — API error stays inline", () => {
     expect(screen.getByTestId("performance-chart-empty").textContent).toContain("Stats are down.");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(f).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("Deal performance card — what a figure means (review F2/F3/F4/F5)", () => {
+  it("a post to two platforms is ONE post in the tile and on Total, and on each platform line", async () => {
+    await renderReady(stats(), [{ date: iso(1), platforms: ["instagram", "tiktok"] }]);
+    expect(value("posts")).toBe("1");
+    expect(sumLine("total")).toBe(1);
+    expect(sumLine("instagram")).toBe(1);
+    expect(sumLine("tiktok")).toBe(1);
+  });
+
+  it("failed, cancelled and rejected posts are not counted", async () => {
+    await renderReady(stats(), [
+      { date: iso(1), platforms: ["instagram"], status: "PUBLISHED" },
+      { date: iso(1), platforms: ["instagram"], status: "SCHEDULED" },
+      { date: iso(1), platforms: ["instagram"], status: "FAILED" },
+      { date: iso(1), platforms: ["instagram"], status: "CANCELLED" },
+      { date: iso(1), platforms: ["instagram"], status: "REJECTED" },
+    ]);
+    expect(value("posts")).toBe("2");
+  });
+
+  it("platform lines are overlaid, not stacked", async () => {
+    await renderReady();
+    for (const k of ["posts", "views"]) {
+      fireEvent.click(tile(k));
+      for (const a of screen.getAllByTestId("area")) expect(a.getAttribute("data-stack")).toBe("");
+    }
+  });
+
+  it("an engagement metric's caption says it is posts PUBLISHED in the range", async () => {
+    await renderReady();
+    fireEvent.click(tile("views"));
+    expect(screen.getByTestId("performance-range-caption").textContent).toBe(
+      "Views on posts published in the last 30 days",
+    );
+  });
+
+  it("the platform filter applies to the followers line too", async () => {
+    await renderReady();
+    const group = screen.getByRole("group", { name: "Performance platform" });
+    fireEvent.click(within(group).getByRole("button", { name: "TikTok" }));
+    // The only TikTok account has no follower count, and IG's is not shown.
+    expect(screen.queryByTestId("performance-followers")).toBeNull();
+    fireEvent.click(within(group).getByRole("button", { name: "Instagram" }));
+    expect(screen.getByTestId("performance-followers").textContent).toContain("12.4K");
+  });
+});
+
+describe("buildPostRows — the viewer's calendar day (review F1)", () => {
+  it("an evening post in Los Angeles lands on today, and today is the last bucket", () => {
+    const prev = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    try {
+      // Thu Oct 22 18:38 PDT = Fri Oct 23 01:38 UTC.
+      const now = new Date("2026-10-23T01:38:00.000Z");
+      const rows = buildPostRows([{ date: "2026-10-23T01:00:00.000Z", platforms: ["instagram"] }], 7, now);
+      expect(rows.map((r) => r.date)).toEqual([
+        "Oct 16", "Oct 17", "Oct 18", "Oct 19", "Oct 20", "Oct 21", "Oct 22",
+      ]);
+      expect(rows[6]).toMatchObject({ total: 1, instagram: 1 });
+    } finally {
+      if (prev === undefined) delete process.env.TZ;
+      else process.env.TZ = prev;
+    }
   });
 });
 
@@ -311,6 +429,6 @@ describe("buildEngagementRows", () => {
       "views",
       7,
     );
-    expect(rows).toEqual([{ date: "May 18", instagram: 10 }]);
+    expect(rows).toEqual([{ date: "May 18", total: 0, instagram: 10 }]);
   });
 });

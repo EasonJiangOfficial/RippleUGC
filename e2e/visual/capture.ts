@@ -1354,6 +1354,7 @@ const SURFACES: Surface[] = [
     },
   },
   { slug: "deal-performance-loading", path: "/review/harness/deal-performance?case=loading", settleMs: 400 },
+  { slug: "deal-performance-posts-error", path: "/review/harness/deal-performance?case=posts-error", settleMs: 400 },
   { slug: "popular-creator-panel", path: "/review/harness/popular-creator-panel" },
   { slug: "popular-creator-card", path: "/review/harness/popular-creator-card" },
   { slug: "pay-flat-rate", path: "/review/harness/pay-flat-rate" },

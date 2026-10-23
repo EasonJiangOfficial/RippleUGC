@@ -542,6 +542,8 @@ export default function CampaignDetailPage() {
     setPostsPage(1);
   }, [platformFilter, sort]);
   const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
+  // graph-data failing must not read as "0 posts" in the performance card.
+  const [graphError, setGraphError] = useState(false);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
 
 
@@ -1283,6 +1285,25 @@ export default function CampaignDetailPage() {
     if (present) setConnectingPlatform(null);
   }, [campaign, connectingPlatform]);
 
+  const applyGraphResponse = async (res: Response) => {
+    const gd = res.ok ? await res.json().catch(() => null) : null;
+    if (Array.isArray(gd)) {
+      setGraphEntries(gd);
+      setGraphError(false);
+    } else {
+      setGraphError(true);
+    }
+  };
+  const reloadGraph = async () => {
+    try {
+      await applyGraphResponse(
+        await fetch(`/api/posts/graph-data?campaignId=${id}`, { cache: "no-store" }),
+      );
+    } catch {
+      setGraphError(true);
+    }
+  };
+
   // Returns the fresh campaign object (or null) so callers — notably the
   // post-connect polling loop — can inspect connectedAccounts without
   // waiting on a React state flush.
@@ -1330,10 +1351,7 @@ export default function CampaignDetailPage() {
         const vd = await videosRes.json();
         applyVideosPayload(vd);
       }
-      if (graphRes.ok) {
-        const gd = await graphRes.json();
-        if (Array.isArray(gd)) setGraphEntries(gd);
-      }
+      await applyGraphResponse(graphRes);
       return campaignData;
     } catch (err) {
       console.error(err);
@@ -2788,7 +2806,13 @@ export default function CampaignDetailPage() {
           tiles pick what the chart shows, and one range + platform control
           drives all of them. Ripple's own posts (graph-data) feed the Posts
           metric; the stats API feeds the engagement metrics. */}
-      <CampaignStatsCard campaignId={id} postEntries={graphEntries} />
+      <CampaignStatsCard
+        campaignId={id}
+        postEntries={graphEntries}
+        postsError={graphError}
+        onRetryPosts={reloadGraph}
+        canSchedule={campaign.archivedAt == null}
+      />
 
       {/* Video Inspiration — Pro only */}
       <div className="relative">

@@ -12,11 +12,17 @@
  *  - The six tiles ARE the metric selector. The chart shows the selected
  *    metric over time; Posts is the default.
  *  - Posts = Ripple's posts per day per platform (the old Post Activity data,
- *    passed in by the page). Views/Likes/Comments/Shares/Saved = the stats
- *    API's synced data, split by platform (`timeseries[].byPlatform`).
+ *    passed in by the page), failed / cancelled / rejected left out. A post
+ *    to two platforms is ONE post: it counts once in the tile and on the
+ *    "Total" line, and once on each platform's line.
+ *    Views/Likes/Comments/Shares/Saved = the stats API's synced data, split
+ *    by platform (`timeseries[].byPlatform`), on posts PUBLISHED in the range.
+ *  - Every metric is bucketed by the viewer's calendar day (the API gets
+ *    `?tz=`), so the last bucket is always the viewer's today.
  *  - ONE range control and ONE platform filter drive every tile and the
- *    chart. Every tile value is the sum of exactly what the chart draws for
- *    it, so a tile can never disagree with the chart it selects.
+ *    chart. Every tile value is the sum of exactly one drawn line (Total
+ *    under "All" with several platforms, else the platform's own line), so a
+ *    tile can never disagree with the chart it selects.
  *  - No fake zeros: with no connected accounts / no synced posts the
  *    engagement tiles read "—" with a hint, never 0.
  *  - The old "Connected accounts" list is gone: the accounts section at the
@@ -25,7 +31,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { format, parseISO } from "date-fns";
+import { format, parseISO, subDays } from "date-fns";
 import {
   AlertOctagon,
   Bookmark,
@@ -50,6 +56,7 @@ import { Skeleton } from "@/components/shadcn/skeleton";
 import { SegmentedTabs } from "@/components/dashboard/RangeControls";
 import { formatHandle } from "@/lib/platform-display";
 import { formatCompactCount } from "@/lib/format-views";
+import { useImpersonation } from "@/components/ImpersonationBanner";
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -62,7 +69,7 @@ export type PlatformKey = string;
 type DayMetrics = Record<EngagementKey, number>;
 
 export interface StatsTimeseriesPoint extends DayMetrics {
-  date: string; // YYYY-MM-DD (UTC day)
+  date: string; // YYYY-MM-DD (the viewer's day: the card sends ?tz=)
   /** Upper-case platform -> that day's metrics. */
   byPlatform?: Record<string, DayMetrics>;
 }
@@ -84,7 +91,15 @@ export interface CampaignStatsResponse {
 export interface PostActivityEntry {
   date: string; // ISO timestamp
   platforms: string[]; // lower-case
+  /** PostStatus for a scheduled post; synced posts read "PUBLISHED". */
+  status?: string;
 }
+
+/** Posts that never went (and will not go) out are not posts. */
+const NOT_A_POST = new Set(["FAILED", "CANCELLED", "REJECTED"]);
+
+/** The "All platforms" line under ALL; never a platform key. */
+const TOTAL = "total";
 
 /** One chart row: a day label plus one numeric column per platform key. */
 export type ChartRow = { date: string } & Record<string, number | string>;
@@ -122,6 +137,7 @@ const PLATFORM_LABEL: Record<string, string> = {
   youtube: "YouTube",
   facebook: "Facebook",
   snapchat: "Snapchat",
+  [TOTAL]: "Total",
 };
 
 function platformColor(key: string): string {
@@ -145,21 +161,19 @@ function fmtNumber(n: number): string {
 
 // ── Pure data builders (exported for tests) ──────────────────────────────
 
-/** The last `days` UTC day keys ("YYYY-MM-DD"), oldest first — the same
- *  buckets the stats API returns, so every metric shares one x-axis.
- *  ponytail: UTC days, like the API; send the viewer's tz offset to the API
- *  and bucket both by it if local-day edges ever matter. */
-function utcDayKeys(days: number, now: Date): string[] {
-  return Array.from({ length: days }, (_, i) => {
-    const d = new Date(now);
-    d.setUTCDate(d.getUTCDate() - (days - 1 - i));
-    return d.toISOString().slice(0, 10);
-  });
+/** The viewer's zone, sent to the stats API so both sources share days. */
+function viewerTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
 }
 
-/** Ripple posts per UTC day per platform over the last `days` days. Same
- *  counting as the retired Post Activity chart: a post to two platforms counts
- *  once on each; an entry with no platform counts as Instagram. */
+/** Ripple posts per LOCAL day over the last `days` days (today last), the
+ *  same day edges the retired Post Activity chart used. Per platform: a post
+ *  to two platforms counts once on each. `total`: each post once. An entry
+ *  with no platform counts as Instagram. Failed/cancelled/rejected are out. */
 export function buildPostRows(
   entries: PostActivityEntry[],
   days: number,
@@ -167,20 +181,23 @@ export function buildPostRows(
 ): ChartRow[] {
   const byDay = new Map<string, Record<string, number>>();
   for (const entry of entries) {
-    const key = new Date(entry.date).toISOString().slice(0, 10);
-    const counts = byDay.get(key) ?? {};
-    for (const p of entry.platforms?.length ? entry.platforms : ["instagram"]) {
+    if (entry.status && NOT_A_POST.has(entry.status)) continue;
+    const key = format(new Date(entry.date), "yyyy-MM-dd");
+    const counts = byDay.get(key) ?? { [TOTAL]: 0 };
+    counts[TOTAL] += 1;
+    for (const p of new Set(entry.platforms?.length ? entry.platforms : ["instagram"])) {
       counts[p] = (counts[p] ?? 0) + 1;
     }
     byDay.set(key, counts);
   }
-  return utcDayKeys(days, now).map((key) => ({
-    date: format(parseISO(key), "MMM d"),
-    ...byDay.get(key),
-  }));
+  return Array.from({ length: days }, (_, i) => {
+    const day = subDays(now, days - 1 - i);
+    return { date: format(day, "MMM d"), ...byDay.get(format(day, "yyyy-MM-dd")) };
+  });
 }
 
-/** One engagement metric per UTC day per platform, last `days` points. */
+/** One engagement metric per day per platform, last `days` points, plus the
+ *  day's `total` across platforms. */
 export function buildEngagementRows(
   timeseries: StatsTimeseriesPoint[],
   metric: EngagementKey,
@@ -189,7 +206,7 @@ export function buildEngagementRows(
   return timeseries.slice(-days).map((point) => {
     // parseISO keeps a date-only key on its own calendar day; `new Date(key)`
     // reads it as UTC midnight and shows the previous day west of Greenwich.
-    const row: ChartRow = { date: format(parseISO(point.date), "MMM d") };
+    const row: ChartRow = { date: format(parseISO(point.date), "MMM d"), [TOTAL]: point[metric] };
     for (const [platform, m] of Object.entries(point.byPlatform ?? {})) {
       row[platform.toLowerCase()] = m[metric];
     }
@@ -210,6 +227,11 @@ interface CampaignStatsCardProps {
   campaignId: string;
   /** Ripple's own posts for this deal (/api/posts/graph-data?campaignId=). */
   postEntries: PostActivityEntry[];
+  /** graph-data failed: Posts reads "—" with an inline retry, never 0. */
+  postsError?: boolean;
+  onRetryPosts?: () => void;
+  /** False on a deactivated deal: no "Schedule your first post" link. */
+  canSchedule?: boolean;
 }
 
 type EngagementState = "loading" | "error" | "no-accounts" | "no-sync" | "ready";
@@ -247,7 +269,15 @@ function ChartEmpty({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function CampaignStatsCard({ campaignId, postEntries }: CampaignStatsCardProps) {
+export function CampaignStatsCard({
+  campaignId,
+  postEntries,
+  postsError = false,
+  onRetryPosts,
+  canSchedule = true,
+}: CampaignStatsCardProps) {
+  // View-as is read-only: it cannot schedule a post either.
+  const { readOnly } = useImpersonation();
   const [stats, setStats] = useState<CampaignStatsResponse | null>(null);
   const [statsLoading, setStatsLoading] = useState(true);
   const [statsError, setStatsError] = useState<string | null>(null);
@@ -262,7 +292,9 @@ export function CampaignStatsCard({ campaignId, postEntries }: CampaignStatsCard
     let cancelled = false;
     setStatsLoading(true);
     setStatsError(null);
-    fetch(`/api/campaigns/${campaignId}/stats?range=90`)
+    fetch(
+      `/api/campaigns/${campaignId}/stats?range=90&tz=${encodeURIComponent(viewerTimeZone())}`,
+    )
       .then(async (res) => {
         const json = (await res.json().catch(() => null)) as
           | (CampaignStatsResponse & { error?: string })
@@ -310,10 +342,17 @@ export function CampaignStatsCard({ campaignId, postEntries }: CampaignStatsCard
 
   // A platform that has no data any more (e.g. after a refetch) falls back.
   const activePlatform = platform !== "ALL" && !platforms.includes(platform) ? "ALL" : platform;
-  const seriesKeys = activePlatform === "ALL" ? platforms : [activePlatform];
+  const platformKeys = activePlatform === "ALL" ? platforms : [activePlatform];
+  // A Total line only when several platforms are drawn; one platform's own
+  // line already IS the total.
+  const seriesKeys =
+    platformKeys.length > 1 ? [...platformKeys, TOTAL] : platformKeys.length ? platformKeys : [TOTAL];
+  // The ONE drawn line each tile sums: Total (a cross-posted post is one
+  // post), else the single platform line.
+  const tileKey = seriesKeys.includes(TOTAL) ? TOTAL : seriesKeys[0];
 
-  // Every drawn platform gets an explicit 0 on its empty days: a missing key
-  // is a GAP in a stacked area, not a zero.
+  // Every drawn line gets an explicit 0 on its empty days: a missing key is a
+  // GAP in the area, not a zero.
   const rowsFor = (m: MetricKey): ChartRow[] =>
     (m === "posts"
       ? buildPostRows(postEntries, days)
@@ -324,7 +363,7 @@ export function CampaignStatsCard({ campaignId, postEntries }: CampaignStatsCard
     });
 
   const totals = {} as Record<MetricKey, number>;
-  for (const { key } of METRICS) totals[key] = sumRows(rowsFor(key), seriesKeys);
+  for (const { key } of METRICS) totals[key] = sumRows(rowsFor(key), [tileKey]);
 
   const rows = rowsFor(metric);
   const metricLabel = METRICS.find((m) => m.key === metric)!.label;
@@ -339,7 +378,8 @@ export function CampaignStatsCard({ campaignId, postEntries }: CampaignStatsCard
         : null;
 
   const tileValue = (key: MetricKey) => {
-    if (key === "posts" || engagementReady) return fmtNumber(totals[key]);
+    if (key === "posts") return postsError ? "—" : fmtNumber(totals[key]);
+    if (engagementReady) return fmtNumber(totals[key]);
     if (engagementState === "loading") return null; // skeleton
     return "—";
   };
@@ -349,9 +389,18 @@ export function CampaignStatsCard({ campaignId, postEntries }: CampaignStatsCard
     ...platforms.map((p) => ({ value: p, label: platformLabel(p) })),
   ];
 
-  const followers = (stats?.connectedAccounts ?? []).filter((a) => a.followersCount !== null);
+  // The platform filter applies here too: TikTok selected, no IG followers.
+  const followers = (stats?.connectedAccounts ?? []).filter(
+    (a) =>
+      a.followersCount !== null &&
+      (activePlatform === "ALL" || a.platform.toLowerCase() === activePlatform),
+  );
 
-  const subtitle = `Last ${days} days${activePlatform === "ALL" ? "" : ` · ${platformLabel(activePlatform)}`}`;
+  // Engagement is lifetime views/likes/... of the posts PUBLISHED in the
+  // range (the API filters by postedAt), not views gained in the range.
+  const subtitle = `${
+    isEngagement ? `${metricLabel} on posts published in the last ${days} days` : `Last ${days} days`
+  }${activePlatform === "ALL" ? "" : ` · ${platformLabel(activePlatform)}`}`;
 
   let chart: React.ReactNode;
   let chartDrawn = false;
@@ -378,17 +427,35 @@ export function CampaignStatsCard({ campaignId, postEntries }: CampaignStatsCard
         <p className="text-sm text-themed-muted">{engagementHint}</p>
       </ChartEmpty>
     );
+  } else if (!isEngagement && postsError) {
+    chart = (
+      <ChartEmpty>
+        <AlertOctagon className="w-6 h-6 mx-auto mb-2 text-themed-dim" />
+        <p className="text-sm text-themed-muted">Couldn&apos;t load this deal&apos;s posts.</p>
+        {onRetryPosts && (
+          <button
+            type="button"
+            onClick={onRetryPosts}
+            className="mt-1 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
+          >
+            Try again
+          </button>
+        )}
+      </ChartEmpty>
+    );
   } else if (!isEngagement && postEntries.length === 0) {
     chart = (
       <ChartEmpty>
         <VideoIcon className="w-6 h-6 mx-auto mb-2 text-themed-dim" />
         <p className="text-sm text-themed-muted font-medium">No posts yet</p>
-        <Link
-          href="/posts/create"
-          className="text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors mt-1 inline-block"
-        >
-          Schedule your first post →
-        </Link>
+        {canSchedule && !readOnly && (
+          <Link
+            href={`/posts/create?campaignId=${encodeURIComponent(campaignId)}`}
+            className="text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors mt-1 inline-block"
+          >
+            Schedule your first post →
+          </Link>
+        )}
       </ChartEmpty>
     );
   } else {
@@ -398,7 +465,7 @@ export function CampaignStatsCard({ campaignId, postEntries }: CampaignStatsCard
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={rows} margin={{ top: 4, right: 4, left: -16, bottom: 0 }}>
             <defs>
-              {seriesKeys.map((k) => (
+              {platformKeys.map((k) => (
                 <linearGradient key={k} id={`perf-grad-${k}`} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor={platformColor(k)} stopOpacity={0.3} />
                   <stop offset="95%" stopColor={platformColor(k)} stopOpacity={0} />
@@ -422,22 +489,37 @@ export function CampaignStatsCard({ campaignId, postEntries }: CampaignStatsCard
               tickFormatter={(v: number) => fmtNumber(v)}
             />
             <Tooltip content={<ChartTooltip />} />
-            {/* Stacked, so the top of the stack is the day's total and the
-                tile (the sum of every drawn value) reads straight off it. */}
-            {seriesKeys.map((k) => (
-              <Area
-                key={k}
-                type="monotone"
-                dataKey={k}
-                name={k}
-                stackId="perf"
-                stroke={platformColor(k)}
-                strokeWidth={2}
-                fill={`url(#perf-grad-${k})`}
-                dot={false}
-                isAnimationActive={false}
-              />
-            ))}
+            {/* Overlaid, NOT stacked: each platform line is that platform's
+                own value, as Post Activity drew it. The dashed Total line is
+                what the tile sums under All. */}
+            {seriesKeys.map((k) =>
+              k === TOTAL ? (
+                <Area
+                  key={k}
+                  type="monotone"
+                  dataKey={k}
+                  name={k}
+                  stroke="var(--chart-neutral)"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                  fill="none"
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              ) : (
+                <Area
+                  key={k}
+                  type="monotone"
+                  dataKey={k}
+                  name={k}
+                  stroke={platformColor(k)}
+                  strokeWidth={2}
+                  fill={`url(#perf-grad-${k})`}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              ),
+            )}
           </AreaChart>
         </ResponsiveContainer>
       </div>
@@ -524,7 +606,11 @@ export function CampaignStatsCard({ campaignId, postEntries }: CampaignStatsCard
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1" aria-hidden>
             {seriesKeys.map((k) => (
               <span key={k} className="inline-flex items-center gap-1.5 text-xs text-themed-muted">
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: platformColor(k) }} />
+                {k === TOTAL ? (
+                  <span className="w-3 border-t-[1.5px] border-dashed border-[var(--chart-neutral)]" />
+                ) : (
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: platformColor(k) }} />
+                )}
                 {platformLabel(k)}
               </span>
             ))}

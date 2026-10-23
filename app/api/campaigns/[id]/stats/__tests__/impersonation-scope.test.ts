@@ -89,14 +89,16 @@ beforeEach(() => {
 });
 
 describe("GET /api/campaigns/[id]/stats — impersonation tenant scope", () => {
-  it("404s a leader (org A) viewing M for a brand-B campaign — aggregate never runs", async () => {
+  it("404s a leader (org A) viewing M for a brand-B campaign — no stats query runs", async () => {
     viewingAs(ORG_A);
     stubCampaign(ORG_B);
 
     const res = await GET(reqGet(), params());
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "Not found" });
-    expect(mocks.prisma.platformPost.aggregate).not.toHaveBeenCalled();
+    expect(mocks.prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(mocks.prisma.connectedAccount.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.platformPost.count).not.toHaveBeenCalled();
   });
 
   it("branded replica whose brand IS the bound org: 200 + stats", async () => {
@@ -106,7 +108,7 @@ describe("GET /api/campaigns/[id]/stats — impersonation tenant scope", () => {
     const res = await GET(reqGet(), params());
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.viewCount).toBe(123);
+    expect(body.postCount).toBe(5); // unifiedVideo 2 + unmatched platformPost 3
   });
 
   it("standalone-master replica whose master's owner IS the bound org: 200", async () => {

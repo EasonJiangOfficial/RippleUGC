@@ -2,7 +2,7 @@
 
 import { notFound, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
-import { subDays } from "date-fns";
+import { format, subDays } from "date-fns";
 import {
   CampaignStatsCard,
   type PostActivityEntry,
@@ -17,6 +17,7 @@ import {
  * `?case=no-accounts`  — posts, but no connected accounts (engagement "—").
  * `?case=error`        — the stats API fails (inline error, Posts still works).
  * `?case=loading`      — the stats API never answers.
+ * `?case=posts-error`  — graph-data failed (Posts "—" + retry, engagement fine).
  *
  * Gated out of production builds; the stub means nothing reaches a database.
  */
@@ -42,6 +43,10 @@ function posts(): PostActivityEntry[] {
     const tt = Math.round(noise(d + 100) * 2);
     for (let i = 0; i < ig; i++) out.push({ date: subDays(now, d).toISOString(), platforms: ["instagram"] });
     for (let i = 0; i < tt; i++) out.push({ date: subDays(now, d).toISOString(), platforms: ["tiktok"] });
+    // Every 5th day one cross-posted video (ONE post, on both lines) and
+    // every 7th a failed one (not a post).
+    if (d % 5 === 0) out.push({ date: subDays(now, d).toISOString(), platforms: ["instagram", "tiktok"] });
+    if (d % 7 === 0) out.push({ date: subDays(now, d).toISOString(), platforms: ["instagram"], status: "FAILED" });
   }
   return out;
 }
@@ -59,14 +64,14 @@ function metrics(views: number) {
 function stats(kase: string) {
   const timeseries = Array.from({ length: 90 }, (_, i) => {
     const daysAgo = 89 - i;
-    const d = new Date();
-    d.setUTCDate(d.getUTCDate() - daysAgo);
+    // The API buckets by the viewer's ?tz= day; so does this stub.
+    const day = format(subDays(new Date(), daysAgo), "yyyy-MM-dd");
     const ig = Math.round(noise(daysAgo + 300) * 9000 + (daysAgo < 30 ? 4000 : 800));
     const tt = Math.round(noise(daysAgo + 400) * 14000 + 600);
     const byPlatform =
       kase === "no-accounts" ? {} : { INSTAGRAM: metrics(ig), TIKTOK: metrics(tt) };
     const total = kase === "no-accounts" ? 0 : ig + tt;
-    return { date: d.toISOString().slice(0, 10), ...metrics(total), byPlatform };
+    return { date: day, ...metrics(total), byPlatform };
   });
   return {
     postCount: kase === "no-accounts" ? 0 : 64,
@@ -108,7 +113,12 @@ function Inner() {
   if (typeof window !== "undefined") install(kase);
   return (
     <div className="mx-auto max-w-7xl space-y-8 p-4 sm:p-6" data-testid="deal-performance-harness">
-      <CampaignStatsCard campaignId="harness-deal" postEntries={posts()} />
+      <CampaignStatsCard
+        campaignId="harness-deal"
+        postEntries={kase === "posts-error" ? [] : posts()}
+        postsError={kase === "posts-error"}
+        onRetryPosts={() => {}}
+      />
     </div>
   );
 }

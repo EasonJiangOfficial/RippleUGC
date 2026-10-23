@@ -1,10 +1,16 @@
 /**
- * GET /api/campaigns/[id]/stats — aggregate engagement metrics for a single campaign.
+ * GET /api/campaigns/[id]/stats — engagement over time for a single campaign.
  *
- * Aggregates PlatformPost rows across all ConnectedAccounts assigned to the
+ * Buckets PlatformPost rows across all ConnectedAccounts assigned to the
  * campaign, excluding soft-disconnected accounts (mirrors the dashboard filter
- * so totals stay consistent post-disconnect). Connected accounts are returned
- * even when disconnected so the UI can render them as inactive.
+ * so totals stay consistent post-disconnect).
+ *
+ * `?tz=<IANA zone>` buckets by the VIEWER's calendar day (default UTC), so the
+ * deal performance card's last bucket is the viewer's today and lines up with
+ * the Posts metric it buckets locally (review F1, 2026-10-22).
+ *
+ * The all-time `viewCount`/`likeCount`/... sums were dropped (review F7): the
+ * only consumer, the deal performance card, sums the time-series instead.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
@@ -41,11 +47,6 @@ interface DayMetrics {
 
 interface CampaignStatsResponse {
   postCount: number;
-  viewCount: number;
-  likeCount: number;
-  commentCount: number;
-  shareCount: number;
-  savedCount: number;
   /** Per-day engagement over the requested range (default 30d). One entry
    *  per calendar day with `date: "YYYY-MM-DD"`. Days with zero activity
    *  are included so the line chart renders a continuous x-axis. */
@@ -77,13 +78,43 @@ function parseRange(req: NextRequest): 7 | 30 | 90 {
   return 30;
 }
 
-// Build a zero-filled date map for the last N days so the chart x-axis
-// stays continuous even on sparse data. Keys are ISO "YYYY-MM-DD".
+// ?tz= is user-controlled and goes into SQL as a bound parameter. Only IANA
+// names ("America/Los_Angeles", "Etc/GMT+5") pass: a bare offset like
+// "+05:00" is valid to Intl but Postgres reads its sign POSIX-inverted.
+function parseTimeZone(req: NextRequest): string {
+  const raw = req.nextUrl.searchParams.get("tz");
+  if (!raw || raw.length > 64 || !/^[A-Za-z][A-Za-z0-9_+\-]*(\/[A-Za-z0-9_+\-]+)*$/.test(raw)) {
+    return "UTC";
+  }
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: raw });
+    return raw;
+  } catch {
+    return "UTC";
+  }
+}
+
+/** "YYYY-MM-DD" of `d` on the calendar of `timeZone`. */
+function dayKeyIn(d: Date, timeZone: string): string {
+  // en-CA formats as YYYY-MM-DD.
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
+
+// Build a zero-filled date map for the last N days (in `timeZone`) so the
+// chart x-axis stays continuous even on sparse data. Keys are "YYYY-MM-DD".
+// Day arithmetic runs on the date-only key, so a DST change cannot skip or
+// repeat a day.
 function buildDateBuckets(
   rangeDays: number,
+  timeZone: string,
 ): Map<string, DayMetrics & { byPlatform: Record<string, DayMetrics> }> {
   const buckets = new Map<string, DayMetrics & { byPlatform: Record<string, DayMetrics> }>();
-  const today = new Date();
+  const today = new Date(`${dayKeyIn(new Date(), timeZone)}T00:00:00.000Z`);
   for (let i = rangeDays - 1; i >= 0; i--) {
     const d = new Date(today);
     d.setUTCDate(d.getUTCDate() - i);
@@ -104,6 +135,7 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   const { id } = await params;
   const rangeDays = parseRange(req);
+  const timeZone = parseTimeZone(req);
 
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
@@ -123,30 +155,14 @@ export async function GET(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  const since = new Date();
-  since.setUTCDate(since.getUTCDate() - (rangeDays - 1));
-  since.setUTCHours(0, 0, 0, 0);
+  const buckets = buildDateBuckets(rangeDays, timeZone);
+  // The first bucket's local midnight is at the earliest 14h before that
+  // day's UTC midnight (UTC+14). Rows between this coarse bound and the real
+  // local midnight land on a day key before the first bucket and are skipped.
+  const since = new Date(`${buckets.keys().next().value}T00:00:00.000Z`);
+  since.setUTCHours(since.getUTCHours() - 14);
 
-  const [aggregate, unifiedCount, unmatchedCount, accounts, timeseriesRows] = await Promise.all([
-    // Engagement metrics are summed across ALL PlatformPost rows — for a
-    // video posted to IG (1k views) AND TikTok (500 views), the campaign
-    // total is 1.5k, not collapsed. Cross-platform reach is the metric
-    // brands actually want.
-    prisma.platformPost.aggregate({
-      where: {
-        connectedAccount: {
-          campaignId: id,
-          disconnectedAt: null,
-        },
-      },
-      _sum: {
-        viewCount: true,
-        likeCount: true,
-        commentCount: true,
-        shareCount: true,
-        savedCount: true,
-      },
-    }),
+  const [unifiedCount, unmatchedCount, accounts, timeseriesRows] = await Promise.all([
     // postCount however must dedupe: UnifiedVideo groups count as 1
     // regardless of how many platforms they posted to. Mirrors the
     // dashboard's pattern (app/api/dashboard/route.ts:169-180).
@@ -188,7 +204,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     // ── WHY THIS IS BUCKETED IN SQL AND NOT PULLED ROW-BY-ROW (2026-08-02) ──
     //
     // This used to be `findMany({ …, take: 1000 })` with NO orderBy, bucketed
-    // in JS. Its Promise.all sibling above is an UNCAPPED `aggregate` over the
+    // in JS. Its Promise.all sibling was then an UNCAPPED `aggregate` over the
     // same accounts, so the moment a campaign crossed 1000 rows in the range
     // the chart summed an arbitrary 1000-row subset while the KPI tiles beside
     // it showed the true totals — and because nothing ordered the rows, the
@@ -203,13 +219,15 @@ export async function GET(req: NextRequest, { params }: Params) {
     // platform filter without a second query.
     //
     // `postedAt` is `TIMESTAMP(3)` WITHOUT time zone holding UTC (see
-    // prisma/migrations/.../baseline), so `to_char(pp."postedAt",'YYYY-MM-DD')`
-    // reproduces the old `postedAt.toISOString().slice(0,10)` key EXACTLY —
-    // no `AT TIME ZONE` conversion, which would shift buckets by the session
-    // offset. `::timestamp` on the bound ISO string keeps the comparison in
-    // the same (tz-free) domain as the column.
+    // prisma/migrations/.../baseline). `AT TIME ZONE 'UTC'` pins it to a
+    // timestamptz WITHOUT reading the session zone, and `AT TIME ZONE tz`
+    // turns that into the viewer's wall clock. With tz = 'UTC' the key is
+    // exactly the old `postedAt.toISOString().slice(0,10)`. `::timestamp` on
+    // the bound ISO string keeps the WHERE in the column's tz-free domain.
+    // Engagement is summed across ALL PlatformPost rows: a video posted to IG
+    // (1k views) AND TikTok (500 views) is 1.5k, not collapsed.
     prisma.$queryRaw<TimeseriesSqlRow[]>`
-      SELECT to_char(pp."postedAt", 'YYYY-MM-DD')  AS day,
+      SELECT to_char((pp."postedAt" AT TIME ZONE 'UTC') AT TIME ZONE ${timeZone}::text, 'YYYY-MM-DD') AS day,
              ca."platform"::text                   AS platform,
              COALESCE(SUM(pp."viewCount"), 0)      AS views,
              COALESCE(SUM(pp."likeCount"), 0)      AS likes,
@@ -225,7 +243,6 @@ export async function GET(req: NextRequest, { params }: Params) {
     `,
   ]);
 
-  const buckets = buildDateBuckets(rangeDays);
   for (const row of timeseriesRows) {
     const bucket = buckets.get(row.day);
     if (!bucket) continue;
@@ -253,11 +270,6 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   const response: CampaignStatsResponse = {
     postCount: unifiedCount + unmatchedCount,
-    viewCount: aggregate._sum.viewCount ?? 0,
-    likeCount: aggregate._sum.likeCount ?? 0,
-    commentCount: aggregate._sum.commentCount ?? 0,
-    shareCount: aggregate._sum.shareCount ?? 0,
-    savedCount: aggregate._sum.savedCount ?? 0,
     timeseries,
     rangeDays,
     connectedAccounts: accounts.map((a) => ({
