@@ -34,6 +34,7 @@ import type {
   TopVideosPage,
   TopVideosRange,
   TopVideosSort,
+  CreatorVideosSort,
   PlatformViewsSlice,
   PlatformVideosSlice,
   ViewDistributionBucket,
@@ -93,12 +94,16 @@ interface ContentPostRow {
   viewCount: number;
   likeCount: number;
   commentCount: number;
+  shareCount: number;
+  savedCount: number;
   postedAt: Date | null;
   creatorId: string;
   /** Handle of the connected account the post went out on (no "@"). */
   username: string | null;
   /** UnifiedVideo this post belongs to (cross-platform copies share one). */
   unifiedVideoId: string | null;
+  /** Set by {@link rankDedupedVideos}: every platform of the de-duped video. */
+  platforms?: DashboardPlatform[];
 }
 
 /**
@@ -116,6 +121,8 @@ const TOP_VIDEOS_SELECT = {
   viewCount: true,
   likeCount: true,
   commentCount: true,
+  shareCount: true,
+  savedCount: true,
   postedAt: true,
   connectedAccount: { select: { userId: true, username: true } },
   unifiedVideoLink: { select: { unifiedVideoId: true } },
@@ -163,6 +170,8 @@ function toContentPostRow(p: RawTopVideoRow): ContentPostRow {
     viewCount: p.viewCount ?? 0,
     likeCount: p.likeCount ?? 0,
     commentCount: p.commentCount ?? 0,
+    shareCount: p.shareCount ?? 0,
+    savedCount: p.savedCount ?? 0,
     postedAt: p.postedAt,
     creatorId: p.connectedAccount.userId,
     username: p.connectedAccount.username ?? null,
@@ -311,6 +320,7 @@ function rankDedupedVideos(
   rows: readonly ContentPostRow[],
 ): ContentPostRow[] {
   const bestByVideo = new Map<string, ContentPostRow>();
+  const platformsByVideo = new Map<string, Set<DashboardPlatform>>();
   for (const r of rows) {
     // Un-unified posts key on the SHARED platform-post identity rather than a
     // second hand-rolled one — same rule the rest of the bundle now uses.
@@ -319,9 +329,19 @@ function rankDedupedVideos(
       : `post::${platformPostKey(r)}`;
     const prev = bestByVideo.get(key);
     if (!prev || r.viewCount > prev.viewCount) bestByVideo.set(key, r);
+    const seen = platformsByVideo.get(key);
+    if (seen) seen.add(r.platform);
+    else platformsByVideo.set(key, new Set([r.platform]));
   }
 
-  return [...bestByVideo.values()].sort((a, b) => {
+  // Attach every platform of each video (display order) to its representative.
+  const reps: ContentPostRow[] = [];
+  for (const [key, rep] of bestByVideo) {
+    const seen = platformsByVideo.get(key)!;
+    reps.push({ ...rep, platforms: PLATFORMS.filter((p) => seen.has(p)) });
+  }
+
+  return reps.sort((a, b) => {
     if (b.viewCount !== a.viewCount) return b.viewCount - a.viewCount;
     const at = a.postedAt?.getTime() ?? 0;
     const bt = b.postedAt?.getTime() ?? 0;
@@ -353,6 +373,35 @@ function orderRankedByRecency(
     const bt = b.postedAt?.getTime() ?? 0;
     if (bt !== at) return bt - at; // newest first
     return a.platformPostId < b.platformPostId ? -1 : 1; // final stable key
+  });
+}
+
+/** Metric each non-recency {@link CreatorVideosSort} ranks on. */
+const CREATOR_SORT_METRIC: Record<
+  Exclude<CreatorVideosSort, "recent" | "views">,
+  (r: ContentPostRow) => number
+> = {
+  likes: (r) => r.likeCount,
+  comments: (r) => r.commentCount,
+  shares: (r) => r.shareCount,
+  saves: (r) => r.savedCount,
+};
+
+/**
+ * Re-order the de-duped list by a per-creator metric: metric desc, `postedAt`
+ * desc, PlatformPost `id` asc — a TOTAL order, so offset pagination is stable.
+ */
+function orderRankedByMetric(
+  ranked: readonly ContentPostRow[],
+  sort: keyof typeof CREATOR_SORT_METRIC,
+): ContentPostRow[] {
+  const metric = CREATOR_SORT_METRIC[sort];
+  return [...ranked].sort((a, b) => {
+    if (metric(b) !== metric(a)) return metric(b) - metric(a);
+    const at = a.postedAt?.getTime() ?? 0;
+    const bt = b.postedAt?.getTime() ?? 0;
+    if (bt !== at) return bt - at;
+    return a.id < b.id ? -1 : 1;
   });
 }
 
@@ -396,6 +445,9 @@ function toTopVideo(
     views: r.viewCount,
     likes: r.likeCount,
     comments: r.commentCount,
+    shares: r.shareCount,
+    saves: r.savedCount,
+    platforms: r.platforms ?? [r.platform],
     creatorId: r.creatorId,
     creatorName: identity?.name ?? null,
     username: r.username,
@@ -616,7 +668,7 @@ export interface TopVideosQuery {
    * De-dup is identical under both; see {@link orderRankedByRecency}.
    * Community callers omit it and keep the views ranking.
    */
-  sort?: TopVideosSort;
+  sort?: TopVideosSort | CreatorVideosSort;
   /** Injectable clock for deterministic trailing-window tests. */
   now?: Date;
 }
@@ -738,10 +790,13 @@ export async function aggregateTopVideos(
   const ranked = rankDedupedVideos(rows);
   // `recent` re-orders the SAME de-duped list (representative pick untouched);
   // both orders are total/deterministic, so the offset cursor stays stable.
+  const sort = query.sort ?? "views";
   const ordered =
-    (query.sort ?? "views") === "recent"
+    sort === "recent"
       ? orderRankedByRecency(ranked)
-      : ranked;
+      : sort === "views"
+        ? ranked
+        : orderRankedByMetric(ranked, sort);
   const total = ordered.length;
   const slice = ordered.slice(offset, offset + limit);
   const nextOffset = offset + slice.length < total ? offset + slice.length : null;

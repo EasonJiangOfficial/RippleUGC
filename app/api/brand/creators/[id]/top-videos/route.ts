@@ -30,7 +30,9 @@ import {
 import type { TopVideosPage } from "@/lib/community/dashboard-types";
 
 const rangeSchema = z.enum(["day", "week", "month", "all", "custom"]).catch("all");
-const sortSchema = z.enum(["views", "recent"]).catch("views");
+const sortSchema = z
+  .enum(["recent", "views", "likes", "comments", "shares", "saves"])
+  .catch("views");
 
 type Params = { params: Promise<{ id: string }> };
 
