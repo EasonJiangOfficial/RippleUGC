@@ -91,10 +91,10 @@ function esc(s: string): string {
  * `webview_ack=1`, preserving every existing param (campaignId / returnUrl /
  * transport / pfm_confirm_account). Shares `pfmAccountChoiceInterstitial`'s CSS.
  *
- * Above the fold: title, one line, the three steps. The copy link and the
- * Continue-anyway escape hatch sit behind closed <details> rows (native
- * disclosure, no JS). Continue anyway is the fallback, not the advice, so it
- * is not the page's headline button.
+ * Above the fold: title, one line, the three steps, and the page's one
+ * button, Continue anyway (outlined: it is the fallback, the steps are the
+ * advice). The copy link sits behind a closed <details> row (native
+ * disclosure, no JS).
  */
 export function webviewOpenInBrowserInterstitial(
   req: NextRequest,
@@ -136,19 +136,13 @@ export function webviewOpenInBrowserInterstitial(
           <li><span>Connect again</span></li>
         </ol>
       </section>
+      <a class="secondary wide" href="${esc(continueHref)}">Continue anyway</a>
       <div class="more">
       <details>
         <summary>Copy the link instead</summary>
         <div class="body">
           <p>Paste it into Safari or Chrome:</p>
           <code>${esc(pasteUrl)}</code>
-        </div>
-      </details>
-      <details>
-        <summary>Stay in this app?</summary>
-        <div class="body">
-          <p>Only if sign-in works here.</p>
-          <a class="secondary" href="${esc(continueHref)}">Continue anyway</a>
         </div>
       </details>
       </div>

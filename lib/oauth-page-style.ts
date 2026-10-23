@@ -42,6 +42,7 @@ export const CONNECT_PAGE_CSS = `
       .body p, .body ol { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 0; }
       .body ol { padding-left: 18px; display: grid; gap: 4px; }
       a.secondary { display: inline-flex; align-items: center; justify-content: center; justify-self: start; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--edge); color: var(--ink); text-decoration: none; font-size: 13px; font-weight: 600; }
+      a.secondary.wide { display: flex; width: 100%; min-height: 48px; margin: 0 0 20px; font-size: 15px; }
       code { display: block; word-break: break-all; user-select: all; -webkit-user-select: all; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--chip); color: var(--ink); padding: 10px 12px; border-radius: 8px; }
       @media (prefers-color-scheme: dark) {
         :root { --ink: #f4f4f5; --muted: #a1a1aa; --line: #27272a; --plate: #18181b; --bg: #0b0b0c; --chip: #27272a; --edge: #3f3f46; --bad: #f87171; }

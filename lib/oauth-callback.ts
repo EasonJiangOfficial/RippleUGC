@@ -190,6 +190,21 @@ function callbackOutcome(
       tone: "bad",
     };
   }
+  // Retrying cannot fix these two, so the line says what to do instead.
+  if (errorReason === "account_in_use") {
+    return {
+      title: "Account already in use",
+      line: "It's on another RippleUGC account. Close this window.",
+      tone: "bad",
+    };
+  }
+  if (errorReason === "youtube_no_channel") {
+    return {
+      title: "No YouTube channel found",
+      line: "Create a channel first. Close this window.",
+      tone: "bad",
+    };
+  }
   return {
     title:
       errorReason === "wrong_platform" || detail === "no_valid_accounts"

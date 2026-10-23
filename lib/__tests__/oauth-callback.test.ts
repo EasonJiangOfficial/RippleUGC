@@ -286,8 +286,17 @@ describe("popupCloseOrRedirect — the visible result page (owner: less wordy, i
     ["session expired", `${base}&error=session_expired`, "google-drive", false, undefined, "Session expired"],
     ["wrong platform", `${base}&error=wrong_platform`, "tiktok", false, undefined, "No TikTok account found"],
     ["PFM no valid accounts", `${base}&error=post_for_me_failed&detail=no_valid_accounts`, "facebook", false, undefined, "No Facebook account found"],
+    ["account in use", `${base}&error=account_in_use`, "tiktok", false, undefined, "Account already in use"],
+    ["no YouTube channel", `${base}&error=youtube_no_channel`, "youtube", false, undefined, "No YouTube channel found"],
     ["generic failure", `${base}&error=exchange_failed`, "youtube", false, undefined, "Couldn&#39;t connect YouTube"],
   ];
+
+  it("does not tell the user to retry when retrying cannot fix it", async () => {
+    for (const slug of ["account_in_use", "youtube_no_channel"]) {
+      const html = await render(`${base}&error=${slug}`, "youtube", false);
+      expect(/<p class="lede">([^<]*)<\/p>/.exec(html)?.[1]).not.toMatch(/try again/i);
+    }
+  });
 
   it.each(CASES)("%s: one title, one line, under 30 visible words", async (_n, url, platform, success, be, title) => {
     const html = await render(url, platform, success, be);

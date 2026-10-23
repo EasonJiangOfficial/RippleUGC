@@ -174,14 +174,17 @@ describe("webviewOpenInBrowserInterstitial — less wordy, in terms of UI", () =
     expect(html).not.toMatch(/<(form|input|img|script)\b/i);
   });
 
-  it("puts the copy link and Continue anyway behind closed <details> rows", async () => {
+  it("shows Continue anyway as the one visible button; the copy link sits behind a closed row", async () => {
     const html = await webviewOpenInBrowserInterstitial(reqFor("instagram", INSTAGRAM_WEBVIEW), "instagram").text();
     expect(html).not.toMatch(/<details[^>]*\bopen\b/);
     expect(detailsRow(html, "Copy the link instead")).toMatch(new RegExp(`<code>https?://[^<]+${ACCOUNTS_SURFACE_PATH.replace(/[?]/g, "\\?")}</code>`));
-    const stay = detailsRow(html, "Stay in this app?") ?? "";
-    expect(stay).toContain('class="secondary"');
-    expect(stay).toContain(`${WEBVIEW_ACK_PARAM}=1`);
-    expect(stay).toContain(">Continue anyway</a>");
+    // Exactly one button, outside every <details> row, so it shows without a tap.
+    const outsideRows = html.replace(/<details>[\s\S]*?<\/details>/g, "");
+    const buttons = html.match(/<a\b/g) ?? [];
+    expect(buttons).toHaveLength(1);
+    expect(outsideRows).toMatch(
+      new RegExp(`<a class="secondary wide" href="[^"]*${WEBVIEW_ACK_PARAM}=1">Continue anyway</a>`),
+    );
   });
 
   it("HTML-encodes the continue href (no attribute breakout)", async () => {
