@@ -199,6 +199,37 @@ export function moveRow<T extends { readonly id: string }>(
   return out;
 }
 
+/**
+ * Where a row dropped on `overId` lands inside its section, in dnd-kit's own
+ * terms: dragged DOWN (it sat above `overId`) it lands AFTER `overId`; dragged
+ * UP, or arriving from another section, it lands BEFORE it. That is exactly
+ * where `verticalListSortingStrategy` showed it during the drag.
+ *
+ * The old math always inserted before `overId`, so a drag down by one row was
+ * a no-op and a longer drag down landed one row short.
+ *
+ * `sectionIds` is the section in display order (top first), dragged row
+ * included when it is in this section. `overId` missing → tail.
+ */
+export function dropPlacement(
+  sectionIds: ReadonlyArray<string>,
+  draggedId: string,
+  overId: string,
+): { prevId: string | null; nextId: string | null; intent: string[]; after: boolean } {
+  const from = sectionIds.indexOf(draggedId);
+  const others = sectionIds.filter((id) => id !== draggedId);
+  const overIdx = others.indexOf(overId);
+  const after = overIdx >= 0 && from >= 0 && from <= overIdx;
+  const insertAt = overIdx < 0 ? others.length : after ? overIdx + 1 : overIdx;
+  const intent = [...others.slice(0, insertAt), draggedId, ...others.slice(insertAt)];
+  return {
+    prevId: insertAt > 0 ? intent[insertAt - 1] : null,
+    nextId: insertAt + 1 < intent.length ? intent[insertAt + 1] : null,
+    intent,
+    after,
+  };
+}
+
 /** One section that needs its sortOrder re-stamped to match the display. */
 export interface SeededSection<P extends string> {
   readonly phase: P;
@@ -222,8 +253,8 @@ export interface CustomOrderSeed<P extends string> {
  * seed (`buildFlatCustomOrderSeed`) and the post-drop rebalance. The flat view
  * sorts GLOBALLY by `sortOrder DESC`, so any re-stamp has to be a single
  * descending run across the whole list; per-section arithmetic
- * (`(n-i)*REBALANCE_STEP` applied to each section separately, as
- * `buildCustomOrderSeed` and a plain `rebalanceSortOrders(sectionRows)` do)
+ * (`(n-i)*REBALANCE_STEP` applied to each section separately, as a plain
+ * `rebalanceSortOrders(sectionRows)` does)
  * hands two sections IDENTICAL rank sets, which tie and interleave.
  *
  * Persistence still happens per (phase, campaign) because that is the shape
@@ -300,7 +331,8 @@ export interface FlatLiveRow<P extends string> {
  * `live` is every real row currently in client state (the dragged row already
  * carrying its optimistic post-drop `sortOrder`). The order is taken from
  * `sortPostsForMode(live, "custom")` — literally what renders the flat list —
- * with the dragged row lifted out and re-inserted immediately ABOVE `overId`.
+ * with the dragged row lifted out and re-inserted immediately ABOVE `overId`
+ * (or BELOW it when `placeAfter`, a drag down).
  * That is INTENT order rather than sortOrder order on purpose: a `gap<=1` drop
  * can produce a DUPLICATE rank whose sorted position is ambiguous, and a stable
  * sort would then preserve the pre-drop order and re-code the wrong sequence
@@ -315,17 +347,26 @@ export function buildFlatDropRebalancePlan<P extends string>(
   live: ReadonlyArray<FlatLiveRow<P>>,
   draggedId: string,
   overId: string,
+  /** True when the drop lands BELOW `overId` (a drag down; see `dropPlacement`). */
+  placeAfter = false,
+  /**
+   * How the view orders `live`, top first. Default: the flat list
+   * (`sortPostsForMode(…, "custom")`). The grouped view passes its deal-group
+   * order (`compareGroupedPosts`), with `live` scoped to that group.
+   */
+  displayOrder: (rows: ReadonlyArray<FlatLiveRow<P>>) => FlatLiveRow<P>[] = (rows) =>
+    sortPostsForMode(rows, "custom"),
 ): CustomOrderSeed<P> {
   const dragged = live.find((r) => r.id === draggedId);
   if (!dragged) return { byId: new Map(), sections: [] };
 
-  const displayedOrder = sortPostsForMode(live, "custom");
+  const displayedOrder = displayOrder(live);
   const withoutDragged = displayedOrder.filter((r) => r.id !== draggedId);
   const overIndex = withoutDragged.findIndex((r) => r.id === overId);
-  // overId missing (raced out of the list) → treat the drop as "to the top",
-  // matching the neighbour math's own head fallback rather than dropping the
-  // rebalance entirely.
-  const insertAt = overIndex < 0 ? 0 : overIndex;
+  // overId missing (raced out of the list) → the TAIL, the same fallback as
+  // `dropPlacement`, so the optimistic midpoint and this rebalance agree.
+  const insertAt =
+    overIndex < 0 ? withoutDragged.length : placeAfter ? overIndex + 1 : overIndex;
 
   const intentOrdered = [
     ...withoutDragged.slice(0, insertAt),
@@ -343,31 +384,14 @@ export function buildFlatDropRebalancePlan<P extends string>(
 }
 
 /**
- * Seed the manual ("custom") sortOrder from the order the user is CURRENTLY
- * looking at, so flipping a date sort → custom produces NO visual jump.
- *
- * Custom mode renders strictly by `sortOrder DESC`, so to reproduce a
- * date-sorted view we walk it IN DISPLAY ORDER and, per (phase, campaignId)
- * section, re-stamp descending sortOrders via {@link rebalanceSortOrders}
- * (index 0 = top of the list = largest value). The caller applies `byId`
- * optimistically and POSTs each `sections` entry to persist.
- *
- * Pure. Placeholder rows (per `isPlaceholder`) never get a sortOrder. Sections
- * with <2 real rows are skipped — a lone row needs no explicit order, and
- * re-stamping it would be a wasted write.
- *
- * @param displayed sections in the EXACT order they are shown on screen
- * @param isPlaceholder predicate marking synthetic backlog/placeholder rows
- */
-/**
  * The FLAT-view seed. Same job as `buildCustomOrderSeed`, different arithmetic,
  * and the difference is load-bearing.
  *
  * ── WHY THIS EXISTS ────────────────────────────────────────────────────────
- * `buildCustomOrderSeed` re-stamps each (phase, campaign) section INDEPENDENTLY,
- * so two sections both get `(n-i)*10000` and their ranks COLLIDE. That is
- * correct in the grouped view, where sections are rendered separately and only
- * within-section order is ever compared. It is wrong in the flat view, which
+ * `buildCustomOrderSeed` re-stamps each DEAL GROUP independently, so two groups
+ * both get `(n-i)*10000` and their ranks COLLIDE. That is correct in the
+ * grouped view, where deal groups render separately and only within-group
+ * order is ever compared. It is wrong in the flat view, which
  * sorts GLOBALLY by `sortOrder DESC` (`post-sort.ts`): the colliding ranks tie
  * and interleave, so merely GRABBING a row — before any drop — visibly
  * scrambled the list:
@@ -422,6 +446,28 @@ export function buildFlatCustomOrderSeed<P extends string>(
   return buildGlobalRebalancePlan(ordered);
 }
 
+/**
+ * Seed the manual ("custom") sortOrder from the order the user is CURRENTLY
+ * looking at, so flipping a date sort → custom produces NO visual jump.
+ *
+ * GROUPED view. Custom mode renders each DEAL GROUP strictly by
+ * `compareGroupedPosts` (sortOrder DESC). A deal group is keyed by brand
+ * (`brandGroupKey`), so two UGC deals of one brand share a group and their rows
+ * are compared with each other. Stamping each campaign separately with
+ * `(n-i)*STEP` handed both deals the SAME ranks, the group re-sorted on the
+ * ties, and rows swapped under the cursor the moment a row was grabbed. So each
+ * deal group gets ONE descending run in display order (the same arithmetic as
+ * the grouped drop rebalance), re-bucketed per (phase, campaign) for
+ * persistence via {@link buildGlobalRebalancePlan}.
+ *
+ * Every bucket of a group with 2+ real rows is persisted, one-row buckets
+ * included: a lone row of one deal is still ranked against the other deal's
+ * rows. A group with <2 real rows is skipped (nothing to order). Placeholder
+ * rows (per `isPlaceholder`) never get a sortOrder.
+ *
+ * @param displayed sections in the EXACT order they are shown on screen
+ * @param isPlaceholder predicate marking synthetic backlog/placeholder rows
+ */
 export function buildCustomOrderSeed<P extends string>(
   displayed: ReadonlyArray<{
     readonly phase: P;
@@ -438,23 +484,18 @@ export function buildCustomOrderSeed<P extends string>(
   const sections: SeededSection<P>[] = [];
 
   for (const phaseGroup of displayed) {
-    // One campaign → one brand group, but bucket defensively by campaignId so
-    // the uncategorised (null) bucket and any shared id never cross sections.
-    const idsByCampaign = new Map<string | null, string[]>();
     for (const brand of phaseGroup.brandGroups) {
-      for (const post of brand.posts) {
-        if (isPlaceholder(post.id)) continue;
-        const cid = post.campaignId ?? null;
-        const list = idsByCampaign.get(cid);
-        if (list) list.push(post.id);
-        else idsByCampaign.set(cid, [post.id]);
-      }
-    }
-    for (const [campaignId, ids] of idsByCampaign) {
-      if (ids.length < 2) continue;
-      const reseeded = rebalanceSortOrders(ids.map((id) => ({ id, sortOrder: 0 })));
-      for (const r of reseeded) byId.set(r.id, r.sortOrder);
-      sections.push({ phase: phaseGroup.phase, campaignId, rows: reseeded });
+      const ordered = brand.posts
+        .filter((post) => !isPlaceholder(post.id))
+        .map((post) => ({
+          id: post.id,
+          phase: phaseGroup.phase,
+          campaignId: post.campaignId ?? null,
+        }));
+      if (ordered.length < 2) continue;
+      const plan = buildGlobalRebalancePlan(ordered);
+      for (const [id, rank] of plan.byId) byId.set(id, rank);
+      sections.push(...plan.sections);
     }
   }
 
