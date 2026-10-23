@@ -141,6 +141,16 @@ const SURFACES: Surface[] = [
       await page.getByText("Total payout").waitFor();
     },
   })),
+  // empty = YouTube connected, zero videos: one "No videos yet" line.
+  {
+    slug: "deal-videos-empty",
+    path: "/review/harness/deal-videos/empty",
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByRole("heading", { name: "Posted Videos" }).waitFor();
+      await page.getByText("No videos yet").waitFor();
+    },
+  },
   // ═══ Deal page: the Boosted Facebook cross-post switch ═══════════════════
   // Four states of the real BoostedAccountCards Facebook card. ON is a saved
   // choice even before the page is linked, so the status line (not a locked

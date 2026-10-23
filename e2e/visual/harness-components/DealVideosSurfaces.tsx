@@ -14,6 +14,10 @@
  *                    Matched.
  *   multi-four       all four platforms (Facebook too), nothing matched: the
  *                    five-segment strip at phone width.
+ *   empty            YouTube connected, zero videos: one "No videos yet" line.
+ *
+ * The single deal's videos are months old, like the owner's (2021..2026-07),
+ * so the performance card reads "No posts in the last 30 days".
  *
  * The stub is installed in an effect and the page mounts only after it, so
  * nothing reaches the network or a database.
@@ -23,7 +27,7 @@ import { useParams } from "next/navigation";
 import { ToastProvider } from "@/lib/toast-context";
 import CampaignDetailPage from "@/app/campaigns/[id]/page";
 
-type Case = "single" | "multi-unmatched" | "multi-groups" | "multi-four";
+type Case = "single" | "multi-unmatched" | "multi-groups" | "multi-four" | "empty";
 
 const DAY = 24 * 60 * 60 * 1000;
 const daysAgo = (n: number) => new Date(Date.now() - n * DAY).toISOString();
@@ -58,7 +62,7 @@ function account(platform: string, username: string) {
   };
 }
 
-function unmatchedPost(platform: string, i: number) {
+function unmatchedPost(platform: string, i: number, ageDays = 3 + i * 9) {
   return {
     id: `${platform.toLowerCase()}-${i}`,
     platform,
@@ -68,7 +72,7 @@ function unmatchedPost(platform: string, i: number) {
     viewCount: Math.round(1200 + ((i * 7919) % 48000)),
     likeCount: 0,
     commentCount: 0,
-    postedAt: daysAgo(3 + i * 9),
+    postedAt: daysAgo(ageDays),
     hashStatus: "hashed",
   };
 }
@@ -106,7 +110,7 @@ function group(i: number) {
 
 function fixture(c: Case) {
   const platforms =
-    c === "single"
+    c === "single" || c === "empty"
       ? [account("YOUTUBE", "easonjiang")]
       : [
           account("INSTAGRAM", "eason.creates"),
@@ -116,17 +120,19 @@ function fixture(c: Case) {
         ];
   const unmatched =
     c === "single"
-      ? Array.from({ length: 10 }, (_, i) => unmatchedPost("YOUTUBE", i))
-      : c === "multi-unmatched" || c === "multi-four"
-        ? [
-            ...Array.from({ length: 3 }, (_, i) => unmatchedPost("INSTAGRAM", i)),
-            ...Array.from({ length: 3 }, (_, i) => unmatchedPost("TIKTOK", i + 3)),
-            ...Array.from({ length: 4 }, (_, i) => unmatchedPost("YOUTUBE", i + 6)),
-          ]
-        : [unmatchedPost("YOUTUBE", 1), unmatchedPost("YOUTUBE", 2)];
+      ? Array.from({ length: 10 }, (_, i) => unmatchedPost("YOUTUBE", i, 106 + i * 190))
+      : c === "empty"
+        ? []
+        : c === "multi-unmatched" || c === "multi-four"
+          ? [
+              ...Array.from({ length: 3 }, (_, i) => unmatchedPost("INSTAGRAM", i)),
+              ...Array.from({ length: 3 }, (_, i) => unmatchedPost("TIKTOK", i + 3)),
+              ...Array.from({ length: 4 }, (_, i) => unmatchedPost("YOUTUBE", i + 6)),
+            ]
+          : [unmatchedPost("YOUTUBE", 1), unmatchedPost("YOUTUBE", 2)];
   const matched = c === "multi-groups" ? [group(0), group(1), group(2)] : [];
   const scheduled =
-    c === "single"
+    c === "single" || c === "empty"
       ? []
       : ["instagram", "tiktok", "youtube", ...(c === "multi-four" ? ["facebook"] : [])].map((p, i) => ({
           id: `sp-${p}`,
@@ -219,7 +225,15 @@ function fixture(c: Case) {
       })),
     ],
   };
-  return { deal, videos, matched, unmatched, earnings };
+  // graph-data: one synced entry per video, the way the route answers.
+  const graph = videos.map((v) => ({
+    date: v.postedAt,
+    status: "PUBLISHED",
+    views: v.totalViews,
+    platforms: [...new Set(v.posts.map((p) => p.platform.toLowerCase()))],
+    source: "synced",
+  }));
+  return { deal, videos, matched, unmatched, earnings, graph };
 }
 
 function json(body: unknown, status = 200): Response {
@@ -232,7 +246,9 @@ function json(body: unknown, status = 200): Response {
 export function DealVideosSurfaces() {
   const { id } = useParams<{ id: string }>();
   const c: Case =
-    id === "multi-unmatched" || id === "multi-groups" || id === "multi-four" ? id : "single";
+    id === "multi-unmatched" || id === "multi-groups" || id === "multi-four" || id === "empty"
+      ? id
+      : "single";
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const f = fixture(c);
@@ -246,7 +262,7 @@ export function DealVideosSurfaces() {
       if (path === `/api/campaigns/${c}/videos/earnings`) return json(f.earnings);
       if (path === "/api/unified-videos/unmatched") return json({ items: f.unmatched, total: f.unmatched.length, page: 1, limit: 100 });
       if (path === "/api/unified-videos") return json({ items: f.matched, total: f.matched.length, page: 1, limit: 50 });
-      if (path === "/api/posts/graph-data") return json([]);
+      if (path === "/api/posts/graph-data") return json(f.graph);
       if (path === "/api/user/plan") return json({ proFeaturesAvailable: true });
       // Anything this harness does not answer is a not-found, never the network.
       return path.startsWith("/api/") ? json({}, 404) : real(input as RequestInfo, init);

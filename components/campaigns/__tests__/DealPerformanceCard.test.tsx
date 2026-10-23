@@ -286,27 +286,63 @@ describe("Deal performance card — no fake zeros", () => {
     expect(screen.getByTestId("engagement-hint").textContent).toMatch(/first sync/i);
   });
 
-  it("no posts at all: Posts reads 0 and the chart says so, with a schedule link for THIS deal", async () => {
+  it("no posts at all: Posts reads 0 and the chart says so for the range, with a schedule link for THIS deal", async () => {
     await renderReady(stats(), []);
     expect(value("posts")).toBe("0");
-    expect(screen.getByTestId("performance-chart-empty").textContent).toMatch(/no posts yet/i);
+    expect(screen.getByTestId("performance-chart-empty").textContent).toMatch(/no posts in the last 30 days/i);
+    expect(screen.queryByText(/no posts yet/i)).toBeNull();
     expect(
-      screen.getByRole("link", { name: /schedule your first post/i }).getAttribute("href"),
+      screen.getByRole("link", { name: /schedule a post/i }).getAttribute("href"),
     ).toBe("/posts/create?campaignId=camp-1");
+    expect(screen.queryByText(/schedule your first post/i)).toBeNull();
+  });
+
+  it("the empty copy names the selected range: 7, 30 and 90 days", async () => {
+    await renderReady(stats(), []);
+    const range = (r: string) =>
+      fireEvent.click(within(screen.getByRole("group", { name: "Performance range" })).getByRole("button", { name: r }));
+    for (const [r, n] of [["7d", 7], ["30d", 30], ["90d", 90]] as const) {
+      range(r);
+      expect(screen.getByTestId("performance-chart-empty").textContent).toMatch(
+        new RegExp(`^no posts in the last ${n} days`, "i"),
+      );
+      expect(screen.getByRole("link", { name: /schedule a post/i })).toBeInTheDocument();
+    }
+  });
+
+  it("videos older than the range: the range reads empty (not a flat chart), and the range that holds them draws", async () => {
+    // Owner report 2026-10-22: every video was posted months ago, so 7d and
+    // 30d hold none. The posts exist; the range is what is empty.
+    await renderReady(stats(), [
+      { date: iso(60), platforms: ["youtube"] },
+      { date: iso(400), platforms: ["youtube"] },
+    ]);
+    const range = (r: string) =>
+      fireEvent.click(within(screen.getByRole("group", { name: "Performance range" })).getByRole("button", { name: r }));
+    expect(value("posts")).toBe("0");
+    expect(screen.getByTestId("performance-chart-empty").textContent).toMatch(/no posts in the last 30 days/i);
+    expect(screen.queryByTestId("area-chart")).toBeNull();
+    range("7d");
+    expect(screen.getByTestId("performance-chart-empty").textContent).toMatch(/no posts in the last 7 days/i);
+    range("90d");
+    expect(value("posts")).toBe("1");
+    expect(screen.queryByTestId("performance-chart-empty")).toBeNull();
+    expect(charted()).toBe(1);
   });
 
   it("no schedule link on a deactivated deal or in read-only view-as (review F8)", async () => {
     mockStats(stats());
     const { unmount } = render(<CampaignStatsCard campaignId="camp-1" postEntries={[]} canSchedule={false} />);
     await waitFor(() => expect(screen.queryAllByTestId(/^metric-value-/)).toHaveLength(6));
-    expect(screen.getByTestId("performance-chart-empty").textContent).toMatch(/no posts yet/i);
-    expect(screen.queryByRole("link", { name: /schedule your first post/i })).toBeNull();
+    expect(screen.getByTestId("performance-chart-empty").textContent).toMatch(/no posts in the last 30 days/i);
+    expect(screen.queryByRole("link")).toBeNull();
     unmount();
 
     impersonation.readOnly = true;
     try {
       await renderReady(stats(), []);
-      expect(screen.queryByRole("link", { name: /schedule your first post/i })).toBeNull();
+      expect(screen.getByTestId("performance-chart-empty").textContent).toMatch(/no posts in the last 30 days/i);
+      expect(screen.queryByRole("link")).toBeNull();
     } finally {
       impersonation.readOnly = false;
     }
@@ -320,7 +356,7 @@ describe("Deal performance card — no fake zeros", () => {
     expect(value("posts")).toBe("—");
     const empty = screen.getByTestId("performance-chart-empty");
     expect(empty.textContent).toMatch(/couldn't load this deal's posts/i);
-    expect(empty.textContent).not.toMatch(/no posts yet/i);
+    expect(empty.textContent).not.toMatch(/no posts/i);
     fireEvent.click(within(empty).getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledTimes(1);
     // Engagement keeps working beside it.

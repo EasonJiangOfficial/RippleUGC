@@ -10,6 +10,8 @@
  *      no match controls, just the videos as one list (same rows, sort,
  *      payout chips, Mark Irrelevant). A second platform brings the tabs back.
  *  D4  The multi-platform empty Matched tab carries no instruction sentence.
+ *  F1  Zero videos = nothing to match either: one "No videos yet" line, no
+ *      tabs, no sort, no payout row. Tabs need a group or 2+ platforms.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useState } from "react";
@@ -250,20 +252,79 @@ describe("D1 — a mutation never moves the tab", () => {
     },
   );
 
-  it("a tab clicked before any video exists is kept when videos arrive", async () => {
+  it("a deal with no videos yet opens on Unmatched when its videos arrive", async () => {
+    // Zero videos shows no tabs (F1), so there is no tab to click first; the
+    // once-per-open auto-pick is still pending when the videos land.
     const data = { matched: [] as unknown[], unmatched: [] as unknown[] };
     const fetchMock = installFetch(data);
     const view = render(<Panel refreshToken={0} />);
-    const matchedTab = await screen.findByRole("button", { name: /^matched \(0\)/i });
-    fireEvent.click(matchedTab);
+    expect(await screen.findByText("No videos yet")).toBeInTheDocument();
 
     data.unmatched = [post("ig-1", "INSTAGRAM", 1), post("tt-1", "TIKTOK", 2)];
     const before = fetchMock.mock.calls.length;
     view.rerender(<Panel refreshToken={1} />);
     expect(await screen.findByRole("button", { name: /unmatched \(2\)/i })).toBeInTheDocument();
     await settled(fetchMock, before + 1);
-    expect(screen.getByText("No matched videos yet")).toBeInTheDocument();
-    expect(screen.queryByText("@instagram_1")).toBeNull();
+    expect(screen.getByText("@instagram_1")).toBeInTheDocument();
+    expect(screen.queryByText("No matched videos yet")).toBeNull();
+    expect(screen.queryByText("No videos yet")).toBeNull();
+  });
+});
+
+const EARNINGS_ZERO = { videos: [], totalEarnings: 0 };
+
+describe("F1 — the tabs show only when there is something to match", () => {
+  it("zero videos: one line, no tabs, no sort, no match controls, no payout row", async () => {
+    installFetch({ matched: [], unmatched: [], earnings: EARNINGS_ZERO });
+    render(<Panel />);
+    expect(await screen.findByText("No videos yet")).toBeInTheDocument();
+    expect(tabButton(/matched \(/i)).toBeNull();
+    expect(tabButton(/unmatched \(/i)).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText("No matched videos yet")).toBeNull();
+    expect(screen.queryByText("None unmatched")).toBeNull();
+    expect(screen.queryByRole("button", { name: /match \d+ group/i })).toBeNull();
+    expect(screen.queryByTestId("single-platform-list")).toBeNull();
+    expect(screen.queryByText("Total payout")).toBeNull();
+  });
+
+  it("one video on one platform: the plain list", async () => {
+    installFetch({ matched: [], unmatched: [post("yt-1", "YOUTUBE", 1)] });
+    render(<Panel />);
+    expect(await screen.findByTestId("single-platform-list")).toBeInTheDocument();
+    expect(screen.getByText("@youtube_1")).toBeInTheDocument();
+    expect(tabButton(/matched \(/i)).toBeNull();
+    expect(screen.queryByText("No videos yet")).toBeNull();
+  });
+
+  it("videos on two platforms: the tabs, opened on Unmatched", async () => {
+    installFetch({ matched: [], unmatched: [post("yt-1", "YOUTUBE", 1), post("ig-1", "INSTAGRAM", 2)] });
+    render(<Panel />);
+    expect(await screen.findByRole("button", { name: /unmatched \(2\)/i })).toBeInTheDocument();
+    expect(tabButton(/^matched \(0\)/i)).toBeInTheDocument();
+    expect(screen.getByText("@youtube_1")).toBeInTheDocument();
+    expect(screen.queryByText("No videos yet")).toBeNull();
+    expect(screen.queryByTestId("single-platform-list")).toBeNull();
+  });
+
+  it("while the first load runs, the spinner shows alone", async () => {
+    let answer!: () => void;
+    const gate = new Promise<void>((r) => (answer = r));
+    const ok = (payload: unknown) => new Response(JSON.stringify(payload), { status: 200 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        await gate;
+        const url = String(input);
+        if (url.startsWith("/api/unified-videos")) return ok({ items: [], total: 0, page: 1, limit: 50 });
+        return new Response("{}", { status: 500 });
+      }),
+    );
+    render(<Panel />);
+    expect(tabButton(/matched \(/i)).toBeNull();
+    expect(screen.queryByText("No videos yet")).toBeNull();
+    answer();
+    expect(await screen.findByText("No videos yet")).toBeInTheDocument();
   });
 });
 

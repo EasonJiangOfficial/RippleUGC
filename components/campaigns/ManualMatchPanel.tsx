@@ -1231,11 +1231,14 @@ export function ManualMatchPanel({
   useEffect(() => {
     if (singlePlatform) setSelection(emptySelection());
   }, [singlePlatform]);
-  // Until the first load lands we cannot know whether there is anything to
-  // match, so the spinner shows alone (no tab bar that then vanishes).
+  // ZERO VIDEOS = NOTHING TO MATCH either: one empty line, no tabs, no sort,
+  // no payout row. The tabs exist only when there is something to match: a
+  // matched group, or unmatched videos on 2+ platforms. This also keeps the
+  // spinner alone until the first load lands (no tab bar that then vanishes).
+  const noVideos = matchedGroups.length === 0 && unmatchedPosts.length === 0;
   const showTabs =
-    !singlePlatform &&
-    !(loading && matchedGroups.length === 0 && unmatchedPosts.length === 0);
+    matchedGroups.length > 0 ||
+    new Set(unmatchedPosts.map((p) => p.platform)).size > 1;
 
   // Payout summary — the creator's canonical total for this scope, the same
   // number on the brand and creator lenses (and the same number the pay cycle
@@ -1283,7 +1286,7 @@ export function ManualMatchPanel({
   // The panel body is identical for both variants — only the wrapper differs.
   const panelBody = (
     <>
-      {payoutBar && !singlePlatform && <div className="mb-4">{payoutBar}</div>}
+      {payoutBar && showTabs && <div className="mb-4">{payoutBar}</div>}
       {/* One list: the sort shares the payout row (no row of its own); on a
           phone the bar needs the width, so the sort drops under it. */}
       {singlePlatform && (
@@ -1332,6 +1335,8 @@ export function ManualMatchPanel({
         <div className="flex items-center justify-center py-20">
           <RippleLoader variant="inline" />
         </div>
+      ) : noVideos ? (
+        <p className="py-10 text-center text-sm text-themed-muted">No videos yet</p>
       ) : singlePlatform ? (
         <SinglePlatformList
           posts={unmatchedPosts}

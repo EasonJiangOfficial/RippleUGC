@@ -233,7 +233,7 @@ interface CampaignStatsCardProps {
   /** graph-data failed: Posts reads "—" with an inline retry, never 0. */
   postsError?: boolean;
   onRetryPosts?: () => void;
-  /** False on a deactivated deal: no "Schedule your first post" link. */
+  /** False on a deactivated deal: no "Schedule a post" link. */
   canSchedule?: boolean;
   /** Changes whenever the page re-reads the deal (connect polling, refresh,
    *  a sync): the engagement stats refetch with it (review F1). */
@@ -468,17 +468,19 @@ export function CampaignStatsCard({
         )}
       </ChartEmpty>
     );
-  } else if (!isEngagement && postEntries.length === 0) {
+  } else if (!isEngagement && totals.posts === 0) {
+    // Empty for the RANGE, not all time: a deal whose videos are all older
+    // than the range has posts, just none in it (owner report 2026-10-22).
     chart = (
       <ChartEmpty>
         <VideoIcon className="w-6 h-6 mx-auto mb-2 text-themed-dim" />
-        <p className="text-sm text-themed-muted font-medium">No posts yet</p>
+        <p className="text-sm text-themed-muted font-medium">No posts in the last {days} days</p>
         {canSchedule && !readOnly && (
           <Link
             href={`/posts/create?campaignId=${encodeURIComponent(campaignId)}`}
             className="text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors mt-1 inline-block"
           >
-            Schedule your first post →
+            Schedule a post →
           </Link>
         )}
       </ChartEmpty>
