@@ -1,8 +1,8 @@
 # V2 DEPLOY RUNBOOK
 
 **Latest verified snapshot — 2026-10-23 20:32:19 UTC read-only refresh:**
-The candidate has202 local migration directories. All201 prior local names
-are applied in production; the ledger has409 distinct successful migrations and
+The candidate has 202 local migration directories. All 201 prior local names
+are applied in production; the ledger has 409 distinct successful migrations and
 zero unresolved. The sole pending local migration is
 `20261022180000_deal_account_sets`. No production write was performed.
 Repeat §6 before applying any migration. This supersedes historical counts below.
@@ -448,7 +448,7 @@ After (still not cutover):
 ### Current production snapshot — 2026-10-23 20:32:19 UTC read-only refresh
 
 `prisma/migrations/` has **202** migration directories in this branch. A fresh
-read-only production query verified all201 prior local names applied,409 distinct
+read-only production query verified all 201 prior local names applied, 409 distinct
 successful migrations in the ledger and zero unresolved migrations.
 **1 is pending** in the local candidate:
 
@@ -456,7 +456,7 @@ successful migrations in the ledger and zero unresolved migrations.
 20261022180000_deal_account_sets
 ```
 
-This migration is phase1 only. It keeps the legacy campaignId unique index so
+This migration is phase 1 only. It keeps the legacy campaignId unique index so
 old OAuth clients remain safe during release. See [the staged rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
 
 `20261022120000_discord_trending_feed_one_per_org` is additive (community Inspo channel,

@@ -509,7 +509,7 @@ describe("reconcilePfmAccounts — SCOPE FENCE: case-(c) bound_elsewhere only on
     expect(result.boundElsewhere).toEqual([]);
   });
 
-  it("(e4) reconnect adds another handle on the requested deal without a slot conflict", async () => {
+  it("(e4) UNSCOPED: slot_occupied (soft-disconnected reconnect into an OCCUPIED slot) STILL emits its outcome — the fence is case-(c) ONLY, never slot_occupied", async () => {
     seedList(
       [{ id: "sa_fb", platform: "facebook", user_id: "fb-1" }],
       {
@@ -531,8 +531,20 @@ describe("reconcilePfmAccounts — SCOPE FENCE: case-(c) bound_elsewhere only on
       connectedPlatform: "FACEBOOK",
     });
 
-    expect(upsertCallFor("fb-1").update).toMatchObject({ campaignId: "camp-B", disconnectedAt: null });
-    expect(result.boundElsewhere).toEqual([]);
+    // Reactivated ORPHANED (campaignId null), never the stale value.
+    expect(upsertCallFor("fb-1").update).toMatchObject({
+      campaignId: null,
+      disconnectedAt: null,
+    });
+    // slot_occupied is NOT scope-gated: it fires in unscoped mode too.
+    expect(result.boundElsewhere).toEqual([
+      {
+        platform: "FACEBOOK",
+        campaignId: "camp-B",
+        campaignName: "New Campaign",
+        reason: "slot_occupied",
+      },
+    ]);
   });
 
   it("(f) IG variant of (a): UNSCOPED poll, OLD Instagram account live on Campaign A, connecting IG on Campaign B → NO bound_elsewhere (the Instagram symptom)", async () => {

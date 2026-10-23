@@ -673,10 +673,7 @@ export async function reconcilePfmAccounts(args: {
   // Accounts whose feed must be synced after the response — collected so the
   // match job runs only AFTER every sync resolves (cross-feature P1-5).
   const accountsToSync: ConnectedAccount[] = [];
-  // Track platforms whose campaign slot a just-connected account has already
-  // claimed this run, so only the first new account per platform takes it.
-
-  // Facebook retains its explicit single-Page picker/switch policy. Other
+    // Facebook retains its explicit single-Page picker/switch policy. Other
   // platforms keep every connected identity without evicting sibling handles.
   const claimedPlatforms = new Set<Platform>();
 
@@ -906,7 +903,6 @@ export async function reconcilePfmAccounts(args: {
         claimedPlatforms.add(platform);
       }
     }
-
 
     if (canAttach && attachCampaignId) {
       const decision = decideCampaignAttach(existing, attachCampaignId);
