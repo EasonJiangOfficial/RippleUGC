@@ -308,7 +308,8 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // the board for everyone, swello is disconinuiign services"): the five
     // Swello crons, boosted-campaign-charges, partner-analytics-refresh and the
     // four boosted-{youtube,instagram,tiktok,facebook}-refresh crons are gone.
-    expect(cronLineIdxs.length).toBe(50);
+    // 50 -> 51 (owner 2026-10-22): the hourly housekeeping daily-target-reminders sweep.
+    expect(cronLineIdxs.length).toBe(51);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {

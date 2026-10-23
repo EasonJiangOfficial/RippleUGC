@@ -91,6 +91,16 @@ describe("GET", () => {
     expect(json.connected).toBe(true);
     expect(json.channels).toEqual([{ id: "chan1", name: "general" }]);
   });
+
+  it("a 401 on the listing is listError unauthorized, still connected", async () => {
+    fetchChannels.mockRejectedValue(
+      Object.assign(new Error("responded 401"), { name: "MessagingApiError", status: 401 }),
+    );
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const json = await (await GET()).json();
+    expect(json).toMatchObject({ connected: true, channels: [], listError: "unauthorized" });
+    spy.mockRestore();
+  });
 });
 
 describe("PUT", () => {

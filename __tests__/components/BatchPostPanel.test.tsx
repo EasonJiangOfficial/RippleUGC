@@ -315,12 +315,15 @@ describe("the happy path really schedules", () => {
 //
 // Owner, 2026-08-10: *"also make sure that the link shows and this option shows
 // when someone uploads a batch of finished videos in the posting flow"*, and
-// *"this should be on by default not off it should be opt out not opt in"*, and
-// *"for the approval thing each public link should display with the files"*.
+// *"this should be on by default not off it should be opt out not opt in"*
+// (⚠️ SUPERSEDED 2026-10-22: *"make require approval off by defualt instead of
+// on"* — the hold is now opt-IN, so the held-link cases below switch it on
+// first), and *"for the approval thing each public link should display with
+// the files"*.
 //
 // The hold itself is `POST /api/posts`'s decision (lib/approval/gate.ts) — what
 // is asserted here is the only part the panel owns: that the control EXISTS,
-// that it starts ON, that its answer reaches every video in the batch, and that
+// that it starts OFF, that its answer reaches every video in the batch, and that
 // the link comes back attached to the FILE the creator staged rather than to an
 // id they would have to cross-reference.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -332,8 +335,8 @@ const createBodies = () =>
 const approvalToggle = () =>
   screen.getByTestId("batch-post-require-approval-toggle");
 
-describe("⛳ the approval hold is offered on the batch, opt-OUT", () => {
-  it("renders the toggle, worded EXACTLY as the single-post surface, defaulted ON", async () => {
+describe("⛳ the approval hold is offered on the batch, opt-IN", () => {
+  it("renders the toggle, worded EXACTLY as the single-post surface, defaulted OFF", async () => {
     gateRef.current = gate();
     const user = userEvent.setup();
     const view = renderPanel();
@@ -352,8 +355,8 @@ describe("⛳ the approval hold is offered on the batch, opt-OUT", () => {
     expect(
       screen.queryByText(/Hold this post at Pending approval/),
     ).not.toBeInTheDocument();
-    // ⛳ ON BY DEFAULT. Opt-out, not opt-in.
-    expect(approvalToggle()).toHaveAttribute("aria-checked", "true");
+    // ⛳ OFF BY DEFAULT. Opt-in (owner 2026-10-22).
+    expect(approvalToggle()).toHaveAttribute("aria-checked", "false");
   });
 
   it("⛳ committing with it on sends the hold for EVERY video, not just the first", async () => {
@@ -362,6 +365,8 @@ describe("⛳ the approval hold is offered on the batch, opt-OUT", () => {
     const view = renderPanel();
     await stageAndArm(user, view, 3);
 
+    await user.click(approvalToggle());
+    expect(approvalToggle()).toHaveAttribute("aria-checked", "true");
     await user.click(runButton());
 
     await waitFor(() => expect(createCalls()).toHaveLength(3));
@@ -370,12 +375,14 @@ describe("⛳ the approval hold is offered on the batch, opt-OUT", () => {
     }
   });
 
-  it("⛳ turning it off sends NO hold", async () => {
+  it("⛳ leaving it at the default — or turning it back off — sends NO hold", async () => {
     gateRef.current = gate();
     const user = userEvent.setup();
     const view = renderPanel();
     await stageAndArm(user, view, 2);
 
+    expect(approvalToggle()).toHaveAttribute("aria-checked", "false");
+    await user.click(approvalToggle());
     await user.click(approvalToggle());
     expect(approvalToggle()).toHaveAttribute("aria-checked", "false");
     await user.click(runButton());
@@ -453,6 +460,7 @@ describe("⛳ each public link displays with ITS file", () => {
     const view = renderPanel();
     await stageAndArm(user, view, 3);
 
+    await user.click(approvalToggle());
     await user.click(runButton());
     await screen.findByTestId("batch-summary");
 
@@ -491,6 +499,7 @@ describe("⛳ each public link displays with ITS file", () => {
     const view = renderPanel();
     await stageAndArm(user, view, 1);
 
+    await user.click(approvalToggle());
     await user.click(runButton());
     await screen.findByTestId("batch-summary");
 
@@ -512,7 +521,8 @@ describe("⛳ each public link displays with ITS file", () => {
     const view = renderPanel();
     await stageAndArm(user, view, 2);
 
-    await user.click(approvalToggle());
+    // OFF is the default now — nothing to click.
+    expect(approvalToggle()).toHaveAttribute("aria-checked", "false");
     await user.click(runButton());
     await screen.findByTestId("batch-summary");
 
@@ -574,6 +584,7 @@ describe("⛳ each public link displays with ITS file", () => {
     const view = renderPanel({ reviewLinkSleep });
     await stageAndArm(user, view, ROWS);
 
+    await user.click(approvalToggle());
     await user.click(runButton());
     await screen.findByTestId("batch-summary");
 

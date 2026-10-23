@@ -145,8 +145,9 @@ describe("GET /api/campaigns/[id]/stats — time-series vs KPI agreement", () =>
       0,
     );
     // THE REGRESSION: `take: 1000` charted 100_000 against a 140_000 tile.
+    // (The tile is now the sum of this series in the deal performance card;
+    // the separate all-time `viewCount` aggregate was dropped, review F7.)
     expect(charted).toBe(TOTAL_VIEWS);
-    expect(body.viewCount).toBe(TOTAL_VIEWS);
   });
 
   it("never pulls a capped row set for the chart", async () => {

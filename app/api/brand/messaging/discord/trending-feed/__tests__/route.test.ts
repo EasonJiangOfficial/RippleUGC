@@ -37,6 +37,11 @@ vi.mock("@/lib/prisma", () => ({
 
 vi.mock("@/lib/encrypt", () => ({ decrypt: (s: string) => s.replace("enc(", "").replace(")", "") }));
 
+const assertCommunityAllowed = vi.fn();
+vi.mock("@/lib/community/gating", () => ({
+  assertCommunityAllowed: (...a: unknown[]) => assertCommunityAllowed(...a),
+}));
+
 const fetchChannels = vi.fn();
 vi.mock("@/lib/messaging/discord", () => ({ fetchChannels: (...a: unknown[]) => fetchChannels(...a) }));
 
@@ -56,6 +61,7 @@ beforeEach(() => {
   findFirstConfig.mockResolvedValue(null);
   fetchChannels.mockResolvedValue([{ id: "chan1", name: "general" }]);
   countDelivery.mockResolvedValue(0);
+  assertCommunityAllowed.mockResolvedValue(null);
 });
 
 describe("GET", () => {
@@ -141,5 +147,49 @@ describe("PUT", () => {
   it("rejects an invalid cadence", async () => {
     const res = await PUT(putReq({ channelId: "chan1", cadence: "HOURLY" }));
     expect(res.status).toBe(400);
+  });
+});
+
+describe("PUT — a COMMUNITY org", () => {
+  it("is refused: its feed is the Inspo channel, written only through /api/community/inspo-channel", async () => {
+    const refusal = new Response(JSON.stringify({ error: "Not available for communities" }), { status: 403 });
+    assertCommunityAllowed.mockResolvedValue(refusal);
+    const res = await PUT(putReq({ channelId: "chan1", enabled: true }));
+    expect(res).toBe(refusal as unknown as Response);
+    expect(assertCommunityAllowed).toHaveBeenCalledWith("brand1");
+    expect(createConfig).not.toHaveBeenCalled();
+    expect(updateConfig).not.toHaveBeenCalled();
+    expect(fetchChannels).not.toHaveBeenCalled();
+  });
+});
+
+// 2026-10-22, owner: "It doesn't show the channel." The stored bot-token copy
+// went stale on a rotation, Discord answered 401, and GET hid it behind an
+// empty picker. Now the live env token wins and a failed list says why.
+describe("GET — live bot token and listError", () => {
+  it("lists with the live env token, not the stale stored copy", async () => {
+    vi.stubEnv("DISCORD_BOT_TOKEN", "live-tok");
+    try {
+      const json = await (await GET()).json();
+      expect(fetchChannels).toHaveBeenCalledWith("live-tok", "guild1");
+      expect(json).toMatchObject({ connected: true, channels: [{ id: "chan1", name: "general" }] });
+      expect(json.listError).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    [401, "unauthorized"],
+    [403, "forbidden"],
+    [500, "unavailable"],
+  ])("a %s on the listing is listError %s, still connected", async (status, listError) => {
+    const err = Object.assign(new Error(`responded ${status}`), { name: "MessagingApiError", status });
+    fetchChannels.mockRejectedValue(err);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const json = await (await GET()).json();
+    expect(json).toMatchObject({ connected: true, channels: [], listError });
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
   });
 });

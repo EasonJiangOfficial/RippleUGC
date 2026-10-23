@@ -87,9 +87,11 @@ describe("Add row stays pressable back to back", () => {
   it("the in-flight key still carries the resolved timestamp", () => {
     // This is what makes consecutive presses distinct. Guard-the-guard: if
     // this were dropped, test 1 would pass vacuously on a component that
-    // de-dupes every Add-row press into one.
+    // de-dupes every Add-row press into one. (`pendingScope` names the bar
+    // that was pressed, so only that bar shows pending — it does not replace
+    // the timestamp.)
     expect(TABLE).toMatch(
-      /const addKey = `\$\{campaignId\}:\$\{slotIndex\}:\$\{scheduledAtIso\}/,
+      /const addKey = `\$\{campaignId\}:\$\{slotIndex\}:\$\{pendingScope\}:\$\{scheduledAtIso\}/,
     );
   });
 

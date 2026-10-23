@@ -178,11 +178,10 @@ interface DraftRowInput {
   readonly status: "SCHEDULED";
   readonly creativePhase: "NOT_STARTED";
   /**
-   * Approval defaults ON for a brand-new row (owner directive). These rows
-   * carry no video and so can never publish as they stand, but the planner
-   * slide-out reads the PERSISTED column to draw its toggle — leaving it NULL
-   * is what made the control render OFF on an auto-filled day. Written
-   * explicitly; see NEW_POST_REQUIRE_APPROVAL for why never as a column default.
+   * Approval default for a brand-new row: NEW_POST_REQUIRE_APPROVAL (OFF since
+   * owner 2026-10-22). These rows carry no video and so can never publish as
+   * they stand; the planner slide-out reads the PERSISTED column to draw its
+   * toggle, so the default is written explicitly; see NEW_POST_REQUIRE_APPROVAL for why never as a column default.
    */
   readonly creatorRequireApproval: boolean;
   readonly sortOrder: number;

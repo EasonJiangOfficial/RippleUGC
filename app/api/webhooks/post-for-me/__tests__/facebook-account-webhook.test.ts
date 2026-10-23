@@ -63,6 +63,7 @@ vi.mock("@/lib/sync/follower-sync", () => ({
 const mockCheckRateLimit = vi.fn();
 vi.mock("@/lib/oauth-pfm-pending-attach", () => ({
   consumePfmPendingAttach: (...a: unknown[]) => mockConsumePfmPendingAttach(...a),
+  peekPfmPendingAttach: async () => null,
   recordPfmLinkedAccount: (...a: unknown[]) => mockRecordPfmLinkedAccount(...a),
 }));
 vi.mock("@/lib/brand-inspiration", () => ({

@@ -15,7 +15,7 @@
  *   - winner-only: a losing concurrent rejecter triggers no second post.
  *   - Slack rows post via the Slack provider with the Slack bot token.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const store = vi.hoisted(() => ({
   posts: new Map<string, any>(),
@@ -224,6 +224,9 @@ beforeEach(() => {
 
 describe("shared feedback channel — reasoned reject posts the community embed", () => {
   it("sends via Discord with the decrypted token, the shared channel, and the feedback payload", async () => {
+    // The live env bot token wins when set (resolveDiscordBotToken); unset it
+    // so this exercises the row's stored copy.
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
     seedHeldPost("post-1");
     seedDiscordIntegration();
 
@@ -646,4 +649,9 @@ describe("shared feedback channel — PRO+ plan gate (send-time)", () => {
     expect(slackFeedbackSend).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
+});
+
+// Undo the blank DISCORD_BOT_TOKEN stub even when an assertion fails.
+afterEach(() => {
+  vi.unstubAllEnvs();
 });

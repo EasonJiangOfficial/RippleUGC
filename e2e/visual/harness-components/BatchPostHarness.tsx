@@ -12,7 +12,8 @@
  * stub — no request leaves the page.
  *
  * The two worlds are the two screens this epic added controls to:
- *   schedule — the approval hold (default ON) and the per-video UGC Deal.
+ *   schedule — the approval hold (default OFF since owner 2026-10-22) and the
+ *              per-video UGC Deal.
  *   results  — the same batch after it committed, each row carrying the public
  *              review link that belongs to ITS file.
  */
@@ -37,13 +38,16 @@ interface World {
   readonly files: number;
   readonly brandOwned: boolean;
   readonly run?: boolean;
+  /** Switch the approval hold ON before running (it defaults OFF since
+   *  owner 2026-10-22), so the results show the held rows and their links. */
+  readonly hold?: boolean;
   /** Per file (by position), the POST /api/posts answer beside `id`. */
   readonly answers?: ReadonlyArray<{ status: number; body: Record<string, unknown> }>;
 }
 
 const WORLDS: Record<BatchPostHarnessWorld, World> = {
   schedule: {
-    label: "② Schedule — approval ON by default, one UGC Deal per video",
+    label: "② Schedule — approval OFF by default, one UGC Deal per video",
     files: 3,
     brandOwned: false,
   },
@@ -57,12 +61,14 @@ const WORLDS: Record<BatchPostHarnessWorld, World> = {
     files: 3,
     brandOwned: false,
     run: true,
+    hold: true,
   },
   boostedResults: {
     label: "③ Results — Boosted: each row says what the posting partner did",
     files: 5,
     brandOwned: false,
     run: true,
+    hold: true,
     answers: [
       { status: 201, body: {} },
       { status: 201, body: { held: false, swello: "RECEIPT_PENDING" } },
@@ -143,7 +149,17 @@ function seed(world: World) {
       whenPresent('select[aria-label="UGC Deal"]', (sel) => {
         (sel as HTMLSelectElement).value = "c1";
         sel.dispatchEvent(new Event("change", { bubbles: true }));
-        if (world.run) whenPresent("[data-batch-post-run]", (b) => b.click());
+        const run = () => {
+          if (world.run) whenPresent("[data-batch-post-run]", (b) => b.click());
+        };
+        if (world.hold) {
+          whenPresent('[data-testid="batch-post-require-approval-toggle"]', (t) => {
+            t.click();
+            run();
+          });
+        } else {
+          run();
+        }
       });
     }, /^Continue$/);
   });

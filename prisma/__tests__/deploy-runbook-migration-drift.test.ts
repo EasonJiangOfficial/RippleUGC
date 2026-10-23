@@ -502,8 +502,8 @@ const RUNBOOK_PATH = fileURLToPath(
 // 198 -> 199 on 2026-10-22: 20261022100000_boosted_retirement_data (data only:
 // Boosted posting ends, owner 2026-10-21). No production read from this branch;
 // listed after boost_unpaid_at, whose column its boostUnpaidAt write needs.
-// Read-only refresh 2026-10-23T20:32:19.457Z: all199 prior local names applied; zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 200;
+// Read-only refresh 2026-10-23T20:32:19.457Z: all201 prior local names applied; zero unresolved.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 202;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [

@@ -5,6 +5,10 @@ import {
 } from "@/lib/oauth-transport";
 import { logOAuthFailure } from "@/lib/oauth-telemetry";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import {
+  CONNECT_PAGE_CSS,
+  CONNECT_PLATFORM_LABELS,
+} from "@/lib/oauth-page-style";
 
 /**
  * Origin the browser is actually on, taken from the REQUEST rather than the
@@ -144,6 +148,71 @@ function withBoundElsewhereQuery(
     // fallbackUrl is malformed — leave it untouched.
     return fallbackUrl;
   }
+}
+
+/**
+ * What the callback result page SAYS: a title and one short line, picked from
+ * the same allow-listed slugs the payload carries. Owner, 2026-10-22: "all
+ * these connection screens need to be less wordy express it in terms of ui".
+ * Every line keeps "close this window" — the page usually closes itself, but
+ * the Safe Browsing guard (__tests__/safe-browsing-deceptive-surface.test.ts)
+ * requires readable prose outside the script, and this is the one instruction
+ * that is true on every branch.
+ */
+function callbackOutcome(
+  platform: string,
+  success: boolean,
+  errorReason: string | null,
+  detail: string | null,
+  boundElsewhere: boolean,
+): { title: string; line: string; tone: "ok" | "bad" | "neutral" } {
+  const label = CONNECT_PLATFORM_LABELS[platform.toLowerCase()];
+  if (success) {
+    return {
+      title: `${label ?? "Account"} connected`,
+      line: boundElsewhere
+        ? "Not added to this UGC deal. Close this window."
+        : "You can close this window.",
+      tone: "ok",
+    };
+  }
+  if (detail === "cancelled" || errorReason?.endsWith("_denied")) {
+    return {
+      title: "Connection cancelled",
+      line: "You can close this window.",
+      tone: "neutral",
+    };
+  }
+  if (errorReason === "session_expired") {
+    return {
+      title: "Session expired",
+      line: "Close this window, sign in, then try again.",
+      tone: "bad",
+    };
+  }
+  // Retrying cannot fix these two, so the line says what to do instead.
+  if (errorReason === "account_in_use") {
+    return {
+      title: "Account already in use",
+      line: "It's on another RippleUGC account. Close this window.",
+      tone: "bad",
+    };
+  }
+  if (errorReason === "youtube_no_channel") {
+    return {
+      title: "No YouTube channel found",
+      line: "Create a channel first. Close this window.",
+      tone: "bad",
+    };
+  }
+  return {
+    title:
+      errorReason === "wrong_platform" || detail === "no_valid_accounts"
+        ? `No ${label ? `${label} ` : ""}account found`
+        : `Couldn't connect ${label ?? "your account"}`,
+    line: "Close this window and try again.",
+    tone: "bad",
+  };
 }
 
 /**
@@ -304,11 +373,15 @@ export function popupCloseOrRedirect(
   // opener, closes the window, or self-navigates — a blank auto-redirector, which
   // is the cloaking/redirect-kit shape Google Safe Browsing scores as deceptive.
   // Safe Browsing crawls regardless of robots.txt and X-Robots-Tag, so the
-  // existing noindex on /api/* never suppressed this.
-  const visible = success
-    ? "Account connected. You can close this window."
-    : "We could not finish connecting this account. You can close this window and try again from RippleUGC.";
-  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>RippleUGC</title><meta name="robots" content="noindex, nofollow"></head><body><p>${htmlAttrEncode(visible)}</p><script${nonceAttr}>
+  // existing noindex on /api/* never suppressed this. Same CSS as every other
+  // connect page (lib/oauth-page-style.ts); the script below is unchanged.
+  const outcome = callbackOutcome(platform, success, errorReason, detail, be.length > 0);
+  const icon =
+    outcome.tone === "ok"
+      ? `<svg class="status" viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"><circle cx="20" cy="20" r="20"/><path d="M12.5 20.5l5 5L27.5 15" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+      : `<svg class="status${outcome.tone === "bad" ? " bad" : ""}" viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"><circle cx="20" cy="20" r="20"/><path d="M20 11.5v10M20 28v.5" fill="none" stroke-width="3" stroke-linecap="round"/></svg>`;
+  const title = htmlAttrEncode(outcome.title);
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} - RippleUGC</title><meta name="robots" content="noindex, nofollow"><style>${CONNECT_PAGE_CSS}</style></head><body><main>${icon}<h1>${title}</h1><p class="lede">${htmlAttrEncode(outcome.line)}</p><noscript><a class="primary" href="${safeNoscriptHref}">Continue</a></noscript></main><script${nonceAttr}>
     try {
       localStorage.setItem("oauth_signal", ${JSON.stringify(storagePayload)});
     } catch(e) {}
@@ -323,7 +396,7 @@ export function popupCloseOrRedirect(
     } catch(e) {
       window.location.href = ${safeFallback};
     }
-  </script><noscript><a href="${safeNoscriptHref}">Click here to continue</a></noscript></body></html>`;
+  </script></body></html>`;
 
   // A FAILED connect is an error response, so give it an error status. An
   // anonymous crawler (no session, no OAuth params) always lands here, and a

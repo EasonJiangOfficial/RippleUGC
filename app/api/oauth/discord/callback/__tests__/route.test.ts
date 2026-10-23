@@ -17,6 +17,8 @@ vi.mock("@/lib/brand-auth", () => ({
 const verifyBrandOAuthState = vi.fn();
 vi.mock("@/lib/messaging/oauth-state", () => ({
   verifyBrandOAuthState: (s: string | null) => verifyBrandOAuthState(s),
+  // The community install shares this callback; every state here is a brand one.
+  oauthStateKind: () => "brand",
 }));
 
 const saveDiscordConnection = vi.fn();

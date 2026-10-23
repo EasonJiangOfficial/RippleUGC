@@ -51,6 +51,7 @@ vi.mock("ioredis", () => {
 import {
   setPfmPendingAttach,
   consumePfmPendingAttach,
+  peekPfmPendingAttach,
   recordPfmLinkedAccount,
   getPfmLinkedAccount,
   clearPfmLinkedAccount,
@@ -116,6 +117,20 @@ describe("recordPfmLinkedAccount / getPfmLinkedAccount (S4)", () => {
     expect(await consumePfmPendingAttach("u1", "INSTAGRAM")).toBe("camp-1");
     // …and consuming the attach intent must not remove the linked marker.
     expect(await getPfmLinkedAccount("u1", "INSTAGRAM")).toBe("pfm-sa-1");
+  });
+});
+
+describe("peekPfmPendingAttach (one Facebook approval, several Page events)", () => {
+  it("reads the intent without deleting it, so every Page event sees it", async () => {
+    await setPfmPendingAttach("u1", "FACEBOOK", "camp-1");
+    expect(await peekPfmPendingAttach("u1", "FACEBOOK")).toBe("camp-1");
+    expect(await peekPfmPendingAttach("u1", "FACEBOOK")).toBe("camp-1");
+    expect(await peekPfmPendingAttach("u2", "FACEBOOK")).toBeNull();
+  });
+
+  it("FAILS OPEN — a Redis error reads as no intent", async () => {
+    failMode = "throw";
+    expect(await peekPfmPendingAttach("u1", "FACEBOOK")).toBeNull();
   });
 });
 

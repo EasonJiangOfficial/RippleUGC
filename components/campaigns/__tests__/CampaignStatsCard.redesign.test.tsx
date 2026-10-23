@@ -44,7 +44,7 @@ describe("CampaignStatsCard — R3-W2 shadcn swap", () => {
     // the duration of this assertion.
     global.fetch = vi.fn(() => new Promise(() => {})) as unknown as typeof fetch;
 
-    const { container } = render(<CampaignStatsCard campaignId="camp-1" />);
+    const { container } = render(<CampaignStatsCard campaignId="camp-1" postEntries={[]} />);
 
     // RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md): this used
     // to assert `animate-pulse` + `bg-primary/10`, which is what
@@ -60,7 +60,11 @@ describe("CampaignStatsCard — R3-W2 shadcn swap", () => {
     const pulseBlocks = Array.from(
       container.querySelectorAll('[class*="skeleton-shimmer"]'),
     );
-    expect(pulseBlocks.length).toBeGreaterThanOrEqual(9); // 1 title + 8 stat/chart blocks
+    // 2026-10-22 (one performance card): only the five ENGAGEMENT tile values
+    // wait on the stats fetch now. Posts comes from the page's own data and
+    // renders immediately, so the old "whole card is a skeleton" count (9)
+    // no longer describes the loading state.
+    expect(pulseBlocks.length).toBeGreaterThanOrEqual(5);
     for (const block of pulseBlocks) {
       // Token-driven background, not a pinned rung: which rung a skeleton
       // sits on is a design decision that moves (the light ladder was
@@ -73,8 +77,8 @@ describe("CampaignStatsCard — R3-W2 shadcn swap", () => {
       expect(block.getAttribute("class") ?? "").not.toMatch(/bg-\w+\/\d/);
     }
 
-    // The retired hand-rolled skeleton background class must be gone.
-    expect(container.querySelector(".surface-secondary")).toBeNull();
+    // Posts never waits on the stats fetch.
+    expect(screen.getByTestId("metric-value-posts").textContent).toBe("0");
   });
 
   it("renders the shadcn Card surface (not GlassCard) once loaded", async () => {
@@ -85,7 +89,7 @@ describe("CampaignStatsCard — R3-W2 shadcn swap", () => {
       }),
     ) as unknown as typeof fetch;
 
-    const { container } = render(<CampaignStatsCard campaignId="camp-1" />);
+    const { container } = render(<CampaignStatsCard campaignId="camp-1" postEntries={[]} />);
 
     await waitFor(() => {
       expect(screen.getByText("UGC Deal performance")).toBeTruthy();

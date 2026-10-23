@@ -200,8 +200,10 @@ const createSchema = z.object({
    * user standing by to release them.
    */
   /**
-   * Per-post creator self-hold. **DEFAULTS TO `true`** (owner directive,
-   * repeated): a client that says nothing gets the hold. `.default()` rather
+   * Per-post creator self-hold. **DEFAULTS TO `NEW_POST_REQUIRE_APPROVAL`**,
+   * which is `false` since the owner's 2026-10-22 ruling (*"make require
+   * approval off by defualt instead of on"*): a client that says nothing gets
+   * no hold. `.default()` rather
    * than `.optional()` is the entire fix for this route — the parsed value then
    * flows unchanged into BOTH the `postNeedsApproval` call and the `create`
    * below, so the status the row is born at and the column it stores can never
@@ -209,7 +211,7 @@ const createSchema = z.object({
    *
    * ⚠️ This defaults the REQUEST, not the COLUMN. See NEW_POST_REQUIRE_APPROVAL
    * (lib/approval/gate.ts) for why a `@default` on the column would be an
-   * outage. A client that genuinely wants no hold sends `false` explicitly.
+   * outage. A client that wants the hold sends `true` explicitly.
    */
   creatorRequireApproval: z.boolean().default(NEW_POST_REQUIRE_APPROVAL),
   // Per-account TikTok settings keyed by connectedAccountId. Required for

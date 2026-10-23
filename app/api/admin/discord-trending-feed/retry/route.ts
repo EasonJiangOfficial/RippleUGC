@@ -2,7 +2,7 @@
  * POST /api/admin/discord-trending-feed/retry — the platform-feed "Retry
  * now" action. Admin-only sibling of
  * app/api/brand/messaging/discord/trending-feed/retry/route.ts: same
- * behavior (clears blockedAt/blockedReason, re-enqueues every
+ * behavior (clears blockedAt/blockedReason/blockedCode, re-enqueues every
  * BLOCKED_PERMISSION delivery), scoped to the ONE brandId: null config row
  * instead of an org's.
  */
@@ -24,7 +24,7 @@ export async function POST(): Promise<NextResponse> {
 
   await prisma.discordTrendingFeedConfig.update({
     where: { id: config.id },
-    data: { blockedAt: null, blockedReason: null },
+    data: { blockedAt: null, blockedReason: null, blockedCode: null },
   });
 
   const blocked = await prisma.discordTrendDelivery.findMany({

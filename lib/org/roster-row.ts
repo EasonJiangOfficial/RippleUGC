@@ -11,8 +11,9 @@
  * container followed (components/org/OrgCreatorsRoster).
  *
  * ─── The two lens asymmetries, both deliberate and both named here ──────────
- *  1. MONEY ({@link BRAND_ONLY_MONEY_FIELDS}). `totalPaid` is the ONLY key
- *     that may be absent from the community payload: the community roster is
+ *  1. MONEY ({@link BRAND_ONLY_MONEY_FIELDS}). `totalPaid` and
+ *     `payableViews` (CPM's denominator) are the ONLY keys that may be absent
+ *     from the community payload: the community roster is
  *     money-free by design (CR-8). The community lens must never populate it,
  *     and the shared roster hides every money affordance unless the page opts
  *     in with `showEarnings`.
@@ -109,6 +110,13 @@ export interface OrgRosterCreator {
    * the community payload. See {@link BRAND_ONLY_MONEY_FIELDS}.
    */
   totalPaid?: number;
+  /**
+   * MONEY-ADJACENT — BRAND lens only. Views on THIS brand's own campaigns
+   * (the payable lens), the denominator of the roster CPM. `totalViews` is the
+   * DISPLAY lens and also counts unassigned / personal-campaign reach the
+   * brand never paid for, so CPM must not divide by it.
+   */
+  payableViews?: number;
 }
 
 /**
@@ -118,10 +126,10 @@ export interface OrgRosterCreator {
  * the exception is a deliberate edit to this contract.
  *
  * Column-level sibling: `BRAND_ONLY_MONEY_COLUMNS` in lib/org/creator-sort.ts
- * (CPM is derived from `totalPaid` / `totalViews`, so it is a column, not a
+ * (CPM is derived from `totalPaid` / `payableViews`, so it is a column, not a
  * payload field).
  */
-export const BRAND_ONLY_MONEY_FIELDS = ["totalPaid"] as const;
+export const BRAND_ONLY_MONEY_FIELDS = ["totalPaid", "payableViews"] as const;
 
 /**
  * Reject a stored URL that is not a safe outbound link at READ time. Legacy
@@ -185,6 +193,8 @@ export interface OrgRosterRowInput {
    * lens and the key is omitted from the emitted row entirely.
    */
   totalPaid?: number;
+  /** MONEY-ADJACENT — brand lens only, like `totalPaid`. */
+  payableViews?: number;
 }
 
 /** ISO string for a Date / ISO string / missing value. Never throws. */
@@ -267,6 +277,7 @@ export function buildOrgRosterRow(
   // MONEY is the one key that may be absent: only the brand lens passes it, so
   // the community payload never even carries the property (CR-8).
   if (input.totalPaid !== undefined) row.totalPaid = input.totalPaid;
+  if (input.payableViews !== undefined) row.payableViews = input.payableViews;
 
   return row;
 }

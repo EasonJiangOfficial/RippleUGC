@@ -1,7 +1,11 @@
 /**
- * "REQUIRE APPROVAL BEFORE PUBLISHING" DEFAULTS **ON**, OPT-OUT.
+ * "REQUIRE APPROVAL BEFORE PUBLISHING" DEFAULTS **OFF**, OPT-IN.
  *
- * Owner, repeatedly: *"how many times do I have to tell you this? This should
+ * ⚠️ SPEC CHANGE, owner 2026-10-22: *"make require approval off by defualt
+ * instead of on"*. This supersedes the earlier directive quoted below; the
+ * default flipped from `true` to `false`, everything else here is unchanged.
+ *
+ * Earlier (superseded) owner directive: *"how many times do I have to tell you this? This should
  * be enabled by default on the Post Planner Slide-out. It should be enabled by
  * default and should be opt-out"*.
  *
@@ -14,7 +18,7 @@
  * A column `@default(true)`, a backfill, or a read path that treats NULL as
  * `true` would arm approval on 6,144 live posts at once and stop them
  * publishing. THE DEFAULT LIVES AT THE POINT OF CREATION — every path that
- * MINTS a row writes `true` explicitly, and NULL keeps meaning "never set" and
+ * MINTS a row writes `NEW_POST_REQUIRE_APPROVAL` explicitly, and NULL keeps meaning "never set" and
  * keeps behaving exactly as it does today.
  *
  * This file holds both halves: the new-row default, and the NULL invariant that
@@ -163,28 +167,28 @@ beforeEach(() => {
 
 // ─── The default, at the point of creation ──────────────────────────────────
 
-describe("POST /api/posts — a new post requires approval by default", () => {
-  it("writes creatorRequireApproval: true when the client sends nothing", async () => {
+describe("POST /api/posts — a new post does NOT require approval by default", () => {
+  it("writes creatorRequireApproval: false when the client sends nothing", async () => {
     const res = await POST(req({}));
     expect(res.status).toBe(201);
     const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
-    expect(data.creatorRequireApproval).toBe(true);
+    expect(data.creatorRequireApproval).toBe(false);
   });
 
-  it("holds that post at PENDING_APPROVAL instead of SCHEDULED", async () => {
+  it("schedules that post (SCHEDULED, not PENDING_APPROVAL)", async () => {
     // The operational consequence, asserted rather than assumed: with the
-    // default on, a new post does NOT go out unattended.
+    // default off, a new post goes out on schedule unless the creator opts in.
     await POST(req({}));
     const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
-    expect(data.status).toBe("PENDING_APPROVAL");
+    expect(data.status).toBe("SCHEDULED");
   });
 
-  it("IS OPT-OUT — an explicit false is honoured and the post stays SCHEDULED", async () => {
-    const res = await POST(req({ creatorRequireApproval: false }));
+  it("IS OPT-IN — an explicit true is honoured and the post is held at PENDING_APPROVAL", async () => {
+    const res = await POST(req({ creatorRequireApproval: true }));
     expect(res.status).toBe(201);
     const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
-    expect(data.creatorRequireApproval).toBe(false);
-    expect(data.status).toBe("SCHEDULED");
+    expect(data.creatorRequireApproval).toBe(true);
+    expect(data.status).toBe("PENDING_APPROVAL");
   });
 
   it("never writes NULL for a new row", async () => {
@@ -245,8 +249,8 @@ describe("existing NULL rows keep behaving exactly as they do today", () => {
 describe("the default applies on EVERY creation path, not one of five", () => {
   const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 
-  it("the constant is the single authority and is true", () => {
-    expect(NEW_POST_REQUIRE_APPROVAL).toBe(true);
+  it("the constant is the single authority and is false", () => {
+    expect(NEW_POST_REQUIRE_APPROVAL).toBe(false);
   });
 
   it.each([
@@ -259,6 +263,6 @@ describe("the default applies on EVERY creation path, not one of five", () => {
     expect(src).toContain('from "@/lib/posts/new-post-defaults"');
     expect(src).toMatch(/creatorRequireApproval[:,][\s\S]{0,60}NEW_POST_REQUIRE_APPROVAL|NEW_POST_REQUIRE_APPROVAL[\s\S]{0,40}creatorRequireApproval|z\.boolean\(\)\.default\(NEW_POST_REQUIRE_APPROVAL\)/);
     // Nobody restates the literal — that is how the paths drift apart.
-    expect(src).not.toMatch(/creatorRequireApproval: true,/);
+    expect(src).not.toMatch(/creatorRequireApproval: (true|false),/);
   });
 });

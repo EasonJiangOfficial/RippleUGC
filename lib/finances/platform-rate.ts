@@ -51,7 +51,7 @@ const NO_FALLBACK: FallbackRate = {
   tierEvaluationMode: "PER_VIDEO",
 };
 
-const RATE_SELECT = {
+export const RATE_SELECT = {
   id: true,
   platform: true,
   permalinkUrl: true,
@@ -75,7 +75,7 @@ const RATE_SELECT = {
 } as const;
 
 /** Rows that can ever count: videos, not excluded, not irrelevant. */
-const PAYABLE_WHERE = {
+export const PAYABLE_WHERE = {
   mediaType: { in: ["VIDEO", "REELS", "REEL"] },
   excludeFromEarnings: false,
   markedIrrelevantAt: null,

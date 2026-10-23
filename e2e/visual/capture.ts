@@ -22,6 +22,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { readPaintedGround } from "../../lib/design/painted-ground";
 import { maxPostsForMonth, projectedEarnings } from "../../lib/finances/projection";
+import { buildRoutingMatrix } from "../../lib/alerts/alert-routing";
 
 /**
  * Arbitrary, unlikely to collide with a dev server on 3000.
@@ -94,6 +95,25 @@ async function pickDriveDealAndShowTikTok(page: Page) {
  *  like the owner's (created the 7th of this month, 5/day) at the harness
  *  card's $25 base pay. The harness has no session, so /api/finances is
  *  stubbed; without it the outlook renders its 401 error. */
+/** Auto-ping routing harness: both brand routes answer "connected, but
+ *  Discord refused the channel listing", with a saved Wins channel. */
+async function stubAlertRoutingListError(page: Page): Promise<void> {
+  const routing = buildRoutingMatrix(null);
+  const body = {
+    connected: true,
+    channels: [],
+    listError: "unauthorized",
+    winsChannelId: "1538103069068501122",
+    winsChannelName: "wins",
+    routing,
+  };
+  await page.route("**/api/brand/messaging/discord/{alert-routing,wins-channel}", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify(body) }),
+  );
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByText("Couldn't load channels").waitFor();
+}
+
 async function stubDealOutlook(page: Page): Promise<void> {
   const now = new Date();
   const period = {
@@ -127,6 +147,56 @@ async function stubDealOutlook(page: Page): Promise<void> {
 }
 
 const SURFACES: Surface[] = [
+  // ═══ Trending video drops card: channels listed / listing refused ═══════
+  // Owner 2026-10-22: "It doesn't show the channel." A refused listing now
+  // reads "Couldn't load channels" + Retry, never an empty picker.
+  ...(["channels", "list-error", "list-error-saved"] as const).map((state) => ({
+    slug: `discord-trending-feed-${state}`,
+    path: `/review/harness/discord-trending-feed?state=${state}`,
+    settleMs: 600,
+  })),
+  // The Alerts page "Auto-ping routing" card, same refusal. Its brand routes
+  // need a session, so they are stubbed and the page reloaded.
+  {
+    slug: "alert-routing-list-error",
+    path: "/review/harness/alert-routing",
+    settleMs: 600,
+    action: (page) => stubAlertRoutingListError(page),
+  },
+  // ═══ Deal page: Posted Videos + the Scheduled Posts platform strip ═══════
+  // The REAL deal page over a stub. single = YouTube only (one list, no tabs,
+  // no platform strip); multi-unmatched opens on Unmatched; multi-groups opens
+  // on Matched. Both multi cases show All | Instagram | TikTok | YouTube.
+  // multi-four adds Facebook: the five-segment strip at phone width.
+  ...(["single", "multi-unmatched", "multi-groups", "multi-four"] as const).map((c) => ({
+    slug: `deal-videos-${c}`,
+    path: `/review/harness/deal-videos/${c}`,
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByRole("heading", { name: "Posted Videos" }).waitFor();
+      await page.getByText("Total payout").waitFor();
+    },
+  })),
+  // empty = YouTube connected, zero videos: one "No videos yet" line.
+  {
+    slug: "deal-videos-empty",
+    path: "/review/harness/deal-videos/empty",
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByRole("heading", { name: "Posted Videos" }).waitFor();
+      await page.getByText("No videos yet").waitFor();
+    },
+  },
+  // error = the videos list answers 500: an error line with a retry.
+  {
+    slug: "deal-videos-error",
+    path: "/review/harness/deal-videos/error",
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByRole("heading", { name: "Posted Videos" }).waitFor();
+      await page.getByText("Couldn't load videos").waitFor();
+    },
+  },
   // ═══ Deal page: the Boosted Facebook cross-post switch ═══════════════════
   // Four states of the real BoostedAccountCards Facebook card. ON is a saved
   // choice even before the page is linked, so the status line (not a locked
@@ -582,6 +652,24 @@ const SURFACES: Surface[] = [
       await page.getByRole("radio", { name: /Glow Skincare/ }).click();
       await page.getByRole("button", { name: "Continue" }).click();
       await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Post path, the final-video step — where "Require approval before
+    // publishing" lives. Owner 2026-10-22: it opens OFF on a new post.
+    slug: "auto-poster-composer-post-final-video",
+    path: "/review/harness/auto-poster",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /Post I have the video/ }).click();
+      await page.getByRole("button", { name: /^Just one/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole("radio", { name: /Glow Skincare/ }).click();
+      await page.getByRole("button", { name: "Continue" }).click();
+      await page.waitForTimeout(300);
+      await page.getByRole("button", { name: "Continue" }).click(); // reference -> final video
+      await page.getByTestId("composer-require-approval").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(250);
     },
   },
   {
@@ -1265,9 +1353,34 @@ const SURFACES: Surface[] = [
     slug: "campaign-account-status",
     path: "/review/harness/campaign-account-status",
   },
+  // ═══ Deal page: Facebook Page picker (2026-10-22) ═══
+  // One Page per deal, picked from every Page the creator has. The dropdown is
+  // opened by clicking the real trigger.
+  { slug: "facebook-page-picker", path: "/review/harness/facebook-page-picker?state=selected" },
+  {
+    slug: "facebook-page-picker-open",
+    path: "/review/harness/facebook-page-picker?state=selected",
+    action: async (page) => {
+      await page.getByTestId("facebook-page-picker").click();
+      await page.getByRole("listbox").waitFor();
+      await page.waitForTimeout(250);
+    },
+  },
+  { slug: "facebook-page-picker-prompt", path: "/review/harness/facebook-page-picker?state=prompt" },
+  {
+    slug: "facebook-page-picker-prompt-open",
+    path: "/review/harness/facebook-page-picker?state=prompt",
+    action: async (page) => {
+      await page.getByTestId("facebook-page-picker").click();
+      await page.getByRole("listbox").waitFor();
+      await page.waitForTimeout(250);
+    },
+  },
+  { slug: "facebook-page-picker-blocked", path: "/review/harness/facebook-page-picker?state=blocked" },
+  { slug: "facebook-page-picker-single", path: "/review/harness/facebook-page-picker?state=single" },
   // ═══ Deal page: ONE deal settings card under the accounts (2026-10-21) ═══
   // Revenue Tracking + Default Hashtags & @mentions + Posting Target, framed
-  // by stand-ins for the platform grid above and the Post Activity card below
+  // by stand-ins for the platform grid above and the deal performance card below
   // (nothing follows the activity chart any more). The editors are opened by
   // clicking the real Edit controls, not by a fixture flag.
   {
@@ -1311,6 +1424,60 @@ const SURFACES: Surface[] = [
     path: "/review/harness/deal-revenue-gap?page=1&brand=1&earnings=some&hashtags=empty",
     settleMs: 600,
   },
+  // ═══ Deal page: ONE "UGC Deal performance" card (2026-10-22) ═══
+  // The engagement card and Post Activity merged: the tiles pick the metric,
+  // one range + platform control drives all of them. Real controls clicked.
+  { slug: "deal-performance", path: "/review/harness/deal-performance", settleMs: 400 },
+  {
+    slug: "deal-performance-views",
+    path: "/review/harness/deal-performance",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "deal-performance-tiktok",
+    path: "/review/harness/deal-performance",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByRole("group", { name: "Performance platform" }).getByRole("button", { name: "TikTok" }).click();
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "deal-performance-tiktok-unlinked",
+    path: "/review/harness/deal-performance?case=tiktok-unlinked",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByRole("group", { name: "Performance platform" }).getByRole("button", { name: "TikTok" }).click();
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  { slug: "deal-performance-no-accounts", path: "/review/harness/deal-performance?case=no-accounts", settleMs: 400 },
+  {
+    slug: "deal-performance-no-accounts-views",
+    path: "/review/harness/deal-performance?case=no-accounts",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
+    slug: "deal-performance-error",
+    path: "/review/harness/deal-performance?case=error",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
+  { slug: "deal-performance-loading", path: "/review/harness/deal-performance?case=loading", settleMs: 400 },
+  { slug: "deal-performance-posts-error", path: "/review/harness/deal-performance?case=posts-error", settleMs: 400 },
   { slug: "popular-creator-panel", path: "/review/harness/popular-creator-panel" },
   { slug: "popular-creator-card", path: "/review/harness/popular-creator-card" },
   { slug: "pay-flat-rate", path: "/review/harness/pay-flat-rate" },
@@ -1690,6 +1857,35 @@ const SURFACES: Surface[] = [
       await page.keyboard.press("ArrowDown");
       await page.waitForTimeout(250);
     },
+  },
+  // Owner, 2026-10-23: "there should be add new vid button for every
+  // category there isnt one for teamily". Teamily (12 rows, over the cap)
+  // above Zeta in Not started, Invo collapsed, empty phases below. Each
+  // expanded deal group ends with its own add bar.
+  {
+    slug: "planner-add-per-deal",
+    path: "/review/harness/planner-deal-groups?state=add-per-deal",
+    settleMs: 700,
+  },
+  {
+    slug: "planner-add-per-deal-show-all",
+    path: "/review/harness/planner-deal-groups?state=add-per-deal",
+    settleMs: 700,
+    action: async (page) => {
+      // The theme context is shared across viewports and Show all persists in
+      // its localStorage, so the second viewport may already be expanded.
+      const showLess = page.getByRole("button", { name: "Show less" });
+      const showAll = page.getByRole("button", { name: "Show all (12)" });
+      await showLess.or(showAll).first().waitFor();
+      if (await showAll.isVisible()) await showAll.click();
+      await showLess.waitFor();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    slug: "planner-add-per-deal-flat",
+    path: "/review/harness/planner-deal-groups?state=add-per-deal&mode=flat",
+    settleMs: 700,
   },
   // Campaign picker dropdown (owner: "what happened to this being a
   // dropdown"), backported from V2's shadcn Select. Real PlannerSlideout,
@@ -2266,25 +2462,102 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
-
-  // ── Creator-side "Require approval before publishing" (owner 2026-07-29) ──
-  // The toggle defaults ON, so `?state=on` IS the composer as it opens. The
-  // `off` capture drives the REAL toggle rather than feeding a different
-  // fixture, so it proves the interaction produces the state (Post now becomes
-  // usable again, the schedule label reverts) rather than proving a prop.
+  // Owner 2026-10-22: a Drive attach cleared the link and Schedule then asked
+  // for a Drive link. Drive tab with a pasted link, the attached card after
+  // the REAL "Attach from Drive" click, then the REAL Schedule click.
   {
-    slug: "planner-creator-approval-on",
-    path: "/review/harness/planner-creator-approval?state=on",
+    slug: "planner-drive-attach-before",
+    path: "/review/harness/planner-drive-attach",
     settleMs: 500,
     action: async (page) => {
-      await page
-        .getByTestId("creator-require-approval-toggle")
-        .scrollIntoViewIfNeeded();
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      const input = page.getByPlaceholder("https://drive.google.com/file/d/...");
+      await input.fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await input.scrollIntoViewIfNeeded();
       await page.waitForTimeout(150);
     },
   },
   {
-    slug: "planner-creator-approval-off",
+    slug: "planner-drive-attach-attached",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      await page
+        .getByPlaceholder("https://drive.google.com/file/d/...")
+        .fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await page.getByRole("button", { name: "Attach from Drive" }).click();
+      const card = page.getByText("Attached from Drive, ready to schedule");
+      await card.waitFor({ timeout: 10_000 });
+      await card.scrollIntoViewIfNeeded();
+      // Let the attach toast leave so it does not cover the panel header.
+      await page.getByText("Video attached from Drive", { exact: true }).waitFor({ state: "detached", timeout: 15_000 });
+    },
+  },
+  // Back on the Drive tab after the attach: the box is empty, and the line
+  // under it says which video Schedule will use.
+  {
+    slug: "planner-drive-attach-drive-tab",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      await page
+        .getByPlaceholder("https://drive.google.com/file/d/...")
+        .fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await page.getByRole("button", { name: "Attach from Drive" }).click();
+      await page.getByText("Attached from Drive, ready to schedule").waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      const note = page.getByText("gym-routine-final.mp4 is attached. Paste a link to replace it.");
+      await note.waitFor({ timeout: 5_000 });
+      await note.scrollIntoViewIfNeeded();
+      // Let the attach toast leave so it does not cover the panel header.
+      await page.getByText("Video attached from Drive", { exact: true }).waitFor({ state: "detached", timeout: 15_000 });
+    },
+  },
+  {
+    slug: "planner-drive-attach-scheduled",
+    path: "/review/harness/planner-drive-attach",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: "Drive", exact: true }).click();
+      await page
+        .getByPlaceholder("https://drive.google.com/file/d/...")
+        .fill("https://drive.google.com/file/d/1AbCdEf/view");
+      await page.getByRole("button", { name: "Attach from Drive" }).click();
+      const card = page.getByText("Attached from Drive, ready to schedule");
+      await card.waitFor({ timeout: 10_000 });
+      await page.getByText("Video attached from Drive", { exact: true }).waitFor({ state: "detached", timeout: 15_000 });
+      await page.getByRole("button", { name: /schedule post/i }).click();
+      // The success toast (any of the five schedule messages) must mount,
+      // never the "Please enter a Google Drive link." refusal.
+      const toastText = page
+        .getByText(/Locked in\.|Scheduled!|All set\.|Done! Your content|Posted to the calendar/)
+        .first();
+      await toastText.waitFor({ timeout: 10_000 });
+      // It mounts at opacity 0 and springs in; shoot it once fully painted.
+      await page.waitForFunction(
+        () =>
+          Array.from(document.querySelectorAll("[aria-live]")).some(
+            (el) =>
+              getComputedStyle(el).opacity === "1" &&
+              /Locked in\.|Scheduled!|All set\.|Done! Your content|Posted to the calendar/.test(el.textContent ?? ""),
+          ),
+        undefined,
+        { timeout: 5_000 },
+      );
+      await card.scrollIntoViewIfNeeded();
+    },
+  },
+
+  // ── Creator-side "Require approval before publishing" ──────────────────────
+  // Owner 2026-10-22: "make require approval off by defualt instead of on". The
+  // toggle defaults OFF, so `?state=off` IS the composer as it opens. The `on`
+  // capture drives the REAL toggle rather than feeding a different fixture, so
+  // it proves the interaction produces the state (Post now locks out, the
+  // schedule label is relabelled) rather than proving a prop.
+  {
+    slug: "planner-creator-approval-on",
     path: "/review/harness/planner-creator-approval?state=on",
     settleMs: 500,
     action: async (page) => {
@@ -2292,6 +2565,17 @@ const SURFACES: Surface[] = [
       await toggle.scrollIntoViewIfNeeded();
       await toggle.click();
       await page.waitForTimeout(250);
+    },
+  },
+  {
+    slug: "planner-creator-approval-off",
+    path: "/review/harness/planner-creator-approval?state=off",
+    settleMs: 500,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
     },
   },
   {
@@ -2305,7 +2589,7 @@ const SURFACES: Surface[] = [
   // existed could not have its approval changed — the owner turned it on and
   // the review page still said "No approval needed". These three prove the
   // control now exists on a live post, reads the PERSISTED value rather than
-  // the compose form's default-ON state, and sits alongside (not instead of)
+  // the compose form's new-post default, and sits alongside (not instead of)
   // the release control on a held post.
   {
     slug: "planner-existing-approval-off",
@@ -2415,14 +2699,12 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    // ⛳ WHAT A "+ Add" ROW LOOKS LIKE SINCE 2026-08-10 — approval is opt-out
-    // (owner: "this should be on by default not off it should be opt out not
-    // opt in"). POST /api/posts/draft now writes `creatorRequireApproval: true`
-    // at creation, so the row is flagged while still SCHEDULED — nothing HOLDS
-    // a row that has no targets yet. This is the frame that replaces
-    // `planner-draft-approval-off` as the everyday planner state; that one is
-    // kept because legacy rows created before this change still read null.
-    slug: "planner-draft-approval-fresh-default-on",
+    // ⛳ WHAT A "+ Add" ROW LOOKS LIKE SINCE 2026-10-22 — approval is opt-in
+    // (owner: "make require approval off by defualt instead of on"). POST
+    // /api/posts/draft writes `creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL`
+    // (false) at creation, so the row opens with the toggle OFF. Before this
+    // ruling the slug was `planner-draft-approval-fresh-default-on`.
+    slug: "planner-draft-approval-fresh-default-off",
     path: "/review/harness/planner-creator-approval?state=draft-fresh",
     settleMs: 600,
     action: async (page) => {

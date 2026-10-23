@@ -15,7 +15,7 @@
  *    official bot at another tenant's channel. Fails closed on an unverifiable
  *    channel list and on a half-connected row.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 const mockRequireBrandSession = vi.hoisted(() => vi.fn());
@@ -265,6 +265,9 @@ describe("feedback-channel · cross-tenant channel guard", () => {
   });
 
   it("validates against THIS connection's own guild, using its own bot token", async () => {
+    // The live env bot token wins when set (resolveDiscordBotToken); unset it
+    // so this exercises the row's stored copy.
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
     await PUT(putReq({ channelId: "chan-9" }), ctx());
     expect(mockDiscordFetchChannels).toHaveBeenCalledWith(
       "dec(cipher-bot)",
@@ -436,4 +439,9 @@ describe("feedback-channel · plan gate (setup is PRO+)", () => {
       data: { feedbackChannelId: null, feedbackChannelName: null },
     });
   });
+});
+
+// Undo the blank DISCORD_BOT_TOKEN stub even when an assertion fails.
+afterEach(() => {
+  vi.unstubAllEnvs();
 });

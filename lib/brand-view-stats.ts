@@ -104,37 +104,62 @@ export async function aggregateMemberViewStats(
     },
   });
 
-  const seenUnifiedByCreator = new Map<string, Set<string>>();
+  return countMemberViewStats(posts);
+}
+
+/** The minimum a PlatformPost row needs for {@link countMemberViewStats}. */
+export interface CountablePlatformPost {
+  viewCount: number | null;
+  platform: string;
+  platformPostId: string | null;
+  connectedAccount: { userId: string };
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+}
+
+/**
+ * The ONE counting rule over an already-selected post set. PURE. Exported so a
+ * caller that must select its own population (the brand roster reads the
+ * DISPLAY lens) counts exactly the way this module does, instead of keeping a
+ * hand copy that drifts (#1155).
+ *
+ * Cross-provider duplicates collapse BEFORE any counting. Per creator, the
+ * collapse is keyed per creator: a media id two members share (an IG collab)
+ * counts for EACH of them, the same as each creator's own detail page. The
+ * org-wide totals collapse across creators, so the shared media is one video.
+ */
+export function countMemberViewStats(
+  posts: readonly CountablePlatformPost[],
+): MemberViewAggregate {
+  const byCreator = new Map<string, MemberViewStats>();
+  const postsByCreator = new Map<string, CountablePlatformPost[]>();
+  for (const p of posts) {
+    const list = postsByCreator.get(p.connectedAccount.userId) ?? [];
+    list.push(p);
+    postsByCreator.set(p.connectedAccount.userId, list);
+  }
+  for (const [creatorId, list] of postsByCreator) {
+    const seenUnified = new Set<string>();
+    const cur: MemberViewStats = { videosPosted: 0, totalViews: 0 };
+    for (const p of dedupePlatformPosts(list)) {
+      cur.totalViews += p.viewCount ?? 0;
+      const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
+      if (!uvId) cur.videosPosted += 1;
+      else if (!seenUnified.has(uvId)) {
+        seenUnified.add(uvId);
+        cur.videosPosted += 1;
+      }
+    }
+    byCreator.set(creatorId, cur);
+  }
+
   const globalUnified = new Set<string>();
   let totalViews = 0;
   let globalStandalone = 0;
-
-  // Collapse the same real-world post fetched under two providers BEFORE any
-  // counting: `totalViews`, `videosPosted` and `totalVideos` all read one row
-  // as one video, so a duplicate row is a duplicate video and (once it carries
-  // a reading) duplicate reach.
   for (const p of dedupePlatformPosts(posts)) {
-    const creatorId = p.connectedAccount.userId;
-    const views = p.viewCount ?? 0;
-    totalViews += views;
-
-    const cur = byCreator.get(creatorId) ?? { videosPosted: 0, totalViews: 0 };
-    cur.totalViews += views;
-
+    totalViews += p.viewCount ?? 0;
     const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
-    if (uvId) {
-      const seen = seenUnifiedByCreator.get(creatorId) ?? new Set<string>();
-      if (!seen.has(uvId)) {
-        seen.add(uvId);
-        cur.videosPosted += 1;
-        seenUnifiedByCreator.set(creatorId, seen);
-      }
-      globalUnified.add(uvId);
-    } else {
-      cur.videosPosted += 1;
-      globalStandalone += 1;
-    }
-    byCreator.set(creatorId, cur);
+    if (uvId) globalUnified.add(uvId);
+    else globalStandalone += 1;
   }
 
   return {

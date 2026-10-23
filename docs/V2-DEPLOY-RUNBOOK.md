@@ -1,7 +1,7 @@
 # V2 DEPLOY RUNBOOK
 
 **Latest verified snapshot — 2026-10-23 20:32:19 UTC read-only refresh:**
-The candidate has200 local migration directories. All199 prior local names
+The candidate has202 local migration directories. All201 prior local names
 are applied in production; the ledger has409 distinct successful migrations and
 zero unresolved. The sole pending local migration is
 `20261022180000_deal_account_sets`. No production write was performed.
@@ -144,7 +144,7 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 200 migration
+   both move. **The current local candidate carries 202 migration
    directories and 1 pending** against the 2026-10-23 20:32:19 UTC read-only refresh
    (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
@@ -447,8 +447,8 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-10-23 20:32:19 UTC read-only refresh
 
-`prisma/migrations/` has **200** migration directories in this branch. A fresh
-read-only production query verified all199 prior local names applied,409 distinct
+`prisma/migrations/` has **202** migration directories in this branch. A fresh
+read-only production query verified all201 prior local names applied,409 distinct
 successful migrations in the ledger and zero unresolved migrations.
 **1 is pending** in the local candidate:
 
@@ -458,6 +458,25 @@ successful migrations in the ledger and zero unresolved migrations.
 
 This migration is phase1 only. It keeps the legacy campaignId unique index so
 old OAuth clients remain safe during release. See [the staged rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
+
+`20261022120000_discord_trending_feed_one_per_org` is additive (community Inspo channel,
+handoffs/2026-10-22-community-discord-inspo-channel.md): it adds the nullable
+`DiscordTrendingFeedConfig."blockedCode"` and a UNIQUE index on `DiscordTrendingFeedConfig."brandId"` (NULLs stay
+distinct, so Ripple's own `brandId IS NULL` feed is unaffected; the plain `brandId` index is kept). The unique index
+fails on apply if one org already has two feeds, so run this first and expect 0 rows:
+
+```sql
+SELECT "brandId", count(*) FROM "DiscordTrendingFeedConfig"
+ WHERE "brandId" IS NOT NULL GROUP BY 1 HAVING count(*) > 1;
+```
+
+A non-zero answer is resolved by hand before the deploy: keep the org's live feed, delete the other.
+
+`20261022180000_user_daily_target_reminders` is additive only: `User.emailOnDailyTarget BOOLEAN NOT NULL DEFAULT
+true` (the daily video target reminder opt-out) and a nullable `User.timezone TEXT` (the creator's IANA zone), both
+`ADD COLUMN IF NOT EXISTS`, no backfill, no index. It cannot fail on apply and needs no pre-flight query. Until it is
+applied, the worker's hourly `daily-target-reminders` sweep reads columns that do not exist, so deploy the migration
+before (or with) the worker.
 
 `20261022100000_boosted_retirement_data` is data only (owner 2026-10-21: "revert all boosted camapigns to normal";
 answers: boosted deals = "Convert + in-app prompt", credits = "Editing only, no refund"). No DDL, no enum change, no
@@ -1538,7 +1557,7 @@ in ONE change, on Vercel production AND on every Railway service that runs `hous
 | `STRIPE_PRICE_LEGACY_PRO` | keep every id it holds, and **add the retired $149/mo and $1,428/yr Pro ids** | The 5 live $149 subscribers must keep resolving to PRO until the restore job moves them. Without this, `planForPriceId` returns null for them and every webhook raises `STRIPE_UNMAPPED_PRICE_ID` (§7). |
 | `STRIPE_PRICE_LEGACY_MAX` | keep every id it holds, and **add the retired $349/mo and $3,108/yr Max ids** | Same, for the $3,108/yr Max subscriber. |
 | `STRIPE_LITE_PRICE_MONTHLY` / `STRIPE_LITE_PRICE_YEARLY` | unchanged ($49/mo, $528/yr) | Lite is off sale, but its existing subscribers keep it, so the ids must still resolve to LITE. Nothing sells them. |
-| `SUBSCRIPTION_PRICE_RESTORE_ENABLED` | **unset** at first; `true` only after the dry run below | The restore job (`/api/cron/subscription-price-restore`, `vercel.json`, daily 15:00 UTC) is a DRY RUN unless this is exactly `true`. |
+| `SUBSCRIPTION_PRICE_RESTORE_ENABLED` | **unset** at first; `true` only after the dry run below | The restore job (`/api/cron/subscription-price-restore`, `vercel.json`, hourly at :00 UTC so a swap always lands before a renewal; idempotent, already-restored subscriptions are skipped) is a DRY RUN unless this is exactly `true`. |
 
 **Then, in this order:**
 

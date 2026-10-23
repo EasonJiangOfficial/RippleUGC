@@ -75,6 +75,13 @@ export default function SettingsPage() {
     setFacet("creator");
   }, []);
 
+  // The Discord bot install for the community "Inspo channel" card lands on
+  // /settings?inspo=<status>. Open the Community facet so the card that
+  // announces it is the one on screen.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("inspo")) setFacet("community");
+  }, []);
+
   const user = session?.user as SettingsSessionUser | undefined;
   const role = user?.role;
 

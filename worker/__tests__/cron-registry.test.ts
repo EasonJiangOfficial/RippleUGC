@@ -51,7 +51,8 @@ it("covers every actual active cron registration, including delegated and per-se
   // the board for everyone, swello is disconinuiign services"): the five Swello
   // crons, boosted-campaign-charges, partner-analytics-refresh and the four
   // boosted-{youtube,instagram,tiktok,facebook}-refresh crons are unregistered.
-  expect(found).toHaveLength(53);
+  // 53 -> 54 (owner 2026-10-22): the hourly daily-target-reminders sweep.
+  expect(found).toHaveLength(54);
   expect(found).not.toContain("portfolio-lifecycle-sweep"); // Explicitly unhosted product.
 });
 

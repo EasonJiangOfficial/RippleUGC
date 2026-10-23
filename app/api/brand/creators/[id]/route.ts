@@ -21,6 +21,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNum } from "@/lib/money";
 import { memberVisibleAccountWhere } from "@/lib/brand/member-visibility";
+import { dedupePlatformPosts } from "@/lib/platform-post-identity";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
@@ -179,12 +180,22 @@ export async function GET(
     getPublicProfileUrls([creatorId]),
   ]);
 
+  // Same post population as the roster chips/numbers: display-lens posts,
+  // with the same cross-provider collapse the roster applies (PR #1496).
+  // Without this, a dual-provider duplicate inflated the hero while the
+  // roster (and the chips) counted the media once. Scope: THIS payload's
+  // hero, chart and topVideos. The page's Top Videos grid (/top-videos ->
+  // aggregateTopVideos) already collapses the same way; /latest-posts is a
+  // raw, DB-paginated feed by design; /cadence and the /videos pay ledger do
+  // not collapse duplicates yet.
+  const uniquePosts = dedupePlatformPosts(platformPosts);
+
   // Base stats — total reach (every platform copy counts) + de-duped video
   // count (a cross-platform UnifiedVideo group counts ONCE), matching the
   // brand overview conventions (lib/brand/overview.ts rollupPosts).
-  const totalViews = platformPosts.reduce((sum, p) => sum + p.viewCount, 0);
+  const totalViews = uniquePosts.reduce((sum, p) => sum + p.viewCount, 0);
   const videoCount = buildPlatformVideos(
-    platformPosts.map((p) => ({
+    uniquePosts.map((p) => ({
       platform: p.platform as DashboardPlatform,
       unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
     })),
@@ -204,7 +215,7 @@ export async function GET(
 
   // Views over time (last 90 days) — bucket the windowed slice of the
   // all-time post set by postedAt date.
-  const recentPosts = platformPosts.filter(
+  const recentPosts = uniquePosts.filter(
     (pp) => pp.postedAt.getTime() >= ninetyDaysAgo.getTime(),
   );
   const viewsByDate = new Map<string, number>();
@@ -229,7 +240,7 @@ export async function GET(
   // silently dropped YouTube and Facebook views from the per-platform chart
   // even though the posts were fetched.
   const viewsPerPlatform = { instagram: 0, tiktok: 0, youtube: 0, facebook: 0 };
-  for (const pp of platformPosts) {
+  for (const pp of uniquePosts) {
     if (pp.platform === "INSTAGRAM") viewsPerPlatform.instagram += pp.viewCount;
     else if (pp.platform === "TIKTOK") viewsPerPlatform.tiktok += pp.viewCount;
     else if (pp.platform === "YOUTUBE") viewsPerPlatform.youtube += pp.viewCount;
@@ -266,7 +277,7 @@ export async function GET(
   // the same PlatformPost lens as everything above. Previously counted only
   // Ripple-published ScheduledPosts by their updatedAt.
   const groupFirstPosted = new Map<string, Date>();
-  for (const pp of platformPosts) {
+  for (const pp of uniquePosts) {
     const groupKey = pp.unifiedVideoLink?.unifiedVideoId
       ? `u:${pp.unifiedVideoLink.unifiedVideoId}`
       : `s:${pp.id}`;
@@ -294,7 +305,7 @@ export async function GET(
   // Top 10 videos — ALL-TIME PlatformPosts by views. The old 90-day window
   // (plus a Ripple-only ScheduledPost fallback) made this table go empty for
   // creators whose synced posts were older than 90 days.
-  const topVideos: TopVideo[] = platformPosts
+  const topVideos: TopVideo[] = uniquePosts
     .slice()
     .sort((a, b) => b.viewCount - a.viewCount)
     .slice(0, 10)

@@ -34,6 +34,10 @@ vi.mock("@/lib/prisma", () => ({
     creatorApprovalChannel: {
       deleteMany: (...a: unknown[]) => deleteMany(...a),
     },
+    // A guild switch also switches the org's trending/inspo feed off.
+    discordTrendingFeedConfig: {
+      updateMany: () => Promise.resolve({ count: 0 }),
+    },
     user: {
       findUnique: (...a: unknown[]) => userFindUnique(...a),
     },
