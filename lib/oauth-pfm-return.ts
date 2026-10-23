@@ -264,14 +264,16 @@ export function pfmAccountChoiceInterstitial(
 
   // Where the user ends up after authorizing, per transport.
   const hint = isPopup
-    ? `Finish in this window, then return to RippleUGC.`
-    : `You'll land back on RippleUGC when done.`;
+    ? `Finish here, then return to RippleUGC.`
+    : `You'll return to RippleUGC when done.`;
 
   // "Wrong account?" for non-Instagram platforms — the switch instruction, per
-  // transport (there is no popup to close on the same-tab path).
+  // transport (there is no popup to close on the same-tab path). The private
+  // window is the only way to add a SECOND account while the first is still
+  // signed in, so it stays in the copy for every platform.
   const switchAdvice = isPopup
-    ? `Close this popup, switch accounts, then connect again.`
-    : `Switch accounts in this tab, then connect again.`;
+    ? `Close this popup, switch accounts or use a private window, then connect again.`
+    : `Switch accounts in this tab or use a private window, then connect again.`;
 
   // INSTAGRAM-only: Meta's account picker silently shows nothing for
   // ineligible accounts, with no error explaining why — the checklist
@@ -283,13 +285,19 @@ export function pfmAccountChoiceInterstitial(
   // connection_type): "facebook" requires a linked Facebook Page;
   // "instagram" (the default, Login with Instagram) does NOT — stating
   // the Facebook Page requirement under that method would be false and
-  // would wrongly tell eligible creators they can't connect.
+  // would wrongly tell eligible creators they can't connect. Wording
+  // mirrors the existing pfmFailureCopy() IG message in
+  // components/campaigns/wizard/JoinStepConnect.tsx for consistency — keep
+  // the two in sync.
   // Personal Instagram logins hit Meta's "switch account" dead-end even when
   // that login IS the UGC account. We cannot bypass Meta/PFM; the
-  // "Told to switch account?" row documents the two workarounds.
+  // "Instagram says to switch account?" row documents the two workarounds.
   //
   // The "Wrong account?" row offers ACTIONS, not prose: a logout link and a
-  // copyable recovery URL.
+  // copyable recovery URL. The old version of this block was PROSE ONLY — it
+  // described "use a private window" and "switch accounts" and then offered
+  // exactly one control: Continue, straight back into the dead-end the
+  // paragraph had just described. The two actions make it recoverable.
   //
   // THE COPYABLE URL IS THE IN-APP SURFACE, NOT THE OAUTH-START URL. That is
   // the whole point and it is easy to get wrong: a private window has no
@@ -337,9 +345,9 @@ export function pfmAccountChoiceInterstitial(
   const switchRow = isInstagram
     ? `
       <details>
-        <summary>Told to switch account?</summary>
+        <summary>Instagram says to switch account?</summary>
         <div class="body">
-          <p>Personal accounts can't connect. Either:</p>
+          <p>Personal accounts can't connect, and the account picker may show none. Either:</p>
           <ol>
             <li>Make the signed-in account Creator, then switch via the 3 dots.</li>
             <li>Sign in to your UGC account first, then pick Creator or Business.</li>
@@ -356,7 +364,7 @@ export function pfmAccountChoiceInterstitial(
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Connect ${label} - RippleUGC</title>
     <style>
-      :root { --ink: #111827; --muted: #6b7280; --line: #e5e7eb; --plate: #f9fafb; --bg: #fff; --chip: #e5e7eb; }
+      :root { --ink: #111827; --muted: #6b7280; --line: #e5e7eb; --plate: #f9fafb; --bg: #fff; --chip: #e5e7eb; --edge: #d1d5db; }
       * { box-sizing: border-box; }
       body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 40px 16px; color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
       main { max-width: 400px; margin: 0 auto; }
@@ -382,17 +390,17 @@ export function pfmAccountChoiceInterstitial(
       .body { padding: 0 0 16px; display: grid; gap: 10px; }
       .body p, .body ol { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 0; }
       .body ol { padding-left: 18px; display: grid; gap: 4px; }
-      a.secondary { display: inline-flex; align-items: center; justify-content: center; justify-self: start; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); color: var(--ink); text-decoration: none; font-size: 13px; font-weight: 600; }
+      a.secondary { display: inline-flex; align-items: center; justify-content: center; justify-self: start; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--edge); color: var(--ink); text-decoration: none; font-size: 13px; font-weight: 600; }
       code { display: block; word-break: break-all; user-select: all; -webkit-user-select: all; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--chip); color: var(--ink); padding: 10px 12px; border-radius: 8px; }
       @media (prefers-color-scheme: dark) {
-        :root { --ink: #f4f4f5; --muted: #a1a1aa; --line: #27272a; --plate: #18181b; --bg: #0b0b0c; --chip: #27272a; }
+        :root { --ink: #f4f4f5; --muted: #a1a1aa; --line: #27272a; --plate: #18181b; --bg: #0b0b0c; --chip: #27272a; --edge: #3f3f46; }
       }
     </style>
   </head>
   <body>
     <main>
       <h1>Connect ${label}</h1>
-      <p class="lede">Uses the ${label} account in this browser.</p>${checklist}
+      <p class="lede">Uses the ${label} account signed in to this browser.</p>${checklist}
       <a class="primary" href="${href}">Continue to ${label}</a>
       <p class="hint">${hint}</p>
       <div class="more">
@@ -404,7 +412,7 @@ export function pfmAccountChoiceInterstitial(
       <details>
         <summary>Already connected?</summary>
         <div class="body">
-          <p>It's under Accounts. Reconnecting skips the login screen.</p>
+          <p>It's under Accounts. Reconnecting skips the login screen. Adding another? Use a private window.</p>
         </div>
       </details>
       </div>

@@ -167,7 +167,7 @@ describe("pfmAccountChoiceInterstitial", () => {
       // reads as impersonation to Google Safe Browsing.
       expect(body).toContain("RippleUGC never sees your password.");
       expect(body).not.toContain("username and password");
-      expect(detailsRow(body, "Told to switch account?")).toContain("3 dots");
+      expect(detailsRow(body, "Instagram says to switch account?")).toContain("3 dots");
     });
   });
 
@@ -182,7 +182,7 @@ describe("pfmAccountChoiceInterstitial", () => {
       expect(body).toContain("<span>Linked to a Facebook Page</span>");
       expect(body).not.toContain("Sign in on Instagram, not Facebook");
       expect(body).toContain("<span>Approve every permission</span>");
-      expect(detailsRow(body, "Told to switch account?")).toContain("3 dots");
+      expect(detailsRow(body, "Instagram says to switch account?")).toContain("3 dots");
     });
   });
 
@@ -197,9 +197,12 @@ describe("pfmAccountChoiceInterstitial", () => {
         expect(body).not.toContain('class="checks"');
         expect(body).not.toContain("Facebook Page");
         expect(body).not.toContain("never sees your password");
-        expect(detailsRow(body, "Told to switch account?")).toBeNull();
-        expect(detailsRow(body, "Wrong account?")).not.toBeNull();
-        expect(detailsRow(body, "Already connected?")).not.toBeNull();
+        expect(detailsRow(body, "Instagram says to switch account?")).toBeNull();
+        // Without the Instagram logout link, the private window is the only
+        // way to add a SECOND account — it must not be dropped.
+        expect(detailsRow(body, "Wrong account?")).toContain("private window");
+        expect(detailsRow(body, "Already connected?")).toContain("Adding another? Use a private window.");
+        expect(body).toContain(`<p class="lede">Uses the ${platform === "TIKTOK" ? "TikTok" : "YouTube"} account signed in to this browser.</p>`);
       });
     },
   );
@@ -212,7 +215,7 @@ describe("pfmAccountChoiceInterstitial", () => {
     const summaries = [...html.matchAll(/<summary>([^<]*)<\/summary>/g)].map((m) => m[1]);
     expect(summaries).toEqual([
       "Wrong account?",
-      "Told to switch account?",
+      "Instagram says to switch account?",
       "Already connected?",
     ]);
     // Closed by default.
@@ -220,7 +223,7 @@ describe("pfmAccountChoiceInterstitial", () => {
     expect(detailsRow(html, "Already connected?")).toContain(
       "It's under Accounts. Reconnecting skips the login screen.",
     );
-    const steps = [...(detailsRow(html, "Told to switch account?") ?? "").matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1]);
+    const steps = [...(detailsRow(html, "Instagram says to switch account?") ?? "").matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1]);
     expect(steps).toHaveLength(2);
     for (const step of steps) expect(step.split(" ").length).toBeLessThanOrEqual(13);
   });
@@ -247,10 +250,11 @@ describe("pfmAccountChoiceInterstitial", () => {
   });
 
   it.each([
-    ["INSTAGRAM", undefined, 46],
+    // Pinned to the MEASURED count, so the next added word fails here.
+    ["INSTAGRAM", undefined, 47],
     ["INSTAGRAM", "facebook", 46],
-    ["TIKTOK", undefined, 30],
-    ["YOUTUBE", undefined, 30],
+    ["TIKTOK", undefined, 24],
+    ["YOUTUBE", undefined, 24],
   ] as const)(
     "%s (connection type %s) stays under the visible-word budget of %i before any <details> opens",
     async (platform, connectionType, budget) => {
@@ -282,8 +286,8 @@ describe("pfmAccountChoiceInterstitial", () => {
  * off `?transport=`.
  * ------------------------------------------------------------------ */
 describe("pfmAccountChoiceInterstitial — transport-aware copy", () => {
-  const POPUP_HINT = "Finish in this window, then return to RippleUGC.";
-  const TAB_HINT = "You'll land back on RippleUGC when done.";
+  const POPUP_HINT = "Finish here, then return to RippleUGC.";
+  const TAB_HINT = "You'll return to RippleUGC when done.";
 
   function body(
     url: string,
@@ -310,7 +314,7 @@ describe("pfmAccountChoiceInterstitial — transport-aware copy", () => {
       "TIKTOK",
     );
     expect(detailsRow(tiktok, "Wrong account?")).toContain(
-      "Close this popup, switch accounts, then connect again.",
+      "Close this popup, switch accounts or use a private window, then connect again.",
     );
   });
 
@@ -336,7 +340,7 @@ describe("pfmAccountChoiceInterstitial — transport-aware copy", () => {
       expect(html).not.toMatch(/popup/i);
       expect(html).toContain(TAB_HINT);
       expect(detailsRow(html, "Wrong account?")).toContain(
-        "Switch accounts in this tab, then connect again.",
+        "Switch accounts in this tab or use a private window, then connect again.",
       );
     },
   );
@@ -441,7 +445,7 @@ describe("pfmAccountChoiceInterstitial — recovery actions", () => {
         { campaignId: "camp_7" },
       ).text();
       expect(html).not.toContain("instagram.com/accounts/logout");
-      expect(html).not.toContain("Told to switch account?");
+      expect(html).not.toContain("Instagram says to switch account?");
       expect(html).not.toContain("<code>");
     },
   );
