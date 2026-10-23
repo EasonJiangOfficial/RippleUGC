@@ -380,6 +380,28 @@ describe("runFilmstripJob", () => {
     expect(ffmpegArgs.some((a) => /^[a-z]+:\/\//i.test(String(a)))).toBe(false);
   });
 
+  it("calls a source that is GONE from the bucket a terminal verdict, not a retry", async () => {
+    // Bytes deleted (retention sweep, a removed upload): no retry can help, so
+    // the picker must say so once instead of re-queuing it every cooldown.
+    const gone = Object.assign(new Error("The specified key does not exist."), {
+      name: "NoSuchKey",
+    });
+    const deps = makeDeps({ downloadSource: vi.fn(async () => { throw gone; }) });
+    await expect(runFilmstripJob({ videoId: "vid-1" }, deps)).resolves.toEqual({
+      ok: false,
+      reason: "missing-source",
+    });
+    expect(deps.probe).not.toHaveBeenCalled();
+    expect(deps.removeTempDir).toHaveBeenCalledWith("/tmp/strip");
+  });
+
+  it("still RETRIES a download that broke off", async () => {
+    const deps = makeDeps({
+      downloadSource: vi.fn(async () => { throw new Error("socket hang up"); }),
+    });
+    await expect(runFilmstripJob({ videoId: "vid-1" }, deps)).rejects.toThrow("socket hang up");
+  });
+
   it("cleans the scratch directory up when a terminal verdict returns early", async () => {
     const deps = makeDeps({
       probe: vi.fn(async () => ({ streams: [{ codec_type: "audio" }] })),

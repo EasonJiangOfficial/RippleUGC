@@ -368,12 +368,16 @@ export interface FilmstripDeps {
 export type FilmstripOutcome =
   | { ok: true; key: string; durationMs: number; frames: number }
   /**
-   * TERMINAL. The source has no usable video stream or no readable duration,
+   * TERMINAL. The source has no usable video stream, no readable duration,
+   * or its bytes are gone from the bucket,
    * so no number of retries produces a filmstrip. Returned rather than thrown
    * precisely so BullMQ marks the job COMPLETE and the route can read this
    * verdict and show the creator a refusal instead of an eternal spinner.
    */
-  | { ok: false; reason: "no-video-stream" | "no-duration" | "missing-video" };
+  | {
+      ok: false;
+      reason: "no-video-stream" | "no-duration" | "missing-video" | "missing-source";
+    };
 
 /**
  * Run `limit` promises at a time over `items`.
@@ -410,7 +414,16 @@ export async function runFilmstripJob(
   const dir = await deps.makeTempDir();
   try {
     const url = deps.joinPath(dir, "source");
-    await deps.downloadSource(video.storagePath, url);
+    try {
+      await deps.downloadSource(video.storagePath, url);
+    } catch (err) {
+      // The bytes are gone: no retry can bring them back. Anything else (a
+      // download that broke off) throws on and is retried.
+      if ((err as { name?: unknown } | null)?.name === "NoSuchKey") {
+        return { ok: false, reason: "missing-source" };
+      }
+      throw err;
+    }
 
     // A source ffprobe cannot open at all throws here, which is an INFRA-shaped
     // failure (a download that broke off) and is allowed to retry. A source it

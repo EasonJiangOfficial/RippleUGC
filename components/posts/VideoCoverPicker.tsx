@@ -495,30 +495,6 @@ export function VideoCoverPicker({
             </div>
           )}
 
-          {mode === "frame" && strip.status === "failed" && (
-            <div
-              data-testid="cover-frame-failed"
-              className="rounded-lg border border-themed p-3"
-            >
-              <p className="text-xs text-themed">
-                We could not read frames from this video, so there is nothing to
-                pick from. You can upload a cover image instead, or leave it and
-                let each platform choose its own frame.
-              </p>
-              <div className="mt-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={openFilePicker}
-                  disabled={isSaving}
-                >
-                  Upload image
-                </Button>
-              </div>
-            </div>
-          )}
-
           {showStage && (
             <>
               {/* The crop window is drawn at the PLATFORM'S shape, not the
@@ -618,6 +594,19 @@ export function VideoCoverPicker({
                   disabled={isSaving}
                 >
                   Save cover
+                </Button>
+              ) : mode === "frame" && strip.status === "failed" ? (
+                /* No frames will ever come: the subtitle says so in one line,
+                   and the only real choice left takes the save button's place.
+                   Owner 2026-10-23: no repeated sentence, no dead button. */
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="cover-frame-failed"
+                  onClick={openFilePicker}
+                  disabled={isSaving}
+                >
+                  Upload image
                 </Button>
               ) : (
                 /* Disabled until a real frame is on screen. This is the whole
