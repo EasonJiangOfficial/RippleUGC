@@ -10,7 +10,7 @@
  * content injection). The `wins` sentinel is skipped by the alert-routing
  * route's own raw-channel check, so this route is the only door.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const session = vi.hoisted(() => ({
@@ -92,6 +92,9 @@ beforeEach(() => {
 
 describe("PUT wins-channel — guild-scoped validation", () => {
   it("rejects a channel id that is not in the caller's own guild (the attack)", async () => {
+    // The live env bot token wins when set (resolveDiscordBotToken); unset it
+    // so this exercises the row's stored copy.
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
     const res = await put({
       channelId: "victim-guild-channel",
       channelName: "general",
@@ -147,4 +150,9 @@ describe("PUT wins-channel — guild-scoped validation", () => {
     });
     expect(discordLib.fetchChannels).not.toHaveBeenCalled();
   });
+});
+
+// Undo the blank DISCORD_BOT_TOKEN stub even when an assertion fails.
+afterEach(() => {
+  vi.unstubAllEnvs();
 });

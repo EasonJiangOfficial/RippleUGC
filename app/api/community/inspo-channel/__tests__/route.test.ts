@@ -280,6 +280,17 @@ describe("GET", () => {
     expect((await (await GET()).json()).status).toBe("disconnected");
   });
 
+  it("Couldn't load (unknown + Retry), never disconnected, when Discord rejects the bot token (401)", async () => {
+    // The token is Ripple's one shared bot: reconnecting re-stores the same
+    // token, so a 401 is a load failure, not a lost server (2026-10-22).
+    for (const f of [feed(), null]) {
+      db.discordTrendingFeedConfig.findUnique.mockResolvedValue(f);
+      rest.listGuildChannels.mockResolvedValue({ ok: false, failure: { kind: "unauthorized", message: "x" } });
+      const json = await (await GET()).json();
+      expect(json).toMatchObject({ connected: true, status: "unknown", recovery: null });
+    }
+  });
+
   it("paused when Ripple's own drops are off (the platform kill switch)", async () => {
     db.discordTrendingFeedConfig.findUnique.mockResolvedValue(feed());
     getTrendingDropsEnabled.mockResolvedValue(false);

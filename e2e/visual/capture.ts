@@ -22,6 +22,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { readPaintedGround } from "../../lib/design/painted-ground";
 import { maxPostsForMonth, projectedEarnings } from "../../lib/finances/projection";
+import { buildRoutingMatrix } from "../../lib/alerts/alert-routing";
 
 /**
  * Arbitrary, unlikely to collide with a dev server on 3000.
@@ -94,6 +95,25 @@ async function pickDriveDealAndShowTikTok(page: Page) {
  *  like the owner's (created the 7th of this month, 5/day) at the harness
  *  card's $25 base pay. The harness has no session, so /api/finances is
  *  stubbed; without it the outlook renders its 401 error. */
+/** Auto-ping routing harness: both brand routes answer "connected, but
+ *  Discord refused the channel listing", with a saved Wins channel. */
+async function stubAlertRoutingListError(page: Page): Promise<void> {
+  const routing = buildRoutingMatrix(null);
+  const body = {
+    connected: true,
+    channels: [],
+    listError: "unauthorized",
+    winsChannelId: "1538103069068501122",
+    winsChannelName: "wins",
+    routing,
+  };
+  await page.route("**/api/brand/messaging/discord/{alert-routing,wins-channel}", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify(body) }),
+  );
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByText("Couldn't load channels").waitFor();
+}
+
 async function stubDealOutlook(page: Page): Promise<void> {
   const now = new Date();
   const period = {
@@ -127,6 +147,22 @@ async function stubDealOutlook(page: Page): Promise<void> {
 }
 
 const SURFACES: Surface[] = [
+  // ═══ Trending video drops card: channels listed / listing refused ═══════
+  // Owner 2026-10-22: "It doesn't show the channel." A refused listing now
+  // reads "Couldn't load channels" + Retry, never an empty picker.
+  ...(["channels", "list-error", "list-error-saved"] as const).map((state) => ({
+    slug: `discord-trending-feed-${state}`,
+    path: `/review/harness/discord-trending-feed?state=${state}`,
+    settleMs: 600,
+  })),
+  // The Alerts page "Auto-ping routing" card, same refusal. Its brand routes
+  // need a session, so they are stubbed and the page reloaded.
+  {
+    slug: "alert-routing-list-error",
+    path: "/review/harness/alert-routing",
+    settleMs: 600,
+    action: (page) => stubAlertRoutingListError(page),
+  },
   // ═══ Deal page: Posted Videos + the Scheduled Posts platform strip ═══════
   // The REAL deal page over a stub. single = YouTube only (one list, no tabs,
   // no platform strip); multi-unmatched opens on Unmatched; multi-groups opens

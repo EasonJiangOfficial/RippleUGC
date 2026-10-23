@@ -33,7 +33,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
-import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken, discordListError } from "@/lib/messaging/discord-bot-token";
 import * as discord from "@/lib/messaging/discord";
 import { validateTrendingFeedInput } from "@/lib/discord/trending/validate";
 import { assertCommunityAllowed } from "@/lib/community/gating";
@@ -105,15 +105,20 @@ export async function GET(): Promise<NextResponse> {
     return NextResponse.json({ connected: false, channels: [], config: configJson });
   }
 
+  // Never a silent empty picker: a failed list says why (listError).
   try {
-    const channels = await discord.fetchChannels(
-      decrypt(connection.botAccessToken),
-      connection.guildId,
-    );
+    const token = resolveDiscordBotToken(connection.botAccessToken);
+    if (!token) throw new Error("Discord bot token unavailable");
+    const channels = await discord.fetchChannels(token, connection.guildId);
     return NextResponse.json({ connected: true, channels, config: configJson });
   } catch (err) {
     console.error("[brand/messaging/discord/trending-feed] list failed:", err);
-    return NextResponse.json({ connected: true, channels: [], config: configJson });
+    return NextResponse.json({
+      connected: true,
+      channels: [],
+      listError: discordListError(err),
+      config: configJson,
+    });
   }
 }
 
@@ -164,10 +169,9 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
   // rejected as a side effect of already being absent from this list.
   let ownChannels: readonly discord.DiscordChannel[];
   try {
-    ownChannels = await discord.fetchChannels(
-      decrypt(connection.botAccessToken),
-      connection.guildId,
-    );
+    const token = resolveDiscordBotToken(connection.botAccessToken);
+    if (!token) throw new Error("Discord bot token unavailable");
+    ownChannels = await discord.fetchChannels(token, connection.guildId);
   } catch (err) {
     console.error("[brand/messaging/discord/trending-feed] channel validation failed:", err);
     return NextResponse.json(

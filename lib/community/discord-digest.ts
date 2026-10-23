@@ -32,7 +32,7 @@
  * embed, omitting any section with no data so a quiet day stays short.
  */
 import { prisma } from "@/lib/prisma";
-import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken } from "@/lib/messaging/discord-bot-token";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { countDoneByDeal } from "@/lib/targets/daily-target";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
@@ -616,11 +616,10 @@ export async function resolveOrgDiscordConnection(
   ]);
   if (!integration?.botAccessToken || !integration.guildId) return null;
 
-  let botToken: string;
-  try {
-    botToken = decrypt(integration.botAccessToken);
-  } catch (err) {
-    console.error(`[discord-digest] undecryptable bot token for org ${brandId}:`, err);
+  const botToken = resolveDiscordBotToken(integration.botAccessToken);
+  if (!botToken) {
+    // Null here means env DISCORD_BOT_TOKEN is unset AND the stored copy failed to decrypt.
+    console.error(`[discord-digest] DISCORD_BOT_TOKEN unset and stored bot token undecryptable for org ${brandId}`);
     return null;
   }
 

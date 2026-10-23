@@ -136,8 +136,9 @@ export interface InspoChannelOption {
   readonly canPost: boolean | null;
 }
 
-/** "lost" = Discord says the bot cannot reach the server (token rejected,
- *  removed, server gone). "unknown" = Discord did not answer. */
+/** "lost" = Discord says the bot cannot reach the server (removed, server
+ *  gone). "unknown" = Discord did not answer, or rejected the bot token: the
+ *  token is Ripple's one shared bot (env), so reconnecting cannot fix a 401. */
 export type GuildAccess = "ok" | "lost" | "unknown";
 
 export interface InspoFeedState {
@@ -161,13 +162,15 @@ export function deriveInspoChannelStatus(input: {
 }): InspoChannelStatus {
   const { connected, access, feed, channel } = input;
   if (!connected || access === "lost") return "disconnected";
+  // A listing we could not read is said, never an empty picker that reads as
+  // "no channels" (2026-10-22). A stop is in OUR database, so it still wins.
+  if (access === "unknown" && !feed?.blockedAt) return "unknown";
   // Switched off says it all, wherever its old channel is (a disconnect, then
   // a different server, leaves an off feed pointing into the old one).
   if (!feed || !feed.enabled) return "off";
   if (feed.blockedAt) {
     return feed.blockedCode === 403 || feed.blockedCode === 404 ? "missing_permission" : "disconnected";
   }
-  if (access === "unknown") return "unknown"; // never Posting on a listing we could not read
   if (!channel || channel.canPost === false) return "missing_permission";
   if (!input.platformLive) return "paused";
   return "posting";
@@ -202,10 +205,7 @@ export interface GuildChannels {
 export async function readGuildChannels(botToken: string, guildId: string): Promise<GuildChannels> {
   const listed = await listGuildChannels(botToken, guildId);
   if (!listed.ok) {
-    const lost =
-      listed.failure.kind === "unauthorized" ||
-      listed.failure.kind === "forbidden" ||
-      listed.failure.kind === "not_found";
+    const lost = listed.failure.kind === "forbidden" || listed.failure.kind === "not_found";
     return { access: lost ? "lost" : "unknown", channels: [], grantOk: null };
   }
   // GUILD_TEXT (0) and GUILD_ANNOUNCEMENT (5): the channels a thread can be
@@ -435,7 +435,7 @@ export async function saveInspoChannel(params: {
     return { ok: false, status: 409, error: "Ripple's bot is no longer in that server. Connect Discord again" };
   }
   if (guild.access === "unknown") {
-    return { ok: false, status: 502, error: "Discord did not answer. Try again" };
+    return { ok: false, status: 502, error: "Couldn't reach Discord. Try again" };
   }
   const match = guild.channels.find((c) => c.id === params.channelId);
   if (!match) {

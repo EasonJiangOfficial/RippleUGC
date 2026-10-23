@@ -162,3 +162,34 @@ describe("PUT — a COMMUNITY org", () => {
     expect(fetchChannels).not.toHaveBeenCalled();
   });
 });
+
+// 2026-10-22, owner: "It doesn't show the channel." The stored bot-token copy
+// went stale on a rotation, Discord answered 401, and GET hid it behind an
+// empty picker. Now the live env token wins and a failed list says why.
+describe("GET — live bot token and listError", () => {
+  it("lists with the live env token, not the stale stored copy", async () => {
+    vi.stubEnv("DISCORD_BOT_TOKEN", "live-tok");
+    try {
+      const json = await (await GET()).json();
+      expect(fetchChannels).toHaveBeenCalledWith("live-tok", "guild1");
+      expect(json).toMatchObject({ connected: true, channels: [{ id: "chan1", name: "general" }] });
+      expect(json.listError).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    [401, "unauthorized"],
+    [403, "forbidden"],
+    [500, "unavailable"],
+  ])("a %s on the listing is listError %s, still connected", async (status, listError) => {
+    const err = Object.assign(new Error(`responded ${status}`), { name: "MessagingApiError", status });
+    fetchChannels.mockRejectedValue(err);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const json = await (await GET()).json();
+    expect(json).toMatchObject({ connected: true, channels: [], listError });
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});

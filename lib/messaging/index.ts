@@ -31,6 +31,7 @@ import { isApprovalVideoReady, APPROVAL_VIDEO_NOT_READY } from "@/lib/posts/appr
 import { EDIT_HOLD_REQUEST_SELECT, NO_OPEN_PAID_EDIT_REQUEST_WHERE } from "@/lib/posts/editor-hold";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken } from "@/lib/messaging/discord-bot-token";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import {
   isPostingPaused,
@@ -250,7 +251,8 @@ export async function notifyApprovalRequest(
           result.skipped.push("Discord (no channel mapped for creator)");
           continue;
         }
-        const botToken = decrypt(integration.botAccessToken);
+        const botToken = resolveDiscordBotToken(integration.botAccessToken);
+        if (!botToken) throw new Error("Discord bot token unavailable");
         const messageId = await discord.sendApprovalMessage(
           {
             botAccessToken: botToken,
@@ -1011,8 +1013,10 @@ async function updateAllApprovalMessages(
           (i) => i.platform === "DISCORD" && i.botAccessToken,
         );
         if (integration?.botAccessToken) {
+          const token = resolveDiscordBotToken(integration.botAccessToken);
+          if (!token) throw new Error("Discord bot token unavailable");
           await discord.updateApprovalMessage(
-            decrypt(integration.botAccessToken),
+            token,
             record.channelId,
             record.messageId,
             status,

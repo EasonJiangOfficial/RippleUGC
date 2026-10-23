@@ -28,6 +28,7 @@
  * unreachable API is a rejection, never a pass.
  */
 import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken } from "@/lib/messaging/discord-bot-token";
 import * as discord from "@/lib/messaging/discord";
 import * as slack from "@/lib/messaging/slack";
 
@@ -67,10 +68,9 @@ export async function findChannelScopeViolation(
           error: "Discord is not fully connected — reconnect the server",
         };
       }
-      visible = await discord.fetchChannels(
-        decrypt(connection.botAccessToken),
-        connection.guildId,
-      );
+      const token = resolveDiscordBotToken(connection.botAccessToken);
+      if (!token) throw new Error("Discord bot token unavailable");
+      visible = await discord.fetchChannels(token, connection.guildId);
     } else {
       if (!connection.slackBotToken) {
         return {

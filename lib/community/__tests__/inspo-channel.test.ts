@@ -174,6 +174,13 @@ describe("deriveInspoChannelStatus — the chip", () => {
     ).toBe("missing_permission");
   });
 
+  it("unknown, not off, when the listing failed and no channel is linked yet (never a silent empty picker)", () => {
+    expect(deriveInspoChannelStatus({ ...ok, access: "unknown", feed: null, channel: undefined })).toBe("unknown");
+    expect(
+      deriveInspoChannelStatus({ ...ok, access: "unknown", feed: { ...feed, enabled: false }, channel: undefined }),
+    ).toBe("unknown");
+  });
+
   it("off: no channel linked yet, or the switch is off", () => {
     expect(deriveInspoChannelStatus({ ...ok, feed: null, channel: undefined })).toBe("off");
     expect(deriveInspoChannelStatus({ ...ok, feed: { ...feed, enabled: false } })).toBe("off");

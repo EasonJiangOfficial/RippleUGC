@@ -11,6 +11,8 @@
  * production. Nothing here can be reached by a deployed build.
  *
  *   ?kind=health   → a DiscordHealthReport with all three states present
+ *   ?state=list-error → connected, but Discord refused the channel listing
+ *   ?state=list-error-saved → the same, with a channel already saved
  *   (anything else) → a connected trending-feed config
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -175,9 +177,16 @@ const TRENDING_FEED = {
   },
 };
 
+/** ?state=list-error: Discord refused the listing (the stale-token 401). */
+const TRENDING_FEED_LIST_ERROR = { connected: true, channels: [], listError: "unauthorized", config: null };
+const TRENDING_FEED_LIST_ERROR_SAVED = { ...TRENDING_FEED_LIST_ERROR, config: TRENDING_FEED.config };
+
 export async function GET(req: NextRequest) {
   if (process.env.NODE_ENV === "production") notFound();
-  return NextResponse.json(
-    req.nextUrl.searchParams.get("kind") === "health" ? HEALTH : TRENDING_FEED,
-  );
+  const params = req.nextUrl.searchParams;
+  if (params.get("kind") === "health") return NextResponse.json(HEALTH);
+  const state = params.get("state");
+  if (state === "list-error") return NextResponse.json(TRENDING_FEED_LIST_ERROR);
+  if (state === "list-error-saved") return NextResponse.json(TRENDING_FEED_LIST_ERROR_SAVED);
+  return NextResponse.json(TRENDING_FEED);
 }

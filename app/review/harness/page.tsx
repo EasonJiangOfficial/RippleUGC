@@ -359,6 +359,14 @@ export default function HarnessIndex() {
         "Auto Poster — Planner; hover, tap or Enter on a row's date opens the calendar (§4-rev D12)",
     },
     {
+      href: "/review/harness/discord-trending-feed?state=list-error",
+      label: "Trending video drops card — channels listed, and Discord refusing the listing (?state=list-error)",
+    },
+    {
+      href: "/review/harness/alert-routing",
+      label: "Auto-ping routing card (Alerts) — the API is stubbed by the visual capture, list-error included",
+    },
+    {
       href: "/review/harness/discord-connection",
       label:
         "Discord connection card + auto-edit gate — all nine ?discord= outcomes, linked/unlinked/unconfigured, and every blocked-gate reason",

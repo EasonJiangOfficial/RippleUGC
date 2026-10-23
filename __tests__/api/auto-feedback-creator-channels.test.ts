@@ -12,7 +12,7 @@
  * (signed raw-video link + live Approve/Reject buttons) into another tenant's
  * server. PUT must scope the id to this connection's own guild/workspace.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const session = vi.hoisted(() => ({
@@ -210,6 +210,9 @@ describe("PUT — the channel id is guild/workspace scoped (cross-tenant write)"
   });
 
   it("scopes the channel list to THIS connection's own guild + token", async () => {
+    // The live env bot token wins when set (resolveDiscordBotToken); unset it
+    // so this exercises the row's stored copy.
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
     await PUT(
       body({ creatorUserId: "creatorA", channelId: "own-chan" }),
       ctx("discord"),
@@ -310,4 +313,9 @@ describe("DELETE — remove mapping", () => {
     expect(res.status).toBe(404);
     expect(channelsLib.remove).not.toHaveBeenCalled();
   });
+});
+
+// Undo the blank DISCORD_BOT_TOKEN stub even when an assertion fails.
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
