@@ -21,6 +21,8 @@ import { toNum } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { resolveCreatorDisplayName } from "@/lib/campaigns/creator-display-name";
 import { getPlatformVideoUrl } from "@/lib/platform-display";
+import { dedupePlatformPosts } from "@/lib/platform-post-identity";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 
 type View = "creators" | "videos";
 
@@ -234,6 +236,10 @@ export async function GET(
         },
         select: {
           viewCount: true,
+          // Cross-provider identity: the same media synced under two
+          // providers is one video (lib/platform-post-identity.ts).
+          platform: true,
+          platformPostId: true,
           connectedAccount: { select: { userId: true } },
         },
       }),
@@ -255,7 +261,7 @@ export async function GET(
     // videos count; totalViews is the raw viewCount sum (cross-platform
     // reach), never PostTarget.viewCount.
     const postStats = new Map<string, { videoCount: number; totalViews: number }>();
-    for (const post of posts) {
+    for (const post of dedupePlatformPosts(posts)) {
       const creatorId = post.connectedAccount.userId;
       const existing = postStats.get(creatorId) ?? { videoCount: 0, totalViews: 0 };
       postStats.set(creatorId, {
@@ -358,7 +364,7 @@ export async function GET(
     take: 100,
   });
 
-  const rawVideos = videoPosts
+  const rawVideos = dedupePlatformPosts(videoPosts)
     .map((p) => {
       const platform = p.platform;
       const username = p.connectedAccount.username;
@@ -369,7 +375,9 @@ export async function GET(
         creatorName: p.connectedAccount.user.name,
         creatorImageRaw: p.connectedAccount.user.image,
         caption: p.caption ?? null,
-        thumbnailRaw: p.mediaUrl ?? null,
+        // PlatformPost.mediaUrl is often an expiring IG/TikTok CDN URL —
+        // route it through the self-heal proxy, as every PlatformPost grid does.
+        thumbnail: selfHealingThumbUrl(p.id, "PLATFORM_POST", p.mediaUrl),
         platform,
         username,
         platformPostId,
@@ -386,10 +394,9 @@ export async function GET(
     .sort((a, b) => b.views - a.views)
     .slice(0, 25);
 
-  const [resolvedVideoImages, resolvedThumbnails] = await Promise.all([
-    Promise.all(rawVideos.map((v) => resolveDisplayImage(v.creatorImageRaw))),
-    Promise.all(rawVideos.map((v) => resolveDisplayImage(v.thumbnailRaw))),
-  ]);
+  const resolvedVideoImages = await Promise.all(
+    rawVideos.map((v) => resolveDisplayImage(v.creatorImageRaw)),
+  );
 
   const videos: VideoEntry[] = rawVideos.map((v, index) => ({
     rank: index + 1,
@@ -398,7 +405,7 @@ export async function GET(
     creatorName: v.creatorName,
     creatorImage: resolvedVideoImages[index],
     caption: v.caption,
-    thumbnail: resolvedThumbnails[index],
+    thumbnail: v.thumbnail,
     platform: v.platform,
     username: v.username,
     platformPostId: v.platformPostId,

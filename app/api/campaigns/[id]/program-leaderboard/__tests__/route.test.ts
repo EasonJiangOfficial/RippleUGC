@@ -551,6 +551,35 @@ describe("program-leaderboard · creators view", () => {
     expect(mockPrisma.postTarget.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });
+
+  it("counts a cross-provider duplicate PlatformPost once (views and videoCount)", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        joinedAt: new Date("2026-01-01T00:00:00Z"),
+        creator: {
+          id: "creator-a",
+          name: "Alice",
+          email: "alice@test.com",
+          image: null,
+          connectedAccounts: [],
+        },
+      },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      { viewCount: 5000, platform: "INSTAGRAM", platformPostId: "IG_DUP", connectedAccount: { userId: "creator-a" } },
+      { viewCount: 5000, platform: "INSTAGRAM", platformPostId: "IG_DUP", connectedAccount: { userId: "creator-a" } },
+      { viewCount: 100, platform: "TIKTOK", platformPostId: "TT_1", connectedAccount: { userId: "creator-a" } },
+    ]);
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+
+    expect(body[0].totalViews).toBe(5100);
+    expect(body[0].videoCount).toBe(2);
+  });
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -740,6 +769,61 @@ describe("program-leaderboard · videos view", () => {
     expect(body[0].views).toBe(16_000_000);
     expect(mockPrisma.platformPost.findMany).toHaveBeenCalled();
     expect(mockPrisma.postTarget.findMany).not.toHaveBeenCalled();
+  });
+
+  it("collapses the same media synced under two providers into ONE row (highest reading wins)", async () => {
+    const row = (id: string, viewCount: number) => ({
+      id,
+      platformPostId: "TT_DUP",
+      postedAt: new Date("2026-04-10T10:00:00Z"),
+      viewCount,
+      caption: null,
+      mediaUrl: null,
+      permalinkUrl: null,
+      platform: "TIKTOK",
+      connectedAccount: {
+        username: "alice_tt",
+        userId: "creator-a",
+        user: { name: "Alice", image: null },
+      },
+    });
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      row("pp-pfm", 7000),
+      row("pp-outstand", 0),
+    ]);
+
+    const res = await GET(makeRequest("videos"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+
+    expect(body).toHaveLength(1);
+    expect(body[0]).toMatchObject({ postId: "pp-pfm", views: 7000 });
+  });
+
+  it("routes an expiring PlatformPost mediaUrl through the self-heal thumbnail proxy", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        id: "pp-thumb",
+        platformPostId: "IG_T",
+        postedAt: null,
+        viewCount: 10,
+        caption: null,
+        mediaUrl: "https://scontent.cdninstagram.com/v/t51/expiring.jpg?oe=1",
+        permalinkUrl: null,
+        platform: "INSTAGRAM",
+        connectedAccount: {
+          username: "u",
+          userId: "c1",
+          user: { name: "A", image: null },
+        },
+      },
+    ]);
+    const res = await GET(makeRequest("videos"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+    expect(body[0].thumbnail).toBe("/api/thumbnail?id=pp-thumb&type=PLATFORM_POST");
   });
 });
 
