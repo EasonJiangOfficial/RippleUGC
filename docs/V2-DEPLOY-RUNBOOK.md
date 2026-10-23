@@ -144,9 +144,9 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 199 migration
-   directories and 2 pending** against the 2026-10-19 22:40:26 UTC read-only refresh, plus the Boosted retirement data
-   migration added 2026-10-22 (the figures §1 states, and the
+   both move. **The current local candidate carries 200 migration
+   directories and 3 pending** against the 2026-10-19 22:40:26 UTC read-only refresh, plus the Boosted retirement data
+   migration and the daily target reminder columns added 2026-10-22 (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -155,8 +155,9 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** (2 as of 2026-10-22: `20261019120000_campaign_boost_unpaid_at`, then
-   `20261022100000_boosted_retirement_data`, which writes the column the first one adds. Run §1's Boosted retirement
+2. **The current pending migrations in §1** (3 as of 2026-10-22: `20261019120000_campaign_boost_unpaid_at`, then
+   `20261022100000_boosted_retirement_data`, which writes the column the first one adds, then
+   `20261022180000_user_daily_target_reminders`, two additive `User` columns. Run §1's Boosted retirement
    pre-flight counts before the deploy).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
@@ -448,16 +449,24 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-10-19 22:40:26 UTC read-only refresh, plus one migration added 2026-10-22
 
-`prisma/migrations/` has **199** migration directories in this branch. A fresh
+`prisma/migrations/` has **200** migration directories in this branch. A fresh
 read-only production query on 2026-10-19 verified all 197 older local names applied and zero
-unresolved migrations. `20261022100000_boosted_retirement_data` was added after that read, and no
+unresolved migrations. `20261022100000_boosted_retirement_data` and
+`20261022180000_user_daily_target_reminders` were added after that read, and no
 `_prisma_migrations` read was made from this branch, so repeat §6 before the deploy.
-**2 are pending** in the local candidate:
+**3 are pending** in the local candidate:
 
 ```text
 20261019120000_campaign_boost_unpaid_at
 20261022100000_boosted_retirement_data
+20261022180000_user_daily_target_reminders
 ```
+
+`20261022180000_user_daily_target_reminders` is additive only: `User.emailOnDailyTarget BOOLEAN NOT NULL DEFAULT
+true` (the daily video target reminder opt-out) and a nullable `User.timezone TEXT` (the creator's IANA zone), both
+`ADD COLUMN IF NOT EXISTS`, no backfill, no index. It cannot fail on apply and needs no pre-flight query. Until it is
+applied, the worker's hourly `daily-target-reminders` sweep reads columns that do not exist, so deploy the migration
+before (or with) the worker.
 
 `20261022100000_boosted_retirement_data` is data only (owner 2026-10-21: "revert all boosted camapigns to normal";
 answers: boosted deals = "Convert + in-app prompt", credits = "Editing only, no refund"). No DDL, no enum change, no

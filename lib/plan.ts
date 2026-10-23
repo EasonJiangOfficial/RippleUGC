@@ -317,6 +317,41 @@ const WIND_DOWN_PLAN_SELECT = {
   isCoachingAccount: true,
 } as const;
 
+/** The columns `postingWallReason` reads. */
+export const POSTING_WALL_SELECT = WIND_DOWN_PLAN_SELECT;
+export type PostingWallUser = Prisma.UserGetPayload<{ select: typeof WIND_DOWN_PLAN_SELECT }>;
+
+/**
+ * The plan walls `canCreatePost` refuses on BEFORE its daily-cap count: a
+ * lapsed trial, a FREE plan that owes a decision (unless Ripple still funds
+ * the trial) and an expired plan. ADMIN is exempt from all three. Pure, so a
+ * batch reader (the daily target reminders) asks the same question with no
+ * per-user query — and without the daily cap, which says "not today", not
+ * "cannot post". null = the account may post.
+ */
+export function postingWallReason(user: PostingWallUser): string | null {
+  if (user.adminRole === "ADMIN") return null;
+  if (needsTrialDecision(user)) return trialEndedReason();
+  if (
+    !isTrialFunded(user) &&
+    needsFreePlanUpgrade({ plan: user.plan, isCoachingAccount: user.isCoachingAccount })
+  ) {
+    return planDecisionRequiredReason();
+  }
+  if (
+    needsExpiredPlanDecision({
+      creatorTrialAcceptedAt: user.creatorTrialAcceptedAt,
+      creatorTrialCompletedAt: user.creatorTrialCompletedAt,
+      planExpiresAt: user.planExpiresAt,
+      plan: user.plan,
+      isCoachingAccount: user.isCoachingAccount,
+    })
+  ) {
+    return planDecisionRequiredReason();
+  }
+  return null;
+}
+
 /**
  * ⛳ IS THIS ROW A CREATOR CATALYST MEMBER STILL INSIDE THE WIND-DOWN WINDOW?
  *
@@ -386,12 +421,10 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   // no longer end anything, posting on the API rail costs Ripple nothing, and
   // a query whose answer cannot change the verdict is pure latency.
   // ══════════════════════════════════════════════════════════════════════════
-  if (user.adminRole !== "ADMIN" && needsTrialDecision(user)) {
-    return {
-      allowed: false,
-      reason: trialEndedReason(),
-    };
-  }
+  // All three walls live in `postingWallReason` (pure, also read in batch by
+  // the daily target reminders); the two blocks below document the other two.
+  const wall = postingWallReason(user);
+  if (wall) return { allowed: false, reason: wall };
 
   // ══════════════════════════════════════════════════════════════════════════
   // THE OTHER TWO WALLS — ONE PREDICATE SET DECIDES ENTITLEMENT, NOT TWO.
@@ -421,29 +454,6 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   // question and OR-ing them is what keeps all three contracts intact — the
   // same reasoning written out at the `needsDecision` composition below.
   // ══════════════════════════════════════════════════════════════════════════
-  if (
-    user.adminRole !== "ADMIN" &&
-    !isTrialFunded(user) &&
-    needsFreePlanUpgrade({
-      plan: user.plan,
-      isCoachingAccount: user.isCoachingAccount,
-    })
-  ) {
-    return { allowed: false, reason: planDecisionRequiredReason() };
-  }
-  if (
-    user.adminRole !== "ADMIN" &&
-    needsExpiredPlanDecision({
-      creatorTrialAcceptedAt: user.creatorTrialAcceptedAt,
-      creatorTrialCompletedAt: user.creatorTrialCompletedAt,
-      planExpiresAt: user.planExpiresAt,
-      plan: user.plan,
-      isCoachingAccount: user.isCoachingAccount,
-    })
-  ) {
-    return { allowed: false, reason: planDecisionRequiredReason() };
-  }
-
   const limit = postsCapFor(plan, user.adminRole);
   if (limit === Infinity) return { allowed: true };
 

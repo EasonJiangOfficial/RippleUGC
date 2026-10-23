@@ -1,0 +1,246 @@
+/**
+ * Daily video target — the ONE server answer to "how many videos has this
+ * creator done today on this UGC deal?" (owner 2026-10-22: counts as hit =
+ * "Posted or scheduled for today").
+ *
+ * done = videos LIVE on the deal's live connected accounts that local day
+ *        (the earnings calendar's notion: synced PlatformPost VIDEO/REELS/REEL,
+ *        one per UnifiedVideo group, cross-rail copies dropped, dated and owned
+ *        by the group's most-viewed row)
+ *      + Ripple posts WITH a video landing that local day that are not synced
+ *        yet (SCHEDULED / PUBLISHING by scheduledAt; PUBLISHED /
+ *        PARTIALLY_PUBLISHED with no PlatformPost yet, by publish time).
+ * A Ripple post that published and synced counts once (its PlatformPost
+ * group); a video cross-posted to several platforms counts once. Empty planner
+ * rows, drafts, posts with no target, PENDING_APPROVAL, FAILED, CANCELLED and
+ * REJECTED never count. Per deal: over-delivery on one never offsets another.
+ *
+ * Readers: lib/targets/daily-target-reminders.ts (the 08/14/19 local sends and
+ * the outbox's send-time recheck) and lib/community/discord-digest.ts ("X of Y
+ * left today").
+ */
+import type { PostStatus } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { clipKey, dropCrossRailCopies } from "@/lib/finances/cross-rail-dedupe";
+
+export { zonedClock, zonedDayWindow } from "@/lib/drive/schedule-time";
+
+/** Where nothing else names the creator's zone (most of the cohort is US East). */
+export const DEFAULT_TIME_ZONE = "America/New_York";
+
+/** Video media types, the same set the calendar and the pay cycle count. */
+export const VIDEO_MEDIA_TYPES = ["VIDEO", "REELS", "REEL"];
+
+const RIPPLE_STATUSES: PostStatus[] = ["SCHEDULED", "PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED"];
+const PUBLISHED_STATUSES: ReadonlySet<PostStatus> = new Set(["PUBLISHED", "PARTIALLY_PUBLISHED"]);
+
+/** True for a zone name this runtime can format in (IANA names and aliases). */
+export function isValidTimeZone(tz: unknown): tz is string {
+  if (typeof tz !== "string" || tz.length === 0 || tz.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** User.timezone, else the most recent Drive folder's zone, else America/New_York. */
+export function resolveTimeZone(userTz: string | null | undefined, folderTz?: string | null): string {
+  if (isValidTimeZone(userTz)) return userTz;
+  if (isValidTimeZone(folderTz)) return folderTz;
+  return DEFAULT_TIME_ZONE;
+}
+
+/** One deal and the [start, end) of the local day being counted. */
+export interface DealWindow {
+  id: string;
+  start: Date;
+  end: Date;
+}
+
+const SYNCED_SELECT = {
+  id: true,
+  platform: true,
+  platformPostId: true,
+  permalinkUrl: true,
+  connectedAccountId: true,
+  viewCount: true,
+  postedAt: true,
+  excludeFromEarnings: true,
+  markedIrrelevantAt: true,
+  manualEarningsOverride: true,
+  paymentPerVideoSnapshot: true,
+  unifiedVideoLink: { select: { unifiedVideoId: true } },
+  connectedAccount: { select: { campaignId: true } },
+} as const;
+
+export interface SyncedVideoRow {
+  id: string;
+  platform: string;
+  platformPostId: string;
+  permalinkUrl: string | null;
+  connectedAccountId: string;
+  viewCount: number;
+  postedAt: Date;
+  excludeFromEarnings: boolean;
+  markedIrrelevantAt: Date | null;
+  manualEarningsOverride: unknown;
+  paymentPerVideoSnapshot: unknown;
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+  connectedAccount: { campaignId: string | null };
+}
+
+export interface RipplePostRow {
+  campaignId: string | null;
+  status: PostStatus;
+  scheduledAt: Date;
+  targets: {
+    connectedAccountId: string;
+    platformPostId: string | null;
+    publishedAt: Date | null;
+    platformPost: { id: string } | null;
+    facebookCrosspostPlatformPost: { id: string } | null;
+  }[];
+}
+
+/** Pure: done per deal from the two reads (exported for tests). */
+export function tallyDone(
+  deals: readonly DealWindow[],
+  synced: readonly SyncedVideoRow[],
+  ripple: readonly RipplePostRow[],
+): Map<string, number> {
+  const windows = new Map(deals.map((d) => [d.id, d]));
+  const out = new Map(deals.map((d) => [d.id, 0]));
+  const inDay = (dealId: string | null | undefined, at: Date | null | undefined): dealId is string => {
+    const w = dealId ? windows.get(dealId) : undefined;
+    return !!w && !!at && at >= w.start && at < w.end;
+  };
+
+  // Synced videos, grouped the calendar's way. Every row id (a dropped rail
+  // copy included) and every (account, platform id) pair points at its group.
+  const kept = dropCrossRailCopies([...synced]);
+  const groups = new Map<string, SyncedVideoRow[]>();
+  const groupOfRow = new Map<string, string>();
+  const groupOfClip = new Map<string, string>();
+  for (const row of kept) {
+    const g = row.unifiedVideoLink?.unifiedVideoId ?? `row:${row.id}`;
+    groups.set(g, [...(groups.get(g) ?? []), row]);
+    groupOfRow.set(row.id, g);
+    const clip = clipKey(row.platform, row.permalinkUrl);
+    if (clip) groupOfClip.set(clip, g);
+  }
+  for (const row of synced) {
+    if (groupOfRow.has(row.id)) continue;
+    const clip = clipKey(row.platform, row.permalinkUrl);
+    const g = clip ? groupOfClip.get(clip) : undefined;
+    if (g) groupOfRow.set(row.id, g);
+  }
+  const groupOfPlatformId = new Map<string, string>();
+  for (const row of synced) {
+    const g = groupOfRow.get(row.id);
+    if (g) groupOfPlatformId.set(`${row.connectedAccountId}|${row.platformPostId}`, g);
+  }
+
+  // One Ripple post whose targets synced into two unlinked groups is ONE video.
+  const parent = new Map<string, string>();
+  const root = (g: string): string => {
+    while (parent.has(g)) g = parent.get(g)!;
+    return g;
+  };
+
+  for (const post of ripple) {
+    const linked = new Set<string>();
+    let synced = false;
+    for (const t of post.targets) {
+      for (const pp of [t.platformPost, t.facebookCrosspostPlatformPost]) {
+        if (!pp) continue;
+        synced = true;
+        const g = groupOfRow.get(pp.id);
+        if (g) linked.add(root(g));
+      }
+      const g = t.platformPostId ? groupOfPlatformId.get(`${t.connectedAccountId}|${t.platformPostId}`) : undefined;
+      if (g) {
+        synced = true;
+        linked.add(root(g));
+      }
+    }
+    if (linked.size > 0) {
+      const [first, ...rest] = [...linked];
+      for (const g of rest) if (g !== first) parent.set(g, first);
+      continue;
+    }
+    // Synced but not in today's synced set (another day, a disconnected
+    // account): the PlatformPost is the truth, and it is not today's.
+    if (synced) continue;
+    const publishedAt = post.targets
+      .map((t) => t.publishedAt)
+      .filter((d): d is Date => d instanceof Date)
+      .sort((a, b) => a.getTime() - b.getTime())[0];
+    const at = PUBLISHED_STATUSES.has(post.status) ? (publishedAt ?? post.scheduledAt) : post.scheduledAt;
+    if (inDay(post.campaignId, at)) out.set(post.campaignId, out.get(post.campaignId)! + 1);
+  }
+
+  // Each merged group once, on its most-viewed row's deal and date.
+  const merged = new Map<string, SyncedVideoRow[]>();
+  for (const [g, rows] of groups) {
+    const r = root(g);
+    merged.set(r, [...(merged.get(r) ?? []), ...rows]);
+  }
+  for (const rows of merged.values()) {
+    const best = rows.reduce((a, b) =>
+      b.viewCount > a.viewCount || (b.viewCount === a.viewCount && b.id > a.id) ? b : a,
+    );
+    const deal = best.connectedAccount.campaignId;
+    if (inDay(deal, best.postedAt)) out.set(deal, out.get(deal)! + 1);
+  }
+  return out;
+}
+
+/**
+ * Videos done per deal, each in its own local-day window. Two reads for any
+ * number of deals and creators (the windows may differ per creator's zone).
+ */
+export async function countDoneByDeal(deals: readonly DealWindow[]): Promise<Map<string, number>> {
+  if (deals.length === 0) return new Map();
+  const ids = [...new Set(deals.map((d) => d.id))];
+  const from = new Date(Math.min(...deals.map((d) => d.start.getTime())));
+  const to = new Date(Math.max(...deals.map((d) => d.end.getTime())));
+  const [synced, ripple] = await Promise.all([
+    prisma.platformPost.findMany({
+      where: {
+        mediaType: { in: VIDEO_MEDIA_TYPES },
+        postedAt: { gte: from, lt: to },
+        connectedAccount: { disconnectedAt: null, campaignId: { in: ids } },
+      },
+      select: SYNCED_SELECT,
+    }),
+    prisma.scheduledPost.findMany({
+      where: {
+        campaignId: { in: ids },
+        videoId: { not: null },
+        status: { in: RIPPLE_STATUSES },
+        targets: { some: {} },
+        OR: [
+          { scheduledAt: { gte: from, lt: to } },
+          { targets: { some: { publishedAt: { gte: from, lt: to } } } },
+        ],
+      },
+      select: {
+        campaignId: true,
+        status: true,
+        scheduledAt: true,
+        targets: {
+          select: {
+            connectedAccountId: true,
+            platformPostId: true,
+            publishedAt: true,
+            platformPost: { select: { id: true } },
+            facebookCrosspostPlatformPost: { select: { id: true } },
+          },
+        },
+      },
+    }),
+  ]);
+  return tallyDone(deals, synced, ripple);
+}

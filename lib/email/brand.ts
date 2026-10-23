@@ -64,17 +64,26 @@ export function emailSettingsEmailsUrl(): string {
  * opens Email notifications in Settings so the recipient can turn the mail off.
  * Shared so a template cannot forget it.
  */
-export function emailUnsubscribeBlock(): string {
-  const url = emailSettingsEmailsUrl();
-  return `<p style="margin:28px 0 0;text-align:center;"><a href="${url}" style="display:inline-block;padding:11px 22px;border:1px solid ${EMAIL_BRAND.border};background:${EMAIL_BRAND.surface};color:${EMAIL_BRAND.ink};text-decoration:none;border-radius:10px;font-weight:600;font-size:13px;">Unsubscribe</a></p><p style="color:${EMAIL_BRAND.faint};font-size:12px;margin:10px 0 0;text-align:center;line-height:1.5;">Opens Email notifications in Settings, where you can turn these emails off.</p>`;
+export function emailUnsubscribeBlock(oneClickUrl?: string): string {
+  // A one-click link (lib/email/unsubscribe.ts) turns this email type off
+  // directly; it is already absolute and URL-safe. Without one, Settings.
+  const url = oneClickUrl ?? emailSettingsEmailsUrl();
+  const note = oneClickUrl
+    ? "Turns these emails off. You can turn them back on in Settings."
+    : "Opens Email notifications in Settings, where you can turn these emails off.";
+  return `<p style="margin:28px 0 0;text-align:center;"><a href="${url}" style="display:inline-block;padding:11px 22px;border:1px solid ${EMAIL_BRAND.border};background:${EMAIL_BRAND.surface};color:${EMAIL_BRAND.ink};text-decoration:none;border-radius:10px;font-weight:600;font-size:13px;">Unsubscribe</a></p><p style="color:${EMAIL_BRAND.faint};font-size:12px;margin:10px 0 0;text-align:center;line-height:1.5;">${note}</p>`;
 }
 
 /** Outer branded card wrapper. `inner` is raw HTML (already escaped by caller). */
-export function emailShell(inner: string, maxWidth = 520): string {
+export function emailShell(
+  inner: string,
+  maxWidth = 520,
+  opts: { unsubscribeUrl?: string } = {},
+): string {
   // Use the existing PNG rather than WebP for older email clients. Explicit
   // dimensions reserve space; alt text keeps the brand readable with images off.
   const logo = '<img src="https://www.rippleugc.com/Full-black-transparent.png" alt="Ripple" width="159" height="40" style="display:block;width:159px;height:40px;max-width:100%;border:0;color:#111111;font-size:24px;font-weight:700;">';
-  return `${FONT_LINK}<div style="font-family:${FONT_SANS};max-width:${maxWidth}px;margin:0 auto;padding:40px 32px;background:${EMAIL_BRAND.card};color:${EMAIL_BRAND.ink};border-radius:16px;border:1px solid ${EMAIL_BRAND.border};"><div style="margin:0 0 24px;">${logo}</div>${inner}${emailUnsubscribeBlock()}</div>`;
+  return `${FONT_LINK}<div style="font-family:${FONT_SANS};max-width:${maxWidth}px;margin:0 auto;padding:40px 32px;background:${EMAIL_BRAND.card};color:${EMAIL_BRAND.ink};border-radius:16px;border:1px solid ${EMAIL_BRAND.border};"><div style="margin:0 0 24px;">${logo}</div>${inner}${emailUnsubscribeBlock(opts.unsubscribeUrl)}</div>`;
 }
 
 /** Small uppercase brand eyebrow above the heading. */

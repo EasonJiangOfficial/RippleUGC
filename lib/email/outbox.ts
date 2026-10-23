@@ -507,6 +507,27 @@ async function processOutboxRow(
     row = { ...row, subject: rendered.subject, htmlBody: rendered.html };
   }
 
+  // Daily video target (lib/targets/daily-target-reminders.ts): re-count at
+  // SEND time, so a creator who posted after the row was queued is not nagged
+  // ("target-met"), and one who turned the switch off, left scope or crossed
+  // local midnight is not either ("daily-target-ineligible"). A row that does
+  // go out is rendered fresh: today's counts and money, a new unsubscribe
+  // token, and the List-Unsubscribe headers only these emails carry.
+  let headers: Record<string, string> | undefined;
+  if (row.messageKey.startsWith("daily-target:")) {
+    // Dynamic import, like the warm-up render above: no module cycle at load.
+    const { renderDailyTargetForSend } = await import("@/lib/targets/daily-target-reminders");
+    const fresh = await renderDailyTargetForSend(row.messageKey, row.to);
+    if ("skip" in fresh) {
+      await prisma.emailOutbox.update({ where: { id: row.id }, data: {
+        status: "FAILED", failedAt: new Date(), lastError: fresh.skip,
+      } });
+      return "failed";
+    }
+    row = { ...row, subject: fresh.subject, htmlBody: fresh.html };
+    headers = fresh.headers;
+  }
+
   // 1. Suppression check — normalise BOTH sides of the lookup (FIX_TASKS
   // HIGH: "Email suppression silently bypassed for mixed-case stored emails").
   // The query side is lowercased (`normalisedTo`); the stored side is matched
@@ -553,6 +574,7 @@ async function processOutboxRow(
       subject: row.subject,
       html: row.htmlBody,
       messageKey: row.messageKey,
+      ...(headers ? { headers } : {}),
     });
 
     attempts.push({

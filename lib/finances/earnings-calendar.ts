@@ -419,6 +419,106 @@ export function isDealActiveOnDay(
   return true;
 }
 
+/** One day's priced videos: summed pay and how many videos. */
+export interface PayCell {
+  sum: number;
+  n: number;
+}
+
+/**
+ * The Money Lost rate ladder: what ONE missed video on `target` costs on
+ * `day`. Shared by computeMissedEarnings (the browser, local days) and the
+ * daily target reminders (the worker, the creator's own zone), so the two
+ * figures cannot drift. Day keys are plain "yyyy-mm-dd" in whatever zone the
+ * caller bucketed the cells in. Display only.
+ */
+export function lossRateLadder(args: {
+  /** deal -> day -> pay sums of that day's priced videos. */
+  byDeal: ReadonlyMap<string, ReadonlyMap<string, PayCell>>;
+  /** day -> pay sums across the creator's deals. */
+  overall: ReadonlyMap<string, PayCell>;
+  priorRates?: Readonly<Record<string, PayCell>> | null;
+  platformAvgPerVideo?: number | null;
+}): (target: CalendarDealTarget, day: string) => number {
+  const windowAvg = (
+    m: ReadonlyMap<string, PayCell> | undefined,
+    day: string,
+  ): number | null => {
+    if (!m) return null;
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < LOSS_RATE_WINDOW_DAYS; i++) {
+      const cell = m.get(shiftDayKey(day, -i));
+      if (cell) {
+        sum += cell.sum;
+        n += cell.n;
+      }
+    }
+    return n > 0 ? sum / n : null;
+  };
+
+  const prior = args.priorRates ?? {};
+  const priorOverall = { sum: 0, n: 0 };
+  for (const cell of Object.values(prior)) {
+    if (!Number.isFinite(cell?.sum) || !(cell?.n > 0)) continue;
+    priorOverall.sum += cell.sum;
+    priorOverall.n += cell.n;
+  }
+
+  /** The prior sums plus every row strictly BEFORE `day` (D1: "any date before X"). */
+  const allTimeAvg = (
+    m: ReadonlyMap<string, PayCell> | undefined,
+    day: string,
+    seed: { sum: number; n: number } | undefined,
+  ): number | null => {
+    let sum = seed && Number.isFinite(seed.sum) && seed.n > 0 ? seed.sum : 0;
+    let n = seed && Number.isFinite(seed.sum) && seed.n > 0 ? seed.n : 0;
+    for (const [k, cell] of m ?? []) {
+      if (k >= day) continue;
+      sum += cell.sum;
+      n += cell.n;
+    }
+    return n > 0 ? sum / n : null;
+  };
+
+  /** What the deal's own terms pay per video: base pay, else retainer per target video. */
+  const termsRate = (target: CalendarDealTarget, day: string): number | null => {
+    const ppv = safeAmount(target.paymentPerVideo);
+    if (ppv > 0) return ppv;
+    const retainer = safeAmount(target.retainerAmount);
+    if (!target.retainerEnabled || retainer <= 0 || !(target.dailyVideos > 0)) {
+      return null;
+    }
+    const daysInMonth = localMonthRange(day.slice(0, 7)).end.getDate();
+    return retainer / (target.dailyVideos * daysInMonth);
+  };
+
+  /**
+   * Owner, 2026-10-19: "it should be money missed not posts missed". First
+   * source above $0 wins: the deal's 30-day average, the deal's all-time
+   * average, the deal's own pay terms, the creator's 30-day then all-time
+   * average across deals, then Ripple's 30-day average per video, then the
+   * MIN_LOSS_RATE_PER_VIDEO floor.
+   */
+  const rateFor = (target: CalendarDealTarget, day: string): number => {
+    const deal = args.byDeal.get(target.campaignId);
+    const sources: (() => number | null | undefined)[] = [
+      () => windowAvg(deal, day),
+      () => allTimeAvg(deal, day, prior[target.campaignId]),
+      () => termsRate(target, day),
+      () => windowAvg(args.overall, day),
+      () => allTimeAvg(args.overall, day, priorOverall),
+      () => args.platformAvgPerVideo,
+    ];
+    for (const source of sources) {
+      const rate = source();
+      if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) return rate;
+    }
+    return MIN_LOSS_RATE_PER_VIDEO;
+  };
+  return rateFor;
+}
+
 export function computeMissedEarnings(args: {
   month: string;
   targets: readonly CalendarDealTarget[];
@@ -466,82 +566,12 @@ export function computeMissedEarnings(args: {
     posted.set(k, (posted.get(k) ?? 0) + 1);
   }
 
-  const windowAvg = (
-    m: Map<string, { sum: number; n: number }> | undefined,
-    day: string,
-  ): number | null => {
-    if (!m) return null;
-    let sum = 0;
-    let n = 0;
-    for (let i = 0; i < LOSS_RATE_WINDOW_DAYS; i++) {
-      const cell = m.get(shiftDayKey(day, -i));
-      if (cell) {
-        sum += cell.sum;
-        n += cell.n;
-      }
-    }
-    return n > 0 ? sum / n : null;
-  };
-
-  const prior = args.priorRates ?? {};
-  const priorOverall = { sum: 0, n: 0 };
-  for (const cell of Object.values(prior)) {
-    if (!Number.isFinite(cell?.sum) || !(cell?.n > 0)) continue;
-    priorOverall.sum += cell.sum;
-    priorOverall.n += cell.n;
-  }
-
-  /** The prior sums plus every row strictly BEFORE `day` (D1: "any date before X"). */
-  const allTimeAvg = (
-    m: Map<string, { sum: number; n: number }> | undefined,
-    day: string,
-    seed: { sum: number; n: number } | undefined,
-  ): number | null => {
-    let sum = seed && Number.isFinite(seed.sum) && seed.n > 0 ? seed.sum : 0;
-    let n = seed && Number.isFinite(seed.sum) && seed.n > 0 ? seed.n : 0;
-    for (const [k, cell] of m ?? []) {
-      if (k >= day) continue;
-      sum += cell.sum;
-      n += cell.n;
-    }
-    return n > 0 ? sum / n : null;
-  };
-
-  /** What the deal's own terms pay per video: base pay, else retainer per target video. */
-  const termsRate = (target: CalendarDealTarget, day: string): number | null => {
-    const ppv = safeAmount(target.paymentPerVideo);
-    if (ppv > 0) return ppv;
-    const retainer = safeAmount(target.retainerAmount);
-    if (!target.retainerEnabled || retainer <= 0 || !(target.dailyVideos > 0)) {
-      return null;
-    }
-    const daysInMonth = localMonthRange(day.slice(0, 7)).end.getDate();
-    return retainer / (target.dailyVideos * daysInMonth);
-  };
-
-  /**
-   * Owner, 2026-10-19: "it should be money missed not posts missed". First
-   * source above $0 wins: the deal's 30-day average, the deal's all-time
-   * average, the deal's own pay terms, the creator's 30-day then all-time
-   * average across deals, then Ripple's 30-day average per video, then the
-   * MIN_LOSS_RATE_PER_VIDEO floor.
-   */
-  const rateFor = (target: CalendarDealTarget, day: string): number => {
-    const deal = byDeal.get(target.campaignId);
-    const sources: (() => number | null | undefined)[] = [
-      () => windowAvg(deal, day),
-      () => allTimeAvg(deal, day, prior[target.campaignId]),
-      () => termsRate(target, day),
-      () => windowAvg(overall, day),
-      () => allTimeAvg(overall, day, priorOverall),
-      () => args.platformAvgPerVideo,
-    ];
-    for (const source of sources) {
-      const rate = source();
-      if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) return rate;
-    }
-    return MIN_LOSS_RATE_PER_VIDEO;
-  };
+  const rateFor = lossRateLadder({
+    byDeal,
+    overall,
+    priorRates: args.priorRates,
+    platformAvgPerVideo: args.platformAvgPerVideo,
+  });
 
   const lossOn = (day: string): DayLoss | null => {
     let missed = 0;

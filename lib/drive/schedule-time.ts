@@ -30,6 +30,9 @@ interface CalendarDate {
   day: number;
 }
 
+/** One formatter per zone: building one costs far more than using it, and a sweep formats thousands of instants. */
+const ZONE_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
 /** Render an instant's wall-clock fields in `timeZone` (24-hour). */
 function zoneParts(instant: Date, timeZone: string): {
   year: number;
@@ -39,16 +42,20 @@ function zoneParts(instant: Date, timeZone: string): {
   minute: number;
   second: number;
 } {
-  const dtf = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  let dtf = ZONE_FORMATTERS.get(timeZone);
+  if (!dtf) {
+    dtf = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    ZONE_FORMATTERS.set(timeZone, dtf);
+  }
   const parts = dtf.formatToParts(instant);
   const get = (t: string): number =>
     Number(parts.find((p) => p.type === t)?.value);
@@ -140,6 +147,23 @@ function materialize(
  */
 export function startOfDayInstant(instant: Date, timeZone: string | null): Date {
   return materialize(calendarDate(instant, timeZone), 0, 0, timeZone);
+}
+
+/** Local calendar day ("yyyy-mm-dd") and 24-hour clock hour of `instant` in `timeZone`. */
+export function zonedClock(instant: Date, timeZone: string): { day: string; hour: number } {
+  const p = zoneParts(instant, timeZone);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return { day: `${p.year}-${pad(p.month)}-${pad(p.day)}`, hour: p.hour };
+}
+
+/** The [start, end) instants of local calendar day `day` ("yyyy-mm-dd") in `timeZone`. DST-correct: 23h / 25h days come out as such. */
+export function zonedDayWindow(day: string, timeZone: string): { start: Date; end: Date } {
+  const [year, month, d] = day.split("-").map(Number);
+  const cal = { year, month, day: d };
+  return {
+    start: zonedWallTimeToUtc(cal, 0, 0, timeZone),
+    end: zonedWallTimeToUtc(addDays(cal, 1), 0, 0, timeZone),
+  };
 }
 
 /** Normalize an absolute instant to its epoch-minute — the key the slot

@@ -502,12 +502,16 @@ const RUNBOOK_PATH = fileURLToPath(
 // 198 -> 199 on 2026-10-22: 20261022100000_boosted_retirement_data (data only:
 // Boosted posting ends, owner 2026-10-21). No production read from this branch;
 // listed after boost_unpaid_at, whose column its boostUnpaidAt write needs.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 199;
+// 199 -> 200 on 2026-10-22: 20261022180000_user_daily_target_reminders (two
+// additive User columns, emailOnDailyTarget + timezone, no backfill). No
+// production read from this branch.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 200;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
   "20261019120000_campaign_boost_unpaid_at",
   "20261022100000_boosted_retirement_data",
+  "20261022180000_user_daily_target_reminders",
 ];
 
 function migrationDirs(): string[] {

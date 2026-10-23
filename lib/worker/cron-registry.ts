@@ -55,6 +55,11 @@ export const CRON_REGISTRY = {
     "role": "housekeeping",
     "maxGapMs": 97200000
   },
+  "daily-target-reminders": {
+    "schedule": "0 * * * *",
+    "role": "housekeeping",
+    "maxGapMs": 10800000
+  },
   "discord-member-provision": {
     "schedule": "*/10 * * * *",
     "role": "housekeeping",

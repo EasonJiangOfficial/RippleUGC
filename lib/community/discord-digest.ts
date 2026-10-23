@@ -34,6 +34,7 @@
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { countDoneByDeal } from "@/lib/targets/daily-target";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import { getCreatorTodosForLeader } from "@/lib/community/creator-todos";
 import { isTodosAndWeeklyGoalsEnabledForOrg } from "@/lib/org/todos-weekly-goals-guard";
@@ -252,15 +253,16 @@ async function getVideosDueTodayByBrand(
     totalDue: number;
   }>();
 
+  // Done = the daily target's ONE definition (lib/targets/daily-target.ts):
+  // live videos plus Ripple posts WITH a video landing today. It used to count
+  // every ScheduledPost in the window, and prepareCreatorForDigest had just
+  // filled that window with empty planner rows, so it read "0 left" for every
+  // deal with a linked account however little had been filmed.
+  const done = await countDoneByDeal(
+    campaigns.map((c) => ({ id: c.id, start: window.startUtc, end: window.endUtc })),
+  );
   for (const c of campaigns) {
-    const todayCount = await prisma.scheduledPost.count({
-      where: {
-        userId: creatorId,
-        campaignId: c.id,
-        scheduledAt: { gte: window.startUtc, lt: window.endUtc },
-      },
-    });
-    const dueToday = Math.max(0, c.dailyVideos - todayCount);
+    const dueToday = Math.max(0, c.dailyVideos - (done.get(c.id) ?? 0));
     const brandKey = c.brandId ?? "personal";
     const brandLabel = c.brand
       ? c.brand.brandName || c.brand.name || "Brand"
