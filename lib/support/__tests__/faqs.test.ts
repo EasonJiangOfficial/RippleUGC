@@ -8,7 +8,6 @@
 import { describe, it, expect } from "vitest";
 
 import { buildSupportFaqs } from "@/lib/support/faqs";
-import { priceCredits } from "@/lib/credits/rates";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { TRIAL_DURATION_MS } from "@/lib/stripe";
 
@@ -21,16 +20,14 @@ function answerText(id: string): string {
 }
 
 describe("support FAQs — every number is read, never typed", () => {
-  // SPEC CHANGE 2026-10-21 (owner: "disable the credits system except for
-  // editing"; "boosted posting no longer exists"). The answer used to quote
-  // PREMIUM_POST and BOOSTED_CAMPAIGN prices; it now quotes the edit price only.
-  it("quotes the live rate table for editing, and says posting is free", () => {
-    const text = answerText("what-costs-credits");
-    // One credit is exactly $1.00 (lib/credits/cash-value.ts): derive both halves.
-    const edit = priceCredits("EDIT");
-    expect(text).toContain(`${edit} credits ($${edit.toFixed(2)})`);
-    expect(text).toMatch(/Auto-posting is free on every plan/);
-    expect(text).not.toMatch(/boost|premium/i);
+  it("has no credits section and never mentions a credit", () => {
+    const sections = buildSupportFaqs();
+    expect(sections.map((x) => x.id)).not.toContain("credits");
+    const everything = sections
+      .flatMap((x) => [x.title, ...x.items.flatMap((f) => [f.question, ...f.answer, f.link?.href ?? ""])])
+      .join(" ");
+    expect(everything).not.toMatch(/credit/i);
+    expect(everything).not.toContain("/credits");
   });
 
   it("answers the boosted question with the retirement, not a benefit pitch", () => {
@@ -89,13 +86,7 @@ describe("support FAQs — every number is read, never typed", () => {
     // …and the page must SAY that posting does not use the trial up, because
     // that is the thing a creator reading this page most needs to know.
     expect(text).toMatch(/free on every plan/i);
-    // The five survives ONLY as a description of what the credits buy.
-    expect(text).toMatch(new RegExp(`${TRIAL_FREE_POSTS} videos edited and posted`));
-  });
-
-  it("says credits roll over and do not expire", () => {
-    expect(answerText("credits-expire")).toMatch(/roll over/i);
-    expect(answerText("credits-expire")).toMatch(/never replace it/i);
+    expect(text).toContain(`The trial includes ${TRIAL_FREE_POSTS} edited videos.`);
   });
 
   it("says revisions are unlimited and free", () => {

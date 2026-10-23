@@ -1,6 +1,4 @@
 import { TRIAL_DURATION_MS, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
-import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
-import { priceCredits } from "@/lib/credits/rates";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import { MONTHLY_LIST_PRICE, YEARLY_MONTHLY_PRICE } from "@/lib/pricing-display";
 
@@ -8,12 +6,10 @@ import { MONTHLY_LIST_PRICE, YEARLY_MONTHLY_PRICE } from "@/lib/pricing-display"
 const TRIAL_DAYS = Math.round(TRIAL_DURATION_MS / 86_400_000);
 
 // Plan facts are READ from the tables that bill and enforce them (2026-10-21:
-// boosted posting ended; credits are for editing only).
-const EDIT_CREDITS = priceCredits("EDIT");
+// boosted posting ended; Ripple has no credits).
 const deals = (n: number) => (Number.isFinite(n) ? `${n} UGC deal${n === 1 ? "" : "s"}` : "unlimited UGC deals");
 const tierLine = (tier: "pro" | "max") =>
   `$${MONTHLY_LIST_PRICE[tier]}/mo, or $${YEARLY_MONTHLY_PRICE[tier]}/mo billed yearly — ${deals(PLAN_LIMITS[tier].campaigns)}, ${PLAN_LIMITS[tier].postsPerDay} posts/day, ${PLAN_LIMITS[tier].refreshesPerDay} view refreshes/day`;
-const editsFor = (credits: number) => Math.floor(credits / EDIT_CREDITS);
 
 
 /**
@@ -33,9 +29,9 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Dashboard** (/dashboard) — Overview of your activity: scheduled posts, published today, failed posts, recent posts, quick actions, and XP/level progress.
 
-**Campaigns** (/campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. How many UGC deals you can run depends on your plan (see Plan Tiers). Posting costs no credits on any plan. Boosted posting has ended: every UGC deal posts through your own connected accounts. If a deal used to be boosted, connect your own accounts on its page to keep posting.
+**UGC deals** (/campaigns) — Organize your work by brand/project. Each UGC deal can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. How many UGC deals you can run depends on your plan (see Plan Tiers). Posting is free on every plan. Boosted posting has ended: every UGC deal posts through your own connected accounts. If a deal used to be boosted, connect your own accounts on its page to keep posting.
 
-**Campaign Detail** (/campaigns/[id]) — Manage a single campaign: add videos, schedule posts, set payment rates (per-video and view bonuses), configure hashtags, and add inspiration creators to study.
+**UGC deal detail** (/campaigns/[id]) — Manage a single UGC deal: add videos, schedule posts, set payment rates (per-video and view bonuses), configure hashtags, and add inspiration creators to study.
 
 **Auto Poster** (/posts/create) — Two tabs: **New video**, which walks you step by step through either "Post" (you already have the video) or "Plan" (you need to plan it, optionally starting from a reference video), and **Planner**, the list of everything upcoming with a List/Calendar toggle. Plan, upload, and schedule posts. Videos move through creative phases — Not Started → Filming → Editing → Posted — and you can drag a video between phases as you work. Planner rows show your real videos and drafts for the day (it no longer shows template/placeholder rows once you have real work). Pick connected accounts, set date/time, write captions, add hashtags, attach a reference video, and batch-import from Google Drive.
 
@@ -81,17 +77,17 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 ## Plan Tiers
 
-**Free Trial** — New accounts start with ${TRIAL_DAYS} days of full Max access, no credit card needed. The trial ends after ${TRIAL_DAYS} days and that is the ONLY thing that ends it: posting is free on every plan, so publishing never uses the trial up. The trial's credits cover about ${TRIAL_FREE_POSTS} edits. When the ${TRIAL_DAYS} days are up you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
+**Free Trial** — New accounts start with ${TRIAL_DAYS} days of full Max access, no credit card needed. The trial ends after ${TRIAL_DAYS} days and that is the ONLY thing that ends it: posting is free on every plan, so publishing never uses the trial up. The trial includes ${TRIAL_FREE_POSTS} edited videos. When the ${TRIAL_DAYS} days are up you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
 
-**Free Plan** — Not a plan you can buy: it is what an account falls back to when a trial or subscription lapses. Post scheduling, 3 posts/day, 1 campaign, account connections, and the Portfolio Maker (free on every plan).
+**Free Plan** — Not a plan you can buy: it is what an account falls back to when a trial or subscription lapses. Post scheduling, 3 posts/day, 1 UGC deal, account connections, and the Portfolio Maker (free on every plan).
 
-**Lite Plan** ($${MONTHLY_LIST_PRICE.lite}/mo) — No longer sold; existing Lite subscribers keep it. ${PLAN_LIMITS.lite.postsPerDay} posts/day and the Portfolio Maker. No credits and no Ripple editors, unless an editor is assigned to you.
+**Lite Plan** ($${MONTHLY_LIST_PRICE.lite}/mo) — No longer sold; existing Lite subscribers keep it. ${PLAN_LIMITS.lite.postsPerDay} posts/day and the Portfolio Maker. No Ripple editors, unless an editor is assigned to you.
 
-**Pro Plan** (${tierLine("pro")}) — ${MONTHLY_CREDIT_ALLOTMENT.PRO} credits/month (${editsFor(MONTHLY_CREDIT_ALLOTMENT.PRO)} edits) and Ripple's editors. The Portfolio Maker is included free here too.
+**Pro Plan** (${tierLine("pro")}) — Ripple's editors are included. The Portfolio Maker is included free here too.
 
-**Max Plan** (${tierLine("max")}) — ${MONTHLY_CREDIT_ALLOTMENT.MAX} credits/month (${editsFor(MONTHLY_CREDIT_ALLOTMENT.MAX)} edits), Ripple's editors, and the AI research agent. The Portfolio Maker is free on every plan, so it is not a Max perk.
+**Max Plan** (${tierLine("max")}) — Ripple's editors and the AI research agent. The Portfolio Maker is free on every plan, so it is not a Max perk.
 
-**What credits buy** — Credits are for editing only. An edit by a Ripple editor costs ${EDIT_CREDITS} credits. Ripple's editors are on Pro and Max; on any plan, a creator with an assigned editor can send clips to that editor. Posting costs NO credits on any plan.
+**Editing** — Ripple has no credits. Ripple's editors are on Pro and Max; on any plan, a creator with an assigned editor can send clips to that editor. Posting is free on every plan.
 
 To upgrade: go to Settings → Billing, or visit the Pricing page.
 

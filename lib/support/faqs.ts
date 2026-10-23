@@ -7,32 +7,16 @@
  * support"*. So the FAQs exist to stop a question being asked at all; anything
  * they cannot answer goes to the creator's private Discord channel.
  *
- * ═══ EVERY NUMBER IS READ, NEVER TYPED ═════════════════════════════════════
- * The same discipline `app/credits/page.tsx` states for itself, and for the same reason: a price in a string does not
- * participate in arithmetic, so a stale one cannot fail — it just lies to a
- * customer. `priceCredits` is the SAME versioned table the ledger charges
- * against, `TRIAL_FREE_POSTS` is the SIZE of the trial's credit grant (it
- * ends nothing — see lib/trial-gate.ts), and
- * `CREDIT_METERED_PLANS` is the list the credit system itself checks.
- *
- * ═══ BOOSTED POSTING ENDED 2026-10-21 ════════════════════════════════════
- * Owner: "disable the credits system except for editing ... boosted posting no
- * longer exists". Credits are spent on editing only, posting is free on every
- * plan, and the one boosted answer left says it has ended and what to do.
+ * ═══ NO CREDITS ════════════════════════════════════════════════════════════
+ * Ripple has no credits. Posting is free on every plan, and the one boosted
+ * answer left says boosted posting has ended and what to do. The trial's day
+ * count and edited-video count are read from their constants, never typed.
  * "Phone farm", "partner rail" and "fulfilment" are OUR words, not a
- * customer's, so they still never appear in these answers.
- *
- * ═══ WHAT IS DELIBERATELY NOT HERE ═════════════════════════════════════════
- * - Credit PACK dollar prices. The pack sizes live in `lib/credits/packs.ts`
- *   but their prices live in Stripe, behind env-var price ids, and nothing in
- *   this repo can assert them. The answer links to `/credits`, which reads the
- *   live list, instead of quoting a number this file cannot verify.
+ * customer's, so they never appear in these answers.
  *
  * PURE: constants in, plain data out. No React, no DB, no request context —
  * `lib/support/__tests__/faqs.test.ts` asserts the numbers directly.
  */
-import { priceCredits } from "@/lib/credits/rates";
-import { CREDIT_METERED_PLANS } from "@/lib/credits/plans";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { TRIAL_DURATION_MS } from "@/lib/stripe";
 
@@ -66,55 +50,12 @@ export interface SupportFaqSection {
   readonly items: readonly SupportFaq[];
 }
 
-/** `0.5 -> "$0.50"`. One credit is exactly $1.00 (lib/credits/cash-value.ts). */
-function dollars(credits: number): string {
-  return `$${credits.toFixed(2)}`;
-}
-
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
 export function buildSupportFaqs(): readonly SupportFaqSection[] {
-  const editCredits = priceCredits("EDIT");
-  // "Pro and Max" — read from the list the credit system itself checks, so a
-  // tier that starts (or stops) holding credits moves this sentence with it.
-  const meteredPlans = CREDIT_METERED_PLANS.map(
-    (p) => p.charAt(0) + p.slice(1).toLowerCase(),
-  );
-
   return [
-    {
-      id: "credits",
-      title: "Credits",
-      items: [
-        {
-          id: "what-are-credits",
-          question: "What is a credit?",
-          answer: [
-            "One credit is one US dollar. Credits are a prepaid balance you spend on one thing only: editing.",
-            `Only ${meteredPlans.join(" and ")} hold credits. On Lite there is no credit balance at all: Lite sits outside the credit system, so nothing on Lite can spend one.`,
-          ],
-          link: { href: "/credits", label: "See your balance and buy more" },
-        },
-        {
-          id: "what-costs-credits",
-          question: "What costs credits, and what is free?",
-          answer: [
-            "Auto-posting is free on every plan, however many posts you schedule. Credits buy exactly one thing: editing.",
-            `Editing costs ${plural(editCredits, "credit")} (${dollars(editCredits)}) per video.`,
-            "If you never send a video for editing, you never spend a credit.",
-          ],
-        },
-        {
-          id: "credits-expire",
-          question: "Do my credits expire?",
-          answer: [
-            "No. Credits roll over and nothing expires at the end of a billing cycle. Your monthly credits are added to what you already have; they never replace it.",
-          ],
-        },
-      ],
-    },
     {
       id: "campaigns",
       title: "UGC Deals and posting",
@@ -138,7 +79,7 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           id: "who-can-edit",
           question: "Who can use editing?",
           answer: [
-            `Ripple's editors are on ${meteredPlans.join(" and ")}. On any plan, if an editor is assigned to you, you can send your clips to that editor.`,
+            "Ripple's editors are on Pro and Max. On any plan, if an editor is assigned to you, you can send your clips to that editor.",
           ],
           link: { href: "/editing", label: "Go to Editing" },
         },
@@ -147,7 +88,6 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
           question: "How does editing work?",
           answer: [
             "You send a video and a brief from the Editing page. It goes into the queue, an editor claims it, and they deliver the cut back to you there.",
-            `The ${plural(editCredits, "credit")} come off your balance when you make the request, not when the edit lands. If the charge cannot go through, the request is never created, so you are never billed for a request that does not exist.`,
           ],
           link: { href: "/editing", label: "Request an edit" },
         },
@@ -186,7 +126,7 @@ export function buildSupportFaqs(): readonly SupportFaqSection[] {
             // ⚠️ THE DAY COUNT IS DERIVED FROM `TRIAL_DURATION_MS`, NEVER TYPED.
             `Your trial ends ${plural(TRIAL_TOTAL_DAYS, "day")} after it starts. That is the only thing that ends it.`,
             `Posting is free on every plan, so publishing does not use the trial up. However many videos you send out, the trial runs its ${plural(TRIAL_TOTAL_DAYS, "day")}.`,
-            `The trial's credits cover about ${TRIAL_FREE_POSTS} videos edited and posted, at ${plural(editCredits, "credit")} an edit. When the ${plural(TRIAL_TOTAL_DAYS, "day")} are up you pick a plan before you carry on. Nothing is charged automatically.`,
+            `The trial includes ${TRIAL_FREE_POSTS} edited videos. When the ${plural(TRIAL_TOTAL_DAYS, "day")} are up you pick a plan before you carry on. Nothing is charged automatically.`,
           ],
           link: { href: "/pricing", label: "See the plans" },
         },

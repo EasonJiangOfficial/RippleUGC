@@ -28,6 +28,13 @@ describe("HELP_SYSTEM_PROMPT", () => {
     expect(HELP_SYSTEM_PROMPT).toContain("7 days of full Max access");
   });
 
+  it("says Ripple has no credits and uses UGC deals, not campaigns, in plan copy", () => {
+    expect(HELP_SYSTEM_PROMPT).toContain("Ripple has no credits.");
+    expect(HELP_SYSTEM_PROMPT).not.toMatch(/credits\/month|credits buy|costs \d+ credits/i);
+    expect(HELP_SYSTEM_PROMPT).toContain("**UGC deals** (/campaigns)");
+    expect(HELP_SYSTEM_PROMPT).toContain("The trial includes 5 edited videos.");
+  });
+
   it("names the current marquee features", () => {
     for (const feature of [
       "Auto Poster",
