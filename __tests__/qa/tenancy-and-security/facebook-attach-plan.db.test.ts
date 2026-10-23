@@ -190,4 +190,21 @@ describe("Facebook connect → the deal's Page, on real Postgres", () => {
     expect(await dealOf("second")).toBeNull();
     expect(await pagesOnDeal()).toBe(1);
   });
+
+  it("a later look after the approval's one Page took the deal does not ask over older unassigned Pages", async () => {
+    // The callback attached the only new Page; the deal page keeps looking for
+    // late Pages. Two Pages left unassigned by an earlier connect are not this
+    // approval's, so they must not turn it into a pick.
+    await prisma.connectedAccount.createMany({
+      data: [page("first", DEAL, new Date()), page("old1", null, OLD), page("old2", null, OLD)],
+    });
+    pfm.list = listed("first", "old1", "old2");
+
+    const result = await connect();
+
+    expect(result.facebookPagePick).toBe(false);
+    expect(await dealOf("first")).toBe(DEAL);
+    expect(await dealOf("old1")).toBeNull();
+    expect(await dealOf("old2")).toBeNull();
+  });
 });

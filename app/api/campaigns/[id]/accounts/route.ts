@@ -5,8 +5,9 @@
  *
  * `replace: true` is the SWITCH (the deal page's Facebook Page picker, owner
  * 2026-10-22: "there should be a selector of which one for each ugc deal"):
- * the account takes this platform's slot and the account holding it is
- * unbound — still connected, just unassigned. Without it, a taken slot is 409.
+ * the Page takes the deal's Facebook slot and the Page holding it is unbound —
+ * still connected, just unassigned. Facebook only (400 otherwise). Without it,
+ * a taken slot is 409.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -48,10 +49,23 @@ type SwitchOutcome =
   | { kind: "refused"; body: Record<string, unknown> };
 
 /**
- * The switch, in ONE serializable transaction: decide through THE attach
- * safety line (`decideCampaignAttach` — a Page live on another deal is never
- * moved), refuse while the current holder has pending posts here, unbind the
- * holder, bind the pick. Re-asking for the Page already on the deal is a no-op.
+ * The switch, in ONE transaction: decide through THE attach safety line
+ * (`decideCampaignAttach` — a Page live on another deal is never moved),
+ * refuse while the current holder has pending posts here, unbind the holder,
+ * repoint the deal's Drive folder, bind the pick. Re-asking for the Page
+ * already on the deal is a no-op.
+ *
+ * READ COMMITTED + ROW LOCKS, NOT SERIALIZABLE. Serializable only conflicts
+ * with other serializable transactions, and the composer, the scheduler and
+ * the Drive worker insert post targets at Read Committed — so a post scheduled
+ * on the holder mid-switch slipped past the pending count (measured on real
+ * Postgres). Every Page in play is locked FOR UPDATE first, in id order. A
+ * target insert's foreign-key check takes KEY SHARE on its account row, which
+ * FOR UPDATE waits for and blocks: an in-flight insert commits before the count
+ * runs (and each statement here reads fresh), a later one waits for the switch.
+ * The locks also serialize two switches, so the later pick simply wins.
+ * ponytail: a FAILED target re-queued to SCHEDULED by an UPDATE takes no account
+ * lock and is not covered; lock in that path too if it ever races a switch.
  */
 async function switchAccountSlot(
   userId: string,
@@ -61,6 +75,11 @@ async function switchAccountSlot(
   try {
     return await prisma.$transaction(
       async (tx): Promise<SwitchOutcome> => {
+        await tx.$queryRaw`
+          SELECT id FROM "ConnectedAccount"
+          WHERE platform = 'FACEBOOK' AND ("userId" = ${userId} OR "campaignId" = ${campaignId})
+          ORDER BY id
+          FOR UPDATE`;
         const acc = await tx.connectedAccount.findFirst({
           where: { id: accountId, userId },
           select: {
@@ -144,6 +163,20 @@ async function switchAccountSlot(
             where: { id: holder.id },
             data: { campaignId: null },
           });
+          // The deal's Drive folder posts to the deal's Page, not the old one:
+          // the worker resolves `postToAccountIds` with no deal filter, so a
+          // stale id kept auto-posting this deal to the unbound Page.
+          await tx.$executeRaw`
+            UPDATE "DriveWatchFolder"
+            SET "postToAccountIds" = CASE
+                  WHEN ${acc.id} = ANY("postToAccountIds")
+                    THEN array_remove("postToAccountIds", ${holder.id})
+                  ELSE array_replace("postToAccountIds", ${holder.id}, ${acc.id})
+                END,
+                "updatedAt" = now()
+            WHERE "campaignId" = ${campaignId}
+              AND "userId" = ${userId}
+              AND ${holder.id} = ANY("postToAccountIds")`;
         }
         await tx.connectedAccount.update({
           where: { id: acc.id },
@@ -151,7 +184,6 @@ async function switchAccountSlot(
         });
         return { kind: "switched", account: view(campaignId), detachedId: holder?.id ?? null };
       },
-      { isolationLevel: "Serializable" },
     );
   } catch (err) {
     if (isRetryableTxConflict(err)) {
@@ -242,6 +274,12 @@ async function postHandler(req: NextRequest, { params }: Params) {
 
   let updated: { id: string; platform: string; username: string; campaignId: string | null };
   let detachedId: string | null = null;
+  if (replace && account.platform !== "FACEBOOK") {
+    return NextResponse.json(
+      { error: "Only a Facebook Page can be switched" },
+      { status: 400 },
+    );
+  }
   if (replace) {
     const outcome = await switchAccountSlot(userId!, campaignId, accountId);
     if (outcome.kind === "refused") {

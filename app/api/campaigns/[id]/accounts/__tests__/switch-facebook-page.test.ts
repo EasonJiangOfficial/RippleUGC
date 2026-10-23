@@ -72,6 +72,10 @@ vi.mock("@/lib/prisma", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       count: async ({ where }: any) => db.pending[where.connectedAccountId] ?? 0,
     },
+    // The row locks and the Drive-folder repoint are SQL; the real database
+    // proves them (facebook-page-switch.db.test.ts).
+    $queryRaw: async () => [],
+    $executeRaw: async () => 0,
   };
   return {
     prisma: {
@@ -206,5 +210,17 @@ describe("Facebook Page switch", () => {
 
     expect(res.status).toBe(200);
     expect(byId("p2").campaignId).toBe("deal-B");
+  });
+
+  it("`replace` is the Facebook Page switch only: another platform's slot is never taken by it", async () => {
+    db.accounts.push(
+      { ...page("ig0", "deal-B"), platform: "INSTAGRAM" },
+      { ...page("ig1", null), platform: "INSTAGRAM" },
+    );
+    const { res } = await switchTo("ig1");
+
+    expect(res.status).toBe(400);
+    expect(byId("ig0").campaignId).toBe("deal-B");
+    expect(byId("ig1").campaignId).toBeNull();
   });
 });

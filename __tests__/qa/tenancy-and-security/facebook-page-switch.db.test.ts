@@ -19,6 +19,8 @@ const U2 = "fbsw-test-user-2";
 const DEAL_A = "fbsw-test-deal-a";
 const DEAL_B = "fbsw-test-deal-b";
 const POST = "fbsw-test-post";
+const FOLDER_A = "fbsw-test-folder-a";
+const FOLDER_B = "fbsw-test-folder-b";
 
 const session = vi.hoisted(() => ({ userId: "fbsw-test-user-1" }));
 vi.mock("@/lib/session", () => ({
@@ -37,6 +39,7 @@ vi.mock("@/lib/brand-inspiration", () => ({
 import { POST as assign } from "@/app/api/campaigns/[id]/accounts/route";
 
 async function cleanup() {
+  await prisma.driveWatchFolder.deleteMany({ where: { id: { in: [FOLDER_A, FOLDER_B] } } });
   await prisma.postTarget.deleteMany({ where: { scheduledPostId: POST } });
   await prisma.scheduledPost.deleteMany({ where: { id: POST } });
   await prisma.connectedAccount.deleteMany({ where: { userId: { in: [U1, U2] } } });
@@ -92,6 +95,7 @@ describe("Facebook Page switch on real Postgres", () => {
 
   beforeEach(async () => {
     session.userId = U1;
+    await prisma.driveWatchFolder.deleteMany({ where: { id: { in: [FOLDER_A, FOLDER_B] } } });
     await prisma.postTarget.deleteMany({ where: { scheduledPostId: POST } });
     await prisma.scheduledPost.deleteMany({ where: { id: POST } });
     await prisma.connectedAccount.deleteMany({ where: { userId: { in: [U1, U2] } } });
@@ -210,5 +214,79 @@ describe("Facebook Page switch on real Postgres", () => {
     expect(results.map((r) => r.status).sort()).toContain(200);
     expect(await fbOnDealB()).toBe(1);
     expect(await campaignOf("fbsw-test-p1")).toBeNull();
+  });
+
+  it("repoints this deal's Drive folder from the old Page to the new one, and no other deal's", async () => {
+    await prisma.driveWatchFolder.createMany({
+      data: [
+        { id: FOLDER_B, userId: U1, campaignId: DEAL_B, folderId: "fbsw-b", folderName: "B", postToAccountIds: ["fbsw-test-ig", "fbsw-test-p1"] },
+        { id: FOLDER_A, userId: U1, campaignId: DEAL_A, folderId: "fbsw-a", folderName: "A", postToAccountIds: ["fbsw-test-p1"] },
+      ],
+    });
+
+    const r = await switchTo("fbsw-test-p2");
+
+    expect(r.status).toBe(200);
+    const folders = await prisma.driveWatchFolder.findMany({
+      where: { id: { in: [FOLDER_A, FOLDER_B] } },
+      orderBy: { id: "asc" },
+      select: { id: true, postToAccountIds: true },
+    });
+    expect(folders).toEqual([
+      { id: FOLDER_A, postToAccountIds: ["fbsw-test-p1"] },
+      { id: FOLDER_B, postToAccountIds: ["fbsw-test-ig", "fbsw-test-p2"] },
+    ]);
+  });
+
+  it("a refused switch leaves the Drive folder alone", async () => {
+    await prisma.driveWatchFolder.create({
+      data: { id: FOLDER_B, userId: U1, campaignId: DEAL_B, folderId: "fbsw-b", folderName: "B", postToAccountIds: ["fbsw-test-p1"] },
+    });
+
+    const r = await switchTo("fbsw-test-p3");
+
+    expect(r.status).toBe(409);
+    const f = await prisma.driveWatchFolder.findUniqueOrThrow({ where: { id: FOLDER_B } });
+    expect(f.postToAccountIds).toEqual(["fbsw-test-p1"]);
+  });
+
+  it("a post being scheduled on the current Page while the switch runs still blocks it", async () => {
+    await prisma.scheduledPost.create({
+      data: {
+        id: POST,
+        userId: U1,
+        campaignId: DEAL_B,
+        description: "fbsw",
+        scheduledAt: new Date(Date.now() + 86_400_000),
+        status: "SCHEDULED",
+      },
+    });
+    // The composer's write, at Read Committed like production's: its target is
+    // in, not yet committed, when the switch starts.
+    let inserted!: () => void;
+    const insertedP = new Promise<void>((r) => (inserted = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const composer = prisma.$transaction(
+      async (tx) => {
+        await tx.postTarget.create({
+          data: { scheduledPostId: POST, connectedAccountId: "fbsw-test-p1", status: "SCHEDULED" },
+        });
+        inserted();
+        await gate;
+      },
+      { timeout: 20_000 },
+    );
+    await insertedP;
+    const sw = switchTo("fbsw-test-p2");
+    await new Promise((r) => setTimeout(r, 400));
+    release();
+    await composer;
+    const r = await sw;
+
+    expect(r.status).toBe(409);
+    expect(r.body).toMatchObject({ code: "pending_posts", pendingCount: 1 });
+    expect(await campaignOf("fbsw-test-p1")).toBe(DEAL_B);
+    expect(await campaignOf("fbsw-test-p2")).toBeNull();
   });
 });

@@ -27,6 +27,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import {
   consumePfmPendingAttach,
+  peekPfmPendingAttach,
   recordPfmLinkedAccount,
 } from "@/lib/oauth-pfm-pending-attach";
 import { decideCampaignAttach } from "@/lib/providers/pfm-reconcile";
@@ -252,12 +253,12 @@ async function handleAccountEvent(
   // event per Page — before its own list shows the others — so no single
   // event can tell "the only Page" from "the first of three". The reconcile
   // (OAuth callback + the deal page's poll) sees every Page and decides
-  // (`facebookAttachPlan`). The intent is still taken here, as the signal that
+  // (`facebookAttachPlan`). The intent is still read here, as the signal that
   // a deal connect is in flight: a soft-disconnected Page coming back during
   // one comes back UNASSIGNED, never onto its stale deal beside that deal's
-  // live Page.
+  // live Page. PEEKED, not consumed: every Page event of the approval needs it.
   const facebookDealConnect =
-    platform === "FACEBOOK" && (await consumePfmPendingAttach(userId, platform)) !== null;
+    platform === "FACEBOOK" && (await peekPfmPendingAttach(userId, platform)) !== null;
 
   const account = await prisma.connectedAccount.upsert({
     where: {

@@ -875,6 +875,9 @@ export default function CampaignDetailPage() {
   const [facebookPagesNonce, setFacebookPagesNonce] = useState(0);
   const [facebookPickOpen, setFacebookPickOpen] = useState(false);
   const [facebookSwitching, setFacebookSwitching] = useState(false);
+  // Bumped by every switch, so a connect's late-Page look never reopens the
+  // picker over a Page the creator just chose.
+  const facebookSwitchSeqRef = useRef(0);
   // The server's own count when it refused a switch — the page's posts list is
   // a capped window, so it can under-count.
   const [facebookBlocked, setFacebookBlocked] = useState<{
@@ -1173,8 +1176,28 @@ export default function CampaignDetailPage() {
       let stableCount = 0;
       let stableZeroCount = 0;
       let prevVideoCount = -1;
+      // FACEBOOK: PFM surfaces a multi-Page approval one Page at a time, so
+      // the first Page can take the deal before the others exist. Keep asking
+      // the reconcile for a few ticks; a late Page turns the connect into a pick.
+      // ponytail: fixed window (3 ticks, ~9s); PFM's real lag is unmeasured.
+      let facebookLateLooks = P === "FACEBOOK" ? 3 : 0;
+      const switchSeq = facebookSwitchSeqRef.current;
       for (let i = 0; ; i++) {
         await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
+        if (facebookLateLooks > 0 && facebookSwitchSeqRef.current === switchSeq) {
+          facebookLateLooks--;
+          const late = await fetch(
+            `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true&platform=facebook`,
+            { method: "POST" },
+          )
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null);
+          if (late?.facebookPagePick === true && facebookSwitchSeqRef.current === switchSeq) {
+            facebookLateLooks = 0;
+            setFacebookPagesNonce((n) => n + 1);
+            setFacebookPickOpen(true);
+          }
+        }
         await fetchCampaign();
         const res = await fetch(`/api/campaigns/${id}/videos`, {
           cache: "no-store",
@@ -1770,18 +1793,25 @@ export default function CampaignDetailPage() {
   // another deal", pending posts) in one transaction; the old Page stays
   // connected, just unassigned.
   const switchFacebookPage = async (pageId: string) => {
+    facebookSwitchSeqRef.current++;
     setFacebookSwitching(true);
     try {
-      const res = await fetch(`/api/campaigns/${id}/accounts`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accountId: pageId, replace: true }),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        code?: string;
-        pendingCount?: number;
+      const send = async () => {
+        const r = await fetch(`/api/campaigns/${id}/accounts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ accountId: pageId, replace: true }),
+        });
+        const b = (await r.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+          pendingCount?: number;
+        };
+        return { res: r, body: b };
       };
+      let { res, body } = await send();
+      // A database conflict with another switch: the pick is sent once more.
+      if (body.code === "conflict") ({ res, body } = await send());
       if (res.ok) {
         setFacebookPickOpen(false);
         await fetchCampaign();

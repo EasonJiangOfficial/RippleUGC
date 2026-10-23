@@ -18,6 +18,7 @@ const mockAccountUpsert = vi.fn();
 const mockAccountUpdate = vi.fn();
 const mockAccountUpdateMany = vi.fn();
 const mockConsume = vi.fn();
+const mockPeek = vi.fn();
 const mockListPfm = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
@@ -58,6 +59,7 @@ vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: tru
 vi.mock("@/lib/sync/follower-sync", () => ({ syncFollowerCount: vi.fn() }));
 vi.mock("@/lib/oauth-pfm-pending-attach", () => ({
   consumePfmPendingAttach: (...a: unknown[]) => mockConsume(...a),
+  peekPfmPendingAttach: (...a: unknown[]) => mockPeek(...a),
   recordPfmLinkedAccount: vi.fn(),
 }));
 vi.mock("next/server", async () => {
@@ -93,7 +95,14 @@ beforeEach(() => {
   mockAccountUpsert.mockResolvedValue({ id: "acct-page-1", platform: "FACEBOOK" });
   mockAccountUpdateMany.mockResolvedValue({ count: 0 });
   mockAccountUpdate.mockResolvedValue({});
-  mockConsume.mockResolvedValue("deal-B");
+  // Redis as it behaves: GETDEL hands the intent out ONCE; GET leaves it.
+  let intent: string | null = "deal-B";
+  mockConsume.mockImplementation(async () => {
+    const v = intent;
+    intent = null;
+    return v;
+  });
+  mockPeek.mockImplementation(async () => intent);
   mockCampaignFindFirst.mockResolvedValue({ id: "deal-B", brandId: null });
 });
 
@@ -134,15 +143,37 @@ describe("PFM webhook — Facebook Page pick", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await POST(created("facebook", "sa_p1", "page-1") as any);
 
-    expect(mockConsume).toHaveBeenCalledWith("u1", "FACEBOOK");
     expect(mockAccountUpsert.mock.calls[0][0].update).toMatchObject({
       disconnectedAt: null,
       campaignId: null,
     });
   });
 
+  it("every soft-disconnected Page of the approval comes back UNASSIGNED, not just the first event's", async () => {
+    // Pages P and R both still point at deal B; the creator approves both again.
+    // PFM sends one event per Page, so the intent must still be there for R.
+    mockAccountFindUnique.mockResolvedValue({
+      id: "acct-page",
+      campaignId: "deal-B",
+      disconnectedAt: new Date("2026-10-01"),
+      platform: "FACEBOOK",
+      provider: "POST_FOR_ME",
+    });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await POST(created("facebook", "sa_p1", "page-1") as any);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await POST(created("facebook", "sa_p2", "page-2") as any);
+
+    expect(mockAccountUpsert).toHaveBeenCalledTimes(2);
+    for (const [args] of mockAccountUpsert.mock.calls) {
+      expect(args.update).toMatchObject({ disconnectedAt: null, campaignId: null });
+    }
+  });
+
   it("with no deal connect in flight, a soft-disconnected Page keeps its deal (unchanged)", async () => {
     mockConsume.mockResolvedValue(null);
+    mockPeek.mockResolvedValue(null);
     mockAccountFindUnique.mockResolvedValue({
       id: "acct-page-1",
       campaignId: "deal-B",

@@ -280,7 +280,8 @@ export function isFreshFacebookPage(row: FacebookPageRow | null, now = Date.now(
  *
  *   - one new free Page  → `attach` names it; it takes the deal as before.
  *   - several            → `pick`; nothing attaches, the deal page asks.
- *   - no new free Page   → the free Pages decide the same way.
+ *   - no Page from this approval at all (free or on the deal) → the free
+ *     Pages decide the same way.
  *
  * A Page this same approval already put on the deal counts as one of the new
  * Pages, so a later look (the client poll after the callback) never swaps it
@@ -325,15 +326,16 @@ export async function facebookAttachPlan(
 
   const free = ids.filter((id) => decideCampaignAttach(row(id), campaignId).action === "attach");
   const freshFree = free.filter((id) => isFreshFacebookPage(row(id), now));
-  const pool = freshFree.length > 0 ? freshFree : free;
-  const freshOnDeal =
-    freshFree.length > 0
-      ? ids.filter((id) => {
-          const r = row(id);
-          return r?.campaignId === campaignId && r.disconnectedAt == null && isFreshFacebookPage(r, now);
-        }).length
-      : 0;
-  const pick = pool.length + freshOnDeal > 1;
+  const freshOnDeal = ids.filter((id) => {
+    const r = row(id);
+    return r?.campaignId === campaignId && r.disconnectedAt == null && isFreshFacebookPage(r, now);
+  }).length;
+  // This approval's Pages decide whenever it has any — free or already on the
+  // deal. So the deal page's later looks (it keeps asking for late Pages) never
+  // turn a one-Page connect into a pick over Pages an earlier connect left.
+  const approval = freshFree.length + freshOnDeal;
+  const pool = approval > 0 ? freshFree : free;
+  const pick = (approval > 0 ? approval : pool.length) > 1;
   return { attach: !pick && pool.length === 1 ? pool[0] : null, pick };
 }
 

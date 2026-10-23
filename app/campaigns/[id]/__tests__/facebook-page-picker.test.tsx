@@ -101,6 +101,13 @@ vi.mock("@/lib/toast-context", () => ({
   }),
 }));
 vi.mock("@/lib/oauth-popup", () => ({ startOAuthFlow: vi.fn() }));
+// The post-connect feed poll ticks every 3s in production; a few ms here.
+vi.mock("@/lib/oauth-connect-helpers", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/oauth-connect-helpers")>(
+    "@/lib/oauth-connect-helpers",
+  )),
+  CONNECT_POLL_INTERVAL_MS: 5,
+}));
 
 import CampaignDetailPage from "@/app/campaigns/[id]/page";
 
@@ -160,7 +167,15 @@ const PAGES = [
 
 let posts: Array<{ url: string; body: unknown }>;
 
-function mockFetch(campaign: Record<string, unknown>, opts: { pick?: boolean; pages?: unknown[] } = {}) {
+function mockFetch(
+  campaign: Record<string, unknown>,
+  opts: {
+    pick?: boolean | ((attachPoll: number) => boolean);
+    pages?: unknown[];
+    assign?: Array<{ status: number; body: unknown }>;
+  } = {},
+) {
+  let attachPolls = 0;
   const res = (ok: boolean, body: unknown, status = ok ? 200 : 404) =>
     Promise.resolve({
       ok,
@@ -172,6 +187,8 @@ function mockFetch(campaign: Record<string, unknown>, opts: { pick?: boolean; pa
     const url = String(input);
     if (init?.method === "POST" && url === "/api/campaigns/camp-1/accounts") {
       posts.push({ url, body: JSON.parse(String(init.body)) });
+      const next = opts.assign?.[posts.length - 1];
+      if (next) return res(next.status < 400, next.body, next.status);
       return res(true, { id: "p2", campaignId: "camp-1" });
     }
     if (url === "/api/campaigns/camp-1") return res(true, campaign);
@@ -181,10 +198,13 @@ function mockFetch(campaign: Record<string, unknown>, opts: { pick?: boolean; pa
     if (url.includes("/videos")) return res(true, { videos: [] });
     if (url.includes("/api/posts/graph-data")) return res(true, []);
     if (url.includes("/api/accounts/sync-from-pfm")) {
+      const attach = url.includes("attach=true");
+      const n = attach ? attachPolls++ : -1;
+      const pick = typeof opts.pick === "function" ? attach && opts.pick(n) : opts.pick === true && attach;
       return res(true, {
         requestedPlatformPresent: true,
         boundElsewhere: [],
-        facebookPagePick: opts.pick === true && url.includes("attach=true"),
+        facebookPagePick: pick,
       });
     }
     return res(false, {});
@@ -274,5 +294,41 @@ describe("CampaignDetailPage — Facebook Page picker", () => {
     const chip = await screen.findByTestId("facebook-page-switch-blocked");
     expect(chip.textContent).toBe("1 scheduled post uses this Page");
     expect(screen.getByTestId("facebook-page-picker").hasAttribute("disabled")).toBe(true);
+  });
+
+  it("a Page PFM surfaces after the first one took the deal still opens the picker", async () => {
+    // The first look finds one Page and it takes the deal; the next look sees
+    // the approval's second Page (PFM lists a multi-Page approval one Page at
+    // a time), so the connect is a pick after all.
+    window.history.replaceState({}, "", "/campaigns/camp-1?success=facebook");
+    const f = mockFetch(campaignFixture({ connectedAccounts: [fbRow("p1", "Silqé Brush")] }), {
+      pick: (n) => n >= 1,
+      pages: [{ ...PAGES[0], campaignId: "camp-1" }, PAGES[1]],
+    });
+    render(<CampaignDetailPage />);
+
+    await waitFor(() => expect(screen.getByRole("listbox")).toBeTruthy(), { timeout: 4000 });
+    expect(screen.getByRole("option", { name: /Eason\.business/ })).toBeTruthy();
+    const attachPolls = f.mock.calls.filter(([u]) =>
+      String(u).includes("sync-from-pfm?campaignId=camp-1&attach=true&platform=facebook"),
+    );
+    expect(attachPolls).toHaveLength(2);
+  });
+
+  it("a switch that loses a race is sent again once, with no error toast", async () => {
+    mockFetch(campaignFixture({ connectedAccounts: [fbRow("p1", "Silqé Brush")] }), {
+      pages: [{ ...PAGES[0], campaignId: "camp-1" }, PAGES[1]],
+      assign: [{ status: 409, body: { error: "Try again", code: "conflict" } }],
+    });
+    render(<CampaignDetailPage />);
+
+    const trigger = await screen.findByTestId("facebook-page-picker");
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: /Eason\.business/ }));
+
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1].body).toEqual({ accountId: "p2", replace: true });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });
