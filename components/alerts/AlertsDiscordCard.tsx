@@ -55,7 +55,10 @@ export function AlertsDiscordCard({ variant }: AlertsDiscordCardProps) {
 
       <AlertRoutingMatrix />
 
-      <DiscordTrendingFeedSettings />
+      {/* Brand only. A community edits the same feed row from its Settings
+          "Inspo channel" card, through requireCommunityLeader; this card's
+          route is the brand-preferred requireBrandSession. */}
+      {variant !== "community" && <DiscordTrendingFeedSettings />}
     </div>
   );
 }

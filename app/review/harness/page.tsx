@@ -364,6 +364,11 @@ export default function HarnessIndex() {
         "Discord connection card + auto-edit gate — all nine ?discord= outcomes, linked/unlinked/unconfigured, and every blocked-gate reason",
     },
     {
+      href: "/review/harness/community-inspo-channel",
+      label:
+        "Community Inspo channel card — not connected, connecting, no channel, posting, off, paused, missing permission, disconnected, confirm disconnect, view-as read-only",
+    },
+    {
       href: "/review/harness/admin-costs-sorting",
       label:
         "Admin per-user costs — sortable columns + community/brand filters. Add ?costSort=cost&costDir=asc, or ?costCommunity=Apex Creators / ?costBrand=Northside Studio, to open on that view",

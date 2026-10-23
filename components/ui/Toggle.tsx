@@ -76,6 +76,12 @@ export interface ToggleProps {
   size?: ToggleSize;
   /** Disables interaction and dims the control. */
   disabled?: boolean;
+  /**
+   * A change is saving: presses are ignored and the switch reports
+   * aria-disabled + aria-busy, but it stays focusable. Native `disabled` would
+   * drop a keyboard user's focus to <body> mid-save.
+   */
+  busy?: boolean;
   /** Additional classes on the outer wrapper (label or span). */
   className?: string;
   /** Additional classes on the switch button itself. */
@@ -116,13 +122,14 @@ export function Toggle({
   tone = "blue",
   size = "md",
   disabled,
+  busy,
   className,
   switchClassName,
   id,
   testId,
 }: ToggleProps) {
   const handleToggle = () => {
-    if (disabled) return;
+    if (disabled || busy) return;
     onChange(!checked);
   };
 
@@ -141,6 +148,8 @@ export function Toggle({
       aria-label={!label ? ariaLabel : undefined}
       aria-describedby={descId}
       disabled={disabled}
+      aria-disabled={busy || undefined}
+      aria-busy={busy || undefined}
       onClick={handleToggle}
       className={cn(
         "relative inline-flex items-center shrink-0 cursor-pointer rounded-full transition-colors duration-200",
@@ -150,6 +159,7 @@ export function Toggle({
           ? TONE_BG[tone]
           : "bg-black/15 dark:bg-white/15 ring-1 ring-[var(--glass-border)]",
         disabled && "cursor-not-allowed opacity-50",
+        busy && "cursor-progress",
         switchClassName,
       )}
     >

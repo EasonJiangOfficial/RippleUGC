@@ -213,6 +213,7 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // the board for everyone, swello is disconinuiign services"): the five
     // Swello crons, boosted-campaign-charges, partner-analytics-refresh and the
     // four boosted-{youtube,instagram,tiktok,facebook}-refresh crons are gone.
-    expect(sites.length).toBe(50);
+    // 50 -> 51 (owner 2026-10-22): the hourly housekeeping daily-target-reminders sweep.
+    expect(sites.length).toBe(51);
   });
 });
