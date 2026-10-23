@@ -858,6 +858,7 @@ export async function notifyCreatorRequestReturnedToPool(
         caption: true,
         scheduledPostId: true,
         reclaimCount: true,
+        creditsCharged: true,
       },
     });
     if (!row) return false;
@@ -901,6 +902,7 @@ export async function notifyCreatorRequestReturnedToPool(
       title: label,
       linkPath: creatorEditRequestLink(row.scheduledPostId, editRequestId),
       reclaimCount: row.reclaimCount,
+      creditsCharged: row.creditsCharged,
     }).catch(() => undefined);
     return res.ok;
   } catch {

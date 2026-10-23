@@ -178,6 +178,9 @@ const REQUEST_SELECT = {
   deliveryDeadlineAt: true,
   deliveryNote: true,
   scheduledPostId: true,
+  // The creator emails print "your credits go back" only when credits were
+  // actually charged (an included edit costs nothing, 2026-10-23).
+  creditsCharged: true,
   creator: { select: { name: true } },
   editor: { select: { name: true } },
   scheduledPost: { select: { scheduledAt: true } },
@@ -200,6 +203,7 @@ interface RequestRow {
   deliveryDeadlineAt: Date | null;
   deliveryNote: string | null;
   scheduledPostId: string | null;
+  creditsCharged?: number | null;
   creator?: { name: string | null } | null;
   editor?: { name: string | null } | null;
   scheduledPost?: { scheduledAt: Date | null } | null;
@@ -478,6 +482,7 @@ export async function sendCreatorRequestClaimedEmail(params: {
       clocks: clocksOf(row),
       linkPath: params.linkPath,
       now: params.now ?? new Date(),
+      creditsCharged: row.creditsCharged ?? 0,
     });
     const stamp = row.deliveryDeadlineAt?.getTime() ?? 0;
     return await enqueue(
@@ -549,6 +554,8 @@ export async function sendCreatorRequestReturnedEmail(params: {
    * only a caller that knows the attempt number opts into the finer scope.
    */
   reclaimCount?: number;
+  /** Credits this request charged; the "credits go back" sentence needs > 0. */
+  creditsCharged?: number;
 }): Promise<MarketplaceEmailResult> {
   try {
     const user = await resolveMailableUser(params.creatorUserId);
@@ -557,6 +564,7 @@ export async function sendCreatorRequestReturnedEmail(params: {
       creatorName: user.name,
       title: params.title,
       linkPath: params.linkPath,
+      creditsCharged: params.creditsCharged,
     });
     // ⚠️ PER (REQUEST, RECLAIM ATTEMPT) — the SAME change, for the same reason,
     // as the in-app `dedupeKey` in lib/editor/notifications.ts.

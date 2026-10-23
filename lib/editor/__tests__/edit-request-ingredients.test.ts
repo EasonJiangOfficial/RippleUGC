@@ -218,11 +218,15 @@ describe("evaluateEditRequestReadiness — THE shared submit predicate", () => {
   // ingredients and the toggle off is a shape the predicate now BLOCKS, and
   // every assertion below would have been about that block instead of about
   // what it says it is about.
+  // 2026-10-23 ruling: Pro and Max include monthly edits and only the videos
+  // past them cost credits. `monthlyEditsRemaining: 0` = the allowance is spent,
+  // so this one video is paid: the credit cases below are the over-limit wall.
   const metered = {
     planEligible: true,
     creditMetered: true,
     balanceCredits: 10,
     requiredCredits: 4,
+    monthlyEditsRemaining: 0,
     hasReferenceVideo: true,
     ingredientCount: 2,
     ingredientBytes: 1000,
@@ -245,11 +249,26 @@ describe("evaluateEditRequestReadiness — THE shared submit predicate", () => {
   });
 
   // ── Q6 ───────────────────────────────────────────────────────────────────
-  it("BLOCKS with INSUFFICIENT_CREDITS and reports the exact shortfall", () => {
+  it("BLOCKS with MONTHLY_EDIT_LIMIT and reports the exact shortfall", () => {
     const r = evaluateEditRequestReadiness({ ...metered, balanceCredits: 1 });
     expect(r.canSubmit).toBe(false);
-    expect(r.blockers).toEqual(["INSUFFICIENT_CREDITS"]);
+    expect(r.blockers).toEqual(["MONTHLY_EDIT_LIMIT"]);
     expect(r.shortfallCredits).toBe(3);
+  });
+
+  it("inside the month's included edits nothing is priced, whatever the balance", () => {
+    const r = evaluateEditRequestReadiness({
+      ...metered,
+      balanceCredits: 0,
+      videoCount: 3,
+      monthlyEditsRemaining: 3,
+    });
+    expect(r).toEqual({ canSubmit: true, blockers: [], shortfallCredits: 0 });
+    // One video past the allowance is one paid edit.
+    expect(
+      evaluateEditRequestReadiness({ ...metered, balanceCredits: 0, videoCount: 4, monthlyEditsRemaining: 3 })
+        .shortfallCredits,
+    ).toBe(4);
   });
 
   it("does NOT block at exactly the required balance (an off-by-one would)", () => {
@@ -270,7 +289,7 @@ describe("evaluateEditRequestReadiness — THE shared submit predicate", () => {
       balanceCredits: 0,
       hasReferenceVideo: false,
     });
-    expect(r.blockers).toEqual(["INSUFFICIENT_CREDITS", "NO_REFERENCE_VIDEO"]);
+    expect(r.blockers).toEqual(["MONTHLY_EDIT_LIMIT", "NO_REFERENCE_VIDEO"]);
   });
 
   // ── Q8 — the property this whole ordering exists for ─────────────────────
@@ -300,7 +319,7 @@ describe("evaluateEditRequestReadiness — THE shared submit predicate", () => {
       hasReferenceVideo: false,
     });
     expect(r.blockers).toEqual(["PLAN_NOT_ELIGIBLE"]);
-    expect(r.blockers).not.toContain("INSUFFICIENT_CREDITS");
+    expect(r.blockers).not.toContain("MONTHLY_EDIT_LIMIT");
     expect(r.shortfallCredits).toBe(0);
   });
 
@@ -466,18 +485,17 @@ describe("evaluateEditRequestReadiness — the trial's subsidised-edit budget", 
     ).toBe(true);
   });
 
-  it("⚠️ REPORTS THE TRIAL LIMIT BEFORE INSUFFICIENT_CREDITS", () => {
-    // THE ORDERING THAT MATTERS. A trialing creator who has spent their 5 edits
-    // very often still HAS credits, so leading with the credit upsell would sell
-    // them something that cannot unblock them. When they are short of BOTH, the
-    // honest first sentence is still "your trial's edits are used up".
+  // 2026-10-23 ruling: a trial keeps its 5-edit cap and is never debited, so
+  // its gate carries no monthly allowance (null) and no credit blocker exists.
+  it("⚠️ A SPENT TRIAL IS TOLD ABOUT THE TRIAL, AND NEVER ABOUT CREDITS", () => {
     const r = evaluateEditRequestReadiness({
       ...metered,
       balanceCredits: 0,
       trialEditsRemaining: 0,
+      monthlyEditsRemaining: null,
     });
-    expect(r.blockers[0]).toBe("TRIAL_EDIT_LIMIT");
-    expect(r.blockers).toContain("INSUFFICIENT_CREDITS");
+    expect(r.blockers).toEqual(["TRIAL_EDIT_LIMIT"]);
+    expect(r.shortfallCredits).toBe(0);
   });
 
   it("an ineligible plan still short-circuits FIRST — LITE never sees a trial sentence", () => {

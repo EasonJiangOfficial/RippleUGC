@@ -260,7 +260,8 @@ export function parseWithdrawalAmountCredits(raw: unknown): ParsedWithdrawalAmou
   if (typeof raw !== "string") {
     return {
       ok: false,
-      error: "Enter the amount you want to withdraw, in credits (for example 15.00).",
+      // Editor-facing copy is in dollars (2026-10-23); 1 credit = $1.00.
+      error: "Enter the amount you want to withdraw, in dollars (for example 15.00).",
     };
   }
   const trimmed = raw.trim();
@@ -272,8 +273,8 @@ export function parseWithdrawalAmountCredits(raw: unknown): ParsedWithdrawalAmou
       ok: false,
       error:
         `"${trimmed.slice(0, 32)}" is not an amount we can pay. Use digits with ` +
-        `at most two decimal places, like 15 or 15.50 — a credit's smallest ` +
-        `piece is a cent, so a third decimal place is not an amount of money.`,
+        `at most two decimal places, like 15 or 15.50. A cent is the smallest ` +
+        `piece, so a third decimal place is not an amount of money.`,
     };
   }
   const whole = Number(match[1]);
@@ -797,8 +798,8 @@ export async function requestEditorWithdrawal(
       refusal: "ALREADY_OPEN",
       error:
         `You already have a withdrawal request for ` +
-        `${formatCredits(summary.openRequest.amountCents)} credits waiting to ` +
-        `be paid. Only one can be open at a time — once it's paid or cancelled ` +
+        `$${formatCredits(summary.openRequest.amountCents)} waiting to ` +
+        `be paid. Only one can be open at a time. Once it's paid or cancelled ` +
         `you can ask for the rest.`,
       summary,
     };
@@ -826,12 +827,12 @@ export async function requestEditorWithdrawal(
       refusal: "BELOW_MINIMUM",
       error:
         summary.shortfallCents > 0
-          ? `You need ${floor} credits ($${floor}) to withdraw. You have ` +
-            `${summary.availableCredits}, ` +
-            `${formatCredits(summary.shortfallCents)} more to go.`
-          : `The smallest withdrawal is ${floor} credits ($${floor}). You asked ` +
-            `for ${formatCredits(amountCents)} — ask for at least ${floor}. You ` +
-            `have ${summary.availableCredits} available.`,
+          ? `You need $${floor} to withdraw. You have ` +
+            `$${summary.availableCredits}, ` +
+            `$${formatCredits(summary.shortfallCents)} more to go.`
+          : `The smallest withdrawal is $${floor}. You asked ` +
+            `for $${formatCredits(amountCents)}. Ask for at least $${floor}. You ` +
+            `have $${summary.availableCredits} available.`,
       summary,
     };
   }
@@ -844,8 +845,8 @@ export async function requestEditorWithdrawal(
       ok: false,
       refusal: "ABOVE_AVAILABLE",
       error:
-        `You asked for ${formatCredits(amountCents)} credits but only ` +
-        `${summary.availableCredits} is available right now. Anything already ` +
+        `You asked for $${formatCredits(amountCents)} but only ` +
+        `$${summary.availableCredits} is available right now. Anything already ` +
         `paid out is gone from this figure for good.`,
       summary,
     };

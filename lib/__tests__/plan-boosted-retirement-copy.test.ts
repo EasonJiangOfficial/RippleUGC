@@ -85,10 +85,11 @@ describe("plans offer editing, and no plan card sells credits", () => {
     }
   });
 
-  it("the Lite → Pro credits reason names editing", () => {
-    const credit = PRO_UPGRADE_REASONS.filter((r) => /credit/i.test(r));
-    expect(credit).toHaveLength(1);
-    expect(credit[0]).toMatch(/editing/);
+  // 2026-10-23 ruling: plans grant no credits, so the Lite -> Pro sell names
+  // editing as a capability and carries no credit line at all.
+  it("the Lite → Pro reasons name editing and never credits", () => {
+    expect(PRO_UPGRADE_REASONS.filter((r) => /credit/i.test(r))).toEqual([]);
+    expect(PRO_UPGRADE_REASONS).toContain("Video editing done for you");
   });
 });
 

@@ -156,9 +156,9 @@ describe("POST /api/stripe/checkout", () => {
       }),
     });
     expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
-    // The upgrade lands the creator on /dashboard immediately, so the credits
-    // must be there immediately too — not one webhook (or one night) later.
-    expect(mockGrantCredits).toHaveBeenCalledWith("u1");
+    // 2026-10-23 ruling: plans grant no credits ("Don't offer any credits"),
+    // so the upgrade writes the plan and grants nothing.
+    expect(mockGrantCredits).not.toHaveBeenCalled();
   });
 
   /**
@@ -237,7 +237,9 @@ describe("POST /api/stripe/checkout", () => {
     });
   });
 
-  it("still 200s the upgrade when the credit grant throws (the plan write already committed)", async () => {
+  // 2026-10-23 ruling: plans grant no credits, so there is no grant to fail and
+  // no CREDIT_ACTIVATION_GRANT_FAILED alert (the code is retired).
+  it("never calls the activation grant and raises no grant-failure alert", async () => {
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
       email: "pro@example.com",
@@ -262,8 +264,9 @@ describe("POST /api/stripe/checkout", () => {
 
     expect(res.status).toBe(200);
     expect(mockUserUpdate).toHaveBeenCalledTimes(1);
-    expect(mockRecordAlert).toHaveBeenCalledWith(
-      expect.objectContaining({ code: ALERT_CODES.CREDIT_ACTIVATION_GRANT_FAILED }),
+    expect(mockGrantCredits).not.toHaveBeenCalled();
+    expect(mockRecordAlert).not.toHaveBeenCalledWith(
+      expect.objectContaining({ code: "CREDIT_ACTIVATION_GRANT_FAILED" }),
     );
   });
 

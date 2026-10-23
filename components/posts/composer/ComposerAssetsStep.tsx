@@ -167,7 +167,7 @@ export interface ComposerAssetsStepProps {
   readonly onNotesChange: (next: string) => void;
   /**
    * ⛳ THE WAY OUT OF THE CREDIT WALL. Rendered ONLY on the
-   * `INSUFFICIENT_CREDITS` refusal, and only when supplied.
+   * `MONTHLY_EDIT_LIMIT` refusal, and only when supplied.
    *
    * ═══ WHY IT IS OPTIONAL, AND WHY THE ROW SLIDEOUT DOES NOT PASS IT ════════
    * This component has two homes. In the guided composer it is the ONLY thing
@@ -229,8 +229,11 @@ export function assetsStepRefusal(input: {
     balanceCredits: input.gate.balanceCredits,
     // ONLY THE PAID UNITS ARE PRICED (2026-10-23): editing is included in Pro
     // and Max, so inside the month's allowance the cost is 0 and this step can
-    // never refuse for credits.
-    requiredCredits: paidEditCost(input.gate, input.videoCount ?? 1),
+    // never refuse for credits. Per-video price + count + allowance: the
+    // predicate derives the paid units, exactly as the server does.
+    requiredCredits: input.gate.requiredCredits,
+    videoCount: input.videoCount ?? 1,
+    monthlyEditsRemaining: input.gate.monthlyEditsRemaining,
     // The free trial's subsidised-edit budget. `?? null` because an older
     // bundle can outlive a deploy and parse a gate without the field; null
     // means "do not block", so the refusal below can never be shown to a
@@ -296,7 +299,7 @@ export function assetsStepRefusal(input: {
         detail:
           "You can still plan and post this video. Choose a plan to keep sending material to the editors.",
       };
-    case "INSUFFICIENT_CREDITS":
+    case "MONTHLY_EDIT_LIMIT":
       return {
         // ⛳ THE ONLY BRANCH WITH A WAY OUT — the panel renders "Buy top-up
         // credits" on this token and on no other. Q8 is STRUCTURAL here rather
@@ -305,7 +308,7 @@ export function assetsStepRefusal(input: {
         // (lib/editor/ingredients.ts), so this blocker cannot be raised for a
         // creator outside the credit system and the credit-worded panel cannot
         // be rendered to them.
-        reason: "INSUFFICIENT_CREDITS",
+        reason: "MONTHLY_EDIT_LIMIT",
         // The MONTHLY_EDIT_LIMIT wall, in the server's own sentence. Reached
         // only when this send goes past the included edits AND the balance
         // cannot cover the overflow.
@@ -391,7 +394,7 @@ export function ComposerAssetsStep({
 
           The credit top-up stays a CHILD action rather than becoming the
           `action`, because it is not a route — it opens the buy sheet in place.
-          Q8 still needs no guard: `INSUFFICIENT_CREDITS` is unreachable for a
+          Q8 still needs no guard: `MONTHLY_EDIT_LIMIT` is unreachable for a
           plan outside the credit system (see `assetsStepRefusal`). */}
       {refusal && (
         <PlanRefusalNotice
@@ -401,7 +404,7 @@ export function ComposerAssetsStep({
               ? "One step back"
               : trialCountTooHigh
                 ? "Adjust video count"
-                : refusal.reason === "INSUFFICIENT_CREDITS"
+                : refusal.reason === "MONTHLY_EDIT_LIMIT"
                   ? "Monthly edits used"
                   : "Plan required"
           }
@@ -418,7 +421,7 @@ export function ComposerAssetsStep({
               : null,
           )}
         >
-          {refusal.reason === "INSUFFICIENT_CREDITS" && onBuyCredits && (
+          {refusal.reason === "MONTHLY_EDIT_LIMIT" && onBuyCredits && (
             <Button
               size="sm"
               variant="secondary"
@@ -539,8 +542,8 @@ export function ComposerAssetsStep({
               >
                 {refusal.reason === "NO_REFERENCE_VIDEO"
                   ? "Pick a reference video first, then you can turn this on. You can also carry on without an editor."
-                  : refusal.reason === "INSUFFICIENT_CREDITS"
-                    ? "This month's included edits are used, so this stays off until you buy a credit pack. You can still finish this post without an editor — just press Continue."
+                  : refusal.reason === "MONTHLY_EDIT_LIMIT"
+                    ? "This month's included edits are used, so this stays off until you buy a credit pack. You can still finish this post without an editor. Just press Continue."
                   : trialCountTooHigh
                     ? `Reduce the count to ${gate?.trialEditsRemaining} finished video${gate?.trialEditsRemaining === 1 ? "" : "s"} or fewer to use your remaining trial allowance.`
                     : "Not included in your plan yet, so this stays off. You can still finish this post without an editor — just press Continue."}

@@ -970,12 +970,12 @@ export function BatchPlanPanel({
               // A figure rides the button ONLY when something is owed and the
               // balance covers it; never a "Free" suffix (2026-10-23).
               editOffer.offered && editOffer.creditMetered && editOffer.editCount > 0 &&
-              editOffer.totalCredits > 0 && editBlocked?.reason !== "INSUFFICIENT_CREDITS"
+              editOffer.totalCredits > 0 && editBlocked?.reason !== "MONTHLY_EDIT_LIMIT"
                 ? `${editOffer.totalCredits} ${editOffer.totalCredits === 1 ? "credit" : "credits"}`
                 : null
             }
             editBlockedDetail={editBlocked?.detail ?? null}
-            editBlockedBuyable={editBlocked?.reason === "INSUFFICIENT_CREDITS"}
+            editBlockedBuyable={editBlocked?.reason === "MONTHLY_EDIT_LIMIT"}
             buyError={buyError}
             onBuyCredits={buyCredits}
             onStart={start}

@@ -119,9 +119,11 @@ describe("credits-plans-billing-03: the credits upsell must not tell a metered t
       json: async () => ({ purchasable: false, reason: "PLAN_NOT_METERED", packs: [] }),
     });
 
+    // 2026-10-23 ruling: packs are sold to Pro and Max only, in the top-up
+    // route's own words.
     expect(await startCreditTopup("create")).toEqual({
       ok: false,
-      error: "Your plan doesn't use credits.",
+      error: "Credit packs come with Pro and Max.",
     });
     expect(location.href).toBe("");
   });

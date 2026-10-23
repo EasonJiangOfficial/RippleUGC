@@ -338,7 +338,7 @@ describe("V1 migration email copy honesty · trial cohort", () => {
       expect(html.split(line).length - 1, line).toBe(1);
     }
     // Lite is quoted exactly when it is a sold tier (it returns through SOLD_TIERS).
-    expect(html.includes("Lite:")).toBe((SOLD_TIERS as readonly string[]).includes("LITE"));
+    expect(html.includes("Lite:")).toBe((SOLD_TIERS as readonly string[]).includes("lite"));
     expect(html).not.toContain("Credits come with Pro and Max only.");
     expect(html).toContain("You can change or cancel your plan any time.");
   });

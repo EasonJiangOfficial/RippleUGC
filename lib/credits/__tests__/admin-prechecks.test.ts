@@ -37,6 +37,13 @@ vi.mock("@/lib/swello/config", async (orig) => ({
   swelloScheduleDispatchConfig: () => ({}),
 }));
 
+// 2026-10-23 ruling: Pro and Max include monthly edits; only edits past them
+// cost credits. Pin the allowance as SPENT so the 0-balance refusal below is
+// the over-limit wall (a full admin is still exempt: not metered).
+vi.mock("@/lib/editor/monthly-edit-budget", () => ({
+  remainingMonthlyEdits: async () => 0,
+}));
+
 import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
 
 const fp = createFakePrisma();
@@ -90,6 +97,7 @@ describe("the edit pre-check (POST /api/editing/requests, batch-plan edit assign
         creditMetered: gate.creditMetered,
         balanceCredits: gate.balanceCredits,
         requiredCredits: gate.requiredCredits,
+        monthlyEditsRemaining: gate.monthlyEditsRemaining,
         hasReferenceVideo: true,
         trialEditsRemaining: gate.trialEditsRemaining,
         ingredientCount: 1,
@@ -106,10 +114,10 @@ describe("the edit pre-check (POST /api/editing/requests, batch-plan edit assign
     expect(r.batch).toMatchObject({ offered: true, blocked: null });
   });
 
-  it("a scoped admin at 0 balance is refused INSUFFICIENT_CREDITS", async () => {
+  it("a scoped admin at 0 balance, past the included edits, is refused MONTHLY_EDIT_LIMIT", async () => {
     const r = await readiness(SCOPED.id);
-    expect(r.single.blockers).toContain("INSUFFICIENT_CREDITS");
-    expect(r.batch).toMatchObject({ offered: true, blocked: { reason: "INSUFFICIENT_CREDITS" } });
+    expect(r.single.blockers).toContain("MONTHLY_EDIT_LIMIT");
+    expect(r.batch).toMatchObject({ offered: true, blocked: { reason: "MONTHLY_EDIT_LIMIT" } });
   });
 });
 

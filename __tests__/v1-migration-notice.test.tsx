@@ -270,7 +270,7 @@ describe("V1 migration notice copy honesty · trial cohort", () => {
       );
     }
     // Lite is quoted exactly when it is a sold tier (it returns through SOLD_TIERS).
-    expect(text.includes("Lite:")).toBe((SOLD_TIERS as readonly string[]).includes("LITE"));
+    expect(text.includes("Lite:")).toBe((SOLD_TIERS as readonly string[]).includes("lite"));
     expect(text).not.toContain("Credits come with Pro and Max only.");
   });
 
@@ -299,7 +299,8 @@ describe("V1 migration notice copy honesty · payer cohort", () => {
 
   it("still quotes the plan lineup", () => {
     const text = renderNotice();
-    expect(text).not.toContain("Lite:");
+    // 2026-10-23 ruling: Lite is on sale again, so the lineup names it.
+    expect(text).toContain("Lite:");
     expect(text).toContain(
       "These are the plans if you ever want to move. Your current plan and price stay as they are.",
     );

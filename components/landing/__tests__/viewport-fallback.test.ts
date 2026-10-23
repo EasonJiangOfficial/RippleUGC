@@ -94,9 +94,8 @@ describe("landing viewport compatibility", () => {
     expect(read("components/landing/WordStack.tsx")).toContain(
       "--landing-anchor-vh",
     );
-    expect(read("components/pricing/EarningsFlow.tsx")).toContain(
-      "data-earnings-stage",
-    );
+    // components/pricing/EarningsFlow.tsx is deleted (2026-10-23 ruling: the
+    // typeform goes, the landing shows the pricing cards).
   });
 
   it("does not use CSS typed multiplication in the legacy-browser path", () => {
@@ -110,7 +109,6 @@ describe("landing viewport compatibility", () => {
       "components/landing/StatementWaves.tsx",
       "components/landing/Testimonials.tsx",
       "components/landing/WordStack.tsx",
-      "components/pricing/EarningsFlow.tsx",
     ];
     const source = files.map(read).join("\n");
     expect(source).not.toMatch(/calc\([^)]*\d+\s*\*\s*var\(--landing-vh\)/);

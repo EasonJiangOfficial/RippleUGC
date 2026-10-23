@@ -19,8 +19,6 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
-  sendCreditPrice: "Mengirim ke editor dikenai {credits} kredit. Perencanaan itu sendiri gratis.",
-  sendCreditPriceOne: "Mengirim ke editor dikenai {credits} kredit. Perencanaan itu sendiri gratis.",
   "creatorRequest.back": "Kembali ke pengeditan",
   "creatorRequest.title": "Permintaan editor",
   "creatorRequest.loading": "Memuat permintaan Anda…",

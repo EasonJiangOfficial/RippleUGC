@@ -180,7 +180,11 @@ export function PostEditRequestPanel({
     // ONLY THE PAID UNITS ARE PRICED (2026-10-23). Editing is included in Pro
     // and Max, so a send inside the month's allowance costs 0 and cannot be
     // short of credits; past it, the shortfall is the MONTHLY_EDIT_LIMIT wall.
-    requiredCredits: editCost,
+    // The predicate takes the PER-VIDEO price plus the count and allowance, and
+    // works out the paid units itself (the server runs the same call).
+    requiredCredits: gate?.requiredCredits ?? 0,
+    videoCount,
+    monthlyEditsRemaining: gate?.monthlyEditsRemaining,
     // The free trial's subsidised-edit budget. `?? null` covers BOTH "the gate
     // has not landed yet" and "an older bundle parsed a response without the
     // field" — and null means "do not block", so this can never be the reason
@@ -194,7 +198,7 @@ export function PostEditRequestPanel({
     // "on with an empty tray" and "material with it off".
     autoEdit,
   });
-  const blockedOnCredits = readiness.blockers.includes("INSUFFICIENT_CREDITS");
+  const blockedOnCredits = readiness.blockers.includes("MONTHLY_EDIT_LIMIT");
 
   /**
    * ⛳ THE SUBMIT LABEL — IT NAMES THE PRICE (owner, 2026-08-08: *"the button at

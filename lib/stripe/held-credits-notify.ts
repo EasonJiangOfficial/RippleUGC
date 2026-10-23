@@ -30,8 +30,9 @@ export async function notifyHeldCreditsOnUnmeteredPlan(
     type: "CREDITS_HELD",
     title: "Your credits are held",
     body:
-      `${balance} credit${balance === 1 ? "" : "s"} stay on your account. ` +
-      `They work again on Pro or Max.`,
+      balance === 1
+        ? "1 credit stays on your account. It works again on Pro or Max."
+        : `${balance} credits stay on your account. They work again on Pro or Max.`,
     linkUrl: "/billing",
     dedupeKey: `credits-held-unmetered:${userId}:${plan}:${cycleKey}`,
   });

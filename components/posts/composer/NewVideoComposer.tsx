@@ -3424,7 +3424,7 @@ export function NewVideoComposer({
   /**
    * ⛳ THE WAY OUT OF THE COMPOSER'S CREDIT WALL.
    *
-   * When `assetsStepRefusal` reports INSUFFICIENT_CREDITS the whole assets step
+   * When `assetsStepRefusal` reports MONTHLY_EDIT_LIMIT the whole assets step
    * collapses to the refusal panel — no toggle, no uploader — so before this
    * the creator had nothing to act on and only the sidebar to discover. It was
    * the last unlinked credit wall in the product.

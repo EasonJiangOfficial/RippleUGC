@@ -863,7 +863,7 @@ describe("choosing the amount", () => {
       postWithdrawal: {
         status: 400,
         body: {
-          error: "You asked for 999.00 credits but only 14.00 is available right now.",
+          error: "You asked for $999.00 but only $14.00 is available right now.",
           refusal: "ABOVE_AVAILABLE",
           ...summary(),
         },
@@ -880,7 +880,7 @@ describe("choosing the amount", () => {
       });
     });
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "only 14.00 is available",
+      "only $14.00 is available",
     );
   });
 

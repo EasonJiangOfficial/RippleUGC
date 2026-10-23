@@ -85,7 +85,8 @@ beforeEach(() => {
 });
 
 describe("the refusal names the blocker, not just the prose", () => {
-  it("reports INSUFFICIENT_CREDITS as a token the panel can branch on", () => {
+  // 2026-10-23 ruling: the over-limit wall's token is MONTHLY_EDIT_LIMIT (pinned interface 1).
+  it("reports MONTHLY_EDIT_LIMIT as a token the panel can branch on", () => {
     // Matching on the title string would be a second, silent copy of the
     // refusal switch that a copy edit could break.
     const refusal = assetsStepRefusal({
@@ -93,7 +94,7 @@ describe("the refusal names the blocker, not just the prose", () => {
       hasReferenceVideo: true,
       assetCount: 0,
     });
-    expect(refusal?.reason).toBe("INSUFFICIENT_CREDITS");
+    expect(refusal?.reason).toBe("MONTHLY_EDIT_LIMIT");
   });
 });
 

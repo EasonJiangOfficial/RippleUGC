@@ -39,6 +39,17 @@ describe("notifyHeldCreditsOnUnmeteredPlan", () => {
     );
   });
 
+  it("reads as one credit in the singular", async () => {
+    db.creditAccount.findUnique.mockResolvedValue({
+      balanceCredits: { toNumber: () => 1 },
+    });
+
+    await notifyHeldCreditsOnUnmeteredPlan("u1", "LITE", "sub_1");
+    expect(notify.createNotification.mock.calls[0][0].body).toBe(
+      "1 credit stays on your account. It works again on Pro or Max.",
+    );
+  });
+
   it("stays quiet when there is nothing to hold", async () => {
     db.creditAccount.findUnique.mockResolvedValue({
       balanceCredits: { toNumber: () => 0 },

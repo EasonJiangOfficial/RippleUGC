@@ -660,13 +660,8 @@ export const ALERT_CODES = {
   STRIPE_CHECKOUT_FAILED: "STRIPE_CHECKOUT_FAILED",
   STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED: "STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED",
   // Hyper Credits — money paths that must never fail silently.
-  // The at-activation grant threw. The plan activation itself already
-  // committed, so the creator is subscribed with no credits until the nightly
-  // cron re-grants the same (user, cycle) idempotently. Degraded, not lost.
-  // ⚠️ No emitter since 2026-10-23: the webhook and the live plan change no
-  // longer grant on activation ("Don't offer any credits"). Kept only because
-  // app/api/stripe/__tests__/checkout-route.test.ts still names it.
-  CREDIT_ACTIVATION_GRANT_FAILED: "CREDIT_ACTIVATION_GRANT_FAILED",
+  // TOMBSTONE (2026-10-23): CREDIT_ACTIVATION_GRANT_FAILED is retired. Plans
+  // grant no credits ("Don't offer any credits"), so nothing can emit it.
   // A creator PAID for a credit pack and was not credited. Always CRITICAL —
   // it needs a hand-posted ADJUSTMENT, not a retry.
   CREDIT_TOPUP_UNCREDITED: "CREDIT_TOPUP_UNCREDITED",

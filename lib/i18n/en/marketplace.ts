@@ -28,8 +28,6 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
-  sendCreditPrice: "Sending to editors costs {credits} credits. Planning itself is free.",
-  sendCreditPriceOne: "Sending to editors costs {credits} credit. Planning itself is free.",
   "creatorRequest.back": "Back to editing",
   "creatorRequest.title": "Editor request",
   "creatorRequest.loading": "Loading your request…",
