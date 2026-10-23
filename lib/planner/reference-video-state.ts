@@ -110,3 +110,23 @@ export function mergeReferenceVideoWithPending<P extends ReferenceVideoPostLike>
     };
   });
 }
+
+/**
+ * What an open form field shows after a reference attach answers.
+ *
+ * The attach route auto-fills a caption or script ONLY when that field was
+ * empty on the server (lib/posts/reference-video.ts linkReferenceVideo). So the
+ * form adopts the server's value only when the field is empty in the form AND
+ * empty in `lastKnown` (the last value known to be on the server, i.e. the
+ * autosave baseline). A field that differs from `lastKnown` holds text the
+ * creator typed and has not saved yet (a cleared caption included); it always
+ * wins, and the creator's own autosave then PATCHes it over the fill.
+ */
+export function fieldAfterReferenceAttach(
+  local: string,
+  lastKnown: string | null | undefined,
+  server: string | null | undefined,
+): string {
+  if (!server || local !== "" || (lastKnown ?? "") !== "") return local;
+  return server;
+}

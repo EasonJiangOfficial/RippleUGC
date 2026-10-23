@@ -7,6 +7,7 @@
 import { describe, it, expect } from "vitest";
 import {
   applyReferenceVideoChange,
+  fieldAfterReferenceAttach,
   mergeReferenceVideoWithPending,
 } from "@/lib/planner/reference-video-state";
 import { initialReferenceFromPost } from "@/lib/planner/reference-video";
@@ -335,5 +336,27 @@ describe("safeExternalHref", () => {
     expect(safeExternalHref("data:text/html,<script>1</script>")).toBeNull();
     expect(safeExternalHref("file:///etc/passwd")).toBeNull();
     expect(safeExternalHref("not a url at all")).toBeNull();
+  });
+});
+
+describe("fieldAfterReferenceAttach", () => {
+  it("adopts the server's fill when the field is empty in the form and on the server", () => {
+    expect(fieldAfterReferenceAttach("", "", "from ref")).toBe("from ref");
+    expect(fieldAfterReferenceAttach("", null, "from ref")).toBe("from ref");
+    expect(fieldAfterReferenceAttach("", undefined, "from ref")).toBe("from ref");
+  });
+
+  it("keeps text the creator typed and has not saved", () => {
+    expect(fieldAfterReferenceAttach("mine", "", "from ref")).toBe("mine");
+  });
+
+  it("keeps a caption the creator cleared and has not saved", () => {
+    expect(fieldAfterReferenceAttach("", "saved", "saved")).toBe("");
+  });
+
+  it("is a no-op when the server returned nothing", () => {
+    expect(fieldAfterReferenceAttach("", "", null)).toBe("");
+    expect(fieldAfterReferenceAttach("", "", undefined)).toBe("");
+    expect(fieldAfterReferenceAttach("", "", "")).toBe("");
   });
 });
