@@ -79,7 +79,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 ## Plan Tiers
 
-**Free Trial** — New accounts start with ${TRIAL_DAYS} days of full Max access, no credit card needed. The trial ends after ${TRIAL_DAYS} days and that is the ONLY thing that ends it: posting is free on every plan, so publishing never uses the trial up. The trial includes ${TRIAL_FREE_POSTS} edited videos. When the ${TRIAL_DAYS} days are up you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
+**Free Trial** — New accounts start with ${TRIAL_DAYS} days of full Max access, no credit card needed. The trial ends after ${TRIAL_DAYS} days and that is the ONLY thing that ends it: posting is free on every plan, so publishing never uses the trial up. The trial includes ${TRIAL_FREE_POSTS} edited videos. When the ${TRIAL_DAYS} days are up you choose to keep Max, step down to Pro, or step down to Lite — there's no automatic charge.
 
 **Free Plan** — Not a plan you can buy: it is what an account falls back to when a trial or subscription lapses. Post scheduling, 3 posts/day, 1 UGC deal, account connections, and the Portfolio Maker (free on every plan).
 

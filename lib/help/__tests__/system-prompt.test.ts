@@ -97,3 +97,10 @@ describe("HELP_SYSTEM_PROMPT", () => {
     expect(HELP_SYSTEM_PROMPT).not.toContain("$39/mo");
     expect(HELP_SYSTEM_PROMPT).not.toContain("30 posts/day");
   });
+
+// SPEC CHANGE 2026-10-23: Lite is on sale again and FREE is not a choice, so
+// the trial's end offers Max, Pro or Lite (as /pricing/decide does).
+it("the trial's end offers Max, Pro or Lite, never Free", () => {
+  expect(HELP_SYSTEM_PROMPT).toContain("keep Max, step down to Pro, or step down to Lite");
+  expect(HELP_SYSTEM_PROMPT).not.toContain("drop to Free");
+});
