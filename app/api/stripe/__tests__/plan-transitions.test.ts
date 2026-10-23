@@ -42,11 +42,12 @@
  *     confirmation.
  *   · SAME TIER AND PRICE — successful no-op after checking live Stripe, so
  *     a pending cancellation can be cleared if one exists.
- *   · LITE — OFF SALE since 2026-10-21 (owner: "Old plans exactly", Pro and
- *     Max). Checkout answers a LITE request with a 400 and never calls Stripe;
- *     an existing LITE subscriber may still move UP. This REPLACES the
- *     2026-08-31 "step down to Lite in place" cases, whose spec the owner
- *     withdrew.
+ *   · LITE — SOLD. It was off sale 2026-10-21 → 2026-10-23 (#1834), when this
+ *     file swapped the Lite step-down cases for 400 refusals. Owner,
+ *     2026-10-23: "make sure lite plan is still a thing", so the step-down
+ *     cases are back and the refusals are gone.
+ *   · NO CREDITS — no plan change grants any (owner, 2026-10-23: "Don't offer
+ *     any credits"). The activation module is a spy that must stay unused.
  *
  * Every Stripe call is a fake. Nothing in this file may reach the network.
  */
@@ -127,8 +128,9 @@ vi.mock("@/lib/plan", () => ({
 
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
 
+const mockGrant = vi.fn(async (..._a: unknown[]) => ({}));
 vi.mock("@/lib/credits/activation", () => ({
-  grantCreditsOnPlanActivation: vi.fn(async () => ({})),
+  grantCreditsOnPlanActivation: (...a: unknown[]) => mockGrant(...a),
 }));
 
 vi.mock("@/lib/referral/checkout-discount", () => ({
@@ -338,8 +340,11 @@ describe("a live subscriber may step DOWN a tier in place (owner ruling, 2026-08
   // narrowed: /pricing/decide offers Lite, Pro and Max to people who already
   // hold a live subscription, and 24 of them are on MAX.
   for (const [from, fromPrice, to, toPrice, interval] of [
+    ["PRO", "price_pro_month", "LITE", "price_lite_month", "monthly"],
+    ["PRO", "price_pro_year", "LITE", "price_lite_year", "yearly"],
     ["MAX", "price_max_month", "PRO", "price_pro_month", "monthly"],
-    ["MAX", "price_max_year", "PRO", "price_pro_year", "yearly"],
+    ["MAX", "price_max_month", "LITE", "price_lite_month", "monthly"],
+    ["MAX", "price_max_year", "LITE", "price_lite_year", "yearly"],
   ] as const) {
     it(`${from} → ${to} (${interval}) swaps the price in place, prorated, with no second subscription`, async () => {
       subscriber(from, fromPrice);
@@ -372,6 +377,9 @@ describe("a live subscriber may step DOWN a tier in place (owner ruling, 2026-08
         where: { id: "u1" },
         data: expect.objectContaining({ plan: to, stripePriceId: toPrice }),
       });
+      // A move onto LITE goes through the Lite credit reset, never a plain write.
+      expect(persistLitePlanChangeMock).toHaveBeenCalledTimes(to === "LITE" ? 1 : 0);
+      expect(mockGrant).not.toHaveBeenCalled();
       expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
     });
   }
@@ -397,6 +405,8 @@ describe("what the guard STILL refuses: a shorter commitment", () => {
   // monthly through checkout no matter which tier they aim at — that is the
   // case where an in-place swap really does strip paid-for entitlement.
   for (const [from, fromPrice, to] of [
+    ["PRO", "price_pro_year", "LITE"],
+    ["MAX", "price_max_year", "LITE"],
     ["MAX", "price_max_year", "PRO"],
     ["PRO", "price_pro_year", "MAX"],
   ] as const) {
@@ -426,7 +436,7 @@ describe("what the guard STILL refuses: a shorter commitment", () => {
       stripePriceInterval: null,
     });
 
-    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const res = await POST(req({ tier: "LITE", interval: "monthly" }));
 
     expect(res.status).toBe(200);
     expect(mockCheckoutCreate).toHaveBeenCalled();
@@ -460,82 +470,52 @@ describe("the refusal body is consumable by planRefusalAction", () => {
   });
 });
 
-describe("LITE is off sale (owner, 2026-10-21: \"Old plans exactly\")", () => {
-  for (const interval of ["monthly", "yearly"] as const) {
-    it(`a live PRO subscriber asking for LITE (${interval}) gets a 400 and Stripe is never called`, async () => {
-      subscriber("PRO", interval === "yearly" ? "price_pro_year" : "price_pro_month");
+describe("LITE is sold again (owner, 2026-10-23)", () => {
+  for (const [interval, priceId] of [
+    ["monthly", "price_lite_month"],
+    ["yearly", "price_lite_year"],
+  ] as const) {
+    it(`a user with NO live subscription gets a ${interval} Lite Checkout on PLANS.LITE`, async () => {
+      mockUserFindUnique.mockResolvedValue({
+        id: "u1",
+        email: "trial@example.com",
+        plan: "FREE",
+        stripeCustomerId: null,
+        stripeSubscriptionId: null,
+        stripePriceId: null,
+        stripePriceInterval: null,
+      });
 
       const res = await POST(req({ tier: "LITE", interval }));
-      const body = await res.json();
 
-      expect(res.status).toBe(400);
-      expect(body.code).toBe("LITE_OFF_SALE");
-      expect(body.error).toMatch(/Lite is no longer available/);
-      expect(mockSubscriptionRetrieve).not.toHaveBeenCalled();
+      expect(res.status).toBe(200);
+      expect(mockCheckoutCreate).toHaveBeenCalledTimes(1);
+      expect(mockCheckoutCreate.mock.calls[0][0].line_items).toEqual([
+        { price: priceId, quantity: 1 },
+      ]);
+      expect(priceId).toBe(PLANS.LITE[interval === "yearly" ? "yearlyPriceId" : "monthlyPriceId"]);
       expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
-      expect(mockCheckoutCreate).not.toHaveBeenCalled();
-      expect(mockUserUpdate).not.toHaveBeenCalled();
+      expect(mockGrant).not.toHaveBeenCalled();
     });
   }
 
-  it("a user with NO subscription asking for LITE gets a 400, not a checkout", async () => {
+  it("ADMIN asking for LITE stays ADMIN: refused outright, nothing written, Stripe untouched", async () => {
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
-      email: "trial@example.com",
-      plan: "FREE",
-      stripeCustomerId: null,
-      stripeSubscriptionId: null,
-      stripePriceId: null,
-      stripePriceInterval: null,
+      email: "admin@example.com",
+      plan: "ADMIN",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+      stripePriceId: "price_pro_month",
+      stripePriceInterval: "month",
     });
 
     const res = await POST(req({ tier: "LITE", interval: "monthly" }));
 
-    expect(res.status).toBe(400);
-    expect(mockCheckoutCreate).not.toHaveBeenCalled();
-    expect(mockGetOrCreateCustomer).not.toHaveBeenCalled();
-  });
-
-  it("an existing LITE subscriber may still move UP to PRO in place", async () => {
-    subscriber("LITE", "price_lite_month");
-    mockSubscriptionUpdate.mockResolvedValue({
-      id: "sub_1",
-      cancel_at: null,
-      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
-    });
-
-    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
-
-    expect(res.status).toBe(200);
-    expect(mockUserUpdate).toHaveBeenCalledWith({
-      where: { id: "u1" },
-      data: expect.objectContaining({ plan: "PRO", stripePriceId: "price_pro_month" }),
-    });
-  });
-});
-
-describe("applyLivePlanChange never moves anyone to LITE, whichever route asks", () => {
-  it("refuses a LITE target with a 400 before reading the subscription", async () => {
-    const { applyLivePlanChange } = await import("@/lib/stripe/live-plan-change");
-    subscriber("MAX", "price_max_month");
-
-    const res = await applyLivePlanChange({
-      user: {
-        id: "u1",
-        stripeSubscriptionId: "sub_1",
-        migratedFromV1At: null,
-        createdAt: new Date("2026-01-01T00:00:00Z"),
-        v2LoyaltyClaimedAt: null,
-      },
-      priceId: "price_lite_month",
-      interval: "monthly",
-      fallbackTier: "LITE",
-      successUrl: "http://localhost:3000/dashboard",
-      logLabel: "test",
-    });
-
-    expect(res?.status).toBe(400);
+    expect(res.status).toBe(409);
     expect(mockSubscriptionRetrieve).not.toHaveBeenCalled();
     expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockUserUpdate).not.toHaveBeenCalled();
   });
 });

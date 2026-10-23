@@ -42,7 +42,6 @@ import {
   markStripeEventLedgerProcessed,
 } from "@/lib/stripe/event-ledger";
 import { syncConnectedPayoutAccountFromStripe } from "@/lib/stripe/connect-account";
-import { grantCreditsOnPlanActivation } from "@/lib/credits/activation";
 import {
   creditTopupFromCheckoutSession,
   handleCreditTopupChargeReversal,
@@ -288,20 +287,6 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   // Only explicit rollout checkout metadata can complete the trial. The paid
   // entitlement and completion marker commit together; old renewals do neither.
   if (storedPlan === "LITE") {
-    // ⛔ LITE IS OFF SALE (owner 2026-10-21) and nothing in Ripple sells it, so
-    // a move ONTO Lite from another plan came through the Stripe Customer
-    // Portal's catalog (runbook §4 step 6). Stripe already made the change, so
-    // it is persisted as sold, and an operator is told. Lite to Lite (an
-    // existing subscriber's renewal or interval change) is not a sale.
-    if (user.plan !== "LITE") {
-      await recordAlert({
-        severity: "WARN",
-        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
-        code: ALERT_CODES.STRIPE_LITE_OFF_SALE_SWITCH,
-        message: `Subscription ${subscription.id} moved onto Lite (off sale) from ${user.plan}. Remove Lite from the Customer Portal catalog.`,
-        context: { customerId, subscriptionId: subscription.id, priceId, fromPlan: user.plan },
-      });
-    }
     const { persistLitePlanChange } = await import("@/lib/credits/lite-reset");
     await persistLitePlanChange(
       user.id,
@@ -315,47 +300,13 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
     await prisma.user.update({ where: { id: user.id, plan: adminGuard }, data: planData });
   }
 
-  // ═══ HYPER CREDITS — GRANT ON THE DAY THEY PAY, NOT THE NEXT MORNING ════
-  // Until this call the ONLY grant caller was the 03:00 cron, so a creator who
-  // subscribed at 03:05 had a ZERO balance — and credits gate scheduling — for
-  // ~24h. `grantCreditsOnPlanActivation` is idempotent per (user, billing
-  // period) via CreditCycleEvent's unique triple, so this webhook replaying,
-  // a `customer.subscription.updated` storm, and tonight's cron all collapse
-  // onto one allotment. See lib/credits/activation.ts.
-  //
-  // BEST-EFFORT ON PURPOSE: the plan write above already committed. Failing the
-  // webhook here would make Stripe redeliver an activation that has ALREADY
-  // been applied, and the nightly cron re-grants the same (user, cycle)
-  // idempotently anyway — so a grant failure costs a day, while failing the
-  // activation costs the subscription. Alerted, never silent.
+  // NO ACTIVATION GRANT (owner, 2026-10-23: "Don't offer any credits"). A
+  // plan activation posts no allotment; credits are bought as top-ups.
   // ADMIN is unmetered but its credits are not "held" — never tell it so.
   if (storedPlan !== "ADMIN" && !isCreditMeteredPlan(plan)) {
     notifyHeldCreditsOnUnmeteredPlan(user.id, plan, subscription.id).catch(
       () => undefined,
     );
-  }
-
-  try {
-    await grantCreditsOnPlanActivation(user.id);
-  } catch (creditErr) {
-    console.error(
-      "[stripe/webhook] at-activation credit grant failed (non-fatal):",
-      creditErr,
-    );
-    try {
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
-        code: ALERT_CODES.CREDIT_ACTIVATION_GRANT_FAILED,
-        message: `At-activation credit grant failed for user ${user.id}: ${creditErr instanceof Error ? creditErr.message : String(creditErr)}`,
-        error: creditErr,
-        entityType: "user",
-        entityId: user.id,
-        context: { customerId, subscriptionId: subscription.id, plan },
-      });
-    } catch {
-      // A failed ALERT must not fail an activation that already committed.
-    }
   }
 
   // Re-upgrade auto-restore: if a previous downgrade soft-archived campaigns,
