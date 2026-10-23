@@ -21,6 +21,7 @@ import {
   reencryptValue,
   assertValidEncryptionKey,
   parseRotationKeysFromEnv,
+  backwardsKeysWarning,
   CIPHERTEXT_TARGETS,
   migrateTarget,
   verifyTarget,
@@ -263,6 +264,17 @@ describe("parseRotationKeysFromEnv", () => {
     expect(msg).not.toContain(bad);
   });
 
+  it("reports which env var each key came from (names only, never values)", () => {
+    expect(
+      parseRotationKeysFromEnv({ ENCRYPTION_KEY: NEW_KEY, ENCRYPTION_KEY_PREVIOUS: OLD_KEY }),
+    ).toMatchObject({ newKeySource: "ENCRYPTION_KEY", oldKeySource: "ENCRYPTION_KEY_PREVIOUS" });
+    expect(
+      parseRotationKeysFromEnv({ NEW_ENCRYPTION_KEY: NEW_KEY, OLD_ENCRYPTION_KEY: OLD_KEY, ENCRYPTION_KEY: THIRD_KEY }),
+    ).toMatchObject({ newKeySource: "NEW_ENCRYPTION_KEY", oldKeySource: "OLD_ENCRYPTION_KEY" });
+    const none = parseRotationKeysFromEnv({ ENCRYPTION_KEY: NEW_KEY }, { requireOld: false });
+    expect(none.oldKeySource).toBeUndefined();
+  });
+
   it("OLD equal to NEW parses (the run then writes nothing, see migrateTarget)", () => {
     const keys = parseRotationKeysFromEnv({ ENCRYPTION_KEY: NEW_KEY, ENCRYPTION_KEY_PREVIOUS: NEW_KEY });
     expect(keys.oldKey).toBe(keys.newKey);
@@ -310,6 +322,8 @@ function fakePrisma(model: string, rows: Row[], beforeTx?: (rows: Row[]) => void
 
 const OPTS: CliOptions = { dryRun: false, verifyOnly: false, batchSize: 2, table: null };
 const DRIVE = { model: "driveWatchFolder", columns: ["driveAccessToken", "driveRefreshToken"] };
+/** DRIVE with a plaintext tolerated in driveAccessToken, like ConnectedAccount.accessToken. */
+const DRIVE_PLAIN_OK = { ...DRIVE, plaintextAllowed: ["driveAccessToken"] };
 
 describe("migrateTarget — compare-and-swap writes", () => {
   const keys: RotationKeys = { oldKey: OLD_KEY, newKey: NEW_KEY };
@@ -322,16 +336,29 @@ describe("migrateTarget — compare-and-swap writes", () => {
       { id: "r3", driveAccessToken: "plain-not-ciphertext", driveRefreshToken: encryptWithKey("ref", OLD_KEY) },
     ];
     const { prisma, writes } = fakePrisma("driveWatchFolder", rows);
-    const tally = await migrateTarget(prisma, DRIVE, keys, OPTS);
-    expect(tally).toMatchObject({ scanned: 4, migrated: 2, alreadyNew: 1, notCiphertext: 1, raced: 0, undecryptable: 0 });
+    const tally = await migrateTarget(prisma, DRIVE_PLAIN_OK, keys, OPTS);
+    expect(tally).toMatchObject({
+      scanned: 4, migrated: 2, alreadyNew: 1, notCiphertext: 1, unexpectedPlaintext: 0, raced: 0, undecryptable: 0,
+    });
     expect(writes[0]).toEqual({ where: { id: "r1", driveAccessToken: a }, data: { driveAccessToken: expect.any(String) } });
     expect(Object.keys(writes[1].data)).toEqual(["driveRefreshToken"]);
     expect(decryptWithKey(rows[0].driveAccessToken as string, NEW_KEY)).toBe("access-a");
     expect(decryptWithKey(rows[2].driveRefreshToken as string, NEW_KEY)).toBe("ref");
     expect(rows[2].driveAccessToken).toBe("plain-not-ciphertext");
 
-    const v = await verifyTarget(prisma, DRIVE, keys, OPTS);
+    const v = await verifyTarget(prisma, DRIVE_PLAIN_OK, keys, OPTS);
     expect(v).toEqual({ ok: 3, failed: 0, notCiphertext: 1 });
+  });
+
+  it("a plaintext outside plaintextAllowed is unexpectedPlaintext and fails verify", async () => {
+    // e.g. a ciphertext that lost its gcm: prefix, or a secret written without encrypt()
+    const stripped = encryptWithKey("x", NEW_KEY).slice("gcm:".length);
+    const rows: Row[] = [{ id: "r1", driveAccessToken: null, driveRefreshToken: stripped }];
+    const { prisma, writes } = fakePrisma("driveWatchFolder", rows);
+    const tally = await migrateTarget(prisma, DRIVE_PLAIN_OK, keys, OPTS);
+    expect(tally).toMatchObject({ scanned: 1, notCiphertext: 0, unexpectedPlaintext: 1 });
+    expect(writes).toHaveLength(0);
+    expect(await verifyTarget(prisma, DRIVE_PLAIN_OK, keys, OPTS)).toEqual({ ok: 0, failed: 1, notCiphertext: 0 });
   });
 
   it("a row the app rewrote mid-run is tallied raced, not overwritten", async () => {
@@ -366,6 +393,27 @@ describe("migrateTarget — compare-and-swap writes", () => {
     const rows: Row[] = [{ id: "r1", driveAccessToken: encryptWithKey("x", THIRD_KEY), driveRefreshToken: null }];
     const { prisma } = fakePrisma("driveWatchFolder", rows);
     expect(await verifyTarget(prisma, DRIVE, keys, OPTS)).toEqual({ ok: 0, failed: 1, notCiphertext: 0 });
+  });
+});
+
+describe("backwardsKeysWarning (a run at step 1 reads the fallback keys backwards)", () => {
+  const fallback = parseRotationKeysFromEnv({ ENCRYPTION_KEY: OLD_KEY, ENCRYPTION_KEY_PREVIOUS: NEW_KEY });
+  const allNew = { alreadyNew: 5, migrated: 0, migratedLegacy: 0, raced: 0 };
+
+  it("warns when fallback keys found nothing under OLD", () => {
+    expect(backwardsKeysWarning(fallback, allNew)).toMatch(/backwards/);
+  });
+
+  it("is silent once something migrated, or with explicit OLD_/NEW_ keys", () => {
+    expect(backwardsKeysWarning(fallback, { ...allNew, migrated: 1 })).toBeNull();
+    const explicit = parseRotationKeysFromEnv({ OLD_ENCRYPTION_KEY: NEW_KEY, NEW_ENCRYPTION_KEY: OLD_KEY });
+    expect(backwardsKeysWarning(explicit, allNew)).toBeNull();
+  });
+
+  it("never includes a key value", () => {
+    const w = backwardsKeysWarning(fallback, allNew)!;
+    expect(w).not.toContain(OLD_KEY);
+    expect(w).not.toContain(NEW_KEY);
   });
 });
 
@@ -407,6 +455,11 @@ describe("CIPHERTEXT_TARGETS inventory", () => {
       0,
     );
     expect(totalColumns).toBe(15);
+  });
+
+  it("plaintext is tolerated only in ConnectedAccount.accessToken (the META_DIRECT rows)", () => {
+    const allowed = CIPHERTEXT_TARGETS.flatMap((t) => (t.plaintextAllowed ?? []).map((c) => `${t.model}.${c}`));
+    expect(allowed).toEqual(["connectedAccount.accessToken"]);
   });
 
   it("every target declares its NOT NULL columns so nulls are skipped correctly", () => {

@@ -92,7 +92,13 @@ function decryptGcm(ciphertext: string): string {
     return decryptGcmWith(key, ciphertext);
   } catch (err) {
     // Parsed only on a miss, so a bad PREVIOUS cannot break rows the primary key reads.
-    const previous = parseKey("ENCRYPTION_KEY_PREVIOUS");
+    // A malformed PREVIOUS counts as unset: the caller sees the primary error, as before.
+    let previous: Buffer | null;
+    try {
+      previous = parseKey("ENCRYPTION_KEY_PREVIOUS");
+    } catch {
+      throw err;
+    }
     if (!previous) throw err;
     try {
       return decryptGcmWith(previous, ciphertext);

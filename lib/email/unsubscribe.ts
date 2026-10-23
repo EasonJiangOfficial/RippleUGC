@@ -18,6 +18,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { appUrl } from "@/lib/email/app-url";
+import { parseKey } from "@/lib/encrypt";
 
 /**
  * How long a link in an old email keeps working. Long, because the mail
@@ -29,18 +30,28 @@ export const UNSUBSCRIBE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 /** The one list this token can turn off today. */
 const PURPOSE = "daily-target";
 
-const deriveKey = (secret: string | undefined): Buffer | null =>
-  secret
-    ? createHmac("sha256", secret).update("rippleugc:email-unsubscribe:v1").digest()
-    : null;
+/**
+ * The unsubscribe HMAC key derived from env var `name`, or null when the var is
+ * unset, blank or not a valid key (parseKey's rule: 64 hex). A whitespace or
+ * placeholder value would give a key anyone can compute, so it never counts.
+ * The HMAC input stays the raw hex string, so links already emailed still verify.
+ */
+function deriveKey(name: string): Buffer | null {
+  try {
+    if (!parseKey(name)) return null;
+  } catch {
+    return null;
+  }
+  return createHmac("sha256", process.env[name]!).update("rippleugc:email-unsubscribe:v1").digest();
+}
 
 function signingKey(): Buffer | null {
-  return deriveKey(process.env.ENCRYPTION_KEY);
+  return deriveKey("ENCRYPTION_KEY");
 }
 
 /** Every key a token may be signed with: the primary, then the previous one. */
 function verifyKeys(): Buffer[] {
-  return [process.env.ENCRYPTION_KEY, process.env.ENCRYPTION_KEY_PREVIOUS]
+  return ["ENCRYPTION_KEY", "ENCRYPTION_KEY_PREVIOUS"]
     .map(deriveKey)
     .filter((k): k is Buffer => k !== null);
 }

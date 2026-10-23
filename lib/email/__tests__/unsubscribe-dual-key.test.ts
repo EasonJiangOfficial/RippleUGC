@@ -3,6 +3,7 @@
  * key only, verify against ENCRYPTION_KEY and ENCRYPTION_KEY_PREVIOUS.
  */
 import { describe, it, expect, afterEach, vi } from "vitest";
+import { createHmac } from "node:crypto";
 import { createUnsubscribeToken, verifyUnsubscribeToken } from "@/lib/email/unsubscribe";
 
 const OLD = "0123456789abcdef".repeat(4);
@@ -50,6 +51,29 @@ describe("unsubscribe tokens across a key rotation", () => {
     const token = createUnsubscribeToken("u5")!;
     keys(NEW);
     expect(verifyUnsubscribeToken(token)).toBeNull();
+  });
+
+  it.each([["whitespace", "   "], ["placeholder", "changeme"], ["short hex", "abcd1234"]])(
+    "a %s ENCRYPTION_KEY_PREVIOUS is not a verify key (anyone could compute it)",
+    (_label, previous) => {
+      keys(NEW, previous);
+      // A token forged exactly the way the module signs, with PREVIOUS as the secret.
+      const forgedKey = createHmac("sha256", previous).update("rippleugc:email-unsubscribe:v1").digest();
+      const body = Buffer.from(
+        JSON.stringify({ p: "daily-target", u: "victim", e: Date.now() + 60_000 }),
+      ).toString("base64url");
+      const sig = createHmac("sha256", forgedKey).update(body).digest("base64url");
+      expect(verifyUnsubscribeToken(`${body}.${sig}`)).toBeNull();
+      // The valid primary still works alongside it.
+      expect(verifyUnsubscribeToken(createUnsubscribeToken("u7"))).toEqual({ userId: "u7" });
+    },
+  );
+
+  it("a blank or invalid primary mints no link (no guessable signing key)", () => {
+    keys("   ");
+    expect(createUnsubscribeToken("u8")).toBeNull();
+    keys("changeme");
+    expect(createUnsubscribeToken("u8")).toBeNull();
   });
 
   it("a forged signature is rejected with both keys set", () => {

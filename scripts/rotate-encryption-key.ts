@@ -32,8 +32,14 @@
  *     A row the app rewrote meanwhile (e.g. a Drive token refresh) matches 0
  *     rows and is tallied `raced`, not overwritten; the verify pass checks it.
  *   • A value that is neither `gcm:` nor CryptoJS (`U2FsdGVk…`) is tallied
- *     `not-ciphertext` (e.g. META_DIRECT plaintext access tokens) and never
- *     fails the run.
+ *     `not-ciphertext`. It is expected, and never fails the run, only in a
+ *     target's `plaintextAllowed` columns (ConnectedAccount.accessToken: the
+ *     META_DIRECT plaintext tokens). Anywhere else it is tallied
+ *     `unexpectedPlaintext` and fails the run (and verify): a stripped prefix,
+ *     a truncated value, or a secret written without encrypt().
+ *   • The run logs which env var each key came from (names only). Run it after
+ *     the env swap: before it, ENCRYPTION_KEY still holds OLD and the fallback
+ *     keys are backwards (see `backwardsKeysWarning`).
  *
  * USAGE (mirrors the repo's other scripts — run via tsx with .env.local)
  * ─────────────────────────────────────────────────────────────────────
@@ -143,6 +149,9 @@ export interface RotationKeys {
   /** Absent in --dry-run / --verify-only when no OLD key is configured. */
   oldKey?: string;
   newKey: string;
+  /** The env var names the keys came from (never values), for the run log. */
+  oldKeySource?: string;
+  newKeySource?: string;
   /** Raw NEXTAUTH_SECRET — only needed if legacy CryptoJS ciphertext exists. */
   legacySecret?: string;
 }
@@ -246,8 +255,31 @@ export function parseRotationKeysFromEnv(
   return {
     oldKey: oldKey?.value,
     newKey: newKey.value,
+    oldKeySource: oldKey?.name,
+    newKeySource: newKey.name,
     legacySecret: env.NEXTAUTH_SECRET || undefined,
   };
+}
+
+/**
+ * A warning when the keys came from the app's env fallback and no value was
+ * under OLD. That is either a re-run after a finished migration, or a run at
+ * step 1 (ENCRYPTION_KEY=OLD, ENCRYPTION_KEY_PREVIOUS=NEW), where the fallback
+ * reads the keys backwards and verify passes against the OLD key. The data
+ * cannot tell the two apart, so the operator must. Null otherwise.
+ */
+export function backwardsKeysWarning(
+  keys: RotationKeys,
+  totals: Pick<Tally, "alreadyNew" | "migrated" | "migratedLegacy" | "raced">,
+): string | null {
+  if (keys.newKeySource !== "ENCRYPTION_KEY" || keys.oldKeySource !== "ENCRYPTION_KEY_PREVIOUS") return null;
+  if (totals.migrated + totals.migratedLegacy + totals.raced > 0 || totals.alreadyNew === 0) return null;
+  return (
+    "WARNING: no value was under the OLD key (ENCRYPTION_KEY_PREVIOUS). If the env swap " +
+    "(ENCRYPTION_KEY=NEW, ENCRYPTION_KEY_PREVIOUS=OLD) is not done yet, these keys are " +
+    "backwards and verify checked the OLD key: do the swap, then run again. On a re-run " +
+    "after a finished migration this is expected."
+  );
 }
 
 // ─── Ciphertext inventory (every lib/encrypt.ts ciphertext column) ───────────
@@ -263,6 +295,8 @@ export interface CiphertextTarget {
    * every row worth scanning anyway, so such a target scans every row.
    */
   notNull?: string[];
+  /** Columns where a stored plaintext (not ciphertext) is expected and not fatal. */
+  plaintextAllowed?: string[];
 }
 
 /** Rows worth scanning: any target column non-null. */
@@ -286,6 +320,7 @@ export const CIPHERTEXT_TARGETS: CiphertextTarget[] = [
       "proxyUrl",
     ],
     notNull: ["accessToken"],
+    plaintextAllowed: ["accessToken"], // META_DIRECT stores 3 plaintext tokens
   },
   { model: "campaignMessaging", columns: ["botAccessToken", "slackBotToken"] },
   { model: "driveWatchFolder", columns: ["driveAccessToken", "driveRefreshToken"] },
@@ -351,6 +386,8 @@ export interface Tally {
   migratedLegacy: number;
   legacyNoSecret: number;
   notCiphertext: number;
+  /** A plaintext in a column outside `plaintextAllowed`. Fatal. */
+  unexpectedPlaintext: number;
   /** CAS write matched 0 rows: the app rewrote the value first. Not an error. */
   raced: number;
   undecryptable: number;
@@ -364,6 +401,7 @@ function newTally(): Tally {
     migratedLegacy: 0,
     legacyNoSecret: 0,
     notCiphertext: 0,
+    unexpectedPlaintext: 0,
     raced: 0,
     undecryptable: 0,
   };
@@ -431,7 +469,8 @@ export async function migrateTarget(
             tally.legacyNoSecret++;
             break;
           case "not-ciphertext":
-            tally.notCiphertext++;
+            if (target.plaintextAllowed?.includes(col)) tally.notCiphertext++;
+            else tally.unexpectedPlaintext++;
             break;
           case "undecryptable":
             tally.undecryptable++;
@@ -455,7 +494,8 @@ export async function migrateTarget(
       `${target.model}: scanned=${tally.scanned} migrated=${tally.migrated} ` +
         `legacy=${tally.migratedLegacy} alreadyNew=${tally.alreadyNew} ` +
         `undecryptable=${tally.undecryptable} legacyNoSecret=${tally.legacyNoSecret} ` +
-        `notCiphertext=${tally.notCiphertext} raced=${tally.raced}` +
+        `notCiphertext=${tally.notCiphertext} unexpectedPlaintext=${tally.unexpectedPlaintext} ` +
+        `raced=${tally.raced}` +
         (write ? "" : " (no writes)"),
     );
     if (rows.length < opts.batchSize) break;
@@ -465,7 +505,8 @@ export async function migrateTarget(
 
 /**
  * Final pass: assert every non-null target value decrypts under the NEW key.
- * Values that are not ciphertext at all are counted apart, never as failures.
+ * A plaintext in a `plaintextAllowed` column is counted apart (notCiphertext);
+ * anywhere else it is a failure.
  */
 export async function verifyTarget(
   prisma: unknown,
@@ -495,8 +536,10 @@ export async function verifyTarget(
       for (const col of target.columns) {
         const value = row[col];
         if (value == null || typeof value !== "string" || value.length === 0) continue;
-        if (!value.startsWith(GCM_PREFIX) && !value.startsWith(LEGACY_PREFIX)) notCiphertext++;
-        else if (tryDecrypt(value, keys.newKey) !== null) ok++;
+        if (!value.startsWith(GCM_PREFIX) && !value.startsWith(LEGACY_PREFIX)) {
+          if (target.plaintextAllowed?.includes(col)) notCiphertext++;
+          else failed++;
+        } else if (tryDecrypt(value, keys.newKey) !== null) ok++;
         else failed++;
       }
     }
@@ -518,7 +561,8 @@ async function main(): Promise<number> {
   }
   log(
     `mode=${opts.verifyOnly ? "verify-only" : opts.dryRun ? "dry-run" : "MIGRATE"} ` +
-      `batchSize=${opts.batchSize} oldKey=${keys.oldKey ? "present" : "absent"} ` +
+      `batchSize=${opts.batchSize} newKey=from ${keys.newKeySource} ` +
+      `oldKey=${keys.oldKey ? `from ${keys.oldKeySource}` : "absent"} ` +
       `legacySecret=${keys.legacySecret ? "present" : "absent"}`,
   );
 
@@ -544,10 +588,14 @@ async function main(): Promise<number> {
         totals.migratedLegacy += t.migratedLegacy;
         totals.legacyNoSecret += t.legacyNoSecret;
         totals.notCiphertext += t.notCiphertext;
+        totals.unexpectedPlaintext += t.unexpectedPlaintext;
         totals.raced += t.raced;
         totals.undecryptable += t.undecryptable;
       }
     }
+
+    const warning = opts.verifyOnly ? null : backwardsKeysWarning(keys, totals);
+    if (warning) log(warning);
 
     // Verification pass — always after a real migration; also on --verify-only.
     if (!opts.dryRun) {
@@ -564,7 +612,8 @@ async function main(): Promise<number> {
     `DONE totals: scanned=${totals.scanned} migrated=${totals.migrated} ` +
       `legacy=${totals.migratedLegacy} alreadyNew=${totals.alreadyNew} ` +
       `undecryptable=${totals.undecryptable} legacyNoSecret=${totals.legacyNoSecret} ` +
-      `notCiphertext=${totals.notCiphertext} raced=${totals.raced} ` +
+      `notCiphertext=${totals.notCiphertext} unexpectedPlaintext=${totals.unexpectedPlaintext} ` +
+      `raced=${totals.raced} ` +
       `verifyFailed=${verifyFailed}`,
   );
   if (opts.dryRun) {
@@ -576,9 +625,9 @@ async function main(): Promise<number> {
   }
 
   // Non-zero exit if anything could not be migrated/verified so the operator notices.
-  // notCiphertext and raced are counted, never fatal (verify covers raced rows).
+  // notCiphertext (allowed columns) and raced are counted, never fatal (verify covers raced rows).
   const hardErrors =
-    totals.undecryptable + totals.legacyNoSecret + verifyFailed;
+    totals.undecryptable + totals.legacyNoSecret + totals.unexpectedPlaintext + verifyFailed;
   return hardErrors > 0 ? 1 : 0;
 }
 

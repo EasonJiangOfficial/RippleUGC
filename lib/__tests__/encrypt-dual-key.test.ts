@@ -129,6 +129,19 @@ describe("parseKey", () => {
     }
   });
 
+  it("a bad PREVIOUS with a primary miss throws the primary's GCM error, not a config error", () => {
+    const ct = encryptUnder(THIRD, "foreign");
+    vi.stubEnv("ENCRYPTION_KEY", NEW);
+    vi.stubEnv("ENCRYPTION_KEY_PREVIOUS", "");
+    const single = decryptError(ct);
+    vi.stubEnv("ENCRYPTION_KEY_PREVIOUS", "not-hex");
+    const bad = decryptError(ct);
+    expect(bad).not.toBeNull();
+    expect(bad!.constructor).toBe(single!.constructor);
+    expect(bad!.message).toBe(single!.message);
+    expect(bad!.message).not.toContain("ENCRYPTION_KEY_PREVIOUS");
+  });
+
   it("a bad PREVIOUS does not break rows the primary key reads", () => {
     vi.stubEnv("ENCRYPTION_KEY", NEW);
     vi.stubEnv("ENCRYPTION_KEY_PREVIOUS", "");

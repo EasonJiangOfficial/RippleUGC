@@ -15,11 +15,17 @@
 >    redeploy. Both keys read; new writes use NEW.
 > 3. Run the script with that same env (it falls back to
 >    `ENCRYPTION_KEY`/`ENCRYPTION_KEY_PREVIOUS`): `--dry-run`, then a real run.
->    `raced` and `notCiphertext` counts are expected and not errors.
+>    The log names the env var each key came from. `raced` and `notCiphertext`
+>    (ConnectedAccount.accessToken only: 3 META_DIRECT plaintext tokens) are
+>    expected and not errors; `unexpectedPlaintext` anywhere else fails the run.
+>    A "keys are backwards" warning on a first run means step 2 is not done.
 > 4. Verify: `--verify-only` must report `verifyFailed=0`.
-> 5. Drop `ENCRYPTION_KEY_PREVIOUS` everywhere and redeploy. Unsubscribe links
->    emailed under OLD stop verifying at this step, so keep PREVIOUS for as long
->    as those links should work (365-day TTL) if that matters.
+> 5. Drop `ENCRYPTION_KEY_PREVIOUS` everywhere and redeploy. In a **leak**
+>    rotation (the Railway incident), do this right after verify passes: while
+>    PREVIOUS=OLD is set, whoever holds the leaked key can still forge
+>    unsubscribe links, and ciphertext made with it still decrypts. Accept that
+>    unsubscribe links emailed under OLD stop working (the Settings toggle still
+>    works). Keep PREVIOUS longer only in a routine, no-leak rotation.
 >
 > Payout recipient fingerprints (`lib/payout/recipient-fingerprint.ts`) still
 > use `ENCRYPTION_KEY` alone. The rest of this document is kept as history.

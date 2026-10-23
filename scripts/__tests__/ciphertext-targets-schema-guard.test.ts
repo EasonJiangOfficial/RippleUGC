@@ -60,6 +60,13 @@ function encryptedSchemaFields(schema: string): string[] {
   return out;
 }
 
+/**
+ * Encrypted columns the schema does not mark (no comment, no *Encrypted name),
+ * so the scanner cannot see them. lib/token-refresh.ts, among others,
+ * write encrypt() into both. They are the highest-volume ciphertext.
+ */
+const UNMARKED_ENCRYPTED = ["ConnectedAccount.accessToken", "ConnectedAccount.refreshToken"];
+
 /** `Model.field` for every column the rotation script migrates. */
 const targeted = new Set(
   CIPHERTEXT_TARGETS.flatMap((t) =>
@@ -68,7 +75,7 @@ const targeted = new Set(
 );
 
 describe("CIPHERTEXT_TARGETS covers every encrypted schema column", () => {
-  const fields = encryptedSchemaFields(SCHEMA);
+  const fields = [...encryptedSchemaFields(SCHEMA), ...UNMARKED_ENCRYPTED];
 
   it("finds the encrypted columns (the scanner is not silently empty)", () => {
     expect(fields).toEqual(
