@@ -199,6 +199,37 @@ export function moveRow<T extends { readonly id: string }>(
   return out;
 }
 
+/**
+ * Where a row dropped on `overId` lands inside its section, in dnd-kit's own
+ * terms: dragged DOWN (it sat above `overId`) it lands AFTER `overId`; dragged
+ * UP, or arriving from another section, it lands BEFORE it. That is exactly
+ * where `verticalListSortingStrategy` showed it during the drag.
+ *
+ * The old math always inserted before `overId`, so a drag down by one row was
+ * a no-op and a longer drag down landed one row short.
+ *
+ * `sectionIds` is the section in display order (top first), dragged row
+ * included when it is in this section. `overId` missing → tail.
+ */
+export function dropPlacement(
+  sectionIds: ReadonlyArray<string>,
+  draggedId: string,
+  overId: string,
+): { prevId: string | null; nextId: string | null; intent: string[]; after: boolean } {
+  const from = sectionIds.indexOf(draggedId);
+  const others = sectionIds.filter((id) => id !== draggedId);
+  const overIdx = others.indexOf(overId);
+  const after = overIdx >= 0 && from >= 0 && from <= overIdx;
+  const insertAt = overIdx < 0 ? others.length : after ? overIdx + 1 : overIdx;
+  const intent = [...others.slice(0, insertAt), draggedId, ...others.slice(insertAt)];
+  return {
+    prevId: insertAt > 0 ? intent[insertAt - 1] : null,
+    nextId: insertAt + 1 < intent.length ? intent[insertAt + 1] : null,
+    intent,
+    after,
+  };
+}
+
 /** One section that needs its sortOrder re-stamped to match the display. */
 export interface SeededSection<P extends string> {
   readonly phase: P;
@@ -300,7 +331,8 @@ export interface FlatLiveRow<P extends string> {
  * `live` is every real row currently in client state (the dragged row already
  * carrying its optimistic post-drop `sortOrder`). The order is taken from
  * `sortPostsForMode(live, "custom")` — literally what renders the flat list —
- * with the dragged row lifted out and re-inserted immediately ABOVE `overId`.
+ * with the dragged row lifted out and re-inserted immediately ABOVE `overId`
+ * (or BELOW it when `placeAfter`, a drag down).
  * That is INTENT order rather than sortOrder order on purpose: a `gap<=1` drop
  * can produce a DUPLICATE rank whose sorted position is ambiguous, and a stable
  * sort would then preserve the pre-drop order and re-code the wrong sequence
@@ -315,6 +347,8 @@ export function buildFlatDropRebalancePlan<P extends string>(
   live: ReadonlyArray<FlatLiveRow<P>>,
   draggedId: string,
   overId: string,
+  /** True when the drop lands BELOW `overId` (a drag down; see `dropPlacement`). */
+  placeAfter = false,
 ): CustomOrderSeed<P> {
   const dragged = live.find((r) => r.id === draggedId);
   if (!dragged) return { byId: new Map(), sections: [] };
@@ -325,7 +359,7 @@ export function buildFlatDropRebalancePlan<P extends string>(
   // overId missing (raced out of the list) → treat the drop as "to the top",
   // matching the neighbour math's own head fallback rather than dropping the
   // rebalance entirely.
-  const insertAt = overIndex < 0 ? 0 : overIndex;
+  const insertAt = overIndex < 0 ? 0 : placeAfter ? overIndex + 1 : overIndex;
 
   const intentOrdered = [
     ...withoutDragged.slice(0, insertAt),

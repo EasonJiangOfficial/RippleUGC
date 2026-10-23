@@ -16,6 +16,7 @@
 import { describe, it, expect } from "vitest";
 import {
   computeSortOrder,
+  dropPlacement,
   rebalanceSortOrders,
   moveRow,
   REBALANCE_STEP,
@@ -267,5 +268,44 @@ describe("moveRow", () => {
     expect(moveRow(base, 0, 99).map((r) => r.id)).toEqual(
       base.map((r) => r.id),
     );
+  });
+});
+
+describe("dropPlacement — the row lands where dnd-kit showed it", () => {
+  const ids = ["a", "b", "c", "d"];
+  it("drag DOWN by one lands AFTER the row it was dropped on (was a no-op)", () => {
+    const r = dropPlacement(ids, "a", "b");
+    expect(r.intent).toEqual(["b", "a", "c", "d"]);
+    expect(r).toMatchObject({ prevId: "b", nextId: "c", after: true });
+  });
+  it("drag DOWN to the bottom lands last", () => {
+    expect(dropPlacement(ids, "a", "d")).toMatchObject({
+      intent: ["b", "c", "d", "a"],
+      prevId: "d",
+      nextId: null,
+    });
+  });
+  it("drag UP lands BEFORE the row it was dropped on", () => {
+    expect(dropPlacement(ids, "d", "b")).toMatchObject({
+      intent: ["a", "d", "b", "c"],
+      prevId: "a",
+      nextId: "b",
+      after: false,
+    });
+    expect(dropPlacement(ids, "c", "a")).toMatchObject({ prevId: null, nextId: "a" });
+  });
+  it("a row from another section lands before the row it was dropped on", () => {
+    expect(dropPlacement(ids, "x", "c")).toMatchObject({
+      intent: ["a", "b", "x", "c", "d"],
+      prevId: "b",
+      nextId: "c",
+    });
+  });
+  it("an overId that raced out of the section falls back to the tail", () => {
+    expect(dropPlacement(ids, "a", "gone")).toMatchObject({
+      intent: ["b", "c", "d", "a"],
+      prevId: "d",
+      nextId: null,
+    });
   });
 });

@@ -138,6 +138,7 @@ import {
   buildFlatCustomOrderSeed,
   buildFlatDropRebalancePlan,
   computeSortOrder,
+  dropPlacement,
   rebalanceSortOrders,
   type SortOrderRow,
 } from "@/lib/planner/sort-order";
@@ -589,6 +590,16 @@ export function PostPlannerTable({
    */
   const [deviations, setDeviations] = useState<Set<string>>(() => new Set());
   const [showAllSet, setShowAllSet] = useState<Set<string>>(() => new Set());
+  /**
+   * Rows added in THIS page session (temp id, then the real id). "Show less"
+   * never hides them — they stay in their group's slice in their real order.
+   * Owner, 2026-10-23: "if I have show less activated and add a new video it
+   * should still show the new video row ... not hide it". Not persisted: on a
+   * reload the group is back to its plain first-N slice.
+   */
+  const [sessionAddedIds, setSessionAddedIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   /** The viewer's global UGC-deal order (lib/planner/deal-order.ts). */
   const [dealOrder, setDealOrder] = useState<string[]>([]);
   /**
@@ -1278,6 +1289,7 @@ export function PostPlannerTable({
         const slice = sliceBrandPosts({
           posts: brand.posts,
           isShowAll: isShowAll(section.phase, brand.key, showAllSet),
+          keepVisible: sessionAddedIds,
         });
         for (const post of slice.visible) {
           if (isPlaceholderRow(post.id)) continue;
@@ -1287,7 +1299,7 @@ export function PostPlannerTable({
       out.set(section.phase, ids);
     }
     return out;
-  }, [sections, showAllSet]);
+  }, [sections, showAllSet, sessionAddedIds]);
 
   /**
    * Per-section ordered id list keyed by `${phase}|${campaignId}`.
@@ -1304,6 +1316,7 @@ export function PostPlannerTable({
         const slice = sliceBrandPosts({
           posts: brand.posts,
           isShowAll: isShowAll(section.phase, brand.key, showAllSet),
+          keepVisible: sessionAddedIds,
         });
         for (const post of slice.visible) {
           if (isPlaceholderRow(post.id)) continue;
@@ -1318,7 +1331,7 @@ export function PostPlannerTable({
       }
     }
     return out;
-  }, [sections, sectionKey, showAllSet]);
+  }, [sections, sectionKey, showAllSet, sessionAddedIds]);
 
   /**
    * Lookup: postId → its current phase + adjacent siblings. Used by
@@ -1545,7 +1558,7 @@ export function PostPlannerTable({
    * call remains valid and its same-section invariant holds.
    */
   const rebalanceFlatGlobally = useCallback(
-    async (draggedId: string, overId: string): Promise<void> => {
+    async (draggedId: string, overId: string, placeAfter = false): Promise<void> => {
       // Same row filter as `sectionRowsFor`, so each per-section batch covers
       // exactly the rows the server expects (the endpoint 409s a partial one).
       const live = postsRef.current
@@ -1561,6 +1574,7 @@ export function PostPlannerTable({
         live,
         draggedId,
         overId,
+        placeAfter,
       );
       if (byId.size === 0) return;
 
@@ -1892,12 +1906,10 @@ export function PostPlannerTable({
       // live snapshot.
       const liveSectionRows = sectionRowsFor(overPhase, overCampaign);
       const sectionIds = liveSectionRows.map((r) => r.id);
-      const filtered = sectionIds.filter((id) => id !== draggedId);
-      let overIndex = filtered.indexOf(overId);
-      if (overIndex < 0) {
+      if (!sectionIds.includes(overId)) {
         // Race: the overId is no longer in the live section (e.g. it
         // moved during the drag, or sortOrder=0 made sectionRowsFor
-        // drop it). Fall back to appending at the section tail so the
+        // drop it). `dropPlacement` falls back to the section tail so the
         // drop still lands somewhere visible — silently aborting would
         // strand the user with a snapped-back row and no feedback.
         // eslint-disable-next-line no-console
@@ -1905,15 +1917,17 @@ export function PostPlannerTable({
           "[planner-dnd] overId missing from live section, falling back to tail",
           { draggedId, overId, section: sectionKey(overPhase, overCampaign) },
         );
-        overIndex = filtered.length; // tail position
       }
 
-      // DESC render: "above" the over row has LARGER sortOrder.
-      // prev = id at (overIndex - 1) or null (dropping at top).
-      // next = id at `overIndex` (= overId in the happy path; null when
-      // we fell back to the tail since `overIndex === filtered.length`).
-      const prevId = overIndex > 0 ? filtered[overIndex - 1] : null;
-      const nextId = overIndex < filtered.length ? filtered[overIndex] : null;
+      // Owner, 2026-10-23: "allow me to rearange rows in their own sections".
+      // The row lands where dnd-kit SHOWED it: after `overId` on a drag down,
+      // before it on a drag up. (This always inserted before, so a drag down
+      // by one row was a no-op and longer drags down landed one row short.)
+      const { prevId, nextId, intent, after } = dropPlacement(
+        sectionIds,
+        draggedId,
+        overId,
+      );
       const prevRow = prevId
         ? (() => {
             const p = findPostById(prevId);
@@ -1961,28 +1975,19 @@ export function PostPlannerTable({
         // sorted list would tie and interleave — undoing the drop the user just
         // made. Re-derive across the whole list instead.
         if (groupModeRef.current === "none") {
-          await rebalanceFlatGlobally(draggedId, overId);
+          await rebalanceFlatGlobally(draggedId, overId, after);
           return;
         }
         // Codex pass-2 P1.A: when computeSortOrder returns a duplicate
         // (gap≤1 or MIN/MAX clamp), sorting the rebalance snapshot by
         // sortOrder becomes ambiguous and stable sort can preserve the
         // OLD (pre-drop) order — the rebalance then re-codes the wrong
-        // sequence. Build the snapshot in INTENT order directly: take
-        // the pre-drop section without the dragged row, then re-insert
-        // the dragged row above `overId` (= INSERT BEFORE in DESC).
-        const preDrop = sectionRowsFor(overPhase, fromCampaign);
-        const withoutDragged = preDrop.filter((r) => r.id !== draggedId);
-        const overIndexInSection = withoutDragged.findIndex(
-          (r) => r.id === overId,
+        // sequence. Use the INTENT order `dropPlacement` already built.
+        await rebalanceSection(
+          overPhase,
+          fromCampaign,
+          intent.map((id) => ({ id, sortOrder: id === draggedId ? sortOrder : 0 })),
         );
-        const insertAt = overIndexInSection < 0 ? 0 : overIndexInSection;
-        const intentOrdered: SortOrderRow[] = [
-          ...withoutDragged.slice(0, insertAt),
-          { id: draggedId, sortOrder },
-          ...withoutDragged.slice(insertAt),
-        ];
-        await rebalanceSection(overPhase, fromCampaign, intentOrdered);
       }
     },
     [
@@ -2349,6 +2354,13 @@ export function PostPlannerTable({
       //    the placeholder row instead of dropping it (codex-review-1).
       pendingDraftRef.current.add(tempId);
       setPosts((prev) => [...prev, placeholder as ApiPost]);
+      setSessionAddedIds((prev) => new Set(prev).add(tempId));
+      const forgetTemp = () =>
+        setSessionAddedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(tempId);
+          return next;
+        });
 
       try {
         // 2. Persist the draft. The endpoint applies sensible defaults
@@ -2377,6 +2389,7 @@ export function PostPlannerTable({
           setPosts((prev) =>
             rollbackOptimisticDraft(prev as OptimisticPost[], tempId) as ApiPost[],
           );
+          forgetTemp();
           const serverMessage =
             body &&
             typeof body === "object" &&
@@ -2419,6 +2432,12 @@ export function PostPlannerTable({
         // No longer pending — the row now has a real id and won't be
         // touched by the polling preservation pass.
         pendingDraftRef.current.delete(tempId);
+        setSessionAddedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(tempId);
+          next.add(realPost.id);
+          return next;
+        });
 
         // 4. Open the slide-out — ONLY if this call opted in (a row click).
         //    Every add-a-video affordance does not, so it stops here: the row
@@ -2435,6 +2454,7 @@ export function PostPlannerTable({
         setPosts((prev) =>
           rollbackOptimisticDraft(prev as OptimisticPost[], tempId) as ApiPost[],
         );
+        forgetTemp();
         toast.error(
           err instanceof Error
             ? err.message
@@ -3010,6 +3030,7 @@ export function PostPlannerTable({
                     campaignBrandIdFor={campaignBrandIdFor}
                     campaignFor={campaignFor}
                     isShowAll={isShowAll(phaseGroup.phase, brand.key, showAllSet)}
+                    keepVisible={sessionAddedIds}
                     onToggleShowAll={() =>
                       handleToggleShowAll(phaseGroup.phase, brand.key)
                     }
@@ -3299,6 +3320,8 @@ interface BrandTableProps {
   isShowAll: boolean;
   /** FIX 3 — toggle the "Show all" expansion for this brand. */
   onToggleShowAll: () => void;
+  /** Rows added this session: never hidden by "Show less" (sliceBrandPosts). */
+  keepVisible: ReadonlySet<string>;
   /** True while THIS group's "Add video" draft POST is in flight. */
   addPending: boolean;
   /** "Add video" in this group: a draft in this group's phase and deal. */
@@ -3325,6 +3348,7 @@ function BrandTable({
   onDeleteRequest,
   isShowAll: isShowAllProp,
   onToggleShowAll,
+  keepVisible,
   addPending,
   onAdd,
 }: BrandTableProps) {
@@ -3406,6 +3430,7 @@ function BrandTable({
                 const slice = sliceBrandPosts({
                   posts: brand.posts,
                   isShowAll: isShowAllProp,
+                  keepVisible,
                 });
                 return slice.visible.map((post) => (
                   <SortableRow
@@ -3434,6 +3459,7 @@ function BrandTable({
                 const slice = sliceBrandPosts({
                   posts: brand.posts,
                   isShowAll: isShowAllProp,
+                  keepVisible,
                 });
                 if (!slice.showLink) return null;
                 return (
