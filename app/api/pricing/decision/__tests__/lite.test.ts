@@ -1,5 +1,5 @@
 /**
- * Tests for POST /api/pricing/decision/lite — "Continue with Lite".
+ * Tests for POST /api/pricing/decision/lite — "Downgrade to Lite".
  *
  * This route had NO tests. It gained two guards with the Blocker-3 sweep (the
  * shared `isRealStripeSubscriptionId` check, and the admin act-as guardrail

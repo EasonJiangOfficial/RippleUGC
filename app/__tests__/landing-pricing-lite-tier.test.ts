@@ -292,6 +292,18 @@ describe("THE TRIAL IS THE MAX BUTTON", () => {
 });
 
 describe("⛔ THERE IS NO TYPEFORM IN FRONT OF THE CARDS (owner, 2026-10-23)", () => {
+  // 2026-10-23 ruling: the typeform's code is deleted, so its stylesheet goes
+  // with it. No selector may style the deleted flow, and no comment may name
+  // a deleted file as if it were live.
+  it("app/globals.css carries no typeform styles", () => {
+    const css = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
+    expect(css).not.toMatch(/\[data-flow-/);
+    expect(css).not.toMatch(/--flow-/);
+    expect(css).not.toMatch(/@keyframes flow-/);
+    expect(css).not.toContain("EarningsFlow");
+    expect(css).not.toContain("components/pricing/flow/");
+  });
+
   /*
    * The cards used to be a conditional render behind `flowAnswers`, which was
    * null until a four-question typeform finished (owner, three times: "I
@@ -478,7 +490,10 @@ describe("the in-app pricing surfaces match", () => {
   );
 
   it("/pricing/decide sells Lite again, and has no typeform", () => {
-    expect(decide).toContain('"Continue with Lite"');
+    // 2026-10-23 ruling: a trial-ender was never on Lite, so the step down
+    // reads "Downgrade to Lite", like "Downgrade to Pro".
+    expect(decide).toContain('"Downgrade to Lite"');
+    expect(decide).not.toContain('"Continue with Lite"');
     expect(decide).toContain('"Choose Lite"');
     expect(decide).toContain('choosePaid("lite")');
     expect(decide).toContain("md:grid-cols-3");
@@ -486,6 +501,13 @@ describe("the in-app pricing surfaces match", () => {
     expect(decide).not.toContain("earningsAnsweredAt");
     expect(decide).not.toContain("$0");
     expect(decide).not.toContain("Downgrade to Free");
+  });
+
+  // 2026-10-23 ruling (three cards side by side): Lite's one-line tagline must
+  // not lift its price and list above Pro and Max, and the CTAs share a foot.
+  it("/pricing/decide reserves two tagline lines and pins each CTA to the card foot", () => {
+    expect(decide).toMatch(/md:min-h-\[2\.9em\]">\s*\{PLAN_CARD_TAGLINES\[c\.key\]\}/);
+    expect(decide).toMatch(/<div aria-hidden className="grow" \/>\s*<button\s+onClick=\{c\.onClick\}/);
   });
 
   it("/pricing sells the Lite tier again, as Ripple Lite with a ghost button", () => {

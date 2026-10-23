@@ -74,9 +74,10 @@ describe("/pricing/decide names the wall the creator actually hit", () => {
       screen.getByRole("button", { name: "Downgrade to Pro" }),
     ).toBeTruthy();
     // SPEC CHANGE 2026-10-23 (owner: "make sure lite plan is still a thing"):
-    // the trial cohort can step down to Lite again.
+    // the trial cohort can step down to Lite again. It reads "Downgrade",
+    // like Pro: they were on Max, never on Lite.
     expect(
-      screen.getByRole("button", { name: "Continue with Lite" }),
+      screen.getByRole("button", { name: "Downgrade to Lite" }),
     ).toBeTruthy();
   });
 
@@ -267,7 +268,8 @@ describe("the cards come first: there is no typeform in front of the payment", (
     expect(await screen.findByText(TRIAL_ENDED_HEADLINE)).toBeTruthy();
     expect(await screen.findByText("Keep Max")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Downgrade to Pro" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Continue with Lite" })).toBeTruthy();
+    // 2026-10-23 ruling: Lite is offered again, as a step down.
+    expect(screen.getByRole("button", { name: "Downgrade to Lite" })).toBeTruthy();
     expect(screen.queryByText(QUESTION)).toBeNull();
     expect(screen.queryByTestId("pricing-decide-flow")).toBeNull();
   });

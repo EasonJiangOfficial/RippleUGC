@@ -2,7 +2,7 @@
  * POST /api/pricing/decision/lite
  * Body: { interval: "monthly" | "yearly" }
  *
- * Trial-end pricing decision — "Continue with Lite".
+ * Trial-end pricing decision — "Downgrade to Lite".
  *
  * Added 2026-07-31 with the V2 tier restructure. Before it, /pricing/decide
  * offered Free / Pro / Max and the ENTRY option was a $0 downgrade. FREE is no

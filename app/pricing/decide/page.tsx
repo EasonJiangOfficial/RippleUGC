@@ -395,7 +395,7 @@ export default function PricingDecidePage() {
       label: "Lite",
       price: PRICING.lite,
       badge: "",
-      cta: hadTrial ? "Continue with Lite" : "Choose Lite",
+      cta: hadTrial ? "Downgrade to Lite" : "Choose Lite",
       onClick: () => choosePaid("lite"),
       primary: false,
     },
@@ -588,7 +588,9 @@ export default function PricingDecidePage() {
                       </span>
                     )}
                   </div>
-                  <p className="mt-1.5 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                  {/* Two lines reserved at md+, so a one-line tagline (Lite)
+                      does not lift its price and list above Pro and Max. */}
+                  <p className="mt-1.5 text-[13px] leading-[1.45] text-[var(--text-muted)] md:min-h-[2.9em]">
                     {PLAN_CARD_TAGLINES[c.key]}
                   </p>
 
@@ -683,6 +685,8 @@ export default function PricingDecidePage() {
                     </div>
                   ) : null}
 
+                  {/* Pushes the CTA to the card's foot so all three line up. */}
+                  <div aria-hidden className="grow" />
                   <button
                     onClick={c.onClick}
                     disabled={action !== null}
