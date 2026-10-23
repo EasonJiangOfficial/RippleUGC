@@ -118,7 +118,7 @@ describe("no roadmap, for any tier or signal shape, contains a Drive step", () =
           // subject is unchanged: apart from the plan-keyed steps, every tier
           // gets a byte-identical checklist, which is what "Drive left no tier
           // dependence behind" means.
-          .steps.filter((s) => s.id !== "editing" && s.id !== "credits")
+          .steps.filter((s) => s.id !== "editing")
           .map((s) => `${s.id}:${s.skipped}`)
           .join(","),
       ),
@@ -195,7 +195,6 @@ describe("the two cohorts the owner asked about", () => {
         // This case is "a PRO creator can reach 100%", so every step that
         // applies to PRO — and PRO is credit-metered, so both of these do — has
         // to be satisfied for the assertion to still be about Drive.
-        creditsVisited: true,
         financesVisited: true,
       }),
       "PRO",

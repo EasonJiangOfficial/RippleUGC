@@ -34,8 +34,7 @@
  *
  * ═══ THE COPY IS DERIVED, NEVER TYPED ══════════════════════════════════════
  * Every reason below is read out of the module that already owns the fact:
- * `PLAN_LIMITS` and `PLAN_FEATURES` (lib/plan-features.ts),
- * `MONTHLY_CREDIT_ALLOTMENT` (lib/credits/plans.ts), and the vetted
+ * `PLAN_LIMITS` and `PLAN_FEATURES` (lib/plan-features.ts), and the vetted
  * `MAX_ONLY_BENEFITS` registry (./max-benefits.ts). Nothing here is a
  * marketing sentence somebody invented — if a number moves, the prompt moves
  * with it, and a benefit cannot be advertised that no module enforces.
@@ -44,7 +43,7 @@
  * 1. ⛔ **A PRO→MAX PROMPT SELLS VOLUME, NEVER FEATURES.** Owner: PRO and MAX
  *    have the same feature access — *"insp section, auto editing, auto posting,
  *    all the features"*. So {@link MAX_UPGRADE_REASONS} is built exclusively
- *    from headroom: credits a month, API posts a day, view refreshes a day, UGC
+ *    from headroom: posts a day, view refreshes a day, UGC
  *    deals, planner runway.
  *
  *    ⚠️ RECORDED DISCREPANCY, NOT SILENTLY RESOLVED. The shipped tree does
@@ -57,20 +56,18 @@
  *    to {@link MAX_UPGRADE_REASONS} — do not "fix" the derivation to sweep in
  *    every `pro: false` row, which would also sweep in whatever lands next.
  *
- * 2. ⛔ **LITE IS NOT A METERED PLAN WITH A ZERO BALANCE.** LITE is outside the
- *    credit system entirely (lib/credits/plans.ts header). So the LITE→PRO
- *    credit line states what PRO *gains* and says LITE does not use credits at
- *    all; it never prints a LITE allotment, because there is not one.
+ * 2. ⛔ **NO CREDIT LINE, EVER.** Credits are bought packs for editing on
+ *    Pro and Max (owner, 2026-10-23); an upgrade prompt never sells or
+ *    mentions them. Lite's sell over the free tier is "Video editing done for
+ *    you", a capability, not an allotment.
  *
- * 3. ⛔ **A REASON IS ONLY EVER AN INCREASE.** LITE is off sale (2026-10-21)
- *    and keeps its own limits, some of which are HIGHER than PRO's restored
- *    pre-V2 ones (LITE 40 posts a day, PRO 10). A line reading "10 posts a
- *    day, up from 40" would be a lie, so {@link gain} drops any number that
- *    does not actually go up.
+ * 3. ⛔ **A REASON IS ONLY EVER AN INCREASE.** LITE keeps its own limits, some
+ *    of which are HIGHER than PRO's restored pre-V2 ones (LITE 40 posts a day,
+ *    PRO 10). A line reading "10 posts a day, up from 40" would be a lie, so
+ *    {@link gain} drops any number that does not actually go up.
  *
- * VOCABULARY: never "premium" anything. Credits are for editing only.
+ * VOCABULARY: never "premium" anything.
  */
-import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
 import type { PlanTier } from "@/lib/plan-tiers";
 import { PLAN_UPGRADE_ACTION, type PlanRefusalAction } from "./refusal-action";
@@ -133,9 +130,10 @@ function count(n: number): string {
  * the Inspiration research agent (`lite: false, pro: false, max: true`) out of
  * a LITE→PRO sell: buying PRO does not get it.
  *
- * ⛔ THE CREDITS ROW IS EXCLUDED: an allotment is not a capability, and it is
- * stated below in its own LITE-safe line (ruling 2). The match is on the word
- * "credits" rather than the full row name, which is copy that moves.
+ * ⛔ THE CREDITS ROW IS EXCLUDED BY NAME (ruling 2). It has `lite: false` too,
+ * and would print "Credits for editing (4 per video)" as a reason to buy Pro,
+ * which is exactly the credit line the owner removed. Seen on the /billing
+ * screenshot when the filter was first dropped.
  */
 export const LITE_TO_PRO_FEATURE_GAINS: readonly string[] = Object.freeze(
   PLAN_FEATURES.filter(
@@ -177,9 +175,6 @@ export const PRO_UPGRADE_REASONS: readonly string[] = Object.freeze([
   ...gain("posts a day", PLAN_LIMITS.pro.postsPerDay, PLAN_LIMITS.lite.postsPerDay),
   ...gain("UGC Deals", PLAN_LIMITS.pro.campaigns, PLAN_LIMITS.lite.campaigns),
   ...gain("view refreshes a day", PLAN_LIMITS.pro.refreshesPerDay, PLAN_LIMITS.lite.refreshesPerDay),
-  // ⛔ Ruling 2: never render LITE as "0 credits". LITE is outside the credit
-  // system, so this line states what PRO gains and says so plainly.
-  `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month for editing. Lite does not use credits at all`,
 ]);
 
 /**
@@ -187,7 +182,6 @@ export const PRO_UPGRADE_REASONS: readonly string[] = Object.freeze([
  * a headroom delta between two numbers this repo already enforces.
  */
 export const MAX_UPGRADE_REASONS: readonly string[] = Object.freeze([
-  ...gain("editing credits a month", MONTHLY_CREDIT_ALLOTMENT.MAX, MONTHLY_CREDIT_ALLOTMENT.PRO),
   ...gain("posts a day", PLAN_LIMITS.max.postsPerDay, PLAN_LIMITS.pro.postsPerDay),
   ...gain("UGC Deals", PLAN_LIMITS.max.campaigns, PLAN_LIMITS.pro.campaigns),
   ...gain("view refreshes a day", PLAN_LIMITS.max.refreshesPerDay, PLAN_LIMITS.pro.refreshesPerDay),

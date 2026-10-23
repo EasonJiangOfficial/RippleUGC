@@ -190,18 +190,15 @@ function seedGates(over: {
    */
   editingVisitedAt?: Date | null;
   /**
-   * `User.creditsVisitedAt` / `User.financesVisitedAt` — the ONLY signals
-   * behind the two steps added 2026-09-05, when the owner handed the step
-   * videos over: *"these are the videos you need to attach to the onboarding
-   * items ... you might need to make more steps on onboarding for some of
-   * these"* (`credits.mp4`, `finances.mp4`).
+   * `User.financesVisitedAt` — the ONLY signal behind the finances step added
+   * 2026-09-05 (owner handed the step videos over). The credits step it was
+   * added beside was retired 2026-10-23.
    *
-   * BOTH DEFAULT TO null, for the same two reasons as their two siblings above:
+   * DEFAULTS TO null, for the same two reasons as its two siblings above:
    * it is the state of every existing row (nullable, no backfill), and a
    * fixture that has not thought about the step must leave it UNTICKED rather
    * than credit a visit that never happened.
    */
-  creditsVisitedAt?: Date | null;
   financesVisitedAt?: Date | null;
   /**
    * `User.autoEditingEnabled` — NOT a completion signal. The creator's own
@@ -255,7 +252,6 @@ function seedGates(over: {
     partnerCallBookedAt: over.partnerCallBookedAt ?? null,
     inspirationVisitedAt: over.inspirationVisitedAt ?? null,
     editingVisitedAt: over.editingVisitedAt ?? null,
-    creditsVisitedAt: over.creditsVisitedAt ?? null,
     financesVisitedAt: over.financesVisitedAt ?? null,
     autoEditingEnabled: over.autoEditingEnabled ?? true,
     roadmapMode: over.roadmapMode ?? "SYSTEM",
@@ -429,17 +425,14 @@ describe("getCreatorOnboardingRoadmap", () => {
     // fixture is PRO, so leaving it unvisited would have captured `nextStep` and
     // broken the assertion below for a reason having nothing to do with the
     // loader wiring this case is about.
-    // ⛳ `creditsVisitedAt` / `financesVisitedAt` ADDED 2026-09-05 with the two
-    // steps the owner's videos needed (*"you might need to make more steps on
-    // onboarding for some of these"* — `credits.mp4`, `finances.mp4`), for
+    // ⛳ `financesVisitedAt` ADDED 2026-09-05 with the finances step, for
     // exactly the reason `editingVisitedAt` was added the day before: this
     // fixture's premise is that only the OPTIONAL publish step is outstanding,
-    // and an unvisited new step would capture `nextStep` and make the assertion
+    // and an unvisited step would capture `nextStep` and make the assertion
     // below a statement about that step instead of about the loader wiring.
     seedGates({
       inspirationVisitedAt: new Date("2026-08-27T00:00:00Z"),
       editingVisitedAt: new Date("2026-09-04T00:00:00Z"),
-      creditsVisitedAt: new Date("2026-09-05T00:00:00Z"),
       financesVisitedAt: new Date("2026-09-05T00:00:00Z"),
     });
 
@@ -501,10 +494,9 @@ describe("getCreatorOnboardingRoadmap", () => {
     const countable = (r: typeof free) =>
       r.steps.filter((st) => !st.skipped && st.optional !== true).map((st) => st.id);
     // ⛳ "finances" JOINED 2026-09-05 (owner, handing over `finances.mp4`). It
-    // applies to EVERY plan, so it lands on the FREE list too — and so does
-    // "credits", since later the same day.
+    // applies to EVERY plan, so it lands on the FREE list too. ("credits"
+    // joined the same day and was retired 2026-10-23.)
     expect(countable(free)).toEqual([
-      "credits",
       "campaign",
       "accounts",
       "inspiration",
@@ -513,37 +505,21 @@ describe("getCreatorOnboardingRoadmap", () => {
     // A LITE/FREE creator's denominator is UNCHANGED by the EDITING step — that
     // is the half of the ruling that protects them: the step is absent, not an
     // unreachable row holding their percentage down.
-    // ⛳ BACK TO ONE TIER-KEYED STEP (2026-09-05, later the same day). For a few
-    // hours there were two: "credits" was `skipped` outside the credit system
-    // (owner spec Q8: *"LITE isn't credit-metered at all"*). The owner then
-    // renamed it *"How boosted versus normal UGC deals and credits work"* and
-    // gave it the plan-neutral boosted lesson, so it applies to every tier and
-    // only its completion predicate is metered. The property is unchanged — the
-    // tiers differ by EXACTLY the plan-keyed step.
+    // The tiers differ by EXACTLY the plan-keyed editing step.
     expect(countable(pro)).toEqual([
-      "credits",
       "campaign",
       "accounts",
       "inspiration",
       "editing",
       "finances",
     ]);
-    expect(free.steps.find((st) => st.id === "credits")?.skipped).toBe(false);
-    expect(pro.steps.find((st) => st.id === "credits")?.skipped).toBe(false);
+    expect(free.steps.some((st) => (st.id as string) === "credits")).toBe(false);
+    expect(pro.steps.some((st) => (st.id as string) === "credits")).toBe(false);
     expect(free.total).toBe(countable(free).length);
     expect(pro.total).toBe(countable(pro).length);
-    // ⛳ THE TWO PLANS DIVERGE HERE SINCE 2026-09-05, AND THAT DIVERGENCE IS
-    // THE WHOLE POINT OF THE NEW CREDITS RULE, seen end to end through the
-    // loader:
-    //  · FREE is not credit-metered, so the "credits" step completes on its
-    //    lessons alone and the walk carries straight on to "accounts". A LITE
-    //    or FREE creator is never stranded on a page that has nothing for them.
-    //  · PRO IS metered, so that creator still has to open /credits, and the
-    //    step holds the CTA until they do.
+    // With the credits step retired, both plans land on the same next row.
     expect(free.nextStep?.id).toBe("accounts");
-    expect(pro.nextStep?.id).toBe("credits");
-    expect(free.steps.find((st) => st.id === "credits")?.completed).toBe(true);
-    expect(pro.steps.find((st) => st.id === "credits")?.completed).toBe(false);
+    expect(pro.nextStep?.id).toBe("accounts");
   });
 
   it("returns completed roadmap when all signals are satisfied", async () => {
@@ -567,17 +543,14 @@ describe("getCreatorOnboardingRoadmap", () => {
     // the fixture is MAX, so the step applies and has to be satisfied too —
     // otherwise `pct === 100` would be asserting that an unfinished checklist
     // reads as finished.
-    // ⛳ `creditsVisitedAt` / `financesVisitedAt` ADDED 2026-09-05 with the two
-    // steps the owner's videos needed (*"you might need to make more steps on
-    // onboarding for some of these"* — `credits.mp4`, `finances.mp4`), for
+    // ⛳ `financesVisitedAt` ADDED 2026-09-05 with the finances step, for
     // exactly the reason `editingVisitedAt` was added the day before: this
     // fixture's premise is that only the OPTIONAL publish step is outstanding,
-    // and an unvisited new step would capture `nextStep` and make the assertion
+    // and an unvisited step would capture `nextStep` and make the assertion
     // below a statement about that step instead of about the loader wiring.
     seedGates({
       inspirationVisitedAt: new Date("2026-08-27T00:00:00Z"),
       editingVisitedAt: new Date("2026-09-04T00:00:00Z"),
-      creditsVisitedAt: new Date("2026-09-05T00:00:00Z"),
       financesVisitedAt: new Date("2026-09-05T00:00:00Z"),
     });
 
@@ -900,15 +873,11 @@ describe("admin roadmap overrides reach the creator", () => {
     // editing page to it for pro and max plan"*) — the fourth checklist edit
     // this expectation has absorbed, and the first that is TIER-KEYED: this
     // suite seeds PRO, so the step applies. On LITE/FREE it is skipped.
-    // ⛳ "credits" AND "finances" JOINED THE LIST 2026-09-05, when the owner
-    // handed over the step videos (*"you might need to make more steps on
-    // onboarding for some of these"*) — the fifth checklist edit this
-    // expectation has absorbed. "credits" then MOVED to second later the same
-    // day (*"Move this step above the campaign creation thing."*) and stopped
-    // being tier-keyed at all.
+    // ⛳ "finances" JOINED THE LIST 2026-09-05, when the owner handed over the
+    // step videos — the fifth checklist edit this expectation has absorbed.
+    // "credits" joined with it and was retired 2026-10-23.
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
-      "credits",
       "campaign",
       "accounts",
       "inspiration",
@@ -953,15 +922,11 @@ describe("admin roadmap overrides reach the creator", () => {
     // editing page to it for pro and max plan"*) — the fourth checklist edit
     // this expectation has absorbed, and the first that is TIER-KEYED: this
     // suite seeds PRO, so the step applies. On LITE/FREE it is skipped.
-    // ⛳ "credits" AND "finances" JOINED THE LIST 2026-09-05, when the owner
-    // handed over the step videos (*"you might need to make more steps on
-    // onboarding for some of these"*) — the fifth checklist edit this
-    // expectation has absorbed. "credits" then MOVED to second later the same
-    // day (*"Move this step above the campaign creation thing."*) and stopped
-    // being tier-keyed at all.
+    // ⛳ "finances" JOINED THE LIST 2026-09-05 (the fifth checklist edit this
+    // expectation has absorbed). "credits" joined with it and was retired
+    // 2026-10-23.
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
-      "credits",
       "campaign",
       "accounts",
       "inspiration",
@@ -1010,12 +975,8 @@ describe("the editing step's signals are read off the User row", () => {
   it("NULL editingVisitedAt ⇒ incomplete; a stamp ⇒ complete", async () => {
     // Inspiration is seeded VISITED so that `nextStep` landing on "editing" is a
     // statement about this step rather than about the one before it.
-    // ⛳ SO IS CREDITS, SINCE 2026-09-05: the "credits" step moved above
-    // "campaign" that day and this suite seeds PRO, which is credit-metered,
-    // so an unvisited /credits would capture `nextStep` two rows earlier.
     seedGates({
       inspirationVisitedAt: new Date("2026-08-27T00:00:00Z"),
-      creditsVisitedAt: new Date("2026-09-05T00:00:00Z"),
     });
     seedCounts({ campaigns: 1, accounts: 1 });
     const before = await getCreatorOnboardingRoadmap(USER_ID);
@@ -1024,7 +985,6 @@ describe("the editing step's signals are read off the User row", () => {
 
     seedGates({
       inspirationVisitedAt: new Date("2026-08-27T00:00:00Z"),
-      creditsVisitedAt: new Date("2026-09-05T00:00:00Z"),
       editingVisitedAt: new Date("2026-09-04T10:00:00Z"),
     });
     seedCounts({ campaigns: 1, accounts: 1 });
@@ -1102,10 +1062,8 @@ describe("roadmapMode and per-step progress reach the builder", () => {
     });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "discord")?.state).toBe("done");
-    // ⛳ WAS "campaign". "credits" sits between them since 2026-09-05, and in
-    // MANUAL mode it waits for its own tick like every other row — which is
-    // exactly the property this case is about.
-    expect(roadmap.nextStep?.id).toBe("credits");
+    // In MANUAL mode the next row waits for its own tick like every other row.
+    expect(roadmap.nextStep?.id).toBe("campaign");
   });
 
   it("progress rows are queried for the acting user and nothing else", async () => {

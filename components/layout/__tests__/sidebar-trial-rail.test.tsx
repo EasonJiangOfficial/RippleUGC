@@ -131,7 +131,7 @@ describe("the trial rail shows days without duplicating the main credit balance"
     renderTrial({ creditsRemaining: TRIAL_CREDIT_GRANT });
     await screen.findByTestId("sidebar-trial-days");
     expect(await screen.findByText("12 credits")).toBeTruthy();
-    expect(screen.getByText("Get more credits")).toBeTruthy();
+    expect(screen.getByText("Get more")).toBeTruthy();
     expect(screen.queryByTestId("sidebar-trial-credits")).toBeNull();
     expect(screen.queryByText("in your trial")).toBeNull();
     expect(screen.getByRole("link", { name: "Stay Max" }).getAttribute("href")).toBe("/pricing");

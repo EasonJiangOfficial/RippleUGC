@@ -1,9 +1,9 @@
-import { notFound, redirect } from "next/navigation";
-import { isAdminAuthenticated } from "@/lib/admin-auth";
+import { redirect } from "next/navigation";
 
-export const dynamic = "force-dynamic";
-
-export default async function CreditCalculatorPage() {
-  if (!(await isAdminAuthenticated())) notFound();
-  redirect("/admin/credits/calculator");
+/**
+ * The credit calculator is gone (owner, 2026-10-23): credits are bought as
+ * packs on `/credits`, with no monthly sizing aid. Old links land there.
+ */
+export default function CreditCalculatorPage() {
+  redirect("/credits");
 }

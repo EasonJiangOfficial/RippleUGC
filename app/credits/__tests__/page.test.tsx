@@ -21,10 +21,10 @@
  *   3. IT NEVER SHOWED THE BALANCE. It fetched one and used it for a single
  *      boolean. Buying blind is how people buy the wrong size.
  *
- * The Q8 assertions query RENDERED TEXT rather than a branch, the same
- * discipline as CreditBalanceCard's: "the component took the other branch" and
- * "no credit figure is on screen" are different claims, and only the second is
- * the requirement.
+ * 2026-10-23 (owner: "Just offer editing services for Pro and Max. Don't offer
+ * any credits."): the page is for Pro and Max only (`layout.tsx` redirects
+ * everyone else, pinned in layout.test.tsx), so it carries the balance, "That
+ * buys", the packs and the statement, and NO allowance, trial or calculator.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
@@ -185,14 +185,17 @@ describe("it offers only what this runtime can charge for", () => {
 // quotes the edit price and nothing else. The posting-price and platform
 // fan-out cases below were replaced, not loosened.
 describe("every price on the page is READ from the rate table", () => {
-  it("quotes the edit at its table price and says posting is free", async () => {
+  it("quotes the edit at its table price in a one-line header", async () => {
     stubFetch({ balance: METERED });
     const { container } = render(<CreditsPage />);
     await waitFor(() => expect(screen.getByTestId("credit-pack-starter")).toBeTruthy());
 
     const text = container.textContent ?? "";
     expect(text).toContain(`costs ${priceCredits("EDIT")} credits`);
-    expect(text).toMatch(/Posting is free/);
+    const header = container.querySelector("header p");
+    expect(header?.textContent).toBe(
+      `Credits pay for edits from Ripple editors. One edit costs ${priceCredits("EDIT")} credits.`,
+    );
   });
 
   it("⛔ says nothing about boosted, premium, warm-up or a posting cost", async () => {
@@ -237,47 +240,46 @@ describe("balance visibility", () => {
     );
   });
 
-  it("OWNER SPEC Q8 — a non-metered creator is shown NO balance block", async () => {
-    stubFetch({
-      balance: { metered: false, plan: "LITE" },
-      packs: { purchasable: false, packs: [] },
-    });
-    render(<CreditsPage />);
+  // ⬅️ REPLACED 2026-10-23. A non-metered creator never reaches this page (the
+  // layout redirects them), so the page has no "not metered" or "Unlimited"
+  // state to show. If one arrives anyway, it shows no figure and no admin copy.
+  it.each([
+    ["LITE", { metered: false, plan: "LITE" }],
+    ["ADMIN", { metered: false, unlimited: true, plan: "ADMIN" }],
+  ] as const)("a %s balance renders no balance strip, no Unlimited and no figure", async (_who, balance) => {
+    stubFetch({ balance: balance as CreditBalanceView, packs: { purchasable: false, packs: [] } });
+    const { container } = render(<CreditsPage />);
 
-    await waitFor(() => expect(screen.getByTestId("credits-page-not-metered")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("credit-packs-unavailable")).toBeTruthy());
     expect(screen.queryByTestId("credits-page-balance")).toBeNull();
-  });
-
-  it("ADMIN keeps its 'never charged' note and is shown no balance figure", async () => {
-    stubFetch({ balance: { metered: false, unlimited: true, plan: "ADMIN" } });
-    render(<CreditsPage />);
-
-    await waitFor(() => expect(screen.getByTestId("credit-pack-starter")).toBeTruthy());
-    expect(screen.queryByTestId("credits-page-balance")).toBeNull();
+    expect(screen.queryByTestId("credits-page-unlimited")).toBeNull();
     expect(screen.queryByTestId("credits-page-not-metered")).toBeNull();
+    expect(container.textContent ?? "").not.toMatch(/unlimited|included for admins/i);
   });
 
-  it("ADMIN reads 'Unlimited' + 'Included for admins', with no figure and no shortfall copy", async () => {
-    stubFetch({ balance: { metered: false, unlimited: true, plan: "ADMIN" } });
-    render(<CreditsPage />);
-
-    const strip = await screen.findByTestId("credits-page-unlimited");
-    expect(strip.textContent).toContain("Unlimited");
-    expect(strip.textContent).toContain("Included for admins");
-    expect(strip.textContent ?? "").not.toMatch(/\d/);
-    expect(screen.queryByText(/not enough for another premium post/i)).toBeNull();
-    expect(screen.queryByText(/running low|out of credits/i)).toBeNull();
-    // 'Get more credits' is the packs section: still there for an admin.
-    await waitFor(() => expect(screen.getByTestId("credit-pack-starter")).toBeTruthy());
-  });
-
-  it("a CREATOR never sees the admin strip", async () => {
+  it("the balance strip has two tiles only: no 'Every month', no 'Trial credits'", async () => {
     stubFetch({ balance: METERED });
     render(<CreditsPage />);
 
     await waitFor(() => expect(screen.getByTestId("credits-page-balance")).toBeTruthy());
-    expect(screen.queryByTestId("credits-page-unlimited")).toBeNull();
-    expect(screen.queryByText("Included for admins", { exact: false })).toBeNull();
+    const strip = screen.getByTestId("credits-page-balance");
+    expect(strip.textContent).toContain("Your balance");
+    expect(strip.textContent).toContain("That buys");
+    expect(strip.textContent ?? "").not.toMatch(/every month|trial credits|granted once|added on top/i);
+    // The allowance figure is on the wire but must never be drawn.
+    expect(strip.textContent ?? "").not.toContain(String(METERED.monthlyAllotmentCredits));
+  });
+
+  it("a trial refusal from the packs route draws no trial copy and no trial link", async () => {
+    stubFetch({
+      balance: METERED,
+      packs: { purchasable: false, reason: "TRIAL", packs: [] },
+    });
+    const { container } = render(<CreditsPage />);
+
+    await waitFor(() => expect(screen.getByTestId("credit-packs-unavailable")).toBeTruthy());
+    expect(container.textContent ?? "").not.toMatch(/trial/i);
+    expect(screen.queryByTestId("credit-packs-trial-upgrade")).toBeNull();
   });
 });
 
@@ -382,66 +384,29 @@ describe("buying", () => {
   });
 });
 
-describe("sizing", () => {
-  it("recommends from the SELLABLE packs, never from a pack it cannot charge for", async () => {
-    // Only Studio is sellable, and the default estimate (8 videos / 4 edited =
-    // 32 credits) would pick a smaller pack from the full table.
-    stubFetch({
-      balance: METERED,
-      packs: { purchasable: true, packs: SELLABLE.filter((p) => p.id === "studio") },
-    });
-
-    render(<CreditsPage />);
-
-    await waitFor(() => expect(screen.getByTestId("credit-pack-studio")).toBeTruthy());
-    expect(screen.getByText(/covers your month/i)).toBeTruthy();
-  });
-
-  it("quotes the month through the same table the ledger charges from", async () => {
+describe("no monthly calculator", () => {
+  // The "Not sure which size?" slider, its `credits / month` quote and the
+  // "Covers your month" badge are gone (owner, 2026-10-23). Credits are bought
+  // as packs; there is no monthly allowance to size against.
+  it("renders no sizing slider, no monthly quote and no recommendation badge", async () => {
     stubFetch({ balance: METERED });
-    render(<CreditsPage />);
-    await waitFor(() => expect(screen.getByTestId("credits-estimate")).toBeTruthy());
-    // Page default: 4 edits.
-    expect(screen.getByTestId("credits-estimate").textContent).toBe(
-      `${4 * priceCredits("EDIT")} credits / month`,
-    );
-  });
-});
+    const { container } = render(<CreditsPage />);
+    await waitFor(() => expect(screen.getByTestId("credit-pack-agency")).toBeTruthy());
 
-/**
- * ═══ 300 VIDEOS A MONTH — THE SCALE THE PAGE HAD TO GROW INTO ══════════════
- * Owner, 2026-09-01: *"I don't think you understand the scale of how many
- * videos UGC creators post. Some posts like 300 videos a month. There's no
- * credit package that will suit that right now. Create one and make sure the
- * sliders go up to 300."* Both halves are asserted here: the track reaches it,
- * and the pack that gets the badge there can actually pay for the month.
- */
-describe("the heavy creator: 300 edits a month", () => {
-  const editsSlider = () => screen.getAllByLabelText("Edits a month")[0] as HTMLInputElement;
-  const setEdits = (n: number) =>
-    fireEvent.change(editsSlider(), { target: { value: String(n) } });
-
-  it("the track reaches 300", async () => {
-    stubFetch({ balance: METERED });
-    render(<CreditsPage />);
-    await waitFor(() => expect(screen.getByTestId("credits-estimate")).toBeTruthy());
-    expect(editsSlider().max).toBe("300");
+    expect(screen.queryByTestId("credits-estimate")).toBeNull();
+    expect(screen.queryByLabelText("Edits a month")).toBeNull();
+    expect(container.querySelector('input[type="range"]')).toBeNull();
+    const text = container.textContent ?? "";
+    expect(text).not.toMatch(/covers your month|not sure which size|credits \/ month|monthly allowance/i);
   });
 
-  it("300 edits quotes the month and badges Agency", async () => {
+  it("still sells every pack the server named, each with a Buy button", async () => {
     stubFetch({ balance: METERED });
     render(<CreditsPage />);
     await waitFor(() => expect(screen.getByTestId("credit-pack-agency")).toBeTruthy());
-
-    setEdits(300);
-
-    await waitFor(() =>
-      expect(screen.getByTestId("credits-estimate").textContent).toBe(
-        `${300 * priceCredits("EDIT")} credits / month`,
-      ),
-    );
-    expect(screen.getByTestId("credit-pack-agency").textContent).toMatch(/covers your month/i);
-    expect(screen.getByTestId("credit-pack-studio").textContent).not.toMatch(/covers your month/i);
+    for (const p of CREDIT_PACKS) {
+      expect(screen.getByTestId(`credit-pack-buy-${p.id}`)).toBeTruthy();
+    }
   });
 });
 

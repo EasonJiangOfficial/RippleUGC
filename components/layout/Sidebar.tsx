@@ -513,12 +513,6 @@ interface PlanData {
    * `hasInspirationAccess` below.
    */
   inspirationAvailable?: boolean;
-  /**
-   * ADMIN — never charged (`GET /api/user/plan`). A full admin can resolve to a
-   * tier the `hasProAccess` test below does not name, so this is the second
-   * door into the credit readout, which then says "Unlimited".
-   */
-  creditUnlimited?: boolean;
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
@@ -773,7 +767,10 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     planData.plan === "MAX" ||
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
-  const showCredits = hasProAccess || planData.creditUnlimited === true;
+  // The credit chip is for creators who can buy packs (PRO/MAX, trial
+  // included). SidebarCredits renders nothing for an admin or any other
+  // non-metered balance, so this only saves the fetch for LITE/FREE.
+  const showCredits = hasProAccess;
   // ⚠️ SEPARATE FROM `hasProAccess` ABOVE, ON PURPOSE. `hasProAccess` is a TIER test;
   // the SOFTWARE feature set — Drive batch import, AI Video Feedback,
   // Discord/Slack auto-feedback, daily view refreshes — is sold on every paid
@@ -1772,7 +1769,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       {hasCreatorIdentity && showCredits && (
         <SidebarCredits
           collapsed={collapsed}
-          unlimited={planData.creditUnlimited === true}
           onError={(m) => toast.error(m)} />
       )}
 

@@ -10,26 +10,12 @@
  * VOLUME. The card explains the pricing model; this is chrome, so it says the
  * balance, how much of the month's allotment is left, and where to buy more.
  *
- * ═══ THE THREE STATES ══════════════════════════════════════════════════════
- *  • metered (PRO/MAX)  → balance + meter + what the next actions cost +
- *    "Get more credits".
- *  • unlimited (ADMIN)  → the word "Unlimited" and NO NUMBER — the API
- *    deliberately sends no numeric field for this case and none is synthesised
- *    here. It DOES carry the "Get more credits" link; see the note below.
- *  • not metered (LITE/FREE) → NOTHING. Owner spec Q8: a creator outside the
- *    credit system must never be shown a credit figure, not even a zero.
- *
- * ⚠️ THE ADMIN BRANCH SHOWS THE LINK, AND THIS DOCBLOCK USED TO DENY IT.
- * It read "NO number and NO top-up" long after the owner had reversed the
- * second half: *"there should be a buy credits button that goes to a page where
- * I can buy credits"* — an admin runs the marketplace and still buys packs for
- * accounts that are charged, even though their own posting never is. The code
- * has offered the link since then and
- * `__tests__/SidebarCredits.test.tsx` has pinned it; only the prose was stale,
- * which is the worst way for the two to disagree. The part that did NOT change,
- * and is still the load-bearing rule, is that no figure is invented for ADMIN:
- * the link goes to a PAGE, never to a checkout for a pack this account cannot
- * spend, and there is deliberately no `balanceCredits: Infinity`.
+ * ═══ TWO STATES (owner, 2026-10-23: credits are for Pro and Max only) ═════
+ *  • metered (PRO/MAX) → "Credits {n}" + the cost popover + "Get more",
+ *    which goes to /credits. The figure is the purchased balance.
+ *  • anything else (LITE, FREE, ADMIN) → NOTHING. No figure, no zero, and no
+ *    "Unlimited" word for an admin: the credit store is for the creators who
+ *    can buy packs, and the API sends an admin no numeric field to show.
  *
  * ═══ WHAT THE NEXT ACTIONS COST, NOT JUST WHAT IS LEFT ═════════════════════
  * A balance is only actionable next to a price. "38 credits" answers nothing on
@@ -79,8 +65,7 @@
  * wrong — which is why both `142 / 100` and `500 / 190` read as broken. The
  * fix is not a bigger denominator; it is that there is no denominator.
  *
- * So: the balance is shown plainly. No `/ N`, no meter, and no full bar in the
- * ADMIN branch either (it existed only to keep the two branches symmetric).
+ * So: the balance is shown plainly. No `/ N`, no meter.
  * `__tests__/SidebarCredits.test.tsx` was UPDATED to assert the new truth, not
  * deleted — the clamp case it used to pin is now the absence of a fraction.
  * What stays is the COST context, which is the half that makes a balance
@@ -95,9 +80,7 @@ import Link from "next/link";
 import { Coins, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
-  INCLUDED_FOR_ADMINS,
   credits,
-  isUnlimitedCredits,
   useCreditBalance,
   type CreditBalanceView,
 } from "@/components/credits/use-credit-balance";
@@ -108,12 +91,6 @@ export interface SidebarCreditsProps {
   balance?: CreditBalanceView | null;
   /** Icon-rail mode: an icon + the bare figure, no meter and no button. */
   collapsed?: boolean;
-  /**
-   * `creditUnlimited` off the plan endpoint. Either this OR the wire's
-   * `unlimited: true` makes the readout say "Unlimited", so the rail is right
-   * whichever of the two endpoints is first to know the account is an admin.
-   */
-  unlimited?: boolean;
   /** Surfaced by the sidebar's toast — this component owns no provider. */
   onError?: (message: string) => void;
 }
@@ -125,7 +102,6 @@ const LABEL = "text-label font-medium text-themed-dim";
 export function SidebarCredits({
   balance: provided,
   collapsed = false,
-  unlimited: planUnlimited = false,
   onError,
 }: SidebarCreditsProps) {
   const { balance } = useCreditBalance(provided);
@@ -139,8 +115,7 @@ export function SidebarCredits({
    * 498 is the one thing a creator watching for a charge can miss.
    *
    * ⚠️ CALLED BEFORE EVERY EARLY RETURN, and fed `null` for each branch that
-   * shows no figure — loading, failed, ADMIN ("Unlimited" is a word), and the
-   * Q8 non-metered creator. React requires the unconditional call; passing
+   * shows no figure — loading, failed, and any non-metered account. React requires the unconditional call; passing
    * `null` rather than a stand-in `0` is what keeps the fail-quiet rule intact
    * through the display layer. `useCountUp` never invents a number, and a
    * `null` origin snaps rather than counting up from nothing — so the first
@@ -154,10 +129,7 @@ export function SidebarCredits({
     balance && balance.metered ? balance.balanceCredits : null,
   );
 
-  // A LINK to /credits, not a checkout call. It used to open Stripe directly
-  // for one fixed pack, which for a non-metered plan 403'd with "Your plan
-  // doesn't use credits" — a button to nowhere. /credits shows the packs and
-  // the sizing slider, and is reachable by every plan.
+  // A LINK to /credits, not a checkout call. /credits shows the packs.
   const topUpButton = (
     <Link
       href="/credits"
@@ -165,52 +137,12 @@ export function SidebarCredits({
       className="mt-2 flex items-center gap-1 text-label font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:opacity-80"
     >
       <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
-      Get more credits
+      Get more
     </Link>
   );
 
-  // Loading and failed both render nothing — see the header. `balance` is null
-  // in both cases, so one guard covers them.
-  const adminUnlimited = isUnlimitedCredits(balance, planUnlimited);
-  if (!balance && !adminUnlimited) return null;
-
-  if (adminUnlimited || (balance && !balance.metered)) {
-    // ── OWNER SPEC Q8 — LITE/FREE ARE OUTSIDE THE CREDIT SYSTEM. SILENCE. ──
-    if (!adminUnlimited) return null;
-
-    // ── ADMIN — never charged. A word, not a figure, and nothing to buy. ──
-    return collapsed ? (
-      <div
-        className={cn(FRAME, "flex justify-center px-2 py-2.5")}
-        data-testid="sidebar-credits"
-        title={`Unlimited credits. ${INCLUDED_FOR_ADMINS}.`}
-      >
-        <Coins className="h-4 w-4 text-themed-dim" aria-hidden="true" />
-        <span className="sr-only">Unlimited credits. {INCLUDED_FOR_ADMINS}.</span>
-      </div>
-    ) : (
-      <div className={cn(FRAME, "px-4 py-3")} data-testid="sidebar-credits">
-        <span className={LABEL}>Credits</span>
-        <p
-          className="mt-1.5 font-mono text-control leading-none text-themed"
-          data-testid="sidebar-credits-amount"
-        >
-          Unlimited
-        </p>
-        <p className="mt-1.5 text-label text-themed-dim" data-testid="sidebar-credits-admin-note">
-          {INCLUDED_FOR_ADMINS}
-        </p>
-        {/* NO BAR. It existed only so the ADMIN branch stayed symmetric with
-            the metered meter beside it; that meter is gone (owner ruling
-            2026-08-31, see the header), and a lone decorative full bar under
-            the word "Unlimited" measures nothing at all. */}
-        {topUpButton}
-      </div>
-    );
-  }
-
-  // Unreachable at runtime (the block above returned for every other shape);
-  // here so TypeScript narrows `balance` to the metered view.
+  // Loading, failed and every non-metered account (LITE, FREE, ADMIN) render
+  // nothing — see the header.
   if (!balance || !balance.metered) return null;
 
   const frozen = balance.accountStatus === "FROZEN";

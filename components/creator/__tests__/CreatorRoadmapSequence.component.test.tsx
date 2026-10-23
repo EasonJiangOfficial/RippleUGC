@@ -329,16 +329,16 @@ it("never shows a Benson booking link on accounts, even with a booking URL set",
   const user = userEvent.setup();
   const roadmap = sequence({ currentIndex: 0, selfServe: true });
   roadmap.partnerCallBookingUrl = "https://example.com/existing-booking";
-  roadmap.steps[0] = { ...roadmap.steps[0], id: "credits", title: "See how credits work" };
   roadmap.nextStep = roadmap.steps[0];
   mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
   render(<CreatorOnboardingRoadmapCard alwaysShow />);
-  // ⬅️ 2026-10-21: the credits step lost its boosted lesson with boosted
-  // posting (owner: "boosted posting no longer exists").
-  expect(await screen.findByTestId("onboarding-step-credits")).toBeTruthy();
+  // ⬅️ 2026-10-23: this row was the retired "credits" step; the first row is
+  // "campaign" now and the assertions are about the same thing, a row that
+  // never shows a Benson link or a boosted line.
+  expect(await screen.findByTestId("onboarding-step-campaign")).toBeTruthy();
   expect(screen.queryByText(/Boosted posts go out from real phones/)).toBeNull();
-  expect(within(screen.getByTestId("onboarding-step-credits")).queryByRole("link", { name: "Book a call with Benson" })).toBeNull();
-  expect(screen.getByTestId("onboarding-step-check-credits")).toBeEnabled();
+  expect(within(screen.getByTestId("onboarding-step-campaign")).queryByRole("link", { name: "Book a call with Benson" })).toBeNull();
+  expect(screen.getByTestId("onboarding-step-check-campaign")).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "Connect your accounts" }));
   const accounts = within(screen.getByTestId("onboarding-step-accounts"));
   expect(await accounts.findByRole("link", { name: "Start" })).toBeTruthy();

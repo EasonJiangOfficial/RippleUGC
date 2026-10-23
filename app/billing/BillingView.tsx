@@ -17,8 +17,6 @@
 import Link from "next/link";
 import { CreditCard } from "lucide-react";
 
-import { INCLUDED_FOR_ADMINS } from "@/components/credits/admin-copy";
-
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { PlanTier } from "@/lib/plan-tiers";
 import { planUpgradeOffer } from "@/lib/plan/upgrade-offer";
@@ -45,11 +43,6 @@ export interface BillingViewProps {
   readonly expiry: string | null;
   /** Spendable balance on a credit-metered plan; null when not metered. */
   readonly spendableCredits: number | null;
-  /** ADMIN — never charged. Shows "Unlimited" in place of a figure. */
-  readonly creditUnlimited?: boolean;
-  readonly knownPlanCredits?: number;
-  /** Balance stranded on a plan that cannot spend it. 0 when there is none. */
-  readonly strandedCredits: number;
   readonly upgrades: BillingActionsProps["upgrades"];
   readonly yearlySwitch: BillingActionsProps["yearlySwitch"];
   readonly upgradeInterval?: BillingActionsProps["upgradeInterval"];
@@ -72,8 +65,6 @@ export function BillingView({
   billed,
   expiry,
   spendableCredits,
-  creditUnlimited = false,
-  strandedCredits,
   upgrades,
   yearlySwitch,
   upgradeInterval = "monthly",
@@ -130,22 +121,6 @@ export function BillingView({
               }
             />
           )}
-          {creditUnlimited && (
-            <Fact
-              label="Credits"
-              value={
-                <span data-testid="billing-credits-unlimited">
-                  Unlimited. {INCLUDED_FOR_ADMINS}.{" "}
-                  <Link
-                    href="/credits"
-                    className="text-[var(--link)] hover:text-[var(--color-primary-hover)]"
-                  >
-                    Get more
-                  </Link>
-                </span>
-              }
-            />
-          )}
           {spendableCredits !== null && (
             <Fact
               label="Credits"
@@ -166,29 +141,6 @@ export function BillingView({
           )}
         </dl>
       </section>
-
-      {/* ⬅️ The "Before you move to Lite" credit warning is gone with Lite
-          (off sale 2026-10-21): no plan this page offers loses credits. */}
-
-      {strandedCredits > 0 && (
-        <p
-          data-testid="billing-stranded-credits"
-          className="mt-4 border border-[var(--color-warning)] px-4 py-3 text-body-sm text-themed"
-        >
-          Your account still holds{" "}
-          <span className="font-mono tabular-nums">{strandedCredits}</span>{" "}
-          credits. Your current plan does not use credits, so they cannot be
-          spent here. This balance may include bought credits, trial credits, or
-          older credits whose source needs review.{" "}
-          <Link
-            href="/support"
-            className="text-[var(--link)] hover:text-[var(--color-primary-hover)]"
-          >
-            Contact support
-          </Link>{" "}
-          if you would rather settle them.
-        </p>
-      )}
 
       {/* ── What the next tier up actually gets you ──────────────────────────
           ABOVE the buttons for the same reason the downgrade warning is: a
