@@ -15,7 +15,7 @@
  * InspirationPickerPanel does; the fake server applies linkReferenceVideo's
  * fill-only-when-empty rule to an in-memory row.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 
@@ -130,6 +130,24 @@ type Row = {
   referenceVideoId: string | null;
 };
 let row: Row;
+/** Empty = blank-draft create form; one target = the edit-mode read view. */
+let rowTargets: unknown[] = [];
+
+const IG_TARGET = {
+  id: "target-1",
+  status: "SCHEDULED",
+  publishedAt: null,
+  viewCount: null,
+  connectedAccount: { id: "acc-ig-1", platform: "INSTAGRAM", username: "iggy" },
+  metrics: null,
+  tiktokPrivacyLevel: null,
+  tiktokAllowComment: true,
+  tiktokAllowDuet: false,
+  tiktokAllowStitch: false,
+  tiktokIsBrandOrganic: false,
+  tiktokIsBrandedContent: false,
+  igTrialReelType: null,
+};
 
 function postJson() {
   return {
@@ -147,7 +165,7 @@ function postJson() {
     videoUrl: null,
     campaign: { id: "camp-1", name: "Personal Brand", color: "#3b82f6", brandId: null },
     creatorRequireApproval: false,
-    targets: [],
+    targets: rowTargets,
     totalViews: 0,
     revenue: null,
     logs: [],
@@ -267,14 +285,23 @@ const hashtagsBox = () =>
 const draftSaves = () =>
   calls.filter((c) => c.method === "PATCH" && c.url.endsWith("/api/posts/post-1"));
 
-/** Longer than the 500ms autosave debounce. */
-const pastDebounce = () => act(() => new Promise((r) => setTimeout(r, 800)));
+/**
+ * Fires every timer due in the next second of FAKE time, so the 500ms autosave
+ * debounce has run by the time this resolves, however loaded the box is.
+ * (`shouldAdvanceTime` keeps the clock ticking for waitFor's own polling.)
+ */
+const pastDebounce = () => act(() => vi.advanceTimersByTimeAsync(1000));
 
 async function openPicker() {
+  const name = /^(browse inspiration · add reference|change)$/i;
+  // The create form wraps its picker in a test id; the edit-mode view does not
+  // and has only the one reference button.
+  if (rowTargets.length > 0) {
+    fireEvent.click(await screen.findByRole("button", { name }));
+    return;
+  }
   const section = await screen.findByTestId("reference-video-section");
-  fireEvent.click(
-    within(section).getByRole("button", { name: /^(browse inspiration · add reference|change)$/i }),
-  );
+  fireEvent.click(within(section).getByRole("button", { name }));
 }
 
 async function attach(refId: "ref-a" | "ref-b") {
@@ -287,7 +314,13 @@ beforeEach(() => {
   localStorage.clear();
   calls = [];
   row = { description: "", script: null, hashtags: HASHTAGS, referenceVideoId: null };
+  rowTargets = [];
   vi.unstubAllGlobals();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("PlannerSlideout: reference attach refreshes the open caption", () => {
@@ -388,6 +421,59 @@ describe("PlannerSlideout: reference attach refreshes the open caption", () => {
     expect(caption().value).toBe(row.description);
     expect(p.onPostUpdated).toHaveBeenCalled();
     await pastDebounce();
+    expect(draftSaves()).toEqual([]);
+  });
+});
+
+describe("PlannerSlideout edit mode (a post with targets): reference attach", () => {
+  const readCaption = () => screen.getByTitle("Click to edit caption");
+  const editor = () =>
+    screen.getByPlaceholderText("Write your caption...") as HTMLTextAreaElement;
+
+  it("the read-only caption shows the server's fill in place, with no save request", async () => {
+    rowTargets = [IG_TARGET];
+    stubServer();
+    const p = props();
+    render(<PlannerSlideout {...p} />);
+    await waitFor(() => expect(readCaption()).toHaveTextContent("No caption"));
+
+    await attach("ref-a");
+
+    await waitFor(() => expect(readCaption()).toHaveTextContent(REFS["ref-a"].caption));
+    expect(row.description).toBe(REFS["ref-a"].caption);
+    expect(p.onClose).not.toHaveBeenCalled();
+    expect(p.onPostUpdated).toHaveBeenCalled();
+    await pastDebounce();
+    expect(draftSaves()).toEqual([]);
+  });
+
+  it("an open, untouched caption editor takes the fill, so its Save cannot clear it", async () => {
+    rowTargets = [IG_TARGET];
+    stubServer();
+    render(<PlannerSlideout {...props()} />);
+    fireEvent.click(await screen.findByTitle("Click to edit caption"));
+    expect(editor().value).toBe("");
+
+    await attach("ref-a");
+
+    await waitFor(() => expect(editor().value).toBe(REFS["ref-a"].caption));
+    await pastDebounce();
+    expect(draftSaves()).toEqual([]);
+  });
+
+  it("an open caption editor with typed text keeps the creator's text", async () => {
+    rowTargets = [IG_TARGET];
+    stubServer();
+    render(<PlannerSlideout {...props()} />);
+    fireEvent.click(await screen.findByTitle("Click to edit caption"));
+    fireEvent.change(editor(), { target: { value: "my own caption" } });
+
+    await attach("ref-a");
+    await waitFor(() => expect(row.referenceVideoId).toBe("ref-a"));
+
+    expect(editor().value).toBe("my own caption");
+    await pastDebounce();
+    expect(editor().value).toBe("my own caption");
     expect(draftSaves()).toEqual([]);
   });
 });

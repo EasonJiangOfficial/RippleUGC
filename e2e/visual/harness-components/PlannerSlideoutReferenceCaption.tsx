@@ -104,12 +104,15 @@ function installStubFetch() {
     if (url.includes("/api/campaigns/camp-1/inspiration")) {
       return jsonResponse({ sources: [], campaignNicheId: null });
     }
-    if (url.includes(`/api/posts/${POST_ID}/reference-video`) && method === "PATCH") {
+    // Paste-a-link attach: same fill rule, returned the same way.
+    const fromUrl =
+      url.includes(`/api/posts/${POST_ID}/reference-video/from-url`) && method === "POST";
+    if (fromUrl || (url.includes(`/api/posts/${POST_ID}/reference-video`) && method === "PATCH")) {
       row.referenceVideoId = REF_ID;
       if (row.description === "") row.description = REF_CAPTION_STRIPPED;
       return jsonResponse({
         id: POST_ID,
-        referenceVideoType: "TREND_VIDEO",
+        referenceVideoType: fromUrl ? "PUBLIC_CREATOR_VIDEO" : "TREND_VIDEO",
         referenceVideoId: REF_ID,
         referenceVideoSnapshot: SNAPSHOT,
         script: row.script,
