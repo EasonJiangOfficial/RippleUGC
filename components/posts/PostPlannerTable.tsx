@@ -2902,12 +2902,6 @@ export function PostPlannerTable({
         const expanded = isPhaseExpanded(phaseGroup.phase, deviations);
         const isDropHighlight = activeOverPhase === phaseGroup.phase && activeId !== null;
         const sortableIds = dndIdsByPhase.get(phaseGroup.phase) ?? [];
-        /* ⚠️ ONE binding for the section footer's `isPending` AND its
-           `onAdd` — see the identical note in the flat view above. */
-        const phaseCampaignId =
-          unanimousCampaignId(
-            phaseGroup.brandGroups.flatMap((g) => g.posts),
-          ) || addRowCampaignId;
 
         return (
           <PhaseSection
@@ -2929,7 +2923,14 @@ export function PostPlannerTable({
               />
             ) : (
               <>
-                {phaseGroup.brandGroups.map((brand) => (
+                {phaseGroup.brandGroups.map((brand) => {
+                  /* ⚠️ ONE binding for this group's add bar `isPending` AND
+                     its `onAdd` — see the identical note in the flat view
+                     above. Seeded from THIS deal group's rows; a group that
+                     mixes campaigns resolves to none, never to a pick. */
+                  const groupCampaignId =
+                    unanimousCampaignId(brand.posts) || addRowCampaignId;
+                  return (
                   <BrandTable
                     key={brand.key}
                     phase={phaseGroup.phase}
@@ -2969,29 +2970,16 @@ export function PostPlannerTable({
                     onToggleShowAll={() =>
                       handleToggleShowAll(phaseGroup.phase, brand.key)
                     }
+                    addPending={isAddPending(groupCampaignId)}
+                    onAdd={() =>
+                      handleNewInBrand(groupCampaignId, phaseGroup.phase)
+                    }
                   />
-                ))}
-                {/* ── THE ONE ADD CONTROL, AT THE SECTION LEVEL ────────
-                    Owner, 2026-08-23: "theres only one now but I wanted the
-                    other bigger version", and "it should be standard across
-                    all organzie views".
-
-                    One bar per ORGANIZE SECTION — not one per brand group
-                    nested inside it. A "Not started" phase holding seven brand
-                    groups showed seven bars; the section is the unit the
-                    creator is looking at, and the flat view has always ended
-                    its date sections this way. Both modes now end the same. */}
-                <EmptyStatusRow
-                  phase={phaseGroup.phase}
-                  variant="footer"
-                  isPending={isAddPending(phaseCampaignId)}
-                  /* Campaign-aware, over EVERY row in the section — the fix
-                     that the compact per-group button used to be the only one
-                     to carry. Mixed deals resolve to none, never to a pick. */
-                  onAdd={() =>
-                    handleNewInBrand(phaseCampaignId, phaseGroup.phase)
-                  }
-                />
+                  );
+                })}
+                {/* No section-level bar after the groups: every deal group
+                    ends with its own (see BrandTable). A section bar here
+                    would sit right under the last group's bar. */}
               </>
             )}
           </PhaseSection>
@@ -3264,6 +3252,10 @@ interface BrandTableProps {
   isShowAll: boolean;
   /** FIX 3 — toggle the "Show all" expansion for this brand. */
   onToggleShowAll: () => void;
+  /** True while THIS group's "Add video" draft POST is in flight. */
+  addPending: boolean;
+  /** "Add video" in this group: a draft in this group's phase and deal. */
+  onAdd: () => void;
 }
 
 function BrandTable({
@@ -3286,6 +3278,8 @@ function BrandTable({
   onDeleteRequest,
   isShowAll: isShowAllProp,
   onToggleShowAll,
+  addPending,
+  onAdd,
 }: BrandTableProps) {
   const dealDrag = useDealGroupDrag(dndId);
   return (
@@ -3404,9 +3398,28 @@ function BrandTable({
                 );
               })()}
 
-              {/* No add control inside the brand group. The ONE bar lives at
-                  the bottom of the section this group sits in — see the note at
-                  that call site. */}
+              {/* ── EVERY DEAL GROUP ENDS WITH ITS OWN ADD BAR ─────────────
+                  Owner, 2026-10-23: "there should be add new vid button for
+                  every category there isnt one for teamily". This SUPERSEDES
+                  the 2026-08-23 "one bar per section" reading: with the bar at
+                  the section's foot, only the LAST deal group in a section had
+                  one, and every group above it (Teamily) had none.
+
+                  Kept from 2026-08-23: the BIGGER footer variant, and the same
+                  standard in every organize view — the flat view already ends
+                  each date section with its bar. Placed after the rows and
+                  after Show all / Show less, in both of its states; it lives in
+                  the group's body, so a collapsed group shows none. */}
+              <EmptyStatusRow
+                phase={phase}
+                variant="footer"
+                section={{
+                  key: phase,
+                  label: `${brand.label} ${PHASE_PILL_STYLES[phase].label}`,
+                }}
+                isPending={addPending}
+                onAdd={onAdd}
+              />
             </div>
           </motion.div>
         )}
