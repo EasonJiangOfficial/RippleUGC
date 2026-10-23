@@ -150,7 +150,6 @@ describe("the fix has ONE home", () => {
   const CALL_SITES = [
     "components/layout/Sidebar.tsx",
     "components/layout/WorkspaceSidebar.tsx",
-    "components/campaigns/CampaignStatsCard.tsx",
     "components/marketplace/CreatorProfileView.tsx",
     "components/settings/CreatorSettingsSections.tsx",
     "components/settings/BrandSettingsSections.tsx",

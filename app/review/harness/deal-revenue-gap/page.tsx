@@ -32,9 +32,9 @@ import {
  *                          tiles (Earnings defaulting to This month) and platform
  *                          cards above (STAND-INS with the page's classes, the real
  *                          grid is inline in app/campaigns/[id]/page.tsx) and
- *                          the Post Activity card below (also a stand-in), so
- *                          a capture shows the order and that nothing follows
- *                          the activity chart any more.
+ *                          the deal performance card below (also a stand-in;
+ *                          the real one is /review/harness/deal-performance),
+ *                          so a capture shows the order.
  *
  * Gated out of production builds, like every other harness route here.
  */
@@ -225,14 +225,15 @@ function AccountsStandIn() {
   );
 }
 
-/** Stand-in for the page's Post Activity card — the section the old Revenue
- *  Tracking card used to follow. Nothing renders after it here any more. */
+/** Stand-in for the page's "UGC Deal performance" card, the section after the
+ *  deal settings card (it replaced the engagement + Post Activity cards on
+ *  2026-10-22; the real card renders at /review/harness/deal-performance). */
 function ActivityStandIn() {
   return (
     <Card className="p-5 space-y-5" data-testid="activity-stand-in">
       <div>
-        <h2 className="text-base font-semibold text-themed">Post Activity</h2>
-        <p className="text-xs text-themed-dim mt-0.5">Schedule posts to see real data</p>
+        <h2 className="text-base font-semibold text-themed">UGC Deal performance</h2>
+        <p className="text-xs text-themed-dim mt-0.5">Last 30 days</p>
       </div>
       <div className="h-52 rounded-xl border border-dashed border-themed" />
     </Card>
