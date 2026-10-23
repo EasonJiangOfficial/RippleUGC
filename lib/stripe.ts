@@ -88,7 +88,7 @@ export { TRIAL_DURATION_MS } from "@/lib/trial-duration";
  * runtime that runs checkout / the webhook / Stripe reconcile:
  *   STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY            (Pro)
  *   STRIPE_PRICE_MAX_MONTHLY, STRIPE_PRICE_MAX_YEARLY    (Max)
- *   STRIPE_LITE_PRICE_MONTHLY, STRIPE_LITE_PRICE_YEARLY  (Lite — OFF SALE)
+ *   STRIPE_LITE_PRICE_MONTHLY, STRIPE_LITE_PRICE_YEARLY  (Lite)
  * Empty-string fallback keeps types as string and avoids an import-time
  * crash; checkout/webhook surface a clear error if a price id is missing.
  *
@@ -103,9 +103,10 @@ export { TRIAL_DURATION_MS } from "@/lib/trial-duration";
  * keeps mapping a not-yet-swapped subscriber to the right tier until
  * lib/stripe/subscription-price-restore.ts moves them at their next renewal.
  *
- * LITE is OFF SALE: checkout and the live plan change refuse it
- * (lib/stripe/live-plan-change.ts), but its ids STAY here so an existing LITE
- * subscriber still resolves to LITE.
+ * LITE IS SOLD AGAIN (owner, 2026-10-23: "make sure lite plan is still a
+ * thing"). It was off sale from 2026-10-21 (#1834) to 2026-10-23; its ids
+ * never left this table. Checkout, /api/pricing/decision/lite and the live
+ * plan change all sell it ($49 / month, $528 / year on Stripe "Ripple Lite").
  *
  * ⚠️ The Pro env vars are UNPREFIXED (`STRIPE_PRICE_MONTHLY`) for historical
  * reasons — Pro was the only paid tier when they were introduced. Lite follows

@@ -16,13 +16,15 @@ vi.mock("@/lib/stripe", () => ({
   stripe: { subscriptions: { retrieve: (...a: unknown[]) => m.retrieve(...a), update: (...a: unknown[]) => m.update(...a) } },
   getStripe: () => ({}),
   PLANS: {
+    LITE: { monthlyPriceId: "price_lite_49", yearlyPriceId: "price_lite_528" },
     PRO: { monthlyPriceId: "price_pro_69", yearlyPriceId: "price_pro_588" },
     MAX: { monthlyPriceId: "price_max_99", yearlyPriceId: "price_max_948" },
   },
-  planForPriceId: (id: string) => (id.startsWith("price_pro") ? "PRO" : id.startsWith("price_max") ? "MAX" : null),
+  planForPriceId: (id: string) =>
+    id.startsWith("price_pro") ? "PRO" : id.startsWith("price_max") ? "MAX" : id.startsWith("price_lite") ? "LITE" : null,
 }));
 vi.mock("@/lib/stripe-billed-amount", () => ({ subscriptionBilledAmount: () => ({ amountCents: 0, interval: "month" }) }));
-vi.mock("@/lib/credits/activation", () => ({ grantCreditsOnPlanActivation: vi.fn(async () => {}) }));
+vi.mock("@/lib/credits/lite-reset", () => ({ persistLitePlanChange: vi.fn(async () => {}) }));
 vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn(async () => {}) }));
 vi.mock("@/lib/plan", () => ({ isRealStripeSubscriptionId: (id: string | null) => Boolean(id?.startsWith("sub_")) }));
 vi.mock("@/lib/billing/creator-trial-plan-choice", () => ({ persistCreatorTrialPlanChoice: vi.fn() }));
@@ -48,7 +50,7 @@ function liveSub(price: { id: string; unit_amount: number; interval: "month" | "
   };
 }
 
-async function change(from: Parameters<typeof liveSub>[0], to: { priceId: string; interval: "monthly" | "yearly"; tier: "PRO" | "MAX" }) {
+async function change(from: Parameters<typeof liveSub>[0], to: { priceId: string; interval: "monthly" | "yearly"; tier: "LITE" | "PRO" | "MAX" }) {
   m.retrieve.mockResolvedValue(liveSub(from));
   m.update.mockImplementation(async (_id: string, params: { items: { price: string }[] }) => ({
     id: "sub_1", cancel_at: null, items: { data: [{ price: { id: params.items[0].price } }] },
@@ -79,6 +81,12 @@ describe("in-place change from a retired V2 price", () => {
   it("PRO $149/mo to PRO yearly still prorates: the year's charge consumes the credit", async () => {
     const params = await change({ id: "price_pro_149", unit_amount: 14900, interval: "month" }, { priceId: "price_pro_588", interval: "yearly", tier: "PRO" });
     expect(params.proration_behavior).toBe("create_prorations");
+  });
+
+  it("PRO $149/mo to LITE $49/mo (sold again 2026-10-23): no proration either", async () => {
+    const params = await change({ id: "price_pro_149", unit_amount: 14900, interval: "month" }, { priceId: "price_lite_49", interval: "monthly", tier: "LITE" });
+    expect(params.items[0].price).toBe("price_lite_49");
+    expect(params.proration_behavior).toBe("none");
   });
 
   it("a restored $69/mo PRO subscriber upgrading to MAX $99/mo prorates as before", async () => {

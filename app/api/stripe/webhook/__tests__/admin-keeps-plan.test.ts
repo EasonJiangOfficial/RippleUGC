@@ -10,6 +10,7 @@ import { NextRequest } from "next/server";
 vi.hoisted(() => {
   process.env.STRIPE_PRICE_MONTHLY = "price_pro_69";
   process.env.STRIPE_PRICE_YEARLY = "price_pro_228";
+  process.env.STRIPE_LITE_PRICE_MONTHLY = "price_lite_49";
 });
 
 const mockConstructEvent = vi.fn();
@@ -39,8 +40,13 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-vi.mock("@/lib/credits/activation", () => ({ grantCreditsOnPlanActivation: vi.fn(async () => ({})) }));
-vi.mock("@/lib/credits/lite-reset", () => ({ persistLitePlanChange: vi.fn() }));
+// A spy: no activation grants since 2026-10-23 ("Don't offer any credits").
+const mockGrant = vi.fn(async (..._a: unknown[]) => ({}));
+vi.mock("@/lib/credits/activation", () => ({
+  grantCreditsOnPlanActivation: (...a: unknown[]) => mockGrant(...a),
+}));
+const mockPersistLite = vi.fn(async (..._a: unknown[]) => {});
+vi.mock("@/lib/credits/lite-reset", () => ({ persistLitePlanChange: (...a: unknown[]) => mockPersistLite(...a) }));
 vi.mock("@/lib/campaign-archive", () => ({ restoreCampaignsOnUpgrade: vi.fn() }));
 vi.mock("@/lib/portfolio/lifecycle", () => ({ markPaid: vi.fn(), markPortfolioPaidFree: vi.fn() }));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
@@ -106,6 +112,28 @@ describe("activatePro on a mapped Pro price", () => {
       }),
     });
     expect(mockNotifyHeld).not.toHaveBeenCalled();
+    expect(mockGrant).not.toHaveBeenCalled();
+  });
+
+  it("keeps an ADMIN on ADMIN when the subscription moves onto the Lite price (Lite is sold again)", async () => {
+    mockUserFindMany.mockResolvedValue([{ id: "user_1", plan: "ADMIN", v2LoyaltyClaimedAt: null }]);
+    const lite = {
+      ...renewal,
+      items: { data: [{ id: "si_1", price: { id: "price_lite_49", unit_amount: 4900, recurring: { interval: "month" } } }] },
+    };
+    mockSubRetrieve.mockResolvedValue(lite);
+    mockConstructEvent.mockReturnValue({ id: "evt_admin_lite", type: "customer.subscription.updated", data: { object: lite } });
+
+    const res = await POST(makeReq());
+
+    expect(res.status).toBe(200);
+    // ADMIN never takes the Lite credit-reset path; the pinned plain write keeps it ADMIN.
+    expect(mockPersistLite).not.toHaveBeenCalled();
+    expect(mockUserUpdate).toHaveBeenCalledWith({
+      where: { id: "user_1", plan: "ADMIN" },
+      data: expect.objectContaining({ plan: "ADMIN", stripePriceId: "price_lite_49" }),
+    });
+    expect(mockGrant).not.toHaveBeenCalled();
   });
 
   it("moves a non-admin onto the mapped plan, as before", async () => {
