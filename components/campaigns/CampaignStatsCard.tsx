@@ -474,7 +474,10 @@ export function CampaignStatsCard({
     chart = (
       <ChartEmpty>
         <VideoIcon className="w-6 h-6 mx-auto mb-2 text-themed-dim" />
-        <p className="text-sm text-themed-muted font-medium">No posts in the last {days} days</p>
+        {/* A platform filter names its platform (review V2). */}
+        <p className="text-sm text-themed-muted font-medium">
+          No {filteredLabel ? `${filteredLabel} ` : ""}posts in the last {days} days
+        </p>
         {canSchedule && !readOnly && (
           <Link
             href={`/posts/create?campaignId=${encodeURIComponent(campaignId)}`}

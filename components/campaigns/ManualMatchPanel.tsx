@@ -542,6 +542,9 @@ export function ManualMatchPanel({
     setTab(next);
   }
   const [loading, setLoading] = useState(false);
+  // The last load could not read both lists: with nothing on screen the panel
+  // must say so (with a retry), never "No videos yet" (review V1).
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // ── Matched tab state ──
   const [matchedGroups, setMatchedGroups] = useState<MatchedGroup[]>([]);
@@ -656,6 +659,7 @@ export function ManualMatchPanel({
         // Monotonic guard: a newer fetch started while this one was in
         // flight — drop this (stale) response wholesale.
         if (seq !== loadSeq.current) return null;
+        setLoadFailed(!freshMatched || !freshUnmatched);
         if (freshMatched) setMatchedGroups(freshMatched);
         if (freshUnmatched) setUnmatchedPosts(freshUnmatched);
         if (
@@ -684,6 +688,7 @@ export function ManualMatchPanel({
         }
         return freshUnmatched;
       } catch {
+        if (seq === loadSeq.current) setLoadFailed(true);
         if (!silent) toast.error("Failed to load videos");
         return null;
       } finally {
@@ -1334,6 +1339,17 @@ export function ManualMatchPanel({
       {loading ? (
         <div className="flex items-center justify-center py-20">
           <RippleLoader variant="inline" />
+        </div>
+      ) : noVideos && loadFailed ? (
+        <div className="py-10 text-center">
+          <p className="text-sm text-themed-muted">Couldn&apos;t load videos</p>
+          <button
+            type="button"
+            onClick={() => void fetchAll()}
+            className="mt-1 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
+          >
+            Try again
+          </button>
         </div>
       ) : noVideos ? (
         <p className="py-10 text-center text-sm text-themed-muted">No videos yet</p>

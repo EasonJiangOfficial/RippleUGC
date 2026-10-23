@@ -151,6 +151,16 @@ const SURFACES: Surface[] = [
       await page.getByText("No videos yet").waitFor();
     },
   },
+  // error = the videos list answers 500: an error line with a retry.
+  {
+    slug: "deal-videos-error",
+    path: "/review/harness/deal-videos/error",
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByRole("heading", { name: "Posted Videos" }).waitFor();
+      await page.getByText("Couldn't load videos").waitFor();
+    },
+  },
   // ═══ Deal page: the Boosted Facebook cross-post switch ═══════════════════
   // Four states of the real BoostedAccountCards Facebook card. ON is a saved
   // choice even before the page is linked, so the status line (not a locked

@@ -15,6 +15,8 @@
  *   multi-four       all four platforms (Facebook too), nothing matched: the
  *                    five-segment strip at phone width.
  *   empty            YouTube connected, zero videos: one "No videos yet" line.
+ *   error            as empty, but the videos list answers 500: "Couldn't
+ *                    load videos" with a retry, never "No videos yet".
  *
  * The single deal's videos are months old, like the owner's (2021..2026-07),
  * so the performance card reads "No posts in the last 30 days".
@@ -27,7 +29,7 @@ import { useParams } from "next/navigation";
 import { ToastProvider } from "@/lib/toast-context";
 import CampaignDetailPage from "@/app/campaigns/[id]/page";
 
-type Case = "single" | "multi-unmatched" | "multi-groups" | "multi-four" | "empty";
+type Case = "single" | "multi-unmatched" | "multi-groups" | "multi-four" | "empty" | "error";
 
 const DAY = 24 * 60 * 60 * 1000;
 const daysAgo = (n: number) => new Date(Date.now() - n * DAY).toISOString();
@@ -110,7 +112,7 @@ function group(i: number) {
 
 function fixture(c: Case) {
   const platforms =
-    c === "single" || c === "empty"
+    c === "single" || c === "empty" || c === "error"
       ? [account("YOUTUBE", "easonjiang")]
       : [
           account("INSTAGRAM", "eason.creates"),
@@ -121,7 +123,7 @@ function fixture(c: Case) {
   const unmatched =
     c === "single"
       ? Array.from({ length: 10 }, (_, i) => unmatchedPost("YOUTUBE", i, 106 + i * 190))
-      : c === "empty"
+      : c === "empty" || c === "error"
         ? []
         : c === "multi-unmatched" || c === "multi-four"
           ? [
@@ -132,7 +134,7 @@ function fixture(c: Case) {
           : [unmatchedPost("YOUTUBE", 1), unmatchedPost("YOUTUBE", 2)];
   const matched = c === "multi-groups" ? [group(0), group(1), group(2)] : [];
   const scheduled =
-    c === "single" || c === "empty"
+    c === "single" || c === "empty" || c === "error"
       ? []
       : ["instagram", "tiktok", "youtube", ...(c === "multi-four" ? ["facebook"] : [])].map((p, i) => ({
           id: `sp-${p}`,
@@ -246,7 +248,7 @@ function json(body: unknown, status = 200): Response {
 export function DealVideosSurfaces() {
   const { id } = useParams<{ id: string }>();
   const c: Case =
-    id === "multi-unmatched" || id === "multi-groups" || id === "multi-four" || id === "empty"
+    id === "multi-unmatched" || id === "multi-groups" || id === "multi-four" || id === "empty" || id === "error"
       ? id
       : "single";
   const [ready, setReady] = useState(false);
@@ -260,6 +262,7 @@ export function DealVideosSurfaces() {
       if (path === `/api/campaigns/${c}/refresh-views`) return json({ refreshesRemaining: 3, maxRefreshes: 3, isAdmin: false });
       if (path === `/api/campaigns/${c}/videos`) return json({ videos: f.videos });
       if (path === `/api/campaigns/${c}/videos/earnings`) return json(f.earnings);
+      if (path === "/api/unified-videos/unmatched" && c === "error") return json({ error: "boom" }, 500);
       if (path === "/api/unified-videos/unmatched") return json({ items: f.unmatched, total: f.unmatched.length, page: 1, limit: 100 });
       if (path === "/api/unified-videos") return json({ items: f.matched, total: f.matched.length, page: 1, limit: 50 });
       if (path === "/api/posts/graph-data") return json(f.graph);

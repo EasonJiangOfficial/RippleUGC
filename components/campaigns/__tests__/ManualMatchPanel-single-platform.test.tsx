@@ -252,6 +252,34 @@ describe("D1 — a mutation never moves the tab", () => {
     },
   );
 
+  it("a deal with no videos yet shows the plain list when ONE platform's video arrives (review V3)", async () => {
+    const data = { matched: [] as unknown[], unmatched: [] as unknown[] };
+    installFetch(data);
+    const view = render(<Panel refreshToken={0} />);
+    expect(await screen.findByText("No videos yet")).toBeInTheDocument();
+
+    data.unmatched = [post("yt-1", "YOUTUBE", 1)];
+    view.rerender(<Panel refreshToken={1} />);
+    expect(await screen.findByTestId("single-platform-list")).toBeInTheDocument();
+    expect(screen.getByText("@youtube_1")).toBeInTheDocument();
+    expect(tabButton(/matched \(/i)).toBeNull();
+    expect(screen.queryByText("No videos yet")).toBeNull();
+  });
+
+  it("a deal with no videos yet opens on Matched when only groups arrive (review V3)", async () => {
+    const data = { matched: [] as unknown[], unmatched: [] as unknown[] };
+    installFetch(data);
+    const view = render(<Panel refreshToken={0} />);
+    expect(await screen.findByText("No videos yet")).toBeInTheDocument();
+
+    data.matched = [group()];
+    view.rerender(<Panel refreshToken={1} />);
+    expect(await screen.findByText("@instagram_grouped")).toBeInTheDocument();
+    expect(tabButton(/^matched \(1\)/i)).toBeInTheDocument();
+    expect(tabButton(/unmatched \(0\)/i)).toBeInTheDocument();
+    expect(screen.queryByText("No videos yet")).toBeNull();
+  });
+
   it("a deal with no videos yet opens on Unmatched when its videos arrive", async () => {
     // Zero videos shows no tabs (F1), so there is no tab to click first; the
     // once-per-open auto-pick is still pending when the videos land.
@@ -306,6 +334,41 @@ describe("F1 — the tabs show only when there is something to match", () => {
     expect(screen.queryByText("No videos yet")).toBeNull();
     expect(screen.queryByTestId("single-platform-list")).toBeNull();
   });
+
+  it.each([
+    ["the videos endpoint answers 500", "500"],
+    ["the request throws", "throw"],
+  ])(
+    "a failed first load says so with a retry, never 'No videos yet' (review V1: %s)",
+    async (_label, mode) => {
+      let fail = true;
+      const ok = (payload: unknown) => new Response(JSON.stringify(payload), { status: 200 });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url.startsWith("/api/unified-videos/unmatched")) {
+            if (fail && mode === "throw") throw new TypeError("network");
+            if (fail) return new Response("{}", { status: 500 });
+            const items = youtube10();
+            return ok({ items, total: items.length, page: 1, limit: 100 });
+          }
+          if (url.startsWith("/api/unified-videos?")) return ok({ items: [], total: 0, page: 1, limit: 50 });
+          return new Response("{}", { status: 500 });
+        }),
+      );
+      render(<Panel />);
+      expect(await screen.findByText("Couldn't load videos")).toBeInTheDocument();
+      expect(screen.queryByText("No videos yet")).toBeNull();
+      expect(tabButton(/matched \(/i)).toBeNull();
+
+      fail = false;
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByTestId("single-platform-list")).toBeInTheDocument();
+      expect(screen.getByText("@youtube_9")).toBeInTheDocument();
+      expect(screen.queryByText("Couldn't load videos")).toBeNull();
+    },
+  );
 
   it("while the first load runs, the spinner shows alone", async () => {
     let answer!: () => void;

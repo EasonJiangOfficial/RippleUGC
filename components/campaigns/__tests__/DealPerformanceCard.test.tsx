@@ -330,6 +330,21 @@ describe("Deal performance card — no fake zeros", () => {
     expect(charted()).toBe(1);
   });
 
+  it("a platform filter with no posts in range names the platform (review V2)", async () => {
+    await renderReady(stats(), [
+      { date: iso(1), platforms: ["tiktok"] },
+      { date: iso(60), platforms: ["instagram"] },
+    ]);
+    const group = screen.getByRole("group", { name: "Performance platform" });
+    fireEvent.click(within(group).getByRole("button", { name: "Instagram" }));
+    expect(value("posts")).toBe("0");
+    expect(screen.getByTestId("performance-chart-empty").textContent).toMatch(
+      /^no instagram posts in the last 30 days/i,
+    );
+    fireEvent.click(within(group).getByRole("button", { name: "All" }));
+    expect(screen.queryByTestId("performance-chart-empty")).toBeNull();
+  });
+
   it("no schedule link on a deactivated deal or in read-only view-as (review F8)", async () => {
     mockStats(stats());
     const { unmount } = render(<CampaignStatsCard campaignId="camp-1" postEntries={[]} canSchedule={false} />);
