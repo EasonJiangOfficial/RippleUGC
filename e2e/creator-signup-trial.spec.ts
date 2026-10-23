@@ -49,16 +49,8 @@ test('fresh creator starts the seven-day grant only after an explicit trial choi
   const balance = await page.request.get('/api/credits/balance');
   expect(balance.status()).toBe(200);
   expect(await balance.json()).toEqual({ metered: false, plan: 'FREE' });
-  // Walk the actual questionnaire; never seed its saved-answer shortcut.
-  for (let question = 1; question <= 20; question += 1) {
-    await expect(page.getByRole('group', { name: new RegExp(`^Question ${question} of \\d+:`) })).toBeVisible();
-    const finish = page.getByRole('button', { name: "See what you'd make", exact: true });
-    if (await finish.isVisible()) {
-      await finish.click();
-      break;
-    }
-    await page.getByRole('button', { name: 'Next', exact: true }).click();
-  }
+  // SPEC CHANGE 2026-10-23: the typeform is gone ("just show the pricing
+  // cards"), so /pricing/decide offers the trial at once with no questionnaire.
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(page.getByRole('button', { name: 'Start my free trial', exact: true })).toBeVisible();
@@ -73,8 +65,9 @@ test('fresh creator starts the seven-day grant only after an explicit trial choi
   const replay = await page.request.post('/api/pricing/decision/trial');
   expect(replay.status()).toBe(200);
   const afterChoice = await read();
-  expect(afterChoice.balance).toBe(30);
-  expect(afterChoice.grants).toEqual([30]);
+  // SPEC CHANGE 2026-10-23: a trial grants no credits ("Don't offer any credits").
+  expect(afterChoice.balance).toBe(0);
+  expect(afterChoice.grants).toEqual([]);
   expect(afterChoice.user.creatorTrialAcceptedAt!.getTime()).toBeGreaterThanOrEqual(choiceStarted);
   expect(afterChoice.user.trialEndsAt!.getTime() - afterChoice.user.creatorTrialAcceptedAt!.getTime()).toBe(7 * 24 * 60 * 60 * 1000);
   await expect(page.getByRole('heading', { name: 'Onboarding', exact: true })).toBeVisible({ timeout: 30000 });
