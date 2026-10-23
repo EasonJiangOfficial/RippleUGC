@@ -77,6 +77,7 @@ vi.mock("@/lib/toast-context", () => ({
 }));
 
 import { BatchPostPanel } from "@/components/posts/composer/BatchPostPanel";
+import { setRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -357,6 +358,25 @@ describe("⛳ the approval hold is offered on the batch, opt-IN", () => {
     ).not.toBeInTheDocument();
     // ⛳ OFF BY DEFAULT. Opt-in (owner 2026-10-22).
     expect(approvalToggle()).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("starts ON when the creator's \"Require approval by default\" is on, and links to it (owner 2026-10-23)", async () => {
+    setRequireApprovalDefault(true);
+    try {
+      gateRef.current = gate();
+      const user = userEvent.setup();
+      const view = renderPanel();
+      await stageAndArm(user, view, 2);
+      await waitFor(() => expect(approvalToggle()).toHaveAttribute("aria-checked", "true"));
+      expect(
+        screen.getByRole("link", { name: "Change default in Settings" }),
+      ).toHaveAttribute("href", "/settings#require-approval-default");
+      await user.click(runButton());
+      await waitFor(() => expect(createCalls()).toHaveLength(2));
+      for (const body of createBodies()) expect(body.creatorRequireApproval).toBe(true);
+    } finally {
+      setRequireApprovalDefault(false);
+    }
   });
 
   it("⛳ committing with it on sends the hold for EVERY video, not just the first", async () => {

@@ -38,7 +38,11 @@
  */
 import { publicReviewLinkAllowed } from "./gate";
 import { buildReviewLinkUrl } from "./token";
-import type { ReviewLinkSurface, ReviewLinkSurfaceState } from "./types";
+import type {
+  ReviewLinkEligibilityInput,
+  ReviewLinkSurface,
+  ReviewLinkSurfaceState,
+} from "./types";
 
 /**
  * The post columns this needs. Exactly the gate's inputs plus the three link
@@ -76,6 +80,14 @@ export interface ReviewLinkSurfaceInput {
     readonly status?: string | null;
   }>;
   readonly batchEditRequest?: { readonly status?: string | null } | null;
+  /**
+   * Approval owns the link (owner 2026-10-23, "do A"): with approval off the
+   * surface is `null`, so no card renders anywhere. REQUIRED for the reason
+   * the gate inputs above are. `campaign` must carry `brand.orgType`
+   * (`REVIEW_LINK_APPROVAL_SELECT` in ./gate.ts).
+   */
+  readonly creatorRequireApproval: ReviewLinkEligibilityInput["creatorRequireApproval"];
+  readonly campaign: ReviewLinkEligibilityInput["campaign"];
   readonly reviewPublicId: string | null;
   readonly reviewLinkExpiresAt: Date | null;
   readonly reviewLinkRevokedAt: Date | null;
@@ -117,7 +129,7 @@ export function resolveReviewLinkState(
  * `null` and `{ state: "NONE" }` are DIFFERENT and the distinction is the
  * whole point:
  *   - `null`      → this post may not have a public link at all (no video yet,
- *                   or a kill switch is thrown). Render nothing.
+ *                   approval off, or a kill switch is thrown). Render nothing.
  *   - `"NONE"`    → it may, and does not have one yet.
  *
  * Collapsing the two would either advertise a link on posts that can never
@@ -145,6 +157,8 @@ export function buildReviewLinkSurface(
     editedVideoId: post.editedVideoId,
     plannedEditRequests: post.plannedEditRequests,
     batchEditRequest: post.batchEditRequest,
+    creatorRequireApproval: post.creatorRequireApproval,
+    campaign: post.campaign,
   });
   if (!eligible) return null;
 

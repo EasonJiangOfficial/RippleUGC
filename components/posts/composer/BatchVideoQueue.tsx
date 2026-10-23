@@ -60,6 +60,7 @@ import { AlertTriangle, Check, Film, UploadCloud, X } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
+import { ApprovalDefaultSettingsLink } from "@/components/posts/ApprovalDefaultSettingsLink";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { formatBytes } from "@/lib/editing/edit-assets";
 import { MAX_BATCH_HANDOFF_ITEMS } from "@/lib/planner/material-groups";
@@ -332,6 +333,9 @@ export function BatchVideoQueue({
                   testId={`composer-require-approval-${bound.id}`}
                   label={bound.approvalRequiredByBrand ? "Approval required by brand" : "Require approval before publishing"}
                 />
+              )}
+              {bound && !bound.approvalRequiredByBrand && (
+                <ApprovalDefaultSettingsLink className="ml-3 mt-1 block" />
               )}
             </li>
             );

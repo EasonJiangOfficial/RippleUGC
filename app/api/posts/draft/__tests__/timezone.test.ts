@@ -7,7 +7,7 @@ vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: tru
 vi.mock("@/lib/posts/require-linked-account-campaign", () => ({ requireLinkedAccountCampaign: async () => null }));
 vi.mock("@/lib/scheduling/create", () => ({ createScheduledPostRow: (_intent: unknown, write: () => unknown) => write() }));
 vi.mock("@/lib/idempotency/batch-operation-record", () => ({ findBatchOperation: m.prior, recordBatchOperation: vi.fn(), isDuplicateBatchOperation: () => false }));
-vi.mock("@/lib/prisma", () => ({ prisma: { driveWatchFolder: { findFirst: m.zone }, scheduledPost: { create: m.create, findUnique: m.existing } } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { driveWatchFolder: { findFirst: m.zone }, scheduledPost: { create: m.create, findUnique: m.existing }, user: { findUnique: async () => ({ requireApprovalByDefault: false }) } } }));
 import { POST } from "../route";
 const req = (body = {}) => new NextRequest("http://localhost/api/posts/draft", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
 beforeEach(() => {

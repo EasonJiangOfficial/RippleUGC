@@ -258,6 +258,7 @@ import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { isPostingPaused } from "@/lib/posting/maintenance";
 import { postNeedsApproval } from "@/lib/approval/gate";
+import { newPostRequireApproval } from "@/lib/posts/new-post-defaults";
 // Read-only: the campaign fulfilment enum the Drive new-row create stamps its
 // rail default from. Same constant `lib/scheduling/destination.ts` routes on.
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
@@ -4505,6 +4506,9 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
             trialEndsAt: true,
             stripeSubscriptionId: true,
             trialDecisionMade: true,
+            // "Require approval by default" (owner 2026-10-23): a NEW row
+            // this poller creates starts with the creator's Settings switch.
+            requireApprovalByDefault: true,
           },
         },
       },
@@ -4678,6 +4682,8 @@ type DriveWatchFolderWithRelations = Awaited<
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     trialDecisionMade: boolean;
+    /** Settings -> "Require approval by default" (owner 2026-10-23). */
+    requireApprovalByDefault?: boolean | null;
   };
 };
 
@@ -5147,7 +5153,15 @@ async function processDriveWatchFolder(
       // Brand-managed ONLY (postNeedsApproval → isBrandSponsoredCampaign,
       // tightened vs. the old bare brandId check so community orgs are excluded
       // and the gate fails closed if brand.orgType is missing).
-      const needsApproval = postNeedsApproval(folder.campaign);
+      //
+      // ⛳ The creator's "Require approval by default" (owner 2026-10-23) seeds
+      // the NEW row's own flag, exactly as every in-app creation path does, and
+      // the gate reads that flag. Default OFF, so an untouched account imports
+      // exactly as before; the brand branch still wins on a brand campaign.
+      const driveRequireApproval = newPostRequireApproval(folder.user);
+      const needsApproval = postNeedsApproval(folder.campaign, {
+        creatorRequireApproval: driveRequireApproval,
+      });
       const status = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
       // Resolve full account records so we can inspect platform and apply
@@ -5402,6 +5416,9 @@ async function processDriveWatchFolder(
                     campaignId: folder.campaignId,
                     driveWatchFolderId: folder.id,
                     videoId: video.id,
+                    // Written explicitly so the gate, /self-approve and the
+                    // slide-out toggle all read the value this row was born with.
+                    creatorRequireApproval: driveRequireApproval,
                     description: autoCaption,
                     hashtags: folder.campaign.defaultHashtags,
                     scheduledAt: scheduleTime,

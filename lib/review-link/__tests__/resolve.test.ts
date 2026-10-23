@@ -36,6 +36,11 @@ function dbRow(overrides: Record<string, unknown> = {}) {
     campaign: {
       name: "Camp",
       brandId: "brand-1",
+      // Brand-forced approval (owner 2026-10-23: a link opens only while
+      // approval is on).
+      requireApproval: true,
+      approvalMode: "ON_SITE",
+      brand: { orgType: "BRAND" },
     },
     video: { storagePath: "v.webm", thumbnailPath: null },
     ...overrides,

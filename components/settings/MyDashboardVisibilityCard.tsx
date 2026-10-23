@@ -33,31 +33,49 @@
  * The ORG setting always wins the other direction: even with a block shown
  * here, an org that disabled it keeps it hidden (resolved server-side in
  * lib/creator/dashboard-block-visibility.ts). The description says so.
+ *
+ * ⛳ "Require approval by default" (owner 2026-10-23) rides here too, with the
+ * OPPOSITE polarity: checked = `User.requireApprovalByDefault` true. It decides
+ * whether a NEW post starts with Require approval on; every "Require approval
+ * before publishing" switch links here (`/settings#require-approval-default`),
+ * so this card scrolls to and focuses it on that hash. Read-only under View-as.
  */
 import { useEffect, useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { Toggle } from "@/components/ui/Toggle";
+import { useImpersonation } from "@/components/ImpersonationBanner";
+import { setRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
+import { REQUIRE_APPROVAL_DEFAULT_SETTINGS_ID } from "@/lib/posts/new-post-defaults";
 import { useToast } from "@/lib/toast-context";
 import { ListVideo } from "lucide-react";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 
-type HideField = "hideDashboardRoadmap" | "hideDashboardTodos";
+type HideField =
+  | "hideDashboardRoadmap"
+  | "hideDashboardTodos"
+  | "requireApprovalByDefault";
 
 interface MyDashboardVisibilityCardProps {
   /** Current persisted "hidden" state for the Roadmap block. */
   hideRoadmap: boolean;
   /** Current persisted "hidden" state for the To-dos + Weekly-goals block. */
   hideTodos: boolean;
+  /** Current persisted `User.requireApprovalByDefault`. Defaults false. */
+  requireApprovalByDefault?: boolean;
 }
 
 export function MyDashboardVisibilityCard({
   hideRoadmap,
   hideTodos,
+  requireApprovalByDefault = false,
 }: MyDashboardVisibilityCardProps) {
   const toast = useToast();
+  // View-as is read-only (middleware 403s every write).
+  const { readOnly } = useImpersonation();
   const [hidden, setHidden] = useState({
     hideDashboardRoadmap: hideRoadmap,
     hideDashboardTodos: hideTodos,
+    requireApprovalByDefault,
   });
   // Per-field in-flight markers. A scalar would let toggling the SECOND row
   // while the FIRST is still saving overwrite the marker (re-enabling the
@@ -73,16 +91,26 @@ export function MyDashboardVisibilityCard({
     setHidden({
       hideDashboardRoadmap: hideRoadmap,
       hideDashboardTodos: hideTodos,
+      requireApprovalByDefault,
     });
-  }, [hideRoadmap, hideTodos]);
+  }, [hideRoadmap, hideTodos, requireApprovalByDefault]);
 
-  // `show` is the NEXT state of the "Show …" toggle → persisted hide = !show.
-  const handleToggle = async (field: HideField, show: boolean) => {
+  // Deep link from every "Require approval before publishing" switch: bring
+  // the row into view and focus its switch.
+  useEffect(() => {
+    if (window.location.hash !== `#${REQUIRE_APPROVAL_DEFAULT_SETTINGS_ID}`) return;
+    const el = document.getElementById(REQUIRE_APPROVAL_DEFAULT_SETTINGS_ID);
+    el?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    el?.focus({ preventScroll: true });
+  }, []);
+
+  // `nextHide` is the value to PERSIST. The two "Show …" toggles pass `!show`;
+  // the approval default passes its checked state as is.
+  const handleToggle = async (field: HideField, nextHide: boolean) => {
     // Ignore a same-field toggle while THAT field's PATCH is still pending —
     // exactly one request per field is in flight at a time. The other field
     // stays independently usable.
     if (savingFields.has(field)) return;
-    const nextHide = !show;
     const prevHide = hidden[field];
     // Optimistic flip.
     setHidden((h) => ({ ...h, [field]: nextHide }));
@@ -101,6 +129,9 @@ export function MyDashboardVisibilityCard({
             : "Couldn't update your planner preference. Please try again.",
         );
         setHidden((h) => ({ ...h, [field]: prevHide }));
+      } else if (field === "requireApprovalByDefault") {
+        // A composer opened later in this session starts on the new value.
+        setRequireApprovalDefault(nextHide);
       }
     } catch {
       toast.error("Couldn't update your planner preference. Please try again.");
@@ -122,7 +153,7 @@ export function MyDashboardVisibilityCard({
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         <Toggle
           checked={!hidden.hideDashboardRoadmap}
-          onChange={(show) => handleToggle("hideDashboardRoadmap", show)}
+          onChange={(show) => handleToggle("hideDashboardRoadmap", !show)}
           tone="blue"
           size="sm"
           className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
@@ -133,7 +164,7 @@ export function MyDashboardVisibilityCard({
         />
         <Toggle
           checked={!hidden.hideDashboardTodos}
-          onChange={(show) => handleToggle("hideDashboardTodos", show)}
+          onChange={(show) => handleToggle("hideDashboardTodos", !show)}
           tone="blue"
           size="sm"
           className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
@@ -141,6 +172,17 @@ export function MyDashboardVisibilityCard({
           testId="show-my-dashboard-todos-toggle"
           label="Show to-dos & weekly goals on my planner"
           description="The To-dos and Weekly goals tabs on the Planner tab in Auto Poster. Turning this off only hides the tabs from your planner. You can still manage them from the community page, and your community/brand's setting still applies."
+        />
+        <Toggle
+          checked={hidden.requireApprovalByDefault}
+          onChange={(on) => handleToggle("requireApprovalByDefault", on)}
+          tone="blue"
+          size="sm"
+          className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
+          disabled={readOnly || savingFields.has("requireApprovalByDefault")}
+          id={REQUIRE_APPROVAL_DEFAULT_SETTINGS_ID}
+          testId="require-approval-default-toggle"
+          label="Require approval by default"
         />
       </div>
     </Card>

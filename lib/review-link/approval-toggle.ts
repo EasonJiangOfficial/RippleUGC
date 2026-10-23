@@ -67,6 +67,11 @@ export type ApprovalToggleLinkOutcome =
   /** Opted back in: the tombstone was cleared and a NEW token minted. */
   | "RESTORED"
   /**
+   * Opted in on a post that never had a link (owner 2026-10-23, "do A": with
+   * approval off no link is minted, so turning it ON is what mints one).
+   */
+  | "MINTED"
+  /**
    * Opted back in with no tombstone to clear — the link was already healthy (or
    * was never eligible for one). Left completely alone: re-saving the toggle ON
    * must not churn a URL the creator has already sent.
@@ -94,8 +99,9 @@ export async function applyApprovalToggleToReviewLink(
   }
 
   // Scoped to a REVOKED row on purpose. A post whose link is alive falls
-  // through with count 0 and the sync below reports KEPT, so the creator's
-  // already-shared URL survives a redundant "turn it on" save.
+  // through with count 0 and is left alone, so the creator's already-shared
+  // URL survives a redundant "turn it on" save. A post with no link at all
+  // (approval was off, so nothing was minted) gets its FIRST one.
   const cleared = await prisma.scheduledPost.updateMany({
     where: { id: postId, reviewLinkRevokedAt: { not: null } },
     data: {
@@ -108,11 +114,21 @@ export async function applyApprovalToggleToReviewLink(
       reviewLinkRevokedAt: null,
     },
   });
-  if (cleared.count === 0) return "UNCHANGED";
+  if (cleared.count === 0) {
+    // No tombstone. Any token the row already has is left exactly as before;
+    // only a row with NO token yet gets its first one.
+    const row = await prisma.scheduledPost.findUnique({
+      where: { id: postId },
+      select: { reviewPublicId: true },
+    });
+    if (row == null || row.reviewPublicId != null) return "UNCHANGED";
+    const first = await syncReviewLinkForPost(postId);
+    return first.outcome === "MINTED" ? "MINTED" : "UNCHANGED";
+  }
 
-  // Mints through the ONE shared entry point, so the raw-footage gate, both
-  // kill switches, and the CAS all apply to a restore exactly as they do to a
-  // first attach. An ineligible row simply gets no token back.
+  // Mints through the ONE shared entry point, so the raw-footage gate, the
+  // approval rule, both kill switches, and the CAS all apply to a restore
+  // exactly as they do to a first attach. An ineligible row gets no token back.
   const result = await syncReviewLinkForPost(postId);
   return result.token != null ? "RESTORED" : "UNCHANGED";
 }

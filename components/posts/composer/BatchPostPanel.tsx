@@ -1,6 +1,8 @@
 "use client";
 
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+import { useRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
+import { ApprovalDefaultSettingsLink } from "@/components/posts/ApprovalDefaultSettingsLink";
 
 /**
  * BatchPostPanel — "I have many finished videos", behind the Post card's fork.
@@ -244,6 +246,15 @@ export function BatchPostPanel({
    * ⚠️ NOT read directly on a brand-owned deal — see `brandApprovalManaged`.
    */
   const [requireApproval, setRequireApproval] = useState(NEW_POST_REQUIRE_APPROVAL);
+  // The creator's Settings default (owner 2026-10-23) seeds it once known,
+  // unless the creator already flipped it.
+  const requireApprovalDefault = useRequireApprovalDefault();
+  const approvalTouchedRef = useRef(false);
+  useEffect(() => {
+    if (requireApprovalDefault != null && !approvalTouchedRef.current) {
+      setRequireApproval(requireApprovalDefault);
+    }
+  }, [requireApprovalDefault]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [tiktokByAccount, setTiktokByAccount] = useState<
     Record<string, TikTokSettings>
@@ -1032,19 +1043,25 @@ export function BatchPostPanel({
               </p>
             )}
             {!allBrandApprovalManaged && (
-              <div className="rounded-xl border border-themed p-3">
-                <Toggle
-                  checked={requireApproval}
-                  onChange={setRequireApproval}
-                  tone="emerald"
-                  testId="batch-post-require-approval-toggle"
-                  label="Require approval before publishing"
-                  /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of
-                     the same control in the composer. Removed here too because
-                     this sentence was byte-identical across three surfaces, and
-                     copy that survives on one of them is copy that comes back
-                     to the others. Label + switch state carry it. */
-                />
+              <div className="flex flex-col gap-1">
+                <div className="rounded-xl border border-themed p-3">
+                  <Toggle
+                    checked={requireApproval}
+                    onChange={(next) => {
+                      approvalTouchedRef.current = true;
+                      setRequireApproval(next);
+                    }}
+                    tone="emerald"
+                    testId="batch-post-require-approval-toggle"
+                    label="Require approval before publishing"
+                    /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of
+                       the same control in the composer. Removed here too because
+                       this sentence was byte-identical across three surfaces, and
+                       copy that survives on one of them is copy that comes back
+                       to the others. Label + switch state carry it. */
+                  />
+                </div>
+                <ApprovalDefaultSettingsLink className="ml-3" />
               </div>
             )}
 

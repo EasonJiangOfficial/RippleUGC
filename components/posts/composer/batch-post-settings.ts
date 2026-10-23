@@ -73,10 +73,15 @@ export const facebookChoice = (
 
 /** Facebook seeds null (follow the UGC deal); the server resolves it once, at
  * authorization. A stored choice exists only where the creator differs. */
-export function seedBatchPostSettings(rail: PostRail, accounts: ReadonlyArray<BatchSettingsAccount>): BatchPostSettings {
+export function seedBatchPostSettings(
+  rail: PostRail,
+  accounts: ReadonlyArray<BatchSettingsAccount>,
+  // The creator's Settings default (owner 2026-10-23), when the caller knows it.
+  creatorRequireApproval: boolean = NEW_POST_REQUIRE_APPROVAL,
+): BatchPostSettings {
   // Snapchat is never preselected: it isn't reliable yet, so it is opt-in.
   const selected = accounts.filter(account => accountMatchesRail(account, rail) && account.platform.toUpperCase() !== "SNAPCHAT");
-  return { ...EMPTY_SETTINGS, rail, selectedAccountIds: selected.map(account => account.id),
+  return { ...EMPTY_SETTINGS, rail, creatorRequireApproval, selectedAccountIds: selected.map(account => account.id),
     facebookByAccount: Object.fromEntries(selected.filter(account => account.platform === "INSTAGRAM").map(account => [account.id, null])),
     swelloDefaultsByAccount: Object.fromEntries(selected.filter(account => rail === "BOOSTED" && ((account.platform === "TIKTOK" && account.swelloTikTokDefaultsAvailable) || (account.platform === "YOUTUBE" && account.swelloYouTubeDefaultsAvailable))).map(account => [account.id, true])),
   };
