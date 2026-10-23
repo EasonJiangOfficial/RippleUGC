@@ -12,7 +12,7 @@
  * (signed raw-video link + live Approve/Reject buttons) into another tenant's
  * server. PUT must scope the id to this connection's own guild/workspace.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const session = vi.hoisted(() => ({
@@ -217,7 +217,6 @@ describe("PUT — the channel id is guild/workspace scoped (cross-tenant write)"
       body({ creatorUserId: "creatorA", channelId: "own-chan" }),
       ctx("discord"),
     );
-    vi.unstubAllEnvs();
     // Decrypted token, and the connection's OWN guildId — not a global list.
     expect(workspace.discordCalls).toEqual([["bot-token", "guild-own"]]);
   });
@@ -314,4 +313,9 @@ describe("DELETE — remove mapping", () => {
     expect(res.status).toBe(404);
     expect(channelsLib.remove).not.toHaveBeenCalled();
   });
+});
+
+// Undo the blank DISCORD_BOT_TOKEN stub even when an assertion fails.
+afterEach(() => {
+  vi.unstubAllEnvs();
 });

@@ -52,4 +52,35 @@ describe("DiscordTrendingFeedSettings", () => {
     await waitFor(() => expect(screen.queryByText("Couldn't load channels")).toBeNull());
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps the saved channel visible on listError, and Save + Enabled cannot fire a doomed PUT", async () => {
+    fetchMock.mockImplementation(() =>
+      reply({
+        connected: true,
+        channels: [],
+        listError: "unauthorized",
+        config: {
+          id: "cfg1",
+          channelId: "c9",
+          channelName: "trending-drops",
+          enabled: false,
+          cadence: "WEEKDAYS",
+          maxPerDrop: 3,
+          recencyDays: 14,
+          blockedAt: null,
+          blockedReason: null,
+          blockedDeliveryCount: 0,
+        },
+      }),
+    );
+    const { container } = render(<DiscordTrendingFeedSettings />);
+    expect(await screen.findByText("#trending-drops")).toBeTruthy();
+    expect(screen.getByText("Couldn't load channels")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      (screen.getByRole("switch", { name: "Enable trending video drops" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    // No label pointing at a select that is not rendered.
+    expect(container.querySelector('label[for="trending-feed-channel"]')).toBeNull();
+  });
 });

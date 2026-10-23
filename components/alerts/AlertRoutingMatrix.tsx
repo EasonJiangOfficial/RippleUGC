@@ -15,6 +15,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Route } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Toggle } from "@/components/ui/Toggle";
+import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import type { AvailableChannel } from "@/lib/approval/messaging-types";
 import {
@@ -32,11 +33,14 @@ interface RoutingResponse {
   connected: boolean;
   channels: readonly AvailableChannel[];
   routing: RoutingMap;
+  /** Set when Discord refused or failed the channel listing (401/403/other). */
+  listError?: string;
 }
 
 interface WinsChannelResponse {
   connected: boolean;
   channels: readonly AvailableChannel[];
+  listError?: string;
   winsChannelId: string | null;
   winsChannelName: string | null;
 }
@@ -55,9 +59,11 @@ export function AlertRoutingMatrix() {
   const [winsChannelId, setWinsChannelId] = useState<string | null>(null);
   const [winsChannelName, setWinsChannelName] = useState<string | null>(null);
   const [savingWinsChannel, setSavingWinsChannel] = useState(false);
+  const [listFailed, setListFailed] = useState(false);
+  const [reloading, setReloading] = useState(false);
 
+  // `loading` starts true; a Retry reload keeps the card on screen.
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const [routingRes, winsRes] = await Promise.all([
         fetch("/api/brand/messaging/discord/alert-routing"),
@@ -68,6 +74,7 @@ export function AlertRoutingMatrix() {
       setConnected(!!json.connected);
       setChannels(json.channels ?? []);
       setRouting(json.routing);
+      let failed = !!json.listError;
 
       if (winsRes.ok) {
         const winsJson: WinsChannelResponse = await winsRes.json();
@@ -76,8 +83,10 @@ export function AlertRoutingMatrix() {
         if (!json.connected && winsJson.connected) setConnected(true);
         if (json.channels.length === 0 && winsJson.channels?.length) {
           setChannels(winsJson.channels);
+          failed = false;
         }
       }
+      setListFailed(failed);
     } catch {
       // Silent — optional config.
     } finally {
@@ -192,6 +201,29 @@ export function AlertRoutingMatrix() {
         ones you want. Wins go to a shared channel; creator alerts go to each
         creator&apos;s own channel.
       </p>
+
+      {listFailed ? (
+        // Never an empty picker that reads as "no channels" (2026-10-22).
+        <div className="mb-4 flex items-center gap-3">
+          <span className="text-body-sm text-[var(--color-warning)]" role="status">
+            Couldn&apos;t load channels
+          </span>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            isLoading={reloading}
+            disabled={reloading}
+            onClick={async () => {
+              setReloading(true);
+              await load();
+              setReloading(false);
+            }}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : null}
 
       <div className="mb-5">
         <h3 className="mb-2 font-mono text-micro uppercase text-themed-muted">

@@ -435,7 +435,7 @@ export async function saveInspoChannel(params: {
     return { ok: false, status: 409, error: "Ripple's bot is no longer in that server. Connect Discord again" };
   }
   if (guild.access === "unknown") {
-    return { ok: false, status: 502, error: "Discord did not answer. Try again" };
+    return { ok: false, status: 502, error: "Couldn't reach Discord. Try again" };
   }
   const match = guild.channels.find((c) => c.id === params.channelId);
   if (!match) {

@@ -618,7 +618,8 @@ export async function resolveOrgDiscordConnection(
 
   const botToken = resolveDiscordBotToken(integration.botAccessToken);
   if (!botToken) {
-    console.error(`[discord-digest] no usable bot token for org ${brandId}`);
+    // Null here means env DISCORD_BOT_TOKEN is unset AND the stored copy failed to decrypt.
+    console.error(`[discord-digest] DISCORD_BOT_TOKEN unset and stored bot token undecryptable for org ${brandId}`);
     return null;
   }
 

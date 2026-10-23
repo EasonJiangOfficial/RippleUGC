@@ -216,14 +216,21 @@ export function DiscordTrendingFeedSettings({
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-4">
             <label
-              htmlFor="trending-feed-channel"
+              // The select only exists when the listing loaded.
+              htmlFor={listFailed ? undefined : "trending-feed-channel"}
               className={FIELD_LABEL}
             >
               Channel
             </label>
             {listFailed ? (
               // Never an empty picker that reads as "no channels" (2026-10-22).
-              <div className="flex items-center gap-3">
+              // The saved channel stays visible: it is what the owner looks for.
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                {config?.channelId ? (
+                  <span className="text-body-sm text-themed" data-testid="trending-feed-saved-channel">
+                    #{config.channelName ?? config.channelId}
+                  </span>
+                ) : null}
                 <span className="text-body-sm text-[var(--color-warning)]" role="status">
                   Couldn&apos;t load channels
                 </span>
@@ -311,7 +318,7 @@ export function DiscordTrendingFeedSettings({
             <span className={FIELD_LABEL}>Enabled</span>
             <Toggle
               checked={!!config?.enabled}
-              disabled={saving || !selectedChannelId}
+              disabled={saving || !selectedChannelId || listFailed}
               onChange={(next) => save({ enabled: next })}
               ariaLabel="Enable trending video drops"
             />
@@ -322,7 +329,8 @@ export function DiscordTrendingFeedSettings({
             variant="secondary"
             size="sm"
             isLoading={saving}
-            disabled={saving || !selectedChannelId}
+            // A save re-validates the channel against the listing, which just failed.
+            disabled={saving || !selectedChannelId || listFailed}
             onClick={() => save()}
           >
             {saving ? "Saving…" : "Save"}

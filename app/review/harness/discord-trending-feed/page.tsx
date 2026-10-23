@@ -14,7 +14,8 @@ export default async function Page({
   searchParams?: Promise<Record<string, string | undefined>>;
 }) {
   if (process.env.NODE_ENV === "production") notFound();
-  const state = (await searchParams)?.state === "list-error" ? "list-error" : "channels";
+  const raw = (await searchParams)?.state;
+  const state = raw === "list-error" || raw === "list-error-saved" ? raw : "channels";
   return (
     <ToastProvider>
       <div className="max-w-2xl">

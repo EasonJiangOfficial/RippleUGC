@@ -10,7 +10,7 @@
  * content injection). The `wins` sentinel is skipped by the alert-routing
  * route's own raw-channel check, so this route is the only door.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const session = vi.hoisted(() => ({
@@ -103,7 +103,6 @@ describe("PUT wins-channel — guild-scoped validation", () => {
     expect(res.status).toBe(400);
     // The write must never happen.
     expect(store.updates).toHaveLength(0);
-    vi.unstubAllEnvs();
     // It was checked against THIS connection's guild, with its own bot token.
     expect(discordLib.fetchChannels).toHaveBeenCalledWith(
       "plain:enc-token",
@@ -151,4 +150,9 @@ describe("PUT wins-channel — guild-scoped validation", () => {
     });
     expect(discordLib.fetchChannels).not.toHaveBeenCalled();
   });
+});
+
+// Undo the blank DISCORD_BOT_TOKEN stub even when an assertion fails.
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
