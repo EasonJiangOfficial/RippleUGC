@@ -340,7 +340,18 @@ export const FRAME_FILE_PATTERN = "f-%03d.jpg";
 
 export interface FilmstripJobData {
   readonly videoId: string;
+  /** How many times the route has re-queued this video after a failed render.
+   *  Absent on a first ask. See `FILMSTRIP_MAX_RERUNS`. */
+  readonly reruns?: number;
 }
+
+/**
+ * The ceiling on copying the source to local disk, body included. Uploads are
+ * capped at 500 MB (lib/videos/upload-limits.ts), so five minutes is a
+ * ~1.7 MB/s floor: past it the read is stalled, not slow, and the job must
+ * throw and give its worker slot back.
+ */
+export const SOURCE_DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
 
 export interface FilmstripDeps {
   readVideo(videoId: string): Promise<{

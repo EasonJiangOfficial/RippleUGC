@@ -56,6 +56,10 @@ type Params = { params: Promise<{ id: string }> };
 
 /** How long a failed render stays the answer before a fresh ask re-runs it. */
 const FILMSTRIP_FAILED_RETRY_AFTER_MS = 10 * 60_000;
+/** How many times one video is re-queued after failing. Past this a failure is
+ *  the answer: a source that fails for good (a 403 on a swept key, a file too
+ *  big for tmp) would otherwise re-run a full download on every open. */
+const FILMSTRIP_MAX_RERUNS = 3;
 
 /** The reasons the picker knows how to explain. Anything else is generic. */
 function failureReason(outcome: unknown): string {
@@ -72,7 +76,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
 
   const video = await prisma.video.findFirst({
     where: { id, userId: userId! },
-    select: { id: true },
+    select: { id: true, clipsDeletedAt: true },
   });
   if (!video) {
     return NextResponse.json({ error: "Video not found" }, { status: 404 });
@@ -97,6 +101,16 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     );
   }
 
+  // Not rendered, and the clip-retention sweep already deleted the bytes after
+  // the post went out: no render can ever succeed, so say why without queueing
+  // a job that downloads nothing.
+  if (video.clipsDeletedAt) {
+    return NextResponse.json(
+      { status: "failed", reason: "missing-source" },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   // Not rendered. Read the job before enqueuing, so a poll can distinguish
   // "still working" from "this video will never produce frames" — the second
   // is what closes the silent-failure path in the picker.
@@ -117,12 +131,15 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     // (`enqueueFilmstrip` swaps out a failed corpse). Found live 2026-10-23:
     // every video whose render died to the static-ffmpeg DNS crash stayed
     // "could not read frames" after any fix, because nothing ever re-ran it.
-    // ponytail: fixed cooldown, a per-video attempt counter if retries get costly.
+    // The rerun count rides in the job's own data, so it survives the swap
+    // (`removeOnFail: 500` evicting the corpse resets it, which is fine).
+    const reruns = Number((job.data as { reruns?: unknown } | undefined)?.reruns) || 0;
     if (
       state === "failed" &&
+      reruns < FILMSTRIP_MAX_RERUNS &&
       Date.now() - (job.finishedOn ?? 0) > FILMSTRIP_FAILED_RETRY_AFTER_MS
     ) {
-      await enqueueFilmstrip(id);
+      await enqueueFilmstrip(id, reruns + 1);
       return NextResponse.json(
         { status: "pending" },
         { headers: { "Cache-Control": "no-store" } },

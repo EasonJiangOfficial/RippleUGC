@@ -118,7 +118,8 @@ interface CoverState {
 /** What the server says about this video's frames. `null` while we ask. */
 type Filmstrip =
   | { status: "pending" }
-  | { status: "failed" }
+  /** `reason` is the route's, or "slow" when the poll ceiling ran out. */
+  | { status: "failed"; reason?: string }
   | {
       status: "ready";
       url: string;
@@ -141,6 +142,17 @@ function formatOffset(ms: number): string {
   const mins = Math.floor(total / 60);
   const secs = total % 60;
   return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+/** ONE line per failure, so the creator knows whether reopening can help. */
+function failedLine(reason: string | undefined): string {
+  if (reason === "missing-source") {
+    return "This video's file is no longer stored, so there are no frames to pick from.";
+  }
+  if (reason === "slow") {
+    return "The frames are taking longer than usual. Close this and try again in a minute.";
+  }
+  return "We could not read frames from this video.";
 }
 
 /** Which source the crop window is showing. */
@@ -239,11 +251,15 @@ export function VideoCoverPicker({
           return;
         }
         if (data.status === "failed") {
-          setStrip({ status: "failed" });
+          setStrip({
+            status: "failed",
+            reason: typeof data.reason === "string" ? data.reason : undefined,
+          });
           return;
         }
         if (++polls >= FILMSTRIP_MAX_POLLS) {
-          setStrip({ status: "failed" });
+          // Not a verdict: a big file can still finish after we stop asking.
+          setStrip({ status: "failed", reason: "slow" });
           return;
         }
         timer = setTimeout(ask, FILMSTRIP_POLL_MS);
@@ -441,7 +457,7 @@ export function VideoCoverPicker({
                   ? "Drag the slider to a frame, then zoom and drag the picture to frame it."
                   : strip.status === "pending"
                     ? "Getting the frames ready. This takes a moment the first time."
-                    : "We could not read frames from this video."
+                    : failedLine(strip.reason)
                 : hasCover
                   ? "This is what people see before the video plays."
                   : "No cover chosen, so each platform picks its own frame."}

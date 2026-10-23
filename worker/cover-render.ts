@@ -19,7 +19,7 @@ import {
   type CoverRenderDeps,
   type CoverRenderVideo,
 } from "@/lib/posts/cover-render";
-import { buildProbeArgs } from "@/lib/posts/filmstrip";
+import { buildProbeArgs, SOURCE_DOWNLOAD_TIMEOUT_MS } from "@/lib/posts/filmstrip";
 import {
   downloadToLocalFile,
   objectExists,
@@ -40,7 +40,8 @@ const FFMPEG_TIMEOUT_MS = 60_000;
  * not duplicate this bundle.
  */
 export const coverStillDeps: CoverRenderDeps = {
-  downloadSource: downloadToLocalFile,
+  downloadSource: (storagePath, localPath) =>
+    downloadToLocalFile(storagePath, localPath, AbortSignal.timeout(SOURCE_DOWNLOAD_TIMEOUT_MS)),
   probe: async (url) => {
     const { stdout } = await execFileAsync(await getFfprobeBin(), buildProbeArgs(url), {
       maxBuffer: 1024 * 1024,

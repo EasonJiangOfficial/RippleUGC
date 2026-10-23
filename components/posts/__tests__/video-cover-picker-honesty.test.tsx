@@ -270,6 +270,36 @@ describe("a video whose frames cannot be produced is REFUSED, never faked", () =
   });
 });
 
+describe("a refusal says WHY, so the creator knows if reopening helps", () => {
+  it("says the file is gone for a posted video whose bytes were swept", async () => {
+    stubFetch({ filmstrip: { body: { status: "failed", reason: "missing-source" } } });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    await openPicker();
+
+    await screen.findByTestId("cover-frame-failed");
+    expect(screen.getByText(/file is no longer stored/i)).toBeInTheDocument();
+    expect(screen.queryByText(/could not read frames/i)).not.toBeInTheDocument();
+  });
+
+  it("does not call a slow render a failure to read the video", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      stubFetch({ filmstrip: { body: { status: "pending" } } });
+      render(<VideoCoverPicker videoId="vid-1" />);
+      await openPicker();
+      await screen.findByTestId("cover-frame-pending");
+
+      await vi.advanceTimersByTimeAsync(2000 * 46);
+
+      await screen.findByTestId("cover-frame-failed");
+      expect(screen.getByText(/taking longer than usual/i)).toBeInTheDocument();
+      expect(screen.queryByText(/could not read frames/i)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("the render is asked for once, not once per poll", () => {
   it("stops polling as soon as the filmstrip is ready", async () => {
     const fetchMock = stubFetch({

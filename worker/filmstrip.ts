@@ -36,6 +36,7 @@ import { prisma } from "@/lib/prisma";
 import {
   runFilmstripJob,
   buildProbeArgs,
+  SOURCE_DOWNLOAD_TIMEOUT_MS,
   type FilmstripDeps,
   type FilmstripJobData,
 } from "@/lib/posts/filmstrip";
@@ -72,7 +73,8 @@ const deps: FilmstripDeps = {
       select: { userId: true, storagePath: true, durationSec: true },
     }),
   // A local copy, never a URL: the static ffmpeg segfaults on any hostname.
-  downloadSource: downloadToLocalFile,
+  downloadSource: (storagePath, localPath) =>
+    downloadToLocalFile(storagePath, localPath, AbortSignal.timeout(SOURCE_DOWNLOAD_TIMEOUT_MS)),
   probe: async (url) => {
     const { stdout } = await execFileAsync(await getFfprobeBin(), buildProbeArgs(url), {
       maxBuffer: 1024 * 1024,

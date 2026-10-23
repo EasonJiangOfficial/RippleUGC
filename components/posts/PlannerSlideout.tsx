@@ -3371,6 +3371,11 @@ export function PlannerSlideout({
             )
           }
           onUsed={(videoId) => {
+            // The cover picker reads `persistedVideoId` FIRST, and the load set
+            // it to the clip this cut replaces. Left alone, the picker kept
+            // showing (and saving a cover onto) a video that no longer posts.
+            setPersistedVideoId(videoId);
+            setPersistedVideoFilename(existingPost.editedVideo?.filename ?? null);
             setExistingPost((prev) =>
               prev
                 ? {
