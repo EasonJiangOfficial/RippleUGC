@@ -47,6 +47,8 @@ import { removeCreatorFromOrg } from "@/lib/remove-creator";
 import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 import { routeHandler } from "@/lib/api/json-boundary";
+import { loadCreatorNowFacts } from "@/lib/org/creator-now";
+import { TRACKER_MEMBERSHIP_SELECT } from "@/lib/org/tracker";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD (UTC)
@@ -132,7 +134,11 @@ export async function GET(
     // row that makes them a member). Metrics-only — no money columns selected.
     prisma.brandMembership.findUnique({
       where: { brandId_creatorId: { brandId: communityId, creatorId } },
-      select: { joinedAt: true },
+      select: {
+        joinedAt: true,
+        status: { select: { id: true, label: true, color: true } },
+        ...TRACKER_MEMBERSHIP_SELECT,
+      },
     }),
     // Connected accounts across ALL the member's campaigns (community lens — no
     // brandId pin), live ones only, from the SHARED lens so these glyphs/handle
@@ -147,6 +153,7 @@ export async function GET(
         username: true,
         platformUserId: true,
         campaignId: true,
+        needsReauthAt: true,
         campaign: { select: { id: true, name: true } },
       },
     }),
@@ -284,7 +291,22 @@ export async function GET(
     ).values(),
   ).sort((a, b) => a.name.localeCompare(b.name));
 
+  // "Now" facts (status, tracker, day N, roadmap, MEMBER check-in, 7d videos).
+  const nowFacts = await loadCreatorNowFacts({
+    orgId: communityId,
+    creatorId,
+    membership,
+    posts: platformPosts,
+    now,
+  });
+  const reauthHandles = new Set(
+    connectedAccounts
+      .filter((a) => a.needsReauthAt)
+      .map((a) => `${a.platform}:${a.username}`),
+  );
+
   return NextResponse.json({
+    now: nowFacts,
     creator: {
       id: row.creatorId,
       name: row.name,
@@ -317,6 +339,7 @@ export async function GET(
                 platform: a.platform,
                 username: a.username as string,
                 profileUrl: accountProfileUrls.get(a.id) ?? null,
+                needsReauth: reauthHandles.has(`${a.platform}:${a.username}`),
               },
             ]),
         ).values(),

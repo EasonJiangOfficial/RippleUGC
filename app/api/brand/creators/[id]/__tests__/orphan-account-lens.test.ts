@@ -41,6 +41,8 @@ const mocks = vi.hoisted(() => ({
     payment: { findMany: vi.fn(), aggregate: vi.fn() },
     // getPublicProfileUrls() -> prisma.user.findMany (marketplaceSlug).
     portfolio: { findMany: vi.fn() },
+    // "Now" facts (lib/org/creator-now.ts) — not under test here.
+    progressLogEntry: { findMany: vi.fn() },
   },
   getOrCreateBrandCampaign: vi.fn(),
   createId: vi.fn(() => "abcdefghxyz"),
@@ -52,6 +54,9 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@paralleldrive/cuid2", () => ({ createId: mocks.createId }));
 vi.mock("@/lib/brand-campaign", () => ({
   getOrCreateBrandCampaign: mocks.getOrCreateBrandCampaign,
+}));
+vi.mock("@/lib/community/roadmap", () => ({
+  getMemberRoadmapProgressForLeader: vi.fn(async () => null),
 }));
 vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: (v: string | null) => Promise.resolve(v),
@@ -283,6 +288,7 @@ function seed(posts: readonly LensPost[] = POSTS) {
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
   mocks.prisma.user.findMany.mockResolvedValue([]);
   mocks.prisma.portfolio.findMany.mockResolvedValue([]);
+  mocks.prisma.progressLogEntry.findMany.mockResolvedValue([]);
   mocks.prisma.payment.findMany.mockResolvedValue([]);
   mocks.prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
 
@@ -398,7 +404,12 @@ describe("brand creator detail — a member whose only live account has NO campa
     expect(body.creator.connectedAccountCount).toBe(1);
     expect(body.creator.platforms).toEqual(["INSTAGRAM"]);
     expect(body.creator.accounts).toEqual([
-      { platform: "INSTAGRAM", username: "jeremy.ig", profileUrl: expect.anything() },
+      {
+        platform: "INSTAGRAM",
+        username: "jeremy.ig",
+        profileUrl: expect.anything(),
+        needsReauth: false,
+      },
     ]);
     // The charts have real data, not ChartEmpty.
     expect(body.viewsPerPlatform.instagram).toBe(UNATTACHED_VIEWS);
