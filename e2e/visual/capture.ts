@@ -2324,7 +2324,7 @@ const SURFACES: Surface[] = [
   // existed could not have its approval changed — the owner turned it on and
   // the review page still said "No approval needed". These three prove the
   // control now exists on a live post, reads the PERSISTED value rather than
-  // the compose form's default-ON state, and sits alongside (not instead of)
+  // the compose form's new-post default, and sits alongside (not instead of)
   // the release control on a held post.
   {
     slug: "planner-existing-approval-off",

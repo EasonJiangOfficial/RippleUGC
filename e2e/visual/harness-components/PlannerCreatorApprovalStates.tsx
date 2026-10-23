@@ -59,6 +59,9 @@ const EXISTING_STATES = new Set([
   "held-editing",
   "draft-off",
   "draft-on",
+  // The row POST /api/posts/draft mints today: it must mount the stubbed row so
+  // the capture reads the PERSISTED flag, not the compose form's local default.
+  "draft-fresh",
 ]);
 
 /**
