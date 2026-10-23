@@ -42,7 +42,6 @@ import {
   readAdminApiResponse,
   describeAdminApiError,
 } from "@/lib/admin/api-fetch";
-import { CreditCalculator } from "@/components/credits/CreditCalculator";
 import { AdminEscrowOverview } from "./escrow/AdminEscrowOverview";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
@@ -856,8 +855,6 @@ export default function AdminPage() {
             <AdminCostsTab />
           ) : effectiveTab === "invoices" ? (
             <AdminInvoicesTab />
-          ) : effectiveTab === "credit-calculator" ? (
-            <CreditCalculator embedded />
           ) : effectiveTab === "escrow" ? (
             <AdminEscrowOverview embedded />
           ) : effectiveTab === "inspiration-content" ? (

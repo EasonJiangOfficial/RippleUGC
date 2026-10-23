@@ -18,7 +18,7 @@ const editor = { id: 'ep1', userId: 'editor1', globalScope: true, active: true,
   applicationAnswers: null, portfolioUrl: null, weeklyVideoCapacity: null,
   user: { name: 'Jamie Editor', email: 'editor@example.test' } };
 const user = { id: 'creator1', name: 'Alex Creator', email: 'creator@example.test', plan: 'PRO',
-  adminRole: 'USER', postCount: 0, trialUser: false, trialCreditsRemaining: null,
+  adminRole: 'USER', postCount: 0, trialUser: false, trialEditsRemaining: null,
   trialEndsAt: null, hasRealSubscription: true, onboardingCompleted: true,
   communities: [], brands: [], staff: [] };
 const stats = { brands: { brandList: [] }, posts: { allUsers: [user], topUsers: [user] } } as unknown as AdminStats;
