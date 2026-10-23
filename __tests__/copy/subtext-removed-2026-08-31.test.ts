@@ -64,6 +64,19 @@ const REMOVED_COPY: readonly (readonly [string, string])[] = [
   ["require-approval toggle, composer on-branch", "Ripple holds this post at Pending approval"],
   ["require-approval toggle, composer batch on-branch", "Ripple holds every one of these at Pending approval"],
   ["require-approval toggle, composer off-branches", "without waiting for anyone"],
+  // ── 2026-10-23, the coach creator page (Community → Creators → one creator).
+  // Owner: "the UI is too compact, like it's too bloated", plus the standing
+  // "no helper sentences" rule. Progress log and Reminders went side by side,
+  // and every sentence under their headings went. The progress log's privacy
+  // line did not vanish: it became the composer's placeholder ("Private note
+  // to your team…") and accessible name — what is banned here is the line.
+  ["progress log subtitle", "A dated journal: the creator"],
+  ["progress log privacy line", "Notes posted here are private to your team"],
+  ["progress log empty state", "nothing posted, and no notes added"],
+  ["reminders subtitle", "Notes to check in on this person, on a date you choose"],
+  ["reminders subtitle, dashboard sentence", "dashboard on the day, and the team gets an email"],
+  ["reminders subtitle, visibility sentence", "Everyone on your team sees these; the creator never does."],
+  ["reminders empty state", "Set one above and your team will see it right"],
 ];
 
 /**
