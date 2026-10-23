@@ -4015,6 +4015,30 @@ const SURFACES: Surface[] = [
     path: "/review/harness/view-as-leftovers",
     settleMs: 600,
   },
+  // ═══ Coach daily video target calendar (2026-10-23, request 3) ═══
+  // The REAL CreatorTargetCalendar over a stubbed fetch: an active student's
+  // month, the screenshot creator, the day popover and the post slideout.
+  { slug: "creator-target-calendar", path: "/review/harness/creator-target-calendar", settleMs: 400 },
+  { slug: "creator-target-calendar-new", path: "/review/harness/creator-target-calendar?state=new", settleMs: 400 },
+  {
+    slug: "creator-target-calendar-popover",
+    path: "/review/harness/creator-target-calendar",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByRole("button", { name: /^Saturday, October 10,/ }).click();
+      await page.getByRole("list", { name: "Videos on October 10" }).waitFor();
+    },
+  },
+  {
+    slug: "creator-target-calendar-slideout",
+    path: "/review/harness/creator-target-calendar",
+    settleMs: 700,
+    action: async (page) => {
+      await page.getByRole("button", { name: /^Saturday, October 10,/ }).click();
+      await page.getByRole("button", { name: /^Open video 2:/ }).click();
+      await page.getByRole("dialog").waitFor();
+    },
+  },
 ];
 
 const HANDOFF_NOTE =

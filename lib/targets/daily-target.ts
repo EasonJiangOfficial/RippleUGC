@@ -24,8 +24,9 @@
  * earlier day is dated by its in-window rows.
  *
  * Readers: lib/targets/daily-target-reminders.ts (the 08/14/19 local sends and
- * the outbox's send-time recheck) and lib/community/discord-digest.ts ("X of Y
- * left today").
+ * the outbox's send-time recheck), lib/community/discord-digest.ts ("X of Y
+ * left today") and lib/org/daily-target-calendar.ts (the coach's month
+ * calendar, via listDoneVideos).
  */
 import type { PostStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -40,7 +41,9 @@ export const DEFAULT_TIME_ZONE = "America/New_York";
 export const VIDEO_MEDIA_TYPES = ["VIDEO", "REELS", "REEL"];
 
 const RIPPLE_STATUSES: PostStatus[] = ["SCHEDULED", "PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED"];
-const PUBLISHED_STATUSES: ReadonlySet<PostStatus> = new Set(["PUBLISHED", "PARTIALLY_PUBLISHED"]);
+/** Published Ripple posts only (the coach calendar counts what went live, never what is scheduled). */
+export const PUBLISHED_POST_STATUSES: PostStatus[] = ["PUBLISHED", "PARTIALLY_PUBLISHED"];
+const PUBLISHED_STATUSES: ReadonlySet<PostStatus> = new Set(PUBLISHED_POST_STATUSES);
 
 /**
  * How long a SCHEDULED / PUBLISHING post may sit past its time and still
@@ -74,7 +77,7 @@ export interface DealWindow {
   end: Date;
 }
 
-const SYNCED_SELECT = {
+export const SYNCED_SELECT = {
   id: true,
   platform: true,
   platformPostId: true,
@@ -106,6 +109,22 @@ export interface SyncedVideoRow {
   connectedAccount: { campaignId: string | null };
 }
 
+/** The ScheduledPost columns {@link RipplePostRow} reads. */
+export const RIPPLE_SELECT = {
+  campaignId: true,
+  status: true,
+  scheduledAt: true,
+  targets: {
+    select: {
+      connectedAccountId: true,
+      platformPostId: true,
+      publishedAt: true,
+      platformPost: { select: { id: true } },
+      facebookCrosspostPlatformPost: { select: { id: true } },
+    },
+  },
+} as const;
+
 export interface RipplePostRow {
   campaignId: string | null;
   status: PostStatus;
@@ -119,25 +138,36 @@ export interface RipplePostRow {
   }[];
 }
 
-/** Pure: done per deal from the two reads, as of `now` (exported for tests). */
-export function tallyDone(
-  deals: readonly DealWindow[],
-  synced: readonly SyncedVideoRow[],
+/**
+ * One counted video: the deal it counts toward, the instant that dates it, and
+ * its synced rows with the most-viewed one first-class (`best`). `rows` and
+ * `best` are null for a Ripple post that is not synced yet.
+ */
+export interface DoneVideo<S extends SyncedVideoRow = SyncedVideoRow> {
+  dealId: string | null;
+  at: Date;
+  rows: S[] | null;
+  best: S | null;
+}
+
+/**
+ * Pure: every video the two reads hold, each ONCE, dated and owned the way
+ * {@link tallyDone} counts it (no day window applied). Shared with the coach
+ * calendar (lib/org/daily-target-calendar.ts), which buckets the same list by
+ * local day, so its counts and its thumbnails can never disagree with this.
+ */
+export function listDoneVideos<S extends SyncedVideoRow>(
+  synced: readonly S[],
   ripple: readonly RipplePostRow[],
   now: Date,
-): Map<string, number> {
+): DoneVideo<S>[] {
   const overdueBefore = now.getTime() - OVERDUE_GRACE_MS;
-  const windows = new Map(deals.map((d) => [d.id, d]));
-  const out = new Map(deals.map((d) => [d.id, 0]));
-  const inDay = (dealId: string | null | undefined, at: Date | null | undefined): dealId is string => {
-    const w = dealId ? windows.get(dealId) : undefined;
-    return !!w && !!at && at >= w.start && at < w.end;
-  };
+  const out: DoneVideo<S>[] = [];
 
   // Synced videos, grouped the calendar's way. Every row id (a dropped rail
   // copy included) and every (account, platform id) pair points at its group.
   const kept = dropCrossRailCopies([...synced]);
-  const groups = new Map<string, SyncedVideoRow[]>();
+  const groups = new Map<string, S[]>();
   const groupOfRow = new Map<string, string>();
   const groupOfClip = new Map<string, string>();
   for (const row of kept) {
@@ -198,11 +228,11 @@ export function tallyDone(
     // Not published yet and long past its time: stuck, not "scheduled for today".
     if (!published && post.scheduledAt.getTime() < overdueBefore) continue;
     const at = published ? (publishedAt ?? post.scheduledAt) : post.scheduledAt;
-    if (inDay(post.campaignId, at)) out.set(post.campaignId, out.get(post.campaignId)! + 1);
+    out.push({ dealId: post.campaignId, at, rows: null, best: null });
   }
 
   // Each merged group once, on its most-viewed row's deal and date.
-  const merged = new Map<string, SyncedVideoRow[]>();
+  const merged = new Map<string, S[]>();
   for (const [g, rows] of groups) {
     const r = root(g);
     merged.set(r, [...(merged.get(r) ?? []), ...rows]);
@@ -211,8 +241,23 @@ export function tallyDone(
     const best = rows.reduce((a, b) =>
       b.viewCount > a.viewCount || (b.viewCount === a.viewCount && b.id > a.id) ? b : a,
     );
-    const deal = best.connectedAccount.campaignId;
-    if (inDay(deal, best.postedAt)) out.set(deal, out.get(deal)! + 1);
+    out.push({ dealId: best.connectedAccount.campaignId, at: best.postedAt, rows, best });
+  }
+  return out;
+}
+
+/** Pure: done per deal from the two reads, as of `now` (exported for tests). */
+export function tallyDone(
+  deals: readonly DealWindow[],
+  synced: readonly SyncedVideoRow[],
+  ripple: readonly RipplePostRow[],
+  now: Date,
+): Map<string, number> {
+  const windows = new Map(deals.map((d) => [d.id, d]));
+  const out = new Map(deals.map((d) => [d.id, 0]));
+  for (const v of listDoneVideos(synced, ripple, now)) {
+    const w = v.dealId ? windows.get(v.dealId) : undefined;
+    if (w && v.at >= w.start && v.at < w.end) out.set(w.id, out.get(w.id)! + 1);
   }
   return out;
 }
@@ -247,20 +292,7 @@ export async function countDoneByDeal(deals: readonly DealWindow[], now: Date): 
           { targets: { some: { publishedAt: { gte: from, lt: to } } } },
         ],
       },
-      select: {
-        campaignId: true,
-        status: true,
-        scheduledAt: true,
-        targets: {
-          select: {
-            connectedAccountId: true,
-            platformPostId: true,
-            publishedAt: true,
-            platformPost: { select: { id: true } },
-            facebookCrosspostPlatformPost: { select: { id: true } },
-          },
-        },
-      },
+      select: RIPPLE_SELECT,
     }),
   ]);
   return tallyDone(deals, synced, ripple, now);
