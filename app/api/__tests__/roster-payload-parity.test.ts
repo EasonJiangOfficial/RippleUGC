@@ -249,7 +249,7 @@ function contractKeys(withMoney: boolean): string[] {
       phase: null,
     },
     latestEntry: null,
-    ...(withMoney ? { totalPaid: 0 } : {}),
+    ...(withMoney ? { totalPaid: 0, payableViews: 0 } : {}),
   });
   return Object.keys(row).sort();
 }
@@ -273,7 +273,8 @@ describe("roster payload parity · the two lenses emit ONE shape", () => {
     expect(communityOnly).toEqual([]);
     // The exception really is only money (guards the line above from being
     // widened by quietly editing the shared constant).
-    expect([...BRAND_ONLY_MONEY_FIELDS]).toEqual(["totalPaid"]);
+    // `payableViews` is CPM's denominator (views on THIS brand's campaigns).
+    expect([...BRAND_ONLY_MONEY_FIELDS]).toEqual(["totalPaid", "payableViews"]);
   });
 
   it("NO money reaches the community payload (CR-8) — absent key, not a zero", async () => {
@@ -286,6 +287,7 @@ describe("roster payload parity · the two lenses emit ONE shape", () => {
     }
     const serialized = JSON.stringify(body);
     expect(serialized).not.toContain("totalPaid");
+    expect(serialized).not.toContain("payableViews");
     expect(serialized).not.toContain("earnings");
     expect(serialized).not.toContain("cpm");
   });

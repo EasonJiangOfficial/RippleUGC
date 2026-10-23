@@ -139,13 +139,15 @@ export interface OrgCreatorsRosterProps {
 const MAX_VISIBLE_DEALS = 3;
 
 /**
- * Per-creator CPM = totalPaid ÷ totalViews × 1000. `null` when the creator has
- * no views (rendered "-"); a $0-paid creator WITH views is a real $0.00.
- * Delegates to the shared {@link computeCpm} so this reconciles with the brand
- * dashboard's hero CPM tile.
+ * Per-creator CPM = totalPaid ÷ payableViews × 1000. `null` when the creator
+ * has no payable views (rendered "-"); a $0-paid creator WITH views is a real
+ * $0.00. `payableViews` is the views on THIS brand's own campaigns — the same
+ * lens as Total Paid and the brand dashboard's hero CPM tile ({@link
+ * computeCpm}). `totalViews` (display lens) also counts reach the brand never
+ * paid for; it is only the fallback for a payload without the money field.
  */
 function creatorCpm(c: OrgRosterCreator): number | null {
-  return computeCpm(c.totalPaid ?? 0, c.totalViews);
+  return computeCpm(c.totalPaid ?? 0, c.payableViews ?? c.totalViews);
 }
 
 /** The identity subline: the connected handle, else whatever the lens gives. */
@@ -596,7 +598,7 @@ function CreatorCard({
             <DollarSign className="h-3.5 w-3.5 text-[var(--color-success)]" />
             {fmtMoney(c.totalPaid ?? 0)} paid
           </span>
-          <span title="Cost per 1,000 views (Total Paid ÷ Views × 1000)">
+          <span title="Cost per 1,000 views on your UGC deals (Total Paid ÷ UGC deal views × 1000)">
             {fmtCpm(creatorCpm(c))} CPM
           </span>
         </p>

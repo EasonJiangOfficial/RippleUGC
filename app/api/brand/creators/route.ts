@@ -8,19 +8,20 @@
  * The two payloads used to be mirror images (this side had email/username/
  * joinedAt/totalPaid/publicProfileUrl and no about/handles/portfolio/deals;
  * the community side had exactly the inverse), which is what kept the two
- * roster CONTAINERS forked. MONEY (`totalPaid`) is the only key this lens adds
- * that the community lens must never carry (CR-8).
+ * roster CONTAINERS forked. MONEY (`totalPaid`, and `payableViews` — CPM's
+ * denominator) is the only data this lens adds that the community lens must
+ * never carry (CR-8).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
-import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import { getMarketplaceAbout } from "@/lib/marketplace/public-about";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
+import { countMemberViewStats } from "@/lib/brand-view-stats";
 import { trackerFieldsFromRow } from "@/lib/org/tracker";
 import {
   latestEntryPerCreatorQuery,
@@ -61,10 +62,20 @@ export async function GET(_req: NextRequest) {
 
   const creatorIds = memberships.map((m) => m.creatorId);
 
+  // ONE population for chips AND videos/views: the brand DISPLAY lens.
+  // `aggregateMemberViewStats(..., brandId)` is the CANONICAL (campaign.brandId)
+  // pin — Prisma cannot traverse a NULL campaignId, so campaignless accounts
+  // painted as chips while contributing 0 videos / 0 views (Jeremy Breaux:
+  // 355 posts → 0). Detail already reads this same where.
+  const displayAccountWhere = orgVisibleAccountWhere(creatorIds, {
+    id: brandId,
+    orgType: "BRAND",
+  });
+
   // Fetch per-creator aggregates in parallel
   const [
     connectedAccounts,
-    viewStats,
+    displayPosts,
     paidAggs,
     latestEntries,
     dealCampaigns,
@@ -78,10 +89,7 @@ export async function GET(_req: NextRequest) {
       // disagree about which accounts a member has (the #1155 class of bug the
       // community roster already routes through the shared lens to avoid).
       prisma.connectedAccount.findMany({
-        where: orgVisibleAccountWhere(creatorIds, {
-          id: brandId,
-          orgType: "BRAND",
-        }),
+        where: displayAccountWhere,
         select: {
           id: true,
           userId: true,
@@ -96,10 +104,25 @@ export async function GET(_req: NextRequest) {
         },
       }),
       // Per-creator views/videos from PlatformPost (the real metrics store),
-      // across each member's connected accounts — NOT PostTarget.viewCount
-      // (vestigial, near-always zero). Deliberately still the CANONICAL
-      // (money-adjacent) lens: metrics stay pinned to this brand's campaigns.
-      aggregateMemberViewStats(creatorIds, undefined, brandId),
+      // across the SAME display-lens accounts the chips show — NOT the
+      // canonical campaign.brandId pin, NOT PostTarget.viewCount. The
+      // account's campaign brand rides along so the PAYABLE subset (CPM's
+      // denominator) is carved from this one read.
+      prisma.platformPost.findMany({
+        where: {
+          connectedAccount: displayAccountWhere,
+          markedIrrelevantAt: null,
+        },
+        select: {
+          viewCount: true,
+          platform: true,
+          platformPostId: true,
+          connectedAccount: {
+            select: { userId: true, campaign: { select: { brandId: true } } },
+          },
+          unifiedVideoLink: { select: { unifiedVideoId: true } },
+        },
+      }),
       prisma.payment.groupBy({
         by: ["creatorId"],
         _sum: { amount: true },
@@ -153,16 +176,15 @@ export async function GET(_req: NextRequest) {
     accountsByCreator.set(acc.userId, list);
   }
 
-  const videoStatsByCreator = new Map<
-    string,
-    { videoCount: number; totalViews: number }
-  >();
-  for (const [creatorId, s] of viewStats.byCreator) {
-    videoStatsByCreator.set(creatorId, {
-      videoCount: s.videosPosted,
-      totalViews: s.totalViews,
-    });
-  }
+  // Displayed videos/views: every display-lens post. CPM's views: ONLY the
+  // payable half (this brand's own campaigns — memberPayableAccountWhere's
+  // population), because Total Paid is only this brand's money. Dividing it by
+  // personal/unassigned reach would read a cheaper CPM than the brand pays,
+  // and drift from the dashboard hero CPM (lib/brand/cpm.ts).
+  const videoStatsByCreator = countMemberViewStats(displayPosts).byCreator;
+  const payableStatsByCreator = countMemberViewStats(
+    displayPosts.filter((p) => p.connectedAccount.campaign?.brandId === brandId),
+  ).byCreator;
 
   const paidByCreator = new Map<string, number>();
   for (const entry of paidAggs) {
@@ -209,7 +231,7 @@ export async function GET(_req: NextRequest) {
       image: resolvedImages[i],
       joinedAt: m.joinedAt,
       totalViews: stats?.totalViews ?? 0,
-      videoCount: stats?.videoCount ?? 0,
+      videoCount: stats?.videosPosted ?? 0,
       accounts: accountsByCreator.get(m.creatorId) ?? [],
       // About precedence: creator-owned field first, marketplace fallback
       // second — identical to the community lens.
@@ -235,8 +257,10 @@ export async function GET(_req: NextRequest) {
       latestEntry: latestEntryByCreator.get(m.creatorId) ?? null,
       // MONEY — brand lens ONLY (CR-8).
       totalPaid: paidByCreator.get(m.creatorId) ?? 0,
+      payableViews: payableStatsByCreator.get(m.creatorId)?.totalViews ?? 0,
     });
   });
 
   return NextResponse.json({ creators });
 }
+
