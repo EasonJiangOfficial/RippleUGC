@@ -75,6 +75,10 @@ import {
 } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
+import {
+  FacebookPagePicker,
+  type FacebookPageOption,
+} from "@/components/campaigns/FacebookPagePicker";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import {
   isPfmManaged,
@@ -141,6 +145,10 @@ interface PostTarget {
   id: string;
   connectedAccount: { platform: string; username: string };
   viewCount: number | null;
+  /** Raw PostTarget columns the GET already serializes — read by the
+   *  Facebook Page picker's "scheduled posts use this Page" lock. */
+  connectedAccountId?: string;
+  status?: string;
 }
 
 interface Post {
@@ -808,6 +816,45 @@ export default function CampaignDetailPage() {
     >
   >({});
 
+  // ─── FACEBOOK PAGE PICKER (owner 2026-10-22) ──────────────────────────────
+  // Every live Facebook Page the creator has, from GET /api/accounts (already
+  // View-as scoped). Refetched whenever the deal's Facebook row changes, and
+  // when a connect comes back with several Pages (`facebookPagePick`).
+  const [facebookPages, setFacebookPages] = useState<FacebookPageOption[]>([]);
+  const [facebookPagesNonce, setFacebookPagesNonce] = useState(0);
+  const [facebookPickOpen, setFacebookPickOpen] = useState(false);
+  const [facebookSwitching, setFacebookSwitching] = useState(false);
+  // Bumped by every switch, so a connect's late-Page look never reopens the
+  // picker over a Page the creator just chose.
+  const facebookSwitchSeqRef = useRef(0);
+  // The server's own count when it refused a switch — the page's posts list is
+  // a capped window, so it can under-count.
+  const [facebookBlocked, setFacebookBlocked] = useState<{
+    pageId: string;
+    count: number;
+  } | null>(null);
+  const facebookRowKey = (campaign?.connectedAccounts ?? [])
+    .filter((a) => a.platform.toUpperCase() === "FACEBOOK")
+    .map((a) => a.id)
+    .join(",");
+  useEffect(() => {
+    if (!campaign?.id) return;
+    let cancelled = false;
+    fetch("/api/accounts", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rows: unknown) => {
+        if (cancelled || !Array.isArray(rows)) return;
+        setFacebookPages(
+          (rows as Array<FacebookPageOption & { platform: string; partnerManaged?: boolean }>)
+            .filter((r) => r.platform === "FACEBOOK" && !r.partnerManaged),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [campaign?.id, facebookRowKey, facebookPagesNonce]);
+
   // Begin a Connect button's OAuth popup, recording the platform so the
   // focus-fallback knows what was being connected. Spinner is set
   // synchronously here (not inside runConnectPolling) so the UI reacts
@@ -970,6 +1017,9 @@ export default function CampaignDetailPage() {
       // campaign-detail connect card ignored it entirely and stayed on "No
       // <platform> accounts linked" forever with zero explanation.
       let boundElsewhereHit = false;
+      // Facebook only: several Pages came back, none was attached — open the
+      // Page picker instead of waiting for an account that will not appear.
+      let facebookPickHit = false;
       // PFM's answer to "did the platform you clicked actually come back?".
       // false ⇒ a wrong-platform connect (e.g. clicked TikTok but a Google/
       // YouTube account was signed into the browser, so PFM linked YouTube) —
@@ -986,6 +1036,12 @@ export default function CampaignDetailPage() {
           const body = await syncRes.json().catch(() => null);
           if (body && typeof body.requestedPlatformPresent === "boolean") {
             requestedPlatformPresent = body.requestedPlatformPresent;
+          }
+          if (P === "FACEBOOK" && body?.facebookPagePick === true) {
+            facebookPickHit = true;
+            setFacebookPagesNonce((n) => n + 1);
+            setFacebookPickOpen(true);
+            break;
           }
           const be = parseBoundElsewhere(body).find(
             (b) => b.platform.toUpperCase() === P,
@@ -1019,6 +1075,7 @@ export default function CampaignDetailPage() {
         if (!found) await new Promise((r) => setTimeout(r, 3000));
       }
       setConnectingPlatform(null);
+      if (facebookPickHit) return;
       if (found) {
         toast.success(`${resolvePlatformLabel(P)} connected!`);
       } else if (boundElsewhereHit) {
@@ -1068,8 +1125,28 @@ export default function CampaignDetailPage() {
       let stableCount = 0;
       let stableZeroCount = 0;
       let prevVideoCount = -1;
+      // FACEBOOK: PFM surfaces a multi-Page approval one Page at a time, so
+      // the first Page can take the deal before the others exist. Keep asking
+      // the reconcile for a few ticks; a late Page turns the connect into a pick.
+      // ponytail: fixed window (3 ticks, ~9s); PFM's real lag is unmeasured.
+      let facebookLateLooks = P === "FACEBOOK" ? 3 : 0;
+      const switchSeq = facebookSwitchSeqRef.current;
       for (let i = 0; ; i++) {
         await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
+        if (facebookLateLooks > 0 && facebookSwitchSeqRef.current === switchSeq) {
+          facebookLateLooks--;
+          const late = await fetch(
+            `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true&platform=facebook`,
+            { method: "POST" },
+          )
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null);
+          if (late?.facebookPagePick === true && facebookSwitchSeqRef.current === switchSeq) {
+            facebookLateLooks = 0;
+            setFacebookPagesNonce((n) => n + 1);
+            setFacebookPickOpen(true);
+          }
+        }
         await fetchCampaign();
         const res = await fetch(`/api/campaigns/${id}/videos`, {
           cache: "no-store",
@@ -1678,6 +1755,49 @@ export default function CampaignDetailPage() {
     }
   };
 
+  // Switch the deal's Facebook Page. The server decides (ownership, "On
+  // another deal", pending posts) in one transaction; the old Page stays
+  // connected, just unassigned.
+  const switchFacebookPage = async (pageId: string) => {
+    facebookSwitchSeqRef.current++;
+    setFacebookSwitching(true);
+    try {
+      const send = async () => {
+        const r = await fetch(`/api/campaigns/${id}/accounts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ accountId: pageId, replace: true }),
+        });
+        const b = (await r.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+          pendingCount?: number;
+        };
+        return { res: r, body: b };
+      };
+      let { res, body } = await send();
+      // A database conflict with another switch: the pick is sent once more.
+      if (body.code === "conflict") ({ res, body } = await send());
+      if (res.ok) {
+        setFacebookPickOpen(false);
+        await fetchCampaign();
+      } else if (body.code === "pending_posts") {
+        const current = (campaign?.connectedAccounts ?? []).find(
+          (a) => a.platform.toUpperCase() === "FACEBOOK",
+        );
+        if (current) {
+          setFacebookBlocked({ pageId: current.id, count: body.pendingCount ?? 1 });
+        }
+      } else {
+        toast.error(body.error || "Couldn't switch the Page");
+      }
+    } catch {
+      toast.error("Couldn't switch the Page");
+    } finally {
+      setFacebookSwitching(false);
+    }
+  };
+
   // (removed: handleToggleAutoWarmup — the auto-warmup feature is disabled and
   // its per-account toggle UI was removed. The /api/accounts/[id]/auto-warmup
   // route stays intact server-side; restore this handler alongside the toggle.)
@@ -1982,6 +2102,25 @@ export default function CampaignDetailPage() {
   const tiktokAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
   const youtubeAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
   const facebookAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "facebook");
+  // Pages this deal could take (unassigned). Pages on another deal still show
+  // in the picker, as "On {deal}", but never make the prompt appear.
+  const facebookFreePages = facebookPages.filter((p) => p.campaignId === null);
+  // Posts still waiting to go out on the deal's current Page lock the switch.
+  // The posts list is a capped window, so a server refusal's count wins.
+  const facebookPendingCount = (() => {
+    const current = facebookAccounts[0];
+    if (!current) return 0;
+    const waiting = new Set(["SCHEDULED", "PUBLISHING", "PENDING_APPROVAL"]);
+    const derived = campaign.scheduledPosts.filter((p) =>
+      p.targets.some(
+        (t) => t.connectedAccountId === current.id && waiting.has(t.status ?? ""),
+      ),
+    ).length;
+    return Math.max(
+      derived,
+      facebookBlocked?.pageId === current.id ? facebookBlocked.count : 0,
+    );
+  })();
 
   // "Finished" posts leave the Scheduled Posts list once they're done —
   // published content shows in the per-platform sections below; cancelled /
@@ -2673,7 +2812,7 @@ export default function CampaignDetailPage() {
               reason={boundElsewhere.FACEBOOK.reason}
             />
           )}
-          {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" && !boundElsewhere.FACEBOOK ? (
+          {facebookAccounts.length === 0 && facebookFreePages.length === 0 && connectingPlatform !== "FACEBOOK" && !boundElsewhere.FACEBOOK ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Facebook pages linked</p>
               {/* One line, not four. The rest of it (sign in as the Page
@@ -2688,13 +2827,36 @@ export default function CampaignDetailPage() {
             </div>
           ) : (
             <div className="space-y-2">
-              {facebookAccounts.map((a) => {
+              {/* One Page per deal, picked from every Page the creator has
+                  (components/campaigns/FacebookPagePicker.tsx). No Page yet
+                  but some are free → the "Which Page for this deal?" prompt. */}
+              {facebookAccounts.length === 0 && connectingPlatform !== "FACEBOOK" && facebookFreePages.length > 0 && (
+                <FacebookPagePicker
+                  dealId={campaign.id}
+                  pages={facebookPages}
+                  current={null}
+                  pendingCount={0}
+                  open={facebookPickOpen}
+                  onOpenChange={setFacebookPickOpen}
+                  busy={facebookSwitching}
+                  onSelect={switchFacebookPage}
+                />
+              )}
+              {facebookAccounts.map((a, i) => {
                 const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
                 return (
-                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
-                    <div className="flex items-center justify-between">
-                      <AccountStatusIndicator expired={expired} provider={a.provider} usernameLabel={a.username} />
-                      {expired ? (
+                  <FacebookPagePicker
+                    key={a.id}
+                    dealId={campaign.id}
+                    pages={i === 0 ? facebookPages : []}
+                    current={{ id: a.id, username: a.username, provider: a.provider, expired }}
+                    pendingCount={i === 0 ? facebookPendingCount : 0}
+                    open={i === 0 ? facebookPickOpen : false}
+                    onOpenChange={setFacebookPickOpen}
+                    busy={facebookSwitching}
+                    onSelect={switchFacebookPage}
+                    action={
+                      expired ? (
                         <button
                           onClick={() => startConnect("facebook")}
                           className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--link)] hover:text-[var(--color-primary)] hover:bg-[var(--surface-hover)] transition-colors touch-manipulation"
@@ -2704,12 +2866,12 @@ export default function CampaignDetailPage() {
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-50 touch-manipulation">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-themed-dim hover:text-[var(--color-danger)] hover:bg-[var(--surface-hover)] transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
-                      )}
-                    </div>
-                  </div>
+                      )
+                    }
+                  />
                 );
               })}
             </div>

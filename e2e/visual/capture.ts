@@ -1265,6 +1265,31 @@ const SURFACES: Surface[] = [
     slug: "campaign-account-status",
     path: "/review/harness/campaign-account-status",
   },
+  // ═══ Deal page: Facebook Page picker (2026-10-22) ═══
+  // One Page per deal, picked from every Page the creator has. The dropdown is
+  // opened by clicking the real trigger.
+  { slug: "facebook-page-picker", path: "/review/harness/facebook-page-picker?state=selected" },
+  {
+    slug: "facebook-page-picker-open",
+    path: "/review/harness/facebook-page-picker?state=selected",
+    action: async (page) => {
+      await page.getByTestId("facebook-page-picker").click();
+      await page.getByRole("listbox").waitFor();
+      await page.waitForTimeout(250);
+    },
+  },
+  { slug: "facebook-page-picker-prompt", path: "/review/harness/facebook-page-picker?state=prompt" },
+  {
+    slug: "facebook-page-picker-prompt-open",
+    path: "/review/harness/facebook-page-picker?state=prompt",
+    action: async (page) => {
+      await page.getByTestId("facebook-page-picker").click();
+      await page.getByRole("listbox").waitFor();
+      await page.waitForTimeout(250);
+    },
+  },
+  { slug: "facebook-page-picker-blocked", path: "/review/harness/facebook-page-picker?state=blocked" },
+  { slug: "facebook-page-picker-single", path: "/review/harness/facebook-page-picker?state=single" },
   // ═══ Deal page: ONE deal settings card under the accounts (2026-10-21) ═══
   // Revenue Tracking + Default Hashtags & @mentions + Posting Target, framed
   // by stand-ins for the platform grid above and the deal performance card below
