@@ -509,3 +509,24 @@ describe("/settings#emails from an unsubscribe email", () => {
     expect(groups().community).toBe(false);
   });
 });
+
+describe("/settings?inspo=<status> from the community Discord bot install", () => {
+  beforeEach(() => {
+    cleanup();
+    window.history.replaceState(null, "", "/settings?inspo=connected");
+  });
+  afterEach(() => {
+    window.history.replaceState(null, "", "/settings");
+  });
+
+  it("opens the community facet so the Inspo channel card that announces it is on screen", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(groups().community).toBe(true);
+    expect(groups().creator).toBe(false);
+  });
+});
