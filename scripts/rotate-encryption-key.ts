@@ -15,15 +15,25 @@
  * SAFETY / VALUES-BLIND CONTRACT
  * ──────────────────────────────
  *   • Keys come from ENV ONLY — never argv (argv leaks into `ps`):
- *         OLD_ENCRYPTION_KEY   64-hex  (32 bytes) — the key currently in prod
- *         NEW_ENCRYPTION_KEY   64-hex  (32 bytes) — the freshly generated key
+ *         NEW_ENCRYPTION_KEY   64-hex — falls back to ENCRYPTION_KEY
+ *         OLD_ENCRYPTION_KEY   64-hex — falls back to ENCRYPTION_KEY_PREVIOUS;
+ *                                       required only to MIGRATE (not for
+ *                                       --dry-run or --verify-only)
  *         NEXTAUTH_SECRET      (optional) — only needed if legacy CryptoJS
  *                                            ciphertext still exists
+ *     So after the env swap (ENCRYPTION_KEY=NEW, ENCRYPTION_KEY_PREVIOUS=OLD)
+ *     the app's own env is enough. OLD equal to NEW writes nothing.
  *   • It NEVER prints, logs, or returns a plaintext, a key, or a ciphertext.
  *     All progress output is COUNTS ONLY.
  *   • Idempotent + resumable: a value already decryptable under the NEW key is
  *     skipped, so a crashed run is safe to re-run — it resumes where it left off.
- *   • Each batch is committed in a single `prisma.$transaction`.
+ *   • Each batch is committed in a single `prisma.$transaction`, and every
+ *     column write is compare-and-swap (`updateMany where {id, col: oldValue}`).
+ *     A row the app rewrote meanwhile (e.g. a Drive token refresh) matches 0
+ *     rows and is tallied `raced`, not overwritten; the verify pass checks it.
+ *   • A value that is neither `gcm:` nor CryptoJS (`U2FsdGVk…`) is tallied
+ *     `not-ciphertext` (e.g. META_DIRECT plaintext access tokens) and never
+ *     fails the run.
  *
  * USAGE (mirrors the repo's other scripts — run via tsx with .env.local)
  * ─────────────────────────────────────────────────────────────────────
@@ -130,7 +140,8 @@ function tryDecrypt(
 // ─── Migration decision (pure) ───────────────────────────────────────────────
 
 export interface RotationKeys {
-  oldKey: string;
+  /** Absent in --dry-run / --verify-only when no OLD key is configured. */
+  oldKey?: string;
   newKey: string;
   /** Raw NEXTAUTH_SECRET — only needed if legacy CryptoJS ciphertext exists. */
   legacySecret?: string;
@@ -141,7 +152,11 @@ export type ReencryptStatus =
   | "migrated" // GCM under OLD → re-encrypted under NEW
   | "migrated-legacy" // legacy CryptoJS → re-encrypted as GCM under NEW
   | "legacy-no-secret" // legacy value seen but no NEXTAUTH_SECRET provided
+  | "not-ciphertext" // neither gcm: nor CryptoJS — stored plaintext; counted, never fatal
   | "undecryptable"; // decryptable by neither OLD, NEW, nor legacy — a data problem
+
+/** CryptoJS's base64 "Salted__" header: the only legacy ciphertext shape. */
+const LEGACY_PREFIX = "U2FsdGVk";
 
 export interface ReencryptResult {
   status: ReencryptStatus;
@@ -162,15 +177,16 @@ export function reencryptValue(
 ): ReencryptResult {
   if (value.startsWith(GCM_PREFIX)) {
     if (tryDecrypt(value, keys.newKey) !== null) return { status: "already-new" };
-    const underOld = tryDecrypt(value, keys.oldKey);
+    const underOld = keys.oldKey ? tryDecrypt(value, keys.oldKey) : null;
     if (underOld !== null) {
       return { status: "migrated", newValue: encryptWithKey(underOld, keys.newKey) };
     }
     return { status: "undecryptable" };
   }
+  if (!value.startsWith(LEGACY_PREFIX)) return { status: "not-ciphertext" };
   // Legacy CryptoJS ciphertext (no gcm: prefix) — decryptable only via NEXTAUTH_SECRET.
   if (!keys.legacySecret) return { status: "legacy-no-secret" };
-  const underLegacy = tryDecrypt(value, keys.oldKey, keys.legacySecret);
+  const underLegacy = tryDecrypt(value, keys.newKey, keys.legacySecret);
   if (underLegacy !== null) {
     return {
       status: "migrated-legacy",
@@ -192,25 +208,44 @@ export function assertValidEncryptionKey(keyHex: string, label: string): void {
   }
 }
 
+/** The first of `names` that is set and non-blank in `env`, with its name. */
+function firstSet(
+  env: Record<string, string | undefined>,
+  names: string[],
+): { name: string; value: string } | null {
+  for (const name of names) {
+    const value = env[name];
+    if (value !== undefined && value.trim() !== "") return { name, value };
+  }
+  return null;
+}
+
 /**
  * Read + validate the rotation keys from an env bag (process.env). Keys are
- * ONLY ever sourced from env — never argv. Refuses to run when OLD === NEW.
+ * ONLY ever sourced from env — never argv.
+ *   NEW = NEW_ENCRYPTION_KEY ?? ENCRYPTION_KEY            (always required)
+ *   OLD = OLD_ENCRYPTION_KEY ?? ENCRYPTION_KEY_PREVIOUS   (required when `requireOld`)
+ * OLD equal to NEW is allowed; the caller then writes nothing.
  */
 export function parseRotationKeysFromEnv(
-  env: NodeJS.ProcessEnv,
+  env: Record<string, string | undefined>,
+  { requireOld = true }: { requireOld?: boolean } = {},
 ): RotationKeys {
-  const oldKey = env.OLD_ENCRYPTION_KEY;
-  const newKey = env.NEW_ENCRYPTION_KEY;
-  if (!oldKey) throw new Error("OLD_ENCRYPTION_KEY is not set (env-only, never argv)");
-  if (!newKey) throw new Error("NEW_ENCRYPTION_KEY is not set (env-only, never argv)");
-  assertValidEncryptionKey(oldKey, "OLD_ENCRYPTION_KEY");
-  assertValidEncryptionKey(newKey, "NEW_ENCRYPTION_KEY");
-  if (oldKey === newKey) {
-    throw new Error("OLD_ENCRYPTION_KEY and NEW_ENCRYPTION_KEY must differ — nothing to rotate");
+  const newKey = firstSet(env, ["NEW_ENCRYPTION_KEY", "ENCRYPTION_KEY"]);
+  const oldKey = firstSet(env, ["OLD_ENCRYPTION_KEY", "ENCRYPTION_KEY_PREVIOUS"]);
+  if (!newKey) {
+    throw new Error("NEW_ENCRYPTION_KEY (or ENCRYPTION_KEY) is not set (env-only, never argv)");
+  }
+  assertValidEncryptionKey(newKey.value, newKey.name);
+  if (oldKey) assertValidEncryptionKey(oldKey.value, oldKey.name);
+  else if (requireOld) {
+    throw new Error(
+      "OLD_ENCRYPTION_KEY (or ENCRYPTION_KEY_PREVIOUS) is not set (env-only, never argv)",
+    );
   }
   return {
-    oldKey,
-    newKey,
+    oldKey: oldKey?.value,
+    newKey: newKey.value,
     legacySecret: env.NEXTAUTH_SECRET || undefined,
   };
 }
@@ -222,6 +257,18 @@ export interface CiphertextTarget {
   model: string;
   /** Encrypted `@db.Text` columns on that model. */
   columns: string[];
+  /**
+   * The NOT NULL columns among `columns`. Prisma rejects `{ not: null }` on a
+   * required field ("Argument `not` is missing"), and a required column makes
+   * every row worth scanning anyway, so such a target scans every row.
+   */
+  notNull?: string[];
+}
+
+/** Rows worth scanning: any target column non-null. */
+export function scanWhere(target: CiphertextTarget): Record<string, unknown> {
+  if (target.notNull?.length) return {};
+  return { OR: target.columns.map((c) => ({ [c]: { not: null } })) };
 }
 
 /**
@@ -238,6 +285,7 @@ export const CIPHERTEXT_TARGETS: CiphertextTarget[] = [
       "browserCookies",
       "proxyUrl",
     ],
+    notNull: ["accessToken"],
   },
   { model: "campaignMessaging", columns: ["botAccessToken", "slackBotToken"] },
   { model: "driveWatchFolder", columns: ["driveAccessToken", "driveRefreshToken"] },
@@ -245,17 +293,29 @@ export const CIPHERTEXT_TARGETS: CiphertextTarget[] = [
     model: "paymentIntegration",
     columns: ["paypalClientId", "paypalClientSecret", "wiseApiToken"],
   },
-  { model: "creatorPayoutInfo", columns: ["details"] }, // NOT NULL
+  { model: "creatorPayoutInfo", columns: ["details"], notNull: ["details"] },
+  // Written by lib/editor/payout-account.ts, read by lib/editor/withdrawal-notify.ts.
+  {
+    model: "editorPayoutAccount",
+    columns: ["paypalEmailEncrypted"],
+    notNull: ["paypalEmailEncrypted"],
+  },
+  {
+    model: "editorWithdrawalRequest", // a snapshot of the account's address
+    columns: ["paypalEmailEncrypted"],
+    notNull: ["paypalEmailEncrypted"],
+  },
 ];
 
 // ─── Runtime (DB) — lazily imports Prisma so tests never connect ─────────────
 
-interface Delegate {
+export interface Delegate {
   findMany(args: unknown): Promise<Array<Record<string, unknown>>>;
-  update(args: unknown): unknown;
+  /** Compare-and-swap write; the transaction resolves it to `{ count }`. */
+  updateMany(args: unknown): unknown;
 }
 
-interface CliOptions {
+export interface CliOptions {
   dryRun: boolean;
   verifyOnly: boolean;
   batchSize: number;
@@ -284,12 +344,15 @@ function log(line: string): void {
   process.stderr.write(`[rotate-encryption-key] ${line}\n`);
 }
 
-interface Tally {
+export interface Tally {
   scanned: number;
   alreadyNew: number;
   migrated: number;
   migratedLegacy: number;
   legacyNoSecret: number;
+  notCiphertext: number;
+  /** CAS write matched 0 rows: the app rewrote the value first. Not an error. */
+  raced: number;
   undecryptable: number;
 }
 
@@ -300,11 +363,13 @@ function newTally(): Tally {
     migrated: 0,
     migratedLegacy: 0,
     legacyNoSecret: 0,
+    notCiphertext: 0,
+    raced: 0,
     undecryptable: 0,
   };
 }
 
-async function migrateTarget(
+export async function migrateTarget(
   prisma: unknown,
   target: CiphertextTarget,
   keys: RotationKeys,
@@ -316,10 +381,11 @@ async function migrateTarget(
     .$transaction;
 
   const tally = newTally();
+  // Same key on both sides: nothing to rotate, so never write (classify only).
+  const write = !opts.dryRun && keys.oldKey !== keys.newKey;
   const select: Record<string, boolean> = { id: true };
   for (const col of target.columns) select[col] = true;
-  // Only rows where at least one target column is non-null.
-  const where = { OR: target.columns.map((c) => ({ [c]: { not: null } })) };
+  const where = scanWhere(target);
 
   let cursorId: string | null = null;
   for (;;) {
@@ -333,9 +399,9 @@ async function migrateTarget(
     if (rows.length === 0) break;
 
     const updates: unknown[] = [];
+    const kinds: Array<"migrated" | "migratedLegacy"> = [];
     for (const row of rows) {
       const id = row.id as string;
-      const data: Record<string, string> = {};
       for (const col of target.columns) {
         const value = row[col];
         if (value == null || typeof value !== "string" || value.length === 0) continue;
@@ -346,54 +412,75 @@ async function migrateTarget(
             tally.alreadyNew++;
             break;
           case "migrated":
-            tally.migrated++;
-            data[col] = res.newValue!;
+          case "migrated-legacy": {
+            const kind = res.status === "migrated" ? "migrated" : "migratedLegacy";
+            tally[kind]++;
+            if (write) {
+              // CAS: only replace the exact value we decrypted.
+              updates.push(
+                delegate.updateMany({
+                  where: { id, [col]: value },
+                  data: { [col]: res.newValue! },
+                }),
+              );
+              kinds.push(kind);
+            }
             break;
-          case "migrated-legacy":
-            tally.migratedLegacy++;
-            data[col] = res.newValue!;
-            break;
+          }
           case "legacy-no-secret":
             tally.legacyNoSecret++;
+            break;
+          case "not-ciphertext":
+            tally.notCiphertext++;
             break;
           case "undecryptable":
             tally.undecryptable++;
             break;
         }
       }
-      if (!opts.dryRun && Object.keys(data).length > 0) {
-        updates.push(delegate.update({ where: { id }, data }));
-      }
     }
 
-    if (updates.length > 0) await tx.call(prisma, updates);
+    if (updates.length > 0) {
+      const results = (await tx.call(prisma, updates)) as Array<{ count?: number }>;
+      results.forEach((r, i) => {
+        if ((r?.count ?? 0) === 0) {
+          tally[kinds[i]]--;
+          tally.raced++;
+        }
+      });
+    }
 
     cursorId = rows[rows.length - 1].id as string;
     log(
       `${target.model}: scanned=${tally.scanned} migrated=${tally.migrated} ` +
         `legacy=${tally.migratedLegacy} alreadyNew=${tally.alreadyNew} ` +
-        `undecryptable=${tally.undecryptable} legacyNoSecret=${tally.legacyNoSecret}` +
-        (opts.dryRun ? " (dry-run: no writes)" : ""),
+        `undecryptable=${tally.undecryptable} legacyNoSecret=${tally.legacyNoSecret} ` +
+        `notCiphertext=${tally.notCiphertext} raced=${tally.raced}` +
+        (write ? "" : " (no writes)"),
     );
     if (rows.length < opts.batchSize) break;
   }
   return tally;
 }
 
-/** Final pass: assert every non-null target value decrypts under the NEW key. */
-async function verifyTarget(
+/**
+ * Final pass: assert every non-null target value decrypts under the NEW key.
+ * Values that are not ciphertext at all are counted apart, never as failures.
+ */
+export async function verifyTarget(
   prisma: unknown,
   target: CiphertextTarget,
   keys: RotationKeys,
   opts: CliOptions,
-): Promise<{ ok: number; failed: number }> {
+): Promise<{ ok: number; failed: number; notCiphertext: number }> {
   const delegate = (prisma as Record<string, Delegate>)[target.model];
   const select: Record<string, boolean> = { id: true };
   for (const col of target.columns) select[col] = true;
-  const where = { OR: target.columns.map((c) => ({ [c]: { not: null } })) };
+  const where = scanWhere(target);
 
   let ok = 0;
   let failed = 0;
+  let notCiphertext = 0;
   let cursorId: string | null = null;
   for (;;) {
     const rows = await delegate.findMany({
@@ -408,23 +495,31 @@ async function verifyTarget(
       for (const col of target.columns) {
         const value = row[col];
         if (value == null || typeof value !== "string" || value.length === 0) continue;
-        if (tryDecrypt(value, keys.newKey) !== null) ok++;
+        if (!value.startsWith(GCM_PREFIX) && !value.startsWith(LEGACY_PREFIX)) notCiphertext++;
+        else if (tryDecrypt(value, keys.newKey) !== null) ok++;
         else failed++;
       }
     }
     cursorId = rows[rows.length - 1].id as string;
     if (rows.length < opts.batchSize) break;
   }
-  log(`${target.model}: verify ok=${ok} failed=${failed}`);
-  return { ok, failed };
+  log(`${target.model}: verify ok=${ok} failed=${failed} notCiphertext=${notCiphertext}`);
+  return { ok, failed, notCiphertext };
 }
 
 async function main(): Promise<number> {
   const opts = parseCliOptions(process.argv.slice(2));
-  const keys = parseRotationKeysFromEnv(process.env);
+  const keys = parseRotationKeysFromEnv(process.env, {
+    requireOld: !opts.dryRun && !opts.verifyOnly,
+  });
+  if (!opts.dryRun && !opts.verifyOnly && keys.oldKey === keys.newKey) {
+    log("OLD key equals NEW key: nothing to rotate, running verify only (no writes)");
+    opts.verifyOnly = true;
+  }
   log(
     `mode=${opts.verifyOnly ? "verify-only" : opts.dryRun ? "dry-run" : "MIGRATE"} ` +
-      `batchSize=${opts.batchSize} legacySecret=${keys.legacySecret ? "present" : "absent"}`,
+      `batchSize=${opts.batchSize} oldKey=${keys.oldKey ? "present" : "absent"} ` +
+      `legacySecret=${keys.legacySecret ? "present" : "absent"}`,
   );
 
   const { prisma } = (await import("@/lib/prisma")) as {
@@ -448,6 +543,8 @@ async function main(): Promise<number> {
         totals.migrated += t.migrated;
         totals.migratedLegacy += t.migratedLegacy;
         totals.legacyNoSecret += t.legacyNoSecret;
+        totals.notCiphertext += t.notCiphertext;
+        totals.raced += t.raced;
         totals.undecryptable += t.undecryptable;
       }
     }
@@ -467,6 +564,7 @@ async function main(): Promise<number> {
     `DONE totals: scanned=${totals.scanned} migrated=${totals.migrated} ` +
       `legacy=${totals.migratedLegacy} alreadyNew=${totals.alreadyNew} ` +
       `undecryptable=${totals.undecryptable} legacyNoSecret=${totals.legacyNoSecret} ` +
+      `notCiphertext=${totals.notCiphertext} raced=${totals.raced} ` +
       `verifyFailed=${verifyFailed}`,
   );
   if (opts.dryRun) {
@@ -478,6 +576,7 @@ async function main(): Promise<number> {
   }
 
   // Non-zero exit if anything could not be migrated/verified so the operator notices.
+  // notCiphertext and raced are counted, never fatal (verify covers raced rows).
   const hardErrors =
     totals.undecryptable + totals.legacyNoSecret + verifyFailed;
   return hardErrors > 0 ? 1 : 0;

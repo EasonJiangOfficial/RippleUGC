@@ -12,7 +12,7 @@
  * `process.env` at CALL time (see lib/encrypt.ts getKey/getLegacyKey), so each
  * interop assertion sets the env immediately before calling and restores after.
  */
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import CryptoJS from "crypto-js";
 import { encrypt as realEncrypt, decrypt as realDecrypt } from "@/lib/encrypt";
 import {
@@ -22,6 +22,9 @@ import {
   assertValidEncryptionKey,
   parseRotationKeysFromEnv,
   CIPHERTEXT_TARGETS,
+  migrateTarget,
+  verifyTarget,
+  type CliOptions,
   type RotationKeys,
 } from "../rotate-encryption-key";
 
@@ -161,6 +164,19 @@ describe("reencryptValue — the per-value migration decision", () => {
     expect(res.newValue).toBeUndefined();
   });
 
+  it("reports not-ciphertext for a stored plaintext (neither gcm: nor CryptoJS), no write", () => {
+    for (const plain of ["EAAG-plain-meta-direct-token", "IGQVJ-plain", "x"]) {
+      const res = reencryptValue(plain, { ...keys, legacySecret: LEGACY_SECRET });
+      expect(res.status).toBe("not-ciphertext");
+      expect(res.newValue).toBeUndefined();
+    }
+  });
+
+  it("without an OLD key, a value under NEW is still already-new", () => {
+    const ct = encryptWithKey("done", NEW_KEY);
+    expect(reencryptValue(ct, { newKey: NEW_KEY }).status).toBe("already-new");
+  });
+
   it("never returns the plaintext in its result (values-blind contract)", () => {
     const pt = "super-secret-plaintext-do-not-leak";
     const ct = withEnv("ENCRYPTION_KEY", OLD_KEY, () => realEncrypt(pt));
@@ -201,21 +217,160 @@ describe("parseRotationKeysFromEnv", () => {
     expect(keys.legacySecret).toBe(LEGACY_SECRET);
   });
 
-  it("throws when a key env var is missing", () => {
-    process.env.OLD_ENCRYPTION_KEY = OLD_KEY;
-    delete process.env.NEW_ENCRYPTION_KEY;
-    expect(() => parseRotationKeysFromEnv(process.env)).toThrow();
+  it("throws when no NEW key is set (neither NEW_ENCRYPTION_KEY nor ENCRYPTION_KEY)", () => {
+    expect(() => parseRotationKeysFromEnv({ OLD_ENCRYPTION_KEY: OLD_KEY })).toThrow(
+      /NEW_ENCRYPTION_KEY/,
+    );
   });
 
-  it("refuses to run when OLD equals NEW (nothing to rotate / misconfiguration)", () => {
-    process.env.OLD_ENCRYPTION_KEY = OLD_KEY;
-    process.env.NEW_ENCRYPTION_KEY = OLD_KEY;
-    expect(() => parseRotationKeysFromEnv(process.env)).toThrow(/must differ/i);
+  it("falls back to the app's own env: NEW = ENCRYPTION_KEY, OLD = ENCRYPTION_KEY_PREVIOUS", () => {
+    const keys = parseRotationKeysFromEnv({
+      ENCRYPTION_KEY: NEW_KEY,
+      ENCRYPTION_KEY_PREVIOUS: OLD_KEY,
+    });
+    expect(keys.newKey).toBe(NEW_KEY);
+    expect(keys.oldKey).toBe(OLD_KEY);
+  });
+
+  it("explicit OLD_/NEW_ENCRYPTION_KEY win over the fallbacks", () => {
+    const keys = parseRotationKeysFromEnv({
+      OLD_ENCRYPTION_KEY: OLD_KEY,
+      NEW_ENCRYPTION_KEY: NEW_KEY,
+      ENCRYPTION_KEY: THIRD_KEY,
+      ENCRYPTION_KEY_PREVIOUS: THIRD_KEY,
+    });
+    expect(keys).toMatchObject({ oldKey: OLD_KEY, newKey: NEW_KEY });
+  });
+
+  it("OLD is required to migrate, not for --dry-run / --verify-only", () => {
+    expect(() => parseRotationKeysFromEnv({ ENCRYPTION_KEY: NEW_KEY })).toThrow(
+      /OLD_ENCRYPTION_KEY \(or ENCRYPTION_KEY_PREVIOUS\)/,
+    );
+    const keys = parseRotationKeysFromEnv({ ENCRYPTION_KEY: NEW_KEY }, { requireOld: false });
+    expect(keys.newKey).toBe(NEW_KEY);
+    expect(keys.oldKey).toBeUndefined();
+  });
+
+  it("a malformed fallback key is named, never echoed", () => {
+    const bad = "z".repeat(64);
+    let msg = "";
+    try {
+      parseRotationKeysFromEnv({ ENCRYPTION_KEY: NEW_KEY, ENCRYPTION_KEY_PREVIOUS: bad });
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain("ENCRYPTION_KEY_PREVIOUS");
+    expect(msg).not.toContain(bad);
+  });
+
+  it("OLD equal to NEW parses (the run then writes nothing, see migrateTarget)", () => {
+    const keys = parseRotationKeysFromEnv({ ENCRYPTION_KEY: NEW_KEY, ENCRYPTION_KEY_PREVIOUS: NEW_KEY });
+    expect(keys.oldKey).toBe(keys.newKey);
+  });
+});
+
+// ── migrateTarget / verifyTarget against a fake Prisma (no DB) ──────────────
+
+type Row = Record<string, unknown> & { id: string };
+
+/**
+ * A fake Prisma client: one model, an in-memory table, updateMany as a real
+ * compare-and-swap, and $transaction resolving each op to `{ count }`.
+ * `beforeTx` lets a test simulate the app rewriting a row mid-run.
+ */
+function fakePrisma(model: string, rows: Row[], beforeTx?: (rows: Row[]) => void) {
+  const writes: Array<{ where: Record<string, unknown>; data: Record<string, unknown> }> = [];
+  const delegate = {
+    async findMany(args: { take: number; cursor?: { id: string } }) {
+      const sorted = [...rows].sort((a, b) => a.id.localeCompare(b.id));
+      const start = args.cursor ? sorted.findIndex((r) => r.id === args.cursor!.id) + 1 : 0;
+      return sorted.slice(start, start + args.take).map((r) => ({ ...r }));
+    },
+    updateMany(args: { where: Record<string, unknown>; data: Record<string, unknown> }) {
+      return { op: "updateMany", args };
+    },
+  };
+  const prisma = {
+    [model]: delegate,
+    async $transaction(ops: Array<{ args: { where: Record<string, unknown>; data: Record<string, unknown> } }>) {
+      beforeTx?.(rows);
+      return ops.map(({ args }) => {
+        writes.push(args);
+        const row = rows.find((r) =>
+          Object.entries(args.where).every(([k, v]) => r[k] === v),
+        );
+        if (!row) return { count: 0 };
+        Object.assign(row, args.data);
+        return { count: 1 };
+      });
+    },
+  };
+  return { prisma, writes };
+}
+
+const OPTS: CliOptions = { dryRun: false, verifyOnly: false, batchSize: 2, table: null };
+const DRIVE = { model: "driveWatchFolder", columns: ["driveAccessToken", "driveRefreshToken"] };
+
+describe("migrateTarget — compare-and-swap writes", () => {
+  const keys: RotationKeys = { oldKey: OLD_KEY, newKey: NEW_KEY };
+
+  it("re-encrypts OLD values under NEW with a CAS where {id, col: oldValue}", async () => {
+    const a = encryptWithKey("access-a", OLD_KEY);
+    const rows: Row[] = [
+      { id: "r1", driveAccessToken: a, driveRefreshToken: null },
+      { id: "r2", driveAccessToken: encryptWithKey("done", NEW_KEY), driveRefreshToken: null },
+      { id: "r3", driveAccessToken: "plain-not-ciphertext", driveRefreshToken: encryptWithKey("ref", OLD_KEY) },
+    ];
+    const { prisma, writes } = fakePrisma("driveWatchFolder", rows);
+    const tally = await migrateTarget(prisma, DRIVE, keys, OPTS);
+    expect(tally).toMatchObject({ scanned: 4, migrated: 2, alreadyNew: 1, notCiphertext: 1, raced: 0, undecryptable: 0 });
+    expect(writes[0]).toEqual({ where: { id: "r1", driveAccessToken: a }, data: { driveAccessToken: expect.any(String) } });
+    expect(Object.keys(writes[1].data)).toEqual(["driveRefreshToken"]);
+    expect(decryptWithKey(rows[0].driveAccessToken as string, NEW_KEY)).toBe("access-a");
+    expect(decryptWithKey(rows[2].driveRefreshToken as string, NEW_KEY)).toBe("ref");
+    expect(rows[2].driveAccessToken).toBe("plain-not-ciphertext");
+
+    const v = await verifyTarget(prisma, DRIVE, keys, OPTS);
+    expect(v).toEqual({ ok: 3, failed: 0, notCiphertext: 1 });
+  });
+
+  it("a row the app rewrote mid-run is tallied raced, not overwritten", async () => {
+    const rows: Row[] = [{ id: "r1", driveAccessToken: encryptWithKey("stale", OLD_KEY), driveRefreshToken: null }];
+    const refreshed = encryptWithKey("refreshed-by-app", NEW_KEY);
+    const { prisma } = fakePrisma("driveWatchFolder", rows, (r) => {
+      r[0].driveAccessToken = refreshed; // concurrent Drive token refresh
+    });
+    const tally = await migrateTarget(prisma, DRIVE, keys, OPTS);
+    expect(tally).toMatchObject({ migrated: 0, raced: 1, undecryptable: 0 });
+    expect(rows[0].driveAccessToken).toBe(refreshed);
+  });
+
+  it("writes nothing when OLD equals NEW", async () => {
+    const rows: Row[] = [{ id: "r1", driveAccessToken: encryptWithKey("x", NEW_KEY), driveRefreshToken: null }];
+    const { prisma, writes } = fakePrisma("driveWatchFolder", rows);
+    const spy = vi.spyOn(prisma, "$transaction");
+    await migrateTarget(prisma, DRIVE, { oldKey: NEW_KEY, newKey: NEW_KEY }, OPTS);
+    expect(spy).not.toHaveBeenCalled();
+    expect(writes).toHaveLength(0);
+  });
+
+  it("writes nothing on --dry-run", async () => {
+    const rows: Row[] = [{ id: "r1", driveAccessToken: encryptWithKey("x", OLD_KEY), driveRefreshToken: null }];
+    const { prisma, writes } = fakePrisma("driveWatchFolder", rows);
+    const tally = await migrateTarget(prisma, DRIVE, keys, { ...OPTS, dryRun: true });
+    expect(tally.migrated).toBe(1);
+    expect(writes).toHaveLength(0);
+  });
+
+  it("verify counts a value under neither key as failed", async () => {
+    const rows: Row[] = [{ id: "r1", driveAccessToken: encryptWithKey("x", THIRD_KEY), driveRefreshToken: null }];
+    const { prisma } = fakePrisma("driveWatchFolder", rows);
+    expect(await verifyTarget(prisma, DRIVE, keys, OPTS)).toEqual({ ok: 0, failed: 1, notCiphertext: 0 });
   });
 });
 
 describe("CIPHERTEXT_TARGETS inventory", () => {
-  it("covers every known encrypted model/column (6 models, 13 columns)", () => {
+  it("covers every known encrypted model/column (7 models, 15 columns)", () => {
     const byModel = Object.fromEntries(
       CIPHERTEXT_TARGETS.map((t) => [t.model, t.columns]),
     );
@@ -244,11 +399,14 @@ describe("CIPHERTEXT_TARGETS inventory", () => {
     expect(byModel.creatorPayoutInfo).toEqual(
       expect.arrayContaining(["details"]),
     );
+    expect(byModel.editorPayoutAccount).toEqual(["paypalEmailEncrypted"]);
+    expect(byModel.editorWithdrawalRequest).toEqual(["paypalEmailEncrypted"]);
+    expect(CIPHERTEXT_TARGETS).toHaveLength(7);
     const totalColumns = CIPHERTEXT_TARGETS.reduce(
       (n, t) => n + t.columns.length,
       0,
     );
-    expect(totalColumns).toBe(13);
+    expect(totalColumns).toBe(15);
   });
 
   it("every target declares its NOT NULL columns so nulls are skipped correctly", () => {

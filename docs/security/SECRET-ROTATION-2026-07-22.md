@@ -1,5 +1,29 @@
 # Secret Rotation Runbook — 2026-07-22
 
+> **SUPERSEDED for `ENCRYPTION_KEY` (2026-10-22).** This runbook names the
+> deleted `Portfolio-builder` service and a 13-column inventory (6 models), and
+> its "ENCRYPTION_KEY last, in a freeze window" ordering (sections E3/E4) no
+> longer applies. The app now has a decrypt-only fallback key,
+> `ENCRYPTION_KEY_PREVIOUS` (`lib/encrypt.ts`, `lib/email/unsubscribe.ts`), and
+> `scripts/rotate-encryption-key.ts` covers 15 columns with compare-and-swap
+> writes. Rotate `ENCRYPTION_KEY` with no freeze, in this order, on **every**
+> carrier (Vercel and every Railway worker) before the next step:
+>
+> 1. Set `ENCRYPTION_KEY_PREVIOUS=NEW` everywhere and redeploy. Hosts still
+>    encrypt with OLD but can already read NEW.
+> 2. Swap: `ENCRYPTION_KEY=NEW` and `ENCRYPTION_KEY_PREVIOUS=OLD` everywhere,
+>    redeploy. Both keys read; new writes use NEW.
+> 3. Run the script with that same env (it falls back to
+>    `ENCRYPTION_KEY`/`ENCRYPTION_KEY_PREVIOUS`): `--dry-run`, then a real run.
+>    `raced` and `notCiphertext` counts are expected and not errors.
+> 4. Verify: `--verify-only` must report `verifyFailed=0`.
+> 5. Drop `ENCRYPTION_KEY_PREVIOUS` everywhere and redeploy. Unsubscribe links
+>    emailed under OLD stop verifying at this step, so keep PREVIOUS for as long
+>    as those links should work (365-day TTL) if that matters.
+>
+> Payout recipient fingerprints (`lib/payout/recipient-fingerprint.ts`) still
+> use `ENCRYPTION_KEY` alone. The rest of this document is kept as history.
+
 **Trigger:** 11 production secret **values** were printed into a local agent
 transcript. Exposure is **local-machine transcripts only** (no known third-party
 access). The owner authorized rotation. This runbook rotates every exposed
