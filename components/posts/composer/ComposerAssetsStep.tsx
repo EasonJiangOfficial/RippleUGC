@@ -121,7 +121,6 @@ import {
   EDITOR_CLAIM_WINDOW_NOTE,
   EDITOR_DELIVERY_PROMISE,
 } from "@/lib/editor/windows";
-import { paidEditCost } from "@/components/editing/edit-request-dto";
 import type {
   EditRequestGateDto,
   StagedIngredient,
@@ -313,7 +312,9 @@ export function assetsStepRefusal(input: {
         // only when this send goes past the included edits AND the balance
         // cannot cover the overflow.
         title: "This month's edits are used. Buy a credit pack for more.",
-        detail: `This send needs ${paidEditCost(input.gate, input.videoCount ?? 1)} credits and you have ${input.gate.balanceCredits}. Planning the post itself is free.`,
+        // 2026-10-23 ruling (minimal UI, no helper sentences): the refusal
+        // message and the buy action, nothing else.
+        detail: "",
       };
     case "NO_REFERENCE_VIDEO":
       // Q12.3, and it is NOT NULL in the database — a request without one
@@ -538,12 +539,19 @@ export function ComposerAssetsStep({
               <span
                 id="composer-auto-edit-locked-reason"
                 data-testid="assets-auto-edit-locked"
-                className="mt-1.5 block text-control font-medium text-themed"
+                // MONTHLY_EDIT_LIMIT: the refusal notice above already says it
+                // with the buy action, so the reason stays on the control for a
+                // screen reader only (2026-10-23 ruling: no helper sentences).
+                className={
+                  refusal.reason === "MONTHLY_EDIT_LIMIT"
+                    ? "sr-only"
+                    : "mt-1.5 block text-control font-medium text-themed"
+                }
               >
                 {refusal.reason === "NO_REFERENCE_VIDEO"
                   ? "Pick a reference video first, then you can turn this on. You can also carry on without an editor."
                   : refusal.reason === "MONTHLY_EDIT_LIMIT"
-                    ? "This month's included edits are used, so this stays off until you buy a credit pack. You can still finish this post without an editor. Just press Continue."
+                    ? "Editing is locked until you buy a credit pack."
                   : trialCountTooHigh
                     ? `Reduce the count to ${gate?.trialEditsRemaining} finished video${gate?.trialEditsRemaining === 1 ? "" : "s"} or fewer to use your remaining trial allowance.`
                     : "Not included in your plan yet, so this stays off. You can still finish this post without an editor — just press Continue."}
