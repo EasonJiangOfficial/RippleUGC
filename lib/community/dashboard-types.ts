@@ -367,6 +367,14 @@ export interface TopVideo {
    *  `lib/campaigns/creator-analytics/aggregate.ts`). */
   creatorEmail?: string | null;
   postedAt: string; // ISO
+  /** Representative post's share count (PlatformPost.shareCount). */
+  shares?: number;
+  /** Representative post's save count (PlatformPost.savedCount). */
+  saves?: number;
+  /** EVERY platform this de-duped video was posted to (cross-platform copies
+   *  of one UnifiedVideo), in dashboard display order. Always includes
+   *  `platform`. */
+  platforms?: DashboardPlatform[];
 }
 
 /**
@@ -438,6 +446,20 @@ export type TopVideosRange = "day" | "week" | "month" | "all" | "custom";
  * both sorts — only the ORDER of the list changes.
  */
 export type TopVideosSort = "views" | "recent";
+
+/**
+ * Sort keys for the PER-CREATOR top-videos routes (community + brand). A
+ * superset of {@link TopVideosSort}: the dashboard routes keep accepting only
+ * `views | recent`. Non-`recent` keys rank metric desc, then `postedAt` desc,
+ * then post `id` asc (total order → stable offset pagination).
+ */
+export type CreatorVideosSort =
+  | "recent"
+  | "views"
+  | "likes"
+  | "comments"
+  | "shares"
+  | "saves";
 
 /**
  * One campaign option for the Top Videos / Latest Posts campaign filter

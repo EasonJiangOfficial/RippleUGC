@@ -20,7 +20,9 @@ import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import type { TopVideosPage } from "@/lib/community/dashboard-types";
 
 const rangeSchema = z.enum(["day", "week", "month", "all", "custom"]).catch("all");
-const sortSchema = z.enum(["views", "recent"]).catch("views");
+const sortSchema = z
+  .enum(["recent", "views", "likes", "comments", "shares", "saves"])
+  .catch("views");
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -68,12 +70,12 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   const user = await prisma.user.findUnique({
     where: { id: creatorId },
-    select: { name: true, email: true },
+    select: { name: true },
   });
 
   const page: TopVideosPage = await aggregateTopVideos(
     [creatorId],
-    [{ creatorId, name: user?.name ?? null, email: user?.email ?? null }],
+    [{ creatorId, name: user?.name ?? null }],
     { range, start, end, offset, limit, sort },
     undefined,
     withOptionalCampaignId(
@@ -85,5 +87,10 @@ export async function GET(req: NextRequest, { params }: Params) {
     ),
   );
 
-  return NextResponse.json(page);
+  // A community leader never needs a member's email on this surface: drop the
+  // (null) key entirely rather than ship it.
+  return NextResponse.json({
+    ...page,
+    videos: page.videos.map(({ creatorEmail: _email, ...v }) => v),
+  });
 }
