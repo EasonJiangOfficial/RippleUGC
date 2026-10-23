@@ -429,137 +429,34 @@ describe("THE TRIAL IS THE MAX BUTTON — the card above the grid is gone", () =
   });
 });
 
-describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () => {
-  /*
-   * ═══ WHY THIS DESCRIBE EXISTS, AND WHAT IT REPLACES ═════════════════════
-   *
-   * Owner, 2026-09-02, on a screenshot of Lite, Pro and Max fully priced
-   * without his having answered anything: *"I already told you I shouldnt be
-   * able to see this unless I finish the typeform"*. THE SECOND TIME — the
-   * first (*"what happened to doing the form first before showing cards"*)
-   * was answered by deleting a "Skip to pricing" button. That closed one way
-   * past the flow. SCROLLING was the other, and scrolling is what he found.
-   *
-   * ⚠️ WHY NOTHING WENT RED THE FIRST TIME, because this is the actual defect
-   * and knowing it is what stops a third recurrence:
-   *
-   *   1. The pre-reveal guard that OWNS the rule
-   *      (components/pricing/__tests__/EarningsFlow.test.tsx, "NO PRICE, PLAN
-   *      NAME OR PLAN COST BEFORE THE REVEAL") does render real text — but it
-   *      renders `<EarningsFlow />` ALONE. These cards are a SIBLING in
-   *      app/page.tsx and were never in the tree it inspected. Its scope was
-   *      the flow's six screens, never the page below them.
-   *
-   *   2. The page-level guard below this one compared SOURCE ORDER only —
-   *      flow index < cost index < card index. That stayed true the entire
-   *      time the bug was live, because the cards WERE below the flow. They
-   *      were simply always rendered.
-   *
-   *   ⛔ NOTHING DEFAULTED TO TRUE. `flowAnswers` starts `null` and always
-   *      did; `onComplete` is the only thing that sets it. It was a gap in
-   *      what was ASSERTED, not a broken condition — which is why "check the
-   *      state's initial value" would not have found it either, and why the
-   *      assertions below are about the SHAPE of the render, not the state.
-   */
-  const gate = pricingCode.indexOf("{flowAnswers ? (");
-  // ⚠️ THE SPLIT IS MATCHED WITH ITS INDENTATION, and that is not cosmetic.
-  // A bare `") : "` finds the FIRST one after the gate, which is the billing
-  // ternary INSIDE a card (`{yearly ? (…) : (…)}`) — that put two thirds of
-  // the price markup in the wrong slice and made this guard fail on its own
-  // correct fix. The gate's own arms sit at the section's 8-space level.
-  //
-  // ⬅️ THE ELSE ARM IS `null` NOW, NOT A BLOCK. The gate used to have two
-  // arms — cards, or a "Finish the four questions" band standing in for them.
-  // The sections were merged (owner: *"I told you the pricing section and quiz
-  // section should be combined"*), so the unfinished FORM is what an
-  // unanswered visitor sees and the else arm has nothing left to render.
-  const split = pricingCode.indexOf("\n        ) : null}", gate);
-  /** What renders ONLY after `onComplete` has fired. */
-  const behindTheGate = pricingCode.slice(gate, split);
-  /**
-   * What an unanswered visitor gets instead — which is now everything in the
-   * section OUTSIDE the ternary, i.e. the flow itself. The name is kept
-   * because every assertion below reads "…is not visible before the typeform
-   * is finished", and that question is unchanged; only the answer's shape is.
-   */
-  const beforeTheGate = pricingCode.slice(0, gate);
-
-  it("extracted both branches (guards the slice itself)", () => {
-    // Without this every assertion below passes vacuously on an empty string
-    // if the ternary is ever reshaped.
-    expect(gate).toBeGreaterThan(-1);
-    expect(split).toBeGreaterThan(gate);
-    expect(behindTheGate.length).toBeGreaterThan(1000);
-    expect(beforeTheGate.length).toBeGreaterThan(200);
+// Ruling 2026-10-23 (owner: "get rid of the typeform thing and just show the
+// pricing cards", then "remove the typeform from everywhere"): the cards are no
+// longer gated behind the questionnaire. This describe used to pin that gate.
+describe("the cards render for every visitor (no questionnaire)", () => {
+  it("mounts no questionnaire and nothing it fed", () => {
+    expect(pricingCode).not.toContain("<EarningsFlow");
+    expect(pricingCode).not.toContain("flowAnswers");
+    expect(pricingCode).not.toContain("recommendedTier");
+    expect(pricingCode).not.toContain("plan-recommended");
+    expect(pricingCode).not.toContain("PlanEarningsBadge");
+    expect(source).not.toContain("useState<EarningsFlowInput");
   });
 
-  it("holds the state at null until the flow completes, and only the flow sets it", () => {
-    expect(source).toContain(
-      "const [flowAnswers, setFlowAnswers] = useState<EarningsFlowInput | null>(null)",
-    );
-    // 2026-09-03: the handler also keeps the plan half of the answers (for the
-    // "Recommended for you" badge), so it is a block now — but `flowAnswers`
-    // is still set ONLY inside `onComplete` and cleared only in `onReset`.
-    const code = stripComments(source);
-    expect(code).toMatch(
-      /onComplete=\{\(answers, needs\) => \{\s*setFlowAnswers\(answers\);\s*setFlowNeeds\(needs\);/,
-    );
-    const setters = code.match(/setFlowAnswers\(/g) ?? [];
-    // the boot restore of a fresh saved set, onComplete, onReset — nothing else
-    expect(setters).toHaveLength(3);
+  it("puts every price, plan name and plan bullet in the section", () => {
+    expect(pricingCode).toContain("md:grid-cols-2");
+    expect(pricingCode).not.toContain('name: "Lite"');
+    expect(pricingCode).toContain('name: "Pro"');
+    expect(pricingCode).toContain('name: "Max"');
+    expect(pricingCode).toContain("PRICING[card.key]");
+    expect(pricingCode).toContain("formatPrice");
+    expect(pricingCode).toContain('t("pricing.perMonthUnit")');
+    expect(pricingCode).toContain('t("pricing.yearlyBilling"');
+    expect(pricingCode).toContain("planLines(t, card.key)");
+    expect(pricingCode).toContain("planNotLines(t, card.key)");
+    expect(pricingCode).toContain('t("pricing.trialCtaMax", TRIAL_VARS)');
   });
 
-  it("puts EVERY price, plan name and plan bullet BEHIND the gate", () => {
-    // The cards themselves, not merely the earnings line inside them.
-    expect(behindTheGate).toContain("md:grid-cols-2");
-    expect(behindTheGate).not.toContain('name: "Lite"');
-    expect(behindTheGate).toContain('name: "Pro"');
-    expect(behindTheGate).toContain('name: "Max"');
-    expect(behindTheGate).toContain("PRICING[card.key]");
-    expect(behindTheGate).toContain("formatPrice");
-    // ⬅️ 2026-09-04: the cards are the price, the short lists and the button
-    // now (owner: *"just use the actual price"*); the badge, the video-unit
-    // headline, the inheritance line and the toggle are gone, not moved.
-    expect(behindTheGate).toContain('t("pricing.perMonthUnit")');
-    expect(behindTheGate).toContain('t("pricing.yearlyBilling"');
-    expect(behindTheGate).toContain("planLines(t, card.key)");
-    expect(behindTheGate).toContain("planNotLines(t, card.key)");
-    expect(behindTheGate).toContain('t("pricing.trialCtaMax", TRIAL_VARS)');
-  });
-
-  it("shows NONE of them before it — this is the assertion he had to make twice", () => {
-    for (const forbidden of [
-      "PRICING[",
-      "vidsForPrice",
-      "formatPrice",
-      "PlanEarningsBadge",
-      "planLines",
-      "planNotLines",
-      "pricing.yearlyBilling",
-      "pricing.trialCtaMax",
-      "pricing.trialNoCard",
-      "pricing.trialFinePrint",
-      "plan.railsSummary",
-      "md:grid-cols-3",
-      "Lite",
-      "Pro",
-      "Max",
-    ]) {
-      expect(beforeTheGate, `"${forbidden}" is visible before the typeform is finished`).not.toContain(forbidden);
-    }
-    // ⬅️ THE GATE BAND'S OWN COPY WAS CHECKED HERE AND NO LONGER EXISTS.
-    // `pricing.lockedHeading{Lead,Accent}` and `pricing.lockedCta` were the
-    // block that stood where the cards go until the flow was finished; the
-    // sections were merged (owner: *"I told you the pricing section and quiz
-    // section should be combined"*) and the unfinished FORM is the "not yet"
-    // state now, so the band and its three keys are gone.
-    //
-    // ⚠️ THE RULE THEY WERE CHECKED AGAINST STILL BINDS — it just has nothing
-    // pre-reveal left to bind to except the flow's own screens, which
-    // components/pricing/__tests__/EarningsFlow.test.tsx asserts on RENDERED
-    // TEXT. This is the belt-and-braces half: nothing pre-reveal may name a
-    // plan, a price or a credit, so those keys must stay deleted rather than
-    // come back somewhere quieter.
+  it("keeps the old gate band's copy deleted", () => {
     for (const key of [
       "pricing.lockedHeading",
       "pricing.lockedHeadingLead",
@@ -571,83 +468,17 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
     }
   });
 
-  it("GATES BY NOT RENDERING, never by hiding — a hidden card is still read aloud", () => {
-    /*
-     * ⚠️ THE FAILURE MODE THIS CATCHES is the one that satisfies the
-     * screenshot and none of the instruction: `hidden`, `opacity-0`,
-     * `max-h-0` or `aria-hidden` leave the prices in the served HTML, in the
-     * tab order and in the screen reader's virtual cursor. The gate is a
-     * conditional render or it is not a gate.
-     */
-    // ⚠️ NOT a blanket "no aria-hidden" — the cards legitimately hide a
-    // decorative `&middot;` separator with it. What is banned is hiding the
-    // CARDS from assistive tech, which is a computed/branching value.
-    expect(behindTheGate).not.toMatch(/aria-hidden=\{[^}]*flowAnswers/);
-    expect(beforeTheGate).not.toContain("aria-hidden={");
-    expect(pricingCode).not.toMatch(/flowAnswers\s*\?\s*""\s*:\s*"hidden"/);
-    expect(pricingCode).not.toMatch(/!flowAnswers\s*&&\s*"(hidden|opacity-0|sr-only)"/);
-  });
-
-  it("⛔ leaves no blank gap, and no dead end for a keyboard or screen reader", () => {
-    /*
-     * ⬅️ ══ REWRITTEN 2026-09-03: THERE IS NO SECOND BLOCK TO REACH ═══════
-     *
-     * This used to assert two things about the GATE BAND — that the space was
-     * not left blank, and that a visitor who could not see the flow could
-     * still reach it through a real `<a href="#plan-questions">`.
-     *
-     * Both obligations are now met by STRUCTURE rather than by copy, because
-     * the pricing section and the quiz became one section (owner: *"I told
-     * you the pricing section and quiz section should be combined, where is
-     * there a separate section for pricing?"*, and *"depending on if the
-     * person has filled out the form they either see the form or they see the
-     * results and pricing cards"*).
-     *
-     *   THE GAP: there is no gap. The slot that used to hold the band holds
-     *   nothing at all, because the FORM is what an unfinished visitor sees —
-     *   it is the same section, not a second one below it.
-     *
-     *   THE DEAD END: there is no dead end. The flow is the section, so
-     *   reaching the section is reaching the flow; no in-page link is needed
-     *   to travel between two halves that are now one.
-     *
-     * ⛔ WHAT MUST NOT COME BACK is a second addressable block. That is the
-     * defect the owner named, and it is what these assertions now pin.
-     */
-    // Exactly ONE anchor id in the section, and it is the section's own.
+  it("is still ONE addressable section, and its anchor clears the nav", () => {
     expect(pricingCode).toContain('<section id="pricing" data-landing-anchor>');
     expect(pricingCode).not.toContain('id="plans"');
     expect(pricingCode).not.toContain('id="plan-questions"');
     expect(pricingCode).not.toContain('href="#plan-questions"');
-    // ⛔ And no second snap point: the page's `y proximity` snap belongs to
-    // the typeform stage. A second opt-in made the cards fight it for the
-    // same gesture.
     expect(pricingCode).not.toContain("scrollSnapAlign");
-    // The section's anchor still clears the fixed nav — an anchor that lands
-    // under a 56px bar is not a way in, and at 375 the page's own
-    // `scroll-padding-top` does not apply (it sits inside a `min-width: 768px`
-    // media query), so the ATTRIBUTE and the RULE behind it are both asserted.
     expect(
       readFileSync(join(process.cwd(), "app/globals.css"), "utf8"),
     ).toMatch(
-      // 2026-09-03: the nav is a floating glass pill and `--nav-height` is 0
-      // on the landing, so the clearance is the token OR the pill's 68px,
-      // whichever is larger — the token alone would scroll the anchor under
-      // the pill.
       /\[data-landing-anchor\]\s*\{[^}]*scroll-margin-top:\s*max\(var\(--nav-height\),\s*68px\)/,
     );
-    // ⛔ THE ONE MOUNT SERVES BOTH STATES. `<EarningsFlow />` is the form for
-    // a visitor who has not finished and its own reveal for one who has, so
-    // it is mounted OUTSIDE the `flowAnswers` ternary — mounting it inside
-    // would mean an unfinished visitor sees a section with nothing in it.
-    const flowAt = pricingCode.indexOf("<EarningsFlow");
-    const gateAt = pricingCode.indexOf("{flowAnswers ? (");
-    expect(flowAt).toBeGreaterThan(-1);
-    expect(gateAt).toBeGreaterThan(-1);
-    expect(flowAt).toBeLessThan(gateAt);
-    // …and the cards branch has NO else: the "not finished" face is the form
-    // above it, not a band.
-    expect(pricingCode).toMatch(/\{flowAnswers \? \([\s\S]*\) : null\}/);
   });
 
   it("⛔ IS SCOPED TO THE LANDING TYPEFORM — /pricing is not gated", () => {
@@ -671,38 +502,17 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
   });
 });
 
-describe("the flow comes first and the price comes after it", () => {
-  it("orders the section: flow, then cost, then plans", () => {
-    // ⬅️ `<EarningsFlow />` gained the `onComplete` / `onReset` state contract
-    // with this page, so the anchor is the opening tag. The ORDER it pins is
-    // the owner's instruction: the questions come BEFORE the price.
-    // ⬅️ The trial card used to sit between `cost` and `cards` and is gone
-    // (2026-09-01); the trial is the Max button now, which is INSIDE the grid,
-    // so there is no fourth position left to assert.
-    // ⬅️ THE MIDDLE MARKER IS THE INTERVAL TOGGLE (2026-09-04). The cost
-    // eyebrow moved into the flow with the cards' own step; the toggle is what
-    // now stands between the flow and the grid, and it is the control the
-    // owner asked for back (*"I don't see the yearly toggle"*).
-    const flow = pricingSection.indexOf("<EarningsFlow");
-    const cost = pricingSection.indexOf('t("flow.cards.monthly")');
+describe("the pricing section order", () => {
+  // Ruling 2026-10-23: there is no flow before the price any more. What is left
+  // of the order is the toggle, then the cards, then the trial CTA inside them.
+  it("orders the section: toggle, then cards, then the trial CTA", () => {
+    const toggle = pricingSection.indexOf('t("flow.cards.monthly")');
     const cards = pricingSection.indexOf("md:grid-cols-2");
-    expect(flow).toBeGreaterThan(-1);
-    expect(flow).toBeLessThan(cost);
-    expect(cost).toBeLessThan(cards);
+    expect(toggle).toBeGreaterThan(-1);
+    expect(toggle).toBeLessThan(cards);
     expect(pricingSection.indexOf('t("pricing.trialCtaMax"')).toBeGreaterThan(
       cards,
     );
-  });
-
-  it("puts no price, plan name or plan cost between the heading and the flow", () => {
-    const heading = pricingSection.indexOf('<section id="pricing"');
-    const preFlow = stripComments(
-      pricingSection.slice(heading, pricingSection.indexOf("<EarningsFlow")),
-    );
-    expect(preFlow).not.toContain("PRICING");
-    expect(preFlow).not.toContain("PlanEarningsBadge");
-    expect(preFlow).not.toContain("vidsForPrice");
-    expect(preFlow).not.toContain("formatPrice");
   });
 
   it("has deleted the rejected views x CPM slider treatment entirely", () => {
