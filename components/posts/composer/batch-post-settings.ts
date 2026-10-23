@@ -9,6 +9,7 @@ import { isYouTubeSettingsValid } from "@/components/posts/YouTubePostSettings";
 import { tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
 import type { PlatformSettingsGap } from "@/lib/planner/composer-steps";
 import { postNeedsApproval, type ApprovalCampaignInput } from "@/lib/approval/gate";
+import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 
 export interface BatchPostSettings {
   readonly rail: PostRail;
@@ -47,7 +48,7 @@ export interface ResolvedBatchPostSettings extends BatchPostSettings {
 
 const EMPTY_SETTINGS: BatchPostSettings = {
   rail: "NORMAL",
-  creatorRequireApproval: true,
+  creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
   selectedAccountIds: [],
   tiktokByAccount: {},
   youtubeByAccount: {},

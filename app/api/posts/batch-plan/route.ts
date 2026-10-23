@@ -1819,13 +1819,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
                 // `phaseRow` first; a POSTED row MUST be born PUBLISHED.
                 ...bornAs,
                 sortOrder: INITIAL_TOP_SORT_ORDER + offsetBase + index,
-                // Approval is opt-out — same default, same reasoning, as
-                // POST /api/posts/draft. A batch-planned row is targetless by
-                // design and opens in the same slide-out, whose toggle reads
-                // the persisted column; without this it renders OFF. It also
-                // hardens the concern __tests__/design/batch-plan-not-auto-
-                // publishable.test.ts exists for: a planned row that somehow
-                // acquires targets is now held rather than published.
+                // Approval default — same constant, same reasoning, as
+                // POST /api/posts/draft (OFF since owner 2026-10-22). A
+                // batch-planned row is targetless by design and opens in the
+                // same slide-out, whose toggle reads the persisted column, so
+                // the value is written explicitly.
                 // ⛔ THE SHARED CONSTANT, NEVER THE LITERAL. This read
                 // `creatorRequireApproval: true` after the catch-up merge
                 // restored V2's route over the hoisted form. Four minting paths

@@ -1,9 +1,11 @@
 /**
- * Guard: "Require approval before publishing" is ON by default for NEW posts,
- * and an EXISTING row is never retro-armed.
+ * Guard: "Require approval before publishing" is OFF by default for NEW posts
+ * (owner 2026-10-22: "make require approval off by defualt instead of on",
+ * superseding the 2026-08-20 opt-out ruling quoted below), and an EXISTING row
+ * is never retro-armed.
  *
  * ═══ THE TRAP THIS GUARDS ═══════════════════════════════════════════════════
- * Owner 2026-08-20: "this should be enabled by default, it should be a thing
+ * Owner 2026-08-20 (superseded 2026-10-22): "this should be enabled by default, it should be a thing
  * the user would need to opt out for".
  *
  * The obvious way to satisfy that sentence is `@default(true)` on
@@ -16,7 +18,8 @@
  * live migration this landed during.
  *
  * So the default is a CREATION-TIME UI default and nothing else. Both composer
- * surfaces open the toggle ON for a brand-new post; neither writes anything to
+ * surfaces open the toggle at `NEW_POST_REQUIRE_APPROVAL` (now OFF) for a
+ * brand-new post; neither writes anything to
  * a row that already exists. A NULL row keeps behaving exactly as it does
  * today, which is: no hold.
  *
@@ -50,25 +53,34 @@ describe("the database must NOT default the column", () => {
   });
 });
 
-describe("a NEW post opens with approval required", () => {
-  // Opt-out, not opt-in — on both composer surfaces, because a default that
-  // holds on one screen and not the other is not a default.
+describe("a NEW post opens with approval NOT required", () => {
+  // Opt-in, not opt-out (owner 2026-10-22) — on both composer surfaces, and
+  // through the one shared constant, because a default that differs between
+  // screens is not a default.
+  it("the shared constant is OFF", () => {
+    expect(read("lib/posts/new-post-defaults.ts")).toMatch(
+      /export const NEW_POST_REQUIRE_APPROVAL = false;/,
+    );
+  });
   const surfaces = [
     "components/posts/PlannerSlideout.tsx",
     "components/posts/composer/NewVideoComposer.tsx",
   ];
 
   for (const path of surfaces) {
-    it(`${path} initialises the toggle ON`, () => {
-      expect(read(path)).toMatch(
-        /const \[requireApproval, setRequireApproval\] = useState\(true\)/,
+    it(`${path} initialises the toggle from the shared OFF default`, () => {
+      const src = read(path);
+      expect(src).toMatch(
+        /const \[requireApproval, setRequireApproval\] = useState\(NEW_POST_REQUIRE_APPROVAL\)/,
       );
+      // No restated literal anywhere — a reset to `true` re-arms the old default.
+      expect(src).not.toMatch(/setRequireApproval\(true\)/);
     });
   }
 });
 
 describe("an EXISTING row is read verbatim, never defaulted", () => {
-  it("PlannerSlideout renders a stored row's own value, not the ON default", () => {
+  it("PlannerSlideout renders a stored row's own value, not the new-post default", () => {
     const src = read("components/posts/PlannerSlideout.tsx");
     // `persistedRequireApproval` is the single source of truth once a row is
     // loaded: a stored NULL reads as "no hold" and the toggle shows OFF. That

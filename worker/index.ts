@@ -5772,10 +5772,11 @@ async function fillPlannedSlot(args: {
   // is correct for the NEW-ROW path — an unattended import has no per-post user
   // intent, and lib/approval/gate.ts says so — and wrong here, because a FILL
   // targets a row the creator built in the planner. `POST /api/posts/draft` and
-  // `POST /api/posts/batch-plan` both stamp `creatorRequireApproval: true` on
-  // exactly those videoless rows, and the slide-out renders its toggle ON from
-  // that column — so the creator was shown "this waits for me" while the fill
-  // published it anyway.
+  // `POST /api/posts/batch-plan` both stamp `creatorRequireApproval` on exactly
+  // those videoless rows — NEW_POST_REQUIRE_APPROVAL (false since owner
+  // 2026-10-22) unless the creator opts in — and the slide-out renders its
+  // toggle from that column. When the creator turned it ON, they were shown
+  // "this waits for me" while the fill published it anyway.
   //
   // The BRAND branch is untouched: it wins on any brand-sponsored campaign and
   // never consults the creator flag, and a campaign with any `brandId` refuses

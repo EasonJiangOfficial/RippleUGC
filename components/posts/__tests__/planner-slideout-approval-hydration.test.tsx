@@ -365,18 +365,19 @@ describe("compose form on an EXISTING draft — the toggle reflects the persiste
     expect(screen.getByTestId("post-now-switch")).not.toBeDisabled();
   });
 
-  it("a genuinely NEW post still defaults ON", async () => {
+  // ⚠️ SPEC CHANGE (owner 2026-10-22, "make require approval off by defualt
+  // instead of on"): a new post now defaults OFF. The reset and no-PATCH
+  // contracts are unchanged; only the direction of the default flipped.
+  it("a genuinely NEW post defaults OFF", async () => {
     stubServer(null);
     render(<PlannerSlideout {...slideoutProps()} />);
 
     const toggle = await screen.findByTestId(COMPOSE_TOGGLE);
-    expect(toggle).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByTestId("schedule-label")).toHaveTextContent(
-      "Publish no earlier than",
-    );
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("schedule-label")).toHaveTextContent("Schedule");
   });
 
-  it("re-opening the same slide-out on a DIFFERENT new slot resets to ON", async () => {
+  it("re-opening the same slide-out on a DIFFERENT new slot resets to OFF", async () => {
     // The planner reuses one slide-out instance across day cells. Without the
     // open-effect reset, the second post inherits the first one's choice.
     stubServer(null);
@@ -387,7 +388,7 @@ describe("compose form on an EXISTING draft — the toggle reflects the persiste
     await waitFor(() =>
       expect(screen.getByTestId(COMPOSE_TOGGLE)).toHaveAttribute(
         "aria-checked",
-        "false",
+        "true",
       ),
     );
 
@@ -397,7 +398,7 @@ describe("compose form on an EXISTING draft — the toggle reflects the persiste
     await waitFor(() =>
       expect(screen.getByTestId(COMPOSE_TOGGLE)).toHaveAttribute(
         "aria-checked",
-        "true",
+        "false",
       ),
     );
   });
@@ -477,7 +478,7 @@ describe("compose form on an EXISTING draft — flipping persists immediately", 
     await waitFor(() =>
       expect(screen.getByTestId(COMPOSE_TOGGLE)).toHaveAttribute(
         "aria-checked",
-        "false",
+        "true",
       ),
     );
     expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(0);
@@ -582,7 +583,7 @@ describe("the compose form transmits creatorRequireApproval on submit", () => {
     expect(call.body).toHaveProperty("creatorRequireApproval", false);
   });
 
-  it("new-post create (POST) carries the default-ON value", async () => {
+  it("new-post create (POST) carries the default-OFF value", async () => {
     stubServer(null);
     // The slide-out renders through a portal, so the file input lives on
     // document.body rather than RTL's container.
@@ -599,7 +600,7 @@ describe("the compose form transmits creatorRequireApproval on submit", () => {
     await waitFor(() => expect(finalizeCall()).toBeDefined());
     const call = finalizeCall()!;
     expect(call.method).toBe("POST");
-    expect(call.body).toHaveProperty("creatorRequireApproval", true);
+    expect(call.body).toHaveProperty("creatorRequireApproval", false);
   });
 });
 

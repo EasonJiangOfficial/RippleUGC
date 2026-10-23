@@ -228,8 +228,9 @@ export async function POST(req: NextRequest) {
       // stored as asked, Editing included: the column is a label, and the
       // editor hold reads job state only (lib/posts/editor-hold.ts).
       creativePhase: creativePhase ?? "NOT_STARTED",
-      // ─── Approval defaults ON for a brand-new row (owner directive) ──
-      // THE reason the planner slide-out's toggle used to render OFF: with
+      // ─── Approval default for a brand-new row (NEW_POST_REQUIRE_APPROVAL,
+      // OFF since owner 2026-10-22) ──
+      // Written here because the planner slide-out's toggle reads it: with
       // PLANNER_OPTIMISTIC_DRAFTS on (it is, by default) this endpoint mints
       // the row FIRST and the slide-out then opens on an EXISTING post, so it
       // reads the persisted column — which was NULL, i.e. "off". Writing the
