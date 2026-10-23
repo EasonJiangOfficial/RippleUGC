@@ -122,7 +122,7 @@ describe("the refusal happens before anything can publish the post", () => {
 
   it("precedes the atomic publish claim (a claimed post is an uneditable post)", () => {
     expect(at(/const\s+editGate\s*=\s*evaluateEditGates\(/)).toBeLessThan(
-      at("const claim = await prisma.scheduledPost.updateMany({"),
+      at("claim = await prisma.$transaction(async tx => {"),
     );
   });
 

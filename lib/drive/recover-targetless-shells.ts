@@ -196,6 +196,7 @@ export interface RecoverTargetlessResult {
  * enum a `where` filter expects) and only surfaced as a `tsc` error.
  */
 const ORPHAN_SELECT = {
+  driveWatchFolderId: true,
   id: true,
   userId: true,
   campaignId: true,
@@ -319,14 +320,19 @@ export async function recoverDriveTargetlessShells(
       continue;
     }
 
-    // campaignId is @unique on DriveWatchFolder — at most one folder per campaign.
-    const folder = await prisma.driveWatchFolder.findFirst({
-      where: {
-        userId: post.userId,
-        campaignId: post.campaignId,
-        isActive: true,
-      },
+    // A legacy shell without provenance is ambiguous on a multi-folder deal.
+    // Preserve it for review rather than reconstructing the wrong target set.
+    const folders = await prisma.driveWatchFolder.findMany({
+      where: { userId: post.userId, campaignId: post.campaignId, isActive: true,
+        ...(post.driveWatchFolderId ? { id: post.driveWatchFolderId } : {}) },
+      take: 2,
     });
+    if (folders.length > 1) {
+      result.skippedIdentityUnknown += 1;
+      result.skippedIdentityUnknownIds.push(post.id);
+      continue;
+    }
+    const folder = folders[0] ?? null;
 
     if (!folder) {
       console.warn(

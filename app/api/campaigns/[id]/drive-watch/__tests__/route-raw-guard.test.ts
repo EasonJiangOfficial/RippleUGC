@@ -38,7 +38,7 @@ const {
       campaign: { findFirst: vi.fn() },
       connectedAccount: { findMany: vi.fn() },
       driveWatchFolder: {
-        findUnique: vi.fn(),
+        findMany: vi.fn(), findUnique: vi.fn(),
         create: vi.fn(),
         update: vi.fn(),
         delete: vi.fn(),
@@ -144,6 +144,10 @@ function expectNoWrite() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  prismaMock.driveWatchFolder.findMany.mockImplementation(async (args) => {
+    const folder = await prismaMock.driveWatchFolder.findUnique(args);
+    return folder ? [folder] : [];
+  });
   requireProUserMock.mockResolvedValue({ userId: USER_ID, error: null });
   requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
   resolveActingUserIdMock.mockResolvedValue({

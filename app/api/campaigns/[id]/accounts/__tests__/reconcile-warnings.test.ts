@@ -63,6 +63,7 @@ function detachDelete() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.prisma.connectedAccount.findFirst.mockReset();
   mocks.requireSession.mockResolvedValue({ userId: "u1", error: null });
   mocks.reconcileBrandInspiration.mockResolvedValue({ added: 0, removed: 1, ok: true });
   mocks.reconcileGroupInspiration.mockResolvedValue({
@@ -94,8 +95,7 @@ describe("POST /api/campaigns/[id]/accounts (move between campaigns)", () => {
         platform: "INSTAGRAM",
         username: "a_ig",
         campaignId: "camp-old",
-      })
-      .mockResolvedValueOnce(null);
+      });
     mocks.prisma.connectedAccount.update.mockResolvedValue({
       id: "acct-1",
       platform: "INSTAGRAM",
@@ -163,8 +163,7 @@ describe("POST /api/campaigns/[id]/accounts (move between campaigns)", () => {
         platform: "INSTAGRAM",
         username: "a_ig",
         campaignId: null, // fresh attach, not a move
-      })
-      .mockResolvedValueOnce(null);
+      });
     mocks.prisma.connectedAccount.update.mockResolvedValue({
       id: "acct-1",
       platform: "INSTAGRAM",

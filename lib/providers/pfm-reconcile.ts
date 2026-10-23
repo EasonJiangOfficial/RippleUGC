@@ -43,8 +43,8 @@ import {
   parseRetryAfterMs,
 } from "@/lib/providers/pfm-backoff";
 import type { ConnectedAccount, Platform, PostStatus, Prisma } from "@prisma/client";
-import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
 import { sameRailWhere } from "@/lib/connected-account/rails";
+import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
 
 interface PfmSocialAccount {
   id: string;
@@ -673,8 +673,8 @@ export async function reconcilePfmAccounts(args: {
   // Accounts whose feed must be synced after the response — collected so the
   // match job runs only AFTER every sync resolves (cross-feature P1-5).
   const accountsToSync: ConnectedAccount[] = [];
-  // Track platforms whose campaign slot a just-connected account has already
-  // claimed this run, so only the first new account per platform takes it.
+    // Facebook retains its explicit single-Page picker/switch policy. Other
+  // platforms keep every connected identity without evicting sibling handles.
   const claimedPlatforms = new Set<Platform>();
 
   // ─── FACEBOOK: SEVERAL PAGES FROM ONE APPROVAL → ASK, NEVER GUESS ─────────
@@ -711,10 +711,6 @@ export async function reconcilePfmAccounts(args: {
     // token (lib/providers/youtube-rollout.ts `pfmMayOverwriteRow`).
     if (!pfmMayOverwriteRow(existing)) continue;
 
-    // One IG + one TikTok per campaign. If the target campaign already has
-    // an active account on this platform, don't write campaignId — the new
-    // account stays orphaned for the user to assign via the dropdown.
-    //
     // REGRESSION FENCE (the wrong-platform connect bug): only ever attach an
     // account to the campaign when it is on the SAME platform the user
     // actually clicked to connect (connectedPlatform). Before the May-2026
@@ -755,6 +751,7 @@ export async function reconcilePfmAccounts(args: {
         ? null
         : requestedCampaignId;
     canAttach = canAttach && attachCampaignId !== null;
+
     // A NEWLY-connected account on the just-connected platform is the one the
     // user explicitly chose in PFM's chooser for THIS campaign — it must win
     // the slot over any older account already bound there.
@@ -783,7 +780,7 @@ export async function reconcilePfmAccounts(args: {
     if (facebookHeld && existing?.disconnectedAt != null) {
       attachCampaignData = { campaignId: null };
     }
-    if (canAttach && attachCampaignId) {
+    if (platform === "FACEBOOK" && canAttach && attachCampaignId) {
       // PER-RAIL SLOT (2026-08-29). Every account this reconciler places is a
       // Post-for-Me OAuth account — API-rail by construction (the upsert below
       // always writes `encrypt("pfm:<id>")`, never empty). So the slot it

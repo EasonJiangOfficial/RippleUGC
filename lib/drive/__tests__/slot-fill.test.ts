@@ -200,6 +200,7 @@ describe("openSlotQueryArgs", () => {
     const args = openSlotQueryArgs({ campaignId: "c", userId: "u", now: NOW });
     expect(args.select).toEqual({
       id: true,
+      driveWatchFolderId: true,
       description: true,
       hashtags: true,
       scheduledAt: true,
@@ -262,6 +263,7 @@ describe("rollbackSlotClaimArgs (compensate a failed fill)", () => {
   it("restores the full pre-claim snapshot and re-opens the row", () => {
     const args = rollbackSlotClaimArgs({ slot: snapshot, videoId: "vid-9" });
     expect(args.data).toEqual({
+      driveWatchFolderId: null,
       videoId: null,
       filledFromDriveAt: null,
       description: "Planned Hook",
@@ -1171,4 +1173,10 @@ describe("claimMatchingOpenSlot · truncated scan never trusts prefix uniqueness
     });
     expect(claimed?.id).toBe("s2");
   });
+});
+
+it.each([null, "original-folder"])("failed fill restores exact prior folder provenance %s", prior => {
+  const slot = { id: "slot", driveWatchFolderId: prior, description: "hook", hashtags: null, scheduledAt: NOW, creatorRequireApproval: null, targets: [] };
+  const rollback = rollbackSlotClaimArgs({ slot, videoId: "failed-video" });
+  expect(rollback.data.driveWatchFolderId).toBe(prior);
 });

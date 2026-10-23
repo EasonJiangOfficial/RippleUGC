@@ -445,8 +445,7 @@ export function JoinStepConnect({
 
   /**
    * Toggle one account. A bound-elsewhere account is NOT selectable — the
-   * commit would refuse to move it — and picking a second account on a platform
-   * replaces the first, because a campaign posts from one account per platform.
+   * commit would refuse to move it. Multiple handles on a platform may be picked.
    */
   const toggleAccount = useCallback(
     (account: AccountRow) => {
@@ -455,11 +454,6 @@ export function JoinStepConnect({
       if (next.has(account.id)) {
         next.delete(account.id);
       } else {
-        for (const other of accountsRef.current) {
-          if (other.platform.toUpperCase() === account.platform.toUpperCase()) {
-            next.delete(other.id);
-          }
-        }
         next.add(account.id);
       }
       commitSelection(next);

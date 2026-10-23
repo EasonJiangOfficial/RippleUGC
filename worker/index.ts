@@ -1,3 +1,6 @@
+import { assertPublishContextCurrent, MAX_PUBLISH_CONTEXT_RESTARTS, PublishContextChangedError } from "@/lib/posting/publish-context";
+import type { Prisma } from "@prisma/client";
+import { claimDriveSlotInTx, driveFolderQueueWhere } from "@/lib/drive/folder-queue";
 import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 import { warmupReminderAccounts, warmupReminderSelect } from "@/lib/posts/warmup-reminder-eligibility";
 import { TRIAL_END_REMINDER_WHERE, trialEndReminderDaysLeft } from "@/lib/plan/trial-end-reminder";
@@ -602,7 +605,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         return;
       },
     },
-    async (job: Job<PublishJobData>) => {
+    async function publishJob(job: Job<PublishJobData>, contextRestarts = 0): Promise<void> {
     const { scheduledPostId } = job.data;
 
     // ── POSTING MAINTENANCE MODE (lib/posting/maintenance.ts) ──────────────
@@ -1013,7 +1016,11 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     // PUBLISHED. That statement is the guarantee; this one is a cheap early
     // bail for the ordinary "someone else finished it" case. Do not widen the
     // per-target set to include PUBLISHING without replacing the guarantee.
-    const claim = await prisma.scheduledPost.updateMany({
+    let claim;
+    try {
+    claim = await prisma.$transaction(async tx => {
+      await assertPublishContextCurrent(tx, post.id, post.campaignId);
+      return tx.scheduledPost.updateMany({
       where: {
         id: scheduledPostId,
         publishJobId: post.publishJobId,
@@ -1029,6 +1036,12 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       },
       data: { status: "PUBLISHING" },
     });
+    });
+    } catch (error) {
+      if (!(error instanceof PublishContextChangedError) || contextRestarts >= MAX_PUBLISH_CONTEXT_RESTARTS) throw error;
+      return publishJob(job, contextRestarts + 1);
+    }
+
     if (claim.count === 0) {
       // ⛳ WHICH PREDICATE REFUSED? The message below is CREATOR-VISIBLE, and it
       // became false the moment `NO_OPEN_PAID_EDIT_REQUEST_WHERE` joined this
@@ -1260,7 +1273,9 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
           })),
       );
     if (useBatch) {
-      const batchResult = await publishBatchForPost({
+      let batchResult;
+      try {
+      batchResult = await publishBatchForPost({
         post: {
           id: post.id,
           userId: post.userId,
@@ -1282,6 +1297,10 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         campaignDefaultHashtags: post.campaign?.defaultHashtags ?? null,
         log,
       });
+      } catch (error) {
+        if (!(error instanceof PublishContextChangedError) || contextRestarts >= MAX_PUBLISH_CONTEXT_RESTARTS) throw error;
+        return publishJob(job, contextRestarts + 1);
+      }
       publishedCount = batchResult.publishedCount;
     }
 
@@ -4943,6 +4962,9 @@ async function processDriveWatchFolder(
     !!folder.scheduleInterval &&
     folder.scheduleInterval > 0;
 
+  const siblingCount = await prisma.driveWatchFolder.count({ where: { campaignId: folder.campaignId, userId: folder.userId } });
+  const queueWhere = driveFolderQueueWhere(folder, siblingCount > 1);
+
   // Count posts already scheduled "today" (in the folder's timezone) for this
   // campaign — the interval-mode daily cap. Using the folder tz (not the
   // worker's local midnight) keeps the cap aligned with the creator's day.
@@ -4950,6 +4972,7 @@ async function processDriveWatchFolder(
   let scheduledTodayCount = await prisma.scheduledPost.count({
     where: {
       campaignId: folder.campaignId,
+      ...queueWhere,
       scheduledAt: { gte: todayStart },
       // Interval-mode daily cap: only posts that still hold a slot today.
       // Cancelled/published rows must not push new imports to tomorrow.
@@ -4959,7 +4982,7 @@ async function processDriveWatchFolder(
 
   // Track the last scheduled time for interval calculation.
   const lastPost = await prisma.scheduledPost.findFirst({
-    where: { campaignId: folder.campaignId },
+    where: { campaignId: folder.campaignId, ...queueWhere },
     orderBy: { scheduledAt: "desc" },
     select: { scheduledAt: true },
   });
@@ -4977,6 +5000,7 @@ async function processDriveWatchFolder(
     const reserving = await prisma.scheduledPost.findMany({
       where: {
         campaignId: folder.campaignId,
+      ...queueWhere,
         status: { in: ["SCHEDULED", "PENDING_APPROVAL", "PUBLISHING"] },
         scheduledAt: { gte: todayStart },
       },
@@ -4999,7 +5023,7 @@ async function processDriveWatchFolder(
     // resolve to a publishable target — even if a foreign id slipped past the
     // route's ownership check. The route now rejects foreign ids up front; this
     // is the defense-in-depth backstop on the worker's own load.
-    where: { id: { in: folder.postToAccountIds }, userId: folder.userId, disconnectedAt: null },
+    where: { id: { in: folder.postToAccountIds }, campaignId: folder.campaignId, userId: folder.userId, disconnectedAt: null },
     select: { platform: true },
   });
   const anyPublishable = folderAccounts.some(
@@ -5146,6 +5170,7 @@ async function processDriveWatchFolder(
         // one, hence the negation.
         where: {
           id: { in: folder.postToAccountIds },
+          campaignId: folder.campaignId,
           userId: folder.userId,
           disconnectedAt: null,
           ...sameRailWhere(!folderRail),
@@ -5199,6 +5224,7 @@ async function processDriveWatchFolder(
         // Caption comes from resolveDriveIngestCaption inside the fill
         // (folder.captionMode + fileName), not a precomputed filename string.
         targetSeeds,
+        queueWhere,
         now,
         lastScheduledAt,
         scheduledTodayCount,
@@ -5374,6 +5400,7 @@ async function processDriveWatchFolder(
                   data: {
                     userId: folder.userId,
                     campaignId: folder.campaignId,
+                    driveWatchFolderId: folder.id,
                     videoId: video.id,
                     description: autoCaption,
                     hashtags: folder.campaign.defaultHashtags,
@@ -5668,6 +5695,7 @@ const driveSlotFillStore: SlotFillStore = {
       orderBy: args.orderBy,
       select: {
         id: true,
+        driveWatchFolderId: true,
         description: true,
         hashtags: true,
         scheduledAt: true,
@@ -5716,6 +5744,7 @@ async function fillPlannedSlot(args: {
    * claimed candidate, so the two answers cannot drift.
    */
   targetSeeds: DriveTargetSeed[];
+  queueWhere: Prisma.ScheduledPostWhereInput;
   now: Date;
   lastScheduledAt: Date;
   scheduledTodayCount: number;
@@ -5736,12 +5765,13 @@ async function fillPlannedSlot(args: {
     claimed = await claimMatchingOpenSlot(
       {
         ...driveSlotFillStore,
+        findOpenSlots: query => prisma.scheduledPost.findMany({ ...query, where: { AND: [query.where, args.queueWhere] } }),
         // Attach the planned row and claim the per-user Drive marker in one
         // transaction. A marker race rolls the row attachment back; a later
         // fill failure keeps the durable marker until rollback releases both.
         claimSlot: (claimArgs) =>
           prisma.$transaction(async (tx) => {
-            const row = await tx.scheduledPost.updateMany(claimArgs);
+            const row = await claimDriveSlotInTx(tx, folder, claimArgs);
             if (row.count !== 1) return row;
             const marker = await tx.video.updateMany({
               where: {
@@ -5821,7 +5851,7 @@ async function fillPlannedSlot(args: {
       const released = await prisma.$transaction(async (tx) => {
         const row = await tx.scheduledPost.updateMany({
           where: { id: claimed.id, videoId: args.videoId },
-          data: { videoId: null, filledFromDriveAt: null },
+          data: { videoId: null, filledFromDriveAt: null, driveWatchFolderId: claimed.driveWatchFolderId ?? null },
         });
         if (row.count !== 1) return false;
         const marker = await tx.video.updateMany({
@@ -5899,16 +5929,18 @@ async function fillPlannedSlot(args: {
       const lockedTargetSeeds = buildDriveTargetSeeds({ ...folder, premiumRail: driveFolderRail(folder) }, lockedAccounts, rowStatus, args.fileName.replace(/\.[^/.]+$/, "").slice(0, 100), label);
       await tx.$queryRaw`SELECT id FROM "ScheduledPost" WHERE id=${claimed.id} FOR UPDATE`;
       const currentTargets = await tx.postTarget.findMany({ where: { scheduledPostId: claimed.id }, include: { connectedAccount: true } });
+      const multipleFolders = await tx.driveWatchFolder.count({ where: { campaignId: folder.campaignId, userId: folder.userId } }) > 1;
       if (currentTargets.length !== claimed.targets.length || currentTargets.some(target =>
         !claimed.targets.some(prior => prior.id === target.id && prior.swelloUseAccountDefaults === target.swelloUseAccountDefaults && prior.igFacebookCrosspost === target.igFacebookCrosspost && (prior.tiktokSoundUrl ?? null) === (target.tiktokSoundUrl ?? null)) || target.connectedAccount.userId !== folder.userId ||
-        (hasExplicitSwelloIntent(target) && target.connectedAccount.campaignId !== folder.campaignId) ||
+        target.connectedAccount.campaignId !== folder.campaignId ||
+        (multipleFolders && !folder.postToAccountIds.includes(target.connectedAccountId)) ||
         (hasExplicitSwelloIntent(target) && !driveFolderRail(folder)) ||
         (folder.swelloUseAccountDefaults === true && target.connectedAccount.platform === "TIKTOK" && (target.swelloUseAccountDefaults !== true || (target.tiktokSoundUrl ?? null) !== (folder.tiktokSoundUrl ?? null))) ||
         (typeof folder.igFacebookCrosspost === "boolean" && target.connectedAccount.platform === "INSTAGRAM" && target.igFacebookCrosspost !== folder.igFacebookCrosspost))) {
         throw new DriveSwelloSettingsRefusal("Planned targets changed or carry different Swello consent. Review the planned post before filling it from Drive.");
       }
       const rowWrite = await tx.scheduledPost.updateMany({
-        where: { id: claimed.id, videoId: args.videoId, status: "SCHEDULED", publishTransport: null },
+        where: { driveWatchFolderId: folder.id, id: claimed.id, videoId: args.videoId, status: "SCHEDULED", publishTransport: null },
         data: {
           // Same helper as new-row ingest. Custom mode overwrites the
           // planned caption; filename mode keeps a non-blank planned caption.

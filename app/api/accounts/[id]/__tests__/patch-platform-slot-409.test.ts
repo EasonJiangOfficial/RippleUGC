@@ -72,7 +72,7 @@ beforeEach(() => {
       userId: USER,
       platform: "INSTAGRAM",
       username: "new",
-      provider: "POST_FOR_ME",
+      provider: "PARTNER",
     })
     // the occupant of the slot
     .mockResolvedValueOnce({ username: "old" });
@@ -127,7 +127,7 @@ describe("the slot is free", () => {
         userId: USER,
         platform: "INSTAGRAM",
         username: "new",
-        provider: "POST_FOR_ME",
+        provider: "PARTNER",
       })
       .mockResolvedValueOnce(null);
     const { res } = await patch();
@@ -155,4 +155,13 @@ describe("tenancy", () => {
     const where = mocks.prisma.connectedAccount.findFirst.mock.calls[0][0].where;
     expect(where.userId).toBe(USER);
   });
+});
+
+// A creator may keep two handles for the same platform on one deal.
+it("attaches a creator OAuth account even when the same platform is occupied", async () => {
+  mocks.prisma.connectedAccount.findFirst.mockReset();
+  mocks.prisma.connectedAccount.findFirst.mockResolvedValueOnce({ id: ACCOUNT, userId: USER, platform: "INSTAGRAM", provider: "POST_FOR_ME", username: "second", accessToken: "encrypted" }).mockResolvedValueOnce({ username: "first" });
+  const { res } = await patch();
+  expect(res.status).toBe(200);
+  expect(mocks.prisma.connectedAccount.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: ACCOUNT }, data: { campaignId: CAMPAIGN } }));
 });

@@ -560,6 +560,34 @@ export function DriveAutoPostSettings({
 
   // ─── Google Drive Auto-Post state ──────────────────────────────────────────
   const [driveCampaignId, setDriveCampaignId] = useState("");
+  const [watchFolderId, setWatchFolderId] = useState<string | null>(null);
+  const [watchFolders, setWatchFolders] = useState<Array<{ id: string; folderName: string; isActive: boolean }>>([]);
+  const addingFolderRef = useRef(false);
+  const watchListRequestRef = useRef(0);
+  const activeWatchFolderRef = useRef(watchFolderId);
+  activeWatchFolderRef.current = watchFolderId;
+  const activeDriveCampaignRef = useRef(driveCampaignId);
+  activeDriveCampaignRef.current = driveCampaignId;
+  const driveWatchUrl = `/api/campaigns/${driveCampaignId}/drive-watch${watchFolderId ? `?watchFolderId=${encodeURIComponent(watchFolderId)}` : ""}`;
+  const refreshWatchFolders = async () => {
+    const requestedCampaignId = driveCampaignId;
+    const requestId = ++watchListRequestRef.current;
+    const preferNewFolder = addingFolderRef.current;
+    try {
+    const response = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch?list=1`);
+    if (!response.ok) return;
+    const folders: Array<{ id: string; folderName: string; isActive: boolean }> = await response.json();
+    if (!Array.isArray(folders) || activeDriveCampaignRef.current !== requestedCampaignId || requestId !== watchListRequestRef.current) return;
+    setWatchFolders(folders);
+    setWatchFolderId(current => preferNewFolder ? (folders.at(-1)?.id ?? null) : folders.some(folder => folder.id === current) ? current : folders[0]?.id ?? null);
+    addingFolderRef.current = false;
+    } catch { /* Keep the current folder selection when a list refresh fails. */ }
+  };
+  useEffect(() => {
+    setWatchFolderId(null);
+    setWatchFolders([]);
+    if (driveCampaignId) void refreshWatchFolders();
+  }, [driveCampaignId]);
   const [driveWatch, setDriveWatch] = useState<DriveWatchConfig | null>(null);
   const [driveWatchLoading, setDriveWatchLoading] = useState(false);
   const [driveFolders, setDriveFolders] = useState<DriveFolder[]>([]);
@@ -799,7 +827,7 @@ export function DriveAutoPostSettings({
       return;
     }
     setDriveWatchLoading(true);
-    fetch(`/api/campaigns/${driveCampaignId}/drive-watch`)
+    fetch(driveWatchUrl)
       .then((r) => (r.ok ? r.json() : null))
       .then((data: DriveWatchConfig | null) => {
         if (cancelled) return;
@@ -850,7 +878,7 @@ export function DriveAutoPostSettings({
           if (!data.timezone) {
             const browserZone =
               Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-            fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
+            fetch(driveWatchUrl, {
               method: "PATCH",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ timezone: browserZone }),
@@ -904,7 +932,7 @@ export function DriveAutoPostSettings({
       .finally(() => { if (!cancelled) setDriveWatchLoading(false); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [driveCampaignId]);
+  }, [driveCampaignId, watchFolderId]);
 
   // ─── Keep custom-time slots in sync with the campaign's videos/day target ──
   // The number of custom post times always equals the campaign's daily video
@@ -949,13 +977,14 @@ export function DriveAutoPostSettings({
     const handleOAuthComplete = (platform: string, success: boolean) => {
       oauthPendingRef.current = false;
       if (platform === "google-drive") {
+        if (success) void refreshWatchFolders();
         if (!success) {
           toast.error("Google Drive connection failed. Please try again.");
           return;
         }
         if (driveCampaignId) {
           setDriveWatchLoading(true);
-          fetch(`/api/campaigns/${driveCampaignId}/drive-watch`)
+          fetch(driveWatchUrl)
             .then((r) => (r.ok ? r.json() : null))
             .then((data: DriveWatchConfig | null) => {
               if (cancelled) return;
@@ -1024,7 +1053,7 @@ export function DriveAutoPostSettings({
         fetchCampaigns();
         onAccountsChanged?.();
         if (driveCampaignId) {
-          fetch(`/api/campaigns/${driveCampaignId}/drive-watch`)
+          fetch(driveWatchUrl)
             .then((r) => (r.ok ? r.json() : null))
             .then((data: DriveWatchConfig | null) => {
               if (cancelled) return;
@@ -1063,31 +1092,34 @@ export function DriveAutoPostSettings({
       window.removeEventListener("focus", focusHandler);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [driveCampaignId, fetchCampaigns]);
+  }, [driveCampaignId, watchFolderId, fetchCampaigns]);
 
 
   // ─── Fetch Drive folders ───────────────────────────────────────────────────
   const fetchDriveFolders = useCallback(() => {
     if (!driveCampaignId) return;
+    const requestedCampaignId = driveCampaignId;
+    const requestedWatchFolderId = watchFolderId;
     setDriveFoldersLoading(true);
-    fetch(`/api/drive/folders?campaignId=${driveCampaignId}`)
+    fetch(`/api/drive/folders?campaignId=${driveCampaignId}${watchFolderId ? `&watchFolderId=${encodeURIComponent(watchFolderId)}` : ""}`)
       .then((r) => {
         if (!r.ok) throw new Error("Failed to fetch folders");
         return r.json();
       })
       .then((data: { folders: DriveFolder[] }) => {
-        setDriveFolders(data.folders);
+        if (activeDriveCampaignRef.current === requestedCampaignId && activeWatchFolderRef.current === requestedWatchFolderId) setDriveFolders(data.folders);
       })
       .catch((err) => {
         toast.error(err instanceof Error ? err.message : "Failed to load folders");
       })
       .finally(() => setDriveFoldersLoading(false));
-  }, [driveCampaignId, toast]);
+  }, [driveCampaignId, watchFolderId, toast]);
 
 
   // ─── Handlers ──────────────────────────────────────────────────────────────
 
-  const handleConnectDrive = () => {
+  const handleConnectDrive = (newFolder = false) => {
+    addingFolderRef.current = newFolder;
     if (!driveCampaignId) {
       toast.error("Please select a UGC deal first.");
       return;
@@ -1098,14 +1130,14 @@ export function DriveAutoPostSettings({
     // takes the redirect path too. The callback returns via the transport-aware
     // 302 / postMessage bridge either way.
     launchOAuthWithPopupFallback(
-      `/api/oauth/google-drive?campaignId=${driveCampaignId}`,
+      `/api/oauth/google-drive?campaignId=${driveCampaignId}${newFolder ? "&watchFolderId=new" : watchFolderId ? `&watchFolderId=${encodeURIComponent(watchFolderId)}` : ""}`,
     );
   };
 
   const handleDisconnect = async () => {
     if (!driveCampaignId) return;
     try {
-      const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
+      const res = await fetch(driveWatchUrl, {
         method: "DELETE",
       });
       if (!res.ok) {
@@ -1129,6 +1161,7 @@ export function DriveAutoPostSettings({
       setSelectedFolderName("");
       setReadyFolderInput("");
       setDriveFolders([]);
+      await refreshWatchFolders();
       toast.success("Google Drive disconnected.");
     } catch (err) {
       reportDriveFailure(
@@ -1356,7 +1389,7 @@ export function DriveAutoPostSettings({
           ? customCaption.trim()
           : customCaption.trim() || null;
 
-      const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
+      const res = await fetch(driveWatchUrl, {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -1413,7 +1446,7 @@ export function DriveAutoPostSettings({
 
     setDriveToggling(true);
     try {
-      const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
+      const res = await fetch(driveWatchUrl, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isActive: resuming }),
@@ -1466,7 +1499,7 @@ export function DriveAutoPostSettings({
     }
     setClearingReady(true);
     try {
-      const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
+      const res = await fetch(driveWatchUrl, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ readyFolderId: null }),
@@ -1547,6 +1580,15 @@ export function DriveAutoPostSettings({
 
   return (
     <div className="space-y-4">
+      {watchFolders.length > 1 && <div className="space-y-2">
+        <label htmlFor="drive-watch-folder" className="text-sm font-medium">Drive folder</label>
+        <Select value={watchFolderId ?? ""} onValueChange={setWatchFolderId} disabled={driveSaving || driveToggling || clearingReady}>
+          <SelectTrigger id="drive-watch-folder" className="w-full"><SelectValue placeholder="Choose a folder" /></SelectTrigger>
+          <SelectContent>{watchFolders.map(folder => <SelectItem key={folder.id} value={folder.id}>{folder.folderName || "Choose a folder"}{folder.isActive ? "" : " · Paused"}</SelectItem>)}</SelectContent>
+        </Select>
+        <p className="text-xs text-themed-muted">Settings and posting accounts apply to this folder only.</p>
+      </div>}
+      {isPro && watchFolders.length > 0 && <Button variant="secondary" size="sm" onClick={() => handleConnectDrive(true)}>Add another Drive folder</Button>}
 
       {/* ─── Google Drive Auto-Post — the modal IS the surface (owner
           directive): no inner Card chrome, the Modal header owns the
@@ -1889,7 +1931,7 @@ export function DriveAutoPostSettings({
                         type="button"
                         variant="primary"
                         size="sm"
-                        onClick={handleConnectDrive}
+                        onClick={() => handleConnectDrive()}
                         data-testid="drive-connect-button"
                       >
                         <HardDrive className="w-4 h-4 mr-2" />
