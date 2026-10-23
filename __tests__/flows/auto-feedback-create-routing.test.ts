@@ -285,11 +285,10 @@ describe("create routing — EDGE-1/2 own + community never held", () => {
     // (`requireApproval` / `approvalMode` left behind by a brand un-link) never
     // holding a `brandId: null` campaign's post — a CAMPAIGN-state axis.
     //
-    // Since the owner's "approval is opt-out" change, an absent
-    // `creatorRequireApproval` defaults to `true`
-    // (lib/posts/new-post-defaults.ts), which holds the post through the
-    // CREATOR branch. That would make this test pass or fail for a reason that
-    // has nothing to do with stale campaign flags. Opting the creator out
+    // An absent `creatorRequireApproval` takes NEW_POST_REQUIRE_APPROVAL
+    // (lib/posts/new-post-defaults.ts; OFF since owner 2026-10-22, ON before).
+    // Leaning on that default would make this test pass or fail for a reason
+    // that has nothing to do with stale campaign flags. Opting the creator out
     // explicitly isolates the axis under test: with the creator branch
     // disarmed, ONLY the stale flags could hold this post — and they must not.
     //
@@ -302,7 +301,10 @@ describe("create routing — EDGE-1/2 own + community never held", () => {
     expect(notifySpy).not.toHaveBeenCalled();
   });
 
-  it("EDGE-1b: the same own campaign HOLDS when the creator does not opt out", async () => {
+  // ⚠️ SPEC CHANGE (owner 2026-10-22, "make require approval off by defualt
+  // instead of on"): the hold is now opt-IN, so EDGE-1b sends `true` explicitly
+  // and EDGE-1c pins that saying nothing no longer holds.
+  it("EDGE-1b: the same own campaign HOLDS when the creator opts in", async () => {
     // The other half of the axis, so the pair pins both directions: stale
     // campaign flags are inert, the creator's own default is not.
     store.campaigns.set("camp-own-2", {
@@ -315,10 +317,27 @@ describe("create routing — EDGE-1/2 own + community never held", () => {
       approvalMode: "NONE",
     });
 
-    const res = await route.POST(req("camp-own-2"));
+    const res = await route.POST(req("camp-own-2", { creatorRequireApproval: true }));
     expect(res.status).toBe(201);
     expect(store.posts[0].status).toBe("PENDING_APPROVAL");
     expect(store.posts[0].creatorRequireApproval).toBe(true);
+  });
+
+  it("EDGE-1c: the same own campaign is NOT held when the creator says nothing", async () => {
+    store.campaigns.set("camp-own-3", {
+      id: "camp-own-3",
+      userId: "creator-1",
+      name: "Own",
+      brandId: null,
+      brand: null,
+      requireApproval: false,
+      approvalMode: "NONE",
+    });
+
+    const res = await route.POST(req("camp-own-3"));
+    expect(res.status).toBe(201);
+    expect(store.posts[0].status).toBe("SCHEDULED");
+    expect(store.posts[0].creatorRequireApproval).toBe(false);
   });
 
   it("EDGE-2: community org ⇒ SCHEDULED, never held", async () => {

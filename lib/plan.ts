@@ -68,7 +68,6 @@ import {
   TRIAL_FREE_POSTS,
 } from "@/lib/trial-gate";
 import { countTrialPostsPublished } from "@/lib/trial-posts";
-import { TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
 import { countTrialPostsPublished as countTrialPostsPublishedFromRow } from "@/lib/trial-gate";
 import type { PrismaTx } from "@/lib/credits/tx";
 // `isCreditMeteredPlan` is still used by `impersonationViewPlanStatus`, which
@@ -86,6 +85,21 @@ import {
 } from "@/lib/credits/effective-plan";
 import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
+// The pure posting walls live in a worker-safe module (this file pulls
+// next/server + next-auth); re-exported so every caller keeps one import.
+import {
+  POSTING_WALL_SELECT,
+  planDecisionRequiredReason,
+  postingWallReason,
+  trialEndedReason,
+} from "@/lib/plan/posting-wall";
+export {
+  POSTING_WALL_SELECT,
+  planDecisionRequiredReason,
+  postingWallReason,
+  trialEndedReason,
+} from "@/lib/plan/posting-wall";
+export type { PostingWallUser } from "@/lib/plan/posting-wall";
 
 /**
  * The plan union, now ALIASED to the single canonical definition in
@@ -310,12 +324,7 @@ async function countPostsCreatedToday(userId: string): Promise<number> {
  * `lib/scheduling/destination.ts` under two drift sentinels, and it is loaded
  * by ~30 reads that have no use for these fields.
  */
-const WIND_DOWN_PLAN_SELECT = {
-  ...EFFECTIVE_PLAN_SELECT,
-  adminRole: true,
-  planExpiresAt: true,
-  isCoachingAccount: true,
-} as const;
+const WIND_DOWN_PLAN_SELECT = POSTING_WALL_SELECT;
 
 /**
  * ⛳ IS THIS ROW A CREATOR CATALYST MEMBER STILL INSIDE THE WIND-DOWN WINDOW?
@@ -386,12 +395,10 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   // no longer end anything, posting on the API rail costs Ripple nothing, and
   // a query whose answer cannot change the verdict is pure latency.
   // ══════════════════════════════════════════════════════════════════════════
-  if (user.adminRole !== "ADMIN" && needsTrialDecision(user)) {
-    return {
-      allowed: false,
-      reason: trialEndedReason(),
-    };
-  }
+  // All three walls live in `postingWallReason` (pure, also read in batch by
+  // the daily target reminders); the two blocks below document the other two.
+  const wall = postingWallReason(user);
+  if (wall) return { allowed: false, reason: wall };
 
   // ══════════════════════════════════════════════════════════════════════════
   // THE OTHER TWO WALLS — ONE PREDICATE SET DECIDES ENTITLEMENT, NOT TWO.
@@ -421,29 +428,6 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   // question and OR-ing them is what keeps all three contracts intact — the
   // same reasoning written out at the `needsDecision` composition below.
   // ══════════════════════════════════════════════════════════════════════════
-  if (
-    user.adminRole !== "ADMIN" &&
-    !isTrialFunded(user) &&
-    needsFreePlanUpgrade({
-      plan: user.plan,
-      isCoachingAccount: user.isCoachingAccount,
-    })
-  ) {
-    return { allowed: false, reason: planDecisionRequiredReason() };
-  }
-  if (
-    user.adminRole !== "ADMIN" &&
-    needsExpiredPlanDecision({
-      creatorTrialAcceptedAt: user.creatorTrialAcceptedAt,
-      creatorTrialCompletedAt: user.creatorTrialCompletedAt,
-      planExpiresAt: user.planExpiresAt,
-      plan: user.plan,
-      isCoachingAccount: user.isCoachingAccount,
-    })
-  ) {
-    return { allowed: false, reason: planDecisionRequiredReason() };
-  }
-
   const limit = postsCapFor(plan, user.adminRole);
   if (limit === Infinity) return { allowed: true };
 
@@ -458,45 +442,6 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   return { allowed: true };
 }
 
-/**
- * The sentence `canCreatePost` returns once the trial's days are up.
- *
- * ⚠️ RENAMED FROM `trialPostBudgetSpentReason` AND REWRITTEN, 2026-08-31. It
- * read *"You have posted all 5 videos in your free trial"*, which was the
- * ending the owner deleted: *"theres no 5 posts and the trial is over, the
- * person can use normal api posting"*. A refusal that names the wrong reason
- * sends the creator looking for a post budget that does not exist.
- *
- * ⛔ The day count is interpolated from `TRIAL_DURATION_MS`, never typed.
- *
- * ═══ WHAT WAS DELETED WITH IT ═════════════════════════════════════════════
- * `remainingTrialPosts` / `TrialPostAllowance` / `trialPostBudgetExtraReason`
- * / `countTrialPostBudgetUsed` / `trialPostBudgetLockKey`. They existed for
- * ONE job: `POST /api/posts/batch-plan` needed the QUANTITY of trial slots
- * left, because a yes/no gate at 4/5 used would admit a 50-item batch and
- * overshoot the five. With no five to overshoot, a batch of fifty from a
- * trialing creator is fifty free API posts, which is what the owner said they
- * may have. The advisory lock went with them — it serialised a read whose
- * answer no longer decides anything.
- */
-export function trialEndedReason(): string {
-  return `Your ${TRIAL_TOTAL_DAYS} day free trial has ended. Choose a plan to keep posting.`;
-}
-
-/**
- * The sentence `canCreatePost` returns for the OTHER two decision walls — a
- * creator on the retired FREE plan, and one whose recorded paid access has run
- * out.
- *
- * ⚠️ IT MUST NOT SAY "TRIAL". Both cohorts here may never have had one (a
- * legacy FREE row, a cancelled subscriber), and a refusal that names the wrong
- * reason sends the creator looking for something that does not apply to them.
- * It names the same destination the client wall does, /pricing/decide, in
- * words: choose a plan.
- */
-export function planDecisionRequiredReason(): string {
-  return "Your plan has ended. Choose a plan to keep posting.";
-}
 
 
 /** How much of today's posting allowance is left. */

@@ -111,6 +111,7 @@ interface UserProfile {
   emailOnPostReminder: boolean;
   emailOnCreatorAlerts: boolean;
   emailOnPerformance: boolean;
+  emailOnDailyTarget: boolean;
   /** Creator self-hide preferences for the two /dashboard blocks (reversible). */
   hideDashboardRoadmap: boolean;
   hideDashboardTodos: boolean;
@@ -557,6 +558,7 @@ export function CreatorSettingsSections() {
           emailOnPostFailure: profile?.emailOnPostFailure ?? true,
           emailOnPostReminder: profile?.emailOnPostReminder ?? true,
           emailOnPerformance: profile?.emailOnPerformance ?? true,
+          emailOnDailyTarget: profile?.emailOnDailyTarget ?? true,
         }}
         savingPref={savingPref}
         onToggle={handleToggleEmailPref}

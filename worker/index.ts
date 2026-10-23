@@ -296,6 +296,7 @@ import { runCreatorTodoReminders } from "./creator-todo-reminders";
 import { runWeeklyGoalReminders } from "./weekly-goal-reminders";
 import { runCreatorReminderEmails } from "./creator-reminder-emails";
 import { runDailyDiscordDigest } from "./daily-discord-digest";
+import { runDailyTargetReminders } from "./daily-target-reminders";
 import { runDiscordMemberProvisioningSweep } from "./discord-member-provision";
 import { runBackfillMirrorThumbnails } from "@/scripts/backfill-mirror-thumbnails";
 
@@ -2826,6 +2827,21 @@ if (roles.has("housekeeping")) cron.schedule("0 8 * * *", () => {
     );
   });
 }, { name: "daily-discord-digest" });
+
+// ─── Daily video target reminders — hourly, each creator's LOCAL 08/14/19 ────
+// Owner 2026-10-22: one morning email for all UGC deals, then a 2 PM and a
+// 7 PM check that notifies on Ripple and by email when a deal is still short.
+// Hourly because the slots are local time (User.timezone); idempotent per
+// (creator, local day, slot) via the outbox messageKey + inbox dedupeKey, and
+// re-checked at send time. Its own lock so it never holds up another sweep.
+if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
+  void safeWithCronLock("daily-target-reminders", 30 * 60 * 1000, async () => {
+    const summary = await runDailyTargetReminders();
+    console.log(
+      `[cron] daily target reminders: ${summary.due} due, ${summary.emails} email(s), ${summary.inApp} inbox row(s), ${summary.cleared} cleared, ${summary.deferred} deferred`,
+    );
+  });
+}, { name: "daily-target-reminders" });
 
 // ─── Discord member provisioning — every 10 minutes ─────────────────────────
 // Creates the private support + editing channel pair for anyone in the Ripple
@@ -5772,10 +5788,11 @@ async function fillPlannedSlot(args: {
   // is correct for the NEW-ROW path — an unattended import has no per-post user
   // intent, and lib/approval/gate.ts says so — and wrong here, because a FILL
   // targets a row the creator built in the planner. `POST /api/posts/draft` and
-  // `POST /api/posts/batch-plan` both stamp `creatorRequireApproval: true` on
-  // exactly those videoless rows, and the slide-out renders its toggle ON from
-  // that column — so the creator was shown "this waits for me" while the fill
-  // published it anyway.
+  // `POST /api/posts/batch-plan` both stamp `creatorRequireApproval` on exactly
+  // those videoless rows — NEW_POST_REQUIRE_APPROVAL (false since owner
+  // 2026-10-22) unless the creator opts in — and the slide-out renders its
+  // toggle from that column. When the creator turned it ON, they were shown
+  // "this waits for me" while the fill published it anyway.
   //
   // The BRAND branch is untouched: it wins on any brand-sponsored campaign and
   // never consults the creator flag, and a campaign with any `brandId` refuses

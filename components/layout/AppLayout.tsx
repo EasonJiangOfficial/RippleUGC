@@ -36,6 +36,7 @@ import { PlatformDegradedBanner } from "@/components/PlatformDegradedBanner";
 import { V2LaunchBanner } from "@/components/V2LaunchBanner";
 import { DiscordLinkDeadlineBanner } from "@/components/DiscordLinkDeadlineBanner";
 import { DiscordRejoinBanner } from "@/components/DiscordRejoinBanner";
+import { TimezoneSync } from "@/components/layout/TimezoneSync";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
@@ -515,6 +516,7 @@ export const AppLayout = ({
    */
   const showAnnouncements =
     !impersonating && !adminActingAs && !isCommunityMemberView;
+  const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
 
   // If on public/auth/onboarding page or unauthenticated, don't show sidebar
   if (isShellLessPage) {
@@ -769,6 +771,14 @@ export const AppLayout = ({
         </div>
 
         <HelpWidget />
+        {/* The creator's own clock for the daily target reminders. Only once
+            both act-as statuses have RESOLVED to "no" (they fail open while
+            loading), and never on the community view (which must not call
+            /api/user/profile). Preview-role / student view: TimezoneSync
+            stops itself on the read-only 403. */}
+        {canResolvePendingInvite && !isCommunityMemberView && sessionUserId && (
+          <TimezoneSync userId={sessionUserId} />
+        )}
         </ImpersonationBanner>
       </div>
     </ToastProvider>

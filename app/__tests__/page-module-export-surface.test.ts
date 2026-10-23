@@ -92,7 +92,9 @@ const ALLOWED = new Set([
  * deleting the line here.
  */
 const KNOWN = new Set([
-  "app/campaigns/[id]/page.tsx:CustomTooltip",
+  // FIXED 2026-10-22: app/campaigns/[id]/page.tsx:CustomTooltip is gone. The
+  // Post Activity chart it served merged into the deal performance card, whose
+  // tooltip lives in components/campaigns/CampaignStatsCard.tsx (ChartTooltip).
   "app/community/course/page.tsx:announcementsFor",
   "app/community/course/page.tsx:byDisplayOrder",
   "app/community/course/page.tsx:computeReorder",

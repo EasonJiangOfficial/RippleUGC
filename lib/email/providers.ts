@@ -19,6 +19,7 @@ import { Resend } from "resend";
 import {
   SESClient,
   SendEmailCommand,
+  SendRawEmailCommand,
   type SendEmailCommandOutput,
 } from "@aws-sdk/client-ses";
 
@@ -28,6 +29,12 @@ export interface EmailProviderSendArgs {
   html: string;
   /** Idempotency key — passed through to providers that support it. */
   messageKey: string;
+  /**
+   * Extra message headers (today only List-Unsubscribe / List-Unsubscribe-Post
+   * on the daily target emails). Absent for every other email, whose send is
+   * byte-for-byte what it was.
+   */
+  headers?: Record<string, string>;
 }
 
 export interface EmailProviderSendResult {
@@ -119,6 +126,28 @@ const FROM_ADDRESS = resolveFromAddress();
 
 const SES_FROM_ADDRESS =
   process.env.AWS_SES_FROM_EMAIL ?? FROM_ADDRESS;
+
+/** A header value on one line: CR/LF would inject headers. */
+const headerValue = (v: string) => v.replace(/[\r\n]+/g, " ").trim();
+
+/** A single-part HTML MIME message for SES SendRawEmail (used only when `headers` is set). */
+export function rawMime(from: string, args: EmailProviderSendArgs): string {
+  const subject = `=?UTF-8?B?${Buffer.from(safeSubject(args.subject), "utf8").toString("base64")}?=`;
+  const body = Buffer.from(args.html, "utf8").toString("base64").replace(/.{1,76}/g, "$&\r\n");
+  const lines = [
+    `From: ${headerValue(from)}`,
+    `To: ${headerValue(args.to)}`,
+    `Subject: ${subject}`,
+    `Date: ${new Date().toUTCString().replace(/GMT$/, "+0000")}`, // SES sets Message-ID itself
+    "MIME-Version: 1.0",
+    ...Object.entries(args.headers ?? {}).map(([k, v]) => `${headerValue(k).replace(/[^A-Za-z0-9-]/g, "")}: ${headerValue(v)}`),
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    body,
+  ];
+  return lines.join("\r\n");
+}
 
 /**
  * Classify a thrown error into ambiguous vs definite-failure. The
@@ -255,6 +284,7 @@ export class ResendProvider implements EmailProvider {
         to: args.to,
         subject: safeSubject(args.subject),
         html: args.html,
+        ...(args.headers ? { headers: args.headers } : {}),
       }, { idempotencyKey: args.messageKey });
 
       // The Resend SDK v6 returns a discriminated union — `error` set means
@@ -340,18 +370,24 @@ export class SESProvider implements EmailProvider {
     }
 
     try {
-      const cmd = new SendEmailCommand({
-        Source: SES_FROM_ADDRESS,
-        Destination: { ToAddresses: [args.to] },
-        Message: {
-          Subject: { Data: safeSubject(args.subject), Charset: "UTF-8" },
-          Body: {
-            Html: { Data: args.html, Charset: "UTF-8" },
-          },
-        },
-      });
-
-      const res: SendEmailCommandOutput = await ses.send(cmd);
+      // SES's simple SendEmail takes no custom headers; a message that
+      // carries some goes out as raw MIME instead.
+      const res: Pick<SendEmailCommandOutput, "MessageId"> = args.headers
+        ? await ses.send(new SendRawEmailCommand({
+            Source: SES_FROM_ADDRESS,
+            Destinations: [args.to],
+            RawMessage: { Data: Buffer.from(rawMime(SES_FROM_ADDRESS, args), "utf8") },
+          }))
+        : await ses.send(new SendEmailCommand({
+            Source: SES_FROM_ADDRESS,
+            Destination: { ToAddresses: [args.to] },
+            Message: {
+              Subject: { Data: safeSubject(args.subject), Charset: "UTF-8" },
+              Body: {
+                Html: { Data: args.html, Charset: "UTF-8" },
+              },
+            },
+          }));
 
       if (!res.MessageId) {
         return {

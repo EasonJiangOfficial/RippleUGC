@@ -270,6 +270,14 @@ model User {
   /// Defaults ON, same convention as the emailOnPost* prefs above; toggled in
   /// Settings and honored by both worker senders.
   emailOnPerformance     Boolean @default(true)
+  /// Daily video target reminders (worker/daily-target-reminders.ts): the
+  /// 08:00 local plan email and the 14:00 / 19:00 "still short" email + inbox
+  /// row. One switch for all three. Defaults ON.
+  emailOnDailyTarget     Boolean @default(true)
+  /// The creator's IANA time zone, captured from the browser. Null = not seen
+  /// yet; the reminders then fall back to a Drive folder's zone, then
+  /// America/New_York (lib/targets/daily-target.ts resolveTimeZone).
+  timezone               String?
 
   /// ULTRA auto-load trending formats: consumed by the ULTRA daily
   /// script-drop / auto-load-formats worker, which drops trending formats
