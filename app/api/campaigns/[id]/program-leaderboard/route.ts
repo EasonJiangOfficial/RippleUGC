@@ -23,6 +23,7 @@ import { resolveCreatorDisplayName } from "@/lib/campaigns/creator-display-name"
 import { getPlatformVideoUrl } from "@/lib/platform-display";
 import { dedupePlatformPosts } from "@/lib/platform-post-identity";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { PARTNER_PROVIDER } from "@/lib/connected-account/rails";
 
 type View = "creators" | "videos";
 
@@ -149,6 +150,23 @@ export async function GET(
   });
   const programCampaignIds = programCampaigns.map((c) => c.id);
 
+  // The ONE account predicate for every read below (handle chips, creator
+  // totals, top videos). REASSIGNMENT ESCAPE (codex F1): only accounts still
+  // assigned to a program campaign, for every viewer. `disconnectedAt: null`:
+  // a cross-provider reconnect soft-retires the superseded row but KEEPS its
+  // `campaignId` (lib/accounts/retire-superseded.ts). PARTNER handles (the
+  // retired boosted rail's token-less rows) are left out exactly as the deal
+  // stats card leaves them out (stats/route.ts ownAccounts).
+  //
+  // "Mark Irrelevant" is deliberately NOT applied: it is a brand lens, and
+  // this is the creator-facing leaderboard every roster member reads
+  // (lib/brand-view-stats.ts keeps flagged posts for the same reason).
+  const programAccounts = {
+    campaignId: { in: programCampaignIds },
+    disconnectedAt: null,
+    provider: { not: PARTNER_PROVIDER },
+  } satisfies Prisma.ConnectedAccountWhereInput;
+
   if (programCampaignIds.length === 0) {
     return NextResponse.json([]);
   }
@@ -196,26 +214,11 @@ export async function GET(
               name: true,
               email: true,
               image: true,
-              // REASSIGNMENT ESCAPE (codex FINAL F1): a creator's account whose
-              // `campaignId` points at ANOTHER brand's program (e.g. @private-b
-              // assigned to a brand-B campaign) must NOT surface as a handle on
-              // THIS brand's leaderboard — the whole `creator.connectedAccounts`
-              // relation loads every account the creator owns regardless of
-              // program. Constrain the relation to accounts CURRENTLY assigned to
-              // a campaign in this program (`programCampaignIds`); an account
-              // reassigned out of the program leaves the set. Applied for EVERY
-              // viewer (owner/brand/member/View-as), so no cross-org handle leaks
-              // on any path.
-              // `disconnectedAt: null` (2026-08-20): a cross-provider
-              // reconnect soft-retires the superseded row but now KEEPS its
-              // `campaignId` (the pay cycle needs that link — see
-              // lib/accounts/retire-superseded.ts). These are LIVE handle
-              // chips, so without this the same handle renders twice.
+              // The relation loads every account the creator owns regardless
+              // of program, so constrain it (see programAccounts): a handle
+              // assigned to another brand's program never surfaces here.
               connectedAccounts: {
-                where: {
-                  campaignId: { in: programCampaignIds },
-                  disconnectedAt: null,
-                },
+                where: programAccounts,
                 select: { platform: true, username: true },
               },
             },
@@ -223,17 +226,7 @@ export async function GET(
         },
       }),
       prisma.platformPost.findMany({
-        where: {
-          // REASSIGNMENT ESCAPE (codex F1-r4): only posts on accounts STILL
-          // assigned to a program campaign. A reassigned (campaignId now
-          // foreign) or detached (campaignId null) account drops out — same
-          // predicate as the handle chips and the videos view. Applied for
-          // EVERY viewer.
-          connectedAccount: {
-            campaignId: { in: programCampaignIds },
-            disconnectedAt: null,
-          },
-        },
+        where: { connectedAccount: programAccounts },
         select: {
           viewCount: true,
           // Cross-provider identity: the same media synced under two
@@ -241,6 +234,8 @@ export async function GET(
           platform: true,
           platformPostId: true,
           connectedAccount: { select: { userId: true } },
+          // Cross-PLATFORM identity: one UnifiedVideo group is one video.
+          unifiedVideoLink: { select: { unifiedVideoId: true } },
         },
       }),
       canSeeMoney
@@ -257,15 +252,21 @@ export async function GET(
     ]);
 
     // Aggregate post stats per creator from PlatformPost (canonical view
-    // store). videoCount is the PlatformPost row count so native/imported
-    // videos count; totalViews is the raw viewCount sum (cross-platform
-    // reach), never PostTarget.viewCount.
+    // store, so native/imported videos count). totalViews is the raw
+    // viewCount sum (cross-platform reach), never PostTarget.viewCount.
+    // videoCount counts a UnifiedVideo group once and each unlinked post once
+    // — the same rule as the deal stats card and lib/brand-view-stats.ts.
     const postStats = new Map<string, { videoCount: number; totalViews: number }>();
+    const seenGroups = new Set<string>();
     for (const post of dedupePlatformPosts(posts)) {
       const creatorId = post.connectedAccount.userId;
       const existing = postStats.get(creatorId) ?? { videoCount: 0, totalViews: 0 };
+      const groupId = post.unifiedVideoLink?.unifiedVideoId;
+      const groupKey = groupId ? `${creatorId}:${groupId}` : null;
+      const isNewVideo = !groupKey || !seenGroups.has(groupKey);
+      if (groupKey) seenGroups.add(groupKey);
       postStats.set(creatorId, {
-        videoCount: existing.videoCount + 1,
+        videoCount: existing.videoCount + (isNewVideo ? 1 : 0),
         totalViews: existing.totalViews + (post.viewCount ?? 0),
       });
     }
@@ -332,17 +333,7 @@ export async function GET(
 
   // view === "videos"
   const videoPosts = await prisma.platformPost.findMany({
-    where: {
-      // REASSIGNMENT ESCAPE (codex FINAL F1): constrain the post's account to
-      // one still assigned to this program (`programCampaignIds`); a
-      // reassigned account (campaignId now foreign) or detached one
-      // (campaignId null) drops out, so no foreign handle is serialized.
-      // Applied for every viewer.
-      connectedAccount: {
-        campaignId: { in: programCampaignIds },
-        disconnectedAt: null,
-      },
-    },
+    where: { connectedAccount: programAccounts },
     select: {
       id: true,
       platformPostId: true,
@@ -360,7 +351,8 @@ export async function GET(
         },
       },
     },
-    orderBy: { viewCount: "desc" },
+    // `id` breaks view ties so equal-view rows rank the same on every load.
+    orderBy: [{ viewCount: "desc" }, { id: "asc" }],
     take: 100,
   });
 

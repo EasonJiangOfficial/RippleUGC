@@ -580,6 +580,43 @@ describe("program-leaderboard · creators view", () => {
     expect(body[0].totalViews).toBe(5100);
     expect(body[0].videoCount).toBe(2);
   });
+
+  it("counts a UnifiedVideo group once in videoCount but sums every platform's views (stats-card parity)", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        joinedAt: new Date("2026-01-01T00:00:00Z"),
+        creator: { id: "creator-a", name: "Alice", email: "a@test.com", image: null, connectedAccounts: [] },
+      },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      // One video cross-posted to IG + TikTok (one UnifiedVideo group)…
+      { viewCount: 1000, platform: "INSTAGRAM", platformPostId: "IG_1", connectedAccount: { userId: "creator-a" }, unifiedVideoLink: { unifiedVideoId: "uv-1" } },
+      { viewCount: 300, platform: "TIKTOK", platformPostId: "TT_1", connectedAccount: { userId: "creator-a" }, unifiedVideoLink: { unifiedVideoId: "uv-1" } },
+      // …plus one unlinked post.
+      { viewCount: 50, platform: "TIKTOK", platformPostId: "TT_2", connectedAccount: { userId: "creator-a" }, unifiedVideoLink: null },
+    ]);
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+
+    expect(body[0].videoCount).toBe(2);
+    expect(body[0].totalViews).toBe(1350);
+    const call = mockPrisma.platformPost.findMany.mock.calls[0][0];
+    expect(call.select.unifiedVideoLink).toEqual({ select: { unifiedVideoId: true } });
+  });
+
+  it("leaves PARTNER handles out of the posts read AND the handle chips (stats-card parity)", async () => {
+    await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const posts = mockPrisma.platformPost.findMany.mock.calls[0][0];
+    expect(posts.where.connectedAccount.provider).toEqual({ not: "PARTNER" });
+    const roster = mockPrisma.brandMembership.findMany.mock.calls[0][0];
+    expect(roster.select.creator.select.connectedAccounts.where.provider).toEqual({ not: "PARTNER" });
+  });
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -733,7 +770,9 @@ describe("program-leaderboard · videos view", () => {
       "camp-creator-2",
     ]);
     expect(call.where.connectedAccount.disconnectedAt).toBeNull();
-    expect(call.orderBy).toEqual({ viewCount: "desc" });
+    expect(call.where.connectedAccount.provider).toEqual({ not: "PARTNER" });
+    // `id` tiebreak: equal-view rows must rank the same on every load.
+    expect(call.orderBy).toEqual([{ viewCount: "desc" }, { id: "asc" }]);
     expect(mockPrisma.postTarget.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });
