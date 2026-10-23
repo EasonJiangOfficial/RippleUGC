@@ -190,7 +190,7 @@ describe("enabled", () => {
           ripple_price_restore_at: NOW.toISOString(),
         },
       },
-      { idempotencyKey: "price-restore:pro149:price_pro_69:2026-10-22" },
+      { idempotencyKey: "price-restore:pro149:price_pro_69:2026-10-22T15" },
     );
     const params = f.update.mock.calls[0][1];
     // The billing anchor does not move, and nothing is refunded or credited.
@@ -307,19 +307,19 @@ describe("enabled", () => {
 });
 
 describe("partial-failure resume edges", () => {
-  it("the idempotency key carries the run date, so the next day's run retries instead of replaying", async () => {
+  it("the idempotency key carries the run hour, so the next hourly run retries instead of replaying", async () => {
     enable();
     const f = fakeStripe([sub("boom", ["price_v2_pro_149"])], { failOnce: new Set(["boom"]) });
 
     await runSubscriptionPriceRestore(f.client, NOW);
-    const nextDay = await runSubscriptionPriceRestore(f.client, new Date(+NOW + 24 * 3_600_000));
+    const nextHour = await runSubscriptionPriceRestore(f.client, new Date(+NOW + 3_600_000));
 
     const keys = f.update.mock.calls.map((c) => c[2]?.idempotencyKey);
     expect(keys).toEqual([
-      "price-restore:boom:price_pro_69:2026-10-22",
-      "price-restore:boom:price_pro_69:2026-10-23",
+      "price-restore:boom:price_pro_69:2026-10-22T15",
+      "price-restore:boom:price_pro_69:2026-10-22T16",
     ]);
-    expect(nextDay.swapped).toBe(1);
+    expect(nextHour.swapped).toBe(1);
   });
 
   it("leaves a subscription with a subscription schedule alone, with a logged reason", async () => {

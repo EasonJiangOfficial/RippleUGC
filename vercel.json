@@ -2,6 +2,6 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "crons": [
     { "path": "/api/cron/worker-observer", "schedule": "*/15 * * * *" },
-    { "path": "/api/cron/subscription-price-restore", "schedule": "0 15 * * *" }
+    { "path": "/api/cron/subscription-price-restore", "schedule": "0 * * * *" }
   ]
 }

@@ -1562,7 +1562,7 @@ in ONE change, on Vercel production AND on every Railway service that runs `hous
 | `STRIPE_PRICE_LEGACY_PRO` | keep every id it holds, and **add the retired $149/mo and $1,428/yr Pro ids** | The 5 live $149 subscribers must keep resolving to PRO until the restore job moves them. Without this, `planForPriceId` returns null for them and every webhook raises `STRIPE_UNMAPPED_PRICE_ID` (§7). |
 | `STRIPE_PRICE_LEGACY_MAX` | keep every id it holds, and **add the retired $349/mo and $3,108/yr Max ids** | Same, for the $3,108/yr Max subscriber. |
 | `STRIPE_LITE_PRICE_MONTHLY` / `STRIPE_LITE_PRICE_YEARLY` | unchanged ($49/mo, $528/yr) | Lite is off sale, but its existing subscribers keep it, so the ids must still resolve to LITE. Nothing sells them. |
-| `SUBSCRIPTION_PRICE_RESTORE_ENABLED` | **unset** at first; `true` only after the dry run below | The restore job (`/api/cron/subscription-price-restore`, `vercel.json`, daily 15:00 UTC) is a DRY RUN unless this is exactly `true`. |
+| `SUBSCRIPTION_PRICE_RESTORE_ENABLED` | **unset** at first; `true` only after the dry run below | The restore job (`/api/cron/subscription-price-restore`, `vercel.json`, hourly at :00 UTC so a swap always lands before a renewal; idempotent, already-restored subscriptions are skipped) is a DRY RUN unless this is exactly `true`. |
 
 **Then, in this order:**
 
