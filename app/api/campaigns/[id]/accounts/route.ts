@@ -27,26 +27,17 @@ import {
   adminControlledCampaignWriteResponse,
 } from "@/lib/connected-account/campaign-bind-guard";
 import { sameRailAsWhere } from "@/lib/connected-account/rails";
-import { decideCampaignAttach } from "@/lib/providers/pfm-reconcile";
+import {
+  countPendingDealTargets,
+  decideCampaignAttach,
+} from "@/lib/providers/pfm-reconcile";
 import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
 import { isRetryableTxConflict } from "@/lib/db/tx-conflict";
-import type { PostStatus } from "@prisma/client";
 
 const schema = z.object({
   accountId: z.string().min(1),
   replace: z.literal(true).optional(),
 });
-
-/**
- * Targets that have not gone out yet. A switch never re-routes them, so it is
- * refused while any exist on the Page being unbound — they would publish to a
- * Page the deal no longer shows.
- */
-const PENDING_TARGET_STATUSES: PostStatus[] = [
-  "SCHEDULED",
-  "PUBLISHING",
-  "PENDING_APPROVAL",
-];
 
 type SwitchOutcome =
   | {
@@ -122,13 +113,9 @@ async function switchAccountSlot(
           select: { id: true },
         });
         if (holder) {
-          const pendingCount = await tx.postTarget.count({
-            where: {
-              connectedAccountId: holder.id,
-              status: { in: PENDING_TARGET_STATUSES },
-              scheduledPost: { campaignId },
-            },
-          });
+          // A switch never re-routes posts that have not gone out, so it is
+          // refused while any wait on the Page being unbound.
+          const pendingCount = await countPendingDealTargets(tx, holder.id, campaignId);
           if (pendingCount > 0) {
             return {
               kind: "refused",

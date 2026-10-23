@@ -2,11 +2,11 @@
  * PFM webhook — Facebook Page pick (owner 2026-10-22: "it just auto assigns
  * it").
  *
- * PFM sends ONE event per Page, and Meta grants several Pages per approval.
- * The first Page's event used to consume the deal's pending intent and take
- * the slot. Now a FACEBOOK event attaches only when it is the ONLY Page the
- * deal could take; otherwise it attaches nothing and the deal page asks.
- * Other platforms are untouched.
+ * PFM sends ONE event per Page, and Meta grants several Pages per approval —
+ * PFM's own list lags those events, so no single event can tell "the only
+ * Page" from "the first of three". A FACEBOOK event therefore never binds a
+ * Page to a deal; the reconcile does (lib/providers/pfm-reconcile.ts
+ * `facebookAttachPlan`). Other platforms are untouched.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -98,65 +98,73 @@ beforeEach(() => {
 });
 
 describe("PFM webhook — Facebook Page pick", () => {
+  it("a Facebook Page never takes the deal from its event — even when PFM lists only that Page", async () => {
+    mockListPfm.mockResolvedValue([PAGES[0]]);
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const res = await POST(created("facebook", "sa_p1", "page-1") as any);
+    expect(res.status).toBe(200);
+
+    expect(mockListPfm).not.toHaveBeenCalled();
+    expect(mockAccountUpdate).not.toHaveBeenCalled();
+    expect(mockAccountUpdateMany).not.toHaveBeenCalled();
+    expect(mockAccountUpsert.mock.calls[0][0].create).not.toHaveProperty("campaignId");
+  });
+
   it("the first of three Pages does NOT take the deal or evict its Page", async () => {
     mockListPfm.mockResolvedValue(PAGES);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const res = await POST(created("facebook", "sa_p1", "page-1") as any);
-    expect(res.status).toBe(200);
+    await POST(created("facebook", "sa_p1", "page-1") as any);
 
-    expect(mockListPfm).toHaveBeenCalledWith("u1");
     expect(mockAccountUpdate).not.toHaveBeenCalled();
-    expect(mockAccountUpdateMany).not.toHaveBeenCalledWith(
-      expect.objectContaining({ data: { campaignId: null } }),
-    );
+    expect(mockAccountUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("the ONLY Page of the approval attaches as before", async () => {
-    mockListPfm.mockResolvedValue([PAGES[0]]);
+  it("a soft-disconnected Page coming back during a deal connect comes back UNASSIGNED, not onto its stale deal", async () => {
+    // Page P still points at deal B (where Page Q is live); the creator approves P again.
+    mockAccountFindUnique.mockResolvedValue({
+      id: "acct-page-1",
+      campaignId: "deal-B",
+      disconnectedAt: new Date("2026-10-01"),
+      platform: "FACEBOOK",
+      provider: "POST_FOR_ME",
+    });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await POST(created("facebook", "sa_p1", "page-1") as any);
 
-    expect(mockAccountUpdate).toHaveBeenCalledWith({
-      where: { id: "acct-page-1" },
-      data: { campaignId: "deal-B" },
+    expect(mockConsume).toHaveBeenCalledWith("u1", "FACEBOOK");
+    expect(mockAccountUpsert.mock.calls[0][0].update).toMatchObject({
+      disconnectedAt: null,
+      campaignId: null,
     });
   });
 
-  it("other Pages that are all on another deal do not block the attach", async () => {
-    mockListPfm.mockResolvedValue(PAGES);
-    mockAccountFindMany.mockResolvedValue([
-      { platformUserId: "page-2", campaignId: "deal-A", disconnectedAt: null },
-      { platformUserId: "page-3", campaignId: "deal-A", disconnectedAt: null },
-    ]);
+  it("with no deal connect in flight, a soft-disconnected Page keeps its deal (unchanged)", async () => {
+    mockConsume.mockResolvedValue(null);
+    mockAccountFindUnique.mockResolvedValue({
+      id: "acct-page-1",
+      campaignId: "deal-B",
+      disconnectedAt: new Date("2026-10-01"),
+      platform: "FACEBOOK",
+      provider: "POST_FOR_ME",
+    });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await POST(created("facebook", "sa_p1", "page-1") as any);
 
-    expect(mockAccountUpdate).toHaveBeenCalledWith({
-      where: { id: "acct-page-1" },
-      data: { campaignId: "deal-B" },
-    });
+    expect(mockAccountUpsert.mock.calls[0][0].update).not.toHaveProperty("campaignId");
   });
 
-  it("a failed PFM read attaches nothing (the Page stays in the picker)", async () => {
-    mockListPfm.mockRejectedValue(new Error("429"));
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const res = await POST(created("facebook", "sa_p1", "page-1") as any);
-
-    expect(res.status).toBe(200);
-    expect(mockAccountUpdate).not.toHaveBeenCalled();
-  });
-
-  it("Instagram is unchanged: attaches with no PFM read", async () => {
+  it("Instagram is unchanged: attaches from its event, with no PFM read", async () => {
     mockAccountUpsert.mockResolvedValue({ id: "acct-ig", platform: "INSTAGRAM" });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await POST(created("instagram", "sa_ig", "ig-1") as any);
 
     expect(mockListPfm).not.toHaveBeenCalled();
+    expect(mockConsume).toHaveBeenCalledTimes(1);
     expect(mockAccountUpdate).toHaveBeenCalledWith({
       where: { id: "acct-ig" },
       data: { campaignId: "deal-B" },

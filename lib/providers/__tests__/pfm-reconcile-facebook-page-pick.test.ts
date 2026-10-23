@@ -3,9 +3,10 @@
  * accounts so there should be a selector of which one for each ugc deal").
  *
  * Meta's login grants several Pages at once and PFM returns one account per
- * Page. A campaign-scoped FACEBOOK connect that leaves MORE THAN ONE Page free
+ * Page. A campaign-scoped FACEBOOK connect that brings MORE THAN ONE new Page
  * for the deal attaches none of them and reports `facebookPagePick`. Exactly
- * one free Page attaches as before. Every other platform is untouched.
+ * one new Page attaches as before. A Page left unassigned by an EARLIER
+ * connect does not make a connect ask. Every other platform is untouched.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,6 +17,7 @@ const mockFindMany = vi.fn();
 const mockUpsert = vi.fn();
 const mockUpdate = vi.fn();
 const mockUpdateMany = vi.fn();
+const mockPostTargetCount = vi.fn();
 
 vi.mock("axios", () => ({
   default: { get: (...args: unknown[]) => mockAxiosGet(...args) },
@@ -33,6 +35,7 @@ vi.mock("@/lib/prisma", () => ({
       updateMany: (...a: unknown[]) => mockUpdateMany(...a),
     },
     campaign: { findFirst: vi.fn().mockResolvedValue(null) },
+    postTarget: { count: (...a: unknown[]) => mockPostTargetCount(...a) },
     platformPost: { findFirst: vi.fn().mockResolvedValue(null) },
   },
 }));
@@ -51,9 +54,18 @@ vi.mock("@/lib/accounts/retire-superseded", () => ({
   }),
 }));
 
-type Row = { id: string; campaignId: string | null; disconnectedAt: Date | null };
+type Row = {
+  id: string;
+  campaignId: string | null;
+  disconnectedAt: Date | null;
+  createdAt?: Date;
+};
 
-/** PFM list + existing local rows keyed by platformUserId. */
+/** A row minted long before this connect (a Page from an earlier approval). */
+const OLD = new Date("2026-09-01T00:00:00Z");
+
+/** PFM list + existing local rows keyed by platformUserId. A row that PFM's
+ *  list does not show is still in the DB (a webhook minted it). */
 function seed(
   pfm: Array<{ id: string; platform: string; user_id: string }>,
   rows: Record<string, Row>,
@@ -68,11 +80,21 @@ function seed(
     return r ? { ...r, username: "x" } : null;
   });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  mockFindMany.mockImplementation(async (args: any) =>
-    (args.where.platformUserId.in as string[])
-      .filter((pid) => rows[pid])
-      .map((pid) => ({ platformUserId: pid, ...rows[pid] })),
-  );
+  mockFindMany.mockImplementation(async (args: any) => {
+    const listed: string[] =
+      args.where.OR?.[0]?.platformUserId?.in ?? args.where.platformUserId?.in ?? [];
+    const since: Date | undefined = args.where.OR?.[1]?.createdAt?.gte;
+    return Object.entries(rows)
+      .filter(
+        ([pid, r]) =>
+          listed.includes(pid) ||
+          (since != null &&
+            r.disconnectedAt == null &&
+            r.createdAt != null &&
+            r.createdAt >= since),
+      )
+      .map(([pid, r]) => ({ platformUserId: pid, ...r }));
+  });
   mockFindFirst.mockResolvedValue(
     opts.slotHolder ? { id: opts.slotHolder, campaignId: "deal-B" } : null,
   );
@@ -82,6 +104,7 @@ function seed(
     return { id: `${platformUserId}-row`, platform, username: "x" };
   });
   mockUpdateMany.mockResolvedValue({ count: 0 });
+  mockPostTargetCount.mockResolvedValue(0);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -154,13 +177,98 @@ describe("reconcilePfmAccounts — Facebook Page pick", () => {
     expect(upsertFor("page-2").create).not.toHaveProperty("campaignId");
   });
 
-  it("a single-Page connect still attaches, with no extra DB read", async () => {
+  it("a single-Page connect still attaches", async () => {
     seed([PAGES[0]], {});
     const result = await run({ connectedPlatform: "FACEBOOK" });
 
     expect(result.facebookPagePick).toBe(false);
     expect(upsertFor("page-1").create).toMatchObject({ campaignId: "deal-B" });
-    expect(mockFindMany).not.toHaveBeenCalled();
+  });
+
+  it("an OLD unassigned Page does not make a one-new-Page connect ask: the new Page attaches", async () => {
+    seed(PAGES.slice(0, 2), {
+      "page-1": { id: "row-1", campaignId: null, disconnectedAt: null, createdAt: OLD },
+    });
+    const result = await run({ connectedPlatform: "FACEBOOK" });
+
+    expect(result.facebookPagePick).toBe(false);
+    expect(upsertFor("page-2").create).toMatchObject({ campaignId: "deal-B" });
+    // The old Page stays unassigned, in the picker.
+    expect(upsertFor("page-1").update).not.toHaveProperty("campaignId");
+  });
+
+  it("two OLD unassigned Pages and nothing new → asks, attaches neither", async () => {
+    seed(PAGES.slice(0, 2), {
+      "page-1": { id: "row-1", campaignId: null, disconnectedAt: null, createdAt: OLD },
+      "page-2": { id: "row-2", campaignId: null, disconnectedAt: null, createdAt: OLD },
+    });
+    const result = await run({ connectedPlatform: "FACEBOOK" });
+
+    expect(result.facebookPagePick).toBe(true);
+    expect(upsertFor("page-1").update).not.toHaveProperty("campaignId");
+    expect(upsertFor("page-2").update).not.toHaveProperty("campaignId");
+  });
+
+  it("a Page the webhook minted that PFM's list does not show yet still makes the connect ask", async () => {
+    seed([PAGES[0]], {
+      "page-2": { id: "row-2", campaignId: null, disconnectedAt: null, createdAt: new Date() },
+    });
+    const result = await run({ connectedPlatform: "FACEBOOK" });
+
+    expect(result.facebookPagePick).toBe(true);
+    expect(upsertFor("page-1").create).not.toHaveProperty("campaignId");
+  });
+
+  it("the ONE new Page the webhook minted takes the slot from the deal's old Page", async () => {
+    seed(
+      PAGES.slice(0, 2),
+      {
+        "page-1": { id: "row-1", campaignId: "deal-B", disconnectedAt: null, createdAt: OLD },
+        "page-2": { id: "row-2", campaignId: null, disconnectedAt: null, createdAt: new Date() },
+      },
+      { slotHolder: "row-1" },
+    );
+    const result = await run({ connectedPlatform: "FACEBOOK" });
+
+    expect(result.facebookPagePick).toBe(false);
+    expect(mockUpdate).toHaveBeenCalledWith({ where: { id: "row-1" }, data: { campaignId: null } });
+    expect(upsertFor("page-2").update).toMatchObject({ campaignId: "deal-B" });
+  });
+
+  it("scheduled posts on the deal's Page block the new Page from taking its slot", async () => {
+    seed(
+      PAGES.slice(0, 2),
+      { "page-1": { id: "row-1", campaignId: "deal-B", disconnectedAt: null, createdAt: OLD } },
+      { slotHolder: "row-1" },
+    );
+    mockPostTargetCount.mockResolvedValue(2);
+    const result = await run({ connectedPlatform: "FACEBOOK" });
+
+    expect(result.facebookPagePick).toBe(false);
+    expect(mockPostTargetCount).toHaveBeenCalledWith({
+      where: {
+        connectedAccountId: "row-1",
+        status: { in: ["SCHEDULED", "PUBLISHING", "PENDING_APPROVAL"] },
+        scheduledPost: { campaignId: "deal-B" },
+      },
+    });
+    // The deal keeps its Page; the new one stays unassigned.
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(upsertFor("page-2").create).not.toHaveProperty("campaignId");
+  });
+
+  it("a Page this approval already put on the deal is never swapped for the next one PFM surfaces — it asks", async () => {
+    seed(
+      PAGES.slice(0, 2),
+      { "page-1": { id: "row-1", campaignId: "deal-B", disconnectedAt: null, createdAt: new Date() } },
+      { slotHolder: "row-1" },
+    );
+    const result = await run({ connectedPlatform: "FACEBOOK" });
+
+    expect(result.facebookPagePick).toBe(true);
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(upsertFor("page-1").update).not.toHaveProperty("campaignId");
+    expect(upsertFor("page-2").create).not.toHaveProperty("campaignId");
   });
 
   it("three Pages but only ONE free (two live on another deal) → that one attaches", async () => {

@@ -42,7 +42,7 @@ import {
   isRetryablePfmError,
   parseRetryAfterMs,
 } from "@/lib/providers/pfm-backoff";
-import type { ConnectedAccount, Platform } from "@prisma/client";
+import type { ConnectedAccount, Platform, PostStatus, Prisma } from "@prisma/client";
 import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
 import { sameRailWhere } from "@/lib/connected-account/rails";
 
@@ -216,51 +216,125 @@ export interface ReconcileResult {
    */
   boundElsewhere: BoundElsewhereOutcome[];
   /**
-   * A campaign-scoped FACEBOOK connect left more than one Page free for the
+   * A campaign-scoped FACEBOOK connect brought more than one Page for the
    * deal, so NO Page was attached and the deal page must ask which one.
-   * See {@link countAttachableFacebookPages}.
+   * See {@link facebookAttachPlan}.
    */
   facebookPagePick: boolean;
 }
 
 /**
- * FACEBOOK ONLY: how many of the creator's Pages in PFM's list this deal could
- * take — `decideCampaignAttach` says "attach" (no row yet, orphaned, or
- * soft-disconnected). A Page live on this deal or on another one is not free.
+ * Post targets that have not gone out yet. A Page holding any on a deal is
+ * never moved off that deal — not by the picker's switch, not by a connect.
+ */
+export const PENDING_TARGET_STATUSES: PostStatus[] = [
+  "SCHEDULED",
+  "PUBLISHING",
+  "PENDING_APPROVAL",
+];
+
+/** Posts on `campaignId` still waiting to go out on `accountId`. */
+export function countPendingDealTargets(
+  db: Pick<Prisma.TransactionClient, "postTarget">,
+  accountId: string,
+  campaignId: string,
+): Promise<number> {
+  return db.postTarget.count({
+    where: {
+      connectedAccountId: accountId,
+      status: { in: PENDING_TARGET_STATUSES },
+      scheduledPost: { campaignId },
+    },
+  });
+}
+
+/**
+ * How long a Facebook Page row still counts as NEW from the approval that is
+ * in flight: one OAuth round-trip (the pending-attach intent's TTL). Rows the
+ * PFM webhook mints during that approval fall inside it; a Page left
+ * unassigned by an earlier connect does not.
+ */
+export const FACEBOOK_FRESH_PAGE_MS = 15 * 60_000;
+
+type FacebookPageRow = {
+  campaignId: string | null;
+  disconnectedAt: Date | null;
+  createdAt?: Date | null;
+};
+
+/** A Page the in-flight approval added: no row yet, a soft-disconnected row
+ *  coming back, or a row minted inside {@link FACEBOOK_FRESH_PAGE_MS}. */
+export function isFreshFacebookPage(row: FacebookPageRow | null, now = Date.now()): boolean {
+  if (!row || row.disconnectedAt != null) return true;
+  return row.createdAt != null && now - row.createdAt.getTime() < FACEBOOK_FRESH_PAGE_MS;
+}
+
+/**
+ * FACEBOOK ONLY: what a campaign-scoped Facebook connect may do to this deal.
  *
  * Meta's login grants SEVERAL Pages in one approval and PFM mints one account
  * per Page, so "attach the account that just connected" has no single answer
- * on Facebook. Every automatic writer (this reconciler, the PFM webhook) asks
- * this first: more than one free Page means nobody auto-attaches and the deal
- * page asks "Which Page for this deal?" (owner 2026-10-22: "it just auto
- * assigns it"). Exactly one free Page attaches as before.
+ * on Facebook (owner 2026-10-22: "it just auto assigns it"). The NEW Pages of
+ * the approval decide (a Page left unassigned by an earlier connect is still
+ * in the picker, but does not make this connect ask):
  *
- * `excludePlatformUserId` lets the webhook count the OTHER Pages once it has
- * judged its own (its row is already upserted, so the DB no longer holds the
- * pre-state for it).
+ *   - one new free Page  → `attach` names it; it takes the deal as before.
+ *   - several            → `pick`; nothing attaches, the deal page asks.
+ *   - no new free Page   → the free Pages decide the same way.
+ *
+ * A Page this same approval already put on the deal counts as one of the new
+ * Pages, so a later look (the client poll after the callback) never swaps it
+ * for the next Page PFM surfaces — it asks instead.
+ *
+ * Counted from PFM's list AND from rows the webhook minted inside the window:
+ * PFM's list lags its own webhooks for Facebook Pages (see the poll comment in
+ * app/campaigns/[id]/page.tsx), so the list alone can miss a Page.
+ * `attach` / the ids are platformUserIds.
  */
-export async function countAttachableFacebookPages(
+export async function facebookAttachPlan(
   userId: string,
   campaignId: string,
   pfmAccounts: ReadonlyArray<{ id: string; platform: string; user_id?: string | null }>,
-  excludePlatformUserId?: string,
-): Promise<number> {
-  const ids = [
+): Promise<{ attach: string | null; pick: boolean }> {
+  const listed = [
     ...new Set(
       pfmAccounts
         .filter((sa) => PLATFORM_SLUG_TO_ENUM[sa.platform] === "FACEBOOK")
         .map((sa) => sa.user_id ?? sa.id),
     ),
-  ].filter((id) => id !== excludePlatformUserId);
-  if (ids.length === 0) return 0;
+  ];
+  const now = Date.now();
   const rows = await prisma.connectedAccount.findMany({
-    where: { userId, platform: "FACEBOOK", platformUserId: { in: ids } },
-    select: { platformUserId: true, campaignId: true, disconnectedAt: true },
+    where: {
+      userId,
+      platform: "FACEBOOK",
+      OR: [
+        { platformUserId: { in: listed } },
+        {
+          provider: "POST_FOR_ME",
+          disconnectedAt: null,
+          createdAt: { gte: new Date(now - FACEBOOK_FRESH_PAGE_MS) },
+        },
+      ],
+    },
+    select: { platformUserId: true, campaignId: true, disconnectedAt: true, createdAt: true },
   });
   const byId = new Map(rows.map((r) => [r.platformUserId, r]));
-  return ids.filter(
-    (id) => decideCampaignAttach(byId.get(id) ?? null, campaignId).action === "attach",
-  ).length;
+  const ids = [...new Set([...listed, ...byId.keys()])];
+  const row = (id: string) => byId.get(id) ?? null;
+
+  const free = ids.filter((id) => decideCampaignAttach(row(id), campaignId).action === "attach");
+  const freshFree = free.filter((id) => isFreshFacebookPage(row(id), now));
+  const pool = freshFree.length > 0 ? freshFree : free;
+  const freshOnDeal =
+    freshFree.length > 0
+      ? ids.filter((id) => {
+          const r = row(id);
+          return r?.campaignId === campaignId && r.disconnectedAt == null && isFreshFacebookPage(r, now);
+        }).length
+      : 0;
+  const pick = pool.length + freshOnDeal > 1;
+  return { attach: !pick && pool.length === 1 ? pool[0] : null, pick };
 }
 
 /**
@@ -602,16 +676,16 @@ export async function reconcilePfmAccounts(args: {
   const claimedPlatforms = new Set<Platform>();
 
   // ─── FACEBOOK: SEVERAL PAGES FROM ONE APPROVAL → ASK, NEVER GUESS ─────────
-  // Counted over the FULL list, not the scoped one: a Quickstart callback is
+  // Planned over the FULL list, not the scoped one: a Quickstart callback is
   // scoped to the ONE Page the webhook marker names, which says nothing about
-  // the other Pages the same approval granted. The DB is read only when PFM
-  // returns two or more Pages, so every single-Page connect costs nothing.
-  const facebookPagePick =
-    requestedCampaignId !== null &&
-    connectedPlatform === "FACEBOOK" &&
-    allPfmAccounts.filter((sa) => PLATFORM_SLUG_TO_ENUM[sa.platform] === "FACEBOOK")
-      .length > 1 &&
-    (await countAttachableFacebookPages(userId, requestedCampaignId, allPfmAccounts)) > 1;
+  // the other Pages the same approval granted. The webhook never binds a
+  // Facebook Page (it sees one Page per event), so this is the only writer
+  // that attaches one on connect.
+  const facebookPlan =
+    requestedCampaignId !== null && connectedPlatform === "FACEBOOK"
+      ? await facebookAttachPlan(userId, requestedCampaignId, allPfmAccounts)
+      : null;
+  const facebookPagePick = facebookPlan?.pick ?? false;
 
   for (const sa of pfmAccounts) {
     const platform = PLATFORM_SLUG_TO_ENUM[sa.platform];
@@ -652,12 +726,22 @@ export async function reconcilePfmAccounts(args: {
     // attaching requires a known connect platform AND a platform match.
     // Passive reconcile (connectedPlatform == null) attaches nothing, exactly
     // as the dedicated passive path always did.
+    // FACEBOOK: only the plan's one Page may take the deal. Every other FREE
+    // Page is held (stays unassigned, in the picker); a Page on this deal or
+    // another one goes through the usual noop / bound_elsewhere path.
+    const facebookSole =
+      platform === "FACEBOOK" && facebookPlan?.attach === platformUserId;
+    const facebookHeld =
+      platform === "FACEBOOK" &&
+      facebookPlan !== null &&
+      !facebookSole &&
+      requestedCampaignId !== null &&
+      decideCampaignAttach(existing, requestedCampaignId).action === "attach";
     let canAttach =
       requestedCampaignId !== null &&
       connectedPlatform != null &&
       platform === connectedPlatform &&
-      // No Page attaches, and no Page is evicted, until the creator picks.
-      !(facebookPagePick && platform === "FACEBOOK");
+      !facebookHeld;
 
     // ─── THE BOOSTED INVARIANT, NOW ASKED WITH THE ROW IN HAND ────────────
     // Only reached when this account is actually a candidate to be bound, so
@@ -672,8 +756,12 @@ export async function reconcilePfmAccounts(args: {
     // A NEWLY-connected account on the just-connected platform is the one the
     // user explicitly chose in PFM's chooser for THIS campaign — it must win
     // the slot over any older account already bound there.
+    //
+    // FACEBOOK: the webhook mints the row first and never binds it, so the
+    // plan's NEW Page is just-connected here even though its row exists.
     const isJustConnected =
-      !existing &&
+      (!existing ||
+        (facebookSole && existing.disconnectedAt == null && isFreshFacebookPage(existing))) &&
       connectedPlatform != null &&
       platform === connectedPlatform &&
       !claimedPlatforms.has(platform);
@@ -688,13 +776,9 @@ export async function reconcilePfmAccounts(args: {
     // which is what let a soft-disconnected row reactivate on its OLD
     // campaignId with zero signal (see the branch's comment).
     let attachCampaignData: { campaignId: string | null } | Record<string, never> = {};
-    // A soft-disconnected Page reconnected during a pick is one of the Pages
-    // to pick FROM: reactivate it orphaned, never back onto its stale deal.
-    if (
-      facebookPagePick &&
-      platform === "FACEBOOK" &&
-      existing?.disconnectedAt != null
-    ) {
+    // A held soft-disconnected Page is one of the Pages to pick FROM:
+    // reactivate it unassigned, never back onto its stale deal.
+    if (facebookHeld && existing?.disconnectedAt != null) {
       attachCampaignData = { campaignId: null };
     }
     if (canAttach && attachCampaignId) {
@@ -730,6 +814,15 @@ export async function reconcilePfmAccounts(args: {
           // stray reconnect must never unbind the account an admin set. The
           // just-connected account does NOT take the slot either; it upserts
           // orphaned, exactly like any other account that loses a conflict.
+          canAttach = false;
+        } else if (
+          isJustConnected &&
+          platform === "FACEBOOK" &&
+          (await countPendingDealTargets(prisma, conflict.id, attachCampaignId)) > 0
+        ) {
+          // Posts still wait to go out on the deal's current Page: it is never
+          // moved off automatically. The new Page stays unassigned; the
+          // picker shows the "scheduled posts use this Page" lock.
           canAttach = false;
         } else if (isJustConnected) {
           // Move the previously-bound account off this campaign so the

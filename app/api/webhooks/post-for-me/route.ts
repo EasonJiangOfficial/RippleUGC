@@ -29,11 +29,7 @@ import {
   consumePfmPendingAttach,
   recordPfmLinkedAccount,
 } from "@/lib/oauth-pfm-pending-attach";
-import {
-  countAttachableFacebookPages,
-  decideCampaignAttach,
-  listPfmSocialAccounts,
-} from "@/lib/providers/pfm-reconcile";
+import { decideCampaignAttach } from "@/lib/providers/pfm-reconcile";
 import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 import { createNotification } from "@/lib/notification-service";
@@ -251,6 +247,18 @@ async function handleAccountEvent(
     return NextResponse.json({ ok: true, skipped: "youtube_direct" });
   }
 
+  // ⛔ FACEBOOK NEVER BINDS FROM HERE (owner 2026-10-22: "it just auto
+  // assigns it"). Meta grants several Pages per approval and PFM sends one
+  // event per Page — before its own list shows the others — so no single
+  // event can tell "the only Page" from "the first of three". The reconcile
+  // (OAuth callback + the deal page's poll) sees every Page and decides
+  // (`facebookAttachPlan`). The intent is still taken here, as the signal that
+  // a deal connect is in flight: a soft-disconnected Page coming back during
+  // one comes back UNASSIGNED, never onto its stale deal beside that deal's
+  // live Page.
+  const facebookDealConnect =
+    platform === "FACEBOOK" && (await consumePfmPendingAttach(userId, platform)) !== null;
+
   const account = await prisma.connectedAccount.upsert({
     where: {
       userId_platform_platformUserId: { userId, platform, platformUserId },
@@ -295,6 +303,9 @@ async function handleAccountEvent(
       accessToken: placeholderToken,
       tokenExpiresAt: null,
       disconnectedAt: null,
+      ...(facebookDealConnect && priorRow?.disconnectedAt != null
+        ? { campaignId: null }
+        : {}),
     },
   });
 
@@ -365,7 +376,8 @@ async function handleAccountEvent(
   // row actively bound to a DIFFERENT campaign. So a spurious token-refresh
   // `updated` for an in-use account can never be hijacked onto an abandoned
   // connect's campaign.
-  const pendingCampaignId = await consumePfmPendingAttach(userId, platform);
+  const pendingCampaignId =
+    platform === "FACEBOOK" ? null : await consumePfmPendingAttach(userId, platform);
   if (pendingCampaignId) {
     // Re-validate ownership (the intent could be stale / the campaign deleted).
     const camp = await prisma.campaign.findFirst({
@@ -403,30 +415,7 @@ async function handleAccountEvent(
     // row is left where it is.
     const decision =
       camp && !boostedRefusal ? decideCampaignAttach(priorRow, camp.id) : null;
-    // ⛔ FACEBOOK: ONE EVENT PER PAGE, SEVERAL PAGES PER APPROVAL. The first
-    // Page's event used to take the intent and the deal — an arbitrary pick
-    // (owner 2026-10-22). Attach only when this is the ONLY Page the deal
-    // could take; otherwise the deal page asks. A failed PFM read refuses
-    // too: a missed auto-attach still leaves the Page in the picker.
-    let facebookPagePick = false;
-    if (camp && !boostedRefusal && decision?.action === "attach" && platform === "FACEBOOK") {
-      try {
-        const others = await countAttachableFacebookPages(
-          userId,
-          camp.id,
-          await listPfmSocialAccounts(userId),
-          platformUserId,
-        );
-        facebookPagePick = others > 0;
-      } catch (err) {
-        console.warn(
-          "[pfm-webhook] Facebook Page count failed — not auto-attaching:",
-          err instanceof Error ? err.message : err,
-        );
-        facebookPagePick = true;
-      }
-    }
-    if (camp && !boostedRefusal && decision?.action === "attach" && !facebookPagePick) {
+    if (camp && !boostedRefusal && decision?.action === "attach") {
       // The just-connected/reconnected pick wins the campaign's single
       // per-platform slot: move any OTHER active account on this
       // campaign+platform off it (it stays connected, just orphaned for
