@@ -11,8 +11,34 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 
 import {
   aggregateMemberViewStats,
+  countMemberViewStats,
   memberViewsByDay,
 } from "@/lib/brand-view-stats";
+
+describe("countMemberViewStats", () => {
+  const row = (userId: string, platformPostId: string, viewCount: number) => ({
+    viewCount,
+    platform: "INSTAGRAM",
+    platformPostId,
+    connectedAccount: { userId },
+    unifiedVideoLink: null,
+  });
+
+  it("collapses a dual-provider duplicate within one creator", () => {
+    const out = countMemberViewStats([row("A", "m1", 0), row("A", "m1", 500)]);
+    expect(out.byCreator.get("A")).toEqual({ videosPosted: 1, totalViews: 500 });
+  });
+
+  it("credits a media id two members share to EACH creator, once in the totals", () => {
+    // An IG collab synced under both members. Each creator's own detail page
+    // counts it, so each roster row must too; the org total is one video.
+    const out = countMemberViewStats([row("A", "collab", 900), row("B", "collab", 900)]);
+    expect(out.byCreator.get("A")).toEqual({ videosPosted: 1, totalViews: 900 });
+    expect(out.byCreator.get("B")).toEqual({ videosPosted: 1, totalViews: 900 });
+    expect(out.totalVideos).toBe(1);
+    expect(out.totalViews).toBe(900);
+  });
+});
 
 function pp(
   userId: string,

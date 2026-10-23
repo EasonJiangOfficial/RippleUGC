@@ -445,6 +445,25 @@ describe("OrgCreatorsRoster · money renders ONLY behind showEarnings (CR-8)", (
     expect(screen.queryByText(/CPM/)).toBeNull();
   });
 
+  it("CPM divides Total Paid by PAYABLE views, not the displayed views", () => {
+    // 10k views shown, but only 1k on this brand's own UGC deals. $100 paid
+    // over 1k payable views = $100.00 CPM; over all 10k it would read $10.00.
+    renderRoster({
+      creators: [
+        creator({
+          id: "p",
+          name: "Payable",
+          totalViews: 10000,
+          payableViews: 1000,
+          totalPaid: 100,
+        }),
+      ],
+    });
+    const card = cardFor("Payable");
+    expect(within(card).getByText(/\$100\.00 CPM/)).toBeTruthy();
+    expect(within(card).getByText(/10,000 views/)).toBeTruthy();
+  });
+
   it("renders CPM per creator and '-' for a creator with no views", () => {
     renderRoster();
     expect(within(cardFor("Alice")).getByText(/\$10\.00 CPM/)).toBeTruthy();

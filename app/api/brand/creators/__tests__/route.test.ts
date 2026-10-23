@@ -404,6 +404,78 @@ describe("GET /api/brand/creators", () => {
     expect(call.where.markedIrrelevantAt).toBeNull();
   });
 
+  it("payableViews (CPM's denominator) counts only THIS brand's campaign posts; totalViews counts the display lens", async () => {
+    seedBrand("brand-1");
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-A",
+        joinedAt: new Date(),
+        creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+      },
+    ]);
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+    const post = (
+      platformPostId: string,
+      viewCount: number,
+      campaign: { brandId: string | null } | null,
+    ) => ({
+      viewCount,
+      platform: "INSTAGRAM",
+      platformPostId,
+      connectedAccount: { userId: "creator-A", campaign },
+      unifiedVideoLink: null,
+    });
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      post("p1", 300, { brandId: "brand-1" }), // this brand's UGC deal
+      post("p1", 0, { brandId: "brand-1" }), // same media, second provider
+      post("c1", 700, null), // campaignless account
+      post("x1", 1000, { brandId: null }), // personal campaign
+    ]);
+    mocks.prisma.payment.groupBy.mockResolvedValue([
+      { creatorId: "creator-A", _sum: { amount: 30 } },
+    ]);
+
+    const body = await (await GET(req())).json();
+    const a = body.creators[0];
+    expect(a.totalViews).toBe(2000);
+    expect(a.videoCount).toBe(3);
+    expect(a.payableViews).toBe(300);
+    expect(a.totalPaid).toBe(30);
+    // The read carries the campaign brand so the payable half is carved here.
+    const call = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    expect(call.select.connectedAccount.select.campaign).toEqual({
+      select: { brandId: true },
+    });
+  });
+
+  it("a media id two members share counts for each of them", async () => {
+    seedBrand("brand-1");
+    mocks.prisma.brandMembership.findMany.mockResolvedValue(
+      ["creator-A", "creator-B"].map((id) => ({
+        creatorId: id,
+        joinedAt: new Date(),
+        creator: { id, name: id, email: `${id}@x`, image: null },
+      })),
+    );
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue(
+      ["creator-A", "creator-B"].map((userId) => ({
+        viewCount: 900,
+        platform: "INSTAGRAM",
+        platformPostId: "collab",
+        connectedAccount: { userId, campaign: { brandId: "brand-1" } },
+        unifiedVideoLink: null,
+      })),
+    );
+
+    const body = await (await GET(req())).json();
+    for (const c of body.creators) {
+      expect(c.totalViews).toBe(900);
+      expect(c.videoCount).toBe(1);
+      expect(c.payableViews).toBe(900);
+    }
+  });
+
   it("payment query filters to status SENT/CONFIRMED only", async () => {
     seedBrand("brand-1");
     mocks.prisma.brandMembership.findMany.mockResolvedValue([

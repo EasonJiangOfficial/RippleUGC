@@ -183,7 +183,11 @@ export async function GET(
   // Same post population as the roster chips/numbers: display-lens posts,
   // with the same cross-provider collapse the roster applies (PR #1496).
   // Without this, a dual-provider duplicate inflated the hero while the
-  // roster (and the chips) counted the media once.
+  // roster (and the chips) counted the media once. Scope: THIS payload's
+  // hero, chart and topVideos. The page's Top Videos grid (/top-videos ->
+  // aggregateTopVideos) already collapses the same way; /latest-posts is a
+  // raw, DB-paginated feed by design; /cadence and the /videos pay ledger do
+  // not collapse duplicates yet.
   const uniquePosts = dedupePlatformPosts(platformPosts);
 
   // Base stats — total reach (every platform copy counts) + de-duped video

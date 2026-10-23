@@ -8,8 +8,9 @@
  * The two payloads used to be mirror images (this side had email/username/
  * joinedAt/totalPaid/publicProfileUrl and no about/handles/portfolio/deals;
  * the community side had exactly the inverse), which is what kept the two
- * roster CONTAINERS forked. MONEY (`totalPaid`) is the only key this lens adds
- * that the community lens must never carry (CR-8).
+ * roster CONTAINERS forked. MONEY (`totalPaid`, and `payableViews` — CPM's
+ * denominator) is the only data this lens adds that the community lens must
+ * never carry (CR-8).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
@@ -20,7 +21,7 @@ import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import { getMarketplaceAbout } from "@/lib/marketplace/public-about";
 import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
-import { dedupePlatformPosts } from "@/lib/platform-post-identity";
+import { countMemberViewStats } from "@/lib/brand-view-stats";
 import { trackerFieldsFromRow } from "@/lib/org/tracker";
 import {
   latestEntryPerCreatorQuery,
@@ -104,7 +105,9 @@ export async function GET(_req: NextRequest) {
       }),
       // Per-creator views/videos from PlatformPost (the real metrics store),
       // across the SAME display-lens accounts the chips show — NOT the
-      // canonical campaign.brandId pin, NOT PostTarget.viewCount.
+      // canonical campaign.brandId pin, NOT PostTarget.viewCount. The
+      // account's campaign brand rides along so the PAYABLE subset (CPM's
+      // denominator) is carved from this one read.
       prisma.platformPost.findMany({
         where: {
           connectedAccount: displayAccountWhere,
@@ -114,7 +117,9 @@ export async function GET(_req: NextRequest) {
           viewCount: true,
           platform: true,
           platformPostId: true,
-          connectedAccount: { select: { userId: true } },
+          connectedAccount: {
+            select: { userId: true, campaign: { select: { brandId: true } } },
+          },
           unifiedVideoLink: { select: { unifiedVideoId: true } },
         },
       }),
@@ -171,7 +176,15 @@ export async function GET(_req: NextRequest) {
     accountsByCreator.set(acc.userId, list);
   }
 
-  const videoStatsByCreator = aggregateDisplayViewStats(displayPosts);
+  // Displayed videos/views: every display-lens post. CPM's views: ONLY the
+  // payable half (this brand's own campaigns — memberPayableAccountWhere's
+  // population), because Total Paid is only this brand's money. Dividing it by
+  // personal/unassigned reach would read a cheaper CPM than the brand pays,
+  // and drift from the dashboard hero CPM (lib/brand/cpm.ts).
+  const videoStatsByCreator = countMemberViewStats(displayPosts).byCreator;
+  const payableStatsByCreator = countMemberViewStats(
+    displayPosts.filter((p) => p.connectedAccount.campaign?.brandId === brandId),
+  ).byCreator;
 
   const paidByCreator = new Map<string, number>();
   for (const entry of paidAggs) {
@@ -218,7 +231,7 @@ export async function GET(_req: NextRequest) {
       image: resolvedImages[i],
       joinedAt: m.joinedAt,
       totalViews: stats?.totalViews ?? 0,
-      videoCount: stats?.videoCount ?? 0,
+      videoCount: stats?.videosPosted ?? 0,
       accounts: accountsByCreator.get(m.creatorId) ?? [],
       // About precedence: creator-owned field first, marketplace fallback
       // second — identical to the community lens.
@@ -244,46 +257,10 @@ export async function GET(_req: NextRequest) {
       latestEntry: latestEntryByCreator.get(m.creatorId) ?? null,
       // MONEY — brand lens ONLY (CR-8).
       totalPaid: paidByCreator.get(m.creatorId) ?? 0,
+      payableViews: payableStatsByCreator.get(m.creatorId)?.totalViews ?? 0,
     });
   });
 
   return NextResponse.json({ creators });
 }
 
-/**
- * Per-creator videos/views over the DISPLAY-lens post set. Same counting as
- * `aggregateMemberViewStats` (cross-provider collapse, then UnifiedVideo
- * de-dup, raw view sum) so a campaignless account's posts count the same way
- * the chips already showed the handle.
- */
-function aggregateDisplayViewStats(
-  posts: ReadonlyArray<{
-    viewCount: number | null;
-    platform: string;
-    platformPostId: string | null;
-    connectedAccount: { userId: string };
-    unifiedVideoLink: { unifiedVideoId: string } | null;
-  }>,
-): Map<string, { videoCount: number; totalViews: number }> {
-  const byCreator = new Map<string, { videoCount: number; totalViews: number }>();
-  const seenUnifiedByCreator = new Map<string, Set<string>>();
-  for (const p of dedupePlatformPosts(posts)) {
-    const creatorId = p.connectedAccount.userId;
-    const views = p.viewCount ?? 0;
-    const cur = byCreator.get(creatorId) ?? { videoCount: 0, totalViews: 0 };
-    cur.totalViews += views;
-    const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
-    if (uvId) {
-      const seen = seenUnifiedByCreator.get(creatorId) ?? new Set<string>();
-      if (!seen.has(uvId)) {
-        seen.add(uvId);
-        cur.videoCount += 1;
-        seenUnifiedByCreator.set(creatorId, seen);
-      }
-    } else {
-      cur.videoCount += 1;
-    }
-    byCreator.set(creatorId, cur);
-  }
-  return byCreator;
-}
