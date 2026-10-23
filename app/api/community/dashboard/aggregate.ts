@@ -125,9 +125,11 @@ export async function aggregateMembers(
   // Pull member identities, their ALL-POSTS view/video stats (every synced
   // PlatformPost across their connected accounts — NOT just Ripple-scheduled
   // posts), and the brands across all their campaigns. Using the shared
-  // `aggregateMemberViewStats` keeps the members table reconciled with the hero
-  // KPIs and the trend/content charts, which all read PlatformPost. A window
-  // bounds on `postedAt`; "all" counts every post.
+  // `aggregateMemberViewStats` keeps the members table on the same PlatformPost
+  // population as the hero KPIs and the trend/content charts. One exception:
+  // a media id two members share (an IG collab) is credited to EACH of them
+  // here but counted once in the totals, so the members column can sum to more
+  // than the hero total. A window bounds on `postedAt`; "all" counts every post.
   const [members, viewStats, campaigns] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: memberIds } },
