@@ -37,6 +37,8 @@ export const DEFAULT_PARTNER_CALL_BOOKING_URL =
  */
 export const SITE_SETTINGS_ID = "default" as const;
 export const SITE_SETTINGS_UNIQUE_WHERE = { id: SITE_SETTINGS_ID } as const;
+/** Included edits per billing period when the row is absent (schema defaults). */
+export const DEFAULT_MONTHLY_EDIT_LIMITS = { proMonthlyEditLimit: 7, maxMonthlyEditLimit: 11 } as const;
 
 /** Extra findUnique attempts for cron/jobs after a transient pooler failure. */
 export const SITE_SETTINGS_JOB_RETRIES = 3;
@@ -98,8 +100,7 @@ function defaultSiteSettings(): SiteSettings {
     maxProRefreshes: 3,
     maxMaxRefreshes: 5,
     // Included edits per billing period. Mirrors the schema defaults.
-    proMonthlyEditLimit: 7,
-    maxMonthlyEditLimit: 11,
+    ...DEFAULT_MONTHLY_EDIT_LIMITS,
     viewFreezeDays: 14,
     maintenanceMode: false,
     stripeConnectEnabled: true,

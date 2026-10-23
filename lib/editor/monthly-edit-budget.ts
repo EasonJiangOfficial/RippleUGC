@@ -20,11 +20,11 @@
  *   · `trialSubsidised` — the free trial's own five edits are a separate cap.
  * A paid over-limit request counts too: it is still one of this month's edits.
  *
- * WORKER-SAFE: Prisma + lib/site-settings + pure lib/credits modules.
+ * WORKER-SAFE: Prisma + lib/site-settings constants + pure lib/credits modules.
  */
 import type { Plan, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getSiteSettings } from "@/lib/site-settings";
+import { DEFAULT_MONTHLY_EDIT_LIMITS, SITE_SETTINGS_UNIQUE_WHERE } from "@/lib/site-settings";
 import { billingPeriodStart } from "@/lib/credits/billing-cycle";
 import { isCreditExemptUser } from "@/lib/credits/plans";
 import { TRIAL_SUBSIDY_EXEMPT_STATUS } from "@/lib/editor/trial-subsidy";
@@ -52,8 +52,16 @@ export async function remainingMonthlyEdits(
   if (isCreditExemptUser(user)) return null;
   if (plan !== "PRO" && plan !== "MAX") return null;
 
-  // Fresh: an admin who changes the limit must see it on the next submit.
-  const settings = await getSiteSettings({ fresh: true });
+  // Fresh (no cache): an admin who changes the limit must see it on the next
+  // submit. Read through `client`, not the module prisma: inside
+  // createEditRequest's transaction a second pool connection would be held
+  // alongside the locked tx connection, and a burst of sends could exhaust
+  // the pool.
+  const settings =
+    (await client.siteSettings.findUnique({
+      where: SITE_SETTINGS_UNIQUE_WHERE,
+      select: { proMonthlyEditLimit: true, maxMonthlyEditLimit: true },
+    })) ?? DEFAULT_MONTHLY_EDIT_LIMITS;
   const limit = plan === "PRO" ? settings.proMonthlyEditLimit : settings.maxMonthlyEditLimit;
   if (limit === null || limit === undefined) return null;
 
