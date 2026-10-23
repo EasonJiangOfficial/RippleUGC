@@ -58,6 +58,8 @@ function serve(access: unknown, poolStatus = 200) {
     const url = String(input);
     if (url.startsWith("/api/credits/balance")) return { ok: true, status: 200, json: async () => METERED };
     if (url.startsWith("/api/creator/editors")) return { ok: true, status: 200, json: async () => access };
+    // The panel's own GET of the edit gate, not a submission.
+    if (url === "/api/editing/requests" && !init?.method) return { ok: true, status: 200, json: async () => ({}) };
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     calls.push({ url, method: init?.method, body });
     if (url === "/api/posts/draft") return { ok: true, json: async () => ({ id: `post-${++nextPost}` }) };

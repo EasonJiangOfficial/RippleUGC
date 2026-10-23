@@ -309,7 +309,7 @@ export function openPaidEditRequestId(row: EditorHoldRow): string | null {
  * describing the refund the creator will actually see.
  */
 export const EDITOR_HOLD_OPEN_REQUEST_REASON =
-  "Held: a paid edit for this post is still with Ripple editors, so Ripple did not publish it at its scheduled time. When the cut comes back you choose whether to use it; if no editor finishes it, your credits come back and the post publishes as it stands.";
+  "Held: an edit for this post is still with Ripple editors, so Ripple did not publish it at its scheduled time. When the cut comes back you choose whether to use it; if no editor finishes it, the post publishes as it stands.";
 
 /** Notification title. A LITERAL, not `label.toLowerCase()` — that would print "ripple". */
 export const EDITOR_HOLD_OPEN_REQUEST_TITLE =
@@ -328,7 +328,7 @@ export const EDITOR_HOLD_OPEN_REQUEST_LABEL = "Waiting on Ripple editors";
  * Pinned by lib/posts/__tests__/open-paid-edit-hold.test.ts.
  */
 export const EDITOR_HOLD_OPEN_REQUEST_EXPLANATION =
-  "This post is on hold: a paid edit is still with Ripple editors. When the cut arrives you choose whether to use it; if no editor finishes it, your credits come back and it publishes as it is.";
+  "This post is on hold: an edit is still with Ripple editors. When the cut arrives you choose whether to use it; if no editor finishes it, it publishes as it is.";
 
 /**
  * The single publish-path predicate: a creator-facing sentence when the row

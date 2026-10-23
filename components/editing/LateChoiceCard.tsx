@@ -12,22 +12,26 @@ import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import {
-  LATE_CHOICE_COPY,
+  lateChoiceCopy,
   lateChoiceIgnoredNote,
 } from "@/lib/editor/creator-request-state-meta";
 
 export function LateChoiceCard({
   requestId,
   deliveryDeadlineAt,
+  creditsCharged = 0,
   disabled = false,
   onDone,
 }: {
   requestId: string;
   deliveryDeadlineAt: string | Date | null;
+  /** Credits this job actually took. 0 (an included edit) drops every credit clause. */
+  creditsCharged?: number;
   disabled?: boolean;
   onDone?: () => void;
 }) {
   const toast = useToast();
+  const copy = lateChoiceCopy(creditsCharged);
   const [busy, setBusy] = useState(false);
 
   async function choose(action: "repool" | "refund") {
@@ -54,7 +58,11 @@ export function LateChoiceCard({
             : "Request cancelled.",
         );
       } else {
-        toast.success("Sent back to the editor pool. Your credits stay on it.");
+        toast.success(
+          creditsCharged > 0
+            ? "Sent back to the editor pool. Your credits stay on it."
+            : "Sent back to the editor pool.",
+        );
       }
       onDone?.();
     } catch {
@@ -69,10 +77,10 @@ export function LateChoiceCard({
       className="mt-3 border border-themed p-3"
       data-testid="late-choice-card"
     >
-      <p className="text-body-sm font-medium text-themed">{LATE_CHOICE_COPY.heading}</p>
-      <p className="mt-1 text-body-sm text-themed-muted">{LATE_CHOICE_COPY.note}</p>
+      <p className="text-body-sm font-medium text-themed">{copy.heading}</p>
+      <p className="mt-1 text-body-sm text-themed-muted">{copy.note}</p>
       <p className="mt-1 text-caption text-themed-dim">
-        {lateChoiceIgnoredNote(deliveryDeadlineAt)}
+        {lateChoiceIgnoredNote(deliveryDeadlineAt, new Date(), creditsCharged)}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
@@ -82,7 +90,7 @@ export function LateChoiceCard({
           onClick={() => void choose("repool")}
           data-testid="late-choice-repool"
         >
-          {LATE_CHOICE_COPY.repool.label}
+          {copy.repool.label}
         </Button>
         <Button
           size="sm"
@@ -90,11 +98,11 @@ export function LateChoiceCard({
           onClick={() => void choose("refund")}
           data-testid="late-choice-refund"
         >
-          {LATE_CHOICE_COPY.refund.label}
+          {copy.refund.label}
         </Button>
       </div>
-      <p className="mt-2 text-caption text-themed-dim">{LATE_CHOICE_COPY.repool.note}</p>
-      <p className="text-caption text-themed-dim">{LATE_CHOICE_COPY.refund.note}</p>
+      <p className="mt-2 text-caption text-themed-dim">{copy.repool.note}</p>
+      <p className="text-caption text-themed-dim">{copy.refund.note}</p>
     </div>
   );
 }

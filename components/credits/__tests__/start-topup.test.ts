@@ -120,7 +120,7 @@ describe("startCreditTopup", () => {
     const res = await startCreditTopup("create");
 
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.error).toMatch(/doesn't use credits/i);
+    if (!res.ok) expect(res.error).toBe("Credit packs come with Pro and Max.");
     expect(window.location.href).toBe("https://app.test/posts/create");
   });
 

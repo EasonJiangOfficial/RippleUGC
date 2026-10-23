@@ -100,7 +100,6 @@
 
 import { useRef } from "react";
 import { OUTPUT_COUNT_WARNING } from "@/lib/editor/output-count-warning";
-import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import { Coins, Film, Image as ImageIcon, Lock, Music, Scissors, UploadCloud, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -122,6 +121,7 @@ import {
   EDITOR_CLAIM_WINDOW_NOTE,
   EDITOR_DELIVERY_PROMISE,
 } from "@/lib/editor/windows";
+import { paidEditCost } from "@/components/editing/edit-request-dto";
 import type {
   EditRequestGateDto,
   StagedIngredient,
@@ -227,7 +227,10 @@ export function assetsStepRefusal(input: {
     planEligible: input.gate.planEligible,
     creditMetered: input.gate.creditMetered,
     balanceCredits: input.gate.balanceCredits,
-    requiredCredits: input.gate.requiredCredits * (input.videoCount ?? 1),
+    // ONLY THE PAID UNITS ARE PRICED (2026-10-23): editing is included in Pro
+    // and Max, so inside the month's allowance the cost is 0 and this step can
+    // never refuse for credits.
+    requiredCredits: paidEditCost(input.gate, input.videoCount ?? 1),
     // The free trial's subsidised-edit budget. `?? null` because an older
     // bundle can outlive a deploy and parse a gate without the field; null
     // means "do not block", so the refusal below can never be shown to a
@@ -265,8 +268,8 @@ export function assetsStepRefusal(input: {
       // 2026-08-15 ruling is that this flow stays finishable without editing.
       return {
         reason: "PLAN_NOT_ELIGIBLE",
-        title: "Editing requests are on Pro and Max",
-        detail: `Having an editor cut this costs ${input.gate.requiredCredits * (input.videoCount ?? 1)} credits, and your plan doesn't include credits. You can still plan this post — leave editing off and carry on.`,
+        title: "Editing comes with Pro and Max.",
+        detail: "You can still plan this post — leave editing off and carry on.",
       };
     case "TRIAL_EDIT_LIMIT":
       if ((input.gate.trialEditsRemaining ?? 0) > 0 && (input.videoCount ?? 1) > input.gate.trialEditsRemaining!) {
@@ -303,10 +306,11 @@ export function assetsStepRefusal(input: {
         // creator outside the credit system and the credit-worded panel cannot
         // be rendered to them.
         reason: "INSUFFICIENT_CREDITS",
-        title: `You need ${readiness.shortfallCredits} more credit${
-          readiness.shortfallCredits === 1 ? "" : "s"
-        }`,
-        detail: `Having an editor cut this costs ${input.gate.requiredCredits * (input.videoCount ?? 1)} credits. Planning the post itself is free.`,
+        // The MONTHLY_EDIT_LIMIT wall, in the server's own sentence. Reached
+        // only when this send goes past the included edits AND the balance
+        // cannot cover the overflow.
+        title: "This month's edits are used. Buy a credit pack for more.",
+        detail: `This send needs ${paidEditCost(input.gate, input.videoCount ?? 1)} credits and you have ${input.gate.balanceCredits}. Planning the post itself is free.`,
       };
     case "NO_REFERENCE_VIDEO":
       // Q12.3, and it is NOT NULL in the database — a request without one
@@ -344,7 +348,6 @@ export function ComposerAssetsStep({
   onBuyCredits,
   noReferenceDetail,
 }: ComposerAssetsStepProps) {
-  const t = useEditorT("marketplace");
   const inputRef = useRef<HTMLInputElement>(null);
   const refusal = assetsStepRefusal({
     gate,
@@ -394,7 +397,13 @@ export function ComposerAssetsStep({
         <PlanRefusalNotice
           testId="composer-assets-refusal"
           label={
-            refusal.reason === "NO_REFERENCE_VIDEO" ? "One step back" : trialCountTooHigh ? "Adjust video count" : "Plan required"
+            refusal.reason === "NO_REFERENCE_VIDEO"
+              ? "One step back"
+              : trialCountTooHigh
+                ? "Adjust video count"
+                : refusal.reason === "INSUFFICIENT_CREDITS"
+                  ? "Monthly edits used"
+                  : "Plan required"
           }
           title={refusal.title}
           detail={
@@ -530,6 +539,8 @@ export function ComposerAssetsStep({
               >
                 {refusal.reason === "NO_REFERENCE_VIDEO"
                   ? "Pick a reference video first, then you can turn this on. You can also carry on without an editor."
+                  : refusal.reason === "INSUFFICIENT_CREDITS"
+                    ? "This month's included edits are used, so this stays off until you buy a credit pack. You can still finish this post without an editor — just press Continue."
                   : trialCountTooHigh
                     ? `Reduce the count to ${gate?.trialEditsRemaining} finished video${gate?.trialEditsRemaining === 1 ? "" : "s"} or fewer to use your remaining trial allowance.`
                     : "Not included in your plan yet, so this stays off. You can still finish this post without an editor — just press Continue."}
@@ -556,17 +567,13 @@ export function ComposerAssetsStep({
                 ? "Once an editor takes your job, your finished videos come back within 24 hours."
                 : EDITOR_DELIVERY_PROMISE}
             </span>
-            {/* ⚠️ Q8 — THE CREDIT SENTENCES ARE METERED-PLANS-ONLY, INCLUDING
-                  THE REFUND ONE. "Your credits come back" is a statement ABOUT
-                  CREDITS, and a plan outside the credit system must never be
-                  shown one: they are not at a zero balance, they are not
-                  metered at all. The delivery promise above is true for
-                  everyone and is stated for everyone. */}
-            {gate?.creditMetered && (
-              <span className="mt-1 block text-control text-themed-dim">
-                {t(gate.requiredCredits * videoCount === 1 ? "sendCreditPriceOne" : "sendCreditPrice", { credits: gate.requiredCredits * videoCount })} {EDITOR_CLAIM_WINDOW_NOTE}
-              </span>
-            )}
+            {/* NO PRICE LINE (2026-10-23). Editing is included in Pro and Max, so a
+                standing "costs N credits" sentence is false for most sends. The
+                figure appears only on the send button, past the included edits.
+                What is left is the claim-window fact, which is true for all. */}
+            <span className="mt-1 block text-control text-themed-dim">
+              {EDITOR_CLAIM_WINDOW_NOTE}
+            </span>
             {/* A toggle whose OFF state is unexplained reads as broken. The
                 LOCKED explanation moved up to sit under the title — see the
                 block header. Never a tooltip: a hover-only explanation does

@@ -26,8 +26,8 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 
+import * as ActionCostNote from "@/components/credits/ActionCostNote";
 import {
-  EditCostNote,
   PremiumPostCostNote,
   PremiumPostCostSuffix,
   premiumPostTotalCredits,
@@ -71,60 +71,15 @@ async function settle() {
   await screen.findByTestId("probe").catch(() => null);
 }
 
-describe("EditCostNote", () => {
-  it("reads the edit price off the wire rather than restating it", async () => {
-    stubBalance(METERED);
-    render(<EditCostNote />);
-    const note = await screen.findByTestId("edit-cost-note");
-    // 7, not 4: the number came from the payload, so a rate-table bump moves
-    // this copy with it.
-    expect(note.textContent).toContain("7 credits");
-  });
-
-  it("pluralises through the shared helper, so a 1-credit rate is not '1 credits'", async () => {
-    stubBalance({ ...METERED, editCostCredits: 1 });
-    render(<EditCostNote />);
-    const note = await screen.findByTestId("edit-cost-note");
-    expect(note.textContent).toContain("1 credit,");
-    expect(note.textContent).not.toContain("1 credits");
-  });
-
-  it("repeats the refund promise, which is real server-side", async () => {
-    // `sweepUnclaimedRequests` → `refundEditRequestCredits`
-    // (lib/editor/request-sweep.ts:150), scheduled every 5 minutes in
-    // worker/index.ts. Verified before this copy was propagated to a second
-    // surface; a promise the server does not keep must never be repeated.
-    stubBalance(METERED);
-    render(<EditCostNote />);
-    const note = await screen.findByTestId("edit-cost-note");
-    expect(note.textContent).toMatch(/credits come back/i);
-  });
-
-  it("SPEC Q8 — says nothing at all to a plan outside the credit system", async () => {
-    stubBalance({ metered: false, plan: "LITE" });
-    const { container } = render(<EditCostNote />);
-    await settle();
-    expect(screen.queryByTestId("edit-cost-note")).toBeNull();
-    expect(container.textContent).toBe("");
-  });
-
-  it("tells an ADMIN it is 'Included for admins' — and prints NO figure", async () => {
-    // Was "says nothing to an ADMIN" until 2026-10-12. The slot is no longer
-    // silently blank on the one account that walks the whole funnel, but the
-    // no-invented-number rule is unchanged: the wire carries no price for it.
-    stubBalance({ metered: false, unlimited: true, plan: "ADMIN" });
-    render(<EditCostNote />);
-    const note = await screen.findByTestId("edit-cost-note");
-    expect(note.textContent).toBe("Included for admins.");
-    expect(note.textContent).not.toMatch(/\d|credit/i);
-  });
-
-  it("says nothing when the balance cannot be read", async () => {
-    // Never a fail-zero: "costs 0 credits" is worse than silence.
-    stubBalance(null);
-    render(<EditCostNote />);
-    await settle();
-    expect(screen.queryByTestId("edit-cost-note")).toBeNull();
+// ⛔ SPEC CHANGE 2026-10-23 (owner: "Just offer editing services for Pro and
+// Max. Don't offer any credits."). Editing is INCLUDED in Pro and Max, so the
+// always-on "Costs 4 credits, taken when it is sent..." line is deleted. A
+// credit figure now appears only on a send button past the month's included
+// edits. The export is gone, not merely unmounted: a deleted symbol cannot be
+// re-mounted by accident.
+describe("EditCostNote (deleted 2026-10-23)", () => {
+  it("is no longer exported", () => {
+    expect("EditCostNote" in ActionCostNote).toBe(false);
   });
 });
 

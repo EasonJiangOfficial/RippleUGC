@@ -184,7 +184,7 @@ describe("BatchPlanPanel: a batch-plan row the posting partner answered is hones
     );
     fireEvent.change(screen.getByTestId("batch-file-input"), { target: { files: extra.map((_, i) => new File([new Uint8Array([1])], `clip-${i + 1}.mp4`, { type: "video/mp4" })) } });
     fireEvent.click(screen.getByTestId("batch-continue"));
-    fireEvent.click(screen.getByRole("button", { name: /^Plan \d+ videos? · Free$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Plan \d+ videos?$/ }));
     await waitFor(() => expect(screen.getByTestId("batch-summary").textContent).not.toMatch(/ of \d+ done\./));
     return screen.getByTestId("batch-summary").textContent;
   }
