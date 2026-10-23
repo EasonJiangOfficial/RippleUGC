@@ -79,6 +79,9 @@ interface ConnectedAccountSummary {
   platform: string;
   username: string;
   followersCount: number | null;
+  /** Synced PlatformPost rows (all time); 0 = not synced yet. Absent on an
+   *  older payload, which then counts as synced (the deal-wide check holds). */
+  syncedPostCount?: number;
 }
 
 export interface CampaignStatsResponse {
@@ -232,9 +235,16 @@ interface CampaignStatsCardProps {
   onRetryPosts?: () => void;
   /** False on a deactivated deal: no "Schedule your first post" link. */
   canSchedule?: boolean;
+  /** Changes whenever the page re-reads the deal (connect polling, refresh,
+   *  a sync): the engagement stats refetch with it (review F1). */
+  refreshKey?: number;
 }
 
 type EngagementState = "loading" | "error" | "no-accounts" | "no-sync" | "ready";
+
+/** The only error text shown: never the server's raw string ("Not found",
+ *  "Unauthorized"), which means nothing to a creator (review F4). */
+const STATS_ERROR = "Couldn't load views and engagement.";
 
 export function ChartTooltip({ active, payload, label }: {
   active?: boolean;
@@ -275,23 +285,27 @@ export function CampaignStatsCard({
   postsError = false,
   onRetryPosts,
   canSchedule = true,
+  refreshKey = 0,
 }: CampaignStatsCardProps) {
   // View-as is read-only: it cannot schedule a post either.
   const { readOnly } = useImpersonation();
   const [stats, setStats] = useState<CampaignStatsResponse | null>(null);
   const [statsLoading, setStatsLoading] = useState(true);
-  const [statsError, setStatsError] = useState<string | null>(null);
+  const [statsError, setStatsError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [metric, setMetric] = useState<MetricKey>("posts");
   const [range, setRange] = useState<RangeKey>("30d");
   const [platform, setPlatform] = useState<PlatformKey>("ALL");
 
   // ONE fetch at the widest range; 7d/30d are its trailing slices, so the
-  // range control never refetches or flashes a skeleton.
+  // range control never refetches or flashes a skeleton. It refetches when
+  // the page re-reads the deal (`refreshKey`): a connect or a first sync
+  // must not leave "Connect an account" up beside the new account (F1). A
+  // refetch keeps the loaded figures on screen until the new ones land.
   useEffect(() => {
     let cancelled = false;
     setStatsLoading(true);
-    setStatsError(null);
+    setStatsError(false);
     fetch(
       `/api/campaigns/${campaignId}/stats?range=90&tz=${encodeURIComponent(viewerTimeZone())}`,
     )
@@ -301,13 +315,13 @@ export function CampaignStatsCard({
           | null;
         if (cancelled) return;
         if (!res.ok || !json) {
-          setStatsError(json?.error ?? "Couldn't load views and engagement.");
+          setStatsError(true);
           return;
         }
         setStats(json);
       })
       .catch(() => {
-        if (!cancelled) setStatsError("Couldn't load views and engagement.");
+        if (!cancelled) setStatsError(true);
       })
       .finally(() => {
         if (!cancelled) setStatsLoading(false);
@@ -315,17 +329,7 @@ export function CampaignStatsCard({
     return () => {
       cancelled = true;
     };
-  }, [campaignId, retry]);
-
-  const engagementState: EngagementState = statsLoading
-    ? "loading"
-    : statsError || !stats
-      ? "error"
-      : stats.connectedAccounts.length === 0
-        ? "no-accounts"
-        : stats.postCount === 0
-          ? "no-sync"
-          : "ready";
+  }, [campaignId, retry, refreshKey]);
 
   const days = RANGE_DAYS[range];
 
@@ -351,6 +355,24 @@ export function CampaignStatsCard({
   // post), else the single platform line.
   const tileKey = seriesKeys.includes(TOTAL) ? TOTAL : seriesKeys[0];
 
+  // Engagement state for what is SELECTED: a platform filtered to one with no
+  // connected (or no synced) account reads "—", not a per-platform fake 0
+  // (review F3), even when another platform has data.
+  const filteredAccounts =
+    activePlatform === "ALL"
+      ? null
+      : (stats?.connectedAccounts ?? []).filter((a) => a.platform.toLowerCase() === activePlatform);
+  const engagementState: EngagementState =
+    statsLoading && !stats
+      ? "loading"
+      : statsError || !stats
+        ? "error"
+        : stats.connectedAccounts.length === 0 || filteredAccounts?.length === 0
+          ? "no-accounts"
+          : stats.postCount === 0 || filteredAccounts?.every((a) => a.syncedPostCount === 0)
+            ? "no-sync"
+            : "ready";
+
   // Every drawn line gets an explicit 0 on its empty days: a missing key is a
   // GAP in the area, not a zero.
   const rowsFor = (m: MetricKey): ChartRow[] =>
@@ -370,11 +392,14 @@ export function CampaignStatsCard({
   const isEngagement = metric !== "posts";
   const engagementReady = engagementState === "ready";
 
+  const filteredLabel = activePlatform === "ALL" ? null : platformLabel(activePlatform);
   const engagementHint =
     engagementState === "no-accounts"
-      ? "Connect an account to see views, likes and engagement."
+      ? `Connect ${filteredLabel ? `a ${filteredLabel}` : "an"} account to see views, likes and engagement.`
       : engagementState === "no-sync"
-        ? "Views and engagement appear after your accounts' first sync."
+        ? filteredLabel
+          ? `${filteredLabel} views and engagement appear after the account's first sync.`
+          : "Views and engagement appear after your accounts' first sync."
         : null;
 
   const tileValue = (key: MetricKey) => {
@@ -410,7 +435,7 @@ export function CampaignStatsCard({
     chart = (
       <ChartEmpty>
         <AlertOctagon className="w-6 h-6 mx-auto mb-2 text-themed-dim" />
-        <p className="text-sm text-themed-muted">{statsError ?? "Couldn't load views and engagement."}</p>
+        <p className="text-sm text-themed-muted">{STATS_ERROR}</p>
         <button
           type="button"
           onClick={() => setRetry((n) => n + 1)}
@@ -595,7 +620,7 @@ export function CampaignStatsCard({
 
       {!isEngagement && (engagementHint || engagementState === "error") && (
         <p className="text-xs text-themed-dim" data-testid="engagement-hint">
-          {engagementHint ?? statsError ?? "Couldn't load views and engagement."}
+          {engagementHint ?? STATS_ERROR}
         </p>
       )}
 

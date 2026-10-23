@@ -542,6 +542,9 @@ export default function CampaignDetailPage() {
     setPostsPage(1);
   }, [platformFilter, sort]);
   const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
+  // Bumped on every successful re-read of the deal, so the performance card
+  // refetches its engagement stats after a connect, a refresh or a sync.
+  const [statsRefresh, setStatsRefresh] = useState(0);
   // graph-data failing must not read as "0 posts" in the performance card.
   const [graphError, setGraphError] = useState(false);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
@@ -1320,6 +1323,7 @@ export default function CampaignDetailPage() {
         const data = await campaignRes.json();
         campaignData = data;
         setCampaign(data);
+        setStatsRefresh((n) => n + 1);
         setLoadError(false);
         // Pay drafts are no longer mirrored here — PayStructureForm seeds
         // itself from `campaign` and is remounted on edit-toggle.
@@ -2812,6 +2816,7 @@ export default function CampaignDetailPage() {
         postsError={graphError}
         onRetryPosts={reloadGraph}
         canSchedule={campaign.archivedAt == null}
+        refreshKey={statsRefresh}
       />
 
       {/* Video Inspiration — Pro only */}

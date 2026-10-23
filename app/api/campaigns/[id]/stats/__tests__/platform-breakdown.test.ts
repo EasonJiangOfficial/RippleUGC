@@ -145,6 +145,29 @@ describe("GET /api/campaigns/[id]/stats — platform breakdown", () => {
     expect(body).not.toHaveProperty("viewCount");
   });
 
+  it("leaves PARTNER handles out of every figure: counts, roster and the bucket query (review F2)", async () => {
+    mocks.prisma.$queryRaw.mockResolvedValue([]);
+    await get();
+    const notPartner = { provider: { not: "PARTNER" } };
+    expect(mocks.prisma.connectedAccount.findMany.mock.calls[0][0].where).toMatchObject(notPartner);
+    expect(mocks.prisma.platformPost.count.mock.calls[0][0].where.connectedAccount).toMatchObject(notPartner);
+    expect(
+      mocks.prisma.unifiedVideo.count.mock.calls[0][0].where.links.some.platformPost.connectedAccount,
+    ).toMatchObject(notPartner);
+    const [strings, ...values] = mocks.prisma.$queryRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+    expect(strings.join("?")).toMatch(/ca\."provider" <> \?/);
+    expect(values).toContain("PARTNER");
+  });
+
+  it("reports each account's synced post count, so 0 reads as 'not synced yet' (review F3)", async () => {
+    mocks.prisma.$queryRaw.mockResolvedValue([]);
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      { id: "a1", platform: "TIKTOK", username: "t", profilePictureUrl: null, followersCount: null, mediaCount: null, _count: { platformPosts: 0 } },
+    ]);
+    const body = await get();
+    expect(body.connectedAccounts[0].syncedPostCount).toBe(0);
+  });
+
   it("days with no posts carry an empty split, not a missing one", async () => {
     mocks.prisma.$queryRaw.mockResolvedValue([]);
     const body = await get();

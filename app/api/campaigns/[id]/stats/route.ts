@@ -11,6 +11,11 @@
  *
  * The all-time `viewCount`/`likeCount`/... sums were dropped (review F7): the
  * only consumer, the deal performance card, sums the time-series instead.
+ *
+ * PARTNER handles (the retired boosted rail's token-less rows) are left out of
+ * EVERY figure here: the deal page never shows them (page.tsx isPartnerAccount),
+ * so their engagement or followers would be figures for accounts the page says
+ * are not there (review F2, 2026-10-22).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
@@ -18,6 +23,14 @@ import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
 
 type Params = { params: Promise<{ id: string }> };
+
+/** The deal's own accounts: connected, and not a PARTNER handle. */
+const PARTNER_PROVIDER = "PARTNER";
+const ownAccounts = (campaignId: string) => ({
+  campaignId,
+  disconnectedAt: null,
+  provider: { not: PARTNER_PROVIDER },
+});
 
 /**
  * One day-bucket as Postgres returns it. `day` is already the "YYYY-MM-DD"
@@ -67,6 +80,9 @@ interface CampaignStatsResponse {
     profilePictureUrl: string | null;
     followersCount: number | null;
     mediaCount: number | null;
+    /** Synced PlatformPost rows for this account (all time). 0 = not synced
+     *  yet, so the card can say "first sync" per platform, not show 0. */
+    syncedPostCount: number;
   }>;
 }
 
@@ -172,7 +188,7 @@ export async function GET(req: NextRequest, { params }: Params) {
         links: {
           some: {
             platformPost: {
-              connectedAccount: { campaignId: id, disconnectedAt: null },
+              connectedAccount: ownAccounts(id),
             },
           },
         },
@@ -180,12 +196,12 @@ export async function GET(req: NextRequest, { params }: Params) {
     }),
     prisma.platformPost.count({
       where: {
-        connectedAccount: { campaignId: id, disconnectedAt: null },
+        connectedAccount: ownAccounts(id),
         unifiedVideoLink: null,
       },
     }),
     prisma.connectedAccount.findMany({
-      where: { campaignId: id, disconnectedAt: null },
+      where: ownAccounts(id),
       select: {
         id: true,
         platform: true,
@@ -238,6 +254,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       JOIN "ConnectedAccount" ca ON ca."id" = pp."connectedAccountId"
       WHERE ca."campaignId" = ${id}
         AND ca."disconnectedAt" IS NULL
+        AND ca."provider" <> ${PARTNER_PROVIDER}
         AND pp."postedAt" >= ${since.toISOString()}::timestamp
       GROUP BY 1, 2
     `,
@@ -281,6 +298,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       // Fall back to PlatformPost row count when mediaCount isn't
       // populated (PFM-provider accounts don't get it from upstream).
       mediaCount: a.mediaCount ?? a._count.platformPosts,
+      syncedPostCount: a._count.platformPosts,
     })),
   };
 

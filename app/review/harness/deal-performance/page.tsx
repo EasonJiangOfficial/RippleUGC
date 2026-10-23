@@ -15,7 +15,10 @@ import {
  *
  * `?case=default`      — posts and synced engagement on Instagram + TikTok.
  * `?case=no-accounts`  — posts, but no connected accounts (engagement "—").
- * `?case=error`        — the stats API fails (inline error, Posts still works).
+ * `?case=tiktok-unlinked` — TikTok posts, but only Instagram is connected
+ *                       (TikTok engagement "—", review F3).
+ * `?case=error`        — the stats API fails with a raw "Not found" (the card
+ *                       shows its own friendly text, review F4).
  * `?case=loading`      — the stats API never answers.
  * `?case=posts-error`  — graph-data failed (Posts "—" + retry, engagement fine).
  *
@@ -69,8 +72,12 @@ function stats(kase: string) {
     const ig = Math.round(noise(daysAgo + 300) * 9000 + (daysAgo < 30 ? 4000 : 800));
     const tt = Math.round(noise(daysAgo + 400) * 14000 + 600);
     const byPlatform =
-      kase === "no-accounts" ? {} : { INSTAGRAM: metrics(ig), TIKTOK: metrics(tt) };
-    const total = kase === "no-accounts" ? 0 : ig + tt;
+      kase === "no-accounts"
+        ? {}
+        : kase === "tiktok-unlinked"
+          ? { INSTAGRAM: metrics(ig) }
+          : { INSTAGRAM: metrics(ig), TIKTOK: metrics(tt) };
+    const total = kase === "no-accounts" ? 0 : kase === "tiktok-unlinked" ? ig : ig + tt;
     return { date: day, ...metrics(total), byPlatform };
   });
   return {
@@ -80,8 +87,10 @@ function stats(kase: string) {
       kase === "no-accounts"
         ? []
         : [
-            { id: "a1", platform: "INSTAGRAM", username: "glowlab", followersCount: 12400 },
-            { id: "a2", platform: "TIKTOK", username: "glowlab.tok", followersCount: null },
+            { id: "a1", platform: "INSTAGRAM", username: "glowlab", followersCount: 12400, syncedPostCount: 40 },
+            ...(kase === "tiktok-unlinked"
+              ? []
+              : [{ id: "a2", platform: "TIKTOK", username: "glowlab.tok", followersCount: null, syncedPostCount: 24 }]),
           ],
   };
 }
@@ -98,7 +107,7 @@ function install(kase: string) {
       const ok = kase !== "error";
       return Promise.resolve(
         new Response(
-          JSON.stringify(ok ? stats(kase) : { error: "Couldn't load views and engagement." }),
+          JSON.stringify(ok ? stats(kase) : { error: "Not found" }),
           { status: ok ? 200 : 500, headers: { "Content-Type": "application/json" } },
         ),
       );

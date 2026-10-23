@@ -330,18 +330,77 @@ describe("Deal performance card — no fake zeros", () => {
 });
 
 describe("Deal performance card — API error stays inline", () => {
-  it("engagement shows — and the error, Posts keeps working, Try again refetches", async () => {
-    const f = mockStats({ error: "Stats are down." }, false);
+  it("engagement shows — and a friendly error (never the server's raw string), Posts keeps working, Try again refetches", async () => {
+    const f = mockStats({ error: "Not found" }, false);
     render(<CampaignStatsCard campaignId="camp-1" postEntries={POSTS} />);
     await waitFor(() => expect(value("views")).toBe("—"));
     expect(value("posts")).toBe("4");
-    expect(screen.getByTestId("engagement-hint").textContent).toBe("Stats are down.");
+    expect(screen.getByTestId("engagement-hint").textContent).toBe("Couldn't load views and engagement.");
     expect(screen.getByTestId("performance-chart").getAttribute("data-metric")).toBe("posts");
 
     fireEvent.click(tile("views"));
-    expect(screen.getByTestId("performance-chart-empty").textContent).toContain("Stats are down.");
+    const empty = screen.getByTestId("performance-chart-empty");
+    expect(empty.textContent).toContain("Couldn't load views and engagement.");
+    // Review F4: a 404 from the tenant guard must not read "Not found".
+    expect(screen.queryByText(/not found/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(f).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("Deal performance card — refetches when the page re-reads the deal (review F1)", () => {
+  it("a new refreshKey refetches the stats, and the old figures stay up meanwhile", async () => {
+    const empty = stats({ connectedAccounts: [], postCount: 0, timeseries: timeseries().map((p) => ({ ...p, ...zero, byPlatform: {} })) });
+    let body: unknown = empty;
+    const f = vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => body } as Response));
+    global.fetch = f as unknown as typeof fetch;
+    const { rerender } = render(<CampaignStatsCard campaignId="camp-1" postEntries={POSTS} refreshKey={1} />);
+    await waitFor(() => expect(value("views")).toBe("—"));
+    expect(screen.getByTestId("engagement-hint").textContent).toMatch(/connect an account/i);
+
+    // The creator connects an account; the page's poll re-reads the deal.
+    body = stats();
+    rerender(<CampaignStatsCard campaignId="camp-1" postEntries={POSTS} refreshKey={2} />);
+    // No skeleton flash while the refetch is in flight.
+    expect(screen.queryAllByTestId(/^metric-value-/)).toHaveLength(6);
+    await waitFor(() => expect(value("views")).toBe("450"));
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("engagement-hint")).toBeNull();
+  });
+});
+
+describe("Deal performance card — no per-platform fake zeros (review F3)", () => {
+  const noTikTok = () =>
+    timeseries().map((p) => {
+      const { TIKTOK: _drop, ...rest } = p.byPlatform;
+      return { ...p, byPlatform: rest };
+    });
+  const pick = (name: string) =>
+    fireEvent.click(within(screen.getByRole("group", { name: "Performance platform" })).getByRole("button", { name }));
+
+  it("a platform with Ripple posts but no connected account reads — with a per-platform hint", async () => {
+    const ig = stats().connectedAccounts[0];
+    await renderReady(stats({ connectedAccounts: [ig], timeseries: noTikTok() }));
+    pick("TikTok");
+    expect(value("posts")).toBe("2");
+    for (const k of ["views", "likes", "comments", "shares", "saved"]) expect(value(k)).toBe("—");
+    expect(screen.getByTestId("engagement-hint").textContent).toMatch(/connect a tiktok account/i);
+    fireEvent.click(tile("views"));
+    expect(screen.getByTestId("performance-chart-empty").textContent).toMatch(/connect a tiktok account/i);
+
+    // Instagram still has real figures.
+    pick("Instagram");
+    expect(value("views")).toBe("400");
+  });
+
+  it("a connected platform with nothing synced yet reads — (first sync), not 0", async () => {
+    const [ig, tt] = stats().connectedAccounts;
+    await renderReady(
+      stats({ connectedAccounts: [{ ...ig, syncedPostCount: 3 }, { ...tt, syncedPostCount: 0 }], timeseries: noTikTok() }),
+    );
+    pick("TikTok");
+    expect(value("views")).toBe("—");
+    expect(screen.getByTestId("engagement-hint").textContent).toMatch(/tiktok views and engagement appear after the account's first sync/i);
   });
 });
 

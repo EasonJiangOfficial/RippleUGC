@@ -1334,6 +1334,16 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(150);
     },
   },
+  {
+    slug: "deal-performance-tiktok-unlinked",
+    path: "/review/harness/deal-performance?case=tiktok-unlinked",
+    settleMs: 400,
+    action: async (page) => {
+      await page.getByRole("group", { name: "Performance platform" }).getByRole("button", { name: "TikTok" }).click();
+      await page.getByTestId("metric-tile-views").click();
+      await page.waitForTimeout(150);
+    },
+  },
   { slug: "deal-performance-no-accounts", path: "/review/harness/deal-performance?case=no-accounts", settleMs: 400 },
   {
     slug: "deal-performance-no-accounts-views",
