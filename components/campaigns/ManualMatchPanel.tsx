@@ -487,16 +487,18 @@ function SortSelect({
   value,
   onChange,
   ariaLabel,
+  className = "",
 }: {
   value: PanelSortOption;
   onChange: (opt: PanelSortOption) => void;
   ariaLabel: string;
+  className?: string;
 }) {
   return (
     <select
       value={value}
       onChange={(e) => onChange(e.target.value as PanelSortOption)}
-      className="shrink-0 text-xs bg-[var(--surface)] border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-[var(--color-primary)] cursor-pointer"
+      className={`${className} shrink-0 text-xs bg-[var(--surface)] border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-[var(--color-primary)] cursor-pointer`}
       aria-label={ariaLabel}
     >
       {PANEL_SORT_OPTIONS.map((opt) => (
@@ -528,7 +530,21 @@ export function ManualMatchPanel({
 }: ManualMatchPanelProps) {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("matched");
+  // The panel opens on Matched, but a deal with nothing matched yet opens on
+  // Unmatched — where its videos actually are. That auto-pick happens ONCE per
+  // open, on the first load that returns any video, and never after the user
+  // has clicked a tab: a later refetch (refreshToken / onChanged) must not
+  // yank the tab out from under them.
+  const userPickedTab = useRef(false);
+  const autoTabPending = useRef(true);
+  function pickTab(next: Tab) {
+    userPickedTab.current = true;
+    setTab(next);
+  }
   const [loading, setLoading] = useState(false);
+  // The last load could not read both lists: with nothing on screen the panel
+  // must say so (with a retry), never "No videos yet" (review V1).
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // ── Matched tab state ──
   const [matchedGroups, setMatchedGroups] = useState<MatchedGroup[]>([]);
@@ -643,8 +659,24 @@ export function ManualMatchPanel({
         // Monotonic guard: a newer fetch started while this one was in
         // flight — drop this (stale) response wholesale.
         if (seq !== loadSeq.current) return null;
+        setLoadFailed(!freshMatched || !freshUnmatched);
         if (freshMatched) setMatchedGroups(freshMatched);
         if (freshUnmatched) setUnmatchedPosts(freshUnmatched);
+        if (
+          autoTabPending.current &&
+          freshMatched &&
+          freshUnmatched &&
+          freshMatched.length + freshUnmatched.length > 0
+        ) {
+          autoTabPending.current = false;
+          if (
+            !userPickedTab.current &&
+            freshMatched.length === 0 &&
+            freshUnmatched.length > 0
+          ) {
+            setTab("unmatched");
+          }
+        }
         // A failed/invalid earnings response during a SILENT reload (e.g.
         // Sync & Refresh) must not wipe payout chips the user is looking at
         // — keep the stale money until a load actually succeeds (Bugbot,
@@ -656,6 +688,7 @@ export function ManualMatchPanel({
         }
         return freshUnmatched;
       } catch {
+        if (seq === loadSeq.current) setLoadFailed(true);
         if (!silent) toast.error("Failed to load videos");
         return null;
       } finally {
@@ -669,6 +702,8 @@ export function ManualMatchPanel({
     if (open) {
       setSelection(emptySelection());
       setTab("matched");
+      userPickedTab.current = false;
+      autoTabPending.current = true;
       fetchAll();
     }
   }, [open, fetchAll]);
@@ -1187,84 +1222,150 @@ export function ManualMatchPanel({
     return (key: string) => byKey.get(key) ?? null;
   })();
 
+  // ONE PLATFORM = NOTHING TO MATCH. A match is the same video on 2+
+  // platforms, so when every video in scope sits on a single platform there
+  // is nothing to match against: no tabs, no builder — just the videos, as one
+  // list. (Any matched group already spans 2+ platforms, so groups imply the
+  // tabs.) The second platform's first video brings the tabs back.
+  const singlePlatform =
+    matchedGroups.length === 0 &&
+    unmatchedPosts.length > 0 &&
+    new Set(unmatchedPosts.map((p) => p.platform)).size === 1;
+  // A selection made while a second platform was here would otherwise hide
+  // and come back pointing at posts that may be gone.
+  useEffect(() => {
+    if (singlePlatform) setSelection(emptySelection());
+  }, [singlePlatform]);
+  // ZERO VIDEOS = NOTHING TO MATCH either: one empty line, no tabs, no sort,
+  // no payout row. The tabs exist only when there is something to match: a
+  // matched group, or unmatched videos on 2+ platforms. This also keeps the
+  // spinner alone until the first load lands (no tab bar that then vanishes).
+  const noVideos = matchedGroups.length === 0 && unmatchedPosts.length === 0;
+  const showTabs =
+    matchedGroups.length > 0 ||
+    new Set(unmatchedPosts.map((p) => p.platform)).size > 1;
+
+  // Payout summary — the creator's canonical total for this scope, the same
+  // number on the brand and creator lenses (and the same number the pay cycle
+  // pays). Rendered only when the earnings endpoint loaded.
+  const payoutBar = earnings ? (
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <DollarSign className="w-4 h-4 text-themed-dim shrink-0" />
+          {/* ⛔ THE EXPLANATION IS A HOVER, NOT A LINE (owner, 2026-08-31:
+              *"move this subtext into an i icon"*). It states a rule people
+              query when the number surprises them, so it has to stay
+              reachable - it just does not need to sit under the label all
+              the time. A real <button> trigger, so Radix opens it on focus
+              as well as hover and a keyboard can reach it. */}
+          <div className="min-w-0">
+            <span className="inline-flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-themed whitespace-nowrap">Total payout</p>
+              <TooltipProvider delayDuration={0}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label="How total payout is worked out"
+                      data-testid="total-payout-info"
+                      className="inline-flex items-center justify-center rounded-sm text-themed-dim transition-colors hover:text-themed-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
+                    >
+                      <Info className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom" className="max-w-xs">
+                    Each video pays once on its best platform, including its
+                    share of any view bonus.
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            </span>
+          </div>
+        </div>
+        <span className="text-base font-medium text-themed tabular-nums shrink-0">
+          {fmtMoney(earnings.totalEarnings)}
+        </span>
+      </div>
+  ) : null;
+
   // The panel body is identical for both variants — only the wrapper differs.
   const panelBody = (
     <>
-      {/* Payout summary — the creator's canonical total for this scope, the
-          same number on the brand and creator lenses (and the same number the
-          pay cycle pays). Rendered only when the earnings endpoint loaded. */}
-      {earnings && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <DollarSign className="w-4 h-4 text-themed-dim shrink-0" />
-            {/* ⛔ THE EXPLANATION IS A HOVER, NOT A LINE (owner, 2026-08-31:
-                *"move this subtext into an i icon"*). It states a rule people
-                query when the number surprises them, so it has to stay
-                reachable - it just does not need to sit under the label all
-                the time. A real <button> trigger, so Radix opens it on focus
-                as well as hover and a keyboard can reach it. */}
-            <div className="min-w-0">
-              <span className="inline-flex items-center gap-1.5">
-                <p className="text-xs font-semibold text-themed">Total payout</p>
-                <TooltipProvider delayDuration={0}>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        aria-label="How total payout is worked out"
-                        data-testid="total-payout-info"
-                        className="inline-flex items-center justify-center rounded-sm text-themed-dim transition-colors hover:text-themed-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
-                      >
-                        <Info className="h-3 w-3" aria-hidden="true" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom" className="max-w-xs">
-                      Each video pays once on its best platform, including its
-                      share of any view bonus.
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              </span>
-            </div>
-          </div>
-          <span className="text-base font-medium text-themed tabular-nums shrink-0">
-            {fmtMoney(earnings.totalEarnings)}
-          </span>
+      {payoutBar && showTabs && <div className="mb-4">{payoutBar}</div>}
+      {/* One list: the sort shares the payout row (no row of its own); on a
+          phone the bar needs the width, so the sort drops under it. */}
+      {singlePlatform && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          {payoutBar && <div className="min-w-[16rem] flex-1">{payoutBar}</div>}
+          <SortSelect
+            value={sortOption}
+            onChange={setSortOption}
+            ariaLabel="Sort videos"
+            className="ml-auto"
+          />
         </div>
       )}
 
       {/* Tabs */}
-      <div className="flex border-b border-themed mb-4">
-        <button
-          type="button"
-          onClick={() => setTab("matched")}
-          className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
-            tab === "matched"
-              ? "border-[var(--color-primary)] text-[var(--link)]"
-              : "border-transparent text-themed-dim hover:text-themed"
-          }`}
-        >
-          <Link2 className="w-3.5 h-3.5 inline mr-1.5" />
-          Matched ({matchedGroups.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("unmatched")}
-          className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
-            tab === "unmatched"
-              ? "border-[var(--color-primary)] text-[var(--link)]"
-              : "border-transparent text-themed-dim hover:text-themed"
-          }`}
-        >
-          <Link2Off className="w-3.5 h-3.5 inline mr-1.5" />
-          Unmatched ({unmatchedPosts.length})
-        </button>
-      </div>
+      {showTabs && (
+        <div className="flex border-b border-themed mb-4">
+          <button
+            type="button"
+            onClick={() => pickTab("matched")}
+            className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
+              tab === "matched"
+                ? "border-[var(--color-primary)] text-[var(--link)]"
+                : "border-transparent text-themed-dim hover:text-themed"
+            }`}
+          >
+            <Link2 className="w-3.5 h-3.5 inline mr-1.5" />
+            Matched ({matchedGroups.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => pickTab("unmatched")}
+            className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
+              tab === "unmatched"
+                ? "border-[var(--color-primary)] text-[var(--link)]"
+                : "border-transparent text-themed-dim hover:text-themed"
+            }`}
+          >
+            <Link2Off className="w-3.5 h-3.5 inline mr-1.5" />
+            Unmatched ({unmatchedPosts.length})
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center py-20">
           <RippleLoader variant="inline" />
         </div>
+      ) : noVideos && loadFailed ? (
+        <div className="py-10 text-center">
+          <p className="text-sm text-themed-muted">Couldn&apos;t load videos</p>
+          <button
+            type="button"
+            onClick={() => void fetchAll()}
+            className="mt-1 text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
+          >
+            Try again
+          </button>
+        </div>
+      ) : noVideos ? (
+        <p className="py-10 text-center text-sm text-themed-muted">No videos yet</p>
+      ) : singlePlatform ? (
+        <SinglePlatformList
+          posts={unmatchedPosts}
+          sortOption={sortOption}
+          getPayout={getPayout}
+          healUrlFor={endpoints.thumbnailUrl}
+          renderPayout={renderPayout}
+          irrelevantLens={irrelevantLens}
+          viewFreezeDays={viewFreezeDays}
+          onToggleIrrelevant={
+            irrelevantLens && !readOnly ? handleToggleIrrelevant : undefined
+          }
+        />
       ) : tab === "matched" ? (
         <MatchedTab
           groups={matchedGroups}
@@ -1403,7 +1504,6 @@ function MatchedTab({
       <div className="flex flex-col items-center justify-center py-20 text-themed/50">
         <Link2 className="w-10 h-10 mb-3 opacity-40" />
         <p className="text-sm font-medium">No matched videos yet</p>
-        <p className="text-xs mt-1">Switch to the Unmatched tab to create matches</p>
       </div>
     );
   }
@@ -2132,6 +2232,67 @@ function UnmatchedTab({
   );
 }
 
+// ─── Single-platform list ───────────────────────────────────────────────────
+
+/**
+ * Every video on one platform: the unmatched rows (same card, sort, payout
+ * chip, irrelevant / off-campaign badges and Mark Irrelevant), as one list
+ * with no selection — there is nothing to match them against. The section
+ * heading on the host already carries the count.
+ */
+function SinglePlatformList({
+  posts,
+  sortOption,
+  getPayout,
+  healUrlFor,
+  renderPayout,
+  irrelevantLens,
+  viewFreezeDays,
+  onToggleIrrelevant,
+}: {
+  posts: UnmatchedPost[];
+  sortOption: PanelSortOption;
+  getPayout: PayoutLookup | null;
+  healUrlFor?: (postId: string) => string;
+  renderPayout: (
+    payout: PanelPayoutVideo | null,
+    opts: { offCampaign: boolean },
+  ) => ReactNode;
+  irrelevantLens: "brand" | "creator" | null;
+  viewFreezeDays?: number | null;
+  onToggleIrrelevant?: (postId: string, next: boolean) => void;
+}) {
+  return (
+    <div data-testid="single-platform-list">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        {sortUnmatchedPosts(posts, sortOption).map((post) => (
+          <PostCard
+            key={post.id}
+            post={post}
+            style={null}
+            payoutArea={renderPayout(getPayout ? getPayout(post.id) : null, {
+              offCampaign: post.onCampaign === false,
+            })}
+            irrelevantLens={irrelevantLens}
+            viewFreezeDays={viewFreezeDays}
+            healUrl={healUrlFor ? healUrlFor(post.id) : null}
+            // Same dimming as the unmatched list for a flagged or
+            // off-campaign video. NOT for readOnly: the unmatched list dims
+            // under View-as because its cards stop being selectable, and
+            // nothing here is selectable in any mode.
+            disabled={post.markedIrrelevant === true || post.onCampaign === false}
+            onToggleIrrelevant={
+              onToggleIrrelevant && post.onCampaign !== false
+                ? () => onToggleIrrelevant(post.id, !post.markedIrrelevant)
+                : undefined
+            }
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ─── Shared Components ──────────────────────────────────────────────────────
 
 function Thumbnail({
@@ -2411,7 +2572,8 @@ interface PostCardProps {
   /** Self-heal thumbnail endpoint for this post (endpoints.thumbnailUrl). */
   healUrl?: string | null;
   disabled: boolean;
-  onSelect: () => void;
+  /** Absent = a plain row (the single-platform list has nothing to select). */
+  onSelect?: () => void;
   /** Mark Irrelevant / Undo for this post; absent when neither family set. */
   onToggleIrrelevant?: () => void;
 }
@@ -2448,7 +2610,10 @@ function PostCard({
         className={`w-full rounded-lg border transition-all duration-150 ${
           style
             ? `${style.border} ${style.bg} ring-1 ${style.ring}`
-            : "border-themed hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)] bg-[var(--surface-secondary)]"
+            : `border-themed bg-[var(--surface-secondary)] ${
+                // Only a selectable card answers the pointer.
+                onSelect ? "hover:border-[color-mix(in_srgb,var(--color-primary)_52%,transparent)]" : ""
+              }`
         } ${disabled && !style ? "opacity-40" : ""} ${
           irrelevant ? "opacity-50" : ""
         }`}
@@ -2462,12 +2627,11 @@ function PostCard({
               <div className={`pointer-events-none absolute top-1 right-1 w-3 h-3 rounded-full ${style.dotColor} border border-white/50`} />
             )}
           </div>
-          <button
-            type="button"
-            onClick={onSelect}
+          <PostCardBody
+            onSelect={onSelect}
             disabled={disabled}
             className={`flex-1 min-w-0 text-left ${
-              disabled && !style ? "cursor-not-allowed" : ""
+              disabled && !style && onSelect ? "cursor-not-allowed" : ""
             }`}
           >
             <div className="flex items-center gap-1.5 mb-0.5">
@@ -2502,7 +2666,7 @@ function PostCard({
                 <ViewsFinalBadge />
               )}
             </div>
-          </button>
+          </PostCardBody>
         </div>
       </div>
       {(onToggleIrrelevant || payoutArea) && (
@@ -2518,5 +2682,26 @@ function PostCard({
         </div>
       )}
     </div>
+  );
+}
+
+/** The card's text area: the selection button, or a plain block when the
+ *  card has nothing to select. */
+function PostCardBody({
+  onSelect,
+  disabled,
+  className,
+  children,
+}: {
+  onSelect?: () => void;
+  disabled: boolean;
+  className: string;
+  children: ReactNode;
+}) {
+  if (!onSelect) return <div className={className}>{children}</div>;
+  return (
+    <button type="button" onClick={onSelect} disabled={disabled} className={className}>
+      {children}
+    </button>
   );
 }

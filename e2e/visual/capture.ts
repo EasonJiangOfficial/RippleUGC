@@ -127,6 +127,40 @@ async function stubDealOutlook(page: Page): Promise<void> {
 }
 
 const SURFACES: Surface[] = [
+  // ═══ Deal page: Posted Videos + the Scheduled Posts platform strip ═══════
+  // The REAL deal page over a stub. single = YouTube only (one list, no tabs,
+  // no platform strip); multi-unmatched opens on Unmatched; multi-groups opens
+  // on Matched. Both multi cases show All | Instagram | TikTok | YouTube.
+  // multi-four adds Facebook: the five-segment strip at phone width.
+  ...(["single", "multi-unmatched", "multi-groups", "multi-four"] as const).map((c) => ({
+    slug: `deal-videos-${c}`,
+    path: `/review/harness/deal-videos/${c}`,
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByRole("heading", { name: "Posted Videos" }).waitFor();
+      await page.getByText("Total payout").waitFor();
+    },
+  })),
+  // empty = YouTube connected, zero videos: one "No videos yet" line.
+  {
+    slug: "deal-videos-empty",
+    path: "/review/harness/deal-videos/empty",
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByRole("heading", { name: "Posted Videos" }).waitFor();
+      await page.getByText("No videos yet").waitFor();
+    },
+  },
+  // error = the videos list answers 500: an error line with a retry.
+  {
+    slug: "deal-videos-error",
+    path: "/review/harness/deal-videos/error",
+    settleMs: 800,
+    action: async (page: Page) => {
+      await page.getByRole("heading", { name: "Posted Videos" }).waitFor();
+      await page.getByText("Couldn't load videos").waitFor();
+    },
+  },
   // ═══ Deal page: the Boosted Facebook cross-post switch ═══════════════════
   // Four states of the real BoostedAccountCards Facebook card. ON is a saved
   // choice even before the page is linked, so the status line (not a locked
