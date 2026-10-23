@@ -1085,7 +1085,10 @@ model User {
   creatorProgressLogEntries  ProgressLogEntry[]                @relation("CreatorProgressLogEntries")
   authoredProgressLogEntries ProgressLogEntry[]                @relation("AuthoredProgressLogEntries")
   createdCreatorReminders    CreatorReminder[]                 @relation("CreatedCreatorReminders")
-  brandInvites               BrandInvite[]                     @relation("BrandInvitesCreated")
+  orgPostFeedback            PostFeedback[]                    @relation("OrgPostFeedback")
+  creatorPostFeedback        PostFeedback[]                    @relation("CreatorPostFeedback")
+  authoredPostFeedback       PostFeedback[]                    @relation("AuthoredPostFeedback")
+  brandInvites              BrandInvite[]                     @relation("BrandInvitesCreated")
   teamInvitesCreated         TeamInvite[]                      @relation("TeamInvitesCreated")
   brandPayCycles             PayCycle[]                        @relation("BrandPayCycles")
   creatorPayCycleEntries     PayCycleEntry[]                   @relation("CreatorPayCycleEntries")
@@ -3318,6 +3321,7 @@ model PlatformPost {
   hash                PlatformPostHash?
   unifiedVideoLink    UnifiedVideoLink?
   viewSnapshots       PostViewSnapshot[]
+  feedback            PostFeedback[]
 
   @@unique([connectedAccountId, platformPostId])
   @@index([connectedAccountId, platform, postedAt(sort: Desc)])
@@ -5274,6 +5278,31 @@ model CreatorReminder {
   // card leads on membershipId. One index each.
   @@index([createdByUserId, doneAt, dueOn])
   @@index([membershipId, createdByUserId])
+}
+
+/// A coach's feedback on one of a member's posts. Owner, 2026-10-23: "if I
+/// enter feedback for a post it shuold notify the creator in their channel".
+/// Written only by POST /api/org/members/[creatorId]/posts/[postId]/feedback
+/// (lib/org/post-feedback.ts). Append-only: no edit, no delete.
+model PostFeedback {
+  id               String   @id @default(cuid())
+  orgId            String // the acting org (brand OR community User id)
+  creatorId        String // the member the post belongs to
+  platformPostId   String // PlatformPost ROW id, not the platform's external id
+  authorUserId     String // the real signed-in person, never orgId
+  body             String   @db.Text
+  clientKey        String // one per composer submit; a replay returns the stored row
+  discordStatus    String? // SENT | NOT_CONNECTED | NO_CHANNEL | FAILED; null = in flight
+  discordMessageId String?
+  createdAt        DateTime @default(now())
+
+  org          User         @relation("OrgPostFeedback", fields: [orgId], references: [id], onDelete: Cascade)
+  creator      User         @relation("CreatorPostFeedback", fields: [creatorId], references: [id], onDelete: Cascade)
+  author       User         @relation("AuthoredPostFeedback", fields: [authorUserId], references: [id], onDelete: Cascade)
+  platformPost PlatformPost @relation(fields: [platformPostId], references: [id], onDelete: Cascade)
+
+  @@unique([authorUserId, clientKey])
+  @@index([platformPostId, createdAt])
 }
 
 // ─── Creator daily view snapshot (day-over-day delta for the Discord digest) ──

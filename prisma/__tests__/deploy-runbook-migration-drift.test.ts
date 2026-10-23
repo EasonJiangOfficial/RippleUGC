@@ -503,11 +503,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // Boosted posting ends, owner 2026-10-21). No production read from this branch;
 // listed after boost_unpaid_at, whose column its boostUnpaidAt write needs.
 // Read-only refresh 2026-10-23T20:32:19.457Z: all 201 prior local names applied; zero unresolved.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 202;
+// 202 -> 203 on 2026-10-23: 20261023150000_post_feedback (one table, RLS, no
+// backfill). No production read from this branch; authored after the refresh
+// above, so it cannot have been applied and sorts last.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 203;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
   "20261022180000_deal_account_sets",
+  "20261023150000_post_feedback",
 ];
 
 function migrationDirs(): string[] {
