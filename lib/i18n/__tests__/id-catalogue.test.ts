@@ -95,7 +95,9 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // past month's Avg row names its month like Lost and By UGC Deal do.
   // 167 -> 166 (2026-10-20): calendar.bestWeek.hint out; an empty Best
   // week shows its empty copy in the hint slot (review F1).
-  earnings: 166,
+  // 166 -> 163 (2026-10-23): editor pay is dollars only. withdraw.available.rate,
+  // orgCharge.creditsPerVideo and orgCharge.creditsDue deleted.
+  earnings: 163,
   // 110 -> 155 (2026-09-01): the CREATOR's own /editing page. `app/editing/page.tsx`
   // now mounts `EditorLocaleProvider`, and `components/creator-editing/**` was
   // 100% hard-coded English, so the selector on that page changed nothing. The

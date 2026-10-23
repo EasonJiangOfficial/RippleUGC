@@ -19,11 +19,10 @@ export const earnings = {
   "withdraw.loadFailed":
     "Hindi na-load ang kita mo. I-refresh para subukan ulit.",
   "withdraw.available.title": "Pwedeng i-withdraw",
-  "withdraw.available.rate": "{credits} na credit · 1 credit = $1.00",
   "withdraw.minimum.shortfall":
     "Minimum ${minimum}. ${shortfall} pa ang kulang.",
   "withdraw.minimum.met": "Lampas na sa ${minimum} na minimum.",
-  "withdraw.amount.label": "Magkano (credits)",
+  "withdraw.amount.label": "Magkano ($)",
   "withdraw.amount.hint.floor": "Kahit ${minimum} man lang para makahiling.",
   "withdraw.amount.hint.range":
     "${minimum} hanggang ${available}, dalawang decimal lang.",
@@ -211,8 +210,7 @@ export const earnings = {
 
   "orgCharge.title": "Singil sa organisasyon",
   "orgCharge.blurb":
-    "Hindi ka binabayaran ng Ripple ng credits para sa trabaho sa organisasyon. Magtakda ng default rate, tapos palitan ang video na mas madali o mas mahirap. Ang total ay gamit ang sariling rate ng bawat video.",
-  "orgCharge.creditsPerVideo": "Default credits",
+    "Hindi ka binabayaran ng Ripple para sa trabaho sa organisasyon. Magtakda ng default rate, tapos palitan ang video na mas madali o mas mahirap. Ang total ay gamit ang sariling rate ng bawat video.",
   "orgCharge.usdPerVideo": "Default USD",
   "orgCharge.save": "I-save ang rates",
   "orgCharge.saving": "Sine-save",
@@ -222,11 +220,10 @@ export const earnings = {
   "orgCharge.error.network": "problema sa network, walang na-save.",
   "orgCharge.creator": "Creator",
   "orgCharge.videos": "Mga na-edit na video",
-  "orgCharge.creditsDue": "Credits",
   "orgCharge.usdDue": "USD",
   "orgCharge.emptyCreators": "Wala pang tapos na video para sa organisasyong ito.",
   "orgCharge.totals": "Kabuuan",
-  "orgCharge.rateHint": "1 credit = $1.00. Ang default ang gamit sa bawat tapos na video hanggang magtakda ka ng ibang rate sa video na iyon.",
+  "orgCharge.rateHint": "Ang default ang gamit sa bawat tapos na video hanggang magtakda ka ng ibang rate sa video na iyon.",
 
   "orgCharge.defaultTitle": "Default kada video",
   "orgCharge.perVideoTitle": "Bawat video",

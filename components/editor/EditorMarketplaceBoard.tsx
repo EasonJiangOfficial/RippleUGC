@@ -1890,8 +1890,8 @@ function RequestHeading({
               )
             : t("request.ingredients.none")}</span>
             <span>{t((request.videoCount ?? 1) === 1 ? "request.finishedVideos.one" : "request.finishedVideos.many", { count: request.videoCount ?? 1 })}</span>
-            {request.status === "AVAILABLE" ? <span className="font-medium text-themed">{t("request.ripplePayEstimate", { credits: formatCredits(editorPayCents() * (request.videoCount ?? 1)) })}</span> : null}
-            {request.mine && (request.status === "CLAIMED" || request.status === "DELIVERED") && request.recordedEditorPayCents != null ? <span className="font-medium text-themed">{t("request.payEarned", { credits: formatCredits(request.recordedEditorPayCents) })}</span> : null}
+            {request.status === "AVAILABLE" ? <span className="font-medium text-themed">{t("request.ripplePayEstimate", { amount: `$${formatCredits(editorPayCents() * (request.videoCount ?? 1))}` })}</span> : null}
+            {request.mine && (request.status === "CLAIMED" || request.status === "DELIVERED") && request.recordedEditorPayCents != null ? <span className="font-medium text-themed">{t("request.payEarned", { amount: `$${formatCredits(request.recordedEditorPayCents)}` })}</span> : null}
           </p>
         </div>
       </div>

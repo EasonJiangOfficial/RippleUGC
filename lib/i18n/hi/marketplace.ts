@@ -95,8 +95,8 @@ export const marketplace = {
   "request.ingredients.none": "कोई चीज़ नहीं जोड़ी गई",
   "request.finishedVideos.one": "{count} तैयार वीडियो",
   "request.finishedVideos.many": "{count} तैयार वीडियो",
-  "request.ripplePayEstimate": "Ripple द्वारा भुगतान वाले काम के लिए: {credits} क्रेडिट",
-  "request.payEarned": "{credits} क्रेडिट अर्जित",
+  "request.ripplePayEstimate": "Ripple द्वारा भुगतान वाले काम के लिए: {amount}",
+  "request.payEarned": "{amount} अर्जित",
 
   // ── The reference video ──────────────────────────────────────────────────
   "reference.title": "रेफरेंस वीडियो",
@@ -128,7 +128,7 @@ export const marketplace = {
   // ── /editor/queue's marketplace section ──────────────────────────────────
   "claimed.heading": "मार्केटप्लेस जॉब",
   "claimed.deadlineNote":
-    "डेडलाइन चूकने पर क्रिएटर तय करेगा: काम किसी दूसरे एडिटर के लिए फिर से खोले या उसे रद्द करे और अपने क्रेडिट वापस ले। दोनों ही स्थितियों में आपको उस काम का भुगतान नहीं मिलेगा।",
+    "डेडलाइन चूकने पर क्रिएटर तय करेगा: काम किसी दूसरे एडिटर के लिए फिर से खोले या उसे रद्द करे। दोनों ही स्थितियों में आपको उस काम का भुगतान नहीं मिलेगा।",
   "claimed.empty": "आपने अभी तक कोई मार्केटप्लेस जॉब क्लेम नहीं की है।",
   "claimed.emptyLink": "ओपन पूल देखें",
   "claimed.handBack": "वापस करें",
