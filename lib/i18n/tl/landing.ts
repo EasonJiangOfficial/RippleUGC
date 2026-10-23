@@ -87,7 +87,8 @@ export const landing = {
   "pricing.costEyebrow": "At kung magkano ang halaga",
   "pricing.trialCtaMax": "Simulan ang libreng trial mo",
   "pricing.trialNoCard": "Walang kailangang card.",
-  "pricing.trialFinePrint": "{days} araw na libre, may credits para sa {edits} na na-edit na video.",
+  "pricing.trialFinePrint":
+    "{days} araw na libre, kasama ang {edits} na na-edit na video.",
   "pricing.badgeMostPopular": "PINAKASIKAT",
   "pricing.badgePowerCreator": "POWER CREATOR",
   "pricing.perMonthUnit": "/buwan",
@@ -294,203 +295,12 @@ export const landing = {
   "demo.reel.roomTour": "Tour ng Kwarto",
   "demo.reel.mealPrep": "Meal Prep",
 
-  // ════ PRICING FLOW ══════════════════════════════════════════════════════
-  // ── EarningsFlow ────────────────────────────────────────────────────────
-  "flow.step": "Hakbang {n} sa {total}",
-
-  "flow.question.volume": "Ilang video ang nagagawa mo kada araw?",
-  "flow.hint.volume": "Sa lahat ng brand na katrabaho mo.",
-  "flow.question.pay": "Magkano ang base pay mo kada video?",
-  "flow.hint.pay":
-    "Ang patakang bayad ng brand para sa isang video, bago ang anumang bonus.",
-  "flow.question.time": "Gaano katagal ka talaga sa isang video?",
-  "flow.hint.time": "Minuto sa bawat hakbang, simula hanggang matapos.",
-
-  "flow.leg.ideate": "Pag-isip nito",
-  "flow.leg.film": "Pag-film nito",
-  "flow.leg.edit": "Pag-edit nito",
-  "flow.leg.post": "Pag-post nito",
-
-  "flow.field.videosPerDay": "Video kada araw",
-  "flow.field.videosPerDay.suffix": "= {count} kada buwan",
-  "flow.field.basePay": "Base pay kada video",
-  "flow.field.minutes.suffix": "min",
-
-  "flow.reveal.heading": "Heto ang buwan mo.",
-  "flow.reveal.summary":
-    "{videos} video sa loob ng {days} araw, sa {pay} base pay bawat isa.",
-
-  "flow.earn.label": "Kita mo ngayon",
-  "flow.earn.footnote": "para sa {hours} oras na trabaho: {minutes} min kada video",
-
-  "flow.capability.edit": "Auto-editing",
-  "flow.capability.post": "Auto-posting",
-  "flow.capability.ideate": "Pag-iisip ng ideya",
-  "flow.capability.saved": "−{minutes} min",
-
-
-  "flow.stat.hoursBack": "oras na nabawi / buwan",
-  "flow.stat.moreVideos": "dagdag na video na kaya mong gawin",
-  "flow.stat.allIn": "kada buwan, lahat na",
-
-  "flow.reconciliation":
-    "{today} oras → {withRipple} oras. Ang nabawing {saved} oras ay pinapahalagahan sa bilis mo ngayon, {minutesToday} min kada video, hindi sa {minutesWithRipple} na iniiwan ng Ripple. Kailangan mo pa ring may campaign na pupuno sa mga ito.",
-  // ── Ang typeform stage ─────────────────────────────────────────────────
-  "flow.stage.label": "Alamin kung magkano ang kikitain mo",
-  "flow.progress": "Tanong {n} sa {total}: {question}",
-  "flow.progressResult": "Ang resulta mo",
-  "flow.other": "Iba pa",
-  "flow.otherLabel": "Minuto",
-
-  "flow.question.ideate": "Pag-isip nito.",
-  "flow.hint.ideate": "Paggawa ng konsepto, ng hook, ng script.",
-  "flow.question.film": "Pag-film nito.",
-  "flow.hint.film": "Bukas ang camera, sara ang camera.",
-  "flow.question.edit": "Pag-edit nito.",
-  "flow.hint.edit": "Mga cut, caption, tunog, export.",
-  "flow.question.post": "Pag-post nito.",
-  "flow.hint.post":
-    "Pag-upload, paglagay ng caption at pag-schedule sa bawat platform.",
-
-  "flow.graphic.filmStays": "sa iyo pa rin",
-
-  // ── Ang reveal ─────────────────────────────────────────────────────────
-  // ── Ang kabanata ng plan, at ang rekomendasyong hinuhugot dito ──────────
-  "flow.question.plan": "Ano ang gusto mong gawin ng Ripple para sa iyo?",
-  "flow.question.edited":
-    "Ilang video kada buwan ang gusto mong i-edit para sa iyo?",
-  "flow.hint.edited":
-    "Mga cut, caption, tunog, export. Ipinapasa sa amin, hindi ikaw ang gagawa.",
-  "flow.question.deals": "Ilang UGC deal ang sabay mong hawak?",
-  "flow.hint.deals": "Mga brand na may kontrata ka ngayon.",
-  "flow.field.videos.suffix": "video kada buwan",
-  "flow.field.exact": "Eksaktong bilang",
-
-  "flow.plan.heading": "Ang plan na kasya sa buwan mo",
-  "flow.plan.pick": "{plan} ang bagay sa iyo.",
-  "flow.plan.why":
-    "Nagpo-post ang {plan} ng hanggang {posts} kada araw, sakto sa {videos} kada araw na dadalhin nito sa iyo.",
-  "flow.plan.whyMax":
-    "Hihigit ka sa {proPosts} kada araw na limitasyon ng Pro, kaya Max.",
-  "flow.plan.whyMaxDeals":
-    "May {deals} kang UGC deal at humihinto ang Pro sa {proDeals}, kaya Max.",
-  "flow.plan.whyMaxCredits":
-    "Kailangan ng buwan mo ng {needed} credit at {proIncluded} lang ang kasama sa Pro, kaya Max ito.",
-  "flow.plan.whyMaxIdeas":
-    "Kasya ang buwan mo sa Pro, pero mas maraming ideya ng video ang hinahanap ng Max para sa iyo, kaya mas maraming video ang nagagawa mo sa parehong oras.",
-  "flow.plan.fig.posts": "video kada buwan",
-  "flow.plan.fig.edited": "ie-edit para sa iyo",
-  "flow.plan.fig.deals": "deal",
-  "flow.plan.fig.credits": "credit",
-  "flow.plan.col.deals": "Max na UGC deal",
-  "flow.plan.col.posts": "Post kada araw",
-  "flow.plan.col.editing": "Pag-edit na ginagawa para sa iyo",
-  "flow.plan.col.credits": "Credit kada buwan",
-  "flow.plan.dealsRoom": "Kasya ang {possible}, {asked} ang hawak mo",
-  "flow.plan.creditsEdits": "Mag-eedit ng {edits} sa {asked} mo",
-  "flow.plan.creditsEditsPack":
-    "Mag-eedit ng {edits} sa {asked} mo, +{credits} mula sa pack",
-  "flow.plan.unlimited": "Walang limitasyon",
-  "flow.plan.none": "Wala sa plan na ito",
-  "flow.plan.yes": "Kasama",
-  // 2026-09-04, owner: "next to the credits have an i that breaks down how
-  // many videos those credits will get you". Every {token} is derived by
-  // lib/pricing/credit-breakdown.ts; no percent, because pack prices live in
-  // Stripe. See en/landing/pricing.ts.
-  "flow.plan.creditsTipLabel": "Ano ang nabibili ng credits mo",
-  "flow.plan.creditsTip.edits": "{edits} video na ie-edit para sa iyo",
-  "flow.plan.recommended": "Rekomendado",
-  "flow.plan.fits": "Kasya ang buwan mo",
-  "flow.plan.doesNotFit": "Hindi kasya ang buwan mo",
-  "flow.plan.creditsHeading":
-    "Para saan ang credits",
-  "flow.plan.credits.edits":
-    "Sa {plan}, ine-edit ng credits mo ang {covered} sa mga video mo kada buwan.",
-  "flow.plan.credits.editsPack":
-    "Sa {plan}, ine-edit ng credits mo ang {covered} sa mga video mo kada buwan, at sasagutin ng {credits} credit na pack ang natitira.",
-  "flow.plan.credits.packs":
-    "Kulang pa? Mas malaki ang credit pack, mas mura kada credit.",
-
-  "flow.plan.credits.nothing": "Walang credits na nagagamit ang buwan mo. Para lang sa pag-edit ang credits.",
-  "flow.reveal.withEyebrow": "Ang kikitain mo sa Ripple, sa {plan}",
-  "flow.reveal.delta": "{amount} na dagdag bawat buwan",
-  "flow.reveal.eyebrow": "Ang kinikita mo ngayon, bago ang Ripple",
-  "flow.reveal.impossibleDay":
-    "Mas marami pa iyon kaysa sa isang buong araw na trabaho kada araw. Pakisuri ang mga minuto mo?",
-  "flow.reveal.takes": "Kinukuha ng Ripple ang {saved} sa {total} minutong iyon.",
-  "flow.reveal.savingsTie":
-    "Para sa buwang inilarawan mo, pareho ang oras na ibinabalik ng Max at ng Pro. Hanggang {posts} post kada araw lang ang Pro; lampas doon, Max na ang kailangan mo.",
-  "flow.plan.maxEdits":
-    "Nag-eedit ang Max ng {edits} pang video kada buwan para sa iyo kaysa sa Pro.",
-  "flow.plan.proEnough":
-    "Mag-eedit ang Max ng {edits} pa para sa iyo kada buwan, pero {videos} pa rin kada araw ang gagawin mo. Sapat na ang Pro.",
-  "flow.plan.noEditingTie":
-    "Hindi ka humingi ng editing, kaya pareho ang oras na ibinabalik ng Pro at Max.",
-  "flow.result.jump": "Ngayon, at kasama ang Ripple",
-  "flow.result.plan":
-    "Ang plan mo",
-  "flow.result.cards": "Magkano ito",
-
-  "flow.result.next.plan":
-    "Aling plan ang bagay",
-  "flow.result.next.cards":
-    "Tingnan lahat ng plan",
-  "flow.jump.cap":
-    "{cap} kada araw ang posting limit ng {plan}, at hindi kami mangangako ng bilang na walang plan na kayang ilabas.",
-  "flow.plan.tile.edit":
-    "Isang edit",
-  "flow.plan.tile.editCost":
-    "{credits} credits kada video",
-  "flow.plan.bar.edits":
-    "{count} edit",
-  "flow.plan.bar.left": "Natitira: {edits} pang edit",
-  "flow.plan.bar.topUp":
-    "{credits} mula sa credit pack",
-  "flow.plan.bar.topUpVideos":
-    "{credits} mula sa credit pack, {videos} pa kada araw",
-  "flow.plan.bar.included":
-    "{credits} kasama na",
-  "flow.jump.checkMinutes":
-    "Tingnan mo ulit ang minuto mo.",
+  // ═══ THE PRICING CARDS (the earnings typeform is gone, 2026-10-23) ═══
+  // The Monthly / Yearly toggle over the landing cards, and the capacity lines
+  // PlanEarningsBadge prints. Values follow en/landing/pricing.ts.
   "flow.capacity.scenario": "Sa {deals} aktibong Deal ({videos} video/araw), kung pareho ang dami ng video bawat Deal, bayad, at oras bawat video: halimbawang {scenario}/buwan. {limit}",
   "flow.capacity.limit": "Iyan ang limit ng UGC Deal sa {plan}.",
   "flow.capacity.manual": "Lampas sa limit ng {plan} sa pag-post kada araw, {manual} kada araw ang mananatiling manu-mano.",
-  "flow.jump.timeHeading":
-    "Saan napupunta ang oras ng isang video",
-  "flow.jump.leg.ideate":
-    "Maghanap ng ideya",
-  "flow.jump.leg.film":
-    "Mag-film",
-  "flow.jump.leg.edit":
-    "Mag-edit",
-  "flow.jump.leg.post": "I-post",
-  "flow.jump.minutes":
-    "{minutes} min",
-  "flow.jump.rowToday":
-    "Ngayon",
-  "flow.jump.rowPlan":
-    "Sa {plan}",
-  "flow.jump.rippleDoes":
-    "Ito ang ginagawa ng Ripple",
-  "flow.jump.timeSummary":
-    "{today} minuto ang isang video sa iyo ngayon. Sa {plan}, {planMinutes} na lang.",
-  "flow.jump.videosHeading":
-    "Video kada araw",
-  "flow.jump.capMark": "Nasa posting cap",
-  "flow.jump.hoursBack":
-    "{hours} oras na bumabalik kada buwan.",
-  "flow.jump.dealsHeading": "Mga UGC deal na kaya mong hawakan",
-  "flow.jump.dealsMore": "May puwang pa para sa {count} sa {plan}, sa sarili mong ritmo.",
-  "flow.jump.dealsSame":
-    "Kaya ng {plan} ang mga deal na hawak mo ngayon, may puwang pang mag-post nang mas marami sa bawat isa.",
-  "flow.jump.dealsNone":
-    "Sabihin mo ang bilang ng deal mo para makita kung ilan pa ang kaya mo.",
-  "flow.jump.dealsMoreTiles": "+{count} pa",
-  "flow.jump.editedOf": "{covered} sa {requested} ang ie-edit para sa iyo.",
-  "flow.jump.editedNone":
-    "Ie-edit ito ng {plan} para sa iyo kahit kailan mo gusto.",
-  "flow.jump.asked": "{count} ang hiniling",
-  "flow.cards.lead": "{plan} ang pinili namin para sa buwan mo. Narito ang dalawang plan.",
   "flow.cards.billedYearly":
     "Taunang bayad, ${total} kada taon, {percent}% tipid",
   "flow.cards.monthly":
@@ -499,11 +309,6 @@ export const landing = {
     "Taunan",
   "flow.cards.intervalAria":
     "Ipakita ang taunang presyo sa halip na buwanan",
-
-  "flow.back": "Bumalik",
-  "flow.next": "Susunod",
-  "flow.seeResult": "Tingnan kung magkano ang kikitain mo",
-  "flow.startOver": "Ulitin mula sa simula",
 
   // ── PlanEarningsBadge ───────────────────────────────────────────────────
   "badge.cta": "Kumita ng hanggang {amount}+/buwan",
@@ -568,21 +373,23 @@ export const landing = {
 
   // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
   // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
+  "plan.line.lite.0": "{posts} upload kada araw",
+  "plan.line.lite.1": "{deals} UGC deal",
+  "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
+  "plan.line.lite.3": "{refreshes} view refresh kada araw",
+  "plan.line.lite.4": "Batch import mula sa Google Drive",
+  "plan.not.lite.0": "Video editing",
   "plan.line.pro.0": "{posts} post bawat araw",
   "plan.line.pro.1": "{deals} UGC deal",
   "plan.line.pro.2": "Video editing na gawa para sa iyo",
-  "plan.line.pro.3": "{credits} credits kada buwan",
-  "plan.line.pro.4": "Inspiration library",
+  "plan.line.pro.3": "Inspiration library",
   "plan.line.max.0": "{posts} post bawat araw",
   "plan.line.max.1": "{deals} UGC deal",
   "plan.line.max.2": "Video editing na gawa para sa iyo",
-  "plan.line.max.3": "{credits} credits kada buwan",
-  "plan.line.max.4": "AI research agent",
+  "plan.line.max.3": "AI research agent",
   "plan.not.pro.0": "AI research agent",
   "plan.getHeading": "Ang makukuha mo",
   "plan.notHeading": "Hindi kasama",
-  "plan.recommendedForYou": "Inirerekomenda para sa iyo",
-  "plan.railsSummary": "Libre ang pag-post sa bawat plan. Para lang sa pag-edit ang credits.",
 
   "trial.limitSentence": "Matatapos ang trial mo pagkatapos ng {days} araw.",
   "trial.shortLabel": "{days}-araw na libreng trial",
@@ -598,11 +405,10 @@ export const landing = {
   "editors.hero.titleLine1": "Kunin ang trabaho.",
   "editors.hero.titleLine2": "I edit mo. Bayad ka.",
   "editors.hero.body":
-    "Nagpapasa ang mga creator ng Ripple ng short form na footage na kailangan ng editor. Ikaw ang pumipili ng trabaho mula sa live na pila, naghahatid ka bago matapos ang window, at kumikita ka ng credits na nawi withdraw bilang dolyar.",
+    "Nagpapasa ang mga creator ng Ripple ng short form na footage na kailangan ng editor. Ikaw ang pumipili ng trabaho mula sa live na pila, naghahatid ka bago matapos ang window, at kumikita ka ng {pay} sa bawat edit na naihatid mo.",
   "editors.hero.seeNumbers": "Tingnan ang mga numero",
   "editors.specs.heading": "Ang trabaho, nakasulat",
   "editors.specs.pay": "Bayad kada naihatid na edit",
-  "editors.specs.credit": "Isang credit",
   "editors.specs.claims": "Aktibong claim, pinakamarami",
   "editors.specs.delivery": "Window ng paghahatid",
   "editors.specs.deliveryValue": "{hours} MULA SA CLAIM",
@@ -622,19 +428,15 @@ export const landing = {
     "Nagsisimula ang orasan kapag kinuha mo ang trabaho, hindi kapag na post ito. Nakasulat na ang deadline sa trabaho sa sandaling kunin mo ito.",
   "editors.steps.balance.title": "Panoorin ang paggalaw ng balanse",
   "editors.steps.balance.body":
-    "Bawat naihatid na edit ay nagdaragdag ng {credits} credits sa balanse mo bilang editor, at ang isang credit ay isang dolyar.",
+    "Bawat naihatid na edit ay nagdaragdag ng {pay} sa balanse mo bilang editor.",
   "editors.money.idx": "02 / Ang pera",
   "editors.money.title": "Isang edit, hati hati",
   "editors.money.note":
-    "Apat na linya lang ang buong price list, at bawat pigura ay ang numerong talagang ipinatutupad ng sistema.",
+    "Isang linya lang ang buong price list, at ang pigura ay ang numerong talagang ipinatutupad ng sistema.",
   "editors.rate.heading": "Rate card / kada edit",
-  "editors.rate.creatorPays": "Binabayaran ng creator",
   "editors.rate.youEarn": "Kinikita mo",
-  "editors.rate.rippleKeeps": "Napupunta sa Ripple",
-  "editors.rate.oneCredit": "1 credit",
-  "editors.rate.creditValue": "{value} USD",
   "editors.rate.withdrawal":
-    "Naiipon ang credits sa balanse mo bilang editor habang naghahatid ka. Kapag gusto mo ng cash, humihiling ka ng withdrawal. Ang paghiling ay hindi nagpapadala ng pera. Manu mano binabayaran ng Ripple ang PayPal mo, kaya hindi ito instant. Walang auto pay, walang SLA. Ang minimum ay {minimum} credits. Kailangan munang naka file ang tax form (W-9 sa US, W-8BEN sa labas nito).",
+    "Naiipon ang kita sa balanse mo bilang editor habang naghahatid ka. Kapag gusto mo ng cash, humihiling ka ng withdrawal. Ang paghiling ay hindi nagpapadala ng pera. Manu mano binabayaran ng Ripple ang PayPal mo, kaya hindi ito instant. Walang auto pay, walang SLA. Ang minimum ay {minimum}. Kailangan munang naka file ang tax form (W-9 sa US, W-8BEN sa labas nito).",
   "editors.discipline.idx": "03 / Ang disiplina",
   "editors.discipline.title": "Ang pila ang nagbabantay ng oras",
   "editors.discipline.note":
@@ -648,9 +450,6 @@ export const landing = {
   "editors.rules.delivery.title": "Deadline ng paghahatid",
   "editors.rules.delivery.body":
     "Sinusukat mula sa pagkuha mo. Kapag lumagpas ka, babalik ang trabaho sa pila, kaya kunin lang ang kaya mong tapusin.",
-  "editors.rules.parity.title": "Credits patungong dolyar",
-  "editors.rules.parity.body":
-    "Ang isang credit ay isang US dolyar. Ang rate sa trabaho ay ang rate sa balanse mo, walang kailangang unawain pa.",
   "editors.closing.title": "Bukas ang pila.",
   "editors.closing.alreadyApproved": "Aprubado ka na?",
   "editors.footer.wordmark": "Ripple / mga editor",
@@ -679,24 +478,25 @@ export const landing = {
   "faq.group.start": "Pagsisimula",
   "faq.group.posting": "Posting",
   "faq.group.editing": "Editing",
-  "faq.group.plans": "Mga plan at credit",
+  "faq.group.plans": "Mga plan",
   "faq.group.accounts": "Mga account at suporta",
   "faq.start.what.q": "Ano ang Ripple?",
   "faq.start.what.a": "Ang Ripple ay workflow tool para sa mga UGC creator. Iiskedyul mo ang mga video mo at ipo-post ito ng Ripple sa sarili mong mga account. Ipapadala mo ang raw clips sa mga editor at babalik sa iyo ang tapos na video. Makikita mo ang views at kita mo sa iisang lugar.",
   "faq.start.platforms.q": "Saang mga platform nagpo-post ang Ripple?",
   "faq.start.platforms.a": "Instagram, TikTok, YouTube at Facebook. Ikinokonekta mo ang bawat isa sa Accounts panel, gamit ang sariling login ng platform na iyon.",
   "faq.posting.how.q": "Paano gumagana ang posting?",
-  "faq.posting.how.a": "Mag-upload ng video, isulat ang caption, piliin ang mga account at oras. Ipo-post ito ng Ripple para sa iyo sa oras na iyon. Kasama ang posting sa bawat plan at hindi ito kailanman gumagastos ng credit, hanggang sa daily limit ng plan mo.",
+  "faq.posting.how.a": "Mag-upload ng video, isulat ang caption, piliin ang mga account at oras. Ipo-post ito ng Ripple para sa iyo sa oras na iyon. Kasama ang posting sa bawat plan, hanggang sa daily limit ng plan mo.",
   "faq.editing.how.q": "Paano gumagana ang editing?",
-  "faq.editing.how.a": "Ilagay ang raw clips mo sa isang post at ipadala sa mga Ripple editor, o sa sarili mong assigned editor. Magpadala ng isang video, o marami nang sabay. Babalik ang tapos na video sa post, at libre at walang limit ang revisions. Ang Ripple editors ay {editCredits} credit bawat video, na kinukuha pagpadala mo ng job. Walang credit ang assigned editor mo.",
+  "faq.editing.how.a":
+    "Kasama sa Pro at Max ang buwanang editing. Kailangan pa ng higit? Bumili ng credit pack ({editCredits} credit bawat edit).",
   "faq.editing.time.q": "Gaano katagal ang isang edit?",
-  "faq.editing.time.a": "Kapag may editor nang kumuha ng job mo, babalik ang tapos na video sa loob ng {deliveryHours} oras. Kung walang editor na kumuha nito sa loob ng {claimHours} oras, kakanselahin ito at babalik ang mga credit mo.",
+  "faq.editing.time.a": "Kapag may editor nang kumuha ng job mo, babalik ang tapos na video sa loob ng {deliveryHours} oras. Kung walang editor na kumuha nito sa loob ng {claimHours} oras, kakanselahin ito.",
   "faq.plans.price.q": "Magkano ang Ripple?",
-  "faq.plans.price.a": "May dalawang plan, Pro at Max, sinisingil buwan-buwan o taun-taon. Kasama sa dalawa ang posting sa lahat ng apat na platform at editing. Dagdag ng Max ang mas maraming UGC deal, mas maraming post bawat araw at ang AI research agent. Sagutin ang mga tanong sa Pricing sa itaas para makita kung magkano ang bawat isa. Walang libreng plan.",
-  "faq.plans.credits.q": "Ano ang mga credit?",
-  "faq.plans.credits.a": "Ang isang credit ay isang US dollar. Isang bagay lang ang binabayaran ng credits: ang Ripple editors, {editCredits} credit bawat video. May kasamang credits bawat buwan ang Pro at Max, at puwede kang bumili pa sa credit packs.",
+  "faq.plans.price.a":
+    "May tatlong plan, sinisingil buwan-buwan o taun-taon. Nagpo-post ang bawat plan sa lahat ng apat na platform. Dagdag ng Pro at Max ang video editing na ginagawa para sa iyo, at dagdag ng Max ang pinakamaraming UGC deal at ang AI research agent. Tingnan ang Pricing sa itaas para makita kung magkano ang bawat isa. Walang libreng plan.",
   "faq.plans.trial.q": "May libreng trial ba?",
-  "faq.plans.trial.a": "Oo. {days} araw ng buong Max access, hindi kailangan ng card. May kasama itong credits para sa {edits} na na-edit na video. Pagkatapos ng {days} araw, pipili ka ng plan para magpatuloy. Walang awtomatikong singil.",
+  "faq.plans.trial.a":
+    "Oo. {days} araw ng buong Max access, hindi kailangan ng card, kasama ang {edits} na na-edit na video. Pagkatapos ng {days} araw, pipili ka ng plan para magpatuloy. Walang awtomatikong singil.",
   "faq.plans.cancel.q": "Puwede ba akong mag-cancel kahit kailan?",
   "faq.plans.cancel.a": "Oo. Buksan ang Billing, pindutin ang Cancel subscription at kumpirmahin sa Stripe page na bubukas. Doon mo rin mapapalitan o mada-downgrade ang plan mo.",
   "faq.accounts.safe.q": "Ligtas ba ang account ko?",

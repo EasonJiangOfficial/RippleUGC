@@ -139,7 +139,7 @@ export const PREMIUM_POST_CREDITS = priceCredits("PREMIUM_POST");
 export const MAX_ONLY_BENEFITS: readonly MaxBenefit[] = Object.freeze([
   {
     id: "api-post-headroom",
-    label: `${PLAN_LIMITS.max.postsPerDay} posts a day, ${PLAN_LIMITS.max.postsPerDay - PLAN_LIMITS.pro.postsPerDay} more than Pro, and not buyable with credits`,
+    label: `${PLAN_LIMITS.max.postsPerDay} posts a day, ${PLAN_LIMITS.max.postsPerDay - PLAN_LIMITS.pro.postsPerDay} more than Pro`,
     enforcedAt: "lib/plan.ts (canCreatePost → PLAN_LIMITS[plan].postsPerDay)",
     // ⚠️ HONEST: this one is NOT free to serve. Post-for-Me bills per post.
     // It is on the list because it is the single biggest NON-PURCHASABLE axis
@@ -148,7 +148,7 @@ export const MAX_ONLY_BENEFITS: readonly MaxBenefit[] = Object.freeze([
     purchasable: false,
     takenFrom: "nothing",
     costNote:
-      "Post-for-Me bills Ripple per post, so the extra posts a day are real cost, but they are owner-settled limits and no credit price exists for them.",
+      "Post-for-Me bills Ripple per post, so the extra posts a day are real cost, but they are owner-settled limits and no price exists for them.",
   },
   {
     // ⛔ THE ONE ENTRY THAT WAS TAKEN, NOT ADDED. Owner, 2026-08-31: *"Allow the

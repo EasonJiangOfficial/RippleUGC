@@ -12,34 +12,16 @@
  *
  * `?subscribed=0` renders the same page for a visitor with no subscription,
  * which is how the credit line is proved to be conditional rather than always
- * on.
+ * on. `?offer=1` shows the free-trial offer (a NEW trial), and
+ * `?offer=1&continuing=1` the same offer for a trial already running.
+ *
+ * ⬅️ 2026-10-23: the page has no earnings typeform any more (owner: "get rid
+ * of the typeform thing and just show the pricing cards"), so the harness no
+ * longer seeds saved answers into localStorage; the cards render on their own.
  */
 import { useSearchParams } from "next/navigation";
 
 import PricingDecidePage from "@/app/pricing/decide/page";
-
-/** The saved earnings answers, so the page shows CARDS and not the typeform.
- *  `?deals=1` runs the Deal-capacity scenario past Pro's and Max's daily
- *  posting caps (review UI-2). */
-function seedAnswers(deals: number) {
-  try {
-    window.localStorage.setItem(
-      "ripple.earnings.answers",
-      JSON.stringify({
-        v: 2,
-        needs: { posted: 150, edited: 0, boosted: 0, deals },
-        answers: {
-          videosPerDay: 5,
-          basePayPerVideo: 25,
-          minutesPerLeg: { ideate: 10, film: 10, edit: 15, post: 10 },
-        },
-        answeredAt: new Date().toISOString(),
-      }),
-    );
-  } catch {
-    // A blocked localStorage just means the typeform renders; not a crash.
-  }
-}
 
 let installed = false;
 function installPlanStub(subscribed: boolean, offer: boolean, continuing: boolean) {
@@ -54,7 +36,7 @@ function installPlanStub(subscribed: boolean, offer: boolean, continuing: boolea
           needsDecision: true,
           creatorTrialOfferAvailable: offer,
           hasLiveSubscription: subscribed,
-          trial: { trialExpired: !continuing, trialEndsAt: continuing ? new Date(Date.now() + 2 * 86400000).toISOString() : "2026-08-01T00:00:00.000Z" },
+          trial: { isTrialing: continuing, trialExpired: !continuing, trialEndsAt: continuing ? new Date(Date.now() + 2 * 86400000).toISOString() : "2026-08-01T00:00:00.000Z" },
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
@@ -66,7 +48,6 @@ function installPlanStub(subscribed: boolean, offer: boolean, continuing: boolea
 export function PricingDecideLiveSubscriber() {
   const params = useSearchParams();
   if (typeof window !== "undefined") {
-    seedAnswers(Number(params.get("deals") ?? 2));
     installPlanStub(params.get("subscribed") !== "0", params.get("offer") === "1", params.get("continuing") === "1");
   }
   return <PricingDecidePage />;

@@ -10,12 +10,12 @@ const competitors = [
   {
     name: "RippleUGC",
     highlight: true,
-    // READ FROM PRICING (lib/pricing-display.ts), never typed: Pro is the
+    // READ FROM PRICING (lib/pricing-display.ts), never typed: Lite is the
     // entry tier, Max the top one. Monthly rates, to match the competitor
     // columns' basis. The ✓ feature rows are all real Ripple capabilities —
     // do not overclaim. ⬅️ No account warm-up since boosted posting ended
     // (2026-10-21).
-    startingPrice: `$${formatPrice(PRICING.pro.monthly)}/mo`,
+    startingPrice: `$${formatPrice(PRICING.lite.monthly)}/mo`,
     freePlan: true,
     freePlanDetail: `${TRIAL_SHORT_LABEL} free, no card`,
     ugcVideoFirst: true,

@@ -228,15 +228,16 @@ describe("LITE's limits are an INDEPENDENT row, not an alias of FREE", () => {
     expect(PLAN_LIMITS.LITE).toBe(MARKETED_LIMITS.lite);
   });
 
-  it("⬅️ 2026-10-21 — LITE is OFF SALE and keeps its own unchanged row", () => {
+  it("⬅️ 2026-10-23 — LITE is ON SALE again and its row did not move", () => {
     // This was "sits at or below PRO on every dimension (LITE is the entry
     // tier)". The owner restored the pre-V2 PRO/MAX plans ("Old plans
-    // exactly") and took LITE off sale, with existing LITE subscribers keeping
-    // their limits until they switch. PRO's restored 10 posts a day is below
-    // LITE's 40, so the ladder invariant no longer holds by owner decision;
-    // what must hold instead is that LITE's row did NOT move.
+    // exactly", 2026-10-21). PRO's restored 10 posts a day is below LITE's 40,
+    // so the ladder invariant no longer holds by owner decision; what must
+    // hold instead is that LITE's row did NOT move. SPEC CHANGE 2026-10-23
+    // (owner: "make sure lite plan is still a thing"): it is a sold tier
+    // again, so it must be in SOLD_TIERS.
     expect(PLAN_LIMITS.LITE).toEqual({ campaigns: 3, postsPerDay: 40, refreshesPerDay: 1 });
-    expect(SOLD_TIERS as readonly string[]).not.toContain("lite");
+    expect(SOLD_TIERS as readonly string[]).toContain("lite");
   });
 });
 

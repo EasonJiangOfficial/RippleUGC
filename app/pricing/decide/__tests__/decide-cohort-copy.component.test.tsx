@@ -47,45 +47,10 @@ function planResponse(trialEndsAt: string | null, communityFunded = false) {
   };
 }
 
-/**
- * ⚠️ A PRECONDITION THIS FILE GAINED, NOT AN ASSERTION IT LOST.
- *
- * `/pricing/decide` now puts the earnings typeform in front of the PAYMENT
- * (owner: *"If they haven't filled out the type form yet, then make them do
- * that first before they see the payment"*), and the exception is answers
- * already in `localStorage`. The cohort COPY this file is about is above that
- * gate and is never hidden — but the CARDS ("Your trial plan", "Keep Max") are
- * below it, so a fixture with empty storage renders the form instead.
- *
- * Seeding a completed answer set is therefore describing a real, common user
- * — somebody who answered on the landing page — rather than relaxing anything.
- * The gate's own behaviour is asserted separately, at the bottom of this file.
- */
-function seedAnswers() {
-  window.localStorage.setItem(
-    "ripple.earnings.answers",
-    JSON.stringify({
-      // ⬅️ v2 (2026-09-03): the stored answer set carries BOTH halves of the
-      // form now, and `readAnswers()` rejects a payload missing either -
-      // that rejection IS the "has this visitor finished?" predicate this
-      // page gates on, so a v1 fixture correctly means "run the form".
-      v: 2,
-      needs: { posted: 150, edited: 0, boosted: 0, deals: 2 },
-      answers: {
-        videosPerDay: 5,
-        basePayPerVideo: 25,
-        minutesPerLeg: { ideate: 10, film: 10, edit: 15, post: 10 },
-      },
-      answeredAt: new Date().toISOString(),
-    }),
-  );
-}
-
 beforeEach(() => {
   mockReplace.mockReset();
   searchParamsRef.current = new URLSearchParams("");
   window.localStorage.clear();
-  seedAnswers();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -108,6 +73,11 @@ describe("/pricing/decide names the wall the creator actually hit", () => {
     expect(
       screen.getByRole("button", { name: "Downgrade to Pro" }),
     ).toBeTruthy();
+    // SPEC CHANGE 2026-10-23 (owner: "make sure lite plan is still a thing"):
+    // the trial cohort can step down to Lite again.
+    expect(
+      screen.getByRole("button", { name: "Continue with Lite" }),
+    ).toBeTruthy();
   });
 
   it("an account that never had a trial is NOT told it posted free videos", async () => {
@@ -127,6 +97,7 @@ describe("/pricing/decide names the wall the creator actually hit", () => {
       screen.queryByRole("button", { name: "Downgrade to Pro" }),
     ).toBeNull();
     expect(screen.getByRole("button", { name: "Choose Max" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose Lite" })).toBeTruthy();
     // And the body no longer claims they were on Max during a trial.
     expect(screen.queryByText(/on Max during your trial/i)).toBeNull();
   });
@@ -274,12 +245,18 @@ describe("a community-funded plan that has ended says so", () => {
 });
 
 /**
- * THE GATE ITSELF. One check, not a hierarchy — and both halves of it are
- * asserted, because a gate that never opens and a gate that never closes fail
- * in opposite directions and only one of them looks broken.
+ * THERE IS NO GATE. Owner, 2026-10-23: *"get rid of the typeform thing and just
+ * show the pricing cards"*. This block used to assert that the earnings
+ * typeform came before the payment (no stored answers: the questions, not the
+ * checkouts; corrupt or 90-day-old answers: the form again). Those cases
+ * encoded a product the owner retired, so they are replaced, not loosened: the
+ * checkouts render straight away whatever `localStorage` holds, and no question
+ * ever appears.
  */
-describe("the typeform comes before the payment", () => {
-  it("with NO answers stored, the questions are shown and the checkouts are not", async () => {
+describe("the cards come first: there is no typeform in front of the payment", () => {
+  const QUESTION = "How many videos do you make in a day?";
+
+  it("with NOTHING stored, the three checkouts are shown and no question is", async () => {
     window.localStorage.clear();
     vi.stubGlobal(
       "fetch",
@@ -287,109 +264,104 @@ describe("the typeform comes before the payment", () => {
     );
     render(<PricingDecidePage />);
 
-    // The wall's own explanation is NEVER hidden behind the questions: a
-    // walled creator who cannot post needs to read why before anything else.
     expect(await screen.findByText(TRIAL_ENDED_HEADLINE)).toBeTruthy();
-    expect(
-      await screen.findByText("How many videos do you make in a day?"),
-    ).toBeTruthy();
-    expect(screen.queryByText("Keep Max")).toBeNull();
-  });
-
-  it("lets the question ground run full bleed instead of trapping it in the payment column", async () => {
-    window.localStorage.clear();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z")),
-    );
-    render(<PricingDecidePage />);
-
-    await screen.findByText("How many videos do you make in a day?");
-    const flow = screen.getByTestId("pricing-decide-flow");
-    expect(flow).toHaveClass("w-full");
-    expect(flow).not.toHaveClass("max-w-[1080px]");
-    expect(flow.parentElement).not.toHaveClass("max-w-[1080px]");
-  });
-
-  it("with answers stored, it goes straight to the cards and never re-asks", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z")),
-    );
-    render(<PricingDecidePage />);
-
     expect(await screen.findByText("Keep Max")).toBeTruthy();
-    expect(
-      screen.queryByText("How many videos do you make in a day?"),
-    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Downgrade to Pro" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue with Lite" })).toBeTruthy();
+    expect(screen.queryByText(QUESTION)).toBeNull();
+    expect(screen.queryByTestId("pricing-decide-flow")).toBeNull();
   });
 
-  it("a corrupt or hand-edited value falls back to the FORM, never to a wrong number", async () => {
-    // It is user-writable text. A bad shape must resolve to "no answers" and
-    // re-run the form, not to `$NaN` on a card beside a real price.
+  it("garbage in the old answers key changes nothing and is never read", async () => {
     window.localStorage.setItem("ripple.earnings.answers", "{not json");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z")),
     );
     render(<PricingDecidePage />);
-    expect(
-      await screen.findByText("How many videos do you make in a day?"),
-    ).toBeTruthy();
+    expect(await screen.findByText("Keep Max")).toBeTruthy();
+    expect(screen.queryByText(QUESTION)).toBeNull();
+    expect(screen.queryByText(/numbers you gave us/i)).toBeNull();
+    expect(screen.queryByText(/Update them/i)).toBeNull();
   });
 
-  it("answers older than 90 days lead with the form again, pre-filled", async () => {
-    // ⛔ An old projection is never presented as current. This is a
-    // re-consent, not a re-interrogation: the numbers are already in place.
-    window.localStorage.setItem(
-      "ripple.earnings.answers",
-      JSON.stringify({
-        // ⬅️ v2 (2026-09-03): the stored answer set carries BOTH halves of the
-        // form now, and `readAnswers()` rejects a payload missing either -
-        // that rejection IS the "has this visitor finished?" predicate this
-        // page gates on, so a v1 fixture correctly means "run the form".
-        v: 2,
-        needs: { posted: 150, edited: 0, boosted: 0, deals: 2 },
-        answers: {
-          videosPerDay: 9,
-          basePayPerVideo: 25,
-          minutesPerLeg: { ideate: 10, film: 10, edit: 15, post: 10 },
-        },
-        answeredAt: new Date(Date.now() - 200 * 864e5).toISOString(),
-      }),
-    );
+  it("three plan cards, in ascending order, at $49 / $69 / $99 monthly", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z")),
     );
     render(<PricingDecidePage />);
-    expect(
-      await screen.findByText("How many videos do you make in a day?"),
-    ).toBeTruthy();
-    expect(
-      await screen.findByText(
-        "Still about right? Update anything that has changed.",
-      ),
-    ).toBeTruthy();
+    await screen.findByText("Keep Max");
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings).toEqual(["Lite", "Pro", "Max"]);
+    // Yearly is the page's default interval; the toggle flips it.
+    fireEvent.click(screen.getByRole("switch"));
+    const text = document.body.textContent ?? "";
+    for (const price of ["$49", "$69", "$99"]) expect(text).toContain(price);
+  });
+
+  it("states no credit count and no posting-rails sentence", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z")),
+    );
+    render(<PricingDecidePage />);
+    await screen.findByText("Keep Max");
+    const text = document.body.textContent ?? "";
+    expect(text).not.toMatch(/\d+ credits[ ]a[ ]month/i);
+    expect(text).not.toContain("Credits are only for editing");
   });
 });
 
-
-it("keeps the new trial questionnaire full width and centers actions after exit", async () => {
-  window.localStorage.clear();
-  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({
-    needsDecision: true, creatorTrialOfferAvailable: true, trial: { trialEndsAt: null },
-  }) })));
-  render(<PricingDecidePage />);
-  await screen.findByText("Try Ripple free for 7 days");
-  await screen.findByText("How many videos do you make in a day?");
-  const flow = screen.getByTestId("pricing-decide-flow");
-  expect(flow).toHaveClass("w-full");
-  for (let parent = flow.parentElement; parent; parent = parent.parentElement) {
-    expect(parent).not.toHaveClass("max-w-[1080px]");
+describe("the trial offer shows its buttons directly, with no form", () => {
+  function offer(trialEndsAt: string | null) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          needsDecision: true,
+          creatorTrialOfferAvailable: true,
+          trial: { trialEndsAt, isTrialing: trialEndsAt !== null },
+        }),
+      })),
+    );
   }
-  fireEvent.keyDown(screen.getByRole("button", { name: "Next" }), { key: "Escape" });
-  const start = await screen.findByRole("button", { name: "Start my free trial" });
-  expect(start.parentElement).toHaveClass("max-w-[1080px]");
-  expect(screen.queryByText("How many videos do you make in a day?")).toBeNull();
+
+  it("a NEW trial says 'Full Max, with 5 edited videos. No card needed.' and offers Start my free trial at once", async () => {
+    offer(null);
+    render(<PricingDecidePage />);
+    await screen.findByText("Try Ripple free for 7 days");
+    expect(
+      screen.getByText("Full Max, with 5 edited videos. No card needed."),
+    ).toBeTruthy();
+    const start = screen.getByRole("button", { name: "Start my free trial" });
+    expect(start.parentElement).toHaveClass("max-w-[1080px]");
+    expect(screen.queryByText("How many videos do you make in a day?")).toBeNull();
+    expect(screen.queryByTestId("pricing-decide-flow")).toBeNull();
+    expect(screen.getByRole("button", { name: /Choose a paid plan instead/i })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/credit/i);
+  });
+
+  it("a CONTINUING trial says 'Your trial runs until {date}.' and offers Continue free trial", async () => {
+    const ends = new Date(Date.now() + 3 * 864e5).toISOString();
+    offer(ends);
+    render(<PricingDecidePage />);
+    await screen.findByText("Continue your free trial");
+    expect(
+      screen.getByText(`Your trial runs until ${new Date(ends).toLocaleDateString()}.`),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue free trial" })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/credit/i);
+  });
+
+  it("'Choose a paid plan instead' opens the three-card plan choice", async () => {
+    offer(null);
+    render(<PricingDecidePage />);
+    await screen.findByText("Try Ripple free for 7 days");
+    fireEvent.click(screen.getByRole("button", { name: /Choose a paid plan instead/i }));
+    expect(await screen.findByRole("button", { name: "Choose Lite" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose Pro" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose Max" })).toBeTruthy();
+  });
 });

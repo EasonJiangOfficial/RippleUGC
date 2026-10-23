@@ -1,13 +1,15 @@
 /**
- * Owner, 2026-10-21: "boosted posting no longer exists", "Old plans exactly"
- * (Pro and Max), credits "Editing only". This pins the plan and pricing COPY
- * this unit owns against all three rulings, and the one derivation rule they
- * forced: an upgrade reason may only ever name a number that goes UP.
+ * Owner, 2026-10-21: "boosted posting no longer exists", "Old plans exactly".
+ * Owner, 2026-10-23: Lite is a sold plan again, and plans offer editing, not
+ * credits ("Just offer editing services for Pro and Max. Don't offer any
+ * credits."). This pins the plan and pricing COPY against those rulings, and
+ * the one derivation rule: an upgrade reason may only ever name a number that
+ * goes UP.
  */
 import { describe, expect, it } from "vitest";
 
 import { trialEndingBody } from "@/app/trial-copy";
-import { PLAN_FEATURES, PLAN_LIMITS, PLAN_RAILS_SUMMARY, PLAN_RAILS_TIP } from "@/lib/plan-features";
+import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
 import { MAX_UPGRADE_REASONS, PRO_UPGRADE_REASONS } from "@/lib/plan/upgrade-offer";
 import { MAX_ONLY_BENEFIT_LABELS } from "@/lib/plan/max-benefits";
 import {
@@ -24,8 +26,6 @@ import { boostedBeyondTrialReason } from "@/lib/trial-gate";
 const RETIRED = /boost|premium|phone post|warm(ed|s)? up and post/i;
 
 const ALL_COPY: [string, string][] = [
-  ["PLAN_RAILS_SUMMARY", PLAN_RAILS_SUMMARY],
-  ["PLAN_RAILS_TIP", PLAN_RAILS_TIP],
   ...PLAN_FEATURES.flatMap((f) => [
     [`PLAN_FEATURES ${f.name}`, f.name] as [string, string],
     ...(["lite", "pro", "max"] as const).map(
@@ -60,18 +60,29 @@ describe("no boosted, phone-posting or premium copy survives", () => {
   });
 });
 
-describe("credits are for editing, and say so", () => {
-  it("every pricing line that names credits on a sold tier ties them to editing", () => {
+describe("plans offer editing, and no plan card sells credits", () => {
+  // SPEC CHANGE 2026-10-23 (owner: "Just offer editing services for Pro and
+  // Max. Don't offer any credits."): this case used to require that every
+  // credit line on a sold tier mention editing, and that at least one exist.
+  // Now NO plan line may name a credit at all, and Pro and Max both say
+  // "Video editing done for you".
+  it("no pricing line on any sold tier names a credit", () => {
     const lines = [
-      ...PLAN_CARD_HIGHLIGHTS.pro,
-      ...PLAN_CARD_HIGHLIGHTS.max,
-      ...PLAN_LANDING_INCLUDED.pro,
-      ...PLAN_LANDING_INCLUDED.max,
-      ...PLAN_CARD_LINES.pro.get,
-      ...PLAN_CARD_LINES.max.get,
-    ].filter((l) => /credit/i.test(l));
+      ...Object.values(PLAN_CARD_TAGLINES),
+      ...Object.values(PLAN_CARD_HIGHLIGHTS).flat(),
+      ...Object.values(PLAN_LANDING_INCLUDED).flat(),
+      ...Object.values(PLAN_CARD_LINES).flatMap((c) => [...c.get, ...c.not]),
+      ...MAX_ONLY_BENEFIT_LABELS,
+      ...PLAN_FEATURES.flatMap((f) => [f.name, String(f.lite), String(f.pro), String(f.max)]),
+    ];
     expect(lines.length).toBeGreaterThan(0);
-    for (const l of lines) expect(l).toMatch(/edit/i);
+    for (const l of lines) expect(l, l).not.toMatch(/credit/i);
+  });
+
+  it("Pro and Max both promise editing done for you", () => {
+    for (const tier of ["pro", "max"] as const) {
+      expect(PLAN_CARD_LINES[tier].get).toContain("Video editing done for you");
+    }
   });
 
   it("the Lite → Pro credits reason names editing", () => {
@@ -81,12 +92,14 @@ describe("credits are for editing, and say so", () => {
   });
 });
 
-describe("Lite is off sale", () => {
-  it("the live-trial body offers Max or Pro, never Lite", () => {
+describe("Lite is on sale", () => {
+  // SPEC CHANGE 2026-10-23 (owner: "make sure lite plan is still a thing"):
+  // this case required the live-trial body to NEVER name Lite.
+  it("the live-trial body offers Max, Pro or Lite", () => {
     const body = trialEndingBody(new Date("2026-11-01T00:00:00Z"));
     expect(body).toMatch(/Max/);
     expect(body).toMatch(/Pro/);
-    expect(body).not.toMatch(/Lite/);
+    expect(body).toMatch(/Lite/);
   });
 });
 

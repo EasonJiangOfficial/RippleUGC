@@ -19,23 +19,21 @@ import { describe, it, expect } from "vitest";
 import {
   FLOW_DEFAULTS,
   INPUT_LIMITS,
-  computeEarningsFlow,
+  computeEarnings,
   computePersonalizedPlanProjection,
-  exceedsPhysicalDay,
-  pickBestPlanNetOfPrice,
-  type EarningsFlowInput,
+  type EarningsInput,
   type VideoLeg,
 } from "@/lib/landing/earnings-flow";
 import { PLAN_LIMITS } from "@/lib/plan-features";
-import { MONTHLY_LIST_PRICE, SOLD_TIERS } from "@/lib/pricing-display";
+import { SOLD_TIERS } from "@/lib/pricing-display";
 
 /** A full answer set from a partial override — legs merge leg by leg, so a
  *  fixture can say `{ film: 0 }` without restating the other three. */
 const answers = (
-  over: Partial<Omit<EarningsFlowInput, "minutesPerLeg">> & {
+  over: Partial<Omit<EarningsInput, "minutesPerLeg">> & {
     minutesPerLeg?: Partial<Record<VideoLeg, number>>;
   } = {},
-): EarningsFlowInput => ({
+): EarningsInput => ({
   ...FLOW_DEFAULTS,
   ...over,
   minutesPerLeg: { ...FLOW_DEFAULTS.minutesPerLeg, ...(over.minutesPerLeg ?? {}) },
@@ -77,7 +75,7 @@ describe("at the owner's defaults — 5 a day, $25, 10/10/15/10", () => {
 
 describe("50 a day — the volume that clips, and the defect that made this rule", () => {
   const fifty = answers({ videosPerDay: 50 });
-  const basePay = computeEarningsFlow(fifty).monthlyBasePay;
+  const basePay = computeEarnings(fifty).monthlyBasePay;
 
   it("LITE goes FLAT, never DOWN: the 10 it cannot post stay manual and still earn", () => {
     const lite = computePersonalizedPlanProjection(fifty, "lite");
@@ -129,51 +127,11 @@ describe("no threshold may be hard-coded in copy — the crossover moves", () =>
   });
 });
 
-describe("the leader is decided NET of the subscription price", () => {
-  // ⬅️ Was "a $13 gain against a $200 price rise" at 34 a day and $149/$349.
-  // Restored prices are $69 / $99, and PRO first binds at 6 a day.
-  it("does not recommend MAX for a $20 gain against a $30 price rise", () => {
-    // PRO and MAX automate identically; MAX buys posting capacity alone. At a
-    // volume where MAX earns only marginally more, the cheaper plan is the
-    // better buy and the page has to say so.
-    const low = answers({ videosPerDay: 6, basePayPerVideo: 1 });
-    const pro = computePersonalizedPlanProjection(low, "pro").totalMonthlyEarnings;
-    const max = computePersonalizedPlanProjection(low, "max").totalMonthlyEarnings;
-    expect(max).toBeGreaterThan(pro); // MAX wins GROSS…
-    expect(max - pro).toBeLessThan(
-      MONTHLY_LIST_PRICE.max - MONTHLY_LIST_PRICE.pro,
-    ); // …by less than it costs.
-    expect(
-      pickBestPlanNetOfPrice(low, SOLD_TIERS, MONTHLY_LIST_PRICE).plan,
-    ).toBe("pro");
-  });
-
-  it("recommends MAX when MAX genuinely clears its own price", () => {
-    // ⬅️ Was 50 a day; at 50 both sold tiers are now posting-capped and tie,
-    // so the case moved to 20 a day, where PRO is capped and MAX is not.
-    const heavy = answers({ videosPerDay: 20 });
-    expect(
-      pickBestPlanNetOfPrice(heavy, SOLD_TIERS, MONTHLY_LIST_PRICE).plan,
-    ).toBe("max");
-  });
-
-  it("resolves a tie to the CHEAPER plan and names who tied", () => {
-    const tied = pickBestPlanNetOfPrice(
-      FLOW_DEFAULTS,
-      ["pro", "max"] as const,
-      MONTHLY_LIST_PRICE,
-    );
-    // Identical gross at the defaults, so net is decided entirely by price.
-    expect(tied.plan).toBe("pro");
-    expect(tied.tiedWith).toEqual([]);
-  });
-});
-
 describe("THE INVARIANT — it can be flat, it can never go down, it is never NaN", () => {
   /** The corners of INPUT_LIMITS, plus the answers that broke earlier drafts. */
   const L = INPUT_LIMITS;
   const legValues = [L.minutesPerLeg.min, 10, L.minutesPerLeg.max];
-  const corners: EarningsFlowInput[] = [];
+  const corners: EarningsInput[] = [];
   for (const videosPerDay of [L.videosPerDay.min, 5, 33, 34, 40, L.videosPerDay.max]) {
     for (const basePayPerVideo of [L.basePayPerVideo.min, 25, L.basePayPerVideo.max]) {
       for (const m of legValues) {
@@ -242,21 +200,6 @@ describe("the missing-leg reason is generated from MINUTES, never from a plan na
     const pro = computePersonalizedPlanProjection(noEditNoIdeate, "pro");
     expect(lite.minutesSavedPerVideo).toBe(pro.minutesSavedPerVideo);
     expect(lite.boundBy).not.toBe("missing-leg");
-  });
-});
-
-describe("the physical day", () => {
-  it("flags 50 a day at 45 minutes — a 37.5 hour day — without rewriting it", () => {
-    expect(exceedsPhysicalDay(answers({ videosPerDay: 50 }))).toBe(true);
-    // The MONEY is still computed; only the hours CLAIM is withheld by the UI.
-    expect(
-      computePersonalizedPlanProjection(answers({ videosPerDay: 50 }), "pro")
-        .monthlyBasePay,
-    ).toBe(37_500);
-  });
-
-  it("is false for an ordinary answer", () => {
-    expect(exceedsPhysicalDay(FLOW_DEFAULTS)).toBe(false);
   });
 });
 

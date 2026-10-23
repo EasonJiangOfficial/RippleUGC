@@ -99,7 +99,7 @@ export const landing = {
   "pricing.costEyebrow": "और इसकी कीमत क्या है",
   "pricing.trialCtaMax": "अपना फ़्री ट्रायल शुरू करें",
   "pricing.trialNoCard": "कार्ड की ज़रूरत नहीं.",
-  "pricing.trialFinePrint": "{days} दिन फ़्री, {edits} एडिट किए गए वीडियो के क्रेडिट के साथ।",
+  "pricing.trialFinePrint": "{days} दिन फ़्री, {edits} एडिट किए गए वीडियो के साथ।",
   "pricing.badgeMostPopular": "सबसे लोकप्रिय",
   "pricing.badgePowerCreator": "पावर क्रिएटर",
   "pricing.perMonthUnit": "/माह",
@@ -299,201 +299,12 @@ export const landing = {
   "demo.reel.roomTour": "रूम टूर",
   "demo.reel.mealPrep": "मील प्रेप",
 
-  // ═══ THE PRICING FLOW ════════════════════════════════════════════════════
-  // ── EarningsFlow ────────────────────────────────────────────────────────
-  "flow.step": "चरण {n} / {total}",
-
-  "flow.question.volume": "आप एक दिन में कितने वीडियो बनाते हैं?",
-  "flow.hint.volume": "उन सारे ब्रांड को मिलाकर जिनके साथ आप काम करते हैं.",
-  "flow.question.pay": "एक वीडियो की आपकी बेस पे कितनी है?",
-  "flow.hint.pay":
-    "एक वीडियो के लिए ब्रांड आपको जो तय रकम देता है, किसी बोनस से पहले.",
-  "flow.question.time": "एक वीडियो में असल में आपका कितना समय लगता है?",
-  "flow.hint.time": "हर कदम पर मिनट, शुरू से आख़िर तक.",
-
-  "flow.leg.ideate": "आइडिया सोचना",
-  "flow.leg.film": "शूट करना",
-  "flow.leg.edit": "एडिट करना",
-  "flow.leg.post": "पोस्ट करना",
-
-  "flow.field.videosPerDay": "हर दिन वीडियो",
-  "flow.field.videosPerDay.suffix": "= महीने में {count}",
-  "flow.field.basePay": "हर वीडियो की बेस पे",
-  "flow.field.minutes.suffix": "मिनट",
-
-  "flow.reveal.heading": "यह रहा आपका महीना.",
-  "flow.reveal.summary":
-    "{days} दिनों में {videos} वीडियो, हर एक पर {pay} बेस पे.",
-
-  "flow.earn.label": "आज आप कमाते हैं",
-  "flow.earn.footnote": "{hours} घंटे के काम के लिए: हर वीडियो {minutes} मिनट",
-
-  "flow.capability.edit": "ऑटो एडिटिंग",
-  "flow.capability.post": "ऑटो पोस्टिंग",
-  "flow.capability.ideate": "आइडिया",
-  "flow.capability.saved": "−{minutes} मिनट",
-
-
-  "flow.stat.hoursBack": "घंटे वापस / महीना",
-  "flow.stat.moreVideos": "और वीडियो जो आप बना सकते हैं",
-  "flow.stat.allIn": "एक महीना, सब मिलाकर",
-
-  "flow.reconciliation":
-    "{today} घंटे → {withRipple} घंटे. वापस मिले {saved} घंटों की कीमत आपकी आज की रफ़्तार से लगाई गई है, हर वीडियो {minutesToday} मिनट, न कि {minutesWithRipple} जो Ripple के बाद बचते हैं. उन्हें भरने के लिए कैंपेन तो चाहिए ही होंगे.",
-  // ── The typeform stage ──────────────────────────────────────────────────
-  "flow.stage.label": "हिसाब लगाइए कि आप कितना कमा सकते हैं",
-  "flow.progress": "सवाल {n} / {total}: {question}",
-  "flow.progressResult": "आपका नतीजा",
-  "flow.other": "अन्य",
-  "flow.otherLabel": "मिनट",
-
-  "flow.question.ideate": "आइडिया सोचना.",
-  "flow.hint.ideate": "कॉन्सेप्ट, हुक और स्क्रिप्ट तैयार करना.",
-  "flow.question.film": "शूट करना.",
-  "flow.hint.film": "कैमरा चालू, कैमरा बंद.",
-  "flow.question.edit": "एडिट करना.",
-  "flow.hint.edit": "कट, कैप्शन, साउंड, एक्सपोर्ट.",
-  "flow.question.post": "पोस्ट करना.",
-  "flow.hint.post": "हर प्लेटफ़ॉर्म पर अपलोड, कैप्शन और शेड्यूल करना.",
-
-  "flow.graphic.filmStays": "आपकी ही रहती है",
-
-  // ── The reveal ──────────────────────────────────────────────────────────
-  // ── प्लान वाला चैप्टर, और उससे बनने वाला सुझाव ──────────────────────────
-  "flow.question.plan": "आप Ripple से क्या करवाना चाहते हैं?",
-  "flow.question.edited": "महीने में कितने वीडियो आपके लिए एडिट हों?",
-  "flow.hint.edited":
-    "कट्स, कैप्शन, साउंड, एक्सपोर्ट. यह काम आप नहीं करते, हमें सौंप देते हैं.",
-  "flow.question.deals": "आप एक साथ कितनी UGC डील चलाते हैं?",
-  "flow.hint.deals": "वे ब्रांड जिनके साथ अभी आपका कॉन्ट्रैक्ट है.",
-  "flow.field.videos.suffix": "वीडियो / महीना",
-  "flow.field.exact": "सटीक संख्या",
-
-  "flow.plan.heading": "आपके महीने पर फिट बैठने वाला प्लान",
-  "flow.plan.pick": "{plan} सही रहेगा.",
-  "flow.plan.why":
-    "{plan} रोज़ {posts} तक पोस्ट करता है, जो आपके रोज़ के {videos} को कवर कर लेता है.",
-  "flow.plan.whyMax":
-    "आप रोज़ {proPosts} से ज़्यादा पोस्ट करेंगे, जो Pro की सीमा है, इसलिए Max.",
-  "flow.plan.whyMaxDeals":
-    "आप {deals} UGC डील चलाते हैं और Pro {proDeals} पर रुक जाता है, इसलिए Max.",
-  "flow.plan.whyMaxCredits":
-    "आपके महीने के लिए {needed} क्रेडिट चाहिए और Pro में {proIncluded} शामिल हैं, इसलिए यह Max है.",
-  "flow.plan.whyMaxIdeas":
-    "Pro आपके महीने के लिए काफी है, लेकिन Max आपके लिए ज़्यादा वीडियो आइडिया ढूंढता है, इसलिए उतने ही घंटों में ज़्यादा वीडियो बनते हैं.",
-  "flow.plan.fig.posts": "वीडियो हर महीने",
-  "flow.plan.fig.edited": "आपके लिए एडिट",
-  "flow.plan.fig.deals": "डील",
-  "flow.plan.fig.credits": "क्रेडिट",
-  "flow.plan.col.deals": "अधिकतम UGC डील",
-  "flow.plan.col.posts": "दिन में पोस्ट",
-  "flow.plan.col.editing": "आपके लिए एडिटिंग",
-  "flow.plan.col.credits": "महीने के क्रेडिट",
-  "flow.plan.dealsRoom": "{possible} के लिए जगह, आप {asked} चलाते हैं",
-  "flow.plan.creditsEdits": "आपकी {asked} में से {edits} एडिट करता है",
-  "flow.plan.creditsEditsPack":
-    "आपकी {asked} में से {edits} एडिट करता है, बाकी के लिए +{credits} पैक से",
-  "flow.plan.unlimited": "अनलिमिटेड",
-  "flow.plan.none": "इस प्लान में नहीं",
-  "flow.plan.yes": "शामिल है",
-  // 2026-09-04, owner: "next to the credits have an i that breaks down how
-  // many videos those credits will get you". Every {token} is derived by
-  // lib/pricing/credit-breakdown.ts; no percent, because pack prices live in
-  // Stripe. See en/landing/pricing.ts.
-  "flow.plan.creditsTipLabel": "आपके क्रेडिट क्या खरीदते हैं",
-  "flow.plan.creditsTip.edits": "{edits} वीडियो आपके लिए एडिट",
-  "flow.plan.recommended": "सुझाया गया",
-  "flow.plan.fits": "आपका महीना कवर करता है",
-  "flow.plan.doesNotFit": "आपका महीना कवर नहीं करता",
-  "flow.plan.creditsHeading":
-    "क्रेडिट किन चीज़ों में लगते हैं",
-  "flow.plan.credits.edits":
-    "{plan} पर आपके क्रेडिट महीने में आपकी {covered} वीडियो एडिट करते हैं.",
-  "flow.plan.credits.editsPack":
-    "{plan} पर आपके क्रेडिट महीने में आपकी {covered} वीडियो एडिट करते हैं, और बाकी के लिए {credits} क्रेडिट का पैक काफ़ी है.",
-  "flow.plan.credits.packs":
-    "और चाहिए? क्रेडिट पैक जितना बड़ा होगा, प्रति क्रेडिट उतना ही सस्ता पड़ेगा.",
-
-  "flow.plan.credits.nothing": "आपके महीने में कोई क्रेडिट नहीं लगता। क्रेडिट सिर्फ़ एडिटिंग के लिए हैं।",
-  "flow.reveal.withEyebrow": "Ripple के साथ आप {plan} पर जो कमाएँगे",
-  "flow.reveal.delta": "हर महीने {amount} ज़्यादा",
-  "flow.reveal.eyebrow": "आज आप जो कमाते हैं, Ripple से पहले",
-  "flow.reveal.impossibleDay":
-    "यह एक दिन में एक दिन से ज़्यादा के काम जितना है. अपने मिनट एक बार देख लें?",
-  "flow.reveal.takes": "उन {total} मिनटों में से {saved} मिनट Ripple ले लेता है.",
-  "flow.reveal.savingsTie":
-    "आपने जो महीना बताया, उसके लिए Max आपको Pro जितना ही समय लौटाता है. Pro दिन में {posts} पोस्ट पर रुक जाता है; उससे आगे आपको Max चाहिए होगा.",
-  "flow.plan.maxEdits":
-    "Max आपके लिए Pro से {edits} और वीडियो हर महीने एडिट करता है.",
-  "flow.plan.proEnough":
-    "Max हर महीने आपके लिए {edits} और वीडियो एडिट करता, पर आप फिर भी दिन में {videos} ही बनाते. Pro काफ़ी है.",
-  "flow.plan.noEditingTie":
-    "आपने एडिटिंग नहीं मांगी, इसलिए Pro और Max दोनों आपको एक जितना समय लौटाते हैं.",
-  "flow.result.jump": "आज, और Ripple के साथ",
-  "flow.result.plan":
-    "आपका प्लान",
-  "flow.result.cards": "इसकी कीमत",
-
-  "flow.result.next.plan":
-    "कौन सा प्लान फिट है",
-  "flow.result.next.cards":
-    "सभी प्लान देखें",
-  "flow.jump.cap":
-    "रोज़ {cap} {plan} की पोस्टिंग सीमा है, और हम ऐसा कोई नंबर नहीं बताएँगे जो कोई प्लान पोस्ट न कर सके.",
-  "flow.plan.tile.edit":
-    "एक एडिट",
-  "flow.plan.tile.editCost":
-    "हर वीडियो पर {credits} क्रेडिट",
-  "flow.plan.bar.edits":
-    "{count} एडिट",
-  "flow.plan.bar.left": "बचे हुए: {edits} और एडिट",
-  "flow.plan.bar.topUp":
-    "क्रेडिट पैक से {credits}",
-  "flow.plan.bar.topUpVideos":
-    "क्रेडिट पैक से {credits}, रोज़ {videos} और",
-  "flow.plan.bar.included":
-    "{credits} शामिल",
-  "flow.jump.checkMinutes":
-    "अपने मिनट देख लीजिए.",
+  // ═══ THE PRICING CARDS (the earnings typeform is gone, 2026-10-23) ═══
+  // The Monthly / Yearly toggle over the landing cards, and the capacity lines
+  // PlanEarningsBadge prints. Values follow en/landing/pricing.ts.
   "flow.capacity.scenario": "{deals} सक्रिय डील ({videos} वीडियो/दिन) पर, हर डील के वीडियो, भुगतान और प्रति वीडियो समय समान रखने पर: {scenario}/माह का उदाहरण। {limit}",
   "flow.capacity.limit": "यह {plan} की UGC डील सीमा है।",
   "flow.capacity.manual": "{plan} की रोज़ की पोस्टिंग सीमा से ऊपर, हर दिन {manual} हाथ से ही करने होंगे।",
-  "flow.jump.timeHeading":
-    "एक वीडियो का समय कहाँ जाता है",
-  "flow.jump.leg.ideate":
-    "आइडिया ढूँढना",
-  "flow.jump.leg.film":
-    "शूट करना",
-  "flow.jump.leg.edit":
-    "एडिट करना",
-  "flow.jump.leg.post": "पोस्ट",
-  "flow.jump.minutes":
-    "{minutes} मिनट",
-  "flow.jump.rowToday":
-    "आज",
-  "flow.jump.rowPlan":
-    "{plan} के साथ",
-  "flow.jump.rippleDoes":
-    "यह Ripple करता है",
-  "flow.jump.timeSummary":
-    "आज एक वीडियो में आपके {today} मिनट लगते हैं. {plan} पर {planMinutes} लगते हैं.",
-  "flow.jump.videosHeading":
-    "रोज़ के वीडियो",
-  "flow.jump.capMark": "पोस्टिंग सीमा पर",
-  "flow.jump.hoursBack":
-    "हर महीने {hours} घंटे वापस.",
-  "flow.jump.dealsHeading": "आप कितनी UGC डील चला सकते हैं",
-  "flow.jump.dealsMore": "{plan} के साथ आपकी अपनी रफ़्तार पर {count} और की जगह.",
-  "flow.jump.dealsSame":
-    "{plan} आपकी मौजूदा डील संभालता है, और हर एक में ज़्यादा पोस्ट करने की जगह देता है.",
-  "flow.jump.dealsNone":
-    "अपनी डील बताइए, फिर देखिए आप कितनी और चला सकते हैं.",
-  "flow.jump.dealsMoreTiles": "+{count} और",
-  "flow.jump.editedOf": "{requested} में से {covered} आपके लिए एडिट.",
-  "flow.jump.editedNone":
-    "जब चाहें, {plan} आपके लिए एडिट करता है.",
-  "flow.jump.asked": "{count} माँगे",
-  "flow.cards.lead": "{plan} आपके महीने के लिए हमारी पसंद है। ये रहे दोनों प्लान।",
   "flow.cards.billedYearly":
     "सालाना बिल, ${total} एक साल का, {percent}% छूट",
   "flow.cards.monthly":
@@ -502,11 +313,6 @@ export const landing = {
     "सालाना",
   "flow.cards.intervalAria":
     "मासिक के बजाय सालाना कीमतें दिखाएँ",
-
-  "flow.back": "पीछे",
-  "flow.next": "आगे",
-  "flow.seeResult": "देखें आप कितना कमाते",
-  "flow.startOver": "फिर से शुरू करें",
 
   // ── PlanEarningsBadge ───────────────────────────────────────────────────
   "badge.cta": "{amount}+/माह तक कमाएँ",
@@ -571,21 +377,23 @@ export const landing = {
 
   // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
   // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
+  "plan.line.lite.0": "हर दिन {posts} अपलोड",
+  "plan.line.lite.1": "{deals} UGC डील",
+  "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
+  "plan.line.lite.3": "हर दिन {refreshes} व्यू रिफ़्रेश",
+  "plan.line.lite.4": "Google Drive से बैच इम्पोर्ट",
+  "plan.not.lite.0": "वीडियो एडिटिंग",
   "plan.line.pro.0": "रोज़ {posts} पोस्ट",
   "plan.line.pro.1": "{deals} UGC डील",
   "plan.line.pro.2": "वीडियो एडिटिंग आपके लिए",
-  "plan.line.pro.3": "हर महीने {credits} क्रेडिट",
-  "plan.line.pro.4": "इंस्पिरेशन लाइब्रेरी",
+  "plan.line.pro.3": "इंस्पिरेशन लाइब्रेरी",
   "plan.line.max.0": "रोज़ {posts} पोस्ट",
   "plan.line.max.1": "{deals} UGC डील",
   "plan.line.max.2": "वीडियो एडिटिंग आपके लिए",
-  "plan.line.max.3": "हर महीने {credits} क्रेडिट",
-  "plan.line.max.4": "AI रिसर्च एजेंट",
+  "plan.line.max.3": "AI रिसर्च एजेंट",
   "plan.not.pro.0": "AI रिसर्च एजेंट",
   "plan.getHeading": "आपको क्या मिलता है",
   "plan.notHeading": "शामिल नहीं",
-  "plan.recommendedForYou": "आपके लिए सुझाया गया",
-  "plan.railsSummary": "हर प्लान पर पोस्टिंग फ़्री है। क्रेडिट सिर्फ़ एडिटिंग के लिए हैं।",
 
   "trial.limitSentence": "आपका ट्रायल {days} दिन बाद ख़त्म होता है.",
   "trial.shortLabel": "{days} दिन का फ़्री ट्रायल",
@@ -601,11 +409,10 @@ export const landing = {
   "editors.hero.titleLine1": "जॉब क्लेम करें.",
   "editors.hero.titleLine2": "एडिट करें. पैसे पाएँ.",
   "editors.hero.body":
-    "Ripple के क्रिएटर ऐसी शॉर्ट फ़ॉर्म फ़ुटेज भेजते हैं जिसे एडिटर की ज़रूरत होती है. आप लाइव क्यू से अपनी पसंद की जॉब लेते हैं, विंडो के अंदर डिलीवर करते हैं, और ऐसे क्रेडिट कमाते हैं जो डॉलर बनकर निकलते हैं.",
+    "Ripple के क्रिएटर ऐसी शॉर्ट फ़ॉर्म फ़ुटेज भेजते हैं जिसे एडिटर की ज़रूरत होती है. आप लाइव क्यू से अपनी पसंद की जॉब लेते हैं, विंडो के अंदर डिलीवर करते हैं, और हर डिलीवर किए गए एडिट पर {pay} कमाते हैं.",
   "editors.hero.seeNumbers": "नंबर देखें",
   "editors.specs.heading": "जॉब, काग़ज़ पर",
   "editors.specs.pay": "हर डिलीवर हुए एडिट का पेमेंट",
-  "editors.specs.credit": "एक क्रेडिट",
   "editors.specs.claims": "एक्टिव क्लेम, ज़्यादा से ज़्यादा",
   "editors.specs.delivery": "डिलीवरी विंडो",
   "editors.specs.deliveryValue": "क्लेम से {hours}",
@@ -624,20 +431,15 @@ export const landing = {
   "editors.steps.deliver.body":
     "घड़ी तब शुरू होती है जब आप क्लेम करते हैं, तब नहीं जब जॉब पोस्ट हुई थी. जिस पल आप जॉब लेते हैं, डेडलाइन उसी पर लिख दी जाती है.",
   "editors.steps.balance.title": "बैलेंस बढ़ता देखें",
-  "editors.steps.balance.body":
-    "हर डिलीवर हुआ एडिट आपके एडिटर बैलेंस में {credits} क्रेडिट जोड़ता है, और एक क्रेडिट एक डॉलर है.",
+  "editors.steps.balance.body": "हर डिलीवर हुआ एडिट आपके एडिटर बैलेंस में {pay} जोड़ता है.",
   "editors.money.idx": "02 / पैसा",
   "editors.money.title": "एक एडिट, पूरा हिसाब",
   "editors.money.note":
-    "पूरी प्राइस लिस्ट चार लाइन की है, और हर आँकड़ा वही है जो सिस्टम सच में लागू करता है.",
+    "पूरी प्राइस लिस्ट एक लाइन की है, और आँकड़ा वही है जो सिस्टम सच में लागू करता है.",
   "editors.rate.heading": "रेट कार्ड / प्रति एडिट",
-  "editors.rate.creatorPays": "क्रिएटर देता है",
   "editors.rate.youEarn": "आप कमाते हैं",
-  "editors.rate.rippleKeeps": "Ripple रखता है",
-  "editors.rate.oneCredit": "1 क्रेडिट",
-  "editors.rate.creditValue": "{value} USD",
   "editors.rate.withdrawal":
-    "जैसे जैसे आप डिलीवर करते हैं, क्रेडिट आपके एडिटर बैलेंस में जुड़ते जाते हैं. जब आपको कैश चाहिए, तो आप विदड्रॉल की रिक्वेस्ट करते हैं. रिक्वेस्ट करने से पैसा नहीं भेजा जाता. Ripple आपके PayPal पर हाथ से पेमेंट करता है, इसलिए यह तुरंत नहीं होता. न ऑटो पे, न कोई SLA. कम से कम {minimum} क्रेडिट चाहिए. पहले एक टैक्स फ़ॉर्म (US में W-9, बाक़ी जगह W-8BEN) फ़ाइल पर होना ज़रूरी है.",
+    "जैसे जैसे आप डिलीवर करते हैं, कमाई आपके एडिटर बैलेंस में जुड़ती जाती है. जब आपको कैश चाहिए, तो आप विदड्रॉल की रिक्वेस्ट करते हैं. रिक्वेस्ट करने से पैसा नहीं भेजा जाता. Ripple आपके PayPal पर हाथ से पेमेंट करता है, इसलिए यह तुरंत नहीं होता. न ऑटो पे, न कोई SLA. कम से कम {minimum} चाहिए. पहले एक टैक्स फ़ॉर्म (US में W-9, बाक़ी जगह W-8BEN) फ़ाइल पर होना ज़रूरी है.",
   "editors.discipline.idx": "03 / अनुशासन",
   "editors.discipline.title": "क्यू समय का हिसाब रखता है",
   "editors.discipline.note":
@@ -651,9 +453,6 @@ export const landing = {
   "editors.rules.delivery.title": "डिलीवरी डेडलाइन",
   "editors.rules.delivery.body":
     "यह आपके क्लेम से गिनी जाती है. चूक गए तो जॉब वापस क्यू में चली जाती है, इसलिए उतना ही क्लेम करें जितना पूरा कर सकें.",
-  "editors.rules.parity.title": "क्रेडिट से डॉलर",
-  "editors.rules.parity.body":
-    "एक क्रेडिट एक US डॉलर है. जॉब पर जो रेट है वही आपके बैलेंस पर है, कुछ भी समझने की ज़रूरत नहीं.",
   "editors.closing.title": "क्यू खुला है.",
   "editors.closing.alreadyApproved": "पहले से अप्रूव्ड हैं?",
   "editors.footer.wordmark": "Ripple / एडिटर्स",
@@ -682,24 +481,25 @@ export const landing = {
   "faq.group.start": "शुरुआत",
   "faq.group.posting": "पोस्टिंग",
   "faq.group.editing": "एडिटिंग",
-  "faq.group.plans": "प्लान और क्रेडिट",
+  "faq.group.plans": "प्लान",
   "faq.group.accounts": "अकाउंट और सपोर्ट",
   "faq.start.what.q": "Ripple क्या है?",
   "faq.start.what.a": "Ripple UGC क्रिएटर्स के लिए वर्कफ़्लो टूल है. आप अपने वीडियो शेड्यूल करते हैं और Ripple उन्हें आपके अपने अकाउंट्स पर पोस्ट करता है. आप रॉ क्लिप्स एडिटर्स को भेजते हैं और तैयार वीडियो वापस पाते हैं. अपने व्यूज़ और कमाई एक ही जगह ट्रैक करते हैं.",
   "faq.start.platforms.q": "Ripple किन प्लेटफ़ॉर्म्स पर पोस्ट करता है?",
   "faq.start.platforms.a": "Instagram, TikTok, YouTube और Facebook. हर प्लेटफ़ॉर्म को आप Accounts पैनल में, उसी प्लेटफ़ॉर्म के अपने लॉगिन से कनेक्ट करते हैं.",
   "faq.posting.how.q": "पोस्टिंग कैसे काम करती है?",
-  "faq.posting.how.a": "वीडियो अपलोड करें, कैप्शन लिखें, अपने अकाउंट्स और टाइम चुनें. Ripple उसी टाइम पर आपके लिए पोस्ट कर देता है. पोस्टिंग हर प्लान में है और इसमें कभी क्रेडिट नहीं लगता, आपके प्लान की रोज़ की लिमिट तक.",
+  "faq.posting.how.a": "वीडियो अपलोड करें, कैप्शन लिखें, अपने अकाउंट्स और टाइम चुनें. Ripple उसी टाइम पर आपके लिए पोस्ट कर देता है. पोस्टिंग हर प्लान में है, आपके प्लान की रोज़ की लिमिट तक.",
   "faq.editing.how.q": "एडिटिंग कैसे काम करती है?",
-  "faq.editing.how.a": "अपनी रॉ क्लिप्स किसी पोस्ट में जोड़ें और उन्हें Ripple एडिटर्स को, या अपने असाइन किए गए एडिटर को भेजें. एक वीडियो भेजें, या कई एक साथ. तैयार वीडियो उसी पोस्ट पर वापस आता है, और रिविज़न फ़्री और अनलिमिटेड हैं. Ripple एडिटर्स का खर्च हर वीडियो {editCredits} क्रेडिट है, जो जॉब भेजते समय कटता है. आपके असाइन किए गए एडिटर में कोई क्रेडिट नहीं लगता.",
+  "faq.editing.how.a":
+    "Pro और Max में हर महीने एडिटिंग शामिल है. और चाहिए? क्रेडिट पैक खरीदें (हर एडिट के {editCredits} क्रेडिट).",
   "faq.editing.time.q": "एक एडिट में कितना टाइम लगता है?",
-  "faq.editing.time.a": "जब कोई एडिटर आपका जॉब ले लेता है, तो तैयार वीडियो {deliveryHours} घंटे के अंदर वापस आ जाता है. अगर {claimHours} घंटे में कोई एडिटर जॉब नहीं लेता, तो वह कैंसल हो जाता है और आपके क्रेडिट वापस आ जाते हैं.",
+  "faq.editing.time.a": "जब कोई एडिटर आपका जॉब ले लेता है, तो तैयार वीडियो {deliveryHours} घंटे के अंदर वापस आ जाता है. अगर {claimHours} घंटे में कोई एडिटर जॉब नहीं लेता, तो वह कैंसल हो जाता है.",
   "faq.plans.price.q": "Ripple की कीमत क्या है?",
-  "faq.plans.price.a": "दो प्लान हैं, Pro और Max, जिनका बिल मंथली या सालाना आता है. दोनों में चारों प्लेटफ़ॉर्म्स पर पोस्टिंग और एडिटिंग शामिल है. Max में ज़्यादा UGC डील, रोज़ ज़्यादा पोस्ट और AI रिसर्च एजेंट मिलते हैं. हर प्लान की कीमत देखने के लिए ऊपर Pricing में सवालों के जवाब दें. कोई फ़्री प्लान नहीं है.",
-  "faq.plans.credits.q": "क्रेडिट क्या हैं?",
-  "faq.plans.credits.a": "एक क्रेडिट एक US डॉलर है. क्रेडिट सिर्फ़ एक चीज़ के लिए हैं: Ripple एडिटर्स, हर वीडियो {editCredits} क्रेडिट. Pro और Max में हर महीने क्रेडिट मिलते हैं, और आप क्रेडिट पैक में और खरीद सकते हैं.",
+  "faq.plans.price.a":
+    "तीन प्लान हैं, जिनका बिल मंथली या सालाना आता है. हर प्लान चारों प्लेटफ़ॉर्म्स पर पोस्ट करता है. Pro और Max में आपके लिए वीडियो एडिटिंग भी शामिल है, और Max में सबसे ज़्यादा UGC डील और AI रिसर्च एजेंट मिलते हैं. हर प्लान की कीमत ऊपर Pricing में देखें. कोई फ़्री प्लान नहीं है.",
   "faq.plans.trial.q": "क्या फ़्री ट्रायल है?",
-  "faq.plans.trial.a": "हाँ. {days} दिन का पूरा Max एक्सेस, कार्ड की ज़रूरत नहीं. इसमें {edits} एडिट किए गए वीडियो के क्रेडिट मिलते हैं. {days} दिन पूरे होने पर आगे चलने के लिए आप एक प्लान चुनते हैं. अपने आप कुछ चार्ज नहीं होता.",
+  "faq.plans.trial.a":
+    "हाँ. {days} दिन का पूरा Max एक्सेस, कार्ड की ज़रूरत नहीं, {edits} एडिट किए गए वीडियो के साथ. {days} दिन पूरे होने पर आगे चलने के लिए आप एक प्लान चुनते हैं. अपने आप कुछ चार्ज नहीं होता.",
   "faq.plans.cancel.q": "क्या मैं कभी भी कैंसल कर सकता हूँ?",
   "faq.plans.cancel.a": "हाँ. Billing खोलें, Cancel subscription दबाएँ और जो Stripe पेज खुले उस पर कन्फ़र्म करें. वहीं से आप अपना प्लान बदल या डाउनग्रेड भी कर सकते हैं.",
   "faq.accounts.safe.q": "क्या मेरा अकाउंट सुरक्षित है?",

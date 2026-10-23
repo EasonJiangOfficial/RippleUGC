@@ -128,7 +128,7 @@ describe("the price framing", () => {
       expect(PRICING[tier].yearlyTotal).toBe(YEARLY_MONTHLY_PRICE[tier] * 12);
     }
     // ⬅️ 2026-10-21: the pre-V2 prices are back (owner: "Old plans exactly").
-    // LITE is off sale; 49 is what its existing subscribers pay.
+    // ⬅️ 2026-10-23: LITE is a sold plan again, at $49 ($44 a month yearly).
     expect(PRICING.lite.monthly).toBe(49);
     expect(PRICING.pro.monthly).toBe(69);
     expect(PRICING.max.monthly).toBe(99);

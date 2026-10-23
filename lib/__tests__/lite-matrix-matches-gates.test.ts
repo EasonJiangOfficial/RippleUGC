@@ -61,7 +61,10 @@ const FEATURE_ROW_GATES: Readonly<Record<string, readonly string[]>> = {
   // 2026-09-04, owner: *"Editing is only included in the Pro and Max plans."*
   // The row is `lite: false`, and these two routes are where LITE is refused
   // (`isEditRequestEligiblePlan`, 403 PLAN_NOT_ELIGIBLE).
-  "Video editing done for you (auto-editing and editor requests)": [
+  // SPEC CHANGE 2026-10-23: the row is named "Video editing done for you" (the
+  // parenthetical went with the credits row; owner: *"Just offer editing
+  // services for Pro and Max. Don't offer any credits."*).
+  "Video editing done for you": [
     "app/api/editing/requests/route.ts",
     "app/api/editing/requests/upload-url/route.ts",
   ],
@@ -138,7 +141,6 @@ describe("the LITE column and the LITE gates agree", () => {
         // sits directly under the "UGC Deals" row and the two count one thing,
         // so they may not use two names for it.
         !name.startsWith("Boosted UGC Deals") &&
-        !name.startsWith("Credits for") &&
         !name.startsWith("Planner runway"),
     );
     expect(

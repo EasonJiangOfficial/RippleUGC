@@ -57,17 +57,14 @@ import {
  */
 type Interval = BillingInterval;
 /** Upper-case tier ids, as `/api/stripe/checkout` expects them. */
-type Tier = "PRO" | "MAX";
+type Tier = "LITE" | "PRO" | "MAX";
 
 /**
- * The tiers this page SELLS: Pro and Max (owner, 2026-10-21: *"Old plans
- * exactly"*). Lite is off sale; an existing Lite subscriber keeps it and
- * switches from /billing. Read from `SOLD_TIERS`, and `(t as string)` because
- * once `SOLD_TIERS` is Pro and Max alone the comparison has no overlap.
+ * The tiers this page SELLS: Lite, Pro and Max (owner, 2026-10-23: *"make sure
+ * lite plan is still a thing"*). Read straight from `SOLD_TIERS`, so a tier
+ * cannot be sold on the landing and missing here.
  */
-const CARD_TIERS: readonly SoldTier[] = SOLD_TIERS.filter(
-  (t) => (t as string) !== "lite",
-);
+const CARD_TIERS: readonly SoldTier[] = SOLD_TIERS;
 
 /** Render the value for a tier as a feature-row line, or null to omit. */
 function tierValue(f: PlanFeature, tier: SoldTier): string | null {
@@ -85,12 +82,12 @@ function tierValue(f: PlanFeature, tier: SoldTier): string | null {
  * sit at a different height in every column and a reader could no longer scan
  * across tiers.
  *
- * Both hold at once because THE SOLD TIERS ARE STRICTLY NESTED (pro ⊆ max).
- * Order the rows ONCE by how many tiers include them — both-tier rows, then
- * max-only rows — and every card reads
- * its rows out of that ONE order while each card's own ✓ rows all land above
- * its own ✗ rows. `sort` is stable, so the canonical PLAN_FEATURES order
- * survives inside each group.
+ * Both hold at once because THE SOLD TIERS ARE STRICTLY NESTED
+ * (lite ⊆ pro ⊆ max, for the rows that are included or not). Order the rows
+ * ONCE by how many tiers include them — all-three rows, then pro+max rows,
+ * then max-only rows — and every card reads its rows out of that ONE order
+ * while each card's own ✓ rows all land above its own ✗ rows. `sort` is
+ * stable, so the canonical PLAN_FEATURES order survives inside each group.
  *
  * ⬅️ "THE SAME ROW AT THE SAME INDEX" STOPPED BEING TRUE ON 2026-09-03, when
  * Pro and Max stopped restating the rows they inherit (see DELTA_FEATURES
@@ -116,14 +113,18 @@ const CARD_FEATURES: readonly PlanFeature[] = [...PLAN_FEATURES].sort(
  * whose value differs from the card before it, plus every row it lacks, under
  * "Everything in {previous}, plus:". Computed from the SAME table the card
  * renders, so a limit change moves the lists on its own.
+ *
+ * ⚠️ ONLY MAX INHERITS. Lite posts 40 a day and Pro posts 10, so "Everything
+ * in Lite, plus:" on Pro would promise Pro something it does not have;
+ * `TIER_BELOW.pro` is null and Lite and Pro each list their rows in full.
  */
 function deltaFor(index: number): {
   rows: readonly PlanFeature[];
   inherit: string | null;
 } {
   // ONE delta rule for every pricing surface: the shared helpers read
-  // TIER_BELOW (Pro is the entry tier since 2026-10-21; Max inherits Pro), so
-  // this page and the landing cards cannot disagree about what a card repeats.
+  // TIER_BELOW (Lite and Pro inherit nothing; Max inherits Pro), so this page
+  // and the landing cards cannot disagree about what a card repeats.
   const tier = CARD_TIERS[index];
   return {
     rows: tierDeltaFeatures(CARD_FEATURES, tier),
@@ -160,8 +161,8 @@ function PricingPageInner() {
 
   /**
    * The tier the visitor picked on a landing card, carried through signup
-   * (`/register?plan=pro` → verify → here). Validated against the tiers on
-   * sale, so a junk param (or a stale `plan=lite`) just highlights nothing. Purely visual —
+   * (`/register?plan=lite` → verify → here). Validated against the tiers on
+   * sale, so a junk param just highlights nothing. Purely visual —
    * it preselects a card, it grants nothing.
    */
   const highlightedTier = (() => {
@@ -230,12 +231,14 @@ function PricingPageInner() {
     }
   };
 
-  /* Two cards, Pro and Max. ⬅️ Lite was sold here until 2026-10-21 (owner:
-     *"Old plans exactly"*); it is off sale on every surface now. */
+  /* Three cards: Lite, Pro, Max. Lite has no badge and a ghost button (the one
+     filled accent on this view belongs to Pro, spec §6). */
   const cards = CARD_TIERS.map((key, index) =>
-    key === "pro"
-      ? { index, tier: "PRO" as Tier, key, label: "Creator Pro", badge: "Most popular", primary: true }
-      : { index, tier: "MAX" as Tier, key, label: "Ripple Max", badge: "Power creator", primary: false },
+    key === "lite"
+      ? { index, tier: "LITE" as Tier, key, label: "Ripple Lite", badge: "", primary: false }
+      : key === "pro"
+        ? { index, tier: "PRO" as Tier, key, label: "Creator Pro", badge: "Most popular", primary: true }
+        : { index, tier: "MAX" as Tier, key, label: "Ripple Max", badge: "Power creator", primary: false },
   );
 
   const yearly = interval === "yearly";
@@ -258,15 +261,11 @@ function PricingPageInner() {
         <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
           {TRIAL_INCLUDES_SENTENCE} {TRIAL_LIMIT_SENTENCE} Cancel anytime.
         </p>
-        {/* THE TWO RAILS used to be restated here as a paragraph
-            (PLAN_RAILS_SUMMARY). Owner, 2026-08-31: "remove this subtext".
-            It is safe to remove from THIS surface ONLY because every card
-            below now states both halves of it as its own feature row, on
-            every tier: posting (free) and credits (for editing). The fact is
-            not gone, it is stated per card. Still pinned by
-            lib/__tests__/pricing-two-rails-honesty.test.ts, which now
-            asserts THE FACT survives on each surface rather than that this
-            one sentence renders. */}
+        {/* ⛔ NO CREDITS SENTENCE. This block used to restate how posting and
+            credits relate (owner, 2026-08-31: "remove this subtext"), and the
+            cards listed a credit allotment. Plans sell editing, not credits
+            (owner, 2026-10-23: *"Just offer editing services for Pro and Max.
+            Don't offer any credits."*), so there is nothing to explain. */}
       </div>
 
       {/* Checkout failure, in the page — this was a native alert(), and after
@@ -315,15 +314,15 @@ function PricingPageInner() {
         </span>
       </div>
 
-      {/* ── Tier panels — Pro + Max ─────────────────────────────────── */}
+      {/* ── Tier panels — Lite + Pro + Max ──────────────────────────── */}
       {/* ROOM, at every width (owner, 2026-08-31: "these cards are too compact
           together allow more room"). Spacing is the 4px scale in
           docs/design/ripple-v2-visual-spec.md §"Spacing scale": gap 16 → 24,
           card padding 24 → 32 once there is width to spend.
 
-          Two cards, two-up from `sm`, capped so each stays a readable width
-          on a wide screen. */}
-      <div className="mt-8 grid max-w-[860px] grid-cols-1 items-stretch gap-4 sm:grid-cols-2 sm:gap-6">
+          Three cards, three-up from `sm` (owner, 2026-10-23), one column on a
+          phone. */}
+      <div className="mt-8 grid grid-cols-1 items-stretch gap-4 sm:grid-cols-3 sm:gap-6">
         {cards.map((c) => {
           const price = PRICING[c.key];
           const monthly = yearly ? price.yearlyMonthly : price.monthly;
@@ -346,16 +345,18 @@ function PricingPageInner() {
                 <h2 className="text-[15px] font-medium text-[var(--text-primary)]">
                   {c.label}
                 </h2>
-                <span
-                  className={cn(
-                    "inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[12px] leading-none",
-                    c.primary
-                      ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)]"
-                      : "border-[var(--glass-border)] bg-[var(--surface-hover)] text-[var(--text-muted)]",
-                  )}
-                >
-                  {c.badge}
-                </span>
+                {c.badge ? (
+                  <span
+                    className={cn(
+                      "inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-[12px] leading-none",
+                      c.primary
+                        ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] text-[var(--link)]"
+                        : "border-[var(--glass-border)] bg-[var(--surface-hover)] text-[var(--text-muted)]",
+                    )}
+                  >
+                    {c.badge}
+                  </span>
+                ) : null}
               </div>
               <p className="mt-1.5 text-[13px] leading-[1.45] text-[var(--text-muted)]">
                 {PLAN_CARD_TAGLINES[c.key]}

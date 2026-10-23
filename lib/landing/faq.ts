@@ -16,8 +16,8 @@
  * ═══ EVERY NUMBER IS READ, NEVER TYPED ═════════════════════════════════════
  * The copy lives in the `landing` catalogue (`lib/i18n/en/landing/faq.ts`)
  * with `{token}`s, and `LANDING_FAQ_VARS` fills them from the constants the
- * product itself enforces: the credit rate table, the editor clocks, the plan
- * prices and allotments, the trial's length. A price in a string cannot fail,
+ * product itself enforces: the credit rate table (the pack price of one
+ * edit), the editor clocks, the trial's length. A price in a string cannot fail,
  * it can only lie; a token cannot.
  *
  * PURE: no React, no request context. Server and client both import it.
@@ -54,7 +54,7 @@ export interface LandingFaqGroup {
  * multiple times"*), so the price answer points at Pricing instead.
  */
 export const LANDING_FAQ_VARS: Vars = {
-  editCredits: priceCredits("EDIT"),
+  editCredits: priceCredits("EDIT", 1),
   claimHours: EDIT_REQUEST_CLAIM_WINDOW_HOURS,
   deliveryHours: EDIT_REQUEST_DELIVERY_WINDOW_HOURS,
   days: TRIAL_TOTAL_DAYS,
@@ -88,7 +88,6 @@ export const LANDING_FAQ_GROUPS: readonly LandingFaqGroup[] = [
     title: "faq.group.plans",
     items: [
       item("plans", "price"),
-      item("plans", "credits"),
       item("plans", "trial"),
       item("plans", "cancel"),
     ],

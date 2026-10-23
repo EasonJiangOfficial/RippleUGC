@@ -154,15 +154,16 @@ describe("S3 (receiving half) — the carried tier preselects its card", () => {
     expect(chosen).toHaveTextContent("Ripple Max");
   });
 
-  // ⬅️ 2026-10-21: Lite is off sale (owner: *"Old plans exactly"*). A stale
-  // `?plan=lite` link must neither select nor sell a Lite card.
-  it("a stale ?plan=lite selects nothing and no Lite card is sold", async () => {
+  // SPEC CHANGE 2026-10-23 (owner: "make sure lite plan is still a thing"):
+  // this said a `?plan=lite` link must neither select nor sell a Lite card
+  // (off sale 2026-10-21). Lite is a sold card again, so the link selects it.
+  it("?plan=lite selects the Lite card, and the page sells Lite, Pro and Max", async () => {
     window.history.replaceState({}, "", "/pricing?plan=lite");
     render(<PricingPage />);
     await screen.findByRole("button", { name: /get creator pro/i });
-    expect(screen.queryByTestId("pricing-card-chosen")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /lite/i })).not.toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/\bLite\b/);
+    expect(await screen.findByTestId("pricing-card-chosen")).toHaveTextContent("Ripple Lite");
+    expect(screen.getByRole("button", { name: /get ripple lite/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /get ripple max/i })).toBeInTheDocument();
   });
 
   it("a bogus tier selects nothing rather than guessing", async () => {
