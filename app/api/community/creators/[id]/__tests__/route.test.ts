@@ -30,8 +30,14 @@ const mockPrisma = vi.hoisted(() => ({
   platformPost: { findMany: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
   portfolio: { findMany: vi.fn() },
+  progressLogEntry: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+const mockRoadmap = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/community/roadmap", () => ({
+  getMemberRoadmapProgressForLeader: (...a: unknown[]) => mockRoadmap(...a),
+}));
 
 vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: (v: string | null) => Promise.resolve(v),
@@ -105,6 +111,8 @@ beforeEach(() => {
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
   mockPrisma.portfolio.findMany.mockResolvedValue([]);
+  mockPrisma.progressLogEntry.findMany.mockResolvedValue([]);
+  mockRoadmap.mockResolvedValue(null);
 });
 
 describe("GET /api/community/creators/[id] · auth", () => {
@@ -310,5 +318,115 @@ describe("GET /api/community/creators/[id] · happy path (money-free)", () => {
     const select = mockPrisma.connectedAccount.findMany.mock.calls[0][0].select;
     expect(select.accessToken).toBeUndefined();
     expect(select.refreshToken).toBeUndefined();
+  });
+});
+
+describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
+  const DAY = 86_400_000;
+  const ago = (d: number) => new Date(Date.now() - d * DAY);
+
+  beforeEach(() => {
+    stubLeader();
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { creatorId: "creator-a" },
+    ]);
+    mockPrisma.brandMembership.findUnique.mockResolvedValue({
+      joinedAt: ago(9.5),
+      status: { id: "st-1", label: "Active", color: "#00aa00" },
+      trackerLight: "YELLOW",
+      trackerStartDate: null,
+      trackerMilestone: "First 10 videos",
+      trackerNotes: "Slow on editing",
+      trackerPhase: { id: "ph-1", label: "Ramp", sortOrder: 1 },
+    });
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: "creator-a", name: "Alice", image: null },
+    ]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValue([
+      {
+        id: "acc-a",
+        platform: "INSTAGRAM",
+        username: "alice",
+        platformUserId: null,
+        needsReauthAt: new Date(),
+      },
+      {
+        id: "acc-b",
+        platform: "TIKTOK",
+        username: "alicetok",
+        platformUserId: null,
+        needsReauthAt: null,
+      },
+    ]);
+  });
+
+  it("emits status, tracker, dayN, roadmap, MEMBER-only lastCheckIn and de-duped 7d videos", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      // One cross-posted video (2 platform copies) + one standalone = 2 videos.
+      pp("p1", "INSTAGRAM", 10, { uvId: "uv-1", postedAt: ago(1) }),
+      pp("p2", "TIKTOK", 10, { uvId: "uv-1", postedAt: ago(1) }),
+      pp("p3", "TIKTOK", 10, { postedAt: ago(2) }),
+      // Older than 7 days: not counted.
+      pp("p4", "TIKTOK", 10, { postedAt: ago(30) }),
+    ]);
+    mockPrisma.progressLogEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-a", authorRole: "MEMBER", entryDate: new Date("2026-10-21T00:00:00.000Z"), body: "x" },
+    ]);
+    mockRoadmap.mockResolvedValue({ done: 3, total: 12, overdue: 2, steps: [] });
+
+    const body = await (await GET(req(), params("creator-a"))).json();
+
+    expect(body.now).toEqual({
+      status: { id: "st-1", label: "Active", color: "#00aa00" },
+      tracker: {
+        light: "YELLOW",
+        startDate: null,
+        milestone: "First 10 videos",
+        notes: "Slow on editing",
+        phase: { id: "ph-1", label: "Ramp", sortOrder: 1 },
+      },
+      dayN: 10,
+      roadmap: { done: 3, total: 12, overdue: 2 },
+      lastCheckIn: "2026-10-21T00:00:00.000Z",
+      videosLast7d: 2,
+    });
+    // The check-in query is MEMBER-only, keyed on the leader's community.
+    const where = mockPrisma.progressLogEntry.findMany.mock.calls[0][0].where;
+    expect(where).toEqual({
+      brandId: "community-1",
+      creatorId: { in: ["creator-a"] },
+      authorRole: "MEMBER",
+    });
+    expect(mockRoadmap).toHaveBeenCalledWith("community-1", "creator-a", expect.any(Date));
+  });
+
+  it("roadmap is null when unpublished and lastCheckIn is null with no MEMBER entry", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(body.now.roadmap).toBeNull();
+    expect(body.now.lastCheckIn).toBeNull();
+    expect(body.now.videosLast7d).toBe(0);
+  });
+
+  it("flags accounts[].needsReauth from ConnectedAccount.needsReauthAt", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    const byUser = Object.fromEntries(
+      body.creator.accounts.map((a: { username: string; needsReauth: boolean }) => [a.username, a.needsReauth]),
+    );
+    expect(byUser).toEqual({ alice: true, alicetok: false });
+  });
+
+  it("keeps the community payload free of any email key", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(JSON.stringify(body)).not.toMatch(/"email"/i);
+  });
+
+  it("still 404s a non-member before any now-facts read (IDOR guard)", async () => {
+    const res = await GET(req(), params("creator-z"));
+    expect(res.status).toBe(404);
+    expect(mockPrisma.progressLogEntry.findMany).not.toHaveBeenCalled();
+    expect(mockRoadmap).not.toHaveBeenCalled();
   });
 });
