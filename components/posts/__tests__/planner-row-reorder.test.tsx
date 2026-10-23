@@ -500,6 +500,59 @@ describe("the drop lands where dnd-kit showed it when other rows sit between", (
     expect(shownOrder()).toEqual(shown);
   });
 
+  it("[grouped, date sort] grabbing a row in a two-deal brand group does not reorder it, and the drop lands where shown", async () => {
+    window.localStorage.setItem("planner:groupMode", "phase");
+    window.localStorage.removeItem("planner:sortMode");
+    CAMPAIGNS = [campaign("c-x", "Teamily", "b-teamily"), campaign("c-y", "Teamily", "b-teamily")];
+    // Date order X1 Y1 X2 Y2 X3; the stored custom ranks say something else.
+    // A per-campaign seed stamps X1..X3 and Y1..Y2 with the same ranks, so the
+    // group re-sorted on the ties the moment a row was grabbed.
+    seedRows([
+      ["row-11", "c-x", 3, { scheduledAt: at(1, 9) }],
+      ["row-21", "c-y", 50_000, { scheduledAt: at(1, 10) }],
+      ["row-12", "c-x", 2, { scheduledAt: at(1, 11) }],
+      ["row-22", "c-y", 40_000, { scheduledAt: at(1, 12) }],
+      ["row-13", "c-x", 1, { scheduledAt: at(1, 13) }],
+    ]);
+    const utils = await renderBoard(5);
+    const displayed = ["row-11", "row-21", "row-12", "row-22", "row-13"];
+    expect(shownOrder()).toEqual(displayed);
+    installLayout();
+    // Rows inside the board only (not the DragOverlay ghost).
+    const boardOrder = () =>
+      screen
+        .getAllByTestId("planner-row")
+        .filter((r) => r.closest("section"))
+        .map((r) => (r.textContent ?? "").match(/row-\d+/)?.[0]);
+    // Grab X1 and drop it on X2, past Y1 (same deal: a cross-deal drop is refused).
+    const grabbed = screen.getAllByTestId("planner-row")[0];
+    dragFromIndex = 0;
+    const y = rowCenterY(0);
+    await act(async () => {
+      fireEvent.pointerDown(grabbed, { clientX: 500, clientY: y, button: 0, isPrimary: true });
+    });
+    await act(async () => {
+      fireEvent.pointerMove(document, { clientX: 500, clientY: y + 10, isPrimary: true });
+    });
+    // The drag has started (seeded custom order): nothing moved under the cursor.
+    await waitFor(() => expect(window.localStorage.getItem("planner:sortMode")).toBe("custom"));
+    expect(boardOrder()).toEqual(displayed);
+    await act(async () => {
+      fireEvent.pointerMove(document, { clientX: 500, clientY: rowCenterY(2), isPrimary: true });
+    });
+    await act(async () => {
+      fireEvent.pointerUp(document, { clientX: 500, clientY: rowCenterY(2), isPrimary: true });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    const shown = ["row-21", "row-12", "row-11", "row-22", "row-13"];
+    await waitFor(() => expect(shownOrder()).toEqual(shown));
+    expect(toast.info).not.toHaveBeenCalled();
+    await reload(utils, 5);
+    expect(shownOrder()).toEqual(shown);
+  });
+
   it("[grouped] a tight-gap rebalance covers the whole deal group and keeps the drop", async () => {
     window.localStorage.setItem("planner:groupMode", "phase");
     window.localStorage.setItem("planner:sortMode", "custom");
@@ -721,6 +774,35 @@ describe("Show less: drops among a kept row, and polls", () => {
     expect(shownOrder()[shownOrder().length - 1]).toBe("fresh-1");
     expect(screen.getAllByTestId("planner-row")).toHaveLength(ROW_LIMIT_PER_BRAND + 1);
     expect(within(group()).getByRole("button", { name: `Show all (${total + 1})` })).toBeTruthy();
+  });
+
+  it("a row whose POST is in flight has no drag affordance and is not a drop target", async () => {
+    seed(total);
+    await renderBoard(ROW_LIMIT_PER_BRAND);
+    let release!: () => void;
+    draftGate = new Promise((r) => (release = r));
+    fireEvent.click(addBar());
+    await waitFor(() => expect(screen.getAllByTestId("planner-row")).toHaveLength(ROW_LIMIT_PER_BRAND + 1));
+    const temp = screen.getAllByTestId("planner-row")[ROW_LIMIT_PER_BRAND];
+    expect(shownOrder()[ROW_LIMIT_PER_BRAND]).toBeUndefined();
+    // No grab cursor, no sortable ARIA, no grip.
+    expect(temp.className).not.toContain("cursor-grab");
+    expect(temp.getAttribute("aria-roledescription")).toBeNull();
+    expect(temp.querySelector(".lucide-grip-vertical")).toBeNull();
+    // A real row keeps all of it.
+    const real = screen.getAllByTestId("planner-row")[0];
+    expect(real.className).toContain("cursor-grab");
+    expect(real.getAttribute("aria-roledescription")).toBe("sortable");
+    // Dragging row-10 onto it: no write, nothing moves.
+    const before = shownOrder();
+    installLayout();
+    await dragRow(ROW_LIMIT_PER_BRAND - 1, rowCenterY(ROW_LIMIT_PER_BRAND));
+    await act(async () => {});
+    expect(patches).toHaveLength(0);
+    expect(rebalances).toHaveLength(0);
+    expect(shownOrder()).toEqual(before);
+    await act(async () => release());
+    await waitFor(() => expect(shownOrder()).toContain("fresh-1"));
   });
 
   it("the added row stays shown through a poll while its POST is still in flight, and cannot be dragged yet", async () => {

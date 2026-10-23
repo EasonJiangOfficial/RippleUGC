@@ -1688,22 +1688,22 @@ export function PostPlannerTable({
    * In a date mode the rows are shown by `sortPostsForMode` (scheduledAt), but
    * custom mode renders strictly by `sortOrder DESC` (groupPosts). If we just
    * flipped the mode, every section would snap to its old manual order. Instead
-   * we walk the CURRENTLY DISPLAYED order (`sorted`), and for each
-   * (phase, campaignId) section re-stamp descending sortOrders via
-   * `rebalanceSortOrders` so `sortOrder DESC` reproduces exactly what's on
-   * screen. The optimistic `setPosts` runs in the SAME React batch as the
+   * we walk the CURRENTLY DISPLAYED order (`sorted`) and re-stamp one
+   * descending run per deal group (grouped) or across the whole list (flat),
+   * so `sortOrder DESC` reproduces exactly what's on screen. The optimistic `setPosts` runs in the SAME React batch as the
    * `setSortMode("custom")` in the caller, so the switch is seamless and dnd-kit
    * keeps tracking the grabbed row. Persist each section best-effort.
    *
    * No-op in custom mode (caller-guarded). Placeholder rows never get a
-   * sortOrder. Sections with <2 rows are skipped (a lone row needs no order).
+   * sortOrder. Deal groups with <2 rows are skipped (a lone row needs no order).
    */
   const seedCustomOrderFromDisplayed = useCallback(() => {
-    // Pure: bucket the on-screen order into per-section descending sortOrders.
-    // FLAT view sorts sortOrder GLOBALLY, so it needs one global descending
-    // run; the grouped view compares only within a section and keeps the
-    // per-section stamp. Using the grouped seed in flat mode made merely
-    // GRABBING a row scramble the list (colliding per-section ranks tie).
+    // Pure: re-stamp the on-screen order, bucketed per (phase, campaign) for
+    // the POSTs. FLAT view sorts sortOrder GLOBALLY, so it needs one global
+    // descending run; the grouped view compares only within a deal group, so
+    // it needs one run per group (two deals of one brand share a group). A
+    // per-campaign stamp made merely GRABBING a row scramble the list
+    // (colliding ranks tie).
     const { byId, sections: sectionsToPersist } =
       groupModeRef.current === "none"
         ? buildFlatCustomOrderSeed(sorted, isPlaceholderRow)
@@ -1835,6 +1835,7 @@ export function PostPlannerTable({
       // An "Add video" row whose POST is still in flight has no server id yet:
       // a PATCH to /api/posts/temp:… can only fail, and the reconcile would
       // overwrite the drop anyway. It (and a drop onto it) waits for its id.
+      // Backstop only: SortableRowInner already disables that row's sortable.
       if (isOptimisticDraft(draggedId) || isOptimisticDraft(overId)) return;
 
       const fromPhase = coerceCreativePhase(dragged.creativePhase);
@@ -3658,7 +3659,11 @@ function SortableRow(props: RowProps) {
 const PlannerDragEnabledContext = createContext(true);
 
 function SortableRowInner(props: RowProps) {
-  const dragEnabled = useContext(PlannerDragEnabledContext);
+  // An "Add video" row whose POST is still in flight has no server id: it is
+  // neither draggable nor a drop target until it reconciles. It stays a
+  // (disabled) sortable so dnd-kit still measures it and shifts rows round it.
+  const dragEnabled =
+    useContext(PlannerDragEnabledContext) && !isOptimisticDraft(props.post.id);
   const {
     attributes,
     listeners,
@@ -3681,8 +3686,8 @@ function SortableRowInner(props: RowProps) {
     <div ref={setNodeRef} style={style}>
       <Row
         {...props}
-        dragAttrs={attributes as unknown as Record<string, unknown>}
-        dragListeners={(listeners as unknown as Record<string, unknown>) ?? null}
+        dragAttrs={dragEnabled ? (attributes as unknown as Record<string, unknown>) : null}
+        dragListeners={dragEnabled ? ((listeners as unknown as Record<string, unknown>) ?? null) : null}
         dragRef={null}
         isDragging={isDragging}
         dragEnabled={dragEnabled}
