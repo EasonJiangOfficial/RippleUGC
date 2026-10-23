@@ -561,8 +561,13 @@ export async function canCreateCampaign(
       // change turns into lost work. ARCHIVING is the real, reversible move
       // (lib/campaign-archive.ts): the deal keeps every post, video, account
       // and payment, and comes back automatically on upgrade.
-      reason:
-        `${PLAN_TIER_LABELS[plan]} includes ${formatLimit(limit)} UGC Deal${limit === 1 ? "" : "s"}, ` +
+      //
+      // ⛔ FREE IS NEVER NAMED (owner, 2026-10-23: "there is no free tier,
+      // theres lite, pro and max"). FREE is the lapsed-trial terminal state,
+      // not a plan anyone holds, so it gets the trial-ended sentence instead.
+      reason: plan === "FREE"
+        ? "Your trial has ended. Choose Lite, Pro or Max to add UGC deals."
+        : `${PLAN_TIER_LABELS[plan]} includes ${formatLimit(limit)} UGC Deal${limit === 1 ? "" : "s"}, ` +
         `and you have ${campaignCount}. Archive one you have finished, ` +
         `or upgrade for more. Archiving keeps all of its posts and data.`,
     };

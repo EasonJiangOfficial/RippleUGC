@@ -154,7 +154,12 @@ async function postHandler(
     // has a SOFT-ARCHIVED same-name campaign falls through the active-only name
     // lookup above and creates an UNGATED active campaign, pushing their active
     // count past the cap. Enforce the same cap POST /api/campaigns uses.
-    const planCheck = await canCreateCampaign(creatorId);
+    // A COMMUNITY invite is not a UGC deal (owner, 2026-10-23): the row it
+    // creates is linked to a COMMUNITY org, which ownActiveCampaignWhere leaves
+    // out of the count, so the cap never runs for it.
+    const planCheck = isCommunityInvite
+      ? { allowed: true as const }
+      : await canCreateCampaign(creatorId);
     if (!planCheck.allowed) {
       return NextResponse.json(
         { error: planCheck.reason, upgradeRequired: true },

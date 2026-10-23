@@ -109,6 +109,17 @@ describe("2. enforced where a deal is created", () => {
     expect(result.reason.toLowerCase()).not.toContain("campaign");
   });
 
+  it("a lapsed trial (FREE) is told the trial ended, never that it is on a \"Free\" plan", async () => {
+    // Owner, 2026-10-23: "there is no free tier, theres lite, pro and max".
+    creatorOn("FREE", 1);
+    const result = await canCreateCampaign("u1");
+    expect(result.allowed).toBe(false);
+    if (result.allowed) throw new Error("unreachable");
+    expect(result.reason).toBe(
+      "Your trial has ended. Choose Lite, Pro or Max to add UGC deals.",
+    );
+  });
+
   it("a full ADMIN still short-circuits before it even counts", async () => {
     // ⬅️ Was MAX until 2026-10-21; MAX is capped at 10 again.
     prismaMock.user.findUnique.mockResolvedValue({ plan: "MAX", adminRole: "ADMIN", trialEndsAt: null });

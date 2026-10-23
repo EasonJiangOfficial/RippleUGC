@@ -503,7 +503,7 @@ export function AccountsContent({
     // fresh trial was revoked. Surfaced alongside the "connected!" toast.
     if (searchParams.get("notice") === "trial_recycled") {
       toast.error(
-        "This account was used on a previous RippleUGC account, so your free trial doesn't carry over. You're on the Free plan. Upgrade anytime to unlock Pro/Max.",
+        "This account was used on a previous RippleUGC account, so your free trial doesn't carry over. Choose Lite, Pro or Max to keep going.",
       );
     }
 

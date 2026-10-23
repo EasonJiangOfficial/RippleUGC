@@ -86,6 +86,7 @@
 import { Prisma, type Campaign, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { canCreateCampaign } from "@/lib/plan";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import {
   autoAddBrandCreatorsAsInspirationSources,
@@ -820,7 +821,12 @@ export async function finishJoinOpenCampaign(
       //    ONLY on the create branch), then create the replica. The partial unique
       //    (userId, name) is the claim: a P2002 here ROLLS BACK the whole tx and is
       //    recovered OUTSIDE (below).
-      const planCheck = await canCreateCampaign(creatorId, tx);
+      //    A COMMUNITY join is not a UGC deal (owner, 2026-10-23): its replica
+      //    never counts toward the cap, so the cap never runs for it.
+      const planCheck =
+        master.brand?.orgType === COMMUNITY_ORG_TYPE
+          ? { allowed: true as const }
+          : await canCreateCampaign(creatorId, tx);
       if (!planCheck.allowed) {
         return {
           kind: "fail",
