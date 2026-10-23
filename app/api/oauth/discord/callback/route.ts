@@ -8,6 +8,10 @@
  *   3. Store the brand's connection — encrypting the STATIC DISCORD_BOT_TOKEN
  *      (one bot serves many guilds) onto the brand's master CampaignMessaging.
  *
+ * Steps 2-3 live in lib/messaging/discord-bot-install.ts, shared with the
+ * community "Inspo channel" branch (lib/community/inspo-install.ts), which
+ * arrives here with its own signed, user-bound state and lands on /settings.
+ *
  * ═══ ⛔ `guild_id` IS ATTACKER-CONTROLLED. THE GRANT IS NOT. ════════════════
  * This callback is a URL the user's OWN BROWSER follows, so every query
  * parameter on it is typed by whoever is sitting at the keyboard. Until
@@ -50,25 +54,15 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
-import { verifyBrandOAuthState } from "@/lib/messaging/oauth-state";
-import { saveDiscordConnection } from "@/lib/messaging/connect";
-import { httpRequest } from "@/lib/messaging/http";
+import { oauthStateKind, verifyBrandOAuthState } from "@/lib/messaging/oauth-state";
+import { completeDiscordBotInstall } from "@/lib/messaging/discord-bot-install";
+import { finishCommunityDiscordInstall } from "@/lib/community/inspo-install";
 import { appUrl } from "@/lib/email/app-url";
 
 export const runtime = "nodejs";
 
 function settingsRedirect(baseUrl: string, status: string): NextResponse {
   return NextResponse.redirect(`${baseUrl}/brand/settings?discord=${status}`);
-}
-
-/** Prisma's unique-constraint code, duck-typed (same shape as the sibling routes). */
-function isUniqueViolation(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "code" in err &&
-    (err as { code?: unknown }).code === "P2002"
-  );
 }
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
@@ -78,117 +72,25 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const baseUrl = appUrl();
   const { searchParams } = new URL(req.url);
 
+  // The community "Inspo channel" install shares this URL (no second redirect
+  // URI to register). The kind is only a routing hint: that branch resolves a
+  // COMMUNITY leader session and verifies the state's signature, org and user
+  // itself, and this branch refuses a community state outright.
+  if (oauthStateKind(searchParams.get("state")) === "community") {
+    return finishCommunityDiscordInstall(req, searchParams, baseUrl);
+  }
+
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
 
   const errorParam = searchParams.get("error");
   if (errorParam) return settingsRedirect(baseUrl, "denied");
 
-  const code = searchParams.get("code");
-  const guildId = searchParams.get("guild_id");
-  const state = searchParams.get("state");
-
   // Verify the signed state and bind it to THIS brand (CSRF + IDOR).
-  const stateBrandId = verifyBrandOAuthState(state);
+  const stateBrandId = verifyBrandOAuthState(searchParams.get("state"));
   if (!stateBrandId || stateBrandId !== brandId) {
     return settingsRedirect(baseUrl, "invalid_state");
   }
 
-  if (!guildId) {
-    return settingsRedirect(baseUrl, "no_guild");
-  }
-
-  const botToken = process.env.DISCORD_BOT_TOKEN;
-  const clientId = process.env.DISCORD_CLIENT_ID || process.env.DISCORD_APP_ID;
-  const clientSecret = process.env.DISCORD_CLIENT_SECRET;
-  if (!botToken || !clientId || !clientSecret) {
-    // ⚠️ THE CLIENT CREDENTIALS ARE NOW LOAD-BEARING, not decorative. Without
-    // them the grant cannot be verified, and an unverifiable grant is refused —
-    // it does NOT degrade to trusting the query string, which is what the old
-    // `if (!clientId || !clientSecret) return;` early-exit amounted to.
-    console.error(
-      "[oauth/discord/callback] Discord is not fully configured (bot token / client credentials)",
-    );
-    return settingsRedirect(baseUrl, "not_configured");
-  }
-
-  // ── VERIFY. The grant, or nothing. ─────────────────────────────────────────
-  if (!code) return settingsRedirect(baseUrl, "unverified_guild");
-
-  let granted: { id: string; name: string | null };
-  try {
-    granted = await exchangeDiscordCode(code, baseUrl, clientId, clientSecret);
-  } catch (err) {
-    // ⚠️ THIS CATCH REFUSES. It exists to turn a throw into a redirect the
-    // brand can read, NOT to let an unverified guild through. Anything added
-    // here later must keep that property.
-    console.error("[oauth/discord/callback] could not verify the granted guild:", err);
-    return settingsRedirect(baseUrl, "unverified_guild");
-  }
-
-  // The query parameter is a cross-check only. Disagreement means the redirect
-  // was edited (or Discord changed shape) — either way, do not guess.
-  if (guildId !== granted.id) {
-    console.warn(
-      `[oauth/discord/callback] guild_id query param (${guildId}) does not match the granted guild (${granted.id}) — refusing`,
-    );
-    return settingsRedirect(baseUrl, "guild_mismatch");
-  }
-
-  try {
-    await saveDiscordConnection({
-      brandId,
-      guildId: granted.id,
-      guildName: granted.name,
-      botToken,
-    });
-  } catch (err) {
-    if (isUniqueViolation(err)) {
-      // The DB's unique index on CampaignMessaging.guildId — another org
-      // already holds this server. Race-proof where an application pre-check
-      // would not be.
-      return settingsRedirect(baseUrl, "guild_taken");
-    }
-    console.error("[oauth/discord/callback] failed to persist connection:", err);
-    return settingsRedirect(baseUrl, "save_failed");
-  }
-
-  return settingsRedirect(baseUrl, "connected");
-}
-
-/**
- * Exchange the bot-install code and return the guild DISCORD says was granted.
- *
- * Throws when the guild cannot be established — the caller must treat that as
- * a refusal. The `guild` object on a `scope=bot` token response is Discord's
- * own record of which server the bot was added to; it is also where the guild
- * NAME comes from now, which is why the separate `GET /guilds/{id}` lookup this
- * replaced is gone: one call, one source of truth, one fewer catch.
- */
-async function exchangeDiscordCode(
-  code: string,
-  baseUrl: string,
-  clientId: string,
-  clientSecret: string,
-): Promise<{ id: string; name: string | null }> {
-  const form = new URLSearchParams({
-    client_id: clientId,
-    client_secret: clientSecret,
-    grant_type: "authorization_code",
-    code,
-    redirect_uri: `${baseUrl}/api/oauth/discord/callback`,
-  });
-  const token = await httpRequest<{ guild?: { id?: string; name?: string | null } }>(
-    "https://discord.com/api/v10/oauth2/token",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: form.toString(),
-    },
-  );
-  const id = token?.guild?.id;
-  if (typeof id !== "string" || id.length === 0) {
-    throw new Error("Discord's token response named no guild (bot scope missing?)");
-  }
-  return { id, name: token.guild?.name ?? null };
+  return settingsRedirect(baseUrl, await completeDiscordBotInstall(brandId, searchParams, baseUrl));
 }

@@ -144,9 +144,9 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 200 migration
-   directories and 3 pending** against the 2026-10-19 22:40:26 UTC read-only refresh, plus the Boosted retirement data
-   migration and the daily target reminder columns added 2026-10-22 (the figures §1 states, and the
+   both move. **The current local candidate carries 201 migration
+   directories and 4 pending** against the 2026-10-19 22:40:26 UTC read-only refresh, plus the Boosted retirement data
+   migration, the community Inspo channel migration and the daily target reminder columns, all added 2026-10-22 (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -155,10 +155,11 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** (3 as of 2026-10-22: `20261019120000_campaign_boost_unpaid_at`, then
+2. **The current pending migrations in §1** (4 as of 2026-10-22: `20261019120000_campaign_boost_unpaid_at`, then
    `20261022100000_boosted_retirement_data`, which writes the column the first one adds, then
-   `20261022180000_user_daily_target_reminders`, two additive `User` columns. Run §1's Boosted retirement
-   pre-flight counts before the deploy).
+   `20261022120000_discord_trending_feed_one_per_org`, then `20261022180000_user_daily_target_reminders`, two
+   additive `User` columns. Run §1's Boosted retirement pre-flight counts and §1's one-feed-per-org duplicate
+   check before the deploy).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -447,20 +448,34 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-19 22:40:26 UTC read-only refresh, plus one migration added 2026-10-22
+### Current production snapshot — 2026-10-19 22:40:26 UTC read-only refresh, plus three migrations added 2026-10-22
 
-`prisma/migrations/` has **200** migration directories in this branch. A fresh
+`prisma/migrations/` has **201** migration directories in this branch. A fresh
 read-only production query on 2026-10-19 verified all 197 older local names applied and zero
-unresolved migrations. `20261022100000_boosted_retirement_data` and
-`20261022180000_user_daily_target_reminders` were added after that read, and no
+unresolved migrations. `20261022100000_boosted_retirement_data`,
+`20261022120000_discord_trending_feed_one_per_org` and `20261022180000_user_daily_target_reminders` were added after that read, and no
 `_prisma_migrations` read was made from this branch, so repeat §6 before the deploy.
-**3 are pending** in the local candidate:
+**4 are pending** in the local candidate:
 
 ```text
 20261019120000_campaign_boost_unpaid_at
 20261022100000_boosted_retirement_data
+20261022120000_discord_trending_feed_one_per_org
 20261022180000_user_daily_target_reminders
 ```
+
+`20261022120000_discord_trending_feed_one_per_org` is additive (community Inspo channel,
+handoffs/2026-10-22-community-discord-inspo-channel.md): it adds the nullable
+`DiscordTrendingFeedConfig."blockedCode"` and a UNIQUE index on `DiscordTrendingFeedConfig."brandId"` (NULLs stay
+distinct, so Ripple's own `brandId IS NULL` feed is unaffected; the plain `brandId` index is kept). The unique index
+fails on apply if one org already has two feeds, so run this first and expect 0 rows:
+
+```sql
+SELECT "brandId", count(*) FROM "DiscordTrendingFeedConfig"
+ WHERE "brandId" IS NOT NULL GROUP BY 1 HAVING count(*) > 1;
+```
+
+A non-zero answer is resolved by hand before the deploy: keep the org's live feed, delete the other.
 
 `20261022180000_user_daily_target_reminders` is additive only: `User.emailOnDailyTarget BOOLEAN NOT NULL DEFAULT
 true` (the daily video target reminder opt-out) and a nullable `User.timezone TEXT` (the creator's IANA zone), both

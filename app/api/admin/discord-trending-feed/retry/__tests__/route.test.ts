@@ -63,7 +63,7 @@ it("clears blockedAt/blockedReason and re-enqueues every BLOCKED_PERMISSION deli
 
   expect(updateConfig).toHaveBeenCalledWith({
     where: { id: "cfg1" },
-    data: { blockedAt: null, blockedReason: null },
+    data: { blockedAt: null, blockedReason: null, blockedCode: null },
   });
   expect(updateManyDelivery).toHaveBeenCalledWith({
     where: { id: { in: ["d1", "d2"] } },

@@ -152,7 +152,7 @@ describe("postFormatsDigest", () => {
     const d = deps(db, [fmt("a", "2026-09-01")], post);
     post.mockResolvedValue({ ok: true, value: { id: "m2" } });
 
-    expect(await postFormatsDigest(INPUT, d)).toEqual({ status: "failed", errorKind: kind });
+    expect(await postFormatsDigest(INPUT, d)).toEqual({ status: "failed", errorKind: kind, failure });
     expect(rows[0]).toMatchObject({ status: "FAILED", lastErrorKind: kind });
     // A FAILED day does not count toward the no-repeat window.
     expect(await postFormatsDigest({ ...INPUT, day: 101 }, d)).toMatchObject({ status: "sent", formatIds: ["a"] });

@@ -24,8 +24,11 @@
  * gate is arguably warranted, since this setting causes PUBLIC posts into a
  * customer's server; consistency with the sibling routes won).
  *
- * MONEY-FREE. Shared by BOTH brand and community orgs, exactly like the
- * sibling routes — a community org authenticates as a BRAND-role user.
+ * MONEY-FREE. GET is shared by BOTH brand and community orgs, like the
+ * sibling routes (a community org authenticates as a BRAND-role user). PUT is
+ * BRAND only: a community's feed row is its "Inspo channel", written through
+ * /api/community/inspo-channel, which refuses an admin act-as and lifts a
+ * channel stop on save. This route does neither.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -33,6 +36,7 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { decrypt } from "@/lib/encrypt";
 import * as discord from "@/lib/messaging/discord";
 import { validateTrendingFeedInput } from "@/lib/discord/trending/validate";
+import { assertCommunityAllowed } from "@/lib/community/gating";
 
 export const runtime = "nodejs";
 
@@ -134,6 +138,8 @@ function isUniqueViolation(err: unknown): boolean {
 export async function PUT(req: NextRequest): Promise<NextResponse> {
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
+  const community = await assertCommunityAllowed(brandId);
+  if (community) return community;
 
   const connection = await resolveDiscordConnection(brandId);
   if (!connection?.botAccessToken || !connection.guildId) {
