@@ -673,8 +673,9 @@ export async function reconcilePfmAccounts(args: {
   // Accounts whose feed must be synced after the response — collected so the
   // match job runs only AFTER every sync resolves (cross-feature P1-5).
   const accountsToSync: ConnectedAccount[] = [];
-    // Facebook retains its explicit single-Page picker/switch policy. Other
-  // platforms keep every connected identity without evicting sibling handles.
+  // Platforms on which this run already put one account on the deal. Facebook
+  // keeps its single-Page picker/switch policy; other platforms add at most one
+  // account per unscoped run and never evict a sibling (see "ONE CONNECT").
   const claimedPlatforms = new Set<Platform>();
 
   // ─── FACEBOOK: SEVERAL PAGES FROM ONE APPROVAL → ASK, NEVER GUESS ─────────
@@ -900,6 +901,48 @@ export async function reconcilePfmAccounts(args: {
           canAttach = false;
         }
       } else if (isJustConnected) {
+        claimedPlatforms.add(platform);
+      }
+    }
+
+    // ONE CONNECT ADDS ONE ACCOUNT (owner 2026-10-23: "When I connect to a
+    // specific YouTube account, it connects to all of them for the same
+    // campaign"). A deal may hold several accounts on one platform (#1849), but
+    // an UNSCOPED reconcile — the deal page's connect poll, which never learns
+    // PFM's account id — cannot tell which of the creator's unassigned accounts
+    // they just picked. #1849 dropped the slot check for everything but
+    // Facebook, so that poll adopted EVERY unassigned or soft-disconnected
+    // account on the clicked platform. Here it may add at most one per run: a
+    // brand-new row (the pick), or, when the deal has none on this platform
+    // yet, the first one. A scoped reconcile (the callback naming the exact
+    // account) is the pick by construction and adds it beside the existing
+    // ones. Nothing is ever evicted.
+    if (
+      platform !== "FACEBOOK" &&
+      canAttach &&
+      attachCampaignId &&
+      !reconnectIdentityConfirmed &&
+      decideCampaignAttach(existing, attachCampaignId).action === "attach"
+    ) {
+      const taken =
+        claimedPlatforms.has(platform) ||
+        (!isJustConnected &&
+          (await prisma.connectedAccount.findFirst({
+            where: {
+              campaignId: attachCampaignId,
+              platform,
+              disconnectedAt: null,
+              ...sameRailWhere(true),
+              ...(existing?.id ? { NOT: { id: existing.id } } : {}),
+            },
+            select: { id: true },
+          })) !== null);
+      if (taken) {
+        canAttach = false;
+        // A soft-disconnected loser reactivates unassigned, never on its
+        // stale deal (the upsert below always clears disconnectedAt).
+        if (existing?.disconnectedAt != null) attachCampaignData = { campaignId: null };
+      } else {
         claimedPlatforms.add(platform);
       }
     }
