@@ -76,6 +76,7 @@ import {
   mergeReferenceVideoWithPending,
 } from "@/lib/planner/reference-video-state";
 import {
+  brandGroupKey,
   deriveSlideoutArgs,
   groupPosts,
   type PlannerCampaign,
@@ -2022,6 +2023,8 @@ export function PostPlannerTable({
       openAfterCreate?: boolean,
       /** See `dedupeSalt` on `createDraftPost` — the slot-exhaustion path. */
       dedupeSalt?: string,
+      /** See `pendingScope` on `createDraftPost` — which bar is pending. */
+      pendingScope?: string,
     ) => Promise<void>
   >(async () => {});
 
@@ -2296,6 +2299,14 @@ export function PostPlannerTable({
        * per-press value there and only there.
        */
       dedupeSalt?: string,
+      /**
+       * WHICH BAR this add came from, so `isAddPending` lights only that bar.
+       * The campaign alone is not enough: one deal has a group in every phase,
+       * and every no-deal group shares "" — keyed by campaign, one click
+       * disabled them all. Defaults to the phase; a deal group passes
+       * `${phase}/${brand.key}`.
+       */
+      pendingScope: string = creativePhase,
     ): Promise<void> => {
       // In-flight guard: a single + Add button is keyed by its
       // (campaignId, slotIndex) so the user can click into different
@@ -2315,7 +2326,7 @@ export function PostPlannerTable({
       // press, so consecutive adds get distinct keys and both land. A genuine
       // double-fire within one render still computes the same time, so it is
       // still de-duped — which is what this guard was actually for.
-      const addKey = `${campaignId}:${slotIndex}:${scheduledAtIso}${dedupeSalt ? `:${dedupeSalt}` : ""}`;
+      const addKey = `${campaignId}:${slotIndex}:${pendingScope}:${scheduledAtIso}${dedupeSalt ? `:${dedupeSalt}` : ""}`;
       if (pendingAdds.has(addKey)) {
         return;
       }
@@ -2460,7 +2471,12 @@ export function PostPlannerTable({
    * visible — the user manages their own queue via the row-level X.
    */
   const handleNewInBrand = useCallback(
-    (campaignId: string, phase: CreativePhase = "NOT_STARTED") => {
+    (
+      campaignId: string,
+      phase: CreativePhase = "NOT_STARTED",
+      /** The bar's own pending scope — see `createDraftPost`'s `pendingScope`. */
+      pendingScope: string = phase,
+    ) => {
       // Same slot rule as the flat view's "Add row": the first LOCAL hour in
       // the creative window that no row occupies yet. A hard-coded 09:00
       // stacked every new row on a slot the daily fill had usually already
@@ -2479,6 +2495,9 @@ export function PostPlannerTable({
         slot.scheduledAt,
         QUICK_ADD_SLOT,
         phase,
+        false,
+        undefined,
+        pendingScope,
       );
     },
     [posts],
@@ -2502,7 +2521,7 @@ export function PostPlannerTable({
    * a double-click.
    *
    * ⚠️ A PREFIX MATCH, AND IT HAS TO BE. `createDraftPost` keys its in-flight
-   * guard by `${campaignId}:${slotIndex}:${scheduledAtIso}` — the timestamp is
+   * guard by `${campaignId}:${slotIndex}:${pendingScope}:${scheduledAtIso}` — the timestamp is
    * in there deliberately, so two back-to-back adds get distinct keys and both
    * land (see the long note on `addKey`). This used to be an exact
    * `pendingAdds.has(`${addRowCampaignId}:${QUICK_ADD_SLOT}`)`, a TWO-part key
@@ -2517,10 +2536,15 @@ export function PostPlannerTable({
    * reports some other bar's state. The old page-level `addRowCampaignId` is
    * non-empty only when the creator has exactly one deal, so on a creator with
    * several it was wrong on nearly every section.
+   *
+   * ⚠️ AND TAKES THE BAR'S SCOPE (the phase, or `${phase}/${brand.key}` for a
+   * deal group). The same deal has a group in every phase, so a campaign-only
+   * prefix lit Teamily's bar in Filming when Teamily's Not started bar was
+   * clicked. The "/" keeps a phase scope from prefix-matching a group scope.
    */
   const isAddPending = useCallback(
-    (campaignId: string) => {
-      const prefix = `${campaignId}:${QUICK_ADD_SLOT}:`;
+    (campaignId: string, pendingScope: string) => {
+      const prefix = `${campaignId}:${QUICK_ADD_SLOT}:${pendingScope}:`;
       for (const key of pendingAdds) if (key.startsWith(prefix)) return true;
       return false;
     },
@@ -2768,7 +2792,7 @@ export function PostPlannerTable({
                   phase="NOT_STARTED"
                   variant="footer"
                   section={{ key: section.key, label: section.label }}
-                  isPending={isAddPending(sectionCampaignId)}
+                  isPending={isAddPending(sectionCampaignId, `flat/${section.key}`)}
                   /* Seeded from THIS date's rows. A date section routinely
                      mixes deals, and when it does `unanimousCampaignId`
                      returns "" and the row gets none — see its docblock.
@@ -2776,7 +2800,11 @@ export function PostPlannerTable({
                      non-empty only when the creator has exactly one campaign,
                      in which case there was never a second answer. */
                   onAdd={() =>
-                    handleNewInBrand(sectionCampaignId, "NOT_STARTED")
+                    handleNewInBrand(
+                      sectionCampaignId,
+                      "NOT_STARTED",
+                      `flat/${section.key}`,
+                    )
                   }
                 />
               )}
@@ -2889,7 +2917,7 @@ export function PostPlannerTable({
               section={{ key: "empty", label: "planner" }}
               /* `handleAddToPhase` sends `addRowCampaignId`, so that is the
                  deal this bar's pending state belongs to. */
-              isPending={isAddPending(addRowCampaignId)}
+              isPending={isAddPending(addRowCampaignId, "NOT_STARTED")}
               onAdd={() => handleAddToPhase("NOT_STARTED")}
             />
           </div>
@@ -2918,7 +2946,7 @@ export function PostPlannerTable({
                 phase={phaseGroup.phase}
                 variant="empty"
                 /* `handleAddToPhase` sends `addRowCampaignId` — same deal. */
-                isPending={isAddPending(addRowCampaignId)}
+                isPending={isAddPending(addRowCampaignId, phaseGroup.phase)}
                 onAdd={() => handleAddToPhase(phaseGroup.phase)}
               />
             ) : (
@@ -2926,10 +2954,25 @@ export function PostPlannerTable({
                 {phaseGroup.brandGroups.map((brand) => {
                   /* ⚠️ ONE binding for this group's add bar `isPending` AND
                      its `onAdd` — see the identical note in the flat view
-                     above. Seeded from THIS deal group's rows; a group that
-                     mixes campaigns resolves to none, never to a pick. */
+                     above. Seeded from THIS deal group's rows.
+
+                     A brand group holding TWO of the brand's deals resolves
+                     to none, never to a pick (a row on the wrong deal is worse
+                     than one on none — see `unanimousCampaignId`). That row
+                     lands in the no-deal group; accepted, not a bug.
+
+                     The no-deal group takes NO `addRowCampaignId` fallback:
+                     on a one-deal creator it would put the row on that deal,
+                     so it would land in the deal's group, not the one clicked.
+                     The fallback can only ever fire for that group (a deal
+                     group is unanimous, and a mixed one means 2+ deals, when
+                     the fallback is "" anyway). */
                   const groupCampaignId =
-                    unanimousCampaignId(brand.posts) || addRowCampaignId;
+                    brand.key === brandGroupKey(null)
+                      ? ""
+                      : unanimousCampaignId(brand.posts) || addRowCampaignId;
+                  // "/" so a phase-only scope can never prefix-match it.
+                  const groupPendingScope = `${phaseGroup.phase}/${brand.key}`;
                   return (
                   <BrandTable
                     key={brand.key}
@@ -2970,9 +3013,13 @@ export function PostPlannerTable({
                     onToggleShowAll={() =>
                       handleToggleShowAll(phaseGroup.phase, brand.key)
                     }
-                    addPending={isAddPending(groupCampaignId)}
+                    addPending={isAddPending(groupCampaignId, groupPendingScope)}
                     onAdd={() =>
-                      handleNewInBrand(groupCampaignId, phaseGroup.phase)
+                      handleNewInBrand(
+                        groupCampaignId,
+                        phaseGroup.phase,
+                        groupPendingScope,
+                      )
                     }
                   />
                   );
@@ -3282,6 +3329,14 @@ function BrandTable({
   onAdd,
 }: BrandTableProps) {
   const dealDrag = useDealGroupDrag(dndId);
+  // The add bar's spoken name. `brand.label` is lower-cased (it is also a
+  // grouping key; the header upper-cases it in CSS), so read the deal's own
+  // casing the same way `brandLabelForCampaign` does.
+  const groupCampaign = campaignFor(brand.posts.find((p) => p.campaignId)?.campaignId);
+  const spokenBrandLabel =
+    groupCampaign?.brand?.brandName?.trim() ||
+    groupCampaign?.name?.trim() ||
+    "Uncategorized";
   return (
     <div
       ref={dealDrag.groupRef}
@@ -3409,13 +3464,16 @@ function BrandTable({
                   standard in every organize view — the flat view already ends
                   each date section with its bar. Placed after the rows and
                   after Show all / Show less, in both of its states; it lives in
-                  the group's body, so a collapsed group shows none. */}
+                  the group's body, so a collapsed group shows none.
+
+                  The test id carries the group key: a phase section holds one
+                  bar per group, so a phase-only id would repeat. */}
               <EmptyStatusRow
                 phase={phase}
                 variant="footer"
                 section={{
-                  key: phase,
-                  label: `${brand.label} ${PHASE_PILL_STYLES[phase].label}`,
+                  key: `${phase}-${brand.key}`,
+                  label: `${spokenBrandLabel} ${PHASE_PILL_STYLES[phase].label}`,
                 }}
                 isPending={addPending}
                 onAdd={onAdd}

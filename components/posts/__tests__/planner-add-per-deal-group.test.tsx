@@ -111,8 +111,10 @@ function overflowBoard() {
 const groupEl = (key: string) =>
   document.querySelector(`[data-deal-key="${key}"]`) as HTMLElement;
 const notStarted = () => document.getElementById("phase-content-NOT_STARTED") as HTMLElement;
-const groupBar = (key: string) =>
-  within(groupEl(key)).queryByTestId("add-post-footer-NOT_STARTED");
+const groupBar = (key: string, phase = "NOT_STARTED") =>
+  within(groupEl(key)).queryByTestId(`add-post-footer-${phase}-${key}`);
+const barsIn = (el: HTMLElement, phase: string) =>
+  el.querySelectorAll(`[data-testid^="add-post-footer-${phase}"]`);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -130,9 +132,15 @@ describe("phase grouping — an add bar in every deal group", () => {
     expect(groupBar("c-teamily")).not.toBeNull();
     expect(groupBar("c-zeta")).not.toBeNull();
     // Exactly the two group bars: no extra section-level bar after the groups.
-    expect(within(notStarted()).getAllByTestId("add-post-footer-NOT_STARTED")).toHaveLength(2);
-    // Each names its own deal, so a screen reader can tell them apart.
-    expect(groupBar("c-teamily")!.getAttribute("aria-label")).toMatch(/teamily/i);
+    expect(barsIn(notStarted(), "NOT_STARTED")).toHaveLength(2);
+    // Each names its own deal in the deal's own casing (brand.label is
+    // lower-cased), so a screen reader can tell them apart.
+    expect(groupBar("c-teamily")!.getAttribute("aria-label")).toBe(
+      "Add a video in Teamily Not started section",
+    );
+    // One test id per group: a phase-only id would repeat in the section.
+    const ids = Array.from(barsIn(notStarted(), "NOT_STARTED"), (b) => b.getAttribute("data-testid"));
+    expect(new Set(ids).size).toBe(2);
   });
 
   it("each bar POSTs its own deal and the section's phase", async () => {
@@ -158,7 +166,7 @@ describe("phase grouping — an add bar in every deal group", () => {
 
     const filming = document.getElementById("phase-content-FILMING") as HTMLElement;
     const filmingTeamily = filming.querySelector('[data-deal-key="c-teamily"]') as HTMLElement;
-    fireEvent.click(within(filmingTeamily).getByTestId("add-post-footer-FILMING"));
+    fireEvent.click(within(filmingTeamily).getByTestId("add-post-footer-FILMING-c-teamily"));
     await waitFor(() => expect(draftCalls).toHaveLength(1));
     expect(draftCalls[0]).toMatchObject({ campaignId: "c-teamily", creativePhase: "FILMING" });
   });
@@ -171,6 +179,65 @@ describe("phase grouping — an add bar in every deal group", () => {
     fireEvent.click(groupBar("c-teamily")!);
     await waitFor(() => expect(groupBar("c-teamily")).toBeDisabled());
     expect(groupBar("c-zeta")).not.toBeDisabled();
+  });
+
+  it("pending is per PHASE too: the same deal's bar in another phase stays live", async () => {
+    stubFetch(CAMPAIGNS, [...overflowBoard(), post("c-teamily", 1, "FILMING")]);
+    render(<PostPlannerTable onRowClick={() => {}} />);
+    await waitFor(() => expect(groupEl("c-zeta")).toBeTruthy());
+    const filming = document.getElementById("phase-content-FILMING") as HTMLElement;
+    const filmingBar = () =>
+      within(filming).getByTestId("add-post-footer-FILMING-c-teamily");
+
+    fireEvent.click(groupBar("c-teamily")!);
+    await waitFor(() => expect(groupBar("c-teamily")).toBeDisabled());
+    expect(filmingBar()).not.toBeDisabled();
+  });
+
+  it("a brand group mixing two deals POSTs no deal, and its pending is not the no-deal group's", async () => {
+    // Accepted behaviour (F2): a row on the wrong deal is worse than one on
+    // none, so a mixed brand group never picks. Both it and the no-deal group
+    // resolve to "", and the pending state must still tell them apart.
+    const brand = { id: "b-1", brandName: "Teamily" };
+    const campaigns = [
+      { ...campaign("c-a", "Teamily A"), brandId: "b-1", brand },
+      { ...campaign("c-b", "Teamily B"), brandId: "b-1", brand },
+      campaign("c-zeta", "Zeta"),
+    ];
+    stubFetch(campaigns, [
+      post("c-a"),
+      post("c-b"),
+      post("c-zeta"),
+      post(null as unknown as string),
+    ]);
+    render(<PostPlannerTable onRowClick={() => {}} />);
+    await waitFor(() => expect(groupEl("uncategorized")).toBeTruthy());
+
+    fireEvent.click(groupBar("b-1")!);
+    await waitFor(() => expect(draftCalls).toHaveLength(1));
+    expect(draftCalls[0].campaignId).toBeUndefined();
+    expect(draftCalls[0]).toMatchObject({ creativePhase: "NOT_STARTED" });
+    await waitFor(() => expect(groupBar("b-1")).toBeDisabled());
+    expect(groupBar("uncategorized")).not.toBeDisabled();
+  });
+
+  it("the no-deal group adds a no-deal row even when the creator has one deal", async () => {
+    stubFetch([campaign("c-only", "Only")], [post("c-only"), post(null as unknown as string)]);
+    render(<PostPlannerTable onRowClick={() => {}} />);
+    await waitFor(() => expect(groupEl("uncategorized")).toBeTruthy());
+
+    expect(groupBar("uncategorized")!.getAttribute("aria-label")).toBe(
+      "Add a video in Uncategorized Not started section",
+    );
+    fireEvent.click(groupBar("uncategorized")!);
+    await waitFor(() => expect(draftCalls).toHaveLength(1));
+    // Not "c-only": that row would land in the deal's group, not this one.
+    expect(draftCalls[0].campaignId).toBeUndefined();
+
+    // The deal's own group still seeds its deal.
+    fireEvent.click(groupBar("c-only")!);
+    await waitFor(() => expect(draftCalls).toHaveLength(2));
+    expect(draftCalls[1]).toMatchObject({ campaignId: "c-only" });
   });
 
   it("a group over ROW_LIMIT_PER_BRAND shows its bar in both Show all and Show less", async () => {
@@ -213,7 +280,7 @@ describe("phase grouping — an add bar in every deal group", () => {
 
     const filming = document.getElementById("phase-content-FILMING") as HTMLElement;
     expect(within(filming).getAllByTestId("empty-phase-row-FILMING")).toHaveLength(1);
-    expect(within(filming).queryByTestId("add-post-footer-FILMING")).toBeNull();
+    expect(barsIn(filming, "FILMING")).toHaveLength(0);
   });
 });
 
