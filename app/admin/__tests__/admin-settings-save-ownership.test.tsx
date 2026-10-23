@@ -56,6 +56,24 @@ describe("admin site settings save ownership", () => {
     const body = JSON.parse(String(request?.[1]?.body));
     expect(body).toEqual({ maxFreeRefreshes: 4, trendingDropsEnabled: true });
   });
+  it("sends both monthly edit limits: a number, null (Unlimited) and 0", async () => {
+    const run = async (limits: { proMonthlyEditLimit: number | null; maxMonthlyEditLimit: number | null }) => {
+      const form = { maxFreeRefreshes: 4, ...limits, brandSeatPriceUsd: 49, brandCalendlyUrl: null, partnerCallBookingUrl: null };
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => ({
+        ok: true,
+        json: async () => init?.method === "PATCH" ? form : url === "/api/admin/settings" ? form : {},
+      }));
+      vi.stubGlobal("fetch", fetchMock);
+      const view = render(createElement(AdminPage));
+      fireEvent.click(await screen.findByRole("button", { name: "Save site settings" }));
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/admin/settings" && init?.method === "PATCH")).toBe(true));
+      const request = fetchMock.mock.calls.find(([url, init]) => url === "/api/admin/settings" && init?.method === "PATCH");
+      view.unmount();
+      return JSON.parse(String(request?.[1]?.body));
+    };
+    expect(await run({ proMonthlyEditLimit: 7, maxMonthlyEditLimit: 11 })).toEqual({ maxFreeRefreshes: 4, proMonthlyEditLimit: 7, maxMonthlyEditLimit: 11 });
+    expect(await run({ proMonthlyEditLimit: null, maxMonthlyEditLimit: 0 })).toEqual({ maxFreeRefreshes: 4, proMonthlyEditLimit: null, maxMonthlyEditLimit: 0 });
+  });
   it("says so out loud when the save is refused, instead of looking saved", async () => {
     const form = { maxFreeRefreshes: 4, brandSeatPriceUsd: 49, brandCalendlyUrl: null, partnerCallBookingUrl: null };
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => init?.method === "PATCH"

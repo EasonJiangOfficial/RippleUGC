@@ -79,14 +79,10 @@ describe("every admin PAGE on disk is claimed or explicitly allowlisted", () => 
    */
   const FULL_ADMIN_PAGES = ["/admin"];
 
-  it("keeps the calculator full-admin-only and outside grantable surfaces", () => {
-    expect(adminSurfaceForPath("/admin/credits/calculator")).toBe("credit-calculator");
-    expect(ADMIN_SURFACES["credit-calculator"].tabs).toEqual(["credit-calculator"]);
-    expect(ADMIN_SURFACES["credit-calculator"].grantable).toBe(false);
+  it("has no credit calculator surface, grant or page left", () => {
+    expect(Object.keys(ADMIN_SURFACES)).not.toContain("credit-calculator");
     expect(ADMIN_GRANTS).not.toContain("page:credit-calculator");
-    const page = fs.readFileSync(path.join(ROOT, "app/admin/credits/calculator/page.tsx"), "utf8");
-    expect(page).toContain('import { isAdminAuthenticated } from "@/lib/admin-auth"');
-    expect(page).toMatch(/if\s*\(!\(await isAdminAuthenticated\(\)\)\)\s*notFound\(\)/);
+    expect(fs.existsSync(path.join(ROOT, "app/admin/credits/calculator/page.tsx"))).toBe(false);
   });
 
   it("resolves or is allowlisted", () => {
@@ -133,9 +129,9 @@ describe("the grant list", () => {
       ADMIN_SURFACES[id].actions.map((a) => `${id}.${a}`),
     );
     expect(ADMIN_GRANTS.length).toBe(pages.length + actions.length);
-    // 20 surfaces, two of them (Admins and Credit Calculator) deliberately
+    // 19 surfaces, one of them (Admins) deliberately
     // ungrantable, 10 actions.
-    expect(ADMIN_SURFACE_IDS.length).toBe(20);
+    expect(ADMIN_SURFACE_IDS.length).toBe(19);
     expect(pages.length).toBe(18);
     expect(actions.length).toBe(10);
     expect(ADMIN_GRANTS.length).toBe(28);

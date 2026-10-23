@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, type ReactNode } from "react";
+import { useState, useEffect, useId, type ReactNode } from "react";
 import { Card } from "@/components/shadcn/card";
 import type { PlanTier } from "@/lib/plan-tiers";
 
@@ -67,12 +67,11 @@ export interface AdminStats {
       postCount: number;
       trialUser: boolean;
       /**
-       * Credits left in the trial, or null when there is no live trial (or the
-       * caller may not read the rows). ⛳ REPLACED `trialPostsLeft` on
-       * 2026-09-10 — the post count was never the trial's state; see
-       * `mapUserRow` in app/api/admin/route.ts.
+       * Free trial edits left, or null when there is no live trial (or the
+       * caller may not read the rows). See `mapUserRow` in
+       * app/api/admin/route.ts.
        */
-      trialCreditsRemaining: number | null;
+      trialEditsRemaining: number | null;
       trialEndsAt: string | null;
       /** Row holds a real Stripe `sub_` — paid-tier writes 409 (never the id itself). */
       hasRealSubscription: boolean;
@@ -97,8 +96,8 @@ export interface AdminStats {
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;
-      /** See `topUsers.trialCreditsRemaining` — THE TWO SHAPES MOVE TOGETHER. */
-      trialCreditsRemaining: number | null;
+      /** See `topUsers.trialEditsRemaining` — THE TWO SHAPES MOVE TOGETHER. */
+      trialEditsRemaining: number | null;
       trialEndsAt: string | null;
       /** See `topUsers.hasRealSubscription`. */
       hasRealSubscription: boolean;
@@ -162,6 +161,10 @@ export interface SiteSettingsData {
   maxFreeRefreshes: number;
   maxProRefreshes: number;
   maxMaxRefreshes: number;
+  // Edited videos a month included in each editing plan. null = unlimited,
+  // 0 = none included (SiteSettings.pro/maxMonthlyEditLimit).
+  proMonthlyEditLimit: number | null;
+  maxMonthlyEditLimit: number | null;
   viewFreezeDays: number;
   // Pay stack 3 (cycle payout maturity window) — platform default a campaign
   // inherits when it has no per-campaign override.
@@ -418,6 +421,41 @@ export function SettingField({
         type="number"
         value={value}
         onChange={(e) => {
+          const n = parseInt(e.target.value, 10);
+          if (!isNaN(n)) onChange(n);
+        }}
+        className="glass-input text-control h-9 w-full px-3 focus:outline-none"
+        min={0}
+      />
+    </div>
+  );
+}
+
+// ─── Setting Nullable Number Field ──────────────────────────────────────────
+
+// Number input where empty means null ("Unlimited") and 0 is a real value.
+export function SettingNullableField({
+  label,
+  value,
+  onChange,
+  placeholder = "Unlimited",
+}: {
+  label: string;
+  value: number | null;
+  onChange: (v: number | null) => void;
+  placeholder?: string;
+}) {
+  const id = useId();
+  return (
+    <div>
+      <label htmlFor={id} className="text-label mb-1.5 block text-themed-muted">{label}</label>
+      <input
+        id={id}
+        type="number"
+        value={value ?? ""}
+        placeholder={placeholder}
+        onChange={(e) => {
+          if (e.target.value === "") return onChange(null);
           const n = parseInt(e.target.value, 10);
           if (!isNaN(n)) onChange(n);
         }}
