@@ -12,12 +12,20 @@
  * appears on a state the server would refuse:
  *
  *   AWAITING_EDITOR / REVISING -> START
- *   EDITOR_WORKING             -> PAUSE (or RESUME while paused) and FINISH
+ *   EDITOR_WORKING             -> FINISH
  *   DELIVERED / IN_USE / EDITOR_FINISHED / READY_TO_SEND -> nothing at all
  *
- * ⚠️ PAUSE IS A BREAK, NOT A STATE. A paused job is still EDITOR_WORKING, which
- * is why `paused` picks between two controls INSIDE that state instead of being
- * a state of its own.
+ * ⛔ PAUSE / RESUME WERE REMOVED, 2026-08-26. Owner: *"there should be no pause
+ * button what does pause even mean"*. These cases USED to assert that
+ * EDITOR_WORKING offered PAUSE, and RESUME while `paused`. They now assert the
+ * OPPOSITE — that neither is ever offered, in either paused state — because
+ * that is the behaviour the owner asked for and an absence nobody pins is an
+ * absence that comes back. The `EditBreak` model, the PATCH actions and the
+ * net-time maths are deliberately untouched (they still feed the editor
+ * dashboard's historic "avg edit" numbers); only the affordance is gone.
+ *
+ * `paused: true` is still exercised on purpose: a row left paused by the old UI
+ * must offer FINISH and nothing else, so it can never get stuck.
  *
  * The negative control at the bottom is the real one: an editor acting on a job
  * that is not theirs is refused by the route, and the row says so rather than
@@ -37,13 +45,28 @@ vi.mock("@/components/posts/ReadOnlyPostDetail", () => ({
   ReadOnlyPostDetail: () => null,
 }));
 
+/**
+ * ⚠️ EDITOR_WORKING -> ["FINISH"] IS NOW THE ONLY MANUAL ADVANCE IN THE PRODUCT.
+ *
+ * The editor PLANNER board (PlannerViewerBoard) lost its "Move to Feedback"
+ * button on 2026-08-28 — owner: *"why is there a move to feedback button if the
+ * editor submits the video it should move to feedback automatically"*. There,
+ * sending the finished video IS the transition.
+ *
+ * This row keeps a fileless FINISH on purpose, and it is the ONLY place the
+ * out-of-band case survives: a cut handed over some other way (a Drive link),
+ * or files already attached to the round's tray through
+ * /api/editor/posts/[id]/deliveries, which the route then promotes. Delete this
+ * and that delivery shape has nowhere to finish.
+ */
 describe("which controls a state earns", () => {
   const cases: Array<[CreatorEditingState, boolean, string[]]> = [
     ["READY_TO_SEND", false, []],
     ["AWAITING_EDITOR", false, ["START"]],
     ["REVISING", false, ["START"]],
-    ["EDITOR_WORKING", false, ["PAUSE", "FINISH"]],
-    ["EDITOR_WORKING", true, ["RESUME", "FINISH"]],
+    ["EDITOR_WORKING", false, ["FINISH"]],
+    // A row still carrying an open break offers the SAME single control.
+    ["EDITOR_WORKING", true, ["FINISH"]],
     ["DELIVERED", false, []],
     ["IN_USE", false, []],
     ["EDITOR_FINISHED", false, []],
@@ -122,12 +145,23 @@ describe("the editor's row controls", () => {
     );
   });
 
-  it("offers Resume, never a second Pause, while the clock is paused", async () => {
+  // Owner removed Pause ("what does pause even mean"). Rewritten from
+  // "offers Resume, never a second Pause" — the assertion is now that NEITHER
+  // control is reachable, and that a row left paused by the old UI is not
+  // stranded: FINISH is offered, and the route closes the open break.
+  it("offers neither Pause nor Resume — even on a row left paused", async () => {
     stubJobs([jobRow({ state: "EDITOR_WORKING", paused: true })]);
     render(<EditorJobsView />);
-    await screen.findByTestId("editor-job-action-RESUME");
+    await screen.findByTestId("editor-job-action-FINISH");
     expect(screen.queryByTestId("editor-job-action-PAUSE")).toBeNull();
-    expect(screen.getByTestId("editor-job-action-FINISH")).toBeTruthy();
+    expect(screen.queryByTestId("editor-job-action-RESUME")).toBeNull();
+  });
+
+  it("offers no Pause on an unpaused in-flight row either", async () => {
+    stubJobs([jobRow({ state: "EDITOR_WORKING", paused: false })]);
+    render(<EditorJobsView />);
+    await screen.findByTestId("editor-job-action-FINISH");
+    expect(screen.queryByTestId("editor-job-action-PAUSE")).toBeNull();
   });
 
   it("draws no controls at all on a job that is with the creator", async () => {

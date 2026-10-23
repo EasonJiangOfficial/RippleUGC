@@ -17,6 +17,7 @@ import {
   networkApiFailure,
   apiFailureToast,
   describeApiFailure,
+  looksLikeErrorCode,
   type ApiFailureKind,
 } from "@/lib/api/failure-reason";
 
@@ -273,5 +274,65 @@ describe("describeApiFailure — the console line", () => {
     expect(
       describeApiFailure("DriveAutoPost toggle", networkApiFailure(new Error("x"))),
     ).toContain("status=none");
+  });
+});
+
+/**
+ * ═══ A MACHINE TOKEN IS A `code`, NEVER A `reason` ═════════════════════════
+ * The owner opened /editor/resources and read a red box saying "Forbidden"
+ * beside a "Try again" button. The 403 itself was an authorization bug, but
+ * the reason a raw token became USER COPY is that `reason` — documented as
+ * "the reason to SHOW" — passed `{ error: "Forbidden" }` straight through.
+ *
+ * These fail against the pre-fix module, which returned `reason: "Forbidden"`
+ * with `fromServer: true`.
+ */
+describe("readApiFailure keeps machine tokens out of the user-facing reason", () => {
+  it.each([
+    [403, "Forbidden", "not-entitled"],
+    [401, "Unauthorized", "unauthenticated"],
+    [404, "NotFound", "not-found"],
+    [404, "resources_hidden", "not-found"],
+    [400, "invalid_input", "refused"],
+  ] as const)("%s %s never reaches `reason`", async (status, token, kind) => {
+    const failure = await readApiFailure(jsonResponse(status, { error: token }));
+    expect(failure.kind).toBe(kind);
+    expect(failure.reason).not.toBe(token);
+    expect(failure.reason).toMatch(/\s/); // a sentence, not a tag
+    // Not discarded — moved to where a caller may BRANCH on it.
+    expect(failure.code).toBe(token);
+    // ...and it is honestly reported as ours, not the server's words.
+    expect(failure.fromServer).toBe(false);
+  });
+
+  it("an explicit `code` still wins over the token in `error`", async () => {
+    const failure = await readApiFailure(
+      jsonResponse(404, { error: "resources_hidden", code: "nav_hidden" }),
+    );
+    expect(failure.code).toBe("nav_hidden");
+    expect(failure.reason).not.toBe("resources_hidden");
+  });
+
+  it("a REAL sentence is still surfaced verbatim — this must not over-reach", async () => {
+    const failure = await readApiFailure(
+      jsonResponse(403, {
+        error: "Resources are managed by your org. You can view them, not change them.",
+      }),
+    );
+    expect(failure.reason).toMatch(/managed by your org/);
+    expect(failure.fromServer).toBe(true);
+    expect(failure.code).toBeNull();
+  });
+
+  it("looksLikeErrorCode: the two shapes, and what it must NOT flag", () => {
+    for (const token of ["Forbidden", "resources_hidden", "NotFound", ""]) {
+      expect(looksLikeErrorCode(token)).toBe(true);
+    }
+    for (const sentence of [
+      "Folder not found",
+      "This is a Pro feature. Upgrade to access it.",
+    ]) {
+      expect(looksLikeErrorCode(sentence)).toBe(false);
+    }
   });
 });

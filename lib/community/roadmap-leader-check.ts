@@ -54,7 +54,7 @@ export async function handleLeaderToggleRoadmapStep(
   }
 
   if (parsed.data.completed) {
-    await recordRoadmapCompletion(stepId, scope.memberId, undefined, [], {
+    await recordRoadmapCompletion(stepId, scope.memberId, undefined, [], null, {
       skipFieldGate: true,
     });
   } else {

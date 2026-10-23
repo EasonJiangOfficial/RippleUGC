@@ -35,7 +35,13 @@ function post(over: Partial<Parameters<typeof buildReviewLinkSurface>[0]> = {}) 
     autoFeedbackOverride: null,
     ownerLinksDisabled: false,
     creativePhase: "NOT_STARTED",
+    // Required since 2026-10-13: the clocks, not the column, mark a job out.
+    editClaimDueAt: null,
+    editDeliveryDueAt: null,
     editedVideoId: null,
+    // MOVED, 2026-09-05 — see the same note in gate.test.ts. A required gate
+    // input now; empty means "no editing job on this row".
+    plannedEditRequests: [] as ReadonlyArray<{ status?: string | null }>,
     reviewPublicId: TOKEN,
     reviewLinkExpiresAt: new Date("2026-07-30T12:00:00.000Z"),
     reviewLinkRevokedAt: null,

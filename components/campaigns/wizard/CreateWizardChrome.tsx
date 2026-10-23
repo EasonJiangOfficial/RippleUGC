@@ -20,11 +20,19 @@ import { cn } from "@/lib/utils";
 import {
   CREATE_WIZARD_STEPS,
   TOTAL_CREATE_STEPS,
+  createWizardStepLabel,
 } from "@/components/campaigns/wizard/create-wizard-core";
 
 // ─── Progress rail ──────────────────────────────────────────────────────────
 
-function ProgressRail({ current }: { readonly current: number }) {
+interface ProgressRailProps {
+  readonly current: number;
+  /** Jump back to a completed step. Omitted (or a specific step disabled)
+   *  while navigation must be frozen — see onStepClick's doc on CreateWizardShell. */
+  readonly onStepClick?: (step: number) => void;
+}
+
+function ProgressRail({ current, onStepClick }: ProgressRailProps) {
   return (
     // Hidden below `sm`: the rail plus the "N/6 · Label" chip do not both fit
     // in a 390px bar, and the chip was the half that got clipped. The chip
@@ -37,6 +45,18 @@ function ProgressRail({ current }: { readonly current: number }) {
         const stepNo = i + 1;
         const done = stepNo < current;
         const active = stepNo === current;
+        const clickable = done && !!onStepClick;
+        const dot = (
+          <motion.div
+            layout
+            className={cn(
+              "h-2.5 rounded-full transition-colors duration-300",
+              done && "w-2.5 bg-blue-500",
+              active && "w-7 bg-blue-500",
+              !done && !active && "w-2.5 bg-black/15 dark:bg-white/20",
+            )}
+          />
+        );
         return (
           <div key={s.id} className="flex items-center gap-2">
             <motion.div
@@ -70,19 +90,30 @@ export interface CreateWizardShellProps {
   readonly children: React.ReactNode;
   /** "Back to campaigns" exit — abandons the wizard and returns to /campaigns. */
   readonly onExit: () => void;
+  /**
+   * Jump back to a COMPLETED step by clicking its dot — the natural
+   * complement to each step's own Back button. Pass `undefined` (never a
+   * no-op function) while the campaign-created/charge boundary must hold —
+   * e.g. during the finish request — so a dot-click can't race a Finish
+   * click the way a plain disabled prop wouldn't stop. Only dots for steps
+   * BEFORE the current one render as clickable; the active/future dots never
+   * do (this rail never lets you skip AHEAD).
+   */
+  readonly onStepClick?: (step: number) => void;
 }
 
 export function CreateWizardShell({
   step,
   children,
   onExit,
+  onStepClick,
 }: CreateWizardShellProps) {
-  const label = CREATE_WIZARD_STEPS[step - 1]?.label ?? "";
+  const label = createWizardStepLabel(step);
   return (
     <div className="min-h-screen bg-[var(--background)] flex flex-col">
       {/* Top bar */}
       <div className="sticky top-0 z-40 border-b border-themed bg-[var(--background)]">
-        <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
+        <div className="mx-auto max-w-4xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={onExit}
@@ -92,7 +123,7 @@ export function CreateWizardShell({
             <X className="h-4 w-4" />
             <span className="hidden sm:inline">Cancel</span>
           </button>
-          <ProgressRail current={step} />
+          <ProgressRail current={step} onStepClick={onStepClick} />
           <span className="text-xs text-themed-dim whitespace-nowrap">
             {step}/{TOTAL_CREATE_STEPS} · {label}
           </span>
@@ -101,7 +132,15 @@ export function CreateWizardShell({
 
       {/* Step content with slide/fade transitions */}
       <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl px-4 sm:px-6 py-10 pb-24">
+        {/* ⛳ `max-w-4xl`, was `max-w-3xl` (owner, 2026-09-01, on step 1: *"normal
+          looks like the bad option, its just because theres nothing in it, use
+          the space"*). At 768px the step-1 comparison gave each of two cards
+          about 360px, which is what starved the normal option. 896px is the
+          smallest step up that lets two cards be peers, and it is shared by
+          all seven steps deliberately: a wizard whose shell jumps width
+          between steps reads as a broken layout. The text steps are forms and
+          headings, which are unharmed by 128px more room. */}
+      <div className="mx-auto max-w-4xl px-4 sm:px-6 py-10 pb-24">
           <AnimatePresence mode="wait">
             <motion.div
               key={step}

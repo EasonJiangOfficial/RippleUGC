@@ -41,7 +41,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getClientIp, checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { MAX_REJECT_REASON_LENGTH } from "@/lib/messaging/decision";
 import { resolveReviewLink } from "@/lib/review-link/resolve";
 import { applyReviewLinkDecision } from "@/lib/review-link/actions";
@@ -142,7 +142,9 @@ async function denyHandler(
 
   if (!result.ok) {
     return NextResponse.json(
-      { error: result.error },
+      // `code` (B8): a boosted refusal the page can name, e.g.
+      // BOOSTED_APPROVAL_TOO_LATE after the approval deadline.
+      { error: result.error, ...(result.code ? { code: result.code } : {}) },
       { status: result.status, headers: NO_STORE },
     );
   }
@@ -158,7 +160,7 @@ async function denyHandler(
   );
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "public/review/[token]/deny POST",
   denyHandler,
 );

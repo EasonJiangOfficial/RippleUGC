@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * GET /api/editor/jobs — the EDITOR's half of the editing jobs list.
  *
@@ -45,7 +46,7 @@ export async function GET() {
       userId: { in: creatorUserIds },
       OR: [
         // In their queue right now. Exactly `lib/editor/videos.ts`'s filter.
-        { creativePhase: "EDITING" },
+        OUT_AT_EDITOR_WHERE,
         // Rounds THIS editor personally did, so a delivered or approved job
         // stays visible to the person who cut it and to nobody else.
         { editedByUserId: userId },
@@ -97,6 +98,10 @@ export async function GET() {
       // editor's client list renders. It is NOT a storage path, so it must not
       // go through `getPublicUrl`.
       counterpartImage: p.user.image,
+      // The deal (brand) the job is for, as the creator's planner names it.
+      // `campaign` is already selected by VIEWER_POST_SELECT.
+      brandName: p.campaign?.name?.trim() || null,
+      brandColor: p.campaign?.color ?? null,
       headline: !headline
         ? "Untitled post"
         : headline.length > 90
@@ -114,7 +119,10 @@ export async function GET() {
       // job's own detail, which is the thing the board does not show.
       href: `/editor/${p.user.id}`,
       // Editors download the raw file to cut it, so the video URL is theirs.
-      detail: projectViewerPost(p as unknown as ProjectableScheduledPost, true),
+      // The hand-off note only on rows naming THIS (or the previewed) editor.
+      detail: projectViewerPost(p as unknown as ProjectableScheduledPost, true, {
+        editorUserId: userId,
+      }),
     });
   }
 

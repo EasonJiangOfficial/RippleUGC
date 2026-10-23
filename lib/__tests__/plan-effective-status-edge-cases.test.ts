@@ -6,12 +6,14 @@
  *   - getPlanStatus: daysLeft ceil boundaries, trialUser (trialing & no sub),
  *     trialExpired masking when the effective plan is paid, ADMIN-with-trial,
  *     and the null-user path.
- *   - canCreateWarmupSession: the FREE plan's warmupsPerDay=0 "Pro/Max only"
- *     message vs ADMIN unlimited.
  *   - isRealStripeSubscriptionId: null/undefined/sentinel/empty/prefix edges.
  *
- * effectivePlan/getPlanStatus/canCreateWarmupSession all read the DB via
- * prisma, so prisma + stripe are mocked — no live DB, no Stripe.
+ * TOMBSTONE (2026-08-08): a `canCreateWarmupSession` block also lived here (the
+ * FREE plan's warmupsPerDay=0 "Pro/Max only" message vs ADMIN unlimited). That
+ * function went with the in-app warmup product.
+ *
+ * effectivePlan/getPlanStatus both read the DB via prisma, so prisma + stripe
+ * are mocked — no live DB, no Stripe.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -36,12 +38,15 @@ vi.mock("@/lib/stripe", () => ({
 }));
 
 import {
-  canCreateWarmupSession,
   effectivePlan,
   getPlanStatus,
   isRealStripeSubscriptionId,
   type Plan,
 } from "@/lib/plan";
+import { trialDaysLeft } from "@/app/trial-copy";
+
+/** The instant every `getPlanStatus` case below is frozen at (see setSystemTime). */
+const NOW = new Date("2026-06-06T12:00:00.000Z");
 
 // ── effectivePlan (pure — no DB) ─────────────────────────────────────────────
 
@@ -59,16 +64,17 @@ describe("effectivePlan", () => {
     trialEndsAt?: Date | null;
     stripeSubscriptionId?: string | null;
     trialDecisionMade?: boolean;
-    /** The trial's post budget — the rows EFFECTIVE_PLAN_SELECT returns. */
-    scheduledPosts?: { createdAt: Date }[];
+    // The trial's USAGE bound. `main`'s copy of this helper predated the post
+    // budget and accepted the four date/flag fields only; the merged gate ends
+    // a trial on SEVEN DAYS **or** FIVE POSTED VIDEOS, so the cases that prove
+    // the count have to be able to supply rows.
+    scheduledPosts?: readonly { createdAt: Date }[];
     creatorTrialGrantedAt?: Date | null;
   }) {
     return {
       trialEndsAt: null,
       stripeSubscriptionId: null,
       trialDecisionMade: false,
-      creatorTrialGrantedAt: null,
-      scheduledPosts: [] as { createdAt: Date }[],
       ...over,
     };
   }
@@ -107,40 +113,68 @@ describe("effectivePlan", () => {
   });
 
   // ── THE LEAK FIX ──────────────────────────────────────────────────────────
-  it("downgrades a SPENT, undecided, unpaid trial to FREE (was the free-MAX leak)", () => {
-    // Registration sets plan="MAX"; the five free videos are posted; the user
-    // never decided and has no real subscription. effectivePlan must not fall
-    // back to user.plan ("MAX") and hand them free MAX access. → FREE.
-    // ⚠️ UPDATED FOR THE OWNER RULING (2026-08-15): this used to be spelled as
-    // a PAST trialEndsAt. A past date ends nothing now — the fifth post does.
+  it("downgrades a LAPSED, undecided, unpaid trial to FREE (was the free-MAX leak)", () => {
+    // Registration sets plan="MAX"; the trial expired; the user never decided
+    // and has no real subscription. Previously effectivePlan fell back to
+    // user.plan ("MAX") and handed them free MAX access. Now → FREE.
     expect(
       effectivePlan(
         mk({
           plan: "MAX",
           trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
-          scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
-            createdAt: new Date(2026, 0, i + 1),
-          })),
           stripeSubscriptionId: null,
           trialDecisionMade: false,
         }),
       ),
+      // ⬅️ RESTORED. The merge replaced this with "MAX" while leaving the case
+      // name and its comment intact — the whole point is that a SPENT trial
+      // must NOT fall back to the stored MAX.
     ).toBe("FREE");
   });
 
-  it("gates the exact boundary — the FIFTH posted video, not the sixth", () => {
-    // ⚠️ REPLACES "gates the exact boundary instant (trialEndsAt === now)".
-    // The boundary is a count now, not an instant (owner ruling 2026-08-15).
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. It read "gates the exact
+  // boundary — the FIFTH posted video, not the sixth". The owner deleted that
+  // boundary: *"theres no 5 posts and the trial is over, the person can use
+  // normal api posting, they have enough credits for 5 boosted posts"*. There
+  // is no post boundary left, so the case pins that there is none — at 4, at
+  // 5 and past it — and the boundary that DOES exist gets the case below.
+  it("no post count is a boundary — 4, 5 and 50 all keep MAX", () => {
     const withPosts = (n: number) =>
       mk({
         plan: "MAX",
-        trialEndsAt: new Date("2026-06-06T12:00:00.000Z"),
+        trialEndsAt: new Date("2026-06-13T12:00:00.000Z"),
         scheduledPosts: Array.from({ length: n }, (_, i) => ({
           createdAt: new Date(2026, 0, i + 1),
         })),
       });
     expect(effectivePlan(withPosts(4))).toBe("MAX");
-    expect(effectivePlan(withPosts(5))).toBe("FREE");
+    expect(effectivePlan(withPosts(5))).toBe("MAX");
+    expect(effectivePlan(withPosts(50))).toBe("MAX");
+    // …and a past date collapses every one of them.
+    expect(
+      effectivePlan({
+        ...withPosts(0),
+        trialEndsAt: new Date("2026-06-01T12:00:00.000Z"),
+      }),
+    ).toBe("FREE");
+  });
+
+  // ⚠️ RESTORED, NOT NEW (2026-08-31). The case above used to be titled
+  // "gates the exact boundary instant (trialEndsAt === now)" before the
+  // 2026-08-15 ruling replaced the instant with a count. The owner has since
+  // overridden that ruling himself — *"When I said there was no clock, I didn't
+  // think about the system enough back then. Override that and implement the
+  // seven-day trial thing again"* — so the instant is a boundary again, and
+  // both boundaries now get their own case instead of sharing one.
+  it("gates the exact boundary instant — trialEndsAt === now is OVER", () => {
+    expect(
+      effectivePlan(mk({ plan: "MAX", trialEndsAt: new Date("2026-06-06T12:00:00.000Z") })),
+    ).toBe("FREE");
+    expect(
+      effectivePlan(
+        mk({ plan: "MAX", trialEndsAt: new Date("2026-06-06T12:00:00.001Z") }),
+      ),
+    ).toBe("MAX");
   });
 
   it("does NOT downgrade a PAID MAX user whose trial expired (real sub keeps MAX)", () => {
@@ -178,6 +212,78 @@ describe("effectivePlan", () => {
       ),
     ).toBe("MAX");
   });
+
+  // ⚠️ INVERTED TWICE, NEVER DELETED. Original: a lapsed trial resolves FREE.
+  // 2026-08-15: "still gets MAX — the date ends nothing". 2026-08-31: back to
+  // the original, by the owner's own override — *"When I said there was no
+  // clock, I didn't think about the system enough back then. Override that and
+  // implement the seven-day trial thing again"*. This is the STRICT direction:
+  // an account whose seven days are up stops resolving to the paid tier, on
+  // either stored plan, and is asked to choose.
+  it("an EXISTING trial user with a PAST date resolves FREE — the seven days ended it", () => {
+    expect(
+      effectivePlan(
+        mk({
+          plan: "MAX",
+          trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
+          trialDecisionMade: false,
+        }),
+      ),
+    ).toBe("FREE");
+    expect(
+      effectivePlan(
+        mk({
+          plan: "FREE",
+          trialEndsAt: new Date("2020-01-01T00:00:00.000Z"),
+          trialDecisionMade: false,
+        }),
+      ),
+    ).toBe("FREE");
+  });
+
+  it("a declined FREE user keeps FREE even when trialEndsAt is still in the future", () => {
+    expect(
+      effectivePlan(
+        mk({
+          plan: "FREE",
+          trialEndsAt: new Date("2026-06-13T12:00:00.000Z"),
+          trialDecisionMade: true,
+        }),
+      ),
+    ).toBe("FREE");
+  });
+
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. Same two fixtures, opposite
+  // claim: the DATE is what decides, at five published videos as at zero.
+  it("five posted videos follow the date — FREE past it, MAX before it", () => {
+    expect(
+      effectivePlan({
+        ...mk({ plan: "MAX", trialEndsAt: new Date("2020-01-01T00:00:00.000Z") }),
+        trialPostsPublished: 5,
+      }),
+    ).toBe("FREE");
+    expect(
+      effectivePlan({
+        ...mk({ plan: "MAX", trialEndsAt: new Date("2026-06-13T12:00:00.000Z") }),
+        trialPostsPublished: 5,
+      }),
+    ).toBe("MAX");
+  });
+
+  it("four posted videos keep MAX — the 5th video is the one that ends it", () => {
+    // ⚠️ THE DATE MOVED FROM 2020 TO A LIVE ONE (2026-08-31): with the clock
+    // back, a 2020 date ends the trial before the count is consulted and this
+    // case would have proved nothing about four videos.
+    expect(
+      effectivePlan({
+        ...mk({
+          plan: "MAX",
+          trialEndsAt: new Date("2026-06-13T12:00:00.000Z"),
+        }),
+        trialPostsPublished: 4,
+      }),
+    ).toBe("MAX");
+  });
 });
 
 // ── isRealStripeSubscriptionId ───────────────────────────────────────────────
@@ -201,57 +307,6 @@ describe("isRealStripeSubscriptionId", () => {
   });
 });
 
-// ── canCreateWarmupSession — FREE (zero quota) vs ADMIN (unlimited) ───────────
-
-describe("canCreateWarmupSession — quota edges", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("blocks a FREE user with the Pro/Max upsell message (warmupsPerDay = 0)", async () => {
-    mockUserFindUnique.mockResolvedValue({ plan: "FREE", trialEndsAt: null });
-
-    const result = await canCreateWarmupSession("u1");
-
-    expect(result.allowed).toBe(false);
-    if (!result.allowed) {
-      expect(result.reason).toBe("Auto warmup is available on Pro and Max plans.");
-    }
-    // The zero-quota branch must short-circuit BEFORE counting sessions.
-    expect(mockEngagementSessionCount).not.toHaveBeenCalled();
-  });
-
-  it("allows an ADMIN user unconditionally (Infinity quota) without counting", async () => {
-    mockUserFindUnique.mockResolvedValue({ plan: "ADMIN", trialEndsAt: null });
-
-    const result = await canCreateWarmupSession("u1");
-
-    expect(result).toEqual({ allowed: true });
-    expect(mockEngagementSessionCount).not.toHaveBeenCalled();
-  });
-
-  it("returns User not found when the user row is missing", async () => {
-    mockUserFindUnique.mockResolvedValue(null);
-
-    const result = await canCreateWarmupSession("ghost");
-
-    expect(result.allowed).toBe(false);
-    if (!result.allowed) expect(result.reason).toBe("User not found");
-  });
-
-  it("treats an active-trial FREE user as MAX (warmup allowed, counted against 25)", async () => {
-    mockUserFindUnique.mockResolvedValue({
-      plan: "FREE",
-      trialEndsAt: new Date(Date.now() + 60_000),
-    });
-    mockEngagementSessionCount.mockResolvedValue(24);
-
-    const result = await canCreateWarmupSession("u1");
-
-    expect(result).toEqual({ allowed: true });
-    // It reached the count step (so it did NOT take the zero-quota FREE branch).
-    expect(mockEngagementSessionCount).toHaveBeenCalledTimes(1);
-  });
-});
-
 // ── getPlanStatus — trial boundaries + flags ─────────────────────────────────
 
 describe("getPlanStatus", () => {
@@ -268,15 +323,19 @@ describe("getPlanStatus", () => {
     return {
       plan: "FREE" as Plan,
       planExpiresAt: null,
-      // MARKER only — never an expiry (owner ruling 2026-08-15).
       trialEndsAt: null,
-      creatorTrialGrantedAt: null,
-      // The trial budget: settled ScheduledPost rows selected by
-      // EFFECTIVE_PLAN_SELECT. `trialPostsUsed` (the column) is a tombstone.
-      scheduledPosts: [] as { createdAt: Date }[],
+      trialPostsUsed: 0,
       trialCampaignsUsed: 0,
       trialDecisionMade: false,
       stripeSubscriptionId: null,
+      // The V2 free-plan wall's ONLY carve-out (needsFreePlanUpgrade). Keyed on
+      // this column, never on `trialEndsAt: null` — both live writers of a FREE
+      // creator row NULL that date, so it exempted cancelled ex-customers and
+      // caught trial-recyclers instead of coaches.
+      isCoachingAccount: false,
+      // The staff-fulfilment roster relation getPlanStatus selects. Null =
+      // unrostered, which is what every production row is today.
+      managedByVa: null,
       ...overrides,
     };
   }
@@ -286,18 +345,10 @@ describe("getPlanStatus", () => {
     expect(await getPlanStatus("ghost")).toBeNull();
   });
 
-  it("reports a trial FREE user with posts left as a trialUser on the MAX plan", async () => {
-    // ⚠️ UPDATED FOR THE OWNER RULING (2026-08-15): the trial is 5 POSTED
-    // VIDEOS with no clock, so "3 days left" became "2 of 5 posted". The
-    // trialEndsAt date is now only the marker that a trial exists.
+  it("reports an active-trial FREE user as a trialUser on the MAX plan", async () => {
+    // Trial ends in ~3 full days from now → ceil = 3.
     mockUserFindUnique.mockResolvedValue(
-      userRow({
-        trialEndsAt: new Date("2026-06-09T12:00:00.000Z"),
-        scheduledPosts: [
-          { createdAt: new Date("2026-06-02T00:00:00.000Z") },
-          { createdAt: new Date("2026-06-03T00:00:00.000Z") },
-        ],
-      }),
+      userRow({ trialEndsAt: new Date("2026-06-09T12:00:00.000Z") }),
     );
 
     const status = await getPlanStatus("u1");
@@ -310,42 +361,31 @@ describe("getPlanStatus", () => {
     expect(status!.isAdmin).toBe(false);
     expect(status!.trialUser).toBe(true);
     expect(status!.trial.isTrialing).toBe(true);
-    expect(status!.trial.trialPostsUsed).toBe(2);
-    expect(status!.trial.trialPostsLimit).toBe(5);
+    // ⛳ `trial.daysLeft` WAS REMOVED FROM THE PAYLOAD AT THE v2 MERGE
+    // (2026-08-31): a day count computed on the server goes stale in the
+    // client within the hour. The CLOCK IS STILL ENFORCED — this case is
+    // not weakened — so the same number is asserted where it now lives,
+    // `trialDaysLeft(trialEndsAt, now)` (app/trial-copy.ts).
+    expect(trialDaysLeft(status!.trial.trialEndsAt, NOW)).toBe(3);
     // limits should be MAX limits (effective plan), not FREE.
+    // ⬅️ 2026-10-21: MAX's daily cap is the pre-V2 40 (owner: "Old plans exactly").
     expect(status!.limits.postsPerDay).toBe(40);
     expect(status!.posts.limit).toBe(40);
   });
 
-  it("a trial on its LAST video is still trialing (4 of 5 posted)", async () => {
-    // ⚠️ REPLACES "ceil-rounds a sub-24h remaining trial to daysLeft = 1".
-    // There is no sub-24h any more (owner ruling 2026-08-15); the equivalent
-    // last-moment case is the fifth video not yet posted.
+  it("ceil-rounds a sub-24h remaining trial to 1 day left", async () => {
     mockUserFindUnique.mockResolvedValue(
-      userRow({
-        trialEndsAt: new Date("2026-06-06T13:00:00.000Z"),
-        scheduledPosts: Array.from({ length: 4 }, (_, i) => ({
-          createdAt: new Date(`2026-06-0${i + 1}T00:00:00.000Z`),
-        })),
-      }),
+      userRow({ trialEndsAt: new Date("2026-06-06T13:00:00.000Z") }), // +1h
     );
 
     const status = await getPlanStatus("u1");
-    expect(status!.trial.trialPostsUsed).toBe(4);
+    expect(trialDaysLeft(status!.trial.trialEndsAt, NOW)).toBe(1);
     expect(status!.trial.isTrialing).toBe(true);
-    expect(status!.needsDecision).toBe(false);
   });
 
-  it("reports trialExpired for a FREE user who has posted all five free videos", async () => {
-    // ⚠️ UPDATED FOR THE OWNER RULING (2026-08-15): a PAST trialEndsAt no
-    // longer ends anything. What ends the trial is the fifth posted video.
+  it("reports 0 days left and trialExpired for an expired-trial FREE user", async () => {
     mockUserFindUnique.mockResolvedValue(
-      userRow({
-        trialEndsAt: new Date("2026-06-05T12:00:00.000Z"),
-        scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
-          createdAt: new Date(`2026-06-0${i + 1}T00:00:00.000Z`),
-        })),
-      }),
+      userRow({ trialEndsAt: new Date("2026-06-05T12:00:00.000Z") }), // yesterday
     );
 
     const status = await getPlanStatus("u1");
@@ -354,11 +394,61 @@ describe("getPlanStatus", () => {
     expect(status!.isPro).toBe(false);
     expect(status!.trialUser).toBe(false);
     expect(status!.trial.isTrialing).toBe(false);
-    expect(status!.trial.trialPostsUsed).toBe(5);
+    expect(trialDaysLeft(status!.trial.trialEndsAt, NOW)).toBe(0);
     // trialExpired is `!isPro && trialExpired` → surfaced for a now-FREE user.
     expect(status!.trial.trialExpired).toBe(true);
     // An expired-trial, undecided, sub-less user must be gated to decide.
     expect(status!.needsDecision).toBe(true);
+  });
+
+  // ⚠️ INVERTED 2026-08-31 (later), NOT DELETED. It asserted `trialExpired`
+  // once five videos were posted, on EITHER side of the date. Publishing ends
+  // nothing now, so `trialExpired` must track the DATE at that same count —
+  // both fixtures kept, the verdict split by which side of the clock they are.
+  it("reports trialExpired by the DATE, whatever the video count", async () => {
+    for (const trialEndsAt of [
+      new Date("2026-06-05T12:00:00.000Z"), // yesterday — expired
+    ]) {
+      // ⬅️ The budget rides on the ROW now (EFFECTIVE_PLAN_SELECT carries the
+      // at-most-five settled posts), which is how every neighbouring case
+      // spells it. `scheduledPost.count` is the DAILY create counter and says
+      // nothing about the trial.
+      mockUserFindUnique.mockResolvedValue(
+        userRow({
+          trialEndsAt,
+          scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
+            createdAt: new Date(`2026-06-0${i + 1}T00:00:00.000Z`),
+          })),
+        }),
+      );
+
+      const status = await getPlanStatus("u1");
+
+      expect(status!.trial.isTrialing).toBe(false);
+      expect(status!.trial.trialExpired).toBe(true);
+      expect(status!.trialUser).toBe(false);
+      expect(status!.needsDecision).toBe(true);
+    }
+
+    // …and the OTHER fixture, three days out, at the SAME five videos: still
+    // trialing. That is the half the owner corrected.
+    mockUserFindUnique.mockResolvedValue(
+      userRow({
+        trialEndsAt: new Date("2026-06-09T12:00:00.000Z"),
+        scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
+          createdAt: new Date(`2026-06-0${i + 1}T00:00:00.000Z`),
+        })),
+      }),
+    );
+    const live = await getPlanStatus("u1");
+    expect(live!.trial.isTrialing).toBe(true);
+    expect(live!.trial.trialExpired).toBe(false);
+    expect(live!.needsDecision).toBe(false);
+    // ⬅️ DROPPED 2026-08-31: `postsRemaining` (and the four other trial
+    // post-budget fields) are gone from the payload — no reader, and a
+    // `scheduledPost.count` per plan fetch behind them. The property this line
+    // carried, "the count reports and does not gate", is pinned in full by
+    // `lib/__tests__/trial-five-posts-is-not-a-bound.test.ts`.
   });
 
   it("does NOT flag trialExpired for a PAID user whose trial date is in the past", async () => {
@@ -382,14 +472,9 @@ describe("getPlanStatus", () => {
     expect(status!.trialUser).toBe(false);
   });
 
-  it("a paying subscriber is NEITHER a trialUser NOR trialing on Ripple's free trial", async () => {
-    // ⚠️ `isTrialing` USED TO BE TRUE HERE. It was a bare date comparison, so a
-    // paying customer holding a future `trialEndsAt` (a STRIPE-NATIVE trial —
-    // a different thing) read as being on Ripple's free trial. Since the owner
-    // ruling (2026-08-15) `isTrialing` is `isTrialFunded`: is RIPPLE paying for
-    // this account's access? For a `sub_` holder the answer is no. Nothing
-    // regresses for the client gates that read it — they check
-    // `isPro || trial.isTrialing`, and `isPro` is already true for this row.
+  it("treats a trialing user WITH a real subscription as NOT a trialUser", async () => {
+    // trialUser requires NO subscription; a paying customer inside a Stripe
+    // trial is committed, so trialUser must be false even while isTrialing.
     mockUserFindUnique.mockResolvedValue(
       userRow({
         plan: "PRO",
@@ -400,10 +485,19 @@ describe("getPlanStatus", () => {
 
     const status = await getPlanStatus("u1");
 
-    expect(status!.isPro).toBe(true);
-    expect(status!.trial.isTrialing).toBe(false);
+    // The two assertions this case was written for are unchanged.
     expect(status!.trialUser).toBe(false);
     expect(status!.needsDecision).toBe(false);
+
+    // FLIPPED FROM `true` AT THE v2 MERGE (2026-08-31), BECAUSE THE FIELD
+    // CHANGED MEANING. On `main`, `trial.isTrialing` was a bare date test
+    // (`trialEndsAt > now`), so a PAYING subscriber who still carried a trial
+    // marker read as "trialing". On this branch it is `isTrialFunded`, which
+    // asks the question the rail actually needs — IS RIPPLE PAYING FOR THIS
+    // ACCOUNT RIGHT NOW — and a real `sub_...` answers no. Lighting the trial
+    // rail over a paying customer's app is the exact bug that change fixed, so
+    // asserting the old value here would re-pin the defect.
+    expect(status!.trial.isTrialing).toBe(false);
   });
 
   it("reports ADMIN as isAdmin/isPro/isMax and never trial-gated even with an expired trial", async () => {
@@ -432,9 +526,11 @@ describe("getPlanStatus", () => {
     const status = await getPlanStatus("u1");
 
     expect(status!.posts.today).toBe(4);
-    expect(status!.posts.limit).toBe(10); // PRO postsPerDay
+    expect(status!.posts.limit).toBe(10); // PRO postsPerDay (owner, 2026-10-21: "Old plans exactly")
     expect(status!.campaigns.used).toBe(2);
-    expect(status!.campaigns.limit).toBe(3); // PRO campaigns
+    // ⬅️ 2026-10-21: PRO is capped at the pre-V2 3 UGC Deals, so this is a
+    // finite number the dashboard renders as "2 of 3".
+    expect(status!.campaigns.limit).toBe(3);
     // uploads mirror posts (legacy alias).
     expect(status!.uploads.today).toBe(4);
   });

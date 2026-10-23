@@ -31,6 +31,7 @@ const SETTINGS = { attributionWindowDays: 30 };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockPrisma.referralAttribution.findFirst.mockReset();
   settingsMock.getReferralProgramSettings.mockResolvedValue(SETTINGS);
 });
 
@@ -54,7 +55,7 @@ describe("findLinkedClickForCode", () => {
 });
 
 describe("evaluateSignupFraud", () => {
-  it("blocks same IP as linked click", async () => {
+  it("allows the referred visitor to sign up from the IP used to click", async () => {
     mockPrisma.referralAttribution.findFirst
       .mockResolvedValueOnce({ id: "click-1", ipHash: "hash-a" })
       .mockResolvedValueOnce(null);
@@ -65,9 +66,19 @@ describe("evaluateSignupFraud", () => {
       signupIpHash: "hash-a",
     });
 
-    expect(result.blocked).toBe(true);
-    expect(result.reason).toBe("same_ip");
-    expect(result.flags).toContain("same_ip");
+    expect(result.blocked).toBe(false);
+    expect(result.flags).not.toContain("same_ip");
+  });
+
+  it("does not mistake another click on the referral link for the referrer's IP", async () => {
+    mockPrisma.referralAttribution.findFirst
+      .mockResolvedValueOnce({ id: "newer-click", ipHash: "other-visitor" })
+      .mockResolvedValueOnce({ id: "own-click", ipHash: "signup-visitor" });
+    const result = await evaluateSignupFraud({
+      referrerId: "ref-1", referralCodeId: "code-1", signupIpHash: "signup-visitor",
+    });
+    expect(result.blocked).toBe(false);
+    expect(result.flags).not.toContain("same_ip");
   });
 
   it("flags missing signup IP as suspicious", async () => {

@@ -11,6 +11,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { lessonUploadKey } from "@/lib/community/lesson-upload-limits";
 
 const mocks = vi.hoisted(() => ({
   requireOrgLeader: vi.fn(),
@@ -56,6 +57,33 @@ vi.mock("@/lib/community/courses", async (importOriginal) => {
 import { PATCH, DELETE } from "@/app/api/community/courses/lessons/[id]/route";
 
 const LESSON_ID = "lesson-1";
+/** The acting leader's org — the only prefix this lesson's keys may occupy. */
+const ORG_ID = "org-1";
+/**
+ * FIXTURE KEYS ARE REAL KEYS NOW.
+ *
+ * PATCH validates every `videoPath` / `pdfPath` it is handed against
+ * `community-courses/<org>/<lesson>/<uuid>.<ext>` (`isLessonUploadPath`), and
+ * both delete sweeps refuse any stored key outside that same prefix. Every org
+ * shares one S3 bucket, so an unvalidated key here was a cross-tenant read and
+ * an unrecoverable cross-tenant delete — see
+ * app/api/community/courses/lessons/[id]/__tests__/patch-storage-key-tenancy.test.ts.
+ *
+ * These fixtures used bare names like "old.mp4", which no upload route could
+ * ever have minted. They are now built with the real key builder so this suite
+ * exercises the route as production reaches it. Nothing else about it changed.
+ */
+const KEY = (n: number, ext: string) =>
+  lessonUploadKey(ORG_ID, LESSON_ID, `0000000${n}-0000-4000-8000-00000000000${n}`, ext);
+const CUR_VIDEO = KEY(1, "mp4");
+const NEW_VIDEO = KEY(2, "mp4");
+const NEW_PDF = KEY(3, "pdf");
+const OLD_VIDEO = KEY(4, "mp4");
+const REPL_VIDEO = KEY(5, "mp4");
+const OLD_PDF = KEY(6, "pdf");
+const REPL_PDF = KEY(7, "pdf");
+const OTHER_VIDEO = KEY(8, "mp4");
+
 
 function patchReq(body: unknown) {
   return new NextRequest(`http://localhost/api/community/courses/lessons/${LESSON_ID}`, {
@@ -88,7 +116,7 @@ function stored(over: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.requireOrgLeader.mockResolvedValue({ orgId: "org-1", error: null });
+  mocks.requireOrgLeader.mockResolvedValue({ orgId: ORG_ID, error: null });
   // Tagged so tests can prove the lesson update and the org-resource join
   // reconcile land inside the SAME `$transaction` array (defect 2) rather than
   // as two separately-awaited writes.
@@ -114,36 +142,36 @@ beforeEach(() => {
 
 describe("PATCH lesson — multi-format writes (formats are independent, not a switch)", () => {
   it("adds a PDF to a lesson that already has a video WITHOUT clearing the video", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
 
-    const res = await PATCH(patchReq({ pdfPath: "n.pdf" }), ctx());
+    const res = await PATCH(patchReq({ pdfPath: NEW_PDF }), ctx());
 
     expect(res.status).toBe(200);
     const data = mocks.prisma.lesson.update.mock.calls[0][0].data;
-    expect(data.pdfPath).toBe("n.pdf");
+    expect(data.pdfPath).toBe(NEW_PDF);
     // The other formats are simply untouched — no implicit exclusivity.
     expect(data.videoPath).toBeUndefined();
     expect(data).not.toHaveProperty("contentType");
   });
 
   it("sets all three formats in one PATCH", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
 
     await PATCH(
-      patchReq({ videoPath: "v2.mp4", pdfPath: "n.pdf", textContent: "words" }),
+      patchReq({ videoPath: NEW_VIDEO, pdfPath: NEW_PDF, textContent: "words" }),
       ctx(),
     );
 
     const data = mocks.prisma.lesson.update.mock.calls[0][0].data;
     expect(data).toMatchObject({
-      videoPath: "v2.mp4",
-      pdfPath: "n.pdf",
+      videoPath: NEW_VIDEO,
+      pdfPath: NEW_PDF,
       textContent: "words",
     });
   });
 
   it("normalises whitespace-only text to null so `hasText` can't be faked", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
 
     await PATCH(patchReq({ textContent: "   \n " }), ctx());
 
@@ -151,7 +179,7 @@ describe("PATCH lesson — multi-format writes (formats are independent, not a s
   });
 
   it("ignores a deprecated `contentType` from a stale client instead of 400ing on it", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
 
     const res = await PATCH(patchReq({ contentType: "PDF", title: "New title" }), ctx());
 
@@ -162,7 +190,7 @@ describe("PATCH lesson — multi-format writes (formats are independent, not a s
   });
 
   it("400s a PATCH carrying ONLY the deprecated contentType (nothing left to update)", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
 
     const res = await PATCH(patchReq({ contentType: "PDF" }), ctx());
 
@@ -173,7 +201,7 @@ describe("PATCH lesson — multi-format writes (formats are independent, not a s
 
 describe("PATCH lesson — D8 no-regression: content may never be reduced to nothing", () => {
   it("400s clearing the ONLY format a lesson has, and neither writes nor deletes the stored file", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
 
     const res = await PATCH(patchReq({ videoPath: null }), ctx());
 
@@ -195,7 +223,7 @@ describe("PATCH lesson — D8 no-regression: content may never be reduced to not
   });
 
   it("ALLOWS clearing one format while another remains", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4", pdfPath: "n.pdf" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO, pdfPath: NEW_PDF }));
 
     const res = await PATCH(patchReq({ videoPath: null }), ctx());
 
@@ -235,7 +263,7 @@ describe("PATCH lesson — D8 no-regression: content may never be reduced to not
 
   it("ALLOWS clearing the attached resource when a video remains", async () => {
     mocks.findOwnedLesson.mockResolvedValue(
-      stored({ videoPath: "v.mp4", _count: { orgResources: 1 } }),
+      stored({ videoPath: CUR_VIDEO, _count: { orgResources: 1 } }),
     );
 
     const res = await PATCH(patchReq({ orgResourceIds: [] }), ctx());
@@ -255,11 +283,11 @@ describe("PATCH lesson — D8 no-regression: content may never be reduced to not
 
 describe("PATCH lesson — orgResourceIds ownership guard runs BEFORE any destructive side effect (defect 1)", () => {
   it("404s a cross-tenant/stale orgResourceIds id and deletes NOTHING, updates NOTHING — replacing a video", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "lessons/lesson-1/old-video.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: OLD_VIDEO }));
     mocks.findOwnedOrgResourceIds.mockResolvedValue([]); // "resB" belongs to another org
 
     const res = await PATCH(
-      patchReq({ videoPath: "lessons/lesson-1/new-video.mp4", orgResourceIds: ["resB"] }),
+      patchReq({ videoPath: REPL_VIDEO, orgResourceIds: ["resB"] }),
       ctx(),
     );
 
@@ -274,11 +302,11 @@ describe("PATCH lesson — orgResourceIds ownership guard runs BEFORE any destru
   });
 
   it("same guard, same result when the replaced asset is a PDF instead of a video", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ pdfPath: "lessons/lesson-1/old.pdf" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ pdfPath: OLD_PDF }));
     mocks.findOwnedOrgResourceIds.mockResolvedValue([]);
 
     const res = await PATCH(
-      patchReq({ pdfPath: "lessons/lesson-1/new.pdf", orgResourceIds: ["resB"] }),
+      patchReq({ pdfPath: REPL_PDF, orgResourceIds: ["resB"] }),
       ctx(),
     );
 
@@ -290,16 +318,16 @@ describe("PATCH lesson — orgResourceIds ownership guard runs BEFORE any destru
   it("404s and destroys NOTHING even when BOTH video and pdf would have been replaced in one request", async () => {
     mocks.findOwnedLesson.mockResolvedValue(
       stored({
-        videoPath: "lessons/lesson-1/old-video.mp4",
-        pdfPath: "lessons/lesson-1/old.pdf",
+        videoPath: OLD_VIDEO,
+        pdfPath: OLD_PDF,
       }),
     );
     mocks.findOwnedOrgResourceIds.mockResolvedValue([]);
 
     const res = await PATCH(
       patchReq({
-        videoPath: "lessons/lesson-1/new-video.mp4",
-        pdfPath: "lessons/lesson-1/new.pdf",
+        videoPath: REPL_VIDEO,
+        pdfPath: REPL_PDF,
         orgResourceIds: ["resB"],
       }),
       ctx(),
@@ -311,13 +339,13 @@ describe("PATCH lesson — orgResourceIds ownership guard runs BEFORE any destru
   });
 
   it("a STALE resource id (deleted from the library between picker load and save) is rejected identically", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "lessons/lesson-1/old-video.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: OLD_VIDEO }));
     // Only "res-still-here" comes back owned — "res-deleted" is gone.
     mocks.findOwnedOrgResourceIds.mockResolvedValue(["res-still-here"]);
 
     const res = await PATCH(
       patchReq({
-        videoPath: "new.mp4",
+        videoPath: OTHER_VIDEO,
         orgResourceIds: ["res-still-here", "res-deleted"],
       }),
       ctx(),
@@ -328,23 +356,23 @@ describe("PATCH lesson — orgResourceIds ownership guard runs BEFORE any destru
   });
 
   it("ALLOWS the replace when every orgResourceIds entry IS owned, and deletes the old asset", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "lessons/lesson-1/old-video.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: OLD_VIDEO }));
     mocks.findOwnedOrgResourceIds.mockResolvedValue(["resA"]);
 
     const res = await PATCH(
-      patchReq({ videoPath: "lessons/lesson-1/new-video.mp4", orgResourceIds: ["resA"] }),
+      patchReq({ videoPath: REPL_VIDEO, orgResourceIds: ["resA"] }),
       ctx(),
     );
 
     expect(res.status).toBe(200);
-    expect(mocks.deleteStorageObject).toHaveBeenCalledWith("lessons/lesson-1/old-video.mp4");
+    expect(mocks.deleteStorageObject).toHaveBeenCalledWith(OLD_VIDEO);
     expect(mocks.prisma.lesson.update).toHaveBeenCalled();
   });
 });
 
 describe("PATCH lesson — the scalar update and the org-resource reconcile are ONE atomic transaction (defect 2)", () => {
   it("folds the scalar update and the join reconcile into a SINGLE $transaction call", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
     mocks.findOwnedOrgResourceIds.mockResolvedValue(["resA", "resB"]);
     // There is now exactly ONE read of this table: the POST-commit fresh read
     // that builds the response body. The route no longer pre-reads the join
@@ -379,7 +407,7 @@ describe("PATCH lesson — the scalar update and the org-resource reconcile are 
   });
 
   it("does not touch the join tables at all when this PATCH never sent orgResourceIds", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
 
     const res = await PATCH(patchReq({ title: "Just a rename" }), ctx());
 
@@ -391,7 +419,7 @@ describe("PATCH lesson — the scalar update and the org-resource reconcile are 
   });
 
   it("the scalar update is NEVER awaited standalone — a rejected transaction leaves nothing separately committed", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
     mocks.findOwnedOrgResourceIds.mockResolvedValue(["resA"]);
     mocks.prisma.$transaction.mockRejectedValueOnce(
       new Error("db connection lost mid-transaction"),
@@ -418,7 +446,7 @@ describe("PATCH lesson — the scalar update and the org-resource reconcile are 
 
 describe("DELETE lesson — the step survives and its members are recomputed (D5/D6)", () => {
   it("captures the steps AND recomputes them BEFORE deleting, excluding the doomed lesson", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
     mocks.prisma.roadmapStepLesson.findMany.mockResolvedValue([
       { stepId: "s1" },
       { stepId: "s2" },
@@ -449,7 +477,7 @@ describe("DELETE lesson — the step survives and its members are recomputed (D5
   });
 
   it("destroys NOTHING when the pre-delete recompute fails, leaving the DELETE fully retryable", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
     mocks.prisma.roadmapStepLesson.findMany.mockResolvedValue([{ stepId: "s1" }]);
     mocks.recomputeStepsForAllMembers.mockRejectedValue(new Error("db connection lost"));
 
@@ -467,7 +495,7 @@ describe("DELETE lesson — the step survives and its members are recomputed (D5
   });
 
   it("never deletes a roadmap step itself — only the lesson row", async () => {
-    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: "v.mp4" }));
+    mocks.findOwnedLesson.mockResolvedValue(stored({ videoPath: CUR_VIDEO }));
     mocks.prisma.roadmapStepLesson.findMany.mockResolvedValue([{ stepId: "s1" }]);
 
     await DELETE(deleteReq(), ctx());

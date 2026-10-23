@@ -71,3 +71,29 @@ export const AGGREGATOR_TIKTOK_PRIVACY_OPTIONS: Readonly<
   POST_FOR_ME: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"],
   OUTSTAND: ["PUBLIC_TO_EVERYONE"],
 };
+
+/**
+ * ⛳ THE THIRD CASE: A PARTNER HANDLE HAS NO TOKEN AT ALL, AND A HUMAN POSTS IT.
+ *
+ * `provider: "PARTNER"` (lib/connected-account/rails.ts#PARTNER_PROVIDER) is an
+ * admin-set BOOSTED handle. It is deliberately absent from `ProviderName` and
+ * absent from {@link PLACEHOLDER_TOKEN_PROVIDERS}, because it is not an API
+ * provider and its `accessToken` is `""` — not a marker, nothing at all. So it
+ * fell past the aggregator branch of
+ * `app/api/accounts/[id]/tiktok-creator-info/route.ts` into the `!accessToken`
+ * branch and every creator with a boosted TikTok handle saw
+ * "Account is not authenticated, please reconnect" — advice that is impossible
+ * to follow, since the creator does not own that account and can never OAuth it.
+ *
+ * Why the FULL set, where an aggregator gets a restricted one: a partner opens
+ * the TikTok app and posts by hand, so every level TikTok itself offers can be
+ * honoured. {@link AGGREGATOR_TIKTOK_PRIVACY_OPTIONS} is short because an
+ * aggregator's API silently DROPS levels it cannot map; nothing is mapped
+ * through an API here, so nothing can be silently dropped.
+ */
+export const PARTNER_TIKTOK_PRIVACY_OPTIONS: readonly string[] = [
+  "PUBLIC_TO_EVERYONE",
+  "MUTUAL_FOLLOW_FRIENDS",
+  "FOLLOWER_OF_CREATOR",
+  "SELF_ONLY",
+];

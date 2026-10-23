@@ -49,6 +49,7 @@ import { MAX_PAY_RATE, MAX_PAY_VIEWS } from "@/lib/pay-validation";
 // The PURE constants module, deliberately NOT "@/lib/view-freeze" — that one
 // imports PrismaClient and this is a client component.
 import { DEFAULT_VIEW_FREEZE_DAYS } from "@/lib/view-freeze-defaults";
+import { formatCompactCount } from "@/lib/format-views";
 
 /** How the CPM lane composes against the base+bonus lane. */
 export type CpmMode = "ADD" | "REPLACE";
@@ -66,11 +67,14 @@ export type TierEvaluationMode =
  *   - "retainer" — retainerEnabled + retainerAmount
  *   - "flatRate" — flatRateEnabled + flatRateAmount
  *
- * The JOIN wizard locks ALL THREE: finish-join copies the master's values onto
- * the replica verbatim (lib/campaign/finish-join-campaign.ts), and neither
- * finishSchema nor JoinEdits declares these keys — so an editable control
- * there would take money input, drop it silently in zod's unknown-key strip,
- * and then display the master's value anyway.
+ * The JOIN wizard locks all three ONLY for a BRAND-SPONSORED master, where the
+ * brand really did commit to the numbers and finish-join copies them onto the
+ * replica verbatim (its brand strip drops every edit except `notes`). It used
+ * to lock them UNCONDITIONALLY because finishSchema / JoinEdits did not declare
+ * the keys — a schema limitation shown to a joiner as "Set by the campaign" on
+ * a community campaign with no brand behind it (owner report 2026-08). The
+ * commit now accepts all six for a NOT-sponsored master, so an OPEN campaign's
+ * joiner edits their own counting rules, retainer and one-time flat rate.
  */
 export type PayLaneKey = "counting" | "retainer" | "flatRate";
 
@@ -153,9 +157,10 @@ export function hasCpmValues(
 }
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n).replace(/\.0(?=[KMB]$)/, "");
 }
 
 // ─── Client-side sanity checks (server zod schema is the authority) ─────────
@@ -296,11 +301,12 @@ export interface PayStructureFormProps {
   readonly readOnly?: boolean;
   /**
    * Lanes frozen while the REST of the form stays editable — the JOIN wizard's
-   * case, where a COMMUNITY-org master's pay step is the joiner's to edit but
-   * the counting rules and the retainer are copied verbatim from the master.
+   * BRAND-SPONSORED case, where the pay step is the brand's and its counting
+   * rules, retainer and one-time flat rate are copied verbatim from the master.
    * Their controls render disabled with a "Set by the campaign" note, and
    * their keys are OMITTED from the submitted body so a locked lane can never
-   * be written. Defaults to none.
+   * be written. Defaults to none — which is what a NOT-sponsored (open /
+   * community) master now passes, because nobody set those numbers for it.
    */
   readonly lockedLanes?: readonly PayLaneKey[];
   /**

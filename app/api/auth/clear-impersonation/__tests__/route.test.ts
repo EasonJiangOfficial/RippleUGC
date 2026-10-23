@@ -17,6 +17,7 @@ const mockCookieSet = vi.hoisted(() => vi.fn());
 vi.mock("next/headers", () => ({
   cookies: vi.fn(async () => ({
     set: mockCookieSet,
+    get: vi.fn(() => undefined),
   })),
 }));
 
@@ -43,7 +44,7 @@ describe("POST /api/auth/clear-impersonation", () => {
 
   it("deletes the rc_impersonate cookie by name", async () => {
     await POST(fakeReq(), undefined);
-    expect(mockCookieSet).toHaveBeenCalledTimes(1);
+    expect(mockCookieSet).toHaveBeenCalledTimes(3);
     const arg = mockCookieSet.mock.calls[0][0];
     expect(arg.name).toBe(IMPERSONATION_COOKIE);
     expect(arg.name).toBe("rc_impersonate");
@@ -77,10 +78,10 @@ describe("POST /api/auth/clear-impersonation", () => {
   it("is idempotent — clearing twice always overwrites with an expired cookie", async () => {
     await POST(fakeReq(), undefined);
     await POST(fakeReq(), undefined);
-    expect(mockCookieSet).toHaveBeenCalledTimes(2);
+    expect(mockCookieSet).toHaveBeenCalledTimes(6);
     for (const call of mockCookieSet.mock.calls) {
       expect(call[0].maxAge).toBe(0);
-      expect(call[0].name).toBe("rc_impersonate");
+      expect(["rc_impersonate", "rc_preview_role", "rc_student_view"]).toContain(call[0].name);
     }
   });
 });
@@ -104,5 +105,13 @@ describe("POST /api/auth/clear-impersonation · production secure flag", () => {
     vi.stubEnv("NODE_ENV", "development");
     await POST(fakeReq(), undefined);
     expect(mockCookieSet.mock.calls[0][0].secure).toBe(false);
+  });
+});
+
+describe("stale preview recovery", () => {
+  it("clears all three read-only cookies even without a live preview banner", async () => {
+    const response = await POST(fakeReq(), undefined);
+    expect(response.status).toBe(200);
+    expect(mockCookieSet.mock.calls.map(([cookie]) => cookie.name)).toEqual(expect.arrayContaining(["rc_impersonate", "rc_preview_role", "rc_student_view"]));
   });
 });

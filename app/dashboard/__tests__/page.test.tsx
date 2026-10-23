@@ -778,7 +778,7 @@ describe("DashboardPage — yellow/amber Earnings kill (redesign §5.2)", () => 
 });
 
 describe("DashboardPage — header control row (owner: 'Move the time selector to the same row as the button')", () => {
-  it("the analytics range selector and the Refresh Views button share ONE flex row", async () => {
+  it("the analytics range selector and the Refresh views button share ONE flex row", async () => {
     render(<DashboardPage />);
     await waitFor(() =>
       expect(
@@ -787,15 +787,31 @@ describe("DashboardPage — header control row (owner: 'Move the time selector t
     );
     const group = screen.getByRole("group", { name: "Analytics range" });
     const row = group.parentElement!;
-    // Same immediate row container hosts the Refresh Views button — the old
+    // Same immediate row container hosts the Refresh views button — the old
     // stacked layout put the button in a SIBLING block above the selector.
     expect(
-      within(row).getByRole("button", { name: /Refresh Views/ }),
+      within(row).getByRole("button", { name: /Refresh views/ }),
     ).toBeInTheDocument();
     // The row lays out horizontally and collapses by wrapping, not stacking.
     expect(row.className).toContain("flex-wrap");
     expect(row.className).toContain("items-center");
     expect(row.className).not.toContain("flex-col");
+    // OVERFLOW (owner 2026-08-08: "if I decrease the viewport width the
+    // refresh veiews button goes off screen"). This row is PageHeader's
+    // `actions` block. `shrink-0` on it meant that when it wrapped onto its
+    // own line it stayed at its max-content width instead of shrinking to the
+    // line — i.e. it scrolled the page sideways. It must stay shrinkable.
+    expect(row.className).not.toContain("shrink-0");
+    expect(row.className).toContain("min-w-0");
+  });
+
+  it("labels the refresh control in SENTENCE case, never Title Case", async () => {
+    // Was "Refresh Views". A control is not a heading (V2 § Type); Title Case
+    // on a control is the same class of defect as caps on a control.
+    render(<DashboardPage />);
+    const btn = await screen.findByRole("button", { name: /refresh views/i });
+    expect(btn.textContent).toContain("Refresh views");
+    expect(btn.textContent).not.toContain("Refresh Views");
   });
 });
 

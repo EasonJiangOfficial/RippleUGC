@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { SnapchatIcon } from "@/components/ui/PlatformIcon";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
@@ -9,6 +10,7 @@ import { Badge } from "@/components/ui/Badge";
 import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import { isSwelloEditUnconfirmed, SWELLO_EDIT_UNCONFIRMED, SWELLO_EDIT_LOCKED } from "@/lib/swello/edit-response";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -41,6 +43,8 @@ import { derivePostTitle } from "@/lib/planner/post-title";
 import { displayStatusLabel } from "@/lib/posts/targetless-status";
 import { formatHandle } from "@/lib/platform-display";
 import { PLANNER_REFRESH_EVENT } from "@/lib/planner/refresh";
+import { boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
+import { ProviderScheduleTimes, providerScheduleLabel } from "@/components/posts/ProviderScheduleTimes";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -49,9 +53,13 @@ interface CalendarPost {
   readonly description: string | null;
   readonly status: string;
   readonly scheduledAt: string;
+  readonly premiumRail?: boolean | null;
   readonly video?: { readonly id: string; readonly filename: string };
   readonly targets: readonly {
     readonly id: string;
+    readonly remoteScheduledFor?: string | null;
+    readonly providerStatus?: string | null;
+    readonly igFacebookCrosspost?: boolean | null;
     readonly connectedAccount: { readonly platform: string; readonly username: string };
   }[];
   /**
@@ -69,6 +77,23 @@ interface CalendarPost {
 }
 
 type ViewMode = "month" | "week" | "day";
+
+function canDragPost(post: CalendarPost) {
+  return post.status === "SCHEDULED" && !boostedFreezeLockReason(post);
+}
+
+function CalendarPostDetails({ post }: { post: CalendarPost }) {
+  const times = post.targets.flatMap(target => target.remoteScheduledFor && Number.isFinite(Date.parse(target.remoteScheduledFor)) ? [{
+    time: target.remoteScheduledFor, label: providerScheduleLabel(target), status: target.providerStatus,
+    facebookCrosspost: target.connectedAccount.platform === "INSTAGRAM" && target.igFacebookCrosspost === true,
+  }] : []);
+  const reason = post.status === "SCHEDULED" ? boostedFreezeLockReason(post) : null;
+  if (!times.length && !reason) return null;
+  return <div className="min-w-0 space-y-1 whitespace-normal">
+    {times.length > 0 && <ProviderScheduleTimes times={times} compact />}
+    {reason && <p className="text-micro text-themed-muted" data-testid={`calendar-freeze-${post.id}`}>{reason}</p>}
+  </div>;
+}
 
 // ─── TikTok Icon ────────────────────────────────────────────────────────────
 
@@ -101,6 +126,7 @@ function PlatformGlyph({
       />
     );
   }
+  if (p === "snapchat") return <SnapchatIcon className={`${className ?? ""} text-themed`} />;
   return <TikTokIcon className={className} />;
 }
 
@@ -197,25 +223,28 @@ function CalendarPostCard({
 
   return (
     <div
-      draggable={post.status === "SCHEDULED"}
+      draggable={canDragPost(post)}
+      data-testid={`calendar-post-${post.id}`}
+      title={boostedFreezeLockReason(post) ?? undefined}
       onDragStart={(e) => onDragStart?.(e, post)}
-      className={`group relative rounded-lg border px-2 py-1.5 text-xs transition-all ${statusColor} ${
-        post.status === "SCHEDULED" ? "cursor-grab active:cursor-grabbing hover:scale-[1.02]" : ""
+      className={`group relative min-w-0 max-w-full overflow-hidden rounded-lg border px-2 py-1.5 text-xs transition-all ${statusColor} ${
+        canDragPost(post) ? "cursor-grab active:cursor-grabbing hover:scale-[1.02]" : ""
       }`}
     >
-      <div className="flex items-center gap-1.5">
-        {post.status === "SCHEDULED" && (
+      <div className="flex min-w-0 items-center gap-1.5">
+        {canDragPost(post) && (
           <GripVertical className="w-3 h-3 opacity-0 group-hover:opacity-60 transition-opacity shrink-0" />
         )}
         {post.video && (
           <Video className="w-3 h-3 shrink-0 opacity-60" />
         )}
-        <span className="truncate font-medium">
+        <span className="min-w-0 truncate font-medium" data-testid={`calendar-title-${post.id}`}>
           {compact
             ? format(new Date(post.scheduledAt), "h:mm a")
             : post.description || "No description"}
         </span>
       </div>
+      <CalendarPostDetails post={post} />
       {!compact && (
         <div className="flex items-center gap-1.5 mt-1">
           <span className="text-[10px] opacity-70">
@@ -281,6 +310,9 @@ export function PostCalendar() {
   // ─── Reschedule via PATCH ───────────────────────────────────────────────
 
   const reschedulePost = async (postId: string, newDate: Date) => {
+    const post = posts.find(row => row.id === postId);
+    const reason = post && boostedFreezeLockReason(post);
+    if (reason) { toast.warning(reason); return; }
     if (newDate <= new Date()) {
       toast.warning("Can't reschedule to a past time.");
       return;
@@ -299,11 +331,15 @@ export function PostCalendar() {
       const data = await safeJson<{ error?: string }>(res);
       if (!res.ok || data === null) {
         toast.error(
-          data?.error ?? `Failed to reschedule post (HTTP ${res.status}).`,
+          res.status === 423 ? SWELLO_EDIT_LOCKED : data?.error ?? `Failed to reschedule post (HTTP ${res.status}).`,
         );
         return;
       }
 
+      if (isSwelloEditUnconfirmed(res.status, data)) {
+        toast.warning(SWELLO_EDIT_UNCONFIRMED);
+        return;
+      }
       toast.success("Post rescheduled!");
       await fetchPosts();
     } catch {
@@ -313,7 +349,8 @@ export function PostCalendar() {
 
   // ─── Drag handlers ─────────────────────────────────────────────────────
 
-  const handleDragStart = (_e: React.DragEvent, post: CalendarPost) => {
+  const handleDragStart = (e: React.DragEvent, post: CalendarPost) => {
+    if (!canDragPost(post)) { e.preventDefault(); setDraggedPost(null); return; }
     setDraggedPost(post);
   };
 
@@ -355,24 +392,34 @@ export function PostCalendar() {
 
   // ─── Click-to-create ───────────────────────────────────────────────────
 
+  /**
+   * ⛳ ONE ROUTE FOR ALL EIGHT "create on this day" AFFORDANCES.
+   *
+   * `tab=new` is stated rather than left to the page's default. The calendar is
+   * reached at `?tab=planner`, so a bare `?scheduledAt=` used to drop the tab
+   * and rely on "unknown tab falls back to the composer" — true today, and
+   * exactly the kind of default a later change silently reverses, which would
+   * land the creator back on the list they clicked out of.
+   *
+   * `scheduledAt` is an ISO instant; `NewVideoComposer` reads it on mount and
+   * ignores a past one (see its own note).
+   */
+  const openComposerAt = (when: Date) => {
+    router.push(
+      `/posts/create?tab=new&scheduledAt=${encodeURIComponent(when.toISOString())}`,
+    );
+  };
+
   const handleCreateOnDate = (date: Date) => {
-    const scheduledAt = set(date, {
-      hours: 12,
-      minutes: 0,
-      seconds: 0,
-      milliseconds: 0,
-    }).toISOString();
-    router.push(`/posts/create?scheduledAt=${encodeURIComponent(scheduledAt)}`);
+    openComposerAt(
+      set(date, { hours: 12, minutes: 0, seconds: 0, milliseconds: 0 }),
+    );
   };
 
   const handleCreateOnHour = (date: Date, hour: number) => {
-    const scheduledAt = set(date, {
-      hours: hour,
-      minutes: 0,
-      seconds: 0,
-      milliseconds: 0,
-    }).toISOString();
-    router.push(`/posts/create?scheduledAt=${encodeURIComponent(scheduledAt)}`);
+    openComposerAt(
+      set(date, { hours: hour, minutes: 0, seconds: 0, milliseconds: 0 }),
+    );
   };
 
   // ─── Navigation ────────────────────────────────────────────────────────
@@ -641,7 +688,8 @@ export function PostCalendar() {
                           return (
                             <div
                               key={p.id}
-                              draggable={p.status === "SCHEDULED"}
+                              draggable={canDragPost(p)}
+                              data-testid={`calendar-post-${p.id}`}
                               onDragStart={(e: React.DragEvent) => {
                                 handleDragStart(e, p);
                               }}
@@ -649,15 +697,18 @@ export function PostCalendar() {
                                 e.stopPropagation();
                                 router.push(`/posts/${p.id}`);
                               }}
-                              title={`${p.status} · ${time} · ${label}`}
-                              className={`group w-full rounded-md border px-1.5 py-0.5 text-[10px] leading-tight truncate text-left transition-all ${colorClass} ${
-                                p.status === "SCHEDULED"
+                              title={`${p.status} · ${time} · ${label}${boostedFreezeLockReason(p) ? ` · ${boostedFreezeLockReason(p)}` : ""}`}
+                              className={`group min-w-0 w-full overflow-hidden rounded-md border px-1.5 py-0.5 text-[10px] leading-tight text-left transition-all ${colorClass} ${
+                                canDragPost(p)
                                   ? "cursor-grab active:cursor-grabbing hover:scale-[1.02]"
                                   : "cursor-pointer hover:opacity-80"
                               }`}
                             >
-                              <span className="font-semibold">{time}</span>
-                              <span className="opacity-80"> · {label}</span>
+                              <span className="block min-w-0 truncate" data-testid={`calendar-title-${p.id}`}>
+                                <span className="font-semibold">{time}</span>
+                                <span className="opacity-80"> · {label}</span>
+                              </span>
+                              <CalendarPostDetails post={p} />
                             </div>
                           );
                         })}
@@ -680,7 +731,7 @@ export function PostCalendar() {
             </div>
 
             {/* Legend */}
-            <div className="flex items-center gap-4 mt-4 pt-3 border-t border-themed">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-4 pt-3 border-t border-themed">
               {Object.entries(STATUS_DOT_COLORS).map(([status, color]) => (
                 <div key={status} className="flex items-center gap-1.5">
                   <div className={`w-2 h-2 rounded-full ${color}`} />
@@ -689,7 +740,10 @@ export function PostCalendar() {
                   </span>
                 </div>
               ))}
-              <div className="ml-auto text-[10px] text-themed-dim">
+              {/* Mouse-only affordances: double-click and drag do not exist on
+                  touch, and unwrapped this string was the widest thing on the
+                  page — it is what pushed the body to 456px at a 390 viewport. */}
+              <div className="hidden lg:block ml-auto text-[10px] text-themed-dim">
                 Double-click to create · Drag to reschedule
               </div>
             </div>
@@ -762,6 +816,7 @@ export function PostCalendar() {
                                     <span className="italic text-themed-dim">No description</span>
                                   )}
                                 </p>
+                                <CalendarPostDetails post={post} />
                                 <div className="flex items-center gap-3 mt-0.5">
                                   <span className="text-xs text-themed-dim">
                                     {format(new Date(post.scheduledAt), "h:mm a")}
@@ -939,7 +994,7 @@ export function PostCalendar() {
 
                   {/* Posts */}
                   <div
-                    className="flex-1 py-1.5 space-y-1 hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] transition-colors rounded-lg px-2"
+                    className="min-w-0 flex-1 py-1.5 space-y-1 hover:bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] transition-colors rounded-lg px-2"
                     onDoubleClick={() => handleCreateOnHour(currentDate, hour)}
                   >
                     {hourPosts.length > 0 ? (
@@ -947,22 +1002,24 @@ export function PostCalendar() {
                         <Link
                           key={post.id}
                           href={`/posts/${post.id}`}
-                          className="block"
+                          className="block min-w-0 max-w-full"
                           draggable={false}
                         >
                           <div
-                            draggable={post.status === "SCHEDULED"}
+                            draggable={canDragPost(post)}
+                            data-testid={`calendar-post-${post.id}`}
+                            title={boostedFreezeLockReason(post) ?? undefined}
                             onDragStart={(e) => handleDragStart(e, post)}
-                            className={`flex items-center justify-between p-3 rounded-xl border transition-all hover:scale-[1.01] ${
+                            className={`flex min-w-0 max-w-full overflow-hidden items-center justify-between p-3 rounded-xl border transition-all hover:scale-[1.01] ${
                               STATUS_COLORS[post.status] ?? STATUS_COLORS.SCHEDULED
                             } ${
-                              post.status === "SCHEDULED"
+                              canDragPost(post)
                                 ? "cursor-grab active:cursor-grabbing"
                                 : ""
                             }`}
                           >
                             <div className="flex items-center gap-3 flex-1 min-w-0">
-                              {post.status === "SCHEDULED" && (
+                              {canDragPost(post) && (
                                 <GripVertical className="w-4 h-4 opacity-40 shrink-0" />
                               )}
                               {post.video && (
@@ -971,7 +1028,8 @@ export function PostCalendar() {
                                 </div>
                               )}
                               <div className="flex-1 min-w-0">
-                                <p className="text-sm font-medium truncate">
+                                <CalendarPostDetails post={post} />
+                                <p className="min-w-0 text-sm font-medium truncate" data-testid={`calendar-title-${post.id}`}>
                                   {post.description || "No description"}
                                 </p>
                                 <div className="flex items-center gap-2 mt-0.5">

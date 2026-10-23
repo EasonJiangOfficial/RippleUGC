@@ -32,6 +32,31 @@ vi.mock("framer-motion", () => ({
         return createElement(String(tag), rest, children as ReactNode);
       },
   }),
+  // AdminSettingsTab now mounts a local ToastProvider/ToastWrapper (the
+  // Discord platform trending-feed card), whose ToastContainer imports
+  // AnimatePresence directly — a plain passthrough is all this suite needs.
+  AnimatePresence: ({ children }: { children?: ReactNode }) => children,
+}));
+
+/**
+ * The Discord platform trending-feed card fetches its OWN config on mount.
+ *
+ * It used to take a `lazy` prop purely so it would not, which degraded the
+ * product to suit this shared `fetch` mock: the owner opened Settings, saw only
+ * the kill switch, and had to find a "Load settings" button to pick a channel.
+ * The prop is gone; the card loads like every other setting.
+ *
+ * Stubbing the unrelated child here is the PRECISE fix, not a loosened
+ * assertion: every `fetch` expectation in this suite is about the BRAND BILLING
+ * group's own requests, and a sibling card's request is noise to them. The
+ * tab's real mount-time network footprint is not dropped — it is pinned
+ * explicitly, and more strictly than before, by
+ * `admin-settings-tab-mount-fetches.test.tsx`.
+ */
+vi.mock("@/components/alerts/DiscordTrendingFeedSettings", () => ({
+  DiscordTrendingFeedSettings: () => (
+    <div data-testid="discord-trending-feed-settings" />
+  ),
 }));
 
 import AdminSettingsTab from "@/app/admin/components/AdminSettingsTab";
@@ -51,6 +76,7 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     wiseAutoBatchEnabled: true,
     wiseAllSendsEnabled: false,
     paypalAllSendsEnabled: true,
+    trendingDropsEnabled: false,
     payoutLaunchAllowlist: [],
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 4,
@@ -61,6 +87,9 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     opsAlertEmails: null,
     brandSeatPriceUsd: 49,
     brandCalendlyUrl: "https://calendly.com/old-link",
+    // Sibling of brandCalendlyUrl, seeded not null: the creator PARTNER CALL
+    // booking link (owner 2026-08-08). Different meeting, different audience.
+    partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
     ...overrides,
   };
 }
@@ -83,6 +112,28 @@ beforeEach(() => {
 });
 
 describe("AdminSettingsTab — Brand billing defaults group", () => {
+  it("labels the site save scope and ignores independently saved billing fields in dirty status", () => {
+    const form = baseForm();
+    const { rerender } = renderTab(form);
+    expect(screen.getByRole("button", { name: "Save site settings" })).toBeInTheDocument();
+    expect(screen.getByText(/Save each field here; Save site settings does not save these fields/)).toBeInTheDocument();
+    rerender(<AdminSettingsTab settingsForm={{ ...form, brandSeatPriceUsd: 59 }} saving={false} saveSuccess={false} onSetSettingsForm={() => {}} onSaveSettings={() => {}} />);
+    expect(screen.queryByText("Unsaved site settings")).not.toBeInTheDocument();
+    rerender(<AdminSettingsTab settingsForm={{ ...form, maxFreeRefreshes: 8 }} saving={false} saveSuccess={false} onSetSettingsForm={() => {}} onSaveSettings={() => {}} />);
+    expect(screen.getByText("Unsaved site settings")).toBeInTheDocument();
+  });
+  it("shows later site edits as unsaved while the last save success is still visible", () => {
+    const form = baseForm();
+    const onSaveSettings = vi.fn();
+    const props = { saving: false, onSetSettingsForm: () => {}, onSaveSettings };
+    const { rerender } = render(<AdminSettingsTab {...props} settingsForm={form} saveSuccess={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save site settings" }));
+    rerender(<AdminSettingsTab {...props} settingsForm={form} saveSuccess />);
+    expect(screen.getByText("Site settings saved")).toBeInTheDocument();
+    rerender(<AdminSettingsTab {...props} settingsForm={{ ...form, maxFreeRefreshes: 9 }} saveSuccess />);
+    expect(screen.getByText("Unsaved site settings")).toBeInTheDocument();
+    expect(screen.queryByText("Site settings saved")).not.toBeInTheDocument();
+  });
   it("renders the relocated group with current seat price + Calendly URL", () => {
     renderTab(baseForm());
     expect(screen.getByText("Brand billing defaults")).toBeInTheDocument();

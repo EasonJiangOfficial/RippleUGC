@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function deleteHandler(
   _req: NextRequest,
@@ -48,4 +48,4 @@ async function deleteHandler(
   return NextResponse.json({ invite: updated });
 }
 
-export const DELETE = withJsonErrorBoundary("brand/invites/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("brand/invites/[id] DELETE", deleteHandler);

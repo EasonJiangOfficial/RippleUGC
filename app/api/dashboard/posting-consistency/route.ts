@@ -46,8 +46,12 @@ import { z } from "zod";
 import { resolveActingUserId } from "@/lib/community";
 import { scopeRowAdmission } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
+import {
+  WINDOW_DAYS,
+  buildConsistencyResponse,
+  type ConsistencyResponse,
+} from "@/lib/dashboard/posting-consistency";
 
-const WINDOW_DAYS = 365;
 /** Hard ceiling on a widened window — ~2 years, keeps the query bounded. */
 const MAX_WINDOW_DAYS = 730;
 const daysSchema = z.coerce
@@ -56,115 +60,6 @@ const daysSchema = z.coerce
   .min(WINDOW_DAYS)
   .max(MAX_WINDOW_DAYS)
   .catch(WINDOW_DAYS);
-
-interface DayBucket {
-  readonly date: string; // YYYY-MM-DD
-  readonly count: number;
-}
-
-interface ConsistencyResponse {
-  readonly windowDays: number;
-  readonly days: ReadonlyArray<DayBucket>;
-  readonly totalPosts: number;
-  readonly currentStreak: number;
-  readonly longestStreak: number;
-}
-
-function localDateKey(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-/**
- * Pure aggregation, exported for tests.
- *
- * Takes the raw PlatformPost rows (just the two fields we need) plus
- * the window boundaries and returns the heatmap payload. Keeping this
- * separate from the route handler lets us unit-test the counting and
- * streak logic without spinning up a database.
- */
-export interface PlatformPostRow {
-  readonly postedAt: Date;
-  readonly platform: string;
-}
-
-export function buildConsistencyResponse(
-  rows: ReadonlyArray<PlatformPostRow>,
-  since: Date,
-  now: Date,
-  windowDays: number = WINDOW_DAYS,
-): ConsistencyResponse {
-  // Map<dateKey, Set<platform>> — Set dedupes multiple posts on the
-  // same platform on the same day. Cardinality of the Set = the
-  // per-day count we surface to the client.
-  const dayPlatforms = new Map<string, Set<string>>();
-  for (const row of rows) {
-    if (row.postedAt.getTime() < since.getTime()) continue;
-    const key = localDateKey(row.postedAt);
-    const existing = dayPlatforms.get(key);
-    if (existing) {
-      existing.add(row.platform);
-    } else {
-      dayPlatforms.set(key, new Set<string>([row.platform]));
-    }
-  }
-
-  // Build the full window so the client doesn't have to fill gaps.
-  const days: DayBucket[] = [];
-  const cursor = new Date(since);
-  for (let i = 0; i < windowDays; i++) {
-    const key = localDateKey(cursor);
-    const set = dayPlatforms.get(key);
-    days.push({ date: key, count: set ? set.size : 0 });
-    cursor.setDate(cursor.getDate() + 1);
-  }
-
-  // totalPosts = Σ distinct (day, platform) tuples in the window.
-  let totalPosts = 0;
-  for (const set of dayPlatforms.values()) totalPosts += set.size;
-
-  // Streaks operate on "was there any post this day" — boolean per
-  // day, not weighted by platform count. Current streak counts back
-  // from today; if today has nothing yet we anchor on yesterday so
-  // the streak doesn't visually reset just because the day is young.
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
-  const todayKey = localDateKey(today);
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayKey = localDateKey(yesterday);
-
-  let currentStreak = 0;
-  const startKey = dayPlatforms.has(todayKey) ? todayKey : yesterdayKey;
-  const startIdx = days.findIndex((d) => d.date === startKey);
-  if (startIdx !== -1) {
-    for (let i = startIdx; i >= 0; i--) {
-      if (days[i].count > 0) currentStreak++;
-      else break;
-    }
-  }
-
-  let longestStreak = 0;
-  let run = 0;
-  for (const d of days) {
-    if (d.count > 0) {
-      run++;
-      if (run > longestStreak) longestStreak = run;
-    } else {
-      run = 0;
-    }
-  }
-
-  return {
-    windowDays,
-    days,
-    totalPosts,
-    currentStreak,
-    longestStreak,
-  };
-}
 
 export async function GET(
   req?: NextRequest,
@@ -231,14 +126,21 @@ export async function GET(
     windowDays,
   );
 
-  // Cache the response per-user for 5 minutes. The heatmap polls every 5 min
-  // from the dashboard, so this collapses 12 round-trips/hour/session into
-  // 1 actual scan/hour/user. `private` keeps it per-user (cookie-keyed).
-  // `stale-while-revalidate=60` lets the next request serve the cached body
-  // immediately while a background fetch refreshes.
+  // ⚠️ NO-STORE, AND THE COMMENT THAT USED TO STAND HERE WAS WRONG.
+  //
+  // It said `private` "keeps it per-user (cookie-keyed)". It does not. `private`
+  // only means "no SHARED cache may store this" — the browser's own cache is
+  // keyed by URL (plus the Vary headers), and cookies are not part of that key.
+  // This route's URL is identical for every viewer, so a `private, max-age=300`
+  // body sat in one browser's cache and was replayed for the NEXT identity that
+  // asked: switch View-as between two members inside the 5-minute window and the
+  // second one is served the first one's heatmap. Auth is checked per REQUEST;
+  // the cache was keyed per URL. Those are not the same key.
+  //
+  // The polling cost the old header bought back is real but small (one scan per
+  // 5 min per session), and it is not worth paying for it with a cross-tenant
+  // read. Every other per-user JSON route in this repo is `no-store`; so is this.
   return NextResponse.json(response, {
-    headers: {
-      "Cache-Control": "private, max-age=300, stale-while-revalidate=60",
-    },
+    headers: { "Cache-Control": "no-store" },
   });
 }

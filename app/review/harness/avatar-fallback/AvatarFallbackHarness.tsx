@@ -128,7 +128,7 @@ export function AvatarFallbackHarness({ dark }: { dark: boolean }) {
           </header>
 
           <section className="flex flex-col gap-5">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-themed-muted">
+            <h2 className="text-micro font-semibold uppercase text-themed-muted">
               The three avatar states
             </h2>
             <div className="flex flex-wrap items-start justify-around gap-8 rounded-xl border border-themed p-8">
@@ -186,14 +186,14 @@ export function AvatarFallbackHarness({ dark }: { dark: boolean }) {
               otherwise) that must survive the shared component's own default
               plate colour. */}
           <section className="flex flex-col gap-5">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-themed-muted">
+            <h2 className="text-micro font-semibold uppercase text-themed-muted">
               Top-5 cards — per-rank fallback hue
             </h2>
             <CreatorLeaderboard entries={ROWS} onViewAs={() => {}} />
           </section>
 
           <section className="flex flex-col gap-5">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-themed-muted">
+            <h2 className="text-micro font-semibold uppercase text-themed-muted">
               All-Time Leaderboard rows — &ldquo;View as&rdquo; inside the card
             </h2>
             <p className="text-xs text-themed-muted">

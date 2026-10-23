@@ -1,14 +1,34 @@
 "use client";
 
 /**
- * Step 6 — Tour the essentials: a 4-panel animated stepper covering ONLY the
- * mandatory pages (campaign page, post planner, Google Drive, finances).
+ * Step 6 — Tour the essentials: a 4-panel animated stepper covering the pages a
+ * new creator uses every day (campaign page, Auto Poster, Google Drive,
+ * finances).
  *
  * The Drive panel is live, not just informational: it opens the existing
- * /api/oauth/google-drive flow for this campaign, and absorbs the planner's
- * new-user Drive gate messaging ("link your Google Drive to unlock the post
- * planner") — linking here satisfies that gate. Ends with a "Go to your
- * campaign" CTA.
+ * /api/oauth/google-drive flow for this campaign.
+ *
+ * ── 2026-08-08: DRIVE IS OFFERED HERE, NEVER REQUIRED ──────────────────────
+ * Owner, verbatim: "For the new onboarding flow don't require people to
+ * connect their Google Drive. I'm moving away from that onto just using
+ * Ripple."
+ *
+ * This docblock used to call these "the mandatory pages" and said the Drive
+ * panel "absorbs the planner's new-user Drive gate messaging ('link your
+ * Google Drive to unlock the post planner') — linking here satisfies that
+ * gate". BOTH claims were stale, and the second was the more damaging: THERE
+ * IS NO PLANNER DRIVE GATE ANYWHERE IN THE CODEBASE. Nothing in the planner,
+ * NAV_RULES, or the onboarding roadmap has ever waited on `driveLinked`. The
+ * panel's success line said "the planner is unlocked", which told a brand-new
+ * creator their planner was locked when it was not — the exact nag the owner
+ * asked us to stop.
+ *
+ * The panel is unchanged in every other respect: "Next" has always advanced
+ * without connecting, so nobody was ever blocked here. Videos get in through
+ * the Auto Poster's composer (panel 2) — "Choose a video file" →
+ * POST /api/videos/presign — and Drive is the optional hands-free alternative.
+ *
+ * Ends with a "Go to your campaign" CTA.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -25,9 +45,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   launchOAuthWithPopupFallback,
   watchPopupClosed,
@@ -54,12 +73,16 @@ const PANELS: readonly TourPanel[] = [
   {
     icon: CalendarDays,
     title: "The Auto Poster",
-    body: "Your daily posting schedule. The planner builds a slot for each video in your daily limit — attach a video, pick a time, and Ripple posts it to your connected accounts automatically.",
+    // THE WAY VIDEOS GET IN. Named explicitly (2026-08-08) now that Google
+    // Drive is no longer presented as a required step: upload straight from
+    // your computer is the default path, and this is the only panel that says
+    // so.
+    body: "Your daily posting schedule, and where you upload. Add a video straight from your computer, pick a time, and Ripple posts it to your connected accounts automatically.",
   },
   {
     icon: HardDrive,
     title: "Google Drive",
-    body: "Optional hands-free workflow: link Google Drive and drop videos into a folder — Ripple schedules and posts them for you automatically.",
+    body: "Completely optional. If you'd rather not upload one at a time, link Google Drive and drop videos into a folder. Ripple schedules and posts them for you automatically. You can skip this and link it any time later.",
   },
   {
     icon: DollarSign,
@@ -105,12 +128,19 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
       const res = await fetch("/api/user/plan?drive=1");
       if (!res.ok) return null;
       const data = (await res.json()) as {
-        isPro?: boolean;
-        trial?: { isTrialing?: boolean };
+        softwareFeaturesAvailable?: boolean;
         driveLinked?: boolean;
       };
+      // ⚠️ A SERVER-COMPUTED field, never `isPro || trial.isTrialing`. That OR
+      // let a trial user click "Connect Google Drive" here only to have the
+      // watch-folder route 403.
+      //
+      // ⚠️ 2026-08-15 — `softwareFeaturesAvailable`. Drive auto-post is now a
+      // feature of every SOLD tier including LITE (the route moved to
+      // `requireSoftwareFeatureUser`), and a trial-funded account is still
+      // excluded — `isSoftwareFeatureEligible` keeps that half unchanged.
       const status: DriveStatus = {
-        canConnect: Boolean(data.isPro || data.trial?.isTrialing),
+        canConnect: Boolean(data.softwareFeaturesAvailable),
         linked: data.driveLinked === true,
       };
       if (driveUnmountedRef.current) return status;
@@ -152,7 +182,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
       if (errorReason) {
         setDriveConnecting(false);
         setDriveError(
-          "Drive didn't link — you can connect it anytime from the Auto Poster.",
+          "Drive didn't link. You can connect it anytime from the Auto Poster.",
         );
         return;
       }
@@ -251,7 +281,7 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
         icon={Sparkles}
         kicker="Step 6"
         title="Tour the essentials"
-        sub="Four places you'll use every day — that's the whole tour."
+        sub="Four places you'll use every day. That's the whole tour."
       />
 
       {/* Panel rail */}
@@ -263,18 +293,20 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
             aria-label={p.title}
             onClick={() => setPanel(i)}
             className={cn(
-              "h-2 rounded-full transition-all duration-300",
-              i === panel ? "w-8 bg-blue-500" : "w-2 bg-black/15 dark:bg-white/20 hover:bg-black/25 dark:hover:bg-white/30",
+              "h-2 transition-colors duration-state ease-state",
+              i === panel
+                ? "w-8 bg-[var(--color-primary)]"
+                : "w-2 bg-[var(--border-strong)] hover:bg-[var(--color-primary)]",
             )}
           />
         ))}
-        <span className="ml-2 text-xs text-themed-dim">
+        <span className="ml-2 font-mono text-micro uppercase text-themed-muted">
           {panel + 1} of {PANELS.length}
         </span>
       </motion.div>
 
       <motion.div variants={stepItemVariants}>
-        <Card className="p-0 overflow-hidden">
+        <div className="surface-card p-0 overflow-hidden">
           <AnimatePresence mode="wait">
             <motion.div
               key={panel}
@@ -285,28 +317,40 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
               className="p-6 sm:p-8 min-h-[16rem] flex flex-col"
             >
               <div className="flex items-center gap-3 mb-3">
-                <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
+                <div className="p-2.5 border border-[var(--hairline)] text-[var(--color-primary)]">
                   <Icon className="h-5 w-5" />
                 </div>
-                <h3 className="text-lg font-semibold text-themed">{active.title}</h3>
+                <h3 className="text-heading-3 text-themed">{active.title}</h3>
               </div>
-              <p className="text-sm text-themed-muted leading-relaxed max-w-xl">{active.body}</p>
+              <p className="text-body text-themed-muted max-w-xl">{active.body}</p>
 
               {/* Drive panel: real connect action */}
               {panel === DRIVE_PANEL_INDEX && (
                 <div className="mt-5">
                   {drive?.linked ? (
-                    <span className="inline-flex items-center gap-2 text-sm text-emerald-500 dark:text-emerald-400 font-medium">
-                      <CheckCircle2 className="h-4 w-4" /> Google Drive linked — the planner is unlocked.
+                    <span className="inline-flex items-center gap-2 text-body-sm text-[var(--color-success)]">
+                      {/* Was: "Google Drive linked — the planner is unlocked."
+                          The planner was never locked behind Drive (no such
+                          gate exists — see the module docblock), so that line
+                          invented a requirement. It now states what linking
+                          actually does. */}
+                      <CheckCircle2 className="h-4 w-4" /> Google Drive linked: drop videos in the folder and Ripple takes it from there.
                     </span>
                   ) : driveConnecting ? (
-                    <span className="inline-flex items-center gap-2 text-sm text-themed-muted">
-                      <Spinner size="sm" /> Waiting for Google… finish in the popup window.
+                    <span className="inline-flex items-center gap-2 text-body-sm text-themed-muted">
+                      <RippleLoader
+                        variant="inline"
+                        hideLabel
+                        color="current"
+                        label="Waiting for Google"
+                        size={14}
+                      />{" "}
+                      Waiting for Google… finish in the popup window.
                     </span>
                   ) : drive !== null && !drive.canConnect ? (
-                    <p className="text-sm text-themed-dim">
-                      Drive auto-post is a Pro feature — you can link it later from
-                      the Auto Poster.
+                    <p className="text-body-sm text-themed-muted">
+                      Drive auto-post is a Pro feature. You can link it later from
+                      the Auto Poster. Uploading videos yourself works on every plan.
                     </p>
                   ) : (
                     <Button type="button" variant="primary" size="sm" onClick={handleConnectDrive}>
@@ -314,13 +358,15 @@ export function StepTour({ campaign, onFinish, finishing, onBack }: StepTourProp
                     </Button>
                   )}
                   {driveError && (
-                    <p className="mt-2 text-sm text-amber-500" role="alert">{driveError}</p>
+                    <p className="mt-2 text-body-sm text-[var(--color-warning)]" role="alert">
+                      {driveError}
+                    </p>
                   )}
                 </div>
               )}
             </motion.div>
           </AnimatePresence>
-        </Card>
+        </div>
       </motion.div>
 
       {/* Navigation */}

@@ -65,7 +65,25 @@ describe("runBatchSendToEditor", () => {
       handedOff: 2,
       failed: 0,
     });
-    expect(d.handOff).toHaveBeenCalledWith("post-1", "editor-1");
+    // ⚠️ RE-EXPRESSED 2026-08-28. `handOff` gained a third argument, the board
+    // card's OWN reference id — owner: *"Each single video should have a
+    // reference video"*. `postId` alone cannot say which card minted the row,
+    // so the pool rail could not attach the right reference before handing
+    // off. Asserting the ref is the point of the change, not incidental to it.
+    expect(d.handOff).toHaveBeenCalledWith("post-1", "editor-1", "video-1");
+  });
+
+  it("passes each video's own trimmed note to handOff, and none when blank", async () => {
+    const d = deps();
+    await runBatchSendToEditor({
+      videos: board,
+      material: tray,
+      editorUserId: "editor-1",
+      notes: { "video-1": "  warm grade ", "video-2": "   " },
+      deps: d,
+    });
+    expect(d.handOff).toHaveBeenNthCalledWith(1, "post-1", "editor-1", "video-1", "warm grade");
+    expect(d.handOff).toHaveBeenNthCalledWith(2, "post-2", "editor-1", "video-2");
   });
 
   it("reports a row that never got created as failed, and keeps going", async () => {

@@ -41,6 +41,12 @@ const mockPrisma = vi.hoisted(() => {
     creatorPayoutInfo: {
       deleteMany: vi.fn(),
     },
+    // (U09) The org's per-creator editor assignments, torn down with the
+    // membership. Side-effect teardown — asserted in
+    // `__tests__/u09-leader-overview-cross-org.test.ts`, not in the counts here.
+    editorAssignment: {
+      deleteMany: vi.fn(),
+    },
     publicCreator: {
       findMany: vi.fn(),
     },
@@ -57,11 +63,11 @@ const mockPrisma = vi.hoisted(() => {
       findUnique: vi.fn(),
       update: vi.fn(),
     },
-    // (4c) Stale editor<->creator link teardown: a plain scoped deleteMany.
-    editorAssignment: { deleteMany: vi.fn() },
     scheduledPost: { updateMany: vi.fn() },
     vaWarmupTask: { updateMany: vi.fn(), deleteMany: vi.fn() },
     warmupTask: { deleteMany: vi.fn() },
+    // The SIBLING org-scoped teardown the warmup cases assert still runs.
+    editTask: { deleteMany: vi.fn() },
     // Present so a test can assert they are NEVER called (data preserved).
     user: { delete: vi.fn() },
     video: { deleteMany: vi.fn() },
@@ -173,27 +179,16 @@ describe("removeCreatorFromOrg", () => {
   it("(A2/G1) CANCELS the creator's pending per-post warmup + clears today/future daily rows, SCOPED to THIS org", async () => {
     await removeCreatorFromOrg(ORG, CREATOR);
 
-    // Pure unassign (no toVaUserId) → per-post PENDING, window-not-past rows are
-    // DELETED (never transferred), scoped to the creator's posts IN THIS ORG's
-    // campaigns (so a sibling brand the creator still belongs to is untouched).
-    const perPost = mockPrisma.vaWarmupTask.deleteMany.mock.calls[0]![0];
-    expect(perPost.where.scheduledPost).toEqual({
-      userId: CREATOR,
-      campaignId: { in: ["camp-this"] },
-    });
-    expect(perPost.where.status).toBe("PENDING");
-    expect(perPost.where.windowEnd).toHaveProperty("gte");
-    // Never transfers on a removal.
+    expect(mockPrisma.vaWarmupTask.deleteMany).not.toHaveBeenCalled();
     expect(mockPrisma.vaWarmupTask.updateMany).not.toHaveBeenCalled();
-
-    // Daily WarmupTask: today/future UNCLAIMED rows deleted for the creator,
-    // scoped to THIS org's connected accounts (resolved before the detach).
-    const daily = mockPrisma.warmupTask.deleteMany.mock.calls[0]![0];
-    expect(daily.where.creatorUserId).toBe(CREATOR);
-    expect(daily.where.status).toBe("PENDING");
-    expect(daily.where.claimedAt).toBeNull();
-    expect(daily.where.day).toHaveProperty("gte");
-    expect(daily.where.connectedAccountId).toEqual({ in: ["acc-this"] });
+    expect(mockPrisma.warmupTask.deleteMany).not.toHaveBeenCalled();
+    // …while the SIBLING org-scoped teardown still runs. This used to assert
+    // `editTask.deleteMany` (the Ultra editor-POOL cleanup); #1376 deleted that
+    // pool along with lib/editor/pool-org-cleanup.ts, so the surviving
+    // org-scoped teardown at this step is the EditorAssignment one.
+    expect(mockPrisma.editorAssignment.deleteMany).toHaveBeenCalledWith({
+      where: { brandId: ORG, creatorUserId: CREATOR },
+    });
   });
 
   it("(A2) skips ALL teardown on a non-member no-op (nothing to clean)", async () => {

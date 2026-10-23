@@ -62,6 +62,7 @@ describe("SendClipsToEditorButton", () => {
     render(
       wrap(
         <SendClipsToEditorButton
+          referenceVideoId="ref-1"
           postId="p1"
           creativePhase="FILMING"
           hasVideo
@@ -71,10 +72,21 @@ describe("SendClipsToEditorButton", () => {
     expect(await screen.findByRole("button", { name: "Send clips to Sam" })).toBeTruthy();
   });
 
+  it("asks for no output count on the single rail — several videos is the Several tab", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => String(url).includes("/api/creator/editors")
+      ? { ok: true, json: async () => ({ orgs: [], sendClips: { allowed: true, hasAssignedEditor: false, editorName: null, label: "Send to Ripple editors", poolEligible: true } }) }
+      : { ok: true, json: async () => ({ metered: true, editCostCredits: 4, balanceCredits: 48 }) }));
+    render(wrap(<SendClipsToEditorButton referenceVideoId="ref-1" postId="p1" creativePhase="FILMING" hasVideo size="panel" />));
+    expect(await screen.findByTestId("send-clips-to-editor")).toBeTruthy();
+    expect(screen.queryByLabelText("Finished videos requested")).toBeNull();
+    expect(screen.queryByTestId("send-clips-output-warning")).toBeNull();
+  });
+
   it("POSTs HAND_OFF on the existing footage path", async () => {
     render(
       wrap(
         <SendClipsToEditorButton
+          referenceVideoId="ref-1"
           postId="p1"
           creativePhase="FILMING"
           hasVideo
@@ -94,5 +106,27 @@ describe("SendClipsToEditorButton", () => {
       const body = JSON.parse(String((calls[0][1] as RequestInit).body));
       expect(body.footageAction).toBe("HAND_OFF");
     });
+  });
+
+  it.each([undefined, null, "", "  "])("blocks missing reference %s even with a pre-send callback", async (referenceVideoId) => {
+    const beforeHandOff = vi.fn(async () => null);
+    const ensurePostId = vi.fn(async () => "p1");
+    render(wrap(<SendClipsToEditorButton postId={null} referenceVideoId={referenceVideoId} ensurePostId={ensurePostId} beforeHandOff={beforeHandOff} hasVideo size="panel" />));
+    const button = await screen.findByTestId("send-clips-to-editor");
+    expect(button).toBeDisabled();
+    expect(screen.getByTestId("send-clips-reference-missing")).toBeVisible();
+    await userEvent.click(button);
+    expect(ensurePostId).not.toHaveBeenCalled();
+    expect(beforeHandOff).not.toHaveBeenCalled();
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(0);
+  });
+
+  it("opens the reference picker while Send remains disabled", async () => {
+    const onChooseReference = vi.fn();
+    render(wrap(<SendClipsToEditorButton postId="p1" hasVideo size="panel" onChooseReference={onChooseReference} />));
+    await screen.findByTestId("send-clips-to-editor");
+    await userEvent.click(screen.getByRole("button", { name: "Choose a reference video" }));
+    expect(onChooseReference).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("send-clips-to-editor")).toBeDisabled();
   });
 });

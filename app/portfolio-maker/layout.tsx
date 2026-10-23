@@ -1,3 +1,12 @@
+/**
+ * ⛔ RETIRED — OLD PORTFOLIO BUILDER (owner, 2026-08-27:
+ * "comment out the whole portoflio builder code now theres a differnet ripple
+ * portofolio feaure" / "commeted out for old portfolio maker").
+ *
+ * This file is kept, not deleted. The middleware 404s every route below while
+ * PORTFOLIO_BUILDER_ENABLED is false. THE SWITCH LIVES IN
+ * lib/portfolio/builder-enabled.ts — flip it to bring this back.
+ */
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {

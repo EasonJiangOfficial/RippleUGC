@@ -28,6 +28,7 @@
  * module). Admin-only callers import from here.
  */
 import { prisma } from "@/lib/prisma";
+import { grantTrialCredits } from "@/lib/credits";
 import { TRIAL_DURATION_MS } from "@/lib/stripe";
 
 export interface RestoreTrialResult {
@@ -70,6 +71,23 @@ export async function restoreTrialAndClearFingerprints(
         trialDecisionMade: false,
       },
     });
+
+    // FUND IT (owner, 2026-08-31: *"but still issue credits"*). A restored
+    // trial is a trial, and since 2026-08-31 a trial is credit-metered — an
+    // unfunded restore would hand the user back a MAX entitlement they cannot
+    // spend, which is not a restore.
+    //
+    // ⚠️ ONCE PER ACCOUNT, EVER. This path is the admin false-positive undo, so
+    // it is exactly the path a per-window key would let an operator farm. The
+    // key is the credit ACCOUNT id: an account that was already funded during
+    // its FIRST trial keeps whatever balance it has and is granted nothing
+    // more here. That is the correct answer — the guard took the trial away,
+    // not the credits.
+    try {
+      await grantTrialCredits(userId);
+    } catch (grantErr) {
+      console.error(`[trial-restore] credit grant failed for ${userId}:`, grantErr);
+    }
   }
 
   let fingerprintsRepointed = 0;

@@ -69,6 +69,9 @@ const communityFields = {
   // the stable block keys a manager switched OFF for members. See
   // prisma/schema.prisma User.hiddenMemberBlocks, lib/org/member-blocks.ts.
   hiddenMemberBlocks: true,
+  // Seated-editor outside-work switch (Team page). Default true.
+  // See prisma/schema.prisma User.editorsMayWorkOutside.
+  editorsMayWorkOutside: true,
 } as const;
 
 const hexColor = z
@@ -135,6 +138,8 @@ const patchSchema = z.object({
   // hiddenNavItems, whose allowlist lives client-side, this one is a PRIVACY
   // setting, so only keys the shared list knows about are ever written.
   hiddenMemberBlocks: z.array(z.string().max(50)).max(50).optional(),
+  // Seated-editor outside-work switch. Default true. Owner-only (gate below).
+  editorsMayWorkOutside: z.boolean().optional(),
   brandColors: z
     .object({
       primary: hexColor,
@@ -207,7 +212,9 @@ export async function PATCH(req: NextRequest) {
       parsed.data.showMemberDashboardTodos !== undefined ||
       parsed.data.hiddenNavItems !== undefined ||
       parsed.data.showMemberCommunityAnalytics !== undefined ||
-      parsed.data.hiddenMemberBlocks !== undefined) &&
+      parsed.data.hiddenMemberBlocks !== undefined ||
+      parsed.data.openToEditorApplications !== undefined ||
+      parsed.data.editorsMayWorkOutside !== undefined) &&
     teamRole !== "OWNER"
   ) {
     return NextResponse.json(

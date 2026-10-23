@@ -173,16 +173,16 @@ describe("PopularCreatorsSection · single-page case (≤ PAGE_SIZE)", () => {
 });
 
 describe("PopularCreatorsSection · many-page case (> PAGE_SIZE)", () => {
-  it("caps the first page at 24 and shows a Page 1 of N pager", async () => {
+  it("caps the first page at 9 and shows a Page 1 of N pager", async () => {
     const creators = Array.from({ length: 50 }, (_, i) => makeCreator(i));
     vi.stubGlobal("fetch", mockFetch(creators));
     render(<PopularCreatorsSection {...defaultProps} />);
 
     await screen.findByText("Creator 00");
-    expect(screen.getByText("Creator 23")).toBeInTheDocument();
-    expect(screen.queryByText("Creator 24")).toBeNull();
+    expect(screen.getByText("Creator 08")).toBeInTheDocument();
+    expect(screen.queryByText("Creator 09")).toBeNull();
     expect(screen.queryByText("Creator 49")).toBeNull();
-    expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 6")).toBeInTheDocument();
     expect(screen.getByLabelText("Previous page")).toBeDisabled();
     expect(screen.getByLabelText("Next page")).toBeEnabled();
   });
@@ -198,10 +198,10 @@ describe("PopularCreatorsSection · many-page case (> PAGE_SIZE)", () => {
 
     fireEvent.click(screen.getByLabelText("Next page"));
 
-    expect(screen.getByText("Creator 24")).toBeInTheDocument();
-    expect(screen.getByText("Creator 47")).toBeInTheDocument();
+    expect(screen.getByText("Creator 09")).toBeInTheDocument();
+    expect(screen.getByText("Creator 17")).toBeInTheDocument();
     expect(screen.queryByText("Creator 00")).toBeNull();
-    expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+    expect(screen.getByText("Page 2 of 6")).toBeInTheDocument();
     expect(fetcher.mock.calls.length).toBe(fetchCallsBefore);
   });
 
@@ -211,18 +211,19 @@ describe("PopularCreatorsSection · many-page case (> PAGE_SIZE)", () => {
     render(<PopularCreatorsSection {...defaultProps} />);
 
     await screen.findByText("Creator 00");
-    fireEvent.click(screen.getByLabelText("Next page"));
-    screen.getByText("Creator 24");
-    fireEvent.click(screen.getByLabelText("Next page"));
+    // 50 creators at 9/page is 5 full pages plus a 5-card tail.
+    for (let i = 0; i < 5; i += 1) {
+      fireEvent.click(screen.getByLabelText("Next page"));
+    }
 
-    expect(screen.getByText("Creator 48")).toBeInTheDocument();
+    expect(screen.getByText("Creator 45")).toBeInTheDocument();
     expect(screen.getByText("Creator 49")).toBeInTheDocument();
-    expect(screen.getByText("Page 3 of 3")).toBeInTheDocument();
+    expect(screen.getByText("Page 6 of 6")).toBeInTheDocument();
     expect(screen.getByLabelText("Next page")).toBeDisabled();
 
     fireEvent.click(screen.getByLabelText("Previous page"));
-    expect(screen.getByText("Creator 24")).toBeInTheDocument();
-    expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+    expect(screen.getByText("Creator 36")).toBeInTheDocument();
+    expect(screen.getByText("Page 5 of 6")).toBeInTheDocument();
   });
 
   it("search filters across the full list and resets to page 1", async () => {
@@ -232,7 +233,7 @@ describe("PopularCreatorsSection · many-page case (> PAGE_SIZE)", () => {
 
     await screen.findByText("Creator 00");
     fireEvent.click(screen.getByLabelText("Next page"));
-    screen.getByText("Creator 24");
+    screen.getByText("Creator 09");
 
     fireEvent.change(
       screen.getByPlaceholderText("Search by handle or name…"),
@@ -241,7 +242,7 @@ describe("PopularCreatorsSection · many-page case (> PAGE_SIZE)", () => {
 
     expect(screen.getByText("Creator 07")).toBeInTheDocument();
     expect(screen.queryByText("Creator 00")).toBeNull();
-    expect(screen.queryByText("Creator 24")).toBeNull();
+    expect(screen.queryByText("Creator 09")).toBeNull();
     // A single match fits on one page — the pager disappears entirely.
     expect(screen.queryByLabelText("Next page")).toBeNull();
   });
@@ -275,8 +276,8 @@ describe("PopularCreatorsSection · many-page case (> PAGE_SIZE)", () => {
 
     await screen.findByText("Creator 00");
     fireEvent.click(screen.getByLabelText("Next page"));
-    screen.getByText("Creator 24");
-    expect(screen.getByText("Page 2 of 2")).toBeInTheDocument();
+    screen.getByText("Creator 09");
+    expect(screen.getByText("Page 2 of 4")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Sort"), {
       target: { value: "followers" },
@@ -285,7 +286,7 @@ describe("PopularCreatorsSection · many-page case (> PAGE_SIZE)", () => {
     // Re-sorted by followers desc → creator 29 (999,999 followers) is now
     // first, and the page reset back to 1.
     expect(screen.getByText("Creator 29")).toBeInTheDocument();
-    expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 4")).toBeInTheDocument();
   });
 
   it("sorting by handle (A–Z) is alphabetical by username", async () => {
@@ -304,7 +305,7 @@ describe("PopularCreatorsSection · many-page case (> PAGE_SIZE)", () => {
     });
 
     // Alphabetical by @handle: "alpha" < "creator-2x" < "mid" < "zeta" — page
-    // 1 (first 24 of 28) holds alpha + the bulk of the "creator-2x" run, but
+    // 1 (first 9 of 28) holds alpha + the start of the "creator-2x" run, but
     // NOT "mid"/"zeta", which now sort to the very end.
     expect(screen.getByText("Alpha")).toBeInTheDocument();
     expect(screen.getByText("Creator 20")).toBeInTheDocument();
@@ -329,7 +330,7 @@ describe("PopularCreatorsSection · many-page case (> PAGE_SIZE)", () => {
     const { rerender } = render(<PopularCreatorsSection {...defaultProps} />);
     await screen.findByText("Creator 00");
     fireEvent.click(screen.getByLabelText("Next page"));
-    screen.getByText("Creator 24");
+    screen.getByText("Creator 09");
     fireEvent.change(
       screen.getByPlaceholderText("Search by handle or name…"),
       { target: { value: "creator-05" } },

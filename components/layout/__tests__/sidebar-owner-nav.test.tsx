@@ -217,15 +217,54 @@ describe("BUG 1 · staff nav follows the SEAT, not the primary role", () => {
     // leaves the owner's own tabs alone").
   });
 
-  it("an EDITOR seat sees staff chrome, but its own toggles still remove rows", async () => {
-    stubFetch({ hiddenNavItems: ["staff:editor:team"] });
+  /**
+   * REWRITTEN 2026-08-28 (role-visibility audit). This case used to assert
+   * that an EDITOR seat "sees staff chrome" — that a hybrid creator+editor got
+   * the org's LEADER nav (Creators / Team / Creator Payments …) inside their
+   * CREATOR sidebar, minus whatever the editor toggles removed. That was the
+   * defect, not the contract: middleware confines an EDITOR seat to /editor,
+   * so every one of those rows bounced straight back. Ten dead rows on 100% of
+   * approved editors who also hold a creator account.
+   *
+   * The leader nav now requires a LEADER seat (`staffRoleFromSeat` === manager
+   * — OWNER / role=BRAND / MANAGER). The per-role toggle plumbing this case
+   * used to cover is still asserted, on the roles that actually render an org
+   * nav, by the OWNER and MANAGER cases above and by
+   * components/team/__tests__/OrgTeamPageView.test.tsx.
+   */
+  it("an EDITOR seat gets NO org leader nav — it is confined to /editor", async () => {
+    stubFetch({ hiddenNavItems: [] });
     stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("EDITOR")] });
     render(<SidebarContent />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    await waitFor(() => expect(staffLinks().team).toBe(false));
     expect(staffLinks()).toEqual({ team: false });
-    // Chrome is not gone wholesale — only the key'''s own row.
+    // The whole section is gone, not merely the rows a toggle named.
+    expect(screen.queryByRole("link", { name: /^creators$/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /creator payments/i })).toBeNull();
+  });
+
+  it("a VA seat gets no org leader nav either — same confinement", async () => {
+    stubFetch({ hiddenNavItems: [] });
+    stubSession({ role: "CREATOR", teamMemberships: [COMMUNITY_SEAT("VA")] });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(staffLinks()).toEqual({ team: false });
+    expect(screen.queryByRole("link", { name: /^creators$/i })).toBeNull();
+  });
+
+  // MUTATION-SMOKE contrast: the gate is the SEAT, not "hybrids get nothing".
+  it("CONTRAST: a MANAGER seat still gets the whole leader section", async () => {
+    stubFetch({ hiddenNavItems: [] });
+    stubSession({
+      role: "CREATOR",
+      teamMemberships: [COMMUNITY_SEAT("MANAGER")],
+    });
+    render(<SidebarContent />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await waitFor(() => expect(staffLinks().team).toBe(true));
     expect(screen.queryByRole("link", { name: /^creators$/i })).toBeTruthy();
   });
 });

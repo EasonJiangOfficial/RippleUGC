@@ -24,10 +24,13 @@
  * of a server 400.
  *
  * Sources, in order — first non-empty wins:
- *   1. the CAPTION's first line. A YouTube title is single-line, and
- *      `YouTubePostSettings`'s own docblock has always said "prefilled from
- *      the caption's first line"; slicing the raw caption (what the composer
- *      did) pushed a newline and the second paragraph into the title field.
+ *   1. the WHOLE CAPTION. Owner directive, 2026-08-10: "youtube title should
+ *      be the entire caption". For one day this was the caption's FIRST LINE;
+ *      that is reversed. A YouTube title is still one line and still capped, so
+ *      the caption is flattened (newlines → spaces, whitespace runs collapsed)
+ *      and cut at a word boundary — see `flattenToYouTubeTitle`. Slicing the
+ *      RAW caption, which is what the composer originally did, is a third
+ *      thing again: that pushed a literal newline into the title field.
  *   2. the uploaded VIDEO FILENAME, extension stripped. Exactly the fallback
  *      `lib/planner/post-title.ts` uses for the planner row, so the row title
  *      and the YouTube title agree instead of disagreeing.
@@ -40,12 +43,23 @@
  * so it blocks with a message instead of crashing, and rewiring a 4,700-line
  * surface that has no reported defect was out of this fix's scope.
  */
+import {
+  YOUTUBE_TITLE_MAX_LEN,
+  flattenToYouTubeTitle,
+} from "@/lib/posts/final-caption";
 
-/** YouTube's hard cap is 100; seed a little short so an edit still fits. */
-export const YOUTUBE_TITLE_SEED_MAX = 95;
+/**
+ * The seed used to be cut at 95 — five characters of edit headroom under
+ * YouTube's cap. That headroom now costs caption text the owner asked to keep,
+ * so the seed runs to the platform cap itself. {@link YOUTUBE_TITLE_MAX_LEN} is
+ * the only cap in play: 100 is what the Data API accepts and what
+ * `z.string().trim().min(1).max(100)` on POST/PATCH /api/posts accepts, so a
+ * full-length seed still saves.
+ */
+export { YOUTUBE_TITLE_MAX_LEN };
 
 export interface YouTubeTitleSources {
-  /** The composer's caption. Only its FIRST line is used. */
+  /** The composer's caption. Used WHOLE, flattened to one line. */
   readonly caption?: string | null;
   /** The uploaded file's name, e.g. "grwm-take-3.mp4". */
   readonly videoName?: string | null;
@@ -58,22 +72,11 @@ function stripExtension(filename: string): string {
 
 /**
  * The seed title for a YouTube destination, or "" when no source has any
- * content. Never longer than {@link YOUTUBE_TITLE_SEED_MAX}, never padded,
- * never a bare newline.
+ * content. Never longer than {@link YOUTUBE_TITLE_MAX_LEN}, never padded,
+ * never multi-line.
  */
 export function resolveYouTubeTitle(sources: YouTubeTitleSources): string {
-  const candidates: string[] = [];
-
-  const caption = sources.caption ?? "";
-  const firstLine = caption.split("\n")[0] ?? "";
-  candidates.push(firstLine);
-
-  const videoName = sources.videoName ?? "";
-  if (videoName.trim()) candidates.push(stripExtension(videoName));
-
-  for (const candidate of candidates) {
-    const trimmed = candidate.trim();
-    if (trimmed) return trimmed.slice(0, YOUTUBE_TITLE_SEED_MAX).trim();
-  }
-  return "";
+  const fromCaption = flattenToYouTubeTitle(sources.caption ?? "");
+  if (fromCaption) return fromCaption;
+  return flattenToYouTubeTitle(stripExtension(sources.videoName ?? ""));
 }

@@ -192,11 +192,11 @@ describe("copy rules", () => {
     // States what to do and why.
     expect(text).toMatch(/reconnect/i);
     expect(text).toMatch(/cannot publish/i);
-    // The reassurance is load-bearing: flagging a row changes NOTHING about
-    // work already scheduled, published or earned (the publish path never
-    // reads this predicate), so the banner must say so.
-    expect(text).toMatch(/scheduled posts/i);
-    expect(text).toMatch(/not affected/i);
+    // Saved work remains, but a broken connection can prevent its publication.
+    // Do not promise scheduled posts are unaffected beside “cannot publish”.
+    expect(text).toMatch(/published videos and earnings are saved/i);
+    expect(text).toMatch(/scheduled posts need a working connection to publish/i);
+    expect(text).not.toMatch(/not affected/i);
     // The provider-migration claim is exactly what was wrong.
     expect(text).not.toMatch(/publishing partner/i);
   });

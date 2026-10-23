@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Tests for `getEditorPlanner` — the editor RESTRICTED planner read path.
  *
@@ -69,10 +70,33 @@ beforeEach(() => {
 });
 
 describe("getEditorPlanner", () => {
+  it("projects the hand-off note for the assigned editor, bounded by creatorUserIds", async () => {
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      dbRow({ editorHandOffNote: "Keep the jump cuts", editedByUserId: "ed-1" }),
+      dbRow({ id: "post-2", editedByUserId: "ed-1" }),
+    ]);
+    const out = await getEditorPlanner(["creator-a"], "ed-1");
+    expect(out.posts.map((p) => p.handOffNote)).toEqual(["Keep the jump cuts", null]);
+    const arg = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
+    expect(arg.select.editorHandOffNote).toBe(true);
+    expect(arg.select.editedByUserId).toBe(true);
+    // An unassigned editor has no creator ids: no read, so no note.
+    expect((await getEditorPlanner([])).posts).toEqual([]);
+  });
+
+  it("hides the note from another editor assigned to the same creator, and fails closed with no viewer id", async () => {
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      dbRow({ editorHandOffNote: "Keep the jump cuts", editedByUserId: "ed-1" }),
+    ]);
+    expect((await getEditorPlanner(["creator-a"], "ed-2")).posts[0].handOffNote).toBeNull();
+    expect((await getEditorPlanner(["creator-a"], null)).posts[0].handOffNote).toBeNull();
+    expect((await getEditorPlanner(["creator-a"])).posts[0].handOffNote).toBeNull();
+  });
+
   it("queries the EDITING + FEEDBACK sections, scoped to the passed creatorUserIds", async () => {
     await getEditorPlanner(["creator-a", "creator-b"]);
     const arg = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
-    expect(arg.where.creativePhase).toEqual({ in: ["EDITING", "FEEDBACK"] });
+    expect(arg.where.OR).toEqual([OUT_AT_EDITOR_WHERE, { creativePhase: "FEEDBACK", editorState: "DONE", plannedEditRequests: { none: {} }, batchEditRequest: null }]);
     expect(arg.where.userId).toEqual({ in: ["creator-a", "creator-b"] });
   });
 

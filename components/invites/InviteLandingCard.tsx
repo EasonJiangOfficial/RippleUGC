@@ -1,10 +1,42 @@
 "use client";
 
+/**
+ * The one invite offer card (Ripple V2.1 · Signal · Grid · Klein).
+ *
+ * All four public accept pages render this now — `/invite/[code]`,
+ * `/invites/[token]`, `/team-invite/[token]` and `/va-invite/[token]`. The
+ * latter two used to reimplement it inline (398L and 171L), which is why the
+ * staff invite drifted to `text-blue-600` and the VA invite to
+ * `bg-indigo-600` while this card was on the brand pigment.
+ *
+ * Two escape hatches carry the differences, and nothing else was needed:
+ *
+ *   `unauthenticatedActions` — /team-invite is the only page whose logged-out
+ *      branch is a FORM (register → e-mail code → verify) rather than a pair
+ *      of links, so it replaces just that branch.
+ *   `registerHref = null` — /va-invite is invited by e-mail address; there is
+ *      no "create an account" path, so the register CTA is omitted.
+ *
+ * V2.1 notes:
+ *   - The eyebrow is a micro-caps mono label, not a pill. It used to be
+ *     `rounded-full bg-themed-hover`, and `bg-themed-hover` is a HOVER-only
+ *     utility — that background never painted at all.
+ *   - The brand name in the headline is `--text`, not the raw brand hex. A
+ *     light brand primary (cream, the case PR #799 and this card's own test
+ *     already fixed for the CTA labels) rendered that headline word at ~1.2:1
+ *     on the white card. The pigment stays where its foreground is computed:
+ *     the monogram plate and the CTA fills, both via `readableForeground`.
+ *   - Every brand-coloured fill carries `--accent-fill-border`. Klein is
+ *     1.86:1 against the Night ground, so in the dark the border — not the
+ *     fill — is what defines the shape (visual spec, Night token table).
+ *   - Radius 0, hairline edges, mono for the money figure.
+ */
+
 import Link from "next/link";
-import { AlertCircle, DollarSign, LogIn, Sparkles, UserPlus } from "lucide-react";
+import { AlertCircle, LogIn, UserPlus } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
-import { readableForeground } from "@/lib/brand-theme";
+import { accentFillLabel, DEFAULT_ACCENT_PIGMENT } from "@/lib/brand-theme";
 
 export interface InviteLandingBrand {
   brandName: string;
@@ -19,20 +51,31 @@ export interface InviteLandingCampaign {
 interface InviteLandingCardProps {
   brand: InviteLandingBrand;
   campaign: InviteLandingCampaign;
+  /** Micro-caps label above the headline. */
+  eyebrow?: string;
+  /** Sentence under the headline. */
+  description?: React.ReactNode;
   authStatus: "authenticated" | "loading" | "unauthenticated";
   isBrand: boolean;
   primaryLabel: string;
   primaryLoading: boolean;
   onPrimaryAction: () => void;
   loginHref: string;
-  registerHref: string;
-  registerLabel: string;
+  /** Omit (or pass null) when the invite has no self-signup path. */
+  registerHref?: string | null;
+  registerLabel?: string;
+  /** Replaces the default log-in/register block for the logged-out visitor. */
+  unauthenticatedActions?: React.ReactNode;
   footer?: React.ReactNode;
+  /** Shown BEFORE accept — e.g. a restricted org's outside-work cost. */
+  notice?: React.ReactNode;
 }
 
 export function InviteLandingCard({
   brand,
   campaign,
+  eyebrow = "UGC program invite",
+  description,
   authStatus,
   isBrand,
   primaryLabel,
@@ -41,15 +84,20 @@ export function InviteLandingCard({
   loginHref,
   registerHref,
   registerLabel,
+  unauthenticatedActions,
   footer,
+  notice,
 }: InviteLandingCardProps) {
-  const primaryColor = brand.brandColors?.primary ?? "#7c3aed";
-  // Raw hex driving hardcoded `text-white` glyphs/CTAs below is unreadable
-  // on light brand colors — compute the readable foreground per the shared
-  // WCAG rule instead. When no brand color is set, primaryColor falls back
-  // to the fixed violet default, whose readable foreground is white — so
-  // the "no brand color" appearance is unchanged.
-  const primaryTextColor = readableForeground(primaryColor);
+  const primaryColor = brand.brandColors?.primary ?? DEFAULT_ACCENT_PIGMENT;
+  // Fill labels go through accentFillLabel so a mid-tone default (#3791E3)
+  // cannot keep a white glyph at 3.32:1.
+  const primaryTextColor = accentFillLabel(primaryColor);
+  // Transparent in Day, lifted Klein in Night — the border is what gives a
+  // 1.86:1 fill its shape once the room lights go out.
+  const fillBorder = "var(--accent-fill-border)";
+  // Coalesce before the guard: `x && x > 0 && (…)` evaluates to the NUMBER 0
+  // when paymentPerVideo is exactly 0, and React renders a stray "0".
+  const payPerVideo = campaign.paymentPerVideo ?? 0;
 
   return (
     <GlassCard variant="glass" className="text-center">
@@ -58,42 +106,48 @@ export function InviteLandingCard({
         <img
           src={brand.brandLogo}
           alt={brand.brandName}
-          className="max-h-24 max-w-[240px] w-auto h-auto object-contain mx-auto mb-4"
+          className="mx-auto mb-4 h-auto max-h-24 w-auto max-w-[240px] object-contain"
         />
       ) : (
         <div
-          className="w-20 h-20 rounded-2xl mx-auto mb-4 flex items-center justify-center text-3xl font-bold"
-          style={{ background: primaryColor, color: primaryTextColor }}
+          className="mx-auto mb-4 flex h-20 w-20 items-center justify-center border font-mono text-heading-1 leading-none"
+          style={{
+            background: primaryColor,
+            color: primaryTextColor,
+            borderColor: fillBorder,
+          }}
         >
           {brand.brandName.charAt(0).toUpperCase()}
         </div>
       )}
 
-      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-themed-hover text-themed-muted text-xs font-medium mb-3">
-        <Sparkles className="w-3.5 h-3.5" />
-        UGC Program Invite
-      </div>
-
-      <h1 className="text-2xl font-bold tracking-tight text-themed mb-2">
-        Join{" "}
-        <span className="font-display italic" style={{ color: primaryColor }}>
-          {brand.brandName}
-        </span>
-      </h1>
-      <p className="text-themed-muted mb-6">
-        {brand.brandName} invited you to create UGC for their brand on
-        RippleUGC.
+      <p className="mb-3 font-mono text-micro uppercase text-themed-muted">
+        {eyebrow}
       </p>
 
-      {campaign.paymentPerVideo && campaign.paymentPerVideo > 0 && (
-        <div className="surface-card p-4 mb-6 text-left rounded-xl">
-          <div className="flex items-center gap-2 text-themed">
-            <DollarSign className="w-5 h-5" style={{ color: primaryColor }} />
-            <span className="font-semibold">
-              ${campaign.paymentPerVideo.toFixed(2)} per approved video
+      <h1 className="text-heading-2 text-themed">Join {brand.brandName}</h1>
+      <p className="mb-6 mt-2 text-body text-themed-muted">
+        {description ?? (
+          <>
+            {brand.brandName} invited you to create UGC for their brand on
+            RippleUGC.
+          </>
+        )}
+      </p>
+
+      {notice ? <div className="mb-6 text-left">{notice}</div> : null}
+
+      {payPerVideo > 0 && (
+        <div className="surface-card mb-6 p-4 text-left">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="font-mono text-micro uppercase text-themed-muted">
+              Per approved video
+            </span>
+            <span className="nums font-mono text-base text-themed">
+              ${payPerVideo.toFixed(2)}
             </span>
           </div>
-          <p className="text-xs text-themed-dim mt-1">
+          <p className="mt-1.5 text-body-sm text-themed-dim">
             Plus view-based bonuses if applicable.
           </p>
         </div>
@@ -104,48 +158,62 @@ export function InviteLandingCard({
           onClick={onPrimaryAction}
           isLoading={primaryLoading}
           className="w-full"
-          style={{ background: primaryColor, color: primaryTextColor }}
+          style={{
+            background: primaryColor,
+            color: primaryTextColor,
+            borderColor: fillBorder,
+          }}
         >
           {primaryLabel}
         </Button>
       )}
 
       {authStatus === "authenticated" && isBrand && (
-        <div className="surface-card p-4 rounded-xl text-left">
+        <div className="surface-card p-4 text-left">
           <div className="flex items-start gap-2">
-            <AlertCircle className="w-5 h-5 text-yellow-500 flex-shrink-0 mt-0.5" />
+            <AlertCircle
+              className="mt-0.5 h-5 w-5 flex-shrink-0 text-[var(--color-warning)]"
+              aria-hidden="true"
+            />
             <div>
-              <p className="text-themed font-medium text-sm">
+              <p className="text-body font-medium text-themed">
                 Brand account detected
               </p>
-              <p className="text-themed-muted text-xs mt-1">
-                You can&apos;t join a program from a brand account. Log out and
-                sign in with a creator account.
+              <p className="mt-1 text-body-sm text-themed-muted">
+                You can&apos;t accept this invite from a brand account. Log out
+                and sign in with a creator account.
               </p>
             </div>
           </div>
         </div>
       )}
 
-      {authStatus === "unauthenticated" && (
-        <div className="space-y-3">
-          <Link href={loginHref} className="block">
-            <Button variant="secondary" className="w-full">
-              <LogIn className="w-4 h-4 mr-2" />
-              Log in to join
-            </Button>
-          </Link>
-          <Link href={registerHref} className="block">
-            <Button
-              className="w-full"
-              style={{ background: primaryColor, color: primaryTextColor }}
-            >
-              <UserPlus className="w-4 h-4 mr-2" />
-              {registerLabel}
-            </Button>
-          </Link>
-        </div>
-      )}
+      {authStatus === "unauthenticated" &&
+        (unauthenticatedActions ?? (
+          <div className="space-y-3">
+            <Link href={loginHref} className="block">
+              <Button variant="secondary" className="w-full">
+                <LogIn className="mr-2 h-4 w-4" />
+                Log in to join
+              </Button>
+            </Link>
+            {registerHref && (
+              <Link href={registerHref} className="block">
+                <Button
+                  className="w-full"
+                  style={{
+                    background: primaryColor,
+                    color: primaryTextColor,
+                    borderColor: fillBorder,
+                  }}
+                >
+                  <UserPlus className="mr-2 h-4 w-4" />
+                  {registerLabel}
+                </Button>
+              </Link>
+            )}
+          </div>
+        ))}
 
       {footer}
     </GlassCard>

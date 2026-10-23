@@ -35,6 +35,32 @@ vi.mock("framer-motion", () => ({
         return createElement(String(tag), rest, children as ReactNode);
       },
   }),
+  // AdminSettingsTab now mounts a local ToastProvider/ToastWrapper (the
+  // Discord platform trending-feed card), whose ToastContainer imports
+  // AnimatePresence directly — a plain passthrough is all this suite needs.
+  AnimatePresence: ({ children }: { children?: ReactNode }) => children,
+}));
+
+/**
+ * The Discord platform trending-feed card fetches its OWN config on mount.
+ *
+ * It used to take a `lazy` prop purely so it would not, which degraded the
+ * product to suit this shared `fetch` mock: the owner opened Settings, saw only
+ * the kill switch, and had to find a "Load settings" button to pick a channel.
+ * The prop is gone; the card loads like every other setting.
+ *
+ * Stubbing the unrelated child here is the PRECISE fix, not a loosened
+ * assertion. This suite's headline test is "does NOT fetch BRANDS on initial
+ * render" — a claim about `/api/admin/brand-billing`, which is still asserted
+ * exactly as written; a sibling card's request to a different endpoint was
+ * never what it meant. The tab's real mount-time network footprint is not
+ * dropped — it is pinned explicitly, and more strictly than before, by
+ * `admin-settings-tab-mount-fetches.test.tsx`.
+ */
+vi.mock("@/components/alerts/DiscordTrendingFeedSettings", () => ({
+  DiscordTrendingFeedSettings: () => (
+    <div data-testid="discord-trending-feed-settings" />
+  ),
 }));
 
 import AdminSettingsTab from "@/app/admin/components/AdminSettingsTab";
@@ -54,6 +80,7 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     wiseAutoBatchEnabled: true,
     wiseAllSendsEnabled: false,
     paypalAllSendsEnabled: true,
+    trendingDropsEnabled: false,
     payoutLaunchAllowlist: [],
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 4,
@@ -64,6 +91,9 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     opsAlertEmails: null,
     brandSeatPriceUsd: 49,
     brandCalendlyUrl: "https://calendly.com/old-link",
+    // Sibling of brandCalendlyUrl, seeded not null: the creator PARTNER CALL
+    // booking link (owner 2026-08-08). Different meeting, different audience.
+    partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
     ...overrides,
   };
 }
@@ -250,7 +280,7 @@ describe("AdminSettingsTab — Send Stripe invoice", () => {
     );
     expect(postCalls).toHaveLength(0);
     expect(
-      await screen.findByText(/Cannot send invoice — amount is \$0/),
+      await screen.findByText(/Cannot send invoice. Amount is \$0/),
     ).toBeInTheDocument();
   });
 });

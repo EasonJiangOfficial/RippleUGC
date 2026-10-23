@@ -29,6 +29,7 @@ import {
   listRemovableRows,
   formatPlannerRowBlock,
   formatPlannerRowsNote,
+  hasStagedFootage,
   REMOVABLE_POST_STATUSES,
 } from "@/lib/inspiration/ask-planner-rows";
 import { MAX_ASK_PROPOSAL_ROWS } from "@/lib/inspiration/ask-proposal";
@@ -47,6 +48,11 @@ function row(over: Record<string, unknown> = {}) {
     creativePhase: "NOT_STARTED",
     videoId: null,
     editedVideoId: null,
+    // The real query selects this; the mapping reads it WITHOUT a fallback on
+    // purpose, so dropping the select from the query reddens these tests
+    // instead of silently zeroing the staged-clip count and weakening the
+    // delete guard that depends on it.
+    _count: { editAssets: 0 },
     ...over,
   };
 }
@@ -115,13 +121,22 @@ describe("the query itself — rules the database enforces", () => {
 
 describe("the editor hold — rule 4, on the removal path", () => {
   it("⛔ drops a row that is OUT AT AN EDITOR", async () => {
-    const held = row({ id: "held", creativePhase: "EDITING" });
+    // Held = a named job clock (2026-10-13), never the Editing column alone.
+    const held = row({ id: "held", creativePhase: "EDITING", editClaimDueAt: new Date("2099-01-01T00:00:00Z") });
     // The imported predicate agrees this row is held — the test is not carrying
     // its own copy of the rule.
     expect(editorHoldReason(held)).not.toBeNull();
     findManyMock.mockResolvedValue([held, row({ id: "free" })]);
     const rows = await listRemovableRows("u1", MAX_ASK_PROPOSAL_ROWS, NOW);
     expect(rows.map((r) => r.id)).toEqual(["free"]);
+  });
+
+  it("keeps a row the creator only dragged into Editing (no job)", async () => {
+    const label = row({ id: "label", creativePhase: "EDITING" });
+    expect(editorHoldReason(label)).toBeNull();
+    findManyMock.mockResolvedValue([label]);
+    const rows = await listRemovableRows("u1", MAX_ASK_PROPOSAL_ROWS, NOW);
+    expect(rows.map((r) => r.id)).toEqual(["label"]);
   });
 
   it("⛔ drops a row with an UNACCEPTED editor cut waiting on it", async () => {
@@ -225,5 +240,111 @@ describe("what the model is shown", () => {
     );
     expect(block).toContain("UGC Deal: Phrasly");
     expect(block).not.toContain("camp-");
+  });
+});
+
+// ─── staged clips are footage ─────────────────────────────────────────────────
+//
+// A row can carry up to MAX_EDIT_ASSET_TOTAL_BYTES of creator clips with
+// `videoId` still null: ClipsHandoffPanel uploads PostEditAsset rows and only
+// sets `videoId` at hand-off. Four places asked "is this row empty?" and all
+// four tested `videoId` alone, so the agent offered a clip-bearing row as
+// "empty (no footage)" and Confirm cascade-deleted the clips.
+
+describe("hasStagedFootage — the one definition of footage", () => {
+  it("counts an attached video", () => {
+    expect(hasStagedFootage({ videoId: "vid-1", editAssetCount: 0 })).toBe(true);
+  });
+
+  it("counts staged clips even when videoId is null", () => {
+    expect(hasStagedFootage({ videoId: null, editAssetCount: 6 })).toBe(true);
+  });
+
+  it("is false only when there is neither", () => {
+    expect(hasStagedFootage({ videoId: null, editAssetCount: 0 })).toBe(false);
+  });
+});
+
+describe("the prompt block never calls a clip-bearing row empty", () => {
+  it("says 'has footage' for a row with staged clips and no video", () => {
+    const block = formatPlannerRowBlock(
+      {
+        scheduledAt: new Date("2026-08-25T09:00:00.000Z"),
+        description: "six clips staged, never handed off",
+        referenceVideoId: null,
+        videoId: null,
+        editAssetCount: 6,
+      },
+      1,
+    );
+    expect(block).toContain("has footage");
+    expect(block).not.toContain("empty (no footage)");
+  });
+
+  it("still says empty for a genuinely empty row", () => {
+    const block = formatPlannerRowBlock(
+      {
+        scheduledAt: new Date("2026-08-25T09:00:00.000Z"),
+        description: "nothing on this one",
+        referenceVideoId: null,
+        videoId: null,
+        editAssetCount: 0,
+      },
+      1,
+    );
+    expect(block).toContain("empty (no footage)");
+  });
+});
+
+describe("listRemovableRows carries the staged-clip count", () => {
+  it("maps _count.editAssets onto the row so callers can judge", async () => {
+    findManyMock.mockResolvedValue([row({ _count: { editAssets: 3 } })]);
+    const rows = await listRemovableRows("u1", 10, NOW);
+    expect(rows[0].editAssetCount).toBe(3);
+    expect(hasStagedFootage(rows[0])).toBe(true);
+  });
+});
+
+// ─── re-reading specific rows, not another top-N ──────────────────────────────
+//
+// The post-LLM re-check asks "are THESE rows still removable?". It used to ask
+// by taking a second top-N with no campaign scope, which is a DIFFERENT set
+// from the scoped, limited list the model was shown — so a legitimately picked
+// row could be missing from the answer, and the caller drops any pick it cannot
+// find. The creator's "clear the empty rows on this deal" then silently did
+// nothing, with no error.
+
+describe("listRemovableRows — re-reading by id", () => {
+  it("narrows the query to the ids it was given", async () => {
+    findManyMock.mockResolvedValue([row({ id: "p2" })]);
+
+    await listRemovableRows("u1", 2, NOW, undefined, ["p2", "p7"]);
+
+    expect(whereClause().id).toEqual({ in: ["p2", "p7"] });
+  });
+
+  it("adds no id filter when none are given, so existing callers are unchanged", async () => {
+    await listRemovableRows("u1", 10, NOW);
+    expect(whereClause().id).toBeUndefined();
+  });
+
+  it("still applies the campaign scope alongside ids", async () => {
+    await listRemovableRows("u1", 5, NOW, ["camp-1"], ["p3"]);
+    const w = whereClause();
+    expect(w.id).toEqual({ in: ["p3"] });
+    expect(w.campaignId).toEqual({ in: ["camp-1"] });
+  });
+
+  // The staleness guard must survive: these rows are still READ FRESH, so a
+  // row that gained footage since the model saw it is still caught.
+  it("returns the fresh database state for those ids, not the caller's copy", async () => {
+    findManyMock.mockResolvedValue([
+      row({ id: "p2", videoId: "vid-now-filmed" }),
+    ]);
+
+    const rows = await listRemovableRows("u1", 1, NOW, undefined, ["p2"]);
+
+    expect(rows[0].videoId).toBe("vid-now-filmed");
+    expect(hasStagedFootage(rows[0])).toBe(true);
   });
 });

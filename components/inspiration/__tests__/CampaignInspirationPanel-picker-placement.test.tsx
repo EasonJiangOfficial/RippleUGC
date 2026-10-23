@@ -169,10 +169,16 @@ describe("CampaignInspirationPanel — simplified heading", () => {
     expect(screen.queryByText(/your watchlist/i)).toBeNull();
   });
 
-  it("keeps the title and the description he did not ask to remove", async () => {
+  /**
+   * ⛔ 2026-08-31: HE DID ASK, and this assertion is inverted rather than
+   * deleted. The owner sent one screenshot per section captioned *"remove
+   * this subtext"* / *"same with this"*. The title stays and now carries the
+   * section on its own; the sentence must not grow back.
+   */
+  it("keeps the title, and NOT the description under it", async () => {
     const { container } = await renderPanel();
     expect(container.textContent).toContain("Tracked");
-    expect(container.textContent).toContain(
+    expect(container.textContent).not.toContain(
       "Follow specific accounts per UGC deal.",
     );
   });

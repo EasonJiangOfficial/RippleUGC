@@ -17,6 +17,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   prisma: {
+    $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
     scheduledPost: {
       findMany: vi.fn(),
       updateMany: vi.fn(),
@@ -55,12 +57,25 @@ describe("buildAbandonedShellWhere", () => {
     expect(where).toEqual({
       status: "SCHEDULED",
       scheduledAt: { lte: new Date(now - SEVEN_DAYS_MS) },
-      OR: [{ videoId: null }, { targets: { none: {} } }],
+      videoId: null,
       campaignId: null,
       ultraScriptDroppedAt: null,
       script: null,
       referenceVideoId: null,
       creativePhase: "NOT_STARTED",
+      editAssets: { none: {} },
+      editDeliveries: { none: {} },
+      revisionEvents: { none: {} },
+      editBreaks: { none: {} },
+      editorState: "NOT_STARTED",
+      editedVideoId: null,
+      editedByUserId: null,
+      editStartedAt: null,
+      editClaimDueAt: null,
+      editDeliveryDueAt: null,
+      batchEditRequestId: null,
+      plannedEditRequests: { none: {} },
+      editTask: { is: null },
     });
   });
 
@@ -98,7 +113,11 @@ describe("findAbandonedShells", () => {
 });
 
 describe("cancelAbandonedShell", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.prisma.$queryRaw.mockResolvedValue([{ id: "post-1" }]);
+    mocks.prisma.$transaction.mockImplementation((fn: (tx: typeof mocks.prisma) => unknown) => fn(mocks.prisma));
+  });
 
   const row: AbandonedShellCandidate = {
     id: "post-1",
@@ -114,6 +133,8 @@ describe("cancelAbandonedShell", () => {
     const won = await cancelAbandonedShell(row, now, SEVEN_DAYS_MS);
 
     expect(won).toBe(true);
+    expect(mocks.prisma.$queryRaw).toHaveBeenCalledOnce();
+    expect(mocks.prisma.$transaction).toHaveBeenCalledOnce();
     expect(mocks.prisma.scheduledPost.updateMany).toHaveBeenCalledWith({
       where: {
         id: "post-1",
@@ -127,7 +148,16 @@ describe("cancelAbandonedShell", () => {
     // scan and the write while remaining SCHEDULED.
     const casWhere = mocks.prisma.scheduledPost.updateMany.mock.calls[0][0].where;
     expect(casWhere).toMatchObject({
-      OR: [{ videoId: null }, { targets: { none: {} } }],
+      videoId: null,
+      editAssets: { none: {} },
+      editDeliveries: { none: {} },
+      revisionEvents: { none: {} },
+      editBreaks: { none: {} },
+      plannedEditRequests: { none: {} },
+      batchEditRequestId: null,
+      editTask: { is: null },
+      editClaimDueAt: null,
+      editDeliveryDueAt: null,
       campaignId: null,
       ultraScriptDroppedAt: null,
       script: null,
@@ -141,6 +171,12 @@ describe("cancelAbandonedShell", () => {
         }),
       }),
     );
+  });
+
+  it("does not update when the post vanished before the row lock", async () => {
+    mocks.prisma.$queryRaw.mockResolvedValueOnce([]);
+    expect(await cancelAbandonedShell(row, now, SEVEN_DAYS_MS)).toBe(false);
+    expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 
   it("never deletes the row (delete/deleteMany are never called)", async () => {

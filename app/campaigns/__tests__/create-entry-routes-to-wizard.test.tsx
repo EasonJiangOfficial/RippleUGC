@@ -136,8 +136,12 @@ describe("Campaigns page · create-your-own routes into the wizard", () => {
     render(<CampaignsPageContent />);
     await openNewCampaignModal(user);
 
-    // Switch to the Create tab.
-    await user.click(screen.getByRole("button", { name: /create your own/i }));
+    // Switch to the Create tab. Redesign unit 3.4 replaced the modal's local
+    // tab strip with the shared `ui/Tabs` primitive, so the switch now carries
+    // `role="tab"` (it always should have) instead of the implicit button role.
+    // The assertion is the same one, re-pointed at the accessible role the
+    // control actually has.
+    await user.click(screen.getByRole("tab", { name: /create your own/i }));
 
     // The old inline form is gone — no campaign-name input remains.
     expect(screen.queryByLabelText(/campaign name/i)).not.toBeInTheDocument();

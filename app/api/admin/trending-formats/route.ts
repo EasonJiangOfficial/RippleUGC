@@ -20,7 +20,7 @@ import {
 } from "@/lib/inspiration/trending-formats";
 
 export async function GET() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const formats = await listTrendingFormatsForAdmin();
@@ -28,7 +28,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   let body: unknown;
@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   let body: unknown;
@@ -95,7 +95,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   let body: unknown;

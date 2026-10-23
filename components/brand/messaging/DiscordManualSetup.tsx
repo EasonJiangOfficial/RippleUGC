@@ -202,7 +202,7 @@ export function DiscordManualSetup({
       {connected && info?.connection && (
         <p
           data-testid="discord-connected-server"
-          className="text-xs text-themed-dim mb-1.5"
+          className="mb-1.5 text-body-sm text-themed-dim"
         >
           Server:{" "}
           <span className="text-themed font-medium">
@@ -217,7 +217,7 @@ export function DiscordManualSetup({
           type="button"
           data-testid="discord-manual-toggle"
           onClick={() => setOpen((o) => !o)}
-          className="inline-flex items-center gap-1 text-xs text-themed-dim hover:text-themed transition-colors"
+          className="inline-flex items-center gap-1 text-body-sm text-themed-dim transition-colors duration-state ease-state hover:text-themed"
         >
           <Chevron className="h-3.5 w-3.5" />
           {connected ? "Change server" : "Set up manually"}
@@ -225,7 +225,7 @@ export function DiscordManualSetup({
 
         {connected &&
           (confirmingDisconnect ? (
-            <span className="inline-flex items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-2 text-body-sm">
               <span data-testid="discord-disconnect-confirm-label" className="text-themed-dim">
                 Disconnect Discord?
               </span>
@@ -278,17 +278,17 @@ export function DiscordManualSetup({
       {open && (
         <div
           data-testid="discord-manual-form"
-          className="mt-3 rounded-xl border border-themed p-4 space-y-4"
+          className="mt-3 space-y-4 border border-[var(--hairline)] p-4"
         >
           {!configured && (
-            <p data-testid="discord-manual-unconfigured" className="text-xs text-themed-dim">
+            <p data-testid="discord-manual-unconfigured" className="text-body-sm text-themed-dim">
               Manual setup isn&apos;t available yet. Discord isn&apos;t configured on
               this server. Contact support.
             </p>
           )}
 
           <div>
-            <p className="text-xs font-medium text-themed mb-1.5">
+            <p className="mb-1.5 font-mono text-micro uppercase text-themed-muted">
               1. Invite the Ripple bot to your server
             </p>
             {info?.inviteUrl ? (
@@ -304,7 +304,7 @@ export function DiscordManualSetup({
                 </Button>
               </a>
             ) : (
-              <p className="text-xs text-themed-dim">
+              <p className="text-body-sm text-themed-dim">
                 The invite link will appear once Discord is configured.
               </p>
             )}
@@ -313,7 +313,7 @@ export function DiscordManualSetup({
           <div>
             <label
               htmlFor="discord-manual-guild-id"
-              className="block text-xs font-medium text-themed mb-1.5"
+              className="mb-1.5 block font-mono text-micro uppercase text-themed-muted"
             >
               2. Server ID
             </label>
@@ -327,9 +327,9 @@ export function DiscordManualSetup({
               value={guildIdInput}
               onChange={(e) => setGuildIdInput(e.target.value)}
               disabled={!configured || saving}
-              className="glass-input w-full max-w-sm px-3 py-2 text-sm rounded-lg disabled:opacity-50"
+              className="glass-input w-full max-w-sm px-3 py-2 text-body-sm disabled:opacity-50"
             />
-            <p className="text-xs text-themed-dim mt-1">
+            <p className="mt-1 text-body-sm text-themed-dim">
               Discord → Settings → Advanced → enable Developer Mode, then
               right-click your server → Copy Server ID.
             </p>
@@ -338,7 +338,7 @@ export function DiscordManualSetup({
           <div>
             <label
               htmlFor="discord-manual-channel-id"
-              className="block text-xs font-medium text-themed mb-1.5"
+              className="mb-1.5 block font-mono text-micro uppercase text-themed-muted"
             >
               Default channel ID <span className="text-themed-dim">(optional)</span>
             </label>
@@ -352,9 +352,9 @@ export function DiscordManualSetup({
               value={channelIdInput}
               onChange={(e) => setChannelIdInput(e.target.value)}
               disabled={!configured || saving}
-              className="glass-input w-full max-w-sm px-3 py-2 text-sm rounded-lg disabled:opacity-50"
+              className="glass-input w-full max-w-sm px-3 py-2 text-body-sm disabled:opacity-50"
             />
-            <p className="text-xs text-themed-dim mt-1">
+            <p className="mt-1 text-body-sm text-themed-dim">
               Fallback channel for creators without a channel mapping.
             </p>
           </div>

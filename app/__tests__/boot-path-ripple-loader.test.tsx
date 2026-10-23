@@ -121,27 +121,28 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
   const SCAN_ROOTS = ["app", "components", "lib"];
   const REPO_ROOT = path.resolve(process.cwd());
 
-  const SPINNER_RENDER_ALLOWLIST = [
+  // V2.1 redesign (2026-08-04): 14 entries removed because those files no longer
+// render <Spinner — they moved to RippleLoader, which is the WHOLE POINT of this
+// allowlist shrinking over time. It is a frozen ceiling, never a floor: entries
+// come off as surfaces migrate and must never be re-added.
+const SPINNER_RENDER_ALLOWLIST = [
     "app/(dashboard)/referrals/page.tsx",
     "app/brand/balance/page.tsx",
     "app/brand/creators/[id]/page.tsx",
     "app/brand/payments/page.tsx",
-    "app/campaigns/[id]/page.tsx",
     "app/campaigns/join/page.tsx",
-    "app/community-view/[communityId]/MemberLeaderboardClient.tsx",
+    // REMOVED 2026-08-26 (the list may only shrink, and this is it shrinking):
+    // app/community-view/[communityId]/MemberLeaderboardClient.tsx and
+    // components/editor/DriveFoldersCard.tsx both call RippleLoader directly
+    // now — `origin/main` had already migrated them — so neither renders
+    // <Spinner at all and an entry here would be the stale allowlist this
+    // guard's last test exists to catch.
     "app/community/creators/[id]/page.tsx",
     "app/community/view/[creatorId]/page.tsx",
     "app/community/view/[creatorId]/ViewAsCreatorClient.tsx",
-    "app/community/warmup-qa/page.tsx",
-    "app/editor/[creatorId]/page.tsx",
     "app/enable-creator/page.tsx",
-    "app/pricing/decide/page.tsx",
-    "app/pricing/page.tsx",
     "app/reconcile/page.tsx",
     "app/va/[creatorId]/page.tsx",
-    "app/va/[creatorId]/warmup/page.tsx",
-    "app/va/today/page.tsx",
-    "app/va/warmup/page.tsx",
     "components/access/ImpersonationGuardStates.tsx",
     "components/brand/approval/ApprovalModeCard.tsx",
     "components/brand/approvals/ApprovalQueue.tsx",
@@ -171,24 +172,16 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
     "components/community/OpportunityApplicationsPanel.tsx",
     "components/creator/ConnectPayoutsCard.tsx",
     "components/creator/PayoutInfoCard.tsx",
-    "components/editor/DriveFoldersCard.tsx",
     "components/editor/EditorManager.tsx",
     "components/inspiration/AddToPlannerSlideout.tsx",
     "components/marketplace/InboxClient.tsx",
     "components/marketplace/ProfileEditor.tsx",
-    "components/onboarding/StepAccounts.tsx",
-    "components/onboarding/StepTour.tsx",
     "components/posts/InspirationPickerPanel.tsx",
     "components/posts/ReferenceVideoViewer.tsx",
     "components/settings/BrandSettingsSections.tsx",
     "components/settings/CommunitySettingsSections.tsx",
     "components/settings/CreatorSettingsSections.tsx",
-    "components/team/LeaderEditorDetailView.tsx",
-    "components/team/LeaderEditorOverviewView.tsx",
-    "components/team/LeaderVaDetailView.tsx",
-    "components/team/LeaderVaOverviewView.tsx",
     "components/va/VaApprovalQueue.tsx",
-    "components/va/VaCalendarSubscribeCard.tsx",
     "components/va/VaManager.tsx",
     "components/workspace/dashboard/EditorDashboardView.tsx",
     "components/workspace/dashboard/VaDashboardView.tsx",
@@ -243,12 +236,32 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
     expect(allFiles.length).toBeGreaterThan(500);
   });
 
+
+/**
+ * Strip comments before applying a BAN regex.
+ *
+ * ⚠️ WHY THIS EXISTS. The ban tests below match a raw string against whole file
+ * source, so a docblock saying "`animate-spin` is banned — use RippleLoader"
+ * counted as a VIOLATION. That is backwards: writing down the rule is the
+ * behaviour we want, and it made the guard punish good documentation. Two files
+ * tripped it during the V2.1 redesign, both explaining the ban they were obeying.
+ *
+ * Deliberately crude (block + line comments, no string-literal awareness). A
+ * class name lives in JSX/TSX attributes, never inside a comment, so removing
+ * comments cannot hide a real offender — it can only stop false ones.
+ */
+function codeOnly(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+}
+
   it("no file contains the retired animate-spin idiom, outside the pending-merge allowlist", () => {
     const offenders = allFiles
       .map((full) => ({ rel: relPathOf(full), source: readFileSync(full, "utf8") }))
       .filter(
         ({ rel, source }) =>
-          /animate-spin/.test(source) &&
+          /animate-spin/.test(codeOnly(source)) &&
           !OUT_OF_SCOPE_PENDING_MERGE.includes(rel) &&
           !OUT_OF_SCOPE_CONCURRENT_EDIT.includes(rel)
       )
@@ -261,7 +274,7 @@ describe("Repo-wide guard — the retired loading idioms never come back", () =>
       .map((full) => ({ rel: relPathOf(full), source: readFileSync(full, "utf8") }))
       .filter(
         ({ rel, source }) =>
-          /border-t-blue-\d/.test(source) &&
+          /border-t-blue-\d/.test(codeOnly(source)) &&
           !OUT_OF_SCOPE_PENDING_MERGE.includes(rel) &&
           !OUT_OF_SCOPE_CONCURRENT_EDIT.includes(rel)
       )

@@ -35,6 +35,11 @@
  * Pure presentation — it renders the `MemberOpp` it is handed and calls
  * `onApply`; MemberOpportunitiesView owns the fetching and the application
  * form.
+ *
+ * V2.1: micro-caps mono field labels, mono tag chips at 2px radius with a
+ * current-colour border (never a filled pill), `--link` for the brief link,
+ * hairline rules. Every colour is a semantic token so the theme — and the
+ * pending warm-palette pass — reaches all of it.
  */
 import { ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -251,20 +256,20 @@ function DetailBody({ opp, onApply }: { opp: MemberOpp; onApply: (opp: MemberOpp
           href={opp.externalLink}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 hover:underline dark:text-blue-300"
+          className="inline-flex items-center gap-1 text-body-sm font-medium text-[var(--link)] transition-colors duration-state ease-state hover:underline"
         >
           View brief <ExternalLink className="h-3.5 w-3.5" />
         </a>
       )}
 
       {opp.kind === "REFERRAL" && !opp.isMine && (
-        <p className="text-xs text-themed-dim">
+        <p className="text-body-sm text-themed-dim">
           Referred by another member and approved by your community. Your application still
           goes to your community leaders.
         </p>
       )}
 
-      <div className="border-t border-themed pt-4">
+      <div className="border-t border-[var(--hairline)] pt-4">
         <OpportunityAction
           opp={opp}
           onApply={() => onApply(opp)}

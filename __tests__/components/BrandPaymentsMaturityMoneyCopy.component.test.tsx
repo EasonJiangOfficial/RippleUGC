@@ -64,6 +64,13 @@ const RANGE = "Jun 1 to Jun 14, 2026";
  * when the money was owed and the payouts failed. */
 const NOTHING_OWED = /nothing additional owed/i;
 
+/* 2026-08-26: the em-dash sweep (d4c5faf7) re-punctuated this page's copy, so
+ * the pins below now match a comma where they used to match " — ". Only the
+ * punctuation moved: every asserted CLAIM (which figure, which state, and which
+ * sentence must NOT appear) is unchanged, and no assertion was relaxed. Do not
+ * put the em dashes back: __tests__/copy/no-emdash-ui.test.ts forbids them in
+ * user-visible copy and its allowlist is frozen and empty. */
+
 interface Settlement {
   id: string;
   status: string;
@@ -194,7 +201,7 @@ describe("Brand Payments — maturity settlement money copy (round 6, #3/#4)", (
     await renderExpanded(settlement({ failedCents: 8_000 }));
 
     expect(
-      await screen.findByText(/failed to pay out — creators are still owed it/i),
+      await screen.findByText(/failed to pay out, creators are still owed it/i),
     ).toBeInTheDocument();
     expect(screen.getByText(/\$80\.00/)).toBeInTheDocument();
     // The lie, gone.
@@ -205,7 +212,7 @@ describe("Brand Payments — maturity settlement money copy (round 6, #3/#4)", (
     // with all three "nothing owed" conditions false, the line rendered an
     // alert icon next to an EMPTY span — a floating glyph with no sentence.
     expect(
-      screen.getByText(/Maturity window closed — no top-up was paid out\./i),
+      screen.getByText(/Maturity window closed, no top-up was paid out\./i),
     ).toBeInTheDocument();
   });
 
@@ -220,7 +227,7 @@ describe("Brand Payments — maturity settlement money copy (round 6, #3/#4)", (
     );
 
     expect(
-      await screen.findByText(/failed to pay out — creators are still owed it/i),
+      await screen.findByText(/failed to pay out, creators are still owed it/i),
     ).toBeInTheDocument();
   });
 
@@ -236,7 +243,7 @@ describe("Brand Payments — maturity settlement money copy (round 6, #3/#4)", (
 
     expect(
       await screen.findByText(
-        /sent but not confirmed by the payment provider — reconciling/i,
+        /sent but not confirmed by the payment provider, reconciling/i,
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("$30.00")).toBeInTheDocument();
@@ -264,7 +271,7 @@ describe("Brand Payments — maturity settlement money copy (round 6, #3/#4)", (
 
     expect(await screen.findByText(NOTHING_OWED)).toBeInTheDocument();
     expect(
-      screen.queryByText(/failed to pay out — creators are still owed it/i),
+      screen.queryByText(/failed to pay out, creators are still owed it/i),
     ).not.toBeInTheDocument();
   });
 });

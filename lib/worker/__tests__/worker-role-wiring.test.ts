@@ -43,6 +43,19 @@ const WORKER_INDEX_PATH = path.resolve(
 const src = readFileSync(WORKER_INDEX_PATH, "utf8");
 const lines = src.split("\n");
 
+it("registers delayed failed-account retries only on the scrape replica", () => {
+  // Match the complete gate, including its close brace: neither startup nor
+  // shutdown registration may drift outside the scrape-only block.
+  const gatedRetry = /if\s*\(roles\.has\("scrape"\)\)\s*\{\s*const\s+(\w+)\s*=\s*startAccountRefreshRetryWorker\(\);\s*installRetryShutdown\(\{\s*close:\s*\(\)\s*=>\s*\1\.shutdown\(\)\s*\}\);\s*\}/;
+  expect(gatedRetry.test(src)).toBe(true);
+  // A second ungated registration must fail even if the valid block remains.
+  const outsideGate = src.replace(gatedRetry, "");
+  expect(/\bstartAccountRefreshRetryWorker\s*\(/.test(outsideGate)).toBe(false);
+  const retryVariable = src.match(gatedRetry)![1];
+  expect(new RegExp(`\\b${retryVariable}\\.shutdown\\s*\\(`).test(outsideGate)).toBe(false);
+  expect(ROLE_QUEUES.scrape).toContain("failed-account-refresh");
+});
+
 // Derived from roles.ts (the actual source of truth), NOT re-hardcoded here —
 // this file's job is to check index.ts against roles.ts, not to maintain a
 // third independent list of role names.
@@ -101,7 +114,7 @@ function extractWorkerSites(): WorkerSite[] {
 describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () => {
   const sites = extractWorkerSites();
 
-  it("finds exactly 6 new Worker( construction sites — pinned; update ONLY when a queue is added to/removed from ROLE_QUEUES (and update ROLE_QUEUES + this count together)", () => {
+  it("finds exactly 7 new Worker( construction sites — pinned; update ONLY when a queue is added to/removed from ROLE_QUEUES (and update ROLE_QUEUES + this count together)", () => {
     // Cross-check: every non-comment line mentioning `new Worker` must have
     // been parsed as a site above. If this ever diverges from sites.length,
     // the regex failed to parse a real construction site — that is a defect
@@ -110,7 +123,11 @@ describe("worker/index.ts — new Worker( sites are gated per ROLE_QUEUES", () =
       (l) => /new Worker\b/.test(l) && !l.trim().startsWith("//"),
     );
     expect(rawLines.length).toBe(sites.length);
-    expect(sites.length).toBe(6);
+    // 6 -> 7 (2026-08-28): the "discord-trend-drop" Worker was registered. The
+    // queue and all of its producers had shipped, but nothing consumed it.
+    // discord-trend-drop was already owned by housekeeping in ROLE_QUEUES, so
+    // no roles.ts change is needed.
+    expect(sites.length).toBe(7);
   });
 
   it("every site resolved a queue name (parse sanity)", () => {
@@ -165,7 +182,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 44 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 60 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -235,7 +252,64 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // provider. The owner cancelled the Outstand subscription on 2026-08-24,
     // the API answers HTTP 402 on every route, and the whole implementation
     // is deleted — so the safety net had nothing left to reconcile.
-    expect(cronLineIdxs.length).toBe(44);
+    // 44 -> 51 (2026-08-26, the V2 catch-up merge). This branch's crons are the
+    // UNION of both sides. Production's 44 gain V2's SEVEN that the merge had
+    // dropped or that production never had:
+    //   "editor-pool-stale-sweep"      (*/5)     org-side editor marketplace
+    //   "edit-request-timeout-sweep"   (*/5)     Q14 auto-refund on timeout
+    //   "edit-request-ingredient-sweep"(*/5)     orphan ingredient cleanup
+    //   "editor-release-alerts"        (*/5)     release-rate reconciler
+    //   "discord-health"               (15 */6)
+    //   "discord-trending-drops"       (0 15)
+    //   "discord-trend-drop-resume"    (*/5)
+    //
+    // ⛔ "facebook-metrics-refresh" is deliberately NOT among them: production
+    // removed the whole Apify integration (see the 44 -> 42 entry above) and
+    // that decision stands — Facebook view metrics come from the Post for Me
+    // feed sync now. Its handler is not restored either.
+    //
+    // ⚠️ "editor-pool-stale-sweep" IS restored even though the 48 -> 44 entry
+    // above removed it with the Ultra pool. Its handler rides the ORG-SIDE
+    // EditTask marketplace, which the owner ruled must live; only the Ripple-
+    // operated mint sibling was Ultra's.
+    //
+    // 51 -> 50 (2026-08-26, the in-app warmup deletion). NOT a warmup cron:
+    // all three of those went in the 2026-08-08 deletion long before this
+    // branch. What went here is a DUPLICATE "discord-member-provision" cron.
+    // The catch-up merge had pasted a second, byte-for-byte equivalent copy
+    // (same lock name, same 9-minute TTL, same sweep call, differing only in
+    // whitespace and one log separator) into the slot the deleted
+    // "va-warmup-queue" cron vacated, leaving the warmup section header on top
+    // of it — which is why worker/__tests__/cron-nesting.test.ts recorded it as
+    // a "retry sibling". It never was one. Both copies took the same lock, so
+    // the sweep did not double-run; the cost was a redundant registration and
+    // a lock contention every ten minutes. The canonical copy remains.
+    //
+    // 50 -> 51 (2026-08-31, clip retention). "clip-retention-sweep"
+    // ("0 * * * *", role `housekeeping`) deletes a posted video's S3 object
+    // once EVERY post using it is genuinely published past the grace period,
+    // on both the normal (publishHandoff NULL) and boosted (SHEET_PUBLISHED)
+    // rails. Owner: *"video clips should not stay in S3 forever after posting"*.
+    //
+    // 51 -> 52 (2026-09-02, boosted YouTube view counts). "boosted-youtube-refresh"
+    // ("30 */6 * * *", role `enrich`) reads PUBLIC YouTube channel data for
+    // admin-set boosted handles, which is the only boosted platform we can
+    // serve without the partner analytics API. It scans a channel to MATCH,
+    // never to CLAIM: a view count only lands on a post Ripple actually handed
+    // off. Owner: *"also use the YouTube API for boosted posts"*.
+    // Facebook adds one enrich-only resumable history/metrics tick.
+    // Instagram and TikTok each add one enrich-only resumable feed tick.
+    // Runtime headroom samples both configured worker services.
+    // +1: default-off, publish-role Swello authorized-intent recovery.
+    // +1: bounded default-off Swello terminal status observer.
+    // +1: bounded publish-role retry for credit-blocked Drive posts.
+    // 60 -> 61: swello-receipt-reconciliation (B4, 2026-10-16).
+    // 61 -> 50 (SPEC CHANGE, owner 2026-10-21: "turn off boosted posting across
+    // the board for everyone, swello is disconinuiign services"): the five
+    // Swello crons, boosted-campaign-charges, partner-analytics-refresh and the
+    // four boosted-{youtube,instagram,tiktok,facebook}-refresh crons are gone.
+    // 50 -> 51 (owner 2026-10-22): the hourly housekeeping daily-target-reminders sweep.
+    expect(cronLineIdxs.length).toBe(51);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {
@@ -351,6 +425,11 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     // Lesson-video transcode (2026-08-02). Housekeeping, NOT scrape — see the
     // ROLE_QUEUES comment in lib/worker/roles.ts.
     "./lesson-transcode": "housekeeping",
+    // Cover-picker filmstrip (2026-09-01). Housekeeping because ffmpeg already
+    // runs on that service; NOT scrape, whose user-facing mirror pool it would
+    // compete with. See worker/filmstrip.ts.
+    "./filmstrip": "housekeeping",
+    "./cover-still": "housekeeping",
   };
 
   // Which queue(s) each required module registers (per the ROLE_QUEUES doc
@@ -372,6 +451,8 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     "./media-url-backfill": ["media-url-backfill"],
     "./email-outbox": ["email-outbox"],
     "./lesson-transcode": ["lesson-transcode"],
+    "./filmstrip": ["video-filmstrip"],
+    "./cover-still": ["cover-still"],
   };
 
   const requireRe =
@@ -382,8 +463,8 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     found.push({ role: m[1], modPath: m[2] });
   }
 
-  it("finds exactly 13 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
-    expect(found.length).toBe(13);
+  it("finds exactly 15 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
+    expect(found.length).toBe(15);
     expect(found.map((f) => f.modPath).sort()).toEqual(
       Object.keys(REQUIRE_ROLE).sort(),
     );

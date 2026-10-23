@@ -16,7 +16,7 @@ import {
   handleUpdateMemberTodo,
   handleDeleteMemberTodo,
 } from "@/lib/org/member-ops-http";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function patchHandler(
   req: NextRequest,
@@ -33,7 +33,7 @@ async function patchHandler(
   });
 }
 
-export const PATCH = withJsonErrorBoundary(
+export const PATCH = routeHandler(
   "community/creators/[id]/todos/[todoId] PATCH",
   patchHandler,
 );
@@ -53,7 +53,7 @@ async function deleteHandler(
   });
 }
 
-export const DELETE = withJsonErrorBoundary(
+export const DELETE = routeHandler(
   "community/creators/[id]/todos/[todoId] DELETE",
   deleteHandler,
 );

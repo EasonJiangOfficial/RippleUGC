@@ -22,6 +22,16 @@ vi.mock("@/lib/session", () => ({
 vi.mock("@/lib/campaign-archive", () => ({
   getReconcileStatus: (...a: unknown[]) => getReconcileStatusMock(...a),
   reconcileDowngrade: (...a: unknown[]) => reconcileDowngradeMock(...a),
+  ownActiveCampaignWhere: (userId: string) => ({
+    userId, archivedAt: null, masterCampaignId: null,
+    AND: [
+      { NOT: { isMaster: true, isJoinable: true } },
+      { OR: [
+        { brandId: null },
+        { brandId: { not: userId }, brand: { orgType: { not: "COMMUNITY" } } },
+      ] },
+    ],
+  }),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -85,7 +95,7 @@ describe("GET /api/campaigns/reconcile", () => {
     // Only ACTIVE campaigns are queried (archivedAt: null).
     expect(campaignFindManyMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { userId: USER_ID, archivedAt: null, masterCampaignId: null },
+        where: expect.objectContaining({ userId: USER_ID, archivedAt: null, masterCampaignId: null }),
       }),
     );
   });

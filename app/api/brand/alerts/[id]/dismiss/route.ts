@@ -18,7 +18,7 @@ import {
   SNOOZE_MIN_DAYS,
   dismissOrgTrendAlert,
 } from "@/lib/alerts/org-trend-feed";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const bodySchema = z.object({
   snoozeDays: z
@@ -61,4 +61,4 @@ async function postHandler(
   return NextResponse.json({ success: true });
 }
 
-export const POST = withJsonErrorBoundary("brand/alerts/[id]/dismiss POST", postHandler);
+export const POST = routeHandler("brand/alerts/[id]/dismiss POST", postHandler);

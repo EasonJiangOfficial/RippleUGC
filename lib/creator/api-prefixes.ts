@@ -28,7 +28,7 @@
  * session-self-scoped: its handler derives the acting user from the SESSION
  * (`requireSession().userId`, the session-first `resolveActingUserId` — which only
  * widens to a signed, org-matched, DB-validated "View as" cookie, never a
- * body/query id — `requireProUser`, or `requireSapientAccess`, both session-plan
+ * body/query id — `requireSoftwareFeatureUser`, or `requireSapientAccess`, both session-plan
  * gates) and keys every read/write on that user id (ownership `where: { …, userId }`
  * or a membership check), NEVER on brand/org/other-user context. The three
  * brand-authority routes above, `requireBrandSession`/`requireOrgSession`/
@@ -52,9 +52,12 @@
  *                                             leaks the org's whole comment thread;
  *                                             the creator's own-post thread degrades
  *                                             to empty in PostCommentThread, no crash)
- *   /api/user/delete                          destructive whole-account delete; the
- *                                             creator side must NOT reach it (a
- *                                             staff-vs-creator split delete is round 3)
+ *   /api/user/delete                          the creator self-delete route itself
+ *                                             was REMOVED on 2026-09-03 (owner:
+ *                                             creators do not delete their own
+ *                                             accounts). The exclusion stays as
+ *                                             defence in depth so the path can
+ *                                             never be re-admitted by a prefix.
  *   /api/creator/preferred-editor             disabled (410); not called
  *   /api/posts/[id]/retry-link                public email-token GET, not a
  *                                             session-authed dashboard call
@@ -138,7 +141,8 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   // ── /api/accounts — the creator's connected accounts; `where: { id, userId }` ─
   "/api/accounts",
   "/api/accounts/[id]",
-  "/api/accounts/[id]/auto-warmup",
+  // TOMBSTONE (2026-08-08): "/api/accounts/[id]/auto-warmup" was listed here —
+  // the per-account warmup-bot toggle, deleted with the in-app warmup product.
   "/api/accounts/[id]/cookies",
   "/api/accounts/[id]/sync",
   "/api/accounts/[id]/tiktok-creator-info",
@@ -148,7 +152,7 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   "/api/finances",
   "/api/finances/post-payment",
 
-  // ── /api/videos — the creator's uploads; requireSession/requireProUser;
+  // ── /api/videos — the creator's uploads; requireSession/requireSoftwareFeatureUser;
   //    /serve enforces `path.startsWith(`${userId}/`)` ───────────────────────
   "/api/videos",
   "/api/videos/[id]/stream",
@@ -184,6 +188,10 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   // and every org/self toggle silently no-ops for that account type.
   "/api/creator/dashboard-block-visibility",
   "/api/creator/editors",
+  // GET { open } only — `creatorNavAccess("/finances")` for the session /
+  // acting user, so a dual-account editor sees the Auto Poster earnings
+  // calendar exactly when /finances (allowlisted above) would admit them.
+  "/api/creator/finances-access",
   "/api/creator/inquiries",
   "/api/creator/inquiries/[id]",
   "/api/creator/onboarding-roadmap",
@@ -193,9 +201,6 @@ export const CREATOR_SELF_SCOPED_API_ROUTES = [
   "/api/creator/referrals/balance",
   "/api/creator/referrals/link",
   "/api/creator/referrals/withdraw",
-
-  // ── /api/targets — [id] PATCH ownership-checked via scheduledPost.userId ─────
-  "/api/targets/[id]",
 
   // ── /api/drive — folders; requireProUser (session plan gate), userId-scoped ──
   "/api/drive/folders",
@@ -288,9 +293,21 @@ export function isCreatorBootstrapApiPath(pathname: string): boolean {
 }
 
 /**
- * Paths the Portfolio Maker kill switch 404s unless PORTFOLIO_MAKER_ENABLED
- * is true. The in-app editor at `/api/portfolio/profile` is exempt — that
- * route is the shareable-portfolio settings API, not the generated-site maker.
+ * Paths the Portfolio Builder kill switch 404s while
+ * `PORTFOLIO_BUILDER_ENABLED` is false (lib/portfolio/builder-enabled.ts).
+ *
+ * OWNER, 2026-08-27: *"comment out the whole portoflio builder code now theres
+ * a differnet ripple portofolio feaure"*. The OLD generated-static-site builder
+ * is retired, so its ADMIN surface is listed here too — it used to be reachable
+ * even with the maker dark. Nothing is deleted: flip the switch to re-expose.
+ *
+ * EXEMPT, because they are the DIFFERENT, still-live Ripple portfolio feature
+ * (the marketplace CreatorPublicProfile, not a generated site):
+ *   - `/api/portfolio/profile`  the in-app portfolio settings API
+ *   - `/dashboard/portfolio`    that editor's page (never matched here)
+ *   - `/portfolio/<slug>`       the public creator portfolio page
+ * Only `/portfolio/<id>/keep` inside that namespace is builder-owned: it is the
+ * relay a DEPLOYED static site's trial banner links back to.
  */
 export function isPortfolioMakerGatedPath(pathname: string): boolean {
   if (
@@ -301,6 +318,15 @@ export function isPortfolioMakerGatedPath(pathname: string): boolean {
   }
   return (
     pathname.startsWith("/portfolio-maker") ||
-    pathname.startsWith("/api/portfolio")
+    pathname.startsWith("/api/portfolio") ||
+    // Retired 2026-08-27 — the builder's admin screens and their APIs.
+    pathname === "/admin/portfolios" ||
+    pathname === "/admin/portfolio-brands" ||
+    pathname.startsWith("/api/admin/portfolios") ||
+    pathname.startsWith("/api/admin/portfolio-brands") ||
+    pathname.startsWith("/api/admin/portfolio-builder") ||
+    // Retired 2026-08-27 — `/portfolio/<id>/keep`, and ONLY that. The rest of
+    // the `/portfolio/` namespace is the new public portfolio page.
+    /^\/portfolio\/[^/]+\/keep\/?$/.test(pathname)
   );
 }

@@ -294,7 +294,7 @@ describe("PaymentIntegrationsCard — server gate", () => {
     renderCard();
     expect(
       await screen.findByText(
-        /requires a wise business account \(free to open\) — personal wise accounts can.t access the api\./i,
+        /requires a wise business account \(free to open\)\. personal wise accounts can.t access the api\./i,
       ),
     ).toBeInTheDocument();
   });

@@ -74,6 +74,11 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isRetiredProvider } from "@/lib/providers/types";
+import { sameRailWhere } from "@/lib/connected-account/rails";
+import {
+  CAMPAIGN_CONNECT_MODE_SELECT,
+  isAdminControlledConnect,
+} from "@/lib/connected-account/admin-connect-policy";
 
 /** Prisma client or an open interactive transaction — either works here. */
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -143,6 +148,14 @@ export async function findSupersededAccounts(
   // direction; a leftover duplicate card is cosmetic, retiring a live earning
   // account is not.
   if (isRetiredProvider(survivor.provider)) return [];
+  // A provider MOVE only ever happens on the API rail. A boosted deal's
+  // admin-set PARTNER account (token-less, Swello-mapped) shares the creator's
+  // @handle by design — the deal holds one account per platform PER RAIL
+  // (lib/connected-account/rails.ts) — so it is never superseded and never
+  // supersedes. Production 2026-10-06T01:41:52Z, Folk: a passive
+  // sync-from-pfm retired PARTNER Instagram @lockinwithragz this way and moved
+  // its scheduled boosted target onto the Post-for-Me account.
+  if (survivor.provider === "PARTNER") return [];
 
   const handle = normalizeHandle(survivor.username);
   // No handle, or a handle that is really the provider's own id (the
@@ -159,6 +172,8 @@ export async function findSupersededAccounts(
       id: { not: survivor.id },
       // THE SAFETY RAIL — never merge two rows from the same provider.
       provider: { not: survivor.provider },
+      // API rail only — see the PARTNER clause above.
+      ...sameRailWhere(true),
     },
     select: { id: true, username: true, provider: true, campaignId: true },
   });
@@ -241,13 +256,38 @@ export async function retireSupersededAccounts(
 
   // Carry the campaign link across, but only when the survivor has none —
   // a campaign the creator picked during THIS connect always wins.
-  const adoptedCampaignId =
+  //
+  // THE BOOSTED QUESTION (owner: the boosted rail is per-campaign, with
+  // ADMIN-SET handles and no crossover). This is a creator-reachable write —
+  // it runs off an OAuth reconnect — so it may not bind an account onto an
+  // ADMIN-CONTROLLED (boosted) campaign just because a superseded row happened
+  // to hold that link. Adoption is skipped in that case; the retired row keeps
+  // its own link (it is never cleared, see below), so no history is lost and
+  // the admin rail stays admin-set. Fails OPEN to "adopt" on a read error,
+  // matching campaignConnectMode's own fail-closed-to-CREATOR_CONNECTED rule —
+  // the new power is the admin's, and a bad read must not strand a creator.
+  const candidateCampaignId =
     survivor.campaignId ?? superseded.find((a) => a.campaignId)?.campaignId ?? null;
-  if (!survivor.campaignId && adoptedCampaignId) {
-    await db.connectedAccount.update({
-      where: { id: survivor.id },
-      data: { campaignId: adoptedCampaignId },
-    });
+  let adoptedCampaignId = candidateCampaignId;
+  if (!survivor.campaignId && candidateCampaignId) {
+    let adminControlled = false;
+    try {
+      const campaign = await db.campaign.findUnique({
+        where: { id: candidateCampaignId },
+        select: CAMPAIGN_CONNECT_MODE_SELECT,
+      });
+      adminControlled = isAdminControlledConnect(campaign);
+    } catch {
+      adminControlled = false;
+    }
+    if (adminControlled) {
+      adoptedCampaignId = null;
+    } else {
+      await db.connectedAccount.update({
+        where: { id: survivor.id },
+        data: { campaignId: candidateCampaignId },
+      });
+    }
   }
 
   // Soft retirement — `disconnectedAt` ONLY.

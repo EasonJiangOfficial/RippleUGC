@@ -39,7 +39,6 @@ export const ALERT_SOURCES = {
   EXAMPLE_VIDEO: "worker/example-video",
   EMAIL_OUTBOX: "worker/email-outbox",
   LESSON_TRANSCODE: "worker/lesson-transcode",
-  DISCORD_MEMBER_PROVISION: "worker/discord-member-provision",
   // Cron jobs (run inside the worker process)
   CRON_TOKEN_REFRESH: "cron/token-refresh",
   CRON_TOKEN_EXPIRY_ALERTS: "cron/token-expiry-alerts",
@@ -60,19 +59,58 @@ export const ALERT_SOURCES = {
   // URL, so a provider outage is ONE row no matter how many users paste.
   API_REFERENCE_ATTACH: "api/reference-attach",
   CRON_STRIPE_RECONCILIATION: "cron/stripe-reconciliation",
+  CRON_SUBSCRIPTION_PRICE_RESTORE: "cron/subscription-price-restore",
+  // Discord trending-drops (tmp/PLAN-discord-trending-drops.md, U7) — the
+  // scheduled sweep, the resume sweep, and the per-delivery send job all
+  // share this one source; `code` + `context` carry the specifics.
+  CRON_DISCORD_TREND_DROP: "cron/discord-trend-drop",
+  // Discord private-channel provisioning sweep (worker/discord-member-
+  // provision.ts, every 10 minutes). Until 2026-08-15 this source did not
+  // exist at all (`git grep -c recordAlert -- lib/discord/` was zero) — a
+  // revoked bot token made the sweep stop cold with an EMPTY summary
+  // (seen/provisioned/failed/departed all 0), and worker/index.ts only logs
+  // when one of those is non-zero, so the failure was PERFECTLY SILENT while
+  // new creators got no channels and the E-2 overwrite-repair rotation
+  // stopped running too. See DISCORD_MEMBER_PROVISION_SWEEP_FAILED below.
+  DISCORD_MEMBER_PROVISION: "worker/discord-member-provision",
+  // Discord guild health sweep (worker/discord-health.ts). Until this
+  // source existed, runDiscordHealthChecks had exactly one caller: an
+  // admin click. A dead invite or missing category stayed silent.
+  CRON_DISCORD_HEALTH: "cron/discord-health",
   CRON_HEALTH_ALERT_DIGEST: "cron/health-alert-digest",
   CRON_CAPACITY_CHECK: "cron/capacity-check",
   CRON_CREATOR_TREND_ALERTS: "cron/creator-trend-alerts",
   CRON_EDITOR_TREND_ALERTS: "cron/editor-trend-alerts",
+  // Editing-marketplace release reconciler (lib/alerts/editor-releases.ts),
+  // folded into the existing 5-minute edit-request timeout sweep. Owner,
+  // 2026-08-15: "if theres an editor thats cancelling a lot of jobs I should get
+  // notified". Emits AND resolves per editor from the SAME rolling-window query,
+  // never from "did anything happen this tick".
+  CRON_EDITOR_RELEASE_ALERTS: "cron/editor-release-alerts",
   CRON_VA_TREND_ALERTS: "cron/va-trend-alerts",
   CRON_CAMPAIGN_PACE_ALERTS: "cron/campaign-pace-alerts",
   CRON_CREATOR_PERFORMANCE_EMAILS: "cron/creator-performance-emails",
   CRON_POST_MILESTONE_EMAILS: "cron/post-milestone-emails",
+  // TOMBSTONE (2026-08-14): CRON_EDITOR_JOB_DIGEST lived here. The batched
+  // digest (worker/editor-job-digest.ts) was replaced by a per-job email
+  // (worker/editor-job-notify.ts, owner: "an email for every job") whose cron
+  // uses the generic ALERT_SOURCES.WORKER_PROCESS on failure — the same
+  // 5-minute-cadence pattern its sibling housekeeping sweeps already use, none
+  // of which have a dedicated source either.
   CRON_AUTO_PAY_CYCLES: "cron/auto-pay-cycles",
   CRON_PAYDAY_VIEW_REFRESH: "cron/payday-view-refresh",
   CRON_SAPIENT_POLL_SWEEP: "cron/sapient-poll-sweep",
   CRON_STRIPE_CONNECT_PAYOUTS: "cron/stripe-connect-payouts",
   CRON_WISE_BATCH_PAYOUTS: "cron/wise-batch-payouts",
+  // Editor-pool stale sweep (lib/editor/stale-nudge.ts): claimed >6h nudges the
+  // editor, unclaimed >2h alerts an admin that the pool is not being drained.
+  CRON_EDITOR_POOL_STALE_SWEEP: "cron/editor-pool-stale-sweep",
+  // The Discord half of "may this editor be paid?" (lib/editor/onboarding.ts's
+  // `noteEditorDiscordGateConfig`, fired from the two surfaces that read the
+  // gate). NOT a worker: this condition is only ever observed on an editor's
+  // own page load, so there is no sweep to hang it off. See
+  // EDITOR_PAYOUT_DISCORD_NOT_CONFIGURED below for why it had to exist at all.
+  EDITOR_PAYOUT_DISCORD_GATE: "editor/payout-discord-gate",
   // their VA-tz day end and alerts admin per creator when the backlog builds.
   // Overdue-SCHEDULED recovery sweep (worker/index.ts, every 60s;
   // lib/posts/recover-scheduled.ts) — surfaces posts stranded past the
@@ -86,6 +124,26 @@ export const ALERT_SOURCES = {
   // repo's abandoned-shell policy protects; every non-recoverable branch now
   // alerts through this source instead of running silently.
   CRON_DRIVE_TARGETLESS_RECOVERY: "cron/drive-targetless-recovery",
+  // Ripple V2 staff-Sheet handoff recovery sweep (worker/index.ts, every 60s;
+  // lib/sheets/handoff-recovery.ts). Owner decision D6 (2026-08-03) requires
+  // stale-Sheet-row alerting to ship WITH the handoff, because spec Q10 traded
+  // customer-facing transparency away IN EXCHANGE for internal alerting: the
+  // customer is never told a human is involved, so the ONLY signal that a
+  // handed-off post never reached the Sheet is this source.
+  CRON_SHEET_HANDOFF_RECOVERY: "cron/sheet-handoff-recovery",
+  // Ripple V2 staff-Sheet WRITE-BACK sweep (worker/index.ts, every 60s;
+  // lib/sheets/handoff-writeback.ts) — the RETURN leg of the same handoff.
+  // Deliberately a SEPARATE source from the recovery sweep above even though
+  // both run inside the same cron lock: they own DISJOINT row sets
+  // (SHEET_PENDING vs SHEET_WRITTEN) and each resolves its own incidents when
+  // its set empties. Sharing one source would make either sweep's "all clear"
+  // close the other's open incident on the very next tick, so a genuinely
+  // stuck row would flap resolved/reopened forever instead of staying visible.
+  CRON_SHEET_HANDOFF_WRITEBACK: "cron/sheet-handoff-writeback",
+  // Partner scrape refresh for boosted / partner-managed handles
+  // (worker/partner-analytics-refresh.ts). CONFIG vs handle-unknown are
+  // different remediations — do not collapse them.
+  CRON_PARTNER_ANALYTICS: "cron/partner-analytics",
   // Escrow epic (U7) — daily reconciliation job (worker/escrow-reconcile.ts):
   // internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-ledger drift
   // check, and stale-OPEN-reservation hygiene. Read-only — alerts only, never
@@ -104,6 +162,13 @@ export const ALERT_SOURCES = {
   // source above because this fires from a synchronous, brand-triggered action,
   // never from the nightly sweep.
   PAY_CYCLE_MATURITY_SETTLE: "pay-cycle/maturity-settle",
+  // `refundUnplaceableScheduledPost` (lib/scheduling/hooks.ts) — the
+  // compensating credit REFUND for a post that was charged but reached no
+  // publish rail. Shared library code, not one worker or one API route (all
+  // six ScheduledPost creators route through it), so it gets its own
+  // domain-scoped source rather than borrowing API_POSTS_CREATE and
+  // mislabeling a Drive-import or Ultra-drop refund as a POST /api/posts one.
+  SCHEDULING_REFUND: "scheduling/refund",
   // Manual Wise "Pay Now" lane (app/api/brand/payments/[id]/payout/wise). Records
   // the SAME Wise-funding failure codes as the worker batch lane, but under an api/
   // source so ops can tell an operator-triggered Pay-Now apart from the auto-batch.
@@ -120,6 +185,8 @@ export const ALERT_SOURCES = {
   // API routes — only the ones we actively wrap with withRouteAlerts
   API_STRIPE_WEBHOOK: "api/stripe/webhook",
   API_STRIPE_CHECKOUT: "api/stripe/checkout",
+  /** Hyper Credits top-up purchase (app/api/credits/topup). */
+  API_CREDITS_TOPUP: "api/credits/topup",
   API_OAUTH_INSTAGRAM: "api/oauth/instagram/callback",
   API_OAUTH_TIKTOK: "api/oauth/tiktok/callback",
   API_OAUTH_YOUTUBE: "api/oauth/youtube/callback",
@@ -148,6 +215,20 @@ export const ALERT_SOURCES = {
   // Freeze/unfreeze admin actions (drill-in page).
   API_ADMIN_ESCROW_FREEZE: "api/admin/escrow/[brandId]/freeze",
   API_ADMIN_ESCROW_UNFREEZE: "api/admin/escrow/[brandId]/unfreeze",
+  // A campaign transitions NORMAL -> BOOSTED (lib/plan/boosted-campaign-billing.ts's
+  // boostCampaign) — the ops signal audit 2.4 flags as missing: staff had no
+  // way to learn a creator boosted (or re-boosted, or self-attested the
+  // partner call) other than stumbling on it in the admin list.
+  API_CAMPAIGN_BOOST: "api/campaigns/[id]/boost",
+  // A campaign is ARCHIVED (lib/campaign-archive.ts). NOT a route source on
+  // purpose: the same write has two entry points — the creator's own
+  // `POST /api/campaigns/[id]/archive` and the downgrade reconcile — and an
+  // alert whose source depended on which one fired would split one failure mode
+  // across two rows in the feed.
+  INTERNAL_CAMPAIGN_ARCHIVE: "internal/campaign-archive",
+  // The sweep that takes an ARCHIVED deal's rows back out of the staff Sheet
+  // (lib/sheets/handoff-recovery.ts, retractArchivedCampaignHandoffs).
+  CRON_SHEET_ARCHIVED_RETRACTION: "cron/sheet-archived-retraction",
   // Escrow epic U2 (deposit lifecycle). Not in the spec's U1-U8 unit table as
   // an explicit "owner" of lib/alerts/registry.ts (that's U6's path per the
   // unit table), but U2's own acceptance criteria ("R01 ... alerts") need a
@@ -185,6 +266,13 @@ export const ALERT_SOURCES = {
   // worker/escrow-disburse.ts) that pays creators out of Ripple-held
   // balances for escrow-enabled brands.
   ESCROW_DISBURSEMENT: "escrow/disbursement",
+  // Boosted posting status sync (lib/swello/status-sync.ts): what the posting
+  // partner reports back about posts Ripple scheduled there.
+  SWELLO_STATUS_SYNC: "swello/status-sync",
+  // Boosted cancellations at the posting partner (lib/swello/remote-cancellation.ts).
+  SWELLO_CANCELLATION: "swello/cancellation",
+  // Boosted sends whose answer was lost (lib/swello/unknown-schedule-reconciliation.ts).
+  SWELLO_RECONCILIATION: "swello/reconciliation",
 } as const;
 
 export type AlertSource = (typeof ALERT_SOURCES)[keyof typeof ALERT_SOURCES];
@@ -204,7 +292,6 @@ export const ALERT_CODES = {
   // never-configured production runtime all mean the same thing to an operator
   // ("nobody is getting channels or roles right now"), and `context` carries
   // which. Splitting it would only make the same outage dedupe into three rows.
-  DISCORD_MEMBER_PROVISION_SWEEP_FAILED: "DISCORD_MEMBER_PROVISION_SWEEP_FAILED",
   // Publish worker
   PUBLISH_FAILED: "PUBLISH_FAILED",
   PUBLISH_TOKEN_REFRESH_FAILED: "PUBLISH_TOKEN_REFRESH_FAILED",
@@ -358,6 +445,12 @@ export const ALERT_CODES = {
   STRIPE_MULTIPLE_USERS_PER_CUSTOMER: "STRIPE_MULTIPLE_USERS_PER_CUSTOMER",
   STRIPE_INVOICE_PAID_NO_SUBSCRIPTION: "STRIPE_INVOICE_PAID_NO_SUBSCRIPTION",
   STRIPE_UNMAPPED_PRICE_ID: "STRIPE_UNMAPPED_PRICE_ID",
+  // Lite is off sale (2026-10-21): a subscription moved ONTO Lite from another
+  // plan, which only the Customer Portal's catalog can still do.
+  STRIPE_LITE_OFF_SALE_SWITCH: "STRIPE_LITE_OFF_SALE_SWITCH",
+  // The 2026-10-21 price restore found a subscription on a RETIRED V2 price
+  // that it will never move by itself (it has a subscription schedule).
+  STRIPE_PRICE_RESTORE_NEEDS_MANUAL: "STRIPE_PRICE_RESTORE_NEEDS_MANUAL",
   // B2 (refund/dispute visibility): a PLATFORM plan/portfolio charge was
   // refunded or disputed. Alert-first — no auto-downgrade — so an operator
   // reviews whether the user's paid access should be revoked. Entity-scoped
@@ -569,6 +662,37 @@ export const ALERT_CODES = {
   // Stripe checkout
   STRIPE_CHECKOUT_FAILED: "STRIPE_CHECKOUT_FAILED",
   STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED: "STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED",
+  // Hyper Credits — money paths that must never fail silently.
+  // The at-activation grant threw. The plan activation itself already
+  // committed, so the creator is subscribed with no credits until the nightly
+  // cron re-grants the same (user, cycle) idempotently. Degraded, not lost.
+  CREDIT_ACTIVATION_GRANT_FAILED: "CREDIT_ACTIVATION_GRANT_FAILED",
+  // A creator PAID for a credit pack and was not credited. Always CRITICAL —
+  // it needs a hand-posted ADJUSTMENT, not a retry.
+  CREDIT_TOPUP_UNCREDITED: "CREDIT_TOPUP_UNCREDITED",
+  // The other direction: a PAID credit pack was REFUNDED or CHARGED BACK and
+  // the credits are still spendable. Before this code existed the event fell
+  // through to STRIPE_PLAN_CHARGE_REVERSED, which matches by
+  // `stripeCustomerId` and told the operator "Plan charge refunded — review
+  // whether paid access should be revoked". So a $100 pack chargeback read as
+  // a SUBSCRIPTION refund and could prompt someone to revoke a live, fully
+  // paid plan while the credits it was never about stayed in the balance.
+  //
+  // ⚠️ ALERT-ONLY BY DESIGN. No automatic claw-back: the credits may already
+  // be spent, and a blind reversal drives the balance negative — a state the
+  // debit authority has no defined behaviour for. `context` carries what an
+  // operator needs to decide (credits granted, current balance, and how much
+  // of the grant the balance could still cover) plus the ADJUSTMENT they would
+  // post to act on it. See lib/stripe/credit-topup.ts.
+  CREDIT_TOPUP_CHARGE_REVERSED: "CREDIT_TOPUP_CHARGE_REVERSED",
+  // `refundUnplaceableScheduledPost` (lib/scheduling/hooks.ts) threw while
+  // trying to give back credits for a post that was charged but never
+  // reached a publish rail. Until this code existed the failure was ONLY
+  // `console.error`'d — a creator owed a refund with nobody alerted. Always
+  // CRITICAL for the same reason CREDIT_TOPUP_UNCREDITED is: the ledger and
+  // the world now disagree, and only a human posting a manual REFUND/
+  // ADJUSTMENT can close the gap.
+  SCHEDULING_REFUND_FAILED: "SCHEDULING_REFUND_FAILED",
   // PFM / external providers
   // RESERVED — no call site (verified 2026-08-22). Named in the
   // PROVIDER_MODEL_UNAVAILABLE doc comment below as the contrasting
@@ -624,6 +748,10 @@ export const ALERT_CODES = {
   EMAIL_PRIMARY_PROVIDER_DEGRADED: "EMAIL_PRIMARY_PROVIDER_DEGRADED",
   // Capacity early-warning (system-health/capacity feature)
   CAPACITY_NEAR_LIMIT: "CAPACITY_NEAR_LIMIT",
+  STORAGE_READ_HEALTH_FAILED: "STORAGE_READ_HEALTH_FAILED",
+  // Editor pool: a task sat AVAILABLE past the unclaimed SLA (~2h) — admin
+  // visibility that the pool is not being drained.
+  EDITOR_POOL_TASK_UNCLAIMED: "EDITOR_POOL_TASK_UNCLAIMED",
   // Drive watch (fail-closed): a folder with a RAW inbox has NO READY
   // folder configured — the poll SKIPS it entirely (never falls back to the
   // legacy single folder, which may be RAW) until admin sets readyFolderId.
@@ -714,9 +842,19 @@ export const ALERT_CODES = {
   // every 24 h.
   TOKEN_REFRESH_CONFIG_FAILED: "TOKEN_REFRESH_CONFIG_FAILED",
   // Overdue-SCHEDULED recovery sweep (lib/posts/recover-scheduled.ts). Both are
-  // aggregate-per-sweep WARN backlogs (operator-attention, not a runtime
-  // failure), deduped on the (source, code) fingerprint so a persistent backlog
-  // collapses into occurrenceCount across the 60s ticks instead of spamming.
+  // aggregate-per-sweep backlogs, deduped on the (source, code) fingerprint so a
+  // persistent backlog collapses into occurrenceCount across the 60s ticks
+  // instead of spamming.
+  //
+  // ⚠️ THEY DO NOT SHARE A SEVERITY, AND THAT SPLIT IS THE POINT (2026-08-16).
+  // This comment used to call both "WARN backlogs". STRANDED is now ERROR.
+  // `lib/health/digest.ts` emails only CRITICAL and ERROR, so a WARN is not a
+  // notification at all — it is a row somebody has to open an admin page to
+  // find. STRANDED rows can be posts a creator was CHARGED for and never
+  // received, and the bucket comment at the call site already said this "must
+  // page on" it, which WARN cannot do.
+  // ABANDONED stays WARN deliberately: no charge falls on a videoless shell, so
+  // it is genuine operator-attention. Do not "make them consistent".
   // STRANDED: SCHEDULED posts overdue beyond MAX_OVERDUE_MS — never
   // auto-published (too stale for a silent late post); each needs a human
   // decision (publish late or cancel).
@@ -739,6 +877,68 @@ export const ALERT_CODES = {
   // Found in production 2026-07-30 (4 rows, one the owner's own) while the
   // videoless buckets were reporting them as having "no video/targets".
   SCHEDULED_POSTS_TARGETLESS: "SCHEDULED_POSTS_TARGETLESS",
+  // ── Ripple V2 staff-Sheet handoff (spec Q4/Q9/Q10, owner decision D6) ─────
+  // A `ScheduledPost` marked `publishHandoff = SHEET_PENDING` is HANDED OFF but
+  // NOT CONFIRMED WRITTEN. That state is excluded from every recovery sweep
+  // (`NOT_HANDED_OFF_WHERE`) and blocked at the worker's publish claim, so a row
+  // that stays there is in NO queue at all: not in the Sheet, not on the publish
+  // rail, and — because Q10 forbids telling the customer a human is involved —
+  // with nobody to notice. These two codes are the ONLY signal that exists.
+  //
+  // STALE: rows still SHEET_PENDING after the recovery sweep tried to place
+  // them. Each is a creator's post that will not publish until a human acts.
+  SHEET_HANDOFF_PENDING_STALE: "SHEET_HANDOFF_PENDING_STALE",
+  // BLOCKED: the recovery sweep itself could not run while pending rows exist —
+  // the four env vars are unset/blank on this service, Google refused the staff
+  // refresh token, or the sheet could not be read. Distinct from STALE because
+  // the remediation is an OPERATOR fixing configuration/credentials, not a human
+  // publishing a post.
+  SHEET_HANDOFF_SWEEP_BLOCKED: "SHEET_HANDOFF_SWEEP_BLOCKED",
+  // ── Ripple V2 staff-Sheet WRITE-BACK (the return leg) ────────────────────
+  // `SHEET_WRITTEN` says "the row is in front of staff". It never said "staff
+  // published it", and nothing read that fact back — so a post a human DID
+  // publish stayed SCHEDULED with SCHEDULED PostTargets and got no analytics
+  // and no earnings tracking at all. `lib/sheets/handoff-writeback.ts` reads
+  // the staff-filled "Posted at (UTC)" column and settles the row; these three
+  // codes are what it says when it cannot.
+  //
+  // REJECTED: a staff row CLAIMS the post went out, but the sweep REFUSED to
+  // act on it — an unparsable/out-of-range "Posted at", a post that was
+  // cancelled/rejected meanwhile, or a post with no target left to publish.
+  // Marking a post published is an irreversible write to real state, so every
+  // one of these fails safe (writes NOTHING) and loudly. A human decides.
+  SHEET_WRITEBACK_ROW_REJECTED: "SHEET_WRITEBACK_ROW_REJECTED",
+  // BLOCKED: rows are waiting to be read back but the sweep could not read the
+  // Sheet at all (unset env vars, revoked staff token, unreadable sheet). The
+  // twin of SHEET_HANDOFF_SWEEP_BLOCKED for the return leg, and a SEPARATE code
+  // because the two sweeps own disjoint row sets and each resolves its own
+  // incident — sharing one would make them close each other's.
+  SHEET_WRITEBACK_SWEEP_BLOCKED: "SHEET_WRITEBACK_SWEEP_BLOCKED",
+  // OVERDUE: rows sitting SHEET_WRITTEN well past their scheduled slot with the
+  // "Posted at (UTC)" cell still EMPTY. Either staff have not published them
+  // (the creator's post is late and Q10 means the creator has not been told) or
+  // they published without filling the column (so Ripple will never know). Both
+  // need the same human, and without this code both are perfectly silent.
+  SHEET_WRITEBACK_OVERDUE: "SHEET_WRITEBACK_OVERDUE",
+  // PUBLISHED UNTRACKED: a staff-published target on a MINTABLE platform
+  // (TikTok/YouTube/Facebook) reached PostTarget.PUBLISHED but no PlatformPost
+  // was minted for it — either staff's pasted post_link did not resolve to
+  // this account (ambiguous or unparseable) or the mint itself threw. The post
+  // is live and earning nothing; without this it is indistinguishable from a
+  // tracked post everywhere downstream. Deliberately does NOT fire for
+  // Instagram (MINTABLE_PLATFORMS excludes it on purpose — see
+  // handoff-writeback.ts) — that is expected, not a leak. ERROR: every
+  // occurrence is a real, unrecovered tracking gap a human must reconcile.
+  SHEET_WRITEBACK_PUBLISHED_UNTRACKED: "SHEET_WRITEBACK_PUBLISHED_UNTRACKED",
+  // RETRACTION FAILED: a handed-off post LEFT the schedule — cancelled, hard
+  // deleted, sent back for approval, or stripped of its video — and Ripple could
+  // NOT write the "do not publish" marker into its Sheet row. The row is still
+  // LIVE in front of staff with a blank `rippleStatus`, so a human may publish a
+  // post the creator withdrew, to their real audience, irreversibly. There is no
+  // sweep that repairs this: the row is Ripple's to retract and the post may no
+  // longer exist to retry from. CRITICAL, entity-scoped, and it names the post
+  // id an operator must go and strike out of the Sheet by hand.
+  SHEET_HANDOFF_RETRACTION_FAILED: "SHEET_HANDOFF_RETRACTION_FAILED",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   // RESERVED — no call site (verified 2026-08-22). withRouteAlerts files
@@ -752,6 +952,33 @@ export const ALERT_CODES = {
   // carries the collision reason + any live-target summary. WARN — the user is
   // told to retry, nothing is corrupted.
   POST_RETARGET_PUBLISH_CONFLICT: "POST_RETARGET_PUBLISH_CONFLICT",
+  // A campaign just became BOOSTED (first time, or re-boosted after an
+  // un-boost) and has no admin-attached account yet — a creator who paid and
+  // booked the partner call is invisible until an admin stumbles on the
+  // `/api/admin/campaigns/boosted` list otherwise. ERROR so the health digest
+  // mails admin (WARN never leaves the inbox; digest stays CRITICAL + ERROR
+  // only). Entity-scoped per campaign so each boost gets its own row rather
+  // than collapsing into one.
+  CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH: "CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH",
+  // A BOOSTED UGC deal was ARCHIVED (owner ruling 2026-09-06: *"yeah raise
+  // alert for partner"*). It stops being charged and stops eating a
+  // plan-included slot the moment `archivedAt` is set — but the partner-run
+  // handles are still attached and the deal's queued rows are still in the
+  // staff Sheet until something takes them out. This is the ADMIN half of the
+  // signal; the PARTNER half is the Sheet retraction
+  // (retractArchivedCampaignHandoffs, lib/sheets/handoff-recovery.ts), because
+  // the Sheet — not this feed — is the surface a partner actually works from.
+  // ERROR for the same reason as its sibling above: the health digest only
+  // mails CRITICAL + ERROR, and a WARN row never leaves the inbox. Entity-scoped
+  // per campaign, so a repeat archive of the same deal folds into ONE row
+  // instead of a new one per attempt.
+  CAMPAIGN_BOOSTED_ARCHIVED: "CAMPAIGN_BOOSTED_ARCHIVED",
+  // The archived-deal Sheet retraction could NOT delete a row. The deal is
+  // archived in the database, and a live instruction for it is still sitting in
+  // front of a partner. CRITICAL, entity-scoped per post. ⛳ Unlike
+  // SHEET_HANDOFF_RETRACTION_FAILED, this one IS swept: the next tick retries
+  // it, so the alert auto-resolves when the retraction finally lands.
+  SHEET_ARCHIVED_RETRACTION_FAILED: "SHEET_ARCHIVED_RETRACTION_FAILED",
   // Client-side (browser) errors — ingested via /api/client-errors. The alert
   // `code` is one of these STABLE failure-mode literals; the route path + error
   // name are folded into the alert's entityType/entityId so the same failure on
@@ -870,6 +1097,104 @@ export const ALERT_CODES = {
   // self-healing: un-released deposits stay SETTLED_HELD and are retried next
   // tick; already-committed releases before the failure are not lost).
   ESCROW_DEPOSIT_RELEASE_FAILED: "ESCROW_DEPOSIT_RELEASE_FAILED",
+  // Discord trending-drops (U7, plan §4.2/§7/§15). A 403/404 at any delivery
+  // phase — no auto-retry until an admin clears it via "Retry now" (U9).
+  DISCORD_TREND_DROP_BLOCKED: "DISCORD_TREND_DROP_BLOCKED",
+  // A 401 on the org's bot token — the ORG-scoped circuit breaker
+  // (DiscordTrendingFeedConfig.blockedAt), independent of the platform kill
+  // switch. CRITICAL: this org's feed is now fully stopped.
+  DISCORD_TREND_DROP_ORG_BLOCKED: "DISCORD_TREND_DROP_ORG_BLOCKED",
+  // The known weak seam (plan §15 item 1): a /trending confirmation could not
+  // be sent because the queue was backed up past Discord's 15-minute
+  // interaction-token window (or the follow-up PATCH itself failed). The
+  // PUBLIC drop, if any, still posted — only this private ack was lost.
+  DISCORD_TREND_DROP_FOLLOWUP_EXPIRED: "DISCORD_TREND_DROP_FOLLOWUP_EXPIRED",
+  // Inventory-leak fix (codex stop-gate, 2026-08-14): the embed itself never
+  // sent (10 straight 429/5xx failures) — discordMessageId is still null, so
+  // NOTHING was posted. The claim row is DELETED (not left FAILED_TERMINAL)
+  // so `@@unique([feedConfigId, mediaIdentity])` releases the video for
+  // reselection instead of permanently swallowing it. ERROR, not CRITICAL —
+  // self-healing (the next sweep just picks it up again).
+  DISCORD_TREND_DROP_EMBED_ABANDONED: "DISCORD_TREND_DROP_EMBED_ABANDONED",
+  // ── EDITING MARKETPLACE: an editor is handing jobs back at a high rate ────
+  // Owner, 2026-08-15: "if theres an editor thats cancelling a lot of jobs I
+  // should get notified". ENTITY-SCOPED per editor (entityType "user"), so the
+  // fingerprint gives exactly ONE open row per editor no matter how many jobs
+  // they release — the alert is per editor per window, never per release.
+  // WARN, not ERROR: a high release rate is a person to talk to, not an outage.
+  // ⚠️ DELIBERATELY ABSENT FROM lib/alerts/auto-resolve.ts. Quiet does NOT mean
+  // cleared here — an editor who releases nothing for a week still HAS the
+  // 30-day rate that fired the alert. It is resolved instead by
+  // `reconcileEditorReleaseAlerts`, which re-runs the SAME rolling-window query
+  // that opened it and closes the row only when the editor is genuinely back
+  // under threshold.
+  EDITOR_RELEASE_RATE_HIGH: "EDITOR_RELEASE_RATE_HIGH",
+  // An editor flagged a creator's revision request as unreasonable. Owner,
+  // 2026-08-15: revisions stay unlimited and free and the editor's protection is
+  // an escalation for him to arbitrate. The alert notifies; the admin Editors
+  // tab Escalations segment is the decision queue. Entity-scoped per EDIT
+  // REQUEST (not per editor): each disputed job is its own decision. ERROR so
+  // the health digest mails it (WARN never leaves the inbox).
+  EDITOR_REVISION_ESCALATED: "EDITOR_REVISION_ESCALATED",
+  // E-3 (Discord silent failures, 2026-08-15): the private-channel
+  // provisioning sweep either threw or stopped early for a REAL reason (the
+  // guild member listing failed, a role/channel write hit 401/403 — a
+  // revoked or misconfigured bot token). Deliberately NOT fired for a
+  // `stoppedReason` of "not configured" (an intentionally unconfigured
+  // deployment) or "waiting out a Discord rate limit" (the ORIGINAL rate
+  // limit already alerted when it first hit; every later tick honoring the
+  // same persisted deadline is not a new failure) — see
+  // worker/discord-member-provision.ts#isBenignStop. ERROR: unlike a single
+  // rate-limited tick, this means the sweep is not doing its job at all.
+  DISCORD_MEMBER_PROVISION_SWEEP_FAILED: "DISCORD_MEMBER_PROVISION_SWEEP_FAILED",
+  // Partner analytics scrape (worker/partner-analytics-refresh.ts).
+  // CONFIG: 401/403 on OUR token — operator-fixable, never a creator grant.
+  PARTNER_ANALYTICS_CONFIG_FAILED: "PARTNER_ANALYTICS_CONFIG_FAILED",
+  // 5xx / timeout — write nothing, leave stale, never write 0.
+  PARTNER_ANALYTICS_TRANSIENT_FAILED: "PARTNER_ANALYTICS_TRANSIENT_FAILED",
+  // Handle unknown after consecutive misses. Message MUST name the creator
+  // (not just the handle) — this is the async backstop for a wrong-handle bind.
+  PARTNER_ANALYTICS_HANDLE_UNKNOWN: "PARTNER_ANALYTICS_HANDLE_UNKNOWN",
+  // A scheduled Discord health tick found one or more DEFINITIVE fails
+  // (or the sweep threw). Unknown/unconfigured is not this code.
+  DISCORD_HEALTH_CHECK_FAILED: "DISCORD_HEALTH_CHECK_FAILED",
+  // ⛔ THE MONEY GATE IS OFF, AND UNTIL 2026-08-29 THAT WAS SILENT.
+  // The owner's rule (2026-08-14) is that an editor is paid only if they are in
+  // the Ripple Discord. With the membership env unset the gate cannot ask, so
+  // NO editor can be paid — an OPERATOR fault, and the loudest thing about it
+  // used to be nothing at all: the old code answered "not_required" and waived
+  // the rule for everyone instead. ERROR, not CRITICAL: nobody's money is lost
+  // or misdirected, it is queued behind a config change. Fired from an editor
+  // page load, so the fingerprint (source+code, no entity) is what keeps a
+  // per-request condition to ONE open row with an occurrence count.
+  EDITOR_PAYOUT_DISCORD_NOT_CONFIGURED: "EDITOR_PAYOUT_DISCORD_NOT_CONFIGURED",
+  // A HELD Boosted post went out at Swello before anyone approved it (its
+  // approval-deadline cancel met Swello's lock, or never ran). Nothing can
+  // take it back; staff must know. ERROR so the health digest mails admin.
+  // Entity-scoped per post.
+  BOOSTED_UNAPPROVED_POST_WENT_OUT: "BOOSTED_UNAPPROVED_POST_WENT_OUT",
+  // A brand DENIED a held Boosted post, and one of its accounts went out
+  // anyway: the cancellation reached the posting partner too late (its DELETE
+  // timed out, then the post was already published). Nothing in Ripple can
+  // take it down, so a person must. ERROR so the health digest mails admins;
+  // entity-scoped per post.
+  BOOSTED_DENIED_POST_WENT_OUT: "BOOSTED_DENIED_POST_WENT_OUT",
+  // The posting partner REFUSED a Boosted DELETE outright (a 4xx that is not
+  // busy, locked or not_found, e.g. 401/403/400). It is not re-sent every
+  // tick (the same request is refused again), so the post may still go out:
+  // a person checks it at the partner. ERROR; entity-scoped per post.
+  BOOSTED_CANCEL_REFUSED: "BOOSTED_CANCEL_REFUSED",
+  // A Boosted send whose answer was lost is still unresolved after its posting
+  // slot: the partner feed neither shows it nor rules it out (an unreadable
+  // row that could be it). No refund, no notice and no resend happen by
+  // themselves, so a person checks it at the partner. ERROR; entity-scoped per
+  // operation.
+  BOOSTED_SEND_UNRESOLVED: "BOOSTED_SEND_UNRESOLVED",
+  // A Boosted DELETE the posting partner kept answering with something that is
+  // not a cancellation outcome (a 409, or rows that are not this post). After a
+  // few tries it is no longer re-sent, so the post may still go out: a person
+  // checks it at the partner. ERROR; entity-scoped per operation.
+  BOOSTED_CANCEL_UNRESOLVED: "BOOSTED_CANCEL_UNRESOLVED",
 } as const;
 
 export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];

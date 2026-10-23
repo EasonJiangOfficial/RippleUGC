@@ -81,7 +81,7 @@ function post(id: string, campaignId: string | null) {
     status: "SCHEDULED",
     trendingFormatId: null,
     video: null,
-    targets: [],
+    targets: [], plannedEditRequests: [],
   };
 }
 

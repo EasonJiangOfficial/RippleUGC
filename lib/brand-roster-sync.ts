@@ -17,6 +17,7 @@ import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { matchQueue } from "@/lib/queue";
 import { formatHandle } from "@/lib/platform-display";
+import { createManualRefreshContext } from "@/lib/sync/manual-account-refresh";
 
 /**
  * Hard ceiling on accounts synced for one brand in a single sweep — a backstop
@@ -76,7 +77,7 @@ export async function resolveBrandRosterAccounts(
  */
 export async function syncBrandRoster(
   brandId: string,
-  opts: { accounts?: ConnectedAccount[] } = {},
+  opts: { accounts?: ConnectedAccount[]; manual?: boolean } = {},
 ): Promise<BrandRosterSyncResult> {
   const accounts =
     opts.accounts ?? (await resolveBrandRosterAccounts(brandId));
@@ -96,6 +97,7 @@ export async function syncBrandRoster(
   let totalSynced = 0;
   const syncErrors: string[] = [];
   const affectedCreators = new Set<string>();
+  const manualContext = opts.manual ? createManualRefreshContext() : undefined;
 
   for (const account of toSync) {
     const label = `${platformLabel(account.platform)} ${formatHandle(account.username)}`;
@@ -113,6 +115,7 @@ export async function syncBrandRoster(
     try {
       const result = await syncPostsForAccount(freshAccount, {
         viewFreezeDays: settings.viewFreezeDays,
+        ...(manualContext ? { manualContext } : {}),
       });
       totalSynced += result.synced;
       if (result.synced > 0) affectedCreators.add(account.userId);

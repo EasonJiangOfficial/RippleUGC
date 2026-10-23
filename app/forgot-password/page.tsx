@@ -43,6 +43,12 @@ import { motion, AnimatePresence } from "framer-motion";
 
 type Step = "email" | "code" | "password";
 
+/**
+ * Password reset. Now on the same AuthShell/AuthCard chrome as the other four
+ * auth entries — it was the one entry still drawing a bare GlassCard centred on
+ * the page, which is why it read as a different product. The three-step flow
+ * (send code → enter code → set password → auto sign-in) is unchanged.
+ */
 export default function ForgotPasswordPage() {
   const router = useRouter();
   const [step, setStep] = useState<Step>("email");

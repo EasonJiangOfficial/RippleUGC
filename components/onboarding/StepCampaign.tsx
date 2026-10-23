@@ -8,7 +8,7 @@
  */
 
 import React, { useEffect, useState } from "react";
-import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
+import { Avatar } from "@/components/ui/Avatar";
 import { motion } from "framer-motion";
 import { Folders, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -26,8 +26,8 @@ import {
   parseWizardCampaign,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
-import { readableForeground } from "@/lib/brand-theme";
 import { PLATFORM_LABELS } from "@/lib/campaign/required-platforms";
+import { formatCompactCount } from "@/lib/format-views";
 
 interface JoinableCampaign {
   id: string;
@@ -55,9 +55,9 @@ function requiredPlatformLabel(platform: string): string {
 }
 
 function fmtJoinViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
-  return String(n);
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n).replace(/\.0(?=[KMB]$)/, "");
 }
 
 function joinPaySummary(j: JoinableCampaign): string {
@@ -189,8 +189,8 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
         title={tab === "join" ? "Join a UGC deal" : "Create your UGC deal"}
         sub={
           tab === "join"
-            ? "Already part of a brand? Browse open UGC deals you can join — no invite code needed. Pay, hashtags, and limits come from the brand."
-            : "A UGC deal groups everything for one content project — accounts, scheduled posts, views, and earnings. This is your real UGC deal, not a demo."
+            ? "Already part of a brand? Browse open UGC deals you can join, no invite code needed. Pay, hashtags, and limits come from the brand."
+            : "A UGC deal groups everything for one content project: accounts, scheduled posts, views, and earnings. This is your real UGC deal, not a demo."
         }
       />
 
@@ -258,22 +258,12 @@ export function StepCampaign({ onCreated }: StepCampaignProps) {
                     className="p-3 rounded-xl border border-themed hover:border-blue-500/40 transition-colors space-y-2.5"
                   >
                     <div className="flex items-center gap-3">
-                      <ImageWithFallback
-                        src={j.logoUrl}
-                        alt=""
-                        className="w-9 h-9 rounded-lg object-cover shrink-0 border border-themed"
-                        fallback={
-                          <span
-                            className="w-9 h-9 rounded-lg shrink-0 flex items-center justify-center text-sm font-semibold"
-                            style={{
-                              backgroundColor: j.color,
-                              color: readableForeground(j.color),
-                            }}
-                          >
-                            {j.name.charAt(0).toUpperCase()}
-                          </span>
-                        }
-                      />
+                      {/* The shared primitive, not a hand-rolled plate: it
+                          paints the monogram on design-system tokens, so a
+                          brand-supplied hex never reaches the DOM and cannot
+                          make the glyph unreadable (the #799/#802 bug class,
+                          previously only arithmetically avoided here). */}
+                      <Avatar src={j.logoUrl} name={j.name} size={36} />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <p className="text-sm font-medium text-themed truncate">

@@ -194,6 +194,8 @@ The BullMQ worker (`worker/index.ts`) runs as a **separate long-lived Node.js pr
 
 > **Note:** The `npm run worker` script uses `dotenv -e .env.local` which is only for local dev. On Railway, env vars are injected automatically, so use `npx tsx worker/index.ts` directly.
 
+> **Local transcription:** run `npm run dev:worker` — it starts ONLY `worker/scrape.ts` (which owns the `transcribe-video` queue) with `.env.local` loaded. Use this and not `npm run worker`: the full `worker/index.ts` also polls the LIVE staff Google Sheet and would publish real posts from a laptop. Without it running, a local transcribe job is enqueued and nothing ever picks it up, so the UI polls until it gives up.
+
 ### Required Environment Variables (Worker)
 
 The worker only needs a subset of the main app's variables. Set these in Railway's **Variables** tab:
@@ -392,7 +394,10 @@ After deployment, verify every feature works end-to-end in production:
 - [ ] Password reset flow (request reset, receive email, set new password)
 
 ### Subscriptions and Billing
-- [ ] 7-day free trial activates on registration (check `trialEndsAt` in DB)
+- [ ] Fix and verify creator registration: current password/Google paths still start a native trial and grant credits before the Decide choice
+- [ ] Accepting a fresh Decide offer starts a seven-day MAX trial and grants 30 credits once (five edits plus twenty platform posts); verify persisted acceptance and expiration
+- [ ] Continuing an active native trial preserves its end date and existing grant; retries do not grant credits twice
+- [ ] Unused trial credits do not extend trial access past its seven-day end; an explicit paid-plan choice can complete it earlier
 - [ ] Trial limits are enforced (post count, campaign count)
 - [ ] Stripe checkout for $30/month plan completes and activates PRO
 - [ ] Stripe checkout for $240/year plan completes and activates PRO
@@ -611,6 +616,11 @@ and `lib/worker/roles.ts`):
    service — a role active on zero services means its queues/crons never register
    anywhere (the coverage invariant `lib/worker/roles.ts` documents; enforced by
    `lib/worker/__tests__/worker-roles.test.ts`, not by anything at runtime).
+   **2026-08-08: `warmup` is a RETIRED-BUT-VALID token.** The in-app warmup
+   product was deleted, so it now owns zero queues and zero crons. Do NOT remove
+   it from `lib/worker/roles.ts` before removing it from the Scheduler-Poster's
+   `WORKER_ROLES` — `parseWorkerRoles` fails loud on an unknown token, so the
+   service would crash-loop at boot.
 3. For the canary specifically, confirm **exactly one** service has `housekeeping`
    active (owns `stripe-connect-payouts`, `wise-batch-payouts`,
    `media-url-backfill`, `email-outbox`). This is an **operational preference**,

@@ -28,6 +28,10 @@ describe("impersonationViewPlanStatus — full read-only view grant", () => {
     expect(status.plan).toBe("MAX");
   });
 
+  it("is credit-metered — the grant is MAX, and MAX is a Hyper Credits plan", () => {
+    expect(impersonationViewPlanStatus().creditMetered).toBe(true);
+  });
+
   it("is NOT flagged as an admin grant", () => {
     expect(impersonationViewPlanStatus().isAdmin).toBe(false);
   });
@@ -41,11 +45,16 @@ describe("impersonationViewPlanStatus — full read-only view grant", () => {
     expect(status.trialUser).toBe(false);
     expect(status.trial.isTrialing).toBe(false);
     expect(status.trial.trialExpired).toBe(false);
-    // No countdown exists any more (owner ruling 2026-08-15) — the impersonation
-    // view reports an untouched five-post budget instead of zero days.
-    expect(status.trial.trialPostsUsed).toBe(0);
-    expect(status.trial.trialPostsLimit).toBe(5);
+    // ⛳ WAS `daysLeft`, THEN `trialPostsUsed` (both 2026-08-31). The payload
+    // carries neither a server-computed day count (the client derives it from
+    // `trialEndsAt`) nor the trial post-budget numbers (no reader; removed with
+    // the `scheduledPost.count` behind them). The property is unchanged — "this
+    // view signals NO live trial" — and `trialEndsAt` is what carries it now.
     expect(status.trial.trialEndsAt).toBeNull();
+    // …and the removed fields must not come back as a zero, which would render
+    // as "0 of 5 videos left" over somebody else's app.
+    expect(status.trial).not.toHaveProperty("trialPostsUsed");
+    expect(status.trial).not.toHaveProperty("postsRemaining");
     // trialDecisionMade=true + needsDecision=false → no trial-decision prompt.
     expect(status.trialDecisionMade).toBe(true);
     expect(status.needsDecision).toBe(false);

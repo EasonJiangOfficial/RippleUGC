@@ -26,7 +26,9 @@ import {
   nameFormatViaLLM,
   publishFormatCandidate,
 } from "@/lib/inspiration/format-discovery";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
+import { withCronLock } from "@/lib/cron-lock";
+import { keepRegistered } from "./repeatable-registration";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
@@ -234,6 +236,7 @@ const formatDiscoveryWorker = new Worker<FormatDiscoveryJobData>(
   },
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 1, // serial — only one discovery run at a time
     stalledInterval: 15 * 60 * 1000,
     maxStalledCount: 2,
@@ -248,37 +251,83 @@ formatDiscoveryWorker.on("failed", (job, err) => {
   console.error(`[format-discover] Job ${job?.id} failed:`, err.message);
 });
 
-// Register the daily repeatable tick — clear stale schedulers first so a
-// changed interval (env var bump) takes effect on the next deploy.
-(async () => {
-  try {
-    const repeatables = await formatDiscoveryQueue.getRepeatableJobs();
-    for (const r of repeatables) {
+// Register the daily repeatable tick.
+// ⛔ SINGLE-FLIGHT, AND REMOVE ONLY WHAT IS STALE.
+//
+// This was remove-ALL-then-add, unlocked, at module load. Two replicas booting
+// 200 ms apart both ran it; if the second died between the remove and the add
+// (a rolling deploy, an OOM, a SIGKILL) the queue was left with ZERO
+// repeatables, enrichment silently stopped until the next boot, and NOTHING
+// alerted — the heartbeats for these lanes are written by the enrich crons
+// themselves, so the gap erases its own signal.
+//
+// The rule worker/index.ts's `drive-watch-register` already states and follows:
+// registration is single-flight across replicas (a cron lock), it removes only
+// repeatables of THIS job name whose interval no longer matches, and it does
+// not re-add when a correct one already exists — so a healthy schedule is never
+// flapped and a lock we lose costs nothing.
+// ⛳ EXPORTED, NOT `void`ed (2026-09-06) — the same change made to
+// worker/trend-ingest.ts, for the same measured reason. This promise settles
+// AFTER a test that imports this module has finished, and its console.log then
+// fires into a closing worker:
+//
+//   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+//   "onUserConsoleLog" was pending
+//
+// — ZERO failed tests and exit 1. The post-merge canary calls that `teardown`
+// and does not page, but the push gate decides on the child's real exit code
+// (correctly — its whole premise is that proof cannot come from parsed text),
+// so a push is REFUSED for a run in which nothing failed. Measured here as
+// `Tests 42858 passed | 0 failed` -> `test-gate: RED`.
+//
+// Production is unchanged: same tick, same lock, same catch. The export only
+// gives a test something to await.
+//
+// ⛳ THE STANDING GAP IS CLOSED (2026-09-06, QA A8): `keepRegistered` re-runs
+// this registration every 15 minutes for the life of the process. It used to
+// run ONCE at module load with nothing to retry it, and `withCronLock` fails
+// CLOSED on a Redis error (it warns and returns `{ ran: false }` WITHOUT
+// throwing, so the old `.catch` never fired either) — so a Redis blip during
+// boot left this queue with zero repeatables until the next deploy, silently.
+// The body below is single-flight, remove-only-stale and a no-op when a
+// correct repeatable exists, so re-running it is free.
+export const formatDiscoverRepeatableRegistration = keepRegistered("format-discover", () => withCronLock(
+  "format-discover-repeatable-register",
+  5 * 60 * 1000,
+  async () => {
+  const repeatables = await formatDiscoveryQueue.getRepeatableJobs();
+  const mine = repeatables.filter((r) => r.name === "discover-tick");
+  // Disabled: remove EVERY one of ours (the schedule must genuinely stop), and
+  // never re-add. This is the one case where removing a "current" entry is the
+  // intent rather than the bug.
+  const wanted = ENABLED ? DISCOVERY_INTERVAL_MS : null;
+  for (const r of mine) {
+    if (wanted === null || Number(r.every) !== wanted) {
       await formatDiscoveryQueue.removeRepeatableByKey(r.key);
     }
-    if (!ENABLED) {
-      console.log(
-        "[format-discover] disabled — repeatable job not registered",
-      );
-      return;
-    }
-    await formatDiscoveryQueue.add(
-      "discover-tick",
-      {},
-      {
-        repeat: { every: DISCOVERY_INTERVAL_MS },
-        jobId: "format-discover-tick",
-      },
-    );
-    console.log(
-      `[format-discover] Repeatable discovery registered (every ${Math.round(
-        DISCOVERY_INTERVAL_MS / 3_600_000,
-      )} h)`,
-    );
-  } catch (err) {
-    console.error("[format-discover] Failed to register repeatable job:", err);
   }
-})();
+  if (!ENABLED) {
+    console.log("[format-discover] disabled — repeatable job not registered");
+    return;
+  }
+  if (mine.some((r) => Number(r.every) === DISCOVERY_INTERVAL_MS)) {
+    console.log("[format-discover] Repeatable discovery already registered — leaving in place");
+    return;
+  }
+  await formatDiscoveryQueue.add(
+    "discover-tick",
+    {},
+    {
+      repeat: { every: DISCOVERY_INTERVAL_MS },
+      jobId: "format-discover-tick",
+    },
+  );
+  console.log(
+    `[format-discover] Repeatable discovery registered (every ${Math.round(
+      DISCOVERY_INTERVAL_MS / 3_600_000,
+    )} h)`,
+  );
+}));
 
 console.log(
   "[format-discover] Ready — listening for format-discover jobs",

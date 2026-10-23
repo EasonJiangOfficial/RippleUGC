@@ -14,7 +14,7 @@ const invoiceSchema = z.object({
  * POST /api/admin/brand-billing/invoice — create and send a Stripe invoice
  */
 export async function POST(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("invoices.send");
   if (error) return error;
 
   let body: unknown;

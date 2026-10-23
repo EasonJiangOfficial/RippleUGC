@@ -1,0 +1,15 @@
+import { chromium } from "playwright";
+const b = await chromium.launch({ executablePath: "/Applications/Chromium.app/Contents/MacOS/Chromium" });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+p.on("request", r => { if (r.url().includes("/api/")) console.log("REQ", r.method(), r.url().replace("http://localhost:3000","")); });
+p.on("response", r => { if (r.url().includes("/api/")) console.log("RES", r.status(), r.url().replace("http://localhost:3000","")); });
+await p.goto("http://localhost:3000/login", { waitUntil: "networkidle" });
+await p.fill('input[type="email"]', "max@ripple.local");
+await p.fill('input[type="password"]', "ripple123");
+await p.click('button[type="submit"]');
+await p.waitForTimeout(9000);
+console.log("URL:", p.url());
+const err = await p.locator("text=/wrong|invalid|incorrect|failed|error/i").allInnerTexts().catch(() => []);
+console.log("visible error:", err.slice(0,3).join(" | ") || "(none)");
+await p.screenshot({ path: "/tmp/shots/login-attempt.png" });
+await b.close();

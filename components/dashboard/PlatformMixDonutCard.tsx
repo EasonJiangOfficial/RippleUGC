@@ -32,13 +32,34 @@ import {
   currentUtcMonthKey,
   defaultMonthKey,
   monthsCoveredBySeries,
-  nextMonthKey,
-  prevMonthKey,
   type SeriesDay,
 } from "@/lib/analytics/month-day-grid";
 
 export type PlatformDonutMetric = "views" | "videos";
 type CardTab = "chart" | "calendar";
+
+const DAY_MS = 86_400_000;
+
+/**
+ * "Now", re-read at every UTC midnight.
+ *
+ * This was `useMemo(() => new Date(), [])`, frozen at mount — a dashboard left
+ * open overnight kept ringing whichever day the tab was opened on. Unix time
+ * has no leap seconds, so `getTime() % DAY_MS` is exactly the elapsed part of
+ * the UTC day; the extra second keeps an early-firing timer on the correct
+ * side of the boundary. Setting state re-runs the effect, which re-arms.
+ */
+function useUtcNow(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setNow(new Date()),
+      DAY_MS - (now.getTime() % DAY_MS) + 1_000,
+    );
+    return () => clearTimeout(timer);
+  }, [now]);
+  return now;
+}
 
 const CHART_CALENDAR_TABS = [
   { value: "chart" as const, label: "Chart" },
@@ -131,7 +152,7 @@ export function PlatformDonutCalendarCard({
     );
   }, [months]);
 
-  const now = useMemo(() => new Date(), []);
+  const now = useUtcNow();
   const cells = useMemo(
     () => buildMonthGrid(calendarSeries, month, now),
     [calendarSeries, month, now],
@@ -171,8 +192,17 @@ export function PlatformDonutCalendarCard({
                 month={month}
                 canPrev={canPrev}
                 canNext={canNext}
-                onPrev={() => canPrev && setMonth(prevMonthKey(month))}
-                onNext={() => canNext && setMonth(nextMonthKey(month))}
+                /**
+                 * Step through `months` BY INDEX, not by calendar arithmetic.
+                 * `months` holds only the months the series covers, and it is
+                 * what enables/disables these buttons — so `prevMonthKey` /
+                 * `nextMonthKey` could land on a month that is not in the
+                 * list. `indexOf` then returned -1, which disables BOTH
+                 * buttons: one click stranded the user on an empty month with
+                 * a dead pager.
+                 */
+                onPrev={() => canPrev && setMonth(months[idx - 1]!)}
+                onNext={() => canNext && setMonth(months[idx + 1]!)}
               />
             </div>
             <MonthDayGrid cells={cells} metric={copy.dayMetric} />

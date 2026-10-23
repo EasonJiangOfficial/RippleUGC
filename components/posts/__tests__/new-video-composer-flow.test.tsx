@@ -17,6 +17,10 @@
  * Plus the dependency that made the reorder worth doing at all: the campaign's
  * default hashtags still seed the box, and still never overwrite typed text.
  */
+// ⛳ The caption step title changed 2026-08-27 (owner: *"What does the psot
+// say? doesnt amek sense it should say 'choose a caption and hashtags'"*).
+// These cases navigate BY that title, so they follow it; what each one
+// asserts about the step is unchanged.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -76,6 +80,9 @@ vi.mock("@/lib/upload/video-upload", () => ({
 }));
 
 // Heavy children the step order does not depend on.
+vi.mock("@/components/posts/VideoCoverPicker", () => ({
+  VideoCoverPicker: () => <div data-testid="video-cover-picker" />,
+}));
 vi.mock("@/components/posts/InspirationPickerPanel", () => ({
   InspirationPickerPanel: () => null,
 }));
@@ -117,7 +124,8 @@ vi.mock("@/components/posts/YouTubePostSettings", () => ({
   YouTubePostSettings: () => <div data-testid="youtube-settings" />,
   DEFAULT_YOUTUBE_SETTINGS: { title: "" },
 }));
-vi.mock("@/components/posts/InstagramPostSettings", () => ({
+vi.mock("@/components/posts/InstagramPostSettings", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/components/posts/InstagramPostSettings")>(),
   InstagramPostSettings: () => <div data-testid="instagram-settings" />,
   DEFAULT_INSTAGRAM_SETTINGS: {},
 }));
@@ -201,6 +209,53 @@ async function choosePath(user: ReturnType<typeof userEvent.setup>, path: "Post"
   await user.click(screen.getByRole("button", { name: /^Just one/ }));
 }
 
+/**
+ * Press Continue until the screen titled `heading` is showing.
+ *
+ * DERIVED, NOT COUNTED — 2026-08-03. These walks used to be literal runs of
+ * `await user.click(continueButton())` with a `// → caption` comment on each,
+ * and adding one Plan-only step broke eight of them at once, none for a reason
+ * that had anything to do with what they assert. The flow's length is already
+ * data-dependent by design (`stepsForPath` drops the campaign step), so a
+ * hard-coded step count was never a property worth pinning HERE; the shape is
+ * pinned exactly once, in `__tests__/lib/planner/composer-steps.test.ts`, and in
+ * the one test below whose actual subject is the sequence of screens.
+ *
+ * The cap is a real assertion, not a convenience: it fails loudly if the target
+ * screen is unreachable, so a broken flow cannot make a test silently pass by
+ * spinning forever or by stopping somewhere else.
+ */
+async function advanceTo(
+  user: ReturnType<typeof userEvent.setup>,
+  heading: string,
+  maxSteps = 8,
+) {
+  for (let i = 0; i < maxSteps; i++) {
+    if (stepHeading() === heading) return;
+    await user.click(continueButton());
+  }
+  expect({ reached: stepHeading(), wanted: heading }).toEqual({
+    reached: heading,
+    wanted: heading,
+  });
+}
+
+/** The same walk, backwards. Same reasoning as `advanceTo`. */
+async function backTo(
+  user: ReturnType<typeof userEvent.setup>,
+  heading: string,
+  maxSteps = 8,
+) {
+  for (let i = 0; i < maxSteps; i++) {
+    if (stepHeading() === heading) return;
+    await user.click(screen.getByRole("button", { name: /Back/ }));
+  }
+  expect({ reached: stepHeading(), wanted: heading }).toEqual({
+    reached: heading,
+    wanted: heading,
+  });
+}
+
 describe("the campaign is the FIRST step on both paths", () => {
   it("Post opens on the campaign screen, not the uploader", async () => {
     const user = userEvent.setup();
@@ -230,7 +285,7 @@ describe("the campaign is the FIRST step on both paths", () => {
     await choosePath(user, "Plan");
 
     expect(continueButton().hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText("Pick a UGC deal to continue.")).toBeTruthy();
+    expectRefusalAnnouncedNotShown(continueButton(), "Pick a UGC deal to continue.");
 
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     expect(continueButton().hasAttribute("disabled")).toBe(false);
@@ -311,8 +366,7 @@ describe("neither the one-campaign nor the no-campaign creator is trapped", () =
     // a dead end, so there isn't one.
     expect(continueButton().hasAttribute("disabled")).toBe(false);
 
-    await user.click(continueButton()); // → caption
-    await user.click(continueButton()); // → platforms
+    await advanceTo(user, "Where should it post?");
     expect(stepHeading()).toBe("Where should it post?");
     expect(
       screen.getByText("Create a UGC deal first, then connect an account to it."),
@@ -350,10 +404,9 @@ describe("caption and hashtags are ONE step", () => {
     renderComposer(TWO);
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
-    await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → caption + hashtags
+    await advanceTo(user, "Choose a caption and hashtags");
 
-    expect(stepHeading()).toBe("What does this post say?");
+    expect(stepHeading()).toBe("Choose a caption and hashtags");
     expect(screen.getByLabelText("Caption")).toBeTruthy();
     expect(screen.getByLabelText("Hashtags")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Continue" })).toHaveLength(1);
@@ -364,12 +417,15 @@ describe("caption and hashtags are ONE step", () => {
   });
 
   /**
-   * ⚠️ SIX SCREENS SINCE 2026-08-23, not five. The Plan path gained an optional
-   * finished-video step — owner: *"Also have two separate steps for uploading
-   * clips … and then also a final video upload"*. This creator has no editor,
-   * so `clips` is not in their flow and `finished` is. The list is still
-   * EXACT: what this test guards is that hashtags never gets a screen of its
-   * own, and that nothing else has quietly appeared either.
+   * ⚠️ FIVE SCREENS FOR THIS CREATOR, and the count is data-dependent by
+   * design. The editor-facing material step (`clips`) is dropped for anyone
+   * with no assigned editor — this creator has none — so it is correctly
+   * absent from the list below. V2's `assets` step, which was unconditional,
+   * does not exist any more: production replaced it with `clips` and the
+   * standing rule is "no assignment, no clips surface of any kind".
+   *
+   * The list is still EXACT: what this test guards is that hashtags never gets
+   * a screen of its own, and that nothing else has quietly appeared either.
    */
   it("the whole Plan flow is five screens, and hashtags is not one of them", async () => {
     const user = userEvent.setup();
@@ -379,23 +435,40 @@ describe("caption and hashtags are ONE step", () => {
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
     for (let i = 0; i < 4; i++) {
       seen.push(stepHeading()!);
-      if (i === 3) {
-        // platforms blocks until an account is picked
-        await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
-      }
+      // The platforms step's one account is pre-selected on arrival
+      // (opt-out default, 2026-08-10) — Continue is enabled without a click.
       await user.click(continueButton());
     }
     seen.push(stepHeading()!);
     expect(seen).toEqual([
       "Which UGC deal is this for?",
       "Start from a reference",
-      "What does this post say?",
+      "Choose a caption and hashtags",
       "Where should it post?",
       "When should it go out?",
     ]);
     expect(seen).not.toContain("Add hashtags");
     // The rail agrees with the walk on every branch.
     expect(screen.getByText("5/5")).toBeTruthy();
+  });
+
+  it("the Post path did NOT gain the assets step — it already has the video", async () => {
+    // Scope check, not a style check. Ingredients brief an edit that has not
+    // happened; the Post path's `video` step IS the finished cut. Walking the
+    // whole Post flow and never seeing that heading is what proves it.
+    const user = userEvent.setup();
+    renderComposer(TWO);
+    await choosePath(user, "Post");
+    await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
+    const seen: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      seen.push(stepHeading()!);
+      if (stepHeading() === "Add your video") break;
+      await user.click(continueButton());
+    }
+    expect(seen).not.toContain("Hand the editor your material");
+    // The uploader is where the assets step would have been.
+    expect(seen).toContain("Add your video");
   });
 });
 
@@ -405,9 +478,7 @@ describe("the platforms step keeps the accounts and loses the campaign control",
     renderComposer(TWO);
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
-    await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → caption
-    await user.click(continueButton()); // → platforms
+    await advanceTo(user, "Where should it post?");
 
     expect(stepHeading()).toBe("Where should it post?");
     expect(screen.getByRole("button", { name: /@sunnyhaul/ })).toBeTruthy();
@@ -438,8 +509,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
   ) {
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: campaignName }));
-    await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → caption
+    await advanceTo(user, "Choose a caption and hashtags");
   }
 
   it("seeds from the campaign chosen in step ①", async () => {
@@ -460,8 +530,7 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     fireEvent.change(box, { target: { value: "#mine #only" } });
 
     // Back to step ① and switch campaigns — the seeding effect re-runs.
-    await user.click(screen.getByRole("button", { name: /Back/ })); // → reference
-    await user.click(screen.getByRole("button", { name: /Back/ })); // → campaign
+    await backTo(user, "Which UGC deal is this for?");
     await user.click(screen.getByRole("radio", { name: /Northbound Coffee/ }));
     await user.click(continueButton()); // → reference
     await user.click(continueButton()); // → caption
@@ -480,11 +549,9 @@ describe("campaign default hashtags still seed, and still never overwrite typing
     renderComposer(TWO);
     await choosePath(user, "Plan");
     await user.click(screen.getByRole("radio", { name: /Glow Skincare/ }));
-    await user.click(continueButton()); // → reference
-    await user.click(continueButton()); // → caption
-    await user.click(continueButton()); // → platforms
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
-    await user.click(continueButton()); // → schedule
+    await advanceTo(user, "Where should it post?");
+    // Already selected on arrival — no click needed.
+    await advanceTo(user, "When should it go out?");
     await user.click(screen.getByRole("button", { name: "Schedule it" }));
 
     // Back at the fork — one full pass done.
@@ -494,9 +561,8 @@ describe("campaign default hashtags still seed, and still never overwrite typing
       ).toBeTruthy(),
     );
 
-    await choosePath(user, "Plan");
-    await user.click(continueButton()); // campaign is remembered → reference
-    await user.click(continueButton()); // → caption
+    await choosePath(user, "Plan"); // campaign is remembered
+    await advanceTo(user, "Choose a caption and hashtags");
     expect(
       (screen.getByLabelText("Hashtags") as HTMLInputElement).value,
     ).toBe("#glowskincare #grwm");
@@ -523,6 +589,37 @@ describe("campaign default hashtags still seed, and still never overwrite typing
 });
 
 describe("the draft row is minted with a campaign now that one is always chosen first", () => {
+  it.each(["BOOSTED", "NORMAL"] as const)("shows batch covers only on Normal (%s)", async fulfilment => {
+    const user = userEvent.setup();
+    renderComposer([{ ...GLOW, fulfilment }]);
+    await user.click(screen.getByRole("button", { name: /^Post/ }));
+    await user.click(screen.getByRole("button", { name: /^Many at once/ }));
+    await user.click(continueButton());
+    await user.click(continueButton());
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["x"], "batch-cover.webm", { type: "video/webm" })] },
+    });
+    await waitFor(() => expect(uploadVideoFile).toHaveBeenCalled());
+    await user.click(continueButton());
+    expect(stepHeading()).toBe("Choose a caption and hashtags");
+    if (fulfilment === "NORMAL") expect(await screen.findByTestId("video-cover-picker")).toBeInTheDocument();
+    else expect(screen.queryByTestId("video-cover-picker")).not.toBeInTheDocument();
+  });
+
+  it.each(["BOOSTED", "NORMAL"] as const)("shows a finished video's cover only on Normal (%s)", async fulfilment => {
+    const user = userEvent.setup();
+    renderComposer([{ ...GLOW, fulfilment }]);
+    await choosePath(user, "Post");
+    await user.click(continueButton()); // reference -> video
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["x"], "cover.webm", { type: "video/webm" })] },
+    });
+    await screen.findByText("cover.webm");
+    await waitFor(() => expect(uploadVideoFile).toHaveBeenCalled());
+    if (fulfilment === "NORMAL") expect(await screen.findByTestId("video-cover-picker")).toBeInTheDocument();
+    else expect(screen.queryByTestId("video-cover-picker")).not.toBeInTheDocument();
+  });
+
   it("POSTs /api/posts/draft carrying the campaignId", async () => {
     const user = userEvent.setup();
     renderComposer(TWO);
@@ -644,7 +741,7 @@ describe("the caption field starts small and grows", () => {
     await choosePath(user, "Plan");
     // Walk to the caption step by its heading rather than a fixed number of
     // clicks: the flow's LENGTH is data-dependent and nothing may assume it.
-    while (stepHeading() !== "What does this post say?") {
+    while (stepHeading() !== "Choose a caption and hashtags") {
       await user.click(continueButton());
     }
 
@@ -662,3 +759,153 @@ describe("the caption field starts small and grows", () => {
     }
   });
 });
+
+/**
+ * ⛳ "IT SHOULD SAVE ON THERE IF THEY EXIT" (owner, 2026-08-31).
+ *
+ * Verbatim: *"As soon as a person enters the planning stage, once they change
+ * anything, including the post name, caption, whatever, it should be added to
+ * the post planner. It should save on there if they exit"*.
+ *
+ * ═══ WHAT WAS BROKEN, AND WHY NO FILTER COULD HAVE FIXED IT ════════════════
+ * `caption` and `hashtags` were component state and the ONLY request that
+ * carried them was `handleFinish`'s PATCH, on the last screen. Close the
+ * composer on the caption step and the text was gone from the browser without
+ * ever having reached the server — so the lazily minted row was still
+ * `description: ""`, no video, no targets, NOT_STARTED, i.e. an empty daily
+ * shell the planner's row X could dismiss and `GET /api/posts` then hid for
+ * good. There was nothing on the row for a predicate to recognise.
+ *
+ * The autosaver (`usePlannerServerDraft`, 500ms, diff-minimal) flushes on
+ * unmount, so unmounting IS the exit these cases drive.
+ *
+ * ⚠️ THE SECOND CASE IS AS LOAD-BEARING AS THE FIRST. Opening the composer and
+ * closing it writes NOTHING. Minting on anything the app filled in for the
+ * creator — today's date, the auto-selected campaign, the opt-out account
+ * selection, the campaign's seeded hashtags — would litter every planner with
+ * empty rows forever, which is the exact reverse of this fix.
+ */
+describe("what the creator types survives closing the composer", () => {
+  interface Call {
+    readonly url: string;
+    readonly method: string;
+    readonly body: Record<string, unknown> | null;
+  }
+
+  function recordFetch(): Call[] {
+    const calls: Call[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({
+          url: String(url),
+          method: init?.method ?? "GET",
+          body:
+            typeof init?.body === "string"
+              ? (JSON.parse(init.body) as Record<string, unknown>)
+              : null,
+        });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: "draft-1" }),
+          text: async () => JSON.stringify({ id: "draft-1" }),
+        };
+      }),
+    );
+    return calls;
+  }
+
+  /** Walk the Plan path to the one screen that owns the caption. */
+  async function toCaptionStep(user: ReturnType<typeof userEvent.setup>) {
+    await choosePath(user, "Plan");
+    while (stepHeading() !== "Choose a caption and hashtags") {
+      await user.click(continueButton());
+    }
+  }
+
+  it("mints the row and PATCHes the caption, without finishing the flow", async () => {
+    const user = userEvent.setup();
+    const calls = recordFetch();
+    const view = renderComposer([GLOW]);
+
+    await toCaptionStep(user);
+    await user.type(screen.getByLabelText("Caption"), "serum routine take 3");
+
+    // The row exists the moment there is something a human typed on it.
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.url.includes("/api/posts/draft") && c.method === "POST"),
+      ).toBe(true),
+    );
+
+    // Exit. `dispose()` flushes the pending debounce, which is the whole point.
+    view.unmount();
+
+    await waitFor(() => {
+      const patch = calls.find(
+        (c) => c.method === "PATCH" && c.url.includes("/api/posts/draft-1"),
+      );
+      expect(patch?.body?.description).toBe("serum routine take 3");
+    });
+  });
+
+  it("saves typed hashtags too, and never the campaign's seeded default", async () => {
+    const user = userEvent.setup();
+    const calls = recordFetch();
+    const view = renderComposer([GLOW]);
+
+    await toCaptionStep(user);
+    // GLOW seeds "#glowskincare #grwm" into the box. Untouched, that is the
+    // app's value and must not be written anywhere.
+    expect((screen.getByLabelText("Hashtags") as HTMLInputElement).value).toBe(
+      "#glowskincare #grwm",
+    );
+    expect(calls.some((c) => c.method !== "GET")).toBe(false);
+
+    await user.type(screen.getByLabelText("Hashtags"), " #serum");
+    view.unmount();
+
+    await waitFor(() => {
+      const patch = calls.find(
+        (c) => c.method === "PATCH" && c.url.includes("/api/posts/draft-1"),
+      );
+      expect(patch?.body?.hashtags).toBe("#glowskincare #grwm #serum");
+    });
+  });
+
+  it("⚠️ opening the composer and closing it writes NOTHING", async () => {
+    const user = userEvent.setup();
+    const calls = recordFetch();
+    const view = renderComposer([GLOW]);
+
+    // Every default this screen carries is one the app wrote: the schedule
+    // time, the pre-ticked accounts, the auto-selected single campaign and the
+    // seeded hashtags. Walking past all of them is not a change.
+    await toCaptionStep(user);
+    view.unmount();
+
+    await waitFor(() => expect(calls.some((c) => c.method !== "GET")).toBe(false));
+  });
+});
+
+/**
+ * ⛔ 2026-08-31 — THE CONTINUE REFUSAL IS OFF SCREEN, NOT GONE.
+ * Owner screenshotted "Upload a video to continue." captioned *"remove this
+ * subtext"*, and the whole family of six went with it (lib/planner/
+ * composer-steps.ts `blockedReason`). The sentence is still in the DOM as
+ * `sr-only`, wired to Continue with `aria-describedby` plus `title` — the
+ * original objection (a greyed control with only a tooltip is dead on touch
+ * and unread by a screen reader) is still true.
+ *
+ * Asserted, not merely un-asserted: the words must be PRESENT, HIDDEN, and
+ * REFERENCED by the disabled button. That fails both ways — if the visible
+ * line comes back, and if someone "cleans up" the hidden span.
+ */
+function expectRefusalAnnouncedNotShown(button: HTMLElement, text: string) {
+  const node = screen.getByTestId("composer-blocked-reason");
+  expect(node.textContent).toBe(text);
+  expect(node.className).toContain("sr-only");
+  expect(button.getAttribute("aria-describedby")).toBe(node.id);
+  expect(button.getAttribute("title")).toBe(text);
+}

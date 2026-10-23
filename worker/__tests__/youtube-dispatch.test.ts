@@ -37,7 +37,7 @@ function makeTarget(overrides: Partial<YtTarget> = {}): YtTarget {
 function assertYouTubeTargetUsable(target: YtTarget): void {
   if (!target.youtubePrivacy || target.youtubeMadeForKids === null) {
     throw new Error(
-      "YouTube target missing required settings (visibility + made-for-kids) — post was created before the YouTube flow shipped, please reschedule.",
+      "YouTube target missing required settings (visibility + made-for-kids): post was created before the YouTube flow shipped, please reschedule.",
     );
   }
 }
@@ -145,17 +145,17 @@ describe("worker — buildYouTubePublishOptions", () => {
     expect(opts.title).toBe("Padded Title");
   });
 
-  it("falls back to the caption's first line when youtubeTitle is null", () => {
+  it("falls back to the WHOLE caption when youtubeTitle is null", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeTitle: null }),
       "Caption line one\nCaption line two",
       null,
       null,
     );
-    expect(opts.title).toBe("Caption line one");
+    expect(opts.title).toBe("Caption line one Caption line two");
   });
 
-  it("falls back to the caption's first line when youtubeTitle is empty", () => {
+  it("falls back to the caption when youtubeTitle is empty", () => {
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeTitle: "" }),
       "First caption line",

@@ -39,6 +39,7 @@
 import { MessagingSettingsCard } from "@/components/brand/messaging/MessagingSettingsCard";
 import { AlertsDigestToggle } from "./AlertsDigestToggle";
 import { AlertRoutingMatrix } from "./AlertRoutingMatrix";
+import { DiscordTrendingFeedSettings } from "./DiscordTrendingFeedSettings";
 import type { AlertsVariant } from "./useUnreadAlerts";
 
 interface AlertsDiscordCardProps {
@@ -53,6 +54,11 @@ export function AlertsDiscordCard({ variant }: AlertsDiscordCardProps) {
       <AlertsDigestToggle variant={variant} />
 
       <AlertRoutingMatrix />
+
+      {/* Brand only. A community edits the same feed row from its Settings
+          "Inspo channel" card, through requireCommunityLeader; this card's
+          route is the brand-preferred requireBrandSession. */}
+      {variant !== "community" && <DiscordTrendingFeedSettings />}
     </div>
   );
 }

@@ -150,6 +150,7 @@ type Row = {
   footageApprovedAt: Date | null;
   warmupScheduled: boolean;
   manualPostUrls: unknown;
+  publishTransport?: null;
 };
 
 /**
@@ -174,6 +175,7 @@ function scheduledRow(over: Partial<Row> = {}): Row {
     footageApprovedAt: null,
     warmupScheduled: false,
     manualPostUrls: null,
+    publishTransport: null,
     ...over,
   };
 }
@@ -295,6 +297,10 @@ beforeEach(() => {
           findUnique: prismaMock.scheduledPost.findUnique,
           update: prismaMock.scheduledPost.update,
           updateMany: prismaMock.scheduledPost.updateMany,
+        },
+        campaign: {
+          findUnique: prismaMock.campaign.findUnique,
+          findFirst: prismaMock.campaign.findFirst,
         },
         postTarget: {
           findMany: prismaMock.postTarget.findMany,
@@ -586,5 +592,58 @@ describe("a decided post cannot switch approval OFF", () => {
 
     expect(res.status).toBe(200);
     expect(currentRow.creatorRequireApproval).toBe(false);
+  });
+});
+
+describe("a past-due BOOSTED release from hold is refused before any write (incident 2026-10-04 follow-up)", () => {
+
+  // B1 (owner, 2026-10-16: "I already approved it but it went back into this
+  // state"): a slot still in the future but under 3 hours away kept its time,
+  // Swello refused it, and the sweep FAILED the post.
+
+  it("control: the same release on a NORMAL-rail post still goes through", async () => {
+    currentRow = heldRow({ scheduledAt: new Date(Date.now() - 60 * 60 * 1000) });
+    const res = await PATCH(makeReq({ creatorRequireApproval: false }), { params });
+    expect(res.status).toBe(200);
+    expect(currentRow.status).toBe("SCHEDULED");
+  });
+});
+
+// Ruling 2026-10-17: approval closes 3h before a Boosted post goes out, so a
+// post can be HELD on the Boosted rail only while it is at least 4 hours away
+// (lib/scheduling/lead-time.ts heldBoostedLeadRefusal). Refused before any write.
+describe("a held Boosted post needs 4 hours on PATCH (ruling 2026-10-17)", () => {
+  const boosted = { premiumRail: true } as Partial<Row>;
+  const at = (ms: number) => new Date(Date.now() + ms);
+  const H = 3_600_000;
+
+
+  it("toggle ON at now+4h10 on a Boosted post holds it", async () => {
+    // Exactly the floor, so the route must read the same clock as the row: a
+    // real clock moves on between the two, and under load the row is then a
+    // few ms under 4h10 and refused (the full-suite flake, 2026-10-17).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      currentRow = scheduledRow({ scheduledAt: at(4 * H + 10 * 60_000), ...boosted });
+      const res = await PATCH(makeReq({ creatorRequireApproval: true }), { params });
+      expect(res.status).toBe(200);
+      expect(currentRow.status).toBe("PENDING_APPROVAL");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("control: toggle ON at now+3h30 on a NORMAL-rail post still holds it", async () => {
+    currentRow = scheduledRow({ scheduledAt: at(3.5 * H) });
+    const res = await PATCH(makeReq({ creatorRequireApproval: true }), { params });
+    expect(res.status).toBe(200);
+    expect(currentRow.status).toBe("PENDING_APPROVAL");
+  });
+
+
+  it("a caption edit on a held Boosted post near its time is not judged", async () => {
+    currentRow = heldRow({ scheduledAt: at(3.5 * H), ...boosted });
+    const res = await PATCH(makeReq({ description: "new caption" }), { params });
+    expect(res.status).not.toBe(400);
   });
 });

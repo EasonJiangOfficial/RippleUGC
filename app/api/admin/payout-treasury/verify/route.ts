@@ -59,7 +59,7 @@ export interface PayoutTreasuryVerifyResponse {
 }
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("settings.payouts");
   if (error) return error;
 
   // CSRF header check — cheap, rejected before rate limiting consumes quota.

@@ -29,7 +29,7 @@ import { CREATIVE_PHASES } from "@/lib/planner/creative-phase";
 
 /** Verbatim from the render site, minus the drag/selection state classes. */
 const PILL_WRAPPER =
-  "inline-flex items-center gap-0.5 px-2 py-0.5 rounded-sm text-micro font-mono uppercase ring-1 ring-inset ring-transparent";
+  "inline-flex items-center gap-0.5 px-2 py-0.5 rounded-sm text-micro ring-1 ring-inset ring-transparent";
 
 function PillRow({ base, label }: { readonly base: string; readonly label: string }) {
   return (
@@ -52,9 +52,49 @@ function PillRow({ base, label }: { readonly base: string; readonly label: strin
   );
 }
 
+/**
+ * The three surfaces the same pill lands on, stacked so one frame proves they
+ * share a typeface and a case (owner, 2026-08-31: "keep the font the same on
+ * the post planner statuses"). Wrappers copied verbatim from
+ * `PostPlannerTable`'s `PhaseSection` header, `PostPlannerTable`'s row pill,
+ * and `StatusPicker`'s menu-option pill.
+ */
+function ConsistencyRow() {
+  const header = "inline-flex items-center px-2 py-0.5 rounded-sm text-micro";
+  const row =
+    "inline-flex items-center gap-0.5 px-2 py-0.5 rounded-sm text-micro ring-1 ring-inset ring-transparent";
+  const menu = "inline-flex items-center px-2 py-0.5 rounded-sm text-micro";
+  return (
+    <div
+      className="rounded-lg p-4"
+      style={{ background: "var(--surface)" }}
+      data-testid="phase-pills-consistency"
+    >
+      <p className="mb-3 text-xs text-themed-dim">
+        Group header / table row / picker menu — one typeface, one case:
+      </p>
+      <div className="flex flex-wrap items-center gap-4">
+        <span className="inline-flex items-center gap-2">
+          <span className={`${header} ${PHASE_PILL_STYLES.EDITING.className}`}>
+            {PHASE_PILL_STYLES.EDITING.label}
+          </span>
+          <span className="text-micro nums text-themed-dim">4 posts</span>
+        </span>
+        <span className={`${row} ${PHASE_PILL_STYLES.FEEDBACK.className}`}>
+          {PHASE_PILL_STYLES.FEEDBACK.label}
+        </span>
+        <span className={`${menu} ${PHASE_PILL_STYLES.POSTED.className}`}>
+          {PHASE_PILL_STYLES.POSTED.label}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function PhasePillStates() {
   return (
     <div className="space-y-4">
+      <ConsistencyRow />
       <PillRow base="--surface" label="On a card:" />
       <PillRow base="--background" label="On the page:" />
       <PillRow base="--surface-hover" label="On a hovered row:" />

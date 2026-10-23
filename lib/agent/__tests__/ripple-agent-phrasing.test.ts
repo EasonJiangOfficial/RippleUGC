@@ -24,11 +24,11 @@
  *     the sentences it can read must still route correctly. That direction is
  *     asserted for every row, unconditionally.
  *
- *   LIVE (`describe.skipIf`, needs GROQ_API_KEY)  the REAL CLASSIFIER
+ *   LIVE (`describe.skipIf`, explicit RUN_LIVE_GROQ_TESTS=true + GROQ_API_KEY)
  *     All ten phrasings of one intent must produce ONE route. This is the
  *     property itself, and it is only meaningful against the real model, so it
- *     runs only where a key exists. It is skipped in CI and on any machine
- *     without one, by design.
+ *     runs only with explicit opt-in outside sealed QA. A synthetic QA key
+ *     never activates a paid provider call. Deterministic tests always run.
  *
  * ═══ IT HAS NOW BEEN RUN. 40/40, 2026-08-23 ════════════════════════
  * Executed against `openai/gpt-oss-120b` on a real key. Every group is 10/10,
@@ -60,6 +60,28 @@
  * ceiling forces it to run serially. See PACE_MS below.
  */
 import { describe, it, expect } from "vitest";
+import { qaSealed } from "@/scripts/qa/guard/qa-worktree";
+
+/** Live provider tests are optional; a synthetic QA key is never consent. */
+function liveGroqEnabled(env: Record<string, string | undefined>, sealed: boolean): boolean {
+  return !sealed && !env.QA_LANE && !env.QA_GUARD &&
+    env.RUN_LIVE_GROQ_TESTS === "true" && Boolean(env.GROQ_API_KEY?.trim());
+}
+
+describe("explicit live-provider test selection", () => {
+  it.each([
+    [{ GROQ_API_KEY: "synthetic" }, false, false],
+    [{ GROQ_API_KEY: "synthetic", RUN_LIVE_GROQ_TESTS: "true" }, true, false],
+    [{ GROQ_API_KEY: "synthetic", RUN_LIVE_GROQ_TESTS: "true", QA_LANE: "fixture" }, false, false],
+    [{ RUN_LIVE_GROQ_TESTS: "true" }, false, false],
+    [{ GROQ_API_KEY: "synthetic", RUN_LIVE_GROQ_TESTS: "true" }, false, true],
+  ] as const)("requires opt-in and refuses sealed QA: %j", (env, sealed, expected) => {
+    expect(liveGroqEnabled(env, sealed)).toBe(expected);
+  });
+  it("cannot activate a provider in the current sealed process", () => {
+    if (qaSealed()) expect(liveGroqEnabled({ GROQ_API_KEY: "synthetic", RUN_LIVE_GROQ_TESTS: "true" }, qaSealed())).toBe(false);
+  });
+});
 import { classifyRippleAgentRoute } from "@/lib/agent/ripple-agent-route";
 import {
   AGENT_ROUTE_SYSTEM_PROMPT,
@@ -385,7 +407,7 @@ describe("parseAgentRouteDecision falls back rather than guessing", () => {
  * file docblock. Kept in the suite rather than in a scratch script so it is
  * runnable by anyone holding a key, and so it moves with the prompt it tests.
  */
-describe.skipIf(!process.env.GROQ_API_KEY)(
+describe.skipIf(!liveGroqEnabled(process.env, qaSealed()))(
   "LIVE: ten phrasings of one intent route the same way",
   () => {
     /**

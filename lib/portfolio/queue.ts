@@ -7,12 +7,13 @@
  * pipeline.
  */
 import { Queue } from "bullmq";
-import { getRedisConnection } from "@/lib/redis-connection";
+import { getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 
 export const PORTFOLIO_QUEUE_NAME = "generate-portfolio";
 
 export const portfolioQueue = new Queue(PORTFOLIO_QUEUE_NAME, {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "fixed", delay: 60_000 }, // fixed 60s — CLI rate-limit safe

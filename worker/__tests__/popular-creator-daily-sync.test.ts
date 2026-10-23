@@ -42,6 +42,15 @@ vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),
 }));
 
+// YouTube Data API v3 source (2026-09-02). Mocked at the module boundary like
+// the other two so these tests exercise syncCreator's WIRING, not the network
+// or the ambient GOOGLE_API_KEY.
+const ytFetchMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/scrape/youtube-inspiration", () => ({
+  fetchYouTubeCreatorVideos: (...args: unknown[]) => ytFetchMock(...args),
+  youtubeChannelCreatorFields: () => ({}),
+}));
+
 // ─── Prisma mock — minimal surface used by syncCreator + the test driver ──
 const prismaMock = vi.hoisted(() => ({
   publicCreator: {
@@ -61,6 +70,16 @@ const prismaMock = vi.hoisted(() => ({
     aggregate: vi.fn(),
   },
   scheduledPost: {
+    findMany: vi.fn(),
+  },
+  // Read-only surface for the PFM-preferred path syncCreator now tries for
+  // YOUTUBE rows (lib/scrape/pfm-preferred.ts). No PFM call and no RapidAPI
+  // call reaches these — they only read already-synced rows.
+  connectedAccount: {
+    findFirst: vi.fn(),
+  },
+  platformPost: {
+    findFirst: vi.fn(),
     findMany: vi.fn(),
   },
 }));
@@ -128,6 +147,8 @@ interface CreatorFixture {
   username: string;
   isPopular: boolean;
   lastScrapedAt: Date | null;
+  /** Identity anchor for the PFM-preferred path — see syncCreator's YouTube branch. */
+  sourcedFromConnectedAccountId?: string | null;
   // Mirrors syncCreator's `select: { refreshTargets: { select: { campaignLinks
   // ... } } }` shape. The REAL query applies a `where: { campaign:
   // ELIGIBLE_CAMPAIGN_LINK_WHERE }` filter on campaignLinks server-side
@@ -173,6 +194,14 @@ beforeEach(() => {
   // existing-rows lookup. resetAllMocks wipes queues AND implementations, so
   // we re-install the persistent ones below.
   vi.resetAllMocks();
+  // Default: a YouTube row whose identity cannot be pinned to ONE channel —
+  // the honest default for the legacy title-keyed rows these tests model.
+  ytFetchMock.mockResolvedValue({
+    videos: [],
+    channel: null,
+    skipped: "ambiguous-title",
+    unitsSpent: 0,
+  });
   // Default: upsert returns a new row id derived from the platformVideoId.
   prismaMock.publicCreatorVideo.upsert.mockImplementation(
     async ({
@@ -190,7 +219,7 @@ beforeEach(() => {
   // existing overlap-window assertions hold. The initial-full-backfill tests
   // override this to 0. The age-out helper's queries default to "nothing
   // stale / nothing referenced" so they're inert unless a test drives them.
-  prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.count.mockResolvedValue(40); // backfilled (>= INSPIRATION_BACKFILL_TARGET)
   prismaMock.publicCreatorVideo.updateMany.mockResolvedValue({ count: 0 });
   prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
     _max: { viewCount: 0 },
@@ -436,22 +465,129 @@ describe("syncCreator", () => {
     );
   });
 
-  it("still skips YouTube even when the creator is campaign-linked (linked does not unlock YouTube)", async () => {
+  it("skips a campaign-linked YouTube row whose title matches several channels", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ platform: "YOUTUBE", isPopular: false, refreshTargets: LINKED }),
     );
     const result = await syncCreator("c1");
     expect(result.skipped).toBe(true);
-    expect(result.skipReason).toBe("youtube-not-implemented");
+    expect(result.skipReason).toBe("youtube-ambiguous-title");
+    expect(prismaMock.publicCreatorVideo.upsert).not.toHaveBeenCalled();
   });
 
-  it("skips YouTube creators with TODO marker", async () => {
+  it("skips a YouTube row the source cannot resolve, writing nothing", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ platform: "YOUTUBE" }),
     );
     const result = await syncCreator("c1");
     expect(result.skipped).toBe(true);
-    expect(result.skipReason).toBe("youtube-not-implemented");
+    expect(result.skipReason).toBe("youtube-ambiguous-title");
+  });
+
+  it("SYNCS a YouTube row the Data API resolves — no IG/TikTok scraper touched", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ platform: "YOUTUBE" }),
+    );
+    ytFetchMock.mockResolvedValue({
+      videos: [
+        {
+          platformVideoId: "yt1",
+          caption: "A real YouTube video",
+          thumbnailUrl: "https://yt/1.jpg",
+          mediaUrl: null,
+          postUrl: "https://www.youtube.com/watch?v=yt1",
+          viewCount: 1000,
+          likeCount: 10,
+          commentCount: 1,
+          postedAt: new Date(),
+        },
+      ],
+      channel: { channelId: "UC1", title: "T", subscriberCount: 5, uploadsPlaylistId: "UU1", thumbnailUrl: null },
+      skipped: null,
+      unitsSpent: 3,
+    });
+
+    const result = await syncCreator("c1");
+
+    expect(result.skipped).toBeUndefined();
+    expect(result.newVideoCount).toBe(1);
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(tiktokScrapeMock).not.toHaveBeenCalled();
+    // "bulk" tier — the daily sync is deferrable work, not a user click.
+    expect(ytFetchMock.mock.calls[0][1]).toBe("bulk");
+  });
+
+  it("YouTube WITH a live Post-for-Me source account syncs from PlatformPost — no scraper call", async () => {
+    // The only safe YouTube identity signal: the sourcedFromConnectedAccountId
+    // FK. A YouTube `username` is a channel TITLE, so the title-matching path
+    // is refused outright (see pfm-preferred-youtube-identity.test.ts) — this
+    // row refreshes because it names ONE account, not because it matched a
+    // name.
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({
+        platform: "YOUTUBE",
+        username: "maria",
+        sourcedFromConnectedAccountId: "ca-live",
+      }),
+    );
+    prismaMock.connectedAccount.findFirst.mockResolvedValueOnce({
+      id: "ca-live",
+      username: "maria",
+      platform: "YOUTUBE",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+    });
+    prismaMock.platformPost.findFirst.mockResolvedValueOnce({
+      viewsSyncedAt: new Date(Date.now() - 60 * 60 * 1000), // 1h ago — fresh
+    });
+    prismaMock.platformPost.findMany.mockResolvedValueOnce([
+      {
+        platformPostId: "dQw4w9WgXcQ",
+        caption: "a real video",
+        mediaUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        permalinkUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        viewCount: 4321,
+        likeCount: 21,
+        commentCount: 3,
+        postedAt: RECENT(),
+      },
+    ]);
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(0);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValueOnce({
+      _max: { viewCount: 4321 },
+    });
+
+    const result = await syncCreator("c1");
+
+    expect(result.skipped).toBeUndefined();
+    expect(result.error).toBeUndefined();
+    expect(result.newVideoCount).toBe(1);
+    // Zero paid provider calls — the whole point.
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(tiktokScrapeMock).not.toHaveBeenCalled();
+  });
+
+  it("YouTube whose PFM source account is DISCONNECTED still skips — never falls back to a title match", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({
+        platform: "YOUTUBE",
+        username: "maria",
+        sourcedFromConnectedAccountId: "ca-gone",
+      }),
+    );
+    // The FK lookup filters `disconnectedAt: null`, so it finds nothing.
+    prismaMock.connectedAccount.findFirst.mockResolvedValue(null);
+
+    const result = await syncCreator("c1");
+
+    expect(result.skipped).toBe(true);
+    // Falls through to the Data API source, which itself refuses to resolve a
+    // title to one of several channels — never a title match.
+    expect(result.skipReason).toBe("youtube-ambiguous-title");
+    expect(prismaMock.publicCreatorVideo.upsert).not.toHaveBeenCalled();
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(tiktokScrapeMock).not.toHaveBeenCalled();
   });
 
   it("FACEBOOK creators (even campaign-linked) fall through to the defensive unsupported-platform skip — no scrape attempt, no error (documents current behavior; FB support is NOT implemented by this change)", async () => {
@@ -604,11 +740,66 @@ describe("syncCreator — initial vs subsequent window", () => {
     expect(prismaMock.publicCreatorVideo.updateMany).not.toHaveBeenCalled();
   });
 
+  it("a creator seeded with ONE video (pasted reference) is still a full backfill: keeps old posts, asks for 50, retires nothing (owner 2026-10-17)", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
+    );
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(1);
+    const yearsAgo = (y: number) => new Date(Date.now() - y * 365 * 24 * 60 * 60 * 1000);
+    igScrapeMock.mockResolvedValueOnce([
+      video("recent", { postedAt: new Date(Date.now() - 60 * 60 * 1000) }),
+      video("old1", { postedAt: yearsAgo(1) }),
+      video("old2", { postedAt: yearsAgo(2) }),
+    ]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const result = await syncCreator("c1");
+
+    expect(result.initialSync).toBe(true);
+    expect(result.newVideoCount).toBe(3);
+    expect(igScrapeMock.mock.calls[0][1]).toBe(50);
+    expect(prismaMock.publicCreatorVideo.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("29 stored is still backfilling; 30 is done (the gate is the stored count, never a flag)", async () => {
+    for (const [stored, initial] of [[29, true], [30, false]] as const) {
+      prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+        creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
+      );
+      prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(stored);
+      igScrapeMock.mockResolvedValueOnce([video(`v${stored}`)]);
+      prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+      expect((await syncCreator("c1")).initialSync).toBe(initial);
+    }
+  });
+
+  it("a FAILED scrape does not mark the creator done: the next sync is still a backfill", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValue(
+      creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
+    );
+    prismaMock.publicCreatorVideo.count.mockResolvedValue(2);
+    igScrapeMock.mockRejectedValueOnce(new Error("Looter2 /reels HTTP 429"));
+    const failed = await syncCreator("c1");
+    expect(failed.error).toMatch(/429/);
+    // The failure is visible, not silent.
+    expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ scrapeError: expect.stringMatching(/429/) }) }),
+    );
+
+    igScrapeMock.mockResolvedValueOnce([
+      video("old", { postedAt: new Date(Date.now() - 400 * 24 * 60 * 60 * 1000) }),
+    ]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+    const retried = await syncCreator("c1");
+    expect(retried.initialSync).toBe(true);
+    expect(retried.newVideoCount).toBe(1);
+  });
+
   it("SUBSEQUENT sync (rows already exist) applies the 7-day window — drops a 30-day-old video", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
     );
-    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(12); // already ingested
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(40); // already backfilled
     igScrapeMock.mockResolvedValueOnce([
       video("recent", { postedAt: new Date(Date.now() - 60 * 60 * 1000) }),
       video("old", { postedAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) }),
@@ -631,7 +822,7 @@ describe("retireStaleVideos — safe age-out", () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
     );
-    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(10); // subsequent
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(40); // subsequent
     igScrapeMock.mockResolvedValueOnce([video("recent")]);
     // 1st findMany = new-vs-existing classifier (none exist).
     prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
@@ -680,7 +871,7 @@ describe("retireStaleVideos — safe age-out", () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
     );
-    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(10);
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(40);
     igScrapeMock.mockResolvedValueOnce([video("recent")]);
     prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]); // classifier
     prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([
@@ -703,7 +894,7 @@ describe("retireStaleVideos — safe age-out", () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ id: "c1", lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000) }),
     );
-    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(10);
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(40);
     igScrapeMock.mockResolvedValueOnce([video("v1")]);
     // v1 already exists → update branch.
     prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([

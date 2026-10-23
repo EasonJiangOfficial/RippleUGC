@@ -118,6 +118,10 @@ describe("GET — the public payload", () => {
         platforms: [],
         scheduledAt: null,
         reference: null,
+        // Added 2026-08-15. A BOOLEAN — "will Approve debit the creator" —
+        // never an amount or a plan. `premiumRail` on the row is read only to
+        // derive it and is never serialized. See PublicReviewView#approveSpendsCredits.
+        approveSpendsCredits: false,
       },
     });
   });
@@ -553,4 +557,38 @@ describe("the token is never logged", () => {
       errorSpy.mockRestore();
     },
   );
+});
+
+/**
+ * THE CONTROL. The capability token IS the auth here — 128 bits of CSPRNG,
+ * revocable, expiring, rate-limited, and re-enforced inside the authoritative
+ * write. Making the undo reachable must not quietly close the anonymous door,
+ * so this pins it open.
+ */
+describe("an unauthenticated approve through a valid capability token still succeeds", () => {
+  it("schedules the post with no session of any kind", async () => {
+    mocks.resolveReviewLink.mockResolvedValue({ kind: "OK", row: okRow() });
+    mocks.applyReviewLinkDecision.mockResolvedValue({
+      ok: true,
+      applied: true,
+      status: "APPROVED",
+    });
+
+    const res = await APPROVE(postReq(), params());
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ok: true,
+      status: "APPROVED",
+      applied: true,
+    });
+    // No cookie, no Authorization header, no session lookup — the token alone.
+    expect(mocks.applyReviewLinkDecision).toHaveBeenCalledWith(
+      "post-1",
+      "brand-1",
+      "APPROVED",
+      null,
+      TOKEN,
+    );
+  });
 });

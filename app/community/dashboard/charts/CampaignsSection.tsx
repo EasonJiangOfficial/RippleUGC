@@ -51,8 +51,9 @@ import {
   fmtCurrency,
   seqColor,
   GRID_STROKE,
+  SegmentedGroup,
 } from "./chart-kit";
-import type { RankedBarItem } from "./chart-kit";
+import type { RankedBarItem, SegmentedOption } from "./chart-kit";
 
 /** Dashboard variant — community (default) renders visuals 9–12; brand renders the
  * single-campaign per-creator view and drops the community-only cards. */
@@ -70,6 +71,10 @@ function truncate(label: string, max = 16): string {
 }
 
 type LeaderboardMetric = "views" | "earnings";
+const METRIC_OPTIONS: readonly SegmentedOption<LeaderboardMetric>[] = [
+  { value: "views", label: "Views" },
+  { value: "earnings", label: "Earnings" },
+];
 
 export function CampaignsSection({
   campaigns,
@@ -241,22 +246,12 @@ function CampaignLeaderboard({ entries }: CampaignLeaderboardProps) {
   return (
     <div className="flex h-full flex-col">
       <div className="mb-2 flex items-center justify-end">
-        <div className="flex items-center gap-1 rounded-lg surface-secondary p-0.5">
-          {(["views", "earnings"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setMetric(m)}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors ${
-                metric === m
-                  ? "bg-[var(--surface)] text-themed shadow-sm"
-                  : "text-themed-muted hover:text-themed"
-              }`}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
+        <SegmentedGroup
+          label="Rank UGC Deals by"
+          value={metric}
+          onChange={setMetric}
+          options={METRIC_OPTIONS}
+        />
       </div>
       <ul className="flex-1 space-y-1 overflow-y-auto pr-1">
         {ranked.map((e) => {
@@ -267,7 +262,7 @@ function CampaignLeaderboard({ entries }: CampaignLeaderboardProps) {
               className="flex items-center gap-3 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-[var(--surface-hover)]"
             >
               <span
-                className={`nums inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold ${
+                className={`nums inline-flex h-6 w-6 shrink-0 items-center justify-center border font-mono text-mono-data tabular-nums ${
                   isPodium
                     ? "bg-[color-mix(in_srgb,var(--chart-5)_16%,transparent)] text-[var(--color-warning)]"
                     : "bg-[var(--surface-secondary)] text-themed-dim"

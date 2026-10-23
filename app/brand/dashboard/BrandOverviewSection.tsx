@@ -45,6 +45,7 @@ import {
   ChevronDown,
   AlertOctagon,
   RefreshCw,
+  CheckCircle2,
 } from "lucide-react";
 import type { ComponentType } from "react";
 import { StatTile } from "@/components/org/StatTile";
@@ -67,7 +68,10 @@ import type {
   OverviewCycleOption,
   OverviewPayouts,
   OverviewPlatformSplit,
+  QualifiedVideosMetric,
 } from "@/lib/brand/overview-types";
+import { cn } from "@/lib/utils";
+import { SECONDARY_BUTTON } from "./card-chrome";
 
 /** Which org lens the band renders — picks endpoint, tabs and tiles. */
 export type OverviewVariant = "brand" | "community";
@@ -78,20 +82,21 @@ export type OverviewVariant = "brand" | "community";
  *
  * Every tile is rendered UNCONDITIONALLY for its variant (a missing optional
  * payload key degrades to a zero value, it never drops the tile): brand =
- * Videos · Views · Audience · Payouts; community = Members · Videos · Views ·
- * Audience · Payouts. Keeping the three numbers tied together is what stops
- * the band from drawing N skeletons and then settling into N-1 tiles inside an
- * N-column grid (the empty trailing column bug).
+ * Videos · Views · Qualified · Audience · Payouts; community = Members ·
+ * Videos · Views · Audience · Payouts. Keeping the three numbers tied
+ * together is what stops the band from drawing N skeletons and then
+ * settling into N-1 tiles inside an N-column grid (the empty trailing
+ * column bug).
  */
 const TILE_COUNT: Readonly<Record<OverviewVariant, number>> = {
-  brand: 4,
+  brand: 5,
   community: 5,
 };
 
 /** Tailwind xl column class per lens — must stay in lockstep with
  *  {@link TILE_COUNT} (the literals are static so Tailwind can see them). */
 const GRID_COLS: Readonly<Record<OverviewVariant, string>> = {
-  brand: "xl:grid-cols-4",
+  brand: "xl:grid-cols-5",
   community: "xl:grid-cols-5",
 };
 
@@ -107,6 +112,9 @@ interface OverviewPayload {
   end: string | null;
   videos: { total: number; byPlatform: OverviewPlatformSplit };
   views: { total: number; byPlatform: OverviewPlatformSplit };
+  /** BRAND-ONLY — absent on the community payload (no single campaign to
+   *  gate on), so the Qualified tile renders only for `variant="brand"`. */
+  qualifiedVideos?: QualifiedVideosMetric;
   audience: { total: number; byPlatform: OverviewPlatformSplit };
   deltas: BrandOverviewData["deltas"];
   cycleId?: string | null;
@@ -184,10 +192,17 @@ function RangeSelector({
     return () => document.removeEventListener("mousedown", onDown);
   }, [menuOpen]);
 
+  // Selection is a Klein inset edge, not a raised plate — V2.1 depth is
+  // structural (the shared `components/dashboard/RangeControls` SegmentedTabs
+  // still uses `shadow-sm` here; see the report — it is unit 3.1's file).
+  // Typography (visual spec § Type): a range selector is a CONTROL, so it takes
+  // the `control` step — one below the `body-sm` content it re-scopes — and
+  // never caps. This matches the shared `SegmentedTabs` the creator dashboard
+  // renders for the same feature; brand and creator must not disagree.
   const tabCls = (active: boolean) =>
     `rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
       active
-        ? "bg-[var(--surface)] text-themed shadow-sm"
+        ? "bg-[var(--surface)] text-themed shadow-[inset_0_-2px_0_var(--color-primary)]"
         : "text-themed-muted hover:text-themed"
     }`;
 
@@ -195,7 +210,7 @@ function RangeSelector({
     <div
       role="group"
       aria-label="Overview range"
-      className={`flex flex-wrap items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity ${
+      className={`flex flex-wrap items-center gap-1 surface-secondary p-0.5 transition-opacity duration-state ease-state ${
         disabled ? "pointer-events-none opacity-60" : ""
       }`}
     >
@@ -230,10 +245,11 @@ function RangeSelector({
           <div
             role="menu"
             aria-label="Pay cycles"
-            className="absolute right-0 top-full z-20 mt-1 max-h-72 w-60 overflow-y-auto rounded-lg border border-themed bg-[var(--surface)] p-1 shadow-lg"
+            // Depth is structural: a load-bearing 1px border, no drop shadow.
+            className="absolute right-0 top-full z-20 mt-1 max-h-72 w-60 overflow-y-auto border border-[var(--border-strong)] bg-[var(--surface)] p-1"
           >
             {cycles.length === 0 ? (
-              <p className="px-2.5 py-2 text-xs text-themed-dim">
+              <p className="px-2.5 py-2 text-body-sm text-themed-muted">
                 No pay cycles yet
               </p>
             ) : (
@@ -246,18 +262,19 @@ function RangeSelector({
                     onCycle(c.id);
                     setMenuOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-[var(--surface-hover)] ${
+                  className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-body-sm transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] ${
                     range === "cycle" && cycleId === c.id
                       ? "font-semibold text-themed"
                       : "text-themed-muted"
                   }`}
                 >
                   <span className="min-w-0">
-                    <span className="block truncate nums">
+                    {/* Dates are the data voice. */}
+                    <span className="nums block truncate font-mono text-mono-data">
                       {fmtCycleLabel(c.periodStart, c.periodEnd)}
                     </span>
                     {c.campaignName && (
-                      <span className="block truncate text-[10px] text-themed-dim">
+                      <span className="block truncate text-micro normal-case text-themed-muted">
                         {c.campaignName}
                       </span>
                     )}
@@ -299,8 +316,10 @@ function PlatformChips({
   split: OverviewPlatformSplit;
   format?: (n: number) => string;
 }) {
+  // Tag variant (spec § Status): 1px hairline, 2px radius, transparent fill —
+  // never a filled pill. The figure inside is the mono data voice.
   const chipCls =
-    "inline-flex items-center gap-1 rounded-full surface-secondary px-2 py-0.5 text-[11px] font-medium text-themed-muted nums";
+    "nums inline-flex items-center gap-1 rounded-sm border border-[var(--hairline)] px-1.5 py-0.5 font-mono text-micro normal-case text-themed-muted";
   const iconCls = "h-3 w-3";
   const facebook = split.FACEBOOK ?? 0;
   return (
@@ -330,6 +349,10 @@ function PlatformChips({
     </div>
   );
 }
+
+/** Settlement-state tag: 1px current-colour border, 2px radius, no fill. */
+const SETTLEMENT_TAG =
+  "nums inline-flex items-center gap-1 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro normal-case";
 
 interface OverviewTileProps {
   label: string;
@@ -445,10 +468,18 @@ export function BrandOverviewSection({
   const showViews = !hidden.has("heroViews");
   const showAudience = !hidden.has("overviewAudience");
   const showPayouts = !hidden.has("overviewPayouts");
+  // BRAND-ONLY "Qualified" tile. It is the 5th tile the brand lens adds on top
+  // of Videos/Views/Audience/Payouts, exactly as `showMembers` is the 5th on
+  // the community lens — so it MUST be counted here too, or the skeleton draws
+  // four boxes and the settled band comes back five (the empty trailing column
+  // bug TILE_COUNT exists to prevent). It carries no `cardKey`: there is no
+  // per-card hide for it, so it is visible whenever the brand lens renders.
+  const showQualified = !isCommunity;
   const visibleTileCount =
     Number(showMembers) +
     Number(showVideos) +
     Number(showViews) +
+    Number(showQualified) +
     Number(showAudience) +
     Number(showPayouts);
   const endpoint = isCommunity
@@ -565,6 +596,8 @@ export function BrandOverviewSection({
           band's heading below it (charts/TrendsSection), so the two bands
           read as one system. */}
       <div className="flex flex-wrap items-center gap-3">
+        {/* A 2px Klein rule, not a pill — radius 0, and the accent is spent on
+            structure rather than decoration. */}
         <span
           aria-hidden
           className="h-8 w-1 rounded-full"
@@ -593,7 +626,7 @@ export function BrandOverviewSection({
             disabled={isLoading && data !== null}
           />
           {!customReady && (
-            <p className="mt-2 text-xs text-themed-dim">
+            <p className="mt-2 text-body-sm text-themed-muted">
               Pick a start and end date to see metrics for that range.
             </p>
           )}
@@ -607,9 +640,9 @@ export function BrandOverviewSection({
           <button
             type="button"
             onClick={() => void load()}
-            className="mt-3 inline-flex items-center gap-2 rounded-md surface-secondary px-3 py-1.5 text-xs font-medium text-themed hover:bg-[var(--surface-hover)]"
+            className={cn(SECONDARY_BUTTON, "mt-3")}
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             Retry
           </button>
         </div>
@@ -619,8 +652,12 @@ export function BrandOverviewSection({
           aria-label="Loading overview"
           className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${overviewGridClass(visibleTileCount)}`}
         >
-          {/* One skeleton per visible tile so hide+reflow cannot leave a
-              trailing empty column. */}
+          {/* One placeholder per VISIBLE tile: count and columns BOTH derive
+              from visibleTileCount, so a per-card hide cannot leave a trailing
+              empty column and the settled band can never come back a tile
+              short of the boxes the skeleton drew. STATIC, like ui/StatCard's:
+              the shimmer is an infinite loop and motion is an event, never an
+              ambience. */}
           {Array.from({ length: visibleTileCount }).map((_, i) => (
             <div
               key={i}
@@ -683,6 +720,32 @@ export function BrandOverviewSection({
           </OverviewTile>
           )}
 
+          {/* BRAND-ONLY: a video counts when it passed the campaign's view
+              minimum AND was not marked irrelevant (lib/brand/qualified-
+              videos.ts). Rendered UNCONDITIONALLY like every other tile here
+              (a missing/stale payload key degrades to the zero value, same
+              as Payouts below — it never drops the tile out of the 5-column
+              grid). No delta — this is a rule outcome, not a trend, so the
+              caption always states the rule instead of a ▲/▼ pill:
+                - a minimum IS set → "passed the N-view minimum"
+                - no minimum set (0/unset) → every relevant video qualifies,
+                  said explicitly so the number doesn't read as an accident. */}
+          {showQualified && (
+            <OverviewTile
+              label="Qualified"
+              value={fmtCompact(data.qualifiedVideos?.total ?? 0)}
+              icon={CheckCircle2}
+              meaning="content"
+              index={2}
+              delta={null}
+              caption={
+                (data.qualifiedVideos?.viewMinimum ?? 0) > 0
+                  ? `passed the ${fmtCompact(data.qualifiedVideos!.viewMinimum)}-view minimum`
+                  : "no view minimum set, every relevant video qualifies"
+              }
+            />
+          )}
+
           {/* Audience is a point-in-time snapshot (follower history isn't
               stored) — same number on every range, so no delta. */}
           {showAudience && (
@@ -726,7 +789,8 @@ export function BrandOverviewSection({
             cardKey="overviewPayouts"
           >
             {/* Payments are per-creator, not per-platform — the split here is
-                settlement state instead of platform chips. */}
+                settlement state instead of platform chips. Status is
+                typographic: the tag variant in the status colour, no fill. */}
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-success)] nums">
                 Paid {fmtCurrency(data.payouts?.paid ?? 0)}

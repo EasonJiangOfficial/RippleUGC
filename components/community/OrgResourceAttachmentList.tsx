@@ -76,7 +76,7 @@ export function OrgResourceAttachmentList({
                 >
                   <KindIcon kind={r.kind} className={`${iconClass} text-themed-dim`} />
                   <span className="min-w-0 flex-1 truncate">{r.title}</span>
-                  <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-amber-500">
+                  <span className="shrink-0 text-[10px] font-medium uppercase tracking-wide text-[var(--color-warning)]">
                     Unavailable
                   </span>
                 </span>

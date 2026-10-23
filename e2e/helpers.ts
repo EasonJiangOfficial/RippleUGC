@@ -13,6 +13,7 @@ export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
  * rate limit that makes this mandatory rather than an optimisation.
  */
 export const STORAGE_STATE = 'e2e/.auth/user.json';
+export const ADMIN_STORAGE_STATE = 'e2e/.auth/admin.json';
 
 /**
  * The brand and brand-linked-creator equivalents.
@@ -35,6 +36,93 @@ export const CREATOR_STORAGE_STATE = 'e2e/.auth/creator.json';
 export function uniqueEmail(): string {
   const ts = Date.now();
   return `e2e-${ts}@test-autoposter.com`;
+}
+
+// ─── Email-code 2FA ─────────────────────────────────────────────────────────
+//
+// ⚠️ THE SUITE WAS DEAD, NOT PASSING, FROM THE DAY 2FA LANDED. `[setup]`,
+// `[setup-brand]` and `[setup-creator]` all timed out waiting for `**/dashboard`
+// while the app sat on the "Enter your code" screen, and 160 tests then reported
+// `did not run`. The last GREEN run predates 2FA; the last run of any kind was
+// 17 August. A suite that cannot sign in reports nothing about the product.
+//
+// `lib/email/two-factor.ts` sends the code on the request hot path through
+// `sendEmailNow` (Resend → SES), so in a sealed lane it lands in the stub. The
+// stub keeps every outbound email in full and serves them at `GET /qa/emails`.
+//
+// ⛔ NOT `/qa/recorded` — it truncates bodies at 800 characters and an email
+// opens with ~2KB of inlined CSS, so the code is always past the cut.
+// ⛔ NOT the `Idempotency-Key` header either. Delivery keys are opaque challenge
+// identifiers. Parse the synthetic provider's email BODY, as a user would.
+
+const QA_STUB_BASE = process.env.QA_STUB_BASE ?? 'http://localhost:4100';
+
+/** HTML → readable text: drop <style>/<script> bodies, then all tags. */
+function emailText(html: string): string {
+  return html
+    .replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * The newest matching 6-digit authentication code emailed after `sentAfter`.
+ *
+ * Polled rather than read once: the code email is sent on the request hot path,
+ * so it is normally already in the stub by the time the code screen paints, but
+ * the send and the render are not ordered with respect to each other.
+ */
+async function fetchAuthEmailCode(email: string, sentAfter: number, subjectPattern: RegExp): Promise<string> {
+  const deadline = Date.now() + 15_000;
+  let seen = 0;
+  while (Date.now() < deadline) {
+    const res = await fetch(
+      `${QA_STUB_BASE}/qa/emails?to=${encodeURIComponent(email)}`,
+    ).catch(() => null);
+    if (res?.ok) {
+      const { emails } = (await res.json()) as {
+        emails: { at: string; subject: string | null; html: string | null }[];
+      };
+      seen = emails.length;
+      // Newest first — a re-send within one spec must not hand back the old code.
+      for (let i = emails.length - 1; i >= 0; i -= 1) {
+        const mail = emails[i];
+        if (Date.parse(mail.at) < sentAfter) break;
+        if (!subjectPattern.test(mail.subject ?? '')) continue;
+        const match = /\b(\d{6})\b/.exec(emailText(mail.html ?? ''));
+        if (match) return match[1];
+      }
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(
+    `Auth: no matching code email for ${email} at ${QA_STUB_BASE}/qa/emails ` +
+      `within 15s (${seen} email(s) seen for that address). Is the stub up, and ` +
+      `is this lane's QA_STUB_BASE the one the app is sending to?`,
+  );
+}
+
+/** Read only the fresh verification code from the sealed email provider fixture. */
+export async function fetchVerificationCode(email: string, sentAfter: number): Promise<string> {
+  return fetchAuthEmailCode(email, sentAfter, /verification code/i);
+}
+
+/**
+ * If the app is showing the 6-digit code step, read the code out of the stub's
+ * mailbox and complete it. A no-op when the device was recognized or
+ * `TWO_FACTOR_ENABLED=false`.
+ */
+async function completeTwoFactor(page: Page, email: string, sentAfter: number): Promise<void> {
+  const codeInput = page.getByLabel('6-digit code');
+  // Bounded, because a REJECTED sign-in (the wrong-password spec) correctly
+  // stays on /login and shows no code step — there is nothing to race against
+  // that is true in every branch, so this one waits and moves on.
+  await codeInput.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => undefined);
+  if (!(await codeInput.isVisible().catch(() => false))) return;
+  await codeInput.fill(await fetchAuthEmailCode(email, sentAfter, /sign-in code/i));
+  await page.getByRole('button', { name: 'Verify and sign in' }).click();
 }
 
 // ─── Login helper ───────────────────────────────────────────────────────────
@@ -143,7 +231,12 @@ export async function login(
   );
   await page.locator('input[type="email"]').fill(email);
   await page.locator('input[type="password"]').fill(password);
+  // Before the click: the mailbox is filtered on `at >= sentAfter`, so a code
+  // from an EARLIER sign-in in the same spec must not satisfy this one. 1s of
+  // slack absorbs the skew between this clock and the stub's ISO timestamp.
+  const sentAfter = Date.now() - 1_000;
   await page.locator('button[type="submit"]:visible').click();
+  await completeTwoFactor(page, email, sentAfter);
   // Block until the app has actually arrived. Without this the helper returned
   // mid-submit and every caller raced its own first assertion.
   if (opts.expectURL) await page.waitForURL(opts.expectURL, { timeout: 30_000 });
@@ -164,12 +257,26 @@ export async function register(
   email: string,
   password: string,
   name: string,
+  callbackUrl?: '/become-editor',
 ): Promise<void> {
-  await page.goto('/register');
-  // Default role is CREATOR — "I'm a Creator" is pre-selected
-  await page.getByPlaceholder('Full Name').fill(name);
-  await page.getByPlaceholder('Email address').fill(email);
-  await page.getByPlaceholder('Password').fill(password);
+  await page.goto(callbackUrl ? `/register?callbackUrl=${encodeURIComponent(callbackUrl)}` : '/register');
+  // Default role is CREATOR — "I'm a Creator" is pre-selected.
+  //
+  // ⛳ BOUND TO LABELS, NOT PLACEHOLDERS (2026-09-06). These three were
+  // `getByPlaceholder('Full Name' / 'Email address' / 'Password')`, and the
+  // register form's placeholders were redesigned to 'Your name',
+  // 'you@example.com' and '••••••••'. The LABELS are unchanged
+  // (app/register/page.tsx:423, 433, 444) and are the accessible name a real
+  // user navigates by, so they are both more stable and a better assertion —
+  // a field that loses its label is a defect, whereas a field that changes
+  // placeholder copy is not.
+  //
+  // This was invisible until today: a describe-scope `test.skip` in
+  // e2e/auth.spec.ts was darkening the whole authentication suite, so these
+  // two registration tests had never run locally and the drift went unseen.
+  await page.getByLabel('Full Name').fill(name);
+  await page.getByLabel('Email address').fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Continue' }).click();
 }
 

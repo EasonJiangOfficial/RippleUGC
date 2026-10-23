@@ -48,7 +48,7 @@ export function FreezeControls({ brandId, status, outstandingDebtCents, onChange
       setReason("");
       setRoutedMessage(
         body?.routedToProposal
-          ? "This account has outstanding debt — unfreezing needs a second admin's approval. Submitted to the proposal queue below."
+          ? "This account has outstanding debt. Unfreezing needs a second admin's approval. Submitted to the proposal queue below."
           : null,
       );
       onChanged();
@@ -93,7 +93,7 @@ export function FreezeControls({ brandId, status, outstandingDebtCents, onChange
       </p>
       {isFrozen && outstandingDebtCents > 0 && (
         <p className="mb-2 rounded-lg bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] p-2 text-xs text-[var(--color-warning)]">
-          This account has {formatUsd(outstandingDebtCents)} of outstanding brand debt —
+          This account has {formatUsd(outstandingDebtCents)} of outstanding brand debt:
           unfreezing will be routed to a second admin for approval instead of applied
           immediately.
         </p>
@@ -111,8 +111,10 @@ export function FreezeControls({ brandId, status, outstandingDebtCents, onChange
           type="button"
           disabled={submitting}
           onClick={submit}
-          className={`rounded-lg px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-60 ${
-            isFrozen ? "bg-[var(--color-success)]" : "bg-[var(--color-danger)]"
+          className={`rounded-lg px-3 py-1.5 text-sm font-semibold disabled:opacity-60 ${
+            isFrozen
+              ? "bg-[var(--success-fill)] text-[var(--success-fill-label)]"
+              : "bg-[var(--danger-fill)] text-[var(--danger-fill-label)]"
           }`}
         >
           {isFrozen ? "Confirm unfreeze" : "Confirm freeze"}

@@ -44,9 +44,9 @@ const fmtDate = (iso: string) =>
 const toDateInput = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
 
 const STATUS_COLOR: Record<Status, string> = {
-  done: "text-emerald-500",
-  overdue: "text-red-500",
-  due: "text-amber-500",
+  done: "text-[var(--color-success)]",
+  overdue: "text-[var(--color-danger)]",
+  due: "text-[var(--color-warning)]",
   upcoming: "text-themed-dim",
 };
 
@@ -204,10 +204,10 @@ export function MyTodosCard() {
           <Plus className="h-4 w-4" /> Add
         </button>
       </div>
-      {err && <p className="mb-2 text-xs text-red-500">{err}</p>}
+      {err && <p className="mb-2 text-xs text-[var(--color-danger)]">{err}</p>}
 
       {todos.length === 0 ? (
-        <p className="text-sm text-themed-muted">No personal to-dos yet — add one above.</p>
+        <p className="text-sm text-themed-muted">No personal to-dos yet. Add one above.</p>
       ) : (
         <ul className="space-y-1.5">
           {todos.map((t) =>
@@ -230,9 +230,9 @@ export function MyTodosCard() {
                   aria-label={t.completedAt ? "Mark incomplete" : "Mark complete"}
                 >
                   {t.completedAt ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                    <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />
                   ) : t.status === "overdue" ? (
-                    <AlertCircle className="h-4 w-4 text-red-500" />
+                    <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" />
                   ) : (
                     <Circle className={`h-4 w-4 ${STATUS_COLOR[t.status]}`} />
                   )}
@@ -245,7 +245,7 @@ export function MyTodosCard() {
                   </span>
                   <span className="ml-2 text-xs text-themed-dim">
                     {t.status === "overdue" && !t.completedAt ? (
-                      <span className="font-medium text-red-500">overdue</span>
+                      <span className="font-medium text-[var(--color-danger)]">overdue</span>
                     ) : t.startDate ? (
                       `${fmtDate(t.startDate)} – ${fmtDate(t.dueDate)}`
                     ) : (
@@ -269,7 +269,7 @@ export function MyTodosCard() {
                   </button>
                   <button
                     onClick={() => void remove(t)}
-                    className="text-themed-dim opacity-0 transition hover:text-red-500 group-hover:opacity-100"
+                    className="text-themed-dim opacity-0 transition hover:text-[var(--color-danger)] group-hover:opacity-100"
                     aria-label="Delete to-do"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -347,7 +347,7 @@ function SelfTodoEditRow({
         </div>
       </div>
       {startAfterDue && (
-        <p className="text-xs text-red-500">Start date must be on or before the due date.</p>
+        <p className="text-xs text-[var(--color-danger)]">Start date must be on or before the due date.</p>
       )}
       <div className="flex gap-2">
         <button

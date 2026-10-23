@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "verdict": { "type": "string", "enum": ["confirmed", "refuted", "unsure"] },
+          "severity": { "type": "string", "enum": ["BLOCKER", "SERIOUS", "MINOR"] },
+          "reason": { "type": "string" }
+        },
+        "required": ["id", "verdict", "severity", "reason"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["verdicts"],
+  "additionalProperties": false
+}

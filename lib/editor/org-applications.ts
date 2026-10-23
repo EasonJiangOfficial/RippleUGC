@@ -39,6 +39,12 @@ import {
   CROSS_ORG_STAFF_ERROR,
   findCrossOrgConfinedSeatTx,
 } from "@/lib/team/seat-conflict";
+import {
+  teamInviteState,
+  extractInviteToken,
+  claimTeamInviteUse,
+  TeamInviteExhaustedError,
+} from "@/lib/team/invite-link";
 
 /** Plain strings, matching `EditorProfile.status`'s convention. */
 export const EDITOR_ORG_APPLICATION_PENDING = "PENDING";
@@ -50,6 +56,20 @@ const GRANTED_SEAT_ROLE = "EDITOR";
 
 /** Pitch length. Mirrors the column's `@db.VarChar(1000)` so zod fails before Postgres does. */
 export const EDITOR_ORG_APPLICATION_NOTE_MAX = 1000;
+
+/**
+ * The `EditorOrgApplication.status` values, as a type.
+ *
+ * V2 modelled this as a Prisma ENUM (`EditorOrgApplicationStatus`); the merged
+ * schema keeps production's plain `String` column with the same four values
+ * (see the model's docblock). The union below is that column's contract, so
+ * V2's ported surfaces keep a real type without the schema change.
+ */
+export type EditorOrgApplicationStatusValue =
+  | "PENDING"
+  | "ACCEPTED"
+  | "DECLINED"
+  | "WITHDRAWN";
 
 /** Org display name, resolved the same way lib/editor/exclusivity.ts resolves it. */
 function orgName(org: { brandName: string | null; name: string | null }): string {
@@ -316,3 +336,349 @@ export async function decideApplication(params: {
     return { ok: true as const, status: nextStatus, seatCreated };
   });
 }
+
+/** A mapped HTTP failure raised from inside this module. Mirrors the
+ * lib/community/opportunities/errors.ts OpportunityHttpError convention. */
+export class OrgApplicationHttpError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string) {
+    super(code);
+    this.name = "OrgApplicationHttpError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function isOrgApplicationHttpError(
+  err: unknown,
+): err is OrgApplicationHttpError {
+  return err instanceof OrgApplicationHttpError;
+}
+const notFound = (code = "not_found") => new OrgApplicationHttpError(404, code);
+const conflict = (code: string) => new OrgApplicationHttpError(409, code);
+
+export interface OpenOrgSummary {
+  id: string;
+  name: string;
+  logo: string | null;
+  orgType: string;
+  /** null = the editor has never applied here. */
+  myApplicationStatus: EditorOrgApplicationStatusValue | null;
+  /** Default true. False = a seat here costs new outside marketplace claims. */
+  editorsMayWorkOutside: boolean;
+}
+
+const PAGE_LIMIT_DEFAULT = 20;
+const PAGE_LIMIT_MAX = 50;
+
+/**
+ * Browse orgs open to editor applications, excluding any org the editor
+ * already staffs. Simple offset pagination — the directory is bounded to
+ * orgs that opted in, an intentionally small list, so a cursor/keyset scheme
+ * (as the much larger Community Opportunities board needs) is unwarranted
+ * here.
+ */
+export async function listOpenOrgsForEditor(
+  editorUserId: string,
+  opts: { page?: number; limit?: number } = {},
+): Promise<{ orgs: OpenOrgSummary[]; hasMore: boolean }> {
+  const page = Math.max(1, opts.page ?? 1);
+  const limit = Math.min(PAGE_LIMIT_MAX, Math.max(1, opts.limit ?? PAGE_LIMIT_DEFAULT));
+
+  const rows = await prisma.user.findMany({
+    where: {
+      role: "BRAND",
+      isPlatformOrg: false,
+      openToEditorApplications: true,
+      brandTeam: { none: { userId: editorUserId } },
+    },
+    select: {
+      id: true,
+      name: true,
+      brandName: true,
+      brandLogo: true,
+      orgType: true,
+      editorsMayWorkOutside: true,
+    },
+    orderBy: [{ brandName: "asc" }, { id: "asc" }],
+    skip: (page - 1) * limit,
+    take: limit + 1,
+  });
+
+  const hasMore = rows.length > limit;
+  const page_ = rows.slice(0, limit);
+  const ids = page_.map((r) => r.id);
+
+  const myApps =
+    ids.length === 0
+      ? []
+      : await prisma.editorOrgApplication.findMany({
+          where: { brandId: { in: ids }, editorUserId },
+          select: { brandId: true, status: true },
+        });
+  const statusByOrg = new Map(myApps.map((a) => [a.brandId, a.status]));
+
+  return {
+    orgs: page_.map((r) => ({
+      id: r.id,
+      name: r.brandName || r.name || "Untitled org",
+      logo: r.brandLogo,
+      orgType: r.orgType,
+      myApplicationStatus:
+        (statusByOrg.get(r.id) as EditorOrgApplicationStatusValue | undefined) ??
+        null,
+      editorsMayWorkOutside: r.editorsMayWorkOutside,
+    })),
+    hasMore,
+  };
+}
+
+export interface OrgApplicationSummary {
+  id: string;
+  brandId: string;
+  status: EditorOrgApplicationStatusValue;
+  note: string | null;
+  createdAt: string;
+}
+
+function toSummary(row: {
+  id: string;
+  brandId: string;
+  /** The plain `String` column — narrowed here, at the one boundary. */
+  status: string;
+  note: string | null;
+  createdAt: Date;
+}): OrgApplicationSummary {
+  return {
+    id: row.id,
+    brandId: row.brandId,
+    status: row.status as EditorOrgApplicationStatusValue,
+    note: row.note,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export interface OrgApplicationRow extends OrgApplicationSummary {
+  editor: { id: string; name: string | null; email: string; image: string | null };
+}
+
+/**
+ * List an org's applications, default PENDING (the "needs your review"
+ * queue). Oldest first — a FIFO worklist, same ordering convention as the
+ * team-invite panel's queue reads.
+ */
+export async function listOrgApplications(
+  brandId: string,
+  status: EditorOrgApplicationStatusValue | "all" = "PENDING",
+): Promise<OrgApplicationRow[]> {
+  const where: Prisma.EditorOrgApplicationWhereInput = {
+    brandId,
+    ...(status === "all" ? {} : { status }),
+  };
+  const rows = await prisma.editorOrgApplication.findMany({
+    where,
+    select: {
+      id: true,
+      brandId: true,
+      status: true,
+      note: true,
+      createdAt: true,
+      editor: { select: { id: true, name: true, email: true, image: true } },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+  return rows.map((r) => ({ ...toSummary(r), editor: r.editor }));
+}
+
+/**
+ * Accept or decline application `id` on behalf of `brandId`, acted by
+ * `actingUserId` (already verified as a true OWNER/MANAGER by the caller —
+ * see `requireTeamInviteManager`). Scoped by `brandId` so a foreign
+ * application id is a 404, never a cross-org write (IDOR guard, same
+ * convention as `revokeTeamInvite`).
+ *
+ * The PENDING -> {ACCEPTED,DECLINED} transition is a single atomic
+ * `updateMany` gated on `status: "PENDING"`, so two concurrent decisions on
+ * the same application can never both "win" (the loser's `count === 0`
+ * surfaces as 409 `already_decided`).
+ */
+export async function decideOrgApplication(
+  brandId: string,
+  actingUserId: string,
+  applicationId: string,
+  decision: "accept" | "decline",
+): Promise<{ status: "ACCEPTED" | "DECLINED" }> {
+  const existing = await prisma.editorOrgApplication.findFirst({
+    where: { id: applicationId, brandId },
+    select: { id: true, status: true, editorUserId: true },
+  });
+  if (!existing) throw notFound("application_not_found");
+  if (existing.status !== "PENDING") throw conflict("already_decided");
+
+  const newStatus = decision === "accept" ? "ACCEPTED" : "DECLINED";
+
+  await prisma.$transaction(async (tx) => {
+    const flipped = await tx.editorOrgApplication.updateMany({
+      where: { id: applicationId, brandId, status: "PENDING" },
+      data: { status: newStatus, decidedAt: new Date(), decidedByUserId: actingUserId },
+    });
+    if (flipped.count === 0) throw conflict("already_decided");
+
+    if (decision !== "accept") return;
+
+    // Idempotent: if the editor is somehow already a member (stale data,
+    // a race with a separate invite accept), grant nothing new — mirrors
+    // the token-invite accept route's "already a member" no-op.
+    const alreadyMember = await tx.brandTeamMember.findUnique({
+      where: { brandId_userId: { brandId: brandId, userId: existing.editorUserId } },
+      select: { id: true },
+    });
+    if (alreadyMember) return;
+
+    // The cross-org confined-workspace guard the token-invite accept route
+    // does not call (see module docblock) — refusing here rolls back the
+    // ACCEPTED flip too, so a refused accept leaves the application PENDING
+    // again... except it does NOT roll back to PENDING; the transaction
+    // aborts entirely, so the updateMany above is undone and status reverts
+    // to PENDING atomically. The org can retry once the editor resolves
+    // their other seat.
+    const conflictSeat = await findCrossOrgConfinedSeatTx(tx, brandId, existing.editorUserId, "EDITOR");
+    if (conflictSeat) {
+      throw new OrgApplicationHttpError(409, "cross_org_staff_conflict");
+    }
+
+    await tx.brandTeamMember.create({
+      data: { brandId: brandId, userId: existing.editorUserId, role: "EDITOR" },
+    });
+  });
+
+  return { status: newStatus };
+}
+
+export interface RedeemedInvite {
+  orgName: string;
+  role: "EDITOR" | "HEAD_EDITOR";
+}
+
+/**
+ * THIRD door onto the same BrandTeamMember grant: an editor redeems a team
+ * CODE — the token of a TeamInvite link (lib/team/invite-link.ts) — instead
+ * of browsing/applying. This is the exact mechanism org owners already use to
+ * invite staff (components/team/ShareableInviteLink.tsx generates these,
+ * `/api/team-invite/[token]/accept` redeems them for a brand-new registrant);
+ * this function just lets an ALREADY-AUTHENTICATED editor spend one directly
+ * from the /editor/orgs page, for the case browse-and-apply can't cover: no
+ * org has opted into `openToEditorApplications`, or the editor already holds
+ * a code and shouldn't have to wait for a manual accept.
+ *
+ * Reuses, never reimplements:
+ *   - `teamInviteState` — the SAME lifecycle check the public accept route
+ *     and its metadata GET use.
+ *   - `claimTeamInviteUse` — the SAME guarded use-counter compare-and-set the
+ *     accept route performs, extracted there so both spend uses identically.
+ *   - `findCrossOrgConfinedSeatTx` — the SAME cross-org confined-seat guard
+ *     `decideOrgApplication` above calls. The public accept route does NOT
+ *     call it (see lib/team/seat-conflict.ts's docblock: that route is a
+ *     brand-new registrant's FIRST seat, so there is nothing to conflict
+ *     with). Every caller reaching this function already holds a confined
+ *     EDITOR/HEAD_EDITOR seat by construction (requireEditor gates the whole
+ *     /editor/orgs surface), so a second confined seat here is exactly the
+ *     silent "workspace resolves to the wrong org" failure that guard exists
+ *     to refuse — skipping it would be a genuine gap, not a shortcut.
+ *
+ * SECURITY — role is NEVER taken from the caller, and this door additionally
+ * NARROWS which TeamInvite rows it will act on: only `role === "EDITOR" |
+ * "HEAD_EDITOR"`. A VA or MANAGER link is a valid token but is refused here
+ * with the SAME `invalid_code` response as an unknown token — this is an
+ * editor-joins-as-editor door, not a general link redeemer, and folding
+ * "right token, wrong role" into the same response as "no such token" means a
+ * caller can never learn that a valid MANAGER/VA code exists from this
+ * endpoint's response shape. (A MANAGER/VA link is still redeemable the
+ * normal way at /team-invite/[token] — that pre-existing surface is
+ * unchanged.)
+ *
+ * Distinct, non-leaky refusals: `invalid_code` (unknown token OR right token/
+ * wrong role — never distinguished), `code_expired` / `code_revoked` /
+ * `code_exhausted` (the token is real and the caller already holds it, so
+ * revealing ITS state leaks nothing about which org it belongs to),
+ * `already_member`, `cross_org_staff_conflict`.
+ */
+export async function redeemTeamInviteCode(
+  editorUserId: string,
+  code: string,
+): Promise<RedeemedInvite> {
+  const token = extractInviteToken(code);
+  if (!token || token.length < 8) throw notFound("invalid_code");
+
+  const result = await prisma.$transaction(async (tx) => {
+    const invite = await tx.teamInvite.findUnique({
+      where: { token },
+      select: {
+        id: true,
+        role: true,
+        brandId: true,
+        revokedAt: true,
+        expiresAt: true,
+        maxUses: true,
+        useCount: true,
+        brand: { select: { brandName: true, name: true } },
+      },
+    });
+    if (!invite) return { kind: "not-found" as const };
+
+    const state = teamInviteState(invite);
+    if (state !== "valid") return { kind: "invalid" as const, state };
+
+    // Right token, wrong role — see docblock: deliberately folded into the
+    // SAME response as "not-found" by the caller below.
+    if (invite.role !== "EDITOR" && invite.role !== "HEAD_EDITOR") {
+      return { kind: "not-found" as const };
+    }
+
+    const existingSeat = await tx.brandTeamMember.findUnique({
+      where: { brandId_userId: { brandId: invite.brandId, userId: editorUserId } },
+      select: { id: true },
+    });
+    if (existingSeat) return { kind: "already-member" as const };
+
+    const conflictSeat = await findCrossOrgConfinedSeatTx(tx, invite.brandId, editorUserId, "EDITOR");
+    if (conflictSeat) return { kind: "cross-org-conflict" as const };
+
+    try {
+      await claimTeamInviteUse(tx, invite);
+    } catch (err) {
+      if (err instanceof TeamInviteExhaustedError) {
+        return { kind: "invalid" as const, state: "exhausted" as const };
+      }
+      throw err;
+    }
+
+    await tx.brandTeamMember.create({
+      data: { brandId: invite.brandId, userId: editorUserId, role: invite.role },
+    });
+
+    return {
+      kind: "joined" as const,
+      orgName: invite.brand.brandName ?? invite.brand.name ?? "the team",
+      role: invite.role as "EDITOR" | "HEAD_EDITOR",
+    };
+  });
+
+  switch (result.kind) {
+    case "not-found":
+      throw notFound("invalid_code");
+    case "invalid":
+      // expired | revoked | exhausted — safe to disclose to a caller who
+      // already holds the code (see docblock).
+      throw conflict(`code_${result.state}`);
+    case "already-member":
+      throw conflict("already_member");
+    case "cross-org-conflict":
+      throw new OrgApplicationHttpError(409, "cross_org_staff_conflict");
+    case "joined":
+      return { orgName: result.orgName, role: result.role };
+  }
+}
+
+export { CROSS_ORG_STAFF_ERROR };

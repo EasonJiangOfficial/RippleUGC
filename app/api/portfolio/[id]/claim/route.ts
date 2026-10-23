@@ -16,7 +16,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const normalizeEmail = (e: string): string => e.trim().toLowerCase();
 
@@ -86,4 +86,4 @@ async function postHandler(
   return NextResponse.json({ claimed: true, slug: portfolio.slug });
 }
 
-export const POST = withJsonErrorBoundary("portfolio/[id]/claim POST", postHandler);
+export const POST = routeHandler("portfolio/[id]/claim POST", postHandler);

@@ -4,6 +4,11 @@
  */
 
 /** The three Drive folder ids that decide where auto-import reads from. */
+import {
+  isVaManagedFulfilmentActive,
+  type ManagedFulfilmentUser,
+} from "@/lib/va/managed-creator";
+
 export interface DriveImportFolderConfig {
   /** Legacy/main folder id (always present, may be the empty string pre-setup). */
   folderId: string;
@@ -160,4 +165,25 @@ export function driveImportSkipAlertMessage(
     "folder-not-selected": `drive-watch folder "${label}" (row ${folder.id}, user ${folder.userId}) has NO Drive folder selected yet — auto-import is paused (fail-closed). Either pick a folder for this campaign in Drive settings, or delete this watch-folder row if Drive was connected by mistake.`,
   };
   return messagesByReason[reason];
+}
+
+/**
+ * Does a VA hold this Drive folder's footage instead of auto-publishing it?
+ *
+ * Keyed on roster MEMBERSHIP × CURRENT ENTITLEMENT: staff only hold footage for
+ * a creator who is both on the roster and still paying for it.
+ *
+ * ⚠️ THE DOWNGRADE HAZARD IS THE POINT. When this flips false the worker stops
+ * holding footage and starts auto-publishing it — taking a creator OFF the
+ * roster, or letting their plan lapse, has exactly the effect a plan downgrade
+ * used to.
+ *
+ * ⚠️ `owner` MUST be loaded with `MANAGED_FULFILMENT_SELECT`. A payload carrying
+ * only `managedByVa` fails closed, i.e. it RESUMES auto-publish for a managed
+ * creator — the loud direction, but still wrong. Widen the select.
+ */
+export function isVaManagedDriveOwner(
+  owner: ManagedFulfilmentUser | null | undefined,
+): boolean {
+  return isVaManagedFulfilmentActive(owner);
 }

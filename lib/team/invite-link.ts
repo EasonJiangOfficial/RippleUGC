@@ -20,6 +20,7 @@
  * process/replica is never scheme-less.
  */
 import crypto from "crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { appUrl } from "@/lib/email/app-url";
 
@@ -92,6 +93,64 @@ export function generateInviteToken(): string {
 /** Compose the absolute, shareable accept URL for a token. */
 export function teamInviteUrl(token: string): string {
   return `${appUrl()}/team-invite/${token}`;
+}
+
+/**
+ * Accept either a bare token or a pasted `/team-invite/<token>` URL (any
+ * host) and return just the token. Editors were asked to type "the team
+ * code" — the only thing an org can hand out today is this link's token, so
+ * this makes pasting the FULL link work too instead of forcing the person to
+ * hand-extract the trailing segment. No match → return the trimmed input
+ * unchanged (treated as a bare token, and validated as one).
+ */
+export function extractInviteToken(input: string): string {
+  const trimmed = input.trim();
+  const match = trimmed.match(/\/team-invite\/([^/?#\s]+)/);
+  return match ? match[1] : trimmed;
+}
+
+/** Lost the maxUses race, or a revoke/expiry landed mid-claim — roll back. */
+export class TeamInviteExhaustedError extends Error {
+  constructor() {
+    super("Invite exhausted");
+    this.name = "TeamInviteExhaustedError";
+  }
+}
+
+/**
+ * Claim one use of an already-validated (state === "valid") TeamInvite row,
+ * INSIDE the caller's transaction. Re-asserts revoked/expiry/maxUses
+ * atomically in the UPDATE's WHERE, so a concurrent revoke or a maxUses race
+ * between the caller's validity check and this write can never be missed —
+ * `claim.count === 0` means the token stopped being spendable a moment ago,
+ * and throws so the caller's transaction (seat grant included) rolls back
+ * whole. Auto-revokes once the cap is reached.
+ *
+ * Single source of this compare-and-set: shared by the public
+ * `/api/team-invite/[token]/accept` route and the editor join-by-code door
+ * (`lib/editor/org-applications.ts` `redeemTeamInviteCode`) so both spend a
+ * link's uses under the exact same guard.
+ */
+export async function claimTeamInviteUse(
+  tx: Prisma.TransactionClient,
+  invite: { id: string; maxUses: number | null; useCount: number },
+): Promise<void> {
+  const claim = await tx.teamInvite.updateMany({
+    where: {
+      id: invite.id,
+      revokedAt: null,
+      ...(invite.maxUses != null ? { useCount: { lt: invite.maxUses } } : {}),
+      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+    },
+    data: { useCount: { increment: 1 } },
+  });
+  if (claim.count === 0) throw new TeamInviteExhaustedError();
+  if (invite.maxUses != null && invite.useCount + 1 >= invite.maxUses) {
+    await tx.teamInvite.update({
+      where: { id: invite.id },
+      data: { revokedAt: new Date() },
+    });
+  }
 }
 
 interface TeamInviteRow {

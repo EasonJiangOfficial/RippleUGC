@@ -58,6 +58,8 @@ describe("sendTeamCredentialsEmail", () => {
     expect(html).toContain("https://app.rippleugc.test/forgot-password");
     // The change-your-password advisory must be present.
     expect(html.toLowerCase()).toContain("set your own password");
+    expect(html).toContain(">Unsubscribe</a>");
+    expect(html).toContain("/settings#emails");
   });
 
   it("escapes the org name against HTML injection", async () => {

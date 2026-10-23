@@ -40,8 +40,12 @@ export type EditLockTx = Prisma.TransactionClient;
 /** The authoritative, lock-held snapshot of a post's edit state. */
 export interface LockedEditPost {
   id: string;
+  publishTransport: string | null;
   editorState: string;
   creativePhase: string;
+  editClaimDueAt?: Date | null;
+  editDeliveryDueAt?: Date | null;
+  plannedEditRequests?: ReadonlyArray<{ status: string }>;
   /** Base for this session's net at FINISH (null after a revision reset). */
   editStartedAt: Date | null;
   /** Preserved on an attach-only race (never overwritten with attach time). */
@@ -79,8 +83,11 @@ export async function lockEditPostRow(
     where: { id },
     select: {
       id: true,
+      publishTransport: true,
       editorState: true,
       creativePhase: true,
+      editClaimDueAt: true, editDeliveryDueAt: true,
+      plannedEditRequests: { select: { status: true } },
       editStartedAt: true,
       editDoneAt: true,
       editNetMs: true,
@@ -146,4 +153,22 @@ export async function summarizeAttachSessionBreaks(
     b.endedAt ? b : { startedAt: b.startedAt, endedAt: now },
   );
   return summarizeSessionBreaks(simulated, sessionStartedAt);
+}
+
+/** Linked legacy mutations serialize with publishing authorization on Post first.
+ * Standalone requests have no post and remain on their existing workflow. */
+export const EDIT_TRANSPORT_REFUSAL = "This post is managed by its publishing workflow and cannot be changed here.";
+
+export async function lockLegacyEditorPost(
+  tx: EditLockTx, id: string, creatorUserId: string | null,
+): Promise<boolean> {
+  await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${id} FOR UPDATE`;
+  const row = await tx.scheduledPost.findUnique({
+    where: { id }, select: { userId: true, publishTransport: true, status: true },
+  });
+  // Cancellation takes this same row lock. Re-read status only after the lock
+  // so a create that was waiting behind cancellation cannot charge credits or
+  // attach a new editor request to the now-terminal post.
+  return !!row && row.status !== "CANCELLED" && row.publishTransport === null &&
+    creatorUserId !== null && row.userId === creatorUserId;
 }

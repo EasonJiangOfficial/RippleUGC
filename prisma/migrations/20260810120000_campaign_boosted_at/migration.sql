@@ -1,0 +1,68 @@
+-- Campaign."boostedAt" — WHEN boosting was turned on, and therefore WHICH
+-- boosted campaign is the free one.
+--
+-- ⚠️⚠️ WRITTEN, NOT APPLIED. Nobody has run this against any database, exactly
+-- like 20260809120000_v2_pricing_ladder which it sits directly on top of. It is
+-- committed so the column exists in version control alongside the code that
+-- reads it. Until an operator runs `prisma migrate deploy`, ANY query that
+-- selects or filters `Campaign."boostedAt"` — which is every query in
+-- lib/plan/boosted-campaign-billing.ts — fails at the database. Every caller
+-- catches that and reports boosting as unavailable rather than 500ing; see
+-- `boostedBillingUnavailable` in that module.
+--
+-- HAND-WRITTEN. `prisma migrate dev` was NEVER run to author this file: the
+-- repo-root `.env.local` points at the PRODUCTION database, so `migrate dev`
+-- (or `db push`, or `migrate reset`) from a dev machine would mutate
+-- production. See prisma/migrations/README.md.
+--
+-- ─── WHY A COLUMN AND NOT `createdAt` ─────────────────────────────────────
+-- A PRO plan includes ONE boosted campaign and MAX includes three. A creator
+-- running more than their inclusion pays 50 credits per month for each extra
+-- one, so every month something must decide WHICH of their campaigns holds the
+-- free slot. The rule is FIRST COME, FIRST FREE: earliest boostedAt wins, ties
+-- broken by id (BOOSTED_CAMPAIGN_ORDER_BY, lib/plan/boosted-campaigns.ts).
+--
+-- `Campaign."createdAt"` is the obvious substitute and it is WRONG in a way
+-- that costs the customer money. Under createdAt, boosting a campaign made last
+-- year inserts it at the FRONT of the queue and evicts whichever campaign had
+-- held the free slot — so a creator who adds a boost silently starts paying for
+-- a DIFFERENT campaign that was free the moment before, and the "this will cost
+-- you 50 credits" quote they confirmed a second earlier was already describing
+-- the wrong campaign. boostedAt is monotonic in the only act that matters, so a
+-- new boost lands at the BACK and can only ever charge for itself.
+--
+-- ─── NO BACKFILL, AND THERE IS NOTHING TO BACK-FILL ───────────────────────
+-- Every existing row is NORMAL (20260809120000 added `fulfilment` with a
+-- DEFAULT and wrote no rows), and a NORMAL campaign has no boost date. NULL is
+-- therefore not a gap to be filled — it is the correct and complete answer for
+-- all 195 rows. A backfill here would be the same $4,875/month mistake the
+-- previous migration's guard exists to prevent, one step removed: writing a
+-- boostedAt onto rows that are not boosted would make them look boosted to
+-- every future reader that joins on it.
+--
+-- ⚠️ NULLABLE, WITH NO DEFAULT, DELIBERATELY. `DEFAULT now()` would stamp every
+-- campaign in the table with a boost date it never had. There is no
+-- "unboosted sentinel" other than NULL, and the roster split sorts NULL LAST
+-- (never first), so a row that somehow carries BOOSTED with no timestamp lands
+-- in the PAID tier rather than stealing a free slot.
+--
+-- ─── APPLY ORDER ──────────────────────────────────────────────────────────
+-- `prisma migrate deploy` applies migrations in DIRECTORY-NAME (lexicographic)
+-- order. 20260810120000 sorts strictly after 20260809120000_v2_pricing_ladder,
+-- and the only table it touches ("Campaign") is created by the 2026-07-17
+-- baseline. The chain still replays from an EMPTY database. Do not rename this
+-- directory to anything that sorts earlier.
+--
+-- ─── IDEMPOTENT + METADATA-ONLY ───────────────────────────────────────────
+-- A NULLABLE column with no default is a catalog-only change on every
+-- PostgreSQL version — no table rewrite, no long ACCESS EXCLUSIVE lock — so it
+-- is safe on a live "Campaign" table. `IF NOT EXISTS` so it can be re-applied
+-- to a scratch database that already has it.
+--
+-- NO INDEX. Nothing queries BY this column: it is read alongside rows already
+-- located by `("userId", "fulfilment" = 'BOOSTED')`, which
+-- "Campaign_fulfilment_boosted_idx" (previous migration) already covers. An
+-- index here would be pure write cost for an ORDER BY over a handful of rows.
+
+ALTER TABLE "Campaign"
+  ADD COLUMN IF NOT EXISTS "boostedAt" TIMESTAMP(3);

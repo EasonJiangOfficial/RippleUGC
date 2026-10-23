@@ -28,7 +28,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   linkReferenceVideo,
@@ -52,7 +52,7 @@ type Params = { params: Promise<{ id: string }> };
 export async function POST(req: NextRequest, { params }: Params) {
   // Pro-gated: same gate as the PATCH reference-video route. Linking returns
   // an inspiration snapshot that Free users can't otherwise discover.
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   // Per-user rate limit (codex MEDIUM-4). Unlike the PATCH route (which links

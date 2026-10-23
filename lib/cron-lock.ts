@@ -1,3 +1,5 @@
+import { observePrimaryCronLock } from "@/lib/worker/cron-observation-context";
+
 /**
  * Redis distributed lock for node-cron jobs (architecture P0-2).
  *
@@ -21,6 +23,10 @@
  * **Fail-CLOSED on Redis error**: if Redis throws during acquisition (not just
  * "lock already held"), this tick is skipped with a WARN log. Missing one tick
  * is far cheaper than running an expensive cron on every replica simultaneously.
+ * That promise only holds if the acquire TERMINATES, so the lock client also
+ * carries a `commandTimeout` — see LOCK_COMMAND_TIMEOUT_MS for the outage
+ * shape (a Redis that accepts the connection and never answers) where nothing
+ * else makes the command settle at all.
  *
  * **Lock renewal (heartbeat)**: while `fn` runs, a background interval extends
  * the lock TTL every `renewIntervalMs` (default: ttlMs / 3). The renewal checks
@@ -34,6 +40,7 @@
  */
 import IORedis from "ioredis";
 import { randomUUID } from "crypto";
+import { getKeyPrefix } from "@/lib/redis-namespace";
 
 /**
  * Stable prefix identifying THIS worker process — handy in logs/diagnostics.
@@ -95,6 +102,32 @@ function parseRedisOpts(): {
 }
 
 /**
+ * Hard ceiling on a single lock command (`SET NX`, `GET`, the release/renew
+ * `EVAL`).
+ *
+ * ⚠️ `maxRetriesPerRequest` DOES NOT COVER THE BLACKHOLE. It bounds retries
+ * across reconnects — it only counts once ioredis has NOTICED the connection
+ * is gone. A Redis that accepts the TCP connection and then never answers
+ * (`docker pause`, a half-open socket the kernel never resets, a stalled
+ * proxy) is never noticed: the socket stays writable, no `error`/`close`
+ * fires, nothing is retried, and the command's promise never settles. The
+ * fail-CLOSED branch in `withCronLock` only runs on a REJECTION, so a hung
+ * acquire means the tick neither runs nor skips, logs nothing, and every
+ * later node-cron tick stacks another hung promise behind it. Measured
+ * against a blackholed Redis: HUNG at 12 s and still climbing.
+ *
+ * `commandTimeout` is what terminates it. ioredis arms the timer in
+ * `sendCommand` BEFORE the writable check, so it covers a command sitting in
+ * the offline queue on a connection that never reaches `ready` — which is
+ * exactly the blackhole case. The rejection then lands in the existing
+ * fail-closed `catch` (skip the tick, WARN) and in `getRetryDeadline`'s
+ * fail-OPEN `catch` (return 0), both of which already say that is what they
+ * do. Generous by design: a healthy Redis answers these in single-digit ms,
+ * so 5 s only ever fires on a connection that is genuinely dead.
+ */
+const LOCK_COMMAND_TIMEOUT_MS = 5000;
+
+/**
  * Lazily-created dedicated ioredis client for cron locks. Kept separate from
  * the BullMQ connections (those use `maxRetriesPerRequest: null`, which is a
  * Worker requirement, not wanted here) and from the pub/sub client (a
@@ -107,7 +140,14 @@ function getLockClient(): IORedis {
       // Bound retries so a `SET`/`EVAL` rejects fast on an outage instead of
       // hanging the cron tick indefinitely.
       maxRetriesPerRequest: 2,
+      // …and bound the command itself, for the outage `maxRetriesPerRequest`
+      // cannot see. See LOCK_COMMAND_TIMEOUT_MS.
+      commandTimeout: LOCK_COMMAND_TIMEOUT_MS,
       lazyConnect: true,
+      // Namespaced per environment (lib/redis-namespace.ts): a laptop must
+      // never read or write PRODUCTION's keys. Production keeps `""` — the key
+      // names it has today — so nothing live is renamed or orphaned.
+      keyPrefix: getKeyPrefix(),
     });
     // Swallow connection-level errors — ioredis emits 'error' on every blip
     // and an unhandled 'error' event would crash the process.
@@ -265,19 +305,22 @@ export async function withCronLock<T>(
   ttlMs: number,
   fn: () => Promise<T>,
 ): Promise<{ ran: boolean; result?: T }> {
+  const observe = observePrimaryCronLock();
   // Validate the TTL up front. An invalid value (NaN / zero / negative /
   // non-finite) makes Redis reject `SET ... PX`, which would silently drop
   // every tick into the fail-closed path and skip the cron on every replica
   // forever — exactly the multi-run this helper exists to prevent.
   // A bad TTL is a programmer config error, so fail loud rather than silent.
   if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
+    observe("threw");
     throw new Error(
       `[cron-lock] withCronLock("${name}") called with invalid ttlMs=${ttlMs} — must be a positive finite number of milliseconds`,
     );
   }
 
   const key = `${KEY_PREFIX}${name}`;
-  const redis = getLockClient();
+  let redis: IORedis;
+  try { redis = getLockClient(); } catch (error) { observe("threw"); throw error; }
   // Per-invocation token — see `newLockToken`. Uniqueness per call (not per
   // process) is what makes the release ownership check airtight.
   const token = newLockToken();
@@ -297,6 +340,7 @@ export async function withCronLock<T>(
     console.warn(
       `[cron-lock] acquire error for "${name}" — skipping this tick (fail-closed): ${msg}`,
     );
+    observe("lock-error");
     return { ran: false };
   }
 
@@ -309,6 +353,7 @@ export async function withCronLock<T>(
         `[cron-lock] "${name}" held by another replica — skipping (sampled at most 1/hr per lock)`,
       );
     }
+    observe("lock-held");
     return { ran: false };
   }
 
@@ -325,8 +370,13 @@ export async function withCronLock<T>(
   );
 
   try {
+    observe("started");
     const result = await fn();
+    observe("returned");
     return { ran: true, result };
+  } catch (error) {
+    observe("threw");
+    throw error;
   } finally {
     // Stop the heartbeat before releasing — no point renewing a lock we're
     // about to delete.

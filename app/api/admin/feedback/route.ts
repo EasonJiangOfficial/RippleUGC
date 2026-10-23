@@ -9,7 +9,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { createSignedDownloadUrl } from "@/lib/storage";
 
 export async function GET(req: NextRequest) {
-  const { error: authError } = await requireAdmin();
+  const { error: authError } = await requireAdmin("page:system-health");
   if (authError) return authError;
 
   const { searchParams } = new URL(req.url);
@@ -84,7 +84,7 @@ const patchSchema = z.object({
 });
 
 export async function PATCH(req: NextRequest) {
-  const { error: authError } = await requireAdmin();
+  const { error: authError } = await requireAdmin("page:system-health");
   if (authError) return authError;
 
   let body: z.infer<typeof patchSchema>;

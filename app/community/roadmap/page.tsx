@@ -36,8 +36,9 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
  * this way. Do not conflate the two kinds' `lessons` handling.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { Map as MapIcon, Plus, Trash2, Eye, EyeOff, Pencil, GripVertical, X } from "lucide-react";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { formatDayRange, startOffsetOf } from "@/lib/community/roadmap-dates";
 import {
   DndContext,
@@ -64,6 +65,8 @@ import {
   useOrgResourceCatalog,
   type OrgResourceOpt,
 } from "@/components/org/OrgResourcePicker";
+import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
+import Link from "next/link";
 
 type FieldType = "TEXT" | "NUMBER" | "URL" | "PHONE" | "EMAIL";
 type FieldMapping = "NONE" | "PORTFOLIO_URL" | "PHONE";
@@ -174,7 +177,10 @@ interface ProgressMember {
 async function api(url: string, method: string, body?: unknown) {
   const res = await fetch(url, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...adminPlatformScopeHeader(),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error ?? "Request failed");
@@ -182,6 +188,38 @@ async function api(url: string, method: string, body?: unknown) {
 }
 
 const clampDay = (n: number) => Math.min(7, Math.max(1, n));
+
+/* ── V2.1 recipes (Signal · Grid · Klein) ───────────────────────────────
+   36px controls, 1px borders, radius 0 (collapsed globally by
+   tailwind.config), depth from hairlines rather than shadow, and every
+   label/numeral in the mono data voice. Declared once so the add form and
+   the per-step edit form cannot drift apart. `CARD` is spelled out rather
+   than using `.surface-card` because several call sites need to override
+   the border colour on hover, and a utility can't reliably beat that
+   class's `border` shorthand. */
+const CARD = "border border-[var(--hairline)] bg-[var(--surface)]";
+const INPUT = "glass-input h-9 px-3 text-body-sm";
+const NUM_INPUT = "glass-input h-9 w-14 px-2 font-mono text-mono-data tabular-nums";
+/** Labels, statuses, column headers — never sentences. */
+const MICRO = "font-mono text-micro uppercase text-themed-muted";
+const HELP = "text-body-sm text-themed-muted";
+const BTN_PRIMARY =
+  "inline-flex h-9 items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-4 text-body-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] active:translate-y-px";
+const BTN_SECONDARY =
+  "inline-flex h-9 items-center gap-1.5 border border-[var(--border-strong)] px-3 text-body-sm text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] active:translate-y-px";
+const ICON_BTN =
+  "inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-themed-muted transition-colors duration-state ease-state hover:text-themed";
+const ICON_BTN_DANGER =
+  "inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-themed-muted transition-colors duration-state ease-state hover:text-[var(--color-danger)]";
+
+/** The step kind as a typographic data label. V2.1 status is mono micro-caps,
+ *  never an emoji tag — the U+2011 non-breaking hyphen is kept from the old
+ *  copy so "to‑do" can still never break across two lines on mobile. */
+const KIND_LABEL: Record<Step["kind"], string> = {
+  LESSON: "Lesson",
+  MODULE: "Module",
+  TODO: "To‑do",
+};
 
 /**
  * Pure reorder math — given the CURRENTLY RENDERED order (already sorted by
@@ -274,8 +312,10 @@ export function announcementsFor(steps: Step[]): Announcements {
 
 /** Read-only visual copy of a step row, rendered inside `DragOverlay` — the
  *  "lifted" card that follows the pointer/keyboard focus above everything
- *  else (elevation via shadow), while the row left behind in the list stays
- *  as a dimmed placeholder (see `SortableStepRow`'s `isDragging` opacity). */
+ *  else, while the row left behind in the list stays as a dimmed placeholder
+ *  (see `SortableStepRow`'s `isDragging` opacity). V2.1 elevation is
+ *  STRUCTURAL: the border sharpens to load-bearing weight and takes the 2px
+ *  Klein inset edge — the blur shadow and accent ring are gone. */
 function StepDragPreview({ step }: { step: Step }) {
   return (
     <div
@@ -284,10 +324,8 @@ function StepDragPreview({ step }: { step: Step }) {
     >
       <GripVertical className="h-4 w-4 shrink-0 text-themed-muted" />
       <div className="min-w-0 flex-1">
-        <span className="text-sm text-themed">{step.title}</span>
-        <span className="ml-2 text-xs text-themed-muted">
-          {step.kind === "LESSON" ? "🎬 lesson" : step.kind === "MODULE" ? "📦 module" : "✓ to‑do"}
-        </span>
+        <span className="text-body-sm text-themed">{step.title}</span>
+        <span className={`ml-2 ${MICRO}`}>{KIND_LABEL[step.kind]}</span>
       </div>
     </div>
   );
@@ -330,7 +368,9 @@ export default function RoadmapBuilderPage() {
       // Fetch the roadmap FIRST, standalone (not in the Promise.all below) so
       // a "disabled in settings" 404 can be distinguished from a genuine
       // error and short-circuit before the courses/progress calls.
-      const rmRes = await fetch("/api/community/roadmap");
+      const rmRes = await fetch("/api/community/roadmap", {
+        headers: adminPlatformScopeHeader(),
+      });
       if (!rmRes.ok) {
         const body = await rmRes.json().catch(() => ({}));
         if (rmRes.status === 404 && body?.error === "roadmap_disabled") {
@@ -443,7 +483,7 @@ export default function RoadmapBuilderPage() {
           Roadmap is turned off
         </h1>
         <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
-          Roadmap is disabled in your settings — it&apos;s hidden from the
+          Roadmap is disabled in your settings: it&apos;s hidden from the
           nav and your members can&apos;t see it. Turn it back on to keep
           building.
         </p>
@@ -507,7 +547,7 @@ export default function RoadmapBuilderPage() {
       .catch((err: unknown) => {
         setSteps(previousSteps); // roll back the optimistic reorder
         setReorderError(
-          err instanceof Error ? err.message : "Couldn't save the new order — reload and try again.",
+          err instanceof Error ? err.message : "Couldn't save the new order. Reload and try again.",
         );
       });
   }
@@ -534,12 +574,12 @@ export default function RoadmapBuilderPage() {
       </header>
 
       {/* Add step */}
-      <div className="mb-8 space-y-3 rounded-xl surface-card p-4">
+      <div className={`mb-8 space-y-4 ${CARD} p-5`}>
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={kind}
             onChange={(e) => setKind(e.target.value as "LESSON" | "TODO" | "MODULE")}
-            className="rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none"
+            className={INPUT}
           >
             <option value="TODO">To-do</option>
             <option value="LESSON">Watch lesson(s)</option>
@@ -555,9 +595,9 @@ export default function RoadmapBuilderPage() {
                   ? "Step title (e.g. Complete: Week 1 module)"
                   : "To-do (e.g. Post your first video)"
             }
-            className="min-w-[12rem] flex-1 rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:outline-none"
+            className={`min-w-[12rem] flex-1 ${INPUT}`}
           />
-          <label className="inline-flex items-center gap-1.5 text-sm text-themed-muted">
+          <label className={`inline-flex items-center gap-2 ${MICRO}`}>
             Week
             <input
               type="number"
@@ -565,10 +605,10 @@ export default function RoadmapBuilderPage() {
               value={week}
               onChange={(e) => setWeek(Math.max(1, Number(e.target.value) || 1))}
               aria-label="Week"
-              className="w-14 rounded-lg border border-themed bg-transparent px-2 py-2 text-sm text-themed focus:outline-none"
+              className={NUM_INPUT}
             />
           </label>
-          <label className="inline-flex items-center gap-1.5 text-sm text-themed-muted">
+          <label className={`inline-flex items-center gap-2 ${MICRO}`}>
             Day
             <input
               type="number"
@@ -581,9 +621,9 @@ export default function RoadmapBuilderPage() {
                 if (v > dayEnd) setDayEnd(v);
               }}
               aria-label="Start day in week"
-              className="w-14 rounded-lg border border-themed bg-transparent px-2 py-2 text-sm text-themed focus:outline-none"
+              className={NUM_INPUT}
             />
-            <span className="text-xs text-themed-muted">–</span>
+            <span className="text-themed-dim">–</span>
             <input
               type="number"
               min={1}
@@ -591,22 +631,22 @@ export default function RoadmapBuilderPage() {
               value={dayEnd}
               onChange={(e) => setDayEnd(Math.max(dayStart, clampDay(Number(e.target.value) || dayStart)))}
               aria-label="End day in week (deadline)"
-              className="w-14 rounded-lg border border-themed bg-transparent px-2 py-2 text-sm text-themed focus:outline-none"
+              className={NUM_INPUT}
             />
           </label>
         </div>
         {/* Shown for all three kinds (#79) — LESSON requires it (the
             completion source); TODO/MODULE treat it as an OPTIONAL
             prerequisite. The label copy differentiates the two meanings. */}
-        <div className="space-y-1">
-          <p className="text-xs font-medium text-themed-muted">
+        <div className="space-y-2">
+          <p className={HELP}>
             {kind === "LESSON"
-              ? "Lessons — ALL must be finished to complete this step"
-              : "Linked lessons (optional) — must be finished before this step can be checked off"}
+              ? "Lessons: ALL must be finished to complete this step"
+              : "Linked lessons (optional): must be finished before this step can be checked off"}
           </p>
           <LessonPicker lessons={lessons} selectedIds={lessonIds} onChange={setLessonIds} />
-          <div className="mt-3">
-            <p className="mb-1.5 text-xs font-medium text-themed-muted">Library resources (optional)</p>
+          <div className="mt-4">
+            <p className={`mb-2 ${HELP}`}>Library resources (optional)</p>
             <OrgResourcePicker
               resources={resourceCatalog}
               selectedIds={orgResourceIds}
@@ -618,7 +658,7 @@ export default function RoadmapBuilderPage() {
           <select
             value={moduleId}
             onChange={(e) => setModuleId(e.target.value)}
-            className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none"
+            className={`w-full ${INPUT}`}
           >
             <option value="">Pick a module…</option>
             {modules.map((m) => (
@@ -628,12 +668,12 @@ export default function RoadmapBuilderPage() {
             ))}
           </select>
         )}
-        <label className="flex items-center gap-2 text-sm text-themed-muted">
+        <label className={`flex items-center gap-2 ${HELP}`}>
           <input
             type="checkbox"
             checked={notifyTeam}
             onChange={(e) => setNotifyTeam(e.target.checked)}
-            className="h-4 w-4 rounded border-themed accent-[var(--color-primary)]"
+            className="h-4 w-4 rounded-sm accent-[var(--color-primary)]"
           />
           Email the whole team when a member completes this step
         </label>
@@ -651,7 +691,7 @@ export default function RoadmapBuilderPage() {
           <button
             onClick={() => setReorderError(null)}
             aria-label="Dismiss reorder error"
-            className="shrink-0 rounded p-0.5 hover:opacity-70"
+            className="shrink-0 transition-opacity duration-state ease-state hover:opacity-70"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -660,7 +700,11 @@ export default function RoadmapBuilderPage() {
 
       {/* Weeks */}
       {weekNumbers.length === 0 && (
-        <p className="text-sm text-themed-muted">No steps yet — add the first one above.</p>
+        <EmptyState
+          icon={MapIcon}
+          title="No steps yet"
+          description="Add the first one above. Steps live inside weeks, and each member's dates are derived from their own join date."
+        />
       )}
       <DndContext
         sensors={sensors}
@@ -706,12 +750,14 @@ export default function RoadmapBuilderPage() {
           <h2 className="mb-3 text-caption text-themed">Member progress</h2>
           <ul className="space-y-2">
             {progress.map((m) => (
-              <li key={m.memberId} className="flex items-center gap-3 rounded-lg surface-card px-4 py-2.5">
-                <span className="w-40 truncate text-sm text-themed">{m.name ?? "Member"}</span>
-                <div className="h-2 flex-1 overflow-hidden rounded-full surface-secondary">
-                  <div className="h-full rounded-full bg-[var(--color-primary)]" style={{ width: `${m.pct}%` }} />
+              <li key={m.memberId} className="flex items-center gap-3 px-4 py-3">
+                <span className="w-40 truncate text-body-sm text-themed">{m.name ?? "Member"}</span>
+                <div className="h-1.5 flex-1 bg-[var(--surface-secondary)]">
+                  <div className="h-full bg-[var(--color-primary)]" style={{ width: `${m.pct}%` }} />
                 </div>
-                <span className="w-10 text-right font-mono text-xs tabular-nums text-themed-muted">{m.pct}%</span>
+                <span className="w-12 text-right font-mono text-mono-data tabular-nums text-themed-muted">
+                  {m.pct}%
+                </span>
                 {m.counts.overdue > 0 && (
                   <span className="text-xs font-medium text-[var(--color-danger)]">{m.counts.overdue} overdue</span>
                 )}
@@ -752,7 +798,7 @@ function LessonPicker({
           {selected.map((l) => (
             <li
               key={l.id}
-              className="flex items-center justify-between gap-2 rounded-lg border border-themed px-2.5 py-1.5 text-sm text-themed"
+              className={`flex items-center justify-between gap-2 ${CARD} px-3 py-2 text-body-sm text-themed`}
             >
               <span className="min-w-0 flex-1 truncate">{l.title}</span>
               <button
@@ -782,7 +828,7 @@ function LessonPicker({
               ? "Add another lesson"
               : "Add a lesson"
         }
-        className="w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+        className={`w-full ${INPUT} disabled:cursor-not-allowed disabled:opacity-50`}
       >
         <option value="">
           {available.length > 0 ? "Add a lesson…" : "No more linkable lessons"}
@@ -843,7 +889,7 @@ function WeekSection({
             placeholder="Name this week…"
             maxLength={120}
             aria-label={`Name week ${weekNumber}`}
-            className="rounded border border-themed bg-transparent px-2 py-0.5 text-xs text-themed focus:outline-none"
+            className="glass-input h-8 px-2 text-body-sm"
           />
         ) : (
           <button
@@ -851,7 +897,7 @@ function WeekSection({
               setDraft(title ?? "");
               setEditing(true);
             }}
-            className="text-xs text-themed-muted hover:text-themed"
+            className="text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
             title="Name this week"
           >
             {title ? `· ${title}` : "· name week"}
@@ -871,7 +917,7 @@ function WeekSection({
           ))}
         </ul>
       ) : (
-        <p className="text-xs text-themed-muted">No steps in this week yet.</p>
+        <p className={HELP}>No steps in this week yet.</p>
       )}
     </section>
   );
@@ -933,7 +979,7 @@ function SortableStepRow({
             // -m-3.5 + p-3.5 enlarge the real tap target to 44×44 (16px icon
             // + 28px padding) without growing the visible row — the negative
             // margin exactly cancels the padding's footprint in the flex row.
-            className="-m-3.5 shrink-0 touch-none cursor-grab rounded p-3.5 text-themed-muted hover:text-themed active:cursor-grabbing"
+            className="-m-3.5 shrink-0 touch-none cursor-grab p-3.5 text-themed-muted transition-colors duration-state ease-state hover:text-themed active:cursor-grabbing"
           >
             <GripVertical className="h-4 w-4" />
           </button>
@@ -1055,14 +1101,14 @@ function StepRow({
 
   if (editing) {
     return (
-      <div className="space-y-2 rounded-lg surface-card px-4 py-3">
+      <div className={`space-y-3 ${CARD} px-4 py-4`}>
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed focus:outline-none"
+          className={`w-full ${INPUT}`}
         />
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-xs text-themed-muted">
+        <div className="flex flex-wrap items-center gap-4">
+          <label className={`flex items-center gap-2 ${MICRO}`}>
             Week
             <input
               type="number"
@@ -1070,10 +1116,10 @@ function StepRow({
               value={week}
               onChange={(e) => setWeek(Math.max(1, Number(e.target.value) || 1))}
               aria-label="Week"
-              className="w-14 rounded-md border border-themed bg-transparent px-2 py-1 text-sm text-themed focus:outline-none"
+              className={NUM_INPUT}
             />
           </label>
-          <label className="flex items-center gap-2 text-xs text-themed-muted">
+          <label className={`flex items-center gap-2 ${MICRO}`}>
             Day
             <input
               type="number"
@@ -1086,7 +1132,7 @@ function StepRow({
                 if (v > dayEnd) setDayEnd(v);
               }}
               aria-label="Start day in week"
-              className="w-14 rounded-md border border-themed bg-transparent px-2 py-1 text-sm text-themed focus:outline-none"
+              className={NUM_INPUT}
             />
             <span className="text-themed-dim">–</span>
             <input
@@ -1096,16 +1142,16 @@ function StepRow({
               value={dayEnd}
               onChange={(e) => setDayEnd(Math.max(dayStart, clampDay(Number(e.target.value) || dayStart)))}
               aria-label="End day in week (deadline)"
-              className="w-14 rounded-md border border-themed bg-transparent px-2 py-1 text-sm text-themed focus:outline-none"
+              className={NUM_INPUT}
             />
           </label>
         </div>
-        <label className="flex items-center gap-2 text-xs text-themed-muted">
+        <label className={`flex items-center gap-2 ${HELP}`}>
           <input
             type="checkbox"
             checked={notifyTeam}
             onChange={(e) => setNotifyTeam(e.target.checked)}
-            className="h-3.5 w-3.5 rounded border-themed accent-[var(--color-primary)]"
+            className="h-4 w-4 rounded-sm accent-[var(--color-primary)]"
           />
           Email the whole team when a member completes this step
         </label>
@@ -1113,16 +1159,16 @@ function StepRow({
             keeps its original "this IS how the step completes" wording;
             TODO/MODULE get the prerequisite framing — linked lessons gate the
             checkbox, they don't trip it. */}
-        <div className="space-y-2 rounded-md border border-themed p-2">
-          <p className="text-xs font-medium text-themed-muted">
+        <div className="space-y-2 border border-[var(--hairline)] p-3">
+          <p className={HELP}>
             {isLessonStep
-              ? `Linked lessons (${lessonIds.length}) — ALL must be finished to complete this step`
-              : `Linked lessons (${lessonIds.length}, optional) — must be finished before this step can be checked off`}
+              ? `Linked lessons (${lessonIds.length}): ALL must be finished to complete this step`
+              : `Linked lessons (${lessonIds.length}, optional): must be finished before this step can be checked off`}
           </p>
           <LessonPicker lessons={lessons} selectedIds={lessonIds} onChange={setLessonIds} />
         </div>
-        <div className="space-y-2 rounded-md border border-themed p-2">
-          <p className="text-xs font-medium text-themed-muted">
+        <div className="space-y-2 border border-[var(--hairline)] p-3">
+          <p className={HELP}>
             Library resources ({orgResourceIds.length}, optional)
           </p>
           <OrgResourcePicker
@@ -1132,25 +1178,25 @@ function StepRow({
           />
         </div>
         {supportsFields && (
-          <div className="space-y-2 rounded-md border border-themed p-2">
-            <p className="text-xs font-medium text-themed-muted">
+          <div className="space-y-2 border border-[var(--hairline)] p-3">
+            <p className={HELP}>
               Input fields ({fieldDrafts.length}/{FIELD_MAX})
             </p>
             {fieldDrafts.map((f, i) => (
-              <div key={f.id ?? `new-${i}`} className="flex flex-wrap items-center gap-1.5">
+              <div key={f.id ?? `new-${i}`} className="flex flex-wrap items-center gap-2">
                 <input
                   value={f.label}
                   onChange={(e) => updateField(i, { label: e.target.value })}
                   placeholder="Label (e.g. Portfolio URL)"
                   maxLength={200}
                   aria-label="Field label"
-                  className="min-w-[9rem] flex-1 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed placeholder:text-themed-dim focus:outline-none"
+                  className={`min-w-[9rem] flex-1 ${INPUT}`}
                 />
                 <select
                   value={f.type}
                   onChange={(e) => updateField(i, { type: e.target.value as FieldType })}
                   aria-label="Field type"
-                  className="rounded-md border border-themed bg-transparent px-1.5 py-1 text-xs text-themed focus:outline-none"
+                  className={INPUT}
                 >
                   {FIELD_TYPE_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
@@ -1160,18 +1206,18 @@ function StepRow({
                   value={f.mapping}
                   onChange={(e) => updateField(i, { mapping: e.target.value as FieldMapping })}
                   aria-label="Auto-fill mapping"
-                  className="rounded-md border border-themed bg-transparent px-1.5 py-1 text-xs text-themed focus:outline-none"
+                  className={INPUT}
                 >
                   {MAPPING_OPTIONS_BY_TYPE[f.type].map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
                 </select>
-                <label className="flex items-center gap-1 text-xs text-themed-muted">
+                <label className={`flex items-center gap-1.5 ${MICRO}`}>
                   <input
                     type="checkbox"
                     checked={f.required}
                     onChange={(e) => updateField(i, { required: e.target.checked })}
-                    className="h-3.5 w-3.5 rounded border-themed accent-[var(--color-primary)]"
+                    className="h-4 w-4 rounded-sm accent-[var(--color-primary)]"
                   />
                   Required
                 </label>
@@ -1187,9 +1233,9 @@ function StepRow({
             {fieldDrafts.length < FIELD_MAX && (
               <button
                 onClick={addField}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
+                className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:text-[var(--color-primary-hover)]"
               >
-                <Plus className="h-3 w-3" /> Add field
+                <Plus className="h-3.5 w-3.5" /> Add field
               </button>
             )}
           </div>
@@ -1203,7 +1249,7 @@ function StepRow({
               setEditing(false);
               resetForm();
             }}
-            className="rounded-md surface-secondary px-3 py-1 text-xs text-themed-muted hover:text-themed"
+            className={BTN_SECONDARY}
           >
             Cancel
           </button>
@@ -1213,41 +1259,38 @@ function StepRow({
   }
 
   return (
-    <div className="flex items-center gap-3 rounded-lg surface-card px-4 py-2.5">
+    <div
+      className={`flex items-center gap-3 ${CARD} px-4 py-3 transition-colors duration-state ease-state hover:border-[var(--border-strong)]`}
+    >
       {dragHandle}
       <button onClick={() => setEditing(true)} className="min-w-0 flex-1 text-left" title="Edit step">
-        <span className="text-sm text-themed hover:underline">{step.title}</span>
-        <span className="ml-2 text-xs text-themed-muted">
-          {step.kind === "LESSON"
-            ? "🎬 lesson"
-            : step.kind === "MODULE"
-              ? "📦 module"
-              : /* U+2011 non-breaking hyphen — a plain "-" is a valid line-break
-                 point, which is exactly what split this into "to-" / "do" on
-                 narrow (mobile) widths. */
-                "✓ to‑do"}{" "}
-          ·{" "}
-          {formatDayRange(step.startDayOffset, step.dueDayOffset).toLowerCase()}
+        <span className="text-body-sm text-themed hover:underline">{step.title}</span>
+        {/* The step's specs read as one mono micro-caps readout — kind, day
+            range, counts. The emoji tags are gone; V2.1 status is typographic. */}
+        <span className={`ml-2 ${MICRO}`}>
+          {KIND_LABEL[step.kind]} · {formatDayRange(step.startDayOffset, step.dueDayOffset)}
         </span>
         {/* Not LESSON-gated any more (#79) — TODO/MODULE steps can carry
             gating lessons too, and the leader needs to see that at a glance. */}
         {(step.lessons?.length ?? 0) > 0 && (
-          <span className="ml-2 text-xs text-themed-muted">
+          <span className={`ml-2 ${MICRO}`}>
             · {step.lessons!.length} lesson{step.lessons!.length === 1 ? "" : "s"}
             {!isLessonStep ? " required" : ""}
           </span>
         )}
         {step.fields && step.fields.length > 0 && (
-          <span className="ml-2 text-xs text-themed-muted">
+          <span className={`ml-2 ${MICRO}`}>
             · {step.fields.length} field{step.fields.length === 1 ? "" : "s"}
           </span>
         )}
         {step.notifyTeamOnComplete && (
           <span
-            className="ml-2 text-xs text-[var(--color-primary)]"
+            // Full-contrast ink, NOT Klein: this is a status, and the accent
+            // is reserved for action/selection/focus/links (spec § components).
+            className="ml-2 font-mono text-micro uppercase text-themed"
             title="The whole team is emailed when a member completes this step"
           >
-            🔔 team
+            · Notifies team
           </span>
         )}
       </button>
@@ -1260,7 +1303,7 @@ function StepRow({
             height unchanged; horizontal space is real, never borrowed. */}
         <button
           onClick={() => setEditing(true)}
-          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-themed-muted hover:text-themed"
+          className={ICON_BTN}
           aria-label="Edit step"
         >
           <Pencil className="h-3.5 w-3.5" />

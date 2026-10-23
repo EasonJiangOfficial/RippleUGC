@@ -16,7 +16,7 @@
  * the route turns it into a clean status + toast.
  */
 import { prisma } from "@/lib/prisma";
-import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken } from "@/lib/messaging/discord-bot-token";
 import * as discord from "@/lib/messaging/discord";
 import { describeDiscordSendError } from "./discord-error";
 import { extractAlertPostId, resolveAlertPostMedia } from "./post-media";
@@ -81,10 +81,8 @@ export async function pingAlertToDiscord(
     return { ok: false, status: 400, error: "Discord is not connected" };
   }
 
-  let token: string;
-  try {
-    token = decrypt(connection.botAccessToken);
-  } catch {
+  const token = resolveDiscordBotToken(connection.botAccessToken);
+  if (!token) {
     return { ok: false, status: 500, error: "Discord credentials unreadable" };
   }
 

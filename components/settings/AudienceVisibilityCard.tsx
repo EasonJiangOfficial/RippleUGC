@@ -49,13 +49,13 @@ export function AudienceVisibilityCard({
         className="mb-3 space-y-1 text-xs text-themed-dim"
       >
         <p>
-          <span className="font-medium text-themed">Creators</span>{" "}
-          — the live creator sidebar. Changes what your creators see, not your
+          <span className="font-medium text-themed">Creators</span>
+          {": "}the live creator sidebar. Changes what your creators see, not your
           own nav.
         </p>
         <p>
-          <span className="font-medium text-themed">Team members</span>{" "}
-          — pick Owners &amp; Managers, Editors or VAs. Owners and managers are
+          <span className="font-medium text-themed">Team members</span>
+          {": "}pick Owners &amp; Managers, Editors or VAs. Owners and managers are
           one group, so that one changes your own nav too.
         </p>
       </div>

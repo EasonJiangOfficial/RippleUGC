@@ -23,7 +23,7 @@ export default async function DataDeletionStatusPage({
         <div className="max-w-3xl mx-auto px-6">
           <Link
             href="/"
-            className="text-sm text-blue-600 hover:text-blue-700 transition-colors"
+            className="text-sm text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] transition-colors"
           >
             &larr; Back to RippleUGC
           </Link>
@@ -31,32 +31,32 @@ export default async function DataDeletionStatusPage({
       </header>
 
       <main className="max-w-3xl mx-auto px-6 py-16">
-        <h1 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-gray-100 mb-4">
+        <h1 className="text-3xl sm:text-4xl font-bold text-themed mb-4">
           Data Deletion Request Status
         </h1>
 
         {id ? (
           <>
-            <p className="text-gray-700 dark:text-gray-300 mb-6">
+            <p className="text-themed-muted mb-6">
               Your data deletion request was received and processed. Reference
               code:
             </p>
             <code className="block bg-gray-100 dark:bg-gray-800 rounded px-3 py-2 text-sm font-mono mb-6">
               {id}
             </code>
-            <p className="text-gray-700 dark:text-gray-300 mb-6">
+            <p className="text-themed-muted mb-6">
               All Instagram-related data associated with your account
               (connected account record, encrypted access tokens, fetched
               post metadata, and per-post metrics) has been deleted from our
               database. This deletion is permanent.
             </p>
-            <p className="text-gray-700 dark:text-gray-300 mb-6">
+            <p className="text-themed-muted mb-6">
               Note: deletion only affects data fetched from Instagram on your
               behalf. Your underlying RippleUGC user account is unaffected.
               To delete your full RippleUGC account, please email{" "}
               <a
                 href="mailto:support@rippleugc.com"
-                className="text-blue-600 hover:underline"
+                className="text-[var(--color-primary)] hover:underline"
               >
                 support@rippleugc.com
               </a>
@@ -65,7 +65,7 @@ export default async function DataDeletionStatusPage({
           </>
         ) : (
           <>
-            <p className="text-gray-700 dark:text-gray-300 mb-6">
+            <p className="text-themed-muted mb-6">
               This page shows the status of a data deletion request. To check
               a specific request, use the link with the reference ID provided
               when the request was submitted (e.g.,{" "}
@@ -74,10 +74,10 @@ export default async function DataDeletionStatusPage({
               </code>
               ).
             </p>
-            <p className="text-gray-700 dark:text-gray-300 mb-6">
+            <p className="text-themed-muted mb-6">
               To request data deletion, you can either:
             </p>
-            <ul className="list-disc pl-6 mb-6 text-gray-700 dark:text-gray-300 space-y-2">
+            <ul className="list-disc pl-6 mb-6 text-themed-muted space-y-2">
               <li>
                 Open Instagram → Settings → Apps and websites → Active →
                 find RippleUGC → Remove. Meta will automatically notify us to
@@ -87,7 +87,7 @@ export default async function DataDeletionStatusPage({
                 Email{" "}
                 <a
                   href="mailto:support@rippleugc.com"
-                  className="text-blue-600 hover:underline"
+                  className="text-[var(--color-primary)] hover:underline"
                 >
                   support@rippleugc.com
                 </a>{" "}

@@ -261,7 +261,7 @@ export default function AdminCostsPerUserSection() {
   return (
     <div className="rounded-xl border border-themed bg-[var(--surface)] p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-caption text-themed uppercase tracking-wider">
+        <h3 className="text-micro text-themed uppercase">
           Per-User Usage &amp; Cost
         </h3>
         {/* Each label stays glued to its own control when the row wraps —
@@ -333,17 +333,17 @@ export default function AdminCostsPerUserSection() {
         <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 rounded-lg surface-secondary border border-themed px-3 py-2.5">
           <span className="text-xs text-themed-dim">
             {community || brand
-              ? `${[community, brand].filter(Boolean).join(" · ")} — ${data.totalUsers} user${
+              ? `${[community, brand].filter(Boolean).join(" · ")}: ${data.totalUsers} user${
                   data.totalUsers === 1 ? "" : "s"
                 }`
-              : `All users — ${data.totalUsers} user${data.totalUsers === 1 ? "" : "s"}`}
+              : `All users: ${data.totalUsers} user${data.totalUsers === 1 ? "" : "s"}`}
           </span>
           <span className="flex items-baseline gap-4 text-sm">
-            <span className="text-themed-dim text-xs uppercase tracking-wider">Est. cost</span>
+            <span className="text-themed-dim text-micro uppercase">Est. cost</span>
             <span className="font-semibold tabular-nums text-themed">
               {formatCents(data.selectionCostCents)}
             </span>
-            <span className="text-themed-dim text-xs uppercase tracking-wider">MRR</span>
+            <span className="text-themed-dim text-micro uppercase">MRR</span>
             <span className="font-semibold tabular-nums text-[var(--color-success)]">
               {formatCents(data.selectionMrrCents)}
             </span>
@@ -353,7 +353,7 @@ export default function AdminCostsPerUserSection() {
 
       {data && (
         <p className="text-xs text-themed-dim">
-          Showing {formatMonthLabel(data.month)}. Coverage starts {data.coverageStartsAt} — API
+          Showing {formatMonthLabel(data.month)}. Coverage starts {data.coverageStartsAt}. API
           usage numbers before that date are unavailable (no historical source). PFM $50/mo flat
           fee: {formatCents(data.byCategory.pfmCents)} allocated,{" "}
           {formatCents(data.unallocatedCents)} unallocated this month (platform-wide, not narrowed
@@ -365,7 +365,7 @@ export default function AdminCostsPerUserSection() {
         <div className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]">
           <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
           <span>
-            Selected month is before metering coverage started — API usage figures below are
+            Selected month is before metering coverage started: API usage figures below are
             unavailable (posts, storage, and revenue are still shown from their own sources).
           </span>
         </div>
@@ -420,7 +420,7 @@ export default function AdminCostsPerUserSection() {
                     activeKey={sortKey}
                     dir={sortDir}
                     onSort={toggleSort}
-                    title="The AI/API slice of the total on the right. Ranked by its costed value — raw metered quantities are in mixed units (tokens, seconds, requests) and cannot be summed."
+                    title="The AI/API slice of the total on the right. Ranked by its costed value: raw metered quantities are in mixed units (tokens, seconds, requests) and cannot be summed."
                   />
                   <SortableHeader label="Last active" sortKey="lastActive" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
                   <SortableHeader label="Margin" sortKey="margin" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
@@ -563,7 +563,7 @@ function SortableHeader({
       scope="col"
       aria-sort={active ? (dir === "desc" ? "descending" : "ascending") : "none"}
       title={title}
-      className={`p-0 text-xs font-medium uppercase tracking-wider whitespace-nowrap ${
+      className={`p-0 text-micro font-medium uppercase whitespace-nowrap ${
         sticky ? `sticky ${sticky === "left" ? "left-0" : "right-0"} z-10 bg-[var(--surface)]` : ""
       }`}
     >

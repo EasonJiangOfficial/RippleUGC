@@ -93,7 +93,11 @@ describe("middleware — creator route auth", () => {
   });
 
   it("lets a BRAND-role ADMIN through a creator page while an admin act-as session is live", async () => {
-    mockGetToken.mockResolvedValue({ role: "BRAND", adminRole: "ADMIN" });
+    mockGetToken.mockResolvedValue({
+      id: "admin-1",
+      role: "BRAND",
+      adminRole: "ADMIN",
+    });
     const res = await middleware(
       reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
@@ -106,7 +110,11 @@ describe("middleware — creator route auth", () => {
   });
 
   it("does NOT let the admin act-as cookie trigger the community read-only non-GET block", async () => {
-    mockGetToken.mockResolvedValue({ role: "CREATOR", adminRole: "ADMIN" });
+    mockGetToken.mockResolvedValue({
+      id: "admin-1",
+      role: "CREATOR",
+      adminRole: "ADMIN",
+    });
     // A mutation with ONLY the admin act-as cookie present must pass the
     // community mutation guard (mutations are allowed during admin act-as —
     // the two impersonation systems must not interfere).
@@ -124,7 +132,11 @@ describe("middleware — creator route auth", () => {
 
 describe("middleware — editor + VA route auth under admin act-as", () => {
   it("lets a non-editor through /editor while an admin act-as cookie is present", async () => {
-    mockGetToken.mockResolvedValue({ role: "CREATOR", adminRole: "ADMIN" });
+    mockGetToken.mockResolvedValue({
+      id: "admin-1",
+      role: "CREATOR",
+      adminRole: "ADMIN",
+    });
     const res = await middleware(
       reqFor("/editor", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
@@ -133,7 +145,11 @@ describe("middleware — editor + VA route auth under admin act-as", () => {
   });
 
   it("lets a non-VA through /va while an admin act-as cookie is present", async () => {
-    mockGetToken.mockResolvedValue({ role: "CREATOR", adminRole: "ADMIN" });
+    mockGetToken.mockResolvedValue({
+      id: "admin-1",
+      role: "CREATOR",
+      adminRole: "ADMIN",
+    });
     const res = await middleware(
       reqFor("/va", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
@@ -158,7 +174,13 @@ describe("middleware — editor + VA route auth under admin act-as", () => {
     expect(res.headers.get("location") ?? "").toContain("/editor");
   });
 
-  it("does not bounce an editor off creator pages while admin act-as is live", async () => {
+  it("DOES bounce an editor off creator pages, act-as cookie or not", async () => {
+    // ⛳ MOVED TO THE NEW RULING (security, 2026-09-06), NOT WEAKENED. This
+    // asserted that an EDITOR session holding a signed act-as cookie stayed on
+    // the creator surface — which is the escalation itself: the session is the
+    // editor's, not an admin's, and a signed cookie says nothing about who is
+    // holding it (a revoked session's surviving copy, or a demoted admin's).
+    // A verified claim now exempts only the live full-admin session it names.
     mockGetToken.mockResolvedValue({
       role: "CREATOR",
       teamMemberships: [{ role: "EDITOR", orgType: "BRAND" }],
@@ -166,7 +188,27 @@ describe("middleware — editor + VA route auth under admin act-as", () => {
     const res = await middleware(
       reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
-    expect(res.headers.get("location")).toBeNull();
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location") ?? "").toContain("/editor");
+  });
+});
+
+describe("middleware — /inspiration deep link survives sign-in", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("an anonymous /inspiration?video=<id> bounces to /login carrying the full relative deep link", async () => {
+    mockGetToken.mockResolvedValue(null);
+    const res = await middleware(reqFor("/inspiration?video=tv1"));
+    expect(res.status).toBe(307);
+    const location = new URL(res.headers.get("location") ?? "");
+    expect(location.pathname).toBe("/login");
+    expect(location.searchParams.get("callbackUrl")).toBe("/inspiration?video=tv1");
+  });
+
+  it("a signed-in BRAND user is NOT ejected from /inspiration (only the no-token case is new)", async () => {
+    mockGetToken.mockResolvedValue({ role: "BRAND" });
+    const res = await middleware(reqFor("/inspiration?video=tv1"));
+    expect(res.headers.get("location") ?? "").not.toContain("/login");
+    expect(res.headers.get("location") ?? "").not.toContain("/brand/dashboard");
   });
 });

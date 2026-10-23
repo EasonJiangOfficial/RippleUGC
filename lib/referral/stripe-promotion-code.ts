@@ -1,6 +1,7 @@
 /**
- * Per-creator Stripe Promotion Codes — one promo per referrer, linked to the
- * program-wide coupon in ReferralProgramSettings.
+ * Legacy referral-promotion helper retained for historical compatibility.
+ * Cash-only referral code creation and checkout have no caller here; stored
+ * coupon/promo IDs are history only and must never be applied.
  */
 import type { CreatorReferralCode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -64,8 +65,8 @@ async function findExistingPromotionCodeId(
 }
 
 /**
- * Ensure the referrer has a Stripe Promotion Code for checkout auto-apply.
- * Returns the promo id, or null when the program coupon is not configured.
+ * Legacy provisioning entry point. No cash-only referral flow calls it.
+ * Returns the historical promo id, or null when provisioning is unavailable.
  */
 export async function ensureReferrerStripePromotionCode(
   codeRow: ReferralCodeRow,

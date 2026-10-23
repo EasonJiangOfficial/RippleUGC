@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 
-const source = readFileSync(new URL("../page.tsx", import.meta.url), "utf8");
+const source = readFileSync(new URL("../LandingClient.tsx", import.meta.url), "utf8");
 
 describe("landing page has no Ultra tier content at all (2026-07-23 purge)", () => {
   it("no mention of 'Ultra' survives anywhere in the source (case-insensitive)", () => {
@@ -33,20 +33,27 @@ describe("landing page has no Ultra tier content at all (2026-07-23 purge)", () 
     expect(source).not.toContain("UltraApplyButton");
   });
 
-  it("the timeline no longer claims Editing/Warming-up are automated with an Ultra caveat", () => {
+  it("no Ultra caveat text survives, and the guard still has a page to read", () => {
     expect(source).not.toContain("On the Ultra plan");
-    // As of the 2026-07-23 Ultra purge these two steps were plain
-    // non-automated steps (matching "Filming"), just with the Ultra caveat
-    // text removed. One day later, the 2026-07-24 owner-approved small-UI
-    // batch deliberately promoted BOTH to `automated: true` with a
-    // `comingSoon: true` flag (see landing-workflow-strip-coming-soon.test.ts)
-    // — a real chip/label change, not an Ultra-tier resurgence. This guard
-    // only needs to keep confirming the Ultra caveat text itself is gone.
-    expect(source).toContain(
-      '{ step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true }',
-    );
-    expect(source).toContain(
-      '{ step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true }',
-    );
+
+    /**
+     * ⬅️ THE TWO `toContain` LEGS THAT USED TO SIT HERE ARE GONE, AND WHY.
+     *
+     * They pinned the workflow timeline's Editing / Warming Up Account step
+     * literals. Their only job was GUARDING THE GUARD: the absence checks
+     * above pass vacuously on an empty file, so something that was still
+     * true had to be asserted alongside them. They were never about Ultra.
+     *
+     * On 2026-09-03 the owner deleted the timeline with the rest of the
+     * page's middle — *"get rid of this section"*, then *"lowkey get rid of
+     * everything ... except for the new sections im telling you to make"* —
+     * so those literals no longer exist to assert. The guard-the-guard job is
+     * unchanged and is done below against sections that DID survive; the step
+     * literals' absence is owned by
+     * `app/__tests__/landing-workflow-strip-coming-soon.test.ts`.
+     */
+    expect(source.length).toBeGreaterThan(20_000);
+    expect(source).toContain("<HeroRivers />");
+    expect(source).toContain('id="pricing"');
   });
 });

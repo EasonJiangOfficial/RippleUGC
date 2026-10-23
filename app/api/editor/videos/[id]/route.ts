@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * PATCH /api/editor/videos/[id] — the editor's per-row workflow controls on
  * ONE of their assigned students' EDITING-phase videos.
@@ -31,6 +32,7 @@ import { z } from "zod";
 import { requireEditor } from "@/lib/editor/auth";
 import { prisma } from "@/lib/prisma";
 import { planEditorTransition } from "@/lib/editor/workflow";
+import { acquireEditorClaimLock, countActiveClaims, EDITOR_MAX_ACTIVE_CLAIMS } from "@/lib/editor/capacity";
 // The editor's two clocks. START swaps the claim clock for a delivery clock;
 // FINISH stops both. They ride along in the SAME compare-and-set the workflow
 // patch already writes, so neither transition grew a query. A blown clock only
@@ -40,6 +42,7 @@ import { startDeadlinePatch, finishDeadlinePatch } from "@/lib/editor/deadlines"
 import { planBreakTransition } from "@/lib/editor/breaks";
 import {
   lockEditPostRow,
+  EDIT_TRANSPORT_REFUSAL,
   closeAndSummarizeSessionBreaks,
 } from "@/lib/editor/locked-post";
 import { Prisma } from "@prisma/client";
@@ -106,6 +109,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       id: true,
       userId: true,
       creativePhase: true,
+      editClaimDueAt: true, editDeliveryDueAt: true,
+      plannedEditRequests: { select: { status: true } },
+      publishTransport: true,
       editorState: true,
       editStartedAt: true,
       editDoneAt: true,
@@ -126,6 +132,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (!creatorUserIds.includes(post.userId)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+
+  if (post.publishTransport !== null) return NextResponse.json({ error: EDIT_TRANSPORT_REFUSAL }, { status: 409 });
 
   const now = new Date();
 
@@ -148,6 +156,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const outcome = await prisma.$transaction(async (tx) => {
       const locked = await lockEditPostRow(tx, id);
       if (!locked) return { status: 404 as const, message: "Not found" };
+      if (locked.publishTransport !== null) return { status: 409 as const, message: EDIT_TRANSPORT_REFUSAL };
 
       const openBreak = await tx.editBreak.findFirst({
         where: { scheduledPostId: id, endedAt: null },
@@ -216,10 +225,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     return respondReload(id);
   }
 
-  // ─── START — no break math; keep the lean single compare-and-set path ──────
+  // ─── START — serialize capacity across named and marketplace work ─────────
   if (action === "START") {
     const plan = planEditorTransition(
-      { editorState: post.editorState, creativePhase: post.creativePhase },
+      post,
       "START",
       { now, editorUserId: userId },
     );
@@ -228,10 +237,20 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
     if (plan.idempotent) return respondReload(id);
 
-    await prisma.scheduledPost.updateMany({
-      where: { id, editorState: post.editorState, creativePhase: post.creativePhase },
-      data: { ...plan.patch, ...startDeadlinePatch(now) },
+    const outcome = await prisma.$transaction(async (tx) => {
+      await acquireEditorClaimLock(tx, userId!);
+      if (await countActiveClaims(userId!, tx, id) >= EDITOR_MAX_ACTIVE_CLAIMS) {
+        return { status: 429 as const, message: `You can work on ${EDITOR_MAX_ACTIVE_CLAIMS} jobs at a time. Finish an active job before starting another.` };
+      }
+      const started = await tx.scheduledPost.updateMany({
+        where: { id, publishTransport: null, editorState: post.editorState, creativePhase: post.creativePhase, AND: [OUT_AT_EDITOR_WHERE] },
+        data: { ...plan.patch, ...startDeadlinePatch(now) },
+      });
+      return started.count === 0
+        ? { status: 409 as const, message: "The post changed. Refresh before trying again." }
+        : { status: 200 as const };
     });
+    if (outcome.status !== 200) return NextResponse.json({ error: outcome.message }, { status: outcome.status });
     return respondReload(id);
   }
 
@@ -243,7 +262,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // transition — close any OPEN break (its [start, now] interval becomes a
   // counted break), sum the session's closed breaks, and compare-and-set.
   const guard = planEditorTransition(
-    { editorState: post.editorState, creativePhase: post.creativePhase },
+    post,
     "FINISH",
     { now, editorUserId: userId },
   );
@@ -325,6 +344,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // closed breaks before acquiring the lock: a PAUSE could insert between the
     // break-close and the compare-and-set, leaving an orphan break on a DONE row.
     const row = await lockEditPostRow(tx, id);
+    if (row && row.publishTransport !== null) return { status: 409 as const, delivered: false };
     // Re-check the guard against the committed, lock-held state — a concurrent
     // FINISH may have moved the row to DONE while we were deciding.
     if (!row || row.editorState !== "IN_PROGRESS" || row.creativePhase !== post.creativePhase) {
@@ -352,6 +372,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       {
         editorState: row.editorState,
         creativePhase: row.creativePhase,
+        editClaimDueAt: row.editClaimDueAt, editDeliveryDueAt: row.editDeliveryDueAt,
+        plannedEditRequests: row.plannedEditRequests,
         editStartedAt: row.editStartedAt,
         editNetMs: row.editNetMs,
         editBreakCount: row.editBreakCount,
@@ -429,6 +451,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     return { status: 200 as const, delivered: deliveredVideoId !== undefined };
   });
 
+  if (finishOutcome.status === 409) return NextResponse.json({ error: EDIT_TRANSPORT_REFUSAL }, { status: 409 });
   if (finishOutcome.status === 403) {
     return NextResponse.json(
       { error: "Another editor owns this session" },

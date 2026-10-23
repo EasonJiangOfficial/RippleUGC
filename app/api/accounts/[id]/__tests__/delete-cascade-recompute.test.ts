@@ -112,6 +112,7 @@ beforeEach(() => {
     scheduledPost: {
       delete: vi.fn().mockResolvedValue({}),
       update: vi.fn().mockResolvedValue({}),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
   };
   mocks.prisma.$transaction.mockImplementation(
@@ -124,7 +125,7 @@ beforeEach(() => {
 function tx() {
   return (mocks.prisma as unknown as {
     __tx: {
-      scheduledPost: { update: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn> };
+      scheduledPost: { update: ReturnType<typeof vi.fn>; updateMany: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn> };
     };
   }).__tx;
 }
@@ -141,8 +142,9 @@ describe("DELETE /api/accounts/[id] — post status after the target cascade", (
     const res = await DELETE(new NextRequest(`http://localhost/api/accounts/${ACCOUNT}`, { method: "DELETE" }), params());
     expect(res.status).toBe(200);
 
-    expect(tx().scheduledPost.update).toHaveBeenCalledWith({
-      where: { id: POST_SURVIVING },
+    // The phase moves only on the transition (owner, 2026-10-17: "dont force").
+    expect(tx().scheduledPost.updateMany).toHaveBeenCalledWith({
+      where: { id: POST_SURVIVING, status: { not: "PUBLISHED" } },
       data: { status: "PUBLISHED", creativePhase: "POSTED" },
     });
     // The zero-target shell is still deleted (unchanged behaviour).
@@ -162,8 +164,9 @@ describe("DELETE /api/accounts/[id] — post status after the target cascade", (
 
     await DELETE(new NextRequest(`http://localhost/api/accounts/${ACCOUNT}`, { method: "DELETE" }), params());
 
-    expect(tx().scheduledPost.update).toHaveBeenCalledWith({
-      where: { id: POST_SURVIVING },
+    // The phase moves only on the transition (owner, 2026-10-17: "dont force").
+    expect(tx().scheduledPost.updateMany).toHaveBeenCalledWith({
+      where: { id: POST_SURVIVING, status: { not: "PARTIALLY_PUBLISHED" } },
       data: { status: "PARTIALLY_PUBLISHED", creativePhase: "ERROR" },
     });
   });
@@ -177,6 +180,7 @@ describe("DELETE /api/accounts/[id] — post status after the target cascade", (
     await DELETE(new NextRequest(`http://localhost/api/accounts/${ACCOUNT}`, { method: "DELETE" }), params());
 
     expect(tx().scheduledPost.update).not.toHaveBeenCalled();
+    expect(tx().scheduledPost.updateMany).not.toHaveBeenCalled();
     expect(mocks.publishPostEvent).not.toHaveBeenCalled();
   });
 
@@ -195,7 +199,7 @@ describe("DELETE /api/accounts/[id] — post status after the target cascade", (
 
     await DELETE(new NextRequest(`http://localhost/api/accounts/${ACCOUNT}`, { method: "DELETE" }), params());
 
-    expect(tx().scheduledPost.update).toHaveBeenCalled();
+    expect(tx().scheduledPost.updateMany).toHaveBeenCalled();
     expect(mocks.runPublishOutcomeEffects).not.toHaveBeenCalled();
   });
 });

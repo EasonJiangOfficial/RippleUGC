@@ -3,11 +3,14 @@
  * Thin wrapper around lib/posting/youtube + lib/sync/youtube-sync so the
  * rest of the app talks to a single PostingProvider interface.
  *
- * Used by reviewers (adminRole === "REVIEWER") during App Review — they
- * publish + sync directly through the YouTube Data API so the review
- * screencast demonstrates our own integration. USER + ADMIN route to
- * POST_FOR_ME instead, so the project's 10k-units/day YouTube quota isn't
- * burned by the whole user base.
+ * Used by reviewers (adminRole === "REVIEWER"), and by every creator who
+ * connects or reconnects YouTube while YOUTUBE_DIRECT_ROLLOUT is on
+ * (lib/providers/youtube-rollout.ts): uploads then count against Ripple's own
+ * "Video Uploads per day" bucket instead of Post for Me's shared one.
+ *
+ * Google access tokens live ONE HOUR. Every caller (the worker, the retry
+ * engine the 00:05 Pacific quota replay goes through, the syncs) reaches the
+ * API through here, so the refresh happens here, once, for all of them.
  *
  * The Google OAuth start route (`/api/oauth/youtube`) owns its own auth
  * URL building (nonce + Google consent screen), so `buildAuthRedirectUrl`
@@ -16,6 +19,7 @@
  */
 import type { ConnectedAccount, Platform } from "@prisma/client";
 import { decrypt } from "@/lib/encrypt";
+import { prisma } from "@/lib/prisma";
 import { publishToYouTube } from "@/lib/posting/youtube";
 import { syncYouTubePosts } from "@/lib/sync/youtube-sync";
 import type {
@@ -25,6 +29,25 @@ import type {
   SyncOptions,
   SyncResult,
 } from "./types";
+
+/** Refresh this far ahead of expiry so a token cannot lapse mid-request. */
+const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
+
+/**
+ * The account with a usable access token. Refreshes (and re-reads the row)
+ * when the stored one is expired or about to be; otherwise returns the input.
+ * A failed refresh throws, and the publish path reports it as a reconnect.
+ */
+async function withFreshToken(account: ConnectedAccount): Promise<ConnectedAccount> {
+  const expiresAt = account.tokenExpiresAt ? new Date(account.tokenExpiresAt) : null;
+  if (!expiresAt || expiresAt.getTime() - Date.now() > TOKEN_REFRESH_SKEW_MS) {
+    return account;
+  }
+  const { refreshAccountToken } = await import("@/lib/token-refresh");
+  await refreshAccountToken(account);
+  const fresh = await prisma.connectedAccount.findUnique({ where: { id: account.id } });
+  return fresh ?? account;
+}
 
 export const youtubeDirectProvider: PostingProvider = {
   name: "YOUTUBE_DIRECT",
@@ -62,7 +85,8 @@ export const youtubeDirectProvider: PostingProvider = {
     if (!options.youtube) {
       throw new Error("YOUTUBE_DIRECT.publish requires options.youtube");
     }
-    const token = decrypt(account.accessToken);
+    const fresh = await withFreshToken(account);
+    const token = decrypt(fresh.accessToken);
     return publishToYouTube(
       token,
       options.videoUrl,
@@ -83,7 +107,8 @@ export const youtubeDirectProvider: PostingProvider = {
     if (account.platform !== "YOUTUBE") {
       throw new Error("YOUTUBE_DIRECT can only sync YOUTUBE");
     }
-    const token = decrypt(account.accessToken);
+    const fresh = await withFreshToken(account);
+    const token = decrypt(fresh.accessToken);
     // The YouTube channel id is stored as platformUserId on the connected
     // account (set in the OAuth callback upsert).
     return syncYouTubePosts(

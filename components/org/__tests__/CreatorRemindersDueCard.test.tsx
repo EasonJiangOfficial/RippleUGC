@@ -21,7 +21,7 @@
  *  - it is variant-parameterized identically on both sides.
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 
 // Pin a non-UTC zone so "local today" and "UTC today" genuinely differ for part
 // of the day — otherwise the timezone assertions below could not fail.
@@ -291,10 +291,99 @@ describe.each(["brand", "community"] as const)(
         )}`,
       );
       expect(sent.dueOn > today).toBe(true);
+      // *** BUG FIX, was `.not.toBeInTheDocument()`: this block has shown
+      // upcoming reminders (not just due-today ones) since the 2026-08-10
+      // widening, and the default `due()` fixture's dueOn is itself in the
+      // future relative to any real run date. Snoozing it must not vanish it
+      // off a list it still belongs on — only its date moves. ***
+      expect(screen.getByText("Casey Creator")).toBeInTheDocument();
+    });
+
+    it("*** BUG FIX: snoozing a reminder due TODAY keeps the row — it re-labels to the new date instead of disappearing ***", async () => {
+      // This is the exact case the old optimistic update got wrong: the
+      // comment it shipped with said dueOn removal was safe "because it is
+      // no longer due today" — true only back when this block excluded
+      // everything but today. Since the widening, "no longer due today"
+      // just means "now upcoming", and upcoming rows belong on this list too.
+      const today = localCalendarDate();
+      stubDue([due({ dueOn: today })]);
+      render(<CreatorRemindersDueCard variant={variant} />);
+      await waitFor(() => expect(screen.getByText("Today")).toBeInTheDocument());
+
+      await act(async () => {
+        screen.getByRole("button", { name: "Snooze" }).click();
+      });
+      await flush();
+
+      expect(screen.getByText("Casey Creator")).toBeInTheDocument();
+      const tomorrow = addCalendarDays(today, 1);
+      expect(screen.getByText(`Due ${tomorrow}`)).toBeInTheDocument();
+      expect(screen.queryByText("Today")).not.toBeInTheDocument();
+    });
+
+    it("Complete still removes the row even for an upcoming (not-due-today) reminder", async () => {
+      // Guards against overcorrecting: only Snooze's removal was wrong.
+      // Complete must keep clearing the row unconditionally.
+      const future = addCalendarDays(localCalendarDate(), 10);
+      stubDue([due({ dueOn: future })]);
+      render(<CreatorRemindersDueCard variant={variant} />);
+      await waitFor(() =>
+        expect(screen.getByText("Casey Creator")).toBeInTheDocument(),
+      );
+
+      await act(async () => {
+        screen.getByRole("button", { name: "Complete" }).click();
+      });
+      await flush();
+
       expect(screen.queryByText("Casey Creator")).not.toBeInTheDocument();
     });
   },
 );
+
+describe("⛳ the client sort must match the server's (dueOn asc, createdAt asc)", () => {
+  it("Codex finding: after a snooze creates a dueOn TIE, createdAt breaks it — same order the server would return", async () => {
+    // r1 is due TODAY but was created LATER; r2 is due TOMORROW but was
+    // created EARLIER. The server lists them dueOn-asc, so the initial
+    // (and correct) order is [r1 (today), r2 (tomorrow)].
+    const today = localCalendarDate();
+    const tomorrow = addCalendarDays(today, 1);
+    const r1 = due({
+      id: "r1",
+      dueOn: today,
+      createdAt: "2026-08-01T20:00:00.000Z", // later
+      creatorName: "Casey Creator",
+    });
+    const r2 = due({
+      id: "r2",
+      dueOn: tomorrow,
+      createdAt: "2026-08-01T05:00:00.000Z", // earlier
+      creatorId: "creator-2",
+      creatorName: "Robin Roster",
+    });
+    stubDue([r1, r2]);
+    render(<CreatorRemindersDueCard variant="brand" />);
+    await waitFor(() =>
+      expect(screen.getByText("Casey Creator")).toBeInTheDocument(),
+    );
+
+    // Snooze r1 (today -> tomorrow). It now TIES r2 on dueOn. The server's
+    // tiebreak (createdAt asc) would place r2 (earlier createdAt) BEFORE r1
+    // (later createdAt) — the row order must follow, not the row's PRIOR
+    // position in the array (a naive dueOn-only sort is stable and would
+    // wrongly leave r1 first, since it already led on the pre-snooze array).
+    const rows = () => screen.getAllByRole("link").map((a) => a.textContent);
+    expect(rows()).toEqual(["Casey Creator", "Robin Roster"]);
+
+    const row1 = screen.getByText("Casey Creator").closest("li")!;
+    await act(async () => {
+      within(row1).getByRole("button", { name: "Snooze" }).click();
+    });
+    await flush();
+
+    expect(rows()).toEqual(["Robin Roster", "Casey Creator"]);
+  });
+});
 
 describe("failure handling — a reminder is never silently lost", () => {
   it("rolls the row back and toasts when the PATCH fails", async () => {
@@ -396,7 +485,10 @@ describe("multiple due reminders", () => {
     );
     expect(screen.getByText("Robin Roster")).toBeInTheDocument();
     expect(screen.getByText("send the brief")).toBeInTheDocument();
-    expect(screen.getByLabelText("2 reminders due")).toBeInTheDocument();
+    // *** BUG FIX (copy), was "2 reminders due": the badge counts due,
+    // overdue, AND upcoming rows since the 2026-08-10 widening, so "due" is
+    // no longer an accurate blanket label for the count. ***
+    expect(screen.getByLabelText("2 reminders")).toBeInTheDocument();
   });
 
   it("falls back to a placeholder for a nameless creator", async () => {

@@ -161,6 +161,9 @@ describe("raw clips are refused in EVERY toggle state", () => {
   // Owner, 2026-08-19: "the org never sees raw clips".
   const RAW = {
     creativePhase: "EDITING" as const,
+    // The named job's claim clock: it, not the column, says these are raw
+    // clips at an editor (2026-10-13).
+    editClaimDueAt: new Date("2099-01-01T00:00:00Z"),
     videoId: "vid_raw",
     reviewLinkVideoId: "vid_raw",
   };

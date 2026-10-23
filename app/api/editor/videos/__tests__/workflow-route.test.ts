@@ -33,7 +33,9 @@ vi.mock("@/lib/editor/auth", () => ({
 }));
 
 const mockPrisma = vi.hoisted(() => ({
-  scheduledPost: { findUnique: vi.fn(), updateMany: vi.fn() },
+  scheduledPost: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
+  editRequest: { findMany: vi.fn() },
+  editTask: { findMany: vi.fn() },
   video: { findUnique: vi.fn() },
   editBreak: {
     findFirst: vi.fn(),
@@ -76,7 +78,11 @@ function post(over: Record<string, unknown> = {}) {
   return {
     id: "post-1",
     userId: "creator-a", // assigned
+    publishTransport: null,
     creativePhase: "EDITING",
+    // A named hand-off carries its claim clock; that clock, not the Editing
+    // column, says the job is out (lib/posts/editor-hold.ts, 2026-10-13).
+    editClaimDueAt: new Date("2099-01-01T00:00:00Z"),
     editorState: "NOT_STARTED",
     editStartedAt: null,
     editDoneAt: null,
@@ -94,6 +100,9 @@ beforeEach(() => {
   // Default: every findUnique (initial load, tx re-read, respondReload) returns
   // the same row; tests that care override with mockResolvedValueOnce.
   mockPrisma.scheduledPost.findUnique.mockResolvedValue(post());
+  mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+  mockPrisma.editRequest.findMany.mockResolvedValue([]);
+  mockPrisma.editTask.findMany.mockResolvedValue([]);
   // Default: the compare-and-set matched exactly one row (we won the write).
   mockPrisma.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
   // EditBreak defaults: no open break, no closed breaks this session.
@@ -138,6 +147,32 @@ describe("auth", () => {
   });
 });
 
+describe("publishing transport ownership", () => {
+  it.each(["SWELLO", "UNKNOWN", undefined])("refuses Start for transport %s without state writes", async (publishTransport) => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(post({ publishTransport }));
+    const res = await PATCH(req({ action: "START" }), params);
+    expect(res.status).toBe(409);
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("transport changed after initial read", () => {
+  it("Finish refuses under Post lock before closing breaks or attaching a cut", async () => {
+    const active = post({ editorState: "IN_PROGRESS", editedByUserId: "editor-1", editStartedAt: new Date() });
+    mockPrisma.scheduledPost.findUnique.mockResolvedValueOnce(active).mockResolvedValue({ ...active, publishTransport: "SWELLO" });
+    const res = await PATCH(req({ action: "FINISH" }), params);
+    expect(res.status).toBe(409);
+    expect(mockPrisma.editBreak.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.postEditDelivery.create).not.toHaveBeenCalled();
+  });
+  it("Start's atomic claim requires stored null and reports a lost claim", async () => {
+    mockPrisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
+    expect((await PATCH(req({ action: "START" }), params)).status).toBe(409);
+    expect(mockPrisma.scheduledPost.updateMany.mock.calls[0][0].where.publishTransport).toBeNull();
+  });
+});
+
 describe("assignment-scope security (negative)", () => {
   it("403s Start on a post whose creator is NOT assigned, and does NOT write", async () => {
     mockPrisma.scheduledPost.findUnique.mockResolvedValue(
@@ -168,6 +203,28 @@ describe("assignment-scope security (negative)", () => {
 });
 
 describe("START", () => {
+  it("refuses a seventh named job while the editor holds six marketplace claims", async () => {
+    mockPrisma.editRequest.findMany.mockResolvedValue(Array.from({ length: 6 }, (_, i) => ({ id: `active_request_${i}`, scheduledPostId: null })));
+    const res = await PATCH(req({ action: "START" }), params);
+    expect(res.status).toBe(429);
+    expect((await res.json()).error).toMatch(/6 jobs at a time.*Finish an active job/i);
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("starts a sixth named job while the editor holds five marketplace claims", async () => {
+    mockPrisma.editRequest.findMany.mockResolvedValue(Array.from({ length: 5 }, (_, i) => ({ id: `active_request_${i}`, scheduledPostId: null })));
+    const res = await PATCH(req({ action: "START" }), params);
+    expect(res.status).toBe(200);
+    expect(mockPrisma.scheduledPost.updateMany).toHaveBeenCalledOnce();
+  });
+
+  it("starts a named handoff for the same post as its active marketplace claim", async () => {
+    mockPrisma.editRequest.findMany.mockResolvedValue([{ id: "active_request", scheduledPostId: "post-1" }]);
+    const res = await PATCH(req({ action: "START" }), params);
+    expect(res.status).toBe(200);
+    expect(mockPrisma.scheduledPost.updateMany).toHaveBeenCalledOnce();
+  });
+
   it("stamps IN_PROGRESS + editStartedAt + editedByUserId (= the editor), guarded on NOT_STARTED", async () => {
     const res = await PATCH(req({ action: "START" }), params);
     expect(res.status).toBe(200);
@@ -394,5 +451,29 @@ describe("money-free", () => {
     const body = await res.json();
     const keys = Object.keys(body).join(" ").toLowerCase();
     expect(keys).not.toMatch(/pay|earn|payout|amount|money|price|revenue/);
+  });
+});
+
+describe("editor work after a creator moves the board card", () => {
+  it("starts the real named job in another column and rechecks the hold in its write", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(post({ creativePhase: "FILMING", editClaimDueAt: new Date(), plannedEditRequests: [] }));
+    const res = await PATCH(req({ action: "START" }), params);
+    expect(res.status).toBe(200);
+    const write = mockPrisma.scheduledPost.updateMany.mock.calls[0][0];
+    expect(write.data.editorState).toBe("IN_PROGRESS");
+    expect(write.data.creativePhase).toBeUndefined();
+    expect(write.where.AND).toEqual([{
+      OR: [
+        { editClaimDueAt: { not: null } },
+        { editDeliveryDueAt: { not: null } },
+      ],
+    }]);
+  });
+
+  it("cannot start a cancelled pool job merely because its card remains Editing", async () => {
+    mockPrisma.scheduledPost.findUnique.mockResolvedValue(post({ editClaimDueAt: null, plannedEditRequests: [{ status: "CANCELLED" }] }));
+    const res = await PATCH(req({ action: "START" }), params);
+    expect(res.status).toBe(409);
+    expect(mockPrisma.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 });

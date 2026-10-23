@@ -25,9 +25,24 @@ const publishEvent = vi.hoisted(() => vi.fn((..._a: any[]) => {}));
 
 vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
-  const matchWhere = (row: any, where: any) =>
-    Object.entries(where ?? {}).every(([k, v]) => row[k] === v);
+  const matchWhere = (row: any, where: any): boolean =>
+    Object.entries(where ?? {}).every(([k, v]: [string, any]) => {
+      if (k === "scheduledPost") {
+        const parent = store.posts.get(row.scheduledPostId);
+        return !!parent && matchWhere(parent, v);
+      }
+      if (k === "plannedEditRequests") {
+        if (!v.none?.status?.in) throw new Error("Unmodelled edit request predicate");
+        return !(row.plannedEditRequests ?? []).some((r: any) => v.none.status.in.includes(r.status));
+      }
+      if (k === "batchEditRequest") {
+        if (!v.isNot?.status?.in) throw new Error("Unmodelled batch edit request predicate");
+        return !row.batchEditRequest || !v.isNot.status.in.includes(row.batchEditRequest.status);
+      }
+      return row[k] === v;
+    });
   const prisma = {
+    user: { findUnique: vi.fn(async () => null) },
     scheduledPost: {
       findUnique: vi.fn(async ({ where }: any) => {
         const p = store.posts.get(where.id);
@@ -135,9 +150,12 @@ function seedHeldPost(id: string, scheduledAt: Date) {
     id,
     userId: "creator-1",
     status: "PENDING_APPROVAL",
+    publishTransport: null,
     scheduledAt,
-    campaignId: "camp-1",
+    campaignId: "camp-1", videoId: "final-video",
     publishJobId: null,
+    creativePhase: "FEEDBACK", editedVideoId: null,
+    editClaimDueAt: null, editDeliveryDueAt: null, plannedEditRequests: [], batchEditRequest: null,
   });
   store.targets.push(
     { id: `${id}-t1`, scheduledPostId: id, status: "PENDING_APPROVAL" },
@@ -405,8 +423,9 @@ describe("handleApprovalDecision — EDGE-15 already-finalized", () => {
       id: "post-pub",
       userId: "c",
       status: "PUBLISHED",
+      publishTransport: null,
       scheduledAt: new Date(),
-      campaignId: "camp-1",
+      campaignId: "camp-1", videoId: "final-video",
     });
     const res = await handleApprovalDecision(
       "post-pub",

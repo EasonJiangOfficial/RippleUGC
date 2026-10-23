@@ -34,6 +34,11 @@ const mocks = vi.hoisted(() => ({
     // start runs supersede-then-create in a transaction whose tx client is
     // this same mock (passthrough impl set in beforeEach).
     $transaction: vi.fn(),
+    // The advisory lock that makes "one live session per admin" hold under
+    // READ COMMITTED — see startAdminImpersonation. Concurrent starts
+    // otherwise each see only the PRE-EXISTING live set and all N inserts land
+    // live.
+    $executeRaw: vi.fn(async () => 1),
   },
   getServerSession: vi.fn(),
   cookieStore: { get: vi.fn() },

@@ -14,7 +14,7 @@
  *   - the typed error short-circuits scrapeInstagramForSync immediately
  *     (there is no fallback strategy to skip anymore).
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
 
 const {
   prismaMock,
@@ -70,6 +70,7 @@ vi.mock("@/lib/queue", () => ({
   popularCreatorEnrichQueue: enrichQueueMock,
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
 }));
 
@@ -101,7 +102,9 @@ vi.mock("@/lib/inspiration/enrichment-batch-run", () => ({
 
 // Imports AFTER mocks. looter2-budget is intentionally REAL — the worker and
 // lib/popular-creator-sync must agree on the same error class identity.
-import { runDailySync } from "../popular-creator-daily-sync";
+import { runDailySync,
+  popularCreatorDailySyncRepeatableRegistration,
+} from "../popular-creator-daily-sync";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 
 function creator(id: string, username: string) {
@@ -147,7 +150,7 @@ beforeEach(() => {
   prismaMock.publicCreator.update.mockResolvedValue({ id: "x" });
   // Subsequent sync (already-ingested) so the budget tests stay on the normal
   // 7-day path. Age-out queries default to inert (no stale rows, no retire).
-  prismaMock.publicCreatorVideo.count.mockResolvedValue(5);
+  prismaMock.publicCreatorVideo.count.mockResolvedValue(40); // backfilled (>= INSPIRATION_BACKFILL_TARGET)
   prismaMock.publicCreatorVideo.aggregate.mockResolvedValue({
     _max: { viewCount: 0 },
   });
@@ -270,4 +273,25 @@ describe("runDailySync — looter2 budget exhaustion", () => {
     expect(enrichQueueMock.add).not.toHaveBeenCalled();
     expect(upsertBatchMock).not.toHaveBeenCalled();
   });
+});
+
+/**
+ * ⛳ WAIT FOR THE MODULE'S OWN BOOT WORK BEFORE RUNNING ANYTHING.
+ *
+ * Importing this worker module starts its repeatable registration, which
+ * console.logs when it settles. Unawaited, that log can land while vitest is
+ * closing the worker:
+ *
+ *   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+ *   "onUserConsoleLog" was pending
+ *
+ * — ZERO failed tests and exit 1, which the push gate correctly refuses. It is
+ * a race, so it surfaces on whichever importing file loses it on a busy box;
+ * that is why every importer gets this, not just the one that happened to fail.
+ *
+ * Not a sleep and not a retry: the promise IS the work, so awaiting it is
+ * deterministic.
+ */
+beforeAll(async () => {
+  await popularCreatorDailySyncRepeatableRegistration;
 });

@@ -42,8 +42,11 @@ const fmtWeek = (iso: string) =>
 const fmtDone = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
-const inputCls =
-  "w-full rounded-lg border border-themed surface-secondary px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none";
+// The one input treatment: `.glass-input` (app/globals.css) already IS the
+// V2.1 field — raised fill, 1px load-bearing `--input-border`, radius 0, and a
+// focus state that is an accent border plus a 1px accent ring. This used to be
+// a hand-rolled copy of all four, repeated verbatim in three sibling editors.
+const inputCls = "glass-input w-full px-3 py-2 text-body-sm";
 
 export function CreatorWeeklyGoalEditor({
   memberId,
@@ -143,11 +146,11 @@ export function CreatorWeeklyGoalEditor({
   const body = (
     <>
       {!embedded && (
-        <div className="mb-5 flex items-center gap-3 border-b border-themed pb-4">
+        <div className="mb-5 flex items-center gap-3 border-b border-[var(--border-strong)] pb-4">
           <Target className="h-5 w-5 text-[var(--color-primary)]" />
-          <h2 className="text-base font-semibold text-themed">Weekly goals</h2>
+          <h2 className="text-heading-3 text-themed">Weekly goals</h2>
           {goals && goals.length > 0 && (
-            <span className="ml-auto text-xs text-themed-muted tabular-nums">
+            <span className="ml-auto font-mono text-micro uppercase tabular-nums text-themed-muted">
               {goals.filter((g) => g.completedAt).length}/{goals.length} done this week
             </span>
           )}
@@ -155,7 +158,7 @@ export function CreatorWeeklyGoalEditor({
       )}
       {embedded && goals && goals.length > 0 && (
         <div className="mb-4 flex justify-end">
-          <span className="text-xs text-themed-muted tabular-nums">
+          <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
             {goals.filter((g) => g.completedAt).length}/{goals.length} done this week
           </span>
         </div>
@@ -173,15 +176,15 @@ export function CreatorWeeklyGoalEditor({
                 onSave={(patch) => void saveEdit(g.id, patch)}
               />
             ) : (
-              <li key={g.id} className="flex items-start gap-3 rounded-lg surface-secondary px-3 py-2.5">
+              <li key={g.id} className="flex items-start gap-3 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5">
                 {readOnly ? (
                   <span className="mt-0.5 shrink-0">
                     {g.completedAt ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                      <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />
                     ) : g.status === "overdue" ? (
-                      <AlertCircle className="h-4 w-4 text-red-500" />
+                      <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" />
                     ) : (
-                      <Circle className={`h-4 w-4 ${g.status === "due" ? "text-amber-500" : "text-themed-dim"}`} />
+                      <Circle className={`h-4 w-4 ${g.status === "due" ? "text-[var(--color-warning)]" : "text-themed-dim"}`} />
                     )}
                   </span>
                 ) : (
@@ -192,18 +195,18 @@ export function CreatorWeeklyGoalEditor({
                     aria-label={g.completedAt ? "Mark incomplete" : "Mark complete"}
                   >
                     {g.completedAt ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                      <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />
                     ) : g.status === "overdue" ? (
-                      <AlertCircle className="h-4 w-4 text-red-500" />
+                      <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" />
                     ) : (
-                      <Circle className={`h-4 w-4 ${g.status === "due" ? "text-amber-500" : "text-themed-dim"}`} />
+                      <Circle className={`h-4 w-4 ${g.status === "due" ? "text-[var(--color-warning)]" : "text-themed-dim"}`} />
                     )}
                   </button>
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className={`text-sm ${g.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>{g.title}</p>
+                  <p className={`text-body-sm ${g.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>{g.title}</p>
                   {g.description && <p className="mt-0.5 text-xs text-themed-muted">{g.description}</p>}
-                  <p className="mt-0.5 text-xs text-themed-dim">
+                  <p className="mt-0.5 font-mono text-mono-data tabular-nums text-themed-dim">
                     {g.completedAt ? (
                       <>
                         Done {fmtDone(g.completedAt)}
@@ -213,7 +216,7 @@ export function CreatorWeeklyGoalEditor({
                       <>
                         Week of {fmtWeek(g.weekStartDate)}
                         {g.status === "overdue" && (
-                          <span className="ml-1 font-medium text-red-500">· overdue</span>
+                          <span className="ml-1 uppercase text-[var(--color-danger)]">· overdue</span>
                         )}
                       </>
                     )}
@@ -221,10 +224,10 @@ export function CreatorWeeklyGoalEditor({
                 </div>
                 {!readOnly && (
                   <div className="flex shrink-0 gap-1">
-                    <button onClick={() => setEditingId(g.id)} className="rounded-md p-1.5 text-themed-dim transition hover:text-themed" aria-label="Edit goal">
+                    <button onClick={() => setEditingId(g.id)} className="p-1.5 text-themed-dim transition-colors duration-state ease-state hover:text-themed" aria-label="Edit goal">
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
-                    <button onClick={() => void remove(g.id)} className="rounded-md p-1.5 text-themed-dim transition hover:text-red-500" aria-label="Delete goal">
+                    <button onClick={() => void remove(g.id)} className="p-1.5 text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)]" aria-label="Delete goal">
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
@@ -234,24 +237,24 @@ export function CreatorWeeklyGoalEditor({
           )}
         </ul>
       ) : (
-        <p className="mb-5 text-sm text-themed-muted">
+        <p className="mb-5 text-body-sm text-themed-muted">
           {readOnly
             ? "No weekly goals assigned for this week."
-            : "No weekly goals assigned for this week. Add one below — it shows on this creator’s dashboard."}
+            : "No weekly goals assigned for this week. Add one below: it shows on this creator’s dashboard."}
         </p>
       )}
 
       {/* Composer — the leader's only write path here, so it goes entirely
           under "View as" (the middleware would 403 the POST anyway). */}
       {!readOnly && (
-        <div className="space-y-2 rounded-xl surface-secondary p-3">
+        <div className="space-y-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
           <input className={inputCls} placeholder="Goal title (e.g. Post 5 reels)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
           <input className={inputCls} placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
           <p className="text-xs text-themed-dim">Assigns to the week of {fmtWeek(`${weekStart}T00:00:00.000Z`)} ({orgLabel}).</p>
           <button
             onClick={() => void add()}
             disabled={!title.trim() || busy}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-3 py-2 text-body-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
           >
             <Plus className="h-4 w-4" /> Add weekly goal
           </button>
@@ -277,12 +280,12 @@ function GoalEditRow({
   const [title, setTitle] = useState(goal.title);
   const [description, setDescription] = useState(goal.description ?? "");
   return (
-    <li className="space-y-2 rounded-lg border border-[var(--color-primary)] surface-secondary p-3">
+    <li className="space-y-2 border border-[var(--color-primary)] bg-[var(--surface-secondary)] p-3">
       <input className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
       <input className={inputCls} placeholder="Description (optional)" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
       <div className="flex gap-2">
-        <button onClick={() => onSave({ title, description })} disabled={!title.trim() || busy} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40">Save</button>
-        <button onClick={onCancel} className="inline-flex items-center gap-1.5 rounded-lg surface-card px-3 py-1.5 text-sm text-themed-muted transition hover:text-themed"><X className="h-3.5 w-3.5" /> Cancel</button>
+        <button onClick={() => onSave({ title, description })} disabled={!title.trim() || busy} className="inline-flex items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-3 py-1.5 text-body-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] disabled:opacity-40">Save</button>
+        <button onClick={onCancel} className="inline-flex items-center gap-1.5 border border-[var(--border-strong)] px-3 py-1.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"><X className="h-3.5 w-3.5" /> Cancel</button>
       </div>
     </li>
   );

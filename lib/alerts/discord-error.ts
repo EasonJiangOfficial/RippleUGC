@@ -19,7 +19,7 @@ export interface DiscordSendErrorInfo {
 }
 
 const PERMISSION_MESSAGE =
-  "The bot can't post in that channel — it may be private. Give the RippleUGC " +
+  "The bot can't post in that channel. It may be private. Give the RippleUGC " +
   "bot 'View Channel + Send Messages + Embed Links' there, or pick a public channel.";
 
 /**
@@ -40,12 +40,12 @@ export function describeDiscordSendError(err: unknown): DiscordSendErrorInfo {
     case 404:
       return {
         status: 400,
-        error: "That channel no longer exists — pick another one.",
+        error: "That channel no longer exists. Pick another one.",
       };
     case 429:
       return {
         status: 429,
-        error: "Discord is rate limiting us right now — try again in a moment.",
+        error: "Discord is rate limiting us right now. Try again in a moment.",
       };
     default:
       return { status: 502, error: "Discord rejected the message" };

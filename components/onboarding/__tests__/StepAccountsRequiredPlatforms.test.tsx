@@ -122,4 +122,58 @@ describe("StepAccounts · required platforms banner", () => {
     const primary = screen.getByRole("button", { name: /skip for now/i });
     expect(primary).not.toBeDisabled();
   });
+
+  it("renders Instagram, TikTok, Facebook, and YouTube connect cards", async () => {
+    installFetch([]);
+    render(
+      <StepAccounts campaign={campaignWith([])} onNext={() => {}} onBack={() => {}} />,
+    );
+
+    expect(
+      await screen.findByRole("button", { name: /Connect Instagram/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Connect TikTok/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Connect Facebook/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Connect YouTube/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("deal copy lists all four platforms and does not say campaign", async () => {
+    installFetch([]);
+    render(
+      <StepAccounts campaign={campaignWith([])} onNext={() => {}} onBack={() => {}} />,
+    );
+
+    expect(
+      await screen.findByText(
+        /Link the Instagram, TikTok, Facebook, and YouTube accounts this deal posts to/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Link the Instagram and TikTok accounts this campaign posts to/i),
+    ).toBeNull();
+  });
+
+  it("a required YouTube is connectable here, with no 'isnt connectable on this step' aside", async () => {
+    installFetch([]);
+    render(
+      <StepAccounts
+        campaign={campaignWith(["YOUTUBE"])}
+        onNext={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    const missing = await screen.findByTestId("required-platforms-missing");
+    expect(missing).toHaveTextContent("YouTube");
+    expect(missing).not.toHaveTextContent("isn't connectable on this step");
+    expect(
+      screen.getByRole("button", { name: /Connect YouTube/i }),
+    ).toBeInTheDocument();
+  });
 });

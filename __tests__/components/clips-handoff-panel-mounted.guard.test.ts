@@ -1,3 +1,4 @@
+import { isOutAtEditor, hasUnacceptedEdit } from "@/lib/posts/editor-hold";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it, expect } from "vitest";
@@ -40,6 +41,12 @@ describe("the multi-asset hand-off panel is actually mounted", () => {
     expect(clipsStep).not.toContain("<VideoStep");
   });
 
+  it("the shared picker explicitly accepts multiple files for every mounted surface", () => {
+    const panel = src("components/posts/ClipsHandoffPanel.tsx");
+    expect(panel).toMatch(/type="file"\s+multiple/);
+    expect(panel).toContain("Choose multiple files");
+  });
+
   it("clips stay OUT of the Post flow's video step (owner: plan flow only)", () => {
     const s = src("components/posts/composer/NewVideoComposer.tsx");
     const postStep = s.slice(
@@ -58,7 +65,8 @@ describe("the multi-asset hand-off panel is actually mounted", () => {
     // must still hand off.
     const s = src("components/posts/SendClipsToEditorButton.tsx");
     expect(s).toContain("useHasEditAssets");
-    expect(s).toContain("hasVideo || panelHasAssets === true");
+    expect(s).toContain("!panelAssets.hasPendingUploads");
+    expect(s).toContain("hasVideo || panelAssets.hasStoredAssets");
   });
 });
 
@@ -124,12 +132,10 @@ describe("the delivered cut fills the final-video slot without releasing the hol
     );
   });
 
-  it("the hold predicate itself is untouched", () => {
-    const t = src("lib/posts/editor-hold.ts");
-    expect(t).toContain(
-      "return Boolean(row.editedVideoId) && row.videoId !== row.editedVideoId;",
-    );
-    expect(t).toContain('return row.creativePhase === EDITOR_HOLD_PHASE;');
+  it("acceptance still compares video pointers while active jobs remain held", () => {
+    expect(isOutAtEditor({ creativePhase: "FILMING", editClaimDueAt: new Date(0) })).toBe(true);
+    expect(hasUnacceptedEdit({ videoId: "raw", editedVideoId: "cut" })).toBe(true);
+    expect(hasUnacceptedEdit({ videoId: "cut", editedVideoId: "cut" })).toBe(false);
   });
 
   it("accepting surfaces the review link instead of leaving it to be hunted", () => {
@@ -142,8 +148,12 @@ describe("the delivered cut fills the final-video slot without releasing the hol
 });
 
 /**
- * Owner, 2026-08-19: *"this option should be on by defualt, make it opt out
- * instead of opt in"*, and on placement: *"It should only appear in the post
+ * ⚠️ SPEC CHANGE, owner 2026-10-22: *"make require approval off by defualt
+ * instead of on"* — supersedes the 2026-08-19 default-ON ruling. The toggle now
+ * starts from `NEW_POST_REQUIRE_APPROVAL` (false). Placement is unchanged.
+ *
+ * Owner, 2026-08-19 (default part superseded): *"this option should be on by
+ * defualt, make it opt out instead of opt in"*, and on placement: *"It should only appear in the post
  * flow not the planning flow ... Just put it in the step that requires you to
  * upload the final video"*.
  *
@@ -153,11 +163,12 @@ describe("the delivered cut fills the final-video slot without releasing the hol
  * silently stops them publishing. The default is therefore a CLIENT default for
  * a post being created, and an existing row's stored value always wins.
  */
-describe("require-approval defaults ON for NEW posts only", () => {
-  it("the Post flow's video step carries the toggle, defaulted on", () => {
+describe("require-approval takes the shared OFF default for NEW posts only", () => {
+  it("the Post flow's video step carries the toggle, defaulted off", () => {
     const t = src("components/posts/composer/NewVideoComposer.tsx");
     expect(t).toContain('testId="composer-require-approval"');
-    expect(t).toContain("const [requireApproval, setRequireApproval] = useState(true)");
+    expect(t).toContain("const [requireApproval, setRequireApproval] = useState(NEW_POST_REQUIRE_APPROVAL)");
+    expect(t).not.toContain("setRequireApproval(true)");
     const step = t.slice(
       t.indexOf('testId="composer-final-video-area"'),
       t.indexOf('testId="composer-clips-step-area"'),

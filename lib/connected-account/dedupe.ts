@@ -57,10 +57,28 @@ export async function dedupeConnectedAccounts(
   const recomputedPosts: RecomputeOutcome[] = [];
   const result = await prisma.$transaction(
     async (tx) => {
+    // A username is not a publishing identity: the same handle can exist on
+    // the creator OAuth rail and the partner rail. Never move partner history
+    // (or another provider's account) into a newly reconnected OAuth row.
+    const canonical = await tx.connectedAccount.findFirst({
+      where: {
+        id: canonicalId, userId, platform,
+        username: { equals: username, mode: "insensitive" },
+      },
+      select: { provider: true },
+    });
+    if (!canonical || canonical.provider === "PARTNER") {
+      return {
+        canonicalId,
+        removedAccountIds: [],
+        rePointed: { postTargets: 0, engagementSessions: 0, platformPosts: 0 },
+      };
+    }
     const stale = await tx.connectedAccount.findMany({
       where: {
         userId,
         platform,
+        provider: canonical.provider,
         username: { equals: username, mode: "insensitive" },
         id: { not: canonicalId },
       },

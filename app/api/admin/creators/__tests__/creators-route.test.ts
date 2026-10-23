@@ -184,22 +184,76 @@ describe("POST /api/admin/creators", () => {
     expect(queueAddMock.mock.calls[0][1]).toEqual({ creatorId: "plat1" });
   });
 
-  it("skips platforms with no scraper and says which", async () => {
+  it("skips platforms with no source and says which", async () => {
     findManyMock.mockResolvedValueOnce([
-      { id: "yt", platform: "YOUTUBE" },
+      { id: "fb", platform: "FACEBOOK" },
       { id: "tt", platform: "TIKTOK" },
     ]);
 
     const body = await (
-      await POST(postReq({ creatorIds: ["yt", "tt"] }))
+      await POST(postReq({ creatorIds: ["fb", "tt"] }))
     ).json();
 
     expect(body.queued).toBe(1);
     expect(queueAddMock).toHaveBeenCalledTimes(1);
     expect(body.skipped).toContainEqual({
-      creatorId: "yt",
-      reason: "no-scraper:YOUTUBE",
+      creatorId: "fb",
+      reason: "no-scraper:FACEBOOK",
     });
+  });
+
+  it("ENQUEUES a plain YouTube row — it has the Data API v3 source now", async () => {
+    findManyMock.mockResolvedValueOnce([
+      { id: "yt", platform: "YOUTUBE", sourcedFromConnectedAccount: null },
+    ]);
+
+    const body = await (await POST(postReq({ creatorIds: ["yt"] }))).json();
+
+    expect(body.queued).toBe(1);
+    expect(body.skipped).toEqual([]);
+  });
+
+  it("ENQUEUES a YouTube row that carries a live Post-for-Me source account", async () => {
+    // No scraper exists for YouTube and none is being added — but this row
+    // can refresh out of already-synced PlatformPost data at zero provider
+    // cost (see lib/scrape/pfm-preferred.ts). Its ambiguity-free identity is
+    // the sourcedFromConnectedAccount FK, never the channel title.
+    findManyMock.mockResolvedValueOnce([
+      {
+        id: "yt-live",
+        platform: "YOUTUBE",
+        sourcedFromConnectedAccount: {
+          provider: "POST_FOR_ME",
+          disconnectedAt: null,
+        },
+      },
+      {
+        id: "yt-orphan",
+        platform: "YOUTUBE",
+        sourcedFromConnectedAccount: null,
+      },
+      {
+        // Facebook can never qualify — PFM does not support it at all.
+        id: "fb",
+        platform: "FACEBOOK",
+        sourcedFromConnectedAccount: {
+          provider: "POST_FOR_ME",
+          disconnectedAt: null,
+        },
+      },
+    ]);
+
+    const body = await (
+      await POST(postReq({ creatorIds: ["yt-live", "yt-orphan", "fb"] }))
+    ).json();
+
+    // Both YouTube rows are enqueued now — the FK one refreshes for free out
+    // of PlatformPost, the orphan one through the Data API v3 source. Only
+    // FACEBOOK, which still has no source at all, is skipped.
+    expect(body.queued).toBe(2);
+    expect(body.skipped).toEqual([
+      { creatorId: "fb", reason: "no-scraper:FACEBOOK" },
+    ]);
   });
 
   it("drops ids that are not in the corpus rather than enqueueing them", async () => {
@@ -266,9 +320,9 @@ describe("POST /api/admin/creators", () => {
   });
 
   it("returns queued: 0 without touching the queue when nothing is eligible", async () => {
-    findManyMock.mockResolvedValueOnce([{ id: "yt", platform: "YOUTUBE" }]);
+    findManyMock.mockResolvedValueOnce([{ id: "fb", platform: "FACEBOOK" }]);
 
-    const body = await (await POST(postReq({ creatorIds: ["yt"] }))).json();
+    const body = await (await POST(postReq({ creatorIds: ["fb"] }))).json();
 
     expect(body.queued).toBe(0);
     expect(queueAddMock).not.toHaveBeenCalled();

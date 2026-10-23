@@ -21,17 +21,21 @@ import {
 import { invalidateCachedTranscriptsForSource } from "@/lib/inspiration/transcript-lookup";
 import { formatHandle } from "@/lib/platform-display";
 
-// codex-review-P1-v3: the Railway scrape worker only handles Instagram + TikTok.
-// For YOUTUBE rows we skip the enqueue and write an explanatory scrapeError so
-// admins can still curate YouTube creators (niche/popular flags) without the
-// worker accidentally calling scrapeTikTokInspiration() on the YouTube handle.
-const YOUTUBE_SCRAPER_PENDING_MESSAGE =
-  "YouTube scraping is not yet implemented at the worker level. The row is saved for niche/popular curation but no videos will be fetched until the worker adds a YouTube branch.";
+// 2026-09-02: YouTube DOES have a source now — the official YouTube Data API
+// v3 (lib/scrape/youtube-inspiration.ts, 3 quota units per creator). The old
+// "scraper pending" short-circuit and its PATCH 501 are gone:
+// a YouTube row is enqueued like any other, and the worker decides. If the row
+// cannot be resolved to exactly ONE channel (a YouTube username is a channel
+// TITLE), the worker skips it cleanly and writes nothing — that judgement
+// belongs to the worker, which can see the channel id, not to this route.
+//
+// FACEBOOK is the only platform left with no source, and it is still excluded
+// from the bulk-refresh selection below.
 
 // ─── GET — Stats ────────────────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const [totalCreators, totalVideos, recentlyScraped, withErrors] =
@@ -49,9 +53,12 @@ export async function GET(_req: NextRequest) {
     ]);
 
   // Platform breakdown
-  const [igCreators, ttCreators] = await Promise.all([
+  const [igCreators, ttCreators, ytCreators] = await Promise.all([
     prisma.publicCreator.count({ where: { platform: "INSTAGRAM" } }),
     prisma.publicCreator.count({ where: { platform: "TIKTOK" } }),
+    // YouTube counts as a real platform here as of 2026-09-02 — it has a data
+    // source, so these rows are no longer inert curation-only rows.
+    prisma.publicCreator.count({ where: { platform: "YOUTUBE" } }),
   ]);
 
   // How many unique campaigns are using inspiration
@@ -79,6 +86,7 @@ export async function GET(_req: NextRequest) {
       withErrors,
       igCreators,
       ttCreators,
+      ytCreators,
       campaignsUsingInspiration: campaignsUsingInspiration.length,
     },
     creators: creators.map((c) => ({
@@ -116,7 +124,7 @@ export async function GET(_req: NextRequest) {
 // the admin AND mark the row with a scrapeError so the next cron/bulk-refresh
 // pass picks it up. The DB row is intentionally kept (idempotent retry).
 export async function PUT(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   let body: unknown;
@@ -161,21 +169,6 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: message }, { status: 404 });
     }
     return NextResponse.json({ error: message }, { status: 400 });
-  }
-
-  // YouTube short-circuit: don't enqueue a scrape (the per-account scraper is
-  // not implemented for YouTube). The row is saved for niche/popular curation.
-  // We intentionally do NOT write scrapeError here — that field renders as a
-  // red error on the creator card, and a not-scraped-by-design YouTube row is
-  // not an error. The informational `note` is returned in the API response for
-  // admin context only.
-  if (result.creator.platform === "YOUTUBE") {
-    return NextResponse.json({
-      creator: result.creator,
-      alreadyExisted: result.alreadyExisted,
-      queued: false,
-      note: YOUTUBE_SCRAPER_PENDING_MESSAGE,
-    });
   }
 
   // Enqueue an async scrape for IG/TikTok. The Railway worker picks it up.
@@ -223,7 +216,7 @@ export async function PUT(req: NextRequest) {
 // ─── PATCH — Sync individual creator (enqueue rescrape) ─────────────────────
 
 export async function PATCH(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   let body: unknown;
@@ -254,14 +247,6 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  // YouTube rescrape short-circuit (same reason as PUT).
-  if (creator.platform === "YOUTUBE") {
-    return NextResponse.json(
-      { error: YOUTUBE_SCRAPER_PENDING_MESSAGE },
-      { status: 501 },
-    );
-  }
-
   // Enqueue instead of running synchronously — avoids Vercel function timeout
   // for slow scrape backends. The Railway worker handles it in the background.
   const bucket = Math.floor(Date.now() / 60_000);
@@ -286,7 +271,7 @@ export async function PATCH(req: NextRequest) {
 // ─── DELETE — Delete specific creator or clean up broken records ────────────
 
 export async function DELETE(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   // Try to parse body for targeted deletion
@@ -413,15 +398,17 @@ export async function DELETE(req: NextRequest) {
 // ─── POST — Bulk Refresh ────────────────────────────────────────────────────
 
 export async function POST(_req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const settings = await getSiteSettings();
   const maxCreators = settings.inspirationMaxScrapePerRun;
 
   // Pick the never-scraped-first, then oldest-scraped creators so each bulk
-  // run cycles through. Skip YouTube creators — the worker can't scrape them
-  // yet (codex-review-P1-v3).
+  // run cycles through. Skip FACEBOOK creators — it is the one platform with
+  // no data source at all, so enqueueing it only ever no-ops. YouTube used to
+  // be excluded here too and no longer is: it has the YouTube Data API v3
+  // source as of 2026-09-02.
   //
   // `ORDER BY "lastScrapedAt" ASC` in Postgres puts NULLs LAST, so the plain
   // `{ lastScrapedAt: "asc" }` shape sorted never-scraped creators BEHIND
@@ -432,7 +419,7 @@ export async function POST(_req: NextRequest) {
   // worker rotation fixed in #1102 (worker/refresh-orchestrator-tick.ts) —
   // that PR fixed the cron rotation but missed this admin-triggered path.
   const creators = await prisma.publicCreator.findMany({
-    where: { platform: { not: "YOUTUBE" } },
+    where: { platform: { not: "FACEBOOK" } },
     orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
     take: maxCreators,
     select: { id: true, username: true },

@@ -13,6 +13,10 @@
  *   - `long-script`    — a ~20-line transcript, the owner's real example and
  *     the state most likely to look cramped now that the script shares a
  *     column instead of spanning full width.
+ *   - `instagram-link` / `tiktok-link` / `no-post-url` — the POST DETAILS
+ *     "View on <Platform>" link added for the owner's 2026-09-01 ask, in its
+ *     two named-platform states and in the state where the row carries no
+ *     usable URL (the panel must show no link AND no empty gap).
  *
  * `thumbnailUrl: null` on every item so `selfHealingThumbUrl` resolves to
  * `null` and InlineVideoPlayer never issues a real `<img src>` request —
@@ -21,7 +25,13 @@
 import type { TrendingItem } from "@/components/inspiration/trending-item";
 import type { VideoInsights } from "@/lib/inspiration/video-insights";
 
-export type HarnessPlannerCaseId = "stored-script" | "no-script" | "long-script";
+export type HarnessPlannerCaseId =
+  | "stored-script"
+  | "no-script"
+  | "long-script"
+  | "instagram-link"
+  | "tiktok-link"
+  | "no-post-url";
 
 const LONG_SCRIPT = [
   "Okay so I was today years old when I found out you've been folding your fitted sheets wrong this whole time.",
@@ -57,14 +67,18 @@ interface HarnessPlannerCase {
 }
 
 /** Shared base fields so each case only overrides what actually differs. */
-function baseItem(id: HarnessPlannerCaseId, caption: string): TrendingItem {
+function baseItem(
+  id: HarnessPlannerCaseId,
+  caption: string,
+  platform: TrendingItem["platform"] = "YOUTUBE",
+): TrendingItem {
   return {
     id,
     // YOUTUBE deliberately: InlineVideoPlayer's isPermanentlyUnsupported is
     // true for it, so the stubbed play-probe response below lands in a
     // terminal "unavailable" shell with no retry loop and no polling timers
     // left running while the harness captures a screenshot.
-    platform: "YOUTUBE",
+    platform,
     creatorHandle: "homehacks.daily",
     caption,
     hook: "You've been doing this wrong",
@@ -80,7 +94,10 @@ function baseItem(id: HarnessPlannerCaseId, caption: string): TrendingItem {
   };
 }
 
-function baseInsights(transcript: string | null): VideoInsights {
+function baseInsights(
+  transcript: string | null,
+  postUrl: string | null = "https://www.tiktok.com/@homehacks.daily/video/7412345678901234567",
+): VideoInsights {
   return {
     viewCount: 482_300,
     likeCount: 61_200,
@@ -94,6 +111,7 @@ function baseInsights(transcript: string | null): VideoInsights {
     postedAt: "2026-07-20T14:30:00.000Z",
     creatorHandle: "homehacks.daily",
     followerCount: 318_900,
+    postUrl,
     transcript,
   };
 }
@@ -125,6 +143,39 @@ export const HARNESS_PLANNER_CASES: readonly HarnessPlannerCase[] = [
       "You've been folding your fitted sheets wrong this whole time 😳",
     ),
     insights: baseInsights(LONG_SCRIPT),
+  },
+  {
+    id: "instagram-link",
+    label: "Instagram item — POST DETAILS shows \"View on Instagram\"",
+    item: baseItem(
+      "instagram-link",
+      "You've been folding your fitted sheets wrong this whole time 😳",
+      "INSTAGRAM",
+    ),
+    insights: baseInsights(
+      SHORT_SCRIPT,
+      "https://www.instagram.com/reel/AbCdEf123/",
+    ),
+  },
+  {
+    id: "tiktok-link",
+    label: "TikTok item — POST DETAILS shows \"View on TikTok\"",
+    item: baseItem(
+      "tiktok-link",
+      "You've been folding your fitted sheets wrong this whole time 😳",
+      "TIKTOK",
+    ),
+    insights: baseInsights(SHORT_SCRIPT),
+  },
+  {
+    id: "no-post-url",
+    label: "No usable postUrl — no link rendered, and no empty gap left behind",
+    item: baseItem(
+      "no-post-url",
+      "You've been folding your fitted sheets wrong this whole time 😳",
+      "INSTAGRAM",
+    ),
+    insights: baseInsights(SHORT_SCRIPT, null),
   },
 ];
 

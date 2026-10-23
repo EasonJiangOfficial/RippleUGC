@@ -22,14 +22,25 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const requireSessionMock = vi.fn();
+const requireGateMock = vi.fn();
 const checkRateLimitMock = vi.fn();
 const resolvePlayableVideoUrlMock = vi.fn();
 const enqueueVideoMirrorMock = vi.fn();
 const trendVideoFindUniqueMock = vi.fn();
 
-vi.mock("@/lib/session", () => ({
-  requireSession: () => requireSessionMock(),
+// ⬅️ WAS `vi.mock("@/lib/session", { requireSession })` (2026-09-03). The play
+// route moved off the session-only gate onto the library's plan gate when the
+// owner narrowed inspiration to PRO (*"limit the inspiration page to pro and
+// max plan no lite"*, *"also adjust the gating"*). Same call shape, same
+// `{ userId, error }` return, so every case below is unchanged.
+// ⛳ THE GUARD MOVED (2026-09-06), so the mock moved with it — same seam, same
+// assertions. `.../play` used to call `requireInspirationUser` from @/lib/plan;
+// a plan-only gate 403'd the confined EDITOR seat the middleware exempts
+// precisely so the marketplace can play a reference video. It now calls
+// `requireReferenceVideoViewer`, the Pro/Max-OR-staff union shared with the
+// sibling insights route. See lib/inspiration/reference-video-access.ts.
+vi.mock("@/lib/inspiration/reference-video-access", () => ({
+  requireReferenceVideoViewer: () => requireGateMock(),
 }));
 
 vi.mock("@/lib/rate-limit", () => ({
@@ -57,6 +68,7 @@ vi.mock("bullmq", () => {
 });
 
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getRedisConnection: vi.fn().mockReturnValue({}),
 }));
 
@@ -104,7 +116,7 @@ function unmirroredRow(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireSessionMock.mockResolvedValue({ userId: "user-1", error: null });
+  requireGateMock.mockResolvedValue({ userId: "user-1", error: null });
   checkRateLimitMock.mockResolvedValue({ allowed: true });
   enqueueVideoMirrorMock.mockResolvedValue(true);
   trendVideoFindUniqueMock.mockResolvedValue(unmirroredRow());

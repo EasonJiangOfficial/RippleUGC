@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  dealViewWindowRisk,
   isPostViewsFrozen,
   shouldShowDealViewWindowBanner,
 } from "@/lib/campaigns/deal-view-window";
+import {
+  dealViewWindowDismissValue,
+  isDealViewWindowDismissed,
+} from "@/lib/campaigns/deal-view-window-dismiss";
 
 const DEAL_CREATED = "2026-08-01T00:00:00.000Z";
 const NOW = new Date("2026-08-24T12:00:00.000Z");
@@ -98,5 +103,67 @@ describe("shouldShowDealViewWindowBanner", () => {
         now: NOW,
       }),
     ).toBe(false);
+  });
+});
+
+describe("dealViewWindowRisk", () => {
+  it("sums the views of exactly the at-risk posts", () => {
+    const risk = dealViewWindowRisk({
+      posts: [
+        // pre-deal → at risk
+        { postedAt: "2026-07-15T00:00:00.000Z", viewCount: 1000 },
+        // past the freeze window → at risk
+        { postedAt: "2026-08-05T00:00:00.000Z", viewCount: 500 },
+        // inside the window, after the deal → not at risk
+        { postedAt: "2026-08-20T00:00:00.000Z", viewCount: 9999 },
+        // undated → ignored
+        { postedAt: null, viewCount: 7 },
+      ],
+      dealCreatedAt: DEAL_CREATED,
+      freezeDays: 14,
+      now: NOW,
+    });
+    expect(risk).toEqual({ atRiskPosts: 2, atRiskViews: 1500 });
+  });
+
+  it("treats a missing viewCount as zero", () => {
+    expect(
+      dealViewWindowRisk({
+        posts: [{ postedAt: "2026-08-05T00:00:00.000Z" }],
+        dealCreatedAt: DEAL_CREATED,
+        freezeDays: 14,
+        now: NOW,
+      }),
+    ).toEqual({ atRiskPosts: 1, atRiskViews: 0 });
+  });
+});
+
+describe("dismissal re-arms only on materially new drift", () => {
+  it("is not dismissed when nothing is stored", () => {
+    expect(isDealViewWindowDismissed(null, 1000)).toBe(false);
+  });
+
+  it("stays dismissed while the at-risk exposure has not materially grown", () => {
+    const stored = dealViewWindowDismissValue(1000);
+    expect(isDealViewWindowDismissed(stored, 1000)).toBe(true);
+    expect(isDealViewWindowDismissed(stored, 1200)).toBe(true);
+    // A shrinking figure is not new information either.
+    expect(isDealViewWindowDismissed(stored, 10)).toBe(true);
+  });
+
+  it("re-arms once the at-risk exposure grows past the materiality threshold", () => {
+    const stored = dealViewWindowDismissValue(1000);
+    expect(isDealViewWindowDismissed(stored, 1250)).toBe(false);
+    expect(isDealViewWindowDismissed(stored, 50000)).toBe(false);
+  });
+
+  it("re-arms on any real exposure when the dismissal baseline was zero", () => {
+    const stored = dealViewWindowDismissValue(0);
+    expect(isDealViewWindowDismissed(stored, 0)).toBe(true);
+    expect(isDealViewWindowDismissed(stored, 1)).toBe(false);
+  });
+
+  it("keeps a legacy '1' dismissal hidden (it carries no baseline)", () => {
+    expect(isDealViewWindowDismissed("1", 999999)).toBe(true);
   });
 });

@@ -12,6 +12,11 @@ export default function HarnessIndex() {
 
   const pages = [
     {
+      href: "/review/harness/activity-log-summary",
+      label:
+        "Activity Log — humanised publish failures (YouTube upload quota, TikTok's app-wide creator cap, a dead credential) beside the raw rows that shipped before, with the full payload behind Technical details",
+    },
+    {
       href: "/review/harness/analytics-day-calendars",
       label:
         "Analytics — Views by platform and Videos by platform, each with Chart | Calendar, plus View distribution",
@@ -30,6 +35,11 @@ export default function HarnessIndex() {
       href: "/review/harness/deal-revenue-gap",
       label:
         "UGC deal — Revenue Tracking card + the relocated deal status control (?mode=view|edit, ?earnings=empty|some, ?archived=1). Measured by e2e/visual/tools/dealgap.mjs",
+    },
+    {
+      href: "/review/harness/video-cover-crop",
+      label:
+        "Cover image — zoom and position on a picked frame and on an uploaded image, with the 9:16 crop window (?videoId=<id>, needs a signed-in owner of that video)",
     },
     {
       href: "/review/harness/deal-view-window-banner?state=shown",
@@ -79,6 +89,42 @@ export default function HarnessIndex() {
     {
       href: "/review/harness/inline-video-player",
       label: "InlineVideoPlayer — preparing / failed / unsupported shells",
+    },
+    {
+      href: "/review/harness/batch-plan?world=source",
+      label: "Batch plan vids — ① source (upload default, Drive a peer)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=plan",
+      label: "Batch plan vids — ② plan, premium mark affordable (total quoted)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=premiumShortfall",
+      label:
+        "Batch plan vids — ② 20 premium rows on a 1-post balance (blocked, total named)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=capped",
+      label: "Batch plan vids — ② the day cap will truncate this batch",
+    },
+    {
+      href: "/review/harness/batch-plan?world=editAssign",
+      label:
+        "Batch plan vids — ② 5 clips assigned for auto editing (total quoted before commit)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=editShortfall",
+      label:
+        "Batch plan vids — ② 4 clips assigned on a 1-edit balance (refused, real total named)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=discordNudge",
+      label:
+        "Batch plan vids — ① no Discord link (optional nudge, auto-edit toggle still live)",
+    },
+    {
+      href: "/review/harness/inline-reconnect",
+      label: "Inline Reconnect — composer panel + post-detail notice",
     },
     {
       href: "/review/harness/account-reconnect-banner",
@@ -167,6 +213,16 @@ export default function HarnessIndex() {
     {
       href: "/review/harness/creator-identity-cards",
       label: "Creator card identity — displayName null vs populated",
+    },
+    {
+      href: "/review/harness/creators-roster-card",
+      label:
+        "Creators roster card + tracker — empty-state noise removed, date joined / days in program",
+    },
+    {
+      href: "/review/harness/campaign-deactivate-top",
+      label:
+        "Campaign detail header — deactivate next to the campaign name",
     },
     {
       href: "/review/harness/campaign-account-status",
@@ -280,6 +336,11 @@ export default function HarnessIndex() {
       label:
         "PlannerSlideout — defect-2 fix: Remove uploaded video actually detaches + clears the review link",
     },
+    {
+      href: "/review/harness/planner-ugc-deal-picker",
+      label:
+        "PlannerSlideout — UGC Deal dropdown: the portalled menu must paint ABOVE the slide-out panel (click it)",
+    },
     // The REAL Auto Poster page against stubbed transport. `?world=` picks the
     // situation and `?tab=` the panel — it was capture-only until now, which
     // made the three owner reversals of 2026-08-02 hard to eyeball by hand.
@@ -298,9 +359,32 @@ export default function HarnessIndex() {
         "Auto Poster — Planner; hover, tap or Enter on a row's date opens the calendar (§4-rev D12)",
     },
     {
+      href: "/review/harness/discord-trending-feed?state=list-error",
+      label: "Trending video drops card — channels listed, and Discord refusing the listing (?state=list-error)",
+    },
+    {
+      href: "/review/harness/alert-routing",
+      label: "Auto-ping routing card (Alerts) — the API is stubbed by the visual capture, list-error included",
+    },
+    {
+      href: "/review/harness/discord-connection",
+      label:
+        "Discord connection card + auto-edit gate — all nine ?discord= outcomes, linked/unlinked/unconfigured, and every blocked-gate reason",
+    },
+    {
+      href: "/review/harness/community-inspo-channel",
+      label:
+        "Community Inspo channel card — not connected, connecting, no channel, posting, off, paused, missing permission, disconnected, confirm disconnect, view-as read-only",
+    },
+    {
       href: "/review/harness/admin-costs-sorting",
       label:
         "Admin per-user costs — sortable columns + community/brand filters. Add ?costSort=cost&costDir=asc, or ?costCommunity=Apex Creators / ?costBrand=Northside Studio, to open on that view",
+    },
+    {
+      href: "/review/harness/creator-editor-roster",
+      label:
+        "Settings — creator editor roster (real CreatorEditorRoster, stubbed GET)",
     },
   ];
 
@@ -318,7 +402,7 @@ export default function HarnessIndex() {
           <li key={p.href}>
             <Link
               href={p.href}
-              className="text-sm text-blue-500 hover:text-blue-400 underline"
+              className="text-sm text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] underline"
             >
               {p.label}
             </Link>

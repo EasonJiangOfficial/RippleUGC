@@ -10,6 +10,7 @@ import {
   Layers,
   Megaphone,
   TrendingUp,
+  CalendarOff,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
@@ -79,6 +80,39 @@ function PlatformGlyph({
 interface VariantProps<T extends AskCitation> {
   citation: T;
   baseClasses: string;
+}
+
+/**
+ * "This item is not from the period you asked about" chip.
+ *
+ * ─── Why a card needs this at all (owner report, 2026-08) ───────────────────
+ * The owner asked *"What are the trending formats this week?"* and the Sources
+ * rail rendered cards reading **"trending 2mo ago"** — twice. The prose above
+ * them can be as carefully hedged as you like; a card is read on its own, and a
+ * two-month-old date sitting under a this-week answer makes the product a liar
+ * regardless. Retrieval now filters on a real time window
+ * (lib/inspiration/ask-time.ts) and, when the corpus has nothing inside it,
+ * keeps the nearest older material rather than returning empty — the CORPUS
+ * behaviour that fix preserves is exactly what makes this chip mandatory: the
+ * older items still appear, so they must be visibly labelled.
+ *
+ * Renders nothing at all when the citation is in window, or when no window was
+ * asked for, or for a citation persisted before the field existed (both fields
+ * are optional on the wire) — so every pre-existing card is untouched.
+ */
+function OutOfWindowChip({ citation }: { citation: AskCitation }) {
+  if (!citation.outsideRequestedWindow) return null;
+  const label = citation.requestedWindowLabel ?? "the period you asked about";
+  return (
+    <Badge
+      variant="warning"
+      className="!px-2 !py-0 !text-[10px] max-w-full min-w-0 gap-1"
+      title={`This item is from outside ${label}: it is shown because the corpus has nothing from ${label}`}
+    >
+      <CalendarOff className="h-2.5 w-2.5 shrink-0" aria-hidden />
+      <span className="truncate">Outside {label}</span>
+    </Badge>
+  );
 }
 
 /** Video citation card — thumbnail + platform glyph + creator + hook. */
@@ -172,6 +206,7 @@ function VideoCitationCard({
           </p>
         )}
       </div>
+      <OutOfWindowChip citation={citation} />
     </a>
   );
 }
@@ -298,6 +333,7 @@ function CreatorCitationCard({
           )}
         </div>
       )}
+      <OutOfWindowChip citation={citation} />
     </a>
   );
 }
@@ -367,6 +403,9 @@ function FormatCitationCard({
           )}
         </div>
       )}
+      {/* The chip that stops "trending 2mo ago" from sitting unchallenged
+          under a "this week" answer — see OutOfWindowChip. */}
+      <OutOfWindowChip citation={citation} />
       <div className="flex flex-wrap items-center gap-1">
         {citation.nicheNames.slice(0, 3).map((name) => (
           <Badge

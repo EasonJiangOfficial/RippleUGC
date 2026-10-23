@@ -78,3 +78,27 @@ describe("PostCard pending-approval pill", () => {
     expect(screen.queryByText(PENDING_APPROVAL_LABEL)).toBeNull();
   });
 });
+
+
+describe("PostCard staff-handoff in-progress", () => {
+  it("shows In progress when the sheet has the post, not raw SCHEDULED", () => {
+    render(
+      <PostCard
+        id="p-handoff"
+        description="Staff is posting this"
+        status="SCHEDULED"
+        video={null}
+        targets={[
+          {
+            id: "t1",
+            connectedAccount: { platform: "tiktok", username: "creator" },
+            viewCount: null,
+          },
+        ]}
+        publishHandoff="SHEET_WRITTEN"
+      />,
+    );
+    expect(screen.getByText("In progress")).toBeInTheDocument();
+    expect(screen.queryByText("SCHEDULED")).toBeNull();
+  });
+});

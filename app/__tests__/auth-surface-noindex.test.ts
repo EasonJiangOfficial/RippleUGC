@@ -69,6 +69,7 @@ describe("next.config headers() — auth surface noindex", () => {
     "/login",
     "/login/:path*",
     "/register",
+    "/verify-email",
     "/settings",
     "/settings/:path*",
   ])("emits X-Robots-Tag noindex on %s", async (source) => {
@@ -83,6 +84,7 @@ describe("auth/account layout metadata is noindex", () => {
   it.each([
     ["@/app/login/layout", "/login"],
     ["@/app/register/layout", "/register"],
+    ["@/app/verify-email/layout", "/verify-email"],
     ["@/app/settings/layout", "/settings"],
     ["@/app/login/brand/layout", "/login/brand"],
   ])("%s exports metadata.robots.index === false", async (mod) => {
@@ -107,6 +109,10 @@ describe("public/robots.txt disallows the auth pages", () => {
 
   it("disallows /register", () => {
     expect(robots).toMatch(/^Disallow: \/register$/m);
+  });
+
+  it("disallows /verify-email", () => {
+    expect(robots).toMatch(/^Disallow: \/verify-email$/m);
   });
 
   it("still disallows /settings and /api/", () => {

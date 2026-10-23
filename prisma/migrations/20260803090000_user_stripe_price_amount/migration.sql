@@ -1,0 +1,33 @@
+-- Record WHAT A SUBSCRIBER ACTUALLY PAYS, not what their tier lists at.
+--
+-- WRITTEN, NOT APPLIED. Do not run this against any database as part of the
+-- change that introduced it; it ships with the code and is applied by the normal
+-- `prisma migrate deploy` on the next release.
+--
+-- BACKGROUND (admin cost/revenue defect, 2026-08)
+-- `User.stripePriceId` records WHICH Stripe price a subscription is on; nothing
+-- recorded HOW MUCH it charges. Revenue was therefore computed from the tier's
+-- CURRENT list price. Spec P4 ("No migration of existing users") keeps
+-- grandfathered subscribers renewing on RETIRED Stripe prices, so an early-bird
+-- MAX subscriber paying $49/mo was reported at $349/mo, and the per-user margin
+-- and the platform-wide MRR total inherited the same error.
+--
+-- Both columns are NULLABLE with NO DEFAULT and NO BACKFILL. That is deliberate:
+--   * ADDITIVE + INSTANT. Postgres 11+ adds a nullable column with no default as
+--     a catalog-only change, so this takes no table rewrite and no long lock on
+--     "User" (a hot table). Zero downtime, safe to deploy ahead of the readers.
+--   * NULL MEANS "UNKNOWN", NEVER "FREE". A default of 0 would be a silent lie —
+--     it would read as "this customer pays nothing". Readers must fall back to
+--     the tier list price AND label that fallback an estimate
+--     (lib/pricing-revenue.ts `monthlyRevenueDetail` -> basis "list-price-estimate").
+--   * NOTHING IS INFERRED HERE. This migration does not guess any historical
+--     price. Existing rows stay NULL until either (a) a Stripe subscription
+--     webhook re-syncs the row naturally, or (b) an operator runs a read-only
+--     Stripe backfill (list each active subscription, copy price.unit_amount and
+--     price.recurring.interval onto its user). Writing a number we cannot verify
+--     is exactly the failure this column exists to end.
+--
+-- REVERSIBLE: dropping both columns restores the previous behaviour exactly,
+-- since every reader already handles NULL.
+ALTER TABLE "User" ADD COLUMN "stripePriceAmountCents" INTEGER;
+ALTER TABLE "User" ADD COLUMN "stripePriceInterval" TEXT;

@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { promises as fsPromises } from "node:fs";
 import {
   downloadToLocalFile,
+  instagramCompatPath,
   objectExists,
   uploadLocalFile,
 } from "@/lib/storage";
@@ -37,9 +38,14 @@ const execFileAsync = promisify(execFile);
  * load.
  *
  * WHY the installer packages: the publish worker's Railway service is built
- * with Railpack, which ignores nixpacks.toml's `aptPkgs = ["ffmpeg", …]`
- * (only the warmup service uses Dockerfile.worker, which apt-installs
- * ffmpeg). Spawning a bare "ffprobe" there ENOENTs — the production
+ * with Railpack, which ignores nixpacks.toml's `aptPkgs = ["ffmpeg", …]`.
+ * (This used to add "only the warmup service uses Dockerfile.worker, which
+ * apt-installs ffmpeg" — both halves were stale: that service was removed on
+ * 2026-07-12 with worker/warmup.ts and Dockerfile.warmup, and Dockerfile.worker
+ * itself was deleted on 2026-09-06 because nothing built it. NO image in this
+ * repo apt-installs ffmpeg for the worker any more, which makes the installer
+ * packages below the ONLY source of the binaries, not a fallback.)
+ * Spawning a bare "ffprobe" there ENOENTs — the production
  * "Transcoding failed: spawn ffprobe ENOENT — proceeding with original"
  * incident — which silently skips BOTH the IG-compat transcode and the
  * corrupt-source decode gate. The @ffmpeg-installer/@ffprobe-installer
@@ -315,14 +321,6 @@ async function reencodeToCompliant(
   );
 }
 
-function getCompatStoragePath(originalPath: string): string {
-  // Strip the existing extension and append .compat.mp4. Keeps the same
-  // directory so per-user S3 prefixes stay intact.
-  const dot = originalPath.lastIndexOf(".");
-  const stem = dot > 0 ? originalPath.slice(0, dot) : originalPath;
-  return `${stem}.compat.mp4`;
-}
-
 interface EnsureCompatibleResult {
   /** S3 storage path the publish flow should use. */
   storagePath: string;
@@ -339,7 +337,7 @@ export async function ensureInstagramCompatible(
   originalStoragePath: string,
 ): Promise<EnsureCompatibleResult> {
   const ext = getExtension(originalStoragePath);
-  const compatPath = getCompatStoragePath(originalStoragePath);
+  const compatPath = instagramCompatPath(originalStoragePath);
 
   // 1. If a previously-cached compat version exists, use it without
   //    re-downloading the source.

@@ -2,7 +2,10 @@
  * GET  /api/campaigns — list all campaigns with their linked accounts (for sidebar)
  * POST /api/campaigns — create a new campaign
  */
+import { loadBoostEndedIds } from "@/lib/campaign/boost-ended";
+import { boostedUncoveredReason, loadBoostedCoverageForUser } from "@/lib/plan/boosted-coverage";
 import { NextRequest, NextResponse } from "next/server";
+import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { resolveActingUserId } from "@/lib/community";
@@ -21,6 +24,8 @@ import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
+import { partnerInstagramFacebookDefault } from "@/lib/connected-account/boosted-facebook-crosspost";
+import { loadSwelloTikTokDefaultsAvailability, loadSwelloYouTubeDefaultsAvailability, loadSwelloInstagramAvailability, loadSwelloLinkStates } from "@/lib/swello/account-capability";
 
 const createSchema = z.object({
   name: z.string().min(1).max(80),
@@ -30,7 +35,7 @@ const createSchema = z.object({
     .regex(/^#[0-9a-fA-F]{6}$/, "Must be a valid hex color")
     .optional(),
   defaultHashtags: z.string().max(2200).optional().refine(
-    (val) => !val || (val.match(/#\S+/g) ?? []).length <= 5,
+    (val) => !val || countHashtags(val) <= MAX_HASHTAGS,
     { message: "Maximum 5 hashtags allowed" }
   ),
 });
@@ -169,9 +174,30 @@ export async function GET(req: NextRequest) {
   // campaigns (the findMany above is `where: { userId }`), so no cross-tenant
   // signed URL ever leaks. Null-safe: no logo / signing failure → null and the
   // card falls back to the color dot. Signed in parallel to keep the list fast.
+  const swelloDefaults = await loadSwelloTikTokDefaultsAvailability(userId!, scopedCampaigns.flatMap(c => c.connectedAccounts.filter(a => a.platform === "TIKTOK" && a.provider === "PARTNER").map(a => ({ id: a.id, campaignId: c.id }))));
+  const swelloYouTubeDefaults = await loadSwelloYouTubeDefaultsAvailability(userId!, scopedCampaigns.flatMap(c => c.connectedAccounts.filter(a => a.platform === "YOUTUBE" && a.provider === "PARTNER").map(a => ({ id: a.id, campaignId: c.id }))));
+  const swelloInstagram = await loadSwelloInstagramAvailability(userId!, scopedCampaigns.flatMap(c => c.connectedAccounts.filter(a => a.platform === "INSTAGRAM" && a.provider === "PARTNER").map(a => ({ id: a.id, campaignId: c.id }))));
+  // Why a partner account is unavailable, so the composer names the real
+  // reason (never linked to the posting partner vs not activated yet).
+  const swelloLinkStates = await loadSwelloLinkStates(userId!, scopedCampaigns.flatMap(c => c.connectedAccounts.filter(a => a.provider === "PARTNER").map(a => a.id)));
+  // ⛳ OWNER 2026-10-19: may a NEW Boosted post go out on each boosted deal?
+  // One read for the whole list, through the same predicate every door uses,
+  // so the composer can say why Boosted posting is unavailable on a deal.
+  const boostedCoverage = scopedCampaigns.some((c) => c.fulfilment === "BOOSTED")
+    ? await loadBoostedCoverageForUser(userId!)
+    : null;
+  // ⛳ S4: a converted deal (boosted before 2026-10-21, NORMAL now) shows the
+  // "Boosted posting has ended" prompt until it has an account of its own.
+  const boostEndedIds = await loadBoostEndedIds(scopedCampaigns);
   const serialized = await Promise.all(
     scopedCampaigns.map(async (c) => ({
       ...c,
+      boostEnded: boostEndedIds.has(c.id),
+      boostedPostingCovered:
+        c.fulfilment === "BOOSTED" ? (boostedCoverage?.covered.has(c.id) ?? false) : null,
+      // Why not (the plan, or an unpaid monthly charge): picks the sentence.
+      boostedPostingUncoveredReason:
+        c.fulfilment === "BOOSTED" ? boostedUncoveredReason(boostedCoverage, c.id) : null,
       // The composer picks publishing targets off THIS list, so it has to be
       // told which of them can actually publish. It used to filter on
       // `tokenExpiresAt` alone, which is NULL on every Post for Me row — a
@@ -183,6 +209,14 @@ export async function GET(req: NextRequest) {
       connectedAccounts: c.connectedAccounts.map(({ needsReauthAt, ...a }) => ({
         ...a,
         tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
+        // Deal-level Facebook cross-post default, on partner Instagram rows only.
+        boostedFacebookCrosspost: partnerInstagramFacebookDefault(a, c.boostedFacebookCrosspost),
+        swelloTikTokDefaultsAvailable: swelloDefaults.has(a.id),
+        swelloYouTubeDefaultsAvailable: swelloYouTubeDefaults.has(a.id),
+        swelloInstagramAvailable: swelloInstagram.instagram.has(a.id),
+        swelloFacebookCrosspostAvailable: swelloInstagram.facebook.has(a.id),
+        swelloTrialReelAvailable: swelloInstagram.trialReel.has(a.id),
+        swelloLinkState: swelloLinkStates.get(a.id) ?? null,
       })),
       paymentPerVideo: toNumOrNull(c.paymentPerVideo),
       logoUrl: await resolveDisplayImage(c.logo),
@@ -283,4 +317,20 @@ async function postHandler(req: NextRequest) {
   );
 }
 
-export const POST = withJsonErrorBoundary("campaigns POST", postHandler);
+/**
+ * ⚠️ Wrapped in an arrow with a REQUIRED param, not exported directly.
+ *
+ * withJsonErrorBoundary returns `(req?: Request, ctx?: Ctx)` — an OPTIONAL
+ * first argument, because ~530 test call sites invoke handlers with no
+ * request. Next requires a route export whose first param is
+ * `Request | NextRequest`, so exporting the wrapper directly fails TS2344 in
+ * the generated `.next/dev/types` the moment the dev server compiles this
+ * route. This arrow restores the arity Next demands without changing the
+ * shared wrapper or the tests that rely on its tolerance.
+ *
+ * ⚠️ ALL 176 boundary-wrapped routes share this latent defect; it only
+ * surfaces for routes a dev server has actually compiled, which is why it
+ * appears at random. Fixing it properly at the wrapper is its own unit.
+ */
+const campaignsPost = withJsonErrorBoundary("campaigns POST", postHandler);
+export const POST = (req: NextRequest): Promise<NextResponse> => campaignsPost(req);

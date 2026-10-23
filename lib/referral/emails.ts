@@ -86,7 +86,7 @@ export async function sendReferralSuspiciousAlertEmail(
   if (!recipients.length) return;
 
   const adminUrl = `${appUrl()}/admin?tab=referrals`;
-  const subject = `[Referral review] Suspicious conversion — ${attributionId.slice(0, 8)}`;
+  const subject = `[Referral review] Suspicious conversion: ${attributionId.slice(0, 8)}`;
   const flagsHtml = flags.length
     ? `<ul style="margin:12px 0;padding-left:20px;color:${EMAIL_BRAND.body};">${flags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>`
     : "";
@@ -120,7 +120,7 @@ export async function sendReferralWithdrawalPaidEmail(
 
   const referralsUrl = `${appUrl()}/referrals`;
   const amount = formatUsd(amountCents);
-  const subject = `Referral payout sent — ${amount}`;
+  const subject = `Referral payout sent: ${amount}`;
   const html = emailShell(
     `${emailEyebrow("Referrals")}
      ${emailHeading("Withdrawal sent")}

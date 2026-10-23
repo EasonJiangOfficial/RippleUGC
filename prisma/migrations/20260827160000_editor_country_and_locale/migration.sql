@@ -1,0 +1,26 @@
+-- The editor's country and UI language.
+--
+-- Owner, 2026-08-27: *"add a language selector in settings, hindi, tagalog,
+-- indonesian, and pakastani that trnaslates everythign to their lagnguage on
+-- editing side"* and *"when theyre creating their eidtor account they should
+-- choose where theyre from ... and the languaeg switcher shoudl set the
+-- default language to whatever chioce they select"*.
+--
+-- ON "User" AND NOT ON "EditorProfile" OR "BrandTeamMember": the existing
+-- editor roster has no EditorProfile row (app/editor/layout.tsx says so), and
+-- BrandTeamMember is a per-org SEAT, so a two-org editor would hold two
+-- languages. "User" is the one row every editor identity has. See the schema
+-- docblock for the full argument.
+--
+-- NO BACKFILL, deliberately. NULL "editorCountry" means "never asked", which
+-- is a different fact from "United States". NULL "editorLocale" means "never
+-- chosen", and the fallback for that is English, which is what the surface
+-- already renders, so stamping every row would change nothing except the
+-- ability to tell the two apart later.
+--
+-- IDEMPOTENT, AND THAT IS LOAD-BEARING. The 2026-08-26 catch-up merge left two
+-- authorings of several migrations in one chain, so every later ADD is guarded
+-- and an EMPTY-DATABASE REPLAY succeeds in either order. Guarded by
+-- prisma/__tests__/migration-apply-order.adversarial.test.ts.
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "editorCountry" TEXT;
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "editorLocale" TEXT;

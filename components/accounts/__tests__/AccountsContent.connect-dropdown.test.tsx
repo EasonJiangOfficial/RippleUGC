@@ -71,7 +71,13 @@ vi.mock("@/lib/toast-context", () => ({
 
 /** Records every URL the (faked) OAuth launcher was asked to open. */
 const launchCalls: string[] = [];
-vi.mock("@/lib/oauth-popup", () => ({
+// Partial mock: only the launcher is stubbed, so the OAuth URL is recorded
+// instead of a real popup opening. `watchPopupClosed` and everything else stay
+// REAL — a hand-written full mock silently loses whatever the connect flow
+// starts using next, which is exactly how this file broke when the popup-close
+// watchdog moved onto the shared helper.
+vi.mock(import("@/lib/oauth-popup"), async (importOriginal) => ({
+  ...(await importOriginal()),
   launchOAuthWithPopupFallback: (url: string) => {
     launchCalls.push(url);
     return { mode: "popup" as const, window: { closed: false } as Window };

@@ -1,21 +1,53 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { Card } from "@/components/shadcn/card";
+import type { PlanTier } from "@/lib/plan-tiers";
 
 // ─── Types (shared across admin tabs) ───────────────────────────────────────
 
 export interface AdminStats {
   users: {
     total: number;
-    free: number;
-    pro: number;
-    nonPayingMax: number;
+    /**
+     * Head count per tier, keyed by the canonical `PlanTier` union.
+     *
+     * ⛳ REPLACED THE SCALAR `free` / `pro` / `admin` COUNTS (2026-09-10).
+     * There was no LITE count anywhere in the route, so Ripple V2's entry paid
+     * tier was invisible on the panel and the user cards stopped summing to
+     * `total` by exactly the number of Lite subscribers. This record is built
+     * from a `groupBy` seeded with every tier, so it is total by construction
+     * and an empty tier still renders a 0 rather than disappearing.
+     */
+    byPlan: Record<PlanTier, number>;
+    /** On a SOLD tier (LITE/PRO/MAX) WITH a subscription id — genuinely committed. */
+    paying: number;
+    /**
+     * On a sold tier with NO subscription id — trials and cleared comps.
+     * ⛳ RENAMED FROM `nonPayingMax`: the query was always `PRO, MAX`, so
+     * non-paying PRO rows were counted and then labelled MAX on the card.
+     */
+    nonPayingPaidTier: number;
     active7d: number;
     newToday: number;
     newThisWeek: number;
     newThisMonth: number;
     signupTrend: { date: string; count: number }[];
+    /**
+     * Trial → paid, own card only. Leaves out Catalyst cover, org-paid
+     * seats, and admin-comped plans. Optional so an old cached payload
+     * still renders.
+     */
+    trialConversion?: {
+      started: number;
+      converted: number;
+      ratePercent: number;
+      stillTrial: number;
+      notConverted: number;
+      excludedCatalyst: number;
+      excludedOrgPaid: number;
+      excludedManual: number;
+    };
   };
   posts: {
     total: number;
@@ -28,13 +60,22 @@ export interface AdminStats {
       email: string;
       name: string | null;
       plan: string;
+      planDisplay: string;
       adminRole: string; // "USER" | "ADMIN" — separate from plan
       emailOnOpsAlerts: boolean;
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;
-      trialPostsLeft: number | null;
+      /**
+       * Credits left in the trial, or null when there is no live trial (or the
+       * caller may not read the rows). ⛳ REPLACED `trialPostsLeft` on
+       * 2026-09-10 — the post count was never the trial's state; see
+       * `mapUserRow` in app/api/admin/route.ts.
+       */
+      trialCreditsRemaining: number | null;
       trialEndsAt: string | null;
+      /** Row holds a real Stripe `sub_` — paid-tier writes 409 (never the id itself). */
+      hasRealSubscription: boolean;
       /** Names of COMMUNITY orgs this account belongs to / leads. */
       communities: string[];
       /** Names of BRAND orgs this account belongs to / leads. */
@@ -50,13 +91,17 @@ export interface AdminStats {
       email: string;
       name: string | null;
       plan: string;
+      planDisplay: string;
       adminRole: string;
       emailOnOpsAlerts: boolean;
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;
-      trialPostsLeft: number | null;
+      /** See `topUsers.trialCreditsRemaining` — THE TWO SHAPES MOVE TOGETHER. */
+      trialCreditsRemaining: number | null;
       trialEndsAt: string | null;
+      /** See `topUsers.hasRealSubscription`. */
+      hasRealSubscription: boolean;
       communities: string[];
       brands: string[];
       staff: string[];
@@ -75,6 +120,12 @@ export interface AdminStats {
   revenue: {
     activeSubscriptions: number;
     mrr: number;
+    /** Subscribers inside `mrr` priced at the PRE-V2 LEGACY plan price
+     *  (lib/pricing-legacy.ts) rather than at a V2 list price that is not
+     *  live yet. Optional so a stale/cached response renders without them. */
+    mrrLegacySubscribers?: number;
+    /** Dollars of `mrr` those legacy subscribers contribute. */
+    mrrLegacyAmount?: number;
   };
   brands: {
     total: number;
@@ -132,6 +183,12 @@ export interface SiteSettingsData {
   // brand-credentialed PayPal send within one payment. See lib/site-settings.ts
   // getPayPalAllSendsEnabled for the read semantics.
   paypalAllSendsEnabled: boolean;
+  // Discord trending-drops PLATFORM kill switch (SiteSettings.trendingDropsEnabled,
+  // U6 of tmp/PLAN-discord-trending-drops.md). Default OFF, fail-closed on an
+  // absent row — the OPPOSITE posture from the PayPal switch above: skipping one
+  // trending-video drop costs nothing, so the safe direction is closed. See
+  // lib/site-settings.ts's getTrendingDropsEnabled.
+  trendingDropsEnabled: boolean;
   inspirationAutoRefresh: boolean;
   inspirationRefreshHour: number;
   inspirationMaxScrapePerRun: number;
@@ -146,6 +203,12 @@ export interface SiteSettingsData {
   // is pre-serialized server-side via `toNum`, so this is a plain number here).
   brandSeatPriceUsd: number;
   brandCalendlyUrl: string | null;
+  // Creator PARTNER ONBOARDING CALL booking link (owner 2026-08-08) — a
+  // SIBLING of brandCalendlyUrl, not the same meeting: that one books a brand
+  // demo, this one books the call where a Ripple partner attaches a PRO/MAX
+  // creator's social accounts. Seeded (never null in practice) because an
+  // empty value makes the onboarding gate skip itself entirely.
+  partnerCallBookingUrl: string | null;
 }
 
 export interface InspirationStats {
@@ -156,6 +219,7 @@ export interface InspirationStats {
     withErrors: number;
     igCreators: number;
     ttCreators: number;
+    ytCreators: number;
     campaignsUsingInspiration: number;
   };
   creators: {
@@ -209,7 +273,17 @@ export interface UsageData {
   range: number;
   services: {
     s3: { videoCount: number; estimatedStorageGB: number; estimatedCost: number };
-    stripe: { proUsers: number; estimatedRevenue: number };
+    stripe: {
+      /**
+       * EVERY active Stripe subscription, not only PRO — the list call filters
+       * on `status`, never on tier. The card's caption says so now.
+       */
+      proUsers: number;
+      estimatedRevenue: number;
+      /** Stripe said `has_more`: the two figures above are a FLOOR, not a total. */
+      truncated?: boolean;
+      error?: string;
+    };
     database: {
       totalRows: number;
       breakdown: { users: number; posts: number; videos: number; campaigns: number; connectedAccounts: number };
@@ -219,7 +293,7 @@ export interface UsageData {
     redis: { queuedJobs: number; estimatedCost: number };
     email: { usersWithFailedPosts: number; estimatedCost: number };
   };
-  apiCalls: { instagram: number; tiktok: number; youtube?: number; total: number };
+  apiCalls: { instagram: number; tiktok: number; facebook?: number; snapchat?: number; youtube?: number; total: number };
   activeUsers: { last7d: number; last30d: number };
   totalMonthlyCost: number;
   stripeRevenue: number;
@@ -385,7 +459,12 @@ export function SettingTextField({
 
 // ─── Debug Context Pill ─────────────────────────────────────────────────────
 
-export function DebugContextPill({ label, value }: { label: string; value: string }) {
+/**
+ * `value` is a ReactNode, not a string: the Plan pill inside the Debug archive
+ * renders `AdminPlanBadge` so that a tier looks the same everywhere in the
+ * panel. Every other caller passes a string and is unchanged.
+ */
+export function DebugContextPill({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="rounded-md border border-themed bg-[var(--surface-secondary)] px-2.5 py-1.5">
       <span className="text-micro block uppercase text-themed-dim">{label}</span>

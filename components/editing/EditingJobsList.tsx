@@ -30,21 +30,23 @@ import { ChevronRight, Clock } from "lucide-react";
 import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/shadcn/avatar";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { Countdown } from "@/components/editor/JobCountdown";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   DEFAULT_JOB_SORT,
   JOB_FILTERS,
-  JOB_FILTER_LABEL,
+  JOB_FILTER_KEY,
   JOB_SORTS,
-  JOB_SORT_LABEL,
-  JOB_STEP_NAMES,
+  JOB_SORT_KEY,
+  JOB_STEP_NAME_KEYS,
   JOB_STEP_TOTAL,
-  PAUSED_BADGE_LABEL,
+  PAUSED_BADGE_KEY,
   countNeedsViewer,
   jobBadge,
   jobProgress,
-  jobStepLabel,
+  jobStepMessage,
   jobTint,
-  liveStateLine,
+  liveStateMessage,
   matchesFilter,
   needsViewer,
   showJobProgress,
@@ -83,10 +85,9 @@ export interface EditingJobsListProps {
 
 /** The tint tokens. Semantic key in, token out, so the pure module stays pure. */
 const TINT: Record<JobTint, { row: string; rail: string }> = {
-  review: {
-    row: "bg-[color-mix(in_srgb,var(--color-success)_7%,var(--surface))]",
-    rail: "bg-[var(--color-success)]",
-  },
+  // ⛔ NO GREEN TINT. The `review` key lived here until 2026-09-01 and put a
+  // green rail under the creator's DELIVERED row, which now wears an amber
+  // badge. See the JobTint doc comment in lib/editing/jobs-list.ts.
   active: {
     row: "bg-[color-mix(in_srgb,var(--color-warning)_7%,var(--surface))]",
     rail: "bg-[var(--color-warning)]",
@@ -124,22 +125,35 @@ function initialsOf(name: string | null): string {
  * spend spec §6 forbids.
  */
 function JobStepper({ state }: { state: EditingJobRow["state"] }) {
+  const t = useEditorT("jobs");
   const done = jobProgress(state);
+  const step = jobStepMessage(state);
+  // "Step 2 of 4: Editing", built from the reader's own words. `{done}` and
+  // `{total}` are numbers and need no translation; `{name}` is one of the four
+  // segment names, which do.
+  const stepLine = t(step.key, {
+    done: step.done,
+    total: step.total,
+    name: t(step.nameKey),
+  });
+  const stepNames = JOB_STEP_NAME_KEYS.map((k) => t(k)).join(", ");
   return (
     <div
       role="progressbar"
       aria-valuemin={0}
       aria-valuemax={JOB_STEP_TOTAL}
       aria-valuenow={done}
-      aria-label={`${jobStepLabel(state)}. Steps: ${JOB_STEP_NAMES.join(", ")}.`}
-      title={`${jobStepLabel(state)}`}
+      // `lib/editing/jobs-list.ts` is pure and cannot hold a `t`, so it hands
+      // over the KEYS and this call site, which already has one, resolves them.
+      aria-label={t("list.stepper.aria", { step: stepLine, steps: stepNames })}
+      title={stepLine}
       data-testid="job-progress"
       data-step={done}
       className="flex items-center gap-1"
     >
-      {JOB_STEP_NAMES.map((name, i) => (
+      {JOB_STEP_NAME_KEYS.map((nameKey, i) => (
         <span
-          key={name}
+          key={nameKey}
           aria-hidden="true"
           className={[
             "h-1.5 w-5 rounded-full transition-colors duration-state ease-state",
@@ -180,10 +194,47 @@ function Chip({
     >
       {label}
       {count === undefined ? null : (
-        <span className="text-mono-data ml-1.5 text-themed-dim">{count}</span>
+        <span className="text-mono-data ms-1.5 text-themed-dim">{count}</span>
       )}
     </button>
   );
+}
+
+/**
+ * ═══ THE DEADLINE THIS ROW IS ACTUALLY RUNNING AGAINST ═════════════════════
+ * Owner, 2026-08-27: an editor with a long queue *"needs to sort by urgency,
+ * see each deadline"*. The list already SORTED by urgency (`NEEDS_YOU` bands
+ * blown deadlines to the top) and already printed how long a job had been
+ * WAITING — but never how long was LEFT, so two rows 40m and 23h from the wire
+ * looked identical.
+ *
+ * ⚠️ THE COUNTDOWN IS `components/editor/JobCountdown`, THE MARKETPLACE'S OWN.
+ * Not a copy: one component means the pool board and this queue can never paint
+ * the same number a different colour, and the green/amber/red thresholds live in
+ * exactly one place.
+ *
+ * ⚠️ DELIVERY BEFORE CLAIM. Once `editDeliveryDueAt` exists the job has been
+ * started and the claim window is history; showing the dead clock would count
+ * down to a moment that no longer decides anything.
+ *
+ * ⚠️ SILENT WHILE PAUSED. An open `EditBreak` stops the clock (that is what
+ * PAUSED means), so a ticking countdown over a paused job is a number we know
+ * to be wrong. `liveStateLine` already says "(paused)" on the row.
+ *
+ * ⚠️ SILENT ON A FINISHED ROW (`showJobProgress` false) and on a row with no
+ * deadline column at all — every job that predates lib/editor/deadlines.ts
+ * carries NULL, and an invented clock is worse than no clock.
+ */
+function rowDeadline(
+  row: EditingJobRow,
+  now: number,
+): { remainingMs: number; kind: "claim" | "deliver" } | null {
+  if (row.paused || !showJobProgress(row.state)) return null;
+  const due = row.editDeliveryDueAt ?? row.editClaimDueAt;
+  if (!due) return null;
+  const at = Date.parse(due);
+  if (Number.isNaN(at)) return null;
+  return { remainingMs: at - now, kind: row.editDeliveryDueAt ? "deliver" : "claim" };
 }
 
 function JobRow({
@@ -200,11 +251,29 @@ function JobRow({
   /** Absent when the route could not project a detail for this row. */
   onOpen?: () => void;
 }) {
+  const t = useEditorT("jobs");
   const badge = jobBadge(row.state, viewer);
-  const live = liveStateLine(row, viewer, now);
+  const live = liveStateMessage(row, viewer, now);
   const tint = TINT[jobTint(row, viewer, now)];
-  const sent = submittedLabel(row.submittedAt);
+  /**
+   * ⚠️ `editStartedAt`, NOT `submittedAt`. Owner, 2026-08-28, on a READY TO
+   * SEND row: the card printed a "Sent Aug 28" chip beside the words "Not sent
+   * yet". Both came from this component; only one could be true.
+   *
+   * `submittedAt` is `editStartedAt ?? scheduledAt` (built in
+   * EditingQueueView and in app/api/editor/jobs), and that fallback is
+   * deliberate and correct for the things that consume it as "when did this
+   * row appear" — the waiting maths and the sort. It is NOT a hand-off stamp,
+   * so labelling it "Sent" invented an event that had not happened.
+   *
+   * Reading the real stamp means the chip is simply absent until a job is
+   * actually handed over, which is what the row's own state already says.
+   */
+  const sent = submittedLabel(row.editStartedAt);
+  /** The one state whose live line replaces the badge, drawn as a pill. */
+  const notSent = row.state === "READY_TO_SEND";
   const mine = needsViewer(row.state, viewer);
+  const deadline = rowDeadline(row, now);
 
   return (
     <li
@@ -213,7 +282,7 @@ function JobRow({
       data-state={row.state}
       data-needs-viewer={mine ? "true" : "false"}
       className={[
-        "group relative overflow-hidden rounded-xl",
+        "group relative overflow-hidden rounded-lg",
         "border border-themed",
         // SAME wash as PostPlannerTable rows: lighter `--surface-hover`,
         // `transition-colors` only. Do not invent a second hover language.
@@ -227,12 +296,20 @@ function JobRow({
       {tint.rail ? (
         <span
           aria-hidden="true"
-          className={`absolute inset-y-0 left-0 w-[2px] ${tint.rail}`}
+          className={`absolute inset-y-0 start-0 w-[2px] ${tint.rail}`}
         />
       ) : null}
 
-      <div className="flex items-start gap-3 p-3 pl-3.5">
-        <Avatar className="mt-0.5 h-8 w-8">
+      {/* ═══ TWO LINES, NOT FIVE ══════════════════════════════════════════
+          Owner, 2026-08-27: *"im just imaginging more and more jobs it'll just
+          be a bigg que stacked on top of eachother"*. The row used to stack
+          name, headline, counts, stepper and live-line on five separate lines
+          inside `p-3` — about 130px per job, so a 40-job queue was five
+          screens of scrolling. Everything below the name is now ONE wrapping
+          metadata line, which roughly halves the row without dropping a
+          single fact. */}
+      <div className="flex items-center gap-2.5 px-3 py-2 ps-3.5">
+        <Avatar className="h-7 w-7 shrink-0">
           {row.counterpartImage ? (
             <AvatarImage src={row.counterpartImage} alt="" />
           ) : null}
@@ -240,33 +317,60 @@ function JobRow({
         </Avatar>
 
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="truncate text-body-sm font-medium text-themed">
               {row.counterpartName ??
-                (viewer === "CREATOR" ? "No campaign" : "Unknown client")}
+                (viewer === "CREATOR"
+                  ? t("list.row.noCampaign")
+                  : t("list.row.unknownClient"))}
             </span>
-            <span
-              data-testid="job-badge"
-              className={`font-mono text-[11px] uppercase tracking-wide ${badge.tone}`}
-            >
-              {badge.label}
-            </span>
+            {/* The deal (brand) the job is for, in the planner row's own tag:
+                its colour dot and name (PostPlannerTable's campaign tag).
+                Editor rows only; on a creator row the deal is the name. */}
+            {row.brandName ? (
+              <span
+                data-testid="job-brand"
+                className="flex min-w-0 items-center gap-1 text-caption text-themed-muted"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: row.brandColor ?? "var(--text-dim)" }}
+                />
+                <span className="truncate">{row.brandName}</span>
+              </span>
+            ) : null}
+            {/* ⛔ NO BADGE ON A NOT-SENT ROW. Owner, 2026-09-01: *"not sent
+                yet and ready to send tell the same message, not sent yet keep
+                that delete the other one"*. "READY TO SEND" here and "Not sent
+                yet" one line below were two paints of one fact; the pill in
+                the metadata line is the one that stays. */}
+            {notSent ? null : (
+              <span
+                data-testid="job-badge"
+                className={`font-mono text-[11px] uppercase tracking-wide ${badge.tone}`}
+              >
+                {/* `labelKey` is null for the creator, whose seven labels are a
+                    different table that renders only outside the provider. No
+                    `viewer` branch is needed here: the null says it. */}
+                {badge.labelKey ? t(badge.labelKey) : badge.label}
+              </span>
+            )}
             {row.paused ? (
               <span
                 data-testid="job-paused-badge"
                 className="inline-flex items-center gap-1 rounded-sm border border-themed px-1.5 py-px font-mono text-[10px] uppercase tracking-wide text-themed-muted"
               >
                 <Clock className="h-2.5 w-2.5" aria-hidden="true" />
-                {PAUSED_BADGE_LABEL}
+                {t(PAUSED_BADGE_KEY)}
               </span>
             ) : null}
           </div>
 
-          <p className="mt-0.5 truncate text-caption text-themed-muted">
-            {row.headline}
-          </p>
-
-          <div className="text-mono-data mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-themed-dim">
+          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="min-w-0 max-w-full truncate text-caption text-themed-muted">
+              {row.headline}
+            </span>
             {/* ⚠️ NOT PRINTED WHEN THERE IS NOTHING TO COUNT. These are
                 `PostEditAsset` rows, and the whole legacy hand-off (the flow
                 that wrote the finished cut straight to `videoId`, see
@@ -274,43 +378,87 @@ function JobRow({
                 was true and still told the reader only that this row predates
                 the multi-file hand-off. Silence says that better. */}
             {row.clipCount + row.refCount > 0 ? (
-              <span data-testid="job-asset-counts">
-                {row.clipCount} clip{row.clipCount === 1 ? "" : "s"} ·{" "}
-                {row.refCount} ref{row.refCount === 1 ? "" : "s"}
+              <span data-testid="job-asset-counts" className="text-mono-data text-themed-dim">
+                {/* ONE key per plural combination, not a suffixed "s": the
+                    plural of "clip" is a different word in these languages,
+                    not an English letter on the end. */}
+                {t(
+                  row.clipCount === 1
+                    ? row.refCount === 1
+                      ? "list.row.assets.oneClipOneRef"
+                      : "list.row.assets.oneClipManyRefs"
+                    : row.refCount === 1
+                      ? "list.row.assets.manyClipsOneRef"
+                      : "list.row.assets.manyClipsManyRefs",
+                  { clips: row.clipCount, refs: row.refCount },
+                )}
               </span>
             ) : null}
             {sent ? (
-              <span className="rounded-sm border border-themed px-1.5 py-px">
+              <span className="text-mono-data rounded-sm border border-themed px-1.5 py-px text-themed-dim">
                 {sent}
               </span>
             ) : null}
-          </div>
-
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            {showJobProgress(row.state) ? <JobStepper state={row.state} /> : null}
-            {live ? (
+            {/* ⚠️ THE ELAPSED LINE YIELDS TO THE COUNTDOWN. `liveStateLine`
+                says how long a job has been RUNNING ("Editing for 6h"); the
+                countdown says how long is LEFT. Printed together they cost a
+                second line on nearly every row for a fact the deadline already
+                implies, which is the density the owner asked for spent twice.
+                The countdown wins because it is the one an editor acts on —
+                and it renders past-due in words of its own, so nothing is lost
+                on the row that most needed the warning. */}
+            {live && !deadline ? (
               <span
                 data-testid="job-live-state"
                 className={[
                   "text-mono-data",
-                  live.overdue
-                    ? "text-[var(--color-danger)]"
-                    : "text-themed-muted",
+                  // Owner, 2026-09-01: *"put not sent yet in a pill or
+                  // something"*. The SAME chip the hand-off stamp beside it
+                  // uses, so the row grows no second border language — and the
+                  // two can never both render (a not-sent row has no
+                  // `editStartedAt`).
+                  notSent
+                    ? "rounded-sm border border-themed px-1.5 py-px text-themed-dim"
+                    : live.overdue
+                      ? "text-[var(--color-danger)]"
+                      : "text-themed-muted",
                 ].join(" ")}
               >
-                {live.text}
+                {live.key
+                  ? t(live.key, live.duration === null ? undefined : { duration: live.duration })
+                  : live.text}
               </span>
+            ) : null}
+            {/* THE DEADLINE, in the marketplace's own colour-coded pill. It
+                rides at the END of the wrapping metadata line rather than in a
+                fixed right-hand rail, so at 430px it drops to its own line
+                instead of squeezing the headline to nothing. */}
+            {deadline ? (
+              <Countdown
+                testId="job-countdown"
+                remainingMs={deadline.remainingMs}
+                kind={deadline.kind}
+              />
             ) : null}
           </div>
 
-          {actions ? <div className="relative z-10 mt-2">{actions}</div> : null}
+          {actions ? <div className="relative z-10 mt-1.5">{actions}</div> : null}
         </div>
+
+        {/* Steps and the open control, right-aligned and out of the text
+            column. The stepper is `sm`-and-up: at 430px the four segments cost
+            width the headline needs, and the badge already names the state. */}
+        {showJobProgress(row.state) ? (
+          <div className="hidden shrink-0 sm:block">
+            <JobStepper state={row.state} />
+          </div>
+        ) : null}
 
         <Link
           href={row.href}
           data-testid="job-open"
-          aria-label={`Open ${row.headline}`}
-          className="relative z-10 mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+          aria-label={t("list.row.open.aria", { headline: row.headline })}
+          className="relative z-10 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-themed-dim transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
         >
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </Link>
@@ -327,9 +475,11 @@ function JobRow({
           type="button"
           onClick={onOpen}
           data-testid="job-open-detail"
-          className="absolute inset-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)]"
+          className="absolute inset-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)]"
         >
-          <span className="sr-only">{`Show details for ${row.headline}`}</span>
+          <span className="sr-only">
+            {t("list.row.showDetails.aria", { headline: row.headline })}
+          </span>
         </button>
       ) : null}
     </li>
@@ -347,6 +497,7 @@ export function EditingJobsList({
   renderRowActions,
   assetsEndpoint,
 }: EditingJobsListProps) {
+  const t = useEditorT("jobs");
   const [filter, setFilter] = useState<JobFilter>("ALL");
   const [sort, setSort] = useState<JobSort>(DEFAULT_JOB_SORT);
   /**
@@ -354,7 +505,8 @@ export function EditingJobsList({
    * reload cannot leave a stale copy of the post on screen.
    */
   const [openId, setOpenId] = useState<string | null>(null);
-  const openPost = rows.find((r) => r.id === openId)?.detail ?? null;
+  const openRow = rows.find((r) => r.id === openId) ?? null;
+  const openPost = openRow?.detail ?? null;
 
   useEffect(() => {
     if (openId !== null && openPost == null) setOpenId(null);
@@ -396,7 +548,7 @@ export function EditingJobsList({
         className="rounded-xl border border-themed bg-[color-mix(in_srgb,var(--color-danger)_6%,var(--surface))] p-5 text-center"
       >
         <p className="text-body-sm font-medium text-[var(--color-danger)]">
-          We could not load your editing jobs.
+          {t("list.error.title")}
         </p>
         <p className="mt-1 text-caption text-themed-muted">{error}</p>
         {onRetry ? (
@@ -405,7 +557,7 @@ export function EditingJobsList({
             onClick={onRetry}
             className="mt-3 min-h-11 rounded-md border border-themed px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:min-h-8"
           >
-            Try again
+            {t("list.error.retry")}
           </button>
         ) : null}
       </div>
@@ -419,7 +571,7 @@ export function EditingJobsList({
         className="flex min-h-[30vh] flex-col items-center justify-center gap-3 rounded-xl border border-themed bg-[var(--surface)]"
       >
         <RippleLoader size={28} hideLabel />
-        <p className="text-caption text-themed-muted">Loading your jobs</p>
+        <p className="text-caption text-themed-muted">{t("list.loading")}</p>
       </div>
     );
   }
@@ -440,10 +592,17 @@ export function EditingJobsList({
 
   return (
     <div data-testid="editing-jobs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* ═══ STICKY, BECAUSE THE QUEUE IS LONG ════════════════════════════
+          Owner, 2026-08-27: *"im just imaginging more and more jobs it'll just
+          be a bigg que stacked on top of eachother"*. The filter chips carry
+          the only counts on the page and used to scroll away at about row 8,
+          so the moment the queue got long enough to need filtering, the filter
+          was off-screen. `z-10` clears the cards; the background is the page's
+          own so rows do not show through. */}
+      <div className="sticky top-0 z-10 -mx-1 flex flex-wrap items-center justify-between gap-2 bg-[var(--background)] px-1 py-2">
         <div
           role="tablist"
-          aria-label="Filter editing jobs"
+          aria-label={t("list.filters.aria")}
           data-testid="editing-jobs-filters"
           className="inline-flex flex-wrap rounded-md border border-themed bg-[var(--surface)] p-0.5"
         >
@@ -451,7 +610,7 @@ export function EditingJobsList({
             <Chip
               key={key}
               on={key === filter}
-              label={JOB_FILTER_LABEL[key]}
+              label={t(JOB_FILTER_KEY[key])}
               count={counts[key]}
               onClick={() => setFilter(key)}
               testId={`editing-jobs-filter-${key}`}
@@ -460,7 +619,7 @@ export function EditingJobsList({
         </div>
 
         <label className="flex items-center gap-2 text-caption text-themed-muted">
-          <span>Sort</span>
+          <span>{t("list.sort.label")}</span>
           <select
             data-testid="editing-jobs-sort"
             value={sort}
@@ -469,7 +628,7 @@ export function EditingJobsList({
           >
             {JOB_SORTS.map((key) => (
               <option key={key} value={key}>
-                {JOB_SORT_LABEL[key]}
+                {t(JOB_SORT_KEY[key])}
               </option>
             ))}
           </select>
@@ -478,11 +637,21 @@ export function EditingJobsList({
 
       <p
         data-testid="editing-jobs-summary"
-        className="mt-2 text-caption text-themed-muted"
+        className="mt-1 text-caption text-themed-muted"
       >
+        {/* The noun agrees with the total and the verb with `yours`, and
+            `yours` is never zero on this branch and never exceeds the total,
+            so three keys cover every sentence this line can produce. */}
         {yours === 0
-          ? "Nothing is waiting on you right now."
-          : `${yours} of ${rows.length} ${rows.length === 1 ? "job" : "jobs"} ${yours === 1 ? "is" : "are"} waiting on you.`}
+          ? t("list.summary.none")
+          : t(
+              rows.length === 1
+                ? "list.summary.singleJob"
+                : yours === 1
+                  ? "list.summary.oneOfMany"
+                  : "list.summary.manyOfMany",
+              { yours, total: rows.length },
+            )}
       </p>
 
       {visible.length === 0 ? (
@@ -490,10 +659,41 @@ export function EditingJobsList({
           data-testid="editing-jobs-filter-empty"
           className="mt-4 rounded-xl border border-themed bg-[var(--surface)] p-6 text-center text-caption text-themed-muted"
         >
-          Nothing under {JOB_FILTER_LABEL[filter].toLowerCase()}.
+          {/* ponytail: `toLowerCase()` on translated text, because these four
+              chips are the only mid-sentence use and the four target languages
+              either have no case at all (Hindi, Urdu) or lowercase the same way
+              English does. Give it per-locale lower forms the day a translator
+              reports a word that must keep its capital. */}
+          {t("list.filterEmpty", {
+            filter: t(JOB_FILTER_KEY[filter]).toLowerCase(),
+          })}
         </p>
       ) : (
-        <ul className="mt-3 space-y-2">
+        /* ═══ TWO COLUMNS FROM `xl` ═══════════════════════════════════════
+           The editor pages no longer cap themselves at 896px (see
+           EditorMarketplaceBoard's root), so a wide screen has the room for
+           two columns — which halves the scroll on exactly the "big queue"
+           the owner is picturing, and uses the width they said was wasted.
+           One column below `xl`, unchanged.
+
+           ⚠️ NO INDEX IN THE `key`, and the container is never remounted
+           between polls. `/editor/jobs` silently refetches every 15s; an
+           index-based key (or a conditionally-swapped container) makes every
+           tick tear down and rebuild the list, which jumps the scroll position
+           out from under whoever is reading it.
+
+           ── Deliberately NOT done here, and why ────────────────────────────
+           · URGENCY GROUP HEADERS. This list is driven by a user-controlled
+             `Sort` (NEEDS_YOU / NEWEST / OLDEST) and none of the three is a
+             deadline sort, so bands would repeat down the page under two of
+             them — a header a card can contradict is worse than no header.
+             The per-card rail below already answers "how urgent is this" at a
+             glance, which is the fact that was actually missing.
+           · CONVERGING THE RAIL ON `URGENCY_EDGE`. `JobRow`'s rail is the FORM
+             half of the STATE encoding (see the comment at its own site), not
+             a clock. Repainting it by deadline would delete the state signal
+             to add one this list already prints in words. */
+        <ul className="mt-3 grid grid-cols-1 gap-1.5 xl:grid-cols-2">
           {visible.map((row) => (
             <JobRow
               key={row.id}
@@ -518,6 +718,13 @@ export function EditingJobsList({
         open={openPost !== null}
         onClose={() => setOpenId(null)}
         assetsEndpoint={assetsEndpoint}
+        /* ⛳ THE SAME ACTIONS THE ROW SHOWS, IN THE DRAWER (owner, 2026-08-27:
+           *"also put cancel job options in slidout, editing page job slideout
+           and component"*). `renderRowActions` is already the surface's
+           statement of what a viewer may do to a job, so the drawer reuses it
+           rather than growing a parallel set that could offer a cancel the row
+           refuses, or refuse one the row offers. */
+        actions={openRow ? renderRowActions?.(openRow) : null}
       />
     </div>
   );

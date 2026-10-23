@@ -321,6 +321,9 @@ describe("member-blocks — every offered key is ACTED ON by a server filter", (
       "app/api/community/courses/lessons/[id]/finish/route.ts",
       "app/api/community/member/recorded-calls/route.ts",
       "app/api/community/member/resources/route.ts",
+      // The second Resources door. It served the same listFolderContents tree
+      // ungated until 2026-08-28; both doors must stay in this sweep.
+      "app/api/community/[communityId]/resources/route.ts",
       "app/api/community/[communityId]/members-view/route.ts",
     ]
       .map(readStripped)

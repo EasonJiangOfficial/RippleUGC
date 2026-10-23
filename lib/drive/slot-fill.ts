@@ -36,6 +36,7 @@
  */
 
 import { VIDEO_EXTENSIONS } from "./video-file";
+import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -111,7 +112,15 @@ export interface OpenSlotQueryArgs {
     readonly description: true;
     readonly hashtags: true;
     readonly scheduledAt: true;
-    readonly targets: { readonly select: { readonly id: true } };
+    /**
+     * ⛳ THE CREATOR'S OWN PRE-PUBLISH HOLD. Selected because the FILL path is
+     * the one Drive path that acts on a row a human already made: the poller's
+     * folder-level `postNeedsApproval(folder.campaign)` answer is right for a
+     * row the poller CREATES and wrong for one it FILLS. Without this column
+     * the fill cannot ask the question at all.
+     */
+    readonly creatorRequireApproval: true;
+    readonly targets: { readonly select: { readonly id: true; readonly swelloUseAccountDefaults: true; readonly igFacebookCrosspost: true; readonly tiktokSoundUrl: true } };
   };
   readonly take: number;
   readonly skip: number;
@@ -147,7 +156,8 @@ export function openSlotQueryArgs(input: OpenSlotQueryInput): OpenSlotQueryArgs 
       description: true,
       hashtags: true,
       scheduledAt: true,
-      targets: { select: { id: true } },
+      creatorRequireApproval: true,
+      targets: { select: { id: true, swelloUseAccountDefaults: true, igFacebookCrosspost: true, tiktokSoundUrl: true } },
     },
     take: input.take ?? FILL_CANDIDATE_TAKE,
     skip: input.skip ?? 0,
@@ -295,7 +305,15 @@ export interface SlotCandidate {
   readonly description: string;
   readonly hashtags: string | null;
   readonly scheduledAt: Date;
-  readonly targets: ReadonlyArray<{ readonly id: string }>;
+  /**
+   * The creator's explicit per-post hold, as persisted on the row. Nullable
+   * and with NO DB default — only a literal `true` arms the gate's creator
+   * branch (`lib/approval/gate.ts`). `POST /api/posts/draft` and
+   * `POST /api/posts/batch-plan` both write `true` on the videoless rows this
+   * matcher selects, so it is the COMMON case here, not an edge one.
+   */
+  readonly creatorRequireApproval: boolean | null;
+  readonly targets: ReadonlyArray<{ readonly id: string; readonly swelloUseAccountDefaults: boolean | null; readonly igFacebookCrosspost: boolean | null; readonly tiktokSoundUrl: string | null }>;
 }
 
 /**
@@ -546,10 +564,18 @@ export function resolveFillHashtags(
  *   - "move" — the row's time already passed (it is inside the grace window,
  *     or it would not have been a candidate); the worker moves it to the
  *     Drive scheduler's next slot time (getNextScheduleTime).
+ * A BOOSTED folder keeps a time only when it is at least the 3-hour boosted
+ * floor ahead (BOOSTED_MIN_LEAD_MS); a nearer time could never reach Swello,
+ * so it moves to the next valid slot, as the new-row import does. A HELD
+ * Boosted row needs the 4-hour held floor (HELD_BOOSTED_MIN_LEAD_MS), so its
+ * approval window is still open when it is filled.
  */
 export function resolveFillSchedule(
   rowScheduledAt: Date,
   now: Date,
+  opts: { boosted?: boolean; held?: boolean } = {},
 ): "keep" | "move" {
-  return rowScheduledAt.getTime() > now.getTime() ? "keep" : "move";
+  const lead = rowScheduledAt.getTime() - now.getTime();
+  if (lead <= 0) return "move";
+  return opts.boosted && lead < scheduleLeadTime({ boosted: true, needsApproval: opts.held }).ms ? "move" : "keep";
 }

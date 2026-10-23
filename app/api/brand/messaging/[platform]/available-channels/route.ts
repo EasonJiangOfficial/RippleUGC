@@ -18,6 +18,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken } from "@/lib/messaging/discord-bot-token";
 import * as discord from "@/lib/messaging/discord";
 import * as slack from "@/lib/messaging/slack";
 
@@ -62,10 +63,9 @@ export async function GET(
       if (!connection.botAccessToken || !connection.guildId) {
         return NextResponse.json({ connected: false, channels: [] });
       }
-      const channels = await discord.fetchChannels(
-        decrypt(connection.botAccessToken),
-        connection.guildId,
-      );
+      const token = resolveDiscordBotToken(connection.botAccessToken);
+      if (!token) throw new Error("Discord bot token unavailable");
+      const channels = await discord.fetchChannels(token, connection.guildId);
       return NextResponse.json({ connected: true, channels });
     }
 

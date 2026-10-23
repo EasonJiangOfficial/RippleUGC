@@ -20,7 +20,72 @@ import { systemAttributionKey } from "@/lib/usage/attribution";
 
 export const EMBEDDING_MODEL = "text-embedding-3-small";
 export const EMBEDDING_DIMENSIONS = 1536;
-const OPENAI_BASE = "https://api.openai.com/v1";
+const DEFAULT_OPENAI_BASE = "https://api.openai.com/v1";
+
+/**
+ * Base URL for every OpenAI-compatible call in this codebase — embeddings
+ * here, chat/completions in format-discovery.ts, /responses in the Ask worker.
+ *
+ * `OPENAI_BASE_URL` is the OpenAI SDK's own environment variable name, so a
+ * developer pointing this app at an OpenAI-compatible gateway (an AWS Bedrock
+ * Mantle proxy, say) sets the variable they already know. UNSET = real OpenAI,
+ * exactly as before — production behaviour does not move.
+ *
+ * Read per call, never captured at module load: this module is imported by
+ * both the Next server and the Railway workers, and a module-level snapshot
+ * would freeze whatever env happened to exist at import time.
+ */
+export function openAiBaseUrl(): string {
+  const raw = process.env.OPENAI_BASE_URL?.trim();
+  // A trailing slash would produce `.../v1//embeddings`; gateways 404 on it.
+  return raw ? raw.replace(/\/+$/, "") : DEFAULT_OPENAI_BASE;
+}
+
+/**
+ * Host of {@link openAiBaseUrl}, for log and error messages only — NEVER the key.
+ *
+ * A bare `OpenAI embeddings 401` reads as "the key is dead" and sends the next
+ * person hunting a credential. On a machine pointed at a gateway whose model
+ * list has no embedding model, the key is fine and the ENDPOINT is the answer
+ * — so the message says which host refused.
+ */
+export function openAiHost(): string {
+  try {
+    return new URL(openAiBaseUrl()).host;
+  } catch {
+    // A malformed base must not turn a provider error into a TypeError thrown
+    // from the error path itself.
+    return "invalid-openai-base-url";
+  }
+}
+
+/**
+ * The chat model to send. `OPENAI_CHAT_MODEL` overrides every call site at
+ * once, because a gateway names its models differently from OpenAI
+ * (`openai.gpt-oss-120b`, not `gpt-5.6-luna`) and there is no per-call-site
+ * reason for them to disagree. Unset = the default the call site already used.
+ */
+export function openAiChatModel(defaultModel: string): string {
+  return process.env.OPENAI_CHAT_MODEL?.trim() || defaultModel;
+}
+
+/**
+ * True only when requests go to REAL OpenAI.
+ *
+ * OpenAI's HOSTED tools (`{ type: "web_search" }`) are a first-party feature,
+ * not part of the OpenAI-compatible wire format. The Bedrock Mantle gateway
+ * answers a `web_search` grant with
+ * `unknown variant 'web_search', expected 'function' or 'mcp'` — HTTP 400,
+ * measured 2026-09-04 — so granting it there fails the whole ask rather than
+ * degrading it.
+ *
+ * Call sites use this to withhold hosted-only request features when, and only
+ * when, a gateway is configured. With `OPENAI_BASE_URL` unset this returns
+ * true and nothing about the real path changes.
+ */
+export function isDefaultOpenAiBase(): boolean {
+  return openAiBaseUrl() === DEFAULT_OPENAI_BASE;
+}
 
 /** True when an OpenAI key is configured. */
 export function hasOpenAIKey(): boolean {
@@ -52,7 +117,7 @@ export async function embedText(text: string): Promise<number[] | null> {
   // request straddling a month boundary books to the month the work started.
   const occurredAt = new Date();
 
-  const res = await fetch(`${OPENAI_BASE}/embeddings`, {
+  const res = await fetch(`${openAiBaseUrl()}/embeddings`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -69,7 +134,9 @@ export async function embedText(text: string): Promise<number[] | null> {
     // guard can classify transient-vs-terminal from the object shape instead
     // of message-text pattern matching (#66 anti-strand hardening).
     throw Object.assign(
-      new Error(`OpenAI embeddings ${res.status}: ${detail.slice(0, 300)}`),
+      new Error(
+        `OpenAI embeddings ${res.status} at ${openAiHost()}: ${detail.slice(0, 300)}`,
+      ),
       { status: res.status },
     );
   }

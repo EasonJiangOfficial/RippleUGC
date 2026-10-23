@@ -29,6 +29,8 @@
  * permalinks and the pks are their BigInt decodings, cross-checked against
  * duplicate rows found in the production table.
  */
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   quotePrecisionLosingIntegers,
@@ -410,5 +412,71 @@ describe("igMediaIdOf", () => {
     expect(igMediaIdOf({ pk: "" })).toBeNull();
     expect(igMediaIdOf({ pk: {} })).toBeNull();
     expect(igMediaIdOf({ pk: "_787132" })).toBeNull();
+  });
+});
+
+/**
+ * COVERAGE, as distinct from behaviour.
+ *
+ * Everything above proves the transform WORKS and that one end-to-end path
+ * uses it. None of it stops a NEW module from fetching Looter2 with a plain
+ * axios/fetch and silently reintroducing the 8,260-row corruption — which is
+ * how the bug happened the first time.
+ *
+ * Swept 2026-08-05 and clean: exactly TWO modules issue Looter2 requests, and
+ * both apply the transform. A raw grep suggested a third —
+ * lib/scrape/instagram-inspiration.ts — but it only NAMES the host and the
+ * transform in prose; with comments stripped it is neither a caller nor a
+ * user. Deriving beats listing, which is the whole point of this block. lib/scrape/hashtag-discovery.ts mentions the host but is
+ * TikTok-only in code (its IG references are comments about a retired
+ * approach) — which is why comments are stripped before matching here, and
+ * why TikTok is out of scope at all: its provider QUOTES its ids, and it
+ * measured 0.04% float64-representable against Instagram's 57.3%.
+ */
+describe("every Looter2 caller uses the lossless transform", () => {
+  const ROOT = process.cwd();
+
+  const sources = (): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(join(ROOT, dir))) {
+        const rel = `${dir}/${name}`;
+        if (statSync(join(ROOT, rel)).isDirectory()) {
+          if (name === "__tests__" || name === "node_modules" || name === ".next") continue;
+          walk(rel);
+        } else if (/\.tsx?$/.test(name) && !name.includes(".test.")) {
+          out.push(rel);
+        }
+      }
+    };
+    for (const top of ["lib", "app", "worker"]) walk(top);
+    return out;
+  };
+
+  const codeOf = (f: string) =>
+    readFileSync(join(ROOT, f), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+
+  it("only the known modules issue Looter2 requests", () => {
+    const callers = sources().filter((f) => {
+      const code = codeOf(f);
+      const hitsLooter = /LOOTER2_HOST|instagram-looter2/.test(code);
+      const doesHttp = /\baxios\b|\bfetch\(/.test(code);
+      return hitsLooter && doesHttp;
+    });
+    expect(callers.sort()).toEqual([
+      "lib/scrape/looter2-discovery.ts",
+      "lib/scrape/looter2.ts",
+    ]);
+  });
+
+  it("and every one of them applies the transform", () => {
+    for (const f of [
+      "lib/scrape/looter2-discovery.ts",
+      "lib/scrape/looter2.ts",
+    ]) {
+      expect(codeOf(f)).toContain("LOSSLESS_JSON_TRANSFORM");
+    }
   });
 });

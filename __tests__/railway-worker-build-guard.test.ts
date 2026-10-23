@@ -28,7 +28,7 @@
  * exactly this command". Adding a step is fine; adding `next build` is not.
  */
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 const toml = readFileSync(join(process.cwd(), "railway.toml"), "utf8");
@@ -98,5 +98,102 @@ describe("railway.toml keeps the workers off the Next build", () => {
     expect(valueIn("deploy", "releaseCommand") ?? "").toMatch(
       /prisma\s+migrate\s+deploy/,
     );
+  });
+});
+
+/**
+ * ═══ AND NO SECOND ENTRYPOINT AROUND THE ROLE DISPATCHER ═══════════════════
+ *
+ * `railway.toml`'s `startCommand` is the worker dispatcher, and that dispatcher
+ * is the ONLY thing that reads `WORKER_ROLE` / `WORKER_ROLES`.
+ * `Dockerfile.worker` ended with a CMD naming `worker/index.ts` directly —
+ * straight past the dispatch — so an image built from it booted the FULL worker
+ * (every Worker, every cron) no matter what the role env said. That is exactly
+ * the regression the dispatcher was written to prevent: Portfolio-builder
+ * draining the shared publish / cron / email queues, which is how post-success
+ * emails were lost.
+ *
+ * Nothing built the file — no builder or dockerfilePath in railway.toml, no
+ * workflow under .github/, no compose file, and its apt layer was already
+ * duplicated by nixpacks.toml's `aptPkgs` — so it was deleted (2026-09-06)
+ * rather than repaired. This asserts the general rule rather than one filename,
+ * because the risk is any Dockerfile that bypasses the dispatcher.
+ *
+ * The QA-suite record of the finding lives in
+ * __tests__/qa/workers-crons/a6-g1-deploy-shape-and-clock.test.ts — which the
+ * DEFAULT vitest config excludes (`__tests__/qa/**`), so it cannot be the gate.
+ * This is.
+ */
+/**
+ * ═══ AND THE WORKERS' NODE VERSION LIVES IN THE REPO ═══════════════════════
+ *
+ * Railpack (the builder on every worker service) picks Node from, in order:
+ * the RAILPACK_NODE_VERSION service variable, package.json devEngines.runtime,
+ * package.json engines.node, .nvmrc, .node-version. Until 2026-10-16 that
+ * variable held both workers on Node 20 — set in the dashboard, recorded
+ * nowhere in git — while @supabase/* already required Node >= 22 and the AWS
+ * SDK warned on every boot that its 2027 releases will too. The variable was
+ * deleted; `.node-version` is the pin now.
+ *
+ * `.node-version`, not engines.node, on purpose: Vercel reads engines.node and
+ * would move the Next app's runtime with it. It ignores `.node-version`.
+ *
+ * This test cannot see Railway variables. Re-adding RAILPACK_NODE_VERSION on a
+ * service silently outranks this file again — check the build plan's
+ * `node │ <version> │ <source>` line after any such change.
+ */
+describe("the workers run Node 22 or newer", () => {
+  // AWS SDK v3 releases after the first week of January 2027 require >= 22.
+  const MIN_NODE_MAJOR = 22;
+  const firstMajor = (range: unknown) =>
+    Number(/(\d+)/.exec(String(range ?? ""))?.[1] ?? NaN);
+
+  it(".node-version pins a supported major", () => {
+    const pin = readFileSync(join(process.cwd(), ".node-version"), "utf8");
+    expect(firstMajor(pin)).toBeGreaterThanOrEqual(MIN_NODE_MAJOR);
+  });
+
+  it("package.json does not outrank it with an older pin", () => {
+    const pkg = JSON.parse(
+      readFileSync(join(process.cwd(), "package.json"), "utf8"),
+    ) as {
+      engines?: { node?: string };
+      devEngines?: { runtime?: { version?: string } };
+    };
+    // Both outrank .node-version for Railpack (and engines.node moves Vercel).
+    for (const range of [pkg.engines?.node, pkg.devEngines?.runtime?.version]) {
+      if (range === undefined) continue;
+      expect(firstMajor(range), `package.json pins node ${range}`).toBeGreaterThanOrEqual(
+        MIN_NODE_MAJOR,
+      );
+    }
+  });
+});
+
+describe("no container entrypoint boots the worker around the dispatcher", () => {
+  const repoRoot = process.cwd();
+  const dockerfiles = readdirSync(repoRoot).filter((f) =>
+    /^Dockerfile(\..+)?$/.test(f),
+  );
+
+  it("Dockerfile.worker is gone, and railway.toml does not ask for it back", () => {
+    expect(existsSync(join(repoRoot, "Dockerfile.worker"))).toBe(false);
+    expect(
+      toml,
+      "a Dockerfile-built worker service must bring its own entrypoint review",
+    ).not.toMatch(/dockerfilePath/);
+  });
+
+  it("any Dockerfile that starts the worker goes through the dispatcher", () => {
+    for (const f of dockerfiles) {
+      const src = readFileSync(join(repoRoot, f), "utf8");
+      const cmd = /CMD\s*\[([^\]]*)\]/.exec(src)?.[1] ?? "";
+      if (!cmd.includes("worker/")) continue;
+      expect(
+        cmd,
+        `${f}: boot the worker through the dispatcher — the index entrypoint ` +
+          `ignores WORKER_ROLE and starts the whole fleet`,
+      ).toMatch(/start\.ts/);
+    }
   });
 });

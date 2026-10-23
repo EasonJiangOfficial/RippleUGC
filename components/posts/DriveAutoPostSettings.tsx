@@ -41,6 +41,7 @@ import {
   Facebook,
   ChevronDown,
   FolderOpen,
+  Hash,
   Info,
   HardDrive,
   Pause,
@@ -49,7 +50,28 @@ import {
   Type,
   Unlink,
 } from "lucide-react";
+
+/** 0-23, for the daily posting-window pickers. Built once, not per render. */
+const HOUR_OPTIONS: readonly number[] = Array.from({ length: 24 }, (_, h) => h);
+
+/** 24-hour, matching every other time control in this panel. */
+function formatHourOption(hour: number): string {
+  return `${String(hour).padStart(2, "0")}:00`;
+}
 import { DriveUploaderInstructions } from "@/components/posts/DriveUploaderInstructions";
+import { SetDefaultHashtagsPrompt } from "@/components/posts/SetDefaultHashtagsPrompt";
+import {
+  DealEdge,
+  DealOptionRow,
+  dealEdgeStyle,
+} from "@/components/posts/composer/DealOptionRow";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import {
   DRIVE_CAPTION_CUSTOM_HELP,
   DRIVE_CAPTION_CUSTOM_LABEL,
@@ -64,6 +86,18 @@ import {
   type DriveCaptionMode,
 } from "@/lib/drive/auto-caption";
 import { DriveReadyFolderField } from "@/components/posts/DriveReadyFolderField";
+import { railSwitchNotice } from "@/components/posts/PostRailChoice";
+import { accountMatchesRail } from "@/lib/connected-account/rails";
+import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
+import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
+import { postNeedsApproval } from "@/lib/approval/gate";
+import type { PostRail } from "@/lib/credits/premium-post-cost";
+import {
+  DRIVE_WINDOW_DEFAULT_END_HOUR,
+  DRIVE_WINDOW_DEFAULT_START_HOUR,
+  buildEvenSpreadCustomTimes,
+  driveWindowError,
+} from "@/lib/drive/post-window";
 import {
   TikTokPostSettings,
   DEFAULT_TIKTOK_SETTINGS,
@@ -85,7 +119,7 @@ import {
 } from "@/components/posts/InstagramPostSettings";
 import { launchOAuthWithPopupFallback } from "@/lib/oauth-popup";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { SnapchatIcon, TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   readApiFailure,
   networkApiFailure,
@@ -95,6 +129,7 @@ import {
 } from "@/lib/api/failure-reason";
 import { formatHandle } from "@/lib/platform-display";
 import { TimeField } from "@/components/ui/TimeField";
+import { tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -106,16 +141,33 @@ interface CampaignAccount {
   /** Posting provider for this account. "YOUTUBE_DIRECT" is the only one
    *  that honors the YouTube category field; PFM accounts ignore it. */
   provider?: string | null;
+  swelloTikTokDefaultsAvailable?: boolean;
+  swelloInstagramAvailable?: boolean;
+  swelloFacebookCrosspostAvailable?: boolean;
+  swelloTrialReelAvailable?: boolean;
+  /** The deal's Facebook cross-post setting, filled on partner Instagram rows by GET /api/campaigns. */
+  boostedFacebookCrosspost?: boolean | null;
 }
 
 interface Campaign {
   id: string;
   name: string;
   color: string | null;
+  /** ⛳ Boosted-vs-normal fulfilment. `/api/campaigns` already returns it (the
+   *  route uses `include:`, which selects every campaign scalar); this type
+   *  simply never declared it. Same shape as PlannerSlideout's copy. */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /** Signed display URL for the deal's own logo, from `/api/campaigns`
+   *  (`resolveDisplayImage(c.logo)`). Drawn by `DealOptionRow`; absent is a
+   *  real state there (coloured initial tile), never a broken image. */
+  logoUrl?: string | null;
   dailyVideos?: number;
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
   brandId?: string | null;
+  /** The brand's approval gate (campaign scalars from `/api/campaigns`). */
+  requireApproval?: boolean | null;
+  approvalMode?: string | null;
   brand?: {
     id: string;
     brandName: string | null;
@@ -126,6 +178,10 @@ interface Campaign {
 
 
 interface DriveWatchConfig {
+  swelloUseAccountDefaults?: boolean | null;
+  tiktokSoundUrl?: string | null;
+  igFacebookCrosspost?: boolean | null;
+  swelloTrialReel?: boolean | null;
   id: string;
   campaignId: string;
   folderId: string;
@@ -143,6 +199,18 @@ interface DriveWatchConfig {
   customTimes: string | null;
   timezone: string | null;
   autoApprove: boolean;
+  /**
+   * ⛳ THE FOLDER'S RAIL. Three states, and the third is the point:
+   * null = never chose (follow the campaign), false = normal, true = boosted.
+   * Live again since 2026-08-31 — the column and the worker's
+   * `stampPremiumRail(campaignBoosted, folder.premiumRail)` had existed since
+   * 2026-08-18, but the route's zod schemas dropped the field on every save,
+   * so it could never be anything but null.
+   */
+  premiumRail: boolean | null;
+  /** Daily posting window, wall clock in `timezone`. Null = 09:00-21:00. */
+  postWindowStartHour: number | null;
+  postWindowEndHour: number | null;
   postToAccountIds: string[];
   driveConnected: boolean;
   // Folder-level TikTok defaults — applied to every TikTok post this folder
@@ -381,6 +449,64 @@ export interface DriveAutoPostSettingsProps {
   readonly onAccountsChanged?: () => void;
 }
 
+/**
+ * ⛳ CHOICES MADE BEFORE THE GOOGLE CONSENT MUST SURVIVE IT — owner,
+ * 2026-09-02: *"Also I'm not able to switch options for some reason"*, about
+ * the caption radios, which were rendered `disabled` until a watch row existed.
+ *
+ * The original reason for disabling them was real: `captionMode` /
+ * `customCaption` / `premiumRail` ride the drive-watch PATCH, and
+ * `launchOAuthWithPopupFallback` falls back to a SAME-TAB redirect when the
+ * popup is blocked (and always on mobile), which unmounts this component and
+ * throws component state away. But a first-in-the-section control that cannot
+ * be clicked reads as broken, which is worse than the thing it prevented.
+ *
+ * So the controls are live and the choice is parked in `sessionStorage` —
+ * per-tab, per-campaign, cleared on the first successful save. On the way back
+ * from Google the fetch below re-applies it, but ONLY over a field the server
+ * has never stored (`null`), so a parked value can never overwrite a real saved
+ * one. sessionStorage rather than the OAuth `state` parameter because the
+ * callback route round-trips `state` for transport + CSRF and does not carry
+ * arbitrary settings; this needs no server change at all.
+ */
+interface DrivePendingChoice {
+  captionMode?: string;
+  customCaption?: string;
+  premiumRail?: boolean | null;
+}
+
+const drivePendingKey = (campaignId: string) => `ripple:drive-pending:${campaignId}`;
+
+function readDrivePendingChoice(campaignId: string): DrivePendingChoice | null {
+  try {
+    const raw = sessionStorage.getItem(drivePendingKey(campaignId));
+    return raw ? (JSON.parse(raw) as DrivePendingChoice) : null;
+  } catch {
+    // Private mode / storage disabled: the control still works in-tab, the
+    // choice just does not survive a same-tab redirect. Never throw over it.
+    return null;
+  }
+}
+
+function writeDrivePendingChoice(campaignId: string, patch: DrivePendingChoice) {
+  try {
+    sessionStorage.setItem(
+      drivePendingKey(campaignId),
+      JSON.stringify({ ...(readDrivePendingChoice(campaignId) ?? {}), ...patch }),
+    );
+  } catch {
+    /* see readDrivePendingChoice */
+  }
+}
+
+function clearDrivePendingChoice(campaignId: string) {
+  try {
+    sessionStorage.removeItem(drivePendingKey(campaignId));
+  } catch {
+    /* see readDrivePendingChoice */
+  }
+}
+
 export function DriveAutoPostSettings({
   onAccountsChanged,
 }: DriveAutoPostSettingsProps = {}) {
@@ -393,7 +519,17 @@ export function DriveAutoPostSettings({
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        setIsPro(data?.isPro || data?.trial?.isTrialing || false);
+        // ⚠️ A SERVER-COMPUTED field, never `isPro || trial.isTrialing`. That
+        // OR treated any active trial as Pro and left this whole panel active
+        // for a feature the server would then 403.
+        //
+        // ⚠️ 2026-08-15 — `softwareFeaturesAvailable`, NOT
+        // `proFeaturesAvailable`. Drive batch import became a feature of every
+        // SOLD tier including LITE; the routes AND the worker's per-tick owner
+        // re-check (lib/drive/plan-gate.ts) moved in the same commit. The
+        // trial-funded exclusion is unchanged — it is not one of the trial's
+        // three capabilities, and `isSoftwareFeatureEligible` still refuses it.
+        setIsPro(Boolean(data?.softwareFeaturesAvailable));
       })
       .catch(() => {});
   }, []);
@@ -439,12 +575,29 @@ export function DriveAutoPostSettings({
   const [scheduleInterval, setScheduleInterval] = useState(3);
   const [scheduleStartTime, setScheduleStartTime] = useState("09:00");
   const [customTimes, setCustomTimes] = useState<string[]>(["09:00", "12:00", "18:00"]);
+  /** null = never chose (follow the campaign). See DriveWatchConfig.premiumRail. */
+  const [drivePremiumRail, setDrivePremiumRail] = useState<boolean | null>(null);
+  const [windowStartHour, setWindowStartHour] = useState<number>(
+    DRIVE_WINDOW_DEFAULT_START_HOUR,
+  );
+  const [windowEndHour, setWindowEndHour] = useState<number>(
+    DRIVE_WINDOW_DEFAULT_END_HOUR,
+  );
   const [driveSelectedAccounts, setDriveSelectedAccounts] = useState<Set<string>>(new Set());
   const [autoApprove, setAutoApprove] = useState(true);
   // Folder-level TikTok defaults — one config applied to every auto-scheduled
   // TikTok post from this folder. `disclosureEnabled` is a UI-only mirror of
   // "is either brand flag set" (the DB stores only the two brand booleans).
   const [driveTiktok, setDriveTiktok] = useState<TikTokSettings>(DEFAULT_TIKTOK_SETTINGS);
+  const [driveSwelloConsent, setDriveSwelloConsent] = useState(false);
+  const [driveTikTokSound, setDriveTikTokSound] = useState("");
+  const [driveSwelloReconfirmationRequired, setDriveSwelloReconfirmationRequired] = useState(false);
+  const [driveSwelloInstagram, setDriveSwelloInstagramChoice] = useState<boolean | null>(null);
+  // Folder-wide Boosted trial reel. Cleared with the Instagram choice (every
+  // reset of it passes null), and set from the saved folder separately.
+  const [driveSwelloTrialReel, setDriveSwelloTrialReel] = useState(false);
+  const setDriveSwelloInstagram = (value: boolean | null) => { setDriveSwelloInstagramChoice(value); if (value === null) setDriveSwelloTrialReel(false); };
+  const [driveInstagramReconfirmationRequired, setDriveInstagramReconfirmationRequired] = useState(false);
   // Folder-level YouTube defaults — one config applied to every auto-scheduled
   // YouTube post from this folder (title is per-video, derived from filename).
   const [driveYoutube, setDriveYoutube] = useState<YouTubeSettings>(DEFAULT_YOUTUBE_SETTINGS);
@@ -477,14 +630,79 @@ export function DriveAutoPostSettings({
 
   // ─── Drive campaign derived data ──────────────────────────────────────────
   const driveCampaign = campaigns.find((c) => c.id === driveCampaignId);
+  /** A brand gate holds every import for approval (lib/approval/gate.ts, the
+   *  same predicate the worker uses), so a Boosted import needs the held floor. */
+  const driveImportsHeld = postNeedsApproval(driveCampaign);
+  /**
+   * Does the BRAND own this campaign's defaultHashtags? Mirrors the server's
+   * `isBrandSponsoredReplica` gate (app/api/campaigns/[id]/route.ts), which
+   * deletes `defaultHashtags` from the PATCH for exactly these rows — so an
+   * editor rendered here would report success and change nothing.
+   *
+   * FAIL CLOSED, same as the server: brand-linked with an orgType we could not
+   * read is treated as brand-owned (read-only) rather than editable. A
+   * COMMUNITY-org replica is creator-owned and stays editable.
+   */
+  const driveCampaignHashtagsAreBrandOwned = Boolean(
+    driveCampaign?.brandId && driveCampaign?.brand?.orgType !== "COMMUNITY",
+  );
+  /**
+   * ⛳ HASHTAGS ARE OPTIONAL FOR THE DRIVE POSTER — owner, 2026-09-02: *"Also
+   * for the Google Drive poster the hashtags are optional not required"*. This
+   * reverses the gate added the same day in 07d51c5f8, which refused to CONNECT
+   * or RE-SAVE a folder whose deal had no `defaultHashtags`. A folder whose deal
+   * has none connects, saves, and posts normally; those posts simply carry no
+   * hashtags (`resolveFillHashtags` and `resolvePublishHashtags` both return
+   * null, `buildFinalCaption` then emits the description alone, and the sheet
+   * handoff writes an empty cell). Nothing downstream requires a value.
+   *
+   * The editor above (`SetDefaultHashtagsPrompt`) stays — the owner still wants
+   * to be able to SET the campaign default from this panel. Only the compulsion
+   * is gone, so this flag now drives one neutral line of copy and nothing else.
+   */
+  const driveCampaignHasNoHashtags = Boolean(
+    driveCampaign &&
+      !driveCampaignHashtagsAreBrandOwned &&
+      !(driveCampaign.defaultHashtags ?? "").trim(),
+  );
   // YouTube is excluded from Drive Watch: every YouTube upload requires
   // YouTube needs per-post settings (privacy + an explicit COPPA
   // made-for-kids choice; category for direct accounts). These are now
   // collected as folder-level defaults below (the "YouTube settings" section),
   // so YouTube accounts ARE selectable — the worker applies the folder
   // defaults to each auto-imported video (title derived from the filename).
-  const driveCampaignAccounts = (driveCampaign?.connectedAccounts ?? []).filter(
-    (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()
+  /**
+   * ⛳ WHICH RAIL THIS FOLDER POSTS ON — the same derivation the server stamps
+   * with (`stampPremiumRail`): the campaign GATES, the folder CHOOSES, and null
+   * follows the campaign. A NORMAL deal is never boosted whatever is stored.
+   */
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). Every folder is on the
+  // normal rail, whatever its deal or its saved `premiumRail` says, the same
+  // as the worker's `driveFolderRail`. So no Boosted setting below can render.
+  const driveCampaignBoosted = false as boolean;
+  const driveRail: PostRail =
+    driveCampaignBoosted && (drivePremiumRail ?? true) ? "BOOSTED" : "NORMAL";
+  const driveAccountsOnCampaign = (
+    driveCampaign?.connectedAccounts ?? []
+  ).filter((a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date());
+  /**
+   * ⛳ THE ACCOUNT LIST FOLLOWS THE TOGGLE (owner, 2026-08-31, verbatim: *"make
+   * sure that the count selection for Boosted versus normal is correct on there
+   * too"*).
+   *
+   * `/api/campaigns` returns the partner's boosted handles and the creator's own
+   * API accounts in ONE undifferentiated list, and this panel used to select all
+   * of them. On a boosted folder that meant the creator's own accounts were
+   * carried as boosted targets — billed at `PREMIUM_POST_CREDITS` per platform
+   * for destinations the partner cannot post to. The server refuses that now
+   * (`resolveRailCheckedAccountIds`); this filter is the convenience half, so
+   * the creator never picks something the save is going to reject.
+   *
+   * ⛔ `accountMatchesRail` is the DISPLAY predicate and this is a DISPLAY use.
+   * The safety answer is the token, asked in SQL, on the server.
+   */
+  const driveCampaignAccounts = driveAccountsOnCampaign.filter((a) =>
+    selectablePlatform(a.platform, driveRail) && accountMatchesRail(a, driveRail),
   );
   // ── WYSIWYG posting targets (production bug, owner report 2026-07-29) ──────
   // The saved postToAccountIds array is loaded VERBATIM into
@@ -500,12 +718,56 @@ export function DriveAutoPostSettings({
   // account list so an in-flight /api/campaigns fetch can't momentarily blank
   // an otherwise valid selection.
   const selectableDriveAccountIds = new Set(driveCampaignAccounts.map((a) => a.id));
+  const legacyFacebookSelections = driveAccountsOnCampaign.filter(account =>
+    !selectablePlatform(account.platform, driveRail) && driveSelectedAccounts.has(account.id));
   const driveAccountIdsToSave =
     selectableDriveAccountIds.size > 0
       ? Array.from(driveSelectedAccounts).filter((id) =>
           selectableDriveAccountIds.has(id),
         )
       : Array.from(driveSelectedAccounts);
+
+  const selectedTikTokAccounts = driveAccountsOnCampaign.filter(account => account.platform === "TIKTOK" && driveSelectedAccounts.has(account.id));
+  // Boosted posting (Swello) ended 2026-10-21: a folder never takes the
+  // account-defaults TikTok mode again, whatever an account or an old folder
+  // row still says. Stale folder intent is cleared by the retirement migration.
+  const driveSwelloIntent = false;
+  // Boosted posting sends TikTok only with the account's own posting settings,
+  // so on the Boosted rail that choice is the ONLY TikTok choice: native
+  // settings saved there import posts that can never be sent (the route refuses
+  // them too). Not an intent: switching to normal posting drops it. Counts only
+  // the TikTok accounts this rail saves (`hasTikTok` in the save, below).
+  const driveBoostedTikTokRequired = driveRail === "BOOSTED" && driveCampaignAccounts.some(account => account.platform === "TIKTOK" && driveSelectedAccounts.has(account.id));
+  const driveSwelloMode = driveSwelloIntent || driveBoostedTikTokRequired;
+  const driveSwelloAvailable = driveRail === "BOOSTED" && selectedTikTokAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => driveAccountsOnCampaign.some(account => account.id === id)) && selectedTikTokAccounts.every(account => account.swelloTikTokDefaultsAvailable === true && selectableDriveAccountIds.has(account.id));
+  const driveSwelloUnavailableCopy = "Boosted posting has ended, so these TikTok folder settings can't be used. Turn them off to save.";
+  // The save refuses these two states, so the button shows it before the click
+  // (it used to look enabled and only refuse on press). One guard, two readers:
+  // handleSaveDriveSettings toasts `toast`, the Save button shows `reason`.
+  const driveSwelloSaveBlock = !driveSwelloMode ? null
+    : !driveSwelloAvailable ? { toast: driveSwelloUnavailableCopy, reason: "Boosted posting has ended." }
+    : !driveSwelloConsent ? { toast: "Confirm the TikTok accounts’ posting defaults before saving.", reason: "Turn on “Use this account’s posting defaults” to save." }
+    : null;
+  const resetTikTokConsent = () => {
+    setDriveTikTokSound("");
+    if (driveSwelloIntent) {
+      setDriveSwelloConsent(false);
+      setDriveSwelloReconfirmationRequired(true);
+    }
+  };
+  const selectedInstagramAccounts = driveAccountsOnCampaign.filter(account => account.platform === "INSTAGRAM" && driveSelectedAccounts.has(account.id));
+  const driveInstagramIntent = driveSwelloInstagram !== null || driveSwelloTrialReel || driveInstagramReconfirmationRequired;
+  const driveInstagramAvailable = driveRail === "BOOSTED" && selectedInstagramAccounts.length > 0 && Array.from(driveSelectedAccounts).every(id => selectableDriveAccountIds.has(id)) && selectedInstagramAccounts.every(account => account.provider === "PARTNER" && account.swelloInstagramAvailable === true);
+  const driveFacebookAvailable = driveInstagramAvailable && selectedInstagramAccounts.every(account => account.swelloFacebookCrosspostAvailable === true);
+  // Swello refuses a trial reel for the whole request unless every Instagram
+  // account in it is eligible, so the folder offers it only then.
+  const driveTrialReelAvailable = driveInstagramAvailable && selectedInstagramAccounts.every(account => account.swelloTrialReelAvailable === true);
+  const driveDefaultFacebook = selectedInstagramAccounts.length > 0 && selectedInstagramAccounts.every(a => a.boostedFacebookCrosspost === true);
+  const resetInstagramConsent = () => {
+    // null now means "follow the deal", so a reset has nothing to reconfirm.
+    if (driveInstagramIntent) setDriveSwelloInstagram(null);
+  };
+
   // Fallback mirrors the Campaign.dailyVideos column default (1), so an
   // unloaded/absent campaign displays the real default rather than a stale 3.
   const dailyTarget = driveCampaign?.dailyVideos ?? 1;
@@ -526,6 +788,10 @@ export function DriveAutoPostSettings({
 
   // ─── Fetch drive watch config when campaign changes ────────────────────────
   useEffect(() => {
+    let cancelled = false;
+    setDriveTikTokSound("");
+    setDriveSwelloInstagram(null);
+    setDriveInstagramReconfirmationRequired(false);
     if (!driveCampaignId) {
       setDriveWatch(null);
       setCaptionMode(DRIVE_CAPTION_MODE_FILENAME);
@@ -536,6 +802,7 @@ export function DriveAutoPostSettings({
     fetch(`/api/campaigns/${driveCampaignId}/drive-watch`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data: DriveWatchConfig | null) => {
+        if (cancelled) return;
         setDriveWatch(data);
         if (data) {
           setSelectedFolderId(data.folderId);
@@ -544,9 +811,22 @@ export function DriveAutoPostSettings({
           setShowFolderPicker(!data.folderId);
           setAutoApprove(data.autoApprove);
           setDriveSelectedAccounts(new Set(data.postToAccountIds));
+          setDrivePremiumRail(data.premiumRail);
+          setWindowStartHour(
+            data.postWindowStartHour ?? DRIVE_WINDOW_DEFAULT_START_HOUR,
+          );
+          setWindowEndHour(
+            data.postWindowEndHour ?? DRIVE_WINDOW_DEFAULT_END_HOUR,
+          );
           setDriveTiktok(tiktokSettingsFromWatch(data));
+          setDriveSwelloConsent(data.swelloUseAccountDefaults === true);
+          setDriveTikTokSound(data.swelloUseAccountDefaults === true ? data.tiktokSoundUrl ?? "" : "");
+          setDriveSwelloReconfirmationRequired(false);
           setDriveYoutube(youtubeSettingsFromWatch(data));
           setDriveInstagram(instagramSettingsFromWatch(data));
+          setDriveSwelloInstagram(data.igFacebookCrosspost ?? null);
+                setDriveSwelloTrialReel(data.swelloTrialReel === true);
+          setDriveInstagramReconfirmationRequired(false);
           setCaptionMode(normalizeDriveCaptionMode(data.captionMode));
           setCustomCaption(data.customCaption ?? "");
           if (data.customTimes) {
@@ -590,17 +870,39 @@ export function DriveAutoPostSettings({
           setSelectedFolderName("");
           setReadyFolderInput("");
           setAutoApprove(true);
+          // A fresh folder has never chosen a rail — null, not a fabricated
+          // false, so a boosted deal still defaults to the rail it is paid for.
+          setDrivePremiumRail(null);
+          setWindowStartHour(DRIVE_WINDOW_DEFAULT_START_HOUR);
+          setWindowEndHour(DRIVE_WINDOW_DEFAULT_END_HOUR);
           setScheduleMode("interval");
           setScheduleInterval(3);
           setDriveTiktok(DEFAULT_TIKTOK_SETTINGS);
+          setDriveSwelloConsent(false);
+          setDriveSwelloReconfirmationRequired(false);
           setDriveYoutube(DEFAULT_YOUTUBE_SETTINGS);
           setDriveInstagram(DEFAULT_INSTAGRAM_SETTINGS);
-          const validIds = driveCampaignAccounts.map((a) => a.id);
+          // Snapchat is offered but never preselected (not reliable yet).
+      const validIds = driveCampaignAccounts.filter((a) => a.platform !== "SNAPCHAT").map((a) => a.id);
           setDriveSelectedAccounts(new Set(validIds));
         }
+        // ⛳ Re-apply anything chosen before the Google consent redirect — see
+        // `readDrivePendingChoice`. ONLY over a field the server has never
+        // stored (`null`), so a parked choice can never beat a saved one.
+        const pending = readDrivePendingChoice(driveCampaignId);
+        if (pending) {
+          if (data?.captionMode == null && pending.captionMode) {
+            setCaptionMode(normalizeDriveCaptionMode(pending.captionMode));
+            setCustomCaption(pending.customCaption ?? "");
+          }
+          if (data?.premiumRail == null && pending.premiumRail != null) {
+            setDrivePremiumRail(pending.premiumRail);
+          }
+        }
       })
-      .catch(() => setDriveWatch(null))
-      .finally(() => setDriveWatchLoading(false));
+      .catch(() => { if (!cancelled) setDriveWatch(null); })
+      .finally(() => { if (!cancelled) setDriveWatchLoading(false); });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driveCampaignId]);
 
@@ -618,22 +920,23 @@ export function DriveAutoPostSettings({
     if (dailyTarget <= 0) return;
     setCustomTimes((prev) => {
       if (prev.length === dailyTarget) return prev; // count matches — keep times
-      const startHour = 9;
-      const endHour = 21;
-      const step = Math.max(1, Math.floor((endHour - startHour) / dailyTarget));
-      const times: string[] = [];
-      for (let i = 0; i < dailyTarget; i++) {
-        const hour = Math.min(endHour, startHour + i * step);
-        times.push(`${String(hour).padStart(2, "0")}:00`);
-      }
-      return times;
+      // ⛳ ONE SPREAD, SHARED WITH THE WORKER. This was a third copy of the
+      // 9-to-21 literals (the other two were in lib/drive/custom-times.ts).
+      // They are the posting WINDOW's defaults now, so the seed lands inside
+      // the hours the allocator will actually honour.
+      return buildEvenSpreadCustomTimes(
+        dailyTarget,
+        windowStartHour,
+        windowEndHour,
+      );
     });
-  }, [dailyTarget, driveWatch]);
+  }, [dailyTarget, driveWatch, windowStartHour, windowEndHour]);
 
   // ─── Auto-select all accounts when campaign changes (no existing config) ───
   useEffect(() => {
     if (driveCampaignId && !driveWatch) {
-      const validIds = driveCampaignAccounts.map((a) => a.id);
+      // Snapchat is offered but never preselected (not reliable yet).
+      const validIds = driveCampaignAccounts.filter((a) => a.platform !== "SNAPCHAT").map((a) => a.id);
       setDriveSelectedAccounts(new Set(validIds));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -642,6 +945,7 @@ export function DriveAutoPostSettings({
 
   // ─── Listen for OAuth postMessage ──────────────────────────────────────────
   useEffect(() => {
+    let cancelled = false;
     const handleOAuthComplete = (platform: string, success: boolean) => {
       oauthPendingRef.current = false;
       if (platform === "google-drive") {
@@ -654,20 +958,37 @@ export function DriveAutoPostSettings({
           fetch(`/api/campaigns/${driveCampaignId}/drive-watch`)
             .then((r) => (r.ok ? r.json() : null))
             .then((data: DriveWatchConfig | null) => {
+              if (cancelled) return;
               setDriveWatch(data);
               if (data) {
+                // Restore saved consent only together with the selection and
+                // rail it authorized; local added accounts are not consented.
+                if (data.swelloUseAccountDefaults === true || typeof data.igFacebookCrosspost === "boolean") {
+                  setDriveSelectedAccounts(new Set(data.postToAccountIds));
+                  setDrivePremiumRail(data.premiumRail);
+                  setSelectedFolderId(data.folderId);
+                  setSelectedFolderName(data.folderName);
+                  setReadyFolderInput(data.readyFolderId ?? "");
+                }
                 setDriveTiktok(tiktokSettingsFromWatch(data));
+                setDriveSwelloConsent(data.swelloUseAccountDefaults === true);
+                setDriveTikTokSound(data.swelloUseAccountDefaults === true ? data.tiktokSoundUrl ?? "" : "");
+                setDriveSwelloReconfirmationRequired(false);
                 setDriveYoutube(youtubeSettingsFromWatch(data));
                 setDriveInstagram(instagramSettingsFromWatch(data));
+                setDriveSwelloInstagram(data.igFacebookCrosspost ?? null);
+                setDriveSwelloTrialReel(data.swelloTrialReel === true);
+                setDriveInstagramReconfirmationRequired(false);
               }
               toast.success("Google Drive connected!");
               setShowFolderPicker(true);
               fetchDriveFolders();
             })
             .catch(() => {
+              if (cancelled) return;
               toast.error("Failed to load Drive config after connecting.");
             })
-            .finally(() => setDriveWatchLoading(false));
+            .finally(() => { if (!cancelled) setDriveWatchLoading(false); });
         }
       } else if ((platform === "instagram" || platform === "tiktok") && success) {
         fetchCampaigns();
@@ -706,11 +1027,25 @@ export function DriveAutoPostSettings({
           fetch(`/api/campaigns/${driveCampaignId}/drive-watch`)
             .then((r) => (r.ok ? r.json() : null))
             .then((data: DriveWatchConfig | null) => {
+              if (cancelled) return;
               if (data) {
                 setDriveWatch(data);
+                if (data.swelloUseAccountDefaults === true || typeof data.igFacebookCrosspost === "boolean") {
+                  setDriveSelectedAccounts(new Set(data.postToAccountIds));
+                  setDrivePremiumRail(data.premiumRail);
+                  setSelectedFolderId(data.folderId);
+                  setSelectedFolderName(data.folderName);
+                  setReadyFolderInput(data.readyFolderId ?? "");
+                }
                 setDriveTiktok(tiktokSettingsFromWatch(data));
+                setDriveSwelloConsent(data.swelloUseAccountDefaults === true);
+                setDriveTikTokSound(data.swelloUseAccountDefaults === true ? data.tiktokSoundUrl ?? "" : "");
+                setDriveSwelloReconfirmationRequired(false);
                 setDriveYoutube(youtubeSettingsFromWatch(data));
                 setDriveInstagram(instagramSettingsFromWatch(data));
+                setDriveSwelloInstagram(data.igFacebookCrosspost ?? null);
+                setDriveSwelloTrialReel(data.swelloTrialReel === true);
+                setDriveInstagramReconfirmationRequired(false);
               }
             })
             .catch(() => {});
@@ -722,6 +1057,7 @@ export function DriveAutoPostSettings({
     window.addEventListener("storage", storageHandler);
     window.addEventListener("focus", focusHandler);
     return () => {
+      cancelled = true;
       window.removeEventListener("message", messageHandler);
       window.removeEventListener("storage", storageHandler);
       window.removeEventListener("focus", focusHandler);
@@ -786,6 +1122,9 @@ export function DriveAutoPostSettings({
         return;
       }
       setDriveWatch(null);
+      setDriveTikTokSound("");
+      setDriveSwelloInstagram(null);
+      setDriveInstagramReconfirmationRequired(false);
       setSelectedFolderId("");
       setSelectedFolderName("");
       setReadyFolderInput("");
@@ -810,10 +1149,50 @@ export function DriveAutoPostSettings({
       next.add(id);
     }
     setDriveSelectedAccounts(next);
+    setDriveTikTokSound("");
+    resetInstagramConsent();
+    if (driveSwelloIntent) { setDriveSwelloConsent(false); setDriveSwelloReconfirmationRequired(true); }
+  };
+
+  /**
+   * ⛳ FLIPPING THE RAIL RE-POINTS THE ACCOUNTS. It always does, and that is why
+   * it is said out loud (`railSwitchNotice`): the two rails are DISJOINT
+   * (`accountMatchesRail`), so nothing can be carried across — the partner's
+   * handles are simply not targets on the API rail and vice versa. Silently
+   * keeping the old picks is the defect this whole feature exists to prevent, a
+   * folder auto-posting for months to accounts the creator can no longer see.
+   *
+   * The new rail's accounts are pre-selected, matching what this panel already
+   * does for a fresh folder — every visible target on, nothing hidden and armed.
+   */
+  const handleDriveRailChange = (next: PostRail) => {
+    if (next !== driveRail) resetTikTokConsent();
+    if (next !== driveRail) resetInstagramConsent();
+    setDrivePremiumRail(next === "BOOSTED");
+    const nextAccounts = new Set(driveAccountsOnCampaign.filter(a => a.platform !== "SNAPCHAT" && selectablePlatform(a.platform, next) && accountMatchesRail(a, next)).map(a => a.id));
+    if (driveSwelloIntent && (nextAccounts.size !== driveSelectedAccounts.size || Array.from(nextAccounts).some(id => !driveSelectedAccounts.has(id)))) {
+      // Consent belongs to the selected accounts, not every future rail target.
+      // Retain the intent so a rail change cannot silently become native settings.
+      setDriveSwelloConsent(false);
+      setDriveSwelloReconfirmationRequired(true);
+    }
+    setDriveSelectedAccounts(nextAccounts);
+    if (driveChoicesArePending) {
+      writeDrivePendingChoice(driveCampaignId, {
+        premiumRail: next === "BOOSTED",
+      });
+    }
+    toast.info(railSwitchNotice());
   };
 
   const handleSaveDriveSettings = async () => {
     if (!driveCampaignId) return;
+    if (driveWatchLoading) return;
+    if (legacyFacebookSelections.length) { toast.error("Remove the legacy Facebook selection and choose Instagram crossposting before saving."); return; }
+    if (driveInstagramIntent && !driveInstagramAvailable) { toast.error("Boosted posting has ended, so these Instagram folder settings can't be used. Turn them off to save."); return; }
+    if (driveInstagramReconfirmationRequired) { toast.error("Boosted posting has ended, so these Instagram folder settings can't be used. Turn them off to save."); return; }
+    if (driveSwelloInstagram === true && !driveFacebookAvailable) { toast.error("Facebook crossposting is unavailable for a selected account. Your saved choice has not changed."); return; }
+    if (driveSwelloTrialReel && !driveTrialReelAvailable) { toast.error("Trial reels aren't available for every selected Instagram account. Turn it off to continue."); return; }
     if (!selectedFolderId) {
       toast.error("Please select a folder.");
       return;
@@ -845,7 +1224,9 @@ export function DriveAutoPostSettings({
     const hasTikTok = driveCampaignAccounts.some(
       (a) => a.platform === "TIKTOK" && driveSelectedAccounts.has(a.id),
     );
-    if (hasTikTok && !isTikTokSettingsValid(driveTiktok)) {
+    if (driveSwelloSaveBlock) { toast.error(driveSwelloSaveBlock.toast); return; }
+    if (driveSwelloMode && driveTikTokSound !== "" && !tikTokSoundUrlSchema.safeParse(driveTikTokSound).success) { toast.error("Use a canonical HTTPS TikTok music link, or leave this empty."); return; }
+    if (hasTikTok && !driveSwelloMode && !isTikTokSettingsValid(driveTiktok)) {
       toast.error(
         "Finish the TikTok settings below: pick who can view, and if disclosure is on choose at least one content type.",
       );
@@ -867,6 +1248,14 @@ export function DriveAutoPostSettings({
     const captionError = driveCustomCaptionSaveError(captionMode, customCaption);
     if (captionError) {
       toast.error(captionError);
+      return;
+    }
+
+    // Same rule as the route, from the same function — so the panel never sends
+    // a window the server is going to refuse.
+    const windowError = driveWindowError(windowStartHour, windowEndHour);
+    if (windowError) {
+      toast.error(windowError);
       return;
     }
 
@@ -895,6 +1284,17 @@ export function DriveAutoPostSettings({
         body.readyFolderId = readyFolderId;
       }
 
+      // ⛳ THE RAIL. Sent ONLY where it is a real choice — a normal deal has no
+      // toggle on screen, so writing a value for it would be this panel
+      // inventing a decision the creator was never offered. `null` is a
+      // meaningful value here ("never chose"), so it is sent explicitly rather
+      // than omitted, which is what makes turning boosted OFF expressible at all.
+      if (driveCampaignBoosted) {
+        body.premiumRail = drivePremiumRail;
+      }
+      body.postWindowStartHour = windowStartHour;
+      body.postWindowEndHour = windowEndHour;
+
       if (scheduleMode === "interval") {
         body.scheduleInterval = scheduleInterval * 60; // convert hours to minutes
         body.scheduleStartTime = scheduleStartTime;
@@ -908,7 +1308,9 @@ export function DriveAutoPostSettings({
       // in the mix. `disclosureEnabled` is UI-only, so we send only the two
       // brand booleans (cleared when disclosure is off, since toggling it off
       // already resets them in the TikTokPostSettings component).
-      if (hasTikTok) {
+      if (driveSwelloMode) {
+        body.tiktokSettings = { mode: "SWELLO_ACCOUNT_DEFAULTS", soundUrl: driveTikTokSound || null };
+      } else if (hasTikTok) {
         body.tiktokPrivacyLevel = driveTiktok.privacyLevel || null;
         body.tiktokAllowComment = driveTiktok.allowComment;
         body.tiktokAllowDuet = driveTiktok.allowDuet;
@@ -934,10 +1336,18 @@ export function DriveAutoPostSettings({
       const hasInstagram = driveCampaignAccounts.some(
         (a) => a.platform === "INSTAGRAM" && driveSelectedAccounts.has(a.id),
       );
-      if (hasInstagram) {
-        body.igTrialReelType = driveInstagram.trialReel
-          ? driveInstagram.trialReelType
-          : null;
+      if (driveRail === "BOOSTED" && driveSwelloTrialReel) {
+        // A trial reel needs the explicit Facebook value the card shows (C1).
+        body.instagramSettings = { mode: "SWELLO", facebookCrosspost: driveSwelloInstagram ?? (driveDefaultFacebook && driveFacebookAvailable), trialReel: true };
+      } else if (driveRail === "BOOSTED" && driveSwelloInstagram !== null) {
+        body.instagramSettings = { mode: "SWELLO", facebookCrosspost: driveSwelloInstagram };
+      } else if (hasInstagram) {
+        body.igTrialReelType =
+          driveRail === "BOOSTED"
+            ? null
+            : driveInstagram.trialReel
+              ? driveInstagram.trialReelType
+              : null;
       }
 
       body.captionMode = captionMode;
@@ -967,6 +1377,8 @@ export function DriveAutoPostSettings({
 
       const updated = (await res.json()) as DriveWatchConfig;
       setDriveWatch(updated);
+      // The parked pre-consent choice has now been persisted server-side.
+      clearDrivePendingChoice(driveCampaignId);
       toast.success("Drive auto-post settings saved!");
     } catch (err) {
       reportDriveFailure(
@@ -1040,6 +1452,18 @@ export function DriveAutoPostSettings({
   // includes every field that is not `undefined`.
   const handleClearReadyFolder = async () => {
     if (!driveCampaignId || !driveWatch) return;
+    if (driveInstagramIntent || typeof driveWatch.igFacebookCrosspost === "boolean" || driveSwelloIntent) {
+      // READY selects the import source. Stage this change with the other
+      // settings so the existing Swello choice cannot authorize a new source.
+      setReadyFolderInput("");
+      if (driveInstagramIntent || typeof driveWatch.igFacebookCrosspost === "boolean") {
+        // null now means "follow the deal", so there is nothing to reconfirm.
+        setDriveSwelloInstagram(null);
+      }
+      resetTikTokConsent();
+      toast.info("READY clearing is pending. Confirm posting settings and save to import from the linked folder.");
+      return;
+    }
     setClearingReady(true);
     try {
       const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
@@ -1091,19 +1515,50 @@ export function DriveAutoPostSettings({
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
+  // ⚠️ 2026-08-14 — GATE THE ACTION, NOT THE VIEW (Codex review of the
+  // trial-entitlement change). `isPro` here means `softwareFeaturesAvailable`
+  // (server: isSoftwareFeatureEligible) since the fetch above moved off
+  // `isPro || trial.isTrialing`, and off `proFeaturesAvailable` on 2026-08-15.
+  // The local name is kept because the READ-ONLY/LOCKED distinction below is
+  // what it really governs, not a tier. A trial user who already connected Drive
+  // BEFORE that change must still be able to see the connection, understand
+  // it is paused, and disconnect it — a Google account with no way to unlink
+  // it from the product is worse than a paywall. So the blanket
+  // pointer-events-none/grayscale lock below applies ONLY when there is
+  // nothing existing to manage; an existing connection always renders, with
+  // only the RECONFIGURE actions (Change, schedule, Save, Pause/Resume)
+  // withheld.
+  const hasExistingDriveConnection = Boolean(driveWatch?.driveConnected);
+  const readOnlyTrialView = !isPro && hasExistingDriveConnection;
+  const lockedNoAccess = !isPro && !hasExistingDriveConnection;
+  /**
+   * ⛳ CLICKABLE BEFORE THE FOLDER IS CONNECTED — owner, 2026-09-02: *"Also I'm
+   * not able to switch options for some reason"*. This used to also require
+   * `driveWatch?.driveConnected`, which made the first control in the section
+   * permanently grey for every creator who had not finished the Google consent.
+   * The choice now survives that consent via `writeDrivePendingChoice`, so
+   * there is nothing left to protect against. The read-only trial view still
+   * withholds it: that view withholds ACTIONS, not information.
+   */
+  const captionEditable = !readOnlyTrialView;
+  /** True while a choice can only be parked, not saved — there is no watch row
+   *  to PATCH yet, so the Save button does not exist. */
+  const driveChoicesArePending = !driveWatch?.driveConnected;
+
   return (
     <div className="space-y-4">
 
       {/* ─── Google Drive Auto-Post — the modal IS the surface (owner
           directive): no inner Card chrome, the Modal header owns the
           title/close; a compact subtitle row replaces the old hero block.
-          Pro only. ─── */}
-      <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
+          Pro only for NEW connections and reconfiguration — see
+          `lockedNoAccess` / `readOnlyTrialView` above. ─── */}
+      <div>
         <div>
             <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
               <p className="text-sm text-themed-muted">
                 Drop videos into a Drive folder and Ripple schedules and posts
-                them for you — hands-free.
+                them for you, hands-free.
               </p>
               <button
                 type="button"
@@ -1128,29 +1583,291 @@ export function DriveAutoPostSettings({
                   </a>
                 </p>
               ) : (
-                <div className="relative">
-                  <select
-                    value={driveCampaignId}
-                    onChange={(e) => setDriveCampaignId(e.target.value)}
-                    className="w-full appearance-none bg-[var(--surface-secondary)] border border-themed focus:border-[var(--border-strong)] rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
+                /* ⛳ THE SAME DEAL ROW THE POSTING FLOW DRAWS, NOT A THIRD ONE.
+                   Owner, 2026-09-02: *"the selector shouldnt be a default
+                   selector, use the same selector components as the posting
+                   flow ... it should have the icon of the ugc deal, name,
+                   color stripe, boosted status"*.
+
+                   A native `<option>` can hold TEXT and nothing else, which is
+                   why this panel showed a bare deal name while the composer's
+                   campaign step and the batch flow's `VideosStep` both show the
+                   logo, the deal's own colour on a bled left edge, and the
+                   boosted mark. `DealOptionRow` is already the ONE
+                   implementation of that row (extracted 2026-08-27 precisely so
+                   a second copy could not drift) and `SelectItem` takes real
+                   children, so this mounts it verbatim — same component, same
+                   `isPartnerRailCampaign` boosted predicate, same
+                   `campaignEdgeColors` clamp.
+
+                   ⚠️ NO ACCOUNT COUNT. `DealOptionRow` drops the figure when it
+                   is not given one, and that is the right answer here: this
+                   panel's postable set is rail-filtered further down
+                   (`driveCampaignAccounts` / `accountMatchesRail`), so a raw
+                   `connectedAccounts.length` would promise targets the accounts
+                   card then refuses. */
+                <Select
+                  value={driveCampaignId || undefined}
+                  onValueChange={setDriveCampaignId}
+                >
+                  <SelectTrigger
+                    aria-label="UGC Deal"
+                    data-testid="drive-campaign-select"
+                    className="relative h-auto min-h-[3.25rem] w-full overflow-hidden rounded-xl pl-4"
+                    style={dealEdgeStyle(driveCampaign?.color)}
                   >
-                    <option value="" className="bg-[var(--surface)] text-[var(--foreground)]">
-                      Select a UGC deal...
-                    </option>
+                    {driveCampaign ? <DealEdge /> : null}
+                    <SelectValue placeholder="Select a UGC deal...">
+                      {driveCampaign ? (
+                        <DealOptionRow campaign={driveCampaign} />
+                      ) : null}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
                     {campaigns.map((c) => (
-                      <option key={c.id} value={c.id} className="bg-[var(--surface)] text-[var(--foreground)]">
-                        {c.name}
-                      </option>
+                      <SelectItem key={c.id} value={c.id}>
+                        <DealOptionRow compact campaign={c} />
+                      </SelectItem>
                     ))}
-                  </select>
-                  <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim pointer-events-none" />
-                </div>
+                  </SelectContent>
+                </Select>
               )}
             </div>
 
-            {/* Drive folder section (only when campaign selected) */}
+            {/* ─── Default hashtags — DELIBERATELY THE SECOND THING ON THIS
+                SCREEN, directly under the campaign it belongs to.
+
+                A paying creator (2026-08-15): *"when i want to add captions or
+                hashtags, i have to rescroll allll the way down just to redo
+                that process."* He was right, and it was worse than he said —
+                there was no hashtag field in this form AT ALL. The only editor
+                was the collapsed prompt inside the planner's per-post composer
+                (PlannerSlideout), which a Drive auto-poster never opens, so the
+                one value every one of his videos inherits was unreachable from
+                where he stands.
+
+                Placed ABOVE the folder/schedule/accounts/platform cards on
+                purpose: connecting a folder happens once, changing hashtags
+                happens constantly, and the repeat action must not sit behind
+                ~600 lines of one-time setup. Same component and same
+                PATCH /api/campaigns/[id] as the planner door, so a value set
+                here shows there and vice versa.
+
+                NOT inside the `lockedNoAccess` wrapper below: defaultHashtags
+                is a plain campaign setting, editable on any plan from the
+                planner today, so gating it here would invent a new paywall. ─── */}
+            {driveCampaignId && driveCampaign && (
+              <div className="mb-5" data-testid="drive-default-hashtags">
+                <label className="flex items-center gap-2 text-sm font-medium text-themed-muted mb-2">
+                  <Hash className="w-4 h-4" />
+                  Default hashtags &amp; @mentions
+                  {/* Optional, and said plainly: an empty value is a normal,
+                      supported state, not a warning. */}
+                  {driveCampaignHasNoHashtags && (
+                    <span
+                      className="text-xs font-normal text-themed-dim"
+                      data-testid="drive-hashtags-optional"
+                    >
+                      Optional: posts go out with no hashtags when none are set
+                    </span>
+                  )}
+                </label>
+                {driveCampaignHashtagsAreBrandOwned ? (
+                  // Brand-sponsored replica: the brand owns defaultHashtags and
+                  // the campaign PATCH strips it, so an editor here would look
+                  // like it saved and silently do nothing. Show the inherited
+                  // value instead of lying about who controls it.
+                  <div className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-3 space-y-1">
+                    <p className="text-sm text-themed">
+                      {driveCampaign.defaultHashtags?.trim() || "None set"}
+                    </p>
+                    <p className="text-xs text-themed-dim">
+                      Set by the brand for this UGC Deal. Every video this folder
+                      schedules uses these.
+                    </p>
+                  </div>
+                ) : (
+                  <SetDefaultHashtagsPrompt
+                    // Remount on campaign switch so the input re-seeds even if
+                    // the editor is mid-edit for a different campaign.
+                    key={driveCampaignId}
+                    campaignId={driveCampaignId}
+                    campaignName={driveCampaign.name}
+                    alwaysOpen
+                    initialValue={driveCampaign.defaultHashtags ?? ""}
+                    description="Every video this folder schedules gets these hashtags, unless that post already has its own."
+                    onSaved={(saved) =>
+                      setCampaigns((prev) =>
+                        prev.map((c) =>
+                          c.id === driveCampaignId
+                            ? { ...c, defaultHashtags: saved || null }
+                            : c,
+                        ),
+                      )
+                    }
+                  />
+                )}
+              </div>
+            )}
+
+            {/* Drive folder section (only when campaign selected). The lock
+                applies HERE, not around the campaign picker above — picking
+                WHICH campaign to view is navigation, not an action, and must
+                stay reachable so a trial user is never trapped on a campaign
+                with no connection while another one of theirs has one. */}
             {driveCampaignId && (
-              <div className="space-y-5">
+              <div
+                data-testid="drive-folder-section"
+                className={
+                  lockedNoAccess
+                    ? "space-y-5 pointer-events-none grayscale opacity-50"
+                    : "space-y-5"
+                }
+              >
+                {/* ⛳ THE FOLDER'S RAIL — SURFACED, NOT REBUILT. Owner,
+                    2026-09-02: *"And if it's a boosted campaign, there should
+                    be a setting to either post normally or with boosted"*. The
+                    control already existed (owner, 2026-08-31) and was already
+                    wired to `premiumRail` — it was simply mounted ~300 lines
+                    down inside the `driveWatch?.driveConnected` block, so a
+                    creator who had not finished the Google consent could not
+                    see it, which reads exactly like it was never built. It now
+                    sits beside the caption card, and the choice survives the
+                    consent redirect the same way the caption does.
+
+                    ⚠️ BOOSTED DEALS ONLY. Owner: *"Do not show the control at
+                    all on a normal deal"* — the boosted rail is unreachable
+                    there, so the block does not render, advice included.
+                    `stampPremiumRail`'s contract is untouched: the campaign
+                    GATES, the folder CHOOSES, null follows the campaign, and a
+                    NORMAL deal is never boosted whatever is stored. */}
+
+                {/* ⛳ CAPTION — HOISTED TO THE TOP OF THE SECTION AND NO LONGER
+                    HIDDEN UNTIL A FOLDER IS CONNECTED. Owner, 2026-09-02: *"I
+                    dont see the ui for caption setting on google drive, it
+                    should be set on caption is set to file name"*.
+
+                    The control existed (`DriveCaptionMode`, shipped #1314) but
+                    it opened the reconfiguration block ~250 lines down, behind
+                    `driveWatch?.driveConnected` — so a creator who had picked a
+                    deal and not yet finished the Google consent saw only the
+                    grey filename note in the setup instructions and no control
+                    at all. The setting they were being asked about was
+                    invisible at exactly the moment they were deciding.
+
+                    ⚠️ SHOWN ALWAYS, WRITABLE ONLY WHEN THERE IS SOMETHING TO
+                    WRITE TO. `captionMode` is saved by the drive-watch PATCH,
+                    which needs a watch row, so before connect the radios are
+                    `disabled` and say why. Rendering them live would be a
+                    control whose Save button does not exist yet, and the value
+                    would not survive the OAuth redirect. Read-only trial view
+                    gets the same treatment for the same reason — it withholds
+                    actions, not information. The default shown is FILENAME,
+                    which is also what `normalizeDriveCaptionMode` resolves for
+                    every folder that never stored a mode.
+
+                    Inside the `lockedNoAccess` wrapper on purpose: caption mode
+                    is folder reconfiguration, which is Pro. */}
+                <div
+                  className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
+                  data-testid="drive-caption-settings"
+                >
+                  <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
+                    <Type className="w-4 h-4" />
+                    Caption
+                  </h3>
+                  <div className="space-y-3">
+                    <label className="flex items-start gap-3 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="driveCaptionMode"
+                        checked={captionMode === DRIVE_CAPTION_MODE_FILENAME}
+                        onChange={() => {
+                          setCaptionMode(DRIVE_CAPTION_MODE_FILENAME);
+                          if (driveChoicesArePending) {
+                            writeDrivePendingChoice(driveCampaignId, {
+                              captionMode: DRIVE_CAPTION_MODE_FILENAME,
+                            });
+                          }
+                        }}
+                        disabled={!captionEditable}
+                        className="accent-[var(--color-primary)] mt-1"
+                        data-testid="drive-caption-mode-filename"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm text-themed">
+                          {DRIVE_CAPTION_FILENAME_LABEL}
+                        </p>
+                        <p className="text-xs text-themed-dim leading-relaxed mt-1">
+                          {DRIVE_CAPTION_FILENAME_HELP}
+                        </p>
+                        <p className="text-xs text-themed-muted leading-relaxed mt-1">
+                          {DRIVE_CAPTION_FILENAME_EXAMPLE}
+                        </p>
+                      </div>
+                    </label>
+                    <label className="flex items-start gap-3 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="driveCaptionMode"
+                        checked={captionMode === DRIVE_CAPTION_MODE_CUSTOM}
+                        onChange={() => {
+                          setCaptionMode(DRIVE_CAPTION_MODE_CUSTOM);
+                          if (driveChoicesArePending) {
+                            writeDrivePendingChoice(driveCampaignId, {
+                              captionMode: DRIVE_CAPTION_MODE_CUSTOM,
+                            });
+                          }
+                        }}
+                        disabled={!captionEditable}
+                        className="accent-[var(--color-primary)] mt-1"
+                        data-testid="drive-caption-mode-custom"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm text-themed">
+                          {DRIVE_CAPTION_CUSTOM_LABEL}
+                        </p>
+                        <p className="text-xs text-themed-dim leading-relaxed mt-1">
+                          {DRIVE_CAPTION_CUSTOM_HELP}
+                        </p>
+                        {captionMode === DRIVE_CAPTION_MODE_CUSTOM && (
+                          <textarea
+                            value={customCaption}
+                            onChange={(e) => {
+                              setCustomCaption(e.target.value);
+                              if (driveChoicesArePending) {
+                                writeDrivePendingChoice(driveCampaignId, {
+                                  captionMode: DRIVE_CAPTION_MODE_CUSTOM,
+                                  customCaption: e.target.value,
+                                });
+                              }
+                            }}
+                            maxLength={DRIVE_CAPTION_MAX_LENGTH}
+                            rows={3}
+                            disabled={!captionEditable}
+                            placeholder="Caption for every video in this folder"
+                            className="mt-2 w-full bg-[var(--surface-secondary)] border border-themed rounded-xl px-3 py-2 text-sm text-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
+                            data-testid="drive-custom-caption"
+                          />
+                        )}
+                      </div>
+                    </label>
+                    {/* Not a lock any more — the radios are live. This only
+                        says WHEN the choice is written: it is kept for this tab
+                        and saved with the folder on the first save after the
+                        Google consent. */}
+                    {captionEditable && driveChoicesArePending && (
+                      <p
+                        className="text-xs text-themed-dim"
+                        data-testid="drive-caption-pending-note"
+                      >
+                        Saved with the folder when you connect Drive below. New
+                        folders start on the file name.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
                 {/* Drive Folder Card */}
                 <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4">
                   <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
@@ -1173,6 +1890,7 @@ export function DriveAutoPostSettings({
                         variant="primary"
                         size="sm"
                         onClick={handleConnectDrive}
+                        data-testid="drive-connect-button"
                       >
                         <HardDrive className="w-4 h-4 mr-2" />
                         Connect Google Drive
@@ -1190,7 +1908,15 @@ export function DriveAutoPostSettings({
                           {driveWatch && (
                             <p className="text-xs text-themed-dim mt-0.5">
                               Status:{" "}
-                              {driveWatch.isActive ? (
+                              {readOnlyTrialView ? (
+                                // ⚠️ Overrides the raw `isActive` flag on
+                                // purpose: the worker's plan re-check
+                                // (lib/drive/plan-gate.ts) SKIPS imports for a
+                                // trial-not-entitled folder every tick without
+                                // ever flipping `isActive` — so the raw column
+                                // would misleadingly still read "Watching".
+                                <span className="text-[var(--color-warning)]">Paused</span>
+                              ) : driveWatch.isActive ? (
                                 <span className="text-[var(--color-success)]">Watching</span>
                               ) : (
                                 <span className="text-[var(--color-warning)]">Paused</span>
@@ -1199,17 +1925,36 @@ export function DriveAutoPostSettings({
                               {getTimeSinceLastSync()}
                             </p>
                           )}
+                          {readOnlyTrialView && (
+                            <p className="text-xs text-themed-dim mt-1">
+                              Auto-posting from Drive needs Pro.{" "}
+                              <a
+                                href="/pricing"
+                                className="text-[var(--color-primary)] hover:text-[var(--color-primary-hover)]"
+                              >
+                                Upgrade to Pro or Max
+                              </a>{" "}
+                              to resume it, or disconnect below.
+                            </p>
+                          )}
                         </div>
                         <div className="flex items-center gap-2">
+                          {/* "Change" is the reconfigure ACTION, so it is
+                              withheld from the read-only trial view — status
+                              and Disconnect below stay available. */}
+                          {!readOnlyTrialView && (
+                            <button
+                              type="button"
+                              onClick={() => { setShowFolderPicker(true); fetchDriveFolders(); }}
+                              className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-[var(--surface-secondary)] border border-themed hover:bg-[var(--surface-hover)] transition-all"
+                            >
+                              Change
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => { setShowFolderPicker(true); fetchDriveFolders(); }}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-[var(--surface-secondary)] border border-themed hover:bg-[var(--surface-hover)] transition-all"
-                          >
-                            Change
-                          </button>
-                          <button
-                            type="button"
+                            data-testid="drive-disconnect"
+                            aria-label="Disconnect Google Drive"
                             onClick={handleDisconnect}
                             className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] transition-all"
                           >
@@ -1218,8 +1963,10 @@ export function DriveAutoPostSettings({
                         </div>
                       </div>
 
-                      {/* Folder picker (shown when Change is clicked) */}
-                      {showFolderPicker && (
+                      {/* Folder picker (shown when Change is clicked) — Change
+                          is hidden entirely in the read-only trial view, so
+                          this can never open there. */}
+                      {!readOnlyTrialView && showFolderPicker && (
                         <div className="mt-2">
                           {driveFoldersLoading ? (
                             <div className="flex items-center gap-2 py-2">
@@ -1232,6 +1979,7 @@ export function DriveAutoPostSettings({
                                 folders={driveFolders}
                                 selectedId={selectedFolderId}
                                 onSelect={(id, name) => {
+                                  if (id !== selectedFolderId) { resetInstagramConsent(); resetTikTokConsent(); }
                                   setSelectedFolderId(id);
                                   setSelectedFolderName(name);
                                   setShowFolderPicker(false);
@@ -1254,6 +2002,7 @@ export function DriveAutoPostSettings({
                                   const match = val.trim().match(/\/folders\/([a-zA-Z0-9_-]+)/);
                                   if (match) {
                                     const folderId = match[1];
+                                    if (folderId !== selectedFolderId) { resetInstagramConsent(); resetTikTokConsent(); }
                                     const existing = driveFolders.find((f) => f.id === folderId);
                                     setSelectedFolderId(folderId);
                                     setSelectedFolderName(existing?.name ?? `Folder (${folderId.slice(0, 8)}...)`);
@@ -1282,7 +2031,7 @@ export function DriveAutoPostSettings({
                         readyFolderId={driveWatch?.readyFolderId ?? null}
                         readyFolderName={driveWatch?.readyFolderName ?? null}
                         value={readyFolderInput}
-                        onChange={setReadyFolderInput}
+                        onChange={value => { if (value !== readyFolderInput) { resetInstagramConsent(); resetTikTokConsent(); } setReadyFolderInput(value); }}
                         onClear={handleClearReadyFolder}
                         clearing={clearingReady}
                       />
@@ -1295,76 +2044,72 @@ export function DriveAutoPostSettings({
                   </div>
                 </div>
 
-                {/* Caption + schedule */}
-                {driveWatch?.driveConnected && (
+                {/* Schedule + accounts — reconfiguration (interval/custom
+                    times, which accounts, platform defaults, Save,
+                    Pause/Resume). All ACTIONS, so withheld in the read-only
+                    trial view; status + Disconnect above are all that view
+                    needs. ⛳ THE CAPTION CARD USED TO OPEN THIS BLOCK and now
+                    sits at the top of the section — see its own note there. */}
+                {driveWatch?.driveConnected && !readOnlyTrialView && (
                   <>
-                    <div
-                      className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4"
-                      data-testid="drive-caption-settings"
-                    >
-                      <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
-                        <Type className="w-4 h-4" />
-                        Caption
-                      </h3>
-                      <div className="space-y-3">
-                        <label className="flex items-start gap-3 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="driveCaptionMode"
-                            checked={captionMode === DRIVE_CAPTION_MODE_FILENAME}
-                            onChange={() => setCaptionMode(DRIVE_CAPTION_MODE_FILENAME)}
-                            className="accent-[var(--color-primary)] mt-1"
-                            data-testid="drive-caption-mode-filename"
-                          />
-                          <div className="min-w-0">
-                            <p className="text-sm text-themed">
-                              {DRIVE_CAPTION_FILENAME_LABEL}
-                            </p>
-                            <p className="text-xs text-themed-dim leading-relaxed mt-1">
-                              {DRIVE_CAPTION_FILENAME_HELP}
-                            </p>
-                            <p className="text-xs text-themed-muted leading-relaxed mt-1">
-                              {DRIVE_CAPTION_FILENAME_EXAMPLE}
-                            </p>
-                          </div>
-                        </label>
-                        <label className="flex items-start gap-3 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="driveCaptionMode"
-                            checked={captionMode === DRIVE_CAPTION_MODE_CUSTOM}
-                            onChange={() => setCaptionMode(DRIVE_CAPTION_MODE_CUSTOM)}
-                            className="accent-[var(--color-primary)] mt-1"
-                            data-testid="drive-caption-mode-custom"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm text-themed">
-                              {DRIVE_CAPTION_CUSTOM_LABEL}
-                            </p>
-                            <p className="text-xs text-themed-dim leading-relaxed mt-1">
-                              {DRIVE_CAPTION_CUSTOM_HELP}
-                            </p>
-                            {captionMode === DRIVE_CAPTION_MODE_CUSTOM && (
-                              <textarea
-                                value={customCaption}
-                                onChange={(e) => setCustomCaption(e.target.value)}
-                                maxLength={DRIVE_CAPTION_MAX_LENGTH}
-                                rows={3}
-                                placeholder="Caption for every video in this folder"
-                                className="mt-2 w-full bg-[var(--surface-secondary)] border border-themed rounded-xl px-3 py-2 text-sm text-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-                                data-testid="drive-custom-caption"
-                              />
-                            )}
-                          </div>
-                        </label>
-                      </div>
-                    </div>
-
                     <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4">
                       <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
                         <Clock className="w-4 h-4" />
                         Schedule Settings
                       </h3>
+
+                      {/* ⛳ THE DAILY POSTING WINDOW (owner, 2026-08-31: *"and
+                          also the hour time frames every day"*). 09:00-21:00
+                          used to be two literals used ONCE to lay the slots out
+                          and never enforced; it is a stored setting now and
+                          lib/drive/schedule-time.ts honours it in both modes.
+                          Wall clock in the folder's timezone, the same one the
+                          times below are already read in. */}
+                      <div className="mb-3 flex items-center gap-2 flex-wrap">
+                        <span className="text-sm text-themed">Only post between</span>
+                        <select
+                          value={windowStartHour}
+                          onChange={(e) =>
+                            setWindowStartHour(Number(e.target.value))
+                          }
+                          aria-label="First posting hour"
+                          data-testid="drive-window-start-hour"
+                          className="bg-[var(--surface-secondary)] border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none"
+                        >
+                          {HOUR_OPTIONS.map((h) => (
+                            <option key={h} value={h}>
+                              {formatHourOption(h)}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="text-sm text-themed">and</span>
+                        <select
+                          value={windowEndHour}
+                          onChange={(e) =>
+                            setWindowEndHour(Number(e.target.value))
+                          }
+                          aria-label="Last posting hour"
+                          data-testid="drive-window-end-hour"
+                          className="bg-[var(--surface-secondary)] border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none"
+                        >
+                          {HOUR_OPTIONS.map((h) => (
+                            <option key={h} value={h}>
+                              {formatHourOption(h)}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="text-xs text-themed-dim">
+                          your time{browserTz ? ` (${browserTz})` : ""}
+                        </span>
+                      </div>
+                      {windowEndHour < windowStartHour && (
+                        <p
+                          className="mb-3 text-xs text-[var(--color-danger)]"
+                          data-testid="drive-window-error"
+                        >
+                          {driveWindowError(windowStartHour, windowEndHour)}
+                        </p>
+                      )}
 
                       <div className="space-y-3">
                         {/* Even intervals */}
@@ -1446,14 +2191,26 @@ export function DriveAutoPostSettings({
                         Post to
                       </h3>
                       {driveCampaignAccounts.length === 0 ? (
-                        <div className="py-4 text-center border border-dashed border-themed rounded-xl">
-                          <p className="text-sm text-themed-dim">No connected accounts.</p>
-                          <a
-                            href={`/campaigns/${driveCampaignId}`}
-                            className="text-xs text-[var(--link)] hover:underline mt-1 inline-block"
-                          >
-                            Connect accounts
-                          </a>
+                        /* ⛳ WHICH RAIL IS EMPTY, AND WHAT TO DO ABOUT IT. The
+                           fix differs: a creator connects their own account, but
+                           only the Ripple team can add a partner handle, so
+                           "Connect accounts" on the boosted rail is a false
+                           affordance. Copy comes from the shared control. */
+                        <div
+                          className="py-4 px-3 text-center border border-dashed border-themed rounded-xl"
+                          data-testid="drive-empty-rail"
+                        >
+                          <p className="text-sm text-themed-dim">
+                            No connected accounts.
+                          </p>
+                          {driveRail === "NORMAL" && (
+                            <a
+                              href={`/campaigns/${driveCampaignId}`}
+                              className="text-xs text-[var(--link)] hover:underline mt-1 inline-block"
+                            >
+                              Connect accounts
+                            </a>
+                          )}
                         </div>
                       ) : (
                         <div className="space-y-2">
@@ -1480,8 +2237,10 @@ export function DriveAutoPostSettings({
                                   <Youtube className="w-3.5 h-3.5 text-[var(--color-danger)]" />
                                 ) : acc.platform.toLowerCase() === "facebook" ? (
                                   <Facebook className="w-3.5 h-3.5 text-[var(--chart-facebook)]" />
+                                ) : acc.platform.toLowerCase() === "snapchat" ? (
+                                  <SnapchatIcon className="w-3.5 h-3.5 text-themed" />
                                 ) : (
-                                  <TikTokIcon className="w-3.5 h-3.5 fill-white" />
+                                  <TikTokIcon className="w-3.5 h-3.5 fill-current text-themed" />
                                 )}
                               </div>
                               <div className="flex-1 min-w-0">
@@ -1499,6 +2258,45 @@ export function DriveAutoPostSettings({
                           ))}
                         </div>
                       )}
+                      {legacyFacebookSelections.map(account => (
+                        <div key={account.id} role="alert" className="mt-2 rounded-lg border border-themed p-3 text-xs text-themed-muted">
+                          @{account.username} can no longer be posted to from this folder.
+                          <button type="button" className="ml-2 text-[var(--link)] underline" onClick={() => handleToggleDriveAccount(account.id)}>Remove it</button>
+                        </div>
+                      ))}
+                      {driveCampaignAccounts.length > 0 && (
+                        /* ⛳ THE COUNT FOLLOWS THE RAIL (owner, 2026-08-31:
+                           *"make sure that the count selection for Boosted
+                           versus normal is correct on there too"*). ONE daily
+                           target is kept — the campaign's — and the number
+                           derived from it is computed over the SELECTED rail's
+                           accounts, which is what makes it correct without
+                           inventing a second stored target nobody asked for. */
+                        /* ⚠️ COUNTED OFF `driveAccountIdsToSave`, NOT
+                           `driveSelectedAccounts`. The selection set is loaded
+                           verbatim from the stored row and can still hold ids
+                           for the OTHER rail (or a hard-deleted ghost); the
+                           save list is what the panel will actually send. A
+                           screenshot of a NORMAL deal whose stored ids were
+                           partner handles read "2 selected connected accounts"
+                           over two unticked rows — a number describing
+                           destinations that will not be posted to, on the very
+                           control the owner asked to be made correct. */
+                        <p
+                          className="text-xs text-themed-dim mt-2"
+                          data-testid="drive-rail-post-count"
+                        >
+                          {dailyTarget} video{dailyTarget === 1 ? "" : "s"}/day
+                          to {driveAccountIdsToSave.length} selected{" "}
+                          {driveRail === "BOOSTED" ? "partner" : "connected"}{" "}
+                          account{driveAccountIdsToSave.length === 1 ? "" : "s"}{" "}
+                          — {dailyTarget * driveAccountIdsToSave.length} post
+                          {dailyTarget * driveAccountIdsToSave.length === 1
+                            ? ""
+                            : "s"}{" "}
+                          a day.
+                        </p>
+                      )}
                     </div>
 
                     {/* TikTok settings — folder-level defaults applied to every
@@ -1512,8 +2310,8 @@ export function DriveAutoPostSettings({
                           a.platform === "TIKTOK" &&
                           driveSelectedAccounts.has(a.id),
                       );
-                      if (ttAccounts.length === 0) return null;
-                      const rep = ttAccounts[0];
+                      if (ttAccounts.length === 0 && !driveSwelloMode) return null;
+                      const rep = ttAccounts[0] ?? selectedTikTokAccounts[0];
                       return (
                         <div className="space-y-2">
                           <div className="flex items-center gap-2">
@@ -1529,13 +2327,13 @@ export function DriveAutoPostSettings({
                               ? ` (shared across all ${ttAccounts.length} selected TikTok accounts).`
                               : "."}
                           </p>
-                          <TikTokPostSettings
+                          {<TikTokPostSettings
                             key={rep.id}
                             accountId={rep.id}
                             username={rep.username}
                             settings={driveTiktok}
                             onChange={setDriveTiktok}
-                          />
+                          />}
                         </div>
                       );
                     })()}
@@ -1568,7 +2366,8 @@ export function DriveAutoPostSettings({
                             {ytAccounts.length > 1
                               ? ` (shared across all ${ytAccounts.length} selected YouTube accounts).`
                               : "."}{" "}
-                            Each video&apos;s title comes from its filename.
+                            Each video&apos;s title comes from its{" "}
+                            {driveRail === "BOOSTED" ? "caption" : "filename"}.
                           </p>
                           <YouTubePostSettings
                             key={rep.id}
@@ -1598,7 +2397,7 @@ export function DriveAutoPostSettings({
                           a.platform === "INSTAGRAM" &&
                           driveSelectedAccounts.has(a.id),
                       );
-                      if (igAccounts.length === 0) return null;
+                      if (igAccounts.length === 0 && !driveInstagramIntent) return null;
                       const rep = igAccounts[0];
                       return (
                         <div className="space-y-2">
@@ -1615,26 +2414,28 @@ export function DriveAutoPostSettings({
                               ? ` (shared across all ${igAccounts.length} selected Instagram accounts).`
                               : "."}
                           </p>
-                          <InstagramPostSettings
+                          {rep && <InstagramPostSettings
                             key={rep.id}
                             accountId={rep.id}
                             username={rep.username}
                             settings={driveInstagram}
                             onChange={setDriveInstagram}
-                          />
+                          />}
                         </div>
                       );
                     })()}
 
                     {/* Action buttons */}
-                    <div className="flex items-center gap-3 pt-2">
+                    <div className="flex flex-wrap items-center gap-3 pt-2">
                       <Button
                         type="button"
                         variant="primary"
                         size="sm"
                         onClick={handleSaveDriveSettings}
                         isLoading={driveSaving}
-                        disabled={!selectedFolderId || driveSelectedAccounts.size === 0}
+                        disabled={!selectedFolderId || driveSelectedAccounts.size === 0 || driveSwelloSaveBlock !== null}
+                        aria-disabled={driveSwelloSaveBlock ? true : undefined}
+                        aria-describedby={driveSwelloSaveBlock ? "drive-save-blocked-reason" : undefined}
                       >
                         <Save className="w-4 h-4 mr-1.5" />
                         Save Settings
@@ -1665,6 +2466,11 @@ export function DriveAutoPostSettings({
                             </>
                           )}
                         </Button>
+                      )}
+                      {driveSwelloSaveBlock && (
+                        <p id="drive-save-blocked-reason" data-testid="drive-save-blocked-reason" className="text-xs text-themed-muted">
+                          {driveSwelloSaveBlock.reason}
+                        </p>
                       )}
                     </div>
 

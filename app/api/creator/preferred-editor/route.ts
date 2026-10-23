@@ -3,7 +3,7 @@
  * Creators no longer choose editors; leaders assign via editor-assignments.
  */
 import { NextResponse } from "next/server";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function putHandler() {
   return NextResponse.json(
@@ -12,4 +12,4 @@ async function putHandler() {
   );
 }
 
-export const PUT = withJsonErrorBoundary("creator/preferred-editor PUT", putHandler);
+export const PUT = routeHandler("creator/preferred-editor PUT", putHandler);

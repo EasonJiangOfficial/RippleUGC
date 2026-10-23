@@ -3,9 +3,45 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { redirectIfCreatorNavLocked } from "@/lib/creator/require-onboarding-nav";
+import { requireEditingAccess } from "@/app/editing/require-editing-access";
+
+/** Records the ORDER the /editing gates run in. See that case below. */
+const gateOrder = vi.hoisted(() => [] as string[]);
 
 vi.mock("@/lib/creator/require-onboarding-nav", () => ({
   redirectIfCreatorNavLocked: vi.fn().mockResolvedValue(undefined),
+}));
+
+
+// The RELATIONSHIP half of /editing's access rule (assigned editor, or a job
+// in flight). Its own behaviour is covered by
+// app/editing/__tests__/require-editing-access.test.ts; stubbed here so this
+// file can assert the PAGE runs both gates, and in which order, without
+// standing up a session and a database.
+vi.mock("@/app/editing/require-editing-access", () => ({
+  requireEditingAccess: vi.fn(async () => {
+    gateOrder.push("editing-access");
+  }),
+}));
+
+// ⛳ ADDED 2026-09-04 with the "Check out the editing page" onboarding step
+// (owner: *"I need to add, chekc out editing page to it for pro and max
+// plan"*). The page now stamps `User.editingVisitedAt` on the way past its two
+// gates, so it reads the session — and `getServerSession` throws outside a
+// request scope, which is what this file runs a page in. Stubbed, and the stamp
+// records itself in `gateOrder` so the ORDER it happens in is asserted rather
+// than assumed: it MUST come last, because either gate can redirect and a
+// redirect must not leave a creator credited with a page they were bounced off.
+vi.mock("next-auth", () => ({
+  getServerSession: vi.fn(async () => ({ user: { id: "creator-1" } })),
+}));
+
+vi.mock("@/lib/auth", () => ({ authOptions: {} }));
+
+vi.mock("@/lib/creator/editing-visit", () => ({
+  markEditingVisited: vi.fn(async () => {
+    gateOrder.push("visit-stamp");
+  }),
 }));
 
 vi.mock("@/lib/referral/settings", () => ({
@@ -73,6 +109,47 @@ describe("gated creator layouts call redirectIfCreatorNavLocked", () => {
     const { default: Layout } = await import("@/app/(dashboard)/referrals/layout");
     await Layout({ children: <div>child</div> });
     expect(redirectIfCreatorNavLocked).toHaveBeenCalledWith("/referrals");
+  });
+
+  /**
+   * DELETED WITH ITS SUBJECT, 2026-08-27. There used to be an
+   * "/auto-edit layout blocks Lite via redirectIfLiteEditingLocked" case here.
+   * `app/auto-edit/layout.tsx` no longer exists: owner ruled *"the editing page
+   * on v2 should be fully replaced by the one on production"*, so V2's
+   * auto-editing view is gone and `/auto-edit` is a bare redirect to
+   * `/editing`. The Lite plan gate it enforced is NOT lost - it is the first of
+   * the two gates asserted by the `/editing` case immediately below, which is
+   * where the guard now runs for every door into editing.
+   */
+
+  /**
+   * ⚠️ SUPERSEDED DESTINATION, SAME GATE (v2/catchup merge repair). This used
+   * to assert the page THREW a redirect at `/posts/create`, because /editing
+   * had been reduced to a redirect stub. Production reversed that on
+   * 2026-08-19 (#1367) and /editing renders a real board again — so the page
+   * returns rather than throws, and the planner is now only where its guard
+   * sends a creator who has no editing (asserted in
+   * lib/editor/__tests__/creator-request-link.test.ts).
+   *
+   * What this case is FOR is untouched, and is the thing the merge actually
+   * broke: the PLAN gate must run on this surface, and it must run FIRST —
+   * "your plan does not include this" is a different and more useful answer
+   * than being bounced to the planner for having no editor.
+   */
+  // ⬅️ SPEC CHANGE 2026-10-21 (owner: editing is "only availbe on max and pro
+  // plan unless assigned an editor"). The plan-only Lite lock that ran first
+  // refused a LITE / FREE creator who HAS an assigned editor, so the page now
+  // runs ONE gate, `requireEditingAccess`, which admits an assigned editor on
+  // any plan, PRO / MAX / ADMIN, or a job in flight. Still before the stamp.
+  it("/editing page runs its ONE access gate, then the visit stamp", async () => {
+    gateOrder.length = 0;
+    const { default: Page } = await import("@/app/editing/page");
+    await Page();
+
+    // The plan-only lock module is deleted (2026-10-22, review n3), so the
+    // order below is the whole chain.
+    expect(requireEditingAccess).toHaveBeenCalledTimes(1);
+    expect(gateOrder).toEqual(["editing-access", "visit-stamp"]);
   });
 
   it("/video-feedback page is DISABLED (UI cleanup batch 2): it redirects to /posts/create and no longer runs the nav-lock gate", async () => {

@@ -42,7 +42,17 @@
  *      for only 0.2% of rows), so there's nothing to omit-when-missing; it's
  *      just never there.
  *   3. Post details — full caption, #hashtags, posted date, creator handle,
- *      follower count, platform.
+ *      follower count, platform, and a "View on <Platform>" link to the
+ *      ORIGINAL post. Owner, 2026-09-01, verbatim: "on inspriatoin posts
+ *      there should be a link to the actual post on the social media
+ *      platform". This does NOT undo the earlier "there shouldn't be a button
+ *      to do that" ruling recorded in VideoPreviewSlideout.tsx's module doc —
+ *      the two coexist: that one bans making people LEAVE to watch, this one
+ *      asks for a citation beside a working player. Keep it a secondary text
+ *      link; the blue "Add to Auto Poster" stays the primary action. The URL
+ *      arrives on the insights payload already validated by
+ *      `safeExternalHref`, so `postUrl === null` means "no usable link" and
+ *      the row is omitted entirely rather than rendered dead.
  *
  * This panel NO LONGER renders the transcript. It used to, as a fourth
  * section, and that was the wrong home for it: this panel lives in the narrow
@@ -69,6 +79,7 @@ import {
   Users,
   Instagram,
   Youtube,
+  ExternalLink,
 } from "lucide-react";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { ErrorRetry } from "./ErrorRetry";
@@ -108,6 +119,23 @@ interface VideoInsightsPanelProps {
    * memoize on their side; it is invoked from the fetch effect.
    */
   readonly onTranscript?: (transcript: string | null) => void;
+  /**
+   * FALSE ⇒ the two AUDIENCE-FACING sections (Performance, Why it's trending)
+   * are not rendered. Post details, the caption and the hashtags still are.
+   *
+   * Defaults to TRUE so every creator-side consumer is untouched by
+   * construction; only the editor's job slide-out
+   * (`components/editor/EditorMarketplaceBoard.tsx`) opts out. Owner, verbatim:
+   * *"why si the reference video performance here, it doesnt matter for the
+   * editor"* — how many views the reference got changes nothing about the cut,
+   * while the caption, the hashtags and who posted it are the brief.
+   *
+   * It is a RENDERING gate, not a fetch gate, and deliberately so: the SAME
+   * insights payload carries the caption, the hashtags, the posted date, the
+   * creator handle and the stored transcript, all of which the editor keeps.
+   * There is no cheaper request to make.
+   */
+  readonly showPerformance?: boolean;
 }
 
 /** Views/hour, abbreviated — identical formatting to TrendingNowSection's flame figure. */
@@ -180,6 +208,7 @@ function StatTile({
 export function VideoInsightsPanel({
   item,
   onTranscript,
+  showPerformance = true,
 }: VideoInsightsPanelProps) {
   const [data, setData] = useState<VideoInsights | null>(null);
   const [loading, setLoading] = useState(true);
@@ -267,8 +296,14 @@ export function VideoInsightsPanel({
     );
   }
 
-  const hasWhyTrending = data.engagementRate !== null || data.rank !== null;
+  const hasWhyTrending =
+    showPerformance && (data.engagementRate !== null || data.rank !== null);
+  // With the numbers gone, the platform line alone is worth a section: it is
+  // the only thing left that says WHERE this reference came from, and a panel
+  // that renders nothing at all reads as broken.
   const hasPostDetails =
+    !showPerformance ||
+    !!data.postUrl ||
     !!data.caption ||
     data.hashtags.length > 0 ||
     !!data.postedAt ||
@@ -320,7 +355,8 @@ export function VideoInsightsPanel({
 
   return (
     <div className="space-y-5">
-      {/* Performance numbers */}
+      {/* Performance numbers — creator only. See `showPerformance`. */}
+      {showPerformance && (
       <div className="space-y-2" data-testid="insights-section-performance">
         <SectionLabel>Performance</SectionLabel>
         <div
@@ -342,8 +378,9 @@ export function VideoInsightsPanel({
           ))}
         </div>
       </div>
+      )}
 
-      {/* Why it's trending */}
+      {/* Why it's trending — creator only. See `showPerformance`. */}
       {hasWhyTrending && (
         <div
           className="space-y-2 border-t border-themed pt-4"
@@ -411,6 +448,24 @@ export function VideoInsightsPanel({
               <p className="whitespace-pre-line leading-relaxed text-themed">
                 {data.caption}
               </p>
+            )}
+            {/* Link to the ORIGINAL post. Owner, 2026-09-01 — see the module
+                doc. Rendered ONLY when the server handed back a usable
+                http(s) URL (`safeExternalHref` in video-insights.ts), so a
+                row with an empty or junk postUrl gets no dead anchor and no
+                empty row. Deliberately a plain text link, not a button: the
+                slide-out's "Add to Auto Poster" stays the primary action. */}
+            {data.postUrl && (
+              <a
+                href={data.postUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="insights-post-url"
+                className="inline-flex items-center gap-2 text-[var(--link)] hover:underline"
+              >
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                <span>View on {platformLabel(item.platform)}</span>
+              </a>
             )}
             {data.hashtags.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">

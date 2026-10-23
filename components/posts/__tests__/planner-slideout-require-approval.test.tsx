@@ -3,11 +3,10 @@
  * PlannerSlideout (the Auto Poster composer) — the creator's "Require approval
  * before publishing" toggle.
  *
- * Owner directive 2026-07-29: a creator on an open campaign is still working to
- * a campaign manager who approves their videos, so the toggle ships ON BY
- * DEFAULT. That default lives in exactly one place — this component's
- * `useState(true)` — and nowhere on the server, so this suite is the only thing
- * that pins it.
+ * ⚠️ SPEC CHANGE, owner 2026-10-22: *"make require approval off by defualt
+ * instead of on"* — supersedes the 2026-07-29 default-ON directive. The toggle
+ * now starts from `NEW_POST_REQUIRE_APPROVAL` (false) for a new post, so the
+ * "on" consequences below are reached by switching it on first.
  *
  * It also pins the two consequences of the toggle being on:
  *   - the submitted body carries `creatorRequireApproval` (on BOTH verbs, since
@@ -67,7 +66,7 @@ const IG_ACCOUNT = {
   id: "acc-ig-1",
   platform: "INSTAGRAM",
   username: "iggy",
-  tokenExpiresAt: null,
+  boostedFacebookCrosspost: null, tokenExpiresAt: null,
   provider: "POST_FOR_ME",
 };
 
@@ -117,11 +116,11 @@ beforeEach(() => {
   setupFetch();
 });
 
-describe("PlannerSlideout — the approval toggle is ON by default", () => {
-  it("renders the toggle checked on open", async () => {
+describe("PlannerSlideout — the approval toggle is OFF by default", () => {
+  it("renders the toggle unchecked on open", async () => {
     render(<PlannerSlideout {...slideoutProps()} />);
     const toggle = await screen.findByTestId("creator-require-approval-toggle");
-    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).toHaveAttribute("aria-checked", "false");
   });
 
   it("uses a testId distinct from the brand-side control", async () => {
@@ -133,12 +132,12 @@ describe("PlannerSlideout — the approval toggle is ON by default", () => {
     expect(screen.queryByTestId("require-approval-toggle")).toBeNull();
   });
 
-  it("can be switched off", async () => {
+  it("can be switched on", async () => {
     render(<PlannerSlideout {...slideoutProps()} />);
     const toggle = await screen.findByTestId("creator-require-approval-toggle");
     fireEvent.click(toggle);
     await waitFor(() =>
-      expect(toggle).toHaveAttribute("aria-checked", "false"),
+      expect(toggle).toHaveAttribute("aria-checked", "true"),
     );
   });
 });
@@ -165,16 +164,21 @@ describe("PlannerSlideout — the toggle is hidden when a BRAND owns approval", 
 describe("PlannerSlideout — R3: 'Post now' cannot lie", () => {
   it("Post now is DISABLED while approval is on (the server ignores postNow for a held post)", async () => {
     render(<PlannerSlideout {...slideoutProps()} />);
-    const postNow = await screen.findByTestId("post-now-switch");
-    expect(postNow).toBeDisabled();
-  });
-
-  it("Post now becomes available the moment approval is switched off", async () => {
-    render(<PlannerSlideout {...slideoutProps()} />);
     const approval = await screen.findByTestId("creator-require-approval-toggle");
     fireEvent.click(approval);
-
     const postNow = await screen.findByTestId("post-now-switch");
+    await waitFor(() => expect(postNow).toBeDisabled());
+  });
+
+  it("Post now is available at the default, and again the moment approval is switched off", async () => {
+    render(<PlannerSlideout {...slideoutProps()} />);
+    const postNow = await screen.findByTestId("post-now-switch");
+    expect(postNow).not.toBeDisabled();
+
+    const approval = await screen.findByTestId("creator-require-approval-toggle");
+    fireEvent.click(approval);
+    await waitFor(() => expect(postNow).toBeDisabled());
+    fireEvent.click(approval);
     await waitFor(() => expect(postNow).not.toBeDisabled());
   });
 
@@ -194,13 +198,18 @@ describe("PlannerSlideout — R3: 'Post now' cannot lie", () => {
 
   it("relabels the schedule field so it does not claim to be the publish time", async () => {
     render(<PlannerSlideout {...slideoutProps()} />);
+    const approval = await screen.findByTestId("creator-require-approval-toggle");
+    fireEvent.click(approval);
     await screen.findByText("Publish no earlier than");
     expect(screen.queryByText("Schedule")).toBeNull();
   });
 
-  it("says 'Schedule' again once approval is off", async () => {
+  it("says 'Schedule' at the default, and again once approval is off", async () => {
     render(<PlannerSlideout {...slideoutProps()} />);
+    await screen.findByText("Schedule");
     const approval = await screen.findByTestId("creator-require-approval-toggle");
+    fireEvent.click(approval);
+    await screen.findByText("Publish no earlier than");
     fireEvent.click(approval);
     await screen.findByText("Schedule");
   });

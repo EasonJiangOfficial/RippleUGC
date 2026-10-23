@@ -36,7 +36,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { cancelLinkApproval } from "@/lib/review-link/cancel";
 
 type Params = { params: Promise<{ id: string }> };
@@ -72,7 +72,7 @@ async function cancelHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ ok: result.ok, outcome: result.outcome });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "posts/[id]/review-link/cancel POST",
   cancelHandler,
 );

@@ -1,14 +1,14 @@
 # Native Creator Referral System
 
-**Status:** In progress  
+**Status:** Live foundation; cash-only policy updated September 13, 2026
 **Owner:** Platform  
 **Replaces:** Wave-3 #180 Rewardful (paid third-party) — build in-house instead.
 
 ## Goals
 
 1. Every **creator** gets a unique referral link (`?ref=<code>`).
-2. Referred creators get a **discount** (Stripe coupon/promotion code — admin-managed in Stripe, ID stored in admin).
-3. Referrer earns a **fixed cash reward** per successful conversion (admin-configurable $ amount).
+2. Referred creators pay the normal checkout price; referrals apply **no discount**.
+3. Referrer earns a fixed cash reward per successful conversion: **Lite $5, Pro $15, Max $30**.
 4. Referrer withdraws earnings via **Stripe Connect Express** (reuse existing `ConnectedPayoutAccount`).
 5. **Admin** configures program + views full analytics (who referred whom, conversion funnel, payouts).
 6. **Creator** page shows link, referred users, conversions, earnings, withdraw CTA.
@@ -23,13 +23,13 @@
 | Cookie / attribution window | ✓ (customizable) | `attributionWindowDays` + httpOnly cookie |
 | Self-referral fraud detection | ✓ | block same user/email/IP hash |
 | Fixed $ commission per conversion | ✓ | `referrerRewardCents` in settings |
-| New-user discount | Stripe coupon | `stripeCouponId` / promotion code at checkout |
+| New-user discount | Often supported | Intentionally none; cash rewards only |
 | Payout to bank/PayPal | Managed Payouts (3% fee) | Stripe Connect transfer (platform-funded) |
 | Admin KPI dashboard | ✓ | Admin → Referrals tab |
 | CSV export | ✓ | Phase 5 |
 | API | Rewardful REST | Internal APIs only (Phase 6 optional) |
 
-**We skip:** white-label portal branding, multi-tier commission groups, product-specific commissions (not needed for creator→creator referrals).
+**We skip:** checkout discounts, white-label portal branding, multi-tier commission groups, and recurring commissions.
 
 ## Architecture
 
@@ -37,7 +37,7 @@
 
 ```
 New creator signs up (?ref=CODE) → starts trial
-  → pays first invoice (PRO/MAX)
+  → pays first invoice (LITE/PRO/MAX)
     → ReferralAttribution CONVERTED
     → ReferralCommission APPROVED (ledger)
 Referrer clicks Withdraw
@@ -73,7 +73,7 @@ See `prisma/schema.prisma`:
 | `lib/stripe/connect.ts` `createTransfer` | Withdraw execution |
 | `lib/admin/settings` pattern | Admin config PATCH |
 | Stripe webhook idempotency (`StripeEvent`) | Commission + withdrawal events |
-| `allow_promotion_codes` on checkout | Discount field (coupon entered or auto-applied) |
+| Existing checkout discounts | Preserved unchanged; referral code never adds or replaces one |
 
 ## Phases & merge loop
 
@@ -90,7 +90,7 @@ Each phase: **branch → implement → vitest → codex-rescue review → PR →
 - Prisma models + migration
 - `lib/referral/settings.ts`, `codes.ts`, `types.ts`
 - Admin API: `GET/PATCH /api/admin/referrals/settings`
-- Admin tab: program toggle, reward $, coupon ID, attribution days
+- Admin tab: program toggle, tiered cash rewards, attribution days
 - Auto-generate referral code on creator first visit to `/referrals` (or lazy on signup completion)
 - **Tests:** settings validation, code generation uniqueness, admin auth
 
@@ -146,10 +146,13 @@ Each phase: **branch → implement → vitest → codex-rescue review → PR →
 
 ## Admin configuration guide
 
-1. Create a Stripe **Coupon** (e.g. `$10 off first month`) in Dashboard.
-2. Optionally create a **Promotion Code** linked to that coupon.
-3. Admin → Referrals: paste Coupon ID, set referrer reward (e.g. `$25`), enable program.
-4. Referrer reward is **independent** of coupon — platform pays referrer via Connect.
+1. Admin → Referrals: confirm Lite `$5`, Pro `$15`, and Max `$30` rewards.
+2. Enable the program when attribution and cash rewards should run.
+3. The referred creator receives no referral coupon; unrelated checkout loyalty
+   or general promotions remain governed by their own flows.
+4. Historical `stripeCouponId` and `stripePromotionCodeId` values remain stored
+   for audit compatibility only. New referral codes do not provision promos and
+   checkout never applies those IDs.
 
 ## Open questions (defaults chosen)
 
@@ -158,6 +161,7 @@ Each phase: **branch → implement → vitest → codex-rescue review → PR →
 | Conversion event | First `invoice.paid` after trial (not trial start) |
 | Brand referrals | Out of scope — creators only |
 | Recurring commission | One-time per referred creator (not recurring %) |
+| Referred-user discount | None — cash-only program |
 | PayPal direct | No — Stripe Connect only (already built) |
 
 ## Files (expected)
@@ -207,4 +211,3 @@ Creator referral withdrawals use **Stripe Connect Express** (`ConnectedPayoutAcc
 | Withdrawal paid via Connect | Referrer | `emailOnEarnings` |
 
 All user-facing referral emails go through `EmailOutbox` (async worker drain). Admin fraud alerts use the same outbox path with per-recipient `messageKey` dedupe.
-

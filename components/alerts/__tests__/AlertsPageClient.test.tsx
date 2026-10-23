@@ -396,7 +396,13 @@ describe("AlertsPageClient · collapsed list (§7 follow-up)", () => {
     );
     const { container } = render(<AlertsPageClient variant="brand" />);
     expect(screen.getByLabelText(/loading alerts/i)).toBeTruthy();
-    expect(container.querySelectorAll(".skeleton-shimmer")).toHaveLength(3);
+    const rows = screen.getAllByTestId("alerts-skeleton-row");
+    expect(rows).toHaveLength(3);
+    // ...and they are STATIC. The rows used to carry `.skeleton-shimmer`, an
+    // infinite background sweep; V2.1 allows no infinite animation outside
+    // RippleLoader (visual spec § Motion / § Texture), so the placeholder is a
+    // plain surface. Asserting its ABSENCE keeps this guard able to fail.
+    expect(container.querySelectorAll(".skeleton-shimmer")).toHaveLength(0);
     // Avoid an unresolved-promise dangling past the test.
     resolveFetch?.({ ok: true, json: () => Promise.resolve(payload()) });
   });

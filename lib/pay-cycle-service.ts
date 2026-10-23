@@ -739,6 +739,19 @@ async function computePayCycleEntryValues(
         // column in prod, so a linked row always carries a number. Fall back to
         // the legacy PostTarget.viewCount only when there is no linked
         // PlatformPost row (or, defensively, when the row carries no count).
+        //
+        // ⚠️ MONEY — PostTarget.viewCount MUST STAY WRITE-DEAD. Until 2026-08-25
+        // `PATCH /api/targets/[id]` let any creator set this field to any number
+        // on their own target, and this fallback paid it — self-served pay that
+        // also skipped the view-freeze window (the freeze only ever gates
+        // PlatformPost.viewCount via the sync). That route is DELETED and no
+        // application code writes the column any more; the guard that keeps it
+        // that way is app/api/__tests__/no-creator-writable-view-count.test.ts.
+        // Measured on production 2026-08-25 before the deletion: of 8,303
+        // PostTarget rows exactly 2 carried a non-zero viewCount, and both were
+        // `qa-862-*` fixtures — ZERO real rows depend on this fallback. It stays
+        // only because unlinked legacy targets are still a legitimate shape.
+        // If a writer is ever reintroduced, DELETE this fallback instead.
         viewCount: row?.viewCount ?? target.viewCount ?? 0,
         // Stable per-row key: the PlatformPost id when linked, else a stable
         // target composite (a failed-publish target has no post) — F3.

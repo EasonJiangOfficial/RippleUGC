@@ -82,6 +82,8 @@ describe("buildDigestEmail", () => {
     expect(subject).toBe("[RippleUGC] 2 new system-health alert(s): CRITICAL");
     expect(html).toContain("PUBLISH_FAILED");
     expect(html).toContain("/admin");
+    expect(html).toContain(">Unsubscribe</a>");
+    expect(html).toContain("/settings#emails");
   });
 
   it("escapes HTML in the message", () => {
@@ -289,7 +291,7 @@ describe("buildAnomalyEmail", () => {
       NOW,
     );
     expect(subject).toBe(
-      "[RippleUGC] ⚠ Spike: worker/publish-post — new error surge",
+      "[RippleUGC] ⚠ Spike: worker/publish-post, new error surge",
     );
   });
 
@@ -304,7 +306,7 @@ describe("buildAnomalyEmail", () => {
       }),
       NOW,
     );
-    expect(subject).toBe("[RippleUGC] ⚠ Error influx — 5x normal (3 areas)");
+    expect(subject).toBe("[RippleUGC] ⚠ Error influx: 5x normal (3 areas)");
   });
 
   it("outage subject is the loud CRITICAL variant", () => {
@@ -313,7 +315,7 @@ describe("buildAnomalyEmail", () => {
       NOW,
     );
     expect(subject).toBe(
-      "[RippleUGC] 🔴 OUTAGE: worker/publish-post — sustained CRITICAL",
+      "[RippleUGC] 🔴 OUTAGE: worker/publish-post, sustained CRITICAL",
     );
   });
 

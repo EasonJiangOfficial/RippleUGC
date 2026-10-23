@@ -40,6 +40,7 @@ vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 
 import { GET } from "@/app/api/finances/route";
+import { resetPlatformAvgCache } from "@/lib/finances/platform-rate";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -80,9 +81,13 @@ function makeCampaign(opts: {
   accountIds?: string[];
   // Projection-only fields (read only when projGranularity is requested).
   brandId?: string | null;
+  masterCampaignId?: string | null;
   createdAt?: Date;
   dailyVideos?: number;
   archivedAt?: Date | null;
+  isMaster?: boolean;
+  retainerEnabled?: boolean;
+  retainerAmount?: number | null;
 } = {}) {
   const accountIds = opts.accountIds ?? ["acct-1"];
   return {
@@ -98,9 +103,13 @@ function makeCampaign(opts: {
     cpmTiers: opts.cpmTiers ?? null,
     viewAggregationMode: opts.viewAggregationMode ?? null,
     brandId: opts.brandId ?? null,
+    masterCampaignId: opts.masterCampaignId ?? null,
     createdAt: opts.createdAt ?? new Date("2026-01-01T00:00:00Z"),
     dailyVideos: opts.dailyVideos ?? 1,
     archivedAt: opts.archivedAt ?? null,
+    isMaster: opts.isMaster ?? false,
+    retainerEnabled: opts.retainerEnabled ?? false,
+    retainerAmount: opts.retainerAmount ?? null,
     connectedAccounts: accountIds.map((id) => ({ id })),
   };
 }
@@ -1131,6 +1140,52 @@ describe("GET /api/finances", () => {
       projEnd: "2026-06-30T23:59:59.999Z",
     };
 
+    it("calendar opt-in uses only currently active deals for earnings, targets and projection while default keeps history", async () => {
+      authedSession();
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-06-20T12:00:00Z"));
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({ id: "own", accountIds: ["own-acct"], paymentPerVideo: 10, dailyVideos: 1, createdAt: new Date("2026-06-01T00:00:00Z") }),
+        makeCampaign({ id: "replica", masterCampaignId: "master", accountIds: ["rep-acct"], paymentPerVideo: 20, dailyVideos: 1, createdAt: new Date("2026-06-01T00:00:00Z") }),
+        makeCampaign({ id: "master", isMaster: true, accountIds: ["master-acct"], paymentPerVideo: 100, dailyVideos: 9, createdAt: new Date("2026-06-01T00:00:00Z") }),
+        makeCampaign({ id: "archived", archivedAt: new Date("2026-06-15T00:00:00Z"), accountIds: ["old-acct"], paymentPerVideo: 50, dailyVideos: 2, createdAt: new Date("2026-06-01T00:00:00Z") }),
+      ]);
+      const posts = [
+        makePlatformPost({ id: "own-post", connectedAccountId: "own-acct", paymentPerVideoSnapshot: 10, postedAt: new Date("2026-06-10T00:00:00Z") }),
+        makePlatformPost({ id: "rep-post", connectedAccountId: "rep-acct", paymentPerVideoSnapshot: 20, postedAt: new Date("2026-06-10T00:00:00Z") }),
+        makePlatformPost({ id: "master-post", connectedAccountId: "master-acct", paymentPerVideoSnapshot: 100, postedAt: new Date("2026-06-10T00:00:00Z") }),
+        makePlatformPost({ id: "old-post", connectedAccountId: "old-acct", paymentPerVideoSnapshot: 50, postedAt: new Date("2026-06-10T00:00:00Z") }),
+      ];
+      mocks.prisma.platformPost.findMany.mockImplementation(async ({ where }: { where: { connectedAccountId: { in: string[] } } }) => posts.filter((p) => where.connectedAccountId.in.includes(p.connectedAccountId)));
+      const active = await (await GET(getRequest({ ...JUNE, activeDeals: "1" }))).json();
+      expect(active.summary.totalEarned).toBe(30);
+      expect(active.summary.totalVideos).toBe(2);
+      expect(active.contentRows).toHaveLength(2);
+      expect(active.campaignEarnings).toHaveLength(2);
+      expect(active.dealTargets.map((d: { campaignId: string }) => d.campaignId)).toEqual(["own", "replica"]);
+      expect(active.projection.totals.projected).toBe(900);
+      const historical = await (await GET(getRequest(JUNE))).json();
+      expect(historical.summary.totalEarned).toBe(180);
+      expect(historical.summary.totalVideos).toBe(4);
+    });
+
+    it("calendar past month excludes a now-archived deal and projects active targets without accounts", async () => {
+      authedSession();
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-08-20T12:00:00Z"));
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({ id: "archived-after-june", archivedAt: new Date("2026-07-15T00:00:00Z"), accountIds: [], paymentPerVideo: 90, dailyVideos: 4, createdAt: new Date("2026-06-01T00:00:00Z") }),
+        makeCampaign({ id: "active-no-account", accountIds: [], paymentPerVideo: 7, dailyVideos: 2, createdAt: new Date("2026-06-01T00:00:00Z") }),
+        makeCampaign({ id: "active-zero-target", accountIds: [], paymentPerVideo: 100, dailyVideos: 0, createdAt: new Date("2026-06-01T00:00:00Z") }),
+      ]);
+      const body = await (await GET(getRequest({ ...JUNE, activeDeals: "1" }))).json();
+      expect(body.summary.totalEarned).toBe(0);
+      expect(body.dealTargets.map((d: { campaignId: string }) => d.campaignId)).toEqual(["active-no-account", "active-zero-target"]);
+      expect(body.projection.totals.projected).toBe(420);
+      expect(body.projection.totals.maxPosts).toBe(60);
+      expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+    });
+
     it("no projection params → no projection key (byte-identical payload)", async () => {
       authedSession();
       mocks.prisma.campaign.findMany.mockResolvedValue([makeCampaign()]);
@@ -1249,6 +1304,33 @@ describe("GET /api/finances", () => {
       expect(sum).toBe(body.projection.totals.projected);
     });
 
+    // Owner, 2026-10-21: a MONTH is a flat 30 days, so creation proration is
+    // pinned on a custom window (same June bounds) and the month gets its own case.
+    const JUNE_CUSTOM = { ...JUNE, projGranularity: "custom" };
+
+    it("month: a campaign created mid-month projects 30 × daily × base, spread over the weeks", async () => {
+      authedSession();
+      mocks.prisma.campaign.findMany.mockResolvedValue([
+        makeCampaign({
+          paymentPerVideo: 10,
+          dailyVideos: 3,
+          createdAt: new Date("2026-06-20T08:30:00Z"),
+        }),
+      ]);
+      mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+
+      const body = await (await GET(getRequest(JUNE))).json();
+      const line = body.projection.byCampaign[0];
+      expect(line.maxPosts).toBe(90); // 3/day × 30
+      expect(line.projected).toBe(900);
+      expect(body.projection.totals.projected).toBe(900);
+      // Spread over the 2/7/2 whole days the deal existed in each week (11):
+      // no bar before Jun 20, and the bars still sum to the $900 headline.
+      expect(
+        body.projection.buckets.map((b: { projected: number }) => b.projected),
+      ).toEqual([0, 0, 163.64, 572.72, 163.64]);
+    });
+
     it("buckets prorate a campaign created mid-period (Jun 20 08:30, 3/day, $10 → 0/0/60/210/60)", async () => {
       authedSession();
       mocks.prisma.campaign.findMany.mockResolvedValue([
@@ -1260,7 +1342,7 @@ describe("GET /api/finances", () => {
       ]);
       mocks.prisma.platformPost.findMany.mockResolvedValue([]);
 
-      const res = await GET(getRequest(JUNE));
+      const res = await GET(getRequest(JUNE_CUSTOM));
       const body = await res.json();
       // Bucket 3 (Jun 15–21) clamps to creation → 2 inclusive days × 3 ×
       // $10 = $60; bucket 4 full ($210); bucket 5 (2 days) $60.
@@ -1281,7 +1363,7 @@ describe("GET /api/finances", () => {
       ]);
       mocks.prisma.platformPost.findMany.mockResolvedValue([]);
 
-      const res = await GET(getRequest(JUNE));
+      const res = await GET(getRequest(JUNE_CUSTOM));
       const body = await res.json();
       const line = body.projection.byCampaign[0];
       expect(line.maxPosts).toBe(33);
@@ -1779,5 +1861,217 @@ describe("GET /api/finances — viewAggregationMode", () => {
     const body = await res.json();
     expect(body.earnings[0].totalViews).toBe(5000);
     expect(body.earnings[0].totalEarned).toBe(20);
+  });
+});
+
+describe("GET /api/finances — one clip on two rails", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.prisma.postTarget.findMany.mockResolvedValue([]);
+    mocks.prisma.creatorPaymentOverride.findMany.mockResolvedValue([]);
+  });
+
+  it("a boosted PARTNER copy and a Post-for-Me copy of the same reel count once", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ accountIds: ["partner-ig", "pfm-ig"], paymentPerVideo: 30 }),
+    ]);
+    const permalinkUrl = "https://www.instagram.com/reel/DauKYFGEryw/";
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      {
+        ...makePlatformPost({
+          id: "pp-partner",
+          connectedAccountId: "partner-ig",
+          platformPostId: "DauKYFGEryw",
+          viewCount: 2000,
+          paymentPerVideoSnapshot: 30,
+        }),
+        permalinkUrl,
+      },
+      {
+        ...makePlatformPost({
+          id: "pp-pfm",
+          connectedAccountId: "pfm-ig",
+          platformPostId: "17900000000000000",
+          viewCount: 2000,
+        }),
+        permalinkUrl,
+      },
+    ]);
+    const res = await GET(getRequest());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.earnings).toHaveLength(1);
+    expect(body.earnings[0].id).toBe("pp-partner");
+    expect(body.summary.totalEarned).toBe(30);
+    expect(body.contentRows).toHaveLength(1);
+  });
+});
+
+// ── Money Lost inputs (calendar estimate, display only) ──────────────────────
+
+describe("GET /api/finances — Money Lost inputs", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.prisma.postTarget.findMany.mockResolvedValue([]);
+    mocks.prisma.creatorPaymentOverride.findMany.mockResolvedValue([]);
+  });
+
+  it("keeps administrative master targets out of the calendar while retaining their earnings", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ id: "own", dailyVideos: 2, accountIds: ["acct-own"] }),
+      makeCampaign({ id: "replica", masterCampaignId: "template", dailyVideos: 1, accountIds: ["acct-replica"] }),
+      makeCampaign({ id: "template", isMaster: true, dailyVideos: 51, accountIds: ["acct-template"] }),
+      makeCampaign({ id: "paused", dailyVideos: 0, accountIds: [] }),
+      makeCampaign({ id: "archived", dailyVideos: 4, archivedAt: new Date("2026-06-02T00:00:00Z"), accountIds: [] }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({ id: "pp-template", connectedAccountId: "acct-template", paymentPerVideoSnapshot: 10 }),
+    ]);
+
+    const body = await (await GET(getRequest())).json();
+    expect(body.dealTargets.map((target: { campaignId: string }) => target.campaignId)).toEqual([
+      "own", "replica", "paused", "archived",
+    ]);
+    expect(body.dealTargets.filter((target: { dailyVideos: number; archivedAt: string | null }) => target.dailyVideos > 0 && target.archivedAt === null)
+      .reduce((sum: number, target: { dailyVideos: number }) => sum + target.dailyVideos, 0)).toBe(3);
+    expect(body.summary.totalEarned).toBe(10);
+  });
+
+  it("serves each deal's daily target window and tags content rows with their deal", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({
+        id: "camp-paid",
+        name: "Paid",
+        paymentPerVideo: 12,
+        dailyVideos: 3,
+        createdAt: new Date("2026-05-01T10:00:00Z"),
+        accountIds: ["acct-1"],
+      }),
+      makeCampaign({
+        id: "camp-free",
+        name: "Free",
+        paymentPerVideo: 0,
+        dailyVideos: 0,
+        archivedAt: new Date("2026-06-02T00:00:00Z"),
+        accountIds: ["acct-2"],
+      }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({ id: "pp-paid", connectedAccountId: "acct-1", paymentPerVideoSnapshot: 12 }),
+      makePlatformPost({
+        id: "pp-free",
+        connectedAccountId: "acct-2",
+        platformPostId: "ig-free",
+        paymentPerVideoSnapshot: 0,
+      }),
+    ]);
+
+    const res = await GET(getRequest());
+    const body = await res.json();
+    expect(body.dealTargets).toEqual([
+      {
+        campaignId: "camp-paid",
+        dailyVideos: 3,
+        createdAt: "2026-05-01T10:00:00.000Z",
+        archivedAt: null,
+        paymentPerVideo: 12,
+        retainerEnabled: false,
+        retainerAmount: null,
+      },
+      {
+        campaignId: "camp-free",
+        dailyVideos: 0,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        archivedAt: "2026-06-02T00:00:00.000Z",
+        paymentPerVideo: 0,
+        retainerEnabled: false,
+        retainerAmount: null,
+      },
+    ]);
+    // The unpaid deal's post is hidden from `earnings` but still counts as
+    // posted, so the calendar's per-day count and the target math agree.
+    expect(
+      body.contentRows.map((r: { campaignId: string }) => r.campaignId).sort(),
+    ).toEqual(["camp-free", "camp-paid"]);
+    // Display-only: the money totals are untouched by any of it.
+    expect(body.summary.totalEarned).toBe(12);
+  });
+
+  it("serves dealTargets on the no-connected-accounts early return too", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ id: "camp-x", accountIds: [] }),
+    ]);
+    const body = await (await GET(getRequest())).json();
+    expect(body.dealTargets).toHaveLength(1);
+    expect(body.dealTargets[0].campaignId).toBe("camp-x");
+  });
+
+  it("serves Ripple's average per video only on the calendar's loss read", async () => {
+    resetPlatformAvgCache();
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ id: "camp-r", retainerEnabled: true, retainerAmount: 300, accountIds: ["acct-1"] }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({ id: "pp-1", connectedAccountId: "acct-1", paymentPerVideoSnapshot: 12 }),
+    ]);
+    const plain = await (await GET(getRequest())).json();
+    expect(plain).not.toHaveProperty("platformAvgPerVideo");
+    expect(plain.dealTargets[0]).toMatchObject({ retainerEnabled: true, retainerAmount: 300 });
+    const loss = await (await GET(getRequest({ lossRates: "1" }))).json();
+    expect(loss.platformAvgPerVideo).toBe(12);
+    // Display-only: the money totals are the same with or without it.
+    expect(loss.summary.totalEarned).toBe(plain.summary.totalEarned);
+    resetPlatformAvgCache();
+  });
+
+  it("the windowed loss read carries the creator's prior per-deal sums (narrow read)", async () => {
+    resetPlatformAvgCache();
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ id: "camp-p", accountIds: ["acct-1"] }),
+    ]);
+    const start = "2026-07-03T00:00:00.000Z";
+    mocks.prisma.platformPost.findMany.mockImplementation(
+      async (q: { where: { postedAt?: { lt?: Date } }; take?: number }) =>
+        q.where.postedAt?.lt
+          ? [makePlatformPost({ id: "old-1", connectedAccountId: "acct-1", paymentPerVideoSnapshot: 9 })]
+          : [],
+    );
+    const body = await (await GET(getRequest({ lossRates: "1", start }))).json();
+    expect(body.priorRates).toEqual({ "camp-p": { sum: 9, n: 1 } });
+    type Q = { where: { postedAt?: { lt?: Date } }; select: Record<string, unknown> };
+    const priorCall = (mocks.prisma.platformPost.findMany.mock.calls as unknown as [Q][])
+      .map(([q]) => q)
+      .find((q) => q.where.postedAt?.lt)!;
+    expect(priorCall.where.postedAt!.lt!.toISOString()).toBe(start);
+    // Narrow: no caption, media or other display columns.
+    expect(priorCall.select).not.toHaveProperty("caption");
+    expect(priorCall.select).not.toHaveProperty("mediaUrl");
+    resetPlatformAvgCache();
+  });
+
+  it("a failed Ripple-average read never fails the loss read", async () => {
+    resetPlatformAvgCache();
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ id: "camp-f", accountIds: ["acct-1"] }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockImplementation(async (q: { take?: number }) => {
+      if (q.take) throw new Error("statement timeout");
+      return [makePlatformPost({ id: "pp-1", connectedAccountId: "acct-1", paymentPerVideoSnapshot: 12 })];
+    });
+    const res = await GET(getRequest({ lossRates: "1" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.platformAvgPerVideo).toBeNull();
+    expect(body.dealTargets).toHaveLength(1);
+    err.mockRestore();
+    resetPlatformAvgCache();
   });
 });

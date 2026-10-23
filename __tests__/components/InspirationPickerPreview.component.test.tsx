@@ -588,11 +588,9 @@ describe("InspirationPickerPanel — picker-only responsibilities survive unific
     await openPreview(user);
     await user.click(screen.getByRole("button", { name: /get transcript/i }));
 
-    const line = await screen.findByText(
-      /transcribing… this can take up to a minute\./i,
-    );
+    const line = await screen.findByText(/transcribing your video/i);
     // Announced politely, so a screen reader hears progress rather than
-    // silence during a job that can run for a minute.
+    // silence during a job that can run for minutes.
     expect(line).toHaveAttribute("role", "status");
     expect(line).toHaveAttribute("aria-live", "polite");
   });

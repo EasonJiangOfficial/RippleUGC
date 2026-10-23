@@ -32,6 +32,10 @@ const mockPrisma = vi.hoisted(() => ({
   brandMembership: { findMany: vi.fn(), findUnique: vi.fn() },
   user: { findMany: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
+  // The member rollup aggregates IN POSTGRES now (one row per member) rather
+  // than loading every ScheduledPost + its targets. `scheduledPost.findMany`
+  // stays above so the tests can assert it is no longer reached.
+  $queryRaw: vi.fn(),
   campaign: { findMany: vi.fn(), findUnique: vi.fn() },
   platformPost: { findMany: vi.fn() },
   postTarget: { findMany: vi.fn() },
@@ -128,16 +132,13 @@ beforeEach(() => {
     { id: "peer-b", name: "Peer B", image: null },
   ]);
 
-  // Published activity (views come from linked PlatformPost.viewCount).
-  mockPrisma.scheduledPost.findMany.mockResolvedValue([
-    {
-      userId: "peer-a",
-      targets: [{ platformPost: { viewCount: 8_000 } }],
-    },
-    {
-      userId: "peer-b",
-      targets: [{ platformPost: { viewCount: 2_000 } }],
-    },
+  // Published activity, already grouped by member — the same numbers the old
+  // row-loading fixture produced (1 video / 8,000 views and 1 / 2,000).
+  // Postgres returns COUNT/SUM as bigint, so the fake does too.
+  mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+  mockPrisma.$queryRaw.mockResolvedValue([
+    { userId: "peer-a", videoCount: BigInt(1), totalViews: BigInt(8_000) },
+    { userId: "peer-b", videoCount: BigInt(1), totalViews: BigInt(2_000) },
   ]);
 
   // Campaigns/brands per member.

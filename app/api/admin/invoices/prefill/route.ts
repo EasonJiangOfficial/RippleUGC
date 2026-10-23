@@ -9,7 +9,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { toNum } from "@/lib/money";
 
 export async function GET(req: NextRequest) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:invoices");
   if (auth.error) return auth.error;
 
   const { searchParams } = new URL(req.url);

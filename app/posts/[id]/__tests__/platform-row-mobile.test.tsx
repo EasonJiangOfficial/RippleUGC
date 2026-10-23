@@ -138,7 +138,8 @@ const POST_PAYLOAD = {
       status: "PUBLISHED",
       platformPostId: "vid1",
     }),
-    // FAILED + autoRetryAt in the future: manual Retry must stay hidden.
+    // FAILED + autoRetryAt in the future: manual Retry must STILL be reachable
+    // (2026-08-15 — this row used to show only a date and no control at all).
     target({
       id: "t-fb-autoretry",
       platform: "FACEBOOK",
@@ -175,6 +176,27 @@ function rowFor(node: Element): Element {
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 describe("post detail page — platform target row (mobile overflow)", () => {
+  it("keeps partial cancellation error while refreshing the post", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => ({ ok: init?.method !== "DELETE", status: init?.method === "DELETE" ? 409 : 200, json: async () => init?.method === "DELETE" ? { error: "One target remains posted", refreshRequired: true, cancelled: false } : { ...POST_PAYLOAD, publishTransport: "SWELLO" } }));
+    global.fetch = fetcher as unknown as typeof fetch;
+    render(<PostDetailPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("One target remains posted"));
+    await waitFor(() => expect(fetcher.mock.calls.filter(([, init]) => init?.method !== "DELETE").length).toBeGreaterThan(1));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("history will be kept"));
+    expect(routerMock.replace).not.toHaveBeenCalled(); expect(toastMock.success).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+  it("confirmed cancellation is not labelled a permanent deletion", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    global.fetch = vi.fn(async (_url: unknown, init?: RequestInit) => ({ ok: true, status: 200, json: async () => init?.method === "DELETE" ? { success: true, cancelled: true } : { ...POST_PAYLOAD, publishTransport: "SWELLO" } })) as unknown as typeof fetch;
+    render(<PostDetailPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Post cancelled"));
+    expect(toastMock.success).not.toHaveBeenCalledWith("Post deleted");
+    confirm.mockRestore();
+  });
   it("truncates a long handle and carries a min-w-0 flex ancestor so it can actually shrink", async () => {
     render(<PostDetailPage />);
     const handle = await screen.findByText(`@${LONG_HANDLE}`);
@@ -253,12 +275,62 @@ describe("post detail page — platform target row (mobile overflow)", () => {
     });
   });
 
-  it("hides the manual Retry button on a FAILED target with a future autoRetryAt", async () => {
+  /**
+   * Owner report (2026-08-15): a TikTok target had been failing for three days
+   * and its row offered NOTHING but "Auto-retry Aug 15, 11:10 PM" — no retry
+   * control anywhere on the surface where the failure is visible. The old rule
+   * ("hide Retry while a cap auto-retry is pending, a manual retry can't
+   * succeed inside the window") rested on a wrong model of the cap: it is an
+   * APP-WIDE distinct-creator quota whose slots free up continuously, so a
+   * manual retry has the same real chance as the scheduled one.
+   *
+   * So: the affordance is present on EVERY FAILED target, and the pending
+   * auto-retry is shown ALONGSIDE it together with a plain statement that the
+   * block is on the platform's side and retrying may not get through.
+   */
+  it("keeps the manual Retry reachable on a FAILED target with a future autoRetryAt, next to the scheduled time", async () => {
     render(<PostDetailPage />);
     const autoHandle = await screen.findByText("@autoretryfb");
     const row = rowFor(autoHandle);
 
-    expect(row.querySelector("button")).toBeNull();
+    const retry = Array.from(row.querySelectorAll("button")).find((b) =>
+      /^retry$/i.test(b.textContent?.trim() ?? ""),
+    );
+    expect(retry).toBeTruthy();
+    expect((retry as HTMLButtonElement).disabled).toBe(false);
     expect(row.textContent).toMatch(/Auto-retry/);
+  });
+
+  it("states plainly that the block is the platform's, so a manual retry may not get through", async () => {
+    render(<PostDetailPage />);
+    const autoHandle = await screen.findByText("@autoretryfb");
+    const row = rowFor(autoHandle);
+
+    expect(row.textContent).toMatch(/retrying this automatically/i);
+    expect(row.textContent).toMatch(/may\s+not\s+get\s+through/i);
+    // Never re-introduce the false reset promise.
+    expect(row.textContent).not.toMatch(/resets/i);
+  });
+
+  it("fires the retry-target POST for a capped target too (the affordance actually works)", async () => {
+    render(<PostDetailPage />);
+    const autoHandle = await screen.findByText("@autoretryfb");
+    const row = rowFor(autoHandle);
+    const retry = Array.from(row.querySelectorAll("button")).find((b) =>
+      /^retry$/i.test(b.textContent?.trim() ?? ""),
+    )!;
+
+    fireEvent.click(retry);
+
+    await waitFor(() => {
+      const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls;
+      const posted = calls.find(
+        (c) =>
+          String(c[0]) === "/api/posts/post-1/retry-target" &&
+          c[1]?.method === "POST" &&
+          String(c[1]?.body).includes("t-fb-autoretry"),
+      );
+      expect(posted).toBeTruthy();
+    });
   });
 });

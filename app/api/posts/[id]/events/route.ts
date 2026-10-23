@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveActingUserId } from "@/lib/community";
 import { scopeRowAdmission } from "@/lib/community/session-scope";
 import { createSubscriber } from "@/lib/redis-pubsub";
+import { postEventsChannel } from "@/lib/redis-namespace";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -62,7 +63,8 @@ export async function GET(
   const stream = new ReadableStream({
     start(controller) {
       const sub = createSubscriber();
-      const channel = `post-events:${id}`;
+      // Same derivation as the publisher — see postEventsChannel().
+      const channel = postEventsChannel(id);
 
       sub.subscribe(channel).catch((err) => {
         console.error("[sse] Failed to subscribe:", err);

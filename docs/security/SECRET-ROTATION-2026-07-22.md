@@ -1,5 +1,46 @@
 # Secret Rotation Runbook — 2026-07-22
 
+> **SUPERSEDED for `ENCRYPTION_KEY` (2026-10-22).** This runbook names the
+> deleted `Portfolio-builder` service and a 13-column inventory (6 models), and
+> its "ENCRYPTION_KEY last, in a freeze window" ordering (sections E3/E4) no
+> longer applies. The app now has a decrypt-only fallback key,
+> `ENCRYPTION_KEY_PREVIOUS` (`lib/encrypt.ts`, `lib/email/unsubscribe.ts`), and
+> `scripts/rotate-encryption-key.ts` covers 15 columns with compare-and-swap
+> writes. Rotate `ENCRYPTION_KEY` with no freeze, in this order, on **every**
+> carrier (Vercel and every Railway worker) before the next step:
+>
+> 0. Confirm every carrier runs a build that contains the dual-key change
+>    (`lib/encrypt.ts` reads `ENCRYPTION_KEY_PREVIOUS`). Check the deployed
+>    commit on Vercel and on each Railway worker; workers deploy separately. A
+>    carrier on older code ignores PREVIOUS: after step 2 it would write NEW but
+>    could not read any OLD row until the script finishes.
+> 1. Set `ENCRYPTION_KEY_PREVIOUS=NEW` everywhere and redeploy. Hosts still
+>    encrypt with OLD but can already read NEW.
+> 2. Swap: `ENCRYPTION_KEY=NEW` and `ENCRYPTION_KEY_PREVIOUS=OLD` everywhere,
+>    redeploy. Both keys read; new writes use NEW.
+> 3. Run the script with that same env (it falls back to
+>    `ENCRYPTION_KEY`/`ENCRYPTION_KEY_PREVIOUS`): `--dry-run`, then a real run.
+>    The log names the env var each key came from. `raced` and `notCiphertext`
+>    (ConnectedAccount.accessToken on META_DIRECT rows only) are expected and
+>    not errors; `unexpectedPlaintext` anywhere else fails the run. Check that
+>    `notCiphertext` is 3 (the META_DIRECT plaintext tokens on production); a
+>    higher count needs a look before step 5. `raced` on
+>    DriveWatchFolder is expected noise: an in-flight app refresh then misses
+>    its own compare-and-swap, re-reads, and calls Google once more. No data is
+>    lost. A "keys are backwards" warning on a first run means step 2 is not
+>    done. If a host logs `ENCRYPTION_KEY_PREVIOUS is set but is not a
+>    64-character hex key`, fix that value (often a trailing newline) first.
+> 4. Verify: `--verify-only` must report `verifyFailed=0`.
+> 5. Drop `ENCRYPTION_KEY_PREVIOUS` everywhere and redeploy. In a **leak**
+>    rotation (the Railway incident), do this right after verify passes: while
+>    PREVIOUS=OLD is set, whoever holds the leaked key can still forge
+>    unsubscribe links, and ciphertext made with it still decrypts. Accept that
+>    unsubscribe links emailed under OLD stop working (the Settings toggle still
+>    works). Keep PREVIOUS longer only in a routine, no-leak rotation.
+>
+> Payout recipient fingerprints (`lib/payout/recipient-fingerprint.ts`) still
+> use `ENCRYPTION_KEY` alone. The rest of this document is kept as history.
+
 **Trigger:** 11 production secret **values** were printed into a local agent
 transcript. Exposure is **local-machine transcripts only** (no known third-party
 access). The owner authorized rotation. This runbook rotates every exposed

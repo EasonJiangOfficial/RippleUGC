@@ -36,28 +36,34 @@ function outcomeFor(status: RetryResultStatus): Outcome {
       return {
         emoji: "✓",
         heading: "Re-posted",
-        body: "We re-published your post. You can close this tab — it's live now.",
+        body: "We re-published your post. You can close this tab. It's live now.",
         accent: "#059669",
       };
     case "already":
       return {
         emoji: "✓",
         heading: "Already published",
-        body: "This post is already live — no retry was needed. You're all set.",
+        body: "This post is already live: no retry was needed. You're all set.",
         accent: "#059669",
       };
     case "processing":
       return {
         emoji: "⏳",
         heading: "Still publishing",
-        body: "Your previous attempt is still being processed. No retry is needed — it should finish shortly.",
+        body: "Your previous attempt is still being processed. No retry is needed. It should finish shortly.",
         accent: "#2563eb",
       };
     case "cap":
       return {
         emoji: "⏱",
         heading: "TikTok daily cap reached",
-        body: "TikTok limits how many posts can publish in a 24-hour window. This resets within 24 hours — try again then.",
+        // ⚠️ NOT "resets within 24h" — that names a wrong mechanism (see
+        // lib/posts/cap-retry.ts's docblock). This is TikTok's cap on how many
+        // distinct creators may post through Ripple's single API client in a
+        // 24h window, shared across every Ripple creator, lifted only by an
+        // audit — not by waiting out a fixed clock. Ripple auto-retries this
+        // post on its own schedule; nothing for the visitor to do or time.
+        body: "TikTok limits how many creators can post through Ripple's app in a 24-hour window — this is shared across every Ripple creator, not a limit on this account. Ripple is retrying it automatically. No action needed here.",
         accent: "#d97706",
       };
     case "invalid":

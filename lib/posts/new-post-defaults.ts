@@ -17,10 +17,19 @@
  */
 
 /**
- * ─── APPROVAL DEFAULTS **ON** FOR A NEW POST (owner directive, repeated) ─────
+ * ─── APPROVAL DEFAULTS **OFF** FOR A NEW POST (owner directive, 2026-10-22) ──
  *
- * *"This should be enabled by default on the Post Planner Slide-out. It should
- * be enabled by default and should be opt-out"*.
+ * *"make require approval off by defualt instead of on"*. This SUPERSEDES the
+ * earlier directive (*"This should be enabled by default on the Post Planner
+ * Slide-out. It should be enabled by default and should be opt-out"*). The
+ * hold is now opt-IN: a new post publishes unless the creator turns it on.
+ *
+ * Every creation-time toggle (single-post composer, batch composer, batch
+ * panel, planner slide-out on a post with no row yet) starts from THIS value,
+ * and a slide-out opened on an EXISTING post shows that row's stored value.
+ *
+ * ⚠️ Brand/campaign approval (`Campaign.requireApproval`, `approvalMode`) is a
+ * different concept and is untouched by this flag.
  *
  * ⛔ THE DEFAULT LIVES HERE AND AT THE POINT OF CREATION — **NOT IN THE COLUMN
  * AND NOT IN THE READ PATH.** `ScheduledPost.creatorRequireApproval` is
@@ -45,4 +54,4 @@
  * ⚠️ NOT the editor hold. `lib/posts/editor-hold.ts` owns that gate and is a
  * separate concept; do not conflate them.
  */
-export const NEW_POST_REQUIRE_APPROVAL = true;
+export const NEW_POST_REQUIRE_APPROVAL = false;

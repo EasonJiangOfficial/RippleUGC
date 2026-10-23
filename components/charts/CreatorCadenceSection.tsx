@@ -44,6 +44,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { PostingCadenceCalendar } from "@/components/charts/PostingCadenceCalendar";
 import type { CadenceData, DateRangePreset } from "@/lib/brand/creator-cadence";
 import { loadedTerminalThumbPixel } from "@/lib/inspiration/thumbnail-proxy";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 
 interface CadenceVideo {
   videoId: string;
@@ -76,9 +77,9 @@ const PRESETS: { value: DateRangePreset; label: string }[] = [
 ];
 
 function fmtNum(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function fmtDate(iso: string): string {
@@ -370,7 +371,7 @@ export function CreatorCadenceSection({ creatorId }: { creatorId: string }) {
                     <div className="ml-auto flex items-center gap-4 text-sm">
                       <span className="inline-flex items-center gap-1 text-themed tabular-nums">
                         <Eye className="h-3.5 w-3.5 text-[var(--link)]" />
-                        {fmtNum(v.views)}
+                        {formatViewCount(v.views)}
                       </span>
                       <span className="inline-flex items-center gap-1 text-themed-muted tabular-nums">
                         <Heart className="h-3.5 w-3.5 text-[var(--link)]" />

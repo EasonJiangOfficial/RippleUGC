@@ -60,7 +60,9 @@ export interface TrackerCreator {
   name: string | null;
   email?: string | null;
   image: string | null;
-  /** ISO membership join date, for the derived "Days since joined" column. */
+  /** ISO membership join date, for the derived "Days since joined" column
+   *  (OrgRosterCreator.joinedAt, ridden verbatim — both callers already pass
+   *  the full roster row here). */
   joinedAt?: string | null;
   /** Latest progress-log entry, for the Activity column. */
   latestEntry?: LatestProgressLogEntryPayload | null;

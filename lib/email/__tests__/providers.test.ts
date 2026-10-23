@@ -71,6 +71,28 @@ describe("SESProvider", () => {
     );
   });
 
+  it("removes subject line breaks and controls for the SES fallback", async () => {
+    process.env.AWS_REGION = "us-east-1";
+    process.env.AWS_ACCESS_KEY_ID = "AKIATEST";
+    process.env.AWS_SECRET_ACCESS_KEY = "secret";
+    const { SESProvider } = await import("../providers");
+    const aws = await import("@aws-sdk/client-ses");
+    await new SESProvider().send({ to: "creator@example.com", subject: "You claimed “Brooo😭\n❤️”", html: "<p>h</p>", messageKey: "claim:1" });
+    expect(vi.mocked(aws.SendEmailCommand).mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ Message: expect.objectContaining({ Subject: { Data: "You claimed “Brooo😭 ❤️”", Charset: "UTF-8" } }) }),
+    );
+  });
+
+  it("classifies SES IAM send denial as systemic even when an identity email appears in the message", async () => {
+    process.env.AWS_REGION = "us-east-1";
+    process.env.AWS_ACCESS_KEY_ID = "AKIATEST";
+    process.env.AWS_SECRET_ACCESS_KEY = "secret";
+    const denial = Object.assign(new Error("User arn:aws:iam::123:user/auto-ugc is not authorized to perform ses:SendEmail on identity/x@example.com"), { $metadata: { httpStatusCode: 403 } });
+    sendMock.mockRejectedValueOnce(denial);
+    const { SESProvider } = await import("../providers");
+    expect(await new SESProvider().send({ to: "creator@example.com", subject: "Normal subject", html: "<p>h</p>", messageKey: "k" })).toMatchObject({ status: "definite-failure", failureKind: "systemic" });
+  });
+
   it("returns definite-failure when AWS credentials or region are missing", async () => {
     process.env.RESEND_FROM = "RippleUGC <noreply@rippleugc.com>";
 

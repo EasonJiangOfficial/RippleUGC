@@ -1,12 +1,22 @@
 /**
  * Sync all YouTube videos for a connected channel.
  *
- * - Initial sync: fetches all videos via /youtube/v3/search (channel uploads, ordered by date)
- *   then enriches with snippet + statistics via /youtube/v3/videos
+ * - Lists the channel's uploads: channels.list (contentDetails.relatedPlaylists
+ *   .uploads, 1 unit) then playlistItems.list on that playlist (1 unit per page
+ *   of 50), then enriches with snippet + statistics + status via videos.list
+ *   (1 unit per 50 ids).
  * - Refresh: updates view counts for non-frozen posts
  *
+ * ⚠️ NOT search.list. It cost 100 units PER PAGE and this walk runs on every
+ * sync, so on Ripple's own project (10,000 units/day, shared with the
+ * inspiration and boosted readers — lib/scrape/youtube-data-budget.ts) it would
+ * have priced every direct channel out. Same output as before: the uploads
+ * playlist also holds the owner's private and unlisted uploads, which a
+ * search never returned, so only `privacyStatus: "public"` videos are kept.
+ *
  * Docs:
- *  - https://developers.google.com/youtube/v3/docs/search/list
+ *  - https://developers.google.com/youtube/v3/docs/channels/list
+ *  - https://developers.google.com/youtube/v3/docs/playlistItems/list
  *  - https://developers.google.com/youtube/v3/docs/videos/list
  */
 import axios from "axios";
@@ -14,6 +24,7 @@ import { prisma } from "@/lib/prisma";
 import { highestTierReached } from "@/lib/milestones/select";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
+import { getSiteSettings } from "@/lib/site-settings";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import {
   mirrorThumbnails,
@@ -23,7 +34,7 @@ import {
 } from "@/lib/inspiration/thumbnail-mirror";
 import { differenceInDays } from "date-fns";
 
-const YT_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
+const YT_PLAYLIST_ITEMS_URL = "https://www.googleapis.com/youtube/v3/playlistItems";
 const YT_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos";
 const YT_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels";
 const MAX_RESULTS_PER_PAGE = 50;
@@ -50,42 +61,48 @@ interface YouTubeVideoItem {
   id: string;
   snippet?: YouTubeSnippet;
   statistics?: YouTubeStatistics;
-}
-
-interface SearchItem {
-  id?: { videoId?: string };
+  status?: { privacyStatus?: string };
 }
 
 /**
- * Fetch all video IDs for a channel via search.list (paginated).
+ * Fetch all video IDs for a channel: its uploads playlist, newest first,
+ * paginated. 1 unit for the channel + 1 per page.
  */
 async function fetchAllVideoIds(channelId: string, accessToken: string): Promise<string[]> {
-  const ids: string[] = [];
-  let pageToken: string | undefined;
+  const headers = { Authorization: `Bearer ${accessToken}` };
+  const channelRes = await axios.get<{
+    items?: Array<{ contentDetails?: { relatedPlaylists?: { uploads?: string } } }>;
+  }>(YT_CHANNELS_URL, {
+    params: { part: "contentDetails", id: channelId },
+    headers,
+    timeout: 15_000,
+  });
+  const playlistId =
+    channelRes.data?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+  if (!playlistId) return [];
 
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  let pageToken: string | undefined;
   do {
     const params: Record<string, string> = {
-      part: "id",
-      channelId,
-      type: "video",
-      order: "date",
+      part: "contentDetails",
+      playlistId,
       maxResults: String(MAX_RESULTS_PER_PAGE),
     };
     if (pageToken) params.pageToken = pageToken;
 
     const res = await axios.get<{
-      items?: SearchItem[];
+      items?: Array<{ contentDetails?: { videoId?: string } }>;
       nextPageToken?: string;
-    }>(YT_SEARCH_URL, {
-      params,
-      headers: { Authorization: `Bearer ${accessToken}` },
-      timeout: 15_000,
-    });
+    }>(YT_PLAYLIST_ITEMS_URL, { params, headers, timeout: 15_000 });
 
-    const items = res.data?.items ?? [];
-    for (const item of items) {
-      const vid = item.id?.videoId;
-      if (vid) ids.push(vid);
+    for (const item of res.data?.items ?? []) {
+      const vid = item.contentDetails?.videoId;
+      if (vid && !seen.has(vid)) {
+        seen.add(vid);
+        ids.push(vid);
+      }
     }
     pageToken = res.data?.nextPageToken;
   } while (pageToken);
@@ -95,6 +112,7 @@ async function fetchAllVideoIds(channelId: string, accessToken: string): Promise
 
 /**
  * Fetch snippet + statistics for a list of video IDs (batched 50 at a time).
+ * Public videos only — see the module docblock.
  */
 async function fetchVideoDetails(
   videoIds: string[],
@@ -104,11 +122,15 @@ async function fetchVideoDetails(
   for (let i = 0; i < videoIds.length; i += VIDEOS_BATCH_SIZE) {
     const batch = videoIds.slice(i, i + VIDEOS_BATCH_SIZE);
     const res = await axios.get<{ items?: YouTubeVideoItem[] }>(YT_VIDEOS_URL, {
-      params: { part: "snippet,statistics", id: batch.join(",") },
+      params: { part: "snippet,statistics,status", id: batch.join(",") },
       headers: { Authorization: `Bearer ${accessToken}` },
       timeout: 15_000,
     });
-    out.push(...(res.data?.items ?? []));
+    for (const item of res.data?.items ?? []) {
+      // Absent status (an older recorded shape) is kept, as search kept it.
+      const privacy = item.status?.privacyStatus;
+      if (privacy === undefined || privacy === "public") out.push(item);
+    }
   }
   return out;
 }
@@ -270,14 +292,20 @@ export async function syncYouTubePosts(
   // writes only real Prisma columns.
   const { campaignViewFreezeDays, ...paySnapshot } =
     (await loadCampaignPaySnapshot(connectedAccountId)) ?? {};
-  // Effective counting window (stack 2): campaign override → caller's site
-  // value → the shared DEFAULT_VIEW_FREEZE_DAYS. `?? null` guards
-  // mocked/legacy snapshot shapes. There is deliberately NO local fallback
-  // here: resolveViewFreezeDays already ends at lib/view-freeze-defaults.ts,
-  // and a module-local one would shadow it with a second, wrong number.
+  // Effective counting window (stack 2): campaign override → the site value →
+  // the shared DEFAULT_VIEW_FREEZE_DAYS. `?? null` guards mocked/legacy
+  // snapshot shapes. There is deliberately NO local NUMERIC fallback here:
+  // resolveViewFreezeDays already ends at lib/view-freeze-defaults.ts, and a
+  // module-local one would shadow it with a second, wrong number.
+  //
+  // ⚠️ A caller that supplies NO site value gets it READ HERE rather than
+  // silently landing on the 14-day default — see the same block in
+  // lib/sync/instagram-sync.ts for the five entry points that supply nothing
+  // (the YouTube OAuth reconnect resync is one of them). `getSiteSettings` is
+  // cached 30s, not a per-sync query.
   const effectiveFreezeDays = resolveViewFreezeDays(
     campaignViewFreezeDays ?? null,
-    viewFreezeDays,
+    viewFreezeDays ?? (await getSiteSettings()).viewFreezeDays,
   );
 
   let synced = 0;

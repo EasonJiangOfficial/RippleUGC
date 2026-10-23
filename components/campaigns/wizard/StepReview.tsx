@@ -5,7 +5,7 @@
  *
  * Presentational summary of the campaign the earlier steps created and
  * configured (name/color, default hashtags, daily limit, pay). The campaign
- * already exists at this point — it was created at Step 1 and each subsequent
+ * already exists at this point — it was created at Step 2 and each subsequent
  * step PATCHed it — so "Go to campaign" simply navigates to its page.
  */
 
@@ -83,7 +83,7 @@ export function StepReview({
             <span className="font-medium">{campaign.name}</span>
           </ReviewRow>
 
-          <ReviewRow icon={<Hash className="h-4 w-4" />} label="Default hashtags">
+          <ReviewRow icon={<Hash className="h-4 w-4" />} label="Default hashtags & @mentions">
             {hashtags.length > 0 ? (
               <span className="flex flex-wrap gap-1.5">
                 {hashtags.map((t, i) => (
@@ -113,8 +113,7 @@ export function StepReview({
 
           <ReviewRow icon={<Share2 className="h-4 w-4" />} label="Accounts">
             <span className="text-themed-muted">
-              Accounts you connected are linked to this UGC deal. Add more anytime
-              from the UGC deal page.
+              Accounts you connected are linked to this UGC deal. Add more anytime from the UGC deal page.
             </span>
           </ReviewRow>
         </Card>

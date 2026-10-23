@@ -1,4 +1,47 @@
+import path from "node:path";
 import type { NextConfig } from "next";
+import { isQaWorktree } from "./scripts/qa/guard/qa-worktree";
+
+/**
+ * ⛔ `next dev` WAS THE ONE LAUNCHER WITH NO TREE-KEYED RAIL.
+ *
+ * `playwright.config.ts`, `vitest.setup.ts`, `integration/db.ts` and
+ * `e2e/assert-local-database.ts` all key off the gitignored `.env.qa` at the
+ * repo root; this file did not, while `package.json` ships `dev = next dev`.
+ * A bare `npm run dev` in the sealed worktree therefore started an UNGUARDED
+ * Next server — no egress deny, no child allow-list, no Prisma rail.
+ *
+ * Same key as the others, so it is inert in every other checkout (no `.env.qa`
+ * exists on `v2/catchup`, on `main`, or on Vercel): in a QA worktree the guard
+ * must actually be loaded, which `scripts/qa/infra/env.sh` and
+ * `scripts/qa/infra/qa.sh` both do. `scripts/qa/infra/up.sh` goes through the
+ * same door, so the documented way to boot a lane is unaffected.
+ */
+/**
+ * ⛔ ROUND 4: THE PREDICATE IS THE GUARD ITSELF, NOT `QA_GUARD`'S PRESENCE.
+ *
+ * This line was `!process.env.QA_GUARD` — presence, exactly the mistake round 3
+ * fixed for BASE_URL and repeated here. `env.sh` exports QA_GUARD, and a
+ * caller's `NODE_OPTIONS=--max-old-space-size=9216` prefix REPLACES the
+ * `--require` while leaving QA_GUARD behind, so the rail read "armed" for a
+ * process with no guard in it. Measured: `QA_GUARD present = true` with
+ * `guard installed = false`. `globalThis.__qaPreflightInstalled` is set by the
+ * guard's own installEgressGuard(), so it cannot be true without the rails.
+ */
+if (isQaWorktree() && !(globalThis as { __qaPreflightInstalled?: boolean }).__qaPreflightInstalled) {
+  throw new Error(
+    [
+      "next refused to start: this is a sealed QA worktree (.env.qa is present) and the egress",
+      "guard is NOT installed in this process, so this server would reach the real internet.",
+      `(QA_GUARD is ${process.env.QA_GUARD ? "set" : "unset"} — that variable is not the rail. A`,
+      " NODE_OPTIONS= prefix replaces the --require that is.)",
+      "",
+      "  Boot a lane:            scripts/qa/infra/up.sh",
+      "  Or one process by hand: scripts/qa/infra/qa.sh next dev",
+      "  See docs/QA-ENV.md §7.",
+    ].join("\n"),
+  );
+}
 
 const nextConfig: NextConfig = {
   // Point the BUILD's type-check at a tsconfig that excludes tests — see
@@ -6,8 +49,48 @@ const nextConfig: NextConfig = {
   // checking 2,117 test files that are not in the bundle). CI and the
   // pre-merge gate still type-check EVERYTHING via tsconfig.json.
   typescript: { tsconfigPath: "tsconfig.build.json" },
-
-  allowedDevOrigins: ["*.ngrok-free.dev"],
+  // ⛔ PARALLEL QA LANES. Next 16 refuses a SECOND `next dev` started from the
+  // same project DIRECTORY, whatever port it is given:
+  //
+  //     ⨯ Another next dev server is already running.
+  //       - Local: http://localhost:3101   - PID: 87037
+  //       - Dir:   …/.claude/worktrees/v2-qa
+  //
+  // The `turbopack.root` pin below fixes the CROSS-worktree case (one repo,
+  // several worktrees); this is the SAME-worktree case, and the lock it trips
+  // lives under the build directory. Giving each lane its own `distDir` is what
+  // lets two hunters run at once out of one checkout.
+  //
+  // Unset everywhere else — `.next`, byte-for-byte what every other
+  // environment (Vercel, the local gate, the owner's own dev server) uses. Only
+  // `scripts/qa/infra/env.sh` sets it, and only when QA_LANE names a lane.
+  distDir: process.env.QA_DIST_DIR || ".next",
+  // Pin the Turbopack workspace root to THIS directory. Without this, Next
+  // infers the root from the nearest shared lockfile — which, inside a git
+  // worktree checked out alongside the main repo, is the PARENT repo's
+  // package-lock.json. That makes Turbopack treat every worktree's `next dev`
+  // as the SAME project instance and refuse to start a second one ("Another
+  // next dev server is already running") even on a different port.
+  turbopack: {
+    root: path.join(__dirname),
+  },
+  // Dev-only allowlist. Next 16 blocks /_next/* asset + HMR requests from any
+  // origin not listed here, and the failure mode is SILENT and very
+  // misleading: the page still server-renders (HTML looks perfect, curl of the
+  // route returns 200 with every field present) but React never hydrates, so
+  // every button is inert. On /login that reads as "my password doesn't work"
+  // — the Sign In click falls through to a native form submit and the browser
+  // reloads to /login?, blank, with no error shown anywhere.
+  //
+  // The private LAN ranges are here so the dev server can be opened from a
+  // phone on the same Wi-Fi (http://<your-lan-ip>:3200), which is the only way
+  // to exercise the mobile layouts against real data.
+  allowedDevOrigins: [
+    "*.ngrok-free.dev",
+    "192.168.*.*",
+    "10.*.*.*",
+    "172.16.*.*",
+  ],
   serverExternalPackages: ["sharp", "@resvg/resvg-js"],
   experimental: {
     serverActions: {
@@ -73,6 +156,10 @@ const nextConfig: NextConfig = {
       },
       {
         source: "/register",
+        headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+      },
+      {
+        source: "/verify-email",
         headers: [{ key: "X-Robots-Tag", value: "noindex" }],
       },
       {

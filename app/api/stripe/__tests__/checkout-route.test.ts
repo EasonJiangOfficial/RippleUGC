@@ -68,6 +68,15 @@ vi.mock("@/lib/alerts/record", async () =>
   }),
 );
 
+// HYPER CREDITS: the in-place upgrade path grants immediately rather than
+// leaving the creator to wait for the webhook or the 03:00 cron. Mocked here so
+// this stays a route test; the grant's own idempotency is proved in
+// lib/credits/__tests__/activation.test.ts.
+const mockGrantCredits = vi.fn(async (..._a: unknown[]) => ({}));
+vi.mock("@/lib/credits/activation", () => ({
+  grantCreditsOnPlanActivation: (...args: unknown[]) => mockGrantCredits(...args),
+}));
+
 import { POST } from "../checkout/route";
 import { ALERT_CODES } from "@/lib/alerts/registry";
 
@@ -134,6 +143,9 @@ describe("POST /api/stripe/checkout", () => {
         ),
       },
     );
+    const updateParams = mockSubscriptionUpdate.mock.calls[0][1];
+    expect(updateParams).not.toHaveProperty("cancel_at_period_end");
+    expect(updateParams).not.toHaveProperty("cancel_at");
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
     expect(mockUserUpdate).toHaveBeenCalledWith({
       where: { id: "u1" },
@@ -144,6 +156,115 @@ describe("POST /api/stripe/checkout", () => {
       }),
     });
     expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+    // The upgrade lands the creator on /dashboard immediately, so the credits
+    // must be there immediately too — not one webhook (or one night) later.
+    expect(mockGrantCredits).toHaveBeenCalledWith("u1");
+  });
+
+  /**
+   * ═══ THE 15 SEPTEMBER BUG, PINNED ══════════════════════════════════════════
+   *
+   * Owner, 2026-08-31: *"For September 15th only cancel the plan if they have
+   * not already chosen one of the new plans"*.
+   *
+   * `scripts/creator-catalyst-winddown.mts` sets `cancel_at` — an explicit
+   * timestamp, NOT `cancel_at_period_end` — on 24 live Creator Catalyst
+   * subscriptions, dated COMMUNITY_FUNDING_ENDS_AT (2026-09-15). A subscription
+   * carrying a future `cancel_at` is still `status: "active"`, so buying a V2
+   * plan lands on THIS in-place-update path.
+   *
+   * ⚠️ THE TWO FIELDS ARE INDEPENDENT. `cancel_at_period_end: false` clears the
+   * flag and leaves `cancel_at` exactly where it was. Before the fix this
+   * sequence ended with `planExpiresAt` written straight back as 2026-09-15
+   * from the response, `needsExpiredPlanDecision` walling the member on the
+   * 15th, and Stripe deleting the subscription they had paid for on 1 September.
+   *
+   * The fake below models Stripe honestly: it echoes `cancel_at` back UNLESS
+   * the request explicitly empties it. That is what makes this a test of the
+   * behaviour rather than of a mock that always returns null.
+   */
+  it("⛔ clears an explicit cancel_at, so a Catalyst member who buys before the 15th keeps their plan", async () => {
+    const WINDDOWN_CANCEL_AT = Math.floor(
+      new Date("2026-09-15T00:00:00.000Z").getTime() / 1000,
+    );
+
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "catalyst@example.com",
+      name: "Catalyst Member",
+      // A step UP. (A step DOWN reaches the same update call since
+      // 2026-08-31 — plan-transitions.test.ts pins `cancel_at: null` on that
+      // path too, so neither direction can lose this line.)
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      cancel_at: WINDDOWN_CANCEL_AT,
+      cancel_at_period_end: false,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+    mockSubscriptionUpdate.mockImplementation(
+      async (_id: string, params: { cancel_at?: number | null | "" }) => ({
+        id: "sub_1",
+        // Stripe only empties `cancel_at` when the request says so.
+        cancel_at:
+          params.cancel_at === null || params.cancel_at === ""
+            ? null
+            : WINDDOWN_CANCEL_AT,
+        items: { data: [{ id: "si_1", price: { id: "price_max_month" } }] },
+      }),
+    );
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).toHaveBeenCalledWith(
+      "sub_1",
+      expect.objectContaining({ cancel_at: null }),
+      expect.anything(),
+    );
+    expect(mockSubscriptionUpdate.mock.calls[0][1]).not.toHaveProperty(
+      "cancel_at_period_end",
+    );
+    // THE POINT OF THE WHOLE TEST: the row no longer carries the wind-down date,
+    // so needsExpiredPlanDecision (lib/plan-expiry.ts) cannot fire on the 15th.
+    expect(mockUserUpdate).toHaveBeenCalledWith({
+      where: { id: "u1" },
+      data: expect.objectContaining({ plan: "MAX", planExpiresAt: null }),
+    });
+  });
+
+  it("still 200s the upgrade when the credit grant throws (the plan write already committed)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "pro@example.com",
+      name: "Pro User",
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_max_month" } }] },
+    });
+    mockGrantCredits.mockRejectedValueOnce(new Error("ledger unavailable"));
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ code: ALERT_CODES.CREDIT_ACTIVATION_GRANT_FAILED }),
+    );
   });
 
   it("passes the SAME idempotencyKey for two calls within the same time bucket (double-submit protection)", async () => {
@@ -337,7 +458,24 @@ describe("POST /api/stripe/checkout", () => {
     expect(body.url).toBe("https://checkout.stripe.test/s");
   });
 
-  it("returns 409 and does NOT touch Stripe when a MAX user tries to downgrade to PRO via checkout", async () => {
+  /**
+   * ═══ OWNER RULING, 2026-08-31 — A TIER STEP DOWN IS ALLOWED IN PLACE ══════
+   *
+   * This test used to assert the OPPOSITE: MAX → PRO on a live subscription
+   * 409'd with `moneyDownRefusal` and never reached Stripe. That refusal broke
+   * merge day. Every still-subscribed user is routed to /pricing/decide and
+   * asked to pick Lite, Pro or Max, and 24 Creator Catalyst members hold live
+   * MAX subscriptions — so the product 409'd the cheapest option it had just
+   * told them to choose.
+   *
+   * The guard was protecting against an in-place swap that "bills the wrong
+   * price or strips entitlement already paid for". That is a COMMITMENT
+   * shrink, and it still refuses (see plan-transitions.test.ts). A tier step
+   * down at the same interval prorates instead: Stripe credits the unused part
+   * of the old price. Owner on that credit: *"yeah that's fine"* — it is a
+   * customer credit balance, never a refund, and no refund path exists.
+   */
+  it("lets a live MAX subscriber step DOWN to PRO in place, prorated (owner ruling 2026-08-31)", async () => {
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
       email: "max@example.com",
@@ -345,13 +483,65 @@ describe("POST /api/stripe/checkout", () => {
       plan: "MAX",
       stripeCustomerId: "cus_max",
       stripeSubscriptionId: "sub_max",
+      stripePriceId: "price_max_month",
+      stripePriceInterval: "month",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_max",
+      status: "active",
+      items: { data: [{ id: "si_1", price: { id: "price_max_month" } }] },
+    });
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_max",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).toHaveBeenCalledWith(
+      "sub_max",
+      expect.objectContaining({
+        items: [{ id: "si_1", price: "price_pro_month" }],
+        proration_behavior: "create_prorations",
+      }),
+      expect.anything(),
+    );
+    const updateParams = mockSubscriptionUpdate.mock.calls[0][1];
+    expect(updateParams).not.toHaveProperty("cancel_at_period_end");
+    expect(updateParams).not.toHaveProperty("cancel_at");
+    // ⛔ In place, never a second subscription — that is the path that prorates.
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockUserUpdate).toHaveBeenCalledWith({
+      where: { id: "u1" },
+      data: expect.objectContaining({
+        plan: "PRO",
+        stripePriceId: "price_pro_month",
+      }),
+    });
+    expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+  });
+
+  it("still 409s a COMMITMENT shrink and does NOT touch Stripe (the half of the guard that stays)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "max@example.com",
+      name: "Max User",
+      plan: "MAX",
+      stripeCustomerId: "cus_max",
+      stripeSubscriptionId: "sub_max",
+      stripePriceId: "price_max_year",
+      stripePriceInterval: "year",
     });
 
     const res = await POST(req({ tier: "PRO", interval: "monthly" }));
     const body = await res.json();
 
     expect(res.status).toBe(409);
-    expect(body.error).toMatch(/downgrades aren't available/i);
+    expect(body.error).toMatch(/changing to a smaller plan happens in billing/i);
+    expect(body.nextHref).toBe("/billing");
     // No Stripe mutation should have happened.
     expect(mockSubscriptionRetrieve).not.toHaveBeenCalled();
     expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
@@ -441,5 +631,138 @@ describe("POST /api/stripe/checkout", () => {
         code: ALERT_CODES.STRIPE_CHECKOUT_FAILED,
       }),
     );
+  });
+
+  it("lets a live PRO subscriber switch monthly to yearly on the same tier", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "pro@example.com",
+      name: "Pro User",
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_year" } }] },
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "yearly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).toHaveBeenCalledWith(
+      "sub_1",
+      expect.objectContaining({
+        items: [{ id: "si_1", price: "price_pro_year" }],
+      }),
+      expect.objectContaining({
+        idempotencyKey: expect.stringMatching(
+          /^stripe-checkout-upgrade:sub_1:si_1:price_pro_year:\d+$/,
+        ),
+      }),
+    );
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+  });
+
+  it("lets a trial MAX with no real Stripe sub check out MAX (no portal path)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "trial@example.com",
+      name: null,
+      plan: "MAX",
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    });
+    mockCheckoutCreate.mockResolvedValue({ url: "https://checkout.stripe.test/trial-max" });
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.error).not.toBe("Already subscribed");
+    expect(mockCheckoutCreate).toHaveBeenCalled();
+    expect(body.url).toBe("https://checkout.stripe.test/trial-max");
+  });
+
+  it("lets a subscriber reselect the same price to clear a scheduled cancellation", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+      stripePriceId: "price_pro_month",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      cancel_at: 1_800_000_000,
+      cancel_at_period_end: false,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).toHaveBeenCalledWith(
+      "sub_1",
+      expect.objectContaining({ cancel_at: null }),
+      expect.anything(),
+    );
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+  });
+
+  it("treats an unchanged same-price subscription as a no-op", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+      stripePriceId: "price_pro_month",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      status: "active",
+      cancel_at: null,
+      cancel_at_period_end: false,
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+  });
+
+  it("still 409s ADMIN as already subscribed", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "admin@example.com",
+      name: "Admin",
+      plan: "ADMIN",
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.error).toBe("Already subscribed");
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
   });
 });

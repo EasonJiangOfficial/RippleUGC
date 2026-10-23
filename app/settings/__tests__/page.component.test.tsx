@@ -15,7 +15,7 @@
  * Each section component is stubbed to a marker so the test asserts ONLY the
  * gate decisions, never the section internals.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 
 // --- Controllable session mock ---------------------------------------------
@@ -54,6 +54,7 @@ vi.mock("@/components/settings/DiscordConnectionCard", () => ({
   DiscordConnectionCard: () => <div data-testid="discord-connection-card" />,
 }));
 
+
 import SettingsPage from "@/app/settings/page";
 
 const authed = (user: unknown) => ({
@@ -74,6 +75,9 @@ function clickTab(label: string) {
 function tabLabels() {
   return screen.queryAllByRole("tab").map((el) => el.textContent);
 }
+
+const discordCards = () =>
+  screen.queryAllByTestId("discord-connection-card").length;
 
 // Membership claim shapes exactly as lib/auth.ts writes them.
 const ownsCommunity = { brandId: "org-c", role: "OWNER", orgType: "COMMUNITY" };
@@ -96,6 +100,7 @@ const isOwnerFlag = (testId: string): string | undefined =>
 describe("/settings facet groups — visibility keys on ownership", () => {
   beforeEach(() => {
     cleanup();
+    window.location.hash = "";
     sessionState = { status: "authenticated", data: null };
   });
 
@@ -386,5 +391,142 @@ describe("/settings facet groups — isOwner prop (authorization-UX fix, 2026-07
     });
     render(<SettingsPage />);
     expect(screen.getByTestId("settings-page").className).toContain("max-w-6xl");
+  });
+});
+
+describe("/settings — the Discord identity-link card is NOT a facet", () => {
+  /**
+   * `app/api/oauth/discord/link/callback` requires only a session and lands
+   * EVERY outcome on /settings?discord=<status>. So the card that explains
+   * those statuses has to render for a session shape that has no creator
+   * group at all — a pure brand owner, a VA — or those creators complete a
+   * flow and are told nothing.
+   *
+   * MUTATION-SMOKE (verified red, then restored): gate the mount on
+   * `showCreator` and rows 2/3 below go to 0 → RED.
+   */
+  beforeEach(() => {
+    cleanup();
+    sessionState = { status: "authenticated", data: null };
+  });
+
+  it("1. renders for a pure creator", () => {
+    sessionState = authed({ role: "CREATOR", teamMemberships: [] });
+    render(<SettingsPage />);
+    expect(discordCards()).toBe(1);
+  });
+
+  it("2. renders for a BRAND owner who has NO creator group", () => {
+    sessionState = authed({
+      role: "BRAND",
+      orgType: "BRAND",
+      isCreatorEnabled: false,
+    });
+    render(<SettingsPage />);
+    expect(groups().creator).toBe(false);
+    expect(discordCards()).toBe(1);
+  });
+
+  it("3. renders for a VA staff seat (confined, but still a linkable account)", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [vaOfCommunity],
+    });
+    render(<SettingsPage />);
+    expect(groups().community).toBe(false);
+    expect(discordCards()).toBe(1);
+  });
+
+  it("4. renders EXACTLY ONCE on a dual account (never twice)", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsBrand, ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(tabLabels()).toEqual(["Creator", "Community", "Brand"]);
+    expect(groups().creator).toBe(true);
+    clickTab("Community");
+    expect(groups().community).toBe(true);
+    clickTab("Brand");
+    expect(groups().brand).toBe(true);
+    expect(discordCards()).toBe(1);
+  });
+
+  it("5. does NOT render while the session is loading", () => {
+    sessionState = { status: "loading", data: null };
+    render(<SettingsPage />);
+    expect(discordCards()).toBe(0);
+  });
+});
+
+// Spec change 2026-10-21: boosted posting ended and the partner call with it,
+// so /settings no longer mounts the partner-call card for anyone.
+describe("/settings — the partner-call card is gone", () => {
+  const partnerCallCards = () =>
+    screen.queryAllByTestId("partner-call-card").length;
+
+  beforeEach(() => {
+    cleanup();
+    sessionState = { status: "authenticated", data: null };
+  });
+
+  it("does not render for a pure creator", () => {
+    sessionState = authed({ role: "CREATOR", teamMemberships: [] });
+    render(<SettingsPage />);
+    expect(partnerCallCards()).toBe(0);
+  });
+
+  it("does not render on a dual account", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsBrand, ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(partnerCallCards()).toBe(0);
+  });
+});
+
+describe("/settings#emails from an unsubscribe email", () => {
+  beforeEach(() => {
+    cleanup();
+    window.location.hash = "#emails";
+  });
+  afterEach(() => {
+    window.location.hash = "";
+  });
+
+  it("opens the creator facet so Email notifications is on screen", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(groups().creator).toBe(true);
+    expect(groups().community).toBe(false);
+  });
+});
+
+describe("/settings?inspo=<status> from the community Discord bot install", () => {
+  beforeEach(() => {
+    cleanup();
+    window.history.replaceState(null, "", "/settings?inspo=connected");
+  });
+  afterEach(() => {
+    window.history.replaceState(null, "", "/settings");
+  });
+
+  it("opens the community facet so the Inspo channel card that announces it is on screen", () => {
+    sessionState = authed({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+      teamMemberships: [ownsCommunity],
+    });
+    render(<SettingsPage />);
+    expect(groups().community).toBe(true);
+    expect(groups().creator).toBe(false);
   });
 });

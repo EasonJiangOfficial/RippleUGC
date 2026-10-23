@@ -153,7 +153,13 @@ describe("finishJoinOpenCampaign — cap invariant (real canCreateCampaign)", ()
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.code).toBe("PLAN_CAP");
-      expect(r.message).toMatch(/UGC Deal limit reached/i);
+      // ⬅️ 2026-09-02: the refusal sentence was rewritten to NAME the plan,
+      // what they hold and the cap, and to stop saying "Delete a UGC deal"
+      // (nothing in this product deletes one). Matching on the shape rather
+      // than the old headline keeps the assertion about the CAP, not the copy.
+      expect(r.message).toMatch(/includes 1 UGC Deal\b/i);
+      expect(r.message).toMatch(/archive/i);
+      expect(r.message).not.toMatch(/delete/i);
     }
     expect(txCampaignCreateMock).not.toHaveBeenCalled();
   });

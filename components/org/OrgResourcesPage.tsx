@@ -3,6 +3,13 @@
 /**
  * Org Resources library — shared by brand and community leaders.
  * Folder tree + IMAGE / PDF / VIDEO / LINK items. Backed by /api/org/resources*.
+ *
+ * `readOnly` is the CONFINED STAFF view (mounted at /editor/resources). Owner,
+ * 2026-08-26: *"for editor resources they should be set by an admin, the editor
+ * themselves shouldn't be able to set resources"* … *"only view them and
+ * download stuff"*. It is presentation only — the authorization that makes it
+ * true lives on the server, in app/api/org/resources/write-guard.ts, which
+ * refuses every write verb for a STAFF seat whether or not a button exists.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -16,10 +23,18 @@ import {
   Trash2,
   Upload,
   Video,
+  Download,
   ExternalLink,
   ChevronRight,
 } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
+import {
+  readApiFailure,
+  type ApiFailureKind,
+} from "@/lib/api/failure-reason";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 
 type ResourceKind = "IMAGE" | "PDF" | "VIDEO" | "LINK";
 
@@ -44,7 +59,11 @@ interface ResourceRow {
   folderId: string | null;
   sortOrder: number;
   createdAt: string;
+  /** Signed GET, INLINE — the title link, so a click previews the file. */
   downloadUrl: string | null;
+  /** Signed GET carrying `Content-Disposition: attachment` — the Download
+   *  button. Optional so a cached/older payload still renders the button. */
+  attachmentUrl?: string | null;
 }
 
 interface Contents {
@@ -79,9 +98,136 @@ function KindIcon({ kind }: { kind: ResourceKind }) {
   }
 }
 
+/**
+ * ═══ `*_hidden` IS A CHOICE, NOT A FAILURE ═════════════════════════════════
+ * When Settings → What people see → Team members hides Resources for a seat's
+ * role, `lib/org/nav-feature-guard.ts` answers 404 `{ error: "resources_hidden" }`.
+ * The reader used to get that literal string in a red error box beside a "Try
+ * again" button that could never work, because there was nothing to retry.
+ *
+ * Everything below turns the code into copy a human can act on, and the load
+ * path turns it into a whole-page state instead (see `hiddenByOrg`) — the same
+ * shape as the `roadmap_disabled` state in app/community/roadmap/page.tsx.
+ */
+const HIDDEN_BY_ORG_MESSAGE =
+  "Your organisation has turned Resources off for your role. Ask an owner or manager to switch it back on.";
+
+/**
+ * ═══ NO RAW `error` CODE EVER REACHES THE SCREEN ═══════════════════════════
+ * The `*_hidden` case above was fixed one code at a time, and the NEXT code
+ * walked straight through the same hole: an editor opening this page got a red
+ * box reading **"Forbidden"** beside a "Try again" that could not work, because
+ * `readError` fell through to `code || "Request failed"` — i.e. it printed
+ * whatever string the route happened to put in `{ error }`, HTTP reason phrases
+ * included. (The 403 itself was lib/community/auth.ts; this is the leak.)
+ *
+ * So the fallback is now per-CLASS, not per-code, using the shared classifier
+ * in lib/api/failure-reason.ts. The server's own `error` string is shown ONLY
+ * when it is a sentence a person can act on; a bare token ("Forbidden",
+ * "resources_hidden") is replaced by the copy for its class.
+ */
+/**
+ * ⚠️ THE ENGLISH FALLBACK, NOT THE RENDERED SENTENCE. The read path passes a
+ * translator and `KIND_MESSAGE_KEYS` below is what actually renders; this map
+ * is what an authoring call site (org leader, outside `EditorLocaleProvider`)
+ * and any caller with no translator still get, byte for byte.
+ */
+const KIND_MESSAGE: Record<ApiFailureKind, string> = {
+  unauthenticated: "Your session has expired. Sign in again to see Resources.",
+  "not-entitled":
+    "You do not have access to Resources. Ask an owner or manager of your organisation.",
+  "not-found": "That folder is no longer here. Go back to All resources.",
+  refused: "Resources could not be opened. Nothing was changed.",
+  server: "Something went wrong on our end. Try again in a moment.",
+  network: "Could not reach the server. Check your connection and try again.",
+};
+
+const KIND_MESSAGE_KEYS: Record<ApiFailureKind, MessageKey<"workspace">> = {
+  unauthenticated: "resources.error.unauthenticated",
+  "not-entitled": "resources.error.notEntitled",
+  "not-found": "resources.error.notFound",
+  refused: "resources.error.refused",
+  server: "resources.error.server",
+  network: "resources.error.network",
+};
+
+/**
+ * Retrying the SAME request can only ever help when the refusal was not about
+ * the request. A 401/403/404/4xx will answer identically forever, and offering
+ * a button that cannot work is what made this page read as broken.
+ */
+const RETRYABLE_KINDS: ReadonlySet<ApiFailureKind> = new Set([
+  "server",
+  "network",
+]);
+
+/** A refused response, reduced to what this page has to decide. */
+type ResourcesFailure = {
+  /** The server's machine tag — for the `*_hidden` branch ONLY, never rendered. */
+  code: string;
+  /** One sentence, safe to show. */
+  message: string;
+  /** Whether a "Try again" button could possibly change the outcome. */
+  retryable: boolean;
+};
+
+async function readFailure(
+  res: Response,
+  /**
+   * Passed ONLY by the read path, which is the one a confined staff seat
+   * reaches. The authoring calls below are org-leader only and mount outside
+   * `EditorLocaleProvider`, so a translator there would resolve to exactly the
+   * English in `KIND_MESSAGE` anyway.
+   */
+  t?: Translator<"workspace">,
+): Promise<ResourcesFailure> {
+  // `readApiFailure` already keeps machine tokens OUT of `reason` and puts them
+  // in `code` (lib/api/failure-reason.ts), so `reason` is always safe to render
+  // — this page only picks warmer, Resources-specific copy for the fallbacks.
+  const failure = await readApiFailure(res);
+  const code = failure.code ?? "";
+  const hidden = isHiddenByOrgCode(code);
+  return {
+    code,
+    message: hidden
+      ? t
+        ? t("resources.hidden.body")
+        : HIDDEN_BY_ORG_MESSAGE
+      : failure.fromServer
+        ? // A sentence the SERVER wrote. It is already the only text specific
+          // enough to act on, so it is rendered as it arrives rather than
+          // guessed at from a code.
+          failure.reason
+        : t
+          ? t(KIND_MESSAGE_KEYS[failure.kind])
+          : KIND_MESSAGE[failure.kind],
+    // A hidden feature is a choice, not a fault: never retryable either.
+    retryable: !hidden && RETRYABLE_KINDS.has(failure.kind),
+  };
+}
+
+/** Any `<navKey>_hidden` code — the visibility 404, whatever the key. */
+function isHiddenByOrgCode(code: string): boolean {
+  return code.endsWith("_hidden");
+}
+
+/** One human sentence for a failed mutation — for toasts and the error box. */
 async function readError(res: Response): Promise<string> {
-  const data = await res.json().catch(() => ({}));
-  return (data as { error?: string })?.error ?? "Request failed";
+  return (await readFailure(res)).message;
+}
+
+/**
+ * Every fetch this page makes to OUR OWN API — never to a presigned S3 PUT
+ * URL (see `uploadFile` below), which must not carry it: it isn't part of
+ * what the presigned URL's signature covers. One chokepoint so a future call
+ * site can't silently miss the admin-platform-scope header the way the
+ * create/upload legs here originally did.
+ */
+function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  return fetch(url, {
+    ...init,
+    headers: { ...init?.headers, ...adminPlatformScopeHeader() },
+  });
 }
 
 interface AttachedCounts {
@@ -118,12 +264,29 @@ async function confirmDetach(res: Response, label: string): Promise<boolean> {
   );
 }
 
-export default function OrgResourcesPage() {
+export default function OrgResourcesPage({
+  readOnly = false,
+}: {
+  readOnly?: boolean;
+} = {}) {
   const [folderId, setFolderId] = useState<string | null>(null);
   const [contents, setContents] = useState<Contents | null>(null);
+  /**
+   * ⚠️ ALSO MOUNTED BY THE ORG-LEADER SURFACES (/brand, /community, /va), which
+   * are OUTSIDE `EditorLocaleProvider`: `useEditorT` returns the English
+   * translator there, so only /editor/resources changes language and the
+   * authoring half stays byte-identical.
+   */
+  const t = useEditorT("workspace");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Whether "Try again" is offered beside `error`. False for every refusal the
+  // server will repeat verbatim — see RETRYABLE_KINDS.
+  const [retryable, setRetryable] = useState(true);
+  // The org hid this feature for the viewer's role — a whole-page state, not
+  // an error. See HIDDEN_BY_ORG_MESSAGE above.
+  const [hiddenByOrg, setHiddenByOrg] = useState(false);
 
   const [newFolderName, setNewFolderName] = useState("");
   const [showNewFolder, setShowNewFolder] = useState(false);
@@ -140,11 +303,27 @@ export default function OrgResourcesPage() {
   const reload = useCallback(async (id: string | null) => {
     setLoading(true);
     setError(null);
+    // A thrown network failure below never reached the server, so it IS worth
+    // retrying — reset to that before the request, and let a refusal say no.
+    setRetryable(true);
     try {
       const qs = id ? `?folderId=${encodeURIComponent(id)}` : "";
-      const res = await fetch(`/api/org/resources${qs}`);
-      if (!res.ok) throw new Error(await readError(res));
+      const res = await apiFetch(`/api/org/resources${qs}`);
+      if (!res.ok) {
+        const failure = await readFailure(res, t);
+        // Not an error: the org switched this off for the viewer's role.
+        // Render the explanation, and no "Try again" — there is nothing to
+        // retry, and offering one is what made this read as a broken page.
+        if (isHiddenByOrgCode(failure.code)) {
+          setHiddenByOrg(true);
+          setContents(null);
+          return;
+        }
+        setRetryable(failure.retryable);
+        throw new Error(failure.message);
+      }
       const data = (await res.json()) as Contents;
+      setHiddenByOrg(false);
       setContents(data);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load");
@@ -164,7 +343,7 @@ export default function OrgResourcesPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/org/resources/folders", {
+      const res = await apiFetch("/api/org/resources/folders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, parentId: folderId }),
@@ -186,7 +365,7 @@ export default function OrgResourcesPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/org/resources/folders/${id}`, {
+      const res = await apiFetch(`/api/org/resources/folders/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
@@ -214,13 +393,13 @@ export default function OrgResourcesPage() {
     try {
       // Phase 1 — the server refuses with 409 + counts if anything in this
       // folder's subtree feeds a live lesson or roadmap step.
-      let res = await fetch(`/api/org/resources/folders/${id}`, {
+      let res = await apiFetch(`/api/org/resources/folders/${id}`, {
         method: "DELETE",
       });
       if (res.status === 409) {
         const ok = await confirmDetach(res, `Folder "${name}"`);
         if (!ok) return;
-        res = await fetch(`/api/org/resources/folders/${id}?confirm=1`, {
+        res = await apiFetch(`/api/org/resources/folders/${id}?confirm=1`, {
           method: "DELETE",
         });
       }
@@ -240,7 +419,7 @@ export default function OrgResourcesPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/org/resources", {
+      const res = await apiFetch("/api/org/resources", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title, url, folderId }),
@@ -270,7 +449,7 @@ export default function OrgResourcesPage() {
       const contentType = file.type || "application/octet-stream";
       const title = file.name.trim().slice(0, 200) || "Untitled file";
 
-      const signRes = await fetch("/api/org/resources/upload-url", {
+      const signRes = await apiFetch("/api/org/resources/upload-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -286,17 +465,20 @@ export default function OrgResourcesPage() {
         storagePath: string;
       };
 
+      // Deliberately the raw `fetch`, not `apiFetch` — this goes straight to
+      // S3 against a presigned URL whose signature does not cover our custom
+      // header; attaching it here would 403 the PUT.
       const putRes = await fetch(uploadUrl, {
         method: "PUT",
         body: file,
         headers: { "Content-Type": contentType },
       });
       if (!putRes.ok) {
-        throw new Error("Upload to storage failed — please try again.");
+        throw new Error("Upload to storage failed. Please try again.");
       }
 
       // Only now does a row exist; an abandoned PUT leaves nothing behind.
-      const res = await fetch("/api/org/resources", {
+      const res = await apiFetch("/api/org/resources", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ storagePath, title, folderId }),
@@ -316,11 +498,11 @@ export default function OrgResourcesPage() {
     setBusy(true);
     setError(null);
     try {
-      let res = await fetch(`/api/org/resources/${id}`, { method: "DELETE" });
+      let res = await apiFetch(`/api/org/resources/${id}`, { method: "DELETE" });
       if (res.status === 409) {
         const ok = await confirmDetach(res, `"${title}"`);
         if (!ok) return;
-        res = await fetch(`/api/org/resources/${id}?confirm=1`, {
+        res = await apiFetch(`/api/org/resources/${id}?confirm=1`, {
           method: "DELETE",
         });
       }
@@ -335,18 +517,38 @@ export default function OrgResourcesPage() {
 
   const crumbs = contents?.breadcrumbs ?? [];
 
+  // Switched off for this viewer's role. No breadcrumbs, no toolbar, no retry
+  // — every one of those is an affordance for a page that is not going to
+  // load. Deliberately links nowhere: the reader here is a confined EDITOR or
+  // VA seat, who cannot open the org's Settings screen that would undo it.
+  if (hiddenByOrg) {
+    return (
+      <div className="mx-auto max-w-4xl px-5 py-16 text-center">
+        <FolderOpen className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
+        <h1 className="text-body-sm">{t("resources.hidden.title")}</h1>
+        <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
+          {t("resources.hidden.body")}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
       <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="flex items-center gap-2 text-heading-3">
             <FolderOpen className="h-6 w-6" />
-            Resources
+            {t("resources.title")}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Folders for images, PDFs, videos, and links.
+            {readOnly
+              ? t("resources.description")
+              : "Folders for images, PDFs, videos, and links."}
           </p>
         </div>
+        {/* Authoring controls. A staff seat has none — see the docstring. */}
+        {!readOnly && (
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
@@ -392,6 +594,7 @@ export default function OrgResourcesPage() {
             }}
           />
         </div>
+        )}
       </div>
 
       <nav className="mb-4 flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
@@ -400,7 +603,7 @@ export default function OrgResourcesPage() {
           onClick={() => setFolderId(null)}
           className="hover:text-foreground"
         >
-          All resources
+          {t("resources.allResources")}
         </button>
         {crumbs.map((c) => (
           <span key={c.id} className="flex items-center gap-1">
@@ -420,15 +623,18 @@ export default function OrgResourcesPage() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           <p>{error}</p>
           {/* A failed load used to leave the page blank with a browser reload
-              as the only recovery. */}
-          <button
-            type="button"
-            disabled={busy || loading}
-            onClick={() => void reload(folderId)}
-            className="shrink-0 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium hover:bg-destructive/10 disabled:opacity-50"
-          >
-            Try again
-          </button>
+              as the only recovery — but only offer this when repeating the
+              request could actually change the answer. */}
+          {retryable && (
+            <button
+              type="button"
+              disabled={busy || loading}
+              onClick={() => void reload(folderId)}
+              className="shrink-0 rounded-md border border-destructive/40 px-2.5 py-1 text-xs font-medium hover:bg-destructive/10 disabled:opacity-50"
+            >
+              {t("resources.retry")}
+            </button>
+          )}
         </div>
       )}
 
@@ -510,7 +716,7 @@ export default function OrgResourcesPage() {
       {loading ? (
         <div className="text-caption flex items-center gap-2 py-16 text-themed-muted">
           <RippleLoader variant="inline" size={16} hideLabel color="current" />
-          Loading…
+          {t("resources.loading")}
         </div>
       ) : !contents ? null : (
         <div className="divide-y divide-border rounded-md border border-border">
@@ -524,7 +730,19 @@ export default function OrgResourcesPage() {
                   empty" describes something that doesn't exist. */}
               {/* Keyed on the LOADED contents, not the local folderId state, so
                   the copy always describes the rows actually on screen. */}
-              {contents.folderId === null ? (
+              {/* A staff seat cannot add anything, so an empty state offering
+                  "New folder" / "Upload a file" would describe a door that is
+                  locked at the server. Say who fills this instead. */}
+              {readOnly ? (
+                <>
+                  <p className="text-sm font-medium">
+                    {t("resources.empty.title")}
+                  </p>
+                  <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
+                    {t("resources.empty.body")}
+                  </p>
+                </>
+              ) : contents.folderId === null ? (
                 <>
                   <p className="text-sm font-medium">Your library is empty</p>
                   <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
@@ -601,6 +819,7 @@ export default function OrgResourcesPage() {
                   </span>
                 </button>
               )}
+              {!readOnly && (
               <div className="flex shrink-0 gap-1">
                 {renamingId === f.id ? (
                   <button
@@ -634,6 +853,7 @@ export default function OrgResourcesPage() {
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
+              )}
             </div>
           ))}
 
@@ -684,15 +904,42 @@ export default function OrgResourcesPage() {
                     {r.kind === "LINK" && r.url ? ` · ${r.url}` : ""}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  title="Delete"
-                  disabled={busy}
-                  onClick={() => void removeResource(r.id, r.title)}
-                  className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {readOnly ? (
+                  // The one action a staff seat DOES have. The title link opens
+                  // the item; this is the explicit "get the file" affordance,
+                  // and it is absent for a LINK (nothing to download) or a
+                  // resource whose signed URL failed.
+                  r.kind !== "LINK" && r.downloadUrl ? (
+                    <a
+                      // `attachmentUrl` is signed with
+                      // `Content-Disposition: attachment`, which is the ONLY
+                      // thing that makes this save rather than open — the
+                      // `download` attribute below is ignored on a
+                      // cross-origin href, and every signed S3 URL is
+                      // cross-origin. Falls back to the inline URL so a
+                      // payload without the field still gives a working link.
+                      href={r.attachmentUrl ?? r.downloadUrl}
+                      download={r.filename ?? r.title}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={t("resources.downloadTitle", { title: r.title })}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs hover:bg-muted"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {t("resources.download")}
+                    </a>
+                  ) : null
+                ) : (
+                  <button
+                    type="button"
+                    title="Delete"
+                    disabled={busy}
+                    onClick={() => void removeResource(r.id, r.title)}
+                    className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             );
           })}

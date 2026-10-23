@@ -23,6 +23,44 @@ production credentials.
   `lib/route-classification.ts` (`isPublicReview`), for the anonymous review-
   link feature. `/review/harness/*` rides that same rule for free — no
   `AppLayout`/middleware changes needed.
+
+### ⚠️ The harness renders UNAUTHENTICATED — read this before judging a capture
+
+There is no session here, ever. That is the point (no DB, no credentials), but
+it changes the shell every screenshot is taken inside, so a capture can look
+broken for a reason that does not exist in the product:
+
+- `isShellLessRoute()` (`lib/route-classification.ts:217`) returns true whenever
+  `status === "unauthenticated"` — on its own, before any `/review/*` rule. So
+  `AppLayout` takes its **shell-less** branch (`AppLayout.tsx:291`): a bare
+  `<main className="min-h-screen w-full relative z-10">`, no page gutter, no
+  sidebar. Authenticated production takes the other branch
+  (`AppLayout.tsx:353-354`) instead.
+- **The page gutter is restored** by `app/review/harness/layout.tsx`, which is a
+  verbatim copy of AppLayout's authenticated content wrapper
+  (`mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20 py-6 lg:py-8 2xl:py-10`).
+  Without it, a page that correctly carries no `px-*` of its own — it is
+  *supposed* to inherit the gutter — screenshots with its H1 flush at pixel
+  column 0 and its header buttons clipped by the right edge. Two "blocker"
+  findings were filed against exactly that artifact. **If AppLayout's gutter
+  ever changes, change the harness layout too.**
+- Some harness pages also carry their own `px-*`/`p-*` wrapper (23 of 65 at the
+  time of writing), from before that layout existed. Those now sit inside the
+  gutter and read slightly narrower than production. Harmless, but do not add
+  new padding to a new harness page — the layout already gives you production's.
+- **The sidebar is NOT reproduced, deliberately.** Production puts a 240px
+  `hidden lg:flex` rail beside the content (`AppLayout.tsx:345-352`), with a
+  `lg:hidden` Sheet drawer below `lg`. The harness has none, so **every capture
+  at ≥1024px has ~240px more content width than production**. Judge desktop
+  widths with that in mind, and never conclude "the sidebar does not collapse"
+  from a harness shot.
+- Following from that: a harness page that mounts `<Sidebar />` **bare**
+  (`sidebar-resources-nav`, `sidebar-referrals-menu`) is testing the sidebar's
+  own internals only. It says nothing about AppLayout's responsive shell —
+  AppLayout, not `Sidebar`, owns the `hidden lg:flex` / Sheet-drawer switch.
+- Anything else `AppLayout` renders only for a session — impersonation and
+  preview-role banners, `TrialGate`, `ReconcileGate`, `HelpWidget` — is absent
+  here too.
 - Every harness page (`app/review/harness/**/page.tsx`) opens with
   `if (process.env.NODE_ENV === "production") notFound();`. `next build` /
   `next start` / every Vercel deploy always run with `NODE_ENV=production`,
@@ -31,11 +69,20 @@ production credentials.
   check needed because there is no reachable production URL.
 - Fixture data lives in `e2e/visual/fixtures/*.ts` (plain objects, typed to
   mirror the real component's props — never a live query).
-- Rendering components live in `e2e/visual/harness-components/*.tsx`. Two
-  different fidelity levels, used deliberately:
-  1. **Verbatim snapshot** (`PayStructureFormSnapshot.tsx`) — an exact copy of
-     a component that takes no data via fetch (props in, callback out). Full
-     fidelity to the real component's logic and markup.
+- Rendering components live in `e2e/visual/harness-components/*.tsx`, and are
+  scanned by Tailwind (`tailwind.config.ts` `content`). They were not, once —
+  any class used only in a harness component was purged, so the harness
+  screenshotted the surface unstyled and reported a defect it had created
+  itself. Three fidelity levels, used deliberately:
+  1. **Verbatim snapshot** — an exact copy of a component that takes no data
+     via fetch (props in, callback out). **Last resort, and now unused**: the
+     one snapshot this repo had (`PayStructureFormSnapshot.tsx`) is deleted,
+     because it drifted exactly as predicted. It kept hardcoded
+     blue/emerald/amber/red utilities long after the real
+     `components/campaigns/PayStructureForm.tsx` had moved to the themed
+     `--color-*` tokens, and it kept a JOIN-wizard lock rule the product had
+     since made conditional — so the harness was reviewing a UI that no longer
+     shipped. Prefer level 3.
   2. **Faithful recreation** (`PopularCreatorRow.tsx`,
      `InspirationPickerTabs.tsx`) — the real component fetches its own data /
      owns more state than a screenshot needs, so only the JSX + Tailwind
@@ -47,13 +94,15 @@ production credentials.
      real component is imported and rendered; only `window.fetch` is stubbed,
      during the wrapper's render body so the stub is in place before the child
      fires its mount-time probe. Reach for this before writing a recreation.
-- **These copies are snapshots, not imports.** The source branches
+- **A level-1/2 copy is a snapshot, not an import.** The source branches
   (`feat/popular-creator-manual-promote`, `fix/inspiration-picker-tabs`,
   `feat/pay-flat-rate-and-freeze-default`) had not merged to `origin/main`
-  when this harness was built, so the real files don't exist on this branch.
-  Once a source branch merges, prefer importing the real component directly
-  and delete (or re-sync) the corresponding harness copy — it will otherwise
-  silently drift from the real UI.
+  when this harness was built, so the real files didn't exist on this branch.
+  Once a source branch merges, import the real component directly and delete
+  the copy — it will otherwise silently drift from the real UI, and then every
+  finding raised against it is a finding about dead code.
+  `feat/pay-flat-rate-and-freeze-default` has merged and `pay-flat-rate` now
+  imports the real form. The two remaining recreations still need this check.
 
 ## Running it
 
@@ -104,12 +153,14 @@ judge (spacing, contrast, truncation, wrapping, dark/light parity).
 ## Adding a new surface
 
 1. Add a fixture file under `e2e/visual/fixtures/`.
-2. Add a rendering component under `e2e/visual/harness-components/` (verbatim
-   copy if the real component is fetch-free and props-driven; otherwise a
-   faithful recreation of just the part under test, headed with source file +
-   branch + SHA).
+2. Add a rendering component under `e2e/visual/harness-components/` — import
+   the real one and stub only its transport (level 3) unless that is genuinely
+   unreachable; a faithful recreation of just the part under test is the
+   fallback, headed with source file + branch + SHA.
 3. Add `app/review/harness/<slug>/page.tsx` — copy the `notFound()` gate from
-   any existing harness page.
+   any existing harness page. Do NOT add a `px-*`/`p-*` wrapper: the page
+   gutter comes from `app/review/harness/layout.tsx`, which mirrors what
+   AppLayout gives an authenticated page.
 4. Add it to the `SURFACES` array in `e2e/visual/capture.ts` and to the index
    at `app/review/harness/page.tsx`.
 
@@ -125,6 +176,9 @@ fixture only proves the fixture renders.
 - Not a Playwright *test* — it doesn't run under `npx playwright test` and
   doesn't touch `playwright.config.ts` or `e2e/global-setup.ts`. Nothing here
   writes to any database.
-- Not the source of truth for the three components it currently covers — see
-  the fidelity note above. Once the source branches merge, the harness copies
-  should be re-synced or replaced with real imports.
+- Not the source of truth for the components it recreates — see the fidelity
+  note above. Once a source branch merges, the harness copy must be replaced
+  with a real import.
+- **Not the authenticated app shell.** No session, no sidebar, no session-only
+  chrome — see the unauthenticated warning above before filing a layout defect
+  from a capture.

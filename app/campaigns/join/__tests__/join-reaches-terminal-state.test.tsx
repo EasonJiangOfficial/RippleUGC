@@ -81,7 +81,7 @@ beforeEach(() => {
   window.history.replaceState({}, "", "/campaigns/join?master=master-b");
 });
 
-const loaderText = () => screen.queryByText(/Loading the campaign/i);
+const loaderText = () => screen.queryByText(/Loading the UGC deal/i);
 
 describe("JoinCampaignWizard · always reaches a terminal state", () => {
   it("a FAILED preview shows the error screen with a retry, not an endless loader", async () => {
@@ -142,6 +142,11 @@ describe("JoinCampaignWizard · always reaches a terminal state", () => {
     await waitFor(() => {
       expect(loaderText()).toBeNull();
     });
-    expect(screen.getAllByText(/Name & color/i).length).toBeGreaterThan(0);
+    // Spec change 2026-10-21: the wizard opens on name & color now that the
+    // "Normal or boosted" step is gone.
+    expect(
+      screen.getAllByText(/Step 1/i).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText(/Choose your UGC Deal type/i)).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import { discordIdentitySignal } from "./identity-lock";
 /**
  * lib/discord/rest.ts — the narrow slice of Discord's HTTP API the membership
  * check and the provisioning sweep need, with 429 handled EXPLICITLY.
@@ -37,10 +38,23 @@
  * SECRETS: the bot token is only ever an Authorization header. It is never
  * placed in a URL, a log line, or an error message.
  */
-import { httpRequest, MessagingApiError } from "@/lib/messaging/http";
+import { httpRequest as transportRequest, MessagingApiError } from "@/lib/messaging/http";
+/** Bound each request and stop external work before the identity lock expires. */
+function httpRequest<T>(url: string, init: RequestInit): Promise<T> {
+  const signals = [AbortSignal.timeout(4000), init.signal, discordIdentitySignal()].filter((s): s is AbortSignal => !!s);
+  return transportRequest<T>(url, { ...init, signal: AbortSignal.any(signals) });
+}
 
-/** Discord HTTP API base (v10) — same version the messaging provider pins. */
-export const DISCORD_REST_API = "https://discord.com/api/v10";
+import { discordApiBase } from "./api-base";
+
+/**
+ * Discord HTTP API base (v10) — same version the messaging provider pins, and
+ * now the SAME derivation: both this module and `lib/messaging/discord.ts` read
+ * `discordApiBase()`, so a sealed test environment cannot redirect one and
+ * leave the other pointed at the real guild. Unset `DISCORD_API_BASE` (every
+ * real deployment) resolves to `https://discord.com/api/v10`, unchanged.
+ */
+export const DISCORD_API = discordApiBase();
 
 /** Discord channel type 0 — a normal guild text channel. */
 export const CHANNEL_TYPE_GUILD_TEXT = 0;
@@ -120,7 +134,67 @@ export function discordErrorMessage(body: unknown): string | null {
   const { message, code } = body as { message?: unknown; code?: unknown };
   if (typeof message !== "string" || message.trim().length === 0) return null;
   const suffix = typeof code === "number" ? ` (code ${code})` : "";
-  return `${message.trim().slice(0, 200)}${suffix}`;
+  const nested = discordFieldErrors(body);
+  const detail = nested.length > 0 ? `: ${nested.join("; ")}` : "";
+  return `${message.trim().slice(0, 200)}${detail}${suffix}`;
+}
+
+/**
+ * ⚠️ THE SENTENCE THAT MATTERS IS NESTED, AND THROWING IT AWAY COST US FIVE
+ * STRANDED MEMBERS.
+ *
+ * Discord reports a full category as a FIELD error, not a top-level one:
+ *
+ *   { "code": 50035, "message": "Invalid Form Body",
+ *     "errors": { "parent_id": { "_errors": [
+ *       { "code": "CHANNEL_PARENT_MAX_CHANNELS",
+ *         "message": "Maximum number of channels in category reached (50)" } ] } } }
+ *
+ * `discordErrorMessage` read only `message` and `code`, so every affected
+ * production row recorded `unavailable: [HTTP 400] Invalid Form Body (code
+ * 50035)` — a sentence that names no cause at all — while the one that did was
+ * sitting one level down in the same body. #1467 added the HTTP status and the
+ * top-level message; this is the level below that.
+ *
+ * Walks the tree to a bounded depth and returns `"<field>: <message>"` lines.
+ * Discord's error bodies carry no credentials (the token is only ever an
+ * Authorization header), so quoting them leaks nothing.
+ */
+export function discordFieldErrors(body: unknown, maxDepth = 4): string[] {
+  const out: string[] = [];
+  const walk = (node: unknown, path: string, depth: number): void => {
+    if (out.length >= 4 || depth > maxDepth) return;
+    if (typeof node !== "object" || node === null) return;
+    const errors = (node as { _errors?: unknown })._errors;
+    if (Array.isArray(errors)) {
+      for (const entry of errors) {
+        if (out.length >= 4) return;
+        const m = (entry as { message?: unknown })?.message;
+        if (typeof m === "string" && m.trim().length > 0) {
+          out.push(path ? `${path}: ${m.trim().slice(0, 160)}` : m.trim().slice(0, 160));
+        }
+      }
+      return;
+    }
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      walk(value, path ? `${path}.${key}` : key, depth + 1);
+    }
+  };
+  walk((body as { errors?: unknown })?.errors, "", 0);
+  return out;
+}
+
+/**
+ * Does this failure mean "that category is full"?
+ *
+ * Discord's own signal is the field-error code `CHANNEL_PARENT_MAX_CHANNELS`
+ * under `parent_id`; the guild-wide 500 arrives as `MAX_CHANNELS` / code 30013.
+ * Matched on the MESSAGE we already stored rather than on a second parse, so it
+ * works on `DiscordMemberProvision.lastError` for a row that failed days ago.
+ */
+export function isCategoryFullMessage(message: string | null | undefined): boolean {
+  if (typeof message !== "string") return false;
+  return /channels in (a )?category reached|CHANNEL_PARENT_MAX_CHANNELS/i.test(message);
 }
 
 /**
@@ -221,15 +295,86 @@ export async function fetchGuildMember(
   botToken: string,
   guildId: string,
   discordUserId: string,
+  signal?: AbortSignal,
 ): Promise<DiscordResult<DiscordGuildMember>> {
   try {
     const member = await httpRequest<DiscordGuildMember>(
-      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`,
-      { method: "GET", headers: botAuth(botToken) },
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`,
+      { method: "GET", headers: botAuth(botToken), signal },
     );
     return { ok: true, value: member ?? {} };
   } catch (err) {
     return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/**
+ * PUT /guilds/{guild}/members/{user} — ADD SOMEBODY TO THE GUILD FOR THEM.
+ *
+ * The one Discord endpoint that is authorised TWICE over, and both halves are
+ * required:
+ *   - the `Authorization: Bot …` HEADER proves it is our application asking,
+ *     and the bot needs CREATE_INSTANT_INVITE in the guild;
+ *   - the user's own OAuth `access_token` in the JSON BODY proves the person
+ *     agreed, and it must have been granted with the `guilds.join` scope.
+ * Either one alone is a 403.
+ *
+ * ⚠️ IT IS IDEMPOTENT. Somebody who is ALREADY in the guild gets a 204 with an
+ * empty body (a fresh join is a 201 with the member object). `httpRequest`
+ * resolves both, so ok === "they are in the guild now", which is exactly the
+ * question the caller has.
+ *
+ * ⚠️ THE ACCESS TOKEN GOES IN THE REQUEST BODY AND NOWHERE ELSE. On a failure
+ * `classifyDiscordError` reads only Discord's RESPONSE, which never echoes the
+ * request body back, so no failure path can carry the token into a log.
+ */
+export async function addGuildMember(
+  botToken: string,
+  guildId: string,
+  discordUserId: string,
+  userAccessToken: string,
+): Promise<DiscordResult<null>> {
+  try {
+    await httpRequest<unknown>(
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`,
+      {
+        method: "PUT",
+        headers: botAuth(botToken),
+        body: JSON.stringify({ access_token: userAccessToken }),
+      },
+    );
+    return { ok: true, value: null };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/**
+ * DELETE /guilds/{guild}/members/{user} — REMOVE (KICK) A MEMBER. Not a ban:
+ * they can rejoin. Needs KICK_MEMBERS and a bot role above the member's
+ * highest role; either missing is a 403 (`forbidden`). A 404 means they are
+ * already gone, which is the outcome the caller wanted.
+ *
+ * `auditLogReason`, when given, shows in the server's audit log. Discord wants
+ * it URL-encoded and at most 512 characters.
+ */
+export async function removeGuildMember(
+  botToken: string,
+  guildId: string,
+  discordUserId: string,
+  auditLogReason?: string,
+): Promise<DiscordResult<null>> {
+  const headers = botAuth(botToken);
+  if (auditLogReason) headers["X-Audit-Log-Reason"] = encodeURIComponent(auditLogReason.slice(0, 512));
+  try {
+    await httpRequest<unknown>(
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`,
+      { method: "DELETE", headers },
+    );
+    return { ok: true, value: null };
+  } catch (err) {
+    const failure = classifyDiscordError(err);
+    return failure.kind === "not_found" ? { ok: true, value: null } : { ok: false, failure };
   }
 }
 
@@ -249,7 +394,7 @@ export async function listGuildMembers(
   if (options.after) params.set("after", options.after);
   try {
     const page = await httpRequest<DiscordGuildMember[]>(
-      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/members?${params.toString()}`,
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members?${params.toString()}`,
       { method: "GET", headers: botAuth(botToken) },
     );
     return { ok: true, value: Array.isArray(page) ? page : [] };
@@ -286,7 +431,7 @@ export async function createGuildChannel(
 ): Promise<DiscordResult<{ id: string; name?: string }>> {
   try {
     const channel = await httpRequest<{ id: string; name?: string }>(
-      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/channels`,
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/channels`,
       { method: "POST", headers: botAuth(botToken), body: JSON.stringify(payload) },
     );
     if (!channel || typeof channel.id !== "string" || channel.id.length === 0) {
@@ -315,16 +460,24 @@ export async function postChannelMessage(
   channelId: string,
   content: string,
   mentionUserIds: readonly string[] = [],
+  nonce?: string,
 ): Promise<DiscordResult<{ id: string }>> {
   try {
     const message = await httpRequest<{ id: string }>(
-      `${DISCORD_REST_API}/channels/${encodeURIComponent(channelId)}/messages`,
+      `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages`,
       {
         method: "POST",
         headers: botAuth(botToken),
         body: JSON.stringify({
           content,
           allowed_mentions: { parse: [], users: [...mentionUserIds] },
+          // OPTIONAL and OMITTED unless a caller supplies one, so every
+          // existing call site sends a byte-identical body. `enforce_nonce`
+          // makes Discord itself reject a repeat of the same nonce in the same
+          // channel, which is the only de-duplication that survives two app
+          // replicas — see `postChannelEmbed`, which has always done this.
+          // ⚠️ Discord caps a nonce at 25 characters; the caller must clamp.
+          ...(nonce ? { nonce, enforce_nonce: true } : {}),
         }),
       },
     );
@@ -355,7 +508,7 @@ export async function addGuildMemberRole(
 ): Promise<DiscordResult<null>> {
   try {
     await httpRequest<unknown>(
-      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/members/` +
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members/` +
         `${encodeURIComponent(discordUserId)}/roles/${encodeURIComponent(roleId)}`,
       { method: "PUT", headers: botAuth(botToken) },
     );
@@ -383,7 +536,7 @@ export async function removeGuildMemberRole(
 ): Promise<DiscordResult<null>> {
   try {
     await httpRequest<unknown>(
-      `${DISCORD_REST_API}/guilds/${encodeURIComponent(guildId)}/members/` +
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members/` +
         `${encodeURIComponent(discordUserId)}/roles/${encodeURIComponent(roleId)}`,
       { method: "DELETE", headers: botAuth(botToken) },
     );
@@ -391,6 +544,16 @@ export async function removeGuildMemberRole(
   } catch (err) {
     return { ok: false, failure: classifyDiscordError(err) };
   }
+}
+
+/** PUT changes only one role's overwrite; unrelated private grants survive. */
+export async function putChannelRoleOverwrite(botToken: string, channelId: string, roleId: string, allow: string, deny: string): Promise<DiscordResult<null>> {
+  try {
+    await httpRequest<unknown>(`${DISCORD_API}/channels/${encodeURIComponent(channelId)}/permissions/${encodeURIComponent(roleId)}`, {
+      method: "PUT", headers: botAuth(botToken), body: JSON.stringify({ type: 0, allow, deny }),
+    });
+    return { ok: true, value: null };
+  } catch (err) { return { ok: false, failure: classifyDiscordError(err) }; }
 }
 
 /**
@@ -414,7 +577,7 @@ export async function replaceChannelOverwrites(
   overwrites: readonly DiscordPermissionOverwrite[],
 ): Promise<DiscordResult<null>> {
   try {
-    await httpRequest<unknown>(`${DISCORD_REST_API}/channels/${encodeURIComponent(channelId)}`, {
+    await httpRequest<unknown>(`${DISCORD_API}/channels/${encodeURIComponent(channelId)}`, {
       method: "PATCH",
       headers: botAuth(botToken),
       body: JSON.stringify({ permission_overwrites: overwrites }),
@@ -423,4 +586,413 @@ export async function replaceChannelOverwrites(
   } catch (err) {
     return { ok: false, failure: classifyDiscordError(err) };
   }
+}
+
+/** Discord channel type 4 — a CATEGORY. Every id this product files a channel
+ *  under must be this type; a role id or a text-channel id pasted into a
+ *  category env var is invisible until a provision run fails. */
+export const CHANNEL_TYPE_GUILD_CATEGORY = 4;
+
+// ─────────────────────────────────────────────────────────────────────────
+// ─── READ-ONLY introspection (the admin Discord health panel) ────────────
+// ─────────────────────────────────────────────────────────────────────────
+// Four GETs and nothing else. Tonight three separate things were broken and
+// none of them showed anywhere in Ripple: the bot was not in the guild at
+// all, a category denied it access, and the bot's own role sat BELOW the
+// roles it must grant. Every one of those is answerable from a plain read,
+// and every one of them cost an hour of hand-rolled API probing to find.
+//
+// ⚠️ NOTHING HERE WRITES. These helpers exist so an operator can be told what
+// is wrong; fixing it is a human action in Discord's own UI.
+
+/** GET /users/@me for a BOT token — identity, and therefore token validity. */
+export interface DiscordCurrentUser {
+  readonly id: string;
+  readonly username?: string;
+  readonly global_name?: string | null;
+  readonly bot?: boolean;
+}
+
+/**
+ * GET /users/@me — "is this token valid, and WHICH bot is it?".
+ *
+ * The cheapest possible liveness probe: it needs no guild, no intent and no
+ * permission, so a 401 here is unambiguously "the token is wrong or revoked"
+ * rather than "the bot is misconfigured somewhere in the guild". That
+ * separation is the whole reason this is the FIRST check.
+ */
+export async function fetchCurrentUser(
+  botToken: string,
+): Promise<DiscordResult<DiscordCurrentUser>> {
+  try {
+    const user = await httpRequest<DiscordCurrentUser>(`${DISCORD_API}/users/@me`, {
+      method: "GET",
+      headers: botAuth(botToken),
+    });
+    if (!user || typeof user.id !== "string" || user.id.length === 0) {
+      return { ok: false, failure: { kind: "unavailable", message: "Discord returned no user." } };
+    }
+    return { ok: true, value: user };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+export interface DiscordGuild {
+  readonly owner_id?: string;
+  readonly id: string;
+  readonly name?: string;
+}
+
+/**
+ * GET /guilds/{guild} — "IS THE BOT IN THIS SERVER?".
+ *
+ * ⚠️ A 404 HERE MEANS NOT INVITED, NOT "WRONG ID", and the distinction is the
+ * single most expensive thing to get wrong. A bot token can only see guilds it
+ * has been added to, so Discord answers 404 Unknown Guild for a perfectly
+ * correct id belonging to a server the bot was never invited to. Reading that
+ * 404 as a typo sends an operator to re-check a value that was right all along
+ * — which is exactly what happened, and it cost an hour.
+ */
+export async function fetchGuild(
+  botToken: string,
+  guildId: string,
+): Promise<DiscordResult<DiscordGuild>> {
+  try {
+    const guild = await httpRequest<DiscordGuild>(
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}`,
+      { method: "GET", headers: botAuth(botToken) },
+    );
+    if (!guild || typeof guild.id !== "string" || guild.id.length === 0) {
+      return { ok: false, failure: { kind: "unavailable", message: "Discord returned no guild." } };
+    }
+    return { ok: true, value: guild };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/** A guild role. `position` is what decides whether the bot may grant it. */
+export interface DiscordRole {
+  readonly permissions?: string;
+  readonly id: string;
+  readonly name: string;
+  readonly position: number;
+}
+
+/**
+ * GET /guilds/{guild}/roles — every role with its NAME and its POSITION.
+ *
+ * ONE call answers three separate questions (does each configured role id
+ * exist? what is it called? is the bot's own highest role above it?), which is
+ * why the health panel never fires a request per role.
+ *
+ * Requires no privileged intent.
+ */
+export async function fetchGuildRoles(
+  botToken: string,
+  guildId: string,
+): Promise<DiscordResult<DiscordRole[]>> {
+  try {
+    const roles = await httpRequest<DiscordRole[]>(
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/roles`,
+      { method: "GET", headers: botAuth(botToken) },
+    );
+    return { ok: true, value: Array.isArray(roles) ? roles : [] };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+export interface DiscordChannel {
+  readonly id: string;
+  readonly guild_id?: string;
+  readonly permission_overwrites?: readonly DiscordPermissionOverwrite[];
+  readonly name?: string;
+  readonly type: number;
+  readonly parent_id?: string | null;
+}
+
+/**
+ * GET /channels/{channel} — resolve one channel/category DIRECTLY.
+ *
+ * ⚠️ THE DIRECT READ IS THE POINT. A category can appear in the guild's own
+ * channel listing and still answer 403 on this endpoint, because the listing
+ * reflects the guild while this reflects the CHANNEL's permission overwrites.
+ * That is the exact shape of the "Editors" failure: it looked present
+ * everywhere an operator would think to look, and denied the bot access at the
+ * only moment that mattered.
+ */
+export async function fetchChannel(
+  botToken: string,
+  channelId: string,
+  signal?: AbortSignal,
+): Promise<DiscordResult<DiscordChannel>> {
+  try {
+    const channel = await httpRequest<DiscordChannel>(
+      `${DISCORD_API}/channels/${encodeURIComponent(channelId)}`,
+      { method: "GET", headers: botAuth(botToken), signal },
+    );
+    if (!channel || typeof channel.id !== "string" || channel.id.length === 0) {
+      return {
+        ok: false,
+        failure: { kind: "unavailable", message: "Discord returned no channel." },
+      };
+    }
+    return { ok: true, value: channel };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/**
+ * GET /guilds/{guild}/channels — EVERY channel in the guild, in ONE request.
+ *
+ * This is the whole capacity answer: each entry carries `parent_id`, so one
+ * response yields the child count of every category (against Discord's 50 cap)
+ * AND the guild's own channel total (against its 500 cap).
+ *
+ * ⚠️ ONE CALL PER TICK, NEVER ONE PER MEMBER. The provisioning sweep shares its
+ * rate-limit bucket with the user-facing membership check, so a per-member
+ * probe would degrade sign-up at the exact moment somebody is signing up. See
+ * `lib/discord/capacity.ts`.
+ *
+ * Needs no privileged intent — only View Channel on the guild.
+ */
+export async function listGuildChannels(
+  botToken: string,
+  guildId: string,
+): Promise<DiscordResult<DiscordChannel[]>> {
+  try {
+    const channels = await httpRequest<DiscordChannel[]>(
+      `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/channels`,
+      { method: "GET", headers: botAuth(botToken) },
+    );
+    return { ok: true, value: Array.isArray(channels) ? channels : [] };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// ─── Discord trending-drops additions (U3, plan §4.3, §9.1, §10) ─────────
+// ─────────────────────────────────────────────────────────────────────────
+// Four calls the delivery state machine (lib/discord/trending/deliver.ts,
+// already merged) needs: embed send, thread create, thread message send, and
+// a reconciliation read for an UNKNOWN_SEND_RESULT outcome (plan §4.6 —
+// "the thread id equals the source message id, so an ambiguous create is
+// recovered by reading the message rather than by creating a second thread").
+// Nonce minting (`mintNonce`/`buildChunkNonce`) already lives in deliver.ts —
+// this module only SENDS whatever nonce the caller passes, exactly like
+// postChannelMessage above never generates its own content.
+
+/** A Discord embed object, kept to the fields this feature's message needs
+ *  (thumbnail, platform/creator/metrics fields, a link) — not the full
+ *  Discord embed schema. Every text field here is attacker-influenced (a
+ *  creator's caption/handle), so plan §10's clamps (title <=256, description
+ *  <=4096, field value <=1024, footer <=2048, total <=6000) are the
+ *  CALLER'S responsibility (the embed-building unit, not this transport). */
+export interface DiscordEmbed {
+  readonly title?: string;
+  readonly description?: string;
+  readonly url?: string;
+  readonly color?: number;
+  readonly timestamp?: string;
+  readonly thumbnail?: { readonly url: string };
+  readonly image?: { readonly url: string };
+  readonly fields?: readonly { readonly name: string; readonly value: string; readonly inline?: boolean }[];
+  readonly footer?: { readonly text: string };
+}
+
+/**
+ * POST /channels/{channel}/messages — an embed, with `nonce` +
+ * `enforce_nonce: true` (plan §4.4: lets a resume after a crash recognize
+ * "did this already land?" instead of blindly re-posting) and
+ * `allowed_mentions: { parse: [] }` (plan §10 — a creator's display name or
+ * caption containing `@everyone` must not ping the server).
+ */
+/** Discord's SUPPRESS_NOTIFICATIONS message flag (1 << 12): the "@silent"
+ *  send. The message still lands and still marks the channel unread; it just
+ *  pushes no notification to anyone. */
+export const DISCORD_FLAG_SUPPRESS_NOTIFICATIONS = 1 << 12;
+
+export async function postChannelEmbed(
+  botToken: string,
+  channelId: string,
+  embed: DiscordEmbed,
+  nonce: string,
+  opts: { silent?: boolean } = {},
+): Promise<DiscordResult<{ id: string }>> {
+  try {
+    const message = await httpRequest<{ id: string }>(
+      `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages`,
+      {
+        method: "POST",
+        headers: botAuth(botToken),
+        body: JSON.stringify({
+          embeds: [embed],
+          nonce,
+          enforce_nonce: true,
+          allowed_mentions: { parse: [] },
+          ...(opts.silent ? { flags: DISCORD_FLAG_SUPPRESS_NOTIFICATIONS } : {}),
+        }),
+      },
+    );
+    if (!message || typeof message.id !== "string" || message.id.length === 0) {
+      return { ok: false, failure: { kind: "unavailable", message: "Discord returned no message id." } };
+    }
+    return { ok: true, value: message };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/** Discord's documented valid values for `auto_archive_duration` (minutes) —
+ *  60 / 1440 / 4320 / 10080 only (plan §10). Any other value is a REQUEST
+ *  SHAPE BUG on the caller's part, not a Discord failure, so
+ *  `createMessageThread` throws rather than sending a doomed request. */
+export const VALID_THREAD_AUTO_ARCHIVE_DURATIONS = [60, 1440, 4320, 10080] as const;
+
+export type ThreadAutoArchiveDuration = (typeof VALID_THREAD_AUTO_ARCHIVE_DURATIONS)[number];
+
+/** Discord's thread-name cap. */
+const THREAD_NAME_MAX_LENGTH = 100;
+
+/**
+ * POST /channels/{channel}/messages/{message}/threads — start a public
+ * thread FROM an existing message. Requires `CREATE_PUBLIC_THREADS` AND
+ * `SEND_MESSAGES_IN_THREADS` on the bot — `SEND_MESSAGES` alone does not
+ * grant sending inside the thread this creates (plan §9.1). A message can
+ * hold only one thread, and the created thread's id EQUALS the source
+ * message's id (plan §4.3 step 4) — that identity is what makes
+ * `fetchChannelMessage` below a safe reconciliation path instead of a
+ * second thread-create attempt.
+ *
+ * `name` is clamped to Discord's 100-char thread-name cap here (defense in
+ * depth — the caller should already be clamping an attacker-influenced
+ * creator handle/caption before it reaches this far).
+ */
+export async function createMessageThread(
+  botToken: string,
+  channelId: string,
+  messageId: string,
+  name: string,
+  autoArchiveDuration: ThreadAutoArchiveDuration,
+): Promise<DiscordResult<{ id: string }>> {
+  if (!(VALID_THREAD_AUTO_ARCHIVE_DURATIONS as readonly number[]).includes(autoArchiveDuration)) {
+    throw new Error(
+      `createMessageThread: invalid auto_archive_duration ${String(autoArchiveDuration)} — must be one of ${VALID_THREAD_AUTO_ARCHIVE_DURATIONS.join(", ")}`,
+    );
+  }
+  try {
+    const thread = await httpRequest<{ id: string }>(
+      `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}/threads`,
+      {
+        method: "POST",
+        headers: botAuth(botToken),
+        body: JSON.stringify({
+          name: name.slice(0, THREAD_NAME_MAX_LENGTH),
+          auto_archive_duration: autoArchiveDuration,
+        }),
+      },
+    );
+    if (!thread || typeof thread.id !== "string" || thread.id.length === 0) {
+      return { ok: false, failure: { kind: "unavailable", message: "Discord returned no thread id." } };
+    }
+    return { ok: true, value: thread };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/**
+ * POST /channels/{thread}/messages — a transcript chunk, sent INTO a thread
+ * (a thread channel accepts the same create-message endpoint as any other
+ * channel). Same nonce/enforce_nonce/allowed_mentions posture as
+ * `postChannelEmbed`, per chunk (plan §4.4, §10).
+ */
+export async function postThreadMessage(
+  botToken: string,
+  threadId: string,
+  content: string,
+  nonce: string,
+): Promise<DiscordResult<{ id: string }>> {
+  try {
+    const message = await httpRequest<{ id: string }>(
+      `${DISCORD_API}/channels/${encodeURIComponent(threadId)}/messages`,
+      {
+        method: "POST",
+        headers: botAuth(botToken),
+        body: JSON.stringify({
+          content,
+          nonce,
+          enforce_nonce: true,
+          allowed_mentions: { parse: [] },
+        }),
+      },
+    );
+    return { ok: true, value: message ?? { id: "" } };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/** The subset of GET /channels/{channel}/messages/{message}'s response this
+ *  feature reads. `thread` is present when the message already started a
+ *  thread — Discord's own record of the fact, which is what makes this a
+ *  trustworthy reconciliation read instead of a guess. */
+export interface DiscordMessageWithThread {
+  readonly id: string;
+  readonly thread?: { readonly id: string };
+}
+
+/**
+ * GET /channels/{channel}/messages/{message} — the reconciliation read for
+ * an `UNKNOWN_SEND_RESULT` outcome (plan §4.6: "an ambiguous create is
+ * recovered by reading the message rather than by creating a second
+ * thread"). A 404 means the original send never actually landed — reported
+ * as the clean `not_found` answer, not thrown, so a caller can tell "it
+ * never happened, retry" from "we don't know" (a genuine `unavailable`).
+ */
+export async function fetchChannelMessage(
+  botToken: string,
+  channelId: string,
+  messageId: string,
+): Promise<DiscordResult<DiscordMessageWithThread>> {
+  try {
+    const message = await httpRequest<DiscordMessageWithThread>(
+      `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}`,
+      { method: "GET", headers: botAuth(botToken) },
+    );
+    if (!message || typeof message.id !== "string" || message.id.length === 0) {
+      return { ok: false, failure: { kind: "unavailable", message: "Discord returned no message." } };
+    }
+    return { ok: true, value: message };
+  } catch (err) {
+    return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/** A missing channel is an already-completed deletion. Other failures retry later. */
+export async function deleteChannel(
+  botToken: string,
+  channelId: string,
+): Promise<DiscordResult<true>> {
+  try {
+    await httpRequest(`${DISCORD_API}/channels/${encodeURIComponent(channelId)}`, {
+      method: "DELETE", headers: botAuth(botToken), signal: AbortSignal.timeout(4000),
+    });
+    return { ok: true, value: true };
+  } catch (err) {
+    const failure = classifyDiscordError(err);
+    return failure.kind === "not_found" ? { ok: true, value: true } : { ok: false, failure };
+  }
+}
+
+/** Rename/move without syncing category permissions or replacing overwrites. */
+export async function updateChannelPurpose(botToken: string, channelId: string, patch: { name?: string; parent_id?: string; lock_permissions?: false }): Promise<DiscordResult<null>> {
+  try {
+    await httpRequest(`${DISCORD_API}/channels/${encodeURIComponent(channelId)}`, {method:"PATCH",headers:botAuth(botToken),body:JSON.stringify(patch)});
+    return {ok:true,value:null};
+  } catch(error) { return {ok:false,failure:classifyDiscordError(error)}; }
 }

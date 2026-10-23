@@ -306,7 +306,7 @@ export async function wiseResolveProfileSelection(
     return {
       ok: false,
       error:
-        "Wise payouts require a business profile. This token only has a personal profile — switch to a Wise Business account and generate the token there.",
+        "Wise payouts require a business profile. This token only has a personal profile. Switch to a Wise Business account and generate the token there.",
     };
   }
 

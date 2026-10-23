@@ -4,7 +4,7 @@
  * THE HOLE THIS CLOSES
  * ────────────────────
  * Google-Drive folder auto-import ("drive-watch") gates the owner's plan ONLY
- * at watch CREATION — `requireProUser` in the POST/PATCH route
+ * at watch CREATION — `requireSoftwareFeatureUser` in the POST/PATCH route
  * (app/api/campaigns/[id]/drive-watch/route.ts). The worker poller
  * (worker/index.ts `processDriveWatchFolder`) NEVER re-checks the owner's plan,
  * so a folder provisioned during a trial keeps auto-importing posts FOREVER
@@ -17,10 +17,17 @@
  * Before importing a watched folder, resolve the owning user's EFFECTIVE plan
  * (the same {@link effectivePlan} concept every other gate keys off — an active
  * trial counts, an expired one lapses to FREE). If the effective plan no longer
- * meets the requirement that gated CREATION ({@link PRO_TIER_PLANS}, i.e. the
- * exact set `requireProUser` enforces), FAIL CLOSED: skip the import for this
- * tick and return a structured skip reason the caller LOGS so ops can see why
- * imports stopped.
+ * meets the requirement that gated CREATION ({@link SOFTWARE_FEATURE_PLANS},
+ * i.e. the exact set `requireSoftwareFeatureUser` enforces), FAIL CLOSED: skip
+ * the import for this tick and return a structured skip reason the caller LOGS
+ * so ops can see why imports stopped.
+ *
+ * ⚠️ 2026-08-15 — THIS SET WIDENED TO INCLUDE LITE, IN LOCKSTEP WITH THE ROUTE.
+ * Drive batch import became a LITE feature (owner: "give LITE everything except
+ * boosted"), and both ends had to move in the same commit or the poller would
+ * pause, on its very next tick, a folder the route had just let a LITE creator
+ * create — auto-import that silently never runs, with only a log line to show
+ * for it. If you ever narrow one of these two, narrow both.
  *
  * This is PURELY a pause — the watch row is left completely intact (no delete,
  * no column mutation), so a re-upgrade resumes imports on the very next tick
@@ -34,10 +41,14 @@
 import { driveWatchFolderLabel } from "@/lib/drive/va-working-hours";
 import {
   effectivePlan,
-  isProTierPlan,
+  isSoftwareFeaturePlan,
   type EffectivePlanUser,
   type Plan,
 } from "@/lib/plan";
+// From the worker-safe leaf module directly (not `@/lib/plan`, which pulls in
+// next/next-auth) — `isTrialFunded` is pure and dependency-free, same as the
+// rest of this file.
+import { isTrialFunded } from "@/lib/trial-gate";
 
 /**
  * The owner fields the gate needs. `plan` is widened to `string` (not the `Plan`
@@ -51,25 +62,25 @@ export interface DriveWatchPlanOwner {
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
-  /**
-   * The trial's post budget — the SAME two fields `EFFECTIVE_PLAN_SELECT`
-   * carries. ⚠️ NOT OPTIONAL DECORATION: since the owner ruling (2026-08-15) a
-   * trial ends on five POSTED videos and `trialEndsAt` is only a marker, so a
-   * shape that omits these resolves EVERY spent trial back to MAX — which is
-   * exactly the "keeps auto-importing forever after the plan lapses" defect
-   * this module exists to close.
-   */
-  creatorTrialGrantedAt?: Date | null;
-  scheduledPosts?: readonly { createdAt: Date }[] | null;
 }
 
 /** Why the poller paused auto-import for a folder on the OWNER-PLAN check. */
-export type DriveWatchPlanSkipReason = "plan-lapsed" | "owner-missing";
+export type DriveWatchPlanSkipReason =
+  | "plan-lapsed"
+  | "owner-missing"
+  // ⚠️ ADDED 2026-08-14. An ACTIVE trial resolves to MAX (`isSoftwareFeaturePlan`
+  // is still true) but Drive batch import is not one of the trial's three
+  // capabilities (auto-posting, auto-warmup, auto-editing) — see
+  // lib/plan-entitlement.ts#isSoftwareFeatureEligible. Distinct from
+  // "plan-lapsed" because the plan has NOT lapsed here; the trial simply never
+  // included this feature.
+  | "trial-not-entitled";
 
 /**
  * The decision for one watched folder's owner. On `allowed`, `plan` is the
- * resolved effective plan (a PRO-tier member). On skip, `plan` is the resolved
- * effective plan for `plan-lapsed`, or `null` when the owner was unresolvable.
+ * resolved effective plan (a {@link SOFTWARE_FEATURE_PLANS} member). On skip,
+ * `plan` is the resolved effective plan for `plan-lapsed`, or `null` when the
+ * owner was unresolvable.
  */
 export type DriveWatchPlanDecision =
   | { allowed: true; plan: Plan }
@@ -78,7 +89,7 @@ export type DriveWatchPlanDecision =
 /**
  * Decide whether the drive-watch poller may import for a folder owned by
  * `user`. Fail-closed: an absent owner is `owner-missing`; an effective plan
- * outside {@link PRO_TIER_PLANS} is `plan-lapsed`.
+ * outside {@link SOFTWARE_FEATURE_PLANS} is `plan-lapsed`.
  *
  * Pure — never touches the DB. The caller must pass the already-loaded owner
  * (with {@link EFFECTIVE_PLAN_SELECT} fields) or `null` when the relation is
@@ -89,8 +100,16 @@ export function evaluateDriveWatchPlan(
 ): DriveWatchPlanDecision {
   if (!user) return { allowed: false, reason: "owner-missing", plan: null };
   const plan = effectivePlan(user as EffectivePlanUser);
-  if (isProTierPlan(plan)) return { allowed: true, plan };
-  return { allowed: false, reason: "plan-lapsed", plan };
+  if (!isSoftwareFeaturePlan(plan)) {
+    return { allowed: false, reason: "plan-lapsed", plan };
+  }
+  // A trial-funded MAX (see the header) genuinely meets the tier check above
+  // but was never entitled to Drive batch import — pause it distinctly from a
+  // lapsed plan.
+  if (isTrialFunded(user as EffectivePlanUser)) {
+    return { allowed: false, reason: "trial-not-entitled", plan };
+  }
+  return { allowed: true, plan };
 }
 
 /** Identifying fields for the structured skip log line. */
@@ -118,6 +137,8 @@ export function driveWatchPlanSkipMessage(
   const cause =
     decision.reason === "owner-missing"
       ? "owner could not be resolved (user deleted/missing)"
-      : `owner's effective plan ${planText} no longer meets PRO+`;
+      : decision.reason === "trial-not-entitled"
+        ? `owner's effective plan ${planText} is trial-funded — Drive batch import is not part of the five-video trial (auto-posting, auto-warmup, auto-editing only)`
+        : `owner's effective plan ${planText} is no longer a paid plan`;
   return `drive-watch folder "${label}" (row ${folder.id}, user ${folder.userId}) — auto-import paused (fail-closed): ${cause} [reason: ${decision.reason}]. Watch left intact; a re-upgrade resumes imports with no reprovisioning.`;
 }

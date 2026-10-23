@@ -23,6 +23,7 @@ import { NextRequest } from "next/server";
 
 const requireSessionMock = vi.fn();
 const finishJoinOpenCampaignMock = vi.fn();
+const attachWizardConnectedAccountsMock = vi.fn();
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => requireSessionMock(),
@@ -30,6 +31,19 @@ vi.mock("@/lib/session", () => ({
 vi.mock("@/lib/campaign/finish-join-campaign", () => ({
   finishJoinOpenCampaign: (a: unknown) => finishJoinOpenCampaignMock(a),
 }));
+// Only the ATTACH is faked — the two normalizers stay REAL, so the bounds this
+// route relies on (dedup, blank/over-long rejection, the id cap) are the
+// shipping ones and not a mock's idea of them.
+vi.mock("@/lib/campaign/attach-wizard-accounts", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/campaign/attach-wizard-accounts")
+  >();
+  return {
+    ...actual,
+    attachWizardConnectedAccounts: (a: unknown) =>
+      attachWizardConnectedAccountsMock(a),
+  };
+});
 
 import { POST } from "../route";
 
@@ -64,6 +78,10 @@ function rawReq(bodyString: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   requireSessionMock.mockResolvedValue({ userId: SESSION_USER, error: null });
+  attachWizardConnectedAccountsMock.mockResolvedValue({
+    attached: [],
+    boundElsewhere: [],
+  });
 });
 
 describe("finish-commit route — actor + edit forwarding (T9)", () => {
@@ -102,6 +120,116 @@ describe("finish-commit route — actor + edit forwarding (T9)", () => {
     expect(finishJoinOpenCampaignMock).toHaveBeenCalledWith(
       expect.objectContaining({ creatorId: SESSION_USER, edits: {} }),
     );
+  });
+
+  // SPEC CHANGE (owner 2026-10-21: "boosted campaigns no longer exist"): the
+  // deal-level boosted cross-post is no longer accepted. zod strips it, so an
+  // old client's join still succeeds and the value never reaches the edits.
+  it.each([false, true, "false"])("strips boostedFacebookCrosspost: %s and still joins", async value => {
+    finishJoinOpenCampaignMock.mockResolvedValue({ ok: true, status: "created", campaign: { id: "replica-1", name: "Solo Run" } });
+    const res = await POST(req({ boostedFacebookCrosspost: value }), params());
+    expect(res.status).toBe(201);
+    expect(finishJoinOpenCampaignMock.mock.calls[0][0].edits).not.toHaveProperty("boostedFacebookCrosspost");
+  });
+});
+
+/**
+ * The accounts the joiner PICKED on step 5 (owner report 2026-08: the step
+ * listed every account the creator owned, said "Connected", and let the server
+ * guess which one to attach). `connectedAccountIds` is NOT a campaign field, so
+ * finishSchema must strip it from `edits` while it still reaches the attach
+ * helper — the same contract `connectedPlatforms` already had.
+ */
+describe("finish-commit route — connectedAccountIds (the joiner's picks)", () => {
+  const OK = {
+    ok: true,
+    status: "created",
+    campaign: { id: "replica-1", name: "Solo Run" },
+  };
+
+  it("forwards the picked ids to the attach helper and keeps them OUT of `edits`", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue(OK);
+
+    const res = await POST(
+      req({
+        notes: "hi",
+        connectedPlatforms: ["instagram"],
+        connectedAccountIds: ["acct-1", "acct-2"],
+      }),
+      params(),
+    );
+
+    expect(res.status).toBe(201);
+    // The commit sees ONLY campaign fields — neither hint pollutes it.
+    expect(finishJoinOpenCampaignMock).toHaveBeenCalledWith({
+      creatorId: SESSION_USER,
+      masterCampaignId: MASTER_ID,
+      edits: { notes: "hi" },
+    });
+    expect(attachWizardConnectedAccountsMock).toHaveBeenCalledWith({
+      creatorId: SESSION_USER,
+      campaignId: "replica-1",
+      platforms: ["INSTAGRAM"],
+      accountIds: ["acct-1", "acct-2"],
+    });
+  });
+
+  it("picks ALONE (no platform hint) still run the attach — the old guard skipped it", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue(OK);
+    const res = await POST(req({ connectedAccountIds: ["acct-1"] }), params());
+    expect(res.status).toBe(201);
+    expect(attachWizardConnectedAccountsMock).toHaveBeenCalledWith(
+      expect.objectContaining({ platforms: [], accountIds: ["acct-1"] }),
+    );
+  });
+
+  it("NEGATIVE — neither hint → the attach helper is never called (zero-connect finish unchanged)", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue(OK);
+    const res = await POST(req({ notes: "hi" }), params());
+    expect(res.status).toBe(201);
+    expect(attachWizardConnectedAccountsMock).not.toHaveBeenCalled();
+  });
+
+  it("NEGATIVE — hostile ids (non-strings, blanks, over-long, duplicates, 40 of them) are bounded before they reach the DB", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue(OK);
+    const hostile = [
+      "acct-1",
+      "acct-1",
+      "",
+      "   ",
+      null,
+      7,
+      "x".repeat(200),
+      ...Array.from({ length: 40 }, (_, i) => `id-${i}`),
+    ];
+    const res = await POST(req({ connectedAccountIds: hostile }), params());
+    expect(res.status).toBe(201);
+    const passed = attachWizardConnectedAccountsMock.mock.calls[0][0]
+      .accountIds as string[];
+    expect(passed).toHaveLength(12);
+    expect(passed[0]).toBe("acct-1");
+    expect(passed).not.toContain("");
+    expect(passed.some((id) => id.length > 64)).toBe(false);
+  });
+
+  it("NEGATIVE — a non-array connectedAccountIds is ignored, not crashed on", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue(OK);
+    const res = await POST(
+      req({ connectedAccountIds: "acct-1", connectedPlatforms: ["tiktok"] }),
+      params(),
+    );
+    expect(res.status).toBe(201);
+    expect(attachWizardConnectedAccountsMock).toHaveBeenCalledWith(
+      expect.objectContaining({ accountIds: [], platforms: ["TIKTOK"] }),
+    );
+  });
+
+  it("an attach failure NEVER fails an already-committed join", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue(OK);
+    attachWizardConnectedAccountsMock.mockRejectedValue(new Error("db down"));
+    const res = await POST(req({ connectedAccountIds: ["acct-1"] }), params());
+    expect(res.status).toBe(201);
+    expect((await res.json()).campaignId).toBe("replica-1");
   });
 });
 
@@ -193,6 +321,104 @@ describe("finish-commit route — status mapping", () => {
     expect(body.error).toMatch(/your brand/i);
   });
 
+});
+
+/**
+ * The counting / retainer / one-time flat-rate lanes (owner report 2026-08:
+ * "there are two options that are locked and only set by campaign ... these are
+ * open campaigns. There are no brands controlling them"). finishSchema now
+ * DECLARES all six so a NOT-sponsored joiner's numbers survive zod instead of
+ * being dropped by the unknown-key strip. Bounds mirror patchSchema in PATCH
+ * /api/campaigns/[id] byte-for-byte; the brand strip that protects a SPONSORED
+ * master lives in finishJoinOpenCampaign (mocked here, pinned in
+ * lib/campaign/__tests__/finish-join-campaign.test.ts).
+ */
+describe("finish-commit route — counting / retainer / flat-rate lanes", () => {
+  it("forwards all six as `edits` instead of dropping them", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue({
+      ok: true,
+      status: "created",
+      campaign: { id: "replica-1", name: "Solo Run" },
+    });
+
+    const res = await POST(
+      req({
+        viewAggregationMode: "COMBINED",
+        viewFreezeDays: 21,
+        retainerEnabled: true,
+        retainerAmount: 99,
+        flatRateEnabled: true,
+        flatRateAmount: 777,
+      }),
+      params(),
+    );
+
+    expect(res.status).toBe(201);
+    expect(finishJoinOpenCampaignMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        edits: {
+          viewAggregationMode: "COMBINED",
+          viewFreezeDays: 21,
+          retainerEnabled: true,
+          retainerAmount: 99,
+          flatRateEnabled: true,
+          flatRateAmount: 777,
+        },
+      }),
+    );
+  });
+
+  it("accepts the CLEARED forms (viewFreezeDays null = inherit, lane off = false/null)", async () => {
+    finishJoinOpenCampaignMock.mockResolvedValue({
+      ok: true,
+      status: "created",
+      campaign: { id: "replica-1", name: "Solo Run" },
+    });
+    const res = await POST(
+      req({
+        viewFreezeDays: null,
+        retainerEnabled: false,
+        retainerAmount: null,
+        flatRateEnabled: false,
+        flatRateAmount: null,
+      }),
+      params(),
+    );
+    expect(res.status).toBe(201);
+    expect(finishJoinOpenCampaignMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        edits: expect.objectContaining({
+          viewFreezeDays: null,
+          retainerEnabled: false,
+          flatRateAmount: null,
+        }),
+      }),
+    );
+  });
+
+  it.each([
+    ["viewAggregationMode", { viewAggregationMode: "SUM" }],
+    ["viewFreezeDays over 365", { viewFreezeDays: 400 }],
+    ["viewFreezeDays under 1", { viewFreezeDays: 0 }],
+    ["negative retainerAmount", { retainerAmount: -1 }],
+    ["negative flatRateAmount", { flatRateAmount: -1 }],
+    ["retainerAmount over MAX_PAY_RATE", { retainerAmount: 1e12 }],
+    ["flatRateAmount over MAX_PAY_RATE", { flatRateAmount: 1e12 }],
+  ])("NEGATIVE — %s → 400, commit never runs", async (_label, body) => {
+    const res = await POST(req(body), params());
+    expect(res.status).toBe(400);
+    expect(finishJoinOpenCampaignMock).not.toHaveBeenCalled();
+  });
+
+  // JSON has no Infinity literal, but `1e400` PARSES to Infinity — the only way
+  // a non-finite money amount can actually reach this route, so it is asserted
+  // on a RAW body rather than through JSON.stringify (which would silently
+  // rewrite Number.POSITIVE_INFINITY to null and test nothing).
+  it("NEGATIVE — a raw 1e400 flat rate (parses to Infinity) → 400, commit never runs", async () => {
+    const res = await POST(rawReq('{"flatRateAmount":1e400}'), params());
+    expect(res.status).toBe(400);
+    expect(finishJoinOpenCampaignMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("finish-commit route — input validation", () => {

@@ -9,6 +9,13 @@
  *
  * Legacy CryptoJS ciphertexts (base64 starting with "U2FsdGVk") are decrypted
  * using the old method for backward compatibility.
+ *
+ * Key rotation: ENCRYPTION_KEY_PREVIOUS (optional, 64 hex) is a decrypt-only
+ * fallback. encrypt() always uses ENCRYPTION_KEY; decrypt() tries
+ * ENCRYPTION_KEY first, then ENCRYPTION_KEY_PREVIOUS. The GCM auth tag makes a
+ * wrong key throw, so the first success is the right plaintext. Unset, nothing
+ * changes. Procedure: docs/security/SECRET-ROTATION-2026-07-22.md (header) and
+ * scripts/rotate-encryption-key.ts.
  */
 import {
   createCipheriv,
@@ -20,15 +27,52 @@ import { requireNonEmptyString } from "@/lib/guards";
 
 const GCM_PREFIX = "gcm:";
 
-function getKey(): Buffer {
-  const hex = process.env.ENCRYPTION_KEY;
-  if (!hex || hex.length !== 64) {
-    throw new Error(
-      "ENCRYPTION_KEY must be set to a 64-character hex string (32 bytes). " +
-      "Generate one with: node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\""
-    );
+const KEY_HINT =
+  "Generate one with: node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"";
+
+/**
+ * The 32-byte key held in env var `name`, or null when it is unset or blank.
+ * Throws when it is set but not 64 hex chars. The error names the var and
+ * never includes its value.
+ */
+export function parseKey(name: string): Buffer | null {
+  const hex = process.env[name];
+  if (hex === undefined || hex.trim() === "") return null;
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
+    throw new Error(`${name} must be a 64-character hex string (32 bytes). ${KEY_HINT}`);
   }
-  return Buffer.from(hex, "hex"); // 32 bytes
+  return Buffer.from(hex, "hex");
+}
+
+const warnedMalformed = new Set<string>();
+
+/**
+ * parseKey for an optional key: a malformed value counts as unset, and logs one
+ * warning per process that names the var (never its value). A trailing newline
+ * from a CLI paste is the usual cause; without the warning, every row under that
+ * key just fails with a generic GCM auth error.
+ */
+export function parseOptionalKey(name: string): Buffer | null {
+  try {
+    return parseKey(name);
+  } catch {
+    if (!warnedMalformed.has(name)) {
+      warnedMalformed.add(name);
+      console.warn(
+        `[encrypt] ${name} is set but is not a 64-character hex key, so it is ignored. ` +
+          "Check it for whitespace or a trailing newline.",
+      );
+    }
+    return null;
+  }
+}
+
+function getKey(): Buffer {
+  const key = parseKey("ENCRYPTION_KEY");
+  if (!key) {
+    throw new Error(`ENCRYPTION_KEY must be set to a 64-character hex string (32 bytes). ${KEY_HINT}`);
+  }
+  return key;
 }
 
 function getLegacyKey(): string {
@@ -67,6 +111,22 @@ export function decrypt(ciphertext: string): string {
 
 function decryptGcm(ciphertext: string): string {
   const key = getKey();
+  try {
+    return decryptGcmWith(key, ciphertext);
+  } catch (err) {
+    // Parsed only on a miss, so a bad PREVIOUS cannot break rows the primary key reads.
+    // A malformed PREVIOUS counts as unset (with one warning): the caller sees the primary error.
+    const previous = parseOptionalKey("ENCRYPTION_KEY_PREVIOUS");
+    if (!previous) throw err;
+    try {
+      return decryptGcmWith(previous, ciphertext);
+    } catch {
+      throw err; // the same error the primary key gave, as before PREVIOUS existed
+    }
+  }
+}
+
+function decryptGcmWith(key: Buffer, ciphertext: string): string {
   // Strip prefix and split: iv:authTag:encrypted
   const parts = ciphertext.slice(GCM_PREFIX.length).split(":");
   if (parts.length !== 3) throw new Error("Invalid GCM ciphertext format");

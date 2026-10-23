@@ -86,3 +86,18 @@ describe("PostCard targetless-incomplete display", () => {
     expect(screen.getByText("SCHEDULED")).toBeInTheDocument();
   });
 });
+
+describe("PostCard destination handles", () => {
+  it("shows a Snapchat target's handle, so a Snapchat-only Boosted post names where it goes", () => {
+    render(
+      <PostCard
+        id="p-sc"
+        description="Spotlight"
+        status="SCHEDULED"
+        video={{ id: "v1", filename: "clip.mp4" }}
+        targets={[{ id: "t-sc", status: "SCHEDULED", connectedAccount: { platform: "SNAPCHAT", username: "kenthustles" } }] as never}
+      />,
+    );
+    expect(screen.getByText("@kenthustles")).toBeInTheDocument();
+  });
+});

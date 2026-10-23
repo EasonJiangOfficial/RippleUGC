@@ -181,7 +181,7 @@ export interface SendPayPalPayoutOptions {
  * operator can tell a deliberate stop apart from a PayPal rejection at a glance.
  */
 export const PAYPAL_SEND_HALTED_ERROR =
-  "PayPal sending is halted by the emergency stop — no payout was sent";
+  "PayPal sending is halted by the emergency stop; no payout was sent";
 
 interface PayPalPayoutResponse {
   batch_header?: {

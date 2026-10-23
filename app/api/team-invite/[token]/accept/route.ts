@@ -46,6 +46,11 @@ import { prisma } from "@/lib/prisma";
 import { sendVerificationEmail } from "@/lib/notifications";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { teamInviteState } from "@/lib/team/invite-link";
+import {
+  findCrossOrgConfinedSeatTx,
+  isConfinedStaffRole,
+  preserveCreatorAccess,
+} from "@/lib/team/seat-conflict";
 
 /** Same bcrypt cost as register + provision.ts — keep in lockstep. */
 const BCRYPT_COST = 12;
@@ -211,10 +216,40 @@ export async function POST(
         where: {
           brandId_userId: { brandId: invite.brandId, userId: joinerId },
         },
-        select: { id: true },
+        select: { id: true, role: true },
       });
 
-      if (!existingMember) {
+      // Already on this team: idempotent success reporting the seat they
+      // ALREADY hold (an owner/manager opening an editor link must not be sent
+      // to /editor). No use consumed, role untouched (no silent downgrade).
+      if (existingMember) {
+        return {
+          kind: "already-member" as const,
+          role: existingMember.role,
+          redirectTo: redirectForRole(existingMember.role, orgType),
+        };
+      }
+
+      {
+        // Cross-org confined-workspace guard — the SAME predicate POST
+        // /api/brand/team runs (lib/team/seat-conflict.ts), which this door
+        // simply never called. Without it a link hands an existing editor a VA
+        // seat that middleware makes unreachable forever, and the roster shows
+        // an active VA who can never open the workspace. Refused BEFORE the
+        // create and BEFORE the use-count claim, so a blocked join costs the
+        // link nothing.
+        if (isConfinedStaffRole(invite.role)) {
+          const conflictingRole = await findCrossOrgConfinedSeatTx(
+            tx,
+            invite.brandId,
+            joinerId,
+            invite.role,
+          );
+          if (conflictingRole) {
+            return { kind: "cross-org-staff" as const };
+          }
+        }
+
         await tx.brandTeamMember.create({
           data: {
             brandId: invite.brandId,
@@ -222,6 +257,13 @@ export async function POST(
             role: invite.role,
           },
         });
+
+        // A confined seat would otherwise lock an existing CREATOR out of their
+        // own account (dashboard/posts/campaigns/finances/billing/settings) via
+        // the middleware confinement. Same moment, same reason as the invite
+        // door — see preserveCreatorAccess. Inside THIS transaction, so it rolls
+        // back with the seat if the use-count claim below loses its race.
+        await preserveCreatorAccess(tx, joinerId, invite.role);
 
         // Consume ONE use, guarded so we can't exceed maxUses under
         // concurrency AND so a revoke landing between the validity check above
@@ -268,9 +310,6 @@ export async function POST(
           }
         }
       }
-      // else: already a member — idempotent success, no use consumed, role
-      // left untouched (no silent downgrade).
-
       return {
         kind: "joined" as const,
         redirectTo,
@@ -316,6 +355,17 @@ export async function POST(
           { error: "You already own this organization." },
           { status: 400 },
         );
+      case "cross-org-staff":
+        // 409, matching POST /api/brand/team's answer to the identical grant.
+        // Names the constraint without naming the other org.
+        return NextResponse.json(
+          {
+            error:
+              "Your account already staffs another Ripple team and can hold only one VA or editor workspace. Ask an admin to resolve your seats first.",
+            reason: "cross-org-staff",
+          },
+          { status: 409 },
+        );
       case "pending-verification":
         // 200, UNIFORM for both brand-new and already-registered emails: the
         // caller cannot tell which case occurred (non-enumerating). The page
@@ -324,6 +374,13 @@ export async function POST(
           pendingVerification: true,
           email: result.email,
           message: PENDING_VERIFICATION_MESSAGE,
+        });
+      case "already-member":
+        return NextResponse.json({
+          success: true,
+          alreadyMember: true,
+          role: result.role,
+          redirectTo: result.redirectTo,
         });
       case "joined":
         return NextResponse.json({
@@ -337,6 +394,15 @@ export async function POST(
       return NextResponse.json(
         { error: "This invite link is no longer valid.", reason: "exhausted" },
         { status: 410 },
+      );
+    }
+    // Two accepts for the same user at once (a double click, two tabs): the
+    // loser hits the brandId_userId unique key. Its transaction rolled back,
+    // so no use was consumed; the person is on the team.
+    if ((err as { code?: string } | null)?.code === "P2002") {
+      return NextResponse.json(
+        { error: "You're already on this team. Refresh the page.", reason: "already-member" },
+        { status: 409 },
       );
     }
     console.error("[team-invite/accept]", err);

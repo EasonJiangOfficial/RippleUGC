@@ -22,6 +22,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
+import { refusePlatformStaffWrite } from "@/lib/org/staff-write-guard";
 import { findOwnedLesson, lessonHasContent, resourceSchema } from "@/lib/community/courses";
 import { recomputeStepsForAllMembers } from "@/lib/community/roadmap";
 import {
@@ -31,7 +32,8 @@ import {
   orgResourceLinksInclude,
 } from "@/lib/org/resources";
 import { deleteStorageObject } from "@/lib/storage";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { isLessonUploadPath, lessonUploadPrefix } from "@/lib/community/lesson-upload-limits";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   lessonRenditionPath,
   shouldEnqueueLessonTranscode,
@@ -39,6 +41,28 @@ import {
 import { enqueueLessonTranscode } from "@/lib/queue";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
+
+/**
+ * May THIS lesson's handlers destroy this stored key?
+ *
+ * The writers are guarded now, but the two delete paths in this file act on
+ * keys read off the ROW, and a row is not a promise. A row written before the
+ * PATCH guard landed, restored from a backup, or produced by some future writer
+ * that forgets, can name an object this lesson never owned — and every org
+ * shares one bucket, so obeying it would mean deleting someone else's object
+ * with no way back. Refusing is strictly safer than obeying: the worst case is
+ * an orphan that bills, which is money; the alternative is another org's data,
+ * which is gone.
+ *
+ * The PREFIX, not `isLessonUploadPath`: the transcoded web rendition is a
+ * legitimate key that deliberately does not match that predicate's
+ * `<uuid>.<ext>` shape (see `lessonRenditionPath`) while living under the same
+ * prefix. The prefix is the invariant every legitimate key of this lesson
+ * shares, and no foreign key can.
+ */
+function isOwnLessonStorageKey(path: string, orgId: string, lessonId: string): boolean {
+  return path.startsWith(lessonUploadPrefix(orgId, lessonId));
+}
 
 const patchSchema = z
   .object({
@@ -62,8 +86,13 @@ async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
+  const { orgId, userId, error, teamRole } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+  // The RIPPLE PLATFORM pool seat writes NOTHING. A real employing org's
+  // staff may still add content (owner, 2026-08-19). See
+  // lib/org/staff-write-guard.ts.
+  const platformStaffDenied = refusePlatformStaffWrite(teamRole);
+  if (platformStaffDenied) return platformStaffDenied;
   const { id } = await params;
 
   const owned = await findOwnedLesson(orgId!, id);
@@ -85,6 +114,31 @@ async function patchHandler(
       { error: parsed.error.issues[0]?.message ?? "Invalid input" },
       { status: 400 },
     );
+  }
+
+  // ─── THE KEY OWNERSHIP CHECK ───────────────────────────────────────────────
+  // `videoPath` / `pdfPath` arrive as free-form strings from the client, and
+  // everything downstream treats whatever lands in these columns as an S3 key
+  // this org is entitled to: `play/route.ts` SIGNS it for every member, and the
+  // stale-path sweep at the bottom of this handler DELETES it. Every org shares
+  // one bucket, so an unvalidated key here was a cross-tenant read AND an
+  // unrecoverable cross-tenant delete, available to any community leader.
+  //
+  // THIS IS THE SAME CHECK THE THREE MULTIPART ROUTES ALREADY MAKE (sign,
+  // complete, abort). PATCH is the fourth door onto the same write and it was
+  // the one without a lock: a guard that only some writers call is not a guard.
+  // Any future route that puts a storage key on a row must call this too —
+  // `__tests__/security/storage-key-writers-guard.test.ts` fails if one does
+  // not.
+  //
+  // Same 403 / "Invalid upload path" shape as those routes on purpose: a
+  // differing status or message is itself information an attacker can probe.
+  // `null` is not a path — it is "clear this slot" — and is checked separately
+  // above by the emptiness gate.
+  for (const candidate of [parsed.data.videoPath, parsed.data.pdfPath]) {
+    if (candidate != null && !isLessonUploadPath(candidate, orgId!, id)) {
+      return NextResponse.json({ error: "Invalid upload path" }, { status: 403 });
+    }
   }
 
   // Whitespace-only text is not content — normalise it to null so `hasText` and
@@ -287,7 +341,12 @@ async function patchHandler(
   // PATCH that already landed, so a failure here leaves an orphan (logged by
   // nothing worse than the object's own absence of references) rather than a
   // row pointing at bytes that are gone.
+  //
+  // Filtered by `isOwnLessonStorageKey`: these came off the ROW, not the
+  // request, and a poisoned row must not turn a perfectly legitimate save into
+  // a delete of someone else's object. See that helper's docblock.
   for (const path of staleStoragePaths) {
+    if (!isOwnLessonStorageKey(path, orgId!, id)) continue;
     await deleteStorageObject(path).catch(() => {});
   }
 
@@ -342,14 +401,19 @@ async function patchHandler(
   });
 }
 
-export const PATCH = withJsonErrorBoundary("community/courses/lessons/[id] PATCH", patchHandler);
+export const PATCH = routeHandler("community/courses/lessons/[id] PATCH", patchHandler);
 
 async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
+  const { orgId, userId, error, teamRole } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+  // The RIPPLE PLATFORM pool seat writes NOTHING. A real employing org's
+  // staff may still add content (owner, 2026-08-19). See
+  // lib/org/staff-write-guard.ts.
+  const platformStaffDenied = refusePlatformStaffWrite(teamRole);
+  if (platformStaffDenied) return platformStaffDenied;
   const { id } = await params;
 
   const owned = await findOwnedLesson(orgId!, id);
@@ -396,7 +460,11 @@ async function deleteHandler(
   // checkable instead; see recomputeStepsForAllMembers.)
   await recomputeStepsForAllMembers(affectedStepIds, new Date(), [id]);
 
-  if (owned.videoPath) {
+  // Both slots are gated on `isOwnLessonStorageKey` for the same reason as the
+  // PATCH sweep above: deleting a lesson may only ever destroy objects that
+  // lesson provably owns. A key the row names but this lesson's prefix does not
+  // cover belongs to somebody else — leave it, and let the row go.
+  if (owned.videoPath && isOwnLessonStorageKey(owned.videoPath, orgId!, id)) {
     await deleteStorageObject(owned.videoPath).catch(() => {});
     // …and its web rendition. Derived from the source key rather than read off
     // the row for the same reason as the PATCH path above: an in-flight
@@ -406,10 +474,12 @@ async function deleteHandler(
       () => {},
     );
   }
-  if (owned.pdfPath) await deleteStorageObject(owned.pdfPath).catch(() => {});
+  if (owned.pdfPath && isOwnLessonStorageKey(owned.pdfPath, orgId!, id)) {
+    await deleteStorageObject(owned.pdfPath).catch(() => {});
+  }
   await prisma.lesson.delete({ where: { id } });
 
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary("community/courses/lessons/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("community/courses/lessons/[id] DELETE", deleteHandler);

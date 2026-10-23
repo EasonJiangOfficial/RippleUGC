@@ -50,11 +50,29 @@ function installStubFetch(kase: LibraryCase) {
   }) as typeof fetch;
 }
 
-export function OrgResourcesLibraryHarness({ kase }: { kase: LibraryCase }) {
+/**
+ * `readOnly` is the CONFINED STAFF view mounted at /editor/resources (owner,
+ * 2026-08-26: resources are admin-set; an editor may "only view them and
+ * download stuff"). `dark` wraps in `.dark` DURING RENDER — a post-load
+ * classList.add("dark") is reverted on boot and the capture comes out light.
+ */
+export function OrgResourcesLibraryHarness({
+  kase,
+  readOnly = false,
+  dark = false,
+}: {
+  kase: LibraryCase;
+  readOnly?: boolean;
+  dark?: boolean;
+}) {
   useState(() => {
     if (typeof window !== "undefined") installStubFetch(kase);
     return null;
   });
 
-  return <OrgResourcesPage />;
+  return (
+    <div className={dark ? "dark bg-background text-foreground" : undefined}>
+      <OrgResourcesPage readOnly={readOnly} />
+    </div>
+  );
 }

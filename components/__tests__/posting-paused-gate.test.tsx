@@ -65,8 +65,18 @@ describe("Button requiresPosting — the publish controls close", () => {
     paused(<Button requiresPosting>Schedule Post</Button>);
     const cls = screen.getByRole("button").className;
     expect(cls).toContain("!opacity-100");
-    expect(cls).toContain("!text-neutral-600");
-    expect(cls).toContain("dark:!text-neutral-300");
+    // The ink is a TOKEN now, not `!text-neutral-600`. Same tier, same intent —
+    // Button.tsx's own comment says it "was neutral-600/neutral-300" and that
+    // the token clears AA on the disabled plate in BOTH themes (4.54:1 Day,
+    // 6.06:1 Night), which the raw pair could not claim. The property this
+    // case guards is unchanged: NEVER faded, always re-plated.
+    expect(cls).toContain("!text-[var(--text-muted)]");
+    expect(cls).toContain("!bg-[var(--field-disabled-bg)]");
+    expect(cls).not.toMatch(/!opacity-(?!100)/);
+    // NO `dark:` TWIN, AND THAT IS THE POINT. `--text-muted` already resolves
+    // per theme, so the Night ink comes from the token, not from a second
+    // raw class. This asserted `dark:!text-neutral-300` until 2026-08-26.
+    expect(cls).not.toContain("dark:!text-neutral-300");
     // The variant's own `disabled:opacity-50` is still in the class list —
     // twMerge cannot see it as conflicting with an unprefixed `!opacity-100`.
     // It does not matter: `!important` wins whatever the order. Verified

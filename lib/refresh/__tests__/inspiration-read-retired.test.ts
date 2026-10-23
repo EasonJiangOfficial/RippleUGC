@@ -1,10 +1,11 @@
 /**
- * Tests for lib/refresh/inspiration-read.ts's listCampaignInspirationSourcesFromTargets
- * — PR-A item 8 (inspiration read hygiene): the videos include must exclude
- * soft-retired rows (`retiredAt: null`), matching the metric-refresh worker's
- * own retiredAt: null filter (worker/popular-creator-metric-refresh.ts) so
- * this campaign-inspiration surface never ranks a stale-metric retired video
- * above a fresh one.
+ * Tests for lib/refresh/inspiration-read.ts's listCampaignInspirationSourcesFromTargets.
+ *
+ * Owner 2026-10-17 ("some creators only have 2 vids ... is it wiping old
+ * posts"): this surface used to filter `retiredAt: null`, and the daily sync
+ * stamps `retiredAt` on every video older than 7 days, so it hid most of each
+ * creator's library. Soft-retired rows are now SHOWN; `retiredAt` stays a
+ * metric-refresh marker only.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -23,37 +24,19 @@ beforeEach(() => {
   findManyLinks.mockResolvedValue([]);
 });
 
-describe("listCampaignInspirationSourcesFromTargets — retiredAt hygiene (PR-A item 8)", () => {
-  it("queries videos with a `where: { retiredAt: null }` filter inside the include", async () => {
+describe("listCampaignInspirationSourcesFromTargets — retired videos stay visible (2026-10-17)", () => {
+  it("never filters on retiredAt, newest first, payload-capped at 200", async () => {
     await listCampaignInspirationSourcesFromTargets("cmp-1");
 
     const call = findManyLinks.mock.calls[0][0];
     const videosInclude =
       call.include.target.include.publicCreator.include.videos;
-    expect(videosInclude.where).toEqual({ retiredAt: null });
+    expect(videosInclude).not.toHaveProperty("where");
     expect(videosInclude.orderBy).toEqual({ postedAt: "desc" });
+    expect(videosInclude.take).toBe(200);
   });
 
-  it("MUTATION SMOKE: dropping the where clause (reverting to the pre-PR shape) would fail the assertion above", async () => {
-    await listCampaignInspirationSourcesFromTargets("cmp-1");
-    const call = findManyLinks.mock.calls[0][0];
-    const videosInclude =
-      call.include.target.include.publicCreator.include.videos;
-    // The OLD shape was `{ orderBy: { postedAt: "desc" } }` with no `where`
-    // key at all — assert the key is present, not just falsy/undefined.
-    expect(videosInclude).toHaveProperty("where");
-    expect(Object.keys(videosInclude)).toContain("where");
-  });
-
-  it("does NOT apply a take cap — retention already bounds the active row count per creator", async () => {
-    await listCampaignInspirationSourcesFromTargets("cmp-1");
-    const call = findManyLinks.mock.calls[0][0];
-    const videosInclude =
-      call.include.target.include.publicCreator.include.videos;
-    expect(videosInclude.take).toBeUndefined();
-  });
-
-  it("maps returned (already-filtered) video rows through unchanged, ordering preserved", async () => {
+  it("maps returned video rows through unchanged, ordering preserved", async () => {
     const now = new Date("2026-07-01T00:00:00.000Z");
     findManyLinks.mockResolvedValueOnce([
       {

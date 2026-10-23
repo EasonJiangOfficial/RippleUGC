@@ -14,6 +14,7 @@
 import { describe, expect, it } from "vitest";
 
 import { MAX_EDIT_ASSETS_PER_POST } from "@/lib/editing/edit-assets";
+import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 import {
   MAX_BATCH_HANDOFF_ITEMS,
   MAX_MATERIAL_PER_VIDEO,
@@ -171,9 +172,23 @@ describe("identity is storagePath, never filename", () => {
 });
 
 describe("the caps are the SERVER'S caps, not invented ones", () => {
-  it("one video holds at most MAX_EDIT_ASSETS_PER_POST files", () => {
-    expect(MAX_MATERIAL_PER_VIDEO).toBe(MAX_EDIT_ASSETS_PER_POST);
-    expect(MAX_MATERIAL_PER_VIDEO).toBe(20);
+  // ⬅️ WIDENED 2026-08-26 TO THE CAP THAT ACTUALLY BINDS, which is what this
+  // block's own title asks for. There are TWO server caps on this material and
+  // it has to clear BOTH: `MAX_EDIT_ASSETS_PER_POST` (20) when a group becomes
+  // a post's PostEditAsset rows, and `MAX_INGREDIENTS_PER_REQUEST` (10), which
+  // `lib/editor/ingredient-storage.ts` enforces on the presign route the batch
+  // organiser's material goes up through FIRST. Asserting only the larger one
+  // let the board offer an 11th file the upload would refuse.
+  it("one video holds at most the SMALLER of the two server caps", () => {
+    expect(MAX_MATERIAL_PER_VIDEO).toBe(
+      Math.min(MAX_EDIT_ASSETS_PER_POST, MAX_INGREDIENTS_PER_REQUEST),
+    );
+    expect(MAX_MATERIAL_PER_VIDEO).toBe(10);
+    // Neither ceiling may be exceeded — the point of taking the minimum.
+    expect(MAX_MATERIAL_PER_VIDEO).toBeLessThanOrEqual(MAX_EDIT_ASSETS_PER_POST);
+    expect(MAX_MATERIAL_PER_VIDEO).toBeLessThanOrEqual(
+      MAX_INGREDIENTS_PER_REQUEST,
+    );
 
     let videos: readonly MaterialVideo[] = [newMaterialVideo([])];
     for (let i = 0; i < MAX_MATERIAL_PER_VIDEO; i += 1) {

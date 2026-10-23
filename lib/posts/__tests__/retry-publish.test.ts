@@ -50,8 +50,10 @@ vi.mock("@/lib/posts/transient-retry", async () => {
 });
 
 const mockNotifyGaveUp = vi.fn(async (..._a: unknown[]) => ({ ok: true }));
+const mockNotifyCapGaveUp = vi.fn(async (..._a: unknown[]) => ({ ok: true }));
 vi.mock("@/lib/notification-service", () => ({
   notifyPublishAutoRetryGaveUp: (...a: unknown[]) => mockNotifyGaveUp(...a),
+  notifyCapRetryGaveUp: (...a: unknown[]) => mockNotifyCapGaveUp(...a),
 }));
 
 const mockGetPostForMePublishStatus = vi.fn();
@@ -119,11 +121,30 @@ vi.mock("@/lib/prisma", () => {
         store.txCalls.push("scheduledPost.update");
         return store.post;
       },
+      // The roll-up settle write: a compare-and-set on the previous status
+      // (lib/planner/publish-creative-phase.ts writeSettledPostStatus).
+      updateMany: async () => {
+        store.txCalls.push("scheduledPost.settle");
+        return { count: 1 };
+      },
     },
     postTarget: {
       findFirst: async () =>
         store.target
           ? { ...store.target, connectedAccount: store.account }
+          : null,
+      // Backs the REAL scheduleCapRetryIfEligible (lib/posts/cap-retry.ts),
+      // exercised for real by the cap-branch tests below so the cadence and the
+      // exhausted terminal state are asserted end-to-end, not spy-only.
+      findUnique: async () =>
+        store.target
+          ? {
+              status: store.target.status,
+              autoRetryCount: store.target.autoRetryCount ?? 0,
+              autoRetryAt: store.target.autoRetryAt ?? null,
+              providerPostId: store.target.providerPostId ?? null,
+              connectedAccount: { provider: store.account?.provider },
+            }
           : null,
       updateMany: async ({ where, data }: any) => {
         store.txCalls.push("postTarget.updateMany");
@@ -135,7 +156,13 @@ vi.mock("@/lib/prisma", () => {
         const statusOk =
           where.status === undefined || t.status === where.status;
         if (idOk && statusOk) {
-          Object.assign(t, data);
+          // Honor Prisma's `{ increment: n }` atomic-update shape so the real
+          // cap scheduler's budget bump lands as a NUMBER, not an object.
+          const { autoRetryCount, ...rest } = data ?? {};
+          Object.assign(t, rest);
+          if (autoRetryCount?.increment != null) {
+            t.autoRetryCount = (t.autoRetryCount ?? 0) + autoRetryCount.increment;
+          }
           return { count: 1 };
         }
         return { count: 0 };
@@ -209,7 +236,15 @@ vi.mock("@/lib/prisma", () => {
   return { prisma };
 });
 
-import { retryPublishTarget } from "@/lib/posts/retry-publish";
+import { retryPublishTarget, CANCELLED_RETRY_COPY, TRANSPORT_OWNED_RETRY_COPY } from "@/lib/posts/retry-publish";
+import {
+  MAX_CAP_AUTO_RETRIES,
+  CAP_RETRY_BASE_DELAY_MS,
+} from "@/lib/posts/cap-retry";
+import {
+  TIKTOK_RATE_CAP_MESSAGE,
+  TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE,
+} from "@/lib/providers/post-for-me";
 
 function makeTarget(overrides: Record<string, unknown> = {}) {
   return {
@@ -258,17 +293,50 @@ beforeEach(() => {
     needsReauthAt: null,
   };
   store.post = {
+    publishTransport: null,
     id: "sp_1",
     userId: "user-1",
     campaignId: null,
     hashtags: null,
     description: "hello",
-    video: { storagePath: "v/clip.mp4", thumbnailPath: null },
+    video: {
+      storagePath: "v/clip.mp4",
+      thumbnailPath: null,
+      coverImagePath: null,
+      coverFrameMs: null,
+    },
   };
   store.target = makeTarget();
 });
 
 describe("retryPublishTarget — result mapping", () => {
+  it("holds a delivered batch sibling without an attached cut, then until approval and reschedule", async () => {
+    // This is a non-first original row: no plannedEditRequests points at it.
+    const future = new Date(Date.now() + 60 * 60_000);
+    store.post = { ...store.post, status: "SCHEDULED", videoId: null, scheduledAt: future,
+      reviewDecidedVideoId: null, plannedEditRequests: [],
+      batchEditRequest: { id: "batch-1", autoEdit: true, status: "DELIVERED" } };
+    const retry = () => retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(await retry()).toMatchObject({ ok: false, status: 409 });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+
+    store.post.videoId = "cut-1";
+    store.post.status = "PENDING_APPROVAL";
+    expect(await retry()).toMatchObject({ ok: false, status: 409 });
+    store.post.status = "SCHEDULED";
+    store.post.reviewDecidedVideoId = "older-cut";
+    expect(await retry()).toMatchObject({ ok: false, status: 409 });
+    store.post.reviewDecidedVideoId = "cut-1";
+    store.post.scheduledAt = new Date(Date.now() - 48 * 60 * 60_000);
+    expect(await retry()).toMatchObject({ ok: false, status: 409 });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+
+    store.post.scheduledAt = future;
+    mockPublishForAccount.mockResolvedValue({ platformPostId: "tt_batch" });
+    expect(await retry()).toEqual({ ok: true, platformPostId: "tt_batch" });
+    expect(mockPublishForAccount).toHaveBeenCalledTimes(1);
+  });
+
   it("ok:true with platformPostId on a fresh publish", async () => {
     store.target = makeTarget({ providerPostId: null });
     mockPublishForAccount.mockResolvedValue({
@@ -329,6 +397,81 @@ describe("retryPublishTarget — result mapping", () => {
     expect(r).toMatchObject({ ok: false, status: 404 });
   });
 
+  it("409 — a post HANDED OFF to the staff Sheet is never republished", async () => {
+    // ⛔ Ripple V2 spec Q4, and the FIFTH path into the publish engine. The
+    // worker's `if (post.publishHandoff)` refusal sits BELOW its
+    // `job.data.retryTargetId` branch, which returns into THIS function first —
+    // so "Post again" (and the retry link in a failure email) reached the
+    // provider without ever passing the lock. Its failure mode is the worst one
+    // in V2: a human publishes the post from the Sheet, the creator retries the
+    // target that failed earlier, and the account posts the same video twice.
+    store.post = { ...store.post, publishHandoff: "SHEET_WRITTEN" };
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toMatchObject({ ok: false, status: 409 });
+    // 409 specifically: worker/index.ts classifies every 409 from here as a
+    // BENIGN conflict (INFO PostLog, not "Retry failed"), which is exactly
+    // right — nothing is broken, a human owns this post.
+    if (!r.ok) expect(r.error).toMatch(/handed to the team/i);
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+    // Refused BEFORE the target is even read, so no claim is taken and nothing
+    // is left mid-flight.
+    expect(store.target.status).toBe("FAILED");
+  });
+
+  it("409 for SHEET_PENDING too — both states mean a human owns the post", async () => {
+    store.post = { ...store.post, publishHandoff: "SHEET_PENDING" };
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toMatchObject({ ok: false, status: 409 });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+  });
+
+  // F2 (boosted posting ended 2026-10-21): a Boosted row with no transport and
+  // no handoff used to slip past both checks and go out through PFM.
+  it("409 — a Boosted (premiumRail) row is never republished on the normal rail", async () => {
+    store.post = { ...store.post, premiumRail: true, publishTransport: null, publishHandoff: null };
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toMatchObject({ ok: false, status: 409 });
+    if (!r.ok) expect(r.error).toMatch(/Boosted posting has ended/);
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+    expect(store.target.status).toBe("FAILED");
+  });
+
+  // Review F5 (2026-10-22): the retirement migration cancels the target-only
+  // boosted shapes (premiumRail false) and leaves their FAILED targets FAILED
+  // with autoRetryAt set. "Post again", the retry link and the sweep all land
+  // here, so a cancelled post must be refused here.
+  it("409 — a CANCELLED post is never republished, whichever path asked", async () => {
+    store.post = { ...store.post, status: "CANCELLED", premiumRail: false, publishTransport: null };
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toEqual({ ok: false, status: 409, error: CANCELLED_RETRY_COPY });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+    expect(store.target.status).toBe("FAILED");
+  });
+
+  it.each([
+    ["swelloUseAccountDefaults true", { swelloUseAccountDefaults: true }],
+    ["igFacebookCrosspost false", { igFacebookCrosspost: false }],
+  ])("409 — a FAILED target with explicit Swello intent (%s) is never replayed on the normal rail", async (_label, intent) => {
+    store.target = makeTarget(intent);
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toEqual({ ok: false, status: 409, error: TRANSPORT_OWNED_RETRY_COPY });
+    expect(mockPublishForAccount).not.toHaveBeenCalled();
+    expect(store.target.status).toBe("FAILED");
+  });
+
+  it("a NULL publishHandoff (every row today) retries exactly as before", async () => {
+    // The guard must be a no-op for LITE/FREE/ADMIN and for every row that
+    // exists in production, or it has broken retry for everyone.
+    store.post = { ...store.post, publishHandoff: null };
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({
+      platformPostId: "tt_new",
+      providerPostId: "sp_pfm_new",
+    });
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+    expect(r).toEqual({ ok: true, platformPostId: "tt_new" });
+  });
+
   it("409 when the target is not FAILED", async () => {
     store.target = makeTarget({ status: "PUBLISHING" });
     const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
@@ -367,6 +510,49 @@ describe("retryPublishTarget — result mapping", () => {
     expect(store.target.status).toBe("PUBLISHED");
   });
 
+  /**
+   * Production 2026-09-29 (@RagztheYapper): PFM's shared YouTube project ran
+   * out of 'Video Uploads per day'. The retry must queue the target for just
+   * after the midnight-Pacific reset and tell the creator it goes out on its
+   * own, never "retry tomorrow".
+   */
+  it("YouTube upload quota defers to just after midnight Pacific", async () => {
+    store.account = { ...store.account, platform: "YOUTUBE", username: "chan" };
+    store.target = makeTarget({
+      providerPostId: null,
+      autoRetryAt: null,
+      youtubePrivacy: "public",
+      youtubeMadeForKids: false,
+      youtubeTitle: "t",
+    });
+    mockPublishForAccount.mockRejectedValue(
+      new Error(
+        "Failed to post to Youtube: Failed to start YouTube resumable upload session: 429 Too Many Requests. Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com'",
+      ),
+    );
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({ ok: false, status: 429 });
+    expect((r as { error: string }).error).toMatch(/automatically/i);
+    expect(store.target.status).toBe("FAILED");
+    const nextAt = store.target.autoRetryAt as Date;
+    expect(nextAt).toBeInstanceOf(Date);
+    const pt = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Los_Angeles",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(nextAt);
+    expect(pt).toBe("00:05");
+    expect(nextAt.getTime() - Date.now()).toBeLessThanOrEqual(25 * 60 * 60 * 1000);
+    expect(
+      store.postLogs.some((l) => l.level === "INFO" && /post it automatically/i.test(l.message)),
+    ).toBe(true);
+    // Not the minutes-cadence transient path.
+    expect(mockScheduleTransientRetry).not.toHaveBeenCalled();
+  });
+
   it("429 + code TIKTOK_RATE_CAP on the active-creator cap error", async () => {
     store.target = makeTarget({ providerPostId: null });
     mockPublishForAccount.mockRejectedValue(
@@ -380,6 +566,83 @@ describe("retryPublishTarget — result mapping", () => {
     });
     // Re-armed FAILED so a later retry (after reset) can succeed.
     expect(store.target.status).toBe("FAILED");
+  });
+
+  /**
+   * Owner report 2026-08-15: the same TikTok target failed Aug 13, Aug 14 and
+   * Aug 15 while the product promised a ~24h reset and did nothing useful in
+   * between. `reached_active_user_cap` is an APP-WIDE distinct-creator quota
+   * whose slots free up continuously, so the next attempt belongs MINUTES
+   * later, and the copy must not blame the creator's account or promise a
+   * reset time.
+   */
+  it("cap failure queues the next attempt in MINUTES and logs honest, non-blaming copy", async () => {
+    store.target = makeTarget({
+      providerPostId: null,
+      autoRetryCount: 0,
+      autoRetryAt: null,
+    });
+    mockPublishForAccount.mockRejectedValue(
+      new Error("reached_active_user_cap: too many posts in 24h"),
+    );
+
+    const before = Date.now();
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({
+      ok: false,
+      status: 429,
+      code: "TIKTOK_RATE_CAP",
+      error: TIKTOK_RATE_CAP_MESSAGE,
+    });
+
+    const nextAt = store.target.autoRetryAt as Date;
+    expect(nextAt).toBeInstanceOf(Date);
+    const waitMs = nextAt.getTime() - before;
+    expect(waitMs).toBeGreaterThan(0);
+    expect(waitMs).toBeLessThanOrEqual(CAP_RETRY_BASE_DELAY_MS + 5_000);
+    // The whole point: minutes, not a day.
+    expect(waitMs).toBeLessThan(60 * 60 * 1000);
+
+    const line = store.postLogs.find(
+      (l) => l.level === "INFO" && /posting cap is full/i.test(l.message),
+    );
+    expect(line).toBeTruthy();
+    expect(line!.message).toMatch(/how many creators can post through Ripple/i);
+    expect(line!.message).not.toMatch(/reset/i);
+    expect(line!.message).not.toMatch(/~24h/i);
+  });
+
+  it("at the bound: stops retrying, clears the pending time, and lands an honest terminal state", async () => {
+    store.target = makeTarget({
+      providerPostId: null,
+      autoRetryCount: MAX_CAP_AUTO_RETRIES,
+      autoRetryAt: new Date(Date.now() + 60_000),
+    });
+    mockPublishForAccount.mockRejectedValue(
+      new Error("reached_active_user_cap"),
+    );
+
+    const r = await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(r).toMatchObject({
+      ok: false,
+      status: 429,
+      code: "TIKTOK_RATE_CAP",
+      error: TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE,
+    });
+    // Never a state that still claims a retry is coming.
+    expect(store.target.autoRetryAt).toBeNull();
+    expect(store.target.status).toBe("FAILED");
+    // Never a silent give-up: a WARN line naming who has to act, plus one
+    // in-app notification.
+    const warn = store.postLogs.find(
+      (l) =>
+        l.level === "WARN" && /Automatic retries have stopped/i.test(l.message),
+    );
+    expect(warn).toBeTruthy();
+    expect(warn!.message).toMatch(/Ripple has to raise it with TikTok/i);
+    expect(mockNotifyCapGaveUp).toHaveBeenCalledTimes(1);
   });
 
   it("500 on a generic publish error — and no auto-retry for a non-axios error", async () => {
@@ -445,9 +708,9 @@ describe("retryPublishTarget — claim tx lock order (parent → target, no dead
     // inside the tx.
     expect(iAcct).toBeGreaterThan(iBegin);
     expect(iAcct).toBeLessThan(iCommit);
-    // The roll-up finalStatus write is a SECOND scheduledPost.update, after tx.
-    const lastBump = store.txCalls.lastIndexOf("scheduledPost.update");
-    expect(lastBump).toBeGreaterThan(iCommit);
+    // The roll-up finalStatus write (the status compare-and-set) lands after tx.
+    const settle = store.txCalls.lastIndexOf("scheduledPost.settle");
+    expect(settle).toBeGreaterThan(iCommit);
   });
 
   it("claim-lost short-circuits AFTER taking the parent lock but WITHOUT the parent updatedAt write or connectedAccount touch", async () => {
@@ -924,5 +1187,72 @@ describe("retryPublishTarget — terminal precheck when needsReauthAt is already
       expect(r.error).not.toMatch(/session was invalidated/);
     }
     expect(mockPublishForAccount).not.toHaveBeenCalled();
+  });
+});
+
+// ─── the creator's chosen cover must survive a retry ──────────────────────────
+//
+// The worker resolves `cover` and passes it to publishForAccount; this path did
+// not, so any replay republished with NO cover fields at all — `thumbnail_url`
+// and `thumbnail_timestamp_ms` absent, platform picks its own frame, the
+// creator's choice silently gone. Every replay lands here: the cap sweep, the
+// transient auto-retry, "Post again", the emailed retry link, the worker retry
+// job. A cover survived only if the FIRST attempt happened to succeed.
+
+describe("retryPublishTarget — the chosen cover survives the replay", () => {
+  it("sends a frame cover", async () => {
+    store.post = {
+      ...store.post,
+      video: {
+        storagePath: "v/clip.mp4",
+        thumbnailPath: null,
+        coverImagePath: null,
+        coverFrameMs: 1500,
+      },
+    };
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({ platformPostId: "tt_new" });
+
+    await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(mockPublishForAccount).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ cover: { frameMs: 1500 } }),
+    );
+  });
+
+  it("sends an uploaded image cover", async () => {
+    store.post = {
+      ...store.post,
+      video: {
+        storagePath: "v/clip.mp4",
+        thumbnailPath: null,
+        coverImagePath: "covers/user-1/vid.jpg",
+        coverFrameMs: null,
+      },
+    };
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({ platformPostId: "tt_new" });
+
+    await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    const opts = mockPublishForAccount.mock.calls.at(-1)![1] as {
+      cover?: { imageUrl?: string };
+    };
+    expect(opts.cover?.imageUrl).toContain("covers/user-1/vid.jpg");
+  });
+
+  it("sends no cover when the creator never chose one", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({ platformPostId: "tt_new" });
+
+    await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    // `undefined` is the pre-feature default: send no cover fields at all and
+    // let the platform pick. It must NOT become a null or an empty object.
+    const opts = mockPublishForAccount.mock.calls.at(-1)![1] as {
+      cover?: unknown;
+    };
+    expect(opts.cover).toBeUndefined();
   });
 });

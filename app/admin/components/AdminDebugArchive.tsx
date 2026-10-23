@@ -17,7 +17,9 @@ import {
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { StatCard, DebugContextPill, type DebugRequestsData } from "./AdminUI";
+import { StatCard } from "@/components/ui/StatCard";
+import { DebugContextPill, type DebugRequestsData } from "./AdminUI";
+import { AdminPlanBadge } from "./AdminPlanControl";
 
 export default function AdminDebugArchive() {
   const [debugData, setDebugData] = useState<DebugRequestsData | null>(null);
@@ -62,11 +64,11 @@ export default function AdminDebugArchive() {
 
       {debugData && (
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          <StatCard label="Total" value={debugData.summary.total} icon={Bug} color="primary" />
-          <StatCard label="Open" value={debugData.summary.open} icon={AlertTriangle} color="red" />
-          <StatCard label="In Progress" value={debugData.summary.inProgress} icon={Clock} color="amber" />
-          <StatCard label="Resolved" value={debugData.summary.resolved} icon={CheckCircle2} color="green" />
-          <StatCard label="Dismissed" value={debugData.summary.dismissed} icon={EyeOff} color="blue" />
+          <StatCard label="Total" value={debugData.summary.total} icon={Bug} />
+          <StatCard label="Open" value={debugData.summary.open} icon={AlertTriangle} tone="danger" />
+          <StatCard label="In Progress" value={debugData.summary.inProgress} icon={Clock} tone="warn" />
+          <StatCard label="Resolved" value={debugData.summary.resolved} icon={CheckCircle2} tone="ok" />
+          <StatCard label="Dismissed" value={debugData.summary.dismissed} icon={EyeOff} />
         </div>
       )}
 
@@ -135,7 +137,14 @@ export default function AdminDebugArchive() {
                   <div className="border-t border-themed px-4 py-4 space-y-3">
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                       <DebugContextPill label="User" value={dr.userName ?? dr.userEmail} />
-                      <DebugContextPill label="Plan" value={dr.userPlan} />
+                      {/* A FOURTH plan pill lived here, rendered through the
+                          neutral DebugContextPill — so every tier looked
+                          identical. It routes through the one shared badge now,
+                          like the other three. */}
+                      <DebugContextPill
+                        label="Plan"
+                        value={<AdminPlanBadge plan={dr.userPlan} />}
+                      />
                       <DebugContextPill label="Occurred" value={new Date(dr.occurredAt).toLocaleString()} />
                     </div>
                     {dr.adminNote && (

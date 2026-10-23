@@ -6,10 +6,35 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSiteSettings, invalidateSettingsCache } from "@/lib/site-settings";
 import { prisma } from "@/lib/prisma";
-import { requireAdmin } from "@/lib/admin-auth";
+import { Prisma } from "@prisma/client";
+import { callerAdminGrants, requireAdminAny } from "@/lib/admin-auth";
+import type { AdminGrant } from "@/lib/admin/surfaces";
+import {
+  filterUnreadableSettings,
+  stripUnpermittedSettings,
+} from "@/lib/admin/settings-permissions";
+
+/**
+ * SHARED ROUTE — the Settings tab AND the Creator Roadmap tab both write here.
+ * Reaching the route is any-of; WHICH FIELDS you may actually write is decided
+ * per key in lib/admin/settings-permissions.ts, because this endpoint takes the
+ * whole hydrated form in one save.
+ */
+const SETTINGS_ROUTE_GRANTS: readonly AdminGrant[] = [
+  "page:settings",
+  "page:creator-roadmap",
+];
 import { toNum } from "@/lib/money";
 import { normaliseEmail } from "@/lib/email/outbox";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
+import {
+  creatorRoadmapOverridesFingerprint,
+  parseCreatorRoadmapOverrides,
+} from "@/lib/creator/onboarding-roadmap-overrides";
+import {
+  buildCreatorOnboardingRoadmap,
+  resolveCreatorNavRules,
+} from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
  * Ops-alert recipients (task #183): a comma-separated list of email addresses
@@ -107,6 +132,11 @@ const patchSchema = z.object({
   // key (e.g. the admin panel's full-form save, which does not yet render a toggle
   // for it) leaves the stored value untouched and can never clobber an engaged stop.
   paypalAllSendsEnabled: z.boolean().optional(),
+  // Discord trending-drops PLATFORM kill switch (U6, plan §7). Default OFF,
+  // fail-closed on an absent row (opposite posture from the PayPal switch
+  // above — see getTrendingDropsEnabled). `.optional()` so an admin-panel
+  // save that never renders this toggle yet leaves the stored value alone.
+  trendingDropsEnabled: z.boolean().optional(),
   // Per-brand Wise-launch allowlist (spec 3.1): a BOUNDED array of brand ids. Empty ⇒
   // nobody launched (fail-closed). Entries are trimmed, de-duped, and capped on write.
   payoutLaunchAllowlist: z
@@ -135,31 +165,228 @@ const patchSchema = z.object({
   // Brand billing settings
   brandSeatPriceUsd: z.number().min(0).optional(),
   brandCalendlyUrl: z.string().url().max(2048).nullish(),
+  // Creator partner-call booking link. `.nullish()` for the same reason as
+  // brandCalendlyUrl: the admin panel PATCHes the whole hydrated form back, so
+  // a stored null must round-trip rather than 400 the entire save.
+  //
+  // `.url()` alone accepts `javascript:` and `data:` — zod only checks that
+  // `new URL()` parses. This value is rendered as an href a creator clicks, so
+  // the protocol is pinned to http(s) here as well as on read
+  // (normalisePartnerCallBookingUrl). Both sides, because the column is also
+  // reachable by a direct DB edit.
+  partnerCallBookingUrl: z
+    .string()
+    .url()
+    .max(2048)
+    .refine((v) => /^https?:\/\//i.test(v), {
+      message: "Booking link must start with http:// or https://",
+    })
+    .nullish(),
   // Ops-alert recipients (admin-managed override; see schema above)
   opsAlertEmails: opsAlertEmailsSchema,
+  /**
+   * CREATOR onboarding roadmap content overrides (owner 2026-08-15). Authored
+   * at /admin?tab=creator-roadmap.
+   *
+   * ⚠️ SANITISED ON WRITE, NOT MERELY SHAPE-CHECKED. `parseCreatorRoadmapOverrides`
+   * is the trust boundary for this column: it caps title/description length,
+   * refuses any href that is not an in-app path or an http(s) URL (the value is
+   * rendered as an `href` a creator clicks, so a stored `javascript:` string
+   * would be stored XSS), drops unknown keys, and cannot represent
+   * `optional: false` / `hidden: false` — so no admin PATCH can clear a
+   * code-computed optional and switch off the Discord fail-open valve.
+   *
+   * ⚠️ THE BLOB IS REPLACED WHOLE, NOT MERGED, AND THAT IS THE RESET MECHANISM.
+   * Resetting a field means sending the blob without that key. A server-side
+   * deep merge would make "delete this key" unexpressible and freeze every
+   * value the owner ever saved.
+   *
+   * ⚠️ Applying the parser here rather than trusting the client also means a
+   * blob written before a later shape change is re-normalised on the next save.
+   */
+  creatorRoadmapOverrides: z
+    .unknown()
+    .optional()
+    .transform((v) =>
+      v === undefined
+        ? undefined
+        : // Prisma's `InputJsonValue` demands a string index signature, which a
+          // named interface does not have. The parser's output IS a plain JSON
+          // object by construction — it only ever assigns string/`true` leaves
+          // it built itself — so this asserts a fact the type system cannot see
+          // rather than papering over an unchecked value. `costOverrides`, the
+          // other Json column on this row, is `z.record(...)` and needs no cast
+          // for exactly the reason this one does.
+          (parseCreatorRoadmapOverrides(v) as Prisma.InputJsonObject),
+    ),
 });
 
 // ─── GET ─────────────────────────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdminAny(SETTINGS_ROUTE_GRANTS);
   if (error) return error;
 
   const settings = await getSiteSettings();
   // brandSeatPriceUsd is a Decimal money column — serialize (audit P1-8).
-  return NextResponse.json({
-    ...settings,
-    brandSeatPriceUsd: toNum(settings.brandSeatPriceUsd),
-  });
+  //
+  // ⚠️ FILTERED BY THE SAME PER-FIELD MAP THE PATCH STRIPS WITH. This GET is
+  // reachable with `page:creator-roadmap` alone (the roadmap blob rides this
+  // route), and an unfiltered row handed that admin the ops alert recipients,
+  // the payout allowlist and the seat price. A full admin is untouched —
+  // `callerAdminGrants()` returns null for them and nothing is removed.
+  return NextResponse.json(
+    filterUnreadableSettings(
+      { ...settings, brandSeatPriceUsd: toNum(settings.brandSeatPriceUsd) },
+      await callerAdminGrants(),
+    ),
+  );
 }
 
 // ─── PATCH ───────────────────────────────────────────────────────────────────
 
 async function patchHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdminAny(SETTINGS_ROUTE_GRANTS);
   if (error) return error;
 
   const body = await req.json().catch(() => ({}));
+
+  /**
+   * OPTIMISTIC CONCURRENCY FOR THE CREATOR ROADMAP BLOB.
+   *
+   * That column is replaced WHOLE, because an absent key is what "reset this
+   * field back to the code default" means — a server-side deep merge would
+   * make deletion unexpressible and freeze every value ever saved. The price
+   * of whole-blob replace is that a write is only as good as the read it was
+   * built on, and there are two ways that read is not real:
+   *
+   *   · the GET failed and the form fell back to something, so the save
+   *     carries no knowledge of what is stored;
+   *   · the GET succeeded an hour ago and someone else has saved since.
+   *
+   * Both used to end in silent, total loss of the stored overrides. So a write
+   * to this column MUST declare the value it believes it is replacing, and the
+   * server checks it against the CURRENT stored value.
+   *
+   * ⚠️ READ FROM THE RAW BODY, DELIBERATELY NOT FROM THE ZOD SCHEMA. The
+   * baseline is a request parameter, not a column: keeping it out of
+   * `patchSchema` means `z.object`'s unknown-key stripping guarantees it can
+   * never reach `updateData` and be written to the database as a field.
+   *
+   * ⚠️ EVERY OTHER SETTING IS UNAFFECTED. The handshake is scoped to a PATCH
+   * that actually mentions this column, so the Settings and Costs tabs — which
+   * share this route — are not dragged into it.
+   */
+  const rawBody = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+
+  /**
+   * ── PER-FIELD PERMISSIONS (owner 2026-08-27) ────────────────────────────
+   * Runs on the RAW body — BEFORE the roadmap handshake below, BEFORE zod, and
+   * BEFORE the `wisePayoutsEnabled → wiseAutoBatchEnabled` normalisation
+   * further down (that legacy alias would otherwise be a bypass straight to
+   * the Wise rail). `rawBody` is the same object as `body`, so the deletions
+   * are what zod parses.
+   *
+   * A FULL ADMIN is untouched: `callerAdminGrants()` returns null for them and
+   * nothing is stripped, so their save is byte-for-byte what it always was.
+   *
+   * We STRIP rather than 400 because "Save settings" PATCHes the whole
+   * hydrated form; rejecting the body would make the tab unusable for every
+   * scoped admin. The dropped names come back so the UI can say so out loud.
+   */
+  const callerGrants = await callerAdminGrants();
+  const droppedKeys = stripUnpermittedSettings(rawBody, callerGrants);
+
+  if (Object.prototype.hasOwnProperty.call(rawBody, "creatorRoadmapOverrides")) {
+    if (!Object.prototype.hasOwnProperty.call(rawBody, "creatorRoadmapOverridesBaseline")) {
+      return NextResponse.json(
+        {
+          error:
+            "Refusing to save the creator roadmap without the value it replaces. Reload the tab and try again.",
+        },
+        { status: 400 },
+      );
+    }
+
+    // FRESH, never the 30s cache: a cached copy could predate another admin's
+    // save and would wave through the exact overwrite this check exists to
+    // stop.
+    let current;
+    try {
+      current = await getSiteSettings({ fresh: true });
+    } catch {
+      // FAILS CLOSED. If the current value cannot be read we cannot tell a
+      // first write from an overwrite, and guessing costs the owner their
+      // stored copy. Same deploy-ordering window that makes the CREATOR read
+      // degrade to defaults makes this write refuse.
+      return NextResponse.json(
+        {
+          error:
+            "Could not read the saved creator roadmap, so nothing was saved. Try again in a moment.",
+        },
+        { status: 503 },
+      );
+    }
+
+    /**
+     * ROUTE GATING IS THE ONE BEHAVIOUR AN ADMIN CAN CHANGE, SO IT IS REFUSED
+     * LOUDLY RATHER THAN SANITISED QUIETLY.
+     *
+     * Everything else in this blob is copy: a dropped field is a cosmetic miss,
+     * so the parser silently drops it. A dropped GATE is different — the admin
+     * would believe a feature is locked when it is not, or the reverse. So an
+     * unsafe mapping comes back 422 with the reason, and nothing is stored.
+     *
+     * Validated against the EFFECTIVE steps of the blob being saved (its own
+     * href overrides included), because moving a step's link is what turns a
+     * safe gating table into a circular one.
+     */
+    const incoming = parseCreatorRoadmapOverrides(rawBody.creatorRoadmapOverrides);
+    if (incoming.navRules) {
+      const { violations } = resolveCreatorNavRules(
+        incoming.navRules,
+        buildCreatorOnboardingRoadmap(
+          {
+            campaignCount: 0,
+            accountCount: 0,
+            plannedPostCount: 0,
+            publishedPostCount: 0,
+            discordJoinConfigured: true,
+            partnerCallRequired: true,
+          },
+          "FREE",
+          // Copy/href overrides only. Passing the navRules here would let the
+          // builder drop them before we get to judge them.
+          { steps: incoming.steps, order: incoming.order },
+        ).steps,
+      );
+      if (violations.length > 0) {
+        return NextResponse.json(
+          {
+            error: "Those feature gates would lock creators out, so nothing was saved.",
+            violations,
+          },
+          { status: 422 },
+        );
+      }
+    }
+
+    const storedNow = creatorRoadmapOverridesFingerprint(current.creatorRoadmapOverrides);
+    const claimed = creatorRoadmapOverridesFingerprint(
+      rawBody.creatorRoadmapOverridesBaseline,
+    );
+    if (storedNow !== claimed) {
+      return NextResponse.json(
+        {
+          error:
+            "The creator roadmap changed since this tab loaded it, so nothing was saved.",
+          current: parseCreatorRoadmapOverrides(current.creatorRoadmapOverrides),
+        },
+        { status: 409 },
+      );
+    }
+  }
+
   const parsed = patchSchema.safeParse(body);
 
   if (!parsed.success) {
@@ -214,11 +441,31 @@ async function patchHandler(req: NextRequest) {
 
   invalidateSettingsCache();
 
-  // brandSeatPriceUsd is a Decimal money column — serialize (audit P1-8).
+  /**
+   * brandSeatPriceUsd is a Decimal money column — serialize (audit P1-8).
+   *
+   * ⚠️ FILTERED BY THE SAME READ-SIDE TWIN AS THE GET. Per-field permissions
+   * that only bind on WRITE are not per-field permissions
+   * (lib/admin/settings-permissions.ts:96-108). The strip above is correct — a
+   * `settings.ops` holder cannot WRITE the Wise kill switches, the ops alert
+   * recipients or the partner-call booking URL — but this response handed all
+   * of them back on the way out, so one Save read every field the GET
+   * deliberately withholds. A full admin is untouched: `callerGrants` is null
+   * for them and nothing is removed.
+   *
+   * `droppedKeys` is attached AFTER the filter — it is a request outcome, not
+   * a settings column, and the panel needs it to say what was refused.
+   */
   return NextResponse.json({
-    ...updated,
-    brandSeatPriceUsd: toNum(updated.brandSeatPriceUsd),
+    ...filterUnreadableSettings(
+      { ...updated, brandSeatPriceUsd: toNum(updated.brandSeatPriceUsd) },
+      callerGrants,
+    ),
+    // Names of the fields this caller was not allowed to write. Empty for a
+    // full admin. A silent partial save is how an operator ends up believing a
+    // payout rail is off when it is not.
+    droppedKeys,
   });
 }
 
-export const PATCH = withJsonErrorBoundary("admin/settings PATCH", patchHandler);
+export const PATCH = routeHandler("admin/settings PATCH", patchHandler);

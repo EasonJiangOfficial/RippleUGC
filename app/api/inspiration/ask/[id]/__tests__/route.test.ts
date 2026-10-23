@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
-const { requireMaxUserMock, findUniqueMock, deleteMock } = vi.hoisted(() => ({
-  requireMaxUserMock: vi.fn(),
+const { requireProUserMock, findUniqueMock, deleteMock } = vi.hoisted(() => ({
+  requireProUserMock: vi.fn(),
   findUniqueMock: vi.fn(),
   deleteMock: vi.fn(),
 }));
 
-vi.mock("@/lib/plan", () => ({ requireMaxUser: requireMaxUserMock }));
+// ⚠️ 2026-08-31 — the route moved to `requireResearchAgentUser` (MAX / ADMIN
+// / trial). Owner: PRO gets the inspiration page but not the ripple agent.
+vi.mock("@/lib/plan", () => ({ requireResearchAgentUser: requireProUserMock }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     trendAskQuery: {
@@ -45,7 +47,7 @@ const videoCitation = {
 
 describe("GET /api/inspiration/ask/[id]", () => {
   it("returns the row's status + answer for the owner (done)", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({
       id: "q1",
       userId: "u1",
@@ -64,7 +66,7 @@ describe("GET /api/inspiration/ask/[id]", () => {
   });
 
   it("returns a pending status while the worker is still answering", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({
       id: "q1",
       userId: "u1",
@@ -83,7 +85,7 @@ describe("GET /api/inspiration/ask/[id]", () => {
   });
 
   it("returns the persisted citations when present", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({
       id: "q1",
       userId: "u1",
@@ -101,7 +103,7 @@ describe("GET /api/inspiration/ask/[id]", () => {
   });
 
   it("returns an empty citations array (not null, no crash) for a legacy row predating the column", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({
       id: "q1",
       userId: "u1",
@@ -120,7 +122,7 @@ describe("GET /api/inspiration/ask/[id]", () => {
   });
 
   it("selects the citations column so the poll response can include it (regression guard)", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({
       id: "q1",
       userId: "u1",
@@ -137,7 +139,7 @@ describe("GET /api/inspiration/ask/[id]", () => {
   });
 
   it("drops malformed citation entries instead of crashing (untrusted Json column)", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({
       id: "q1",
       userId: "u1",
@@ -157,7 +159,7 @@ describe("GET /api/inspiration/ask/[id]", () => {
   });
 
   it("returns [] (not a crash) when the citations column is a totally wrong shape (e.g. a string)", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({
       id: "q1",
       userId: "u1",
@@ -175,7 +177,7 @@ describe("GET /api/inspiration/ask/[id]", () => {
   });
 
   it("returns 404 when the row belongs to a different user (owner-only) — citations never leak cross-user", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({
       id: "q1",
       userId: "someone-else",
@@ -193,14 +195,14 @@ describe("GET /api/inspiration/ask/[id]", () => {
   });
 
   it("returns 404 when the row does not exist", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue(null);
     const res = await GET(makeReq(), params("missing"));
     expect(res.status).toBe(404);
   });
 
   it("returns the plan error for a non-Pro user", async () => {
-    requireMaxUserMock.mockResolvedValue({
+    requireProUserMock.mockResolvedValue({
       userId: null,
       error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
     });
@@ -212,7 +214,7 @@ describe("GET /api/inspiration/ask/[id]", () => {
 
 describe("DELETE /api/inspiration/ask/[id]", () => {
   it("deletes the row and returns { ok: true } for the owner", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({ userId: "u1" });
     deleteMock.mockResolvedValue({});
 
@@ -224,7 +226,7 @@ describe("DELETE /api/inspiration/ask/[id]", () => {
   });
 
   it("returns 404 when the row belongs to a different user (ownership check)", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     // Row belongs to someone-else — ownership mismatch.
     findUniqueMock.mockResolvedValue({ userId: "someone-else" });
 
@@ -235,7 +237,7 @@ describe("DELETE /api/inspiration/ask/[id]", () => {
   });
 
   it("returns 404 when the row does not exist", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue(null);
 
     const res = await DELETE(makeReq("DELETE"), params("missing"));
@@ -243,10 +245,10 @@ describe("DELETE /api/inspiration/ask/[id]", () => {
     expect(deleteMock).not.toHaveBeenCalled();
   });
 
-  it("returns 403 for a non-Max user", async () => {
-    requireMaxUserMock.mockResolvedValue({
+  it("returns 403 for a non-Pro user", async () => {
+    requireProUserMock.mockResolvedValue({
       userId: null,
-      error: NextResponse.json({ error: "Max only" }, { status: 403 }),
+      error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
     });
 
     const res = await DELETE(makeReq("DELETE"), params("q1"));

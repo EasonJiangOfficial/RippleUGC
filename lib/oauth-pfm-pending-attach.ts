@@ -25,13 +25,18 @@
  */
 import IORedis from "ioredis";
 import type { Platform } from "@prisma/client";
+import { getKeyPrefix } from "@/lib/redis-namespace";
 
 let redis: IORedis | null = null;
 
 function getRedis(): IORedis {
   if (!redis) {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-    redis = new IORedis(url, { maxRetriesPerRequest: 1, lazyConnect: true });
+    redis = new IORedis(url, {
+      maxRetriesPerRequest: 1,
+      lazyConnect: true,
+      keyPrefix: getKeyPrefix(),
+    });
     redis.on("error", () => {}); // suppress connection errors (fail open)
   }
   return redis;
@@ -96,6 +101,23 @@ export async function consumePfmPendingAttach(
       | string
       | null;
     return val ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read the pending attach WITHOUT deleting it. Facebook only: one approval
+ * brings several Pages and PFM sends one event per Page, so every event of the
+ * approval must see the intent — a GETDEL would hand it to the first Page alone.
+ * Expires on its own TTL. Null when there is none / Redis is unavailable.
+ */
+export async function peekPfmPendingAttach(
+  userId: string,
+  platform: Platform,
+): Promise<string | null> {
+  try {
+    return (await getRedis().get(key(userId, platform))) ?? null;
   } catch {
     return null;
   }

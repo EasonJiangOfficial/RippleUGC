@@ -28,6 +28,24 @@ export interface CampaignInspirationSourceDto {
   }>;
 }
 
+/**
+ * Every stored video of a campaign's inspiration creator, newest first.
+ *
+ * NO `retiredAt` filter. `retiredAt` is the daily sync's metric-refresh marker
+ * (lib/popular-creator-sync.ts retireStaleVideos stamps every video older than
+ * 7 days). Reading it here HID most of the library: on 2026-10-17, 195 of the
+ * 288 creators with 30+ stored videos showed fewer than 10 on this surface.
+ * Owner: a re-scrape must never wipe or hide old posts. A retired row keeps its
+ * last-known metrics, which beats not showing it.
+ *
+ * ponytail: `take` is a payload cap (the largest creator has ~760 rows, each
+ * with a transcript); page it if a surface ever needs the full back catalog.
+ */
+const CAMPAIGN_SOURCE_VIDEOS = {
+  orderBy: { postedAt: "desc" },
+  take: 200,
+} as const;
+
 function mapPublicCreatorVideos(
   videos: Array<{
     id: string;
@@ -69,19 +87,7 @@ export async function listCampaignInspirationSourcesFromTargets(
         include: {
           publicCreator: {
             include: {
-              // PR-A item 8 (inspiration read hygiene): exclude soft-retired
-              // rows. lib/popular-creator-sync.ts's retention age-out stamps
-              // `retiredAt` on videos that fell outside the 7-day active
-              // window (their metrics stop being refreshed — see
-              // worker/popular-creator-metric-refresh.ts's `retiredAt: null`
-              // filter). Without this, script-drop and this campaign
-              // inspiration surface kept ranking stale-metric retired rows
-              // above fresh ones. No `take` cap needed — retention already
-              // bounds how many active rows exist per creator.
-              videos: {
-                where: { retiredAt: null },
-                orderBy: { postedAt: "desc" },
-              },
+              videos: CAMPAIGN_SOURCE_VIDEOS,
             },
           },
         },
@@ -129,17 +135,8 @@ export async function getCampaignInspirationSourceByLinkId(
         include: {
           publicCreator: {
             include: {
-              // verifier round 1, item 7 (correctness F1) — the list-getter
-              // above (listCampaignInspirationSourcesFromTargets) filters
-              // out soft-retired videos via `retiredAt: null`; this
-              // single-link getter queried the SAME publicCreator.videos
-              // relation without that filter, so a GET-by-linkId returned a
-              // divergent DTO that could surface stale-metric retired rows
-              // the list surface deliberately excludes. Mirror the filter.
-              videos: {
-                where: { retiredAt: null },
-                orderBy: { postedAt: "desc" },
-              },
+              // Same shape as the list-getter, so the two DTOs never diverge.
+              videos: CAMPAIGN_SOURCE_VIDEOS,
             },
           },
         },

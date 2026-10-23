@@ -243,6 +243,16 @@ export async function PATCH(
     if (value !== undefined) data[key] = value;
   }
 
+  // Destination-only authority cannot move the creator's saved music choice
+  // to a different source folder. The creator must reconfirm or clear it.
+  if (existing.tiktokSoundUrl != null && ["folderId", "rawFolderId", "readyFolderId"].some(key =>
+    key in data && data[key] !== existing[key as keyof typeof existing])) {
+    return NextResponse.json(
+      { error: "Ask the creator to confirm or clear the TikTok sound before changing these Drive folders." },
+      { status: 409 },
+    );
+  }
+
   // #780 activation guard: never leave an ACTIVE row with no usable folder id
   // (that shape floods DRIVE_READY_FOLDER_MISSING every poll). The editor cannot
   // toggle isActive, so the effective active flag is the stored one; but they
@@ -326,7 +336,14 @@ export async function PATCH(
   let updated;
   try {
     updated = await prisma.driveWatchFolder.update({
-      where: { campaignId, ...credentialGuard },
+      where: {
+        campaignId,
+        swelloUseAccountDefaults: existing.swelloUseAccountDefaults ?? null,
+        igFacebookCrosspost: existing.igFacebookCrosspost ?? null,
+        swelloTrialReel: existing.swelloTrialReel ?? null,
+        tiktokSoundUrl: existing.tiktokSoundUrl ?? null,
+        ...credentialGuard,
+      },
       data,
       select: EDITOR_WATCH_SELECT,
     });

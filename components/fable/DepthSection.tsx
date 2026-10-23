@@ -1,7 +1,9 @@
 import {
   computePlanEarnings,
   formatUSD,
-  EARNINGS_ASSUMPTIONS,
+  DAYS_PER_MONTH,
+  FLOW_DEFAULTS,
+  formatHours,
 } from "@/lib/pricing-display";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import { DepthNumeral, type NumeralFormat } from "./DepthNumeral";
@@ -14,7 +16,6 @@ import { DepthNumeral, type NumeralFormat } from "./DepthNumeral";
  */
 export function DepthSection() {
   const max = computePlanEarnings("max");
-  const a = EARNINGS_ASSUMPTIONS;
 
   const figures: Array<{
     value: number;
@@ -25,16 +26,16 @@ export function DepthSection() {
   }> = [
     {
       value: max.hoursSavedPerMonth,
-      text: String(max.hoursSavedPerMonth),
+      text: formatHours(max.hoursSavedPerMonth),
       format: "int",
-      caption: `hours handed back each month on Max: ${max.videosPerDay} videos/day x ${a.minutesSavedPerVideo} min saved x ${a.daysPerMonth} days`,
+      caption: `hours handed back each month on Max: ${max.videosPerDay} videos/day x ${max.minutesSavedPerVideo} min automated x ${DAYS_PER_MONTH} days`,
       indent: "",
     },
     {
       value: max.monthlyEarnings,
       text: formatUSD(max.monthlyEarnings),
       format: "usd",
-      caption: `potential extra income: ~${max.extraVideosPerMonth} more videos filmed in the reclaimed time, at ${formatUSD(a.payPerVideo)} each`,
+      caption: `potential extra income: ~${max.extraVideosPerMonth} more videos made in the reclaimed time, at ${formatUSD(FLOW_DEFAULTS.basePayPerVideo)} base pay each`,
       indent: "md:pl-[18%]",
     },
     {

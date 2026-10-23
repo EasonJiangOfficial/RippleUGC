@@ -9,10 +9,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
+import { refusePlatformStaffWrite } from "@/lib/org/staff-write-guard";
 import { findOwnedModule } from "@/lib/community/courses";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const patchSchema = z
   .object({
@@ -26,8 +28,13 @@ async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
+  const { orgId, userId, error, teamRole } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+  // The RIPPLE PLATFORM pool seat writes NOTHING. A real employing org's
+  // staff may still add content (owner, 2026-08-19). See
+  // lib/org/staff-write-guard.ts.
+  const platformStaffDenied = refusePlatformStaffWrite(teamRole);
+  if (platformStaffDenied) return platformStaffDenied;
   const { id } = await params;
 
   const owned = await findOwnedModule(orgId!, id);
@@ -55,14 +62,19 @@ async function patchHandler(
   return NextResponse.json({ module: courseModule });
 }
 
-export const PATCH = withJsonErrorBoundary("community/courses/modules/[id] PATCH", patchHandler);
+export const PATCH = routeHandler("community/courses/modules/[id] PATCH", patchHandler);
 
 async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
+  const { orgId, userId, error, teamRole } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+  // The RIPPLE PLATFORM pool seat writes NOTHING. A real employing org's
+  // staff may still add content (owner, 2026-08-19). See
+  // lib/org/staff-write-guard.ts.
+  const platformStaffDenied = refusePlatformStaffWrite(teamRole);
+  if (platformStaffDenied) return platformStaffDenied;
   const { id } = await params;
 
   const owned = await findOwnedModule(orgId!, id);
@@ -82,4 +94,4 @@ async function deleteHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary("community/courses/modules/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("community/courses/modules/[id] DELETE", deleteHandler);

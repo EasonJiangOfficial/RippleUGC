@@ -12,8 +12,7 @@
  * bfcache. No PII in logs.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import {
   getCostsPerUser,
@@ -37,19 +36,14 @@ function currentMonthParam(): string {
 }
 
 export async function GET(req: NextRequest) {
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string })?.id;
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  // Fresh-DB check — never trust the session's cached adminRole claim (a
-  // just-demoted admin's JWT can otherwise stay valid until it expires).
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { adminRole: true },
-  });
-  if (user?.adminRole !== "ADMIN") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
+  /**
+   * Was a HAND-ROLLED fresh-DB `adminRole === "ADMIN"` check that bypassed
+   * lib/admin-auth.ts entirely (owner 2026-08-27: admin pages need per-page
+   * permissions). `requireAdmin` keeps the same fresh read on the scoped path
+   * and the same fail-closed posture, and it is now reachable by a grant.
+   */
+  const { error } = await requireAdmin("page:costs");
+  if (error) return error;
 
   const { searchParams } = new URL(req.url);
   const monthParam = searchParams.get("month") ?? currentMonthParam();

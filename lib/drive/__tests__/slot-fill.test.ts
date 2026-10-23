@@ -10,6 +10,7 @@
  * the worker runs against prisma.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { HELD_BOOSTED_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
 import {
   FILL_GRACE_MS,
   FILL_CANDIDATE_TAKE,
@@ -46,6 +47,8 @@ interface FakePost {
   scheduledAt: Date;
   createdAt: Date;
   filledFromDriveAt: Date | null;
+  /** The creator's own pre-publish hold; absent behaves as "no hold". */
+  creatorRequireApproval?: boolean | null;
   targets: Array<{ id: string }>;
 }
 
@@ -98,7 +101,8 @@ function makeStore(posts: FakePost[]): SlotFillStore & { posts: FakePost[] } {
           description: p.description,
           hashtags: p.hashtags,
           scheduledAt: p.scheduledAt,
-          targets: p.targets,
+          creatorRequireApproval: p.creatorRequireApproval ?? null,
+          targets: p.targets.map(target => ({ ...target, swelloUseAccountDefaults: null, igFacebookCrosspost: null, tiktokSoundUrl: null })),
         }));
     },
     async claimSlot(args: ClaimSlotArgs) {
@@ -131,6 +135,7 @@ function candidate(overrides: Partial<SlotCandidate> = {}): SlotCandidate {
     description: "My planned post",
     hashtags: null,
     scheduledAt: new Date(NOW.getTime() + 2 * HOUR),
+    creatorRequireApproval: null,
     targets: [],
     ...overrides,
   };
@@ -191,14 +196,17 @@ describe("openSlotQueryArgs", () => {
     ).toBe(100);
   });
 
-  it("selects the fields the fill needs (caption/hashtags/time/targets)", () => {
+  it("selects the fields the fill needs (caption/hashtags/time/approval/targets)", () => {
     const args = openSlotQueryArgs({ campaignId: "c", userId: "u", now: NOW });
     expect(args.select).toEqual({
       id: true,
       description: true,
       hashtags: true,
       scheduledAt: true,
-      targets: { select: { id: true } },
+      // The creator's own pre-publish hold. The fill asks the approval gate
+      // about the ROW it claims, not just the folder, so it must read this.
+      creatorRequireApproval: true,
+      targets: { select: { id: true, swelloUseAccountDefaults: true, igFacebookCrosspost: true, tiktokSoundUrl: true } },
     });
   });
 });
@@ -1074,6 +1082,25 @@ describe("resolveFillSchedule (keep future times; move just-passed ones)", () =>
 
   it("treats exactly-now as passed (publish buffer needs future time)", () => {
     expect(resolveFillSchedule(new Date(NOW.getTime()), NOW)).toBe("move");
+  });
+
+  it("boosted: a time under the 3h floor moves; at/over the floor keeps", () => {
+    const b = { boosted: true };
+    expect(resolveFillSchedule(new Date(NOW.getTime() + HOUR), NOW, b)).toBe("move");
+    expect(resolveFillSchedule(new Date(NOW.getTime() + 3 * HOUR - 1), NOW, b)).toBe("move");
+    expect(resolveFillSchedule(new Date(NOW.getTime() + 3 * HOUR), NOW, b)).toBe("keep");
+    // non-boosted is unchanged
+    expect(resolveFillSchedule(new Date(NOW.getTime() + HOUR), NOW)).toBe("keep");
+  });
+
+  it("boosted and held: the 4h10 held floor (approval closes 3h before it goes out, plus margin)", () => {
+    const h = { boosted: true, held: true };
+    expect(resolveFillSchedule(new Date(NOW.getTime() + 3 * HOUR + 30 * 60_000), NOW, h)).toBe("move");
+    expect(resolveFillSchedule(new Date(NOW.getTime() + 4 * HOUR), NOW, h)).toBe("move");
+    expect(resolveFillSchedule(new Date(NOW.getTime() + HELD_BOOSTED_MIN_LEAD_MS - 1), NOW, h)).toBe("move");
+    expect(resolveFillSchedule(new Date(NOW.getTime() + HELD_BOOSTED_MIN_LEAD_MS), NOW, h)).toBe("keep");
+    // held alone (normal rail) keeps any future time
+    expect(resolveFillSchedule(new Date(NOW.getTime() + HOUR), NOW, { held: true })).toBe("keep");
   });
 });
 

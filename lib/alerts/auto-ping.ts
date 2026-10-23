@@ -23,7 +23,7 @@
  * connection (userId == orgId) — no IDOR, no cross-org sends.
  */
 import { prisma } from "@/lib/prisma";
-import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken } from "@/lib/messaging/discord-bot-token";
 import * as discord from "@/lib/messaging/discord";
 import {
   resolveAlertTarget,
@@ -52,7 +52,25 @@ async function orgDiscordConnection(
   orgId: string,
 ): Promise<OrgDiscordConnection | null> {
   return prisma.campaignMessaging.findFirst({
-    where: { platform: "DISCORD", campaign: { brandId: orgId, userId: orgId } },
+    // ⛳ THE SAME PICK `resolveOrgDiscordConnection` MAKES, and it must be:
+    // one question, one answer. This `findFirst` had NO `archivedAt` filter and
+    // NO `orderBy`, while lib/community/discord-digest.ts calls its own
+    // `archivedAt: null` + oldest-first form "the deterministic oldest-live-
+    // master pick". An org whose original master campaign was archived and
+    // re-created therefore has TWO DISCORD rows, and the two resolvers named
+    // DIFFERENT ones: the nightly digest kept arriving through the live
+    // connection while every creator auto-ping went to the archived one.
+    //
+    // Archiving is how a connection is ROTATED, so the archived row commonly
+    // holds a token the current ENCRYPTION_KEY no longer decrypts — and
+    // `send()` above swallows that (`catch { return false; }`). The symptom is
+    // therefore total silence on to-do / roadmap / campaign-change pings with
+    // a digest that still works, which reads like a routing bug and is not.
+    where: {
+      platform: "DISCORD",
+      campaign: { brandId: orgId, userId: orgId, archivedAt: null },
+    },
+    orderBy: { campaign: { createdAt: "asc" } },
     select: {
       id: true,
       guildId: true,
@@ -77,12 +95,8 @@ async function send(
   embed: discord.DiscordEmbed,
 ): Promise<boolean> {
   if (!connection.botAccessToken) return false;
-  let token: string;
-  try {
-    token = decrypt(connection.botAccessToken);
-  } catch {
-    return false;
-  }
+  const token = resolveDiscordBotToken(connection.botAccessToken);
+  if (!token) return false;
   try {
     await discord.sendDigestMessage({ botAccessToken: token, channelId }, embed);
     return true;

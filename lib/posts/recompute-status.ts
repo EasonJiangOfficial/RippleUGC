@@ -51,7 +51,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
+import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { derivePublishStatus } from "@/lib/posts/publish-summary";
 import { runPublishOutcomeEffects } from "@/lib/posts/publish-outcome-effects";
@@ -146,15 +146,9 @@ export async function recomputeScheduledPostStatusAfterRecovery(
   });
   if (finalStatus === "PUBLISHING") return null; // still in flight elsewhere — leave it
 
-  const creativePhase = creativePhaseForPublishOutcome(finalStatus);
-
-  await db.scheduledPost.update({
-    where: { id: scheduledPostId },
-    data: {
-      status: finalStatus,
-      ...(creativePhase ? { creativePhase } : {}),
-    },
-  });
+  // The phase moves only when the status transitions (owner, 2026-10-17:
+  // "dont force to be there") — a re-run of this recompute leaves it alone.
+  const creativePhase = await writeSettledPostStatus(db, scheduledPostId, finalStatus);
 
   const outcome: RecomputeOutcome = {
     scheduledPostId,

@@ -228,4 +228,40 @@ describe("CampaignDetailPage — connect-accounts grid layout", () => {
     );
     expect(headings).toEqual(["Instagram", "TikTok", "YouTube", "Facebook"]);
   });
+
+  /**
+   * ⚠️ RE-EXPRESSED 2026-08-27. This asserted that a boosted deal shows the
+   * single `boosted-accounts-empty` banner INSTEAD of the connect grid. Owner,
+   * verbatim, twice: *"the social media connection on the page should show book
+   * meeting on each social media platform card"* and *"the social media
+   * platform cards sohuld be there"*. The banner is gone; the property it was
+   * protecting — a partner-run deal must never tell the creator to Connect —
+   * survives verbatim below, and is now joined by the four cards the owner
+   * asked for.
+   */
+  /**
+   * ⛳⛳ INVERTED 2026-08-31. This asserted that a NORMAL deal with
+   * `boostRequestedAt` set got the PARTNER-RAIL cards instead of the connect
+   * grid. Owner: *"what is pending boost"*, *"that shoudlnt be a thing"*.
+   *
+   * ⛔ AND THE INVERSION IS THE SAFE DIRECTION, not merely the consistent one.
+   * A NORMAL deal that was shown partner cards had its self-serve Connect grid
+   * taken away over a stale column: nothing had been charged, no partner was
+   * assigned, so the creator could neither connect their own accounts nor have
+   * anyone connect them. The grid follows `fulfilment`.
+   */
+  it("a stale boostRequestedAt still gets the self-serve connect grid", async () => {
+    mockFetchWithCampaign(
+      campaignFixture({
+        fulfilment: "NORMAL",
+        boostRequestedAt: "2026-08-27T00:00:00.000Z",
+      }),
+    );
+    await renderPage();
+
+    // One Connect button per platform, which is the grid this deal must keep.
+    expect((await screen.findAllByRole("button", { name: /^Connect$/ })).length)
+      .toBeGreaterThan(0);
+    expect(screen.queryByTestId("boosted-accounts-cards")).toBeNull();
+  });
 });

@@ -1,3 +1,14 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
+import { hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";
+
+/**
+ * Shown wherever a retry of a posting-partner (Boosted) post is refused.
+ * 2026-10-21: boosted posting ended, so "pick a new time" stopped being advice
+ * anyone can follow; the sentence says why the retry is refused instead.
+ */
+export const TRANSPORT_OWNED_RETRY_COPY = "Boosted posting has ended, so this post can't be retried from here.";
+/** Shown when the post itself was cancelled: nothing on it may go out again. */
+export const CANCELLED_RETRY_COPY = "This post was cancelled, so it can't be retried.";
 /**
  * Shared core for retrying a single FAILED PostTarget.
  *
@@ -27,6 +38,7 @@
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { publishForAccount } from "@/lib/providers";
+import { resolveVideoCover } from "@/lib/posts/cover";
 import {
   isPostingPaused,
   POSTING_PAUSED_MESSAGE,
@@ -35,6 +47,7 @@ import {
 import {
   isTikTokRateCapError,
   TIKTOK_RATE_CAP_MESSAGE,
+  TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE,
   getPostForMePublishStatus,
   findExistingPfmPostByExternalId,
 } from "@/lib/providers/post-for-me";
@@ -43,19 +56,31 @@ import { trackPublishedPost } from "@/lib/sync/track-published-post";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { publishPostEvent } from "@/lib/redis-pubsub";
-import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import {
+  scheduleCapRetryIfEligible,
+  capRetryPendingMessage,
+  notifyCapRetryExhausted,
+} from "@/lib/posts/cap-retry";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
   notifyTransientRetryExhausted,
 } from "@/lib/posts/transient-retry";
 import {
+  deferYouTubeQuotaTarget,
+  youtubeQuotaDeferredMessage,
+} from "@/lib/posts/youtube-quota-defer";
+import {
+  isYouTubeUploadQuotaError,
+  YOUTUBE_UPLOAD_QUOTA_MESSAGE,
+} from "@/lib/posts/failure-summary";
+import {
   buildFinalCaption,
   buildYouTubePublishDescription,
   buildYouTubePublishTitle,
 } from "@/lib/posts/final-caption";
 import { shouldLeavePublishing } from "@/lib/posts/publish-error";
-import { creativePhaseForPublishOutcome } from "@/lib/planner/publish-creative-phase";
+import { writeSettledPostStatus } from "@/lib/planner/publish-creative-phase";
 import {
   stampNeedsReauthIfHardFailure,
   clearNeedsReauth,
@@ -66,6 +91,18 @@ import {
   isNeverGrantedPagePermissionMessage,
 } from "@/lib/posts/session-invalidated";
 import { isPublishSummaryMessage } from "@/lib/posts/publish-summary";
+import { editorHoldReason, EDIT_HOLD_REQUEST_SELECT, NO_OPEN_PAID_EDIT_REQUEST_WHERE } from "@/lib/posts/editor-hold";
+import {
+  evaluateEditGates,
+  editGateRequestsForPost,
+  EDIT_GATE_LABEL,
+  EDIT_GATE_EXPLANATION,
+  EDIT_GATE_RESCHEDULE_EXPLANATION,
+  EDIT_GATE_REQUEST_SELECT,
+} from "@/lib/posts/edit-gates";
+import { runPublishOutcomeEffects } from "@/lib/posts/publish-outcome-effects";
+import { DEFAULT_YOUTUBE_CATEGORY_ID } from "@/lib/youtube/categories";
+import { youtubeDirectPublishAllowed } from "@/lib/providers/youtube-rollout";
 
 /** Direct providers publish through OUR platform apps — reviewer-only. */
 const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
@@ -113,9 +150,88 @@ export async function retryPublishTarget(params: {
       // Campaign default hashtags — publish-time safety net (buildFinalCaption)
       // so a retry of a null-hashtags post still publishes the campaign default.
       campaign: { select: { defaultHashtags: true } },
+      // The relation BOTH publish holds need. Projected here, on a SERVER
+      // reader, because `EditorHoldRow`'s "absent means none" is a fail-OPEN
+      // that is only safe where a wrong answer is cosmetic — and on this path
+      // it decides whether raw footage goes to a real account.
+      plannedEditRequests: {
+        select: { ...EDIT_GATE_REQUEST_SELECT, ...EDIT_HOLD_REQUEST_SELECT },
+      },
+      batchEditRequest: { select: { ...EDIT_HOLD_REQUEST_SELECT, ...EDIT_GATE_REQUEST_SELECT } },
     },
   });
   if (!post) return { ok: false, status: 404, error: "Post not found" };
+  if (!isLegacyPublishTransport(post)) return { ok: false, status: 409, error: TRANSPORT_OWNED_RETRY_COPY };
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). A Boosted row is never
+  // republished on the normal rail, to whatever accounts its targets name.
+  if (post.premiumRail) return { ok: false, status: 409, error: TRANSPORT_OWNED_RETRY_COPY };
+  // ⛔ A CANCELLED POST NEVER GOES OUT AGAIN (review F5, 2026-10-22). The
+  // retirement migration cancels open boosted-shaped posts whose premiumRail
+  // is false (the target-only shapes) and leaves their FAILED targets FAILED,
+  // autoRetryAt included. Every retry path ends here ("Post again", the retry
+  // link, the auto-retry sweep), so this one refusal covers them all, and it
+  // holds for a post a creator cancelled too.
+  if (post.status === "CANCELLED") return { ok: false, status: 409, error: CANCELLED_RETRY_COPY };
+
+  // ⛔ Ripple V2 (spec Q4) — HANDED OFF TO STAFF, NEVER AUTO-PUBLISH.
+  //
+  // The FIFTH path into the publish engine, and the one the V2 unit missed.
+  // worker/index.ts carries this refusal (`if (post.publishHandoff)`), but it
+  // sits BELOW the `job.data.retryTargetId` branch, which returns into THIS
+  // function first — so a single-target retry ("Post again", or the retry link
+  // in a failure email) reached the provider without ever passing the lock.
+  // Every other guard is post-scoped and misses it too: no `publishJobId` is
+  // compared here (a retry is deliberately not job-versioned), and the sweeps
+  // that filter `NOT_HANDED_OFF_WHERE` do not touch per-target retries at all.
+  //
+  // Reachable whenever a post was PARTIALLY published by Ripple and only later
+  // routed to the Sheet. Narrow, but its failure mode is the worst one in V2: a
+  // human publishes the post from the Sheet, the creator clicks "Post again" on
+  // the target that failed earlier, and the account posts the same video twice.
+  //
+  // 409, not 400: it is a concurrency/ownership refusal, and worker/index.ts
+  // classifies every 409 from here as a BENIGN conflict (INFO PostLog), which is
+  // exactly right — nothing is broken, a human owns this post.
+  if (post.publishHandoff) {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "This post was handed to the team to publish, so Ripple will not post " +
+        "it automatically. Retrying is not available for it.",
+    };
+  }
+
+  // ⛔ THE HOLDS THE WORKER RUNS, WHICH THIS ENGINE DID NOT.
+  //
+  // `retryPublishTarget` is the SECOND full publish path and it ran NONE of the
+  // gates worker/index.ts runs before its own claim (`evaluateEditGates` at
+  // :790, `editorHoldReason` at :843). It is not only reachable by a human
+  // pressing "Post again": the TRANSIENT auto-retry sweep and the TikTok cap
+  // sweep both call it directly, so a target that FAILED before the post was
+  // sent to an editor was republished — with the creator's RAW clips — by a
+  // background sweep, while the worker refused the very same row.
+  //
+  // Post-scoped, so it runs before the target read and before the claim: a
+  // refusal here leaves nothing behind to unwind.
+  //
+  // 409, matching the handoff refusal above: a concurrency/ownership conflict
+  // that worker/index.ts classifies as a BENIGN conflict (INFO PostLog).
+  const editGate = evaluateEditGates(post, editGateRequestsForPost(post));
+  if (editGate.applies && !editGate.mayPublish) {
+    return {
+      ok: false,
+      status: 409,
+      error: editGate.blocking
+        ? `${EDIT_GATE_LABEL[editGate.blocking]}. ${EDIT_GATE_EXPLANATION[editGate.blocking]}`
+        : EDIT_GATE_RESCHEDULE_EXPLANATION,
+    };
+  }
+
+  const editorHold = editorHoldReason(post);
+  if (editorHold) {
+    return { ok: false, status: 409, error: editorHold };
+  }
 
   const target = await prisma.postTarget.findFirst({
     where: { id: targetId, scheduledPostId: postId },
@@ -131,6 +247,11 @@ export async function retryPublishTarget(params: {
       status: 409,
       error: `Target is ${target.status}. Only FAILED targets can be retried`,
     };
+  }
+  // ⛔ Explicit Swello intent is a Boosted target (review F5): the enqueue and
+  // approval refusals read the same predicate. Never replayed on the normal rail.
+  if (hasExplicitSwelloIntent(target)) {
+    return { ok: false, status: 409, error: TRANSPORT_OWNED_RETRY_COPY };
   }
 
   const account = target.connectedAccount;
@@ -265,7 +386,13 @@ export async function retryPublishTarget(params: {
       where: { id: post.userId },
       select: { adminRole: true },
     });
-    if (owner?.adminRole !== "REVIEWER") {
+    // YOUTUBE_DIRECT is open to every creator while YOUTUBE_DIRECT_ROLLOUT is
+    // on (Ripple's own Google project — lib/providers/youtube-rollout.ts).
+    const allowed =
+      owner?.adminRole === "REVIEWER" ||
+      (account.provider === "YOUTUBE_DIRECT" &&
+        youtubeDirectPublishAllowed(owner?.adminRole));
+    if (!allowed) {
       return {
         ok: false,
         status: 403,
@@ -296,6 +423,28 @@ export async function retryPublishTarget(params: {
       status: 400,
       error:
         "This YouTube target was scheduled before the YouTube flow shipped. Please cancel and re-schedule the post.",
+    };
+  }
+
+  // ⛳ THE VIDEO PRECONDITION, AND IT MUST RUN BEFORE THE CLAIM.
+  //
+  // It used to sit AFTER the claim transaction had committed, so a retry on a
+  // post whose video had been removed returned 409 and left the target it had
+  // just moved FAILED → PUBLISHING behind it. `derivePublishStatus`'s
+  // in-flight-first rule then pinned the PARENT at PUBLISHING and the planner
+  // read "posting…" until `recoverStuckPublishingTargetsWithoutProviderId`
+  // reverted it TEN MINUTES later — and its PostLog blames a worker crash for
+  // a state this refusal created.
+  //
+  // Not a race: `post.video` was already read at the top of this function, so
+  // asking the question here costs nothing and answers it before anything is
+  // claimed. A refusal must not leave a claim behind.
+  if (!post.video) {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "This post has no video attached. Finish setting it up in the slideout before retrying.",
     };
   }
 
@@ -331,7 +480,7 @@ export async function retryPublishTarget(params: {
     // (2) Claim the target FAILED → PUBLISHING (child row lock, now taken AFTER
     // the parent). Predicate unchanged: a lost race → count 0 → claim-lost.
     const claim = await tx.postTarget.updateMany({
-      where: { id: targetId, status: "FAILED" },
+      where: { id: targetId, status: "FAILED", scheduledPost: { publishTransport: null, ...NO_OPEN_PAID_EDIT_REQUEST_WHERE } },
       data: { status: "PUBLISHING" },
     });
     if (claim.count === 0) return { kind: "claim-lost" };
@@ -398,17 +547,6 @@ export async function retryPublishTarget(params: {
     };
   }
 
-  // A FAILED target implies the post already attempted publishing, so it must
-  // have a video. Guard the nullable access with a clear 409.
-  if (!post.video) {
-    return {
-      ok: false,
-      status: 409,
-      error:
-        "This post has no video attached. Finish setting it up in the slideout before retrying.",
-    };
-  }
-
   await prisma.postLog.create({
     data: {
       scheduledPostId: postId,
@@ -425,6 +563,14 @@ export async function retryPublishTarget(params: {
 
   try {
     const videoUrl = getPublicUrl(post.video.storagePath);
+    // The creator-chosen cover, resolved the same way the worker does. Without
+    // it a retry republished with NO cover: `thumbnail_url` and
+    // `thumbnail_timestamp_ms` were simply absent, so the platform picked its
+    // own frame and the creator's choice was silently discarded. Every replay
+    // path lands here — the cap sweep, the transient auto-retry, "Post again",
+    // the emailed retry link and the worker retry job — so a cover survived
+    // only if the very first attempt happened to succeed.
+    const cover = resolveVideoCover(post.video);
     const finalCaption = buildFinalCaption(
       post.description,
       post.hashtags,
@@ -436,7 +582,9 @@ export async function retryPublishTarget(params: {
     // options the worker used (otherwise an IG Trial Reel silently republishes
     // as a normal reel, YouTube is rejected for missing options, etc.).
     const instagramOpts =
-      account.platform === "INSTAGRAM" && target.igTrialReelType
+      account.platform === "INSTAGRAM" &&
+      target.igTrialReelType &&
+      !post.premiumRail
         ? { trialReelType: target.igTrialReelType as IgTrialReelType }
         : undefined;
     const tiktokOpts =
@@ -466,7 +614,11 @@ export async function retryPublishTarget(params: {
             privacyStatus:
               (target.youtubePrivacy as "public" | "unlisted" | "private") ??
               "public",
-            categoryId: target.youtubeCategoryId ?? "22",
+            // The SAME default the worker sends (worker/index.ts: `?? "24"`,
+            // Entertainment). This read "22" — so a legacy target with no
+            // explicit category was filed under a DIFFERENT YouTube category
+            // depending on which of the two engines published it.
+            categoryId: target.youtubeCategoryId ?? DEFAULT_YOUTUBE_CATEGORY_ID,
             madeForKids: target.youtubeMadeForKids ?? false,
           }
         : undefined;
@@ -485,6 +637,7 @@ export async function retryPublishTarget(params: {
     }> =>
       publishForAccount(account, {
         videoUrl,
+        cover,
         caption:
           account.platform === "YOUTUBE"
             ? buildYouTubePublishDescription(post.description)
@@ -497,7 +650,16 @@ export async function retryPublishTarget(params: {
       });
 
     let result: { platformPostId: string; providerPostId?: string };
-    if (account.provider === "POST_FOR_ME") {
+    // A YOUTUBE_DIRECT row that still carries a PFM `providerAccountId` was
+    // converted IN PLACE from Post for Me (lib/connected-account/
+    // youtube-direct-connect.ts). Its targets can have a Post for Me history
+    // — the deferred quota replay that brings most of them here always does —
+    // so ask Post for Me first, exactly as for a PFM row: adopt a live post,
+    // refuse while one is pending, and only upload directly once Post for Me
+    // has nothing or reports a failure.
+    const convertedFromPfm =
+      account.provider === "YOUTUBE_DIRECT" && Boolean(account.providerAccountId);
+    if (account.provider === "POST_FOR_ME" || convertedFromPfm) {
       // Resolve the PFM provider post id before re-posting. Prefer the stored
       // one; otherwise look it up by external_id. external_id is NOT a
       // server-side dedupe key (PFM creates a SECOND live post on a repeat
@@ -550,6 +712,16 @@ export async function retryPublishTarget(params: {
               "Post for Me is still processing the previous attempt. Wait for it to finish before retrying to avoid a duplicate post.",
           };
         } else {
+          if (convertedFromPfm) {
+            // Post for Me confirmed THAT attempt failed. A direct upload
+            // records no providerPostId, so drop the stale one first: left on a
+            // PUBLISHING row, the PFM recovery cron would settle this upload
+            // FAILED from the old attempt's outcome while it is still running.
+            await prisma.postTarget.update({
+              where: { id: targetId },
+              data: { providerPostId: null },
+            });
+          }
           result = await doPublish();
         }
       } else {
@@ -634,18 +806,33 @@ export async function retryPublishTarget(params: {
     // the parent stuck at a stale FAILED when a sibling target was still failed.
     const allLive = liveCount === totalTargets;
     const finalStatus = allLive ? "PUBLISHED" : "PARTIALLY_PUBLISHED";
-    const nextPhase = creativePhaseForPublishOutcome(finalStatus);
-    await prisma.scheduledPost.update({
-      where: { id: postId },
-      data: {
-        status: finalStatus,
-        ...(nextPhase ? { creativePhase: nextPhase } : {}),
-      },
-    });
+    // Phase moves only on the status transition (lib/planner/publish-creative-phase.ts).
+    const nextPhase = await writeSettledPostStatus(prisma, postId, finalStatus);
     publishPostEvent(postId, {
       status: finalStatus,
       ...(nextPhase ? { creativePhase: nextPhase } : {}),
     });
+
+    // ⛳ THE SHARED SETTLE TAIL, WHICH THIS PATH RECOMPUTED AROUND.
+    //
+    // Every other settle site routes its outcome through
+    // `runPublishOutcomeEffects`; this one recomputed the parent status inline
+    // and returned. So the LAST thing a creator was told about a post that
+    // failed and was then successfully retried was the failure e-mail and the
+    // "Post failed to publish" bell — no correction ever followed, on any
+    // surface, even though the post is live.
+    //
+    // The helper is documented as deliberately re-entrant / idempotent (see its
+    // module docblock, and lib/plan.ts:597, lib/trial-posts.ts:59), so calling
+    // it here cannot double-send when another path settles the same post.
+    // Best-effort: the target is already PUBLISHED and a notification failure
+    // must not turn a live post into an error.
+    await runPublishOutcomeEffects(postId, finalStatus).catch((e) =>
+      console.error(
+        "[retry-publish] publish outcome effects failed:",
+        e instanceof Error ? e.message : e,
+      ),
+    );
 
     // Auto-link cross-platform PlatformPosts that originated from this same
     // ScheduledPost — mirrors the worker's post-publish linking. Guarded at 2+
@@ -682,7 +869,7 @@ export async function retryPublishTarget(params: {
         ok: false,
         status: 409,
         error:
-          "Post for Me accepted this post and is still finishing it — it'll settle automatically in the background, no need to retry.",
+          "Post for Me accepted this post and is still finishing it: it'll settle automatically in the background, no need to retry.",
       };
     }
 
@@ -726,35 +913,77 @@ export async function retryPublishTarget(params: {
       );
     });
 
-    // TikTok's 24h active-creator cap is a transient platform limit — retrying
-    // before it resets can't succeed. Surface clear, actionable copy + a 429,
-    // AND schedule an automatic retry for after the cap window resets so the
-    // creator doesn't have to come back and click retry themselves. This covers
-    // every retry path (manual button, email link, and the cap-recovery cron's
-    // own replays — the cron relies on this branch to re-defer). Best-effort:
-    // a scheduling hiccup must not change the response.
+    // TikTok's `reached_active_user_cap` is an APP-WIDE limit on how many
+    // DISTINCT creators may post through Post for Me's TikTok client in a 24h
+    // window — not a per-creator frequency limit and not this account being
+    // restricted (see the corrected docblock on isTikTokRateCapError). Because
+    // the quota is a shared pool whose slots free up continuously, the retry
+    // cadence is MINUTES with backoff (lib/posts/cap-retry.ts), not a day.
+    // Surface honest copy + a 429 and queue the next bounded attempt. This
+    // covers every retry path (manual button, email link, and the cron's own
+    // replays — the cron relies on this branch to re-defer). Best-effort: a
+    // scheduling hiccup must not change the response.
     if (isTikTokRateCapError(fullMessage)) {
       const sched = await scheduleCapRetryIfEligible(targetId).catch((e) => {
         console.error("[retry-publish] failed to schedule cap auto-retry:", e);
         return null;
       });
       // Plain-English follow-up in the Activity Log so the creator sees the
-      // retry didn't "break" — TikTok's daily limit is still in effect and the
-      // post is queued to auto-retry once it resets.
-      if (sched?.scheduled) {
-        await prisma.postLog.create({
-          data: {
-            scheduledPostId: postId,
-            level: "INFO",
-            message: `TikTok is still over its daily posting limit for @${account.username} — we'll retry automatically after it resets (~24h). No need to keep retrying.`,
-          },
+      // retry didn't "break", learns the limit is Ripple's app quota rather
+      // than their account, and knows when the next attempt is.
+      if (sched?.scheduled && sched.nextAt) {
+        await prisma.postLog
+          .create({
+            data: {
+              scheduledPostId: postId,
+              level: "INFO",
+              message: capRetryPendingMessage(
+                `${account.platform} @${account.username}`,
+                sched.nextAt,
+              ),
+            },
+          })
+          .catch(() => {});
+      } else if (sched?.exhausted) {
+        // Bound spent and the quota is still full. Land in an HONEST terminal
+        // state — a WARN Activity-Log line + one in-app notification saying
+        // RIPPLE has to raise the cap with TikTok — instead of silently
+        // stopping or leaving a promise of a retry that will never come
+        // (scheduleCapRetryIfEligible already cleared autoRetryAt).
+        await notifyCapRetryExhausted({
+          userId: post.userId,
+          postId,
+          targetId,
+          label: `${account.platform} @${account.username}`,
         });
       }
       return {
         ok: false,
         status: 429,
-        error: TIKTOK_RATE_CAP_MESSAGE,
+        error: sched?.exhausted
+          ? TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE
+          : TIKTOK_RATE_CAP_MESSAGE,
         code: "TIKTOK_RATE_CAP",
+      };
+    }
+
+    // YouTube's daily upload quota. Covers the manual button, the email link,
+    // AND the sweep's own replays (the sweep relies on this to RE-defer while
+    // the quota is still full): queue the target for just after the next
+    // midnight-Pacific reset. A pending deferral is reported, never stacked.
+    if (isYouTubeUploadQuotaError(fullMessage)) {
+      const label = `${account.platform} @${account.username}`;
+      const sched = await deferYouTubeQuotaTarget(targetId, label, (level, message) =>
+        prisma.postLog
+          .create({ data: { scheduledPostId: postId, level, message } })
+          .catch(() => {}),
+      );
+      return {
+        ok: false,
+        status: 429,
+        error: sched?.nextAt
+          ? youtubeQuotaDeferredMessage(label, sched.nextAt)
+          : YOUTUBE_UPLOAD_QUOTA_MESSAGE,
       };
     }
 
@@ -788,7 +1017,7 @@ export async function retryPublishTarget(params: {
             data: {
               scheduledPostId: postId,
               level: "INFO",
-              message: `That looked like a temporary provider outage for ${account.platform} @${account.username} — we'll retry automatically in ~${mins} min. No need to keep retrying.`,
+              message: `That looked like a temporary provider outage for ${account.platform} @${account.username}. We'll retry automatically in ~${mins} min. No need to keep retrying.`,
             },
           })
           .catch(() => {});

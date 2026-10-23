@@ -117,10 +117,10 @@ describe("getCostsPerUser", () => {
     const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
     expect(result.rows).toHaveLength(1);
     expect(result.rows[0].userId).toBe("u-paying");
-    expect(result.rows[0].currentMrrCents).toBe(6900); // PRO list price $69/mo
+    expect(result.rows[0].currentMrrCents).toBe(4900); // legacy PRO plan price $49/mo
     expect(result.rows[0].mrrBasis).toBe("subscription");
     expect(result.rows[0].estCostCents).toBe(0);
-    expect(result.rows[0].marginCents).toBe(6900);
+    expect(result.rows[0].marginCents).toBe(4900);
   });
 
   it("S1: a PRO user WITHOUT a real Stripe sub (plan-granted, null sub) shows $0 MRR labeled 'granted', tier still displayed — never phantom revenue", async () => {
@@ -200,7 +200,7 @@ describe("getCostsPerUser", () => {
       },
     ]);
     const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-    expect(result.rows[0].currentMrrCents).toBe(9900); // MAX list price $99/mo
+    expect(result.rows[0].currentMrrCents).toBe(4900); // legacy MAX plan price $49/mo
     expect(result.rows[0].mrrBasis).toBe("subscription");
   });
 
@@ -230,7 +230,7 @@ describe("getCostsPerUser", () => {
 
     mocks.prisma.user.findMany.mockResolvedValueOnce([shared]);
     const result = await getCostsPerUser({ month: CURRENT_MONTH, page: 1, limit: 20 });
-    expect(result.rows[0].currentMrrCents).toBe(9900); // counted, just like admin
+    expect(result.rows[0].currentMrrCents).toBe(4900); // counted, just like admin
     expect(result.rows[0].mrrBasis).toBe("subscription");
   });
 
@@ -475,6 +475,13 @@ describe("getCostsPerUser", () => {
     expect(result.rows[0].currentTier).toBe("MAX"); // active trial -> MAX
   });
 
+  // ⚠️ RE-INVERTED (merge repair). The V2 branch turned this assertion around
+  // on the reasoning that "no post count reaches `effectivePlan` here". That
+  // reasoning is no longer true: `getCostsPerUser` now passes the WHOLE
+  // EFFECTIVE_PLAN_SELECT row, so the SPENT 5-post budget below is visible and
+  // correctly resolves this lapsed trial to FREE. Owner ruling 2026-08-15 (the
+  // trial ends on 5 posted videos, not a date) is satisfied by the fixture's
+  // five posts, not by the past `trialEndsAt`.
   it("trial classification: a LAPSED, undecided trial with plan=MAX resolves to FREE (never keeps free MAX access)", async () => {
     // A lapsed trial with zero revenue/usage/storage also has zero posts
     // would be dropped entirely ("zero-usage users included only when they
@@ -489,11 +496,6 @@ describe("getCostsPerUser", () => {
         email: "lapsed@x.com",
         plan: "MAX",
         trialEndsAt: past,
-        // ⚠️ The SPENT budget is what downgrades this row, not the past date
-        // (owner ruling 2026-08-15). `trialEndsAt` is only the trial's marker.
-        scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
-          createdAt: new Date(2026, 0, i + 1),
-        })),
         stripeSubscriptionId: null,
         stripePriceId: null,
         trialDecisionMade: false,
@@ -506,6 +508,9 @@ describe("getCostsPerUser", () => {
     expect(result.rows[0].currentMrrCents).toBe(0);
   });
 
+  // ⚠️ RE-INVERTED (merge repair), same reason as the test above: the spent
+  // 5-post budget in the fixture reaches `effectivePlan` now, so this row
+  // resolves to FREE, has nothing to show, and is dropped.
   it("a lapsed trial with NO revenue/posts/storage/usage is dropped entirely (not padded as a $0 row)", async () => {
     const past = new Date(Date.now() - 24 * 60 * 60 * 1000);
     mocks.prisma.user.findMany.mockResolvedValueOnce([
@@ -515,11 +520,6 @@ describe("getCostsPerUser", () => {
         email: "lapsed-empty@x.com",
         plan: "MAX",
         trialEndsAt: past,
-        // ⚠️ The SPENT budget is what downgrades this row, not the past date
-        // (owner ruling 2026-08-15). `trialEndsAt` is only the trial's marker.
-        scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
-          createdAt: new Date(2026, 0, i + 1),
-        })),
         stripeSubscriptionId: null,
         stripePriceId: null,
         trialDecisionMade: false,

@@ -1,13 +1,9 @@
 "use client";
 
+import { useMemo } from "react";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
-import { cn } from "@/lib/utils";
-
-const PERIODS: { value: WorkspacePeriod; label: string }[] = [
-  { value: "7d", label: "7 days" },
-  { value: "30d", label: "30 days" },
-  { value: "90d", label: "90 days" },
-];
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 export interface WorkspacePeriodTabsProps {
   value: WorkspacePeriod;
@@ -15,40 +11,33 @@ export interface WorkspacePeriodTabsProps {
   className?: string;
 }
 
+/** The period switcher. The bar itself is `components/ui/Tabs` (plan unit 0.5);
+ *  this keeps only the period list, which is the part that is not generic. */
 export function WorkspacePeriodTabs({
   value,
   onChange,
   className,
 }: WorkspacePeriodTabsProps) {
+  // Outside `EditorLocaleProvider` (the VA dashboard, the org-leader team
+  // views) this resolves to the English translator, so those callers keep the
+  // exact three labels they had.
+  const t = useEditorT("workspace");
+  const periods = useMemo<readonly TabItem<WorkspacePeriod>[]>(
+    () => [
+      { id: "7d", label: t("dashboard.period.7d") },
+      { id: "30d", label: t("dashboard.period.30d") },
+      { id: "90d", label: t("dashboard.period.90d") },
+    ],
+    [t],
+  );
   return (
-    <div
-      className={cn(
-        "inline-flex rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] p-1",
-        className,
-      )}
-      role="tablist"
-      aria-label="Time period"
-    >
-      {PERIODS.map((p) => {
-        const active = value === p.value;
-        return (
-          <button
-            key={p.value}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(p.value)}
-            className={cn(
-              "rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
-              active
-                ? "bg-[var(--surface)] text-themed shadow-sm"
-                : "text-[var(--glass-text-muted)] hover:text-themed",
-            )}
-          >
-            {p.label}
-          </button>
-        );
-      })}
-    </div>
+    <Tabs
+      items={periods}
+      value={value}
+      onChange={onChange}
+      variant="segmented"
+      label={t("dashboard.period.label")}
+      className={className}
+    />
   );
 }

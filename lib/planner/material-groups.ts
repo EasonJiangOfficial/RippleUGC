@@ -33,6 +33,7 @@
  *
  * PURE — no React, no Prisma, no fetch. The panel renders what this decides.
  */
+import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
 import {
   MAX_EDIT_ASSETS_PER_POST,
   type EditAssetKind,
@@ -97,12 +98,30 @@ export function videoLabel(
 }
 
 /**
- * Files in one video = files on one post. Not a second number: each group
- * becomes one post's `PostEditAsset` rows, and the server already refuses more
- * than this many. Inventing a second cap here would let the organiser build a
- * group the server then rejects at submit.
+ * Files in one video. Not a new number — the SMALLER of the two the material
+ * has to get past, because it has to get past BOTH.
+ *
+ * ⚠️ THERE ARE TWO SERVER CAPS ON THIS PATH AND THEY ARE NOT THE SAME NUMBER.
+ * This constant aliased `MAX_EDIT_ASSETS_PER_POST` (20) alone, on the reasoning
+ * in the comment it replaces: a group becomes one post's `PostEditAsset` rows,
+ * and the server refuses more than that. True — but only for the SINGLE-POST
+ * tray, whose files go straight to `POST /api/posts/[id]/edit-assets`.
+ *
+ * The batch organiser's material takes a different road: `stageIngredientFiles`
+ * uploads it as INGREDIENTS through the presign route first, and
+ * `lib/editor/ingredient-storage.ts` refuses more than
+ * `MAX_INGREDIENTS_PER_REQUEST` (10) — BEFORE any of it becomes a PostEditAsset.
+ * So a board showing `/20` would let a creator assign an 11th file to a video
+ * and have the upload refuse it: the enabled-then-refused shape this area has
+ * shipped before, and exactly what the original comment set out to prevent.
+ *
+ * `Math.min` rather than naming one of them, so lowering EITHER ceiling moves
+ * the board with it instead of silently re-opening the gap.
  */
-export const MAX_MATERIAL_PER_VIDEO = MAX_EDIT_ASSETS_PER_POST;
+export const MAX_MATERIAL_PER_VIDEO = Math.min(
+  MAX_EDIT_ASSETS_PER_POST,
+  MAX_INGREDIENTS_PER_REQUEST,
+);
 
 /**
  * Videos in one batch hand-off. Declared HERE so this module depends on nothing
@@ -212,4 +231,33 @@ export function dropMaterial(
       ? { ...v, materialPaths: v.materialPaths.filter((p) => p !== storagePath) }
       : v,
   );
+}
+
+/**
+ * Why the organiser board must not offer Continue yet, or `null` when it may.
+ *
+ * ⛳ TWO REFUSALS AND ONE NON-REFUSAL, AND THE DIFFERENCE IS THE WHOLE POINT.
+ *
+ *   · NO VIDEOS — there is nothing to hand off.
+ *   · AN EMPTY VIDEO — the server refuses that request
+ *     (`AUTO_EDIT_WITHOUT_MATERIAL`), and it refuses the WHOLE batch. Letting
+ *     the creator press the button would spend their upload time and then
+ *     reject all of it.
+ *   · LEFTOVER MATERIAL is NOT a refusal. They shot more than they are using
+ *     today, which is a real choice. It is stated (see the leftover note on the
+ *     board), never blocked.
+ *
+ * Pure, and here rather than inline in the board, for the reason the rest of
+ * this module exists: a sentence a creator reads at a refusal is a rule, and a
+ * rule inside a component cannot be unit-tested without a DOM.
+ */
+export function materialBoardBlockedReason(
+  videos: readonly MaterialVideo[],
+): string | null {
+  if (videos.length === 0) return "Add at least one video.";
+  const empty = videos.filter((v) => v.materialPaths.length === 0);
+  if (empty.length === 0) return null;
+  return `${empty.length} video${
+    empty.length === 1 ? " has" : "s have"
+  } no material yet. Every video needs at least one file.`;
 }

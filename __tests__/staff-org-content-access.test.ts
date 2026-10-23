@@ -123,7 +123,11 @@ describe("middleware — confined staff reach the org-content APIs", () => {
       expect(res.headers.get("location")).toBeNull();
     }
     mockGetToken.mockResolvedValue(EDITOR_TOKEN);
-    for (const p of ["/editor/resources", "/editor/recorded-calls"]) {
+    // ⚠️ "/editor/recorded-calls" WAS in this list and is deliberately gone:
+    // the owner retired that page on 2026-08-27 (*"recorded calls get rid
+    // of"*) and app/editor/recorded-calls/page.tsx is deleted, so there is no
+    // longer a page here to keep unbounced. The VA twin above is untouched.
+    for (const p of ["/editor/resources"]) {
       expect((await middleware(req(p))).headers.get("location")).toBeNull();
     }
   });

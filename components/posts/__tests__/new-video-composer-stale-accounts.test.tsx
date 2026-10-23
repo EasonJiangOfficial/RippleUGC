@@ -122,9 +122,15 @@ const advanceButton = () =>
   screen.getByRole("button", { name: /Continue|Schedule it/ });
 
 /**
- * Plan path, single campaign: reference -> finished video -> caption ->
- * platforms. One step longer since 2026-08-23, when the Plan path gained its
- * optional finished-video step. It never blocks, so the walk passes through it.
+ * Plan path, single campaign, no editor: reference -> caption -> platforms.
+ *
+ * ⚠️ TWO PRESSES, NOT THREE. It used to be three because the third was a
+ * NO-OP: the platforms step blocked with nothing selected, so the extra click
+ * landed on a disabled button. Platform selection is opt-OUT now (owner,
+ * 2026-08-10) — every eligible account arrives ticked, so Continue is live on
+ * the platforms step and a third press would walk straight past the step this
+ * whole file is about. The heading assertion below is the real guard either
+ * way.
  */
 async function toPlatforms(
   user: ReturnType<typeof userEvent.setup>,
@@ -141,8 +147,7 @@ async function toPlatforms(
   await user.click(screen.getByRole("button", { name: /^Plan/ }));
   // The count screen: these walks are the SINGLE flow.
   await user.click(screen.getByRole("button", { name: /^Just one/ }));
-  await user.click(advanceButton()); // reference -> finished
-  await user.click(advanceButton()); // finished -> caption
+  await user.click(advanceButton()); // reference -> caption
   await user.click(advanceButton()); // caption -> platforms
   expect(
     screen.getByRole("heading", { level: 2 }).textContent?.trim(),

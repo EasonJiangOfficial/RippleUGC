@@ -16,6 +16,7 @@
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { Card } from "@/components/shadcn/card";
+import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { Bell } from "lucide-react";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
@@ -86,21 +87,22 @@ export function CreatorAlertEmailCard() {
 
       <div className="flex items-center justify-between gap-4">
         <div>
-          <p className="text-sm font-medium text-themed">
+          <p className="text-body-sm font-medium text-themed">
             Creator alert emails
           </p>
-          <p className="text-xs text-themed-muted mt-0.5">
+          <p className="mt-0.5 text-body-sm text-themed-muted">
             A daily digest when performance alerts fire for creators in your
             workspace. Team members control their own copy on the team page.
           </p>
         </div>
-        <input
-          type="checkbox"
+        {/* The canonical Toggle. This was a raw `accent-blue-500` checkbox —
+            the one control on the page that ignored the switch every other
+            preference in Settings uses. */}
+        <Toggle
           checked={enabled ?? true}
+          onChange={handleToggle}
           disabled={saving || enabled === null}
-          onChange={(e) => handleToggle(e.target.checked)}
-          aria-label="Creator alert emails"
-          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:opacity-50"
+          ariaLabel="Creator alert emails"
         />
       </div>
     </Card>

@@ -105,7 +105,7 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
 
   if (state.kind === "loading") {
     return (
-      <div className="flex items-center gap-2.5 rounded-xl border border-themed px-4 py-3.5 text-[11px] font-medium uppercase tracking-[0.12em] text-themed-dim">
+      <div className="flex items-center gap-2.5 border border-[var(--hairline)] px-4 py-3.5 font-mono text-micro uppercase text-themed-muted">
         <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={14} />
         Checking bank balance…
       </div>
@@ -124,6 +124,8 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
       : "tight";
   const fillPct = Math.max(0, Math.min(1, ratio)) * 100;
 
+  // V2.1: the verdict is carried by the FRAME and the typographic status line,
+  // not a coloured wash — depth is structural here as everywhere.
   const accent = covers
     ? {
         ring: "border-[color-mix(in_srgb,var(--color-success)_30%,transparent)]",
@@ -144,11 +146,11 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
     <motion.div
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      className={`rounded-xl border ${accent.ring} ${accent.wash} p-4`}
+      className={`border ${accent.ring} bg-[var(--surface-secondary)] p-4`}
     >
       {/* Eyebrow + refresh */}
       <div className="flex items-center justify-between gap-3">
-        <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+        <span className="inline-flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted">
           <Landmark className="h-3 w-3" />
           Funds check
         </span>
@@ -156,7 +158,7 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
           type="button"
           onClick={refresh}
           disabled={refreshing}
-          className="inline-flex items-center gap-1 text-[11px] text-themed-dim transition-colors hover:text-themed disabled:opacity-50"
+          className="inline-flex items-center gap-1 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed disabled:opacity-50"
         >
           {refreshing ? (
             <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={12} />
@@ -168,36 +170,42 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
       </div>
 
       {/* Hero: balance figure + verdict. Big number / small everything-else is
-          the whole hierarchy — the brand's display-italic accent carries the
-          verdict word. */}
+          the whole hierarchy. The verdict word is emphasised typographically
+          (micro-caps mono in the status colour) — the old display-italic serif
+          voice is on the V2 kill list. */}
       <div className="mt-2.5 flex items-end justify-between gap-3">
         <div>
-          <div className="text-[2rem] font-semibold leading-none tracking-tight tabular-nums text-themed">
+          <div className="font-mono text-[32px] font-semibold leading-none tracking-tight tabular-nums text-themed">
             {money(balanceDollars, currency)}
           </div>
-          <div className="mt-1.5 text-[11px] text-themed-dim">
+          <div className="mt-1.5 font-mono text-micro text-themed-muted">
             available
             {asOf
               ? ` · as of ${formatDistanceToNow(asOf, { addSuffix: true })}`
               : ""}
           </div>
         </div>
-        <span className={`inline-flex items-center gap-1.5 text-sm ${accent.text}`}>
+        <span
+          className={`inline-flex items-center gap-1.5 text-body-sm ${accent.text}`}
+        >
           <accent.Icon className="h-4 w-4 shrink-0" />
           <span>
             {tier === "comfortable" && (
               <>
-                comfortably <span className="font-display italic">covered</span>
+                comfortably{" "}
+                <span className="font-mono text-micro uppercase">covered</span>
               </>
             )}
             {tier === "tight" && (
               <>
-                just <span className="font-display italic">covers</span> it
+                just <span className="font-mono text-micro uppercase">covers</span>{" "}
+                it
               </>
             )}
             {tier === "short" && (
               <>
-                <span className="font-display italic">short</span> of total
+                <span className="font-mono text-micro uppercase">short</span> of
+                total
               </>
             )}
           </span>
@@ -206,21 +214,26 @@ export function CycleFundsCheck({ cycleTotalDollars }: CycleFundsCheckProps) {
 
       {/* Coverage meter — fill = balance / cycle total, capped at 100%. The one
           distinctive element: reads as "how far the bank covers what's owed." */}
-      <div className="mt-3.5 h-2 overflow-hidden rounded-full bg-themed-muted/15">
+      {/* The track was `bg-themed-muted/15` — `bg-themed-muted` is not a class
+          this codebase defines (only the `text-themed-*` colour utilities
+          exist), so the track rendered fully transparent and the meter had no
+          groove to read against. It is a real token now. Radius 0: a bar is not
+          a circle. */}
+      <div className="mt-3.5 h-2 overflow-hidden bg-[var(--surface-hover)]">
         <motion.div
           initial={{ width: 0 }}
           animate={{ width: `${fillPct}%` }}
           transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-          className={`h-full rounded-full ${accent.bar}`}
+          className={`h-full ${accent.bar}`}
         />
       </div>
-      <div className="mt-1.5 flex items-center justify-between text-[11px] text-themed-dim tabular-nums">
+      <div className="mt-1.5 flex items-center justify-between font-mono text-micro tabular-nums text-themed-muted">
         <span>{Math.round(fillPct)}% of cycle</span>
         <span>cycle pays {money(cycleTotalDollars, currency)}</span>
       </div>
 
       {!covers && (
-        <p className={`mt-3 text-xs leading-relaxed ${accent.text}`}>
+        <p className={`mt-3 text-body-sm leading-relaxed ${accent.text}`}>
           This balance looks short of the cycle total. If the account is
           underfunded when the ACH debit runs, it can be returned for
           insufficient funds and delay creator payouts.

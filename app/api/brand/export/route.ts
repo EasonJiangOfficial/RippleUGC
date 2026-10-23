@@ -1,29 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
-import { neutralizeCsvFormula } from "@/lib/finances/earnings-report";
-
-export function escapeCSV(value: string | number | null | undefined): string {
-  if (value === null || value === undefined) return "";
-  // Only string cells can carry attacker/user text (names, emails) — the
-  // formula-injection guard only applies to those; numeric cells (view
-  // counts, money amounts) are computed and a leading "-" there is just a
-  // legitimate value, not an injection vector. See neutralizeCsvFormula.
-  const str =
-    typeof value === "string" ? neutralizeCsvFormula(value) : String(value);
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-export function buildCSV(headers: string[], rows: (string | number)[][]): string {
-  const lines = [headers.map(escapeCSV).join(",")];
-  for (const row of rows) {
-    lines.push(row.map(escapeCSV).join(","));
-  }
-  return lines.join("\n");
-}
+import { buildCSV } from "@/lib/finances/csv";
 
 export async function GET(req: NextRequest) {
   // READ: any team member (owner OR manager) of the brand may export CSVs.
@@ -110,7 +88,10 @@ export async function GET(req: NextRequest) {
       select: {
         userId: true,
         user: { select: { name: true, email: true } },
-        targets: { select: { viewCount: true } },
+        // Views come from the linked PlatformPost. `PostTarget.viewCount` is
+        // write-dead since PR #1553 deleted its only writer, so every "Total
+        // Views" column in this CSV exported 0.
+        targets: { select: { platformPost: { select: { viewCount: true } } } },
       },
     });
 
@@ -120,7 +101,10 @@ export async function GET(req: NextRequest) {
     >();
 
     for (const post of posts) {
-      const postViews = post.targets.reduce((s, t) => s + (t.viewCount ?? 0), 0);
+      const postViews = post.targets.reduce(
+        (s, t) => s + (t.platformPost?.viewCount ?? 0),
+        0,
+      );
       const existing = creatorMap.get(post.userId);
       if (existing) {
         creatorMap.set(post.userId, {

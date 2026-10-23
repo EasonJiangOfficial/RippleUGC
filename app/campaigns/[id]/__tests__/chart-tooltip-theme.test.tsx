@@ -8,17 +8,21 @@
  * visible boundary against the page/chart behind it. Fixed to the house
  * pattern `bg-[var(--surface)]` (CampaignViewsChart's Tooltip contentStyle,
  * CampaignsPageContent's CustomTooltip), which is already theme-aware.
+ *
+ * 2026-10-22: the page's Post Activity chart merged into the ONE deal
+ * performance card (components/campaigns/CampaignStatsCard.tsx), so the
+ * tooltip under test is that card's ChartTooltip now. Same contract.
  */
 import React from "react";
 import { describe, it, expect } from "vitest";
 import { render } from "@testing-library/react";
-import { CustomTooltip } from "@/app/campaigns/[id]/page";
+import { ChartTooltip } from "@/components/campaigns/CampaignStatsCard";
 
-describe("Campaign detail performance chart CustomTooltip theming (dark-mode contrast)", () => {
+describe("Campaign detail performance chart tooltip theming (dark-mode contrast)", () => {
   it("uses the theme-aware --surface background, not a hardcoded light color or the page background", () => {
-    const payload = [{ name: "views", value: 1234, color: "#3b82f6" }];
+    const payload = [{ dataKey: "instagram", value: 1234, color: "#3b82f6" }];
     const { container } = render(
-      <CustomTooltip active payload={payload} label="Jun 1" />,
+      <ChartTooltip active payload={payload} label="Jun 1" />,
     );
     const card = container.firstElementChild as HTMLElement;
     expect(card).not.toBeNull();

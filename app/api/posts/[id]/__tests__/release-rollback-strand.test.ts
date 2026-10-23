@@ -181,6 +181,9 @@ type Row = {
   footageApprovedAt: Date | null;
   warmupScheduled: boolean;
   manualPostUrls: unknown;
+  /** Ripple V2 staff-Sheet handoff marker. NULL = ours to publish. */
+  publishHandoff: "SHEET_PENDING" | "SHEET_WRITTEN" | null;
+  publishTransport: string | null;
 };
 
 type CampaignRow = {
@@ -261,6 +264,15 @@ function brandHeldRow(over: Partial<Row> = {}): Row {
     footageApprovedAt: null,
     warmupScheduled: false,
     manualPostUrls: null,
+    // NULL, exactly as the column defaults in Postgres: this row belongs to
+    // Ripple's own publish pipeline, not to the Ripple V2 staff-Sheet handoff.
+    // Present because the recovery sweep's `publishableWhere` now filters on it
+    // (`NOT_HANDED_OFF_WHERE`, lib/scheduling/destination.ts), and this file's
+    // `matchesScheduledPostWhere` evaluates that predicate FOR REAL against
+    // this fixture — an absent property would read as `undefined`, fail the
+    // `=== null` test, and make the sweep silently match nothing.
+    publishHandoff: null,
+    publishTransport: null,
     ...over,
   };
 }
@@ -355,6 +367,7 @@ beforeEach(() => {
       const { where, data } = a;
       const match =
         where.id === currentRow.id &&
+        (!("publishTransport" in where) || where.publishTransport === currentRow.publishTransport) &&
         (!("status" in where) || where.status === currentRow.status) &&
         (!("publishJobId" in where) ||
           where.publishJobId === currentRow.publishJobId);
@@ -434,6 +447,10 @@ beforeEach(() => {
           findUnique: prismaMock.scheduledPost.findUnique,
           update: prismaMock.scheduledPost.update,
           updateMany: prismaMock.scheduledPost.updateMany,
+        },
+        campaign: {
+          findUnique: prismaMock.campaign.findUnique,
+          findFirst: prismaMock.campaign.findFirst,
         },
         postTarget: {
           findMany: prismaMock.postTarget.findMany,

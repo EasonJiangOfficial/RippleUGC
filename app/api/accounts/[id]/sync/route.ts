@@ -9,6 +9,7 @@ import { syncPostsForAccount } from "@/lib/providers";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
+import { createManualRefreshContext } from "@/lib/sync/manual-account-refresh";
 
 // Every platform a ConnectedAccount can hold. This route used to 400 on
 // anything that wasn't INSTAGRAM/TIKTOK, which left YouTube + Facebook
@@ -71,7 +72,9 @@ export async function POST(
     // refresh before syncing so a manual re-sync actually works. PFM
     // accounts pass through unchanged.
     const freshAccount = await ensureFreshAccountToken(account);
-    const result = await syncPostsForAccount(freshAccount);
+    const result = await syncPostsForAccount(freshAccount, {
+      manualContext: createManualRefreshContext(),
+    });
     // Audience metric: refresh followersCount on the same manual-sync
     // trigger (user-triggered → interactive budget tier). Never throws and
     // never zeroes out a stored count on a failed fetch.

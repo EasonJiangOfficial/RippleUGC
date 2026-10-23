@@ -108,6 +108,15 @@ function orphan(overrides: Record<string, unknown> = {}) {
     script: null,
     referenceVideoId: null,
     creativePhase: "NOT_STARTED",
+    editorState: "NOT_STARTED",
+    editedVideoId: null,
+    editedByUserId: null,
+    editStartedAt: null,
+    editClaimDueAt: null,
+    editDeliveryDueAt: null,
+    batchEditRequestId: null,
+    editTask: null,
+    _count: { editAssets: 0, editDeliveries: 0, revisionEvents: 0, editBreaks: 0, plannedEditRequests: 0 },
     video: {
       id: "vid-1",
       storagePath: "videos/user-1/clip.mp4",
@@ -157,7 +166,15 @@ function freshRow(overrides: Record<string, unknown> = {}) {
     script: null,
     referenceVideoId: null,
     creativePhase: "NOT_STARTED",
-    _count: { targets: 0 },
+    editorState: "NOT_STARTED",
+    editedVideoId: null,
+    editedByUserId: null,
+    editStartedAt: null,
+    editClaimDueAt: null,
+    editDeliveryDueAt: null,
+    batchEditRequestId: null,
+    editTask: null,
+    _count: { targets: 0, editAssets: 0, editDeliveries: 0, revisionEvents: 0, editBreaks: 0, plannedEditRequests: 0 },
     ...overrides,
   };
 }
@@ -172,6 +189,9 @@ function mockTransactions() {
   h.$transaction.mockImplementation(
     async (fn: (tx: unknown) => Promise<unknown>) => {
       const tx = {
+        driveWatchFolder: { findUnique: () => h.findFirstFolder() },
+        connectedAccount: { findMany: () => h.findManyAccounts() },
+        campaign: { findUnique: async () => ({ userId: "user-1", archivedAt: null, fulfilment: "NORMAL" }) },
         $queryRaw: (...a: unknown[]) => h.txQueryRaw(...a),
         scheduledPost: {
           findFirst: (...a: unknown[]) => h.txFindFirst(...a),
@@ -210,6 +230,7 @@ beforeEach(() => {
   ]);
   h.findFirstFolder.mockResolvedValue({
     id: "folder-1",
+    userId: "user-1", campaignId: "camp-1", updatedAt: new Date(NOW), isActive: true, premiumRail: null,
     postToAccountIds: ["acc-ig"],
     youtubePrivacy: null,
     youtubeCategoryId: null,
@@ -225,6 +246,51 @@ beforeEach(() => {
 });
 
 describe("recoverDriveTargetlessShells", () => {
+  it("holds a legacy boosted Facebook selection without aborting the next shell", async () => {
+    h.findManyPosts.mockResolvedValue([orphan({ premiumRail: true }), orphan({ id: "post-2" })]);
+    h.findManyAccounts.mockResolvedValueOnce([{ id: "fb", platform: "FACEBOOK", username: "creator" }]);
+    const result = await recoverDriveTargetlessShells(NOW);
+    expect(result.skippedIdentityUnknownIds).toContain("post-1");
+    expect(result.targetsRestored).toBe(1);
+    expect(h.deleteStorageObject).not.toHaveBeenCalled();
+    expect(h.recordAlert).toHaveBeenCalledWith(expect.objectContaining({ entityId: "post-1", message: expect.stringContaining("Instagram") }));
+  });
+  it("restores a boosted shell's Instagram target as NULL: it follows the deal until Swello authorization", async () => {
+    h.findManyPosts.mockResolvedValue([orphan({ premiumRail: true })]);
+    // The insert tx has no postTarget.findMany/updateMany: a recovery-time stamp would throw here.
+    const result = await recoverDriveTargetlessShells(NOW);
+    expect(result.targetsRestored).toBe(1);
+    expect(h.txCreateMany).toHaveBeenCalledWith({ data: [{ connectedAccountId: "acc-ig", status: "SCHEDULED", scheduledPostId: "post-1" }], skipDuplicates: true });
+  });
+  it("never creates boosted YouTube Swello consent from the folder's current settings", async () => {
+    h.findManyPosts.mockResolvedValue([orphan({ premiumRail: true })]);
+    h.findManyAccounts.mockResolvedValueOnce([{ id: "acc-ig", platform: "INSTAGRAM", username: "creator" }, { id: "acc-yt", platform: "YOUTUBE", username: "yt" }]);
+    const folder = await h.findFirstFolder();
+    h.findFirstFolder.mockResolvedValue({ ...folder, youtubePrivacy: "public", youtubeMadeForKids: false });
+    const result = await recoverDriveTargetlessShells(NOW);
+    expect(result.targetsRestored).toBe(1);
+    expect(h.txCreateMany).toHaveBeenCalledWith({ data: [{ connectedAccountId: "acc-ig", status: "SCHEDULED", scheduledPostId: "post-1" }], skipDuplicates: true });
+  });
+  it("holds a boosted YouTube-only shell for review instead of deleting it", async () => {
+    h.findManyPosts.mockResolvedValue([orphan({ premiumRail: true })]);
+    h.findManyAccounts.mockResolvedValueOnce([{ id: "acc-yt", platform: "YOUTUBE", username: "yt" }]);
+    const folder = await h.findFirstFolder();
+    h.findFirstFolder.mockResolvedValue({ ...folder, youtubePrivacy: "public", youtubeMadeForKids: false });
+    const result = await recoverDriveTargetlessShells(NOW);
+    expect(result.skippedIdentityUnknownIds).toContain("post-1");
+    expect(h.txCreateMany).not.toHaveBeenCalled();
+    expect(h.deleteStorageObject).not.toHaveBeenCalled();
+  });
+  it("holds unknown historical intent instead of inheriting current folder consent", async () => {
+    h.findManyPosts.mockResolvedValue([orphan()]);
+    const folder = await h.findFirstFolder();
+    h.findFirstFolder.mockResolvedValue({ ...folder, swelloUseAccountDefaults: true });
+    const result = await recoverDriveTargetlessShells(NOW);
+    expect(result.skippedIdentityUnknown).toBe(1);
+    expect(h.txCreateMany).not.toHaveBeenCalled();
+    expect(h.reEnqueue).not.toHaveBeenCalled();
+    expect(h.deleteStorageObject).not.toHaveBeenCalled();
+  });
   it("restores targets from the watch folder and re-enqueues a fresh SCHEDULED post", async () => {
     h.findManyPosts.mockResolvedValue([orphan()]);
     mockGuardedInsertTransaction(1);
@@ -248,6 +314,7 @@ describe("recoverDriveTargetlessShells", () => {
 
     // Query must apply the grace floor so we never race an in-flight create.
     const where = h.findManyPosts.mock.calls[0][0].where;
+    expect(h.findManyPosts.mock.calls[0][0].select.premiumRail).toBe(true);
     expect(where.createdAt.lte.getTime()).toBe(NOW - TARGETLESS_GRACE_MS);
     expect(where.video).toEqual({ driveFileId: { not: null } });
     expect(where.targets).toEqual({ none: {} });
@@ -349,6 +416,12 @@ describe("recoverDriveTargetlessShells", () => {
 
   // ── F2 / F2b: never delete silently, never delete a protected/shared row ─
   describe("F2 — protected rows are surfaced, never deleted", () => {
+    it("protects creator footage even when the planner phase was never moved", async () => {
+      h.findManyPosts.mockResolvedValue([unprotectedOrphan({ _count: { editAssets: 1, editDeliveries: 0, revisionEvents: 0, editBreaks: 0, plannedEditRequests: 0 } })]);
+      const result = await recoverDriveTargetlessShells(NOW);
+      expect(result.skippedProtected).toBe(1);
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
+    });
     it("does NOT delete a shell with no campaignId but another active-production marker (the old zero-logging branch)", async () => {
       h.findManyPosts.mockResolvedValue([
         orphan({ campaignId: null, script: "personal notes" }),
@@ -613,6 +686,15 @@ describe("recoverDriveTargetlessShells", () => {
           context: expect.objectContaining({ why: "production-marker-appeared" }),
         }),
       );
+    });
+
+    it("does NOT delete when an editing request was linked after the snapshot", async () => {
+      abandonedSnapshot();
+      h.txFindUnique.mockResolvedValue(freshRow({ batchEditRequestId: "edit-request-1" }));
+      const result = await recoverDriveTargetlessShells(NOW);
+      expect(result.skippedStale).toBe(1);
+      expect(h.txVideoDeleteMany).not.toHaveBeenCalled();
+      expect(h.deleteStorageObject).not.toHaveBeenCalled();
     });
 
     it("does NOT delete when a script was dropped on the row after the snapshot", async () => {

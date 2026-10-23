@@ -10,7 +10,7 @@
  * fetchPfmSocialAccountsWithRetry shape in pfm-reconcile.ts):
  *
  *  - a transient per-page error (429 / retryable 5xx) gets EXACTLY ONE bounded
- *    retry, honoring `Retry-After` capped at 5s (default 1s when absent);
+ *    retry if Retry-After fits the 5s inline budget (default1s); otherwise defer;
  *  - a second failure on the SAME page propagates → the account sync aborts
  *    exactly as before (no unbounded loop);
  *  - non-retryable errors (plain 4xx) propagate immediately, no retry;
@@ -40,6 +40,12 @@ vi.mock("axios", async () => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
     postViewSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
@@ -80,7 +86,6 @@ function makeAccount(): ConnectedAccount {
     browserCookies: null,
     cookieLinkedAt: null,
     cookieExpiresAt: null,
-    autoWarmup: false,
     proxyUrl: null,
     fingerprintSeed: null,
     disconnectedAt: null,
@@ -124,6 +129,7 @@ function axiosError(status: number, retryAfter?: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockAxiosGet.mockReset();
   vi.resetModules();
   process.env = { ...ORIGINAL_ENV };
   process.env.POST_FOR_ME_API_KEY = "pfm_test_key";
@@ -137,6 +143,59 @@ afterEach(() => {
 });
 
 describe("POST_FOR_ME syncPosts — per-page 429 retry", () => {
+  it("refuses all writes when shutdown arrives before sync starts", async () => {
+    mockAxiosGet.mockResolvedValueOnce(page([feedItem("cancelled")], null, false));
+    const { postForMeProvider } = await import("../post-for-me");
+    const controller = new AbortController(); controller.abort();
+    await expect(postForMeProvider.syncPosts(makeAccount(), { signal: controller.signal })).rejects.toThrow("before metrics");
+    expect(mockAxiosGet).not.toHaveBeenCalled();
+    expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+  });
+  it("requires the durable write fence before any post mutation", async () => {
+    mockAxiosGet.mockResolvedValueOnce(page([feedItem("fenced")], null, false));
+    const { postForMeProvider } = await import("../post-for-me");
+    const beforeMetricsWrite = vi.fn().mockRejectedValue(new Error("account changed"));
+    await expect(postForMeProvider.syncPosts(makeAccount(), { beforeMetricsWrite })).rejects.toThrow("account changed");
+    expect(beforeMetricsWrite).toHaveBeenCalledTimes(1);
+    expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+  });
+  it("cancels an in-flight feed and never writes when the old response arrives later", async () => {
+    let respond!: (value: unknown) => void;
+    mockAxiosGet.mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
+    const { postForMeProvider } = await import("../post-for-me");
+    const controller = new AbortController();
+    const pending = postForMeProvider.syncPosts(makeAccount(), { signal: controller.signal });
+    await vi.waitFor(() => expect(mockAxiosGet).toHaveBeenCalledTimes(1));
+    controller.abort();
+    await expect(pending).rejects.toThrow("before metrics");
+    respond(page([feedItem("late")], null, false));
+    await Promise.resolve(); await Promise.resolve();
+    expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+  });
+  it("persists only bounded public recovery fields and never refetches a prepared feed", async () => {
+    mockAxiosGet.mockResolvedValueOnce(page([{ ...feedItem("safe"),
+      access_token: "do-not-persist", platform_url: "https://youtube.com/watch?v=abc123&signature=secret",
+      media: [{ url: "https://cdn.invalid/video?signature=secret", thumbnail_url: "https://cdn.invalid/thumb?signature=secret" }],
+    }], null, false));
+    const { postForMeProvider } = await import("../post-for-me");
+    const savePrepared = vi.fn(); const runItem = vi.fn();
+    await postForMeProvider.syncPosts(makeAccount(), { recovery: { savePrepared, runItem } });
+    const prepared = savePrepared.mock.calls[0][0] as string;
+    expect(prepared).not.toContain("secret"); expect(prepared).not.toContain("do-not-persist");
+    expect(prepared).not.toContain("cdn.invalid");
+    expect(JSON.parse(prepared).feed[0].platform_url).toBe("https://youtube.com/watch?v=abc123");
+    mockAxiosGet.mockClear(); savePrepared.mockClear();
+    await postForMeProvider.syncPosts(makeAccount(), { recovery: { prepared, savePrepared, runItem } });
+    expect(mockAxiosGet).not.toHaveBeenCalled(); expect(savePrepared).not.toHaveBeenCalled();
+  });
+  it("refuses an oversized prepared feed before checkpoint or metric writes", async () => {
+    mockAxiosGet.mockResolvedValueOnce(page([{ ...feedItem("large"), caption: "x".repeat(2 * 1024 * 1024) }], null, false));
+    const { postForMeProvider } = await import("../post-for-me");
+    const savePrepared = vi.fn(); const runItem = vi.fn();
+    await expect(postForMeProvider.syncPosts(makeAccount(), { recovery: { savePrepared, runItem } })).rejects.toThrow("payload bound");
+    expect(savePrepared).not.toHaveBeenCalled(); expect(runItem).not.toHaveBeenCalled();
+    expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
+  });
   it("429-once-then-success on a page completes the drain (retry is per page, honoring Retry-After)", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     mockAxiosGet
@@ -176,7 +235,7 @@ describe("POST_FOR_ME syncPosts — per-page 429 retry", () => {
 
     await expect(
       postForMeProvider.syncPosts(makeAccount()),
-    ).rejects.toMatchObject({ response: { status: 429 } });
+    ).rejects.toMatchObject({ notBefore: expect.any(Number) });
 
     // Exactly two attempts for the one page — never a third.
     expect(mockAxiosGet).toHaveBeenCalledTimes(2);
@@ -184,29 +243,19 @@ describe("POST_FOR_ME syncPosts — per-page 429 retry", () => {
     warnSpy.mockRestore();
   });
 
-  it("caps a huge Retry-After at 5s — the retry wait is never unbounded", async () => {
-    // Fake timers: if the cap regressed to honoring the raw Retry-After
-    // (3600s), the retry would still be sleeping after the 5s advance and the
-    // drain below could never resolve — the test would time out red.
+  it("defers a huge Retry-After without making an early second request", async () => {
+    // No hour-long request sleep, and no request before the server's deadline.
     vi.useFakeTimers();
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockAxiosGet
-      .mockRejectedValueOnce(axiosError(429, "3600"))
-      .mockResolvedValueOnce(page([feedItem("p1-a")], null, false));
+    mockAxiosGet.mockRejectedValueOnce(axiosError(429, "3600"));
     const { postForMeProvider } = await import("../post-for-me");
     try {
-      const pending = postForMeProvider.syncPosts(makeAccount());
+      const pending = postForMeProvider.syncPosts(makeAccount()).catch(error => error);
       await vi.advanceTimersByTimeAsync(5_000);
       const result = await pending;
-
-      expect(result.synced).toBe(1);
-      expect(mockAxiosGet).toHaveBeenCalledTimes(2);
-      const logged = warnSpy.mock.calls.find((args) =>
-        args.some(
-          (a) => typeof a === "string" && a.includes("one bounded retry"),
-        ),
-      );
-      expect(logged?.[1]).toMatchObject({ waitMs: 5_000 });
+      expect(result).toMatchObject({ notBefore: expect.any(Number) });
+      expect(result.notBefore).toBeGreaterThan(Date.now() + 3_500_000);
+      expect(mockAxiosGet).toHaveBeenCalledTimes(1);
     } finally {
       warnSpy.mockRestore();
       vi.useRealTimers();

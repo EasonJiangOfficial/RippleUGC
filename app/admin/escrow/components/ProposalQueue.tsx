@@ -101,7 +101,7 @@ export function ProposalQueue({
                     <span className="font-semibold text-themed">{p.brandName}</span>
                   )}
                   {p.action === "UNFREEZE" ? (
-                    <span className="flex items-center gap-1 rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-themed-muted">
+                    <span className="flex items-center gap-1 rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-micro font-bold uppercase text-themed-muted">
                       <Snowflake className="h-3 w-3" />
                       Unfreeze
                     </span>
@@ -118,7 +118,7 @@ export function ProposalQueue({
                     </span>
                   )}
                   {p.expired && (
-                    <span className="rounded-full bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--color-danger)]">
+                    <span className="rounded-full bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2 py-0.5 text-micro font-bold uppercase text-[var(--color-danger)]">
                       Expired
                     </span>
                   )}
@@ -136,10 +136,10 @@ export function ProposalQueue({
                   onClick={() => resolve(p.id, "approve")}
                   title={
                     isProposer
-                      ? "You proposed this — a different admin must approve it"
+                      ? "You proposed this. A different admin must approve it"
                       : "Approve"
                   }
-                  className="flex items-center gap-1 rounded-lg bg-[var(--color-success)] px-2.5 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  className="flex items-center gap-1 rounded-lg bg-[var(--success-fill)] px-2.5 py-1.5 text-xs font-semibold text-[var(--success-fill-label)] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Check className="h-3.5 w-3.5" />
                   Approve
@@ -149,7 +149,7 @@ export function ProposalQueue({
                   disabled={disabled}
                   onClick={() => resolve(p.id, "reject")}
                   title={
-                    isProposer ? "You proposed this — a different admin must reject it" : "Reject"
+                    isProposer ? "You proposed this. A different admin must reject it" : "Reject"
                   }
                   className="flex items-center gap-1 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-semibold text-themed-muted disabled:cursor-not-allowed disabled:opacity-40"
                 >

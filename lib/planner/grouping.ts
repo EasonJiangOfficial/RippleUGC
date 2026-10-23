@@ -69,7 +69,10 @@ export interface PlannerCampaign {
 
 export interface PlannerPostTarget {
   viewCount: number | null;
-  connectedAccount: { platform: string } | null;
+  connectedAccount: { platform: string; username?: string } | null;
+  remoteScheduledFor?: string | null;
+  providerStatus?: string | null;
+  providerPermalink?: string | null;
 }
 
 export interface PlannerPost {
@@ -110,8 +113,17 @@ export type StatusGroup = PhaseGroup;
 
 // ─── Pure helpers ───────────────────────────────────────────────────────────
 
+/**
+ * The label a post with no campaign carries. Exported because it is a SENTINEL,
+ * not copy: the only string in this function that is not a brand's own name, so
+ * a localised board can tell "no campaign" apart from a campaign that happens
+ * to be called that. Do not translate it HERE — the value is also a grouping
+ * key and is compared, lower-cased, elsewhere.
+ */
+export const UNCATEGORIZED_BRAND_LABEL = "uncategorized";
+
 export function brandLabelForCampaign(campaign: PlannerCampaign | undefined | null): string {
-  if (!campaign) return "uncategorized";
+  if (!campaign) return UNCATEGORIZED_BRAND_LABEL;
   const fromBrand = campaign.brand?.brandName?.trim();
   if (fromBrand) return fromBrand.toLowerCase();
   return campaign.name.trim().toLowerCase();

@@ -24,7 +24,7 @@ import { serializeInvoice } from "@/lib/invoice/invoice-serialize";
 const MAX_NUMBER_ATTEMPTS = 5;
 
 export async function GET(req: NextRequest) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:invoices");
   if (auth.error) return auth.error;
 
   const { searchParams } = new URL(req.url);
@@ -51,7 +51,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:invoices");
   if (auth.error) return auth.error;
 
   let body: unknown;
@@ -150,7 +150,7 @@ export async function POST(req: NextRequest) {
   if (!created) {
     console.error("[admin/invoices] failed to allocate an invoice number after retries", lastError);
     return NextResponse.json(
-      { error: "Failed to allocate an invoice number — please retry" },
+      { error: "Failed to allocate an invoice number. Please retry" },
       { status: 409 },
     );
   }

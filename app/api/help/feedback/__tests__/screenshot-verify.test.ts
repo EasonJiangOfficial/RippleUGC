@@ -28,7 +28,7 @@ vi.mock("@/lib/storage", () => ({
   headObject: (...args: unknown[]) => headObjectMock(...args),
   deleteStorageObject: (...args: unknown[]) => deleteStorageObjectMock(...args),
 }));
-vi.mock("@/app/api/help/screenshot/route", () => ({ MAX_SCREENSHOT_BYTES: 5 * 1024 * 1024 }));
+vi.mock("@/lib/help/screenshot-limits", () => ({ MAX_SCREENSHOT_BYTES: 5 * 1024 * 1024 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: { findUnique: (...args: unknown[]) => userFindUniqueMock(...args) },

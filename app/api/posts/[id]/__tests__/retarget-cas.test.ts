@@ -47,6 +47,15 @@ const {
     // transaction (tx.scheduledPost.update); the fresh-publishJobId enqueue write
     // is a CAS'd updateMany. Both are backed here.
     scheduledPost: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    // ⛳ Added for the V2 destination seam. The reschedule/re-arm branch now asks
+    // `resolvePublishDestination` (lib/scheduling/destination.ts) whether the
+    // fresh publish job is legitimate at all, or whether spec Q4 routes this
+    // owner's post to the staff Sheet instead — and that reads the owner's four
+    // effective-plan columns. Backed by a mock that answers "no such user", the
+    // resolver's documented FAIL-SAFE (route to the publish queue, i.e. the
+    // pre-V2 behaviour), which is exactly what every assertion in this file is
+    // about. `plan-routed-retarget.test.ts` covers the EXTERNAL_SHEET arm.
+    user: { findUnique: vi.fn(async () => null) },
     campaign: { findFirst: vi.fn(), findUnique: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
     postTarget: { findMany: vi.fn(), count: vi.fn() },
@@ -74,7 +83,22 @@ vi.mock("@/lib/storage", () => ({
   deleteStorageObject: vi.fn(),
   getPublicUrl: vi.fn(),
 }));
-vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn() }));
+// ⚠️ `effectivePlan` is DERIVED from the row this test's prisma mock returns,
+// never hardcoded. `PATCH /api/posts/[id]` gained a `requestEffectivePlan`
+// read (the fix for three independent plan reads disagreeing), and a mock that
+// pins a tier unrelated to the fixture user is not a stub — it is the exact
+// defect that shipped in `create-sheet-handoff-response.test.ts`, where the
+// charge saw LITE and the destination saw MAX and the disagreement therefore
+// never went red. Deriving it means the two cannot drift apart.
+// Here `user.findUnique` resolves null, so the route's own `owner ? … : null`
+// branch yields a null plan — the free rail, which is what these retarget
+// cases assume. Derived, not asserted, so seeding a user later just works.
+vi.mock("@/lib/plan", () => ({
+  canCreatePost: vi.fn(),
+  EFFECTIVE_PLAN_SELECT: {},
+  effectivePlan: (user: { plan?: unknown } | null) =>
+    (user?.plan as string | undefined) ?? null,
+}));
 vi.mock("@/lib/notification-service", () => ({
   notifyEditorsRevisionRequested: vi.fn(),
   notifyEditorsVideoHandedOff: vi.fn(),
@@ -123,6 +147,7 @@ function makePost(overrides: Record<string, unknown> = {}) {
     warmupScheduled: false,
     sortOrder: 0,
     manualPostUrls: null,
+    publishTransport: null,
     ...overrides,
   };
 }
@@ -152,10 +177,11 @@ function makeUpdated(overrides: Record<string, unknown> = {}) {
  * `live` is the PUBLISHING/PUBLISHED target rows the guard scan finds.
  */
 function setTx(opts: {
-  locked: { status: string; publishJobId: string | null } | null;
+  locked: { status: string; publishJobId: string | null;
+} | null;
   live?: Array<{ status: string; connectedAccount: { platform: string } }>;
 }) {
-  txLockedFindUniqueMock.mockResolvedValue(opts.locked);
+  txLockedFindUniqueMock.mockResolvedValue(opts.locked && { publishTransport: null, ...opts.locked });
   txLiveFindManyMock.mockResolvedValue(opts.live ?? []);
 }
 
@@ -190,7 +216,12 @@ beforeEach(() => {
           findUnique: txLockedFindUniqueMock,
           update: txUpdateMock,
         },
+        campaign: {
+          findUnique: async () => null,
+          findFirst: async () => null,
+        },
         postTarget: {
+          count: prismaMock.postTarget.count,
           findMany: txLiveFindManyMock,
           deleteMany: deleteManyMock,
           createMany: createManyMock,
@@ -276,7 +307,7 @@ describe("PATCH /api/posts/[id] — retarget CAS against a concurrent publish", 
     expect(newJobId).not.toBe(OLD_JOB);
     // ...and persisted to the row via the CAS'd enqueue write (updateMany).
     const jobIdWrites = prismaMock.scheduledPost.updateMany.mock.calls
-      .map((c) => (c[0] as { data?: { publishJobId?: string } }).data?.publishJobId)
+    .map((c) => (c[0] as { data?: { publishJobId?: string } }).data?.publishJobId)
       .filter((v): v is string => typeof v === "string");
     expect(jobIdWrites).toContain(newJobId);
     // Scheduled at the EXISTING time (delay ≈ 1h, never negative).

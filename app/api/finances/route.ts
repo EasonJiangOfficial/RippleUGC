@@ -30,8 +30,9 @@
  * with no `end` bound (All Time / rolling windows) it is the current calendar
  * month, as before; with a historical `end` it is the most recent calendar
  * month OF THE WINDOW — otherwise a historical range always reads "$0 This
- * Month" beside a non-zero Total Earned (Bugbot LOW, PR #280). The client
- * relabels the card "Latest Month" for historical windows.
+ * Month" beside a non-zero Total Earned (Bugbot LOW, PR #280). /finances no
+ * longer shows it (2026-10-20, one home per figure: the earnings calendar owns
+ * per-month earnings); it stays in the payload for other readers.
  *
  * Returns:
  *   - summary: totalEarned, thisMonth, avgPerVideo, totalVideos
@@ -67,11 +68,18 @@ import {
   PROJ_GRANULARITIES,
   type ProjGranularity,
 } from "@/lib/finances/creator-projection";
+import { dropCrossRailCopies } from "@/lib/finances/cross-rail-dedupe";
+import {
+  getPlatformAvgPerVideo,
+  priorPayByDeal,
+} from "@/lib/finances/platform-rate";
 import { startOfMonth } from "date-fns";
 
 interface ContentRow {
   postedAt: string;
   totalViews: number;
+  /** The deal the post counts toward (the calendar's missed-target math). */
+  campaignId: string;
   campaignName: string;
   description: string;
   excluded: boolean;
@@ -237,6 +245,10 @@ export async function GET(req: NextRequest) {
       createdAt: true,
       dailyVideos: true,
       archivedAt: true,
+      isMaster: true,
+      // Money Lost estimate: the deal's own pay terms (rate level 3).
+      retainerEnabled: true,
+      retainerAmount: true,
       // Exclude soft-disconnected accounts (disconnectedAt set): a reconnect
       // mints a NEW ConnectedAccount, and the OLD account can still hold a
       // duplicate PlatformPost for the same platformPostId (per-account unique).
@@ -287,9 +299,31 @@ export async function GET(req: NextRequest) {
         ).map((a) => a.id),
       )
     : null;
-  const campaigns = allowedIds
+  const scopedCampaigns = allowedIds
     ? ownCampaigns.filter((c) => allowedIds.has(c.id))
     : ownCampaigns;
+  // The calendar is a current-deal lens, including when viewing a past month.
+  // Other finance callers retain historical earnings and the existing bounded
+  // projection policy. Filter before account, post, bonus and loss reads so
+  // every figure in the calendar derives from the same eligible deal set.
+  const campaigns = searchParams.get("activeDeals") === "1"
+    ? scopedCampaigns.filter((c) => !c.isMaster && c.archivedAt === null)
+    : scopedCampaigns;
+
+  // Per-deal daily targets + pay terms for the calendar's "Money Lost"
+  // ESTIMATE (lib/finances/earnings-calendar.ts computeMissedEarnings).
+  // Display only: nothing here feeds a total or a payout.
+  // Master campaigns are administrative templates, never a creator's daily
+  // posting obligation. Keep them in `campaigns` for historical money rows.
+  const dealTargets = campaigns.filter((c) => !c.isMaster).map((c) => ({
+    campaignId: c.id,
+    dailyVideos: c.dailyVideos,
+    createdAt: c.createdAt.toISOString(),
+    archivedAt: c.archivedAt ? c.archivedAt.toISOString() : null,
+    paymentPerVideo: toNum(c.paymentPerVideo),
+    retainerEnabled: c.retainerEnabled,
+    retainerAmount: toNumOrNull(c.retainerAmount),
+  }));
 
   // Build a map of connectedAccountId → campaign identity + fallback rate.
   // The fallback is used ONLY when a PlatformPost has no snapshot (legacy
@@ -331,6 +365,26 @@ export async function GET(req: NextRequest) {
   }
 
   const accountIds = [...accountToCampaign.keys()];
+
+  // The calendar's loss read only (lossRates=1): Ripple's average (rate
+  // level 5) and this creator's per-deal pay sums from BEFORE the read's
+  // start (the all-time part of levels 2 and 4). Narrow reads, display only;
+  // each degrades to null on failure instead of failing the response.
+  const lossExtras =
+    searchParams.get("lossRates") === "1"
+      ? await Promise.all([
+          getPlatformAvgPerVideo(),
+          startDate
+            ? priorPayByDeal({
+                accountToDeal: accountToCampaign,
+                before: new Date(startDate),
+              })
+            : Promise.resolve({}),
+        ]).then(([platformAvgPerVideo, priorRates]) => ({
+          platformAvgPerVideo,
+          priorRates,
+        }))
+      : {};
   if (accountIds.length === 0) {
     // A campaign with no connected accounts still has a meaningful PROJECTED
     // number (max posts × base pay) — include the projection when requested.
@@ -351,12 +405,14 @@ export async function GET(req: NextRequest) {
       contentRows: [],
       campaignEarnings: [],
       campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
+      dealTargets,
+      ...lossExtras,
       ...(projection ? { projection } : {}),
     });
   }
 
   // Get ALL synced PlatformPosts for those accounts (these are the real posted videos)
-  const allPosts = await prisma.platformPost.findMany({
+  const syncedPosts = await prisma.platformPost.findMany({
     where: {
       connectedAccountId: { in: accountIds },
       // Defense in depth: never sum a soft-disconnected account's posts, even if
@@ -381,6 +437,8 @@ export async function GET(req: NextRequest) {
       id: true,
       platform: true,
       platformPostId: true,
+      // Clip identity across rails (lib/finances/cross-rail-dedupe.ts).
+      permalinkUrl: true,
       caption: true,
       mediaUrl: true,
       viewCount: true,
@@ -416,6 +474,10 @@ export async function GET(req: NextRequest) {
       },
     },
   });
+
+  // A boosted deal's PARTNER account and the creator's Post-for-Me account
+  // share a handle, so both rails import the same clip. Count it once.
+  const allPosts = dropCrossRailCopies(syncedPosts);
 
   // Group posts by UnifiedVideo (matched cross-platform) or standalone
   const groupedByUnified = new Map<string, typeof allPosts>();
@@ -554,6 +616,7 @@ export async function GET(req: NextRequest) {
     contentRows.push({
       postedAt: best.postedAt.toISOString(),
       totalViews: payViews,
+      campaignId: campaign.id,
       campaignName: campaign.name,
       description: firstPost.caption ?? "Untitled video",
       excluded,
@@ -616,7 +679,7 @@ export async function GET(req: NextRequest) {
       paymentOverride: override,
       scheduledPostId: null,
       targets: posts.map((p) => ({
-        platform: p.connectedAccount.platform,
+        platform: p.platform,
         username: p.connectedAccount.username,
         viewCount: p.viewCount,
         platformPostId: p.platformPostId,
@@ -652,7 +715,7 @@ export async function GET(req: NextRequest) {
   for (const earning of earnings) {
     for (const target of earning.targets) {
       const matchingPost = allPosts.find(
-        (p) => p.platformPostId === target.platformPostId && p.connectedAccount.platform === target.platform
+        (p) => p.platformPostId === target.platformPostId && p.platform === target.platform
       );
       if (matchingPost) {
         const key = `${matchingPost.connectedAccountId}:${matchingPost.platformPostId}`;
@@ -733,6 +796,8 @@ export async function GET(req: NextRequest) {
     contentRows,
     campaignEarnings,
     campaigns: campaigns.map((c) => ({ id: c.id, name: c.name })),
+    dealTargets,
+    ...lossExtras,
     ...(projection ? { projection } : {}),
   });
 }

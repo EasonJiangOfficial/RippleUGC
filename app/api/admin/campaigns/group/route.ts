@@ -107,7 +107,7 @@ const schema = z
   .strict();
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:campaigns");
   if (auth.error) return auth.error;
 
   let body: unknown;
@@ -149,7 +149,7 @@ export async function POST(req: NextRequest) {
     if (conflicting.length > 0) {
       return NextResponse.json(
         {
-          error: `targetMasterId can't be combined with ${conflicting.join(", ")} — the target master already defines these.`,
+          error: `targetMasterId can't be combined with ${conflicting.join(", ")}: the target master already defines these.`,
         },
         { status: 400 },
       );

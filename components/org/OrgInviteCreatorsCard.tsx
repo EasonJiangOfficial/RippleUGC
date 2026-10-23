@@ -57,6 +57,10 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
+import { cn } from "@/lib/utils";
+
+/** Field label voice — micro caps mono, the spec's label idiom. */
+const LABEL_CLASS = "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
 
 /** Which org's invite API this card talks to. */
 export type OrgInviteKind = "brand" | "community";
@@ -154,6 +158,17 @@ interface StatusBadge {
   icon: typeof Clock;
 }
 
+/**
+ * V2.1 § Status: status is TYPOGRAPHIC — the tag variant (1px current-colour
+ * border, 2px radius, transparent fill), never a filled pill, and the hue is a
+ * semantic token so it flips with the theme (and survives the warm-palette
+ * pass) instead of a frozen Tailwind shade.
+ *
+ * The brand onboarding tour renders a STATIC mirror of this list and its guard
+ * (app/onboarding/brand/__tests__/invite-tour-card.test.tsx) compares the tour
+ * against these exact `className`s — so changing one here forces the demo to
+ * be brought along rather than drifting.
+ */
 export function inviteStatusBadge(invite: OrgInvite): StatusBadge {
   if (invite.status === "ACCEPTED") {
     return {
@@ -175,6 +190,10 @@ export function inviteStatusBadge(invite: OrgInvite): StatusBadge {
     icon: Clock,
   };
 }
+
+/** Shared shell for the two typographic status tags above. */
+export const INVITE_STATUS_TAG_CLASS =
+  "inline-flex shrink-0 items-center gap-1.5 rounded-sm border px-2 py-0.5 font-mono text-micro uppercase";
 
 interface OrgInviteCreatorsCardProps {
   orgKind: OrgInviteKind;
@@ -331,9 +350,7 @@ export function OrgInviteCreatorsCard({
 
         {/* Invite code */}
         <div>
-          <label className="mb-1.5 block text-sm font-medium text-themed-muted">
-            Invite Code
-          </label>
+          <label className={LABEL_CLASS}>Invite Code</label>
           <div className="flex flex-wrap items-center gap-2">
             <code className="min-w-0 flex-1 truncate rounded-lg border border-themed bg-[var(--surface-hover)] px-4 py-2.5 font-mono text-sm text-themed-muted">
               {inviteCode ?? "—"}
@@ -362,11 +379,11 @@ export function OrgInviteCreatorsCard({
               </Button>
             )}
           </div>
-          <p className="mt-1.5 text-xs text-themed-dim">
+          <p className="mt-1.5 text-body-sm text-themed-dim">
             Share this code or the link below. Creators who join with it land in
             this {ORG_NOUN[orgKind]}&apos;s roster.
             {canRegenerate
-              ? " Regenerating invalidates the current code — creators with the old code won't be able to join."
+              ? " Regenerating invalidates the current code: creators with the old code won't be able to join."
               : ""}
           </p>
         </div>
@@ -374,9 +391,7 @@ export function OrgInviteCreatorsCard({
         {/* Invite link */}
         {inviteLink && (
           <div className="mt-4">
-            <label className="mb-1.5 block text-sm font-medium text-themed-muted">
-              Invite Link
-            </label>
+            <label className={LABEL_CLASS}>Invite Link</label>
             <div className="flex flex-wrap items-center gap-2">
               <div className="min-w-0 flex-1 truncate rounded-lg border border-themed bg-[var(--surface-hover)] px-4 py-2.5 font-mono text-sm text-themed-muted">
                 {inviteLink}
@@ -397,16 +412,14 @@ export function OrgInviteCreatorsCard({
 
         {/* Email invite */}
         <div className="mt-5 border-t border-themed pt-5">
-          <label className="mb-1.5 block text-sm font-medium text-themed-muted">
-            Or invite by email
-          </label>
+          <label className={LABEL_CLASS}>Or invite by email</label>
           <form onSubmit={handleInvite} className="flex flex-wrap gap-3">
             <input
               type="email"
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
               placeholder="creator@example.com"
-              className="glass-input h-10 min-w-0 flex-1 px-3 text-sm"
+              className="glass-input h-10 min-w-0 flex-1 px-3 text-body-sm"
               required
             />
             <Button
@@ -432,7 +445,7 @@ export function OrgInviteCreatorsCard({
           {/* Carried over from the retired InviteCreatorModal, which was the
               only place either side explained the expiry + signup fallback.
               Both invite routes use the same 7-day INVITE_EXPIRY_MS. */}
-          <p className="mt-2 text-xs text-themed-dim">
+          <p className="mt-2 text-body-sm text-themed-dim">
             Invites expire in 7 days. If the creator doesn&apos;t have an
             account yet, they&apos;ll be prompted to sign up.
           </p>
@@ -459,8 +472,8 @@ export function OrgInviteCreatorsCard({
         ) : invites.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-10 text-center">
             <Mail className="mb-3 h-10 w-10 text-themed-dim" />
-            <p className="text-sm text-themed-muted">No invites yet</p>
-            <p className="mt-1 max-w-md text-xs text-themed-dim">
+            <p className="text-body-sm text-themed-muted">No invites yet</p>
+            <p className="mt-1 max-w-md text-body-sm text-themed-dim">
               Share your code or link, or invite a creator by email to bring
               them into your {ORG_NOUN[orgKind]}.
             </p>
@@ -473,16 +486,16 @@ export function OrgInviteCreatorsCard({
               return (
                 <div
                   key={invite.id}
-                  className="flex flex-wrap items-center gap-4 rounded-lg surface-secondary p-3"
+                  className="flex flex-wrap items-center gap-4 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3"
                 >
                   <div className="flex h-9 w-9 items-center justify-center rounded-full border border-themed bg-[var(--surface-hover)] text-caption text-themed-muted">
                     {invite.email[0]?.toUpperCase()}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-themed">
+                    <p className="truncate text-body-sm font-medium text-themed">
                       {invite.email}
                     </p>
-                    <p className="text-xs text-themed-muted">
+                    <p className="font-mono text-mono-data tabular-nums text-themed-muted">
                       Invited{" "}
                       {new Date(invite.createdAt).toLocaleDateString(undefined, {
                         month: "short",
@@ -491,9 +504,7 @@ export function OrgInviteCreatorsCard({
                       })}
                     </p>
                   </div>
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${badge.className}`}
-                  >
+                  <span className={cn(INVITE_STATUS_TAG_CLASS, badge.className)}>
                     <BadgeIcon className="h-3.5 w-3.5" />
                     {badge.label}
                   </span>

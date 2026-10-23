@@ -12,6 +12,7 @@ import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { highestTierReached } from "@/lib/milestones/select";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
+import { getSiteSettings } from "@/lib/site-settings";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import {
   mirrorThumbnails,
@@ -165,14 +166,21 @@ export async function syncInstagramPosts(
   // destructured off so the spread below writes only real Prisma columns.
   const { campaignViewFreezeDays, ...paySnapshot } =
     (await loadCampaignPaySnapshot(connectedAccountId)) ?? {};
-  // Effective counting window (stack 2): campaign override → caller's site
-  // value → the shared DEFAULT_VIEW_FREEZE_DAYS. `?? null` guards
-  // mocked/legacy snapshot shapes. There is deliberately NO local fallback
-  // here: resolveViewFreezeDays already ends at lib/view-freeze-defaults.ts,
-  // and a module-local one would shadow it with a second, wrong number.
+  // Effective counting window (stack 2): campaign override → the site value →
+  // the shared DEFAULT_VIEW_FREEZE_DAYS. `?? null` guards mocked/legacy
+  // snapshot shapes. There is deliberately NO local NUMERIC fallback here:
+  // resolveViewFreezeDays already ends at lib/view-freeze-defaults.ts, and a
+  // module-local one would shadow it with a second, wrong number.
+  //
+  // ⚠️ A caller that supplies NO site value gets it READ HERE rather than
+  // silently landing on the 14-day default. Five live entry points supply
+  // nothing — the three OAuth reconnect resyncs, POST /api/accounts/[id]/sync
+  // and POST /api/brand/pay-cycles/[id]/refresh-views — so this pay boundary
+  // agreed with the rest of the system only while `SiteSettings.viewFreezeDays`
+  // happened to equal 14. `getSiteSettings` is cached 30s, not a per-sync query.
   const viewFreezeDays = resolveViewFreezeDays(
     campaignViewFreezeDays ?? null,
-    options.viewFreezeDays,
+    options.viewFreezeDays ?? (await getSiteSettings()).viewFreezeDays,
   );
 
   // Mirror each post's IG-hosted thumbnail to durable storage BEFORE the

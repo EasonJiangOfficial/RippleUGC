@@ -51,8 +51,24 @@ vi.mock("@/lib/messaging", () => ({
 
 vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
-  return {
-    prisma: {
+  // Interpret the consent WHERE, including its Instagram non-null branch.
+  // Comparing two missing swelloUseAccountDefaults properties used to turn
+  // every native target into a false-positive consent match after OR landed.
+  const targetMatches = (target: any, where: any): boolean =>
+    Object.entries(where).every(([key, value]: [string, any]) =>
+      key === "OR" ? value.some((clause: any) => targetMatches(target, clause))
+        : value && typeof value === "object" && "not" in value
+          ? (target[key] ?? null) !== value.not
+          : (target[key] ?? null) === value,
+    );
+  const prismaStub: Record<string, unknown> = {
+      $queryRaw: vi.fn(async () => []),
+      postTarget: {
+        findFirst: vi.fn(async ({ where }: any) =>
+          store.posts.find((post) => post.id === where.scheduledPostId)?.targets
+            ?.find((target: any) => targetMatches(target, Object.fromEntries(Object.entries(where).filter(([key]) => key !== "scheduledPostId")))) ?? null,
+        ),
+      },
       // POST /api/posts:160 selects the creator's effective-plan fields via
       // prisma.user.findUnique. A real creator row is returned (non-ULTRA, no
       // active trial) so the managed-grid + warmup gates resolve to plain.
@@ -79,6 +95,10 @@ vi.mock("@/lib/prisma", () => {
               a.disconnectedAt === null,
           ),
         ),
+        // `count` backs the accounts-gate
+        // (lib/posts/require-linked-account-campaign.ts) — satisfied by
+        // default so this suite (approval routing) is unaffected.
+        count: vi.fn(async () => 1),
       },
       campaign: {
         findFirst: vi.fn(async ({ where, select }: any) => {
@@ -97,16 +117,33 @@ vi.mock("@/lib/prisma", () => {
         }),
       },
       scheduledPost: {
+        findUnique: vi.fn(async ({ where }: any) =>
+          store.posts.find((post) => post.id === where.id) ?? null,
+        ),
+        updateMany: vi.fn(async ({ where, data }: any) => {
+          const matches = store.posts.filter((post) =>
+            Object.entries(where).every(([key, value]) => key === "targets"
+              ? !post.targets.some((target: any) => targetMatches(target, (value as any).none))
+              : post[key] === value),
+          );
+          for (const post of matches) Object.assign(post, data);
+          return { count: matches.length };
+        }),
         create: vi.fn(async ({ data, include }: any) => {
           const id = genId();
           const targets = (data.targets?.create ?? []).map((t: any, i: number) => ({
             id: `${id}-t${i}`,
+            swelloUseAccountDefaults: null,
+            igFacebookCrosspost: null,
+            tiktokSoundUrl: null,
             ...t,
           }));
           const campaign = data.campaignId
             ? store.campaigns.get(data.campaignId)
             : null;
           const rec = {
+            // Nullable Prisma fields are present on a real freshly created row.
+            publishTransport: null,
             id,
             ...data,
             targets,
@@ -123,8 +160,14 @@ vi.mock("@/lib/prisma", () => {
           return p;
         }),
       },
-    },
   };
+  /**
+   * The credit debit joins the insert's transaction (lib/scheduling/hooks.ts),
+   * so the non-managed create path now opens one. The callback runs inline
+   * against this same store-backed stub.
+   */
+  prismaStub.$transaction = async (fn: (tx: unknown) => unknown) => fn(prismaStub);
+  return { prisma: prismaStub };
 });
 
 const route = await import("@/app/api/posts/route");
@@ -242,11 +285,10 @@ describe("create routing — EDGE-1/2 own + community never held", () => {
     // (`requireApproval` / `approvalMode` left behind by a brand un-link) never
     // holding a `brandId: null` campaign's post — a CAMPAIGN-state axis.
     //
-    // Since the owner's "approval is opt-out" change, an absent
-    // `creatorRequireApproval` defaults to `true`
-    // (lib/posts/new-post-defaults.ts), which holds the post through the
-    // CREATOR branch. That would make this test pass or fail for a reason that
-    // has nothing to do with stale campaign flags. Opting the creator out
+    // An absent `creatorRequireApproval` takes NEW_POST_REQUIRE_APPROVAL
+    // (lib/posts/new-post-defaults.ts; OFF since owner 2026-10-22, ON before).
+    // Leaning on that default would make this test pass or fail for a reason
+    // that has nothing to do with stale campaign flags. Opting the creator out
     // explicitly isolates the axis under test: with the creator branch
     // disarmed, ONLY the stale flags could hold this post — and they must not.
     //
@@ -259,7 +301,10 @@ describe("create routing — EDGE-1/2 own + community never held", () => {
     expect(notifySpy).not.toHaveBeenCalled();
   });
 
-  it("EDGE-1b: the same own campaign HOLDS when the creator does not opt out", async () => {
+  // ⚠️ SPEC CHANGE (owner 2026-10-22, "make require approval off by defualt
+  // instead of on"): the hold is now opt-IN, so EDGE-1b sends `true` explicitly
+  // and EDGE-1c pins that saying nothing no longer holds.
+  it("EDGE-1b: the same own campaign HOLDS when the creator opts in", async () => {
     // The other half of the axis, so the pair pins both directions: stale
     // campaign flags are inert, the creator's own default is not.
     store.campaigns.set("camp-own-2", {
@@ -272,10 +317,27 @@ describe("create routing — EDGE-1/2 own + community never held", () => {
       approvalMode: "NONE",
     });
 
-    const res = await route.POST(req("camp-own-2"));
+    const res = await route.POST(req("camp-own-2", { creatorRequireApproval: true }));
     expect(res.status).toBe(201);
     expect(store.posts[0].status).toBe("PENDING_APPROVAL");
     expect(store.posts[0].creatorRequireApproval).toBe(true);
+  });
+
+  it("EDGE-1c: the same own campaign is NOT held when the creator says nothing", async () => {
+    store.campaigns.set("camp-own-3", {
+      id: "camp-own-3",
+      userId: "creator-1",
+      name: "Own",
+      brandId: null,
+      brand: null,
+      requireApproval: false,
+      approvalMode: "NONE",
+    });
+
+    const res = await route.POST(req("camp-own-3"));
+    expect(res.status).toBe(201);
+    expect(store.posts[0].status).toBe("SCHEDULED");
+    expect(store.posts[0].creatorRequireApproval).toBe(false);
   });
 
   it("EDGE-2: community org ⇒ SCHEDULED, never held", async () => {

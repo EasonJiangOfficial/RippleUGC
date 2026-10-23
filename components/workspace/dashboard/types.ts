@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react";
+import type { StatTone } from "@/components/ui/StatCard";
 import type { WorkspacePeriod } from "@/lib/workspace/period";
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 
@@ -6,6 +7,15 @@ export interface WorkspaceOverviewTile {
   label: string;
   value: string | number;
   icon: LucideIcon;
+  /** Status tint for the icon — `components/ui/StatCard`'s tone scale. */
+  tone?: StatTone;
+  /**
+   * @deprecated V2.1 — a raw Tailwind icon class (`text-emerald-500`) is how
+   * a surface ends up off-brand next to a redesigned one. Pass `tone`.
+   * Still honoured (mapped to a tone in `WorkspaceOverviewTiles`) so the two
+   * remaining `components/team/*` callers keep their tint until unit 4.1
+   * switches them; delete the map and this field together after that.
+   */
   colorClass?: string;
 }
 
@@ -43,6 +53,14 @@ export interface WorkspacePersonRow {
 export interface WorkspaceQueueBar {
   label: string;
   count: number;
+  /**
+   * @deprecated V2.1 — the wire still carries it (the editor/VA dashboard
+   * routes), but `WorkspaceQueueBars` no longer paints it: segments are decorative
+   * categories, so they take the themed Klein data-viz ramp (`--chart-N`)
+   * instead of hardcoded Tailwind hues. Two of those hues (`bg-indigo-500`,
+   * from `lib/editor/queue.ts`) were being purged anyway — Tailwind only
+   * scans `app/**` and `components/**`, so they painted nothing at all.
+   */
   colorClass?: string;
 }
 
@@ -61,8 +79,18 @@ export interface WorkspaceActivityItem {
   thumbnailUrl?: string | null;
   /** Secondary line, e.g. "Acme · Jane Doe". */
   subtitle?: string | null;
-  /** Duration/breaks label, e.g. "took 42m · 2 breaks". */
+  /**
+   * Duration/breaks label, e.g. "took 42m · 2 breaks", composed by whoever
+   * built the row. ⚠️ THE SERVER HAS NO READER LOCALE, so an API-built label
+   * is always ENGLISH. `editNetMs`/`editBreakCount` below are the same figures
+   * unformatted; when they are present the feed re-composes the label in the
+   * reader's language and this field is only the fallback.
+   */
   durationLabel?: string | null;
+  /** Net editing time in ms, for a locale-correct `durationLabel`. */
+  editNetMs?: number | null;
+  /** Closed-break count, for the same reason. */
+  editBreakCount?: number | null;
   /** Money-free post payload → clicking the row opens the read-only detail. */
   post?: ViewerPlannerPost | null;
 }
@@ -96,20 +124,16 @@ export interface EditorDashboardResponse {
   revisionDistribution?: WorkspaceDistribution;
 }
 
-export interface VaDashboardOverview {
-  warmupCompleted: number;
-  warmupTodayDone: number;
-  warmupTodayTotal: number;
-  assignedCreators: number;
-  upcomingPosts: number;
-  completionRate: number | null;
-}
-
-export interface VaDashboardResponse {
-  period: WorkspacePeriod;
-  overview: VaDashboardOverview;
-  trend: WorkspaceTrendPoint[];
-  byCreator: WorkspacePersonRow[];
-  todayQueue: WorkspaceQueueBar[];
-  activity: WorkspaceActivityItem[];
-}
+/*
+ * TOMBSTONE (2026-08-26): `VaDashboardOverview` + `VaDashboardResponse` — the
+ * wire shape of `GET /api/va/dashboard` — stood here.
+ *
+ * ⚠️ A PREVIOUS TOMBSTONE HERE WAS OVERWRITTEN with "Auto-warmup is live — do
+ * not tombstone these again". That note conflated TWO different things that
+ * share the word. Auto-warmup IS live: the partner's phone farm warms boosted
+ * accounts off-platform. These TYPES were not that — `warmupCompleted` /
+ * `warmupTodayDone` / `warmupTodayTotal` / `completionRate` were counted off
+ * `prisma.warmupTask`, the IN-APP warmup product's table, which the owner
+ * ordered deleted. The route and the model are both gone now.
+ * See lib/posts/warmup-gate.ts.
+ */

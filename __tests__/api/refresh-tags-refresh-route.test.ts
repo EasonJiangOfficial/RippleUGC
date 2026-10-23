@@ -7,7 +7,7 @@ const enqueueTagRefreshMock = vi.fn();
 const requireAdminMock = vi.fn();
 
 vi.mock("@/lib/plan", () => ({
-  requireProUser: () => requireProUserMock(),
+  requireSoftwareFeatureUser: () => requireProUserMock(),
 }));
 
 // Admin-only route (FIX 5 — the user-side tag UI was removed). This suite is

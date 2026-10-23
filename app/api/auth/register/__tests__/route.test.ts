@@ -47,6 +47,12 @@ vi.mock("@/lib/referral/cookie", () => ({
   hashIp: () => "hashed-ip",
   readReferralCodeFromRequest: () => null,
 }));
+// The trial credit grant (funds the 5 free videos) needs the credit tables; this
+// suite's Prisma fake models only `user`. Its own behaviour is covered by
+// __tests__/trial-credit-grant.test.ts.
+vi.mock("@/lib/credits/trial-grant", () => ({
+  grantTrialCredits: vi.fn().mockResolvedValue({ skipped: false, duplicate: false }),
+}));
 
 import { POST } from "@/app/api/auth/register/route";
 
@@ -124,7 +130,7 @@ describe("register — the non-409 branches (context for the bridge)", () => {
     mockPrisma.user.findUnique.mockResolvedValue(null);
     const res = await POST(req(NEW_SIGNUP));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ message: "Verification code sent" });
+    expect(await res.json()).toEqual({ message: "Verification code sent", plan: null });
     expect(mockPrisma.user.create).toHaveBeenCalledTimes(1);
   });
 
@@ -149,7 +155,8 @@ describe("register — name input bounds (public-profile abuse surface)", () => 
     const res = await POST(req({ ...NEW_SIGNUP, name: "a".repeat(81) }));
     expect(res.status).toBe(400);
     const body = await res.json();
-    expect(body.error).toHaveProperty("name");
+    expect(typeof body.error).toBe("string"); // S1: human string …
+    expect(body.fieldErrors).toHaveProperty("name"); // … structured map under its own key
     expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
     expect(mockPrisma.user.create).not.toHaveBeenCalled();
     expect(mockPrisma.user.update).not.toHaveBeenCalled();
@@ -159,7 +166,8 @@ describe("register — name input bounds (public-profile abuse surface)", () => 
     const res = await POST(req({ ...NEW_SIGNUP, name: "Bad\nName" }));
     expect(res.status).toBe(400);
     const body = await res.json();
-    expect(body.error).toHaveProperty("name");
+    expect(typeof body.error).toBe("string"); // S1: human string …
+    expect(body.fieldErrors).toHaveProperty("name"); // … structured map under its own key
     expect(mockPrisma.user.create).not.toHaveBeenCalled();
   });
 

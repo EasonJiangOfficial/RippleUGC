@@ -47,6 +47,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { Avatar } from "@/components/ui/Avatar";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import {
@@ -111,7 +112,7 @@ interface AlertsDigestCreatorListProps {
 const REASON_MSG: Record<string, string> = {
   not_connected: "Connect Discord in Settings → Messaging first.",
   no_channel: "Map a Discord channel for this creator first.",
-  send_failed: "Discord didn't accept the message — check the connection.",
+  send_failed: "Discord didn't accept the message. Check the connection.",
 };
 
 export function AlertsDigestCreatorList({
@@ -475,7 +476,7 @@ export function AlertsDigestCreatorList({
         // reconciliation never holds the lock.
         guard.bumpEpoch();
         triggerReconcile();
-        toast.error("Digest update timed out — refreshing");
+        toast.error("Digest update timed out, refreshing");
       } else {
         // A definite failure (non-OK response or network error) — roll back
         // ONLY this row, never a whole-array snapshot which could erase a
@@ -530,7 +531,7 @@ export function AlertsDigestCreatorList({
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-primary)] hover:underline"
+        className="flex items-center gap-1.5 text-body-sm font-medium text-[var(--link)] hover:underline"
         data-testid="alerts-digest-manage-toggle"
         aria-expanded={expanded}
       >
@@ -544,20 +545,22 @@ export function AlertsDigestCreatorList({
 
       {expanded && (
         <div className="mt-3 space-y-1" data-testid="alerts-digest-creator-list">
-          {!loaded && <p className="text-xs text-themed-dim">Loading…</p>}
+          {!loaded && <p className="text-body-sm text-themed-dim">Loading…</p>}
           {loaded && loadError && (
-            <p className="text-xs text-red-500">Could not load creators.</p>
+            <p className="text-body-sm text-[var(--color-danger)]">
+              Could not load creators.
+            </p>
           )}
           {loaded && !loadError && reconcileFailed && (
             <p
-              className="flex items-center gap-2 text-xs text-red-500"
+              className="flex items-center gap-2 text-body-sm text-[var(--color-danger)]"
               data-testid="alerts-digest-reconcile-error"
             >
               Couldn&apos;t confirm the latest digest state.
               <button
                 type="button"
                 onClick={triggerReconcile}
-                className="font-medium text-[var(--color-primary)] hover:underline"
+                className="font-medium text-[var(--link)] hover:underline"
                 data-testid="alerts-digest-reconcile-retry"
               >
                 Retry
@@ -565,7 +568,7 @@ export function AlertsDigestCreatorList({
             </p>
           )}
           {loaded && !loadError && creators.length === 0 && (
-            <p className="text-xs text-themed-dim">No creators yet.</p>
+            <p className="text-body-sm text-themed-dim">No creators yet.</p>
           )}
           {loaded &&
             !loadError &&
@@ -576,7 +579,7 @@ export function AlertsDigestCreatorList({
                 <div
                   key={c.id}
                   data-testid={`alerts-digest-creator-row-${c.id}`}
-                  className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 hover:bg-[var(--surface-hover)]"
+                  className="flex items-center justify-between gap-3 px-2 py-2 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <UserAvatar
@@ -587,12 +590,12 @@ export function AlertsDigestCreatorList({
                       fallbackClassName="text-[10px]"
                     />
                     <div className="min-w-0">
-                      <p className="truncate text-sm text-themed">
+                      <p className="truncate text-body-sm text-themed">
                         {displayName}
                       </p>
                       {!canSend && (
                         <p
-                          className="truncate text-xs text-themed-dim"
+                          className="truncate text-body-sm text-themed-dim"
                           data-testid={`alerts-digest-no-channel-${c.id}`}
                         >
                           {c.discord.connected
@@ -608,7 +611,7 @@ export function AlertsDigestCreatorList({
                         type="button"
                         onClick={() => sendTest(c)}
                         disabled={testingIds.has(c.id)}
-                        className="text-xs font-medium text-[var(--color-primary)] hover:underline disabled:opacity-50"
+                        className="text-body-sm font-medium text-[var(--link)] hover:underline disabled:opacity-50"
                         data-testid={`alerts-digest-test-${c.id}`}
                       >
                         {testingIds.has(c.id) ? "Sending…" : "Send test"}

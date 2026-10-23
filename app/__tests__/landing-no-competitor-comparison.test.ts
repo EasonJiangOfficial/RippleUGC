@@ -25,7 +25,7 @@ function stripComments(src: string): string {
     .replace(/(^|[^:])\/\/[^\n]*/g, "$1"); // // line comments (skip URLs' `://`)
 }
 
-const landingSource = readFileSync(new URL("../page.tsx", import.meta.url), "utf8");
+const landingSource = readFileSync(new URL("../LandingClient.tsx", import.meta.url), "utf8");
 const landingActive = stripComments(landingSource);
 
 const pricingSource = readFileSync(new URL("../pricing/page.tsx", import.meta.url), "utf8");
@@ -60,5 +60,14 @@ describe("pricing page renders no competitor-comparison section (follow-up remov
 
   it("no ACTIVE <CompetitorComparisonTable /> render survives on the pricing page", () => {
     expect(pricingActive).not.toMatch(/<CompetitorComparisonTable\b/);
+  });
+});
+
+
+describe("landing mounts the Buffer / Repurpose compare (2026-09-18)", () => {
+  it("imports the new CompetitorCompare, not the old How we stack up table", () => {
+    expect(landingActive).toContain("CompetitorCompare");
+    expect(landingActive).toMatch(/<CompetitorCompare\s*\/>/);
+    expect(landingActive).not.toContain("CompetitorComparisonTable");
   });
 });

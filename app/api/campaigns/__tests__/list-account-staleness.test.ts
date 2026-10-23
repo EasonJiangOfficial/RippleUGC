@@ -38,7 +38,8 @@ vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: async () => null,
 }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { campaign: { findMany: (a: unknown) => campaignFindManyMock(a) } },
+  // swelloAccountMapping: the capability loaders query it for PARTNER rows (none mapped here).
+  prisma: { campaign: { findMany: (a: unknown) => campaignFindManyMock(a) }, swelloAccountMapping: { findMany: async () => [] } },
 }));
 
 import { GET } from "../route";
@@ -82,6 +83,22 @@ async function invoke() {
     }>;
   }>;
 }
+it.each([true, false])("fills the deal's Facebook default %s on partner Instagram rows only, without selecting credentials", async deal => {
+  campaignFindManyMock.mockResolvedValue([{ ...campaignWith([
+    account({ id: "ig-partner", provider: "PARTNER" }),
+    account({ id: "ig-direct", provider: "META_DIRECT" }),
+    account({ id: "tt-partner", platform: "TIKTOK", provider: "PARTNER" }),
+  ]), boostedFacebookCrosspost: deal }]);
+  const [campaign] = await invoke();
+  expect(campaign.connectedAccounts.map(a => [a.id, (a as { boostedFacebookCrosspost?: unknown }).boostedFacebookCrosspost])).toEqual([
+    ["ig-partner", deal], ["ig-direct", null], ["tt-partner", null],
+  ]);
+  const select = campaignFindManyMock.mock.calls[0][0].include.connectedAccounts.select;
+  // The retired per-account column is no longer read; the deal row is the source of truth.
+  expect(select.boostedFacebookCrosspost).toBeUndefined();
+  expect(select.accessToken).toBeUndefined();
+  expect(select.refreshToken).toBeUndefined();
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

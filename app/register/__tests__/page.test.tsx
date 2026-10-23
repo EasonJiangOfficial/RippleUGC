@@ -30,7 +30,14 @@ vi.mock("next-auth/react", () => ({
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush }),
+  // Served from window.location so the existing `history.replaceState` setup
+  // keeps working, and so a test cannot pass against a query the page would
+  // never actually see.
+  useSearchParams: () => new URLSearchParams(window.location.search),
 }));
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import RegisterPage from "@/app/register/page";
 
@@ -87,7 +94,7 @@ describe("RegisterPage post-verification auto sign-in", () => {
       (c) => typeof c[0] === "string" && c[0].includes("/api/auth/verify-email"),
     );
     expect(verifyEmailCall).toBeTruthy();
-    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/dashboard"));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/auth/continue?next=%2Fdashboard"));
   });
 
   it("uses no client-side password-only trust helper (2FA-bypass endpoint removed)", async () => {
@@ -164,5 +171,65 @@ describe("RegisterPage — existing-email bridge (feature #60)", () => {
 
     expect(await screen.findByPlaceholderText("000000")).toBeTruthy();
     expect(screen.queryByTestId("existing-email-bridge")).toBeNull();
+  });
+
+  /**
+   * EDITOR ARRIVAL, EXISTING ACCOUNT (the /editors misroute Codex flagged):
+   * someone with a Ripple account already clicks "become an editor" on
+   * /editors → /become-editor → /register?callbackUrl=/become-editor → 409.
+   * The generic bridge above sends everyone to /enable-creator, which is the
+   * WRONG destination here: it would turn on the CREATOR side of an existing
+   * account instead of continuing the editor application. An editor arrival
+   * must bridge to /become-editor instead, so the authenticated user lands
+   * exactly where a fresh sign-up would have: the application step.
+   */
+  it("editor arrival + 409 bridges to /login with the become-editor callbackUrl, not enable-creator", async () => {
+    const user = userEvent.setup();
+    window.history.pushState({}, "", "/register?callbackUrl=%2Fbecome-editor");
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(409, { error: "Email already registered" }),
+    );
+    await submitSignup(user);
+
+    await screen.findByTestId("existing-email-bridge");
+    const link = screen.getByRole("link", { name: /sign in to continue/i });
+    expect(link).toHaveAttribute("href", "/login?callbackUrl=%2Fbecome-editor");
+  });
+
+  it("⛳ an editor arrival keeps its destination on the ORDINARY sign-in link, not just the 409 bridge", async () => {
+    // The path most existing editors actually take: arrive from /editors, see
+    // "Already have an account?", click it WITHOUT submitting. Fixing only the
+    // 409 bridge left this one dropping the callback and stranding them on
+    // their default home.
+    window.history.replaceState({}, "", "/register?callbackUrl=%2Fbecome-editor");
+    render(<RegisterPage />);
+
+    const signIn = await screen.findByRole("link", { name: /Sign in/i });
+    expect(signIn).toHaveAttribute("href", "/login?callbackUrl=%2Fbecome-editor");
+  });
+
+  it("a NON-editor arrival's sign-in link stays a plain /login", async () => {
+    window.history.replaceState({}, "", "/register");
+    render(<RegisterPage />);
+
+    const signIn = await screen.findByRole("link", { name: /Sign in/i });
+    expect(signIn).toHaveAttribute("href", "/login");
+  });
+
+  it("⛳ derives the editor arrival DURING RENDER, never from an effect", () => {
+    // A source guard, deliberately, because jsdom cannot prove this one: RTL's
+    // `render()` wraps in `act()`, which flushes effects, so an effect-derived
+    // value looks identical to a render-derived one in a test. The real defect
+    // lived in the gap BEFORE hydration — first paint showed "Creator sign-up"
+    // and a bare `/login`, and an editor who clicked it in that window lost the
+    // destination. So assert the mechanism instead of the symptom.
+    const src = readFileSync(
+      join(process.cwd(), "app/register/page.tsx"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+    expect(src).toMatch(/useSearchParams\(\)/);
+    // No effect may own this value again.
+    expect(src).not.toMatch(/setIsEditorArrival/);
   });
 });

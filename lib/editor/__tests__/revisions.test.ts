@@ -181,7 +181,17 @@ describe("revisionNumber NULL rows stay legal and are never turned into a number
   const sql = postRevisionEventStatements.join(";\n");
 
   it("the column is nullable with no DEFAULT — so legacy rows keep NULL", () => {
-    expect(sql).toMatch(/ADD COLUMN\s+"revisionNumber"\s+INTEGER\s*(,|$)/m);
+    // ⛳ `IF NOT EXISTS` IS OPTIONAL IN THESE TWO PATTERNS, AND DELIBERATELY SO.
+    // The 2026-08-26 catch-up merge left two authorings of this migration in
+    // one chain, so the later one was made idempotent to let an empty database
+    // replay (`20260820180000`, and see
+    // prisma/__tests__/migration-apply-order.adversarial.test.ts). That turned
+    // `ADD COLUMN "x"` into `ADD COLUMN IF NOT EXISTS "x"` and broke these
+    // matches. The PROPERTY is unchanged and still fully asserted: the column
+    // is INTEGER, nullable, and carries no DEFAULT.
+    expect(sql).toMatch(
+      /ADD COLUMN\s+(?:IF NOT EXISTS\s+)?"revisionNumber"\s+INTEGER\s*(,|$)/m,
+    );
     // A NOT NULL or a DEFAULT would either fail the migration outright or
     // stamp every pre-existing row with a fabricated round.
     expect(sql).not.toMatch(/"revisionNumber"\s+INTEGER\s+(NOT NULL|DEFAULT)/);
@@ -201,8 +211,9 @@ describe("revisionNumber NULL rows stay legal and are never turned into a number
   it("the unique index constrains only numbered rows (Postgres NULLs are DISTINCT)", () => {
     // NULLS NOT DISTINCT would make every legacy row collide with every other
     // legacy row on the same post, which is why it must never be added here.
+    // `IF NOT EXISTS` optional for the same reason as the column above.
     expect(sql).toMatch(
-      /CREATE UNIQUE INDEX "PostRevisionEvent_scheduledPostId_revisionNumber_key"/,
+      /CREATE UNIQUE INDEX (?:IF NOT EXISTS )?"PostRevisionEvent_scheduledPostId_revisionNumber_key"/,
     );
     expect(sql).not.toMatch(/NULLS NOT DISTINCT/i);
   });

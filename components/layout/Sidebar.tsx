@@ -6,10 +6,12 @@ import Link from "next/link";
 
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { SidebarCredits } from "@/components/credits/SidebarCredits";
 import {
-  TRIAL_FREE_POSTS,
-  trialPostsRemaining,
-  trialRemainingSentence,
+  TRIAL_TOTAL_DAYS,
+  trialDaysLeft,
+  trialDaysSentence,
+  trialProgressFraction,
 } from "@/app/trial-copy";
 import {
   LayoutDashboard,
@@ -18,6 +20,7 @@ import {
   LogOut,
   Settings,
   CreditCard,
+  LifeBuoy,
   DollarSign,
   // Zap, // (hidden: auto-warmup feature disabled in UI — Engagement nav removed)
   ChevronUp,
@@ -47,8 +50,10 @@ import {
   // `ReferenceError: Film is not defined` at IMPORT time, which takes the whole
   // app shell down, not just one nav row.
   Film,
+  Scissors,
 } from "lucide-react";
 import { useSession } from "next-auth/react";
+import { sessionIsEditor } from "@/lib/editor/session";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { fullLogout } from "@/lib/auth/logout";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
@@ -62,12 +67,21 @@ import {
   resolveHomeWorkspace,
 } from "@/lib/team/workspace";
 import { toggleCreatorAccount } from "@/lib/creator/toggle-account";
+import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
+import {
+  applyLiteEditingLock,
+  LITE_EDITING_NAV_HREF,
+} from "@/lib/editor/lite-editing-lock";
 import { useToast } from "@/lib/toast-context";
 import { useUnreadAlerts } from "@/components/alerts/useUnreadAlerts";
 import { JoinDiscordCard } from "@/components/layout/JoinDiscordCard";
+import { PlanUpgradePrompt } from "@/components/layout/PlanUpgradePrompt";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import {
+  CREATOR_ROADMAP_PATH,
+  creatorRoadmapHidden,
   navLockReason,
+  type CreatorNavRules,
   type CreatorOnboardingStep,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import {
@@ -81,9 +95,45 @@ import { staffNavHiddenForViewer } from "@/lib/org/staff-nav-access";
 import {
   staffNavHiddenForRole,
   staffRoadmapHiddenForRole,
+  staffRoleFromSeat,
   viewerStaffRoleFromMemberships,
 } from "@/lib/org/staff-role-visibility";
+import { hasAnyAdminGrant, isFullAdminRole } from "@/lib/admin/surfaces";
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
+
+/**
+ * The plans that HAVE somewhere to upgrade to, and therefore get the sidebar
+ * upgrade entry. Ascending order matches `PLAN_TIERS` (lib/plan-tiers.ts).
+ *
+ * MAX and ADMIN are absent ON PURPOSE. MAX is the top billable tier and ADMIN
+ * is not a billing tier at all, so an "Upgrade" link on either is a permanent
+ * dead end — worse than no link, because it advertises something that does not
+ * exist. A NEW tier above MAX would have to be added here deliberately; that is
+ * the intended failure mode (no link) rather than a wrong link.
+ *
+ * `string[]` rather than `PlanTier[]` because `PlanData.plan` is the raw
+ * `/api/user/plan` payload, which is a string — including the ULTRA tombstone,
+ * which correctly matches nothing here.
+ */
+const UPGRADEABLE_PLANS: readonly string[] = ["FREE", "LITE", "PRO"];
+
+/**
+ * The plans that HAVE a subscription to manage, and therefore get the account
+ * menu's "Manage Subscription" entry rather than a sell.
+ *
+ * ⚠️ MAX WAS MISSING AND THAT IS THE BUG THIS CONSTANT EXISTS TO PREVENT. The
+ * menu tested `userPlan === "PRO" || userPlan === "ADMIN"` inline, so a MAX
+ * creator fell through the whole chain to the final else and was told
+ * **"Subscribe to Pro"** — an offer to downgrade, shown to the top paying tier.
+ * Owner, 2026-08-28: *"the subscribe to pro button is still showing up on my
+ * max local account"*.
+ *
+ * It is deliberately NOT the inverse of {@link UPGRADEABLE_PLANS}: PRO appears
+ * in BOTH, because a PRO creator can both manage a subscription and upgrade to
+ * MAX. Two different questions, two lists, and writing either as `!other` is
+ * how they drift.
+ */
+const SUBSCRIBED_PLANS: readonly string[] = ["PRO", "MAX", "ADMIN"];
 
 type CreatorNavItem = {
   name: string;
@@ -92,7 +142,82 @@ type CreatorNavItem = {
   proOnly?: boolean;
   locked?: boolean;
   lockReason?: string;
+  /**
+   * The lock is a PLAN lock, not an onboarding one - the row is greyed because
+   * the creator's tier does not include the page, and buying a bigger tier is
+   * what opens it.
+   *
+   * ⚠️ IT IS A PRESENTATION SPLIT ON TOP OF `locked`, NOT A SECOND LOCK. Both
+   * kinds still set `locked` + `lockReason`, so every existing consumer of
+   * those two (the greying, the neutralised href, `aria-disabled`, the
+   * `sr-only` reason) is untouched. This flag only decides WHICH affordance the
+   * row wears: a padlock and a toast for onboarding, a "Pro" badge, a hover /
+   * focus tooltip and the upgrade prompt for a plan.
+   *
+   * Owner, 2026-09-04: *"pages not accessible to lite plan should still showed
+   * up but greyed out in nav bar and when you click or hover it tells you to
+   * upgrade"*.
+   */
+  planLocked?: boolean;
+  /**
+   * The ONBOARDING reason a plan lock overwrote on this row, without its
+   * "Locked: " prefix, or undefined when the plan is the only thing in the way.
+   *
+   * A row can carry both locks, and the plan wins the wording (design rule).
+   * That is right for the row, but it made the PROMPT sell something the
+   * creator still could not open: buy Pro and Inspiration stays greyed because
+   * the accounts step is unfinished. Keeping the losing reason here lets the
+   * prompt say so in one extra line instead of quietly over-promising.
+   */
+  onboardingReason?: string;
 };
+
+/**
+ * The one sentence a plan-locked row says, everywhere.
+ *
+ * It is the SAME sentence `LITE_EDITING_UPGRADE_TOOLTIP` (lib/editor/
+ * lite-editing-lock.ts) already ships for the Editing row, restated here
+ * because that constant is named for one feature and this covers every
+ * plan-locked row. `components/layout/__tests__/sidebar-plan-locked-nav.test.tsx`
+ * asserts the two are equal, so they cannot drift apart.
+ */
+const PLAN_LOCK_REASON = "Upgrade to Pro or Max";
+
+/** The badge a plan-locked row carries. Short - the tooltip says the rest. */
+const PLAN_LOCK_BADGE = "Pro";
+
+/**
+ * One line per plan-locked page, for the upgrade prompt's body. A page with no
+ * line still gets the prompt, with the generic sentence - a missing entry must
+ * never be a missing exit.
+ */
+const PLAN_LOCK_BLURBS: Readonly<Record<string, string>> = {
+  "/inspiration":
+    "See what is working for other creators and save it to your campaigns.",
+  // Keyed off the constant, not "/editing": that href has already moved once
+  // (from /auto-edit, 2026-08-27) and a stale key here would silently fall back
+  // to the generic line.
+  [LITE_EDITING_NAV_HREF]:
+    "Send your clips to an editor and get the finished cut back.",
+};
+
+const PLAN_LOCK_BLURB_FALLBACK =
+  "This page is included on the Pro and Max plans.";
+
+/**
+ * The onboarding reason a row carries RIGHT NOW, ready to be shown as a
+ * sentence: "Locked: Connect your accounts to unlock" becomes "Connect your
+ * accounts to unlock". Returns undefined for a row that is not onboarding
+ * locked, which is the common case.
+ *
+ * The prefix is `navLockReason`'s (lib/creator/onboarding-roadmap-shared.ts).
+ * Stripping it is cosmetic and fails SAFE: an unprefixed reason comes back
+ * whole, so the worst case is one slightly clumsy line, never a missing one.
+ */
+function strippedNavLockReason(item: CreatorNavItem): string | undefined {
+  if (!item.locked || !item.lockReason) return undefined;
+  return item.lockReason.replace(/^Locked: /, "");
+}
 
 /**
  * Applies onboarding-roadmap gating to a creator nav item WITHOUT removing
@@ -106,14 +231,39 @@ type CreatorNavItem = {
 function applyOnboardingLock(
   item: CreatorNavItem,
   steps: CreatorOnboardingStep[] | undefined,
+  // The EFFECTIVE table (code rules + the admin's route gating). Undefined
+  // while the roadmap loads, which falls back to the code rules — the same
+  // fail-safe direction as `steps` being undefined just below.
+  rules: CreatorNavRules | undefined,
 ): CreatorNavItem {
   if (!steps) return item;
-  const reason = navLockReason(item.href, steps);
+  const reason = navLockReason(item.href, steps, rules);
   if (!reason) return item;
   return { ...item, locked: true, lockReason: reason };
 }
 
 const creatorCoreNavigation: CreatorNavItem[] = [
+  // ═══ THE ONBOARDING PAGE'S PERMANENT ENTRY POINT (owner, 2026-08-26) ═══════
+  // *"then move the onboarding component onto the page instead having it be
+  // everywhere in auto poster page"*, then *"move onboarding to the top"*.
+  //
+  // ⛳ FIRST ROW, ABOVE AUTO POSTER. It sat second until 2026-08-26. A creator
+  // who has not finished setup is BOUNCED here on login, and most of the rows
+  // below it are padlocked until the `accounts` step is done — so the one row
+  // that unlocks the others has to be the first thing read, not the second.
+  //
+  // ⚠️ It can never carry a padlock: `CREATOR_ROADMAP_PATH` is in
+  // *"then move the onboarding component onto the page instead having it be
+  // everywhere in auto poster page"*. The checklist came OFF the Auto Poster,
+  // so without a row here the page it moved to would be reachable only by a
+  // redirect — a creator who dismissed the bounce could not find their own
+  // roadmap, and a FINISHED creator (the owner) never could.
+  //
+  // ⚠️ It can never carry a padlock: `CREATOR_ROADMAP_PATH` is in
+  // `CREATOR_UNGATEABLE_PATHS`, so `resolveCreatorNavRules` refuses any rule
+  // naming it and `applyOnboardingLock` finds none. Telling a creator to finish
+  // a checklist they are not allowed to open is exactly what that list prevents.
+  { name: "Onboarding", href: CREATOR_ROADMAP_PATH, icon: Map },
   // "Auto Poster" (renamed from "Auto Posting") is the creator home. It hosts
   // the Plan | Calendar | Campaigns | Accounts tabs — the old standalone
   // Campaigns nav item is gone (/campaigns redirects into the tab), and the
@@ -123,6 +273,33 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // (was third, after Analytics) — order-only swap, route/icon/proOnly gate
   // and the onboarding-lock condition below are unchanged for both items.
   { name: "Inspiration", href: "/inspiration", icon: Sparkles, proOnly: true },
+  // ═══ THE "Editing" row — one surface, `/editing` ═════════════════════════
+  // Owner, 2026-08-27: *"the editing page on v2 should be fully replaced by
+  // the one on production"*. This row pointed at `/auto-edit`, V2's
+  // auto-editing deliveries library, which never existed on main. That view is
+  // deleted and `/auto-edit` now redirects here, so there is ONE editing
+  // destination again: production's `EditingQueueView`.
+  //
+  // ⚠️ THE ARGUMENT THAT USED TO SIT HERE IS RETIRED, NOT MISLAID. It read:
+  // "points at /auto-edit, THE REAL PAGE … a different surface from the
+  // human-editor queue row below". Both halves are gone — there is no second
+  // surface and no second row (the old `editingNavItem`, labelled "Editor
+  // Queue", was removed in the same change because it pointed at this same
+  // href and rendered as a duplicate).
+  //
+  // ⚠️ STILL DELIBERATELY NOT `proOnly`, and still in the ALWAYS-VISIBLE core
+  // list. `proOnly` asks the INSPIRATION library's entitlement
+  // (`inspirationAvailable`), which is not editing's, and a trial-funded
+  // account is inside editing's - editing is one of the trial's promised
+  // capabilities. LITE SEES the row (owner 2026-08-17: grey it, do not hide)
+  // via `applyLiteEditingLock` once the plan loads. That is why this is not the
+  // old server-gated row, which was hidden outright for anyone without an
+  // assigned editor. (`proOnly` no longer HIDES anything either - since
+  // 2026-09-04 it greys, like this row - but it is still the wrong question.)
+  //
+  // Authorization is never this row: app/editing/page.tsx re-decides the rule
+  // server-side (`requireEditingAccess`).
+  { name: "Editing", href: "/editing", icon: Scissors },
   // Owner 2026-08-24: *"rename dashboard to analytics"*. The label read
   // "Analytics" once before and was changed to "Dashboard" because /analytics
   // 404'd; that half is now fixed too — app/analytics/page.tsx redirects here,
@@ -134,22 +311,23 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   { name: "Finances", href: "/finances", icon: DollarSign },
 ];
 
-/**
- * The `/editing` row. NOT in `creatorCoreNavigation` because it is the only
- * creator row whose visibility depends on a SERVER answer (does this creator
- * belong to an org that employs editors, and is their auto-editing switch on)
- * rather than on the session or a plan tier.
+
+/*
+ * ⛳ `editingComingSoonNavItem` USED TO STAND HERE and was removed at the
+ * v2/catchup <- main merge (2026-08-31). It spread `...editingNavItem`, a
+ * module-level row that only `main` had — this branch keeps its single Editing
+ * row in `creatorCoreNavigation` instead, so the constant was left referencing
+ * a name that no longer exists.
  *
- * ⚠️ The row appearing is VISIBILITY, never authorization. `/editing` itself
- * re-decides the same rule server-side in app/editing/require-editing-access.ts,
- * so a creator who types the URL with no editor is redirected either way. Both
- * sides read `resolveEditingPageAccess`, so a dead row is impossible.
+ * THE OWNER DIRECTIVE IT CARRIED IS NOT LOST — it moved, intact, into the lock
+ * map in `creatorCoreItems` below: *"put editing in the navbar and grey it out
+ * and when someone clicks or hovers on it, it says coming soon"*. It still
+ * reuses the same `locked` / `lockReason` affordance (greyed, lock icon, native
+ * title on hover, toast on click, sr-only reason, href neutralized to "#")
+ * rather than inventing a second disabled style, and it is still NOT a plan
+ * gate: no upgrade unlocks it, which is why the copy is a date-less
+ * "Coming soon".
  */
-const editingNavItem: CreatorNavItem = {
-  name: "Editing",
-  href: "/editing",
-  icon: Film,
-};
 
 // Referrals lives in the account dropdown (bottom of the sidebar), not the
 // nav list — owner directive: "move the referrals item from the nav bar into
@@ -326,14 +504,42 @@ interface PlanData {
   plan: string;
   planExpiresAt?: string | null;
   trialUser?: boolean;
+  /** Every SOLD tier including LITE — see `hasSoftwareFeatureAccess` below. */
+  softwareFeaturesAvailable?: boolean;
+  /**
+   * PRO / MAX / ADMIN / active trial — the inspiration library's own gate
+   * (owner, 2026-09-03). This, not `softwareFeaturesAvailable`, is what the
+   * `proOnly` LOCK reads (it was a filter until 2026-09-04); see
+   * `hasInspirationAccess` below.
+   */
+  inspirationAvailable?: boolean;
+  /**
+   * ADMIN — never charged (`GET /api/user/plan`). A full admin can resolve to a
+   * tier the `hasProAccess` test below does not name, so this is the second
+   * door into the credit readout, which then says "Unlimited".
+   */
+  creditUnlimited?: boolean;
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
-    trialPostsUsed: number;
-    trialPostsLimit: number;
+    /**
+     * ⛳ `daysLeft` IS NOT HERE, AND ITS ABSENCE IS DELIBERATE (merge,
+     * 2026-08-31). `main` sent a server-computed day count on this payload; a
+     * number computed on the server and then cached is wrong within the hour,
+     * and this rail renders on every page. The day count is derived CLIENT-side
+     * from `trialEndsAt` instead, re-evaluated on a timer — see `trialDaysLeft`
+     * (app/trial-copy.ts) and the `clockTick` interval below.
+     */
     trialEndsAt?: string | null;
-    postsUsed: number;
-    postsLimit: number;
+    /**
+     * ⛔ `trialPostsUsed` / `postsUsed` / `postsLimit` WERE DECLARED HERE AND
+     * NEVER READ (removed 2026-08-31). The rail they belonged to — "N of your 5
+     * free videos left" — became the day countdown when the trial narrowed to
+     * the clock. They are gone from `GET /api/user/plan` too, along with the
+     * `scheduledPost.count` behind them.
+     */
+    /** The trial's credit balance, server-resolved. `null` off-trial. */
+    creditsRemaining?: number | null;
   };
 }
 
@@ -349,8 +555,9 @@ interface SidebarContentProps {
   collapsed?: boolean;
 }
 
-/** The Ripple wordmark, theme-swapped. Local static assets, so no fallback. */
-function RippleWordmark({ className }: { readonly className?: string }) {
+/** The Ripple wordmark, theme-swapped. Local static assets, so no fallback.
+ *  Exported: AppLayout's mobile top bar renders the same pair. */
+export function RippleWordmark({ className }: { readonly className?: string }) {
   return (
     <>
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -380,7 +587,14 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const [creatorSaving, setCreatorSaving] = useState(false);
   const [planData, setPlanData] = useState<PlanData>({ plan: "FREE" });
   const [planLoaded, setPlanLoaded] = useState(false);
-  const { roadmap: creatorRoadmap } = useCreatorOnboardingRoadmap();
+  // The plan-locked nav row a creator clicked, or null. Holds the row itself so
+  // the prompt can name the page and pick its one-line blurb.
+  const [planPrompt, setPlanPrompt] = useState<{
+    name: string;
+    href: string;
+    onboardingReason?: string;
+  } | null>(null);
+  const { roadmap: creatorRoadmap, denied: creatorRoadmapDenied } = useCreatorOnboardingRoadmap();
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [brandLogoUrl, setBrandLogoUrl] = useState<string | null>(null);
   // Org-settings feature flags (Roadmap/Alerts master toggles) — gate the
@@ -429,6 +643,31 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
   }, [sessionRole]);
 
+  // Does this session see a LIVE Editing row? One cheap read of the SAME
+  // endpoint the page itself uses (`visible` = assigned editor, pool-eligible
+  // plan, or a job in flight), so the row and the page can never disagree.
+  // Ported from `main` (b39221dba) at the v2 merge; the greying it drives is
+  // composed with the plan lock in `creatorCoreItems` below.
+  //
+  // BRAND sessions with no creator account never ask (the route 403s them), and
+  // a failed or pending fetch leaves the row GREYED — never a live link that the
+  // page guard would immediately bounce.
+  const [showEditingNav, setShowEditingNav] = useState(false);
+  // An assigned editor unlocks editing on ANY plan (owner, 2026-10-21: *"only
+  // availbe on max and pro plan unless assigned an editor"*), so the plan lock
+  // below must know it too, or a LITE creator with an editor reads "Upgrade".
+  const [hasAssignedEditor, setHasAssignedEditor] = useState(false);
+  useEffect(() => {
+    if (sessionRole === "BRAND") return;
+    fetch("/api/creator/editing-queue")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.visible === true) setShowEditingNav(true);
+        if (data?.hasAssignedEditor === true) setHasAssignedEditor(true);
+      })
+      .catch(() => { });
+  }, [sessionRole]);
+
   // Fetch avatar from profile API
   useEffect(() => {
     fetch("/api/user/profile")
@@ -437,18 +676,6 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       .catch(() => { });
   }, []);
 
-  // Does this session see the Editing row? One cheap read of the SAME endpoint
-  // the page itself uses, so the row and the page can never disagree. BRAND
-  // sessions with no creator account never ask (the route 403s them), and a
-  // failed/pending fetch leaves the row hidden — never a row that 404s on click.
-  const [showEditingNav, setShowEditingNav] = useState(false);
-  useEffect(() => {
-    if (sessionRole === "BRAND") return;
-    fetch("/api/creator/editing-queue")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => { if (data?.visible === true) setShowEditingNav(true); })
-      .catch(() => { });
-  }, [sessionRole]);
 
   const userRole =
     actingTarget?.role ??
@@ -546,6 +773,37 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     planData.plan === "MAX" ||
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
+  const showCredits = hasProAccess || planData.creditUnlimited === true;
+  // ⚠️ SEPARATE FROM `hasProAccess` ABOVE, ON PURPOSE. `hasProAccess` is a TIER test;
+  // the SOFTWARE feature set — Drive batch import, AI Video Feedback,
+  // Discord/Slack auto-feedback, daily view refreshes — is sold on every paid
+  // tier INCLUDING LITE, and gating one of those on `hasProAccess` greys the
+  // control out for a paying LITE subscriber whom the server would happily
+  // serve. `PlanData.softwareFeaturesAvailable` is kept for exactly that next
+  // reader; do not reach for `hasProAccess` instead.
+  //
+  // ⬅️ THE LOCAL THAT USED TO SIT HERE IS GONE (2026-09-03) BECAUSE ITS ONE
+  // READER MOVED, not because the rule changed. It filtered the `proOnly`
+  // Inspiration row; the inspiration library left the software set today
+  // (owner: *"limit the inspiration page to pro and max plan no lite"*) and
+  // that filter now reads `hasInspirationAccess` just below.
+
+  // ⛳ THE `proOnly` GATE'S FIELD SINCE 2026-09-03, AND ITS ONLY READER. (The
+  // gate greys the row rather than hiding it since 2026-09-04; the FIELD it
+  // asks is unchanged.)
+  // Owner: *"limit the inspiration page to pro and max plan no lite"*. Exactly
+  // one nav row is `proOnly` — Inspiration — and its gate is now the library's
+  // own boolean, so the flag's NAME is finally accurate: PRO / MAX / ADMIN,
+  // plus a trial (which resolves to MAX server-side, so it is inside the
+  // boolean and needs no `|| trial.isTrialing` here — adding one would
+  // reintroduce the tier-vs-entitlement confusion `hasProAccess` above still
+  // carries for its own callers).
+  //
+  // ⚠️ `hasSoftwareFeatureAccess` IS STILL RIGHT FOR EVERYTHING ELSE and is
+  // deliberately left alone: Drive batch import, AI Video Feedback,
+  // Discord/Slack auto-feedback and view refreshes did NOT move to PRO, so a
+  // future `proOnly`-style row for one of those must read that field, not this.
+  const hasInspirationAccess = Boolean(planData.inspirationAvailable);
   // Coach-ONLY nav (provisioned coaching accounts with no creator life): the
   // org workspace nav everywhere — the org IS their home. The flavor pick is
   // the SAME deterministic home rule as the /login landing
@@ -562,19 +820,37 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     return null;
   })();
 
+  // ═══ ONLY A LEADER SEAT EARNS THE ORG'S LEADER NAV ═══════════════════════
+  // `brandNavigation` / `communityNavigation` are the OWNER-AND-MANAGER nav:
+  // Creators, Creator Payments, Team, Settings. An EDITOR / HEAD_EDITOR / VA
+  // seat holds none of that — middleware confines those seats to /editor and
+  // /va, so every one of those rows bounced straight back the moment it was
+  // clicked. Every approved editor with a creator account of their own saw a
+  // whole "Brand" section of ten dead rows.
+  //
+  // Not a data leak (the edge blocks it), but ten rows that cannot work is a
+  // broken sidebar. `staffRoleFromSeat` is the same mapping the visibility
+  // seam uses — OWNER / role=BRAND / MANAGER → "manager" — so "leader seat"
+  // means exactly what it means everywhere else, and an unrecognised seat
+  // grants nothing (fail closed).
+  const leaderMemberships = teamMemberships.filter(
+    (m) => staffRoleFromSeat(m.role) === "manager",
+  );
+
   // HYBRID creator+coach (a creator who was ALSO added to a brand/community
-  // staff team): one sidebar with BOTH full tab sets — their creator tabs
-  // plus the tabs of EVERY org they verifiably belong to, under labeled
-  // section dividers (owner: "creators that are also coaches should be able
-  // to see both creator tabs and tabs for that community on their nav bar").
+  // staff team AS A LEADER): one sidebar with BOTH full tab sets — their
+  // creator tabs plus the tabs of EVERY org they verifiably lead, under
+  // labeled section dividers (owner: "creators that are also coaches should be
+  // able to see both creator tabs and tabs for that community on their nav
+  // bar" — a "coach" here is a manager, not an editor or a VA).
   // Brand section before community, matching the home rule's order. Replaces
   // the old single "workspace" jump-link and the old path-scoped nav swap.
   const isHybridCoach =
     !isBrand &&
     !impersonating &&
     !coachOnlyNav &&
-    (hasBrandMembership(teamMemberships) ||
-      hasCommunityMembership(teamMemberships));
+    (hasBrandMembership(leaderMemberships) ||
+      hasCommunityMembership(leaderMemberships));
 
   // Dual-account (round-3 combined nav): an org OWNER — a brand owner (isBrand
   // with a non-community orgType) OR a community leader (isCommunity) — who has
@@ -608,26 +884,147 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     toast.success(
       result.sessionRefreshed
         ? placedOnMax
-          ? "Creator account added — you're on the MAX plan. Your creator tools are now in the sidebar."
-          : "Creator account added — your creator tools are now in the sidebar."
+          ? "Creator account added. You're on the MAX plan. Your creator tools are now in the sidebar."
+          : "Creator account added. Your creator tools are now in the sidebar."
         : placedOnMax
-          ? "Creator account added — you're on the MAX plan. It may take a few minutes to appear."
-          : "Creator account added — it may take a few minutes to appear.",
+          ? "Creator account added. You're on the MAX plan. It may take a few minutes to appear."
+          : "Creator account added. It may take a few minutes to appear.",
     );
   };
 
   // Onboarding-locked items STAY in the nav (owner directive: grey out +
-  // explain, never remove) — only the `proOnly` plan gate still filters
-  // items out entirely (unchanged, out of scope for the onboarding-lock work).
+  // explain, never remove) - and SINCE 2026-09-04 so do plan-locked ones, so
+  // NOTHING here is filtered out by a gate any more. The only `.filter` left
+  // is the roadmap's own put-away, which is a display preference, not a gate.
+  // ⚠️ NO EDITING ROW IS APPENDED HERE (v2/catchup ← main merge, 2026-08-31).
+  // `main` appended `showEditingNav ? editingNavItem : editingComingSoonNavItem`
+  // at this point, because on `main` the row was NOT in the module-level table.
+  // On this branch it IS — `creatorCoreNavigation` carries exactly one
+  // `{ name: "Editing", href: "/editing" }` row — so appending main's would have
+  // rendered TWO Editing rows and broken `getByRole("link", { name: /editing/i })`
+  // in both sides' suites. Main's rule is preserved, moved to the lock map below.
   const creatorCoreItems: CreatorNavItem[] = [
     ...creatorCoreNavigation,
-    // Appended, not spliced into the module-level array: the array identity of
-    // `creatorNavigation`/`creatorCoreNavigation` is compared elsewhere, and a
-    // per-session item must not mutate a module-level constant.
-    ...(showEditingNav ? [editingNavItem] : []),
   ]
-    .filter((item) => !item.proOnly || hasProAccess)
-    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
+    /* ⛳ THE `proOnly` FILTER IS GONE - IT IS A GREYING RULE NOW (2026-09-04).
+       Owner: *"pages not accessible to lite plan should still showed up but
+       greyed out in nav bar and when you click or hover it tells you to
+       upgrade"*. Removing the row told a LITE creator nothing; there was no
+       Inspiration entry to hover, so there was nowhere for the sell to live.
+       The plan lock is applied BELOW, after `applyOnboardingLock`, so it wins
+       the wording on a row that is both (design rule: plan-locked wins).
+
+       ⚠️ `proOnly` KEEPS ITS NAME AND ITS ONE READER. It still marks exactly
+       the Inspiration row and is still answered by `hasInspirationAccess`
+       (owner 2026-09-03, *"limit the inspiration page to pro and max plan no
+       lite"*) - only the CONSEQUENCE changed, from hide to grey. Nothing else
+       in the repo reads the flag (grep: this file only). */
+    /* ⛳ THE ONBOARDING ROW GOES WHEN A FINISHED CREATOR PUTS IT AWAY
+       (2026-09-06). Owner, shown a 100%-complete page: *"You should be able to
+       dismiss it. This page should not stay there. Videos will always be in
+       settings."*
+
+       ⚠️ `creatorRoadmapHidden`, NOT `creatorRoadmapPutAway`. The bare stamp
+       stood here until 2026-09-05 and was deleted for a real reason — it hid
+       the row for a creator whose roadmap had RE-OPENED (dismiss at 100%, then
+       disconnect every account), i.e. one `creatorOnboardingBounce` is sending
+       back here on every navigation, with no row in their own nav to explain
+       it. The shared predicate ANDs the stamp with a finished roadmap, so that
+       creator gets the row back from live data with nothing to unset. That is
+       the whole difference between this filter and the one that was removed.
+
+       ⛳ AND IT HIDES A ROW, NEVER THE DESTINATION. `/roadmap` still renders —
+       Settings -> Setup Guide -> "Watch video" is the door the owner's third
+       sentence requires (one welcome video since 2026-09-16, at the top of
+       that page), and it must not lead to the empty `<main>` that a
+       hide-the-page rule produced on 2026-09-05.
+
+       Fails OPEN while `creatorRoadmap` is null (the hook has not answered
+       yet): never hide a destination on an unresolved read.
+
+       ⚠️ It can never carry a padlock: `CREATOR_ROADMAP_PATH` is in
+       `CREATOR_UNGATEABLE_PATHS`, so `applyOnboardingLock` below finds no rule
+       naming it. */
+    .filter(
+      (item) =>
+        item.href !== CREATOR_ROADMAP_PATH ||
+        (!creatorRoadmapDenied && !sessionIsEditor(session?.user as { role?: string; teamMemberships?: { role?: string }[] } | undefined) && !creatorRoadmapHidden(creatorRoadmap)),
+    )
+    .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules))
+    /* THE PLAN LOCK - greyed, badged, and it OVERWRITES an onboarding reason.
+       A row can be both (a LITE creator who has not connected an account), and
+       the plan is the one the creator can act on today, so it takes the copy.
+
+       `planLoaded` is required: `planData` defaults to FREE, so an unloaded
+       render would flash a lock on a PRO creator. Same fail-safe direction as
+       `applyLiteEditingLock` just below, and the pages behind these rows gate
+       themselves server-side, so an unlocked first tick grants nothing. */
+    .map((item) =>
+      item.proOnly && planLoaded && !hasInspirationAccess
+        ? {
+            ...item,
+            locked: true,
+            lockReason: PLAN_LOCK_REASON,
+            planLocked: true,
+            // Read BEFORE the overwrite: `item.lockReason` is about to become
+            // the plan sentence, and this is the only place the onboarding one
+            // still exists.
+            onboardingReason: strippedNavLockReason(item),
+          }
+        : item,
+    )
+    // ═══ THE EDITING ROW'S TWO GREYING RULES, COMBINED (merge, 2026-08-31) ═══
+    //
+    // `v2/catchup` greyed this row by PLAN (`applyLiteEditingLock`, owner
+    // 2026-08-17: LITE keeps the row, greyed, "Upgrade to Pro or Max").
+    // `main` greyed it by EDITOR ASSIGNMENT (b39221dba, owner 2026-08-31:
+    // *"put editing in the navbar and grey it out and when someone clicks or
+    // hovers on it, it says coming soon"*). Taking either side alone loses the
+    // other's rule, so they are composed here rather than picked between:
+    //
+    //   LIVE      iff the server says `visible` — which is
+    //             `hasAssignedEditor || poolEligible || hasInFlightEditing`
+    //             (lib/editor/editing-page-access.ts). This is the arm that
+    //             honours the standing rule that A CREATOR WHOSE ORG ASSIGNED
+    //             THEM AN EDITOR MUST REACH THE EDITING PAGE — including a LITE
+    //             creator, whom the plan lock alone would have walled.
+    //   GREYED    otherwise, and the PLAN decides only the WORDING:
+    //             "Upgrade to Pro or Max" when the plan is genuinely the
+    //             blocker, "Coming soon" for everyone else (main's copy — a
+    //             date-less teaser, deliberately not an upgrade prompt, because
+    //             no upgrade unlocks an editor that has not been assigned).
+    //
+    // ⚠️ `showEditingNav` STARTS false AND IS SET ASYNC, so the row paints as
+    // "Coming soon" for one tick before flipping live. That is `main`'s shipped
+    // behaviour too (its default row was the teaser) and is deliberate: a
+    // pending or failed fetch must never render a live link that the page guard
+    // then bounces.
+    //
+    // Authorization is never this row: app/editing/page.tsx re-decides the
+    // rule server-side (`requireEditingAccess`).
+    .map((item) => {
+      if (item.href !== LITE_EDITING_NAV_HREF) return item;
+      if (showEditingNav) return item;
+      // `planLocked: true` is added HERE rather than inside
+      // `applyLiteEditingLock`: that helper lives in lib/editor/ and is shared
+      // with the server guard, which has no nav affordance to pick.
+      //
+      // ⚠️ IDENTITY, NOT `.locked`. The helper returns the item UNCHANGED when
+      // the plan is fine, and by this point that item may ALREADY be locked by
+      // the onboarding roadmap - so `if (result.locked)` is true for a MAX
+      // creator who has not set up a campaign, and stamping `planLocked` on
+      // that row would sell an upgrade to someone whose plan is already the top
+      // tier. A changed reference is the only honest signal that the PLAN is
+      // what locked it.
+      const onboardingReason = strippedNavLockReason(item);
+      const liteLocked = applyLiteEditingLock(item, planData.plan, planLoaded, hasAssignedEditor);
+      if (liteLocked !== item)
+        return { ...liteLocked, planLocked: true, onboardingReason };
+      if (item.locked) return item;
+      // "Coming soon" is NOT a plan lock - no upgrade unlocks an editor who has
+      // not been assigned, so it keeps the padlock and the toast.
+      return { ...item, locked: true, lockReason: "Coming soon" };
+    });
 
   // Referrals (account-dropdown item, see referralsNavItem above): same
   // onboarding-roadmap gate ("plan" step, NAV_RULES["/referrals"]) the old nav
@@ -637,7 +1034,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const referralsMenuItem: CreatorNavItem | null = referralsNavItem
     ? impersonating
       ? referralsNavItem
-      : applyOnboardingLock(referralsNavItem, creatorRoadmap?.steps)
+      : applyOnboardingLock(referralsNavItem, creatorRoadmap?.steps, creatorRoadmap?.navRules)
     : null;
   // Mirrors exactly which sessions render creator nav items in navSections
   // below: impersonating always does; coachOnlyNav never does (org-only, no
@@ -665,14 +1062,18 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // for the leader's own org: nothing about the impersonated member is
   // consulted here, and `isHybridCoach` still excludes impersonation so the
   // MEMBER's sections can never be drawn from the leader's memberships.
+  // `leaderMemberships`, not `teamMemberships` — these two decide which org
+  // nav is DRAWN, and an editor/VA seat draws none. They must stay in step
+  // with `navSections` below or a section's alert badges would be polled for a
+  // nav that is never rendered.
   const showsBrandNav =
     (isBrand && !isCommunity) ||
     coachOnlyNav === brandNavigation ||
-    (isHybridCoach && hasBrandMembership(teamMemberships));
+    (isHybridCoach && hasBrandMembership(leaderMemberships));
   const showsCommunityNav =
     isCommunity ||
     coachOnlyNav === communityNavigation ||
-    (isHybridCoach && hasCommunityMembership(teamMemberships));
+    (isHybridCoach && hasCommunityMembership(leaderMemberships));
   // Community program group (leader-UX item 5, extended to OWNED communities).
   //
   // This gate decides ONLY whether <CreatorProgramNav> mounts (its single use,
@@ -886,20 +1287,36 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           : isHybridCoach
             ? [
                 { label: "Creator", items: creatorCoreItems },
-                ...(hasBrandMembership(teamMemberships)
+                ...(hasBrandMembership(leaderMemberships)
                   ? [{ label: "Brand", items: filteredBrandNavigation }]
                   : []),
-                ...(hasCommunityMembership(teamMemberships)
+                ...(hasCommunityMembership(leaderMemberships)
                   ? [{ label: "Community", items: filteredCommunityNavigation }]
                   : []),
               ]
             : [{ label: null, items: creatorCoreItems }];
 
-  // Admin panel link — shown for any account whose adminRole is ADMIN, but
-  // never while acting-as / impersonating another user (owner ask 2026-07-02).
+  // Admin panel link — never while acting-as / impersonating another user
+  // (owner ask 2026-07-02).
+  //
+  // ⚠️ IT USED TO BE `adminRole === "ADMIN"` ALONE, so a SCOPED admin had NO
+  // in-app link to /admin at all and had to know the URL. There is deliberately
+  // no `UserRole` member for a scoped admin — "is a scoped admin" is
+  // `adminCapabilities` being non-empty (lib/admin/surfaces.ts), which is
+  // exactly what the partner accounts the owner asked for on 2026-08-26 hold.
+  // `hasAnyAdminGrant` runs the SAME sanitiser the server wall runs, so a
+  // stale or unrecognised grant string still shows no row.
+  //
+  // VISIBILITY ONLY: /admin and every route under it re-check for themselves,
+  // and the panel already renders only the tabs the grants cover
+  // (`scopedAdminTabs`).
+  const adminSessionUser = session?.user as
+    | { adminRole?: string; adminCapabilities?: string[] }
+    | undefined;
   const isAdmin =
     !impersonating &&
-    (session?.user as { adminRole?: string })?.adminRole === "ADMIN";
+    (isFullAdminRole(adminSessionUser?.adminRole) ||
+      hasAnyAdminGrant(adminSessionUser?.adminCapabilities));
   if (isAdmin) {
     navSections.push({
       label: navSections.some((sec) => sec.label !== null) ? "Admin" : null,
@@ -963,11 +1380,9 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const userPlan = planData.plan;
   const isTrialUser = planData.trialUser ?? false;
   const trialExpired = planData.trial?.trialExpired ?? false;
-  // ⚠️ POSTS, NOT DAYS (owner ruling 2026-08-15). The trial ends after
-  // TRIAL_FREE_POSTS posted videos and has no clock, so this rail renders
-  // videos remaining. `trial.daysLeft` no longer exists in the payload.
-  const trialPostsUsed = planData.trial?.trialPostsUsed ?? 0;
-  const trialPostsLeft = trialPostsRemaining(trialPostsUsed);
+  // ⚠️ DAYS ONLY (owner, 2026-08-31). The trial ends on its 7-day clock and on
+  // nothing else, so the bar is the day countdown. The trial's credits (20,
+  // five edits) are shown by the credits widget, not by this bar.
 
   // Pro expiry countdown — bar fills up as expiry approaches (more filled = less time left)
   const planExpiresAt = planData.planExpiresAt ? new Date(planData.planExpiresAt) : null;
@@ -979,11 +1394,27 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // Bar shows time remaining: full = lots of time, drains toward empty as expiry nears
   const expiryProgress = isExpiring ? Math.max(0, Math.min(1, daysLeft / totalDays)) : 0;
 
-  // Trial progress bar: full = all five videos left, drains as they are posted.
-  // Use isTrialUser (which implies isTrialing) to avoid stale-state issues.
-  const trialProgress = isTrialUser
-    ? Math.max(0, Math.min(1, trialPostsLeft / TRIAL_FREE_POSTS))
-    : 0;
+  // ═══ THE TRIAL BAR COUNTS DOWN THE DAYS ══════════════════════════════════
+  // `isTrialOver` (lib/trial-gate.ts) ends the trial on the clock and on
+  // nothing else, so the bar plots the clock. It used to plot
+  // `trialClosestBound` — the min of days-left and posts-left — which is now a
+  // min over one number.
+  //
+  // ⚠️ THE DAY COUNT IS RE-EVALUATED ON A TIMER, NOT COMPUTED ONCE. A count
+  // taken at mount is wrong within the hour and stays wrong for as long as the
+  // tab is open — and this rail is on every page, so a stale "1 day left" is
+  // the most-seen wrong thing in the product. One tick a minute is far cheaper
+  // than the fetch this component already does and is never more than a minute
+  // stale. `trialDaysLeft` clamps at 0, so an expired trial never renders a
+  // negative.
+  const [clockTick, setClockTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (!isTrialUser) return;
+    const id = setInterval(() => setClockTick(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, [isTrialUser]);
+  const trialDays = trialDaysLeft(planData.trial?.trialEndsAt, new Date(clockTick));
+  const trialProgress = isTrialUser ? trialProgressFraction(trialDays) : 0;
 
   return (
     <TooltipProvider delayDuration={0}>
@@ -1058,6 +1489,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
               {section.items.map((item) => {
                 const locked = Boolean((item as CreatorNavItem).locked);
                 const lockReason = (item as CreatorNavItem).lockReason ?? "Locked";
+                const planLocked = Boolean((item as CreatorNavItem).planLocked);
                 const isActive =
                   !locked &&
                   (item.href === "/dashboard" ||
@@ -1073,17 +1505,33 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       locked
                         ? (e) => {
                             e.preventDefault();
-                            // Hover has the native title tooltip; click/tap gets an
-                            // explicit "what unlocks this" popup (mobile has no hover).
-                            toast.info(`${item.name} — ${lockReason}`);
+                            // Hover/focus has a tooltip; click/tap gets an
+                            // explicit "what unlocks this" popup (mobile has no
+                            // hover). A PLAN lock opens the upgrade prompt,
+                            // which carries the button; every other lock is a
+                            // toast, because there is nothing to press.
+                            if (planLocked) {
+                              setPlanPrompt({
+                                name: item.name,
+                                href: item.href,
+                                onboardingReason: (item as CreatorNavItem)
+                                  .onboardingReason,
+                              });
+                              return;
+                            }
+                            toast.info(`${item.name}: ${lockReason}`);
                           }
                         : onNavigate
                     }
                     aria-disabled={locked || undefined}
-                    title={locked ? lockReason : undefined}
+                    /* A plan-locked row is wrapped in a real Tooltip below, so
+                       it must NOT also carry a native `title` - the browser
+                       would paint a second, slower copy of the same sentence on
+                       top of it. Every other lock keeps the native tooltip. */
+                    title={locked && !planLocked ? lockReason : undefined}
                     aria-label={
                       locked
-                        ? `${item.name} — ${lockReason}`
+                        ? `${item.name}: ${lockReason}`
                         : collapsed
                           ? item.name
                           : undefined
@@ -1107,7 +1555,19 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       collapsed
                         ? "justify-center px-2 py-2"
                         : "gap-x-2.5 px-3 py-2",
-                      locked && "opacity-40 cursor-not-allowed",
+                      locked && "cursor-not-allowed",
+                      /* ⚠️ THE FADE IS NOT ON THE ROW FOR A PLAN LOCK, AND
+                         THAT IS THE WHOLE POINT. CSS opacity is cumulative:
+                         anything inside an `opacity-40` box is stuck at 40%,
+                         so the "Pro" badge measured 1.73:1 against the
+                         sidebar, and the one affordance that says "you can buy
+                         this" was the least readable thing in the row. A
+                         child cannot undo an ancestor's opacity, so the fade
+                         moved DOWN onto the icon and the label, which is what
+                         the greying was ever about. The badge keeps its own
+                         ink and clears 4.5:1. Onboarding locks are untouched:
+                         they fade the whole row exactly as before. */
+                      locked && !planLocked && "opacity-40",
                       isActive
                         ? "text-[var(--color-primary)]"
                         : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
@@ -1135,14 +1595,40 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       strokeWidth={1.75}
                       className={cn(
                         "relative z-10 h-4 w-4 shrink-0 transition-colors duration-state ease-state",
+                        // The plan lock's half of the fade (see the row above).
+                        locked && planLocked && "opacity-40",
                         isActive
                           ? "text-[var(--color-primary)]"
                           : "text-themed-dim group-hover:text-themed-muted"
                       )}
                       aria-hidden="true"
                     />
-                    <span className={collapsed ? "sr-only" : "relative z-10"}>{item.name}</span>
-                    {locked && !collapsed && (
+                    <span
+                      className={cn(
+                        collapsed ? "sr-only" : "relative z-10",
+                        // The plan lock's other half of the fade. Same 40% the
+                        // padlocked rows have always had, so a greyed row still
+                        // looks greyed; only the badge is exempt.
+                        locked && planLocked && !collapsed && "opacity-40",
+                      )}
+                    >
+                      {item.name}
+                    </span>
+                    {/* A PLAN lock wears the tier badge instead of the padlock:
+                        a padlock says "you have not finished something", and
+                        this row is waiting on a purchase, not on the creator's
+                        setup. `rounded-sm` is --radius-badge (the vocabulary
+                        guard's badge role) - no literal radius. */}
+                    {locked && planLocked && !collapsed && (
+                      <span
+                        aria-hidden="true"
+                        data-testid={`nav-plan-badge-${item.href}`}
+                        className="relative z-10 ml-auto shrink-0 rounded-sm border border-[var(--glass-border)] bg-[var(--surface-hover)] px-1.5 py-0.5 text-micro font-medium leading-none text-themed-muted"
+                      >
+                        {PLAN_LOCK_BADGE}
+                      </span>
+                    )}
+                    {locked && !planLocked && !collapsed && (
                       <Lock
                         className="relative z-10 ml-auto h-3 w-3 shrink-0 text-themed-dim"
                         aria-hidden="true"
@@ -1153,7 +1639,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       <span
                         aria-label={`${alertsUnreadByHref[item.href]} unread alerts`}
                         className={cn(
-                          "z-10 inline-flex items-center justify-center min-w-[17px] h-[17px] rounded-full bg-[var(--color-danger)] px-1 text-micro text-white",
+                          "z-10 inline-flex items-center justify-center min-w-[17px] h-[17px] rounded-full bg-[var(--danger-fill)] px-1 text-micro text-[var(--danger-fill-label)]",
                           collapsed
                             ? "absolute -top-0.5 -right-0.5"
                             : "relative ml-auto"
@@ -1166,10 +1652,31 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                     )}
                   </Link>
                 );
-                return collapsed ? (
+                /* A plan-locked row is tooltipped at EVERY width, not just in
+                   the icon rail: the owner asked for hover to say what unlocks
+                   it, and Radix opens on keyboard focus too, which a native
+                   `title` never does. In the rail the two reasons stack, so the
+                   one tooltip carries both the name and the sentence. */
+                return collapsed || planLocked ? (
                   <Tooltip key={item.href}>
                     <TooltipTrigger asChild>{linkEl}</TooltipTrigger>
-                    <TooltipContent side="right">{item.name}</TooltipContent>
+                    {/* NO TOOLTIP WHILE THE PROMPT IS OPEN. On a narrow window
+                        the row is inside the drawer and the tooltip renders in
+                        a portal at the document root, so it survived the tap
+                        that opened the dialog and sat on the dimmed backdrop
+                        beside the modal, a stray label pointing at nothing
+                        (seen at 390). Dropping the CONTENT is enough: the
+                        trigger stays mounted, so the row keeps its identity and
+                        Escape still returns focus to it. */}
+                    {planPrompt ? null : (
+                      <TooltipContent side="right">
+                        {planLocked
+                          ? collapsed
+                            ? `${item.name}: ${lockReason}`
+                            : lockReason
+                          : item.name}
+                      </TooltipContent>
+                    )}
                   </Tooltip>
                 ) : (
                   linkEl
@@ -1222,7 +1729,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   )}
                 >
                   {creatorSaving ? (
-                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={18} className="relative z-10 shrink-0 text-themed-dim" />
+                    <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} className="relative z-10 shrink-0 text-themed-dim" />
                   ) : (
                     <Clapperboard
                       className="relative z-10 h-4 w-4 shrink-0 text-themed-dim transition-colors duration-state ease-state group-hover:text-themed-muted"
@@ -1251,36 +1758,91 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           nav so a long hybrid nav (Creator + Brand + Community + Admin) never
           paints over the account menu. */}
       <div className="relative z-10 shrink-0 bg-[var(--surface)]">
+      {/* Hyper Credits readout (owner: "in the nav bar add the credits bar and
+          also getting more credits") — directly below the nav, above the plan
+          CTAs and the profile row.
+
+          MOUNTED ONLY FOR AN ACCOUNT THAT COULD BE METERED. `hasCreatorIdentity`
+          is the same predicate that decides whether creator nav items render at
+          all, and `hasProAccess` (PRO/MAX/ADMIN/trialing) is a superset of the
+          credit-metered plans — so a FREE/LITE creator never even issues the
+          /api/credits/balance request. SidebarCredits ALSO returns null on a
+          non-metered payload, which is the enforcement that matters (owner spec
+          Q8); this gate only saves the fetch. */}
+      {hasCreatorIdentity && showCredits && (
+        <SidebarCredits
+          collapsed={collapsed}
+          unlimited={planData.creditUnlimited === true}
+          onError={(m) => toast.error(m)} />
+      )}
+
       {/* Plan CTAs — hidden in the icon rail (no room for the promo cards). */}
       {!collapsed && (
       <>
-      {/* Upgrade to Pro — only for genuine FREE creators. Trial users are on
-          MAX (effectivePlan) and get the "Stay Max" trial block below; expired
-          users get the "Choose your plan" block. Showing "Upgrade to Pro" to a
-          MAX trial user would contradict the trial CTA. Suppressed while the
-          org-workspace (coach) nav is active — coaching is an org-side role
-          with no plan, so creator plan CTAs would only confuse. */}
-      {!isBrand && !coachOnlyNav && userPlan === "FREE" && !isTrialUser && !trialExpired && (
+      {/* Upgrade — for any creator who HAS somewhere to upgrade TO, labelled
+          with the plan they are actually on (owner: "in their app they should
+          see on the sidebar an option to upgrade").
+
+          WHY IT IS NOT `userPlan === "FREE"` ANY MORE. The V2 launch migration
+          (prisma/migrations/20260814120000_v2_all_users_to_lite) moves every
+          non-paying account to LITE, so a FREE-only gate renders this for
+          almost nobody the day V2 ships.
+
+          AND it showed a PRO creator NOTHING — no upgrade control anywhere in
+          the app chrome, even though PRO -> MAX is a real, purchasable upgrade
+          (app/api/stripe/checkout/route.ts: "PRO can still upgrade to MAX").
+          Owner, 2026-09-05: "make sure a peroson on pro has an upgrade button
+          to upgrade to max"; reported again by a live user 2026-09-07.
+
+          VISIBILITY IS {@link UPGRADEABLE_PLANS} — FREE, LITE, PRO. MAX and
+          ADMIN are deliberately absent: a permanent dead "Upgrade" link on a
+          top-tier account is worse than no link. `planLoaded` is required
+          because `planData` defaults to FREE and this now PRINTS the plan — an
+          unloaded render would state a plan the user is not on.
+
+          Trial/expired/expiring users keep their own, more specific blocks
+          below ("Stay Max", "Choose your plan", "Regain Pro"); a second generic
+          upgrade CTA alongside one of those would contradict it. Suppressed
+          while the org-workspace (coach) nav is active — coaching is an
+          org-side role with no plan. */}
+      {!isBrand &&
+        !coachOnlyNav &&
+        planLoaded &&
+        !isTrialUser &&
+        !trialExpired &&
+        !isExpiring &&
+        UPGRADEABLE_PLANS.includes(userPlan) && (
         <div className="mx-3 mb-3">
+          <p className="mb-2 text-label font-medium text-themed-dim">
+            Current plan · {userPlan}
+          </p>
           {/* GHOST, not filled. Spec §6: one filled accent element per view,
               and the page's own primary action owns it — a permanently filled
               blue button in the chrome would out-shout every page it frames. */}
           <Link
             href="/pricing"
+            data-testid="sidebar-upgrade"
             className="flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-primary-tint bg-primary-tint px-3 py-2 text-control font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] lg:min-h-0"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Upgrade to Pro
+            Upgrade
           </Link>
         </div>
       )}
 
-      {/* Trial countdown — active trial (PRO plan but no Stripe subscription) */}
+      {/* Trial time remaining. The credit balance and top-up action live in
+          SidebarCredits above; do not repeat the balance inside this card. */}
       {!isBrand && !coachOnlyNav && planLoaded && isTrialUser && (
         <div className="mx-3 mb-3 rounded-xl border border-themed bg-[var(--surface-secondary)] p-3">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-label font-medium text-themed">
-              {trialRemainingSentence(trialPostsUsed)}
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span
+              className="text-label font-medium text-themed"
+              data-testid="sidebar-trial-days"
+            >
+              {trialDaysSentence(trialDays)}
+            </span>
+            <span className="text-label text-themed-dim">
+              of {TRIAL_TOTAL_DAYS} days
             </span>
           </div>
           <div className="h-1 overflow-hidden rounded-full bg-[var(--surface-hover)]">
@@ -1308,7 +1870,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           <div className="mb-2 flex items-center gap-1.5">
             <AlertTriangle className="h-3.5 w-3.5 text-[var(--color-danger)]" />
             <span className="text-label font-medium text-themed">
-              Free posts used up
+              Trial expired
             </span>
           </div>
           <p className="mb-2 text-label text-themed-dim">
@@ -1379,6 +1941,33 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 <Settings className="h-4 w-4" />
                 Settings
               </Link>
+              {/* Billing — `/billing` is the real plan page (billed amount,
+                  yearly↔monthly, portal). Checkout already refuses a downgrade
+                  with `nextHref: PLAN_BILLING_HREF`, so without this item a
+                  customer sent there had no way back to it in-app. Same
+                  element, classes and dismiss handler as Settings above: the
+                  menu is EXTENDED, never restyled. */}
+              <Link
+                href={PLAN_BILLING_HREF}
+                onClick={() => setMenuOpen(false)}
+                className="flex min-h-11 items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
+              >
+                <CreditCard className="h-4 w-4" />
+                Billing
+              </Link>
+              {/* Support (owner 2026-08-15): "in the menu that pops up if
+                  someone clicks the name in the nav bar should be a support
+                  page with faqs on what to do". Ungated on purpose: every role
+                  and plan can need help, and the page's Discord routing already
+                  handles the not-yet-linked case itself. */}
+              <Link
+                href="/support"
+                onClick={() => setMenuOpen(false)}
+                className="flex min-h-11 items-center gap-2.5 rounded-md px-2.5 py-2 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed lg:min-h-0"
+              >
+                <LifeBuoy className="h-4 w-4" />
+                Support
+              </Link>
               {showReferralsInMenu && referralsMenuItem && (
                 <Link
                   href={referralsMenuItem.locked ? "#" : referralsMenuItem.href}
@@ -1390,7 +1979,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                           // explicit "what unlocks this" popup (mobile has no
                           // hover) — same pattern as the locked nav items above.
                           toast.info(
-                            `${referralsMenuItem.name} — ${referralsMenuItem.lockReason ?? "Locked"}`,
+                            `${referralsMenuItem.name}: ${referralsMenuItem.lockReason ?? "Locked"}`,
                           );
                         }
                       : () => setMenuOpen(false)
@@ -1409,7 +1998,19 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   )}
                 </Link>
               )}
-              {isBrand ? null : (userPlan === "PRO" || userPlan === "ADMIN") && !isExpiring ? (
+              {/* ⚠️ `!isTrialUser` IS LOAD-BEARING, AND IT IS NEW HERE. The old
+                  inline test was `userPlan === "PRO" || userPlan === "ADMIN"`,
+                  and a trial creator's `effectivePlan` resolves to MAX — so
+                  they never matched it and correctly fell through to "Stay
+                  Max". Widening the test to {@link SUBSCRIBED_PLANS} (which
+                  contains MAX) would have swept them in and offered them
+                  "Manage Subscription", a button that CANNOT work for them:
+                  `trialUser` is defined as trialing AND no Stripe subscription,
+                  so POST /api/stripe/portal answers 404 "No billing account
+                  found" and the click ends in an alert. `trialUser` is exactly
+                  the "has nothing to manage" signal, which is why it is the
+                  right guard rather than a plan test. */}
+              {isBrand ? null : SUBSCRIBED_PLANS.includes(userPlan) && !isTrialUser && !isExpiring ? (
                 <button
                   onClick={async () => {
                     setMenuOpen(false);
@@ -1529,6 +2130,19 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         })()}
       </div>
       </div>
+
+      {/* The plan-locked nav row's upgrade prompt. It portals to <body>, so it
+          is unaffected by the sidebar's own stacking context, and it is
+          rendered once for the whole nav rather than once per row. */}
+      <PlanUpgradePrompt
+        pageName={planPrompt?.name ?? null}
+        blurb={
+          (planPrompt && PLAN_LOCK_BLURBS[planPrompt.href]) ??
+          PLAN_LOCK_BLURB_FALLBACK
+        }
+        onboardingReason={planPrompt?.onboardingReason}
+        onClose={() => setPlanPrompt(null)}
+      />
     </TooltipProvider>
   );
 };

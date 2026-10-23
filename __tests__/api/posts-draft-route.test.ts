@@ -25,6 +25,8 @@ const checkRateLimitMock = vi.fn();
 const canCreatePostMock = vi.fn();
 const campaignFindFirstMock = vi.fn();
 const scheduledPostCreateMock = vi.fn();
+// Backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
+const connectedAccountCountMock = vi.fn();
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => requireSessionMock(),
@@ -40,12 +42,17 @@ vi.mock("@/lib/plan", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    driveWatchFolder: { findFirst: vi.fn(async () => null) },
     campaign: {
       findFirst: (args: unknown) => campaignFindFirstMock(args),
     },
     scheduledPost: {
       create: (args: unknown) => scheduledPostCreateMock(args),
     },
+    // `count` backs the accounts-gate
+    // (lib/posts/require-linked-account-campaign.ts) — satisfied by default
+    // so this suite (draft-row defaults/response shape) is unaffected.
+    connectedAccount: { count: (...args: unknown[]) => connectedAccountCountMock(...args) },
   },
 }));
 
@@ -75,6 +82,7 @@ beforeEach(() => {
   checkRateLimitMock.mockResolvedValue({ allowed: true });
   canCreatePostMock.mockResolvedValue({ allowed: true });
   campaignFindFirstMock.mockResolvedValue({ id: "cmp-1" });
+  connectedAccountCountMock.mockResolvedValue(1);
   scheduledPostCreateMock.mockImplementation(
     ({ data }: { data: Record<string, unknown> }) =>
       Promise.resolve({
@@ -93,6 +101,48 @@ beforeEach(() => {
           : null,
       }),
   );
+});
+
+// ─── Approval is OPT-IN (owner 2026-10-22) ─────────────────────────────────
+
+describe("POST /api/posts/draft — the creator approval hold is opt-in", () => {
+  /**
+   * ⚠️ SPEC CHANGE, owner 2026-10-22: *"make require approval off by defualt
+   * instead of on"*. The row is still born with the value written EXPLICITLY
+   * (never NULL, never a column default) — the value is now `false`.
+   *
+   * History — owner, 2026-08-10: *"this should be on by default not off it should be opt
+   * out not opt in"* — screenshotting the planner slide-out's "Require approval
+   * before publishing" toggle rendered OFF.
+   *
+   * The slide-out's local default was ALREADY `useState(true)`. It never
+   * applied, because `effectiveRequireApproval` reads the PERSISTED column the
+   * moment a row exists (deliberately — that derivation is the fix for the
+   * owner's thrice-reported #1198/#1199 bug), and the planner PRE-CREATES this
+   * row before opening the slide-out. Every planner row therefore arrived with
+   * a NULL column, which `=== true` collapses to OFF.
+   *
+   * So the default has to live on the ROW, and this is where the row is born.
+   */
+  it("writes creatorRequireApproval: false (explicitly, not NULL) on a freshly created draft", async () => {
+    const res = await POST(makeRequest({}));
+    expect(res.status).toBe(201);
+
+    // Guard the guard: if the create was never called, an `expect` on
+    // `undefined?.data` would vacuously pass.
+    expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
+    const { data } = scheduledPostCreateMock.mock.calls[0][0];
+    expect(data.creatorRequireApproval).toBe(false);
+  });
+
+  it("still writes it when the draft is created against a campaign", async () => {
+    const res = await POST(makeRequest({ campaignId: "cmp-1" }));
+    expect(res.status).toBe(201);
+    expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
+    expect(
+      scheduledPostCreateMock.mock.calls[0][0].data.creatorRequireApproval,
+    ).toBe(false);
+  });
 });
 
 // ─── Auth + gating ─────────────────────────────────────────────────────────
@@ -197,10 +247,10 @@ describe("POST /api/posts/draft — defaults", () => {
     expect(callArgs.data.status).toBe("SCHEDULED");
     expect(callArgs.data.description).toBe("");
 
-    // scheduledAt should be today at 09:00.
+    // With no stored creator zone, the shared rule is 09:00 UTC.
     const sched = new Date(callArgs.data.scheduledAt);
-    expect(sched.getHours()).toBe(9);
-    expect(sched.getMinutes()).toBe(0);
+    expect(sched.getUTCHours()).toBe(9);
+    expect(sched.getUTCMinutes()).toBe(0);
   });
 
   it("honors caller-supplied creativePhase", async () => {
@@ -211,17 +261,17 @@ describe("POST /api/posts/draft — defaults", () => {
   });
 
   /**
-   * EDITING is the editor hold (lib/posts/editor-hold.ts). A brand new row
-   * cannot already be at an editor, so accepting it minted a post the publish
-   * worker holds forever and `/editing` lists as sent to somebody. Coerced,
-   * not refused: creating a planner row must not fail on a stale localStorage
-   * stage.
+   * Editing is an ordinary column (owner, 2026-10-13: *"it's just a stage"*).
+   * A row added from the Editing group's "Add video" is created IN Editing,
+   * with no job clock, so nothing holds it and no editor is told.
    */
-  it("coerces a caller-supplied EDITING phase to FILMING", async () => {
+  it("stores a caller-supplied EDITING phase as asked, with no job", async () => {
     const res = await POST(makeRequest({ creativePhase: "EDITING" }));
     expect(res.status).toBe(201);
     const callArgs = scheduledPostCreateMock.mock.calls[0][0];
-    expect(callArgs.data.creativePhase).toBe("FILMING");
+    expect(callArgs.data.creativePhase).toBe("EDITING");
+    expect(callArgs.data).not.toHaveProperty("editClaimDueAt");
+    expect(callArgs.data).not.toHaveProperty("editDeliveryDueAt");
   });
 
   it("creates the draft with a POSITIVE sortOrder (never the 0 sentinel)", async () => {

@@ -14,7 +14,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireAdmin } from "@/lib/admin-auth";
+import { requireAdmin, requireAdminAny } from "@/lib/admin-auth";
+import type { AdminGrant } from "@/lib/admin/surfaces";
+
+/**
+ * SHARED READ — the UGC Deals tab, the Inspiration tab and the Boosted
+ * Accounts tab all list campaigns. ANY-of, so holding one of the three is
+ * enough to read. Creating a master campaign is NOT shared: that is
+ * `page:campaigns` alone, below.
+ */
+const CAMPAIGN_LIST_GRANTS: readonly AdminGrant[] = [
+  "page:campaigns",
+  "page:inspiration-content",
+  "page:boosted-accounts",
+];
 
 const createSchema = z
   .object({
@@ -33,7 +46,7 @@ const createSchema = z
   .strict();
 
 export async function GET() {
-  const auth = await requireAdmin();
+  const auth = await requireAdminAny(CAMPAIGN_LIST_GRANTS);
   if (auth.error) return auth.error;
 
   const [brandLinked, ungrouped, brands] = await Promise.all([
@@ -175,7 +188,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:campaigns");
   if (auth.error) return auth.error;
 
   let body: unknown;

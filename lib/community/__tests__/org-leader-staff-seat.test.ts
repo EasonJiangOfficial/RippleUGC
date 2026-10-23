@@ -56,6 +56,12 @@ const { mockPrisma, mockFindMany, mockFindFirst, mockUserFindUnique } =
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
 import { requireOrgLeader, requireOrgManager } from "@/lib/community/auth";
+import { PLATFORM_STAFF_TEAM_ROLE } from "@/lib/org/staff-content-access";
+import {
+  refusePlatformStaffWrite,
+  refuseStaffWrite,
+} from "@/lib/org/staff-write-guard";
+import { refuseStaffResourceWrite } from "@/app/api/org/resources/write-guard";
 
 const ORG_ID = "org-1";
 const STAFF_ID = "staff-1";
@@ -178,4 +184,129 @@ describe("the widening is CONTENT ONLY", () => {
       expect(res.orgId).toBeNull();
     });
   }
+});
+
+/**
+ * ═══ THE PLATFORM-ORG ESCALATION ═══════════════════════════════════════════
+ *
+ * `ensurePlatformEditorSeat` (lib/editor/provisioning.ts) mints an EDITOR seat
+ * in the RIPPLE PLATFORM ORG for every self-serve editor an admin approves.
+ * `requireOrgStaffSession` takes the OLDEST confined seat with NO org
+ * predicate, so for a pool-only editor that seat IS the platform org — and the
+ * staff fallback then handed them author + DELETE authority over Ripple's own
+ * Resources / Courses / Recorded calls (the training material their seat only
+ * entitles them to WATCH), across all of `STAFF_ORG_CONTENT_API_PREFIXES`.
+ * Every pool editor resolves the SAME org, so it was cross-write between
+ * editors inside one shared tenant too.
+ *
+ * ⚠️ THE REFUSAL WAS TOO WIDE (2026-08-29). The first cut answered a bare 403
+ * `{ error: "Forbidden" }`, which also took away the READ — and reading is the
+ * whole reason that seat is minted. The owner opened /editor/resources as
+ * `editor@ripple.local` and got a red "Forbidden" with an un-workable "Try
+ * again". So the seat is now ADMITTED with a distinct, write-less
+ * `teamRole === "PLATFORM_STAFF"`, and the write verbs refuse THAT — see
+ * `refusePlatformStaffWrite` and
+ * lib/org/__tests__/staff-content-write-guard-parity.test.ts, which is what
+ * keeps the escalation closed as new write routes are added.
+ *
+ * These fail against the unguarded fallback: it returned `teamRole === "STAFF"`
+ * with `orgId === PLATFORM_ORG_ID`, i.e. a seat every write handler treats as
+ * an author.
+ */
+const PLATFORM_ORG_ID = "ripple-platform-org";
+
+/** The org row lookup answers per-id, so platform and real orgs coexist. */
+function seedOrgRows() {
+  mockUserFindUnique.mockImplementation(
+    ({ where }: { where: { id: string } }) =>
+      Promise.resolve(
+        where.id === PLATFORM_ORG_ID
+          ? {
+              isPlatformOrg: true,
+              orgType: "BRAND",
+              brandName: "Ripple",
+              roadmapEnabled: true,
+            }
+          : {
+              isPlatformOrg: false,
+              orgType: "COMMUNITY",
+              brandName: "Local Community",
+              roadmapEnabled: true,
+            },
+      ),
+  );
+}
+
+describe("the staff fallback never resolves the Ripple platform org", () => {
+  beforeEach(seedOrgRows);
+
+  for (const role of ["VA", "EDITOR", "HEAD_EDITOR"] as const) {
+    it(`lets a pool-only ${role} seat READ the platform library`, async () => {
+      seed([{ brandId: PLATFORM_ORG_ID, role }]);
+      const res = await requireOrgLeader({ allowStaff: true });
+      // ⚠️ FAILS AGAINST 2026-08-28: this answered 403 "Forbidden", which is
+      // the owner-reported /editor/resources bug.
+      expect(res.error).toBeNull();
+      expect(res.orgId).toBe(PLATFORM_ORG_ID);
+    });
+
+    it(`never gives a pool-only ${role} seat a WRITE-capable role`, async () => {
+      seed([{ brandId: PLATFORM_ORG_ID, role }]);
+      const res = await requireOrgLeader({ allowStaff: true });
+      // The load-bearing half. Not "STAFF" — a real employing org's STAFF may
+      // add content; this seat may not, and every write verb refuses it.
+      expect(res.teamRole).toBe(PLATFORM_STAFF_TEAM_ROLE);
+      expect(refusePlatformStaffWrite(res.teamRole)?.status).toBe(403);
+      expect(refuseStaffWrite(res.teamRole)?.status).toBe(403);
+      expect(refuseStaffResourceWrite(res.teamRole)?.status).toBe(403);
+    });
+  }
+
+  it("an approved pool editor whose platform seat is the OLDEST of several still cannot write", async () => {
+    // `requireOrgStaffSession` orders by invitedAt asc, so the seat minted at
+    // approval wins — holding a real org seat too does not promote them.
+    seed([
+      { brandId: PLATFORM_ORG_ID, role: "EDITOR" },
+      { brandId: ORG_ID, role: "EDITOR" },
+    ]);
+    const res = await requireOrgLeader({ allowStaff: true });
+    expect(res.orgId).toBe(PLATFORM_ORG_ID);
+    expect(res.teamRole).toBe(PLATFORM_STAFF_TEAM_ROLE);
+    expect(refusePlatformStaffWrite(res.teamRole)?.status).toBe(403);
+  });
+
+  it("a REAL employing org's staff keeps the write it was granted in 2026-08-19", async () => {
+    seed([{ brandId: ORG_ID, role: "EDITOR" }]);
+    const res = await requireOrgLeader({ allowStaff: true });
+    expect(res.teamRole).toBe("STAFF");
+    // The narrow guard lets them add content; the broad one still stops them
+    // rewriting or destroying an existing row.
+    expect(refusePlatformStaffWrite(res.teamRole)).toBeNull();
+    expect(refuseStaffWrite(res.teamRole)?.status).toBe(403);
+  });
+
+  it("still resolves a staff seat in a REAL employing org", async () => {
+    seed([{ brandId: ORG_ID, role: "EDITOR" }]);
+    const res = await requireOrgLeader({ allowStaff: true });
+    expect(res.error).toBeNull();
+    expect(res.orgId).toBe(ORG_ID);
+    expect(res.teamRole).toBe("STAFF");
+  });
+
+  it("does NOT block a real authority seat on the platform org (admins author there)", async () => {
+    // The guard is scoped to the staff FALLBACK: `requireOrgSession` succeeds
+    // for an OWNER/MANAGER, so that path never reaches the platform check.
+    seed([{ brandId: PLATFORM_ORG_ID, role: "MANAGER" }]);
+    const res = await requireOrgLeader({ allowStaff: true });
+    expect(res.error).toBeNull();
+    expect(res.orgId).toBe(PLATFORM_ORG_ID);
+    expect(res.teamRole).toBe("MANAGER");
+  });
+
+  it("requireOrgManager still 403s a platform pool editor", async () => {
+    seed([{ brandId: PLATFORM_ORG_ID, role: "EDITOR" }]);
+    const res = await requireOrgManager();
+    expect(res.error?.status).toBe(403);
+    expect(res.orgId).toBeNull();
+  });
 });

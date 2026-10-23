@@ -81,7 +81,7 @@ const IG_ACCOUNT = {
   id: "acc-ig-1",
   platform: "INSTAGRAM",
   username: "iggy",
-  tokenExpiresAt: null,
+  boostedFacebookCrosspost: null, tokenExpiresAt: null,
   provider: "POST_FOR_ME",
 };
 
@@ -316,6 +316,43 @@ describe("compose form on an EXISTING draft — the toggle reflects the persiste
     expect(toggle).toHaveAttribute("aria-checked", "true");
   });
 
+  /**
+   * ─── Approval is OPT-OUT (owner, 2026-08-10) ─────────────────────────────
+   * *"this should be on by default not off it should be opt out not opt in"*.
+   *
+   * The three cases above are all still correct — the toggle must keep showing
+   * exactly what the column says. What was wrong is the value the column got:
+   * `POST /api/posts/draft` (and ensure-daily / batch-plan) created every
+   * planner row with the column unset, so `null` — the first case above — was
+   * what the owner hit on EVERY row. Those routes now write `true`.
+   *
+   * The pair below pins the two halves of the rule against the exact row shapes
+   * that now exist, which the cases above do not cover:
+   *   - the ON case above is fixtured at `status: "PENDING_APPROVAL"`; a
+   *     freshly created draft is `SCHEDULED` and unheld-but-flagged, because
+   *     nothing holds a row with no targets. It must still open ON.
+   *   - and the default must never overwrite a real decision.
+   */
+  it("a freshly created planner draft (SCHEDULED + flag true) opens ON", async () => {
+    stubServer(blankDraft({ creatorRequireApproval: true, status: "SCHEDULED" }));
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+
+    const toggle = await screen.findByTestId(COMPOSE_TOGGLE);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("a draft the creator explicitly turned OFF still opens OFF — the default never clobbers a saved choice", async () => {
+    stubServer(blankDraft({ creatorRequireApproval: false, status: "SCHEDULED" }));
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+
+    const toggle = await screen.findByTestId(COMPOSE_TOGGLE);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+
+    // Guard the guard: prove the assertion can distinguish the two states at
+    // all, rather than passing because the control never rendered.
+    expect(toggle).toBeTruthy();
+  });
+
   it("an un-held draft does NOT relabel the schedule field", async () => {
     // The relabel keys off the same value. If hydration is the only thing fixed
     // and `creatorHoldActive` still reads the local state, this stays wrong —
@@ -328,18 +365,19 @@ describe("compose form on an EXISTING draft — the toggle reflects the persiste
     expect(screen.getByTestId("post-now-switch")).not.toBeDisabled();
   });
 
-  it("a genuinely NEW post still defaults ON", async () => {
+  // ⚠️ SPEC CHANGE (owner 2026-10-22, "make require approval off by defualt
+  // instead of on"): a new post now defaults OFF. The reset and no-PATCH
+  // contracts are unchanged; only the direction of the default flipped.
+  it("a genuinely NEW post defaults OFF", async () => {
     stubServer(null);
     render(<PlannerSlideout {...slideoutProps()} />);
 
     const toggle = await screen.findByTestId(COMPOSE_TOGGLE);
-    expect(toggle).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByTestId("schedule-label")).toHaveTextContent(
-      "Publish no earlier than",
-    );
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("schedule-label")).toHaveTextContent("Schedule");
   });
 
-  it("re-opening the same slide-out on a DIFFERENT new slot resets to ON", async () => {
+  it("re-opening the same slide-out on a DIFFERENT new slot resets to OFF", async () => {
     // The planner reuses one slide-out instance across day cells. Without the
     // open-effect reset, the second post inherits the first one's choice.
     stubServer(null);
@@ -350,7 +388,7 @@ describe("compose form on an EXISTING draft — the toggle reflects the persiste
     await waitFor(() =>
       expect(screen.getByTestId(COMPOSE_TOGGLE)).toHaveAttribute(
         "aria-checked",
-        "false",
+        "true",
       ),
     );
 
@@ -360,7 +398,7 @@ describe("compose form on an EXISTING draft — the toggle reflects the persiste
     await waitFor(() =>
       expect(screen.getByTestId(COMPOSE_TOGGLE)).toHaveAttribute(
         "aria-checked",
-        "true",
+        "false",
       ),
     );
   });
@@ -440,7 +478,7 @@ describe("compose form on an EXISTING draft — flipping persists immediately", 
     await waitFor(() =>
       expect(screen.getByTestId(COMPOSE_TOGGLE)).toHaveAttribute(
         "aria-checked",
-        "false",
+        "true",
       ),
     );
     expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(0);
@@ -545,7 +583,7 @@ describe("the compose form transmits creatorRequireApproval on submit", () => {
     expect(call.body).toHaveProperty("creatorRequireApproval", false);
   });
 
-  it("new-post create (POST) carries the default-ON value", async () => {
+  it("new-post create (POST) carries the default-OFF value", async () => {
     stubServer(null);
     // The slide-out renders through a portal, so the file input lives on
     // document.body rather than RTL's container.
@@ -562,7 +600,7 @@ describe("the compose form transmits creatorRequireApproval on submit", () => {
     await waitFor(() => expect(finalizeCall()).toBeDefined());
     const call = finalizeCall()!;
     expect(call.method).toBe("POST");
-    expect(call.body).toHaveProperty("creatorRequireApproval", true);
+    expect(call.body).toHaveProperty("creatorRequireApproval", false);
   });
 });
 

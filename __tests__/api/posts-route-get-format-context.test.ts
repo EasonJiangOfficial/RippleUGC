@@ -78,13 +78,13 @@ describe("GET /api/posts — format-context join", () => {
         id: "post-with-format",
         trendingFormatId: "fmt-1",
         video: null,
-        targets: [],
+        targets: [], plannedEditRequests: [],
       },
       {
         id: "post-without-format",
         trendingFormatId: null,
         video: null,
-        targets: [],
+        targets: [], plannedEditRequests: [],
       },
     ]);
     trendingFormatFindManyMock.mockResolvedValue([
@@ -116,7 +116,7 @@ describe("GET /api/posts — format-context join", () => {
 
   it("resolves trendingFormat: null (not a crash) when the stamped format no longer exists", async () => {
     setPlannerRows([
-      { id: "post-orphan-format", trendingFormatId: "fmt-deleted", video: null, targets: [] },
+      { id: "post-orphan-format", trendingFormatId: "fmt-deleted", video: null, targets: [], plannedEditRequests: [] },
     ]);
     trendingFormatFindManyMock.mockResolvedValue([]); // deleted/unpublished — findMany returns nothing
 
@@ -128,8 +128,8 @@ describe("GET /api/posts — format-context join", () => {
 
   it("issues ZERO trendingFormat queries when no row in the page carries a format", async () => {
     setPlannerRows([
-      { id: "p1", trendingFormatId: null, video: null, targets: [] },
-      { id: "p2", trendingFormatId: null, video: null, targets: [] },
+      { id: "p1", trendingFormatId: null, video: null, targets: [], plannedEditRequests: [] },
+      { id: "p2", trendingFormatId: null, video: null, targets: [], plannedEditRequests: [] },
     ]);
 
     const res = await GET(req());
@@ -141,9 +141,9 @@ describe("GET /api/posts — format-context join", () => {
 
   it("dedupes distinct format ids into ONE query even when many rows share a format (no N+1)", async () => {
     setPlannerRows([
-      { id: "p1", trendingFormatId: "fmt-shared", video: null, targets: [] },
-      { id: "p2", trendingFormatId: "fmt-shared", video: null, targets: [] },
-      { id: "p3", trendingFormatId: "fmt-shared", video: null, targets: [] },
+      { id: "p1", trendingFormatId: "fmt-shared", video: null, targets: [], plannedEditRequests: [] },
+      { id: "p2", trendingFormatId: "fmt-shared", video: null, targets: [], plannedEditRequests: [] },
+      { id: "p3", trendingFormatId: "fmt-shared", video: null, targets: [], plannedEditRequests: [] },
     ]);
     trendingFormatFindManyMock.mockResolvedValue([
       { id: "fmt-shared", name: "Shared Format", description: "Why it works." },

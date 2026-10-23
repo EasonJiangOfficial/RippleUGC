@@ -104,3 +104,57 @@ describe("Sidebar · admin + profile footer", () => {
     expect(nav.className).toMatch(/min-h-0/);
   });
 });
+
+/**
+ * M7 (role-visibility audit, 2026-08-28). The Admin row was gated on
+ * `adminRole === "ADMIN"` alone, which a SCOPED admin NEVER holds — there is
+ * deliberately no UserRole member for one, "is a scoped admin" is
+ * `adminCapabilities` being non-empty (lib/admin/surfaces.ts). So the partner
+ * accounts the owner asked for on 2026-08-26 had no in-app link to /admin at
+ * all and had to know the URL.
+ */
+describe("Sidebar · the Admin row and SCOPED admins", () => {
+  function stubUser(user: Record<string, unknown>) {
+    mockUseSession.mockReturnValue({
+      data: {
+        user: {
+          id: "u1",
+          role: "CREATOR",
+          name: "Partner",
+          email: "partner@example.com",
+          ...user,
+        },
+      },
+      status: "authenticated",
+    });
+  }
+
+  it("a scoped partner admin gets the Admin row", () => {
+    stubUser({
+      adminRole: "USER",
+      adminCapabilities: ["page:boosted-accounts"],
+    });
+    render(<SidebarContent />);
+    expect(screen.getByRole("link", { name: "Admin" }).getAttribute("href")).toBe(
+      "/admin",
+    );
+  });
+
+  it("a legacy capability string counts too — the same aliases the wall uses", () => {
+    stubUser({ adminRole: "USER", adminCapabilities: ["BOOSTED_CAMPAIGNS"] });
+    render(<SidebarContent />);
+    expect(screen.getByRole("link", { name: "Admin" })).toBeTruthy();
+  });
+
+  it("LOAD-BEARING NEGATIVE: an ordinary creator gets no Admin row", () => {
+    stubUser({ adminRole: "USER", adminCapabilities: [] });
+    render(<SidebarContent />);
+    expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
+  });
+
+  it("an unrecognised grant string grants nothing — sanitiser, not truthiness", () => {
+    stubUser({ adminRole: "USER", adminCapabilities: ["not-a-real-grant"] });
+    render(<SidebarContent />);
+    expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
+  });
+});

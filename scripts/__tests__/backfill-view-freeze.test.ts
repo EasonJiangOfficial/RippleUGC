@@ -7,6 +7,8 @@
  * posts belonging to campaigns that deliberately WIDENED their window (one at
  * 36, two at 60) and are still inside it. These cases pin that it cannot.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { freezeDecision } from "../backfill-view-freeze";
 import { DEFAULT_VIEW_FREEZE_DAYS } from "@/lib/view-freeze-defaults";
@@ -69,5 +71,31 @@ describe("the boundary matches the sync path to the day", () => {
 
   it("a brand-new post is never frozen", () => {
     expect(freezeDecision(postedDaysAgo(0), null, 14, NOW).freeze).toBe(false);
+  });
+});
+
+describe("this is the ONLY view-freeze backfill (no divergent duplicate)", () => {
+  it("scripts/backfill-pfm-view-freeze.ts stays deleted", () => {
+    // PR #1513 shipped a second, PFM-only backfill for the SAME `viewsFrozen`
+    // column with a DIFFERENT boundary: a raw millisecond `>` instead of the
+    // truncating day comparison pinned above. Measured on production
+    // 2026-08-25 over the 21,059 unfrozen, view-synced PlatformPost rows (all
+    // 21,059 of which are POST_FOR_ME, so the PFM narrowing bought nothing):
+    // the millisecond form freezes 16,099 rows, the truncating form 15,788 —
+    // 311 rows on which the two backfills disagree, every one of them only
+    // fractionally past its window and still counted by the live sync.
+    //
+    // Its header also told the operator that `--apply` "stops pay-counting".
+    // It does not: lib/pay-cycle-service.ts pays on `viewCount` and never
+    // reads `viewsFrozen`. The freeze is indirect — the sync stops updating
+    // `viewCount` past the window — so flipping the flag on already-synced
+    // posts changes no money at all. The surviving script says so explicitly.
+    //
+    // Two scripts for one write-only column is one too many. If a second one
+    // is ever needed, it must reuse `freezeDecision` rather than re-derive the
+    // boundary.
+    expect(
+      existsSync(join(process.cwd(), "scripts", "backfill-pfm-view-freeze.ts")),
+    ).toBe(false);
   });
 });

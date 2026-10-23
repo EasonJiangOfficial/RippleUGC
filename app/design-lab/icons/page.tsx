@@ -136,7 +136,7 @@ export default function IconIdentityPage() {
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3">
             <div className="flex items-center gap-2">
               <MeaningIcon meaning="money" icon={DollarSign} tile />
-              <span className="text-sm text-[var(--text-body)]">money — emerald, a SUBJECT</span>
+              <span className="text-sm text-[var(--text-body)]">money: emerald, a SUBJECT</span>
             </div>
             <span
               className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium"
@@ -148,14 +148,14 @@ export default function IconIdentityPage() {
               Paid
             </span>
             <span className="text-sm text-[var(--text-body)]">
-              success — forest, a STATE, always a badge
+              success: forest, a STATE, always a badge
             </span>
           </div>
         </section>
 
         <section className="flex flex-col gap-2">
           <h2 className="text-xs font-medium uppercase tracking-wide text-[var(--text-muted)]">
-            Deliberately still grey — actions and chrome
+            Deliberately still grey: actions and chrome
           </h2>
           <div className="flex items-center gap-4 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3 text-[var(--text-muted)]">
             {[Pencil, Trash2, Search].map((Icon, i) => (

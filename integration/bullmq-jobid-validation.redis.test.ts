@@ -93,7 +93,7 @@ describe("this repo's jobId shapes under the real rule", () => {
   });
 
   /**
-   * REGRESSION GUARD for a bug this suite FOUND and this PR FIXES (#75).
+   * TOMBSTONE (2026-08-08) — the `vaWarmupReminderJobId` case lived here.
    *
    */
   it("the admin sync-popular-creators jobId is colon-free and enqueues", async () => {

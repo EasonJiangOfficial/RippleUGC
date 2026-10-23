@@ -32,30 +32,16 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
-import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
+import { routeHandler } from "@/lib/api/json-boundary";
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
+import { withdrawRefusal } from "@/lib/editing/withdraw-refusal";
+import { EDIT_TRANSPORT_REFUSAL } from "@/lib/editor/locked-post";
+import { finishDeadlinePatch } from "@/lib/editor/deadlines";
+import { cancelEditRequestByCreator } from "@/lib/editor/requests";
 
 type Params = { params: Promise<{ id: string }> };
 
-/** The reason a row cannot be pulled back, or `null` when it can. */
-export function withdrawRefusal(row: {
-  creativePhase: string;
-  editorState: string;
-  editedVideoId: string | null;
-}): string | null {
-  if (row.editedVideoId) {
-    return "Your editor already sent a cut back. Use it, ask for changes, or keep your original.";
-  }
-  if (row.creativePhase !== EDITOR_HOLD_PHASE) {
-    return "This post is not with your editor.";
-  }
-  if (row.editorState !== "NOT_STARTED") {
-    return "Your editor has already started on this, so it cannot be pulled back.";
-  }
-  return null;
-}
-
-export const POST = withJsonErrorBoundary<Params>(
+export const POST = routeHandler<Params>(
   "creator/editing-queue/withdraw",
   async (_req, { params }) => {
     const { userId, error } = await requireSession();
@@ -77,10 +63,40 @@ export const POST = withJsonErrorBoundary<Params>(
     // raised the hand-off may take it back.
     const post = await prisma.scheduledPost.findFirst({
       where: { id, userId },
-      select: { id: true, creativePhase: true, editorState: true, editedVideoId: true },
+      select: { id: true, publishTransport: true, creativePhase: true, editorState: true, editedVideoId: true, editClaimDueAt: true, editDeliveryDueAt: true, plannedEditRequests: { select: { id: true, status: true } } },
     });
     if (!post) {
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    }
+
+    if (post.publishTransport !== null) return NextResponse.json({ error: EDIT_TRANSPORT_REFUSAL }, { status: 409 });
+
+    // Pool jobs leave the ScheduledPost in FILMING + NOT_STARTED. Their live
+    // state — and the creator's debit — belongs to the linked EditRequest, so
+    // the queue correctly renders them as AWAITING_EDITOR while the legacy
+    // post-only refusal below correctly says the post itself is not a named
+    // editor hand-off. Withdraw through the request's existing AVAILABLE-only
+    // CAS instead: it owns the refund, creator ownership check, and the guard
+    // that refuses once an editor has claimed the work.
+    //
+    // Prefer CLAIMED if corrupt/legacy data has more than one live request. A
+    // creator must not cancel an AVAILABLE sibling and receive success while
+    // an editor is already working on the same post.
+    const poolRequest = post.plannedEditRequests
+      .filter((request) => request.status === "CLAIMED" || request.status === "AVAILABLE")
+      .sort((left, right) => {
+        if (left.status !== right.status) return left.status === "CLAIMED" ? -1 : 1;
+        return left.id.localeCompare(right.id);
+      })[0];
+    if (poolRequest) {
+      const result = await cancelEditRequestByCreator(poolRequest.id, userId);
+      if (!result.ok) {
+        return NextResponse.json(
+          { error: result.message },
+          { status: result.status },
+        );
+      }
+      return NextResponse.json({ ok: true, refundedCredits: result.refundedCredits });
     }
 
     const refusal = withdrawRefusal(post);
@@ -90,16 +106,33 @@ export const POST = withJsonErrorBoundary<Params>(
       where: {
         id,
         userId,
-        creativePhase: EDITOR_HOLD_PHASE,
+        publishTransport: null,
+        ...OUT_AT_EDITOR_WHERE,
+        creativePhase: post.creativePhase,
         editorState: "NOT_STARTED",
         editedVideoId: null,
       },
       data: {
-        creativePhase: "FILMING",
+        creativePhase: post.creativePhase === "EDITING" ? "FILMING" : post.creativePhase,
         editorState: "NOT_STARTED",
         editedByUserId: null,
         editStartedAt: null,
         editDoneAt: null,
+        // ═══ AND THE EDITOR'S CLOCKS STOP — editing-assignment-13 ═════════
+        //
+        // The hand-off ARMED `editClaimDueAt` (`handOffDeadlinePatch`); this
+        // reverses the hand-off, so it has to disarm it. It did not, and
+        // `runEditDeadlineSweep`'s `overdueDeadlineWhere` reads ONLY the clocks
+        // and the missed marker — not the phase — so 24h after a pull-back the
+        // sweep opened a CLAIM_TIMEOUT escalation against the editor (admin
+        // queue noise, blaming them for a post nobody held) and told the
+        // creator *"Your editor has not started X within 24 hours"* about a
+        // post they had taken back themselves.
+        //
+        // `finishDeadlinePatch()` is the ONE function that clears both clocks,
+        // shared with the pool delivery's attach (`attachDeliveredCutInTx`,
+        // lib/editor/requests.ts) — the sibling half of the same defect.
+        ...finishDeadlinePatch(),
       },
     });
     if (count === 0) {

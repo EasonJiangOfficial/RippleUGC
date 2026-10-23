@@ -3,7 +3,7 @@
  *
  * Post-mortem #12 (codex revision): the user-facing senders below
  * (`sendFailureEmail`, `sendPostSuccessEmail`, `sendTokenExpiryEmail`,
- * `sendTrialBudgetEmail`) write to the EmailOutbox table — they do
+ * `sendTrialEndingEmail`) write to the EmailOutbox table — they do
  * NOT call Resend / SES directly. A separate worker (`worker/email-outbox.ts`)
  * drains the outbox via the codex-revised provider chain. Each sender
  * computes a deterministic `messageKey` so a retry from the caller
@@ -33,7 +33,6 @@ import {
   emailFootnote,
 } from "@/lib/email/brand";
 import { signRetryToken } from "@/lib/posts/retry-token";
-import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { appUrl } from "@/lib/email/app-url";
 import { formatHandle } from "@/lib/platform-display";
 
@@ -183,31 +182,46 @@ export async function sendTokenExpiryEmail(
   });
 }
 
-// ─── Trial expiry (outbox) ──────────────────────────────────────────────────
+// ─── Trial ending / ended (outbox) ──────────────────────────────────────────
+//
+// ═══ DAYS, NOT POSTS (owner ruling, 2026-08-31) ════════════════════════════
+// Verbatim: *"it should be 7 days, theres no 5 posts and the trial is over,
+// the person can use normal api posting, they have enough credits for 5
+// boosted posts"*.
+//
+// This email has now been all three things in seventeen days, and every
+// version before this one was a false statement in a real inbox:
+//   · a countdown, retired 2026-08-15 when the owner deleted the clock;
+//   · a post-budget nudge ("you have N free videos left"), written that day
+//     and correct only while five publications ended the trial. They no
+//     longer end anything, so it named a limit the product does not have and
+//     told creators to pay for posting that is free on every plan.
+// The clock is the only ending, so the nudge counts down the clock. This also
+// CLOSES the under-coverage the worker had filed against itself: an account
+// whose week ran out with videos to spare was gated and never told why.
+//
+// TWO moments are worth an email and true when sent: the last day, and the
+// day it ends. Anything earlier is noise.
 
-function renderTrialBudgetHtml(postsLeft: number): {
+function renderTrialEndingHtml(daysLeft: number): {
   subject: string;
   html: string;
 } {
   const url = `${appUrl()}/pricing`;
 
-  // ⚠️ POSTS, NOT DAYS — owner ruling 2026-08-15: the trial is
-  // TRIAL_FREE_POSTS posted videos and has NO time limit. This email used to
-  // say "your trial expires in N days", which was the loudest of the surfaces
-  // that lied: it named a deadline the product no longer has.
-  const isSpent = postsLeft <= 0;
-  const videos = `${postsLeft} free video${postsLeft === 1 ? "" : "s"}`;
+  const isOver = daysLeft <= 0;
+  const time = `${daysLeft} day${daysLeft === 1 ? "" : "s"}`;
 
-  const subject = isSpent
-    ? "You have used all your free RippleUGC posts"
-    : `You have ${videos} left on RippleUGC`;
+  const subject = isOver
+    ? "Your RippleUGC free trial has ended"
+    : `Your RippleUGC free trial ends in ${time}`;
 
-  const headline = isSpent
-    ? `You have posted all ${TRIAL_FREE_POSTS} of your free videos`
-    : `${videos} left in your free trial`;
+  const headline = isOver
+    ? "Your free trial has ended"
+    : `${time} left in your free trial`;
 
-  const body = isSpent
-    ? `Your free trial covered ${TRIAL_FREE_POSTS} posted videos and they are all out. Choose a plan to keep scheduling and publishing posts.`
+  const body = isOver
+    ? "Choose a plan to keep scheduling and publishing posts."
     : "Choose a plan now to keep full access to scheduling, UGC deals, and publishing without a break.";
 
   return {
@@ -217,32 +231,29 @@ function renderTrialBudgetHtml(postsLeft: number): {
        ${emailHeading(headline)}
        <p style="color:${EMAIL_BRAND.body};margin:0 0 20px;line-height:1.55;font-size:15px;">${body}</p>
        ${emailButton(url, "Choose a plan")}
-       ${emailFootnote("You're receiving this because your RippleUGC free trial is nearly used up.")}`,
+       ${emailFootnote("You're receiving this because your RippleUGC free trial is nearly over.")}`,
       480,
     ),
   };
 }
 
 /**
- * Enqueue the trial-budget email. Resolves on outbox enqueue, NOT on actual
+ * Enqueue the trial-ending email. Resolves on outbox enqueue, NOT on actual
  * delivery — the email-outbox worker drains every 60 s.
  *
- * ⚠️ IDEMPOTENCY IS KEYED ON THE REMAINING COUNT, NOT ON THE DAY, AND THAT IS
- * THE POINT. The old key was `trial-expiry:<email>:<YYYY-MM-DD>`, which
- * collapsed a second tick within one day — safe only because the cron that fed
- * it selected a ±24h window around `trialEndsAt`, so it could fire on at most
- * two days. With the clock deleted there is no such window: "the budget is
- * spent" is a STANDING condition, and a daily key would mail the same creator
- * every morning until they decided. Keying on `postsLeft` sends each threshold
- * exactly once, ever.
+ * ⚠️ IDEMPOTENCY IS KEYED ON THE THRESHOLD, NOT ON THE CALENDAR DAY. "The
+ * trial has ended" is a STANDING condition — the cron re-selects the same row
+ * every morning until the creator decides — so a `<YYYY-MM-DD>` key would mail
+ * them daily forever. `daysLeft` is clamped at 0, so the ended state collapses
+ * to ONE key and each threshold sends exactly once, ever.
  */
-export async function sendTrialBudgetEmail(
+export async function sendTrialEndingEmail(
   to: string,
-  postsLeft: number,
+  daysLeft: number,
 ): Promise<void> {
   if (await isSuppressed(to)) return;
-  const { subject, html } = renderTrialBudgetHtml(postsLeft);
-  const messageKey = `trial-posts:${normaliseEmail(to)}:${Math.max(0, postsLeft)}`;
+  const { subject, html } = renderTrialEndingHtml(daysLeft);
+  const messageKey = `trial-days:${normaliseEmail(to)}:${Math.max(0, daysLeft)}`;
   await enqueueEmail({ messageKey, to, subject, html });
 }
 
@@ -514,7 +525,7 @@ function renderWarmupAccountsList(accounts: ReminderAccount[]): string {
   return `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:8px 0 20px;">${rows}</table>`;
 }
 
-function renderWarmupReminderHtml(
+export function renderWarmupReminderHtml(
   scheduledPostId: string,
   campaignName: string,
   accounts: ReminderAccount[],
@@ -588,7 +599,7 @@ function renderFailureHtml(
     html: emailShell(
       `${emailEyebrow("RippleUGC", EMAIL_BRAND.danger)}
        ${emailHeading("Your post had an issue")}
-       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${greeting(options.firstName ?? null)} ${intro}${hasRetryable ? " You can re-publish a failed account in one click below — no need to log in." : ""}</p>
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${greeting(options.firstName ?? null)} ${intro}${hasRetryable ? " You can re-publish a failed account in one click below, no need to log in." : ""}</p>
        ${renderTargetsTable(targets, scheduledPostId)}
        ${emailButton(esc(url), "View post details and logs")}
        <p style="color:${EMAIL_BRAND.faint};font-size:13px;margin-top:24px;">Post ID: <code style="color:${EMAIL_BRAND.body};font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${esc(scheduledPostId)}</code></p>
@@ -631,7 +642,7 @@ export async function sendPaymentFailedEmail(
   invoiceId?: string,
 ): Promise<void> {
   // Producer-side suppression for parity with every other sender
-  // (sendTokenExpiryEmail, sendTrialBudgetEmail, sendPostSuccessEmail,
+  // (sendTokenExpiryEmail, sendTrialEndingEmail, sendPostSuccessEmail,
   // sendFailureEmail, sendWarmupReminderEmail). Skip enqueueing for a
   // bounced/complained recipient rather than relying solely on the outbox
   // drain's suppression check.
@@ -649,10 +660,10 @@ export async function sendPaymentFailedEmail(
     messageKey,
     to,
     subject: "⚠️ Your payment failed. Update your billing info",
-    html: `
-      <p>We were unable to process your latest payment for RippleUGC Pro.</p>
-      <p>Please <a href="${settingsUrl}">update your billing information</a> to keep your Pro features active.</p>
-      <p>If you need help, reply to this email.</p>
-    `,
+    html: emailShell(
+      `<p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">We were unable to process your latest payment for RippleUGC Pro.</p>
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">Please <a href="${settingsUrl}">update your billing information</a> to keep your Pro features active.</p>
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">If you need help, reply to this email.</p>`,
+    ),
   });
 }

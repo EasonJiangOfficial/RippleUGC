@@ -25,7 +25,12 @@ describe("app/posts/create/page.tsx forwards staleness to the composer", () => {
   it("names the flag in the ComposerAccount mapping", () => {
     const start = source.indexOf("<NewVideoComposer");
     expect(start).toBeGreaterThan(-1);
-    const block = source.slice(start, start + 2000);
+    // Scope to the WHOLE composer element, not a fixed byte window: the
+    // mapping sits behind several long comment blocks now, and a fixed
+    // window silently starts cutting the field it is meant to guard.
+    const end = source.indexOf("</SectionErrorBoundary>", start);
+    expect(end).toBeGreaterThan(start);
+    const block = source.slice(start, end);
     expect(block).toContain("tokenExpired");
   });
 

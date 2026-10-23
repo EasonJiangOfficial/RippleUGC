@@ -5,13 +5,18 @@
  * Works with any Redis provider (Railway, Upstash, local, etc.).
  */
 import IORedis from "ioredis";
+import { getKeyPrefix } from "@/lib/redis-namespace";
 
 let redis: IORedis | null = null;
 
 function getRedis(): IORedis {
   if (!redis) {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-    redis = new IORedis(url, { maxRetriesPerRequest: 1, lazyConnect: true });
+    redis = new IORedis(url, {
+      maxRetriesPerRequest: 1,
+      lazyConnect: true,
+      keyPrefix: getKeyPrefix(),
+    });
     redis.on("error", () => {}); // suppress connection errors (fail open)
   }
   return redis;

@@ -15,7 +15,7 @@ const querySchema = z.object({
 
 export async function GET(req: NextRequest) {
   // Admin-only — the user-side tag UI was removed; see tags/route.ts (FIX 5).
-  const { error: adminError } = await requireAdmin();
+  const { error: adminError } = await requireAdmin("page:refresh-tags");
   if (adminError) return adminError;
 
   const {

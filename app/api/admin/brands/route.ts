@@ -8,7 +8,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { cancelStripeSubscription } from "@/lib/plan";
 import bcrypt from "bcryptjs";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   assertUserDeletable,
   deleteUserPreservingFinancials,
@@ -18,10 +18,10 @@ import {
 
 // Shared 409 message for a brand delete refused because money is still moving.
 const IN_FLIGHT_PAYOUT_MESSAGE =
-  "This brand has in-flight payouts — money is still moving to creators or being collected/held. Settle or cancel those pay cycles before deleting the brand.";
+  "This brand has in-flight payouts: money is still moving to creators or being collected/held. Settle or cancel those pay cycles before deleting the brand.";
 
 async function postHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("manage.destructive");
   if (error) return error;
 
   const body = await req.json().catch(() => ({}));
@@ -99,10 +99,10 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json(brand, { status: 201 });
 }
 
-export const POST = withJsonErrorBoundary("admin/brands POST", postHandler);
+export const POST = routeHandler("admin/brands POST", postHandler);
 
 async function deleteHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("manage.destructive");
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
@@ -164,4 +164,4 @@ async function deleteHandler(req: NextRequest) {
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary("admin/brands DELETE", deleteHandler);
+export const DELETE = routeHandler("admin/brands DELETE", deleteHandler);

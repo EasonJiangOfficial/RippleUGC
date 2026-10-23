@@ -14,6 +14,7 @@
  *   - Other existing query params are preserved across tab switches
  */
 import { describe, it, expect } from "vitest";
+import { ADMIN_SECTIONS } from "@/lib/admin/admin-navigation";
 import {
   ADMIN_TABS,
   DEFAULT_ADMIN_TAB,
@@ -31,22 +32,45 @@ describe("ADMIN_TABS allowlist", () => {
   });
 
   it("contains every tab currently rendered by AdminPage", () => {
-    // Tied to app/admin/page.tsx — if a tab is added there, it must be added
-    // here too. Keeping this assertion explicit catches drift.
-    const expected = [
-      "stats",
-      "manage",
-      "campaigns",
-      "settings",
-      "referrals",
-      "costs",
-      "inspiration-content",
-      "portfolio-builder",
-      "system-health",
-    ];
-    for (const slug of expected) {
-      expect(ADMIN_TABS).toContain(slug);
+    // READ FROM THE RENDERED NAV MODEL, not from a list copied out of it. This used to be a
+    // hand-maintained array, and a hand-maintained array cannot fail on drift:
+    // the v2/catchup merge dropped FIVE slugs from ADMIN_TABS (editors,
+    // editor-course, editor-roadmap, creator-roadmap, editor-resources) and
+    // this assertion stayed green because none of them were spelled here.
+    //
+    // The effect of a missing slug is total and silent: `resolveAdminTab`
+    // refuses the unknown `?tab=` value, `useAdminTab` strips it back out of the
+    // URL, and the tab renders "stats" forever. The button is visible and does
+    // nothing.
+    const rendered = ADMIN_SECTIONS.flatMap((section) => section.tabs.map((tab) => tab.id));
+    expect(rendered.length).toBeGreaterThan(10);
+    expect(new Set(rendered).size).toBe(rendered.length);
+    for (const slug of rendered) {
+      expect(ADMIN_TABS, `admin navigation renders a "${slug}" tab`).toContain(slug);
     }
+    expect(new Set(rendered)).toEqual(new Set(ADMIN_TABS));
+  });
+
+  it("exposes BOTH onboarding roadmap tabs — the editor one and the creator one", () => {
+    // The owner asked for both halves in one sentence (*"allow me to change
+    // onboarding steps for the creator side and editor side on admin panel"*)
+    // and only the editor half shipped, which they then had to report a second
+    // time. A slug missing here silently falls back to "stats", so the tab is
+    // simply not there — exactly the symptom that was reported.
+    expect(ADMIN_TABS).toContain("editor-roadmap");
+    expect(ADMIN_TABS).toContain("creator-roadmap");
+    // "partner-calls" went with boosted posting on 2026-10-21 (tombstoned in
+    // lib/admin/admin-tabs.ts), so the slug must stay out of the tab list.
+    expect(ADMIN_TABS).not.toContain("partner-calls");
+    expect(resolveAdminTab("creator-roadmap")).toBe("creator-roadmap");
+    expect(isAdminTab("creator-roadmap")).toBe(true);
+  });
+
+  it("keeps both finance tools as real admin tabs", () => {
+    expect(ADMIN_TABS).toContain("credit-calculator");
+    expect(ADMIN_TABS).toContain("escrow");
+    expect(resolveAdminTab("credit-calculator")).toBe("credit-calculator");
+    expect(resolveAdminTab("escrow")).toBe("escrow");
   });
 
   it("no longer exposes the retired manual Debug tab", () => {

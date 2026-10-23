@@ -305,6 +305,34 @@ describe('<VaBrandApprovalCard /> — MONEY-FREE leakage guard', () => {
   });
 });
 
+// Spec change 2026-10-21: boosted posting ended and credits are for editing
+// only, so approving never spends credits and no card says it does.
+describe('<VaBrandApprovalCard /> — approving spends no credits', () => {
+  it('shows no charge sentence, even on an old boosted row', () => {
+    render(
+      <VaBrandApprovalCard
+        post={makeRow({ premiumRail: true })}
+        onApprove={noop}
+        onNeedsChanges={noop}
+        onSendToBrand={noop}
+      />,
+    );
+    expect(screen.queryByTestId('approve-spends-credits')).toBeNull();
+  });
+
+  it('shows no charge sentence on an ordinary row', () => {
+    render(
+      <VaBrandApprovalCard
+        post={makeRow()}
+        onApprove={noop}
+        onNeedsChanges={noop}
+        onSendToBrand={noop}
+      />,
+    );
+    expect(screen.queryByTestId('approve-spends-credits')).toBeNull();
+  });
+});
+
 describe('<VaBrandApprovalCard /> — Approve / Needs-changes controls', () => {
   it('renders both decision controls in the default state', () => {
     render(

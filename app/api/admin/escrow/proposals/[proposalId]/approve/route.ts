@@ -22,7 +22,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   approveAdjustmentProposal,
   ProposalNotFoundError,
@@ -38,7 +38,17 @@ import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 type Params = { params: Promise<{ proposalId: string }> };
 
 async function postHandler(_req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  /**
+   * ⚠️ `escrow.adjust`, NOT `page:escrow`. This route EXECUTES the proposal:
+   * it posts the ADJUSTMENT ledger entry or performs the UNFREEZE. A proposal
+   * only exists because the amount was OVER ESCROW_MAX_ADJUSTMENT_CENTS, or
+   * was a positive credit onto a FROZEN account — i.e. the two riskiest money
+   * moves in the panel. Gating it on the READ grant inverted the two-man rule:
+   * creating the adjustment cost `escrow.adjust`, executing it cost nothing
+   * but the ability to look at the page. The second admin in "two-man" must
+   * hold at least as much as the first.
+   */
+  const guard = await requireAdmin("escrow.adjust");
   if (guard.error) return guard.error;
   const approverUserId = guard.userId!;
 
@@ -110,7 +120,7 @@ async function postHandler(_req: NextRequest, { params }: Params): Promise<NextR
     }
     if (err instanceof ProposalNotPendingError) {
       return NextResponse.json(
-        { error: "This proposal was already resolved by another admin — refresh and try again." },
+        { error: "This proposal was already resolved by another admin. Refresh and try again." },
         { status: 409 },
       );
     }
@@ -124,7 +134,7 @@ async function postHandler(_req: NextRequest, { params }: Params): Promise<NextR
     }
     if (err instanceof StaleEscrowVersionError) {
       return NextResponse.json(
-        { error: "The account changed concurrently — please retry." },
+        { error: "The account changed concurrently. Please retry." },
         { status: 409 },
       );
     }
@@ -132,7 +142,7 @@ async function postHandler(_req: NextRequest, { params }: Params): Promise<NextR
   }
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "admin/escrow/proposals/[proposalId]/approve POST",
   postHandler,
 );

@@ -15,6 +15,7 @@
  * SESSION user (requireSession), never resolveActingUserId.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import {
@@ -23,9 +24,10 @@ import {
 } from "@/lib/campaign/finish-join-campaign";
 import {
   attachWizardConnectedAccounts,
+  normalizeWizardAccountIds,
   normalizeWizardPlatforms,
 } from "@/lib/campaign/attach-wizard-accounts";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   hasUniqueViewThresholds,
   DUPLICATE_VIEWS_MESSAGE,
@@ -63,7 +65,7 @@ const finishSchema = z.object({
       (val) =>
         val === null ||
         val === undefined ||
-        (val.match(/#\S+/g) ?? []).length <= 5,
+        countHashtags(val) <= MAX_HASHTAGS,
       { message: "Maximum 5 hashtags allowed" },
     ),
   dailyVideos: z.number().int().min(1).max(30).optional(),
@@ -112,7 +114,38 @@ const finishSchema = z.object({
   tierEvaluationMode: z
     .enum(["PER_VIDEO", "COMBINED_BRACKETED", "COMBINED_FLAT"])
     .optional(),
+  // Stack 2 counting rules + the retainer and one-time flat-rate lanes.
+  // BOUNDS ARE A BYTE-FOR-BYTE MIRROR of patchSchema in PATCH
+  // /api/campaigns/[id] — that route is the backstop this one has to agree
+  // with, and it is also where the same creator edits these fields the moment
+  // the join has finished. Accepted here ONLY so a NOT-sponsored joiner (a
+  // standalone brandId-null master, or a COMMUNITY-org one — an OPEN campaign
+  // with no brand behind it) can set their own numbers instead of being shown
+  // a "Set by the campaign" chip nobody set. A brand-SPONSORED master still
+  // discards every one of them server-side: buildReplicaData strips all edits
+  // except `notes` there (lib/campaign/finish-join-campaign.ts), so a brand's
+  // committed retainer / one-time flat rate cannot be touched from this route.
+  viewAggregationMode: z.enum(["HIGHEST", "COMBINED"]).optional(),
+  viewFreezeDays: z.number().int().min(1).max(365).nullable().optional(),
+  retainerEnabled: z.boolean().optional(),
+  retainerAmount: z
+    .number()
+    .min(0)
+    .finite()
+    .max(MAX_PAY_RATE)
+    .nullable()
+    .optional(),
+  flatRateEnabled: z.boolean().optional(),
+  flatRateAmount: z
+    .number()
+    .min(0)
+    .finite()
+    .max(MAX_PAY_RATE)
+    .nullable()
+    .optional(),
   notes: z.string().max(10_000).nullable().optional(),
+  // ⛔ `boostedFacebookCrosspost` is no longer accepted (boosted posting ended
+  // 2026-10-21). zod strips it, so an old client's join still succeeds.
 });
 
 async function postHandler(req: NextRequest, { params }: Params) {
@@ -155,6 +188,18 @@ async function postHandler(req: NextRequest, { params }: Params) {
   // (it is not a campaign field), so it never pollutes the commit.
   const connectedPlatforms = normalizeWizardPlatforms(
     (raw as { connectedPlatforms?: unknown })?.connectedPlatforms as
+      | string[]
+      | undefined,
+  );
+  // The accounts the joiner EXPLICITLY ticked on step 5 — "post this campaign
+  // from these accounts of mine" (owner report 2026-08: the step listed every
+  // account the creator owned, promised they were "Connected", and then let the
+  // server guess which one to bind). Same trust model as the platform hint: an
+  // id is a REQUEST, re-fetched under a `userId: creatorId` fence by the attach
+  // helper, which still refuses to steal an account live on another campaign.
+  // Also NOT a campaign field, so finishSchema strips it from `edits`.
+  const connectedAccountIds = normalizeWizardAccountIds(
+    (raw as { connectedAccountIds?: unknown })?.connectedAccountIds as
       | string[]
       | undefined,
   );
@@ -206,12 +251,13 @@ async function postHandler(req: NextRequest, { params }: Params) {
   let boundElsewhere: Awaited<
     ReturnType<typeof attachWizardConnectedAccounts>
   >["boundElsewhere"] = [];
-  if (connectedPlatforms.length > 0) {
+  if (connectedPlatforms.length > 0 || connectedAccountIds.length > 0) {
     try {
       const attachResult = await attachWizardConnectedAccounts({
         creatorId: userId!,
         campaignId: result.campaign.id,
         platforms: connectedPlatforms,
+        accountIds: connectedAccountIds,
       });
       boundElsewhere = attachResult.boundElsewhere;
     } catch (err) {
@@ -233,7 +279,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
   );
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "campaigns/joinable/[id]/join POST",
   postHandler,
 );

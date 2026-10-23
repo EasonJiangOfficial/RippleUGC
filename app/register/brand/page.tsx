@@ -63,7 +63,7 @@ export default function BrandRegisterPage() {
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.25 }}
+            transition={{ duration: 0.2 }}
           >
             <AuthHeading icon={CheckCircle2} tone="success" title="Message sent">
               Thanks for reaching out. We&apos;ll get back to you shortly to set
@@ -81,7 +81,7 @@ export default function BrandRegisterPage() {
               }
             >
               <Link href="/">
-                <Button variant="primary" className="h-11 w-full text-sm">
+                <Button variant="primary" className="h-11 w-full text-body">
                   Back to Home
                 </Button>
               </Link>
@@ -93,7 +93,7 @@ export default function BrandRegisterPage() {
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -20 }}
-            transition={{ duration: 0.25 }}
+            transition={{ duration: 0.2 }}
           >
             <AuthHeading icon={Building2} title="Talk to Sales">
               Brand accounts are set up by our team. Tell us about your needs
@@ -157,14 +157,14 @@ export default function BrandRegisterPage() {
                     onChange={(e) => setMessage(e.target.value)}
                     required
                     rows={3}
-                    className="glass-input w-full resize-none px-4 py-2.5 text-sm"
+                    className="glass-input w-full resize-none px-4 py-2.5 text-body"
                   />
                 </div>
 
                 <Button
                   type="submit"
                   variant="primary"
-                  className="h-11 w-full text-sm"
+                  className="h-11 w-full text-body"
                   isLoading={status === "sending"}
                 >
                   Send Message

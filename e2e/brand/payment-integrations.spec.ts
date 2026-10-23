@@ -53,6 +53,25 @@ test.describe("Payment integrations card", () => {
     ).toBeVisible({ timeout: 15_000 });
 
     const connectBtn = page.getByRole("button", { name: "Connect Wise" });
+    const disconnectBtn = page.getByRole("button", { name: "Disconnect" });
+    const gatedCopy = page.getByText(/Automated payouts aren't enabled/i);
+
+    // ⚠️ WAIT FOR THE CARD TO SETTLE BEFORE BRANCHING ON IT.
+    // "Payment Integrations" is a STATIC heading — it paints on first render,
+    // before `PaymentIntegrationsCard` has fetched `/api/brand/integrations`,
+    // so the assertion above says nothing about whether the provider rows
+    // exist yet. `.count()` is a one-shot read with no auto-retry, so the old
+    // code sampled an empty card, fell through both branches, and asserted the
+    // gated-off copy on a card that is NOT gated off. The failure screenshot
+    // shows `button "Connect Wise"` present — the button was always there, the
+    // test simply looked before it rendered.
+    // The first test in this file already gets this right; this is the same
+    // wait. Every one of the three terminal states is still accepted, so the
+    // branch is unchanged — only its timing is.
+    await expect(
+      connectBtn.or(disconnectBtn).or(gatedCopy).first(),
+    ).toBeVisible({ timeout: 15_000 });
+
     if ((await connectBtn.count()) > 0) {
       await connectBtn.first().click();
 
@@ -70,14 +89,11 @@ test.describe("Payment integrations card", () => {
     // No Connect button. Either the rail is gated off, or this DB already
     // connected Wise. Both are real states — name them, don't blame the
     // fixture for a missing button.
-    const disconnectBtn = page.getByRole("button", { name: "Disconnect" });
     if ((await disconnectBtn.count()) > 0) {
       test.skip(true, "Wise already connected in this test DB");
       return;
     }
 
-    await expect(
-      page.getByText(/Automated payouts aren't enabled/i),
-    ).toBeVisible();
+    await expect(gatedCopy).toBeVisible();
   });
 });

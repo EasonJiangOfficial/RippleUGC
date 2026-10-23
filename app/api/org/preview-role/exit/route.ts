@@ -17,7 +17,7 @@ import {
   PREVIEW_ROLE_COOKIE,
   verifyPreviewRoleToken,
 } from "@/lib/org/preview-role-cookie";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function resolveHome(): Promise<string> {
   const brand = await requireBrandSession();
@@ -67,4 +67,4 @@ async function postHandler() {
   return res;
 }
 
-export const POST = withJsonErrorBoundary("org/preview-role/exit POST", postHandler);
+export const POST = routeHandler("org/preview-role/exit POST", postHandler);

@@ -12,6 +12,10 @@
  * the module registry and re-imports after setting `process.env` — a plain
  * top-of-file mock can't flip that per test.
  */
+// ⛳ The "plan" step ("Open your planner") was REMOVED from the roadmap on
+// 2026-08-27 (owner: *"open planner shouldnt even be a step"*). Every
+// NAV_RULES entry it carried moved to "accounts", the surviving
+// prerequisite. These cases assert the same property against that step.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import type { CreatorOnboardingStep } from "@/lib/creator/onboarding-roadmap-shared";
@@ -71,16 +75,18 @@ vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
   useCreatorOnboardingRoadmap: () => mockRoadmapHook(),
 }));
 
-/** Full 5-step set, all UNLOCKED by default — the "plan" step is the one
- *  Referrals is gated on (NAV_RULES["/referrals"] === "plan"). */
+/** Full step set, all UNLOCKED by default — the "accounts" step is the one
+ *  Referrals is gated on (NAV_RULES["/referrals"] === "accounts").
+ *
+ *  UPDATED 2026-08-08: the "drive" step (2nd entry, always `skipped: true`
+ *  here) was removed with the Google Drive onboarding requirement. It gated
+ *  nothing — Referrals waits on "accounts" and always did. */
 function buildSteps(
   overrides: Partial<Record<CreatorOnboardingStep["id"], Partial<CreatorOnboardingStep>>> = {},
 ): CreatorOnboardingStep[] {
   const base: CreatorOnboardingStep[] = [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false },
-    { id: "drive", title: "Connect posting source", description: "d", href: "/posts/create", completed: true, skipped: true },
     { id: "accounts", title: "Connect your accounts", description: "d", href: "/accounts", completed: true, skipped: false },
-    { id: "plan", title: "Plan your first week", description: "d", href: "/posts/create", completed: true, skipped: false },
     { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create", completed: true, skipped: false },
   ];
   return base.map((s) => (overrides[s.id] ? { ...s, ...overrides[s.id] } : s));
@@ -103,6 +109,11 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
           plan: "FREE",
           trialUser: false,
           trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+          proFeaturesAvailable: false,
+          // FREE gets none of the entitlement fields — it is in no set in
+          // lib/plan-entitlement.ts.
+          softwareFeaturesAvailable: false,
+          inspirationAvailable: false,
         }),
     });
   }
@@ -166,9 +177,15 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
     expect(link.compareDocumentPosition(logOut) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("FLAG ON, onboarding-locked (plan step incomplete): Referrals renders greyed in the dropdown and click never navigates", async () => {
+  // ⛳ MOVED. This asserted the lock through the deleted "plan" step, whose copy
+  // was "Plan your first week". Owner 2026-08-27: *"open planner shouldnt even
+  // be a step"* — NAV_RULES["/referrals"] now names "accounts", so the surviving
+  // property (a locked Referrals row is greyed, href-neutral, shows a padlock,
+  // swallows the click, and TOASTS the blocking step by name) is unchanged; only
+  // the step doing the blocking, and therefore the toast copy, moved.
+  it("FLAG ON, onboarding-locked (accounts step incomplete): Referrals renders greyed in the dropdown and click never navigates", async () => {
     const SidebarContent = await importSidebarWithFlag(true);
-    stubRoadmap(buildSteps({ plan: { completed: false, skipped: false } }));
+    stubRoadmap(buildSteps({ accounts: { completed: false, skipped: false } }));
     render(<SidebarContent />);
 
     fireEvent.click(screen.getByRole("button", { name: "User menu" }));
@@ -182,7 +199,7 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
     const notPrevented = fireEvent.click(link);
     expect(notPrevented).toBe(false); // preventDefault fired — no navigation
     expect(mockToastInfo).toHaveBeenCalledWith(
-      expect.stringContaining("Locked — Plan your first week to unlock"),
+      expect.stringContaining("Locked: Connect your accounts to unlock"),
     );
   });
 
@@ -211,6 +228,16 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
               plan: "PRO",
               trialUser: false,
               trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+              // A genuinely paying PRO fixture (never trialing) — real
+              // isProTierFeatureEligible would admit it.
+              proFeaturesAvailable: true,
+              softwareFeaturesAvailable: true,
+              // ⛳ 2026-09-03: Inspiration's `proOnly` nav filter reads THIS
+              // field now (owner: *"limit the inspiration page to pro and max
+              // plan no lite"*). Without it the Inspiration link this test
+              // waits for would never render. It is `true` here because the
+              // fixture is a paying PRO account, which today's ruling admits.
+              inspirationAvailable: true,
             }),
         });
       }
@@ -222,10 +249,23 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
     const nav = screen.getByTestId("sidebar-nav");
     const links = Array.from(nav.querySelectorAll("a")).map((a) => a.textContent);
     const autoPosterIdx = links.findIndex((t) => t?.includes("Auto Poster"));
+    const roadmapIdx = links.findIndex((t) => t?.includes("Onboarding"));
     const inspirationIdx = links.findIndex((t) => t?.includes("Inspiration"));
     const analyticsIdx = links.findIndex((t) => t?.includes("Analytics"));
 
     expect(autoPosterIdx).toBeGreaterThanOrEqual(0);
+    // ⬅️ "Onboarding" is the FIRST row, above Auto Poster (owner, 2026-08-26:
+    // "move onboarding to the top"). It was added between Auto Poster and
+    // Inspiration earlier the same day, so this assertion has moved twice; the
+    // shape below is deliberately RELATIVE so a third move does not need a
+    // third edit here.
+    //
+    // The 2026-08-01 directive this case actually pins is itself relative
+    // ("Inspiration sits directly under Auto Poster; Analytics moved down"),
+    // and BOTH halves still hold: Inspiration directly follows Auto Poster now
+    // that Onboarding has moved off that seam, and Analytics is still below it.
+    expect(roadmapIdx).toBe(0);
+    expect(autoPosterIdx).toBe(roadmapIdx + 1);
     expect(inspirationIdx).toBe(autoPosterIdx + 1);
     expect(analyticsIdx).toBeGreaterThan(inspirationIdx);
   });

@@ -13,9 +13,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const requireProUser = vi.hoisted(() => vi.fn());
+const requireSoftwareFeatureUser = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/plan", () => ({
-  requireProUser: (...a: unknown[]) => requireProUser(...a),
+  requireSoftwareFeatureUser: (...a: unknown[]) => requireSoftwareFeatureUser(...a),
 }));
 
 const mockPrisma = vi.hoisted(() => ({
@@ -66,7 +66,7 @@ const LINK = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireProUser.mockResolvedValue({ userId: "u1", error: null });
+  requireSoftwareFeatureUser.mockResolvedValue({ userId: "u1", error: null });
   mockPrisma.campaign.findFirst.mockResolvedValue({
     id: CAMPAIGN_ID,
     viewsRefreshCount: 0,

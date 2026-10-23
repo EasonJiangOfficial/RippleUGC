@@ -16,6 +16,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
+    scheduledPost: { findUnique: vi.fn() },
     emailOutbox: {
       findUnique: vi.fn(),
       create: vi.fn(),
@@ -175,6 +176,38 @@ describe("enqueueEmail — idempotency", () => {
 });
 
 describe("drainOutbox — provider routing (codex revision)", () => {
+  it("blocks already queued Boosted warmup mail before any provider send", async () => {
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([makeOutboxRow({ messageKey: "warmup-reminder:post-123" })]);
+    prismaMock.scheduledPost.findUnique.mockResolvedValueOnce({ id: "post-123", premiumRail: true, status: "SCHEDULED", targets: [] });
+    const provider = makeStubProvider("resend", { status: "sent", providerMessageId: "unused" });
+    const result = await drainOutbox({ providers: [provider] });
+    expect(provider.send).not.toHaveBeenCalled();
+    expect(result.failed).toBe(1);
+    expect(prismaMock.emailOutbox.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ lastError: "warmup-ineligible", status: "FAILED" }) }));
+  });
+
+  it("rebuilds old mixed warmup HTML with only current native accounts", async () => {
+    const native = { platform: "INSTAGRAM", username: "native-current", provider: "POST_FOR_ME", userId: "u", campaignId: "c", disconnectedAt: null };
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([makeOutboxRow({ messageKey: "warmup-reminder:post-123", htmlBody: "OLD PARTNER HANDLE" })]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+    prismaMock.scheduledPost.findUnique.mockResolvedValueOnce({ id: "post-123", userId: "u", campaignId: "c", premiumRail: false, publishTransport: null, publishHandoff: null, status: "SCHEDULED", user: { email: "user@example.com", name: "Creator", emailOnPostReminder: true }, campaign: { name: "Boosted campaign" }, targets: [native, { ...native, provider: "PARTNER", username: "partner-hidden" }].map(connectedAccount => ({ connectedAccount })) });
+    const provider = makeStubProvider("resend", { status: "sent", providerMessageId: "m1" });
+    await drainOutbox({ providers: [provider] });
+    expect(provider.send).toHaveBeenCalledOnce();
+    const html = vi.mocked(provider.send).mock.calls[0][0].html;
+    expect(html).toContain("native-current");
+    expect(html).not.toContain("partner-hidden");
+    expect(html).not.toContain("OLD PARTNER HANDLE");
+  });
+
+  it.each([null, { email: "other@example.com", emailOnPostReminder: true }, { email: "user@example.com", emailOnPostReminder: false }])("suppresses deleted posts or changed owner preferences %j", async user => {
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([makeOutboxRow({ messageKey: "warmup-reminder:post-123" })]);
+    prismaMock.scheduledPost.findUnique.mockResolvedValueOnce(user ? { id: "post-123", userId: "u", campaignId: "c", status: "SCHEDULED", premiumRail: false, publishTransport: null, publishHandoff: null, user, targets: [{ connectedAccount: { platform: "INSTAGRAM", username: "native", provider: "POST_FOR_ME", userId: "u", campaignId: "c", disconnectedAt: null } }] } : null);
+    const provider = makeStubProvider("resend", { status: "sent", providerMessageId: "unused" });
+    await drainOutbox({ providers: [provider] });
+    expect(provider.send).not.toHaveBeenCalled();
+  });
+
   it("marks SENT when Resend returns 'sent'", async () => {
     const row = makeOutboxRow();
     prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
@@ -524,14 +557,18 @@ describe("drainOutbox — atomic claim (MEDIUM: concurrent drainers double-send)
 
     await drainOutbox({ providers: [resend] });
 
-    // The claim must target this row's id, gate on PENDING/stale-SENDING, and
-    // flip it to SENDING — and it must happen BEFORE the provider is invoked.
-    expect(prismaMock.emailOutbox.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ id: row.id }),
-        data: { status: "SENDING" },
-      }),
-    );
+    // The claim must target this row's id, COMPARE-AND-SWAP on the exact
+    // status it read, and flip it to a fresh `SENDING:<claimedAt>:<nonce>` —
+    // and it must happen BEFORE the provider is invoked. (The claim used to
+    // re-state `{PENDING} OR {SENDING ∧ createdAt < stale}`, a predicate a
+    // claim never moves, so on an aged row both drainers won it — see the
+    // aged-row test below.)
+    const claimArg = prismaMock.emailOutbox.updateMany.mock.calls[0]?.[0] as {
+      where?: Record<string, unknown>;
+      data?: { status?: string };
+    };
+    expect(claimArg?.where).toEqual({ id: row.id, status: "PENDING" });
+    expect(claimArg?.data?.status).toMatch(/^SENDING:\d+:/);
     expect(resend.send).toHaveBeenCalledOnce();
   });
 
@@ -593,13 +630,89 @@ describe("drainOutbox — atomic claim (MEDIUM: concurrent drainers double-send)
       | undefined;
     const orBranches = findManyArg?.where?.OR ?? [];
     expect(
-      orBranches.some((b) => b.status === "SENDING"),
+      orBranches.some(
+        (b) =>
+          typeof b.status === "object" &&
+          (b.status as { startsWith?: string } | null)?.startsWith === "SENDING",
+      ),
     ).toBe(true);
     expect(resend.send).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a row another drainer claimed SECONDS ago, however old the row is", async () => {
+    // THE MONEY BUG (QA discord-notifications #1/#2). A 20-minute-old backlog
+    // row — the shape a replica without RESEND_API_KEY leaves behind — that a
+    // live drainer claimed one second ago. The old re-claim keyed on
+    // `createdAt`, which a claim never moves, so this row read as a crash
+    // orphan and the second drainer sent it again. On the SES fallback (no
+    // idempotency key at all) that is a real second "you were paid" e-mail.
+    const liveClaim = makeOutboxRow({
+      status: `SENDING:${Date.now() - 1_000}:abcd1234`,
+      createdAt: new Date(Date.now() - 20 * 60 * 1000),
+    });
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([liveClaim]);
+
+    const resend = makeStubProvider("resend", {
+      status: "sent",
+      providerMessageId: "id",
+    });
+
+    const result = await drainOutbox({ providers: [resend] });
+
+    expect(result).toEqual({
+      sent: 0,
+      failed: 0,
+      unknown: 0,
+      retried: 0,
+      skipped: 1,
+    });
+    // Refused BEFORE the CAS — no claim attempt, no provider call.
+    expect(prismaMock.emailOutbox.updateMany).not.toHaveBeenCalled();
+    expect(resend.send).not.toHaveBeenCalled();
+  });
+
+  it("re-claims a row whose CLAIM (not its createdAt) has gone stale", async () => {
+    // The other half of the same rule: a drainer really did die mid-send, so
+    // the claim is an hour old and the row must come back.
+    const orphan = makeOutboxRow({
+      status: `SENDING:${Date.now() - 60 * 60 * 1000}:deadbeef`,
+      createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+    });
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([orphan]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+
+    const resend = makeStubProvider("resend", {
+      status: "sent",
+      providerMessageId: "id",
+    });
+
+    const result = await drainOutbox({ providers: [resend] });
+
+    expect(result.sent).toBe(1);
+    // The CAS compares against the stale claim it read, so a concurrent
+    // drainer holding the same value loses the race instead of tying.
+    const claimArg = prismaMock.emailOutbox.updateMany.mock.calls[0]?.[0] as {
+      where?: Record<string, unknown>;
+    };
+    expect(claimArg?.where).toEqual({ id: orphan.id, status: orphan.status });
   });
 });
 
 describe("drainOutbox — alert routing on all-providers-definite-failure (post-mortem #14)", () => {
+  it("does not call a rejected subject plus SES IAM denial a recipient rejection", async () => {
+    const row = makeOutboxRow({ subject: "New edit job: “Brooo\n❤️”" });
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+    const resend = makeStubProvider("resend", { status: "definite-failure", failureKind: "recipient", error: "Invalid message subject" });
+    const ses = makeStubProvider("ses", { status: "definite-failure", failureKind: "systemic", error: "User arn:aws:iam::123:user/auto-ugc is not authorized to perform ses:SendEmail on identity/x@example.com" });
+    await drainOutbox({ providers: [resend, ses] });
+    const codes = recordAlertMock.mock.calls.map((c) => c[0]?.code);
+    expect(codes).toContain("EMAIL_DELIVERY_FAILED");
+    expect(codes).not.toContain("EMAIL_RECIPIENT_REJECTED");
+    const alert = recordAlertMock.mock.calls.find((c) => c[0]?.code === "EMAIL_DELIVERY_FAILED")?.[0];
+    expect(alert?.message).toContain("Invalid message subject");
+    expect(alert?.message).not.toContain("not authorized");
+  });
   // The incident: a single bad/suppressed recipient hard-failing fired the loud
   // EMAIL_PROVIDER_DOWN ×135 as if all email was down. The fix splits the
   // terminal definite-failure branch: SYSTEMIC (provider unconfigured / auth)

@@ -1,0 +1,16 @@
+import { chromium } from "playwright";
+const b = await chromium.launch({ executablePath: "/Applications/Chromium.app/Contents/MacOS/Chromium" });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+p.on("framenavigated", f => { if (f === p.mainFrame()) console.log("NAV", f.url().replace("http://localhost:3000","")); });
+p.on("response", r => { const u = r.url(); if (u.includes("/api/") && r.status() >= 400) console.log("ERR", r.status(), u.replace("http://localhost:3000","")); });
+await p.goto("http://localhost:3000/login", { waitUntil: "domcontentloaded" });
+await p.waitForSelector('input[type="email"]', { timeout: 60000 });
+await p.fill('input[type="email"]', "editor@ripple.local");
+await p.fill('input[type="password"]', "ripple123");
+await p.click('button[type="submit"]');
+await p.waitForTimeout(9000);
+console.log("FINAL:", p.url());
+const txt = await p.innerText("body").catch(()=>"" );
+console.log("PAGE:", txt.replace(/\s+/g," ").slice(0,200));
+await p.screenshot({ path: "/tmp/shots/editor-login.png" });
+await b.close();

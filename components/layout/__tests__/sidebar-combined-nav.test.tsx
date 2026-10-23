@@ -229,7 +229,7 @@ describe("Sidebar · combined nav — BRAND owner", () => {
 
     await waitFor(() =>
       expect(mockToast.success).toHaveBeenCalledWith(
-        "Creator account added — you're on the MAX plan. Your creator tools are now in the sidebar.",
+        "Creator account added. You're on the MAX plan. Your creator tools are now in the sidebar.",
       ),
     );
     expect(mockToast.error).not.toHaveBeenCalled();

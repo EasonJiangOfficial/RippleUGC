@@ -35,7 +35,7 @@ vi.mock("framer-motion", () => ({
 import AdminInvoicesTab from "@/app/admin/components/AdminInvoicesTab";
 import type { InvoiceUI } from "@/app/admin/components/invoices/invoice-ui-types";
 
-const NOTICE_TEXT = "This invoice changed in another session — refresh";
+const NOTICE_TEXT = "This invoice changed in another session. Refresh";
 
 function makeInvoice(overrides: Partial<InvoiceUI> = {}): InvoiceUI {
   return {
@@ -201,7 +201,7 @@ describe("AdminInvoicesTab — conflict notice", () => {
 
     // The failed refetch fired but the warning is NOT dismissed over stale rows.
     await waitFor(() => expect(getCalls.length).toBe(before + 1));
-    await screen.findByText("Error: Failed to refresh — please try again");
+    await screen.findByText("Error: Failed to refresh. Please try again");
     expect(screen.getByText(NOTICE_TEXT)).toBeInTheDocument();
   });
 
@@ -226,7 +226,7 @@ describe("AdminInvoicesTab — conflict notice", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
 
     await waitFor(() => expect(getCalls.length).toBe(before + 1));
-    await screen.findByText("Error: Failed to refresh — please try again");
+    await screen.findByText("Error: Failed to refresh. Please try again");
     expect(screen.getByText(NOTICE_TEXT)).toBeInTheDocument();
   });
 

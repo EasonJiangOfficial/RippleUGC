@@ -27,6 +27,13 @@ export interface EscrowDisburseTickResult {
   /** true when the escrow payout EMERGENCY STOP (lib/escrow/kill-switch.ts)
    * was engaged at the top of this tick, so no cycle was even scanned. */
   haltedByKillSwitch: boolean;
+  /**
+   * Reservations this tick deliberately did NOT look at because it had already
+   * tried them in the current pass and they were still OPEN afterwards. See
+   * {@link deferredThisPass}. Reported so a heartbeat can distinguish "nothing
+   * to pay" from "the window is full of rows that never resolve".
+   */
+  deferred: number;
 }
 
 /**
@@ -35,6 +42,36 @@ export interface EscrowDisburseTickResult {
  * next tick (ordered oldest-first) picks it back up.
  */
 const MAX_PER_TICK = 50;
+
+/**
+ * ⛔ HEAD-OF-LINE STARVATION, AND WHY THIS SET EXISTS.
+ *
+ * The window below is `status: OPEN`, `take: 50`, `orderBy: createdAt asc` —
+ * UNCONDITIONAL and oldest-first. Several of `disburseEscrowCycle`'s refusal
+ * branches leave the reservation OPEN with no backoff and no dead-letter
+ * (ACCOUNT_ENVIRONMENT_MISMATCH, DESTINATION_DRIFT, NO_ELIGIBLE_LEGS). So 50
+ * permanently-stuck reservations older than a healthy one PIN the window: the
+ * healthy cycle is never even SELECTED, on this tick or any future tick, no
+ * creator on it is ever paid, and the tick reported `scanned: 50, processed: 50`
+ * every five minutes — a figure that reads like full coverage.
+ *
+ * `EscrowReservation` has no `updatedAt` / `lastAttemptedAt` column to order by
+ * and adding one is a migration this unit does not own, so fairness is kept in
+ * process: a cycle attempted in this PASS that is still OPEN afterwards is
+ * excluded from the next tick's window, and the pass RESETS once the exclusion
+ * empties the window — a plain round-robin over passes. `lib/editor/request-sweep.ts`
+ * states and honours the same rule for its own bounded read.
+ *
+ * ⚠️ ponytail: per-process, so N replicas each run their own rotation and the
+ * guarantee is "every reservation is reached within a bounded number of ticks",
+ * not "exactly once per pass". That is the property the defect needed; a
+ * cross-replica version wants the schema column, not a distributed lock.
+ * Bounded by the number of OPEN reservations and cleared every pass.
+ */
+const deferredThisPass = new Set<string>();
+
+/** Hard ceiling so a pathological backlog cannot grow this without bound. */
+const MAX_DEFERRED_TRACKED = 5_000;
 
 export async function runEscrowDisburseTick(): Promise<EscrowDisburseTickResult> {
   // ── EMERGENCY STOP, tick-level early-out ────────────────────────────────
@@ -57,6 +94,7 @@ export async function runEscrowDisburseTick(): Promise<EscrowDisburseTickResult>
       results: [],
       haltedByCoherenceCheck: false,
       haltedByKillSwitch: true,
+      deferred: deferredThisPass.size,
     };
   }
 
@@ -86,15 +124,32 @@ export async function runEscrowDisburseTick(): Promise<EscrowDisburseTickResult>
       results: [],
       haltedByCoherenceCheck: true,
       haltedByKillSwitch: false,
+      deferred: deferredThisPass.size,
     };
   }
 
-  const openReservations = await prisma.escrowReservation.findMany({
-    where: { status: "OPEN" },
-    select: { payCycleId: true },
-    take: MAX_PER_TICK,
-    orderBy: { createdAt: "asc" },
-  });
+  const readWindow = () =>
+    prisma.escrowReservation.findMany({
+      where: {
+        status: "OPEN",
+        ...(deferredThisPass.size > 0
+          ? { payCycleId: { notIn: [...deferredThisPass] } }
+          : {}),
+      },
+      select: { payCycleId: true },
+      take: MAX_PER_TICK,
+      orderBy: { createdAt: "asc" },
+    });
+
+  const deferredAtStart = deferredThisPass.size;
+  let openReservations = await readWindow();
+  if (openReservations.length === 0 && deferredThisPass.size > 0) {
+    // The pass has covered every OPEN reservation at least once — start the
+    // next one. Without this reset a permanently-stuck backlog would eventually
+    // exclude everything and the tick would go quiet.
+    deferredThisPass.clear();
+    openReservations = await readWindow();
+  }
 
   const results: DisburseEscrowCycleResult[] = [];
   for (const { payCycleId } of openReservations) {
@@ -118,11 +173,26 @@ export async function runEscrowDisburseTick(): Promise<EscrowDisburseTickResult>
     }
   }
 
+  // Anything this tick touched that is STILL OPEN goes to the back of the pass,
+  // so the next tick's window reaches rows behind it. A reservation that
+  // RESOLVED is simply no longer OPEN and never enters the set.
+  if (openReservations.length > 0 && deferredThisPass.size < MAX_DEFERRED_TRACKED) {
+    const stillOpen = await prisma.escrowReservation.findMany({
+      where: {
+        status: "OPEN",
+        payCycleId: { in: openReservations.map((r) => r.payCycleId) },
+      },
+      select: { payCycleId: true },
+    });
+    for (const r of stillOpen) deferredThisPass.add(r.payCycleId);
+  }
+
   return {
     scanned: openReservations.length,
     processed: results.length,
     results,
     haltedByCoherenceCheck: false,
     haltedByKillSwitch: false,
+    deferred: deferredAtStart,
   };
 }

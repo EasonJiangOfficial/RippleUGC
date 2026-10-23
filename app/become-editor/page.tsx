@@ -18,21 +18,66 @@
  *
  * This page grants NOTHING. It records an application that an admin reviews at
  * /api/admin/editors.
+ *
+ * ═══ IT RENDERS `BecomeEditorCard`, AND UNTIL 2026-08-31 IT DID NOT ════════
+ * This file used to carry its own inline panels and its own
+ * `./ApplicationForm.tsx`, a hard-coded-English fork of
+ * components/editor/BecomeEditorCard + EditorApplicationForm. The fork is the
+ * reason the editor application was untranslated: the shared components were
+ * fully extracted into `lib/i18n/en/workspace.ts` and translated into hi, tl,
+ * ur and id, and the screen an applicant actually reached rendered none of it.
+ * Both the review harness and the Playwright visual suite were photographing
+ * the component nobody saw.
+ *
+ * The fork is deleted. This page owns the session, the fetch and the POST; the
+ * card owns the pixels and the copy. Do not re-fork it — a state or a field
+ * this page needs goes IN the card.
+ *
+ * ═══ HOW SOMEBODY WITH NO ACCOUNT PICKS A LANGUAGE ═════════════════════════
+ * Owner: *"Also translate the landing page... Same thing with the form. Make
+ * sure that they're able to select their own language."*
+ *
+ * The applicant has no `User.editorLocale`, and `/api/editor/locale` is behind
+ * the editor gate they by definition do not hold, so the workspace's mechanism
+ * cannot work here. `EditorLocaleProvider persist={false}` is the same
+ * provider, the same context and the same setter with the server round trip
+ * switched off: localStorage is the store.
+ *
+ * That is what makes the choice SURVIVE. The submit is a `fetch` and a
+ * re-render, not a navigation, so React state alone would carry it — but a
+ * reload, a bounce through /register, and the first editor page they ever load
+ * after approval all read the SAME `ripple.editor.locale` key the workspace
+ * seeds from. So the language they pick before applying is still their
+ * language on the other side of approval, until the database answers with
+ * whatever their country seeded.
+ *
+ * ⚠️ THE COUNTRY QUESTION IS A DIFFERENT ANSWER TO A DIFFERENT QUESTION and
+ * the two are deliberately not wired together. The selector sets what THIS
+ * BROWSER renders now; `answers.country` seeds `User.editorLocale` at
+ * approval. Making one silently rewrite the other would mean picking Urdu to
+ * read the form and being told you live in Pakistan.
  */
 import { useCallback, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
-import { CheckCircle2, Clock3 } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { ApplicationForm } from "./ApplicationForm";
+import { AuthShell } from "@/components/auth/AuthShell";
+import { BecomeEditorCard } from "@/components/editor/BecomeEditorCard";
+import { EditorLanguageSelect } from "@/components/editor/EditorLanguageSelect";
+import {
+  EditorDirection,
+  EditorLocaleProvider,
+  useEditorT,
+} from "@/lib/i18n/useEditorLocale";
+import type { MessageKey } from "@/lib/i18n/catalogue";
 import type { EditorApplicationAnswers } from "@/lib/editor/application";
 import type { EditorApplicationState } from "@/lib/editor/provisioning";
 
 /**
  * ⚠️ NOT EXPORTED, DELIBERATELY. A Next App Router page module may only export
  * `default` plus the framework's fixed set; any extra named export fails the
- * generated page-type constraint and breaks `next build`.
+ * generated page-type constraint and breaks `next build`. Guarded by
+ * app/__tests__/page-module-export-surface.test.ts.
  */
 const BECOME_EDITOR_PATH = "/become-editor";
 
@@ -41,12 +86,47 @@ interface ApplicationSnapshot {
   accountEmail: string | null;
   reviewNote: string | null;
   answers: EditorApplicationAnswers | null;
+  maxActiveClaims: number;
 }
 
+/**
+ * ⚠️ THE 409 IS MAPPED ON `state`, NOT ON THE ROUTE'S ENGLISH SENTENCE.
+ * app/api/become-editor/route.ts returns a `state` alongside its `error`
+ * exactly so this side can say the same thing in the reader's language. An API
+ * does not know who is reading and its `error` strings stay English; matching
+ * on the sentence would be a translation that breaks the day somebody rewords
+ * the route.
+ */
+const CONFLICT_MESSAGE_KEYS: Partial<
+  Record<EditorApplicationState, MessageKey<"workspace">>
+> = {
+  approved: "become.error.alreadyApproved",
+  pending: "become.error.alreadyReviewed",
+  rejected: "become.error.alreadyReviewed",
+  revoked: "become.error.alreadyReviewed",
+};
+
 export default function BecomeEditorPage() {
+  return (
+    /* `persist={false}` — see the docblock. Same provider as the workspace,
+       with the server round trip off because there is no account to write to.
+       `EditorDirection` is what makes the Urdu form read right to left; the
+       form's own portals and inputs already follow the document `dir`. */
+    <EditorLocaleProvider persist={false}>
+      <EditorDirection>
+        <BecomeEditorContent />
+      </EditorDirection>
+    </EditorLocaleProvider>
+  );
+}
+
+function BecomeEditorContent() {
   const { status } = useSession();
   const router = useRouter();
+  const t = useEditorT("workspace");
   const [snapshot, setSnapshot] = useState<ApplicationSnapshot | null>(null);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState("");
 
   // Unauthenticated → the normal signup machinery, with this step preserved as
   // the destination. "Sign up to Ripple, then apply to edit", in that order.
@@ -67,6 +147,9 @@ export default function BecomeEditorPage() {
         accountEmail: body.accountEmail ?? null,
         reviewNote: body.reviewNote ?? null,
         answers: body.answers ?? null,
+        // The card's own default, restated so a route that stops sending it
+        // does not silently render "hold 0 jobs at a time" in the help text.
+        maxActiveClaims: body.maxActiveClaims ?? 6,
       });
     } catch {
       setSnapshot({
@@ -74,6 +157,7 @@ export default function BecomeEditorPage() {
         accountEmail: null,
         reviewNote: null,
         answers: null,
+        maxActiveClaims: 6,
       });
     }
   }, []);
@@ -84,116 +168,66 @@ export default function BecomeEditorPage() {
   }, [status, load]);
 
   const submit = useCallback(
-    async (answers: EditorApplicationAnswers): Promise<string | null> => {
-      const res = await fetch("/api/become-editor", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(answers),
-      });
-      const body = (await res.json().catch(() => null)) as {
-        error?: string;
-      } | null;
-      if (!res.ok) {
-        return body?.error ?? "Something went wrong. Try again.";
+    async (answers: EditorApplicationAnswers) => {
+      if (working) return;
+      setWorking(true);
+      setError("");
+      try {
+        const res = await fetch("/api/become-editor", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(answers),
+        });
+        const body = (await res.json().catch(() => null)) as {
+          error?: string;
+          state?: EditorApplicationState;
+        } | null;
+        if (!res.ok) {
+          const key = body?.state
+            ? CONFLICT_MESSAGE_KEYS[body.state]
+            : undefined;
+          setError(key ? t(key) : t("become.error.generic"));
+          return;
+        }
+        await load();
+      } catch {
+        setError(t("become.error.generic"));
+      } finally {
+        setWorking(false);
       }
-      await load();
-      return null;
     },
-    [load],
+    [load, t, working],
   );
 
   if (status !== "authenticated" || !snapshot) {
     return (
       <div className="flex min-h-screen items-center justify-center">
-        <RippleLoader variant="drop" label="Loading" />
+        <RippleLoader variant="drop" label={t("become.loading")} />
       </div>
     );
   }
 
   return (
-    <div className="mx-auto w-full max-w-xl px-4 py-12">
-      <h1 className="text-2xl font-semibold text-themed">Edit for Ripple</h1>
-      <p className="mt-2 text-sm text-themed-muted">
-        Tell us about your work. A human reads every application.
-      </p>
-
-      <div className="mt-8">
-        {snapshot.state === "approved" ? (
-          <Panel
-            icon={
-              <CheckCircle2
-                className="h-6 w-6 text-[var(--color-success)]"
-                aria-hidden="true"
-              />
-            }
-            title="You are in"
-            body="Your application was approved. Finish the short brief and your queue opens."
-          >
-            <Link
-              href="/editor/onboarding"
-              className="mt-4 inline-block text-sm font-medium underline"
-            >
-              Open your onboarding
-            </Link>
-          </Panel>
-        ) : snapshot.state === "rejected" || snapshot.state === "revoked" ? (
-          <Panel
-            title="We are not moving forward"
-            body={
-              snapshot.reviewNote ??
-              "Thanks for applying. We are not taking this one further right now."
-            }
-          />
-        ) : (
-          <>
-            {snapshot.state === "pending" ? (
-              <Panel
-                icon={
-                  <Clock3
-                    className="h-6 w-6 text-themed-muted"
-                    aria-hidden="true"
-                  />
-                }
-                title="Application received"
-                body="We are reading it. You can change your answers below until we do."
-              />
-            ) : null}
-            <div className={snapshot.state === "pending" ? "mt-6" : ""}>
-              <ApplicationForm
-                initial={snapshot.answers}
-                accountEmail={snapshot.accountEmail}
-                submitLabel={
-                  snapshot.state === "pending"
-                    ? "Update my application"
-                    : "Send my application"
-                }
-                onSubmit={submit}
-              />
-            </div>
-          </>
-        )}
+    <AuthShell>
+      {/* ⚠️ ABOVE THE CARD, NOT INSIDE IT, AND NOT IN A MENU. This is the first
+          thing on the first screen an editor from Karachi or Jakarta ever sees
+          of Ripple, and it is the one control that has to work before they can
+          read anything else. `justify-end` so it reads as chrome rather than as
+          the form's first question; `text-end` and not `text-right` so Urdu
+          puts it on the other side with the rest of the page. */}
+      <div className="mb-4 flex justify-end">
+        <EditorLanguageSelect />
       </div>
-    </div>
-  );
-}
-
-function Panel({
-  icon,
-  title,
-  body,
-  children,
-}: {
-  icon?: React.ReactNode;
-  title: string;
-  body: string;
-  children?: React.ReactNode;
-}) {
-  return (
-    <div className="surface-card p-6">
-      {icon ? <div className="mb-3">{icon}</div> : null}
-      <h2 className="text-base font-semibold text-themed">{title}</h2>
-      <p className="mt-2 text-sm text-themed-muted">{body}</p>
-      {children}
-    </div>
+      <BecomeEditorCard
+        state={snapshot.state}
+        accountEmail={snapshot.accountEmail}
+        maxActiveClaims={snapshot.maxActiveClaims}
+        answers={snapshot.answers}
+        reviewNote={snapshot.reviewNote}
+        working={working}
+        error={error}
+        onApply={submit}
+      />
+    </AuthShell>
   );
 }

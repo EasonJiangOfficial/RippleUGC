@@ -30,6 +30,10 @@ vi.mock("framer-motion", () => ({
         return createElement(String(tag), rest, children as ReactNode);
       },
   }),
+  // AdminSettingsTab now mounts a local ToastProvider/ToastWrapper (the
+  // Discord platform trending-feed card), whose ToastContainer imports
+  // AnimatePresence directly — a plain passthrough is all this suite needs.
+  AnimatePresence: ({ children }: { children?: ReactNode }) => children,
 }));
 
 import AdminSettingsTab from "@/app/admin/components/AdminSettingsTab";
@@ -52,6 +56,7 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     // Schema default (@default(true)) — PayPal sends are ALLOWED unless an
     // operator has explicitly pulled the brake.
     paypalAllSendsEnabled: true,
+    trendingDropsEnabled: false,
     inspirationAutoRefresh: true,
     inspirationRefreshHour: 4,
     inspirationMaxScrapePerRun: 50,
@@ -61,6 +66,9 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     opsAlertEmails: null,
     brandSeatPriceUsd: 49,
     brandCalendlyUrl: null,
+    // Sibling of brandCalendlyUrl, seeded not null: the creator PARTNER CALL
+    // booking link (owner 2026-08-08). Different meeting, different audience.
+    partnerCallBookingUrl: "https://calendly.com/swello-ai/onboarding",
     ...overrides,
   };
 }

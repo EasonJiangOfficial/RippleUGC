@@ -21,12 +21,14 @@
  *     create wizard. The joiner owns their own hashtags / daily limit / pay.
  *
  * This module deliberately REUSES the create wizard's step registry
- * (CREATE_WIZARD_STEPS) and the shared WizardCampaign shape. Step 1 (name &
- * color) is handled differently per case (fix round, queued owner item):
+ * (CREATE_WIZARD_STEPS) and the shared WizardCampaign shape. BASICS_STEP
+ * (name & color, step 1) is handled differently per case (fix round, queued
+ * owner item):
  *   - CASE A: brand-owned, server-stripped on PATCH — the wizard skips it
- *     entirely and starts on hashtags (2), exactly as the create wizard's
- *     StepBasics-POST seam is replaced wholesale by the join seed.
- *   - CASE B: the creator's OWN name/color — the wizard now INCLUDES step 1,
+ *     entirely (isStepSkipped) and lands straight on hashtags, exactly as
+ *     the create wizard's StepBasics-POST seam is replaced wholesale by the
+ *     join seed.
+ *   - CASE B: the creator's OWN name/color — the wizard INCLUDES this step,
  *     prefilled from the seeded replica, editable via the same PATCH contract
  *     as every other join-wizard leaf (JoinStepBasics, not StepBasics — this
  *     step already has a campaign row and PATCHes it; it never POSTs).
@@ -37,44 +39,86 @@ import {
   parseWizardCampaign,
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
-import { CONNECT_ACCOUNTS_STEP } from "@/components/campaigns/wizard/create-wizard-core";
+import {
+  BASICS_STEP,
+  CONNECT_ACCOUNTS_STEP,
+  TOTAL_CREATE_STEPS,
+  clampCreateStep,
+} from "@/components/campaigns/wizard/create-wizard-core";
+
+// ─── Entry preview resilience ───────────────────────────────────────────────
+
+/**
+ * How long the entry preview fetch (GET /api/campaigns/joinable/[master]) may
+ * sit pending before the wizard gives up and treats it as an error.
+ *
+ * BUG THIS FIXES (owner report 2026-08-14): the preview fetch had no
+ * AbortController/timeout at all, and the old catch only handled a REJECTED
+ * or non-2xx fetch. A request that just hangs — never resolves, never
+ * rejects (a stalled connection, a dropped packet, a cold-start that never
+ * completes) — left `phase` at "loading" forever: an infinite spinner on
+ * "Loading the campaign…" with no error and no way out except abandoning the
+ * tab. This budget is generous (well past normal cold-start latency, mirrors
+ * the ~30s budget lib/admin/use-admin-impersonation.ts uses for the same
+ * class of problem) but finite, so the wizard always reaches a terminal
+ * state — see components/access/ImpersonationGuardStates.tsx for the sibling
+ * pattern this reuses (determinate wait, then an error card with Retry).
+ */
+export const PREVIEW_LOAD_TIMEOUT_MS = 20000;
 
 // ─── Where the join wizard starts ───────────────────────────────────────────
 
 /**
- * First VISIBLE step for CASE A (brand replica) and the pre-load fallback
- * (used for the initial `useState` before the seeded campaign — and thus its
- * case — is known; the phase is "loading" then, so nothing renders off it).
- * Step 1 (name & color) is brand-owned there — skipped — so the joiner starts
- * on the hashtags step. The step numbering matches CREATE_WIZARD_STEPS so the
- * reused leaf "Step N" kickers and the progress rail stay in lockstep.
+ * The join wizard's starting step before the case is known. CASE A skips
+ * BASICS_STEP (step 1), so it is always routed through resolveVisibleStep,
+ * which lands a brand-sponsored joiner on hashtags. (The 2026-08-14 "Normal or
+ * boosted" step 1 was removed on 2026-10-21 when boosted posting ended.)
  */
-export const JOIN_FIRST_STEP = 2;
+export const JOIN_FIRST_STEP = 1;
 
 /**
- * First VISIBLE step of the join wizard for THIS campaign, by whether the
- * previewed master is BRAND-SPONSORED (server-computed `brandSponsored`):
- *   - CASE A (brandSponsored true): step 1 is brand-owned/server-stripped — skip
- *     to hashtags (JOIN_FIRST_STEP = 2), unchanged from the original contract.
- *   - CASE B (brandSponsored false — standalone OR COMMUNITY-org): step 1 (name
- *     & color) is the creator's own editable facet — include it, joiner starts at 1.
- * FAIL CLOSED: a missing flag resolves to `true` upstream (interpretPreviewResponse),
- * so an unknown master reads as sponsored.
+ * True when `step` is the join wizard's ONE case-dependent skip: the name &
+ * color screen (BASICS_STEP) on a brand-SPONSORED replica, whose name/color
+ * are brand-owned and server-stripped on commit.
  */
-export function joinFirstStep(brandSponsored: boolean): number {
-  return brandSponsored ? JOIN_FIRST_STEP : 1;
+export function isStepSkipped(brandSponsored: boolean, step: number): boolean {
+  return brandSponsored && step === BASICS_STEP;
 }
 
 /**
- * A brand-SPONSORED replica's hashtags / daily-limit / pay steps (2, 3, 4) are
- * brand-controlled — rendered read-only. The connect-accounts step (5) and the
- * review/notes step (6) stay editable for BOTH campaign types. A NOT-sponsored
- * replica (standalone OR a COMMUNITY-org master) has nothing read-only — every
- * step is the creator's own.
+ * Resolve an arbitrary target step to the nearest VISIBLE one, walking in
+ * `direction` (+1 forward / -1 backward) over any skipped step. Used by both
+ * the initial-load routing and goToStep so a Continue/Back click — or a
+ * resumed/restored step — never lands on a step this campaign never shows.
+ * A walk that runs off either end turns around: the skipped name & color
+ * screen is step 1, so "Back" from hashtags on a brand replica stays put.
+ */
+export function resolveVisibleStep(
+  step: number,
+  brandSponsored: boolean,
+  direction: 1 | -1,
+): number {
+  let s = clampCreateStep(step);
+  let dir: number = direction;
+  while (isStepSkipped(brandSponsored, s)) {
+    if (s + dir < 1 || s + dir > TOTAL_CREATE_STEPS) dir = -dir;
+    s += dir;
+  }
+  return s;
+}
+
+/**
+ * A brand-SPONSORED replica's name/color (BASICS_STEP) plus hashtags /
+ * daily-limit / pay (the steps between BASICS_STEP and CONNECT_ACCOUNTS_STEP)
+ * are brand-controlled. Name/color is SKIPPED entirely (isStepSkipped); the
+ * rest render READ-ONLY. The connect-accounts step and the
+ * review/notes step stay editable for BOTH campaign types. A NOT-sponsored
+ * replica (standalone OR a COMMUNITY-org master) has nothing read-only —
+ * every step is the creator's own.
  */
 export function isStepReadOnly(brandSponsored: boolean, step: number): boolean {
   if (!brandSponsored) return false; // CASE B — all editable
-  return step > 1 && step < CONNECT_ACCOUNTS_STEP; // CASE A — steps 2..4 fixed
+  return step > BASICS_STEP && step < CONNECT_ACCOUNTS_STEP; // CASE A — hashtags/limit/pay fixed
 }
 
 /** True when the whole configuration lane (steps 2-4) is brand-fixed — i.e. the

@@ -68,6 +68,11 @@ export interface JoinStepReviewProps {
    * regardless.
    */
   readonly brandControlled: boolean;
+  /** Reports every keystroke so a refresh doesn't lose notes typed but not
+   *  yet Finished past (notes are never PATCHed mid-wizard — only the
+   *  finish-commit's edit accumulator, which `onSaveNotes` writes at Finish,
+   *  makes them durable server-side). */
+  readonly onNotesChange?: (value: string) => void;
 }
 
 interface ReviewRowProps {
@@ -97,6 +102,7 @@ export function JoinStepReview({
   finishing,
   finishError,
   brandControlled,
+  onNotesChange,
 }: JoinStepReviewProps) {
   const hashtags = summarizeHashtags(campaign);
   const [notes, setNotes] = useState(initialNotes ?? "");
@@ -106,12 +112,13 @@ export function JoinStepReview({
   const handleFinish = async () => {
     if (finishing || savingNotes) return;
     const trimmed = notes.trim();
-    const original = (initialNotes ?? "").trim();
-    // Notes unchanged → skip the PATCH and just finish.
-    if (trimmed === original) {
-      onFinish();
-      return;
-    }
+    // Always merge on Finish — never skip as "unchanged". `initialNotes` now
+    // comes from the page's live-typing safety net (restored on a refresh
+    // resume), which is DISPLAYED but was never actually merged into the
+    // finish-commit's edit accumulator; comparing against it as a baseline
+    // would wrongly treat a restored-but-unconfirmed note as already saved
+    // and drop it from the commit. onSaveNotes is a cheap local merge that
+    // never fails, so there is no cost to always calling it.
     setSavingNotes(true);
     setError(null);
     const msg = await onSaveNotes(trimmed === "" ? null : trimmed);
@@ -151,7 +158,7 @@ export function JoinStepReview({
             <span className="font-medium">{campaign.name}</span>
           </ReviewRow>
 
-          <ReviewRow icon={<Hash className="h-4 w-4" />} label="Default hashtags">
+          <ReviewRow icon={<Hash className="h-4 w-4" />} label="Default hashtags & @mentions">
             {hashtags.length > 0 ? (
               <span className="flex flex-wrap gap-1.5">
                 {hashtags.map((t, i) => (
@@ -181,8 +188,7 @@ export function JoinStepReview({
 
           <ReviewRow icon={<Share2 className="h-4 w-4" />} label="Accounts">
             <span className="text-themed-muted">
-              Accounts you connected are linked to this UGC deal. Add more anytime
-              from the UGC deal page.
+              Accounts you connected are linked to this UGC deal. Add more anytime from the UGC deal page.
             </span>
           </ReviewRow>
 
@@ -191,7 +197,10 @@ export function JoinStepReview({
               aria-label="Personal notes"
               value={notes}
               maxLength={MAX_NOTES}
-              onChange={(e) => setNotes(e.target.value)}
+              onChange={(e) => {
+                setNotes(e.target.value);
+                onNotesChange?.(e.target.value);
+              }}
               rows={3}
               placeholder="Private notes for yourself: reminders, ideas, anything. Only you can see these."
               className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-themed text-sm focus:outline-none transition-all resize-y"

@@ -15,7 +15,7 @@
  *   - winner-only: a losing concurrent rejecter triggers no second post.
  *   - Slack rows post via the Slack provider with the Slack bot token.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const store = vi.hoisted(() => ({
   posts: new Map<string, any>(),
@@ -31,9 +31,24 @@ const discordFeedbackSend = vi.hoisted(() => vi.fn(async (..._a: any[]) => "msg-
 const slackFeedbackSend = vi.hoisted(() => vi.fn(async (..._a: any[]) => "1700.1"));
 
 vi.mock("@/lib/prisma", () => {
-  const matchWhere = (row: any, where: any) =>
-    Object.entries(where ?? {}).every(([k, v]) => row[k] === v);
+  const matchWhere = (row: any, where: any): boolean =>
+    Object.entries(where ?? {}).every(([k, v]) => {
+      if (k === "scheduledPost") {
+        const parent = store.posts.get(row.scheduledPostId);
+        return Boolean(parent) && matchWhere(parent, v);
+      }
+      if (k === "plannedEditRequests") {
+        const statuses = (v as any).none.status.in;
+        return !(row.plannedEditRequests ?? []).some((request: any) => statuses.includes(request.status));
+      }
+      if (k === "batchEditRequest") {
+        const statuses = (v as any).isNot.status.in;
+        return !row.batchEditRequest || !statuses.includes(row.batchEditRequest.status);
+      }
+      return row[k] === v;
+    });
   const prisma = {
+    user: { findUnique: vi.fn(async () => ({ plan: "LITE", trialDecisionMade: true })) },
     scheduledPost: {
       findUnique: vi.fn(async ({ where }: any) => {
         const p = store.posts.get(where.id);
@@ -130,9 +145,11 @@ import { handleApprovalDecision } from "@/lib/messaging";
 
 function seedHeldPost(id: string, extra: Partial<Record<string, unknown>> = {}) {
   store.posts.set(id, {
+    publishTransport: null,
     id,
     userId: "creator-1",
     status: "PENDING_APPROVAL",
+    videoId: "finished-video",
     scheduledAt: new Date(Date.now() + 60_000),
     campaignId: "camp-1",
     publishJobId: null,
@@ -147,15 +164,20 @@ function seedHeldPost(id: string, extra: Partial<Record<string, unknown>> = {}) 
 }
 
 /**
- * Owning-brand user fixtures for the send-time MAX+ gate. The feedback poster
- * now joins CampaignMessaging → campaign → user and skips a send when the
- * owner's effectivePlan is below MAX. Shapes mirror EFFECTIVE_PLAN_SELECT.
+ * Owning-brand user fixtures for the send-time PRO+ gate. The feedback poster
+ * joins CampaignMessaging → campaign → user and skips a send when the owner's
+ * effectivePlan is below PRO. Shapes mirror EFFECTIVE_PLAN_SELECT.
+ *
+ * ⚠️ The threshold was MAX+ until 2026-08. Owner: PRO and MAX must have the
+ * same feature access. This gate and its SETUP twin
+ * (app/api/brand/messaging/[platform]/feedback-channel) moved together.
  */
 const PLAN_USER = {
   MAX: { plan: "MAX", trialEndsAt: null, stripeSubscriptionId: "sub_max", trialDecisionMade: true },
   ADMIN: { plan: "ADMIN", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   FREE: { plan: "FREE", trialEndsAt: null, stripeSubscriptionId: null, trialDecisionMade: true },
   PRO: { plan: "PRO", trialEndsAt: null, stripeSubscriptionId: "sub_pro", trialDecisionMade: true },
+  LITE: { plan: "LITE", trialEndsAt: null, stripeSubscriptionId: "sub_lite", trialDecisionMade: true },
   // Active MAX trial (registration default, not yet decided) → effectivePlan MAX.
   TRIAL_ACTIVE: {
     plan: "MAX",
@@ -163,15 +185,10 @@ const PLAN_USER = {
     stripeSubscriptionId: null,
     trialDecisionMade: false,
   },
-  // SPENT trial (all five free videos posted), no decision, no paid sub →
-  // effectivePlan FREE (downgraded). ⚠️ The past date alone no longer downgrades
-  // anyone (owner ruling 2026-08-15); the five posts do.
+  // Expired trial, no decision, no paid sub → effectivePlan FREE (downgraded).
   TRIAL_LAPSED: {
     plan: "MAX",
     trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
-    scheduledPosts: Array.from({ length: 5 }, (_, i) => ({
-      createdAt: new Date(2026, 0, i + 1),
-    })),
     stripeSubscriptionId: null,
     trialDecisionMade: false,
   },
@@ -207,6 +224,9 @@ beforeEach(() => {
 
 describe("shared feedback channel — reasoned reject posts the community embed", () => {
   it("sends via Discord with the decrypted token, the shared channel, and the feedback payload", async () => {
+    // The live env bot token wins when set (resolveDiscordBotToken); unset it
+    // so this exercises the row's stored copy.
+    vi.stubEnv("DISCORD_BOT_TOKEN", "");
     seedHeldPost("post-1");
     seedDiscordIntegration();
 
@@ -453,7 +473,7 @@ describe("shared feedback channel — failure isolation + winner-only", () => {
   });
 });
 
-describe("shared feedback channel — MAX+ plan gate (send-time)", () => {
+describe("shared feedback channel — PRO+ plan gate (send-time)", () => {
   async function reject(postId: string) {
     return handleApprovalDecision(
       postId,
@@ -497,14 +517,61 @@ describe("shared feedback channel — MAX+ plan gate (send-time)", () => {
     warnSpy.mockRestore();
   });
 
-  it("a PRO owning brand sends NOTHING (auto-feedback is Max+, not self-serve Pro)", async () => {
+  // ── INVERTED 2026-08 ──────────────────────────────────────────────────
+  // Was "a PRO owning brand sends NOTHING (auto-feedback is Max+, not
+  // self-serve Pro)". PRO and MAX now have identical feature access (owner
+  // directive), so PRO sends. Inverted, not deleted: the point of the case is
+  // still to pin PRO's treatment, and the setup route's twin case was inverted
+  // in the same commit so a brand can never enable a channel that never posts.
+  it("a PRO owning brand sends exactly once (was skipped until 2026-08)", async () => {
     seedHeldPost("post-pro");
     seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.PRO } } });
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const res = await reject("post-pro");
     expect(res.success).toBe(true);
-    expect(discordFeedbackSend).not.toHaveBeenCalled();
-    warnSpy.mockRestore();
+    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
+  });
+
+  // ── INVERTED 2026-08-15 ───────────────────────────────────────────────
+  // Was "a LITE owning brand sends NOTHING". Owner: *"give LITE everything
+  // except boosted."* Auto-feedback costs no credits and involves no human, so
+  // it is a software feature and the gate moved to `isSoftwareFeatureEligible`.
+  // Its SETUP twin (app/api/brand/messaging/[platform]/feedback-channel) was
+  // inverted in the same commit — the two ends must never disagree.
+  it("a LITE owning brand sends exactly once (was skipped until 2026-08-15)", async () => {
+    seedHeldPost("post-lite");
+    seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.LITE } } });
+    const res = await reject("post-lite");
+    expect(res.success).toBe(true);
+    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
+  });
+
+  // ── INVERTED 2026-08-31 ───────────────────────────────────────────────
+  // Was "an ACTIVE-TRIAL owning brand still sends NOTHING", added as the case
+  // that must not be swept along by the LITE/PRO widenings: an active trial
+  // resolves to MAX and would pass any plan-name check, and auto-feedback was
+  // not one of the trial's three capabilities (owner, 2026-08-14).
+  //
+  // Owner, 2026-08-31, verbatim: *"Trial gets max feature set"*. The
+  // trial-funded denial is gone from `isSoftwareFeatureEligible`
+  // (lib/plan-entitlement.ts, commit a2355efb3), so a live trial sends.
+  // Inverted, not deleted — the fixture is still the one that would pass a
+  // naive `plan !== "FREE"` check, and the LAPSED-trial case below is now the
+  // guard against that shortcut.
+  it("an ACTIVE-TRIAL owning brand sends exactly once (was skipped until 2026-08-31)", async () => {
+    seedHeldPost("post-trial");
+    seedDiscordIntegration({
+      campaign: {
+        user: {
+          plan: "MAX",
+          trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+          stripeSubscriptionId: null,
+          trialDecisionMade: false,
+        },
+      },
+    });
+    const res = await reject("post-trial");
+    expect(res.success).toBe(true);
+    expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
   });
 
   it("a MAX owning brand sends exactly once", async () => {
@@ -521,10 +588,24 @@ describe("shared feedback channel — MAX+ plan gate (send-time)", () => {
     expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
   });
 
-  it("an ACTIVE-trial owning brand (effectivePlan MAX) is allowed to send", async () => {
+  // ── INVERTED 2026-08-14, AND INVERTED BACK 2026-08-31 ────────────────────
+  // The round trip is recorded in full because it is the same cohort twice.
+  //  · Originally: "an ACTIVE-trial owning brand (effectivePlan MAX) is allowed
+  //    to send" — an active trial's effective MAX admitted every PRO-tier
+  //    feature.
+  //  · 2026-08-14 it became SKIPPED, on the ruling that the trial is *"5 videos
+  //    with auto-posting, auto-warm up, and auto editing"* and auto-feedback is
+  //    none of those.
+  //  · 2026-08-31 the owner overrode that: *"Trial gets max feature set"*. The
+  //    trial-funded denial is deleted from `isProTierFeatureEligible` and
+  //    `isSoftwareFeatureEligible` (commit a2355efb3), so the original answer
+  //    is the live one again.
+  // The fixture and the coverage are unchanged; only the expected answer moved.
+  it("an ACTIVE-trial owning brand (effectivePlan MAX) sends exactly once — trial gets the max feature set, 2026-08-31 (was: skipped)", async () => {
     seedHeldPost("post-trial");
     seedDiscordIntegration({ campaign: { user: { ...PLAN_USER.TRIAL_ACTIVE } } });
-    await reject("post-trial");
+    const res = await reject("post-trial");
+    expect(res.success).toBe(true);
     expect(discordFeedbackSend).toHaveBeenCalledTimes(1);
   });
 
@@ -568,4 +649,9 @@ describe("shared feedback channel — MAX+ plan gate (send-time)", () => {
     expect(slackFeedbackSend).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
+});
+
+// Undo the blank DISCORD_BOT_TOKEN stub even when an assertion fails.
+afterEach(() => {
+  vi.unstubAllEnvs();
 });

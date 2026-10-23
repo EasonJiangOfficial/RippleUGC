@@ -119,8 +119,10 @@ export function CreatorShareCard({
             {donutSlices.map((s) => (
               <li
                 key={s.id}
-                className="flex min-w-0 items-center gap-2.5 py-1.5 text-xs"
+                className="flex min-w-0 items-center gap-2.5 border-b border-[var(--hairline)] py-1.5 text-body-sm last:border-b-0"
               >
+                {/* `rounded-full` stays: this is a DOT, a shape, not an
+                    edge-scale step. */}
                 <span
                   aria-hidden
                   className="h-2 w-2 shrink-0 rounded-full"
@@ -128,12 +130,12 @@ export function CreatorShareCard({
                 />
                 <span
                   className={`min-w-0 flex-1 truncate ${
-                    s.id === OTHERS_ID ? "text-themed-dim" : "text-themed-muted"
+                    s.id === OTHERS_ID ? "text-themed-muted" : "text-themed"
                   }`}
                 >
                   {s.label}
                 </span>
-                <span className="nums shrink-0 pl-3 text-right font-semibold text-themed">
+                <span className="nums shrink-0 pl-3 text-right font-mono text-mono-data font-semibold text-themed">
                   {valueFormatter(s.value)}
                 </span>
               </li>

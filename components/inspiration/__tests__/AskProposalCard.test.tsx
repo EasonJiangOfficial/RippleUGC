@@ -19,7 +19,7 @@
  *      charge on main and no vocabulary for one.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { AskProposalCard } from "@/components/inspiration/AskProposalCard";
@@ -98,7 +98,7 @@ describe("nothing is written until Confirm", () => {
 
   it("shows the count, each date and each reference video before the press", async () => {
     fetchMock.mockResolvedValue(json(200, PROPOSAL));
-    render(<AskProposalCard proposalId="p1" />);
+    const { container } = render(<AskProposalCard proposalId="p1" />);
 
     expect(
       await screen.findByText(/add 2 rows to your planner/i),
@@ -107,8 +107,14 @@ describe("nothing is written until Confirm", () => {
     expect(screen.getByText(/@?bob/i)).toBeTruthy();
     // The instants came from the server already computed, so the dates on the
     // card are the dates the press sends.
-    expect(screen.getByText(/Aug 23/)).toBeTruthy();
-    expect(screen.getByText(/Aug 24/)).toBeTruthy();
+    //
+    // ⛳ SCOPED TO THE ROW LIST, not the whole card, since the summary block
+    // above it also spans these two dates (`ask-proposal-schedule`). Scoping
+    // makes the assertion say what it always meant: EACH ROW carries its own
+    // date, not merely that the date appears somewhere on the card.
+    const rows = within(container.querySelector("ul")!);
+    expect(rows.getByText(/Aug 23/)).toBeTruthy();
+    expect(rows.getByText(/Aug 24/)).toBeTruthy();
     expect(screen.getByText(/nothing is added until you press/i)).toBeTruthy();
   });
 

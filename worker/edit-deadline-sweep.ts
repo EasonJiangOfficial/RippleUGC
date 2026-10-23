@@ -1,9 +1,9 @@
 /**
  * worker/edit-deadline-sweep.ts — the tick that bounds the editor hold.
  *
- * A post handed to an editor sits in `creativePhase: "EDITING"`, and
+ * A post handed to an editor carries a job clock, and
  * `lib/posts/editor-hold.ts` correctly refuses to publish the creator's raw
- * clips while it is there. Nothing ever timed that out, so an editor who never
+ * clips while it does. Nothing ever timed that out, so an editor who never
  * pressed Start (or never delivered) held the post forever, silently.
  *
  * ⛔ WHAT THIS TICK DOES NOT DO. It changes no `creativePhase`, no `status`,
@@ -11,7 +11,8 @@
  * `EditorEscalation` row (a human-attention queue item) and
  * `ScheduledPost.editDeadlineMissedAt` (its own idempotency marker). It is NOT
  * a publish gate and it does not release one either — `lib/posts/editor-hold.ts`
- * stays the single authority on the hold and reads none of these columns.
+ * stays the single authority on the hold (it reads the clocks, never the
+ * deadline-missed marker this tick writes).
  * A creator whose editor blew the deadline still has every existing way out
  * ("Use this video", "Keep my original", pull the post back).
  *

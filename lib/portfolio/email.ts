@@ -7,6 +7,7 @@
  */
 import { Resend } from "resend";
 import { resolveFromAddress } from "@/lib/email/providers";
+import { emailUnsubscribeBlock } from "@/lib/email/brand";
 
 let _resend: Resend | null = null;
 function getResend(): Resend {
@@ -42,6 +43,7 @@ function shell(inner: string): string {
     <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:40px 24px;background:#ffffff;color:#09090b;border-radius:16px;border:1px solid #e4e4e7;">
       ${inner}
       <p style="color:#a1a1aa;font-size:12px;margin-top:32px;text-align:center;">RippleUGC · Portfolio Maker</p>
+      ${emailUnsubscribeBlock()}
     </div>`;
 }
 
@@ -100,6 +102,16 @@ export async function sendMagicLinkEmail(params: {
 
 // ─── Live notification ───────────────────────────────────────────────────────
 
+/**
+ * "Your portfolio is live." Carries NO price and NO deadline: the creator
+ * portfolio is included free on every plan since 2026-08-08, so a new site is
+ * permanent the moment it deploys.
+ *
+ * `trialEndsAt` was a REQUIRED param and the worker only sent this email when
+ * the portfolio had one. That is why it must go: entitled owners are granted
+ * permanently (no trial window is ever written), so keeping the dependency
+ * would have silently stopped the live-notification email for every creator.
+ */
 export async function sendPortfolioLiveEmail(params: {
   to: string;
   displayName: string;

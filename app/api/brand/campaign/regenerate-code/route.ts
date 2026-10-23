@@ -8,7 +8,7 @@ import { createId } from "@paralleldrive/cuid2";
 import { requireBrandManager } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(_req: NextRequest) {
   // TEAM-LEVEL (OWNER *or* MANAGER) — `requireBrandManager`.
@@ -59,4 +59,4 @@ async function postHandler(_req: NextRequest) {
   return NextResponse.json(updated);
 }
 
-export const POST = withJsonErrorBoundary("brand/campaign/regenerate-code POST", postHandler);
+export const POST = routeHandler("brand/campaign/regenerate-code POST", postHandler);

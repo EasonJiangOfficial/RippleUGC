@@ -1,3 +1,4 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 /**
  * Provider-agnostic messaging dispatcher for Auto Feedback (pre-publish brand
  * approval).
@@ -26,21 +27,36 @@
  * A creator's video is NEVER routed to another creator's channel.
  */
 import { prisma } from "@/lib/prisma";
+import { isApprovalVideoReady, APPROVAL_VIDEO_NOT_READY } from "@/lib/posts/approval-ready";
+import { EDIT_HOLD_REQUEST_SELECT, NO_OPEN_PAID_EDIT_REQUEST_WHERE } from "@/lib/posts/editor-hold";
+import { publishPostEvent } from "@/lib/redis-pubsub";
 import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken } from "@/lib/messaging/discord-bot-token";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import {
   isPostingPaused,
   POSTING_PAUSED_MESSAGE,
 } from "@/lib/posting/maintenance";
-import { publishPostEvent } from "@/lib/redis-pubsub";
+import {
+  MANAGED_FULFILMENT_SELECT,
+  isVaManagedFulfilmentActive,
+  type ManagedFulfilmentUser,
+} from "@/lib/va/managed-creator";
+import {
+  resolvePublishDestination,
+  SHEET_HANDOFF_CLAIM_DATA,
+} from "@/lib/scheduling/destination";
+import { writeScheduledPostToHandoffSheet } from "@/lib/sheets/handoff-writer";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { sendApprovalDecisionEmail } from "@/lib/email/approval-decision";
 import * as discord from "./discord";
 import * as slack from "./slack";
 import { normalizeRejectReason } from "./decision";
+
 import { resolveMessagingSourceCampaignId } from "./source-campaign";
 import { postSharedRejectionFeedback } from "./feedback";
 import type { ApprovalPostInfo } from "./discord";
+import { FACEBOOK_CROSSPOST_TARGET_SELECT, facebookCrosspostUnits, premiumApproveCreditsForPlatforms } from "@/lib/plan/premium-rail";
 
 // Re-export for the existing import sites (the resolver moved to its own
 // module so ./feedback.ts can use it without importing this barrel back).
@@ -178,6 +194,36 @@ export async function notifyApprovalRequest(
   const baseUrl = process.env.NEXTAUTH_URL ?? "http://localhost:3000";
   const submittedBy = post.user?.name || post.user?.email || "Unknown";
 
+  // ⛳ WHAT APPROVING WILL COST THE CREATOR — READ HERE, NOT ASKED OF THE CALLER
+  // (2026-08-16). Pressing Approve in a mapped Discord/Slack channel CHARGES the
+  // creator (`handleApprovalDecision`, below), and that channel is the widest
+  // approve surface in the product — anyone in it can click. The four in-app
+  // surfaces have warned since the charge moved to approval; the bots did not.
+  //
+  // Resolved from the ROW rather than threaded through `PostForNotification` on
+  // purpose. An optional field means a caller can omit it, and omitting it is
+  // indistinguishable from a free post — the price would silently vanish the
+  // next time someone adds a second notify site. One indexed read on a path that
+  // already issues five is not the cost worth optimising against that.
+  //
+  // `premiumApproveCredits` is the SAME function the brand queue, the VA queue
+  // and the planner call, so no two surfaces can quote different numbers.
+  // Failure is non-fatal: notify must never throw (a held post has to stay
+  // decidable on-site), so a lost read degrades to today's behaviour — no line —
+  // rather than to a wrong price.
+  let approveCredits: number | null = null;
+  try {
+    const row = await prisma.scheduledPost.findUnique({
+      where: { id: post.id },
+      select: { premiumRail: true, campaign: { select: { boostedFacebookCrosspost: true } }, targets: { select: FACEBOOK_CROSSPOST_TARGET_SELECT } },
+    });
+    if (row?.premiumRail) {
+      approveCredits = premiumApproveCreditsForPlatforms(row.targets.map((t) => t.connectedAccount.platform), facebookCrosspostUnits(row.targets, row.campaign?.boostedFacebookCrosspost === true));
+    }
+  } catch (err) {
+    console.warn("[messaging] Failed to price the approval (no cost shown):", err);
+  }
+
   const postInfo: ApprovalPostInfo = {
     id: post.id,
     description: post.description,
@@ -185,6 +231,7 @@ export async function notifyApprovalRequest(
     videoUrl: videoUrl || `${baseUrl}/posts/${post.id}`,
     campaignName: post.campaign.name,
     submittedBy,
+    approveCredits,
   };
 
   for (const integration of integrations) {
@@ -204,7 +251,8 @@ export async function notifyApprovalRequest(
           result.skipped.push("Discord (no channel mapped for creator)");
           continue;
         }
-        const botToken = decrypt(integration.botAccessToken);
+        const botToken = resolveDiscordBotToken(integration.botAccessToken);
+        if (!botToken) throw new Error("Discord bot token unavailable");
         const messageId = await discord.sendApprovalMessage(
           {
             botAccessToken: botToken,
@@ -271,9 +319,40 @@ export async function notifyApprovalRequest(
   return result;
 }
 
+const TRANSPORT_DECISION_REFUSAL = "This post cannot be changed through this approval action.";
+/** lib/swello/transport-selection.ts's marker, spelled here so a test that
+ * mocks that module still loads this one. */
+const SWELLO_PENDING_TRANSPORT = "SWELLO_PENDING";
+/** Boosted posting ended 2026-10-21: a Boosted row is never approved out. */
+const BOOSTED_ENDED_REFUSAL = "Boosted posting has ended";
+
+/**
+ * What a decision did. `success`/`error` are unchanged for every caller.
+ *
+ * B8 (boosted outcome, for every approval door's response):
+ *   code        a refusal the UI branches on: BOOSTED_APPROVAL_TOO_LATE (the
+ *               approval deadline passed and the post was, or is about to be,
+ *               taken off Swello's schedule), BOOSTED_MIN_LEAD_TIME (a post not
+ *               yet at Swello is under 3 hours from its slot; `earliestAt`
+ *               says when), or a Swello cancellation reason on a denial.
+ *   swello      the boosted posting outcome:
+ *                 AT_SWELLO       already scheduled there; approval sent nothing
+ *                 RECEIPT_PENDING / PENDING_CONFIRMATION / REFUSED / BLOCKED /
+ *                 DISABLED / ERROR   the submit this approval made (a post that
+ *                                    was not at Swello yet)
+ *                 CANCELLED       a denial took it off Swello and refunded it
+ *                 CANCEL_PENDING  a denial sent the cancellation; not all proven
+ *                 NOT_SENT        a denial of a post that never reached Swello
+ *   scheduleWarning  a sentence for the creator when the outcome is not a
+ *               plain success (never a raw code).
+ */
 export interface DecisionResult {
   success: boolean;
   error?: string;
+  code?: string;
+  earliestAt?: string;
+  swello?: string;
+  scheduleWarning?: string;
 }
 
 /**
@@ -438,18 +517,46 @@ export async function handleApprovalDecision(
     select: {
       id: true,
       status: true,
+      publishTransport: true,
       scheduledAt: true,
+      // Ultra-managed dispatch detection (see the APPROVED branch): the creator's
+      // ROSTER MEMBERSHIP alone decides whether the approval routes through the
+      // dispatch choke point — see lib/va/managed-creator.ts for why this is a
+      // membership question and NOT the plan question spec Q17 might suggest.
+      // TRAP C1: userId must be selected so dispatch can resolve the
+      // VA/campaign roster.
       userId: true,
       campaignId: true,
       videoId: true,
+      creativePhase: true,
+      editedVideoId: true,
+      editClaimDueAt: true,
+      editDeliveryDueAt: true,
+      plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+      batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
+      // The creator's per-post fulfilment rail (2026-08-08). Read here because
+      // the approval re-resolves the publish destination from this row and has
+      // no `ScheduleIntent` to carry the choice — see the
+      // `resolvePublishDestination` call in the APPROVED branch.
+      premiumRail: true,
+      // Explicit Swello intent on any target: a Boosted post (review F8).
+      targets: { where: explicitSwelloIntentWhere, select: { swelloUseAccountDefaults: true, igFacebookCrosspost: true }, take: 1 },
+      user: { select: MANAGED_FULFILMENT_SELECT },
     },
   });
 
   if (!post) return { success: false, error: "Post not found" };
+  // Spec §2.2 (owner, 2026-10-16): a held Boosted post is ALREADY scheduled
+  // with Swello (or about to be: SWELLO_PENDING). Its approval is only the
+  // posting gate, so it is decided here, never refused for its transport.
+  const heldAtSwello = post.publishTransport === "SWELLO" || post.publishTransport === SWELLO_PENDING_TRANSPORT;
+  if (!isLegacyPublishTransport(post) && !heldAtSwello) return { success: false, error: TRANSPORT_DECISION_REFUSAL };
   if (post.status !== "PENDING_APPROVAL") {
     return { success: false, error: `Post is already ${post.status}` };
   }
-
+  if (decision === "APPROVED" && !isApprovalVideoReady(post)) {
+    return { success: false, error: APPROVAL_VIDEO_NOT_READY };
+  }
   // Channel binding (Codex defense-in-depth). Only enforced for a platform-
   // scoped webhook decision that carried an origin channel. On-site decisions
   // (platform === null) and callers that pass no origin skip this — they are
@@ -472,7 +579,31 @@ export async function handleApprovalDecision(
     }
   }
 
-  if (decision === "APPROVED") {
+  // ⛔ TOMBSTONE (2026-08-26). A VA-managed creator's approvals used to route
+  // through `dispatchUltraPost` (lib/ultra/dispatch), a second choke point that
+  // owned its own atomic PENDING_APPROVAL → SCHEDULED claim, grid time, publish
+  // enqueue and reminders. The whole `lib/ultra` tree is GONE — owner ruling,
+  // "ultra tier shouldn't exist anywhere" — and it must not come back, so
+  // every approval now takes the ONE path below.
+  //
+  // ⚠️ DO NOT write that directory as a glob here. `lib/ultra/` followed by two
+  // asterisks spells a block-comment OPENER inside this line comment, and the
+  // publish-enqueue sentinel next door strips block comments first — it read
+  // this file as one comment from here to line ~940 and stopped seeing the
+  // `postQueue.add("publish-post", …)` below at all.
+  //
+  // Nothing about the destination or the charge is lost with it: the block
+  // below resolves `resolvePublishDestination` and charges the premium rail for
+  // EVERY approval, managed or not, which is the seam that actually decides
+  // whether a human publishes the post.
+
+  let boostedOutcome: Pick<DecisionResult, "swello" | "scheduleWarning"> = {};
+  if (heldAtSwello) {
+    const held = await decideHeldSwelloPost(post, decision, reason);
+    if (!held.success) return held;
+    boostedOutcome = { ...(held.swello ? { swello: held.swello } : {}), ...(held.scheduleWarning ? { scheduleWarning: held.scheduleWarning } : {}) };
+    publishPostEvent(postId, { status: decision === "APPROVED" ? "SCHEDULED" : "REJECTED" });
+  } else if (decision === "APPROVED") {
     const timeUntilScheduled = post.scheduledAt.getTime() - Date.now();
     const jobId = `post-${postId}-${Date.now()}`;
     const scheduledTimePassed = timeUntilScheduled <= 0;
@@ -512,6 +643,73 @@ export async function handleApprovalDecision(
     // simply approves again once posting is back on. Every caller surfaces
     // `error` to the user (the approve routes map it to a 4xx `{error}`), so
     // this is a legible refusal, not a silent no-op. REJECT is unaffected.
+    //
+    // ⚠️ RESTORED IN THE V2 MERGE. The merge took the branch side of this
+    // function, which predates the maintenance switch, so a brand approve
+    // minted a publish job while posting was paused. Pinned by
+    // lib/posting/__tests__/maintenance.test.ts.
+    if (isPostingPaused()) {
+      return { success: false, error: POSTING_PAUSED_MESSAGE };
+    }
+
+    // ⛳ V2 DESTINATION SEAM (spec Q4) — BYPASS SITE 4 of 4, CLOSED.
+    //
+    // This block minted a `publish-post` job for ANY approved post, without ever
+    // consulting `resolvePublishDestination`. A PRO/MAX post that spec Q4 routes
+    // to the staff Sheet therefore auto-published the moment a brand approved
+    // it, silently — and the worker's handoff lock could not catch it, because
+    // this path never wrote `publishHandoff` at all.
+    //
+    // Resolved BEFORE the claim so the marker rides INSIDE the atomic
+    // PENDING_APPROVAL → SCHEDULED write: the row is never observable as
+    // SCHEDULED-with-neither-rail, which is the window the recovery sweep would
+    // use to drag it onto the publish queue.
+    //
+    // `hasTargets` is not asked for — see PublishDestinationIntent. `hasVideo`
+    // comes from the row we already read.
+    //
+    // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21). A stored Boosted row
+    // (premiumRail) or a target with explicit Swello intent is never released:
+    // it must not go out, and never on the creator's own accounts. Refused on
+    // the row itself, video or not (review F8: this used to be `videoId &&
+    // premiumRail`, which let an intent-only row through to a bare claim and a
+    // publish job, and left the in-transaction refusal unreachable). Nothing
+    // in the new code writes premiumRail or Swello intent onto a held post, so
+    // the read is the gate. With no Boosted rail left, no approval is charged,
+    // so the claim is the bare atomic one for every post.
+    if (post.premiumRail === true || post.targets?.some(hasExplicitSwelloIntent)) {
+      return { success: false, error: BOOSTED_ENDED_REFUSAL };
+    }
+    const railIntent = {
+      origin: "BRAND_APPROVAL",
+      userId: post.userId,
+      hasVideo: Boolean(post.videoId),
+      willPublish: true,
+      // ⛳ THE RAIL, FROM THE ROW. Since 2026-08-08 the partner rail is a
+      // per-post CHOICE and this path holds no `ScheduleIntent`. Omitting it
+      // would approve an opted-in post onto the free API rail after the
+      // creator paid credits for the partner one.
+      premiumRail: post.premiumRail,
+      // ⛳ THE CAMPAIGN GATE (2026-08-12) — `resolvePublishDestination`
+      // re-derives `campaignBoosted` fresh from this id. Without it a
+      // campaign un-boosted between schedule and approval would still be
+      // handed off here.
+      campaignId: post.campaignId,
+    } as const;
+
+    const handOffToSheet =
+      (await resolvePublishDestination(railIntent)) === "EXTERNAL_SHEET";
+
+    // POSTING MAINTENANCE MODE: refuse an APPROVE before the atomic
+    // PENDING_APPROVAL → SCHEDULED claim. The post stays PENDING_APPROVAL and
+    // fully decidable — nothing is cancelled, rejected or lost — so the brand
+    // simply approves again once posting is back on. Every caller surfaces
+    // `error` to the user (the approve routes map it to a 4xx `{error}`), so
+    // this is a legible refusal, not a silent no-op. REJECT is unaffected.
+    //
+    // It sits BEFORE the claim on purpose: refusing after the claim would have
+    // already flipped the row to SCHEDULED. Pinned by
+    // lib/posting/__tests__/maintenance.ts.
     if (isPostingPaused()) {
       return { success: false, error: POSTING_PAUSED_MESSAGE };
     }
@@ -519,24 +717,57 @@ export async function handleApprovalDecision(
     // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.
     // rejectionReason is cleared so feedback from a PREVIOUS reject → re-queue
     // cycle can't linger on a now-approved post.
-    const claim = await prisma.scheduledPost.updateMany({
-      where: { id: postId, status: "PENDING_APPROVAL" },
-      data: {
-        status: "SCHEDULED",
-        publishJobId: jobId,
-        rejectionReason: null,
-        ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
-      },
-    });
+    const claimPost = (db: Pick<typeof prisma, "scheduledPost">, deferTransport = false) =>
+      db.scheduledPost.updateMany({
+        // ⛳ THE VIDEO IS PINNED — see the anchor note on `data` below. Strictly
+        // stronger than a status-only claim: a cut swapped between the read
+        // above and this write makes the claim match 0 rows, so the approval is
+        // REFUSED rather than releasing (and anchoring) a video the brand never
+        // saw. Mirrors lib/review-link/actions.ts's stamp precondition.
+        where: {
+          id: postId, status: "PENDING_APPROVAL", publishTransport: null, videoId: post.videoId,
+          creativePhase: post.creativePhase,
+          editedVideoId: post.editedVideoId,
+          editClaimDueAt: post.editClaimDueAt,
+          editDeliveryDueAt: post.editDeliveryDueAt,
+          ...NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+        },
+        data: {
+          status: "SCHEDULED",
+          rejectionReason: null,
+          // ⛳ WHICH CUT THIS DECISION WAS ABOUT, in the SAME atomic statement.
+          // Without it the row leaves here SCHEDULED, with a live publishJobId
+          // and a NULL anchor — and NULL is what defeats every guard that stops
+          // an unreviewed cut from publishing: `supersedesPriorDecision` (PATCH
+          // /api/posts/[id]) re-holds only when this is non-null, and G3
+          // (lib/posts/edit-gates.ts) blocks only when it names a DIFFERENT
+          // video. The creator could swap the video afterwards and the original
+          // delayed job published a cut no reviewer had ever seen.
+          //
+          // NOT `reviewDecidedVia` / `reviewDecidedAt`. Those two are the PUBLIC
+          // LINK's provenance: the link path stamps them BEFORE calling this
+          // handler and rolls them back keyed on the exact `reviewDecidedAt` it
+          // wrote (lib/review-link/actions.ts), so overwriting either from here
+          // would strand a PUBLIC_LINK stamp on a failed decision — the
+          // confidentiality bug that rollback exists to prevent. The schema's
+          // own contract is that `reviewDecidedVia` is NULL for an
+          // authenticated decision. Only the anchor is missing, so only the
+          // anchor is added.
+          reviewDecidedVideoId: post.videoId,
+          ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
+          ...(deferTransport ? {} : handOffToSheet ? SHEET_HANDOFF_CLAIM_DATA : { publishJobId: jobId }),
+        },
+      });
+    const claim = await claimPost(prisma);
 
     if (claim.count === 0) {
       const fresh = await prisma.scheduledPost.findUnique({
         where: { id: postId },
-        select: { status: true },
+        select: { status: true, publishTransport: true },
       });
       return {
         success: false,
-        error: `Post is already ${fresh?.status ?? "not pending approval"}`,
+        error: fresh && !isLegacyPublishTransport(fresh) ? TRANSPORT_DECISION_REFUSAL : `Post is already ${fresh?.status ?? "not pending approval"}`,
       };
     }
 
@@ -553,59 +784,92 @@ export async function handleApprovalDecision(
     // PENDING_APPROVAL and clear publishJobId so the brand can simply retry
     // approve. The happy path stays atomic — the row is only released once, and
     // only AFTER the job is safely enqueued.
-    try {
-      await postQueue.add(
-        "publish-post",
-        { scheduledPostId: postId } satisfies PublishJobData,
-        { delay: publishDelayMs, jobId },
-      );
-    } catch (err) {
-      // Roll back ONLY the row we just claimed (guard on the jobId we minted so
-      // we never clobber a concurrent winner — there is none here since the
-      // claim was atomic, but the guard keeps the reset strictly scoped).
-      await prisma.scheduledPost.updateMany({
-        where: { id: postId, status: "SCHEDULED", publishJobId: jobId },
-        data: { status: "PENDING_APPROVAL", publishJobId: null },
-      });
-      console.error(
-        `[messaging] enqueue failed for ${postId}; reset to PENDING_APPROVAL (retryable):`,
-        err,
-      );
-      return {
-        success: false,
-        error: "Failed to schedule the post for publishing. Please retry.",
-      };
+    if (handOffToSheet) {
+      // The row is already marked and jobless; put it in front of staff.
+      //
+      // ⛔ NO ROLLBACK ON FAILURE, and that is deliberate — the exact opposite
+      // of the enqueue branch below. Rolling back to PENDING_APPROVAL here
+      // would be unsound: a failed `values:append` is not proof that nothing was
+      // appended, so a re-approve could append a SECOND row for a post staff are
+      // already holding, and a human would post it twice. The marked-but-unwritten
+      // row is instead owned by `recoverPendingSheetHandoffs`
+      // (lib/sheets/handoff-recovery.ts), which retries idempotently and alerts
+      // on what it cannot place. The approval itself DID commit, so this returns
+      // success.
+      const written = await writeScheduledPostToHandoffSheet(postId);
+      if (!written.ok) {
+        console.error(
+          `[messaging] staff-Sheet handoff failed for approved post ${postId} ` +
+            `(${written.kind}): ${written.error} — row stays SHEET_PENDING; the ` +
+            `handoff recovery sweep owns it from here.`,
+        );
+      }
+    } else {
+      try {
+        await postQueue.add(
+          "publish-post",
+          { scheduledPostId: postId } satisfies PublishJobData,
+          { delay: publishDelayMs, jobId },
+        );
+      } catch (err) {
+        // Roll back ONLY the row we just claimed (guard on the jobId we minted so
+        // we never clobber a concurrent winner — there is none here since the
+        // claim was atomic, but the guard keeps the reset strictly scoped).
+        await prisma.scheduledPost.updateMany({
+          where: { id: postId, status: "SCHEDULED", publishJobId: jobId, publishTransport: null },
+          data: { status: "PENDING_APPROVAL", publishJobId: null },
+        });
+        console.error(
+          `[messaging] enqueue failed for ${postId}; reset to PENDING_APPROVAL (retryable):`,
+          err,
+        );
+        return {
+          success: false,
+          error: "Failed to schedule the post for publishing. Please retry.",
+        };
+      }
     }
 
     await prisma.postTarget.updateMany({
-      where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
+      where: { scheduledPostId: postId, status: "PENDING_APPROVAL", scheduledPost: { publishTransport: null } },
       data: { status: "SCHEDULED" },
     });
 
     publishPostEvent(postId, { status: "SCHEDULED" });
   } else {
+    // (A held Boosted post at Swello was decided above; this is the legacy row.)
     // Reason rides INSIDE the atomic claim: only the winner writes it, and a
     // losing concurrent rejecter (claim count 0) can never overwrite it. A
     // reasonless reject explicitly nulls it so a stale reason from a previous
     // cycle never masquerades as this decision's feedback.
     const claim = await prisma.scheduledPost.updateMany({
-      where: { id: postId, status: "PENDING_APPROVAL" },
-      data: { status: "REJECTED", rejectionReason: reason },
+      // `videoId` pinned, and the anchor stamped, for the same two reasons as
+      // the APPROVED claim above — here it is what makes "Resubmit for review"
+      // refusable. Owner 2026-07-31: "I just hit resubmit without doing
+      // anything and it worked". `resubmitGateFor` compares the attached video
+      // against this column; a NULL anchor made that comparison vacuous and let
+      // the identical denied cut go straight back into the reviewer's queue.
+      where: { id: postId, status: "PENDING_APPROVAL", publishTransport: null, videoId: post.videoId },
+      data: {
+        status: "REJECTED",
+        rejectionReason: reason,
+        reviewDecidedVideoId: post.videoId,
+      },
     });
 
     if (claim.count === 0) {
       const fresh = await prisma.scheduledPost.findUnique({
         where: { id: postId },
-        select: { status: true },
+        select: { status: true, publishTransport: true },
       });
       return {
         success: false,
-        error: `Post is already ${fresh?.status ?? "not pending approval"}`,
+        error: fresh && !isLegacyPublishTransport(fresh) ? TRANSPORT_DECISION_REFUSAL : `Post is already ${fresh?.status ?? "not pending approval"}`,
       };
     }
 
     await prisma.postTarget.updateMany({
-      where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
+      where: { scheduledPostId: postId, status: "PENDING_APPROVAL", scheduledPost: { publishTransport: null } },
       data: { status: "REJECTED" },
     });
 
@@ -636,6 +900,7 @@ export async function handleApprovalDecision(
   await prisma.approvalRecord.updateMany({
     where: {
       scheduledPostId: postId,
+      scheduledPost: { publishTransport: heldAtSwello ? { in: ["SWELLO_PENDING", "SWELLO"] } : null },
       status: "PENDING",
       ...(platform ? { platform } : {}),
     },
@@ -677,7 +942,35 @@ export async function handleApprovalDecision(
     await postSharedRejectionFeedback(postId, reason);
   }
 
-  return { success: true };
+  return { success: true, ...boostedOutcome };
+}
+
+/** Decide a HELD Boosted post (SWELLO / SWELLO_PENDING), locally only. */
+async function decideHeldSwelloPost(
+  post: { id: string; userId: string; campaignId: string | null; videoId: string | null; creativePhase: string; editedVideoId: string | null; editClaimDueAt: Date | null; editDeliveryDueAt: Date | null },
+  decision: "APPROVED" | "REJECTED",
+  reason: string | null,
+): Promise<DecisionResult> {
+  // ⛔ BOOSTED POSTING HAS ENDED (owner 2026-10-21: "turn off boosted posting
+  // across the board for everyone, swello is disconinuiign services"). A held
+  // Swello post is never released or sent again, and Swello is never called:
+  //   APPROVE  refused, so it can never go out (nor to the creator's own accounts);
+  //   DENY     recorded locally; the row keeps its transport, so it stays fenced.
+  const postId = post.id;
+  if (decision === "APPROVED") return { success: false, error: "Boosted posting has ended" };
+  const denied = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${postId} FOR UPDATE`;
+    const claimed = await tx.scheduledPost.updateMany({
+      where: { id: postId, status: "PENDING_APPROVAL", publishTransport: { in: ["SWELLO", SWELLO_PENDING_TRANSPORT] }, videoId: post.videoId },
+      data: { status: "REJECTED", rejectionReason: reason, reviewDecidedVideoId: post.videoId },
+    });
+    if (claimed.count !== 1) return false;
+    await tx.postTarget.updateMany({ where: { scheduledPostId: postId, status: "PENDING_APPROVAL" }, data: { status: "REJECTED" } });
+    return true;
+  });
+  if (denied) return { success: true };
+  const fresh = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { status: true } });
+  return { success: false, error: `Post is already ${fresh?.status ?? "not pending approval"}` };
 }
 
 /**
@@ -720,8 +1013,10 @@ async function updateAllApprovalMessages(
           (i) => i.platform === "DISCORD" && i.botAccessToken,
         );
         if (integration?.botAccessToken) {
+          const token = resolveDiscordBotToken(integration.botAccessToken);
+          if (!token) throw new Error("Discord bot token unavailable");
           await discord.updateApprovalMessage(
-            decrypt(integration.botAccessToken),
+            token,
             record.channelId,
             record.messageId,
             status,
@@ -828,3 +1123,4 @@ export async function openSlackRejectModal(
     };
   }
 }
+import { explicitSwelloIntentWhere, hasExplicitSwelloIntent } from "@/lib/swello/instagram-settings";

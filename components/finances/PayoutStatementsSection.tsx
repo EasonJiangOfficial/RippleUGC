@@ -55,12 +55,12 @@ export function PayoutStatementsSection({
 }) {
   return (
     <Card className="p-5">
-      <div className="flex items-center gap-2 mb-4">
-        <FileText className="w-5 h-5 text-blue-400" />
-        <h2 className="text-lg font-semibold text-themed">Payout Statements</h2>
+      <div className="mb-4 flex items-center gap-2">
+        <FileText className="h-5 w-5 text-[var(--color-primary)]" />
+        <h2 className="text-heading-3 text-themed">Payout Statements</h2>
       </div>
       {statements.length === 0 ? (
-        <p className="text-sm text-themed-dim">No statements yet.</p>
+        <p className="text-body-sm text-themed-dim">No statements yet.</p>
       ) : (
         <Table>
           <TableHeader>
@@ -74,7 +74,7 @@ export function PayoutStatementsSection({
             {statements.map((s) => (
               <TableRow key={s.id}>
                 <TableCell>{s.periodLabel}</TableCell>
-                <TableCell className="text-right tabular-nums">
+                <TableCell className="text-right font-mono tabular-nums">
                   {fmtMoney(s.totalAmount)}
                 </TableCell>
                 <TableCell className="text-right">

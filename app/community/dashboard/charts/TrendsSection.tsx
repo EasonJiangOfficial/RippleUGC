@@ -66,7 +66,15 @@ import {
   fmtDayShort,
   fmtRatePct,
   GRID_STROKE,
+  SegmentedGroup,
 } from "./chart-kit";
+import type { SegmentedOption } from "./chart-kit";
+
+/** The cadence card's Calendar ↔ Bars switch, on the one segmented control. */
+const CADENCE_VIEWS: readonly SegmentedOption<"calendar" | "bars">[] = [
+  { value: "calendar", label: "Calendar", icon: Grid3x3 },
+  { value: "bars", label: "Bars", icon: BarChart3 },
+];
 
 interface TrendsSectionProps {
   trends: TrendsData;
@@ -709,7 +717,12 @@ export function CadenceCard({
 export interface EarningsCardProps {
   /** Accrued-per-day earnings series. */
   earnings: TrendsData["earnings"];
-  /** Human window span for the subtitle (e.g. "last 30 days"). */
+  /**
+   * Human window span (e.g. "last 30 days"). ⚠️ EMPTY STATE ONLY now — the
+   * `Accrued per day · ${span}` subtitle it used to feed was deleted on
+   * 2026-09-01. The prop stays because a BLANK card still has to say which
+   * window came back blank, and nothing else on it can.
+   */
   span: string;
   /**
    * All-time + in-range facts so a blank card can say WHY it is blank. Three
@@ -735,9 +748,20 @@ export function EarningsCard({
   const earningsEmpty = allZero(earningsData.map((p) => p.earnings));
 
   return (
+    /**
+     * ⛔ NO SUBTITLE ON THIS CARD. Owner, 2026-09-01: *"accured pay and
+     * earnings over time yeah get rid of it"*. It read
+     * `Accrued per day · ${span}`, the second and last copy of that line (the
+     * earnings calendar lost its own first).
+     *
+     * The window is NOT lost with it: the dashboard's range selector
+     * (components/dashboard/RangeControls.tsx, "1d · 1w · 2w · 1m · All time ·
+     * Custom") sits above every windowed card and drives this one, and the X
+     * axis prints the real dates. `span` is still read below, for the empty
+     * state, where nothing else can say which window came back blank.
+     */
     <ChartCard
       title="Earnings over time"
-      subtitle={`Accrued per day · ${span}`}
       icon={DollarSign}
       accent="var(--chart-earnings)"
       height={220}

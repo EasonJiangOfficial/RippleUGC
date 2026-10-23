@@ -37,6 +37,13 @@ export interface ApprovalQueuePost {
     readonly videoUrl: string | null;
   } | null;
   readonly targets: readonly ApprovalQueueTarget[];
+  /**
+   * True when Approve will debit the creator's boosted credits.
+   * Optional so older cached payloads still typecheck; absent ⇒ no spend.
+   */
+  readonly premiumRail?: boolean;
+  /** Billed Instagram -> Facebook crossposts (one more unit each). Absent ⇒ 0. */
+  readonly facebookCrosspostUnits?: number;
 }
 
 /** Display name for the creator who submitted a held post. */

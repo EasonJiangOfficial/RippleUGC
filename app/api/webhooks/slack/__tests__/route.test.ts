@@ -157,6 +157,29 @@ describe("POST /api/webhooks/slack", () => {
     );
   });
 
+  it("a refused decision (approval after the deadline) is told to the clicker through the signed response_url", async () => {
+    const tooLate = "Approval came after the deadline, so this post was taken off the schedule. Pick a new time.";
+    handleApprovalDecision.mockResolvedValue({ success: false, error: tooLate, code: "BOOSTED_APPROVAL_TOO_LATE" });
+    const sent = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", sent);
+    const body = (responseUrl: string) => new URLSearchParams({ payload: JSON.stringify({
+      type: "block_actions", user: { id: "U1", name: "alice" }, channel: { id: "C-CREATOR-A" }, team: { id: "T-WS-1" },
+      response_url: responseUrl, actions: [{ action_id: "approve_post:post-7", value: "post-7" }],
+    }) }).toString();
+    try {
+      const res = await POST(slackRequest(body("https://hooks.slack.com/actions/T-WS-1/1/synthetic")));
+      expect(res.status).toBe(200);
+      expect(sent).toHaveBeenCalledOnce();
+      expect(sent.mock.calls[0]).toEqual(["https://hooks.slack.com/actions/T-WS-1/1/synthetic", expect.objectContaining({ method: "POST" })]);
+      expect(JSON.parse(String((sent.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toEqual({ response_type: "ephemeral", replace_original: false, text: tooLate });
+      // Only Slack's own reply host: a forged URL in a signed payload is never fetched.
+      await POST(slackRequest(body("https://attacker.example/collect")));
+      expect(sent).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("401s on a tampered signature (never decides)", async () => {
     const res = await POST(slackRequest(blockActionsBody("approve_post:post-7"), { badSig: true }));
     expect(res.status).toBe(401);

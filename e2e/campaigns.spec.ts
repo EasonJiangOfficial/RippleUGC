@@ -13,13 +13,38 @@ async function openCreateWizard(page: import('@playwright/test').Page) {
   await expect(page.getByRole('dialog', { name: 'New UGC Deal' })).toBeVisible({
     timeout: 5_000,
   });
-  await page.getByRole('button', { name: 'Create your own' }).click();
-  // "Create your own" lands on an intro pane, not the form — the wizard's
-  // first step is behind "Start setup".
+  // ⚠️ A TAB, NOT A BUTTON. The hand-rolled button strip in this modal was
+  // moved onto the shared `ui/Tabs` primitive (CampaignsPageContent.tsx:50 and
+  // :~800) so a screen reader gets role="tablist"/role="tab"/aria-selected
+  // instead of two unrelated buttons. `getByRole('button', …)` therefore
+  // matches nothing and timed out on a control that is right there on screen.
+  await page.getByRole('tab', { name: 'Create your own' }).click();
+  // "Create your own" lands on an intro pane, not the form. "Start setup" now
+  // NAVIGATES to the standalone guided wizard at /campaigns/new (owner feature
+  // #70) rather than swapping the modal's body.
   await page.getByRole('button', { name: 'Start setup' }).click();
+  await page.waitForURL('**/campaigns/new', { timeout: 15_000 });
+
+  // Step 1 is the normal-vs-boosted fulfilment choice, and its Continue is
+  // disabled until one is picked, so the name field is one screen further in
+  // than it used to be.
+  await page.getByRole('radio', { name: 'Normal: non-phone posting' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+
   const nameInput = page.locator('#create-campaign-name');
   await expect(nameInput).toBeVisible({ timeout: 10_000 });
   return nameInput;
+}
+
+/** Click the current step's Continue and wait for the next step's kicker. */
+async function continueToStep(
+  page: import('@playwright/test').Page,
+  step: number,
+) {
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByText(`Step ${step}`, { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
 }
 
 test.describe('Campaigns', () => {
@@ -45,15 +70,26 @@ test.describe('Campaigns', () => {
     const nameInput = await openCreateWizard(page);
     await nameInput.fill(campaignName);
 
-    // Submit. The button says "Create UGC deal", not "Create". Creating no
-    // longer closes the modal either — StepBasics POSTs /api/campaigns and
-    // hands the new deal to the wizard's REVIEW step, so the list behind is
-    // not what proves the write landed.
+    // ⛳ THE CREATE MOMENT MOVED. StepBasics used to POST /api/campaigns the
+    // instant a name was typed, which is how an abandoned wizard left a real,
+    // listed, allowance-consuming deal behind that had only a name. Owner,
+    // 2026-08-26: *"if a ugc deal is in the middle of creation but doesnt
+    // finish it shouldnt show up it should be discarded"*. Steps 2-5 now
+    // buffer client-side and the row is POSTed exactly ONCE, when the creator
+    // leaves the pay step for the connect step (app/campaigns/new/page.tsx).
+    // So "creating a campaign" is now four Continues, not one button called
+    // "Create UGC deal" — that label no longer exists in this flow.
+    await continueToStep(page, 3); // → hashtags
+    await continueToStep(page, 4); // → daily limit
+    await continueToStep(page, 5); // → pay
+
+    // Pay accepts every lane blank, so Continue here is valid as-is and is the
+    // step that crosses the persistence boundary.
     const [created] = await Promise.all([
       page.waitForResponse(
         (r) => r.url().includes('/api/campaigns') && r.request().method() === 'POST',
       ),
-      page.getByRole('button', { name: 'Create UGC deal' }).click(),
+      page.getByRole('button', { name: 'Continue' }).click(),
     ]);
     expect(created.ok()).toBeTruthy();
     const id = ((await created.json()) as { id?: string }).id;
@@ -79,10 +115,12 @@ test.describe('Campaigns', () => {
     await expect(nameInput).toBeVisible();
 
     // The empty-name guard is no longer the browser's `required` attribute.
-    // The wizard's primary button is simply DISABLED until a name is typed,
-    // which is a better guard than a form the user can submit and be scolded
-    // for — so assert that, and that typing releases it.
-    const create = page.getByRole('button', { name: 'Create UGC deal' });
+    // The wizard step's primary button is simply DISABLED until a name is
+    // typed (StepBasics `primaryDisabled={name.trim().length === 0}`), which is
+    // a better guard than a form the user can submit and be scolded for — so
+    // assert that, and that typing releases it. The label is "Continue": this
+    // step no longer creates anything, it only advances.
+    const create = page.getByRole('button', { name: 'Continue' });
     await expect(create).toBeDisabled();
 
     await nameInput.fill('Not empty');

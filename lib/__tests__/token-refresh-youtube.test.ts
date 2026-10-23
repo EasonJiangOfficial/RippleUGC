@@ -78,6 +78,8 @@ function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccoun
     disconnectedAt: null,
     provider: "META_DIRECT",
     providerAccountId: null,
+    boostedFacebookCrosspost: null,
+    boostedFacebookScrapeUrl: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     campaignId: null,
@@ -95,10 +97,13 @@ function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccoun
     browserCookies: null,
     cookieLinkedAt: null,
     cookieExpiresAt: null,
-    autoWarmup: false,
     proxyUrl: null,
     fingerprintSeed: null,
     needsReauthAt: null,
+    providerPlatformSlug: null,
+    boostedScanCompletedAt: null,
+    boostedFacebookSyncState: null,
+    boostedFeedSyncState: null,
     ...overrides,
   };
 }

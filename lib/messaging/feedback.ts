@@ -22,11 +22,12 @@
  */
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
+import { resolveDiscordBotToken } from "@/lib/messaging/discord-bot-token";
 import { getPublicUrl } from "@/lib/storage";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   effectivePlan,
-  isMaxTierPlan,
+  isSoftwareFeatureEligible,
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
@@ -113,23 +114,41 @@ export async function postSharedRejectionFeedback(
       if (!integration.feedbackChannelId) continue;
       // Defense-in-depth plan gate (the setup route also gates enabling, but the
       // webhook + VA reject paths are SESSIONLESS and a brand can downgrade
-      // AFTER setup): auto-feedback via Discord/Slack is a marketed MAX+ feature,
-      // so skip — never mutate the stored channel — when the owning brand is
-      // below MAX. Fail closed: an unresolved owner also skips.
+      // AFTER setup): auto-feedback via Discord/Slack is a marketed feature of every paid
+      // plan, so skip — never mutate the stored channel — when the owning brand
+      // has no paid plan. Fail closed: an unresolved owner also skips.
+      //
+      // ⚠️ 2026-08 — WIDENED FROM MAX-ONLY TO PRO-OR-ABOVE, in lockstep with the
+      // setup route (app/api/brand/messaging/[platform]/feedback-channel). Both
+      // ends move together on purpose: a send-time gate stricter than the setup
+      // gate is a brand that can switch the channel on and then never see a
+      // message.
+      //
+      // ⚠️ 2026-08-15 — WIDENED AGAIN, TO LITE, and again in lockstep. Owner:
+      // "give LITE everything except boosted". FREE still skips, and a lapsed
+      // MAX trial still resolves to FREE here and skips — that is the half that
+      // must never loosen.
+      //
+      // ⚠️ 2026-08-14 — a USER-level predicate, NOT a plan-name check.
+      // Auto-feedback is not one of the trial's three capabilities, so a
+      // trial-funded brand resolving to MAX must still skip here. See
+      // lib/plan-entitlement.ts.
       const brandUser = integration.campaign?.user;
       const plan = brandUser
         ? effectivePlan(brandUser as EffectivePlanUser)
         : null;
-      if (!plan || !isMaxTierPlan(plan)) {
+      if (!brandUser || !isSoftwareFeatureEligible(brandUser as EffectivePlanUser)) {
         console.warn(
-          `[messaging/feedback] skipping shared feedback for post ${postId} via ${integration.platform}: owning brand of campaign ${integration.campaignId} is below MAX (plan=${plan ?? "unresolved"})`,
+          `[messaging/feedback] skipping shared feedback for post ${postId} via ${integration.platform}: owning brand of campaign ${integration.campaignId} has no paid plan (plan=${plan ?? "unresolved"})`,
         );
         continue;
       }
       try {
         if (integration.platform === "DISCORD" && integration.botAccessToken) {
+          const token = resolveDiscordBotToken(integration.botAccessToken);
+          if (!token) throw new Error("Discord bot token unavailable");
           await discord.sendFeedbackMessage(
-            decrypt(integration.botAccessToken),
+            token,
             integration.feedbackChannelId,
             info,
           );

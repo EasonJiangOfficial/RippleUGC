@@ -11,7 +11,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { getSelfTodosForCreator, createSelfTodo } from "@/lib/community/self-todos";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 // z.coerce.date() coerces null → the 1970 epoch (a valid Date), so a null/blank
 // dueDate would silently become a 1970 "overdue" to-do. Map null/"" → undefined
@@ -61,4 +61,4 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ todo }, { status: 201 });
 }
 
-export const POST = withJsonErrorBoundary("community/self-todos POST", postHandler);
+export const POST = routeHandler("community/self-todos POST", postHandler);

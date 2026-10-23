@@ -3,7 +3,7 @@
  * Initiates Google OAuth to grant Drive read-only access for a campaign.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { storeOAuthNonce } from "@/lib/oauth-state";
 import {
   OAUTH_TRANSPORT_PARAM,
@@ -24,7 +24,7 @@ const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export async function GET(req: NextRequest) {
   // Connecting a Drive account is only useful for the Pro-only batch/auto-import
   // suite — gate the OAuth entry point Pro so Free users can't even start it.
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
@@ -63,8 +63,19 @@ export async function GET(req: NextRequest) {
     redirect_uri: redirectUri,
     response_type: "code",
     scope: "https://www.googleapis.com/auth/drive.readonly",
+    // ⚠️ `select_account` IS LOAD-BEARING — DO NOT REDUCE THIS BACK TO "consent".
+    //
+    // A creator connects a DIFFERENT social account per UGC deal, and the
+    // browser is usually already signed into one Google account. With
+    // prompt=consent alone Google silently reuses that signed-in account and
+    // never offers a chooser, so the creator can only ever connect the account
+    // their browser happens to hold. Reported from production 2026-08-26.
+    //
+    // Space-delimited prompt values compose: `select_account` restores the
+    // chooser, `consent` keeps the refresh_token guarantee below.
+    // access_type=offline + prompt=consent guarantees a refresh_token on every connect
     access_type: "offline",
-    prompt: "consent",
+    prompt: "select_account consent",
     state,
   });
 

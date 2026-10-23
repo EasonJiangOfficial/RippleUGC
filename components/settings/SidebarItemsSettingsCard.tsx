@@ -219,7 +219,7 @@ export function SidebarItemsSettingsCard({
             role="alert"
             className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-danger)]"
           >
-            We could not load these settings, so saving is off — a save now
+            We could not load these settings, so saving is off: a save now
             would overwrite what is stored. Reload the page to try again.
           </p>
         )}
@@ -228,7 +228,7 @@ export function SidebarItemsSettingsCard({
             <h3 className="text-sm font-semibold text-themed">Navbar items</h3>
             <p className="mt-0.5 text-xs text-themed-dim">
               {matchCreatorSidebar
-                ? "The creator sidebar. Off hides that tab and stops its jobs and pages. Alerts is leader-only — set it on Team members."
+                ? "The creator sidebar. Off hides that tab and stops its jobs and pages. Alerts is leader-only: set it on Team members."
                 : embedded
                   ? "Sidebar tabs only. Team, Editors, and VAs are on the Team members tab."
                   : "Choose which nav items appear in your creator sidebar. Team, Editors, and VAs are on the Team members tab."}
@@ -365,7 +365,7 @@ export function SidebarItemsSettingsCard({
           <div>
             <h3 className="text-sm font-semibold text-themed">Dashboard</h3>
             <p className="mt-0.5 text-xs text-themed-dim">
-              Cards on the creator/org dashboard page — not the sidebar.
+              Cards on the creator/org dashboard page, not the sidebar.
             </p>
           </div>
           <div

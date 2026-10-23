@@ -91,6 +91,8 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
     },
     select: {
       id: true,
+      platform: true,
+      facebookCrosspostTargetId: true,
       connectedAccountId: true,
       unifiedVideoLink: {
         select: {
@@ -108,11 +110,12 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
   });
 
   const hashes = postRows.flatMap(({ hash, ...post }) => {
+    const account = accountById.get(post.connectedAccountId);
+    if (post.facebookCrosspostTargetId || (post.platform === "FACEBOOK" && account?.platform === "INSTAGRAM")) return [];
     // `hash` is null only if the row was deleted between the two round-trips
     // (the `hash: { is: … }` filter above already required one to exist) —
     // the very race that used to throw. Skipping is correct: a post with no
     // hash cannot participate in hash matching.
-    const account = accountById.get(post.connectedAccountId);
     if (!hash || !account) return [];
     return [
       {
@@ -122,7 +125,7 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         platformPost: {
           ...post,
           connectedAccount: {
-            platform: account.platform,
+            platform: post.platform ?? account.platform,
             campaignId: account.campaignId,
           },
         },
@@ -160,8 +163,8 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
 
       // Skip same platform — groups hold at most one post per platform
       if (
-        a.platformPost.connectedAccount.platform ===
-        b.platformPost.connectedAccount.platform
+        a.platformPost.platform ===
+        b.platformPost.platform
       ) {
         continue;
       }
@@ -248,7 +251,7 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
       if (linkA && !linkB) {
         const canAdd = await groupAcceptsPlatform(
           linkA.unifiedVideoId,
-          b.platformPost.connectedAccount.platform,
+          b.platformPost.platform,
         );
         if (!canAdd) continue;
         const blocked = await groupHasExclusion(
@@ -284,7 +287,7 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
       if (!linkA && linkB) {
         const canAdd = await groupAcceptsPlatform(
           linkB.unifiedVideoId,
-          a.platformPost.connectedAccount.platform,
+          a.platformPost.platform,
         );
         if (!canAdd) continue;
         const blocked = await groupHasExclusion(

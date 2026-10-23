@@ -64,6 +64,7 @@ describe("shouldShowInstagramSettings — the only-for-IG filter", () => {
     expect(shouldShowInstagramSettings("")).toBe(false);
     expect(shouldShowInstagramSettings("INSTAGRAM_REELS")).toBe(false);
   });
+
 });
 
 describe("InstagramPostSettings — render (trial off)", () => {

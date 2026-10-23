@@ -1046,9 +1046,24 @@ describe("retrieveAskContext", () => {
     expect(prismaMock.trendingFormat.findMany).not.toHaveBeenCalled();
   });
 
-  it("propagates errors from the search layer", async () => {
+  it("DEGRADES rather than propagating an embedding failure (2026-09-04)", async () => {
+    // This assertion used to be `.rejects.toThrow(/openai/i)`. That pinned the
+    // defect: an endpoint with no embedding model made every ask answer
+    // "The Ask assistant failed to start" (HTTP 500), while the FORMAT path
+    // hitting the same dead endpoint in the same request already shrugged.
+    // The vector only RANKS videos, so the keyword path answers instead —
+    // see ./ask-embeddings-unavailable.test.ts for the full contract.
     searchTrendVideosMock.mockRejectedValue(new Error("no openai key"));
-    await expect(retrieveAskContext("q")).rejects.toThrow(/openai/i);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(retrieveAskContext("q")).resolves.toBeDefined();
+      expect(warn).toHaveBeenCalledWith(
+        "[ask] semantic video retrieval skipped:",
+        expect.stringMatching(/openai/i),
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

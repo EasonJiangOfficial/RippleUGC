@@ -320,7 +320,9 @@ describe("CommunityCreatorsPage · phase replaces the attached-accounts row", ()
 
     const row = await screen.findByLabelText("Phase and UGC deals for Alice");
     expect(within(row).getByLabelText("Set phase for Alice")).toBeTruthy();
-    expect(within(row).getByText("Spring Drop — Acme")).toBeTruthy();
+    // Parenthesised separator, per the copy guard (d4c5faf74). Unchanged
+    // property: phase control and deal chip share ONE labelled row.
+    expect(within(row).getByText("Spring Drop (Acme)")).toBeTruthy();
   });
 
   it("does not navigate the card when the phase picker is clicked", async () => {
@@ -376,9 +378,12 @@ describe("CommunityCreatorsPage · CreatorCard progress-log freshness", () => {
     expect(chip.className).toMatch(/color-warning/);
   });
 
-  it("renders nothing when the member has never posted", async () => {
+  it("renders no freshness chip when the member has never posted", async () => {
     mockFetch([creatorRow({ latestEntry: null })]);
     render(<CommunityCreatorsPage />);
+    // Hidden entirely, not a "No updates yet" placeholder (Jomar/Discord,
+    // 2026-08-10). Wait for the roster to actually render first (an
+    // immediate queryByText would just pass on the loading skeleton).
     await screen.findByText("Alice");
     expect(screen.queryByText(/no updates yet/i)).toBeNull();
   });

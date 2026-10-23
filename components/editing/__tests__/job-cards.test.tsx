@@ -177,3 +177,14 @@ describe("the card hover matches the planner row", () => {
     expect(card.className).toContain("transition-colors");
   });
 });
+
+// Owner, 2026-10-16: "for the editors why cant they see the brand for each job".
+describe("the job's deal (brand) on the card", () => {
+  it("shows the deal name when the row carries one, and nothing when it does not", () => {
+    const { unmount } = draw([row({ brandName: "Higgsfield", brandColor: "#84cc16" })]);
+    expect(screen.getByTestId("job-brand").textContent).toBe("Higgsfield");
+    unmount();
+    draw([row()]);
+    expect(screen.queryByTestId("job-brand")).toBeNull();
+  });
+});

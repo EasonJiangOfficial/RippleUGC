@@ -10,6 +10,8 @@ import {
 } from "@/lib/editor/application";
 
 const VALID = {
+  // Required since 2026-08-27: the country seeds the editor UI language.
+  country: "US",
   portfolioUrls: ["https://example.com/reel"],
   yearsEditing: "UNDER_1",
   software: ["CAPCUT"],

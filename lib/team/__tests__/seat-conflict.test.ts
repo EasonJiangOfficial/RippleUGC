@@ -15,6 +15,8 @@ interface Row {
   userId: string;
   brandId: string;
   role: string;
+  /** The Ripple platform org — the general editor pool's home. */
+  isPlatformOrg?: boolean;
 }
 
 const state = vi.hoisted(() => ({ rows: [] as Row[] }));
@@ -29,6 +31,7 @@ import {
   findCrossOrgConfinedSeat,
   findCrossOrgConfinedSeatTx,
   isConfinedStaffRole,
+  preserveCreatorAccess,
   CONFINED_STAFF_ROLES,
   CROSS_ORG_STAFF_ERROR,
 } from "@/lib/team/seat-conflict";
@@ -53,17 +56,92 @@ beforeEach(() => {
         userId?: string;
         role?: { in?: string[] };
         brandId?: { not?: string };
+        NOT?: {
+          AND?: {
+            brand?: { isPlatformOrg?: boolean };
+            role?: { in?: string[] };
+          }[];
+        };
       };
     }) => {
+      // The platform-pool exemption, applied FOR REAL rather than ignored. A
+      // fake that dropped this clause would let the "an Ultra VA is still
+      // blocked" test pass no matter what the exempt role list said.
+      const exempt = (r: Row): boolean => {
+        const and = where.NOT?.AND;
+        if (!and) return false;
+        const wantPlatform = and.find((c) => c.brand !== undefined)?.brand
+          ?.isPlatformOrg;
+        const wantRoles = and.find((c) => c.role !== undefined)?.role?.in;
+        if (wantPlatform === undefined || wantRoles === undefined) return false;
+        return Boolean(r.isPlatformOrg) === wantPlatform && wantRoles.includes(r.role);
+      };
       const hit = state.rows.find(
         (r) =>
           (where.userId === undefined || r.userId === where.userId) &&
           (where.role?.in === undefined || where.role.in.includes(r.role)) &&
-          (where.brandId?.not === undefined || r.brandId !== where.brandId.not),
+          (where.brandId?.not === undefined || r.brandId !== where.brandId.not) &&
+          !exempt(r),
       );
       return hit ? { role: hit.role } : null;
     },
   );
+});
+
+/**
+ * ═══ THE PLATFORM-ORG POOL SEAT (owner, 2026-08-11) ═══════════════════════
+ *
+ * Every editor is in the general Ripple pool and may ALSO *"join a brand or
+ * community if they want"* — additive, never a replacement. A pool editor's one
+ * seat lives in the PLATFORM org, so without an exemption this guard would
+ * refuse every brand and community invite an approved editor ever received.
+ *
+ * The exemption is narrowed to EDITOR roles, and these tests are what stop "VA"
+ * being quietly added to that list later.
+ */
+describe("the platform-org pool seat", () => {
+  it("does NOT block an editor from joining a brand or community", async () => {
+    state.rows = [
+      { userId: USER, brandId: "org-ripple", role: "EDITOR", isPlatformOrg: true },
+    ];
+    expect(await findCrossOrgConfinedSeat("org-B", USER, "EDITOR")).toBeNull();
+  });
+
+  it("…for HEAD_EDITOR too", async () => {
+    state.rows = [
+      {
+        userId: USER,
+        brandId: "org-ripple",
+        role: "HEAD_EDITOR",
+        isPlatformOrg: true,
+      },
+    ];
+    expect(await findCrossOrgConfinedSeat("org-B", USER, "EDITOR")).toBeNull();
+  });
+
+  it("⛔ STILL blocks a platform VA seat — /va has no oldest-seat preference", async () => {
+    // lib/va/auth.ts resolves the VA workspace by OLDEST seat with no platform
+    // carve-out, so exempting this would hand a brand a VA who could never see
+    // that brand's work — the exact silent failure the guard exists to refuse.
+    state.rows = [
+      { userId: USER, brandId: "org-ripple", role: "VA", isPlatformOrg: true },
+    ];
+    expect(await findCrossOrgConfinedSeat("org-B", USER, "EDITOR")).toBe("VA");
+  });
+
+  it("⛔ STILL blocks a SECOND BRAND seat, exemption or not", async () => {
+    // The target role is VA on purpose: `conflictingRolesFor` (production,
+    // 2026-08) narrowed an EDITOR grant to conflict with VA seats only —
+    // editor seats co-exist, which the tx case below pins. A VA grant is the
+    // case where the platform-org exemption is actually load-bearing, and what
+    // this case exists to prove is that the exemption swallows the PLATFORM
+    // seat and NOT the real brand seat behind it.
+    state.rows = [
+      { userId: USER, brandId: "org-ripple", role: "EDITOR", isPlatformOrg: true },
+      { userId: USER, brandId: "org-A", role: "EDITOR" },
+    ];
+    expect(await findCrossOrgConfinedSeat("org-B", USER, "VA")).toBe("EDITOR");
+  });
 });
 
 describe("isConfinedStaffRole", () => {
@@ -181,6 +259,25 @@ describe("findCrossOrgConfinedSeatTx (in-transaction variant)", () => {
         userId: USER,
         role: { in: ["VA", "EDITOR", "HEAD_EDITOR"] },
         brandId: { not: "org-B" },
+        // ⚠️ THE PLATFORM-ORG CARVE-OUT, AND ITS NARROWING TO EDITORS.
+        //
+        // Owner, 2026-08-11: every editor is in the general Ripple pool and may
+        // ALSO join a brand or community. A pool editor's seat lives in the
+        // PLATFORM org, so without this every approved editor would be refused
+        // every org invite — the guard would block the exact thing the owner
+        // asked for.
+        //
+        // ⛔ VA IS ABSENT FROM THE EXEMPT ROLE LIST ON PURPOSE. lib/va/auth.ts
+        // resolves the VA workspace by OLDEST seat with no platform preference,
+        // so exempting a platform VA seat would let an Ultra VA take a brand VA
+        // seat whose work they could never see. Asserting the exempt list here
+        // is what stops "VA" being quietly added to it later.
+        NOT: {
+          AND: [
+            { brand: { isPlatformOrg: true } },
+            { role: { in: ["EDITOR", "HEAD_EDITOR"] } },
+          ],
+        },
       },
       select: { role: true },
     });
@@ -194,8 +291,103 @@ describe("findCrossOrgConfinedSeatTx (in-transaction variant)", () => {
         userId: USER,
         role: { in: ["VA"] },
         brandId: { not: "org-B" },
+        // Production's platform-org pool carve-out (2026-08-11): a platform-org
+        // EDITOR/HEAD_EDITOR seat is the general pool, not "another Ripple
+        // team", so it must not block a brand or community invite.
+        NOT: {
+          AND: [
+            { brand: { isPlatformOrg: true } },
+            { role: { in: ["EDITOR", "HEAD_EDITOR"] } },
+          ],
+        },
       },
       select: { role: true },
     });
+  });
+});
+
+/**
+ * H9 — an existing creator who takes a staff seat must NOT lose their account.
+ *
+ * middleware.ts confines a VA/editor seat to /va|/editor unless
+ * `isCreatorEnabled` is set, so the flag written HERE is the only thing keeping
+ * an ordinary creator's dashboard, posts, campaigns, finances, billing and
+ * settings reachable after an org adds them by email. The account-role scoping
+ * is equally load-bearing in the other direction: flipping the flag for a BRAND
+ * owner would hand them creator capability they never opted into
+ * (lib/creator/capability.ts).
+ *
+ * Takes an explicit client, so these use a local spy pair rather than the
+ * module's mocked singleton.
+ */
+describe("preserveCreatorAccess — H9 staff-seat creator preservation", () => {
+  function fakeClient(
+    user: { role: string; isCreatorEnabled: boolean } | null,
+  ) {
+    const findUnique = vi.fn(async () => user);
+    const update = vi.fn(async () => ({}));
+    const client = { user: { findUnique, update } };
+    return {
+      findUnique,
+      update,
+      client: client as unknown as Parameters<typeof preserveCreatorAccess>[0],
+    };
+  }
+
+  const creator = { role: "CREATOR", isCreatorEnabled: false };
+
+  it.each(CONFINED_STAFF_ROLES)(
+    "sets isCreatorEnabled when a CREATOR takes a %s seat",
+    async (role) => {
+      // ── Self-mutation sentinel: drop the update and this MUST fail. ──
+      const { update, client } = fakeClient(creator);
+      await preserveCreatorAccess(client, USER, role);
+      expect(update).toHaveBeenCalledWith({
+        where: { id: USER },
+        data: { isCreatorEnabled: true },
+      });
+    },
+  );
+
+  it("does NOTHING for a MANAGER seat — managers are not workspace-confined", async () => {
+    const { findUnique, update, client } = fakeClient(creator);
+    await preserveCreatorAccess(client, USER, "MANAGER");
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("does NOT flip the flag for a BRAND org owner (that flag is their creator OPT-IN)", async () => {
+    const { update, client } = fakeClient({
+      role: "BRAND",
+      isCreatorEnabled: false,
+    });
+    await preserveCreatorAccess(client, USER, "EDITOR");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("does NOT flip the flag for a dedicated VA account (never creator-capable)", async () => {
+    const { update, client } = fakeClient({
+      role: "VA",
+      isCreatorEnabled: false,
+    });
+    await preserveCreatorAccess(client, USER, "VA");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("is idempotent — no write when the flag is already set", async () => {
+    const { update, client } = fakeClient({
+      role: "CREATOR",
+      isCreatorEnabled: true,
+    });
+    await preserveCreatorAccess(client, USER, "EDITOR");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("no-ops (does not throw) when the user row has vanished", async () => {
+    const { update, client } = fakeClient(null);
+    await expect(
+      preserveCreatorAccess(client, USER, "EDITOR"),
+    ).resolves.toBeUndefined();
+    expect(update).not.toHaveBeenCalled();
   });
 });

@@ -38,7 +38,7 @@ export default function LoaderPreviewPage() {
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-8 bg-background p-8">
       <p className="max-w-md text-center text-sm text-muted-foreground">
-        Ripple loader demo — the full-screen drop replays every{" "}
+        Ripple loader demo: the full-screen drop replays every{" "}
         {(CYCLE_MS / 1000).toFixed(1)}s. The page text underneath is what the
         reveal fades into.
       </p>
@@ -47,7 +47,7 @@ export default function LoaderPreviewPage() {
         data-testid="ripple-lab"
         className="relative z-[60] w-full bg-[var(--background)] px-8 py-10 text-[color:var(--foreground)]"
       >
-        <h2 className="mb-1 text-sm font-medium uppercase tracking-[0.18em] text-muted-foreground">
+        <h2 className="mb-1 text-micro font-medium uppercase text-muted-foreground">
           Loading mark (SHIPPED)
         </h2>
         <p className="mb-8 max-w-xl text-xs text-muted-foreground">

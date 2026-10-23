@@ -265,9 +265,11 @@ describe("EarningsOverTimeCard", () => {
     render(<EarningsOverTimeCard />);
 
     expect(await screen.findByText("Earnings over time")).toBeInTheDocument();
-    expect(
-      screen.getByText("Accrued per day · all-time range"),
-    ).toBeInTheDocument();
+    // ⛔ AND NO SUBTITLE UNDER IT. Owner, 2026-09-01: *"accured pay and
+    // earnings over time yeah get rid of it"*. This used to assert the line
+    // was PRESENT; it now asserts it is gone, because the range selector above
+    // the card and the chart's own date axis already say which window this is.
+    expect(screen.queryByText(/Accrued per day/)).toBeNull();
     // Nothing from the band this card no longer belongs to.
     expect(screen.queryByText("Views by platform")).toBeNull();
     expect(screen.queryByText("Videos by platform")).toBeNull();
@@ -314,7 +316,7 @@ const julyWindow = {
 };
 
 describe("EarningsOverTimeCard — range wiring", () => {
-  it("a range prop + earningsSpan thread through: from/to on the fetch, custom span text on the Earnings card", async () => {
+  it("a range prop threads through to the fetch, and the span is NOT reprinted as a subtitle", async () => {
     render(<EarningsOverTimeCard range={juneWindow} earningsSpan="last 7 days" />);
     await screen.findByText("Earnings over time");
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(1));
@@ -323,7 +325,37 @@ describe("EarningsOverTimeCard — range wiring", () => {
     expect(qs).toContain("from=2026-06-01T00%3A00%3A00.000Z");
     expect(qs).toContain("to=2026-06-07T00%3A00%3A00.000Z");
     expect(qs).not.toContain("window=");
-    expect(screen.getByText(/last 7 days/)).toBeInTheDocument();
+    // ⛔ THE SUBTITLE IS GONE. Owner, 2026-09-01: *"accured pay and earnings
+    // over time yeah get rid of it"*. This used to read the span back off
+    // `Accrued per day · last 7 days`; on a card WITH data the span now has
+    // no rendered home at all, which is the point — the range selector above
+    // the card and the chart's date axis already say which window this is.
+    expect(screen.queryByText(/Accrued per day/)).toBeNull();
+    expect(screen.queryByText(/last 7 days/)).toBeNull();
+  });
+
+  it("earningsSpan still reaches the ONE place that needs it: a blank card", async () => {
+    // The prop was not made dead by deleting the subtitle. An empty card has
+    // to say WHICH window came back empty, and nothing else on it can.
+    const zeroed = {
+      ...bandsPayload,
+      trends: {
+        ...bandsPayload.trends,
+        earnings: bandsPayload.trends.earnings.map((p) => ({
+          ...p,
+          earnings: 0,
+        })),
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(zeroed), { status: 200 })),
+    );
+
+    render(<EarningsOverTimeCard range={juneWindow} earningsSpan="last 7 days" />);
+    await screen.findByText("Earnings over time");
+    expect(await screen.findByText(/last 7 days/)).toBeInTheDocument();
+    expect(screen.queryByText(/Accrued per day/)).toBeNull();
   });
 
   it("MUTATION-SENSITIVE: a range change on an already-mounted card refetches with the new window", async () => {

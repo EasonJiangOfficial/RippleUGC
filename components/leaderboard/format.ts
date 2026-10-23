@@ -12,14 +12,28 @@
  * client components. SERVER components must import from THIS module directly.
  */
 
-/** Compact metric formatter (8123456 → "8.1M"). */
+import { formatCompactCount } from "@/lib/format-views";
+
+/**
+ * Compact metric formatter (8123456 → "8.1M").
+ *
+ * The unit table, the carry rule and the `B` tier all live in
+ * `formatCompactCount` (lib/format-views.ts, PR #1556). This is the
+ * LEADERBOARD wrapper around it, and it exists only for the three things that
+ * function deliberately does not do, because its own callers (single post view
+ * counts) never need them:
+ *
+ *   - negatives — leaderboard deltas go both ways ("-1.5K vs prior")
+ *   - non-finite / null input — chart tick formatters are fed loose values
+ *   - sub-unit rounding — "13", not "12.6"
+ *
+ * Do NOT re-add a unit ladder here. Two ladders is how 999,950 came to print
+ * "1000.0K" on one card and "1.0M" on another.
+ */
 export function fmtCompact(n: number): string {
   const v = Number(n ?? 0);
   if (!Number.isFinite(v)) return "0";
-  const abs = Math.abs(v);
-  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
-  return String(Math.round(v));
+  return `${v < 0 ? "-" : ""}${formatCompactCount(Math.round(Math.abs(v)))}`;
 }
 
 /** Whole-dollar currency formatter for leaderboard money ("$1,234"). */

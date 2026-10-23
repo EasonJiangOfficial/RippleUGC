@@ -192,7 +192,7 @@ export function classifyPayoutCurrency(raw: unknown): PayoutCurrencyVerdict {
     return {
       ok: false,
       reason: "unsupported",
-      message: `We can't pay out in ${normalized} yet. Choose one of the listed currencies — or leave it as US Dollar and convert inside Wise.`,
+      message: `We can't pay out in ${normalized} yet. Choose one of the listed currencies, or leave it as US Dollar and convert inside Wise.`,
     };
   }
 
@@ -201,7 +201,7 @@ export function classifyPayoutCurrency(raw: unknown): PayoutCurrencyVerdict {
       ok: false,
       reason: "needs_bank_details",
       message:
-        `Wise can't pay ${option.code} to an email address — that currency needs ${option.requires}, ` +
+        `Wise can't pay ${option.code} to an email address: that currency needs ${option.requires}, ` +
         `which RippleUGC doesn't collect. Choose US Dollar instead: you'll receive USD in your Wise ` +
         `account and can convert it to ${option.code} there.`,
     };

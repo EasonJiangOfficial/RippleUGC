@@ -166,7 +166,17 @@ describe("AlertGroupCard", () => {
     expect(criticalClass).not.toBe(errorClass);
     // CRITICAL is the only FILLED chip in the scale — a solid background
     // rather than the /10 tint every other severity uses.
-    expect(criticalClass).toMatch(/bg-\[var\(--color-danger\)\]/);
+    //
+    // ⛳ THE SOLID FILL IS `--danger-fill`, NOT `--color-danger`. This asserted
+    // the semantic token, and the two are deliberately different values:
+    // `--color-danger` flips to a LIGHT hue in Night (#eb5757), so a solid chip
+    // painted with it and labelled white measures 3.48:1 there — under AA. The
+    // `--danger-fill` / `--danger-fill-label` pair is the Day hue pinned in
+    // BOTH themes for exactly this case (app/globals.css, "the three SOLID
+    // status fills"). The property under test is unchanged — a SOLID fill, not
+    // a tint — only the token that is correct for a solid fill.
+    expect(criticalClass).toMatch(/bg-\[var\(--danger-fill\)\]/);
+    expect(criticalClass).toMatch(/text-\[var\(--danger-fill-label\)\]/);
     expect(errorClass).toMatch(/bg-\[color-mix\([^\]]*--color-danger/);
   });
 

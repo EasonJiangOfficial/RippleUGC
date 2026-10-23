@@ -1,5 +1,5 @@
 /**
- * POST /api/portfolio/[id]/keep
+ * POST /api/portfolio/[id]/keep — email-confirmed
  *
  * Public, no-auth — the public static portfolio at `<slug>.rippleugc.com`
  * cannot carry a magic-link token safely (every visitor would see it), so the
@@ -13,12 +13,22 @@
  * static site could act on someone else's portfolio (including triggering the
  * taken-down restore redeploy).
  *
- * Security:
+ * ONE OWNERSHIP PROOF: `{ email }`, from the public relay at
+ * `/portfolio/[id]/keep`, reached from the deployed static site's banner. That
+ * site is PUBLIC, so it cannot carry a magic-link token in its HTML without
+ * leaking credentials to every visitor; instead the creator re-confirms the
+ * email the portfolio was registered with and we verify it server-side.
+ *
+ * ⛔ THE `?token=` DOOR IS NOT HERE. V2 accepted a MANAGE magic-link on this
+ * route; the signed status page now calls `/api/portfolio/[id]/keep-forever`
+ * instead (components/portfolio/StatusView), which owns that proof.
+ *
+ * Security (unchanged from the paid flow — free does not mean unauthenticated;
+ * anyone could otherwise make another creator's abandoned site permanent, or
+ * probe which emails are on file):
  *   - Enumeration-safe: WRONG-EMAIL and MISSING-PORTFOLIO return the SAME
- *     generic 401 error so an attacker can't probe which emails are on
- *     file.
- *   - Rate-limited per-IP AND per-portfolio (failClosed) — caps brute-force
- *     guesses against any one portfolio even from a distributed botnet.
+ *     generic 401.
+ *   - Rate-limited per-IP AND per-portfolio (failClosed).
  *   - Email comparison is timing-safe.
  *   - Already-PAID portfolios get a distinct 409 (the page above also
  *     short-circuits to an "already paid" view, but the API still handles
@@ -38,7 +48,7 @@ import {
   limitKeepLiveByIp,
   limitKeepLiveByPortfolio,
 } from "@/lib/portfolio/rate-limit";
-import { createMagicLink, buildStatusUrl } from "@/lib/portfolio/magic-link";
+import { buildStatusUrl, createMagicLink } from "@/lib/portfolio/magic-link";
 
 const bodySchema = z.object({
   email: z.string().email().max(254),

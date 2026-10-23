@@ -40,14 +40,25 @@
  * creator email, and the Ultra dispatch branch. It contains no brand check of
  * its own and never consults `lib/posts/status-transitions.ts`, so
  * `USER_TRANSITIONS` stays untouched — a creator still cannot PATCH
- * PENDING_APPROVAL → SCHEDULED.
+ * PENDING_APPROVAL → SCHEDULED. *
+ * RESPONSE (B8, the boosted outcome the UI branches on):
+ *   200 { ok: true } plus, for a Boosted post, { held: false, swello, scheduleWarning? }
+ *       swello: "AT_SWELLO" (already scheduled there; nothing new was sent)
+ *               | the submit status for a post that was not at Swello yet
+ *               (RECEIPT_PENDING / PENDING_CONFIRMATION / REFUSED / BLOCKED /
+ *               DISABLED / ERROR). scheduleWarning is a sentence when the
+ *               outcome is not a plain success.
+ *   409 { error, code: "BOOSTED_APPROVAL_TOO_LATE" } after the approval
+ *       deadline (the post is taken off Swello's schedule; pick a new time).
+ *   400 { error, code: "BOOSTED_MIN_LEAD_TIME", earliestAt } for a boosted
+ *       post not yet at Swello and under 3 hours from its slot.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { handleApprovalDecision } from "@/lib/messaging";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(
   _req: NextRequest,
@@ -112,7 +123,7 @@ async function postHandler(
     return NextResponse.json(
       {
         error:
-          "This post is awaiting brand approval — only the brand can release it.",
+          "This post is awaiting brand approval: only the brand can release it.",
       },
       { status: 403 },
     );
@@ -139,10 +150,16 @@ async function postHandler(
 
   if (!result.success) {
     const isConflict =
-      typeof result.error === "string" &&
-      result.error.startsWith("Post is already");
+      (typeof result.error === "string" &&
+        result.error.startsWith("Post is already")) ||
+      result.code === "BOOSTED_APPROVAL_TOO_LATE";
     return NextResponse.json(
-      { error: result.error },
+      {
+        error: result.error,
+        // B8: BOOSTED_APPROVAL_TOO_LATE / BOOSTED_MIN_LEAD_TIME (+ earliestAt).
+        ...(result.code ? { code: result.code } : {}),
+        ...(result.earliestAt ? { earliestAt: result.earliestAt } : {}),
+      },
       { status: isConflict ? 409 : 400 },
     );
   }
@@ -150,10 +167,14 @@ async function postHandler(
   // No notification here on purpose: the creator IS the actor. The brand
   // /approve route notifies because the decider and the owner are different
   // people; here that would be telling someone what they just did.
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({
+    ok: true,
+    ...(result.swello ? { held: false, swello: result.swello } : {}),
+    ...(result.scheduleWarning ? { scheduleWarning: result.scheduleWarning } : {}),
+  });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "posts/[id]/self-approve POST",
   postHandler,
 );

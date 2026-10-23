@@ -20,6 +20,7 @@ import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
 import { consumeConnectStart } from "@/lib/oauth-connect-start";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
+import { creatorBindableCampaignId } from "@/lib/connected-account/admin-connect";
 import { popupCloseOrRedirect, sessionExpiredResponse } from "@/lib/oauth-callback";
 import { logOAuthFailure, branchForReason } from "@/lib/oauth-telemetry";
 import {
@@ -318,14 +319,13 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
     // influences. Only honor it if the campaign belongs to THIS user —
     // otherwise drop it so an account can never be attached to someone else's
     // campaign (the YouTube/PFM callbacks already validate ownership).
-    const ownedCampaignId =
-      campaignId &&
-      (await prisma.campaign.findFirst({
-        where: { id: campaignId, userId: userId! },
-        select: { id: true },
-      }))
-        ? campaignId
-        : null;
+    //
+    // The same helper ALSO drops the binding when the campaign is BOOSTED: a
+    // boosted campaign's posting account is bound by an admin, not by the
+    // creator (lib/connected-account/admin-connect-policy.ts). On a NORMAL
+    // campaign — which is every campaign in production — it issues the same
+    // single ownership query this replaced and returns the same answer.
+    const ownedCampaignId = await creatorBindableCampaignId(campaignId, userId!);
 
     // One-account-per-user: block if this Instagram account is already
     // connected (live) to a DIFFERENT RippleUGC user — they must disconnect it

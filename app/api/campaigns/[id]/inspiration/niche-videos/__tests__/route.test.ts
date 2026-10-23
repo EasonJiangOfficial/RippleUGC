@@ -15,9 +15,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
-const requireProUser = vi.hoisted(() => vi.fn());
+const requireInspirationUser = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/plan", () => ({
-  requireProUser: (...a: unknown[]) => requireProUser(...a),
+  requireInspirationUser: (...a: unknown[]) => requireInspirationUser(...a),
 }));
 
 const resolveActingUserId = vi.hoisted(() => vi.fn());
@@ -69,7 +69,7 @@ function req(qs = "") {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireProUser.mockResolvedValue({ userId: "u1", error: null });
+  requireInspirationUser.mockResolvedValue({ userId: "u1", error: null });
   resolveActingUserId.mockResolvedValue({
     actingUserId: "u1",
     scopeOrgId: null,
@@ -156,7 +156,7 @@ describe("GET niche-videos — a campaign with no niche is a 200, not an error",
 
 describe("GET niche-videos — gates", () => {
   it("returns the plan error and reads nothing when the user is not Pro", async () => {
-    requireProUser.mockResolvedValue({
+    requireInspirationUser.mockResolvedValue({
       userId: null,
       error: NextResponse.json({ error: "Pro required" }, { status: 403 }),
     });

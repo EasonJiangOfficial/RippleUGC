@@ -9,7 +9,11 @@ import {
   reconcileBrandInspiration,
   reconcileGroupInspiration,
 } from "@/lib/brand-inspiration";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
+import {
+  refuseAdminControlledCampaignWrite,
+  adminControlledCampaignWriteResponse,
+} from "@/lib/connected-account/campaign-bind-guard";
 
 type Params = { params: Promise<{ id: string; accountId: string }> };
 
@@ -25,6 +29,17 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   if (!account) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
+
+  // ─── THE BOOSTED INVARIANT ────────────────────────────────────────────────
+  // This route IS a detach, so it is the plainest possible way for a creator to
+  // take an account off a BOOSTED campaign an admin bound it to. Same shared
+  // guard as every other write path. After the 404 above, so a stranger probing
+  // ids still learns nothing about which campaigns exist.
+  const refusal = await refuseAdminControlledCampaignWrite(
+    [campaignId],
+    account.id,
+  );
+  if (refusal) return adminControlledCampaignWriteResponse(refusal);
 
   await prisma.connectedAccount.update({
     where: { id: accountId },
@@ -47,14 +62,14 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     const result = await reconcileBrandInspiration(campaign.brandId);
     if (!result.ok) {
       warnings.push(
-        "Inspiration cleanup failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+        "Inspiration cleanup failed. Stale Same-Campaign Creators may remain until the daily reconcile.",
       );
     }
   } else if (campaign?.masterCampaignId) {
     const result = await reconcileGroupInspiration(campaign.masterCampaignId);
     if (!result.ok) {
       warnings.push(
-        "Inspiration cleanup failed — stale Same-Campaign Creators may remain until the daily reconcile.",
+        "Inspiration cleanup failed. Stale Same-Campaign Creators may remain until the daily reconcile.",
       );
     }
   }
@@ -64,4 +79,4 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   );
 }
 
-export const DELETE = withJsonErrorBoundary("campaigns/[id]/accounts/[accountId] DELETE", deleteHandler);
+export const DELETE = routeHandler("campaigns/[id]/accounts/[accountId] DELETE", deleteHandler);

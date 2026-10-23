@@ -2,7 +2,7 @@
 /**
  * Render + behavior coverage for the creator marketplace ProfileEditor.
  * Network (GET/PUT /api/portfolio/profile) is stubbed; verifies hydration from
- * the editor payload, the "Hide me from the marketplace" opt-out toggle (incl.
+ * the editor payload, the "Hide my public portfolio" opt-out toggle (incl.
  * for a portfolio-less creator), and that Save PUTs the edited payload
  * (splitting comma lists, preserving curation, sending the hidden flag).
  */
@@ -152,19 +152,27 @@ describe("ProfileEditor", () => {
     expect((screen.getByPlaceholderText("Tell brands what you make and who you make it for.") as HTMLTextAreaElement).maxLength).toBe(1000);
     expect(screen.getByText("Niches")).toBeTruthy();
     expect(screen.getByText("Public contact email")).toBeTruthy();
+    // ⚠️ SUPERSEDED 2026-08-31. This asserted the field's hint text, which the
+    // owner removed along with every other subtext on this page: four separate
+    // screenshots, each captioned "remove the subtext". Eight section/toggle
+    // descriptions and three field hints went with it.
+    //
+    // Flipped to a GUARD rather than deleted. The label above already proves
+    // the field renders, so simply dropping this line would have left the page
+    // free to grow its explanatory copy back one hint at a time - which is how
+    // it got here.
     expect(
-      screen.getByText("Add a public contact email to show Connect with me. Not your login email."),
-    ).toBeTruthy();
+      screen.queryByText(/Add a public contact email to show Connect with me/),
+    ).toBeNull();
     expect((screen.getByPlaceholderText("you@brandmail.com") as HTMLInputElement).value).toBe(
       "jane@public.example",
     );
     expect(screen.getByRole("link", { name: "jane@public.example" }).getAttribute("href")).toBe(
       "mailto:jane@public.example",
     );
-    expect(screen.queryByText(/View your public portfolio/)).toBeNull();
-    expect(screen.getByText("Hide me from the marketplace")).toBeTruthy();
+    expect(screen.getByText("Hide my public portfolio")).toBeTruthy();
     expect(
-      screen.getByRole("switch", { name: /Hide me from the marketplace/ }).getAttribute("aria-checked"),
+      screen.getByRole("switch", { name: /Hide my public portfolio/ }).getAttribute("aria-checked"),
     ).toBe("false");
     expect(screen.getByTestId("portfolio-settings-columns").className).toMatch(
       /(^|\s|:)lg:columns-2(\s|$)/,
@@ -254,7 +262,7 @@ describe("ProfileEditor", () => {
     );
     render(<ProfileEditor />);
     await waitFor(() =>
-      expect(screen.getByText("Hide me from the marketplace")).toBeTruthy(),
+      expect(screen.getByText("Hide my public portfolio")).toBeTruthy(),
     );
     expect(screen.getByPlaceholderText("Your name")).toBeTruthy();
     expect(screen.getByText("Niches")).toBeTruthy();
@@ -274,11 +282,20 @@ describe("ProfileEditor", () => {
     render(<ProfileEditor />);
     await waitFor(() =>
       expect(
-        screen.getByRole("switch", { name: /Hide me from the marketplace/ }).getAttribute("aria-checked"),
+        screen.getByRole("switch", { name: /Hide my public portfolio/ }).getAttribute("aria-checked"),
       ).toBe("true"),
     );
     expect(screen.getByText(/You're hidden/)).toBeTruthy();
-    expect(screen.queryByText(/View your public portfolio/)).toBeNull();
+    // ⚠️ THESE ARE THE REAL CONTROLS. This assertion used to be
+    // `queryByText(/View your public portfolio/)` — a string that exists
+    // nowhere in the repo, so "no public link" passed vacuously while the
+    // header link and the whole Share-link card still rendered, both pointing
+    // at a URL that 404s for a hidden creator.
+    expect(screen.queryByRole("link", { name: "View Portfolio" })).toBeNull();
+    // (The slug itself still appears — inside the "You're hidden" warning,
+    //  which names the URL that is now down. That is the point of the warning.)
+    expect(screen.queryByText("Share link")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Copy$/ })).toBeNull();
   });
 
   it("PUTs the edited payload, niches chips, public email, preserving curation, sending hidden", async () => {
@@ -363,7 +380,7 @@ describe("ProfileEditor", () => {
       expect((screen.getByPlaceholderText("Your name") as HTMLInputElement).value).toBe("Jane Doe"),
     );
     // Flip the hide toggle, then save.
-    fireEvent.click(screen.getByRole("switch", { name: /Hide me from the marketplace/ }));
+    fireEvent.click(screen.getByRole("switch", { name: /Hide my public portfolio/ }));
     fireEvent.click(screen.getByRole("button", { name: /Save portfolio/ }));
 
     await waitFor(() => {

@@ -31,7 +31,7 @@ export function EscrowPointerCard() {
       </div>
 
       <p className="text-sm text-themed-muted">
-        Creator payouts are handled by Ripple — you don&apos;t need to
+        Creator payouts are handled by Ripple. You don&apos;t need to
         connect any payment accounts. Fund your balance and creators get
         paid on their chosen method.
       </p>

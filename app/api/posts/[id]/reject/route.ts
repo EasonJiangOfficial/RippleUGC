@@ -15,7 +15,7 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { handleApprovalDecision } from "@/lib/messaging";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { createNotification } from "@/lib/notification-service";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(
   req: NextRequest,
@@ -90,16 +90,26 @@ async function postHandler(
 
   if (!result.success) {
     const isConflict =
-      typeof result.error === "string" &&
-      result.error.startsWith("Post is already");
+      (typeof result.error === "string" &&
+        result.error.startsWith("Post is already")) ||
+      result.code === "BOOSTED_APPROVAL_TOO_LATE";
     return NextResponse.json(
-      { error: result.error },
+      {
+        error: result.error,
+        // B8: BOOSTED_APPROVAL_TOO_LATE / BOOSTED_MIN_LEAD_TIME (+ earliestAt).
+        ...(result.code ? { code: result.code } : {}),
+        ...(result.earliestAt ? { earliestAt: result.earliestAt } : {}),
+      },
       { status: isConflict ? 409 : 400 },
     );
   }
 
   const reasonText = reason ? ` Reason: "${reason}"` : "";
-  createNotification({
+  // AWAITED, not fire-and-forget: a serverless function can be frozen the moment
+  // the response is returned, and under load the unawaited insert landed after
+  // the caller had already read the inbox. Still best-effort: a failed
+  // notification must never turn a decision that WAS applied into an error.
+  await createNotification({
     userId: post.userId,
     type: "BRAND_REJECTED",
     title: "Your post was rejected",
@@ -107,7 +117,14 @@ async function postHandler(
     linkUrl: `/posts/${id}`,
   }).catch(() => {});
 
-  return NextResponse.json({ ok: true });
+  // B8: a held Boosted post at Swello is taken off its schedule and refunded
+  // (swello "CANCELLED"), or the cancellation is sent but not all proven yet
+  // ("CANCEL_PENDING", with scheduleWarning).
+  return NextResponse.json({
+    ok: true,
+    ...(result.swello ? { swello: result.swello } : {}),
+    ...(result.scheduleWarning ? { scheduleWarning: result.scheduleWarning } : {}),
+  });
 }
 
-export const POST = withJsonErrorBoundary("posts/[id]/reject POST", postHandler);
+export const POST = routeHandler("posts/[id]/reject POST", postHandler);

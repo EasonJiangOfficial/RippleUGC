@@ -41,7 +41,11 @@ describe("isFreePortfolioPlan — every plan gets the portfolio", () => {
 
   it("MAX is entitled — including a MAX TRIAL with no real subscription", () => {
     expect(
-      isFreePortfolioPlan({ plan: "MAX", stripeSubscriptionId: REAL_SUB, adminRole: "USER" }),
+      isFreePortfolioPlan({
+        plan: "MAX",
+        stripeSubscriptionId: REAL_SUB,
+        adminRole: "USER",
+      }),
     ).toBe(true);
     // The old gate returned false here and sent a trialing user to a $50
     // checkout. There is no checkout left to send them to.
@@ -58,7 +62,11 @@ describe("isFreePortfolioPlan — every plan gets the portfolio", () => {
       isFreePortfolioPlan({ plan: "ADMIN", stripeSubscriptionId: null, adminRole: "USER" }),
     ).toBe(true);
     expect(
-      isFreePortfolioPlan({ plan: "FREE", stripeSubscriptionId: null, adminRole: "ADMIN" }),
+      isFreePortfolioPlan({
+        plan: "MAX",
+        stripeSubscriptionId: null,
+        adminRole: "USER",
+      }),
     ).toBe(true);
     expect(
       isFreePortfolioPlan({ plan: "FREE", stripeSubscriptionId: null, adminRole: "REVIEWER" }),

@@ -10,20 +10,16 @@
  * #745 class, already paid for twice in this repo).
  *
  * Most of the sweep this file belongs to is cosmetic (2-second `setCopied`
- * resets). Two were not, and only those two are guarded here:
+ * resets). This file retains the real onboarding poller regression:
  *
- *   1. StepTour's `pollDrive` — a real loop (up to 15 attempts, 2s apart)
+ *   StepTour's `pollDrive` — a real loop (up to 15 attempts, 2s apart)
  *      that keeps FETCHING and calling setState after the user leaves
  *      onboarding. Guarded below with a real mount/unmount.
- *   2. PlannerSlideout's SSE `onerror` fallback — a 5s refetch that calls
- *      `setExistingPost`. The slideout needs a very large prop surface and
- *      a fake EventSource to mount, so it is guarded as a SOURCE assertion
- *      in the style of PlannerSlideoutDraftAffordances.test.ts. Honestly
- *      graded: weaker than the mount test above, stronger than nothing.
+ * PlannerSlideout now delegates SSE and polling to usePostDetailRefresh.
+ * Its actual error fallback, interval cleanup, request abort and late-result
+ * behavior are covered in components/posts/__tests__/usePostDetailRefresh.test.tsx.
  */
 import React from "react";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
@@ -63,7 +59,14 @@ function installFetch() {
     if (url.includes("/api/user/plan")) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve({ isPro: true, driveLinked: false }),
+        // `softwareFeaturesAvailable` — the field GET /api/user/plan actually
+        // returns (lib/plan.ts). The retired `isPro` shape left `canConnect`
+        // false, which swaps the Connect button out from under this walk.
+        json: () =>
+          Promise.resolve({
+            softwareFeaturesAvailable: true,
+            driveLinked: false,
+          }),
       } as unknown as Response);
     }
     return Promise.resolve({
@@ -135,30 +138,4 @@ describe("StepTour — the Drive link poller stops when onboarding unmounts", ()
 
     expect(fetchMock.mock.calls.length).toBe(atUnmount);
   }, 15_000);
-});
-
-describe("PlannerSlideout — the SSE error-fallback refetch is effect-scoped", () => {
-  const source = readFileSync(
-    path.join(process.cwd(), "components/posts/PlannerSlideout.tsx"),
-    "utf8",
-  );
-
-  it("holds the 5s onerror refetch in a variable the effect cleanup clears", () => {
-    // The timer must be captured…
-    expect(source).toMatch(/fallbackTimer\s*=\s*setTimeout\(/);
-    // …and the same effect's cleanup must close the stream AND clear it.
-    const cleanup = source.match(
-      /return \(\) => \{[\s\S]{0,200}?eventSource\.close\(\);[\s\S]{0,200}?\};/,
-    );
-    expect(cleanup).not.toBeNull();
-    expect(cleanup?.[0]).toContain("clearTimeout(fallbackTimer)");
-  });
-
-  it("has no bare setTimeout left inside the SSE effect", () => {
-    const effect = source.slice(
-      source.indexOf("new EventSource(`/api/posts/"),
-      source.indexOf("// Post-mutation refetch used by every save"),
-    );
-    expect(effect).not.toMatch(/(?<!fallbackTimer = )setTimeout\(/);
-  });
 });

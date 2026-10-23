@@ -6,7 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import axios from "axios";
 import { addSeconds } from "date-fns";
-import { requireProUser } from "@/lib/plan";
+import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
@@ -24,9 +24,9 @@ const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export async function GET(req: NextRequest) {
   // Google Drive auto-import is a Pro-marketed feature. Gate the OAuth
   // callback BEFORE the token exchange (and before any DB write) so a Free
-  // user can't connect Drive credentials — matches the requireProUser gate on
+  // user can't connect Drive credentials — matches the requireSoftwareFeatureUser gate on
   // the drive-watch POST/PATCH routes.
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireSoftwareFeatureUser();
   if (error) {
     // Session-absent (401) is the "nothing happens" case — degrade gracefully
     // (transport-aware) instead of stranding the popup on a bare JSON 401. A

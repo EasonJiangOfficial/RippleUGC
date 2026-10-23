@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
-import { Inter, JetBrains_Mono, Libre_Caslon_Display } from "next/font/google";
+import { connection } from "next/server";
+import { Inter, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { isPostingPaused } from "@/lib/posting/maintenance";
+import { isPlatformDegraded } from "@/lib/posting/platform-degraded";
+import { youtubeDirectRolloutMode } from "@/lib/providers/youtube-rollout";
 import { PostingPausedProvider } from "@/components/PostingPausedGate";
 import { ThemeProvider } from "@/lib/theme-context";
 import { MotionProvider } from "@/components/providers/MotionProvider";
@@ -19,7 +22,43 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 // readouts only (RIPPLE-LINEAR-SPEC §3). `font-mono` (128 call sites) and
 // the two workspace charts' `var(--font-geist-mono)` both resolve here.
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
-const libreCaslon = Libre_Caslon_Display({ subsets: ["latin"], variable: "--font-display", weight: ["400"] });
+// PP Editorial New — the serif the owner pointed at on newformcap.com
+// (2026-09-03: "I like their serif font, use that instead"). Licensed files in
+// lib/fonts/pp/ — NOT app/fonts/: the middleware matcher treats app/<static dir>
+// as ungated, and a guard test refuses any app/ directory named like one. Regular/Italic carry the display work; Ultralight and Ultrabold
+// are there for when a weight is asked for. Every consumer reads `--font-display`.
+const displaySerif = localFont({
+  variable: "--font-display",
+  display: "swap",
+  src: [
+    { path: "../lib/fonts/pp/PPEditorialNew-Ultralight.otf", weight: "200", style: "normal" },
+    { path: "../lib/fonts/pp/PPEditorialNew-UltralightItalic.otf", weight: "200", style: "italic" },
+    { path: "../lib/fonts/pp/PPEditorialNew-Regular.otf", weight: "400", style: "normal" },
+    { path: "../lib/fonts/pp/PPEditorialNew-Italic.otf", weight: "400", style: "italic" },
+    { path: "../lib/fonts/pp/PPEditorialNew-Ultrabold.otf", weight: "800", style: "normal" },
+    { path: "../lib/fonts/pp/PPEditorialNew-UltraboldItalic.otf", weight: "800", style: "italic" },
+  ],
+});
+// PP Mondwest — the pixel serif from the same site ("I also really like this
+// pixelated font"). Exposed as `font-pixel`; where it is used is the owner's
+// call per surface, so nothing reads it by default.
+const pixelSerif = localFont({
+  variable: "--font-pixel",
+  display: "swap",
+  src: [{ path: "../lib/fonts/pp/PPMondwest-Regular.otf", weight: "400", style: "normal" }],
+});
+
+// Sloop Script Bold Two — the script accent. Owner, 2026-09-03, on the
+// statement section under the hero: *"the word 'film' should be blue and
+// should be in the Sloop BD font"*. Exposed as `font-script`; ONE word per
+// heading, never body. Same licensing caveat as the PP faces above: the file
+// came from the owner's machine (~/Library/Fonts), and a web licence has to be
+// confirmed before it ships on the public site.
+const scriptAccent = localFont({
+  variable: "--font-script",
+  display: "swap",
+  src: [{ path: "../lib/fonts/sloop/SloopScriptBoldTwo.ttf", weight: "700", style: "normal" }],
+});
 
 export const metadata: Metadata = {
   title: {
@@ -68,53 +107,15 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // CSP nonce (audit P2-9). middleware.ts sets it on the x-nonce request
-  // header; with script-src 'strict-dynamic' an inline <script> without the
-  // nonce is blocked, so the JSON-LD block below must carry it.
-  const nonce = (await headers()).get("x-nonce") ?? undefined;
+  // Middleware issues a fresh nonce-based CSP for every document request.
+  // Prerendered HTML has no request nonce, so strict-dynamic blocks Next's
+  // scripts and client-gated pages stay blank. Render every page at request
+  // time so Next stamps its scripts with the nonce from the forwarded CSP.
+  await connection();
 
   return (
-    <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${libreCaslon.variable}`} suppressHydrationWarning>
-      <body className={`${inter.variable} ${jetbrainsMono.variable} ${libreCaslon.variable} antialiased`} suppressHydrationWarning>
-        <script
-          type="application/ld+json"
-          nonce={nonce}
-          // Browsers blank the nonce content attribute after parsing, so client
-          // hydration always sees "" here — the mismatch is expected and benign.
-          suppressHydrationWarning
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify({
-              "@context": "https://schema.org",
-              "@type": "SoftwareApplication",
-              name: "RippleUGC",
-              applicationCategory: "BusinessApplication",
-              operatingSystem: "Web",
-              url: "https://rippleugc.com",
-              description:
-                "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC deals.",
-              offers: {
-                "@type": "Offer",
-                price: "0",
-                priceCurrency: "USD",
-                description: "Free trial available. Pro starts at $20/month.",
-              },
-              aggregateRating: {
-                "@type": "AggregateRating",
-                ratingValue: "4.9",
-                ratingCount: "120",
-              },
-              publisher: {
-                "@type": "Organization",
-                name: "RippleUGC",
-                url: "https://rippleugc.com",
-                logo: {
-                  "@type": "ImageObject",
-                  url: "https://rippleugc.com/icon.png",
-                },
-              },
-            }),
-          }}
-        />
+    <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable} ${scriptAccent.variable}`} suppressHydrationWarning>
+      <body className={`${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable} ${scriptAccent.variable} antialiased`} suppressHydrationWarning>
         <ThemeProvider>
           <MotionProvider>
             <AuthProvider>
@@ -123,7 +124,11 @@ export default async function RootLayout({
                   `<Button requiresPosting>` instead of round-tripping to an API.
                   See components/PostingPausedGate.tsx. */}
               <PostingPausedProvider paused={isPostingPaused()}>
-                <AppLayout postingPaused={isPostingPaused()}>
+                <AppLayout
+                  postingPaused={isPostingPaused()}
+                  platformDegraded={isPlatformDegraded()}
+                  youtubeDirectRollout={youtubeDirectRolloutMode() !== "off"}
+                >
                   {children}
                 </AppLayout>
               </PostingPausedProvider>

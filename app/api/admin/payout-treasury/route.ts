@@ -30,7 +30,7 @@ export interface PayoutTreasuryStatusResponse {
 }
 
 export async function GET() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("settings.payouts");
   if (error) return error;
 
   const body: PayoutTreasuryStatusResponse = {

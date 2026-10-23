@@ -8,15 +8,9 @@
  * creator account changed nothing about plan/trial — so a brand-first user whose
  * registration trial already lapsed (or who downgraded to FREE) landed on a
  * FREE-tier creator surface. Owner directive #77: their NEW creator account
- * should start on the MAX trial, exactly like a fresh creator registration.
- *
- * ⚠️ THE GRANT WRITES `trialEndsAt = now + TRIAL_DURATION_MS`, AND THAT IS NOT
- * A DEADLINE. Since the owner ruling of 2026-08-15 the trial is
- * `TRIAL_FREE_POSTS` posted videos with no clock, and `trialEndsAt` is only the
- * MARKER that an account HAS a trial. What actually makes this grant a FRESH
- * five is `creatorTrialGrantedAt`, which the same write stamps: the budget is a
- * count of settled posts created at or after that instant, so the grantee's
- * pre-grant history does not spend the new trial. See lib/trial-gate.ts.
+ * should start on the MAX trial, exactly like a fresh creator registration
+ * (7 days, `TRIAL_DURATION_MS` — the SAME constant registration uses, not a
+ * second hardcoded 7).
  *
  * THE RULE (grant iff ALL hold)
  *   - `creatorTrialGrantedAt == null` — ONE-SHOT. The grant has never fired on
@@ -79,6 +73,7 @@ export type CreatorTrialGrantDecision =
        */
       readonly reason:
         | "already-granted"
+        | "effective-plan-LITE"
         | "effective-plan-PRO"
         | "effective-plan-MAX"
         | "effective-plan-ADMIN";
@@ -108,6 +103,13 @@ export function decideCreatorTrialGrant(
       return { grant: false, reason: "effective-plan-ADMIN" };
     case "PRO":
       return { grant: false, reason: "effective-plan-PRO" };
+    // LITE (Ripple V2) is a PAID entry tier, so it behaves like PRO here: a
+    // paying user must never be handed a fresh free MAX trial. Added to keep
+    // this switch EXHAUSTIVE — without a case, adding LITE to the Plan union
+    // silently turned this function into one that can fall through and return
+    // undefined (TS2366), which would have read as "grant the trial".
+    case "LITE":
+      return { grant: false, reason: "effective-plan-LITE" };
     case "FREE":
       return {
         grant: true,

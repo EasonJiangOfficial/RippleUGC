@@ -27,6 +27,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
+const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), credits: vi.fn() }));
+vi.mock("@/components/credits/credits-changed", async original => ({ ...(await original<typeof import("@/components/credits/credits-changed")>()), notifyCreditsChanged: messages.credits }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -47,8 +49,8 @@ vi.mock("next-auth/react", () => ({
 
 vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({
-    success: vi.fn(),
-    error: vi.fn(),
+    success: messages.success,
+    error: messages.error,
     warning: vi.fn(),
     info: vi.fn(),
   }),
@@ -94,6 +96,7 @@ function slideoutProps(over: Record<string, unknown> = {}) {
 function makePost(overrides: Record<string, unknown> = {}) {
   return {
     id: "post-1",
+    approvalReady: true,
     description: "Morning routine w/ the new serum",
     script: null,
     hashtags: null,
@@ -165,9 +168,52 @@ function stubFetch(post: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   localStorage.clear();
   fetchCalls.length = 0;
   vi.unstubAllGlobals();
+});
+
+describe("Swello cancellation is not deletion", () => {
+  it.each([null, "https://www.instagram.com/reel/verified/"])("never builds a native permalink from Swello IDs, verified URL=%s", async providerPermalink => {
+    const post = makePost({ publishTransport: "SWELLO", status: "PUBLISHED", targets: [{ ...makePost().targets[0], status: "PUBLISHED", platformPostId: "instagram_123", providerStatus: "posted", providerPermalink }] });
+    stubFetch(post);
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    await screen.findByText("@iggy");
+    const link = screen.queryByRole("link", { name: /iggy/ });
+    if (providerPermalink) {
+      expect(link).toHaveAttribute("href", providerPermalink);
+      // The anchor must fit its flex column; truncate the handle, not the icon.
+      expect(link).toHaveClass("flex", "min-w-0", "max-w-full");
+      expect(link?.querySelector("span")).toHaveClass("min-w-0", "truncate");
+      expect(link?.querySelector("svg")).toHaveClass("shrink-0");
+    }
+    else expect(link).toBeNull();
+  });
+  it.each([true, false])("refreshes authoritative state after cancellation outcome success=%s", async success => {
+    const post = makePost({ publishTransport: "SWELLO" });
+    stubFetch(post);
+    const original = global.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "DELETE") return { ok: success, json: async () => success ? { cancelled: true, refreshRequired: true } : { error: "One target is locked", refreshRequired: true } } as Response;
+      return original(input, init);
+    }));
+    const confirm = vi.fn(() => true); vi.stubGlobal("confirm", confirm);
+    const refresh = vi.fn();
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1", onPostUpdated: refresh })} />);
+    const button = await screen.findByRole("button", { name: "Cancel post" });
+    const initialReads = fetchCalls.length;
+    fireEvent.click(button);
+    await waitFor(() => expect(messages.credits).toHaveBeenCalled());
+    expect(confirm).toHaveBeenCalledWith("Cancel this post's scheduled targets? Your video will be kept.");
+    if (success) expect(messages.success).toHaveBeenCalledWith("Post cancelled");
+    else {
+      await waitFor(() => expect(refresh).toHaveBeenCalled());
+      expect(fetchCalls.length).toBeGreaterThan(initialReads);
+      expect(messages.error).toHaveBeenCalledWith("One target is locked");
+      expect(messages.success).not.toHaveBeenCalled();
+    }
+  });
 });
 
 describe("PlannerSlideout — the toggle is RENDERED on an existing post", () => {
@@ -333,5 +379,51 @@ describe("PlannerSlideout — the toggle is HIDDEN where it cannot work", () => 
 
     await screen.findAllByText("SCHEDULED");
     expect(screen.queryByTestId(TOGGLE)).toBeNull();
+  });
+});
+
+/**
+ * Owner, 2026-10-17, on a scheduled post with the toggle ON and live: "this
+ * should be greyed out if the vid is already schedueld becuase part that point
+ * it's already approved". The lock is the PATCH route's own predicate
+ * (`approvalToggleOffLockReason`: a stamped `reviewDecidedVideoId`), so the UI
+ * never offers what the route 409s and never locks what it allows.
+ */
+describe("the toggle locks once the post was approved", () => {
+  it("approved + scheduled: ON, disabled, with the approved line", async () => {
+    const post = makePost({ creatorRequireApproval: true, reviewDecidedVideoId: "vid-1" });
+    stubFetch(post);
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    const toggle = await screen.findByTestId(TOGGLE);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).toBeDisabled();
+    expect(screen.getByText("Approved. This post is scheduled to go out.")).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(fetchCalls.some((c) => c.method === "PATCH")).toBe(false);
+  });
+
+  it("never required approval + scheduled: OFF and usable, no helper line", async () => {
+    const post = makePost({ creatorRequireApproval: false, reviewDecidedVideoId: null });
+    stubFetch(post);
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    const toggle = await screen.findByTestId(TOGGLE);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(toggle).not.toBeDisabled();
+    expect(screen.queryByText(/Approved\. This post/)).toBeNull();
+  });
+
+  it("held (PENDING_APPROVAL, nobody decided): ON and usable", async () => {
+    const post = makePost({
+      status: "PENDING_APPROVAL",
+      creatorRequireApproval: true,
+      reviewDecidedVideoId: null,
+      targets: [{ ...makePost().targets[0], status: "PENDING_APPROVAL" }],
+    });
+    stubFetch(post);
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    const toggle = await screen.findByTestId(TOGGLE);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).not.toBeDisabled();
+    expect(screen.queryByText(/Approved\. This post/)).toBeNull();
   });
 });

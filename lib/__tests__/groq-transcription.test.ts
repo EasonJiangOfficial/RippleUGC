@@ -20,6 +20,7 @@ import {
   transcribeBufferWithGroqDetailed,
 } from "@/lib/transcription";
 import { isMediaFetchError } from "@/lib/inspiration/media-fetch-error";
+import fixtures from "@/lib/asr/__tests__/fixtures/groq-segments.json";
 
 const ORIGINAL_KEY = process.env.GROQ_API_KEY;
 
@@ -117,5 +118,53 @@ describe("transcribeBufferWithGroqDetailed — F5: carries the REAL duration for
     await expect(
       transcribeBufferWithGroqDetailed(new ArrayBuffer(8)),
     ).rejects.toBeInstanceOf(EmptyTranscriptError);
+  });
+});
+
+/**
+ * 2026-10-13, owner: "sometimes it ads onto the script and freestyles". The
+ * request now asks for greedy decoding + timestamps, and the invented-text
+ * filter runs here — the one function every Groq caller (worker upload,
+ * route inline upload, URL path) goes through. Fixtures are real responses.
+ */
+describe("requestGroqTranscription — no freestyle", () => {
+  it("asks Groq for temperature 0 on verbose_json, and no word timestamps (the filter reads segments only)", async () => {
+    const spy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ text: "hi", duration: 2 })));
+    await requestGroqTranscription({ url: "https://cdn/clip.mp4" });
+    const form = spy.mock.calls[0][1]!.body as FormData;
+    expect(form.get("response_format")).toBe("verbose_json");
+    expect(form.get("temperature")).toBe("0");
+    // Moved 2026-10-13 (same day): word + segment granularities were sent;
+    // the filter never read the words, so they are no longer requested.
+    expect(form.getAll("timestamp_granularities[]")).toEqual([]);
+  });
+
+  it("drops the 'Thank you.' invented over a talk's 10.9 s music tail", async () => {
+    mockFetch({ text: "unused", duration: 471.26, segments: fixtures.long7min_mp3_tail.segments });
+    const { text, durationSec } = await requestGroqTranscription({ url: "https://cdn/clip.mp4" });
+    expect(text.endsWith("it gives me my whole week back.")).toBe(true);
+    expect(text).not.toMatch(/Thank you\.$/);
+    expect(durationSec).toBe(471.26);
+  });
+
+  it("returns the script without the ' you' invented over the 59 s clip's music tail", async () => {
+    mockFetch(fixtures.speechMusicTail_ogg);
+    const { text } = await requestGroqTranscription({ url: "https://cdn/clip.mp4" });
+    expect(text.endsWith("and it costs nothing.")).toBe(true);
+  });
+
+  it("returns Groq's text verbatim when nothing is dropped", async () => {
+    mockFetch({ ...fixtures.long15min_ogg_tail, duration: 927 });
+    const { text } = await requestGroqTranscription({ url: "https://cdn/clip.mp4" });
+    expect(text).toBe(fixtures.long15min_ogg_tail.text);
+  });
+
+  it("a clip that is ALL invented text (125 s tone) is an EmptyTranscriptError carrying the real duration", async () => {
+    mockFetch(fixtures.tone125s_ogg);
+    await expect(
+      transcribeBufferWithGroqDetailed(new ArrayBuffer(8)),
+    ).rejects.toMatchObject({ name: "EmptyTranscriptError", durationSec: 125.02 });
   });
 });

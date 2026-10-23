@@ -8,7 +8,7 @@ interface Goal {
   id: string; title: string; description: string | null; weekStartDate: string;
   dueDate: string; completedAt: string | null; status: Status;
 }
-const STATUS_COLOR: Record<Status, string> = { done: "text-emerald-500", overdue: "text-red-500", due: "text-amber-500", upcoming: "text-themed-dim" };
+const STATUS_COLOR: Record<Status, string> = { done: "text-[var(--color-success)]", overdue: "text-[var(--color-danger)]", due: "text-[var(--color-warning)]", upcoming: "text-themed-dim" };
 const editInputCls = "w-full rounded-lg border border-themed surface-secondary px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none";
 function currentWeekStart(): string {
   const d = new Date(); const day = d.getUTCDay(); const daysFromMonday = day === 0 ? 6 : day - 1;
@@ -64,19 +64,19 @@ export function MyWeeklyGoalsCard() {
         <input value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder="Add a weekly goal…" maxLength={200} className="min-w-0 flex-1 rounded-lg border border-themed bg-transparent px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]" />
         <button onClick={() => void add()} disabled={!title.trim() || saving} className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"><Plus className="h-4 w-4" /> Add</button>
       </div>
-      {err && <p className="mb-2 text-xs text-red-500">{err}</p>}
-      {goals.length === 0 ? <p className="text-sm text-themed-muted">No weekly goals yet — add one above.</p> : (
+      {err && <p className="mb-2 text-xs text-[var(--color-danger)]">{err}</p>}
+      {goals.length === 0 ? <p className="text-sm text-themed-muted">No weekly goals yet. Add one above.</p> : (
         <ul className="space-y-1.5">{goals.map((g) => editingId === g.id ? (
           <GoalEditRow key={g.id} goal={g} busy={saving} onCancel={() => { setEditingId(null); setErr(null); }} onSave={(patch) => void saveEdit(g.id, patch)} />
         ) : (
           <li key={g.id} className="group flex items-start gap-2.5 text-sm">
             <button onClick={() => void toggle(g)} className="mt-0.5 shrink-0" aria-label={g.completedAt ? "Mark incomplete" : "Mark complete"}>
-              {g.completedAt ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : g.status === "overdue" ? <AlertCircle className="h-4 w-4 text-red-500" /> : <Circle className={`h-4 w-4 ${STATUS_COLOR[g.status]}`} />}
+              {g.completedAt ? <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" /> : g.status === "overdue" ? <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" /> : <Circle className={`h-4 w-4 ${STATUS_COLOR[g.status]}`} />}
             </button>
-            <div className="min-w-0 flex-1"><span className={g.completedAt ? "text-themed-dim line-through" : "text-themed"}>{g.title}</span>{g.status === "overdue" && !g.completedAt && <span className="ml-2 text-xs font-medium text-red-500">overdue</span>}{g.description && <p className="mt-0.5 text-xs text-themed-muted">{g.description}</p>}</div>
+            <div className="min-w-0 flex-1"><span className={g.completedAt ? "text-themed-dim line-through" : "text-themed"}>{g.title}</span>{g.status === "overdue" && !g.completedAt && <span className="ml-2 text-xs font-medium text-[var(--color-danger)]">overdue</span>}{g.description && <p className="mt-0.5 text-xs text-themed-muted">{g.description}</p>}</div>
             <div className="flex shrink-0 gap-0.5">
               <button onClick={() => { setErr(null); setEditingId(g.id); }} className="text-themed-dim opacity-0 transition hover:text-themed group-hover:opacity-100" aria-label="Edit goal"><Pencil className="h-4 w-4" /></button>
-              <button onClick={() => void remove(g)} className="text-themed-dim opacity-0 transition hover:text-red-500 group-hover:opacity-100" aria-label="Delete goal"><Trash2 className="h-4 w-4" /></button>
+              <button onClick={() => void remove(g)} className="text-themed-dim opacity-0 transition hover:text-[var(--color-danger)] group-hover:opacity-100" aria-label="Delete goal"><Trash2 className="h-4 w-4" /></button>
             </div>
           </li>
         ))}</ul>

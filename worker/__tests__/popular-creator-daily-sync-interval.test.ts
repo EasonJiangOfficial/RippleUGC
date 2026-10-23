@@ -70,8 +70,20 @@ vi.mock("@/lib/queue", () => ({
   popularCreatorEnrichQueue: enrichQueueMock,
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
 }));
+// The boot registration now runs under a Redis cron lock so two replicas
+// cannot remove-then-add concurrently (a replica dying mid-swap used to leave
+// the queue with ZERO repeatables). No Redis here — run the body inline.
+vi.mock("@/lib/cron-lock", () => ({
+  withCronLock: async (
+    _name: string,
+    _ttlMs: number,
+    fn: () => Promise<unknown>,
+  ) => ({ ran: true, result: await fn() }),
+}));
+
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramViaRapidApi: (...args: unknown[]) => igScrapeMock(...args),

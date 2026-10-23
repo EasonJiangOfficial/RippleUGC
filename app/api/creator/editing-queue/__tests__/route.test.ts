@@ -1,3 +1,4 @@
+vi.mock("@/lib/editor/post-editor-contact", () => ({ postEditorContacts: vi.fn(async () => new Map()) }));
 /**
  * The two things worth guarding on this route: the STATE each row is filed
  * under, and WHO can see the page at all.
@@ -71,10 +72,20 @@ const post = (over: Record<string, unknown>) => ({
   // The jobs-list columns. Present on every fixture because they are present
   // on every real read: a fixture that omits a selected relation is the reason
   // this file stopped modelling the query it is meant to pin.
-  editClaimDueAt: null,
   editDeliveryDueAt: null,
   editAssets: [],
   editBreaks: [],
+  // The OPEN paid EditRequests on this row (editing-intake-09). Selected on
+  // every real read, so present on every fixture — see the note above. Empty
+  // is "no pool job out", which is what every pre-existing case here models.
+  plannedEditRequests: [],
+  // The default fixture is a NAMED hand-off, and since 2026-10-13 that is the
+  // claim clock, not the Editing column. A fixture moved to another column is
+  // not handed off unless it says so.
+  editClaimDueAt:
+    over.creativePhase === undefined || over.creativePhase === "EDITING"
+      ? new Date("2099-01-01T00:00:00Z")
+      : null,
   ...over,
 });
 
@@ -162,6 +173,16 @@ describe("GET /api/creator/editing-queue", () => {
     expect(byState(body, "AWAITING_EDITOR")).toEqual(["out"]);
   });
 
+  it("the creator keeps their own hand-off note, whoever the named editor is", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "out", editorHandOffNote: "Keep the jump cuts", editedByUserId: "ed-1" }),
+    ]);
+    const body = (await (await GET()).json()) as {
+      rows: { detail: { handOffNote?: string | null } }[];
+    };
+    expect(body.rows[0].detail.handOffNote).toBe("Keep the jump cuts");
+  });
+
   it("an ACCEPTED cut is still listed, as IN_USE", async () => {
     // It used to be dropped by both predicates and vanish off the page named
     // after it, so the creator never saw the finished job.
@@ -195,11 +216,12 @@ describe("GET /api/creator/editing-queue", () => {
 
   it("staged clips on an unsent post are listed as READY_TO_SEND", async () => {
     mockPostFindMany.mockResolvedValue([
-      post({ id: "staged", creativePhase: "FILMING", _count: { editAssets: 4 } }),
+      post({ id: "staged", creativePhase: "FILMING", referenceVideoId: "reference-1", _count: { editAssets: 4 } }),
     ]);
     const body = await (await GET()).json();
     expect(byState(body, "READY_TO_SEND")).toEqual(["staged"]);
     expect(body.rows[0].editAssetCount).toBe(4);
+    expect(body.rows[0].referenceVideoId).toBe("reference-1");
   });
 
   it("visible follows the PAGE rule (org with editors), not the send rule", async () => {
@@ -248,6 +270,72 @@ describe("GET /api/creator/editing-queue", () => {
       autoEditingEnabled: false,
     });
     expect((await (await GET()).json()).visible).toBe(false);
+  });
+
+  /**
+   * editing-intake-09 - THE ROW THE POOL RAIL LEAVES BEHIND.
+   *
+   * The pool writes nothing to `ScheduledPost`, so this route has to JOIN the
+   * request. Two halves, and both were broken: the `where` did not FETCH a
+   * batch-planned row (no post column marks it), and the state derivation did
+   * not KNOW a paid job was out on a row that still had clips in the tray.
+   */
+  it("fetches rows on the strength of an OPEN paid EditRequest alone", async () => {
+    mockPostFindMany.mockResolvedValue([]);
+    await GET();
+    const or = mockPostFindMany.mock.calls[0][0].where.OR as Array<Record<string, unknown>>;
+    // The SAME frozen predicate the publish hold uses, so "the job is still
+    // out" cannot mean one thing to the gate and another to this board.
+    expect(or).toContainEqual({ OR: [
+      { plannedEditRequests: { some: { status: { in: ["AVAILABLE", "CLAIMED"] } } } },
+      { batchEditRequest: { is: { status: { in: ["AVAILABLE", "CLAIMED"] } } } },
+    ] });
+  });
+
+  it("selects request history so cancelled pool work is not a named handoff", async () => {
+    mockPostFindMany.mockResolvedValue([]);
+    await GET();
+    const select = mockPostFindMany.mock.calls[0][0].select as Record<string, unknown>;
+    expect(select.plannedEditRequests).toEqual({
+      select: { id: true, status: true },
+    });
+  });
+
+  it("never files a row with a live pool job as READY_TO_SEND", async () => {
+    // The exact shape the `ripple:pool` HAND_OFF arm leaves: FILMING, clips
+    // still in the tray, an AVAILABLE request carrying the 4 credits.
+    mockPostFindMany.mockResolvedValue([
+      post({
+        id: "pooled",
+        creativePhase: "FILMING",
+        _count: { editAssets: 1 },
+        plannedEditRequests: [{ id: "er_live", status: "AVAILABLE" }],
+      }),
+    ]);
+
+    const body = await (await GET()).json();
+    const row = body.rows.find((r: { id: string }) => r.id === "pooled");
+
+    expect(row.state).not.toBe("READY_TO_SEND");
+    expect(row.state).toBe("AWAITING_EDITOR");
+    expect(row.withdrawable).toBe(true);
+  });
+
+  it("lists a batch-planned row, which carries no post-side editing marker at all", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({
+        id: "batched",
+        creativePhase: "NOT_STARTED",
+        videoId: null,
+        _count: { editAssets: 0 },
+        plannedEditRequests: [{ id: "er_batch", status: "CLAIMED" }],
+      }),
+    ]);
+
+    const body = await (await GET()).json();
+
+    expect(body.rows.map((r: { id: string }) => r.id)).toEqual(["batched"]);
+    expect(body.rows[0].withdrawable).toBe(false);
   });
 
   it("names the editor who picked the row up, falling back to the assigned one", async () => {

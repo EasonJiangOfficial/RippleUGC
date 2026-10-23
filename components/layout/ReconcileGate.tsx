@@ -41,8 +41,14 @@ export function ReconcileGate({ children }: { children: React.ReactNode }) {
 
   // BRAND accounts have no creator campaign cap, and the chooser page must
   // always be reachable even while over the cap -- neither is gated.
+  // `planStatus.enabled` is false wherever TrialGate skips the fetch (non-plan
+  // routes, confined staff); without it this gate would wait forever on a
+  // payload that is never coming and show a spinner.
   const gated =
-    status === "authenticated" && role !== "BRAND" && pathname !== "/reconcile";
+    planStatus.enabled &&
+    status === "authenticated" &&
+    role !== "BRAND" &&
+    pathname !== "/reconcile";
   const needsReconcile =
     planStatus.phase === "resolved" && planStatus.data?.needsReconcile === true;
 
@@ -60,13 +66,13 @@ export function ReconcileGate({ children }: { children: React.ReactNode }) {
   if (planStatus.phase === "error") {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
-        <p className="text-sm text-neutral-600">
+        <p className="text-body text-themed-muted">
           We couldn&apos;t verify your plan. Please try again.
         </p>
         <button
           type="button"
           onClick={planStatus.retry}
-          className="rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-800 hover:bg-neutral-50"
+          className="glass-button h-9 px-6 text-body-sm font-medium text-themed"
         >
           Try again
         </button>

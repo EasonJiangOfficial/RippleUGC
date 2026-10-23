@@ -81,8 +81,11 @@ function contextFetchResponse(url: string): ReturnType<typeof jsonResponse> | nu
 // full-page thread call it on every turns/loading change.
 Element.prototype.scrollTo = vi.fn();
 
+// The COMPACT bar's placeholder (components/inspiration/AskPanel.tsx), not the
+// overlay's — this constant is what the tests click to OPEN the full page. The
+// overlay composer is matched separately, by regex, further down.
 const COMPOSER_PLACEHOLDER =
-  "Ask about hooks, formats, creators, or what's trending…";
+  "Ask anything, or paste a TikTok or Instagram link for its script…";
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -310,12 +313,19 @@ describe("AskPanel — full-page chat mode", () => {
       /Ask about hooks, formats, creators/,
     ) as HTMLTextAreaElement;
 
-    await user.type(overlayComposer, "trending hooks");
+    // "trending" is load-bearing, not decoration: every submission goes
+    // through `classifyRippleAgentRoute`, and a sentence naming no corpus
+    // entity routes to the FAST help path by design. This test's subject is
+    // composer wiring (Shift+Enter composes, Enter submits), so the text has
+    // to be a RESEARCH question for the POST it asserts to be the one that
+    // fires. See lib/agent/__tests__/ripple-agent-route.test.ts for the
+    // routing rules themselves.
+    await user.type(overlayComposer, "trending line one");
     await user.keyboard("{Shift>}{enter}{/Shift}");
-    await user.type(overlayComposer, "this week");
+    await user.type(overlayComposer, "line two");
 
     // Shift+Enter inserted a newline — no submit fired yet.
-    expect(overlayComposer.value).toBe("trending hooks\nthis week");
+    expect(overlayComposer.value).toBe("trending line one\nline two");
     expect(fetchMock).not.toHaveBeenCalledWith(
       "/api/inspiration/ask",
       expect.objectContaining({ method: "POST" }),
@@ -324,15 +334,32 @@ describe("AskPanel — full-page chat mode", () => {
     // Plain Enter submits the composed (multi-line) question.
     await user.keyboard("{enter}");
 
+    // Asserted on the PARSED body rather than an exact JSON string: the POST
+    // body gained `tzOffsetMinutes` (2026-08 — "this week" has to resolve
+    // against the USER'S local week, and the browser is the only place that
+    // knows the offset; see lib/inspiration/ask-time.ts). A byte-exact
+    // `JSON.stringify` comparison pinned the field LIST, not this test's
+    // subject, which is that Shift+Enter composes and Enter submits the
+    // composed question. Strengthened while updating: the offset must actually
+    // be there and be a real number, so a client that silently stopped sending
+    // it — leaving every time-scoped ask to fall back to UTC — fails here.
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/inspiration/ask",
-        expect.objectContaining({
-          method: "POST",
-          body: JSON.stringify({ question: "trending hooks\nthis week" }),
-        }),
+        expect.objectContaining({ method: "POST" }),
       ),
     );
+    const askPost = fetchMock.mock.calls.find(
+      (c: unknown[]) =>
+        String(c[0]) === "/api/inspiration/ask" &&
+        (c[1] as RequestInit | undefined)?.method === "POST",
+    )!;
+    const askBody = JSON.parse(
+      String((askPost[1] as RequestInit).body),
+    ) as { question: string; tzOffsetMinutes: number };
+    expect(askBody.question).toBe("trending line one\nline two");
+    expect(typeof askBody.tzOffsetMinutes).toBe("number");
+    expect(Number.isFinite(askBody.tzOffsetMinutes)).toBe(true);
 
     await waitFor(() =>
       expect(

@@ -22,8 +22,11 @@ describe("DriveUploaderInstructions", () => {
     expect(screen.getByText(DRIVE_MATCH_RULE_COPY)).toBeInTheDocument();
     // Pin the owner-mandated wording.
     expect(DRIVE_MATCH_RULE_COPY).toBe(
-      "Name your video file to match the caption of the planned post you want it to fill. Files that do not match a planned post are scheduled as new posts.",
+      "Name your video file to match the caption of the planned post you want it to fill. Files that do not match a planned post are scheduled as new posts, and the filename (without the extension) becomes the caption.",
     );
+    expect(DRIVE_MATCH_RULE_COPY).toMatch(/filename/i);
+    expect(DRIVE_MATCH_RULE_COPY).toMatch(/extension/i);
+    expect(DRIVE_MATCH_RULE_COPY).toMatch(/planned post/i);
   });
 
   it("renders the Google consent popup note (Advanced, then Continue)", () => {

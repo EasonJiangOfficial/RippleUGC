@@ -24,13 +24,8 @@ describe("HELP_SYSTEM_PROMPT", () => {
     expect(HELP_SYSTEM_PROMPT).not.toContain("30 uploads/day");
   });
 
-  it("states the trial is five free posts with NO time limit", () => {
-    // ⚠️ UPDATED FOR THE OWNER RULING (2026-08-15). The support bot was the
-    // worst of the contradictions: it told live users about a 7-day trial the
-    // product had retired, so its answers actively misinformed.
-    expect(HELP_SYSTEM_PROMPT).toContain("5 free posts on full Max access");
-    expect(HELP_SYSTEM_PROMPT).toContain("THERE IS NO TIME LIMIT");
-    expect(HELP_SYSTEM_PROMPT).not.toContain("7 days of full Max access");
+  it("states the trial is full Max access for 7 days", () => {
+    expect(HELP_SYSTEM_PROMPT).toContain("7 days of full Max access");
   });
 
   it("names the current marquee features", () => {
@@ -65,3 +60,27 @@ describe("HELP_SYSTEM_PROMPT", () => {
     expect(HELP_SYSTEM_PROMPT).toMatch(/Never say the research agent can only propose new rows/i);
   });
 });
+
+  // ⬅️ SPEC CHANGE 2026-10-21 (owner: "revert the prices to the previous
+  // versions" — "Old plans exactly"): Pro $69 / Max $99 with 10 / 40 posts a
+  // day. The V2 prices ($149 / $349) and caps (60 / 100) must not be quoted.
+  // "10 posts/day" was a retired-V1 marker here; it is Pro's real cap again.
+  it("quotes the restored Pro $69 / Max $99 prices and caps, not V2 or V1 ones", () => {
+    expect(HELP_SYSTEM_PROMPT).toContain("Lite Plan");
+    expect(HELP_SYSTEM_PROMPT).toContain("$49/mo");
+    expect(HELP_SYSTEM_PROMPT).toContain("$69/mo");
+    expect(HELP_SYSTEM_PROMPT).toContain("$99/mo");
+    expect(HELP_SYSTEM_PROMPT).toContain("Lite 40");
+    expect(HELP_SYSTEM_PROMPT).toContain("Pro 10");
+    expect(HELP_SYSTEM_PROMPT).toContain("Max 40");
+    // Retired V2 list prices and caps must not be stated as current.
+    expect(HELP_SYSTEM_PROMPT).not.toContain("$149/mo");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("$349/mo");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("Pro 60");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("Max 100");
+    // Retired V1 list prices must not be stated as current.
+    expect(HELP_SYSTEM_PROMPT).not.toContain("$29/mo");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("$19/mo");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("$39/mo");
+    expect(HELP_SYSTEM_PROMPT).not.toContain("30 posts/day");
+  });

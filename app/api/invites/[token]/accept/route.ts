@@ -6,12 +6,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { canCreateCampaign } from "@/lib/plan";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
 import { createNotification } from "@/lib/notification-service";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 async function postHandler(
@@ -20,6 +21,11 @@ async function postHandler(
 ) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // Accepting copies the brand campaign's full pay config onto the
+  // creator's own campaign row — a plan/pay-rate write.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   const { token } = await ctx.params;
 
@@ -257,4 +263,4 @@ async function postHandler(
   });
 }
 
-export const POST = withJsonErrorBoundary("invites/[token]/accept POST", postHandler);
+export const POST = routeHandler("invites/[token]/accept POST", postHandler);

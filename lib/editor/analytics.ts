@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Editor productivity analytics — per-editor "videos edited" + "avg edit time",
  * for the community/brand LEADER + MANAGER dashboard.
@@ -12,6 +13,7 @@
  * editors + that org's members' posts before delegating.
  */
 import { prisma } from "@/lib/prisma";
+import { currentDeliveredVideoCount } from "@/lib/editor/delivery-state";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 
@@ -25,6 +27,7 @@ export interface EditorMeta {
 
 /** The minimal shape of a DONE-edited post the math needs. */
 export interface EditedPostRow {
+  id?: string;
   editedByUserId: string | null;
   editorState: string;
   editStartedAt: Date | null;
@@ -45,6 +48,43 @@ export interface EditedPostRow {
    * legacy/defaulted row that never recorded a net, so we fall back to gross (F5).
    */
   editBreakCount?: number;
+}
+
+export interface CompletedPoolRequestRow {
+  editorUserId: string | null;
+  scheduledPostId: string | null;
+  deliveredVideoCount: number;
+  videoCount?: number;
+  deliveredAssetPath?: string | null;
+  plannedPostIds?: unknown;
+}
+
+/** Include every finished pool cut, subtracting its linked DONE post once. */
+export function countCompletedVideos(
+  editorUserId: string,
+  doneRows: readonly EditedPostRow[],
+  poolRequests: readonly CompletedPoolRequestRow[],
+): number {
+  const postIds = new Set(doneRows.filter((post) => post.editedByUserId === editorUserId).map((post) => post.id));
+  return doneRows.filter((post) => post.editedByUserId === editorUserId).length +
+    poolRequests.filter((request) => request.editorUserId === editorUserId).reduce((total, request) => {
+      const count = request.videoCount === undefined
+        ? request.deliveredVideoCount
+        : currentDeliveredVideoCount({
+            status: "DELIVERED", videoCount: request.videoCount,
+            deliveredAssetPath: request.deliveredAssetPath ?? null,
+            deliveredVideoCount: request.deliveredVideoCount,
+          });
+      const plannedPostIds = Array.isArray(request.plannedPostIds)
+        ? request.plannedPostIds.filter((id): id is string => typeof id === "string") : [];
+      const linkedPostIds = plannedPostIds.length
+        ? plannedPostIds
+        : request.scheduledPostId ? [request.scheduledPostId] : [];
+      const alreadyCounted = count > 0
+        ? linkedPostIds.slice(0, count).filter((id) => postIds.has(id)).length
+        : 0;
+      return total + count - alreadyCounted;
+    }, 0);
 }
 
 /**
@@ -102,6 +142,7 @@ export interface EditorProductivity {
 export function computeEditorProductivity(
   rows: readonly EditedPostRow[],
   editors: readonly EditorMeta[],
+  poolRequests: readonly CompletedPoolRequestRow[] = [],
 ): EditorProductivity[] {
   const doneByEditor = new Map<string, EditedPostRow[]>();
   for (const row of rows) {
@@ -130,7 +171,7 @@ export function computeEditorProductivity(
       name: editor.name,
       email: editor.email,
       image: editor.image,
-      videosEdited: doneRows.length,
+      videosEdited: countCompletedVideos(editor.userId, doneRows, poolRequests),
       avgEditMs,
     };
   });
@@ -182,7 +223,7 @@ export async function getEditorProductivity(
   );
   const editorIds = editors.map((e) => e.userId);
 
-  const rows = await prisma.scheduledPost.findMany({
+  const [rows, poolRequests] = await Promise.all([prisma.scheduledPost.findMany({
     where: {
       editorState: "DONE",
       editedByUserId: { in: editorIds },
@@ -191,6 +232,7 @@ export async function getEditorProductivity(
       user: { creatorMemberships: { some: { brandId: orgId } } },
     },
     select: {
+      id: true,
       editedByUserId: true,
       editorState: true,
       editStartedAt: true,
@@ -198,9 +240,17 @@ export async function getEditorProductivity(
       editNetMs: true, // req F: prefer stored net-of-breaks duration
       editBreakCount: true, // F5: disambiguates a genuine-zero net from legacy
     },
-  });
+  }), prisma.editRequest.findMany({
+    where: {
+      status: "DELIVERED",
+      editorUserId: { in: editorIds },
+      creator: { creatorMemberships: { some: { brandId: orgId } } },
+      ...(opts.since ? { deliveredAt: { gte: opts.since } } : {}),
+    },
+    select: { editorUserId: true, scheduledPostId: true, plannedPostIds: true, deliveredVideoCount: true, videoCount: true, deliveredAssetPath: true },
+  })]);
 
-  return computeEditorProductivity(rows, editors);
+  return computeEditorProductivity(rows, editors, poolRequests);
 }
 
 /** Self-scoped editor metrics for the /editor dashboard strip — MONEY-FREE. */
@@ -241,7 +291,7 @@ export async function getEditorSelfPerformance(
     };
   }
 
-  const [doneRows, inEditingNow] = await Promise.all([
+  const [doneRows, inEditingNow, poolRequests] = await Promise.all([
     prisma.scheduledPost.findMany({
       where: {
         editorState: "DONE",
@@ -250,6 +300,7 @@ export async function getEditorSelfPerformance(
         ...(opts.since ? { editDoneAt: { gte: opts.since } } : {}),
       },
       select: {
+        id: true,
         editedByUserId: true,
         editorState: true,
         editStartedAt: true,
@@ -262,14 +313,22 @@ export async function getEditorSelfPerformance(
     prisma.scheduledPost.count({
       where: {
         userId: { in: creatorUserIds },
-        creativePhase: "EDITING",
+        ...OUT_AT_EDITOR_WHERE,
       },
+    }),
+    prisma.editRequest.findMany({
+      where: {
+        status: "DELIVERED", editorUserId,
+        creatorUserId: { in: creatorUserIds },
+        ...(opts.since ? { deliveredAt: { gte: opts.since } } : {}),
+      },
+      select: { editorUserId: true, scheduledPostId: true, plannedPostIds: true, deliveredVideoCount: true, videoCount: true, deliveredAssetPath: true },
     }),
   ]);
 
   const [self] = computeEditorProductivity(doneRows, [
     { userId: editorUserId, name: null, email: "", image: null },
-  ]);
+  ], poolRequests);
 
   return {
     videosEdited: self?.videosEdited ?? 0,

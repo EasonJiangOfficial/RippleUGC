@@ -11,4 +11,5 @@ Disallow: /settings
 Disallow: /onboarding
 Disallow: /login
 Disallow: /register
+Disallow: /verify-email
 Sitemap: https://rippleugc.com/sitemap.xml

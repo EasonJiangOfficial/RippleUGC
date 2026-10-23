@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Editor RESTRICTED planner data — the assigned students' EDITING-phase posts,
  * projected into the money- and account-free planner wire shape.
@@ -38,6 +39,9 @@ import type { ViewerPlanner } from "@/lib/planner/viewer-post";
  */
 export async function getEditorPlanner(
   creatorUserIds: string[],
+  // The viewing (or previewed) editor. The hand-off note shows only on rows
+  // naming them; absent/null fails closed to no note.
+  viewerEditorUserId: string | null = null,
 ): Promise<ViewerPlanner> {
   if (creatorUserIds.length === 0) return { campaigns: [], posts: [] };
 
@@ -47,13 +51,22 @@ export async function getEditorPlanner(
     // POSTED stay excluded. String literals to avoid depending on the enum type.
     where: {
       userId: { in: creatorUserIds },
-      creativePhase: { in: ["EDITING", "FEEDBACK"] },
+      // FEEDBACK only when an editor actually finished it (FINISH and the pool
+      // delivery both stamp DONE). The column alone is a creator's label: a card
+      // they dragged into Feedback was never sent, so its editor must not see it.
+      // No pool request of either kind (single or batch): a pool delivery also
+      // stamps DONE, and that cut belongs to the pool editor, not this board.
+      OR: [OUT_AT_EDITOR_WHERE, { creativePhase: "FEEDBACK", editorState: "DONE", plannedEditRequests: { none: {} }, batchEditRequest: null }],
     },
     select: VIEWER_POST_SELECT,
     orderBy: [{ sortOrder: "desc" }, { scheduledAt: "asc" }],
   })) as unknown as ProjectableScheduledPost[];
 
-  const planner = buildViewerPlanner(rows, /* includeVideoUrl */ true);
+  const basePlanner = buildViewerPlanner(rows, /* includeVideoUrl */ true, {
+    editorUserId: viewerEditorUserId,
+  });
+  const providerTimes = await loadSwelloTargetTimes(rows);
+  const planner = { ...basePlanner, posts: basePlanner.posts.map(post => ({ ...post, providerTimes: providerTimesForPost(providerTimes, post.id) })) };
 
   // Attach the currently-OPEN break per post (req D pause affordance): a single
   // query over the visible posts. A paused post carries `openBreak`; the board
@@ -102,3 +115,4 @@ export async function getEditorPlanner(
 
   return { ...planner, posts };
 }
+import { loadSwelloTargetTimes, providerTimesForPost } from "@/lib/swello/target-schedule";

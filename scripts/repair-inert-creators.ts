@@ -41,8 +41,9 @@
  * were closed in the same PR:
  *   - `isTitleOnlyAccountUsernamePlatform` (lib/inspiration/creator-identity.ts)
  *     stops the reconciler minting a creator from a YouTube channel title;
- *   - `addSourceSchema` in app/api/campaigns/[id]/inspiration/route.ts now
- *     applies the same canonical handle rules the reconciler uses.
+ *   - `addSourceSchema` (lib/inspiration/add-source-schema.ts, used by
+ *     app/api/campaigns/[id]/inspiration/route.ts) now applies the same
+ *     canonical handle rules the reconciler uses.
  * So the set this script finds is bounded and will not refill.
  */
 import "dotenv/config";

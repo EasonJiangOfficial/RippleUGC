@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import { qaSealed } from "../scripts/qa/guard/qa-worktree";
 
 /**
  * Real-Postgres test harness — shared client + safety rails.
@@ -35,6 +36,20 @@ const ALLOWED_TEST_HOSTS = new Set([
  * This is the tripwire that stops an accidental TRUNCATE against production.
  */
 export function assertSafeTestDatabaseUrl(url: string): void {
+  // In a sealed QA worktree the only acceptable database is the LANE database.
+  // `DEFAULT_LOCAL_TEST_URL` points at localhost:5433 — which on this box is
+  // the owner's `ripple-v2-db` container, and it already holds a
+  // `ripple_integration_test`. (MEASURED: those credentials are rejected —
+  // `Authentication failed against database server, the provided database
+  // credentials for 'postgres' are not valid` — so the default cannot in fact
+  // reach it. This rail does not depend on that password staying wrong.)
+  if (qaSealed() && !/_qa/.test(url)) {
+    throw new Error(
+      `[integration] this is a sealed QA worktree (.env.qa is present) and "${url.replace(/\/\/[^@]*@/, "//")}" is not a lane database. ` +
+        "A QA lane database name contains _qa. Run integration tests from a normal checkout, " +
+        "or point DATABASE_URL at your lane: . scripts/qa/infra/env.sh",
+    );
+  }
   let parsed: URL;
   try {
     parsed = new URL(url);

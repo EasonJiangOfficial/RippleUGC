@@ -9,6 +9,7 @@ export async function requireSession() {
     return {
       session: null,
       userId: null,
+      actingAsTarget: false,
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     };
   }
@@ -20,6 +21,8 @@ export async function requireSession() {
     session: effective.session,
     userId:
       effective.userId ?? (effective.session.user as { id: string }).id,
+    /** True while an admin "Log in as" swap is live — `userId` is the target. */
+    actingAsTarget: effective.actingAsTarget,
     error: null,
   };
 }

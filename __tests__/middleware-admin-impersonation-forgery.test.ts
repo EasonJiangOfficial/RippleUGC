@@ -158,12 +158,30 @@ describe("middleware — a forged admin_impersonation cookie lifts NO confinemen
   }
 });
 
-describe("middleware — a GENUINELY SIGNED admin act-as cookie still exempts", () => {
+/**
+ * ⛳ MOVED TO THE NEW RULING (security, 2026-09-06), NOT WEAKENED.
+ *
+ * The three tests that used to live here pinned "a genuinely signed cookie
+ * exempts, whoever presents it" — an EDITOR_TOKEN, a VA_TOKEN and a bare
+ * `{ role: "BRAND" }` each walked out of confinement on `SIGNED`. That WAS the
+ * ruling when only forgery was in scope, and it is the defect this block now
+ * pins the other way round: the signature proves the cookie is ours, not who is
+ * holding it, and the token stays valid for its full 2h no matter what happens
+ * in between (`endAdminImpersonation` closes the audit row, which the edge
+ * cannot read; a demotion strips the account's privileges, which the cookie
+ * ignored). Both left a confined editor / VA / flagless BRAND account inside the
+ * creator product on a real, in-date cookie.
+ *
+ * The same three scenarios are kept below, asserting the new ruling — and the
+ * exemption is re-pinned underneath with the session it actually belongs to, so
+ * this still cannot land as a lockout of real admins.
+ */
+describe("middleware — a SIGNED act-as cookie exempts nobody but its own admin", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("lets an editor reach /api/brand/* while a real act-as session is live", async () => {
+  it("403s an EDITOR on /api/brand/* holding a real, in-date, signed cookie", async () => {
     mockGetToken.mockResolvedValue(EDITOR_TOKEN);
     const res = await middleware(
       reqFor(
@@ -171,26 +189,110 @@ describe("middleware — a GENUINELY SIGNED admin act-as cookie still exempts", 
         `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`,
       ),
     );
-    // Middleware no longer blocks; the SERVER guard (requireBrandManager →
-    // requireBrandSession) is what decides, exactly as intended.
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(403);
   });
 
-  it("lets a VA off /va while a real act-as session is live", async () => {
+  it("still bounces a VA off /dashboard holding a real, in-date, signed cookie", async () => {
     mockGetToken.mockResolvedValue(VA_TOKEN);
     const res = await middleware(
       reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
-    expect(res.headers.get("location")).toBeNull();
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location") ?? "").toContain("/va");
   });
 
-  it("lets a flagless BRAND owner stay on a creator page while a real act-as session is live", async () => {
+  it("still ejects a flagless BRAND owner holding a real, in-date, signed cookie", async () => {
     mockGetToken.mockResolvedValue({ role: "BRAND" });
+    const res = await middleware(
+      reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
+    );
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location") ?? "").toContain("/brand/dashboard");
+  });
+
+  it("ejects the DEMOTED admin the cookie was minted for", async () => {
+    // Same user id as the claim — the only thing that changed is that the row
+    // is no longer ADMIN, which the ~5-min role refresh writes into the token.
+    // This is the demotion half of the blocker.
+    mockGetToken.mockResolvedValue({
+      id: "admin-1",
+      role: "BRAND",
+      adminRole: "USER",
+    });
+    const res = await middleware(
+      reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
+    );
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location") ?? "").toContain("/brand/dashboard");
+  });
+
+  it("ejects a DIFFERENT full admin presenting another admin's cookie", async () => {
+    // Still an ADMIN, but not the one named in the claim. The binding is on
+    // BOTH conjuncts, not either.
+    mockGetToken.mockResolvedValue({
+      id: "admin-2",
+      role: "BRAND",
+      adminRole: "ADMIN",
+    });
+    const res = await middleware(
+      reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
+    );
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location") ?? "").toContain("/brand/dashboard");
+  });
+});
+
+/** A real, live full-admin session — the one the SIGNED claim names. */
+const ACTING_ADMIN_TOKEN = {
+  id: "admin-1",
+  role: "BRAND",
+  adminRole: "ADMIN",
+};
+
+describe("middleware — the real act-as session still exempts everything it did", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("lets the acting admin stay on a creator page (BRAND-role admin acting as a creator)", async () => {
+    mockGetToken.mockResolvedValue(ACTING_ADMIN_TOKEN);
     const res = await middleware(
       reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
     );
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);
+  });
+
+  it("lets the acting admin open the /editor workspace of the seat they act as", async () => {
+    mockGetToken.mockResolvedValue(ACTING_ADMIN_TOKEN);
+    const res = await middleware(
+      reqFor("/editor", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
+    );
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("lets the acting admin open /va the same way", async () => {
+    mockGetToken.mockResolvedValue(ACTING_ADMIN_TOKEN);
+    const res = await middleware(
+      reqFor("/va", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
+    );
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("costs no extra getToken when no act-as cookie is presented", async () => {
+    // The binding read is skipped entirely for ordinary traffic — the JWT
+    // decrypt only runs once a VERIFIED claim is in hand.
+    mockGetToken.mockResolvedValue(ACTING_ADMIN_TOKEN);
+    await middleware(reqFor("/dashboard"));
+    const withoutCookie = mockGetToken.mock.calls.length;
+
+    vi.clearAllMocks();
+    mockGetToken.mockResolvedValue(ACTING_ADMIN_TOKEN);
+    await middleware(
+      reqFor("/dashboard", `${ADMIN_IMPERSONATION_COOKIE}=${SIGNED}`),
+    );
+    expect(mockGetToken.mock.calls.length).toBe(withoutCookie + 1);
   });
 });

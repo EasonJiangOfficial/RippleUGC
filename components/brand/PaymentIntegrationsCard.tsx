@@ -578,7 +578,7 @@ function ProviderRow({
       layout
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      className="flex flex-col gap-3 p-4 rounded-lg surface-card"
+      className="flex flex-col gap-3 p-4 rounded-card surface-card"
     >
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
@@ -728,7 +728,7 @@ function WiseProviderRow({ status, onConnect, onDisconnect }: WiseProviderRowPro
       layout
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      className="flex flex-col gap-3 p-4 rounded-lg surface-card"
+      className="flex flex-col gap-3 p-4 rounded-card surface-card"
     >
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
@@ -798,7 +798,7 @@ function WiseProviderRow({ status, onConnect, onDisconnect }: WiseProviderRowPro
           state so it's visible before a brand pastes a personal-account token
           that will only fail. */}
       <p className="text-[11px] text-themed-dim leading-snug">
-        Requires a Wise Business account (free to open) — personal Wise
+        Requires a Wise Business account (free to open). Personal Wise
         accounts can&apos;t access the API.
       </p>
     </motion.div>
@@ -829,7 +829,7 @@ function StripeProviderRow({ available, source, onManage }: StripeProviderRowPro
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         data-testid="stripe-provider-row"
-        className="flex items-center justify-between gap-4 p-4 rounded-lg surface-card"
+        className="flex items-center justify-between gap-4 p-4 rounded-card surface-card"
       >
         <div className="flex items-center gap-3 min-w-0">
           <div className="shrink-0 rounded-md border border-themed bg-[var(--surface-hover)] p-2 text-themed-muted">
@@ -856,7 +856,7 @@ function StripeProviderRow({ available, source, onManage }: StripeProviderRowPro
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         data-testid="stripe-provider-row"
-        className="flex items-center justify-between gap-4 p-4 rounded-lg surface-card"
+        className="flex items-center justify-between gap-4 p-4 rounded-card surface-card"
       >
         <div className="flex items-center gap-3 min-w-0">
           <div className="shrink-0 rounded-md border border-themed bg-[var(--surface-hover)] p-2 text-themed-muted">
@@ -894,7 +894,7 @@ function StripeProviderRow({ available, source, onManage }: StripeProviderRowPro
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       data-testid="stripe-provider-row"
-      className="flex items-center justify-between gap-4 p-4 rounded-lg surface-card"
+      className="flex items-center justify-between gap-4 p-4 rounded-card surface-card"
     >
       <div className="flex items-center gap-3 min-w-0">
         <div className="shrink-0 rounded-md border border-themed bg-[var(--surface-hover)] p-2 text-themed-muted">

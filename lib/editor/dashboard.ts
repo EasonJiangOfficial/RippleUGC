@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Editor workspace dashboard — productivity overview, trends, per-student
  * breakdown, editor queue snapshot, and recent activity.
@@ -177,7 +178,7 @@ export async function getEditorDashboard(
   const dayKeys = dayKeysInWindow(since);
   const editingWhere = {
     userId: { in: creatorUserIds },
-    creativePhase: "EDITING" as const,
+    ...OUT_AT_EDITOR_WHERE,
   };
 
   const [

@@ -24,9 +24,17 @@
 import { webcrypto } from "crypto";
 import { httpRequest, MessagingApiError } from "./http";
 import { buildDiscordRejectModalId, MAX_REJECT_REASON_LENGTH } from "./decision";
+import { approveSpendsCreditsCopy } from "@/lib/plan/premium-rail";
+import { discordApiBase } from "@/lib/discord/api-base";
 
-/** Discord HTTP API base (v10). */
-const DISCORD_API = "https://discord.com/api/v10";
+/**
+ * Discord HTTP API base (v10). Derived in ONE place (`lib/discord/api-base.ts`)
+ * shared with `lib/discord/rest.ts` — this constant used to be a second literal,
+ * which meant a test seam that redirected the REST module still let this one
+ * post into the real guild. Unset `DISCORD_API_BASE` resolves to
+ * `https://discord.com/api/v10`, unchanged.
+ */
+const DISCORD_API = discordApiBase();
 
 /** Discord interaction type: PING (endpoint verification). */
 export const DISCORD_INTERACTION_PING = 1;
@@ -50,6 +58,16 @@ export const DISCORD_RESPONSE_PONG = 1;
  * new message. Paired with {@link DISCORD_FLAG_EPHEMERAL} for a private reply.
  */
 export const DISCORD_RESPONSE_MESSAGE = 4;
+/**
+ * Discord interaction response type: DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE —
+ * "<bot> is thinking..." shown immediately; the real content follows via a
+ * PATCH to `/webhooks/{app}/{token}/messages/@original` within 15 minutes.
+ * Used by exactly one command (`/trending`,
+ * tmp/PLAN-discord-trending-drops.md §8.3) whose work cannot reliably fit
+ * inside Discord's 3-second window — see
+ * lib/discord/commands/interaction.ts's `deferredEphemeralReply`.
+ */
+export const DISCORD_RESPONSE_DEFERRED_CHANNEL_MESSAGE = 5;
 /** Discord interaction response type: UPDATE_MESSAGE (edit the source message). */
 export const DISCORD_RESPONSE_UPDATE_MESSAGE = 7;
 /** Discord interaction response type: APPLICATION_COMMAND_AUTOCOMPLETE_RESULT. */
@@ -95,6 +113,18 @@ export interface ApprovalPostInfo {
   readonly videoUrl: string;
   readonly campaignName: string;
   readonly submittedBy: string;
+  /**
+   * ⛳ WHAT THE APPROVE BUTTON WILL SPEND (2026-08-16). Credits, already scaled
+   * by the post's platform count — `null`/absent on a free post, which is ~all
+   * of them, and renders NOTHING rather than "0 credits".
+   *
+   * Approving a boosted post charges the CREATOR at the click
+   * (`handleApprovalDecision`), and this channel's audience is the widest one
+   * in the product: anybody in the brand's mapped channel can press it. The
+   * four in-app approval surfaces have shown this since the charge moved to
+   * approval; the bots were the hole.
+   */
+  readonly approveCredits?: number | null;
 }
 
 /**
@@ -171,6 +201,25 @@ function approvalEmbed(post: ApprovalPostInfo) {
         inline: true,
       },
       { name: "Video", value: `[Download / preview](${post.videoUrl})`, inline: false },
+      // LAST field, so it sits directly above the Approve/Reject row — the cost
+      // is read on the way to the button, not found afterwards. Same sentence
+      // the brand queue and the VA queue show; "reviewer" because a mapped
+      // channel is brand staff, not the creator and not an anonymous link.
+      ...(post.approveCredits != null
+        ? [
+            {
+              name: "Cost to approve",
+              value: clamp(
+                approveSpendsCreditsCopy({
+                  audience: "reviewer",
+                  credits: post.approveCredits,
+                }),
+                1024,
+              ),
+              inline: false,
+            },
+          ]
+        : []),
     ],
   };
 }

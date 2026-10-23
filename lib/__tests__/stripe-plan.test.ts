@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
  * before asserting the price-id -> plan mapping.
  */
 describe("planForPriceId", () => {
-  let planForPriceId: (id: string) => "PRO" | "MAX" | null;
+  let planForPriceId: (id: string) => "LITE" | "PRO" | "MAX" | null;
 
   const PRO_M = "price_test_pro_monthly";
   const PRO_Y = "price_test_pro_yearly";
@@ -27,7 +27,7 @@ describe("planForPriceId", () => {
     vi.resetModules();
   });
 
-  it("maps each tier's price IDs to its plan", () => {
+  it("maps each SELLABLE tier's price IDs to its plan", () => {
     expect(planForPriceId(PRO_M)).toBe("PRO");
     expect(planForPriceId(PRO_Y)).toBe("PRO");
     expect(planForPriceId(MAX_M)).toBe("MAX");

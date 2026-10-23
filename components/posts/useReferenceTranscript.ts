@@ -10,8 +10,15 @@
  * Backend contract (POST /api/transcribe { videoId, referenceType }):
  *   200 { transcript }            → cache + return, done.
  *   202 { status: "processing" }  → a worker job is in flight; re-POST the
- *                                    same endpoint every 5s (idempotent jobId)
- *                                    until it returns 200 (~2 min ceiling).
+ *                                    same endpoint (idempotent jobId) on the
+ *                                    BACKING-OFF cadence in
+ *                                    ./transcript-poll until it returns 200.
+ *                                    When the window there expires the loop
+ *                                    stops and flips `pollExpired` — the job
+ *                                    is still running, so callers offer a
+ *                                    control that calls `requestTranscript`
+ *                                    again and resumes watching IN PLACE (no
+ *                                    reload, so `transcriptCache` survives).
  *   429 { error, code:
  *     "asr_budget_exhausted" }     → the shared daily ASR budget is spent —
  *                                    NOT a transcription failure. `transcript
@@ -39,6 +46,15 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReferenceVideoType } from "@/lib/planner/reference-video";
+import {
+  TRANSCRIBE_LONG_JOB_MS,
+  TRANSCRIBE_POLL_WINDOW_MS,
+  TRANSCRIBE_STATUS_EXPIRED,
+  TRANSCRIBE_STATUS_LINES,
+  TRANSCRIBE_STATUS_STILL_WORKING,
+  TRANSCRIBE_STATUS_WORKING,
+  transcribePollDelayMs,
+} from "./transcript-poll";
 
 const transcriptCache = new Map<string, string>();
 
@@ -46,12 +62,14 @@ function cacheKey(type: ReferenceVideoType, id: string): string {
   return `${type}:${id}`;
 }
 
-const POLL_INTERVAL_MS = 5_000;
-const POLL_MAX_ATTEMPTS = 24; // ~2 min ceiling.
-
 export interface UseReferenceTranscriptArgs {
   readonly referenceType: ReferenceVideoType;
   readonly referenceVideoId: string;
+  /**
+   * A transcript the caller already has (e.g. server-rendered onto the card).
+   * Seeds the shared cache so no request is made for it at all.
+   */
+  readonly initialTranscript?: string | null;
 }
 
 export interface ReferenceTranscriptState {
@@ -68,20 +86,39 @@ export interface ReferenceTranscriptState {
    * is a guaranteed no-op, not a real retry.
    */
   readonly budgetExhausted: boolean;
+  /**
+   * True when the poll window elapsed with the worker job STILL running —
+   * not a failure and not a timeout of the transcription itself. Callers
+   * render a resume control that calls `requestTranscript` again; the server
+   * job is untouched and the next poll picks it up where it is. Never true
+   * at the same time as `budgetExhausted` (a budget denial ends the loop
+   * before any polling), so the "no retry when the budget is exhausted" rule
+   * is unaffected.
+   */
+  readonly pollExpired: boolean;
   readonly requestTranscript: () => Promise<void>;
 }
 
 export function useReferenceTranscript({
   referenceType,
   referenceVideoId,
+  initialTranscript,
 }: UseReferenceTranscriptArgs): ReferenceTranscriptState {
-  const [transcript, setTranscript] = useState<string | null>(() => {
-    return transcriptCache.get(cacheKey(referenceType, referenceVideoId)) ?? null;
-  });
+  // Fold any caller-supplied transcript into the shared cache, then read the
+  // cache — one path, so a seeded value and a previously-fetched one behave
+  // identically (including across the reset effect below).
+  const readCached = useCallback((): string | null => {
+    const key = cacheKey(referenceType, referenceVideoId);
+    if (initialTranscript) transcriptCache.set(key, initialTranscript);
+    return transcriptCache.get(key) ?? null;
+  }, [referenceType, referenceVideoId, initialTranscript]);
+
+  const [transcript, setTranscript] = useState<string | null>(readCached);
   const [transcribing, setTranscribing] = useState(false);
   const [transcriptError, setTranscriptError] = useState<string | null>(null);
   const [transcriptStatus, setTranscriptStatus] = useState<string | null>(null);
   const [budgetExhausted, setBudgetExhausted] = useState(false);
+  const [pollExpired, setPollExpired] = useState(false);
 
   // Holds the timer for the next scheduled poll and a generation counter that
   // invalidates any in-flight poll loop. Bumping `pollGenerationRef` makes a
@@ -90,13 +127,36 @@ export function useReferenceTranscript({
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollGenerationRef = useRef(0);
 
+  // PUSH half of the wait (see app/api/transcribe/events/route.ts). The poll
+  // above is a WAIT: on a job that finishes in ~3 s it can sit on a ready
+  // transcript for the rest of a backoff interval. This stream fires the
+  // moment the worker is done, and its handler just wakes the SAME poll loop
+  // early — one code path produces the result, so SSE can never disagree with
+  // the poll about what the transcript is.
+  //
+  // The poll deliberately STAYS RUNNING alongside it: SSE is routinely killed
+  // by corporate proxies, and losing the stream must cost latency, not the
+  // transcript. First one to land wins.
+  const eventSourceRef = useRef<EventSource | null>(null);
+  /** Set while a poll is queued; wakes it early. Cleared once used. */
+  const wakeRef = useRef<(() => void) | null>(null);
+
+  const closeEventSource = useCallback(() => {
+    wakeRef.current = null;
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close();
+      eventSourceRef.current = null;
+    }
+  }, []);
+
   const cancelPolling = useCallback(() => {
     pollGenerationRef.current += 1;
     if (pollTimerRef.current !== null) {
       clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
-  }, []);
+    closeEventSource();
+  }, [closeEventSource]);
 
   // Reset transient state when the underlying video changes; tear down any
   // in-flight poll so a stale loop can't write the previous video's transcript
@@ -107,10 +167,9 @@ export function useReferenceTranscript({
     setTranscriptStatus(null);
     setTranscribing(false);
     setBudgetExhausted(false);
-    setTranscript(
-      transcriptCache.get(cacheKey(referenceType, referenceVideoId)) ?? null,
-    );
-  }, [referenceType, referenceVideoId, cancelPolling]);
+    setPollExpired(false);
+    setTranscript(readCached());
+  }, [referenceType, referenceVideoId, cancelPolling, readCached]);
 
   // Tear down any scheduled poll on unmount (no leaked intervals).
   useEffect(() => cancelPolling, [cancelPolling]);
@@ -134,6 +193,40 @@ export function useReferenceTranscript({
     setTranscriptError(null);
     setTranscriptStatus(null);
     setBudgetExhausted(false);
+    setPollExpired(false);
+
+    // The window is measured from the first POST of THIS watch. Resuming
+    // after an expiry starts a fresh window rather than resuming a spent one.
+    const watchStartedAt = Date.now();
+
+    // Opened lazily on the FIRST 202 — a request answered 200 from cache never
+    // opens a connection at all. Idempotent, and silent on every failure: if
+    // EventSource is missing (SSR / older runtime) or the stream errors, the
+    // poll loop is untouched and still produces the transcript.
+    const openEventSource = () => {
+      if (eventSourceRef.current) return;
+      if (typeof EventSource === "undefined") return;
+      try {
+        const es = new EventSource(
+          `/api/transcribe/events?videoId=${encodeURIComponent(
+            referenceVideoId,
+          )}&referenceType=${encodeURIComponent(referenceType)}`,
+        );
+        // The payload is a bare "ready"/"failed" flag by design — the
+        // transcript itself is always read back through POST /api/transcribe,
+        // so there is nothing here to parse or trust.
+        es.onmessage = () => {
+          wakeRef.current?.();
+        };
+        es.onerror = () => {
+          // Proxy killed it, or the route is unreachable. The poll is the
+          // fallback and is already running; nothing to report to the user.
+        };
+        eventSourceRef.current = es;
+      } catch {
+        // Never let stream setup break transcription.
+      }
+    };
 
     // POST once and act on the shared response contract. Returns true when the
     // loop is finished (success or hard failure), false when a poll is queued.
@@ -169,15 +262,37 @@ export function useReferenceTranscript({
 
       // Worker job enqueued — no transcript yet. Keep the spinner up and poll.
       if (res.status === 202 || body?.status === "processing") {
-        if (attempt + 1 >= POLL_MAX_ATTEMPTS) {
-          setTranscriptStatus("Still transcribing. Check back in a moment.");
+        const elapsed = Date.now() - watchStartedAt;
+        const delay = transcribePollDelayMs(attempt);
+        // Stop once the NEXT poll would land outside the window, so the loop
+        // never runs a request it has already decided not to wait for.
+        if (elapsed + delay >= TRANSCRIBE_POLL_WINDOW_MS) {
+          setTranscriptStatus(TRANSCRIBE_STATUS_EXPIRED);
+          setPollExpired(true);
           return true;
         }
-        setTranscriptStatus("Transcribing… this can take up to a minute.");
+        setTranscriptStatus(
+          elapsed >= TRANSCRIBE_LONG_JOB_MS
+            ? TRANSCRIBE_STATUS_STILL_WORKING
+            : TRANSCRIBE_STATUS_WORKING,
+        );
         pollTimerRef.current = setTimeout(() => {
           if (!isCurrent()) return;
+          wakeRef.current = null;
           void runLoop(attempt + 1);
-        }, POLL_INTERVAL_MS);
+        }, delay);
+        // What the SSE message calls: skip the remaining wait and poll NOW.
+        // Nulled first so a burst of messages wakes the loop exactly once.
+        wakeRef.current = () => {
+          if (!isCurrent()) return;
+          if (pollTimerRef.current !== null) {
+            clearTimeout(pollTimerRef.current);
+            pollTimerRef.current = null;
+          }
+          wakeRef.current = null;
+          void runLoop(attempt + 1);
+        };
+        openEventSource();
         return false;
       }
 
@@ -208,15 +323,30 @@ export function useReferenceTranscript({
       const done = await step(attempt);
       if (done && isCurrent()) {
         pollTimerRef.current = null;
+        // Nothing left to wake — drop the stream rather than leaving a live
+        // connection per finished transcript.
+        closeEventSource();
         setTranscribing(false);
+        // Clear the in-flight progress line, but never the expired line —
+        // that one is the label on the resume affordance.
         setTranscriptStatus((prev) =>
-          prev === "Transcribing… this can take up to a minute." ? null : prev,
+          prev !== null &&
+          prev !== TRANSCRIBE_STATUS_EXPIRED &&
+          TRANSCRIBE_STATUS_LINES.includes(prev)
+            ? null
+            : prev,
         );
       }
     };
 
     await runLoop(0);
-  }, [transcribing, referenceType, referenceVideoId, cancelPolling]);
+  }, [
+    transcribing,
+    referenceType,
+    referenceVideoId,
+    cancelPolling,
+    closeEventSource,
+  ]);
 
   return {
     transcript,
@@ -224,6 +354,7 @@ export function useReferenceTranscript({
     transcriptError,
     transcriptStatus,
     budgetExhausted,
+    pollExpired,
     requestTranscript,
   };
 }

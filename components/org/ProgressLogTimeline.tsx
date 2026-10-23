@@ -173,7 +173,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
     <div className="surface-card p-6">
       <h2 className="mb-1 text-body-sm text-themed">Progress log</h2>
       <p className="mb-4 text-sm text-themed-muted">
-        A dated journal — the creator&apos;s own daily check-ins, plus any
+        A dated journal: the creator&apos;s own daily check-ins, plus any
         notes you add.
       </p>
 
@@ -215,7 +215,7 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
         <p className="text-sm text-themed-muted">Loading…</p>
       ) : entries.length === 0 ? (
         <p className="text-sm text-themed-muted">
-          No updates yet — nothing posted, and no notes added.
+          No updates yet: nothing posted, and no notes added.
         </p>
       ) : (
         <>
@@ -244,7 +244,10 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
                         identical post-fix rows that ARE badged — the "one
                         note says Private, the other doesn't" report. authorRole
                         is what the read scope actually enforces, so it is what
-                        the badge must key off too. */}
+                        the badge must key off too. Badged here so a manager
+                        can tell at a glance which rows the creator has read,
+                        and so nobody replies to a private note as though it
+                        were shared. */}
                     {entry.authorRole === "LEADER" && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2 py-0.5 font-medium text-[var(--color-warning)]">
                         <Lock className="h-3 w-3" aria-hidden />

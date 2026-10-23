@@ -7,9 +7,21 @@
  * the worker is down for an extended period.
  */
 import IORedis from "ioredis";
+import { getKeyPrefix } from "@/lib/redis-namespace";
 
 const HEARTBEAT_KEY = "worker:heartbeats";
 const HEARTBEAT_TTL_SECONDS = 48 * 60 * 60; // 48 hours
+
+// Explicit retirements only: unknown services must retain outage visibility.
+// Remove a name here before reintroducing its task and heartbeat writer.
+// 2026-10-21: boosted posting ended (Swello discontinued), so the Swello
+// account sync and the boosted-campaign charge cron no longer run. Their last
+// Redis entries live up to 48h and would otherwise read stale and page.
+export const RETIRED_HEARTBEAT_SERVICES: ReadonlySet<string> = new Set([
+  "va-trend-alerts",
+  "swello-account-sync",
+  "boosted-campaign-charges",
+]);
 
 // Services that report heartbeats
 export type ServiceName =
@@ -26,9 +38,13 @@ export type ServiceName =
   | "popular-creator-metric-refresh"
   | "health-alert-digest"
   | "capacity-check"
+  | "runtime-capacity-scheduler"
+  | "runtime-capacity-inspiration"
+  | "heartbeat-monitor-scheduler"
+  | "heartbeat-monitor-inspiration"
+  | "heartbeat-monitor-vercel"
   | "creator-trend-alerts"
   | "editor-trend-alerts"
-  | "va-trend-alerts"
   | "campaign-pace-alerts"
   | "creator-performance-emails"
   | "post-milestone-emails"
@@ -42,7 +58,21 @@ export type ServiceName =
   | "escrow-reconcile"
   | "escrow-deposit-release"
   | "escrow-disburse"
-  | "escrow-wise-reconcile";
+  | "escrow-wise-reconcile"
+  | "clip-retention-sweep"
+  // The daily MONEY cron. It ran with a console digest line and an ERROR
+  // alert and nothing else, so "the role never booted" and "it ran and found
+  // nothing to do" were indistinguishable — and on ~29 days of every 30 it
+  // legitimately writes nothing, which is exactly the state a silent outage
+  // imitates. See worker/index.ts. (Its sibling boosted-campaign-charges was
+  // retired 2026-10-21.)
+  | "credit-cycle-rollover"
+  // The THIRD money cron, and the one nobody decided (QA G8).
+  // `sweepEditRequestTimeouts` REFUNDS CREDITS to creators whose edit nobody
+  // claimed. It had no heartbeat and no ServiceName, so a housekeeping replica
+  // that never booted was indistinguishable from a quiet five minutes — and
+  // the creator is simply 4 credits short with nothing told to anyone.
+  | "edit-request-timeout-sweep";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -69,14 +99,17 @@ export interface AllHeartbeats {
 // Exported so lib/worker/__tests__/worker-roles.test.ts can assert every
 // service key has a HEARTBEAT_OWNER (env-gated WORKER_ROLES coverage invariant).
 export const STALE_THRESHOLDS: Record<ServiceName, number> = {
+  "heartbeat-monitor-scheduler": 45 * 60 * 1000,
+  "heartbeat-monitor-inspiration": 45 * 60 * 1000,
+  "heartbeat-monitor-vercel": 45 * 60 * 1000,
   "posting-bot":           6 * 60 * 60 * 1000,  // 6 hours (might not have jobs)
   "engagement-bot":        6 * 60 * 60 * 1000,
   "google-drive-watcher":  10 * 60 * 1000,       // 10 min (polls every 2 min)
   // Stray-creator inspiration rotation — day-gated (once per UTC day) behind
   // `withCronLock("inspiration-rotation")` across replicas, with hourly
   // catch-up ticks. Same once/24h + cross-replica-lock shape as
-  // va-trend-alerts below, so it takes that finding's widened 3h margin
-  // instead of the 1h a fresh 25h threshold would leave.
+  // the campaign-pace-alerts entry below, so it takes that same widened 3h
+  // margin instead of the 1h a fresh 25h threshold would leave.
   "inspiration-scraper":   27 * 60 * 60 * 1000,  // 27 hours (daily + 3h slack)
   "inspiration-reconciler": 25 * 60 * 60 * 1000, // 25 hours (runs daily)
   // Umbrella liveness marker for the hourly refresh crons. This used to move
@@ -109,31 +142,39 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "health-alert-digest":   20 * 60 * 1000,
   // Provider capacity check — runs daily at 07:00 UTC.
   "capacity-check":        25 * 60 * 60 * 1000,
+  "runtime-capacity-scheduler": 15 * 60 * 1000,
+  "runtime-capacity-inspiration": 15 * 60 * 1000,
   // Creator trend alerts — runs daily at 05:30 UTC.
   "creator-trend-alerts":  25 * 60 * 60 * 1000,
   "editor-trend-alerts":  25 * 60 * 60 * 1000,
-  // health-sweep finding 4: va-trend-alerts fires ONCE/24h (cron "0 6 * * *"),
-  // and unlike the other once-daily crons in this table this one is gated
-  // behind safeWithCronLock across 3 replicas racing the SAME tick — a 25h
-  // threshold left only a 1h margin over its exact 24h cadence, so ordinary
-  // node-cron drift / a replica restart right after a run / lock contention
-  // on a given day tripped a false CRITICAL "worker down" (measured oc 92)
-  // even though the process was fine and just ran a bit later that day.
-  // Widened to a 3h margin (still catches a genuine 1+ day outage promptly).
-  // Scoped to va-trend-alerts ONLY per the health-sweep finding — the other
-  // once-daily crons above share the same tight-margin shape and were NOT
-  // touched (out of this fix's scope; flagged as a follow-up concern).
-  "va-trend-alerts":  27 * 60 * 60 * 1000,
-  // Campaign pace/under-delivery alerts — runs daily at 06:31 UTC, same
-  // once/24h + safeWithCronLock-across-replicas shape as va-trend-alerts
-  // above, so it inherits the same widened 3h margin from day one rather
-  // than reintroducing the tight-margin false-CRITICAL bug that finding
-  // fixed (a fresh 25h threshold would leave only ~1h of slack again).
+  // TOMBSTONE (2026-08-08): "va-trend-alerts" was here with a 27h threshold.
+  // Health-sweep finding 4 had widened it from 25h because that once/24h cron
+  // was gated behind safeWithCronLock across 3 replicas racing the SAME tick
+  // and a 1h margin tripped false CRITICALs. The cron evaluated the four
+  // WarmupTask-derived VaTrendAlert types and went with the in-app warmup
+  // product; its ServiceName is removed so nothing alerts on a heartbeat no
+  // process writes any more. THE 3h-MARGIN LESSON STILL APPLIES to every
+  // once-daily + cross-replica-locked cron below — do not narrow them to 25h.
+  // Campaign pace/under-delivery alerts — runs daily at 06:31 UTC, the same
+  // once/24h + safeWithCronLock-across-replicas shape, so it inherits that
+  // widened 3h margin from day one rather than reintroducing the tight-margin
+  // false-CRITICAL bug that finding fixed (a fresh 25h threshold would leave
+  // only ~1h of slack again).
   "campaign-pace-alerts": 27 * 60 * 60 * 1000,
   // Weekly performance check-in emails — runs daily at 06:15 UTC.
   "creator-performance-emails": 25 * 60 * 60 * 1000,
   // Post view-milestone congrats emails — runs daily at 06:45 UTC.
   "post-milestone-emails": 25 * 60 * 60 * 1000,
+  // TOMBSTONE (2026-08-14): "editor-job-digest" was here (4h digest cron).
+  // Replaced by worker/editor-job-notify.ts, a 5-minute cron that — like its
+  // sibling 5-minute housekeeping sweeps (editor-pool-mint,
+  // edit-request-timeout-sweep) — did not call `heartbeat()` at all, on the
+  // reasoning that `safeWithCronLock` already logs + alerts a rejected tick.
+  // ⚠️ THAT REASONING WAS OVERTURNED (2026-09-06, QA G8) for
+  // `edit-request-timeout-sweep`, which now has its own entry at the bottom of
+  // this map: a rejected tick is a tick that RAN and lost the lock. A role
+  // that never booted rejects nothing, logs nothing and alerts nothing, and
+  // that sweep is the one that gives creators their credits back.
   // Auto pay-cycle creation — runs daily at 05:15 UTC.
   "auto-pay-cycles":       25 * 60 * 60 * 1000,
   // Cycle payout maturity window settlement sweep (pay stack 3) — runs daily
@@ -157,6 +198,28 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "escrow-disburse": 20 * 60 * 1000,
   // Escrow Wise ambiguous-payout reconcile (U4, registered by U7) — every 30 min.
   "escrow-wise-reconcile": 90 * 60 * 1000,
+  // Raw-clip + edit-asset S3 retention sweep — hourly, minute 0, behind
+  // safeWithCronLock("clip-retention-sweep") across replicas. 3h = the hourly
+  // cadence plus two missed ticks, matching refresh-orchestrator's margin so a
+  // Railway redeploy straddling the top of the hour is not a false CRITICAL.
+  // This one is DESTRUCTIVE, so a stale heartbeat is the only signal that
+  // bytes have stopped being reclaimed — do not widen it further.
+  "clip-retention-sweep": 3 * 60 * 60 * 1000,
+  // The daily money crons — 03:00 and 03:20 UTC, both once/24h behind
+  // `safeWithCronLock` across replicas. That is the same shape as
+  // campaign-pace-alerts, so they take the same widened 3h margin from day one
+  // rather than the 25h that left ~1h of slack and tripped the false CRITICALs
+  // health-sweep finding 4 fixed. Do not narrow these to 25h.
+  "credit-cycle-rollover": 27 * 60 * 60 * 1000,
+  // The edit-request refund sweep — every 5 min behind
+  // `safeWithCronLock("edit-request-timeout-sweep")`. 30 min = the 5-minute
+  // cadence plus five missed ticks, which covers a Railway redeploy and lock
+  // contention across replicas without letting a dead refund sweep sit unseen
+  // for hours. See the TOMBSTONE note below: the old ruling was that a
+  // 5-minute housekeeping sweep needs no entry because `safeWithCronLock`
+  // alerts a rejected tick — that reasoning only covers a tick that RAN and
+  // lost the lock, never a role that never booted at all.
+  "edit-request-timeout-sweep": 30 * 60 * 1000,
 };
 
 /**
@@ -201,7 +264,14 @@ function getRedis(): IORedis {
       password: parsed.password || undefined,
       tls: parsed.protocol === "rediss:" ? {} : undefined,
       maxRetriesPerRequest: 3,
+      // Retries cannot detect a live socket that never answers a command.
+      // The monitor must finish (or fail) even during that Redis outage.
+      commandTimeout: 5_000,
       lazyConnect: true,
+      // Namespaced per environment (lib/redis-namespace.ts): a laptop must
+      // never read or write PRODUCTION's keys. Production keeps `""` — the key
+      // names it has today — so nothing live is renamed or orphaned.
+      keyPrefix: getKeyPrefix(),
     });
   }
   return redisClient;
@@ -237,11 +307,22 @@ export async function readHeartbeat(
   const value = await redis.hget(HEARTBEAT_KEY, service);
   if (!value) return null;
   try {
-    return JSON.parse(value) as ServiceHeartbeat;
+    return normalizeLegacyAutoRefresh(service, JSON.parse(value) as ServiceHeartbeat);
   } catch {
     // Corrupted entry — treat as "no heartbeat".
     return null;
   }
+}
+
+/** Legacy completed passes stored partial failures as ok. Interpret only the
+ * exact known serializer on this service; never change Redis or the daily gate. */
+function normalizeLegacyAutoRefresh(key: string, hb: ServiceHeartbeat): ServiceHeartbeat {
+  if (key === "auto-refresh-views" && hb?.service === key && hb.status === "ok" &&
+      typeof hb.message === "string" &&
+      /^\d+ users, \d+ posts synced, [1-9]\d* errors$/.test(hb.message)) {
+    return { ...hb, status: "error" };
+  }
+  return hb;
 }
 
 /** Read all heartbeats (called by the admin API). */
@@ -256,8 +337,10 @@ export async function readAllHeartbeats(): Promise<AllHeartbeats> {
   const services: Record<string, ServiceHeartbeat & { stale: boolean }> = {};
 
   for (const [key, value] of Object.entries(all)) {
+    if (RETIRED_HEARTBEAT_SERVICES.has(key)) continue;
     try {
-      const parsed: ServiceHeartbeat = JSON.parse(value);
+      const parsed = normalizeLegacyAutoRefresh(key, JSON.parse(value) as ServiceHeartbeat);
+      if (RETIRED_HEARTBEAT_SERVICES.has(parsed.service)) continue;
       const age = now - new Date(parsed.lastRunAt).getTime();
       const threshold = STALE_THRESHOLDS[parsed.service] ?? 25 * 60 * 60 * 1000;
       services[key] = { ...parsed, stale: age > threshold };
@@ -267,4 +350,92 @@ export async function readAllHeartbeats(): Promise<AllHeartbeats> {
   }
 
   return { services, workerStartedAt };
+}
+
+// ─── "Is the worker alive?" ─────────────────────────────────────────────────
+//
+// `workerStartedAt` is written ONCE, at boot (`writeWorkerStarted`). It proves
+// the process started; it proves nothing about whether it is still running.
+// A boot stamp from three days ago on a crashed worker looks identical to one
+// on a healthy worker, which is exactly the trap this helper exists to avoid.
+//
+// The honest liveness signal is the MOST RECENT heartbeat from ANY service,
+// because every worker role writes one on a short cadence:
+//   · publish      — `posting-bot` idle stamp, at most every 10 min from the
+//                    60 s scheduled-overdue-recovery tick (IDLE_HEARTBEAT_INTERVAL_MS)
+//   · housekeeping — `escrow-disburse` (5 min), `health-alert-digest` (10 min),
+//                    `sapient-poll-sweep` (10 min)
+//   · enrich       — `refresh-orchestrator` stamps EVERY hourly tick, skips included
+//
+// WHAT IT PROVES: some worker replica executed a scheduled tick recently.
+// WHAT IT DOES NOT PROVE: that EVERY replica/role is up. A dead `enrich`
+// service is invisible here while `housekeeping` keeps stamping — that is what
+// the per-service `stale` flags and the staleness alerting are for.
+
+/** A heartbeat newer than this means a worker tick ran recently. */
+export const WORKER_LIVE_WINDOW_MS = 15 * 60 * 1000;
+/** Older than this and no role's short-cadence cron is firing at all. */
+export const WORKER_QUIET_WINDOW_MS = 60 * 60 * 1000;
+
+export type WorkerLivenessState =
+  /** Never reported at all — not the same fact as "reported long ago". */
+  | "never"
+  | "alive"
+  | "quiet"
+  | "down";
+
+export interface WorkerLiveness {
+  state: WorkerLivenessState;
+  /** ISO timestamp of the newest heartbeat across every service, or null. */
+  lastSeenAt: string | null;
+  /** Which service wrote that newest heartbeat. */
+  lastSeenService: string | null;
+  /** Age of `lastSeenAt` in ms, or null when nothing has ever been written. */
+  ageMs: number | null;
+  /** Boot stamp. Informational only — see the note above. */
+  startedAt: string | null;
+}
+
+/**
+ * PURE — no IO, no `Date.now()`; the caller supplies `now` so this is testable.
+ */
+export function summarizeWorkerLiveness(
+  all: AllHeartbeats,
+  now: number,
+): WorkerLiveness {
+  let lastSeenAt: string | null = null;
+  let lastSeenService: string | null = null;
+  let newest = -Infinity;
+
+  for (const [name, hb] of Object.entries(all.services)) {
+    const t = new Date(hb.lastRunAt).getTime();
+    if (!Number.isFinite(t) || t <= newest) continue;
+    newest = t;
+    lastSeenAt = hb.lastRunAt;
+    lastSeenService = name;
+  }
+
+  if (lastSeenAt === null) {
+    return {
+      state: "never",
+      lastSeenAt: null,
+      lastSeenService: null,
+      ageMs: null,
+      startedAt: all.workerStartedAt,
+    };
+  }
+
+  const ageMs = now - newest;
+  return {
+    state:
+      ageMs <= WORKER_LIVE_WINDOW_MS
+        ? "alive"
+        : ageMs <= WORKER_QUIET_WINDOW_MS
+          ? "quiet"
+          : "down",
+    lastSeenAt,
+    lastSeenService,
+    ageMs,
+    startedAt: all.workerStartedAt,
+  };
 }

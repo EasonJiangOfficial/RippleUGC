@@ -1,10 +1,11 @@
 /**
  * Fixture `PayStructureValues` for the flat-rate pay lane visual harness.
- * Shape mirrors `PayStructureValues` in
- * `components/campaigns/PayStructureForm.tsx` on branch
- * `feat/pay-flat-rate-and-freeze-default`, SHA 8191dc96.
+ * Typed off the REAL component, so the fixture cannot drift from the form it
+ * feeds. (It used to import the type from the now-deleted
+ * `harness-components/PayStructureFormSnapshot.tsx`, a copy taken while
+ * `feat/pay-flat-rate-and-freeze-default` was unmerged.)
  */
-import type { PayStructureValues } from "../harness-components/PayStructureFormSnapshot";
+import type { PayStructureValues } from "@/components/campaigns/PayStructureForm";
 
 const base: PayStructureValues = {
   paymentPerVideo: 25,

@@ -12,10 +12,12 @@
  * member of any brand, so a stale tab, a direct API call, or a brand that
  * disconnected PayPal after the fact could all leave a `CreatorPayoutInfo` row
  * pointing at a rail nobody can pay. The brand then opens "Pay Now", the modal
- * reports "PayPal not connected", and its CTA sends them to
- * `/brand/settings#integrations` — where the PayPal connect row has been
- * commented out since 2026-07-22 (owner request: provider not working). A
- * dead end at the end of a money flow.
+ * reports "PayPal not connected", and its CTA used to send them to
+ * `/brand/settings#integrations` — a page that no longer carries the connect
+ * row at all. The Wise/PayPal connect card now lives, unconditionally, at
+ * `/brand/payments#brand-funding-source`
+ * (components/brand/BrandFundingSection.tsx). It was a dead end at the end of
+ * a money flow.
  *
  * ─── The two lanes a brand can pay over ────────────────────────────────────
  * "Can this brand pay method M?" has TWO true answers, and the old inline

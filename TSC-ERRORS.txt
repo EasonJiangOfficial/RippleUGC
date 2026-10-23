@@ -1,0 +1,1161 @@
+__tests__/api/ask-proposal-state-route.test.ts(35,28): error TS2339: Property 'markAskProposalApplied' does not exist on type 'typeof import("/private/tmp/wt-v2/lib/inspiration/ask-proposal")'.
+__tests__/api/ask-proposal-state-route.test.ts(38,9): error TS2339: Property 'STALE_PROPOSAL_MESSAGE' does not exist on type 'typeof import("/private/tmp/wt-v2/lib/planner/batch-plan")'.
+__tests__/api/ask-proposal-state-route.test.ts(51,9): error TS2353: Object literal may only specify known properties, and 'source' does not exist in type 'Omit<AskProposalItem, "scheduledAt" | "ref">'.
+__tests__/api/ask-proposal-state-route.test.ts(130,11): error TS2353: Object literal may only specify known properties, and 'source' does not exist in type 'Omit<AskProposalItem, "scheduledAt" | "ref">'.
+__tests__/api/batch-plan-confirm-door.test.ts(149,5): error TS2322: Type '{ source: "TREND_VIDEO"; videoId: string; handle: string; thumbnailUrl: null; postedAt: null; hasScript: true; }[]' is not assignable to type 'Omit<AskProposalItem, "scheduledAt" | "ref">[]'.
+  Type '{ source: "TREND_VIDEO"; videoId: string; handle: string; thumbnailUrl: null; postedAt: null; hasScript: true; }' is missing the following properties from type 'Omit<AskProposalItem, "scheduledAt" | "ref">': postUrl, referenceId, referenceType
+__tests__/api/batch-plan-confirm-door.test.ts(264,11): error TS2353: Object literal may only specify known properties, and 'source' does not exist in type 'Omit<AskProposalItem, "scheduledAt" | "ref">'.
+__tests__/api/batch-plan-confirm-door.test.ts(348,11): error TS2353: Object literal may only specify known properties, and 'source' does not exist in type 'Omit<AskProposalItem, "scheduledAt" | "ref">'.
+__tests__/api/batch-plan-confirm-door.test.ts(498,5): error TS2322: Type '{ source: "TREND_VIDEO"; videoId: string; handle: string; thumbnailUrl: null; postedAt: null; hasScript: true; }[]' is not assignable to type 'Omit<AskProposalItem, "scheduledAt" | "ref">[]'.
+  Type '{ source: "TREND_VIDEO"; videoId: string; handle: string; thumbnailUrl: null; postedAt: null; hasScript: true; }' is missing the following properties from type 'Omit<AskProposalItem, "scheduledAt" | "ref">': postUrl, referenceId, referenceType
+__tests__/api/batch-plan-confirm-door.test.ts(662,9): error TS2353: Object literal may only specify known properties, and 'source' does not exist in type 'Omit<AskProposalItem, "scheduledAt" | "ref">'.
+__tests__/components/BatchPlanPanel.test.tsx(92,45): error TS2353: Object literal may only specify known properties, and 'fulfilment' does not exist in type 'BatchPlanCampaign'.
+__tests__/components/BatchPlanPanel.test.tsx(280,19): error TS2353: Object literal may only specify known properties, and 'allowance' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(291,19): error TS2353: Object literal may only specify known properties, and 'allowance' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(300,19): error TS2353: Object literal may only specify known properties, and 'allowance' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(429,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(442,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(456,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(471,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(494,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(513,7): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(537,7): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(551,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(564,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(602,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(635,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(669,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(693,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(720,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(744,7): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(764,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(787,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(813,7): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(906,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(961,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/BatchPlanPanel.test.tsx(983,19): error TS2353: Object literal may only specify known properties, and 'editGate' does not exist in type 'Partial<BatchPlanPanelProps>'.
+__tests__/components/DateTimePicker.darkmode.component.test.tsx(50,10): error TS2393: Duplicate function implementation.
+__tests__/components/DateTimePicker.darkmode.component.test.tsx(56,10): error TS2393: Duplicate function implementation.
+__tests__/components/DateTimePicker.darkmode.component.test.tsx(57,19): error TS2304: Cannot find name 'getPopoverWrapper'.
+__tests__/components/KeepLiveForm.component.test.tsx(143,44): error TS2304: Cannot find name 'SUBMIT'.
+__tests__/design/palette-contrast.test.ts(1401,77): error TS2304: Cannot find name 'AA_TEXT_FLOOR'.
+__tests__/design/palette-contrast.test.ts(1402,18): error TS2304: Cannot find name 'hex'.
+__tests__/design/palette-contrast.test.ts(1403,18): error TS2304: Cannot find name 'hex'.
+__tests__/design/palette-contrast.test.ts(1404,55): error TS2304: Cannot find name 'AA_TEXT_FLOOR'.
+__tests__/design/palette-contrast.test.ts(1407,65): error TS2304: Cannot find name 'AA_TEXT_FLOOR'.
+__tests__/design/palette-contrast.test.ts(1408,18): error TS2304: Cannot find name 'hex'.
+__tests__/design/palette-contrast.test.ts(1409,18): error TS2304: Cannot find name 'hex'.
+__tests__/design/palette-contrast.test.ts(1410,55): error TS2304: Cannot find name 'AA_TEXT_FLOOR'.
+__tests__/design/palette-contrast.test.ts(1416,18): error TS2304: Cannot find name 'hex'.
+__tests__/design/palette-contrast.test.ts(1417,18): error TS2304: Cannot find name 'hex'.
+__tests__/design/palette-contrast.test.ts(1443,19): error TS2304: Cannot find name 'hex'.
+__tests__/design/palette-contrast.test.ts(1445,22): error TS2304: Cannot find name 'hex'.
+__tests__/design/palette-contrast.test.ts(1456,9): error TS2304: Cannot find name 'hex'.
+__tests__/design/palette-contrast.test.ts(1475,23): error TS2304: Cannot find name 'hex'.
+__tests__/design/palette-contrast.test.ts(1476,24): error TS2304: Cannot find name 'hex'.
+__tests__/design/palette-contrast.test.ts(1559,7): error TS2304: Cannot find name 'hex'.
+__tests__/design/typography-hierarchy.test.ts(6,14): error TS2305: Module '"@/lib/utils"' has no exported member 'FONT_SIZE_UTILITIES'.
+__tests__/lib/planner/batch-edit-assign.test.ts(17,3): error TS2724: '"@/lib/planner/batch-plan"' has no exported member named 'MAX_BATCH_EDIT_ITEMS'. Did you mean 'MAX_BATCH_ITEMS'?
+__tests__/lib/planner/batch-edit-assign.test.ts(18,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'batchEditCostNote'.
+__tests__/lib/planner/batch-edit-assign.test.ts(19,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'batchSummaryLine'.
+__tests__/lib/planner/batch-edit-assign.test.ts(20,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'evaluateBatchEditAssign'.
+__tests__/lib/planner/batch-edit-assign.test.ts(21,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'summarizeBatch'.
+__tests__/lib/planner/batch-edit-assign.test.ts(22,8): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'BatchEditGate'.
+__tests__/lib/planner/batch-merge.test.ts(45,70): error TS2322: Type '{ campaignId: string; videoId: string | null; caption: string; accountIds: ReadonlyArray<string>; scheduledAt: string; autoEdit?: boolean | undefined; assetCount?: number | undefined; settingsGaps: ReadonlyArray<PlatformSettingsGap>; batch?: boolean; referenceGaps?: ReadonlyArray<string>; }' is not assignable to type 'ComposerState'.
+  Types of property 'autoEdit' are incompatible.
+    Type 'boolean | undefined' is not assignable to type 'boolean'.
+      Type 'undefined' is not assignable to type 'boolean'.
+__tests__/lib/planner/batch-plan-run.test.ts(30,5): error TS2353: Object literal may only specify known properties, and 'premiumRail' does not exist in type 'BatchRunItem'.
+__tests__/lib/planner/batch-plan-run.test.ts(43,5): error TS2353: Object literal may only specify known properties, and 'premiumRail' does not exist in type 'BatchRunItem'.
+__tests__/lib/planner/batch-plan-run.test.ts(105,45): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(127,24): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(144,24): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(155,24): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(182,45): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(197,45): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(205,45): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(225,45): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(246,45): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(273,45): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(310,45): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(336,45): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(371,38): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(377,24): error TS2345: Argument of type '{ items: readonly BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: readonly BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(400,47): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(409,47): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(427,45): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; signal: AbortSignal; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; signal: AbortSignal; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(450,24): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan-run.test.ts(451,46): error TS2353: Object literal may only specify known properties, and 'premiumRail' does not exist in type 'Partial<BatchRunItem>'.
+__tests__/lib/planner/batch-plan-run.test.ts(467,45): error TS2345: Argument of type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' is not assignable to parameter of type 'BatchRunArgs'.
+  Property 'batchRunId' is missing in type '{ items: BatchRunItem[]; deps: BatchRunDeps; }' but required in type 'BatchRunArgs'.
+__tests__/lib/planner/batch-plan.test.ts(16,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'allocateDayCap'.
+__tests__/lib/planner/batch-plan.test.ts(17,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'batchPremiumCostNote'.
+__tests__/lib/planner/batch-plan.test.ts(18,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'batchSummaryLine'.
+__tests__/lib/planner/batch-plan.test.ts(19,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'dayCapMessage'.
+__tests__/lib/planner/batch-plan.test.ts(20,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'evaluateBatchPremium'.
+__tests__/lib/planner/batch-plan.test.ts(24,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'summarizeBatch'.
+__tests__/lib/planner/batch-unknown-commit.test.ts(61,5): error TS2353: Object literal may only specify known properties, and 'premiumRail' does not exist in type 'BatchRunItem'.
+__tests__/lib/planner/composer-steps.test.ts(72,3): error TS2561: Object literal may only specify known properties, but 'editingAvailable' does not exist in type 'ComposerFlowOptions'. Did you mean to write 'autoEditingAvailable'?
+__tests__/lib/planner/composer-steps.test.ts(328,25): error TS2345: Argument of type '"assets"' is not assignable to parameter of type 'ComposerStepId'.
+__tests__/lib/planner/composer-steps.test.ts(329,28): error TS2345: Argument of type '"assets"' is not assignable to parameter of type 'ComposerStepId'.
+__tests__/lib/planner/composer-steps.test.ts(333,25): error TS2345: Argument of type '"assets"' is not assignable to parameter of type 'ComposerStepId'.
+__tests__/lib/planner/composer-steps.test.ts(334,28): error TS2345: Argument of type '"assets"' is not assignable to parameter of type 'ComposerStepId'.
+__tests__/lib/planner/composer-steps.test.ts(338,25): error TS2345: Argument of type '"assets"' is not assignable to parameter of type 'ComposerStepId'.
+__tests__/lib/planner/composer-steps.test.ts(339,28): error TS2345: Argument of type '"assets"' is not assignable to parameter of type 'ComposerStepId'.
+__tests__/lib/planner/composer-steps.test.ts(348,25): error TS2345: Argument of type '"assets"' is not assignable to parameter of type 'ComposerStepId'.
+__tests__/lib/planner/composer-steps.test.ts(349,28): error TS2345: Argument of type '"assets"' is not assignable to parameter of type 'ComposerStepId'.
+__tests__/lib/planner/composer-steps.test.ts(357,28): error TS2345: Argument of type '"assets"' is not assignable to parameter of type 'ComposerStepId'.
+__tests__/lib/planner/composer-steps.test.ts(358,23): error TS2345: Argument of type '"assets"' is not assignable to parameter of type 'ComposerStepId'.
+__tests__/u03-plan-and-trial-gate.test.ts(43,10): error TS2305: Module '"@/lib/trial-gate"' has no exported member 'needsFreePlanUpgrade'.
+__tests__/v2-interactions/batch-vs-single-posting.unit.test.ts(10,10): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'batchPremiumCostNote'.
+__tests__/v2-interactions/batch-vs-single-posting.unit.test.ts(10,32): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'batchPremiumLabel'.
+__tests__/v2-interactions/batch-vs-single-posting.unit.test.ts(10,51): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'evaluateBatchPremium'.
+__tests__/v2-interactions/trial-five-videos-not-date.unit.test.ts(80,79): error TS2554: Expected 1 arguments, but got 2.
+__tests__/v2-interactions/trial-five-videos-not-date.unit.test.ts(151,81): error TS2554: Expected 1 arguments, but got 2.
+__tests__/v2-interactions/trial-leftovers-sixth-and-delivered-edit.unit.test.ts(176,9): error TS2554: Expected 1 arguments, but got 2.
+__tests__/v2-interactions/trial-leftovers-sixth-and-delivered-edit.unit.test.ts(196,11): error TS2554: Expected 1 arguments, but got 2.
+app/__tests__/landing-pricing-lite-tier.test.ts(34,3): error TS2724: '"@/lib/pricing-display"' has no exported member named 'PLAN_LANDING_NOT_INCLUDED_LITE'. Did you mean 'PLAN_LANDING_NOT_INCLUDED_FREE'?
+app/__tests__/landing-pricing-lite-tier.test.ts(272,34): error TS2339: Property 'lite' does not exist on type 'Record<"free" | "pro" | "max", readonly string[]>'.
+app/admin/components/costs/cost-quality-badge.tsx(68,7): error TS2739: Type '{ metered: string; "metered-estimate": string; "derived-retained-data": string; "snapshot-estimate": string; "allocated-estimate": string; unavailable: string; }' is missing the following properties from type 'Record<CostDataQuality, string>': "list-price-estimate", "legacy-price", "list-price", "billed-exact"
+app/admin/components/invoices/InvoiceTable.tsx(194,93): error TS2304: Cannot find name 'STATUS_INK'.
+app/admin/components/invoices/InvoiceTable.tsx(211,14): error TS2304: Cannot find name 'action'.
+app/admin/components/invoices/InvoiceTable.tsx(220,15): error TS2304: Cannot find name 'action'.
+app/admin/components/invoices/InvoiceTable.tsx(222,15): error TS2304: Cannot find name 'action'.
+app/admin/components/invoices/InvoiceTable.tsx(224,15): error TS2304: Cannot find name 'action'.
+app/admin/components/invoices/InvoiceTable.tsx(226,15): error TS2304: Cannot find name 'action'.
+app/admin/components/invoices/InvoiceTable.tsx(235,15): error TS2304: Cannot find name 'action'.
+app/api/accounts/[id]/auto-warmup/route.ts(10,3): error TS2305: Module '"@/lib/plan"' has no exported member 'canCreateWarmupSession'.
+app/api/accounts/[id]/auto-warmup/route.ts(11,3): error TS2305: Module '"@/lib/plan"' has no exported member 'countWarmupSessionsCreatedToday'.
+app/api/accounts/[id]/auto-warmup/route.ts(17,10): error TS2305: Module '"@/lib/feature-flags"' has no exported member 'WARMUP_FEATURE_ENABLED'.
+app/api/accounts/[id]/auto-warmup/route.ts(99,15): error TS2353: Object literal may only specify known properties, and 'autoWarmup' does not exist in type '(Without<ConnectedAccountUpdateInput, ConnectedAccountUncheckedUpdateInput> & ConnectedAccountUncheckedUpdateInput) | (Without<...> & ConnectedAccountUpdateInput)'.
+app/api/accounts/[id]/route.ts(77,27): error TS2304: Cannot find name 'refuseAdminControlledCampaignWrite'.
+app/api/accounts/[id]/route.ts(81,25): error TS2304: Cannot find name 'adminControlledCampaignWriteResponse'.
+app/api/accounts/[id]/route.ts(186,25): error TS2304: Cannot find name 'refuseAdminControlledCampaignWrite'.
+app/api/accounts/[id]/route.ts(187,23): error TS2304: Cannot find name 'adminControlledCampaignWriteResponse'.
+app/api/accounts/route.ts(116,9): error TS18004: No value exists in scope for the shorthand property 'partnerManaged'. Either declare one or provide an initializer.
+app/api/accounts/route.ts(131,11): error TS2304: Cannot find name 'partnerManaged'.
+app/api/admin/__tests__/revenue.test.ts(42,39): error TS2339: Property 'monthlyRevenueDetail' does not exist on type 'typeof import("/private/tmp/wt-v2/lib/pricing-revenue")'.
+app/api/admin/__tests__/revenue.test.ts(291,8): error TS2339: Property 'monthlyRevenueDetail' does not exist on type 'typeof import("/private/tmp/wt-v2/lib/pricing-revenue")'.
+app/api/admin/__tests__/revenue.test.ts(389,13): error TS2339: Property 'monthlyRevenueDetail' does not exist on type 'typeof import("/private/tmp/wt-v2/lib/pricing-revenue")'.
+app/api/admin/__tests__/revenue.test.ts(397,50): error TS18046: 'd' is of type 'unknown'.
+app/api/admin/__tests__/revenue.test.ts(402,34): error TS18046: 'd' is of type 'unknown'.
+app/api/admin/__tests__/revenue.test.ts(404,34): error TS18046: 'd' is of type 'unknown'.
+app/api/admin/__tests__/route-patch-has-no-drive-backfill.test.ts(215,9): error TS2554: Expected 1 arguments, but got 2.
+app/api/admin/__tests__/route-patch-has-no-drive-backfill.test.ts(226,9): error TS2554: Expected 1 arguments, but got 2.
+app/api/admin/route.ts(20,10): error TS2305: Module '"@/lib/pricing-revenue"' has no exported member 'monthlyRevenueDetail'.
+app/api/admin/route.ts(253,9): error TS2353: Object literal may only specify known properties, and 'stripePriceAmountCents' does not exist in type 'UserSelect<DefaultArgs>'.
+app/api/admin/route.ts(392,33): error TS2339: Property 'stripePriceAmountCents' does not exist on type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }'.
+app/api/admin/route.ts(393,30): error TS2339: Property 'stripePriceInterval' does not exist on type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }'.
+app/api/admin/route.ts(573,33): error TS2304: Cannot find name 'isRealStripeSubscriptionId'.
+app/api/admin/route.ts(598,18): error TS2339: Property 'stripePriceAmountCents' does not exist on type 'UserUpdateInput'.
+app/api/admin/route.ts(599,18): error TS2339: Property 'stripePriceInterval' does not exist on type 'UserUpdateInput'.
+app/api/admin/usage/route.ts(151,15): error TS2353: Object literal may only specify known properties, and 'trialEndsAt' does not exist in type 'CreditMeteredUser'.
+app/api/brand/creators/route.ts(70,6): error TS2304: Cannot find name 'TRACKER_PHASE_INCLUDE'.
+app/api/brand/creators/route.ts(228,58): error TS2339: Property 'image' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]'.
+  Property 'image' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[]'.
+app/api/brand/creators/route.ts(237,26): error TS2339: Property 'id' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]'.
+  Property 'id' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[]'.
+app/api/brand/creators/route.ts(238,21): error TS2339: Property 'name' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]'.
+  Property 'name' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[]'.
+app/api/brand/creators/route.ts(241,22): error TS2339: Property 'email' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]'.
+  Property 'email' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[]'.
+app/api/brand/creators/route.ts(250,27): error TS2339: Property 'creatorHeadline' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]'.
+  Property 'creatorHeadline' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[]'.
+app/api/brand/creators/route.ts(251,22): error TS2339: Property 'creatorBio' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]'.
+  Property 'creatorBio' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[]'.
+app/api/brand/creators/route.ts(258,17): error TS2339: Property 'role' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]'.
+  Property 'role' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[]'.
+app/api/brand/creators/route.ts(259,18): error TS2339: Property 'marketplaceHidden' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]'.
+  Property 'marketplaceHidden' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[]'.
+app/api/brand/creators/route.ts(260,17): error TS2339: Property 'marketplaceSlug' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]'.
+  Property 'marketplaceSlug' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[]'.
+app/api/brand/creators/route.ts(261,35): error TS2339: Property 'marketplaceSlug' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]'.
+  Property 'marketplaceSlug' does not exist on type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[]'.
+app/api/brand/creators/route.ts(266,7): error TS2322: Type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]' is not assignable to type 'OrgRosterStatus | null'.
+  Type '({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[]' is missing the following properties from type 'OrgRosterStatus': id, label, color
+app/api/brand/creators/route.ts(267,37): error TS2345: Argument of type '{ [x: string]: ({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]; [x: number]: never; [x: symbol]: never; } & { ...; }' is not assignable to parameter of type 'TrackerRowFields'.
+  Property 'trackerPhase' is missing in type '{ [x: string]: ({ createdAt: Date; id: string; updatedAt: Date; body: string; membershipId: string; dueOn: string; doneAt: Date | null; createdByUserId: string; } | { createdAt: Date; ... 6 more ...; createdByUserId: string; })[] | { ...; }[]; [x: number]: never; [x: symbol]: never; } & { ...; }' but required in type 'TrackerRowFields'.
+app/api/brand/messaging/[platform]/feedback-channel/route.ts(24,3): error TS2459: Module '"@/lib/plan"' declares 'isSoftwareFeatureEligible' locally, but it is not exported.
+app/api/brand/settings/route.ts(58,3): error TS1117: An object literal cannot have multiple properties with the same name.
+app/api/brand/settings/route.ts(117,3): error TS1117: An object literal cannot have multiple properties with the same name.
+app/api/campaigns/[id]/accounts/route.ts(56,7): error TS2304: Cannot find name 'isAdminControlledConnect'.
+app/api/campaigns/[id]/accounts/route.ts(59,16): error TS2304: Cannot find name 'ADMIN_CONTROLLED_CONNECT_MESSAGE'.
+app/api/campaigns/[id]/accounts/route.ts(94,31): error TS2304: Cannot find name 'refuseAdminControlledCampaignWrite'.
+app/api/campaigns/[id]/accounts/route.ts(97,29): error TS2304: Cannot find name 'adminControlledCampaignWriteResponse'.
+app/api/campaigns/[id]/refresh-views/route.ts(83,11): error TS2367: This comparison appears to be unintentional because the types '"FREE" | "ADMIN"' and '"LITE"' have no overlap.
+app/api/community/courses/__tests__/editor-course-access.test.ts(233,11): error TS2554: Expected 1 arguments, but got 0.
+app/api/community/settings/route.ts(76,3): error TS1117: An object literal cannot have multiple properties with the same name.
+app/api/community/settings/route.ts(152,3): error TS1117: An object literal cannot have multiple properties with the same name.
+app/api/creator/partner-call/route.ts(223,7): error TS2322: Type 'string | undefined' is not assignable to type 'string'.
+  Type 'undefined' is not assignable to type 'string'.
+app/api/credits/__tests__/balance-route.test.ts(87,7): error TS2322: Type '"FREE" | "LITE" | "ULTRA"' is not assignable to type 'Plan | null'.
+  Type '"ULTRA"' is not assignable to type 'Plan | null'.
+app/api/credits/__tests__/balance-route.test.ts(128,7): error TS2322: Type '"FREE" | "LITE" | "ADMIN" | "ULTRA"' is not assignable to type 'Plan | null'.
+  Type '"ULTRA"' is not assignable to type 'Plan | null'.
+app/api/dashboard/route.ts(611,11): error TS2367: This comparison appears to be unintentional because the types '"FREE" | "ADMIN"' and '"LITE"' have no overlap.
+app/api/dashboard/route.ts(865,11): error TS2367: This comparison appears to be unintentional because the types '"FREE" | "ADMIN"' and '"LITE"' have no overlap.
+app/api/editor/orgs/[orgId]/apply/__tests__/route.test.ts(104,13): error TS2339: Property 'OrgApplicationHttpError' does not exist on type 'typeof import("/private/tmp/wt-v2/lib/editor/org-applications")'.
+app/api/editor/orgs/[orgId]/apply/route.ts(16,3): error TS2305: Module '"@/lib/editor/org-applications"' has no exported member 'isOrgApplicationHttpError'.
+app/api/editor/orgs/[orgId]/apply/route.ts(43,7): error TS2554: Expected 1 arguments, but got 3.
+app/api/editor/orgs/[orgId]/apply/route.ts(49,41): error TS18046: 'err' is of type 'unknown'.
+app/api/editor/orgs/[orgId]/apply/route.ts(49,63): error TS18046: 'err' is of type 'unknown'.
+app/api/editor/orgs/join-by-code/__tests__/route.test.ts(106,13): error TS2339: Property 'OrgApplicationHttpError' does not exist on type 'typeof import("/private/tmp/wt-v2/lib/editor/org-applications")'.
+app/api/editor/orgs/join-by-code/__tests__/route.test.ts(119,13): error TS2339: Property 'OrgApplicationHttpError' does not exist on type 'typeof import("/private/tmp/wt-v2/lib/editor/org-applications")'.
+app/api/editor/orgs/join-by-code/route.ts(19,3): error TS2305: Module '"@/lib/editor/org-applications"' has no exported member 'redeemTeamInviteCode'.
+app/api/editor/orgs/join-by-code/route.ts(20,3): error TS2305: Module '"@/lib/editor/org-applications"' has no exported member 'isOrgApplicationHttpError'.
+app/api/editor/orgs/join-by-code/route.ts(55,41): error TS18046: 'err' is of type 'unknown'.
+app/api/editor/orgs/join-by-code/route.ts(55,63): error TS18046: 'err' is of type 'unknown'.
+app/api/inspiration/ask/__tests__/route.test.ts(308,7): error TS2304: Cannot find name 'userFindUniqueMock'.
+app/api/inspiration/ask/__tests__/route.test.ts(322,7): error TS2304: Cannot find name 'userFindUniqueMock'.
+app/api/inspiration/ask/__tests__/route.test.ts(375,7): error TS2304: Cannot find name 'userFindUniqueMock'.
+app/api/inspiration/ask/__tests__/route.test.ts(400,7): error TS2304: Cannot find name 'userFindUniqueMock'.
+app/api/inspiration/ask/__tests__/route.test.ts(422,7): error TS2304: Cannot find name 'userFindUniqueMock'.
+app/api/inspiration/ask/__tests__/route.test.ts(769,5): error TS2304: Cannot find name 'requireMaxUserMock'.
+app/api/inspiration/ask/__tests__/route.test.ts(955,5): error TS2304: Cannot find name 'requireMaxUserMock'.
+app/api/inspiration/ask/proposal/[id]/route.ts(128,7): error TS2322: Type 'DailyPostAllowance' is not assignable to type 'number'.
+app/api/inspiration/ask/route.ts(64,3): error TS2305: Module '"@/lib/agent/ripple-agent-route"' has no exported member 'capAskContext'.
+app/api/inspiration/ask/route.ts(65,3): error TS2305: Module '"@/lib/agent/ripple-agent-route"' has no exported member 'LIMITED_ASK_CITATION_CAP'.
+app/api/oauth/discord/link/callback/route.ts(32,10): error TS2305: Module '"@/lib/discord/rest"' has no exported member 'DISCORD_API'.
+app/api/oauth/discord/link/route.ts(30,10): error TS2305: Module '"@/lib/discord/community-config"' has no exported member 'discordLinkClientId'.
+app/api/org/editor-applications/[id]/__tests__/route.test.ts(107,13): error TS2339: Property 'OrgApplicationHttpError' does not exist on type 'typeof import("/private/tmp/wt-v2/lib/editor/org-applications")'.
+app/api/org/editor-applications/[id]/route.ts(21,3): error TS2724: '"@/lib/editor/org-applications"' has no exported member named 'decideOrgApplication'. Did you mean 'decideApplication'?
+app/api/org/editor-applications/[id]/route.ts(22,3): error TS2305: Module '"@/lib/editor/org-applications"' has no exported member 'isOrgApplicationHttpError'.
+app/api/org/editor-applications/[id]/route.ts(56,41): error TS18046: 'err' is of type 'unknown'.
+app/api/org/editor-applications/[id]/route.ts(56,63): error TS18046: 'err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(1156,41): error TS2304: Cannot find name 'retractHandoffSheetRowsForPost'.
+app/api/posts/[id]/route.ts(1158,20): error TS2304: Cannot find name 'retractHandoffSheetRowsForPost'.
+app/api/posts/[id]/route.ts(1229,41): error TS2304: Cannot find name 'syncHandoffSheetRowContent'.
+app/api/posts/[id]/route.ts(1231,20): error TS2304: Cannot find name 'syncHandoffSheetRowContent'.
+app/api/posts/[id]/route.ts(1274,16): error TS2304: Cannot find name 'utcToEtCells'.
+app/api/posts/[id]/route.ts(1275,16): error TS2304: Cannot find name 'utcToEtCells'.
+app/api/posts/[id]/route.ts(1276,28): error TS2304: Cannot find name 'BOOSTED_CHANGE_FREEZE_MS'.
+app/api/posts/[id]/route.ts(1291,23): error TS2304: Cannot find name 'BOOSTED_CHANGE_FREEZE_MS'.
+app/api/posts/[id]/route.ts(1744,5): error TS2304: Cannot find name 'requestedPremiumRail'.
+app/api/posts/[id]/route.ts(2054,40): error TS2339: Property 'fulfilment' does not exist on type '{ id: string; brandId: string | null; userId: string; }'.
+app/api/posts/[id]/route.ts(2060,9): error TS2304: Cannot find name 'nextPremiumRail'.
+app/api/posts/[id]/route.ts(2078,5): error TS2304: Cannot find name 'nextPremiumRail'.
+app/api/posts/[id]/route.ts(2446,33): error TS2304: Cannot find name 'railLocked'.
+app/api/posts/[id]/route.ts(2452,17): error TS2304: Cannot find name 'loadCampaignBoosted'.
+app/api/posts/[id]/route.ts(2454,7): error TS2304: Cannot find name 'nextPremiumRail'.
+app/api/posts/[id]/route.ts(2455,7): error TS2304: Cannot find name 'effectivePremiumRail'.
+app/api/posts/[id]/route.ts(2471,13): error TS2304: Cannot find name 'resolvePublishDestination'.
+app/api/posts/[id]/route.ts(2480,22): error TS2304: Cannot find name 'effectivePremiumRail'.
+app/api/posts/[id]/route.ts(2560,22): error TS2304: Cannot find name 'effectivePremiumRail'.
+app/api/posts/[id]/route.ts(2584,16): error TS2304: Cannot find name 'recordScheduledPostPublishable'.
+app/api/posts/[id]/route.ts(2600,11): error TS2304: Cannot find name 'refundUnplaceableScheduledPost'.
+app/api/posts/[id]/route.ts(2605,11): error TS2304: Cannot find name 'isScheduleCreditsRefusedError'.
+app/api/posts/[id]/route.ts(2608,20): error TS18046: 'err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(2609,21): error TS18046: 'err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(2610,30): error TS18046: 'err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(2611,29): error TS18046: 'err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(2612,31): error TS18046: 'err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(2892,9): error TS2304: Cannot find name 'nextPremiumRail'.
+app/api/posts/[id]/route.ts(2893,6): error TS2304: Cannot find name 'nextPremiumRail'.
+app/api/posts/[id]/route.ts(2894,24): error TS2304: Cannot find name 'nextPremiumRail'.
+app/api/posts/[id]/route.ts(3001,26): error TS2304: Cannot find name 'PremiumPostReconciliation'.
+app/api/posts/[id]/route.ts(3352,26): error TS2304: Cannot find name 'effectivePremiumRail'.
+app/api/posts/[id]/route.ts(3432,17): error TS2304: Cannot find name 'reconcilePremiumPostCharge'.
+app/api/posts/[id]/route.ts(3452,11): error TS2304: Cannot find name 'isScheduleCreditsRefusedError'.
+app/api/posts/[id]/route.ts(3467,20): error TS18046: 'retarget.err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(3468,21): error TS18046: 'retarget.err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(3469,30): error TS18046: 'retarget.err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(3470,29): error TS18046: 'retarget.err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(3471,31): error TS18046: 'retarget.err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(3984,17): error TS2304: Cannot find name 'resolvePublishDestination'.
+app/api/posts/[id]/route.ts(4016,15): error TS2304: Cannot find name 'recordScheduledPostPublishable'.
+app/api/posts/[id]/route.ts(4045,21): error TS2304: Cannot find name 'SHEET_HANDOFF_CLAIM_DATA'.
+app/api/posts/[id]/route.ts(4057,11): error TS2304: Cannot find name 'isScheduleCreditsRefusedError'.
+app/api/posts/[id]/route.ts(4066,20): error TS18046: 'release.err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(4067,21): error TS18046: 'release.err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(4068,30): error TS18046: 'release.err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(4069,29): error TS18046: 'release.err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(4070,31): error TS18046: 'release.err' is of type 'unknown'.
+app/api/posts/[id]/route.ts(4117,29): error TS2304: Cannot find name 'writeScheduledPostToHandoffSheet'.
+app/api/posts/[id]/route.ts(4396,14): error TS2304: Cannot find name 'resolvePublishDestination'.
+app/api/posts/[id]/route.ts(4411,38): error TS2304: Cannot find name 'premiumPostChargeState'.
+app/api/posts/[id]/route.ts(4521,16): error TS2304: Cannot find name 'SHEET_HANDOFF_CLAIM_DATA'.
+app/api/posts/[id]/route.ts(4596,29): error TS2304: Cannot find name 'writeScheduledPostToHandoffSheet'.
+app/api/posts/[id]/route.ts(4712,17): error TS2353: Object literal may only specify known properties, and 'warmupScheduled' does not exist in type '(Without<ScheduledPostUpdateInput, ScheduledPostUncheckedUpdateInput> & ScheduledPostUncheckedUpdateInput) | (Without<...> & ScheduledPostUpdateInput)'.
+app/api/posts/[id]/route.ts(4906,11): error TS2304: Cannot find name 'handoffSheetStale'.
+app/api/posts/[id]/route.ts(4906,33): error TS18004: No value exists in scope for the shorthand property 'handoffSheetStale'. Either declare one or provide an initializer.
+app/api/posts/[id]/route.ts(4908,11): error TS2304: Cannot find name 'boostedFreezeActive'.
+app/api/posts/[id]/route.ts(4927,9): error TS2304: Cannot find name 'handoffSheetStale'.
+app/api/posts/[id]/route.ts(4927,31): error TS18004: No value exists in scope for the shorthand property 'handoffSheetStale'. Either declare one or provide an initializer.
+app/api/posts/[id]/route.ts(4929,9): error TS2304: Cannot find name 'boostedFreezeActive'.
+app/api/posts/[id]/route.ts(5012,28): error TS2304: Cannot find name 'boostedChangeFrozenFrom'.
+app/api/posts/[id]/route.ts(5216,9): error TS2304: Cannot find name 'reconcilePremiumPostCharge'.
+app/api/posts/batch-plan/route.ts(283,11): error TS2322: Type 'DailyPostAllowance | null' is not assignable to type 'number | null'.
+  Type 'DailyPostAllowance' is not assignable to type 'number'.
+app/api/posts/draft/route.ts(162,17): error TS2304: Cannot find name 'BatchOperationIdentity'.
+app/api/posts/draft/route.ts(166,27): error TS2304: Cannot find name 'findBatchOperation'.
+app/api/posts/draft/route.ts(220,11): error TS2451: Cannot redeclare block-scoped variable 'draft'.
+app/api/posts/draft/route.ts(299,9): error TS2451: Cannot redeclare block-scoped variable 'draft'.
+app/api/posts/draft/route.ts(310,9): error TS2588: Cannot assign to 'draft' because it is a constant.
+app/api/posts/draft/route.ts(320,51): error TS2304: Cannot find name 'draftData'.
+app/api/posts/draft/route.ts(326,17): error TS2304: Cannot find name 'recordBatchOperation'.
+app/api/posts/draft/route.ts(330,13): error TS2304: Cannot find name 'isDuplicateBatchOperation'.
+app/api/posts/draft/route.ts(333,35): error TS2304: Cannot find name 'findBatchOperation'.
+app/api/posts/draft/route.ts(353,7): error TS2588: Cannot assign to 'draft' because it is a constant.
+app/api/posts/draft/route.ts(362,51): error TS2304: Cannot find name 'draftData'.
+app/api/posts/route.ts(22,25): error TS2305: Module '"@/lib/plan"' has no exported member 'incrementPostUsage'.
+app/api/posts/route.ts(255,9): error TS2304: Cannot find name 'batchOperationKey'.
+app/api/posts/route.ts(271,14): error TS2304: Cannot find name 'readBatchOperation'.
+app/api/posts/route.ts(272,14): error TS2304: Cannot find name 'findBatchOperation'.
+app/api/posts/route.ts(318,44): error TS2304: Cannot find name 'MANAGED_FULFILMENT_SELECT'.
+app/api/posts/route.ts(347,57): error TS2345: Argument of type '{ [x: string]: ({ id: string; sessionToken: string; userId: string; expires: Date; } | { id: string; sessionToken: string; userId: string; expires: Date; })[] | ({ id: string; userId: string; type: string; ... 8 more ...; session_state: string | null; } | { ...; })[] | ... 149 more ... | { ...; }[]; [x: number]: nev...' is not assignable to parameter of type 'EffectivePlanUser'.
+  Type '{ [x: string]: ({ id: string; sessionToken: string; userId: string; expires: Date; } | { id: string; sessionToken: string; userId: string; expires: Date; })[] | ({ id: string; userId: string; type: string; ... 8 more ...; session_state: string | null; } | { ...; })[] | ... 149 more ... | { ...; }[]; [x: number]: nev...' is missing the following properties from type 'EffectivePlanUser': plan, trialEndsAt, stripeSubscriptionId, trialDecisionMade
+app/api/posts/route.ts(470,56): error TS2304: Cannot find name 'runWarmup'.
+app/api/posts/route.ts(470,67): error TS2345: Argument of type '{ platform: Platform; username: string; displayName: string | null; createdAt: Date; id: string; updatedAt: Date; userId: string; provider: string; providerAccountId: string | null; ... 21 more ...; needsReauthAt: Date | null; }[]' is not assignable to parameter of type 'readonly WarmupEligibleAccountInput[]'.
+  Property 'autoWarmup' is missing in type '{ platform: Platform; username: string; displayName: string | null; createdAt: Date; id: string; updatedAt: Date; userId: string; provider: string; providerAccountId: string | null; ... 21 more ...; needsReauthAt: Date | null; }' but required in type 'WarmupEligibleAccountInput'.
+app/api/posts/route.ts(707,17): error TS2304: Cannot find name 'recordBatchOperation'.
+app/api/posts/route.ts(721,25): error TS2304: Cannot find name 'claimBatchOperation'.
+app/api/posts/route.ts(805,63): error TS2304: Cannot find name 'runWarmup'.
+app/api/posts/route.ts(805,74): error TS2345: Argument of type '{ platform: Platform; username: string; displayName: string | null; createdAt: Date; id: string; updatedAt: Date; userId: string; provider: string; providerAccountId: string | null; ... 21 more ...; needsReauthAt: Date | null; }[]' is not assignable to parameter of type 'readonly WarmupEligibleAccountInput[]'.
+  Property 'autoWarmup' is missing in type '{ platform: Platform; username: string; displayName: string | null; createdAt: Date; id: string; updatedAt: Date; userId: string; provider: string; providerAccountId: string | null; ... 21 more ...; needsReauthAt: Date | null; }' but required in type 'WarmupEligibleAccountInput'.
+app/api/posts/route.ts(810,17): error TS2353: Object literal may only specify known properties, and 'warmupScheduled' does not exist in type '(Without<ScheduledPostUpdateInput, ScheduledPostUncheckedUpdateInput> & ScheduledPostUncheckedUpdateInput) | (Without<...> & ScheduledPostUpdateInput)'.
+app/api/posts/route.ts(842,29): error TS2304: Cannot find name 'ExternalSheetHandoffError'.
+app/api/posts/route.ts(844,56): error TS18046: 'queueErr' is of type 'unknown'.
+app/api/posts/route.ts(845,15): error TS18046: 'queueErr' is of type 'unknown'.
+app/api/posts/route.ts(846,12): error TS18046: 'queueErr' is of type 'unknown'.
+app/api/posts/route.ts(846,55): error TS18046: 'queueErr' is of type 'unknown'.
+app/api/posts/route.ts(847,16): error TS18046: 'queueErr' is of type 'unknown'.
+app/api/posts/route.ts(855,71): error TS18046: 'queueErr' is of type 'unknown'.
+app/api/posts/route.ts(859,19): error TS18046: 'queueErr' is of type 'unknown'.
+app/api/posts/route.ts(860,17): error TS18046: 'queueErr' is of type 'unknown'.
+app/api/posts/route.ts(861,24): error TS18046: 'queueErr' is of type 'unknown'.
+app/api/posts/route.ts(864,19): error TS18046: 'queueErr' is of type 'unknown'.
+app/api/stripe/checkout/route.ts(145,7): error TS2367: This comparison appears to be unintentional because the types '"FREE" | "LITE" | "PRO" | "MAX"' and '"ADMIN"' have no overlap.
+app/api/stripe/checkout/route.ts(172,24): error TS2345: Argument of type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }' is not assignable to parameter of type '{ stripePriceInterval: string | null; stripePriceId: string | null; }'.
+  Property 'stripePriceInterval' is missing in type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }' but required in type '{ stripePriceInterval: string | null; stripePriceId: string | null; }'.
+app/api/stripe/webhook/route.ts(276,7): error TS2353: Object literal may only specify known properties, and 'stripePriceAmountCents' does not exist in type '(Without<UserUpdateInput, UserUncheckedUpdateInput> & UserUncheckedUpdateInput) | (Without<...> & UserUpdateInput)'.
+app/api/stripe/webhook/route.ts(276,31): error TS2304: Cannot find name 'billed'.
+app/api/stripe/webhook/route.ts(277,28): error TS2304: Cannot find name 'billed'.
+app/api/stripe/webhook/route.ts(409,7): error TS2353: Object literal may only specify known properties, and 'stripePriceAmountCents' does not exist in type '(Without<UserUpdateManyMutationInput, UserUncheckedUpdateManyInput> & UserUncheckedUpdateManyInput) | (Without<...> & UserUpdateManyMutationInput)'.
+app/api/stripe/webhook/route.ts(451,19): error TS2304: Cannot find name 'subscriptionPriceId'.
+app/api/stripe/webhook/route.ts(461,7): error TS2304: Cannot find name 'shouldActivateWarmupEntitlement'.
+app/api/stripe/webhook/route.ts(466,13): error TS2304: Cannot find name 'activateWarmupEntitlement'.
+app/api/stripe/webhook/route.ts(469,27): error TS2304: Cannot find name 'subscriptionPeriodEnd'.
+app/api/stripe/webhook/route.ts(481,11): error TS2304: Cannot find name 'deactivateWarmupEntitlement'.
+app/api/user/profile/__tests__/route.test.ts(12,3): error TS2305: Module '"@/lib/discord/community-config"' has no exported member 'DEFAULT_DISCORD_COMMUNITY_INVITE_URL'.
+app/api/user/profile/__tests__/route.test.ts(13,3): error TS2305: Module '"@/lib/discord/community-config"' has no exported member 'discordCommunityInviteUrl'.
+app/api/user/profile/route.ts(19,10): error TS2305: Module '"@/lib/discord/community-config"' has no exported member 'discordCommunityInviteUrl'.
+app/api/va/creators/route.ts(62,9): error TS2353: Object literal may only specify known properties, and 'autoWarmup' does not exist in type 'ConnectedAccountSelect<DefaultArgs>'.
+app/api/va/creators/route.ts(124,27): error TS2339: Property 'autoWarmup' does not exist on type '{ platform: Platform; username: string; displayName: string | null; createdAt: Date; id: string; updatedAt: Date; userId: string; provider: string; providerAccountId: string | null; ... 21 more ...; needsReauthAt: Date | null; }'.
+app/api/va/creators/route.ts(133,32): error TS2339: Property 'warmupScheduled' does not exist on type '{ description: string; id: string; userId: string; scheduledAt: Date; status: PostStatus; campaign: { name: string; id: string; color: string; } | null; }'.
+app/api/va/creators/route.ts(134,29): error TS2339: Property 'recordWarmup' does not exist on type '{ description: string; id: string; userId: string; scheduledAt: Date; status: PostStatus; campaign: { name: string; id: string; color: string; } | null; }'.
+app/api/va/dashboard/route.ts(6,3): error TS2305: Module '"@/components/workspace/dashboard/types"' has no exported member 'VaDashboardResponse'.
+app/billing/page.tsx(117,7): error TS2353: Object literal may only specify known properties, and 'stripePriceAmountCents' does not exist in type 'UserSelect<DefaultArgs>'.
+app/billing/page.tsx(128,10): error TS2339: Property 'stripePriceAmountCents' does not exist on type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }'.
+app/billing/page.tsx(129,10): error TS2339: Property 'stripePriceInterval' does not exist on type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }'.
+app/billing/page.tsx(155,49): error TS2339: Property 'stripePriceInterval' does not exist on type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }'.
+app/billing/page.tsx(162,29): error TS2339: Property 'stripePriceInterval' does not exist on type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }'.
+app/brand/dashboard/BrandOverviewSection.tsx(738,15): error TS2322: Type '{ label: string; value: string; icon: ForwardRefExoticComponent<Omit<LucideProps, "ref"> & RefAttributes<SVGSVGElement>>; accent: any; delta: null; caption: string; }' is not assignable to type 'IntrinsicAttributes & OverviewTileProps'.
+  Property 'accent' does not exist on type 'IntrinsicAttributes & OverviewTileProps'.
+app/brand/dashboard/BrandOverviewSection.tsx(738,23): error TS2304: Cannot find name 'ACCENT'.
+app/campaigns/join/page.tsx(546,21): error TS2304: Cannot find name 'joinFirstStep'.
+app/campaigns/join/page.tsx(557,31): error TS2304: Cannot find name 'clampCreateStep'.
+app/community-view/[communityId]/MemberLeaderboardClient.tsx(51,10): error TS2440: Import declaration conflicts with local declaration of 'Avatar'.
+app/community-view/[communityId]/MemberLeaderboardClient.tsx(324,51): error TS2322: Type '40' is not assignable to type '8 | 10 | undefined'.
+app/community/course/page.tsx(31,10): error TS2300: Duplicate identifier 'RippleLoader'.
+app/community/course/page.tsx(66,10): error TS2300: Duplicate identifier 'RippleLoader'.
+app/community/login/page.tsx(53,8): error TS2304: Cannot find name 'twoFactor'.
+app/community/login/page.tsx(63,41): error TS2304: Cannot find name 'emailHint'.
+app/community/login/page.tsx(63,60): error TS2304: Cannot find name 'emailHint'.
+app/community/login/page.tsx(66,14): error TS2304: Cannot find name 'codeDelayed'.
+app/community/login/page.tsx(74,12): error TS2304: Cannot find name 'AuthCard'.
+app/community/login/page.tsx(75,29): error TS2304: Cannot find name 'handleVerifyCode'.
+app/community/login/page.tsx(76,16): error TS2304: Cannot find name 'error'.
+app/community/login/page.tsx(83,23): error TS2304: Cannot find name 'error'.
+app/community/login/page.tsx(96,24): error TS2304: Cannot find name 'code'.
+app/community/login/page.tsx(98,19): error TS2304: Cannot find name 'setCode'.
+app/community/login/page.tsx(107,28): error TS2304: Cannot find name 'isLoading'.
+app/community/login/page.tsx(108,27): error TS2304: Cannot find name 'code'.
+app/community/login/page.tsx(113,13): error TS2304: Cannot find name 'AuthCard'.
+app/community/login/page.tsx(118,15): error TS2304: Cannot find name 'setTwoFactor'.
+app/community/login/page.tsx(119,15): error TS2304: Cannot find name 'setCode'.
+app/community/login/page.tsx(120,15): error TS2304: Cannot find name 'setError'.
+app/community/login/page.tsx(138,12): error TS2304: Cannot find name 'AuthCard'.
+app/community/login/page.tsx(139,14): error TS2304: Cannot find name 'GoogleAuthButton'.
+app/community/login/page.tsx(140,24): error TS2304: Cannot find name 'handleGoogleSignIn'.
+app/community/login/page.tsx(141,24): error TS2304: Cannot find name 'isGoogleLoading'.
+app/community/login/page.tsx(145,14): error TS2304: Cannot find name 'AuthDivider'.
+app/community/login/page.tsx(147,29): error TS2304: Cannot find name 'handleSubmit'.
+app/community/login/page.tsx(148,16): error TS2304: Cannot find name 'error'.
+app/community/login/page.tsx(155,23): error TS2304: Cannot find name 'error'.
+app/community/login/page.tsx(165,24): error TS2304: Cannot find name 'email'.
+app/community/login/page.tsx(166,34): error TS2304: Cannot find name 'setEmail'.
+app/community/login/page.tsx(178,26): error TS2304: Cannot find name 'password'.
+app/community/login/page.tsx(179,36): error TS2304: Cannot find name 'setPassword'.
+app/community/login/page.tsx(196,28): error TS2304: Cannot find name 'isLoading'.
+app/community/login/page.tsx(201,13): error TS2304: Cannot find name 'AuthCard'.
+app/editor/[creatorId]/page.tsx(110,12): error TS2304: Cannot find name 'initials'.
+app/editor/layout.tsx(224,22): error TS2304: Cannot find name 'onboardingExempt'.
+app/editor/layout.tsx(227,10): error TS2304: Cannot find name 'onboardingConfirmedIncomplete'.
+app/editor/layout.tsx(229,17): error TS2304: Cannot find name 'onboardingExempt'.
+app/editor/layout.tsx(229,35): error TS2304: Cannot find name 'onboardingConfirmedIncomplete'.
+app/login/brand/page.tsx(11,3): error TS2305: Module '"@/components/auth/AuthShell"' has no exported member 'AuthDivider'.
+app/login/page.tsx(11,3): error TS2305: Module '"@/components/auth/AuthShell"' has no exported member 'AuthDivider'.
+app/page.tsx(55,19): error TS2305: Module '"@/lib/pricing-display"' has no exported member 'EARNINGS_ASSUMPTIONS'.
+app/posts/create/page.tsx(98,35): error TS2307: Cannot find module '@/lib/planner/upload-counter' or its corresponding type declarations.
+app/posts/create/page.tsx(569,12): error TS2304: Cannot find name 'uploadLimit'.
+app/posts/create/page.tsx(570,47): error TS2304: Cannot find name 'uploadLimit'.
+app/pricing/decide/page.tsx(23,15): error TS2304: Cannot find name 'SoldTier'.
+app/pricing/decide/page.tsx(103,18): error TS2304: Cannot find name 'SoldTier'.
+app/pricing/decide/page.tsx(152,16): error TS2304: Cannot find name 'chooseFree'.
+app/pricing/decide/page.tsx(171,7): error TS1117: An object literal cannot have multiple properties with the same name.
+app/pricing/decide/page.tsx(175,36): error TS2304: Cannot find name 'SoldTier'.
+app/pricing/decide/page.tsx(316,18): error TS7053: Element implicitly has an 'any' type because expression of type '"free" | "pro" | "max"' can't be used to index type 'Record<"pro" | "max" | "lite", readonly string[]>'.
+  Property 'free' does not exist on type 'Record<"pro" | "max" | "lite", readonly string[]>'.
+app/pricing/decide/page.tsx(316,51): error TS7006: Parameter 'item' implicitly has an 'any' type.
+app/pricing/decide/page.tsx(430,28): error TS2339: Property 'free' does not exist on type 'PlanFeature'.
+app/pricing/page.tsx(4,35): error TS2300: Duplicate identifier 'TRIAL_LIMIT_SENTENCE'.
+app/pricing/page.tsx(19,10): error TS2300: Duplicate identifier 'TRIAL_LIMIT_SENTENCE'.
+app/pricing/page.tsx(52,42): error TS2304: Cannot find name 'SoldTier'.
+app/pricing/page.tsx(53,13): error TS7053: Element implicitly has an 'any' type because expression of type 'SoldTier' can't be used to index type 'PlanFeature'.
+app/pricing/page.tsx(74,13): error TS2304: Cannot find name 'SOLD_TIERS'.
+app/pricing/page.tsx(75,17): error TS2304: Cannot find name 'SoldTier'.
+app/pricing/page.tsx(144,10): error TS2304: Cannot find name 'SoldTier'.
+app/pricing/page.tsx(155,7): error TS2353: Object literal may only specify known properties, and 'badgeIcon' does not exist in type '{ tier: Tier; key: SoldTier; label: string; badge: string; primary: boolean; }'.
+app/pricing/page.tsx(231,25): error TS7053: Element implicitly has an 'any' type because expression of type 'SoldTier' can't be used to index type 'Record<"pro" | "max" | "lite", TierDisplayPrice>'.
+app/pricing/page.tsx(260,18): error TS7053: Element implicitly has an 'any' type because expression of type 'SoldTier' can't be used to index type 'Record<"free" | "pro" | "max", string>'.
+app/pricing/page.tsx(344,40): error TS2339: Property 'free' does not exist on type 'PlanFeature'.
+app/pricing/page.tsx(346,33): error TS2339: Property 'free' does not exist on type 'PlanFeature'.
+app/pricing/page.tsx(346,55): error TS2339: Property 'free' does not exist on type 'PlanFeature'.
+app/register/page.tsx(12,3): error TS2305: Module '"@/components/auth/AuthShell"' has no exported member 'AuthDivider'.
+app/register/page.tsx(135,27): error TS2304: Cannot find name 'MIN_PASSWORD_LENGTH'.
+app/register/page.tsx(136,45): error TS2304: Cannot find name 'MIN_PASSWORD_LENGTH'.
+app/register/page.tsx(383,32): error TS2304: Cannot find name 'MIN_PASSWORD_LENGTH'.
+app/register/page.tsx(390,31): error TS2304: Cannot find name 'MIN_PASSWORD_LENGTH'.
+app/review/harness/discord-connection/page.tsx(41,3): error TS2353: Object literal may only specify known properties, and 'discordUserId' does not exist in type 'LinkStatus'.
+app/review/harness/discord-connection/page.tsx(51,3): error TS2353: Object literal may only specify known properties, and 'discordUserId' does not exist in type 'LinkStatus'.
+app/review/harness/discord-connection/page.tsx(125,7): error TS2322: Type '{ notice: DiscordLinkNotice | null; status: LinkStatus | null; isLoading: boolean; loadFailed: boolean; confirmingDisconnect: boolean; isDisconnecting: boolean; ... 6 more ...; onGateRetry: () => void; }' is not assignable to type 'IntrinsicAttributes & DiscordConnectionCardViewProps'.
+  Property 'gate' does not exist on type 'IntrinsicAttributes & DiscordConnectionCardViewProps'.
+app/review/harness/discord-connection/page.tsx(168,35): error TS2353: Object literal may only specify known properties, and 'gate' does not exist in type 'Partial<DiscordConnectionCardViewProps>'.
+app/review/harness/ripple-agent-full/page.tsx(18,7): error TS2322: Type '{ access: string; campaigns: HarnessAskCampaign[]; niches: HarnessAskNiche[]; }' is not assignable to type 'IntrinsicAttributes & { plan: "free" | "max"; }'.
+  Property 'access' does not exist on type 'IntrinsicAttributes & { plan: "free" | "max"; }'.
+app/review/harness/ripple-agent-limited/page.tsx(20,7): error TS2322: Type '{ access: string; campaigns: HarnessAskCampaign[]; niches: HarnessAskNiche[]; }' is not assignable to type 'IntrinsicAttributes & { plan: "free" | "max"; }'.
+  Property 'access' does not exist on type 'IntrinsicAttributes & { plan: "free" | "max"; }'.
+app/settings/__tests__/page.component.test.tsx(411,12): error TS2304: Cannot find name 'discordCards'.
+app/settings/__tests__/page.component.test.tsx(422,12): error TS2304: Cannot find name 'discordCards'.
+app/settings/__tests__/page.component.test.tsx(433,12): error TS2304: Cannot find name 'discordCards'.
+app/settings/__tests__/page.component.test.tsx(449,12): error TS2304: Cannot find name 'discordCards'.
+app/settings/__tests__/page.component.test.tsx(455,12): error TS2304: Cannot find name 'discordCards'.
+app/va/[creatorId]/page.tsx(113,14): error TS2304: Cannot find name 'initials'.
+app/va/[creatorId]/page.tsx(116,66): error TS2304: Cannot find name 'label'.
+components/alerts/AlertNotificationStrip.tsx(48,7): error TS2367: This comparison appears to be unintentional because the types '"creator" | "campaign"' and '"va"' have no overlap.
+components/alerts/AlertNotificationStrip.tsx(48,40): error TS2339: Property 'vaName' does not exist on type 'never'.
+components/auth/AuthShell.tsx(5,10): error TS2300: Duplicate identifier 'AlertCircle'.
+components/auth/AuthShell.tsx(7,10): error TS2300: Duplicate identifier 'AlertCircle'.
+components/auth/AuthShell.tsx(125,17): error TS2323: Cannot redeclare exported variable 'AuthHeading'.
+components/auth/AuthShell.tsx(125,17): error TS2393: Duplicate function implementation.
+components/auth/AuthShell.tsx(197,17): error TS2323: Cannot redeclare exported variable 'AuthHeading'.
+components/auth/AuthShell.tsx(197,17): error TS2393: Duplicate function implementation.
+components/auth/AuthShell.tsx(211,8): error TS2304: Cannot find name 'label'.
+components/auth/LoginForm.tsx(9,3): error TS2305: Module '"@/components/auth/AuthShell"' has no exported member 'AuthDivider'.
+components/auth/LoginForm.tsx(10,3): error TS2305: Module '"@/components/auth/AuthShell"' has no exported member 'AuthError'.
+components/auth/LoginForm.tsx(12,3): error TS2305: Module '"@/components/auth/AuthShell"' has no exported member 'CodeInput'.
+components/auth/RippleField.tsx(131,11): error TS2451: Cannot redeclare block-scoped variable 'fieldBg'.
+components/auth/RippleField.tsx(131,21): error TS2304: Cannot find name 'readToken'.
+components/auth/RippleField.tsx(132,11): error TS2451: Cannot redeclare block-scoped variable 'rippleRgb'.
+components/auth/RippleField.tsx(133,7): error TS2304: Cannot find name 'hexToRgbTriplet'.
+components/auth/RippleField.tsx(133,23): error TS2304: Cannot find name 'readToken'.
+components/auth/RippleField.tsx(133,52): error TS2304: Cannot find name 'RIPPLE_RGB_FALLBACK'.
+components/auth/RippleField.tsx(139,9): error TS2451: Cannot redeclare block-scoped variable 'rippleRgb'.
+components/auth/RippleField.tsx(139,21): error TS2304: Cannot find name 'readRippleRgb'.
+components/auth/RippleField.tsx(140,9): error TS2451: Cannot redeclare block-scoped variable 'fieldBg'.
+components/auth/RippleField.tsx(144,7): error TS2588: Cannot assign to 'rippleRgb' because it is a constant.
+components/auth/RippleField.tsx(144,19): error TS2304: Cannot find name 'readRippleRgb'.
+components/auth/RippleField.tsx(145,7): error TS2588: Cannot assign to 'fieldBg' because it is a constant.
+components/auth/RippleField.tsx(362,7): error TS2588: Cannot assign to 'rippleRgb' because it is a constant.
+components/auth/RippleField.tsx(362,19): error TS2304: Cannot find name 'readRippleRgb'.
+components/auth/RippleField.tsx(363,7): error TS2588: Cannot assign to 'fieldBg' because it is a constant.
+components/auto-edit/AutoEditSendForms.tsx(52,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'batchSummaryLine'.
+components/auto-edit/AutoEditSendForms.tsx(53,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'isValidReferenceUrl'.
+components/auto-edit/AutoEditSendForms.tsx(54,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'summarizeBatch'.
+components/brand/approvals/ApprovalCard.tsx(181,12): error TS2304: Cannot find name 'post'.
+components/brand/approvals/ApprovalCard.tsx(183,16): error TS2304: Cannot find name 'post'.
+components/brand/messaging/MessagingIntegrationCard.tsx(76,5): error TS2353: Object literal may only specify known properties, and 'accent' does not exist in type '{ label: string; icon: ForwardRefExoticComponent<Omit<LucideProps, "ref"> & RefAttributes<SVGSVGElement>>; oauthPath: string; }'.
+components/brand/messaging/MessagingIntegrationCard.tsx(82,5): error TS2353: Object literal may only specify known properties, and 'accent' does not exist in type '{ label: string; icon: ForwardRefExoticComponent<Omit<LucideProps, "ref"> & RefAttributes<SVGSVGElement>>; oauthPath: string; }'.
+components/campaigns/__tests__/CampaignStatsCard.redesign.test.tsx(123,51): error TS2322: Type '{ campaignId: string; boosted: true; }' is not assignable to type 'IntrinsicAttributes & CampaignStatsCardProps'.
+  Property 'boosted' does not exist on type 'IntrinsicAttributes & CampaignStatsCardProps'.
+components/campaigns/CampaignCreatorLeaderboard.tsx(38,10): error TS2440: Import declaration conflicts with local declaration of 'Avatar'.
+components/campaigns/CampaignCreatorLeaderboard.tsx(181,11): error TS2322: Type '{ name: string | null; src: string | null; size: number; }' is not assignable to type 'IntrinsicAttributes & { name: string | null; image: string | null; }'.
+  Property 'src' does not exist on type 'IntrinsicAttributes & { name: string | null; image: string | null; }'.
+components/campaigns/wizard/__tests__/CreateCampaignWizard.flow.test.tsx(20,10): error TS2305: Module '"@/lib/plan-features"' has no exported member 'PLAN_RAILS_SUMMARY'.
+components/campaigns/wizard/FulfilmentChoice.tsx(53,10): error TS2305: Module '"@/lib/plan-features"' has no exported member 'PLAN_RAILS_SUMMARY'.
+components/campaigns/wizard/StepBasics.tsx(199,31): error TS2304: Cannot find name 'handleCreate'.
+components/CompetitorComparisonTable.tsx(3,10): error TS2300: Duplicate identifier 'Check'.
+components/CompetitorComparisonTable.tsx(3,17): error TS2300: Duplicate identifier 'X'.
+components/CompetitorComparisonTable.tsx(6,10): error TS2300: Duplicate identifier 'Check'.
+components/CompetitorComparisonTable.tsx(6,17): error TS2300: Duplicate identifier 'X'.
+components/dashboard/RangeControls.tsx(144,25): error TS2304: Cannot find name 'labelCls'.
+components/dashboard/RangeControls.tsx(157,25): error TS2304: Cannot find name 'labelCls'.
+components/editor/__tests__/editor-queue-two-sections.component.test.tsx(26,33): error TS2307: Cannot find module '@/components/editor/EditorQueueView' or its corresponding type declarations.
+components/editor/BecomeEditorCard.tsx(35,20): error TS2305: Module '"@/components/auth/AuthShell"' has no exported member 'AuthError'.
+components/editor/EditorApplicationForm.tsx(35,10): error TS2305: Module '"@/components/auth/AuthShell"' has no exported member 'AuthError'.
+components/fable/DepthSection.tsx(42,26): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+components/fable/DepthSection.tsx(43,32): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+components/invites/InviteLandingCard.tsx(39,10): error TS2305: Module '"@/lib/brand-theme"' has no exported member 'accentFillLabel'.
+components/invites/InviteLandingCard.tsx(39,27): error TS2305: Module '"@/lib/brand-theme"' has no exported member 'DEFAULT_ACCENT_PIGMENT'.
+components/landing/InteractiveDemo.tsx(64,3): error TS2353: Object literal may only specify known properties, and 'calendar' does not exist in type 'Record<"dashboard" | "planner" | "editing" | "analytics" | "deals" | "inspiration" | "finances", string>'.
+components/landing/InteractiveDemo.tsx(366,35): error TS2304: Cannot find name 'igData'.
+components/landing/InteractiveDemo.tsx(366,50): error TS2304: Cannot find name 'ttData'.
+components/landing/InteractiveDemo.tsx(377,12): error TS2304: Cannot find name 'campaigns'.
+components/landing/InteractiveDemo.tsx(377,27): error TS7006: Parameter 'c' implicitly has an 'any' type.
+components/landing/InteractiveDemo.tsx(516,12): error TS2304: Cannot find name 'ChevronLeft'.
+components/landing/InteractiveDemo.tsx(518,12): error TS2304: Cannot find name 'ChevronRight'.
+components/landing/InteractiveDemo.tsx(526,12): error TS2304: Cannot find name 'cells'.
+components/landing/InteractiveDemo.tsx(526,23): error TS7006: Parameter 'day' implicitly has an 'any' type.
+components/landing/InteractiveDemo.tsx(526,28): error TS7006: Parameter 'i' implicitly has an 'any' type.
+components/landing/InteractiveDemo.tsx(528,37): error TS2304: Cannot find name 'postsByDay'.
+components/landing/InteractiveDemo.tsx(536,40): error TS7006: Parameter 'p' implicitly has an 'any' type.
+components/landing/InteractiveDemo.tsx(536,43): error TS7006: Parameter 'pi' implicitly has an 'any' type.
+components/landing/InteractiveDemo.tsx(537,77): error TS2304: Cannot find name 'STATUS_DOT'.
+components/landing/InteractiveDemo.tsx(550,60): error TS2304: Cannot find name 'STATUS_DOT'.
+components/landing/InteractiveDemo.tsx(924,13): error TS2304: Cannot find name 'DemoCampaigns'.
+components/layout/__tests__/sidebar-join-discord.test.tsx(71,10): error TS2305: Module '"@/lib/discord/community-config"' has no exported member 'DEFAULT_DISCORD_COMMUNITY_INVITE_URL'.
+components/layout/AppLayout.tsx(4,35): error TS2459: Module '"./Sidebar"' declares 'RippleWordmark' locally, but it is not exported.
+components/layout/JoinDiscordCard.tsx(3,10): error TS2305: Module '"@/lib/discord/community-config"' has no exported member 'DEFAULT_DISCORD_COMMUNITY_INVITE_URL'.
+components/layout/JoinDiscordCard.tsx(76,28): error TS2304: Cannot find name 'inviteFromProfile'.
+components/layout/WorkspaceSidebar.tsx(483,22): error TS2304: Cannot find name 'initials'.
+components/leaderboard/CreatorLeaderboard.tsx(172,39): error TS2304: Cannot find name 'RANK_AVATAR_HUES'.
+components/leaderboard/CreatorLeaderboard.tsx(172,69): error TS2304: Cannot find name 'RANK_AVATAR_HUES'.
+components/org/OrgCreatorsRoster.tsx(362,14): error TS2304: Cannot find name 'ChevronDown'.
+components/org/OrgCreatorsRoster.tsx(658,29): error TS2304: Cannot find name 'CHIP'.
+components/org/OrgInviteCreatorsCard.tsx(350,29): error TS2304: Cannot find name 'LABEL_CLASS'.
+components/org/OrgInviteCreatorsCard.tsx(391,31): error TS2304: Cannot find name 'LABEL_CLASS'.
+components/org/OrgInviteCreatorsCard.tsx(412,29): error TS2304: Cannot find name 'LABEL_CLASS'.
+components/posts/__tests__/new-video-composer-flow.test.tsx(314,11): error TS2304: Cannot find name 'advanceTo'.
+components/posts/__tests__/new-video-composer-flow.test.tsx(352,11): error TS2304: Cannot find name 'advanceTo'.
+components/posts/__tests__/new-video-composer-flow.test.tsx(424,11): error TS2304: Cannot find name 'advanceTo'.
+components/posts/__tests__/new-video-composer-flow.test.tsx(455,11): error TS2304: Cannot find name 'advanceTo'.
+components/posts/__tests__/new-video-composer-flow.test.tsx(476,11): error TS2304: Cannot find name 'backTo'.
+components/posts/__tests__/new-video-composer-flow.test.tsx(495,11): error TS2304: Cannot find name 'advanceTo'.
+components/posts/__tests__/new-video-composer-flow.test.tsx(497,11): error TS2304: Cannot find name 'advanceTo'.
+components/posts/__tests__/new-video-composer-flow.test.tsx(508,11): error TS2304: Cannot find name 'advanceTo'.
+components/posts/__tests__/new-video-composer-platform-gate.test.tsx(422,11): error TS2304: Cannot find name 'advanceTo'.
+components/posts/composer/__tests__/batch-source-drive-decoy.test.tsx(35,23): error TS2322: Type '{ source: BatchSource; onSource: Mock<Procedure> | ((s: BatchSource) => void); items: readonly StagedItem[]; onAddFiles: Mock<Procedure> | ((files: FileList | null) => void); ... 11 more ...; subtitle: string; }' is not assignable to type 'BatchSourceScreenProps'.
+  Types of property 'blocked' are incompatible.
+    Type 'string | null | undefined' is not assignable to type 'string | null'.
+      Type 'undefined' is not assignable to type 'string | null'.
+components/posts/composer/__tests__/batch-source-drive-decoy.test.tsx(81,15): error TS2322: Type '{ folderUrl: string; source: BatchSource; onSource: Mock<Procedure> | ((s: BatchSource) => void); items: readonly StagedItem[]; onAddFiles: Mock<...> | ((files: FileList | null) => void); ... 10 more ...; subtitle: string; }' is not assignable to type 'BatchSourceScreenProps'.
+  Types of property 'blocked' are incompatible.
+    Type 'string | null | undefined' is not assignable to type 'string | null'.
+      Type 'undefined' is not assignable to type 'string | null'.
+components/posts/composer/__tests__/batch-source-no-decoy-cta.edge.test.tsx(34,23): error TS2322: Type '{ source: BatchSource; onSource: Mock<Procedure> | ((s: BatchSource) => void); items: readonly StagedItem[]; onAddFiles: Mock<Procedure> | ((files: FileList | null) => void); ... 11 more ...; subtitle: string; }' is not assignable to type 'BatchSourceScreenProps'.
+  Types of property 'blocked' are incompatible.
+    Type 'string | null | undefined' is not assignable to type 'string | null'.
+      Type 'undefined' is not assignable to type 'string | null'.
+components/posts/composer/__tests__/batch-source-no-decoy-cta.edge.test.tsx(89,11): error TS2353: Object literal may only specify known properties, and 'description' does not exist in type 'StagedItem'.
+components/posts/composer/__tests__/lite-editing-greyed-out.test.tsx(180,18): error TS2345: Argument of type '"assets"' is not assignable to parameter of type 'ComposerStepId'.
+components/posts/composer/BatchMaterialScreen.tsx(70,8): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'BatchEditUnavailable'.
+components/posts/composer/BatchMaterialScreen.tsx(404,11): error TS2322: Type '{ heading: string; subtitle: string; source: BatchSource; onSource: (s: BatchSource) => void; items: readonly StagedItem[]; onAddFiles: (f: FileList | null) => void; ... 7 more ...; onNext: () => void; }' is not assignable to type 'IntrinsicAttributes & BatchSourceScreenProps'.
+  Property 'heading' does not exist on type 'IntrinsicAttributes & BatchSourceScreenProps'.
+components/posts/composer/BatchPostPanel.tsx(84,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'FOLLOW_BATCH_DEAL'.
+components/posts/composer/BatchPostPanel.tsx(91,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'summarizeBatch'.
+components/posts/composer/BatchPostPanel.tsx(371,30): error TS2339: Property 'description' does not exist on type 'StagedItem'.
+components/posts/composer/BatchPostPanel.tsx(435,13): error TS2353: Object literal may only specify known properties, and 'description' does not exist in type 'StagedItem'.
+components/posts/composer/BatchPostPanel.tsx(748,7): error TS2345: Argument of type '{ hashtags?: string | undefined; campaignId?: string | null | undefined; ref: string; source: BatchSource | undefined; filename: string; file: File | undefined; driveFileId: string | undefined; description: any; scheduledAt: string; }[]' is not assignable to parameter of type 'readonly BatchPostRunItem[]'.
+  Type '{ hashtags?: string | undefined; campaignId?: string | null | undefined; ref: string; source: BatchSource | undefined; filename: string; file: File | undefined; driveFileId: string | undefined; description: any; scheduledAt: string; }' is not assignable to type 'BatchPostRunItem'.
+    Types of property 'source' are incompatible.
+      Type 'BatchSource | undefined' is not assignable to type 'BatchSource'.
+        Type 'undefined' is not assignable to type 'BatchSource'.
+components/posts/composer/BatchPostPanel.tsx(754,27): error TS2339: Property 'description' does not exist on type 'StagedItem'.
+components/posts/composer/BatchPostPanel.tsx(794,27): error TS2339: Property 'description' does not exist on type 'StagedItem'.
+components/posts/composer/BatchPostPanel.tsx(810,18): error TS2345: Argument of type '{ videoId?: string | undefined; hashtags?: string | undefined; campaignId?: string | null | undefined; ref: string; source: BatchSource | undefined; filename: string; file: File | undefined; driveFileId: string | undefined; description: any; scheduledAt: string; }[]' is not assignable to parameter of type 'readonly BatchPostRunItem[]'.
+  Type '{ videoId?: string | undefined; hashtags?: string | undefined; campaignId?: string | null | undefined; ref: string; source: BatchSource | undefined; filename: string; file: File | undefined; driveFileId: string | undefined; description: any; scheduledAt: string; }' is not assignable to type 'BatchPostRunItem'.
+    Types of property 'source' are incompatible.
+      Type 'BatchSource | undefined' is not assignable to type 'BatchSource'.
+        Type 'undefined' is not assignable to type 'BatchSource'.
+components/posts/composer/BatchPostPanel.tsx(844,13): error TS2322: Type '{ heading: string; subtitle: string; source: BatchSource; onSource: Dispatch<SetStateAction<BatchSource>>; items: readonly StagedItem[]; ... 8 more ...; onNext: () => void; }' is not assignable to type 'IntrinsicAttributes & BatchSourceScreenProps'.
+  Property 'heading' does not exist on type 'IntrinsicAttributes & BatchSourceScreenProps'.
+components/posts/composer/BatchPostPanel.tsx(1082,33): error TS2339: Property 'description' does not exist on type 'StagedItem'.
+components/posts/composer/BatchResultsScreen.tsx(132,59): error TS2339: Property 'editRequestId' does not exist on type '{ readonly ref: string; readonly status: "planned"; readonly postId: string; readonly replayed?: boolean | undefined; }'.
+components/posts/composer/BatchResultsScreen.tsx(140,59): error TS2339: Property 'editFailure' does not exist on type '{ readonly ref: string; readonly status: "planned"; readonly postId: string; readonly replayed?: boolean | undefined; }'.
+components/posts/composer/BatchResultsScreen.tsx(145,68): error TS2339: Property 'editFailure' does not exist on type '{ readonly ref: string; readonly status: "planned"; readonly postId: string; readonly replayed?: boolean | undefined; }'.
+components/posts/composer/NewVideoComposer.tsx(141,10): error TS2440: Import declaration conflicts with local declaration of 'PlatformsStep'.
+components/posts/composer/NewVideoComposer.tsx(326,15): error TS2304: Cannot find name 'InstagramIcon'.
+components/posts/composer/NewVideoComposer.tsx(328,15): error TS2304: Cannot find name 'TikTokIcon'.
+components/posts/composer/NewVideoComposer.tsx(330,15): error TS2304: Cannot find name 'YouTubeIcon'.
+components/posts/composer/NewVideoComposer.tsx(332,15): error TS2304: Cannot find name 'FacebookIcon'.
+components/posts/composer/NewVideoComposer.tsx(1509,5): error TS18004: No value exists in scope for the shorthand property 'autoEdit'. Either declare one or provide an initializer.
+components/posts/composer/NewVideoComposer.tsx(1510,17): error TS2304: Cannot find name 'assets'.
+components/posts/composer/NewVideoComposer.tsx(1530,5): error TS18004: No value exists in scope for the shorthand property 'autoEdit'. Either declare one or provide an initializer.
+components/posts/composer/NewVideoComposer.tsx(1531,17): error TS2304: Cannot find name 'assets'.
+components/posts/composer/NewVideoComposer.tsx(1784,5): error TS2304: Cannot find name 'setAssets'.
+components/posts/composer/NewVideoComposer.tsx(1785,5): error TS2304: Cannot find name 'setAssetsError'.
+components/posts/composer/NewVideoComposer.tsx(1790,5): error TS2304: Cannot find name 'setAutoEdit'.
+components/posts/composer/NewVideoComposer.tsx(1791,5): error TS2304: Cannot find name 'setEditorNotes'.
+components/posts/composer/NewVideoComposer.tsx(2665,20): error TS2304: Cannot find name 'editorNotes'.
+components/posts/composer/NewVideoComposer.tsx(2666,27): error TS2304: Cannot find name 'assets'.
+components/posts/composer/NewVideoComposer.tsx(2666,39): error TS7006: Parameter 'a' implicitly has an 'any' type.
+components/posts/composer/NewVideoComposer.tsx(2672,13): error TS18004: No value exists in scope for the shorthand property 'autoEdit'. Either declare one or provide an initializer.
+components/posts/composer/NewVideoComposer.tsx(2692,6): error TS2304: Cannot find name 'assets'.
+components/posts/composer/NewVideoComposer.tsx(2692,14): error TS2304: Cannot find name 'autoEdit'.
+components/posts/composer/NewVideoComposer.tsx(2692,45): error TS2304: Cannot find name 'editorNotes'.
+components/posts/composer/NewVideoComposer.tsx(2744,11): error TS2304: Cannot find name 'premiumRail'.
+components/posts/composer/NewVideoComposer.tsx(2802,9): error TS2304: Cannot find name 'autoEdit'.
+components/posts/composer/NewVideoComposer.tsx(2803,9): error TS2304: Cannot find name 'assets'.
+components/posts/composer/NewVideoComposer.tsx(2825,5): error TS2304: Cannot find name 'assets'.
+components/posts/composer/NewVideoComposer.tsx(2826,5): error TS2304: Cannot find name 'autoEdit'.
+components/posts/composer/NewVideoComposer.tsx(2837,5): error TS2304: Cannot find name 'premiumRail'.
+components/posts/composer/NewVideoComposer.tsx(3665,12): error TS2367: This comparison appears to be unintentional because the types 'ComposerStepId' and '"assets"' have no overlap.
+components/posts/composer/NewVideoComposer.tsx(3667,21): error TS2304: Cannot find name 'editGate'.
+components/posts/composer/NewVideoComposer.tsx(3669,23): error TS2304: Cannot find name 'assets'.
+components/posts/composer/NewVideoComposer.tsx(3670,25): error TS2304: Cannot find name 'autoEdit'.
+components/posts/composer/NewVideoComposer.tsx(3671,22): error TS2304: Cannot find name 'editorNotes'.
+components/posts/composer/NewVideoComposer.tsx(3672,26): error TS2304: Cannot find name 'assetsUploading'.
+components/posts/composer/NewVideoComposer.tsx(3673,22): error TS2304: Cannot find name 'assetsError'.
+components/posts/composer/NewVideoComposer.tsx(3674,44): error TS2304: Cannot find name 'handleAssetFiles'.
+components/posts/composer/NewVideoComposer.tsx(3675,25): error TS2304: Cannot find name 'handleAssetRemove'.
+components/posts/composer/NewVideoComposer.tsx(3676,33): error TS2304: Cannot find name 'setAutoEdit'.
+components/posts/composer/NewVideoComposer.tsx(3677,30): error TS2304: Cannot find name 'setEditorNotes'.
+components/posts/composer/NewVideoComposer.tsx(3681,40): error TS2304: Cannot find name 'handleBuyCredits'.
+components/posts/EmptyStatusRow.tsx(138,9): error TS2304: Cannot find name 'isPending'.
+components/posts/PlannerSlideout.tsx(5088,11): error TS2304: Cannot find name 'postingEnabled'.
+components/posts/PlannerViewerBoard.tsx(107,3): error TS2304: Cannot find name 'ViewerEditorState'.
+components/posts/PlannerViewerBoard.tsx(486,13): error TS2304: Cannot find name 'PHASE_TONE'.
+components/posts/PostCommentThread.tsx(130,20): error TS2304: Cannot find name 'getInitials'.
+components/posts/PostPlannerTable.tsx(2042,69): error TS2304: Cannot find name 'dedupeSalt'.
+components/posts/PostPlannerTable.tsx(2042,86): error TS2304: Cannot find name 'dedupeSalt'.
+components/posts/PostPlannerTable.tsx(2435,18): error TS2741: Property 'campaignBoosted' is missing in type '{ key: string; post: ApiPost; onClick: () => void; isPending: boolean; onPhaseChange: (next: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "ERROR" | "POSTED") => Promise<void>; ... 6 more ...; onDeleteRequest: () => void; }' but required in type 'RowProps'.
+components/posts/PostPlannerTable.tsx(2482,19): error TS2322: Type '{ phase: "NOT_STARTED"; variant: "footer"; section: { key: "upNext" | "thisWeek" | "later"; label: string; }; isPending: boolean; onAdd: () => void; }' is not assignable to type 'IntrinsicAttributes & EmptyStatusRowProps'.
+  Property 'isPending' does not exist on type 'IntrinsicAttributes & EmptyStatusRowProps'.
+components/posts/PostPlannerTable.tsx(2603,15): error TS2322: Type '{ phase: "NOT_STARTED"; variant: "empty"; section: { key: string; label: string; }; isPending: boolean; onAdd: () => void; }' is not assignable to type 'IntrinsicAttributes & EmptyStatusRowProps'.
+  Property 'isPending' does not exist on type 'IntrinsicAttributes & EmptyStatusRowProps'.
+components/posts/PostPlannerTable.tsx(2638,17): error TS2322: Type '{ phase: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "ERROR" | "POSTED"; variant: "empty"; isPending: boolean; onAdd: () => void; }' is not assignable to type 'IntrinsicAttributes & EmptyStatusRowProps'.
+  Property 'isPending' does not exist on type 'IntrinsicAttributes & EmptyStatusRowProps'.
+components/posts/PostPlannerTable.tsx(2683,19): error TS2322: Type '{ phase: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "ERROR" | "POSTED"; variant: "footer"; isPending: boolean; onAdd: () => void; }' is not assignable to type 'IntrinsicAttributes & EmptyStatusRowProps'.
+  Property 'isPending' does not exist on type 'IntrinsicAttributes & EmptyStatusRowProps'.
+components/posts/PostPlannerTable.tsx(3013,20): error TS2741: Property 'campaignBoosted' is missing in type '{ key: string; post: ApiPost; onClick: () => void; isPending: boolean; onPhaseChange: (next: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "ERROR" | "POSTED") => void; onScheduleChange: (next: string) => void; ... 5 more ...; onDeleteRequest: () => void; }' but required in type 'RowProps'.
+components/posts/ReadOnlyPostDetail.tsx(74,16): error TS2304: Cannot find name 'EDITOR_STATE'.
+components/posts/ReadOnlyPostDetail.tsx(74,39): error TS2304: Cannot find name 'EDITOR_STATE'.
+components/posts/ReadOnlyPostDetail.tsx(157,27): error TS2304: Cannot find name 'LETTERBOX'.
+components/posts/ReadOnlyPostDetail.tsx(244,31): error TS2304: Cannot find name 'LETTERBOX'.
+components/pricing/PlanEarningsBadge.tsx(73,18): error TS2304: Cannot find name 'a'.
+components/pricing/PlanEarningsBadge.tsx(80,38): error TS2304: Cannot find name 'a'.
+components/pricing/PlanEarningsBadge.tsx(97,20): error TS2304: Cannot find name 'a'.
+components/settings/CreatorAccountCard.tsx(107,11): error TS17001: JSX elements cannot have multiple attributes with the same name.
+components/settings/CreatorAccountCard.tsx(107,43): error TS2339: Property 'target' does not exist on type 'boolean'.
+components/settings/CreatorAlertEmailCard.tsx(105,11): error TS17001: JSX elements cannot have multiple attributes with the same name.
+components/settings/CreatorAlertEmailCard.tsx(105,43): error TS2339: Property 'target' does not exist on type 'boolean'.
+components/team/LeaderVaOverviewView.tsx(88,23): error TS2339: Property 'todayRate' does not exist on type '{ vas: number; creators: number; }'.
+components/team/LeaderVaOverviewView.tsx(107,22): error TS2339: Property 'warmupCompleted' does not exist on type 'VaRow'.
+components/team/LeaderVaOverviewView.tsx(113,17): error TS2339: Property 'warmupTodayTotal' does not exist on type 'VaRow'.
+components/team/LeaderVaOverviewView.tsx(114,24): error TS2339: Property 'warmupTodayDone' does not exist on type 'VaRow'.
+components/team/LeaderVaOverviewView.tsx(114,45): error TS2339: Property 'warmupTodayTotal' does not exist on type 'VaRow'.
+components/ui/DateTimePicker.tsx(723,27): error TS2304: Cannot find name 'effectiveTheme'.
+components/va/VaBrandApprovalCard.tsx(138,14): error TS2304: Cannot find name 'safeDate'.
+components/va/VaBrandApprovalCard.tsx(150,18): error TS2304: Cannot find name 'PlatformGlyph'.
+components/va/VaBrandApprovalCard.tsx(174,28): error TS2367: This comparison appears to be unintentional because the types 'ApprovalBusy' and '"send"' have no overlap.
+components/va/VaBrandApprovalCard.tsx(206,11): error TS2304: Cannot find name 'needsChanges'.
+components/va/VaBrandApprovalCard.tsx(215,24): error TS2304: Cannot find name 'handleApprove'.
+components/va/VaBrandApprovalCard.tsx(226,30): error TS2304: Cannot find name 'setNeedsChanges'.
+components/va/VaBrandApprovalCard.tsx(279,13): error TS2304: Cannot find name 'approveSpendsCreditsCopy'.
+components/va/VaBrandApprovalCard.tsx(281,24): error TS2304: Cannot find name 'premiumApproveCredits'.
+components/workspace/dashboard/VaDashboardView.tsx(25,15): error TS2305: Module '"./types"' has no exported member 'VaDashboardResponse'.
+components/workspace/dashboard/VaDashboardView.tsx(80,43): error TS2304: Cannot find name 'period'.
+components/workspace/dashboard/VaDashboardView.tsx(96,67): error TS2304: Cannot find name 'period'.
+components/workspace/dashboard/VaDashboardView.tsx(110,11): error TS18004: No value exists in scope for the shorthand property 'period'. Either declare one or provide an initializer.
+components/workspace/dashboard/VaDashboardView.tsx(143,7): error TS2304: Cannot find name 'setDashboard'.
+components/workspace/dashboard/VaDashboardView.tsx(155,13): error TS2304: Cannot find name 'initialData'.
+components/workspace/dashboard/VaDashboardView.tsx(158,15): error TS2304: Cannot find name 'dashboard'.
+components/workspace/dashboard/VaDashboardView.tsx(165,15): error TS2304: Cannot find name 'Flame'.
+components/workspace/dashboard/VaDashboardView.tsx(170,15): error TS2304: Cannot find name 'Flame'.
+components/workspace/dashboard/VaDashboardView.tsx(180,16): error TS2304: Cannot find name 'formatRate'.
+components/workspace/dashboard/VaDashboardView.tsx(181,15): error TS2304: Cannot find name 'Percent'.
+components/workspace/dashboard/VaDashboardView.tsx(185,7): error TS2304: Cannot find name 'dashboard'.
+components/workspace/dashboard/VaDashboardView.tsx(187,9): error TS2451: Cannot redeclare block-scoped variable 'people'.
+components/workspace/dashboard/VaDashboardView.tsx(190,53): error TS2339: Property 'autoWarmup' does not exist on type 'VaAccount'.
+components/workspace/dashboard/VaDashboardView.tsx(191,51): error TS2339: Property 'cookieLinked' does not exist on type 'VaAccount'.
+components/workspace/dashboard/VaDashboardView.tsx(202,68): error TS2304: Cannot find name 'Flame'.
+components/workspace/dashboard/VaDashboardView.tsx(239,9): error TS2451: Cannot redeclare block-scoped variable 'people'.
+components/workspace/dashboard/VaDashboardView.tsx(262,37): error TS2304: Cannot find name 'period'.
+components/workspace/dashboard/VaDashboardView.tsx(262,55): error TS2304: Cannot find name 'setPeriod'.
+components/workspace/dashboard/VaDashboardView.tsx(271,17): error TS2304: Cannot find name 'dashboard'.
+components/workspace/dashboard/VaDashboardView.tsx(278,17): error TS2304: Cannot find name 'dashboard'.
+components/workspace/dashboard/VaDashboardView.tsx(287,17): error TS2304: Cannot find name 'dashboard'.
+components/workspace/dashboard/VaDashboardView.tsx(292,39): error TS2304: Cannot find name 'dashboard'.
+components/workspace/dashboard/WorkspacePersonBreakdown.tsx(105,29): error TS2304: Cannot find name 'initials'.
+e2e/visual/capture.ts(2932,15): error TS2304: Cannot find name 'bg'.
+e2e/visual/harness-components/AskProposalCardStates.tsx(186,42): error TS2322: Type '{ proposalId: "pending" | "partial" | "expired" | "pending-scheduled" | "pending-posted" | "applying" | "applied-fresh" | "applied-replay" | "failed-permanent" | "failed-transient"; campaignNames: { ...; }; }' is not assignable to type 'IntrinsicAttributes & { proposalId: string; }'.
+  Property 'campaignNames' does not exist on type 'IntrinsicAttributes & { proposalId: string; }'.
+e2e/visual/harness-components/BatchPlanHarness.tsx(578,11): error TS2322: Type '{ campaigns: { id: string; name: string; }[]; allowance: { limit: number | null; remaining: number | null; } | null; editGate: { planEligible: boolean; creditMetered: boolean; balanceCredits: number; requiredCredits: number; accountStatus: "ACTIVE" | ... 1 more ... | null; trialEditsRemaining: number | null; } | nul...' is not assignable to type 'IntrinsicAttributes & BatchPlanPanelProps'.
+  Property 'allowance' does not exist on type 'IntrinsicAttributes & BatchPlanPanelProps'.
+lib/__tests__/brand-theme-accent.test.ts(35,3): error TS2724: '"@/lib/brand-theme"' has no exported member named 'readableOnGround'. Did you mean 'readableForeground'?
+lib/__tests__/brand-theme-accent.test.ts(36,3): error TS2305: Module '"@/lib/brand-theme"' has no exported member 'readableOnSurfaces'.
+lib/__tests__/brand-theme-accent.test.ts(37,3): error TS2305: Module '"@/lib/brand-theme"' has no exported member 'resolveSurfaces'.
+lib/__tests__/brand-theme-accent.test.ts(38,3): error TS2305: Module '"@/lib/brand-theme"' has no exported member 'accentFillLabel'.
+lib/__tests__/brand-theme-accent.test.ts(39,3): error TS2305: Module '"@/lib/brand-theme"' has no exported member 'contrastRatio'.
+lib/__tests__/brand-theme-accent.test.ts(40,3): error TS2305: Module '"@/lib/brand-theme"' has no exported member 'DEFAULT_DAY_GROUND'.
+lib/__tests__/brand-theme-accent.test.ts(41,3): error TS2305: Module '"@/lib/brand-theme"' has no exported member 'DEFAULT_NIGHT_GROUND'.
+lib/__tests__/brand-theme-accent.test.ts(42,3): error TS2305: Module '"@/lib/brand-theme"' has no exported member 'DEFAULT_ACCENT_PIGMENT'.
+lib/__tests__/brand-theme-accent.test.ts(43,3): error TS2305: Module '"@/lib/brand-theme"' has no exported member 'DEFAULT_DAY_SURFACES'.
+lib/__tests__/brand-theme-accent.test.ts(44,3): error TS2305: Module '"@/lib/brand-theme"' has no exported member 'DEFAULT_NIGHT_SURFACES'.
+lib/__tests__/brand-theme-accent.test.ts(190,21): error TS2345: Argument of type 'unknown' is not assignable to parameter of type 'string | undefined'.
+lib/__tests__/brand-theme-accent.test.ts(478,40): error TS7006: Parameter 's' implicitly has an 'any' type.
+lib/__tests__/brand-theme-accent.test.ts(480,19): error TS7006: Parameter 's' implicitly has an 'any' type.
+lib/__tests__/brand-theme-accent.test.ts(480,22): error TS7006: Parameter 'i' implicitly has an 'any' type.
+lib/__tests__/brand-theme-accent.test.ts(546,33): error TS7006: Parameter 's' implicitly has an 'any' type.
+lib/__tests__/brand-theme-accent.test.ts(555,38): error TS7006: Parameter 's' implicitly has an 'any' type.
+lib/__tests__/impersonation-view-plan.test.ts(32,42): error TS2339: Property 'creditMetered' does not exist on type '{ plan: "MAX"; storedPlan: "MAX"; planExpiresAt: null; isPro: boolean; isMax: boolean; isAdmin: boolean; trialUser: boolean; trialDecisionMade: boolean; needsDecision: boolean; needsReconcile: boolean; ... 5 more ...; campaigns: { ...; }; }'.
+lib/__tests__/partner-call-booking-url-seed.test.ts(24,10): error TS2724: '"@/lib/site-settings"' has no exported member named 'DEFAULT_PARTNER_CALL_BOOKING_URL'. Did you mean 'getPartnerCallBookingUrl'?
+lib/__tests__/plan-effective-status-edge-cases.test.ts(396,28): error TS2339: Property 'postsRemaining' does not exist on type '{ isTrialing: boolean; trialExpired: boolean; trialEndsAt: Date | null; trialPostsUsed: number; trialPostsLimit: number; postsUsed: number; postsLimit: any; campaignsUsed: number; campaignsLimit: any; }'.
+lib/__tests__/plan-limits-agree.test.ts(31,42): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-limits-agree.test.ts(35,42): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-limits-agree.test.ts(43,39): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-limits-agree.test.ts(44,39): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-limits-agree.test.ts(71,21): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-limits-agree.test.ts(72,21): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-limits-agree.test.ts(73,21): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-limits-agree.test.ts(74,21): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-pro-max-feature-parity.test.ts(528,34): error TS2339: Property 'lite' does not exist on type 'Record<"free" | "pro" | "max", readonly string[]>'.
+lib/__tests__/plan-pro-max-feature-parity.test.ts(576,24): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-pro-max-feature-parity.test.ts(576,56): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-pro-max-feature-parity.test.ts(577,24): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-pro-max-feature-parity.test.ts(579,24): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-pro-max-feature-parity.test.ts(579,69): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-pro-max-feature-parity.test.ts(580,24): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-pro-max-feature-parity.test.ts(581,19): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/plan-tier-restructure.test.ts(241,26): error TS2345: Argument of type '"LITE"' is not assignable to parameter of type 'Plan'.
+lib/__tests__/plan-tier-restructure.test.ts(242,26): error TS2345: Argument of type '"LITE"' is not assignable to parameter of type 'Plan'.
+lib/__tests__/plan-tier-restructure.test.ts(249,34): error TS2345: Argument of type '"ULTRA"' is not assignable to parameter of type 'Plan'.
+lib/__tests__/plan-tier-restructure.test.ts(250,34): error TS2345: Argument of type '"ULTRA"' is not assignable to parameter of type 'Plan'.
+lib/__tests__/plan-tier-restructure.test.ts(314,9): error TS2322: Type '"LITE"' is not assignable to type 'Plan'.
+lib/__tests__/plan-tier-restructure.test.ts(321,9): error TS2322: Type '"LITE"' is not assignable to type 'Plan'.
+lib/__tests__/plan-tier-restructure.test.ts(338,27): error TS2345: Argument of type '"ULTRA"' is not assignable to parameter of type 'Plan'.
+lib/__tests__/plan-tier-restructure.test.ts(348,26): error TS2345: Argument of type '{ plan: "ULTRA"; trialEndsAt: null; stripeSubscriptionId: null; trialDecisionMade: boolean; }' is not assignable to parameter of type 'EffectivePlanUser'.
+  Types of property 'plan' are incompatible.
+    Type '"ULTRA"' is not assignable to type 'Plan'.
+lib/__tests__/plan-tombstone-and-membership.test.ts(44,3): error TS2322: Type '"ULTRA"' is not assignable to type 'Plan'.
+lib/__tests__/plan-tombstone-and-membership.test.ts(69,39): error TS2345: Argument of type '"FREE" | "LITE" | "PRO" | "MAX" | "ADMIN" | "ULTRA"' is not assignable to parameter of type 'Plan'.
+  Type '"LITE"' is not assignable to type 'Plan'.
+lib/__tests__/plan-tombstone-and-membership.test.ts(80,39): error TS2345: Argument of type '"FREE" | "LITE" | "PRO" | "MAX" | "ADMIN" | "ULTRA"' is not assignable to parameter of type 'Plan'.
+  Type '"LITE"' is not assignable to type 'Plan'.
+lib/__tests__/plan-tombstone-and-membership.test.ts(87,27): error TS2345: Argument of type '"ULTRA"' is not assignable to parameter of type 'Plan'.
+lib/__tests__/plan-tombstone-and-membership.test.ts(93,32): error TS2345: Argument of type '"ULTRA"' is not assignable to parameter of type 'Plan'.
+lib/__tests__/plan-tombstone-and-membership.test.ts(102,39): error TS2345: Argument of type '"FREE" | "LITE" | "PRO" | "MAX" | "ADMIN" | "ULTRA"' is not assignable to parameter of type 'Plan'.
+  Type '"LITE"' is not assignable to type 'Plan'.
+lib/__tests__/plan-tombstone-and-membership.test.ts(112,39): error TS2345: Argument of type '"FREE" | "LITE" | "PRO" | "MAX" | "ADMIN" | "ULTRA"' is not assignable to parameter of type 'Plan'.
+  Type '"LITE"' is not assignable to type 'Plan'.
+lib/__tests__/plan-trial-inflight-window.test.ts(332,26): error TS2339: Property 'postsRemaining' does not exist on type '{ isTrialing: boolean; trialExpired: boolean; trialEndsAt: Date | null; trialPostsUsed: number; trialPostsLimit: number; postsUsed: number; postsLimit: any; campaignsUsed: number; campaignsLimit: any; }'.
+lib/__tests__/plan-trial-post-budget.test.ts(121,26): error TS2339: Property 'postsRemaining' does not exist on type '{ isTrialing: boolean; trialExpired: boolean; trialEndsAt: Date | null; trialPostsUsed: number; trialPostsLimit: number; postsUsed: number; postsLimit: any; campaignsUsed: number; campaignsLimit: any; }'.
+lib/__tests__/plan-trial-post-budget.test.ts(132,26): error TS2339: Property 'postsRemaining' does not exist on type '{ isTrialing: boolean; trialExpired: boolean; trialEndsAt: Date | null; trialPostsUsed: number; trialPostsLimit: number; postsUsed: number; postsLimit: any; campaignsUsed: number; campaignsLimit: any; }'.
+lib/__tests__/plan-trial-post-budget.test.ts(150,26): error TS2339: Property 'postsRemaining' does not exist on type '{ isTrialing: boolean; trialExpired: boolean; trialEndsAt: Date | null; trialPostsUsed: number; trialPostsLimit: number; postsUsed: number; postsLimit: any; campaignsUsed: number; campaignsLimit: any; }'.
+lib/__tests__/pricing-two-rails-honesty.test.ts(34,25): error TS2305: Module '"@/lib/plan-features"' has no exported member 'PLAN_RAILS_SUMMARY'.
+lib/__tests__/pricing-two-rails-honesty.test.ts(39,3): error TS2459: Module '"@/lib/pricing-display"' declares 'PLAN_RAILS_SUMMARY' locally, but it is not exported.
+lib/__tests__/pricing-two-rails-honesty.test.ts(153,34): error TS7053: Element implicitly has an 'any' type because expression of type '"pro" | "max" | "lite"' can't be used to index type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+  Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/pricing-two-rails-honesty.test.ts(200,32): error TS2339: Property 'lite' does not exist on type 'Record<"free" | "pro" | "max", readonly string[]>'.
+lib/__tests__/pricing-v2-tiers.test.ts(194,43): error TS2339: Property 'lite' does not exist on type 'Record<"free" | "pro" | "max", readonly string[]>'.
+lib/__tests__/pricing-v2-tiers.test.ts(206,43): error TS2339: Property 'lite' does not exist on type 'Record<"free" | "pro" | "max", readonly string[]>'.
+lib/__tests__/pricing-v2-tiers.test.ts(212,34): error TS2339: Property 'lite' does not exist on type 'Record<"free" | "pro" | "max", readonly string[]>'.
+lib/__tests__/pricing-v2-tiers.test.ts(223,19): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/refresh-cap-constants.test.ts(23,24): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/refresh-cap-constants.test.ts(31,24): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/__tests__/remove-creator.integration.test.ts(375,3): error TS1117: An object literal cannot have multiple properties with the same name.
+lib/__tests__/remove-creator.test.ts(67,5): error TS1117: An object literal cannot have multiple properties with the same name.
+lib/__tests__/remove-creator.test.ts(186,23): error TS2339: Property 'editTask' does not exist on type '{ $queryRaw: Mock<(..._args: unknown[]) => Promise<never[]>>; brandMembership: { deleteMany: Mock<Procedure>; }; campaign: { findMany: Mock<Procedure>; updateMany: Mock<...>; }; ... 12 more ...; $transaction: Mock<...>; }'.
+lib/__tests__/trial-gate.test.ts(19,3): error TS2305: Module '"@/lib/trial-gate"' has no exported member 'needsFreePlanUpgrade'.
+lib/__tests__/trial-gate.test.ts(132,31): error TS2304: Cannot find name 'trialing'.
+lib/__tests__/trial-gate.test.ts(136,31): error TS2304: Cannot find name 'trialing'.
+lib/__tests__/trial-gate.test.ts(142,31): error TS2304: Cannot find name 'trialing'.
+lib/__tests__/trial-gate.test.ts(147,15): error TS2304: Cannot find name 'trialing'.
+lib/__tests__/trial-gate.test.ts(155,59): error TS2304: Cannot find name 'trialing'.
+lib/__tests__/trial-gate.test.ts(160,31): error TS2304: Cannot find name 'trialing'.
+lib/__tests__/trial-gate.test.ts(166,9): error TS2304: Cannot find name 'trialing'.
+lib/__tests__/trial-gate.test.ts(174,26): error TS2304: Cannot find name 'trialing'.
+lib/__tests__/trial-gate.test.ts(181,9): error TS2304: Cannot find name 'trialing'.
+lib/__tests__/trial-gate.test.ts(212,31): error TS2304: Cannot find name 'trialing'.
+lib/__tests__/trial-gate.test.ts(216,31): error TS2304: Cannot find name 'trialing'.
+lib/__tests__/trial-gate.test.ts(251,34): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(259,72): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(266,71): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(278,9): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(289,9): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(302,9): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(311,77): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(317,9): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(324,84): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(327,85): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(334,72): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(340,9): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(355,9): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(364,9): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(375,9): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(389,79): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(538,60): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(553,26): error TS2345: Argument of type '{ stripeSubscriptionId: null; trialEndsAt: Date; }' is not assignable to parameter of type 'TrialGateUser'.
+  Type '{ stripeSubscriptionId: null; trialEndsAt: Date; }' is missing the following properties from type 'TrialGateUser': plan, trialDecisionMade
+lib/__tests__/trial-gate.test.ts(555,21): error TS2345: Argument of type '{ stripeSubscriptionId: null; trialEndsAt: Date; trialPostsPublished: number; }' is not assignable to parameter of type 'TrialGateUser'.
+  Type '{ stripeSubscriptionId: null; trialEndsAt: Date; trialPostsPublished: number; }' is missing the following properties from type 'TrialGateUser': plan, trialDecisionMade
+lib/__tests__/trial-gate.test.ts(614,87): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(617,89): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(623,33): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(634,85): error TS2554: Expected 1 arguments, but got 2.
+lib/__tests__/trial-gate.test.ts(636,77): error TS2554: Expected 1 arguments, but got 2.
+lib/admin/costs-per-user.ts(19,8): error TS2724: '"@/lib/plan"' has no exported member named 'DbPlan'. Did you mean 'Plan'?
+lib/admin/costs-per-user.ts(22,3): error TS2305: Module '"@/lib/pricing-revenue"' has no exported member 'monthlyRevenueDetail'.
+lib/admin/costs-per-user.ts(23,8): error TS2305: Module '"@/lib/pricing-revenue"' has no exported member 'RevenueBasis'.
+lib/admin/costs-per-user.ts(89,13): error TS2322: Type 'RevenueBasis' is not assignable to type 'never'.
+lib/admin/costs-per-user.ts(294,3): error TS2322: Type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }[]' is not assignable to type '{ id: string; name: string | null; email: string; plan: DbPlan; trialEndsAt: Date | null; stripeSubscriptionId: string | null; stripePriceId: string | null; stripePriceAmountCents: number | null; ... 5 more ...; adminRole: string; }[]'.
+  Type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }' is missing the following properties from type '{ id: string; name: string | null; email: string; plan: DbPlan; trialEndsAt: Date | null; stripeSubscriptionId: string | null; stripePriceId: string | null; stripePriceAmountCents: number | null; ... 5 more ...; adminRole: string; }': stripePriceAmountCents, stripePriceInterval
+lib/admin/costs-per-user.ts(311,7): error TS2353: Object literal may only specify known properties, and 'stripePriceAmountCents' does not exist in type 'UserSelect<DefaultArgs>'.
+lib/admin/costs-per-user.ts(355,7): error TS2353: Object literal may only specify known properties, and 'stripePriceAmountCents' does not exist in type 'UserSelect<DefaultArgs>'.
+lib/admin/costs-per-user.ts(364,3): error TS2322: Type 'Map<string, { name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; ... 90 more ...; brandId: string | null; }>' is not assignable to type 'Map<string, { id: string; name: string | null; email: string; plan: DbPlan; trialEndsAt: Date | null; stripeSubscriptionId: string | null; stripePriceId: string | null; stripePriceAmountCents: number | null; stripePriceInterval: string | null; createdAt: Date; trialDecisionMade: boolean; lastActiveDate: Date | null;...'.
+  Type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }' is missing the following properties from type '{ id: string; name: string | null; email: string; plan: DbPlan; trialEndsAt: Date | null; stripeSubscriptionId: string | null; stripePriceId: string | null; stripePriceAmountCents: number | null; stripePriceInterval: string | null; createdAt: Date; trialDecisionMade: boolean; lastActiveDate: Date | null; }': stripePriceAmountCents, stripePriceInterval
+lib/alerts/editor-releases.ts(313,31): error TS2551: Property 'CRON_EDITOR_RELEASE_ALERTS' does not exist on type '{ readonly PUBLISH_POST: "worker/publish-post"; readonly POPULAR_CREATOR_ENRICH: "worker/popular-creator-enrich"; readonly POPULAR_CREATOR_DAILY_SYNC: "worker/popular-creator-daily-sync"; ... 87 more ...; readonly ESCROW_DISBURSEMENT: "escrow/disbursement"; }'. Did you mean 'CRON_EDITOR_TREND_ALERTS'?
+lib/alerts/editor-releases.ts(395,31): error TS2551: Property 'CRON_EDITOR_RELEASE_ALERTS' does not exist on type '{ readonly PUBLISH_POST: "worker/publish-post"; readonly POPULAR_CREATOR_ENRICH: "worker/popular-creator-enrich"; readonly POPULAR_CREATOR_DAILY_SYNC: "worker/popular-creator-daily-sync"; ... 87 more ...; readonly ESCROW_DISBURSEMENT: "escrow/disbursement"; }'. Did you mean 'CRON_EDITOR_TREND_ALERTS'?
+lib/alerts/editor-releases.ts(428,31): error TS2551: Property 'CRON_EDITOR_RELEASE_ALERTS' does not exist on type '{ readonly PUBLISH_POST: "worker/publish-post"; readonly POPULAR_CREATOR_ENRICH: "worker/popular-creator-enrich"; readonly POPULAR_CREATOR_DAILY_SYNC: "worker/popular-creator-daily-sync"; ... 87 more ...; readonly ESCROW_DISBURSEMENT: "escrow/disbursement"; }'. Did you mean 'CRON_EDITOR_TREND_ALERTS'?
+lib/alerts/editor-releases.ts(456,31): error TS2551: Property 'CRON_EDITOR_RELEASE_ALERTS' does not exist on type '{ readonly PUBLISH_POST: "worker/publish-post"; readonly POPULAR_CREATOR_ENRICH: "worker/popular-creator-enrich"; readonly POPULAR_CREATOR_DAILY_SYNC: "worker/popular-creator-daily-sync"; ... 87 more ...; readonly ESCROW_DISBURSEMENT: "escrow/disbursement"; }'. Did you mean 'CRON_EDITOR_TREND_ALERTS'?
+lib/alerts/editor-releases.ts(489,27): error TS2551: Property 'CRON_EDITOR_RELEASE_ALERTS' does not exist on type '{ readonly PUBLISH_POST: "worker/publish-post"; readonly POPULAR_CREATOR_ENRICH: "worker/popular-creator-enrich"; readonly POPULAR_CREATOR_DAILY_SYNC: "worker/popular-creator-daily-sync"; ... 87 more ...; readonly ESCROW_DISBURSEMENT: "escrow/disbursement"; }'. Did you mean 'CRON_EDITOR_TREND_ALERTS'?
+lib/alerts/registry.ts(75,3): error TS1117: An object literal cannot have multiple properties with the same name.
+lib/alerts/registry.ts(1075,3): error TS1117: An object literal cannot have multiple properties with the same name.
+lib/community/impersonation-route-classes.ts(449,3): error TS1117: An object literal cannot have multiple properties with the same name.
+lib/creator/__tests__/creator-account-gate.test.ts(261,20): error TS2322: Type '"ULTRA"' is not assignable to type 'Plan | undefined'.
+lib/creator/__tests__/no-drive-onboarding.test.ts(74,33): error TS2345: Argument of type '"FREE" | "LITE" | "PRO" | "MAX" | "ADMIN"' is not assignable to parameter of type 'CreatorPlan'.
+  Type '"LITE"' is not assignable to type 'CreatorPlan'.
+lib/creator/__tests__/no-drive-onboarding.test.ts(84,60): error TS2345: Argument of type '"FREE" | "LITE" | "PRO" | "MAX" | "ADMIN"' is not assignable to parameter of type 'CreatorPlan | undefined'.
+  Type '"LITE"' is not assignable to type 'CreatorPlan | undefined'.
+lib/creator/__tests__/no-drive-onboarding.test.ts(99,54): error TS2345: Argument of type '"FREE" | "LITE" | "PRO" | "MAX" | "ADMIN"' is not assignable to parameter of type 'CreatorPlan | undefined'.
+  Type '"LITE"' is not assignable to type 'CreatorPlan | undefined'.
+lib/creator/__tests__/publish-never-gates.test.ts(36,56): error TS2345: Argument of type '"LITE"' is not assignable to parameter of type 'CreatorPlan | undefined'.
+lib/creator/onboarding-roadmap.ts(123,25): error TS2304: Cannot find name 'boostedCampaignCount'.
+lib/creator/onboarding-roadmap.ts(124,27): error TS2304: Cannot find name 'partnerCallBookingUrl'.
+lib/creator/onboarding-roadmap.ts(127,5): error TS18004: No value exists in scope for the shorthand property 'boostedCampaignsMissingAccountCount'. Either declare one or provide an initializer.
+lib/creator/onboarding-roadmap.ts(131,5): error TS18004: No value exists in scope for the shorthand property 'boostedCampaignsAwaitingCallCount'. Either declare one or provide an initializer.
+lib/creator/onboarding-roadmap.ts(153,20): error TS2304: Cannot find name 'discordJoin'.
+lib/creator/onboarding-roadmap.ts(159,28): error TS2304: Cannot find name 'discordJoin'.
+lib/creator/onboarding-roadmap.ts(159,70): error TS2304: Cannot find name 'discordJoin'.
+lib/creator/onboarding-roadmap.ts(160,14): error TS2304: Cannot find name 'discordJoin'.
+lib/credits/__tests__/effective-plan.test.ts(38,67): error TS2322: Type '"ULTRA"' is not assignable to type 'Plan'.
+lib/credits/__tests__/effective-plan.test.ts(233,30): error TS2322: Type '"ULTRA"' is not assignable to type 'Plan'.
+lib/credits/__tests__/effective-plan.test.ts(237,11): error TS2322: Type '"ULTRA"' is not assignable to type 'Plan'.
+lib/credits/__tests__/lite-not-metered.test.ts(100,32): error TS2345: Argument of type '"FREE" | "LITE" | "ADMIN" | "ULTRA"' is not assignable to parameter of type 'Plan'.
+  Type '"ULTRA"' is not assignable to type 'Plan'.
+lib/credits/__tests__/lite-not-metered.test.ts(117,35): error TS2345: Argument of type '"FREE" | "LITE" | "ADMIN" | "ULTRA"' is not assignable to parameter of type 'Plan'.
+  Type '"ULTRA"' is not assignable to type 'Plan'.
+lib/credits/__tests__/lite-not-metered.test.ts(127,9): error TS2322: Type '"FREE" | "LITE" | "ADMIN" | "ULTRA"' is not assignable to type 'Plan'.
+  Type '"ULTRA"' is not assignable to type 'Plan'.
+lib/credits/__tests__/lite-not-metered.test.ts(196,58): error TS2322: Type '"FREE" | "LITE" | "ADMIN" | "ULTRA"' is not assignable to type 'Plan'.
+  Type '"ULTRA"' is not assignable to type 'Plan'.
+lib/credits/__tests__/lite-not-metered.test.ts(243,41): error TS2345: Argument of type '"FREE" | "LITE" | "ADMIN" | "ULTRA"' is not assignable to parameter of type 'Plan'.
+  Type '"ULTRA"' is not assignable to type 'Plan'.
+lib/credits/__tests__/trial-not-metered.test.ts(60,36): error TS2554: Expected 1 arguments, but got 2.
+lib/credits/__tests__/trial-not-metered.test.ts(68,24): error TS2353: Object literal may only specify known properties, and 'stripeSubscriptionId' does not exist in type 'CreditMeteredUser'.
+lib/credits/__tests__/trial-not-metered.test.ts(80,24): error TS2353: Object literal may only specify known properties, and 'stripeSubscriptionId' does not exist in type 'CreditMeteredUser'.
+lib/credits/__tests__/trial-not-metered.test.ts(93,26): error TS2353: Object literal may only specify known properties, and 'stripeSubscriptionId' does not exist in type 'CreditMeteredUser'.
+lib/credits/__tests__/trial-not-metered.test.ts(104,24): error TS2353: Object literal may only specify known properties, and 'stripeSubscriptionId' does not exist in type 'CreditMeteredUser'.
+lib/credits/__tests__/trial-not-metered.test.ts(122,11): error TS2353: Object literal may only specify known properties, and 'stripeSubscriptionId' does not exist in type 'CreditMeteredUser'.
+lib/credits/__tests__/trial-not-metered.test.ts(137,37): error TS2353: Object literal may only specify known properties, and 'stripeSubscriptionId' does not exist in type 'CreditMeteredUser'.
+lib/credits/__tests__/trial-not-metered.test.ts(140,37): error TS2353: Object literal may only specify known properties, and 'stripeSubscriptionId' does not exist in type 'CreditMeteredUser'.
+lib/credits/adjust.ts(226,43): error TS2554: Expected 1 arguments, but got 2.
+lib/credits/cycle-driver.ts(305,27): error TS2554: Expected 1 arguments, but got 2.
+lib/credits/debit.ts(224,34): error TS2345: Argument of type '{ stripeSubscriptionId: string | null; trialEndsAt: Date | null; }' is not assignable to parameter of type 'TrialGateUser'.
+  Type '{ stripeSubscriptionId: string | null; trialEndsAt: Date | null; }' is missing the following properties from type 'TrialGateUser': plan, trialDecisionMade
+lib/credits/debit.ts(419,34): error TS2345: Argument of type '{ stripeSubscriptionId: string | null; trialEndsAt: Date | null; }' is not assignable to parameter of type 'TrialGateUser'.
+  Type '{ stripeSubscriptionId: string | null; trialEndsAt: Date | null; }' is missing the following properties from type 'TrialGateUser': plan, trialDecisionMade
+lib/credits/plans.ts(45,30): error TS2724: '"@/lib/trial-gate"' has no exported member named 'TrialFundedUser'. Did you mean 'isTrialFunded'?
+lib/credits/plans.ts(229,27): error TS2554: Expected 1 arguments, but got 2.
+lib/cron-lock.ts(127,7): error TS2451: Cannot redeclare block-scoped variable 'DEADLINE_KEY_PREFIX'.
+lib/cron-lock.ts(148,23): error TS2323: Cannot redeclare exported variable 'getRetryDeadline'.
+lib/cron-lock.ts(148,23): error TS2393: Duplicate function implementation.
+lib/cron-lock.ts(163,23): error TS2323: Cannot redeclare exported variable 'setRetryDeadline'.
+lib/cron-lock.ts(163,23): error TS2393: Duplicate function implementation.
+lib/cron-lock.ts(180,7): error TS2451: Cannot redeclare block-scoped variable 'DEADLINE_KEY_PREFIX'.
+lib/cron-lock.ts(192,23): error TS2323: Cannot redeclare exported variable 'getRetryDeadline'.
+lib/cron-lock.ts(192,23): error TS2393: Duplicate function implementation.
+lib/cron-lock.ts(207,23): error TS2323: Cannot redeclare exported variable 'setRetryDeadline'.
+lib/cron-lock.ts(207,23): error TS2393: Duplicate function implementation.
+lib/discord/__tests__/auto-edit-gate.test.ts(24,10): error TS2305: Module '"../community-config"' has no exported member 'DEFAULT_DISCORD_COMMUNITY_INVITE_URL'.
+lib/discord/__tests__/health.test.ts(33,10): error TS2305: Module '"../community-config"' has no exported member 'DEFAULT_DISCORD_COMMUNITY_INVITE_URL'.
+lib/discord/__tests__/health.test.ts(86,35): error TS7053: Element implicitly has an 'any' type because expression of type '"fetchCurrentUser" | "fetchGuild" | "fetchGuildMember" | "fetchGuildRoles" | "fetchChannel"' can't be used to index type 'typeof import("/private/tmp/wt-v2/lib/discord/rest")'.
+  Property 'fetchCurrentUser' does not exist on type 'typeof import("/private/tmp/wt-v2/lib/discord/rest")'.
+lib/discord/__tests__/migration-and-invite-guards.test.ts(22,10): error TS2305: Module '"@/lib/discord/community-config"' has no exported member 'DEFAULT_DISCORD_COMMUNITY_INVITE_URL'.
+lib/discord/__tests__/support-link.test.ts(18,3): error TS2305: Module '"@/lib/discord/community-config"' has no exported member 'DEFAULT_DISCORD_COMMUNITY_INVITE_URL'.
+lib/discord/__tests__/support-link.test.ts(19,3): error TS2305: Module '"@/lib/discord/community-config"' has no exported member 'discordCommunityInviteUrl'.
+lib/discord/auto-edit-gate.ts(35,10): error TS2305: Module '"./community-config"' has no exported member 'discordCommunityInviteUrl'.
+lib/discord/community-config.ts(21,10): error TS2305: Module '"./link-state"' has no exported member 'isSnowflake'.
+lib/discord/creator-join-gate.ts(43,3): error TS2305: Module '"./community-config"' has no exported member 'discordCommunityInviteUrl'.
+lib/discord/health.ts(66,3): error TS2305: Module '"./rest"' has no exported member 'fetchChannel'.
+lib/discord/health.ts(67,3): error TS2305: Module '"./rest"' has no exported member 'fetchCurrentUser'.
+lib/discord/health.ts(68,3): error TS2305: Module '"./rest"' has no exported member 'fetchGuild'.
+lib/discord/health.ts(70,3): error TS2305: Module '"./rest"' has no exported member 'fetchGuildRoles'.
+lib/discord/health.ts(71,3): error TS2724: '"./rest"' has no exported member named 'CHANNEL_TYPE_GUILD_CATEGORY'. Did you mean 'CHANNEL_TYPE_GUILD_TEXT'?
+lib/discord/health.ts(72,3): error TS2305: Module '"./rest"' has no exported member 'DISCORD_API'.
+lib/discord/health.ts(74,8): error TS2305: Module '"./rest"' has no exported member 'DiscordRole'.
+lib/discord/health.ts(77,3): error TS2305: Module '"./community-config"' has no exported member 'DEFAULT_DISCORD_COMMUNITY_INVITE_URL'.
+lib/discord/owner-alert.ts(55,3): error TS2305: Module '"./community-config"' has no exported member 'discordOwnerAlertChannelId'.
+lib/discord/owner-alert.ts(56,3): error TS2305: Module '"./community-config"' has no exported member 'discordOwnerUserId'.
+lib/discord/owner-alert.ts(217,5): error TS2554: Expected 3-4 arguments, but got 5.
+lib/discord/payout-gate.ts(36,10): error TS2305: Module '"./community-config"' has no exported member 'discordCommunityInviteUrl'.
+lib/discord/support-link.ts(32,10): error TS2305: Module '"@/lib/discord/community-config"' has no exported member 'discordCommunityInviteUrl'.
+lib/drive/__tests__/plan-gate.test.ts(56,40): error TS2345: Argument of type '"LITE"' is not assignable to parameter of type 'Plan'.
+lib/drive/plan-gate.ts(44,3): error TS2459: Module '"@/lib/plan"' declares 'isSoftwareFeaturePlan' locally, but it is not exported.
+lib/editor/__tests__/assign-editor-platform.test.ts(145,48): error TS2353: Object literal may only specify known properties, and 'plan' does not exist in type '{ managedByVa: { id: string; } | null; brandId: string | null; }'.
+lib/editor/__tests__/marketplace-requests.test.ts(60,10): error TS2305: Module '"@/lib/editor/provisioning"' has no exported member 'provisionMarketplaceEditor'.
+lib/editor/__tests__/self-serve-signup-and-approval.test.ts(42,3): error TS2305: Module '"@/lib/editor/provisioning"' has no exported member 'provisionMarketplaceEditor'.
+lib/editor/__tests__/self-serve-signup-and-approval.test.ts(43,3): error TS2305: Module '"@/lib/editor/provisioning"' has no exported member 'registerSelfServeEditor'.
+lib/editor/__tests__/self-serve-signup-and-approval.test.ts(44,3): error TS2305: Module '"@/lib/editor/provisioning"' has no exported member 'revokeMarketplaceEditor'.
+lib/editor/__tests__/trial-subsidy.test.ts(327,26): error TS2345: Argument of type '{ stripeSubscriptionId: null; trialEndsAt: null; }' is not assignable to parameter of type 'TrialGateUser'.
+  Type '{ stripeSubscriptionId: null; trialEndsAt: null; }' is missing the following properties from type 'TrialGateUser': plan, trialDecisionMade
+lib/editor/admin-queue.ts(269,31): error TS2551: Property 'CRON_EDITOR_RELEASE_ALERTS' does not exist on type '{ readonly PUBLISH_POST: "worker/publish-post"; readonly POPULAR_CREATOR_ENRICH: "worker/popular-creator-enrich"; readonly POPULAR_CREATOR_DAILY_SYNC: "worker/popular-creator-daily-sync"; ... 87 more ...; readonly ESCROW_DISBURSEMENT: "escrow/disbursement"; }'. Did you mean 'CRON_EDITOR_TREND_ALERTS'?
+lib/editor/admin-queue.ts(382,27): error TS2551: Property 'CRON_EDITOR_RELEASE_ALERTS' does not exist on type '{ readonly PUBLISH_POST: "worker/publish-post"; readonly POPULAR_CREATOR_ENRICH: "worker/popular-creator-enrich"; readonly POPULAR_CREATOR_DAILY_SYNC: "worker/popular-creator-daily-sync"; ... 87 more ...; readonly ESCROW_DISBURSEMENT: "escrow/disbursement"; }'. Did you mean 'CRON_EDITOR_TREND_ALERTS'?
+lib/editor/job-alerts.ts(114,10): error TS2305: Module '"./provisioning"' has no exported member 'setEditorJobEmails'.
+lib/editor/pool-eligibility.ts(156,5): error TS2353: Object literal may only specify known properties, and 'editTask' does not exist in type 'ScheduledPostWhereInput'.
+lib/editor/trial-subsidy.ts(115,48): error TS2724: '"@/lib/trial-gate"' has no exported member named 'TrialFundedUser'. Did you mean 'isTrialFunded'?
+lib/editor/trial-subsidy.ts(257,37): error TS2554: Expected 1 arguments, but got 2.
+lib/idempotency/batch-operation-record.ts(128,31): error TS2353: Object literal may only specify known properties, and 'editRequestId' does not exist in type 'BatchOperationSelect<DefaultArgs>'.
+lib/idempotency/batch-operation-record.ts(141,13): error TS2339: Property 'editRequestId' does not exist on type '{ createdAt: Date; id: string; userId: string; flow: string; batchRunId: string; ref: string; postId: string; }'.
+lib/idempotency/batch-operation-record.ts(141,50): error TS2339: Property 'editRequestId' does not exist on type '{ createdAt: Date; id: string; userId: string; flow: string; batchRunId: string; ref: string; postId: string; }'.
+lib/idempotency/batch-operation-record.ts(160,47): error TS2353: Object literal may only specify known properties, and 'editRequestId' does not exist in type '(Without<BatchOperationUpdateInput, BatchOperationUncheckedUpdateInput> & BatchOperationUncheckedUpdateInput) | (Without<...> & BatchOperationUpdateInput)'.
+lib/inspiration/__tests__/ask-niche-from-question.test.ts(181,7): error TS2353: Object literal may only specify known properties, and 'unmatchedSubjectTokens' does not exist in type '{ campaignName?: string | null | undefined; nicheName?: string | null | undefined; widenedTokens?: readonly string[] | null | undefined; videosBelowSimilarityFloor?: boolean | null | undefined; ... 7 more ...; fallback?: AskFallbackReport | ... 1 more ... | undefined; }'.
+lib/inspiration/__tests__/ask-niche-from-question.test.ts(190,39): error TS2353: Object literal may only specify known properties, and 'unmatchedSubjectTokens' does not exist in type '{ campaignName?: string | null | undefined; nicheName?: string | null | undefined; widenedTokens?: readonly string[] | null | undefined; videosBelowSimilarityFloor?: boolean | null | undefined; ... 7 more ...; fallback?: AskFallbackReport | ... 1 more ... | undefined; }'.
+lib/inspiration/__tests__/ask-proposal-schedule.test.ts(21,3): error TS2305: Module '"@/lib/inspiration/ask-proposal"' has no exported member 'normalizeProposalSchedule'.
+lib/inspiration/__tests__/ask-proposal-schedule.test.ts(22,3): error TS2305: Module '"@/lib/inspiration/ask-proposal"' has no exported member 'ASK_PROPOSAL_TIMEZONE'.
+lib/inspiration/__tests__/ask-time-retrieval.test.ts(299,16): error TS2339: Property 'timeWindow' does not exist on type 'AskRetrievalContext'.
+lib/inspiration/__tests__/ask-time-retrieval.test.ts(337,16): error TS2339: Property 'timeWindow' does not exist on type 'AskRetrievalContext'.
+lib/inspiration/__tests__/ask-time-retrieval.test.ts(387,16): error TS2339: Property 'timeWindow' does not exist on type 'AskRetrievalContext'.
+lib/inspiration/__tests__/ask-time-retrieval.test.ts(408,16): error TS2339: Property 'timeWindow' does not exist on type 'AskRetrievalContext'.
+lib/inspiration/__tests__/ask-time-retrieval.test.ts(451,16): error TS2339: Property 'timeWindow' does not exist on type 'AskRetrievalContext'.
+lib/inspiration/__tests__/ask-time-retrieval.test.ts(475,16): error TS2339: Property 'timeWindow' does not exist on type 'AskRetrievalContext'.
+lib/inspiration/ask-intent.ts(767,13): error TS2339: Property 'unmatchedSubjectTokens' does not exist on type '{ campaignName?: string | null | undefined; nicheName?: string | null | undefined; widenedTokens?: readonly string[] | null | undefined; videosBelowSimilarityFloor?: boolean | null | undefined; ... 7 more ...; fallback?: AskFallbackReport | ... 1 more ... | undefined; }'.
+lib/inspiration/ask-intent.ts(767,45): error TS2339: Property 'unmatchedSubjectTokens' does not exist on type '{ campaignName?: string | null | undefined; nicheName?: string | null | undefined; widenedTokens?: readonly string[] | null | undefined; videosBelowSimilarityFloor?: boolean | null | undefined; ... 7 more ...; fallback?: AskFallbackReport | ... 1 more ... | undefined; }'.
+lib/inspiration/ask-intent.ts(768,25): error TS2339: Property 'unmatchedSubjectTokens' does not exist on type '{ campaignName?: string | null | undefined; nicheName?: string | null | undefined; widenedTokens?: readonly string[] | null | undefined; videosBelowSimilarityFloor?: boolean | null | undefined; ... 7 more ...; fallback?: AskFallbackReport | ... 1 more ... | undefined; }'.
+lib/inspiration/ask-intent.ts(769,13): error TS7006: Parameter 't' implicitly has an 'any' type.
+lib/inspiration/ask-intent.ts(941,17): error TS2323: Cannot redeclare exported variable 'matchAskNiche'.
+lib/inspiration/ask-intent.ts(941,17): error TS2393: Duplicate function implementation.
+lib/inspiration/ask-intent.ts(1018,17): error TS2323: Cannot redeclare exported variable 'matchAskNiche'.
+lib/inspiration/ask-intent.ts(1018,17): error TS2393: Duplicate function implementation.
+lib/inspiration/ask-intent.ts(1203,7): error TS2451: Cannot redeclare block-scoped variable 'ASK_PROPOSAL_MARKER_RE'.
+lib/inspiration/ask-intent.ts(1206,17): error TS2323: Cannot redeclare exported variable 'formatAskProposalMarker'.
+lib/inspiration/ask-intent.ts(1206,17): error TS2393: Duplicate function implementation.
+lib/inspiration/ask-intent.ts(1217,17): error TS2323: Cannot redeclare exported variable 'extractAskProposalMarker'.
+lib/inspiration/ask-intent.ts(1217,17): error TS2393: Duplicate function implementation.
+lib/inspiration/ask-intent.ts(1277,7): error TS2451: Cannot redeclare block-scoped variable 'ASK_PROPOSAL_MARKER_RE'.
+lib/inspiration/ask-intent.ts(1280,17): error TS2323: Cannot redeclare exported variable 'formatAskProposalMarker'.
+lib/inspiration/ask-intent.ts(1280,17): error TS2393: Duplicate function implementation.
+lib/inspiration/ask-intent.ts(1292,17): error TS2323: Cannot redeclare exported variable 'extractAskProposalMarker'.
+lib/inspiration/ask-intent.ts(1292,17): error TS2393: Duplicate function implementation.
+lib/inspiration/ask.ts(834,16): error TS2304: Cannot find name 'windowMarkerLine'.
+lib/inspiration/ask.ts(859,16): error TS2304: Cannot find name 'windowMarkerLine'.
+lib/inspiration/ask.ts(2568,5): error TS2304: Cannot find name 'videosOutsideWindow'.
+lib/inspiration/ask.ts(2572,28): error TS2304: Cannot find name 'AskTimeWindowContext'.
+lib/inspiration/ask.ts(2572,58): error TS2552: Cannot find name 'askWindow'. Did you mean 'Window'?
+lib/inspiration/ask.ts(2574,16): error TS2552: Cannot find name 'askWindow'. Did you mean 'Window'?
+lib/inspiration/ask.ts(2575,15): error TS2552: Cannot find name 'askWindow'. Did you mean 'Window'?
+lib/inspiration/ask.ts(2576,16): error TS2552: Cannot find name 'askWindow'. Did you mean 'Window'?
+lib/inspiration/ask.ts(2577,14): error TS2552: Cannot find name 'askWindow'. Did you mean 'Window'?
+lib/inspiration/ask.ts(2578,16): error TS2552: Cannot find name 'askWindow'. Did you mean 'Window'?
+lib/inspiration/ask.ts(2609,5): error TS1117: An object literal cannot have multiple properties with the same name.
+lib/inspiration/ask.ts(2609,17): error TS2304: Cannot find name 'askWindow'.
+lib/inspiration/ask.ts(2611,18): error TS2304: Cannot find name 'askWindow'.
+lib/inspiration/ask.ts(2612,11): error TS2322: Type '{ label: any; range: string; vague: any; satisfied: boolean; } | null' is not assignable to type 'AskTimeWindow | null | undefined'.
+  Object literal may only specify known properties, and 'range' does not exist in type 'AskTimeWindow'.
+lib/inspiration/ask.ts(2612,40): error TS2304: Cannot find name 'askWindow'.
+lib/inspiration/ask.ts(2613,18): error TS2304: Cannot find name 'askWindow'.
+lib/landing/__tests__/earnings-flow.test.ts(239,9): error TS7053: Element implicitly has an 'any' type because expression of type '"pro" | "max" | "lite"' can't be used to index type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+  Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/landing/__tests__/earnings-flow.test.ts(249,14): error TS7053: Element implicitly has an 'any' type because expression of type '"pro" | "max" | "lite"' can't be used to index type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+  Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/landing/earnings-flow.ts(343,23): error TS7053: Element implicitly has an 'any' type because expression of type '"free" | "pro" | "max" | "lite"' can't be used to index type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+  Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/messaging/feedback.ts(29,3): error TS2459: Module '"@/lib/plan"' declares 'isSoftwareFeatureEligible' locally, but it is not exported.
+lib/messaging/index.ts(599,15): error TS2304: Cannot find name 'handOffToSheet'.
+lib/messaging/index.ts(599,32): error TS2304: Cannot find name 'SHEET_HANDOFF_CLAIM_DATA'.
+lib/messaging/index.ts(602,26): error TS2304: Cannot find name 'railMatters'.
+lib/messaging/index.ts(605,17): error TS2304: Cannot find name 'recordScheduledPostPublishable'.
+lib/messaging/index.ts(607,18): error TS2304: Cannot find name 'railIntent'.
+lib/messaging/index.ts(614,13): error TS2304: Cannot find name 'handOffToSheet'.
+lib/messaging/index.ts(641,13): error TS2304: Cannot find name 'isScheduleCreditsRefusedError'.
+lib/messaging/index.ts(646,71): error TS18046: 'err' is of type 'unknown'.
+lib/messaging/index.ts(648,39): error TS18046: 'err' is of type 'unknown'.
+lib/messaging/index.ts(679,9): error TS2304: Cannot find name 'handOffToSheet'.
+lib/plan-features.ts(28,13): error TS2300: Duplicate identifier 'Plan'.
+lib/plan-features.ts(31,13): error TS2300: Duplicate identifier 'Plan'.
+lib/plan-features.ts(156,3): error TS2353: Object literal may only specify known properties, and 'lite' does not exist in type 'Record<"free" | "pro" | "max", PlanLimit>'.
+lib/plan-features.ts(174,5): error TS2353: Object literal may only specify known properties, and 'free' does not exist in type 'PlanFeature'.
+lib/plan-features.ts(175,25): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan-features.ts(176,25): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan-features.ts(193,10): error TS2304: Cannot find name 'boostedCampaignsCell'.
+lib/plan-features.ts(194,10): error TS2304: Cannot find name 'boostedCampaignsCell'.
+lib/plan-features.ts(213,25): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan-features.ts(214,25): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan-features.ts(230,56): error TS2304: Cannot find name 'PREMIUM_POST_CREDITS'.
+lib/plan-features.ts(231,53): error TS2304: Cannot find name 'PREMIUM_POST_CREDITS'.
+lib/plan-features.ts(232,11): error TS2304: Cannot find name 'creditsCell'.
+lib/plan-features.ts(233,10): error TS2304: Cannot find name 'creditsCell'.
+lib/plan-features.ts(234,10): error TS2304: Cannot find name 'creditsCell'.
+lib/plan-features.ts(246,25): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan-features.ts(247,25): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan-features.ts(324,5): error TS2353: Object literal may only specify known properties, and 'free' does not exist in type 'PlanFeature'.
+lib/plan.ts(30,3): error TS2395: Individual declarations in merged declaration 'EFFECTIVE_PLAN_SELECT' must be all exported or all local.
+lib/plan.ts(30,3): error TS2440: Import declaration conflicts with local declaration of 'EFFECTIVE_PLAN_SELECT'.
+lib/plan.ts(31,3): error TS2440: Import declaration conflicts with local declaration of 'effectivePlan'.
+lib/plan.ts(32,3): error TS2440: Import declaration conflicts with local declaration of 'EffectivePlanUser'.
+lib/plan.ts(33,3): error TS2440: Import declaration conflicts with local declaration of 'isMaxTierPlan'.
+lib/plan.ts(35,3): error TS2440: Import declaration conflicts with local declaration of 'isProTierPlan'.
+lib/plan.ts(38,3): error TS2395: Individual declarations in merged declaration 'MAX_TIER_PLANS' must be all exported or all local.
+lib/plan.ts(38,3): error TS2440: Import declaration conflicts with local declaration of 'MAX_TIER_PLANS'.
+lib/plan.ts(39,3): error TS2395: Individual declarations in merged declaration 'PRO_TIER_PLANS' must be all exported or all local.
+lib/plan.ts(39,3): error TS2440: Import declaration conflicts with local declaration of 'PRO_TIER_PLANS'.
+lib/plan.ts(140,3): error TS2353: Object literal may only specify known properties, and 'LITE' does not exist in type 'Record<Plan, PlanLimit>'.
+lib/plan.ts(141,29): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan.ts(142,29): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan.ts(205,14): error TS2395: Individual declarations in merged declaration 'EFFECTIVE_PLAN_SELECT' must be all exported or all local.
+lib/plan.ts(228,40): error TS2322: Type '"FREE" | "LITE" | "PRO" | "MAX"' is not assignable to type 'Plan'.
+  Type '"LITE"' is not assignable to type 'Plan'.
+lib/plan.ts(238,14): error TS2395: Individual declarations in merged declaration 'MAX_TIER_PLANS' must be all exported or all local.
+lib/plan.ts(252,14): error TS2395: Individual declarations in merged declaration 'PRO_TIER_PLANS' must be all exported or all local.
+lib/plan.ts(360,47): error TS2554: Expected 1 arguments, but got 2.
+lib/plan.ts(545,23): error TS2323: Cannot redeclare exported variable 'remainingPostsToday'.
+lib/plan.ts(545,23): error TS2393: Duplicate function implementation.
+lib/plan.ts(584,23): error TS2323: Cannot redeclare exported variable 'remainingPostsToday'.
+lib/plan.ts(584,23): error TS2393: Duplicate function implementation.
+lib/plan.ts(988,11): error TS2353: Object literal may only specify known properties, and 'stripePriceAmountCents' does not exist in type '(Without<UserUpdateManyMutationInput, UserUncheckedUpdateManyInput> & UserUncheckedUpdateManyInput) | (Without<...> & UserUpdateManyMutationInput)'.
+lib/plan.ts(1118,28): error TS2345: Argument of type 'readonly ("FREE" | "LITE" | "PRO" | "MAX" | "ADMIN")[]' is not assignable to parameter of type 'readonly Plan[]'.
+  Type '"FREE" | "LITE" | "PRO" | "MAX" | "ADMIN"' is not assignable to type 'Plan'.
+    Type '"LITE"' is not assignable to type 'Plan'.
+lib/plan.ts(1286,5): error TS18004: No value exists in scope for the shorthand property 'creditMetered'. Either declare one or provide an initializer.
+lib/plan/__tests__/boosted-campaigns.test.ts(129,37): error TS2345: Argument of type '"ULTRA"' is not assignable to parameter of type 'Plan'.
+lib/plan/__tests__/max-benefits.test.ts(178,26): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan/__tests__/max-benefits.test.ts(181,26): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan/__tests__/max-benefits.test.ts(183,24): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan/__tests__/max-benefits.test.ts(183,69): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan/__tests__/max-benefits.test.ts(184,24): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan/__tests__/max-benefits.test.ts(185,19): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/plan/boosted-campaign-billing.ts(1401,13): error TS2353: Object literal may only specify known properties, and 'trialEndsAt' does not exist in type 'CreditMeteredUser'.
+lib/plan/creator-trial-grant.ts(117,10): error TS2678: Type '"LITE"' is not comparable to type 'Plan'.
+lib/planner/__tests__/batch-premium-platform-price.test.ts(29,10): error TS2305: Module '"../batch-plan"' has no exported member 'batchPremiumCostNote'.
+lib/planner/__tests__/batch-premium-platform-price.test.ts(29,32): error TS2305: Module '"../batch-plan"' has no exported member 'evaluateBatchPremium'.
+lib/planner/__tests__/composer-clips-step.test.ts(29,7): error TS2739: Type '{ campaignId: string; videoId: null; caption: string; accountIds: never[]; scheduledAt: string; settingsGaps: never[]; }' is missing the following properties from type 'ComposerState': autoEdit, assetCount
+lib/planner/batch-post.ts(49,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'BatchPremiumOffer'.
+lib/planner/batch-post.ts(50,3): error TS2305: Module '"@/lib/planner/batch-plan"' has no exported member 'BatchSummary'.
+lib/portfolio/__tests__/entitlement.test.ts(45,9): error TS18004: No value exists in scope for the shorthand property 'plan'. Either declare one or provide an initializer.
+lib/posts/ensure-daily-rows.ts(76,39): error TS2304: Cannot find name 'PLANNER_RUNWAY_ROWS_BASE'.
+lib/posts/ensure-daily-rows.ts(382,28): error TS2304: Cannot find name 'runwayRows'.
+lib/posts/ensure-daily-rows.ts(385,20): error TS2304: Cannot find name 'runwayRows'.
+lib/posts/recover-scheduled.ts(407,8): error TS2304: Cannot find name 'NOT_HANDED_OFF_WHERE'.
+lib/posts/recover-scheduled.ts(470,33): error TS2304: Cannot find name 'resolvePublishDestination'.
+lib/posts/recover-scheduled.ts(568,8): error TS2304: Cannot find name 'NOT_HANDED_OFF_WHERE'.
+lib/posts/recover-scheduled.ts(824,8): error TS2304: Cannot find name 'NOT_HANDED_OFF_WHERE'.
+lib/posts/warmup-gate.ts(56,10): error TS2305: Module '"@/lib/feature-flags"' has no exported member 'WARMUP_FEATURE_ENABLED'.
+lib/pricing-display.ts(79,23): error TS2305: Module '"./plan-features"' has no exported member 'PLAN_RAILS_SUMMARY'.
+lib/pricing-display.ts(329,31): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/pricing-display.ts(330,20): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/pricing-display.ts(334,20): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/pricing-display.ts(360,20): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/pricing-display.ts(361,31): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/pricing-display.ts(362,20): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/pricing-display.ts(379,3): error TS1117: An object literal cannot have multiple properties with the same name.
+lib/pricing-display.ts(380,20): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/pricing-display.ts(381,31): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/pricing-display.ts(382,20): error TS2339: Property 'pro' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/pricing-display.ts(396,20): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/pricing-display.ts(397,31): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/pricing-display.ts(398,20): error TS2339: Property 'max' does not exist on type '{ readonly free: { readonly campaigns: 1; readonly postsPerDay: 3; readonly refreshesPerDay: 0; }; readonly lite: { readonly campaigns: number; readonly postsPerDay: 40; readonly refreshesPerDay: 1; }; }'.
+lib/pricing-revenue.ts(37,9): error TS2304: Cannot find name 'RevenueSubscriptionInput'.
+lib/pricing-revenue.ts(39,10): error TS2304: Cannot find name 'monthlyRevenueDetail'.
+lib/remove-creator.ts(247,30): error TS2304: Cannot find name 'orgConnectedAccountIds'.
+lib/review-link/__tests__/public-view.test.ts(980,38): error TS2339: Property 'approveSpendsCredits' does not exist on type 'PublicReviewView'.
+lib/review-link/__tests__/public-view.test.ts(984,59): error TS2339: Property 'approveSpendsCredits' does not exist on type 'PublicReviewView'.
+lib/sapient/access.ts(38,10): error TS2459: Module '"@/lib/plan"' declares 'isSoftwareFeatureEligible' locally, but it is not exported.
+lib/scheduling/__tests__/credit-charge.test.ts(305,57): error TS2322: Type '"FREE" | "LITE" | "ADMIN" | "ULTRA"' is not assignable to type 'Plan | null | undefined'.
+  Type '"ULTRA"' is not assignable to type 'Plan | null | undefined'.
+lib/scheduling/__tests__/destination.test.ts(194,27): error TS2345: Argument of type '"ULTRA"' is not assignable to parameter of type 'Plan'.
+lib/scheduling/__tests__/destination.test.ts(195,67): error TS2345: Argument of type '"ULTRA"' is not assignable to parameter of type 'Plan'.
+lib/site-settings.ts(126,28): error TS2304: Cannot find name 'DEFAULT_PARTNER_CALL_BOOKING_URL'.
+lib/team/__tests__/seat-conflict.test.ts(106,18): error TS2554: Expected 3 arguments, but got 2.
+lib/team/__tests__/seat-conflict.test.ts(118,18): error TS2554: Expected 3 arguments, but got 2.
+lib/team/__tests__/seat-conflict.test.ts(128,18): error TS2554: Expected 3 arguments, but got 2.
+lib/team/__tests__/seat-conflict.test.ts(136,18): error TS2554: Expected 3 arguments, but got 2.
+lib/trial-gate.ts(38,14): error TS2451: Cannot redeclare block-scoped variable 'TRIAL_FREE_POSTS'.
+lib/trial-gate.ts(124,9): error TS2448: Block-scoped variable 'TRIAL_FREE_POSTS' used before its declaration.
+lib/trial-gate.ts(124,9): error TS2454: Variable 'TRIAL_FREE_POSTS' is used before being assigned.
+lib/trial-gate.ts(232,14): error TS2451: Cannot redeclare block-scoped variable 'TRIAL_FREE_POSTS'.
+lib/va/__tests__/managed-fulfilment-entitlement.test.ts(40,10): error TS2305: Module '"@/lib/drive/va-working-hours"' has no exported member 'isVaManagedDriveOwner'.
+lib/va/__tests__/managed-fulfilment-entitlement.test.ts(41,33): error TS2307: Cannot find module '@/lib/ultra/snap-schedule' or its corresponding type declarations.
+lib/va/approval-queue.ts(125,50): error TS2304: Cannot find name 'MANAGED_FULFILMENT_SELECT'.
+lib/va/approval-queue.ts(154,42): error TS2304: Cannot find name 'isVaManagedFulfilmentActive'.
+lib/va/approval-queue.ts(180,20): error TS2322: Type '({ id: string; sessionToken: string; userId: string; expires: Date; } | { id: string; sessionToken: string; userId: string; expires: Date; })[] | ({ id: string; userId: string; type: string; ... 8 more ...; session_state: string | null; } | { ...; })[] | ... 149 more ... | { ...; }[]' is not assignable to type 'string'.
+  Type '({ id: string; sessionToken: string; userId: string; expires: Date; } | { id: string; sessionToken: string; userId: string; expires: Date; })[]' is not assignable to type 'string'.
+lib/va/approval-queue.ts(180,38): error TS2322: Type '({ id: string; sessionToken: string; userId: string; expires: Date; } | { id: string; sessionToken: string; userId: string; expires: Date; })[] | ({ id: string; userId: string; type: string; ... 8 more ...; session_state: string | null; } | { ...; })[] | ... 149 more ... | { ...; }[]' is not assignable to type 'string | null'.
+  Type '({ id: string; sessionToken: string; userId: string; expires: Date; } | { id: string; sessionToken: string; userId: string; expires: Date; })[]' is not assignable to type 'string'.
+lib/va/dashboard.ts(12,8): error TS2307: Cannot find module '@/lib/va/analytics' or its corresponding type declarations.
+lib/va/dashboard.ts(193,53): error TS7006: Parameter 'creator' implicitly has an 'any' type.
+lib/va/dashboard.ts(202,33): error TS7006: Parameter 't' implicitly has an 'any' type.
+lib/va/dashboard.ts(203,33): error TS7006: Parameter 't' implicitly has an 'any' type.
+lib/va/dashboard.ts(209,8): error TS7006: Parameter 'r' implicitly has an 'any' type.
+lib/va/dashboard.ts(211,11): error TS7006: Parameter 'r' implicitly has an 'any' type.
+lib/va/leader-overview.ts(16,38): error TS2307: Cannot find module '@/lib/va/analytics' or its corresponding type declarations.
+lib/va/runsheet.ts(24,54): error TS2307: Cannot find module '@/lib/va/warmup-shared' or its corresponding type declarations.
+lib/va/warmup-missed-sweep.ts(21,54): error TS2307: Cannot find module '@/lib/va/warmup-shared' or its corresponding type declarations.
+middleware.ts(637,17): error TS2304: Cannot find name 'isPublicCalendarFeed'.
+scripts/__tests__/migrate-pre-v2-users-to-trial.test.ts(262,21): error TS2345: Argument of type '{ stripeSubscriptionId: string | null; trialEndsAt: Date | null; plan: Plan; }' is not assignable to parameter of type 'TrialGateUser'.
+  Property 'trialDecisionMade' is missing in type '{ stripeSubscriptionId: string | null; trialEndsAt: Date | null; plan: Plan; }' but required in type 'TrialGateUser'.
+scripts/__tests__/migrate-pre-v2-users-to-trial.test.ts(305,21): error TS2345: Argument of type '{ stripeSubscriptionId: string | null; trialEndsAt: Date | null; plan: Plan; }' is not assignable to parameter of type 'TrialGateUser'.
+  Property 'trialDecisionMade' is missing in type '{ stripeSubscriptionId: string | null; trialEndsAt: Date | null; plan: Plan; }' but required in type 'TrialGateUser'.
+scripts/__tests__/migrate-pre-v2-users-to-trial.test.ts(391,32): error TS2322: Type '"LITE"' is not assignable to type 'Plan | undefined'.
+scripts/backfill-credit-cycle-cutover.ts(105,7): error TS2561: Object literal may only specify known properties, but 'creditAccount' does not exist in type 'UserSelect<DefaultArgs>'. Did you mean to write 'creditAccounts'?
+scripts/backfill-credit-cycle-cutover.ts(134,11): error TS2339: Property 'creditAccount' does not exist on type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }'.
+scripts/backfill-credit-cycle-cutover.ts(140,67): error TS2339: Property 'creditAccount' does not exist on type '{ name: string | null; createdAt: Date; id: string; email: string; image: string | null; passwordHash: string | null; plan: Plan; stripeCustomerId: string | null; stripeSubscriptionId: string | null; ... 89 more ...; brandId: string | null; }'.
+scripts/backfill-credit-cycle-cutover.ts(154,26): error TS2554: Expected 1 arguments, but got 2.
+scripts/backfill-stripe-price-amounts.ts(45,7): error TS2353: Object literal may only specify known properties, and 'stripePriceAmountCents' does not exist in type 'UserWhereInput'.
+scripts/backfill-stripe-price-amounts.ts(93,13): error TS2353: Object literal may only specify known properties, and 'stripePriceAmountCents' does not exist in type '(Without<UserUpdateManyMutationInput, UserUncheckedUpdateManyInput> & UserUncheckedUpdateManyInput) | (Without<...> & UserUpdateManyMutationInput)'.
+tailwind.config.ts(244,5): error TS1117: An object literal cannot have multiple properties with the same name.
+worker/index.ts(15,3): error TS2300: Duplicate identifier 'countTrialPostsPublished'.
+worker/index.ts(16,3): error TS2300: Duplicate identifier 'TRIAL_FREE_POSTS'.
+worker/index.ts(142,10): error TS2300: Duplicate identifier 'TRIAL_FREE_POSTS'.
+worker/index.ts(143,10): error TS2300: Duplicate identifier 'countTrialPostsPublished'.
+worker/index.ts(648,40): error TS2304: Cannot find name 'EDIT_GATE_REQUEST_SELECT'.
+worker/index.ts(1445,31): error TS2304: Cannot find name 'capRetryPendingMessage'.
+worker/index.ts(5639,11): error TS2304: Cannot find name 'postQueue'.
+worker/index.ts(5642,25): error TS18004: No value exists in scope for the shorthand property 'jobId'. Either declare one or provide an initializer.
+worker/index.ts(5647,11): error TS2304: Cannot find name 'enqueuePostReminder'.
+worker/inspiration-ask.ts(66,8): error TS2300: Duplicate identifier 'AskCitation'.
+worker/inspiration-ask.ts(70,15): error TS2300: Duplicate identifier 'AskCitation'.
+worker/inspiration-ask.ts(72,3): error TS2300: Duplicate identifier 'createAskProposal'.
+worker/inspiration-ask.ts(73,3): error TS2305: Module '"@/lib/inspiration/ask-proposal"' has no exported member 'normalizeProposalSchedule'.
+worker/inspiration-ask.ts(74,3): error TS2305: Module '"@/lib/inspiration/ask-proposal"' has no exported member 'normalizeProposalPhase'.
+worker/inspiration-ask.ts(75,3): error TS2300: Duplicate identifier 'MAX_ASK_PROPOSAL_ROWS'.
+worker/inspiration-ask.ts(76,3): error TS2300: Duplicate identifier 'MAX_ASK_PROPOSAL_PER_DAY'.
+worker/inspiration-ask.ts(77,8): error TS2724: '"@/lib/inspiration/ask-proposal"' has no exported member named 'AskProposalSchedule'. Did you mean 'proposalSchedule'?
+worker/inspiration-ask.ts(81,10): error TS2300: Duplicate identifier 'formatAskProposalMarker'.
+worker/inspiration-ask.ts(83,3): error TS2300: Duplicate identifier 'createAskProposal'.
+worker/inspiration-ask.ts(85,3): error TS2300: Duplicate identifier 'MAX_ASK_PROPOSAL_ROWS'.
+worker/inspiration-ask.ts(86,3): error TS2300: Duplicate identifier 'MAX_ASK_PROPOSAL_PER_DAY'.
+worker/inspiration-ask.ts(96,3): error TS2300: Duplicate identifier 'formatAskProposalMarker'.
+worker/trending-drops.ts(53,3): error TS2305: Module '"@/lib/discord/rest"' has no exported member 'DISCORD_API'.
+worker/trending-drops.ts(54,3): error TS2305: Module '"@/lib/discord/rest"' has no exported member 'postChannelEmbed'.
+worker/trending-drops.ts(56,3): error TS2305: Module '"@/lib/discord/rest"' has no exported member 'createMessageThread'.
+worker/trending-drops.ts(57,3): error TS2305: Module '"@/lib/discord/rest"' has no exported member 'postThreadMessage'.
+worker/trending-drops.ts(58,3): error TS2724: '"@/lib/discord/rest"' has no exported member named 'fetchChannelMessage'. Did you mean 'postChannelMessage'?
+worker/trending-drops.ts(59,8): error TS2305: Module '"@/lib/discord/rest"' has no exported member 'DiscordEmbed'.
+worker/va-trend-alerts.ts(12,34): error TS2307: Cannot find module '@/lib/alerts/va-trends/evaluate' or its corresponding type declarations.
+worker/va-trend-alerts.ts(17,8): error TS2307: Cannot find module '@/lib/alerts/va-trends/persist' or its corresponding type declarations.
+worker/va-trend-alerts.ts(19,3): error TS2724: '"@/lib/notification-service"' has no exported member named 'notifyVaQueueReminder'. Did you mean 'notifyEditorQueueReminder'?
+worker/va-trend-alerts.ts(20,3): error TS2724: '"@/lib/notification-service"' has no exported member named 'notifyVaThroughputStrong'. Did you mean 'notifyEditorThroughputStrong'?
+worker/va-trend-alerts.ts(22,39): error TS2307: Cannot find module '@/lib/alerts/va-trends/types' or its corresponding type declarations.
+worker/va-trend-alerts.ts(91,13): error TS2339: Property 'warmupTodayTotal' does not exist on type 'LeaderVaOverviewRow'.
+worker/va-trend-alerts.ts(91,36): error TS2339: Property 'warmupTodayDone' does not exist on type 'LeaderVaOverviewRow'.
+worker/va-trend-alerts.ts(95,31): error TS2339: Property 'warmupTodayTotal' does not exist on type 'LeaderVaOverviewRow'.
+worker/va-trend-alerts.ts(96,30): error TS2339: Property 'warmupTodayDone' does not exist on type 'LeaderVaOverviewRow'.
+worker/va-trend-alerts.ts(98,32): error TS2339: Property 'warmupCompleted' does not exist on type 'LeaderVaOverviewRow'.

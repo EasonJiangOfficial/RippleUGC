@@ -3,11 +3,18 @@
  * PATCH  /api/campaigns/[id] — rename / recolor a campaign
  * DELETE /api/campaigns/[id] — delete a campaign (accounts become unassigned)
  */
+import { loadBoostEndedIds } from "@/lib/campaign/boost-ended";
 import { NextRequest, NextResponse } from "next/server";
+import { countHashtags, MAX_HASHTAGS } from "@/lib/hashtags";
+import {
+  EDIT_HOLD_REQUEST_SELECT,
+} from "@/lib/posts/editor-hold";
 import { z } from "zod";
 import { differenceInDays, isBefore } from "date-fns";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
+import { needsTikTokBusinessReconnect } from "@/lib/providers/pfm-tiktok-business";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { resolveActingUserId } from "@/lib/community";
 import {
   sessionControlsCampaign,
@@ -28,6 +35,7 @@ import {
   FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
+import { partnerInstagramFacebookDefault } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
 import {
@@ -63,6 +71,34 @@ function isBrandSponsoredReplica(campaign: {
 // .finite()/.max() + the unique-thresholds refine: see lib/pay-validation.ts
 // (Infinity/1e300 500s at the Decimal write; duplicate thresholds pay
 // order-dependently — adversarial review findings 4 + 5, PR #280).
+const facebookCapabilitySelect = {
+  remoteAccountId: true, connectedAccountId: true, platform: true, schedulable: true, facebookLinked: true, trialReelEligible: true,
+  creatorMapping: { select: { campaignId: true, creatorUserId: true, revokedAt: true } },
+} as const;
+
+type SwelloCapabilityAccount = {
+  id: string; provider: string; platform: string; platformUserId: string; providerAccountId: string | null;
+  swelloAccountMapping?: { remoteAccountId: number; connectedAccountId: string | null; platform: string; schedulable: boolean; facebookLinked: boolean | null;
+    trialReelEligible?: boolean | null;
+    creatorMapping: { campaignId: string; creatorUserId: string; revokedAt: Date | null } } | null;
+};
+/** The scoped, schedulable Swello mapping of this deal's partner Instagram row, or null. */
+function verifiedInstagramMapping(account: SwelloCapabilityAccount, campaign: { id: string; userId: string }) {
+  const mapping = account.swelloAccountMapping;
+  return account.provider === "PARTNER" && account.platform === "INSTAGRAM" &&
+    mapping?.connectedAccountId === account.id && mapping.platform === "INSTAGRAM" && mapping.schedulable &&
+    account.providerAccountId === String(mapping.remoteAccountId) && account.platformUserId === `partner:swello:${mapping.remoteAccountId}` &&
+    !mapping.creatorMapping.revokedAt && mapping.creatorMapping.campaignId === campaign.id &&
+    mapping.creatorMapping.creatorUserId === campaign.userId
+    ? mapping : null;
+}
+function facebookCapability(account: SwelloCapabilityAccount, campaign: { id: string; userId: string }): boolean | null {
+  return verifiedInstagramMapping(account, campaign)?.facebookLinked ?? null;
+}
+function trialReelAvailable(account: SwelloCapabilityAccount, campaign: { id: string; userId: string }): boolean {
+  return verifiedInstagramMapping(account, campaign)?.trialReelEligible === true;
+}
+
 const viewBonusTierSchema = z.object({
   views: z.number().int().nonnegative().max(MAX_PAY_VIEWS),
   bonus: z.number().nonnegative().finite().max(MAX_PAY_RATE),
@@ -141,10 +177,12 @@ const patchSchema = z.object({
   // below for brand-sponsored replicas, mirroring dailyVideos.
   budgetCap: z.number().positive().finite().max(MAX_PAY_RATE).nullable().optional(),
   defaultHashtags: z.string().max(2200).nullable().optional().refine(
-    (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,
+    (val) => val === null || val === undefined || countHashtags(val) <= MAX_HASHTAGS,
     { message: "Maximum 5 hashtags allowed" }
   ),
   notes: z.string().max(10_000).nullable().optional(),
+  // ⛔ `boostedFacebookCrosspost` is no longer accepted (boosted posting ended
+  // 2026-10-21). zod strips it, so an old client's save still succeeds.
 });
 
 type Params = { params: Promise<{ id: string }> };
@@ -209,6 +247,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
           username: true,
           platformUserId: true,
           provider: true,
+          providerAccountId: true,
+          swelloAccountMapping: { select: facebookCapabilitySelect },
+          // Which PFM connection type the row holds — drives
+          // needsTikTokBusinessReconnect below.
+          providerPlatformSlug: true,
           tokenExpiresAt: true,
           // Health-sweep #40: PFM's transparent refresh covers routine token
           // refresh but NOT a dead refresh token / revoked permission /
@@ -218,7 +261,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
           needsReauthAt: true,
           cookieLinkedAt: true,
           cookieExpiresAt: true,
-          autoWarmup: true,
+          // TOMBSTONE (2026-08-08): `autoWarmup` — dropped with the in-app
+          // warmup product.
           createdAt: true,
         },
       },
@@ -303,6 +347,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
     // posts are not guaranteed to share one owner, and the gate must
     // read the actual post owner's setting, never the viewer's.
     user: { select: { reviewLinksDisabled: true } },
+    // Reason 3 of the editor hold — a paid Ripple-pool edit still AVAILABLE or
+    // CLAIMED. Required by `buildReviewLinkSurface`'s gate: that rail moves
+    // neither `creativePhase` nor `editedVideoId`, so without this the share
+    // box advertised a URL `resolveReviewLink` refuses as NOT_READY.
+    plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+    batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
     video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
     targets: {
       // Reassignment escape (codex F3-r4): admit only targets whose
@@ -370,7 +420,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
         autoFeedbackOverride: post.autoFeedbackOverride,
         ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
         creativePhase: post.creativePhase,
+        editClaimDueAt: post.editClaimDueAt, editDeliveryDueAt: post.editDeliveryDueAt,
         editedVideoId: post.editedVideoId,
+        plannedEditRequests: post.plannedEditRequests,
+        batchEditRequest: post.batchEditRequest,
         reviewPublicId: post.reviewPublicId,
         reviewLinkExpiresAt: post.reviewLinkExpiresAt,
         reviewLinkRevokedAt: post.reviewLinkRevokedAt,
@@ -384,6 +437,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,
+      // Named so the campaign list pill can read it. `...post` already
+      // carries the scalar today; this line is the contract the page
+      // and the source-pin test both depend on.
+      publishHandoff: post.publishHandoff,
     };
   });
 
@@ -449,8 +506,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const { budgetCap: rawBudgetCap, ...campaignWithoutBudgetCap } = campaign;
   const sponsored = isBrandSponsoredReplica(campaign);
   const isOrgOwnedRow = campaign.isMaster === true;
+  // ⛳ S4: the converted-deal prompt ("Boosted posting has ended. Connect your
+  // own accounts to keep posting.") shows until this deal has its own account.
+  const boostEnded = (await loadBoostEndedIds([campaign])).has(campaign.id);
   const enrichedCampaign = {
     ...campaignWithoutBudgetCap,
+    boostEnded,
     campaignLogoUrl,
     brandLogoUrl,
     brandLogoName,
@@ -481,9 +542,16 @@ export async function GET(_req: NextRequest, { params }: Params) {
       // round-2: the prior `...rest` spread leaked both cookie timestamps, the
       // same class as the PATCH leak, and the shared forbidden-field sentinel now
       // classifies both as never-serialize). Mirrors app/api/accounts/route.ts.
-      const { needsReauthAt, cookieLinkedAt, cookieExpiresAt, ...rest } = a;
+      const { needsReauthAt, cookieLinkedAt, cookieExpiresAt, swelloAccountMapping, providerAccountId, ...rest } = a;
+      // Display marker for a boosted handle. Safety stays on the token
+      // (hasApiRail / FORBIDDEN_SELECT). accessToken is never selected here.
+      const partnerManaged = a.provider === "PARTNER";
       return {
         ...rest,
+        partnerManaged,
+        boostedFacebookCrosspost: partnerInstagramFacebookDefault(a, campaign.boostedFacebookCrosspost),
+        swelloFacebookLinked: facebookCapability(a, campaign),
+        swelloTrialReelAvailable: trialReelAvailable(a, campaign),
         // TikTok access tokens expire every 24h. Normally the worker refreshes
         // them via the refresh token; if it can't (refresh token revoked, app
         // un-authorized, etc.) the access token stays expired and posting will
@@ -497,8 +565,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
         // recover from (dead refresh token, revoked permission, invalidated
         // session — health-sweep #40).
         tokenExpired: isAccountTokenExpired({ ...a, needsReauthAt }),
+        // A TikTok account still on Post for Me's legacy `tiktok` connection,
+        // AND the reconnect prompt is switched on. NOT a health signal: the
+        // credential is fine. See lib/providers/pfm-tiktok-business.ts.
+        needsTikTokBusinessReconnect: needsTikTokBusinessReconnect(a),
         tokenExpiresInDays:
-          a.provider === "POST_FOR_ME"
+          partnerManaged || a.provider === "POST_FOR_ME"
             ? null
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())
@@ -520,6 +592,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
 export async function PATCH(req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // This writes campaign pay config (paymentPerVideo/cpmRate/budgetCap/etc)
+  // — real money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   const { id } = await params;
 
@@ -688,8 +765,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             username: true,
             platformUserId: true,
             provider: true,
+            providerAccountId: true,
+            swelloAccountMapping: { select: facebookCapabilitySelect },
             tokenExpiresAt: true,
-            autoWarmup: true,
             createdAt: true,
           },
         },
@@ -715,6 +793,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const { budgetCap: rawUpdatedBudgetCap, ...updatedWithoutBudgetCap } = updated;
     return NextResponse.json({
       ...updatedWithoutBudgetCap,
+      connectedAccounts: updated.connectedAccounts.map(({ swelloAccountMapping, providerAccountId, ...account }) => ({
+        ...account,
+        boostedFacebookCrosspost: partnerInstagramFacebookDefault(account, updated.boostedFacebookCrosspost),
+        swelloFacebookLinked: facebookCapability({ ...account, swelloAccountMapping, providerAccountId }, updated),
+        swelloTrialReelAvailable: trialReelAvailable({ ...account, swelloAccountMapping, providerAccountId }, updated),
+      })),
       paymentPerVideo: toNumOrNull(updated.paymentPerVideo),
       cpmRate: toNumOrNull(updated.cpmRate),
       ...(isOrgOwnedRow ? { budgetCap: toNumOrNull(rawUpdatedBudgetCap) } : {}),

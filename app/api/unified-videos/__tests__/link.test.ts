@@ -556,7 +556,7 @@ describe("POST /api/unified-videos/[id]/link — brand-lock money-safety guard",
     expect(res.status).toBe(403);
     const body = await res.json();
     expect(body.error).toBe(
-      "Your brand set this payout amount — ask them to change it.",
+      "Your brand set this payout amount. Ask them to change it.",
     );
     expect(store.createdLinks).toHaveLength(0);
     expect(store.flagWrites).toHaveLength(0);

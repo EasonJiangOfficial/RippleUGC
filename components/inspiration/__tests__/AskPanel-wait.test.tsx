@@ -314,7 +314,7 @@ describe("AskPanel — honest wait state", () => {
     await advance(3000);
 
     const composer = screen.getByPlaceholderText(
-      "Ask about hooks, formats, creators, or what's trending…",
+      "Ask anything, or paste a TikTok or Instagram link for its script…",
     );
     expect(composer).not.toBeDisabled();
     // The send button still holds, so a second billed ask can't be fired.

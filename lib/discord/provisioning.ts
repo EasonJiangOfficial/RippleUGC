@@ -1,6 +1,7 @@
 /**
- * lib/discord/provisioning.ts — auto-create ONE private support channel and
- * ONE private editing channel per guild member. Idempotently.
+ * lib/discord/provisioning.ts — idempotent private member channels. Creators
+ * get support; only effective Pro/Max creators also get client-editor chat.
+ * Ripple editors retain their separate private editor-admin room.
  *
  * Owner ask, verbatim: "build an automation with the discord bot where when
  * they join they automatically get created a support channel and editing
@@ -13,13 +14,14 @@
  *   1. upsert the row  — the unique index makes this the atomic CLAIM. Two
  *      concurrent attempts cannot both create a row.
  *   2. if supportChannelId is set, SKIP creating a support channel. Same for
- *      editing.
+ *      editing. WHICH of the two the member is owed at all is `channelPlanFor`
+ *      — a Pro/Max creator is owed both, a Ripple editor only the editing one.
  *   3. create a channel, then persist its id IMMEDIATELY — one write per
  *      channel, not one write at the end. A crash between the two creations
  *      resumes on the next tick and creates only the missing one.
  *
  * So a rejoin, a duplicate event, a retry, a redeploy mid-run, and two worker
- * replicas all converge on exactly one pair. The property is enforced by a
+ * replicas all converge on exactly one set (a creator's pair, an editor's one). The property is enforced by a
  * database constraint plus a read-before-create, not by hoping the event
  * arrives once.
  *
@@ -42,17 +44,42 @@
  * NO next/*, NO next-auth, NO react — the Railway worker imports this.
  */
 import { prisma } from "@/lib/prisma";
+import { withDiscordIdentityLock } from "./identity-lock";
+import { createOwnedChannel } from "./create-owned-channel";
+import { roomPurposePatch } from "./room-purpose";
+import { ensureEligibleEditingRole, loadEditingEligibleDiscordIds, loadConfirmedLiteDiscordIds, removeConfirmedLiteEditingChannel } from "./editing-entitlement";
+import {
+  DISCORD_ACCESS_USER_SELECT,
+  isCreatorCustomer,
+  MAX_REVOCATIONS_PER_TICK,
+  revokeFreeTierMembers,
+  revokeUnlinkedMembers,
+  type FreeTierRevocationPass,
+} from "./free-tier-access";
 import { getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
   categoryEnvVarFor,
   discordCreatorRoleId,
   discordEditorRoleId,
-  resolveChannelCategoryId,
+  discordFreeTierRevokeMode,
+  discordUnlinkedRevokeMode,
+  nextOverflowCategoryEnvVar,
+  resolveChannelCategoryIds,
   getDiscordProvisioningConfig,
   warnOnWideDiscordStaffGrant,
   type DiscordProvisioningConfig,
 } from "./community-config";
+import {
+  buildChannelCapacity,
+  describeCategoryRoom,
+  guildRoom,
+  pickCategoryWithRoom,
+  reserveChannelSlot,
+  DISCORD_GUILD_CHANNEL_CAP,
+  DISCORD_GUILD_WARN_ROOM,
+  type DiscordChannelCapacity,
+} from "./capacity";
 import {
   buildChannelCreatePayload,
   buildPrivateChannelOverwrites,
@@ -65,7 +92,9 @@ import {
   addGuildMemberRole,
   removeGuildMemberRole,
   replaceChannelOverwrites,
-  createGuildChannel,
+  fetchChannel,
+  updateChannelPurpose,
+  listGuildChannels,
   listGuildMembers,
   postChannelMessage,
   type DiscordFailure,
@@ -129,6 +158,27 @@ export const MAX_PROVISION_ATTEMPTS = 5;
  * worse, and is why `runDiscordMemberProvisioningSweep` now also refuses to
  * resolve its alert while `failed > 0`.
  */
+/*
+ * ⚠️ A CATEGORY-FULL 400 IS ALREADY ON THIS LIST, AND THAT IS THE WHOLE
+ * RECOVERY MECHANISM FOR THE MEMBERS THE CEILING STRANDED.
+ *
+ * Discord answers a full category with HTTP 400, which `classifyDiscordError`
+ * folds into `unavailable` — a kind this function has called guild-wide since
+ * 2026-08-24. So a row that failed on capacity is NOT counted, and a row parked
+ * on it before that fix is UN-PARKED the moment the sweep looks at it. Verified
+ * against production 2026-08-28: of the three still-present rows without a full
+ * pair, two sit at `failedAttempts: 5` and one at `0` — all three retried every
+ * tick, all three failing only because there was nowhere to put the channel.
+ *
+ * The consequence is worth stating plainly, because it is the answer to "how do
+ * we recover them": THE MOMENT AN OVERFLOW CATEGORY EXISTS THEY PROVISION
+ * THEMSELVES, on the next tick, with no script, no migration and nobody being
+ * asked to re-connect anything.
+ *
+ * Do NOT give capacity its own failure kind without adding it here too — that
+ * would park every member behind the ceiling five ticks at a time, which is the
+ * exact trap the 401/403 case and then the `unavailable` case each fell into.
+ */
 export function isGuildWideFailureKind(kind: string | null | undefined): boolean {
   return kind === "unauthorized" || kind === "forbidden" || kind === "unavailable";
 }
@@ -153,6 +203,34 @@ export function failureKindOf(lastError: string | null | undefined): string | nu
   const i = lastError.indexOf(":");
   if (i <= 0) return null;
   return lastError.slice(0, i).trim() || null;
+}
+
+/**
+ * ⛳ IS THIS ROW PARKED? THE ONE READING, FOR THE SWEEP **AND** FOR THE
+ * CREATOR-FACING GATE.
+ *
+ * ⚠️ DERIVED, NEVER RESTATED — the same rule {@link channelPlanFor} states for
+ * the DONE-condition, applied to the PARKED condition. `failedAttempts >=
+ * MAX_PROVISION_ATTEMPTS` **on its own is not it**: a row parked on a
+ * guild-wide kind is un-parked on sight and retried every ten minutes (see
+ * {@link isGuildWideFailureKind}), and `failedAttempts` is only ever reset
+ * inside the SUCCESS path — so a guild-wide outage leaves rows sitting at
+ * exactly 5 for the whole of it, and for the window between the permission
+ * being restored and the next SUCCESSFUL tick.
+ *
+ * `lib/discord/creator-join-gate.ts` restated the ceiling without the exemption
+ * and therefore told creators their channels had FAILED — a terminal sentence —
+ * while the sweep was actively self-healing the very same row. Both callers now
+ * ask this function, so the copy and the sweep cannot disagree again.
+ */
+export function isProvisionParked(row: {
+  readonly failedAttempts: number;
+  readonly lastError: string | null;
+}): boolean {
+  return (
+    row.failedAttempts >= MAX_PROVISION_ATTEMPTS &&
+    !isGuildWideFailureKind(failureKindOf(row.lastError))
+  );
 }
 
 /**
@@ -225,6 +303,30 @@ export interface ProvisionSummary {
   readonly roleWrites?: number;
   /** Channels whose permission overwrites were re-applied this tick. */
   readonly overwriteRepairs?: number;
+  /**
+   * Members this tick could not provision because there was nowhere to put the
+   * channel — every configured category full, or the guild at 500.
+   *
+   * SEPARATE FROM `failed` on purpose: nothing was attempted and nothing is
+   * wrong with these members, so they must not read as poison rows. But they
+   * must not read as a clean tick either, which is why a non-zero count sets
+   * `stoppedReason` and therefore raises the ops alert.
+   */
+  readonly capacityBlocked?: number;
+  /** Live channel occupancy at the START of the tick. Absent = not read. */
+  readonly channelsUsed?: number;
+  /** Free-tier / expired-trial members removed from the guild this tick. */
+  readonly membersRemoved?: number;
+  /** Unlinked members removed after the link deadline this tick. */
+  readonly unlinkedRemoved?: number;
+  /**
+   * Set when Discord refused a free-tier or unlinked removal with 401/403 (the bot lacks
+   * Kick Members or ranks below the member). Provisioning for everyone else
+   * continues and `stoppedReason` stays unset; the worker raises the ops alert.
+   */
+  readonly freeTierRevokeBlocked?: "unauthorized" | "forbidden";
+  /** How many members hit that 401/403 this tick. Set with freeTierRevokeBlocked. */
+  readonly freeTierRevokeBlockedCount?: number;
 }
 
 const EMPTY_SUMMARY: ProvisionSummary = {
@@ -248,6 +350,118 @@ interface ProvisionRow {
   provisionedAt: Date | null;
   failedAttempts: number;
   lastError: string | null;
+}
+
+/** One step of the plan: the kind of channel and the column that holds its id. */
+export interface ProvisionChannelStep {
+  readonly kind: ProvisionedChannelKind;
+  readonly field: "supportChannelId" | "editingChannelId";
+}
+
+/**
+ * ⛳ HOW MANY CHANNELS DOES THIS MEMBER GET — ONE, OR TWO?
+ *
+ * A Ripple editor gets one private admin room. Since 2026-09-06, creators get
+ * support plus editing ONLY while their effective plan is Pro or Max. A live
+ * effective-Max trial follows the existing trial access policy. A downgrade
+ * removes the client editing room after a confirmed Lite decision.
+ *
+ * Historical editor-room ruling:
+ * Owner, 2026-08-28, verbatim: *"why did it create a support one and editing
+ * one, it shouldve just created the editing one"*.
+ *
+ * A creator's two rooms answer two different questions and both are needed: the
+ * SUPPORT chat is theirs with the Ripple team (account, billing, payouts) and
+ * the EDITING chat is theirs with their editor. A Ripple editor is STAFF — the
+ * people on the other end of a support chat are their own colleagues — so a
+ * second room adds nothing to talk about and everything to ignore. Their
+ * editing channel is their one room with the admins, and it is where their
+ * money notices land (`resolveUserMoneyChannel`, ./user-channel.ts).
+ *
+ * ⚠️ THE DONE-CONDITION IS DERIVED FROM THIS, NEVER RESTATED. See
+ * {@link isProvisionComplete}: a hard-coded "both columns set" test can never
+ * be true for an editor, which re-provisions every editor on every tick,
+ * forever. Adding a kind here must not need an edit anywhere else.
+ *
+ * ⛔ NOTHING IS DELETED. An editor provisioned before this ruling keeps the
+ * stray support channel they already have — this stops NEW ones being created.
+ * Removing live channels is a hand operation the owner owns.
+ */
+export function channelPlanFor(isEditor: boolean, editingEligible: boolean = false, suppressSupport: boolean = false): readonly ProvisionChannelStep[] {
+  const editing = { kind: "editing", field: "editingChannelId" } as const;
+  return isEditor
+    ? [editing]
+    : [...(suppressSupport ? [] : [{ kind: "support", field: "supportChannelId" } as const]), ...(editingEligible ? [editing] : [])];
+}
+
+/**
+ * Has this member got every channel their plan calls for?
+ *
+ * Derived from {@link channelPlanFor} on purpose — see the ⚠️ there. Exported
+ * so the creator-facing gate and the tests read the SAME rule as the sweep.
+ */
+export function isProvisionComplete(
+  row: Pick<ProvisionRow, "supportChannelId" | "editingChannelId">,
+  isEditor: boolean,
+  editingEligible: boolean = false,
+  suppressSupport: boolean = false,
+): boolean {
+  return channelPlanFor(isEditor, editingEligible, suppressSupport).every((step) => Boolean(row[step.field]));
+}
+
+/**
+ * ⛳ WHICH RECORDED CHANNEL IDS POINT AT A CHANNEL THAT NO LONGER EXISTS?
+ *
+ * The hole this closes: the owner deleted their two private channels in
+ * Discord. The row still held both ids, so {@link isProvisionComplete} said
+ * "already", nothing was created, and the person was permanently without
+ * channels. Nothing in the tree noticed, and no future tick ever would.
+ *
+ * ═══ FREE: NO EXTRA DISCORD CALL ═══════════════════════════════════════════
+ * `runDiscordMemberProvisioning` already fetches the guild's channel listing
+ * ONCE per tick for capacity, and `capacity.channelIds` is that same response.
+ * A per-member `GET /channels/{id}` would make the sweep O(members) against a
+ * rate-limit bucket shared with the user-facing membership check — it was never
+ * on the table for capacity and it is not on the table here.
+ *
+ * ═══ "DELETED" vs "INVISIBLE TO THE BOT" — THE WHOLE DANGER ════════════════
+ * `GET /guilds/{id}/channels` returns only channels the BOT can see. On
+ * 2026-08-29 `Ripple-Creator-support-2` returned 403 to this bot, so every
+ * channel filed under it is absent from the listing while being perfectly
+ * alive. Nulling those ids would delete good state and re-create a duplicate
+ * channel for EVERY member in that category, all at once.
+ *
+ * So absence alone is never enough. A channel counts as gone only when the bot
+ * can see every category it could be filed under — each configured category id
+ * for that kind is ITSELF in the listing (categories are channels, so they
+ * appear there too). A category the bot cannot see is a category missing from
+ * the listing, which makes the whole question unanswerable and the answer "no".
+ * And `capacity === null` (no listing at all this tick — outage, 401/403,
+ * network) clears NOTHING, which is the same degradation the capacity path
+ * already chose.
+ *
+ * ⛔ NEVER TOUCHES DISCORD. This is our database catching up to Discord, never
+ * the reverse; the module's LEAVE POLICY (never delete a channel) is unchanged.
+ */
+function deadChannelSteps(
+  config: DiscordProvisioningConfig,
+  row: Pick<ProvisionRow, "supportChannelId" | "editingChannelId">,
+  isEditor: boolean,
+  capacity: DiscordChannelCapacity | null,
+  editingEligible: boolean,
+  suppressSupport: boolean,
+): readonly ProvisionChannelStep[] {
+  if (!capacity) return [];
+  // Derived from `channelPlanFor` like `isProvisionComplete` is, so the
+  // done-condition, the create-plan and the staleness check cannot disagree.
+  return channelPlanFor(isEditor, editingEligible, suppressSupport).filter((step) => {
+    const id = row[step.field];
+    if (!id || capacity.channelIds.has(id)) return false;
+    const categoryIds = resolveChannelCategoryIds(config, step.kind, isEditor);
+    return (
+      categoryIds.length > 0 && categoryIds.every((c) => capacity.channelIds.has(c))
+    );
+  });
 }
 
 /**
@@ -323,10 +537,9 @@ export async function loadRippleEditorsByDiscordId(): Promise<Map<string, string
       }
     }
   } catch {
-    // An EMPTY map, not a throw. The consequence is that this tick files
-    // editor channels under the ordinary member category and grants no roles —
-    // both self-heal on the next tick, and neither is destructive. Failing the
-    // whole sweep over it would also stop the support channels everyone needs.
+    // Unknown staff identity must never revoke an editor role or make their
+    // private staff room readable by the creator editing role. Retry the tick.
+    throw new Error("Discord staff identity lookup failed; no role repair is safe.");
   }
   return out;
 }
@@ -369,9 +582,8 @@ export async function loadRippleEditorsByDiscordId(): Promise<Map<string, string
  * says they should hold the other one. Absent/garbled `roles` is treated as
  * UNKNOWN and nothing is written (see below); a member who is not in the
  * listing at all is never reached by this function; and if the editors query
- * fails, `loadRippleEditorsByDiscordId` returns an EMPTY map, so the worst case
- * is "everybody looks like a creator" — which grants, never strips, the wider
- * role. There is no path from an API error to a revocation.
+ * fails, the tick stops before any role repair. Unknown staff identity must
+ * never turn into creator access or an editor-role revocation.
  *
  * ⚠️ NEVER FAILS A PROVISION. A missing role id means the owner has not created
  * the role yet; a 403 means the bot's own role sits below it in the hierarchy.
@@ -393,11 +605,22 @@ export async function reconcileMemberRole(
   discordUserId: string,
   isEditor: boolean,
   budget: number,
+  /**
+   * A seated editor who is ALSO a creator customer (`isCreatorCustomer`) keeps
+   * the creator role beside the editor role (owner 2026-10-17). Ignored for a
+   * non-editor, who always holds the creator role. The editor role stays the
+   * seat's alone: it reads every creator's editing channel, so nothing else
+   * may grant it, and a hand-added one on an unseated member is still removed.
+   */
+  alsoCreator: boolean = false,
 ): Promise<RoleReconcileResult> {
   const editorRole = discordEditorRoleId();
   const creatorRole = discordCreatorRoleId();
-  const desired = isEditor ? editorRole : creatorRole;
-  const stale = isEditor ? creatorRole : editorRole;
+  const wantsCreator = !isEditor || alsoCreator;
+  const desired = [isEditor ? editorRole : null, wantsCreator ? creatorRole : null]
+    .filter((id): id is string => id !== null);
+  const stale = [isEditor ? null : editorRole, wantsCreator ? null : creatorRole]
+    .filter((id): id is string => id !== null && !desired.includes(id));
 
   // ⚠️ ABSENT `roles` IS NOT "HAS NO ROLES". Discord always sends the array on
   // a guild member, but a partial/garbled payload must not be read as "they
@@ -406,14 +629,14 @@ export async function reconcileMemberRole(
   // nothing, and let the next tick decide on a well-formed payload.
   const actual = member.roles;
   if (!Array.isArray(actual)) {
-    return { writes: 0, granted: desired !== null };
+    return { writes: 0, granted: desired.length > 0 };
   }
 
-  const needsGrant = desired !== null && !actual.includes(desired);
-  const needsRevoke = stale !== null && actual.includes(stale);
-  if (!needsGrant && !needsRevoke) {
+  const toGrant = desired.filter((id) => !actual.includes(id));
+  const toRevoke = stale.filter((id) => actual.includes(id));
+  if (toGrant.length === 0 && toRevoke.length === 0) {
     // The overwhelmingly common case, and the whole point: no request at all.
-    return { writes: 0, granted: desired !== null && actual.includes(desired) };
+    return { writes: 0, granted: desired.length > 0 };
   }
   if (budget <= 0) {
     // Out of per-tick budget. Not a failure and not an error — the next tick
@@ -423,18 +646,18 @@ export async function reconcileMemberRole(
   }
 
   let writes = 0;
-  let granted = desired !== null && actual.includes(desired);
+  // True once every desired role is held. A revoke that fails or runs out of
+  // budget leaves it as the listing said.
+  let granted = desired.length > 0 && toGrant.length === 0;
 
   // REVOKE FIRST. If the budget runs out between the two, the safer half to
   // have completed is the one that removes access, not the one that adds it.
-  if (needsRevoke && writes < budget) {
+  // Each role is either desired or stale, never both, so this is still at most
+  // one revoke plus one grant.
+  for (const role of toRevoke) {
+    if (writes >= budget) return { writes, granted };
     writes++;
-    const res = await removeGuildMemberRole(
-      config.botToken,
-      config.guildId,
-      discordUserId,
-      stale as string,
-    );
+    const res = await removeGuildMemberRole(config.botToken, config.guildId, discordUserId, role);
     if (!res.ok) {
       console.error(
         `[discord/provisioning] could not remove a stale role from ${discordUserId}: ` +
@@ -444,27 +667,22 @@ export async function reconcileMemberRole(
     }
   }
 
-  if (needsGrant && writes < budget) {
+  for (const role of toGrant) {
+    if (writes >= budget) return { writes, granted };
     writes++;
-    const res = await addGuildMemberRole(
-      config.botToken,
-      config.guildId,
-      discordUserId,
-      desired as string,
-    );
+    const res = await addGuildMemberRole(config.botToken, config.guildId, discordUserId, role);
     if (!res.ok) {
+      const which = role === editorRole ? "editor" : "creator";
       console.error(
-        `[discord/provisioning] could not grant the ${isEditor ? "editor" : "creator"} ` +
-          `role to ${discordUserId}: ${res.failure.kind}. Check ` +
-          `${isEditor ? "DISCORD_EDITOR_ROLE_ID" : "DISCORD_CREATOR_ROLE_ID"} and that ` +
+        `[discord/provisioning] could not grant the ${which} role to ${discordUserId}: ` +
+          `${res.failure.kind}. Check DISCORD_${which.toUpperCase()}_ROLE_ID and that ` +
           "the bot's own role is ABOVE it in the guild's role list.",
       );
       return { writes, granted, failure: res.failure };
     }
-    granted = true;
   }
 
-  return { writes, granted };
+  return { writes, granted: desired.length > 0 };
 }
 
 /**
@@ -472,12 +690,15 @@ export async function reconcileMemberRole(
  *
  * `now` is injected so tests can assert timestamps without faking the clock.
  *
- * `editors` is the map from {@link loadRippleEditorsByDiscordId}. Omitted =
- * nobody is treated as an editor, which is the safe direction: the worst case
- * is an ordinary member channel and no role, never a role granted to somebody
- * who should not have one.
+ * The historical `editors` argument is retained for callers. A fresh database
+ * read under the shared identity lock governs every role and room decision.
  */
-export async function provisionMemberChannels(
+export function provisionMemberChannels(...args: Parameters<typeof provisionMemberChannelsLocked>): ReturnType<typeof provisionMemberChannelsLocked> {
+  const id = args[1].user?.id;
+  return id ? withDiscordIdentityLock(id, () => provisionMemberChannelsLocked(...args)) : provisionMemberChannelsLocked(...args);
+}
+
+async function provisionMemberChannelsLocked(
   config: DiscordProvisioningConfig,
   member: DiscordGuildMember,
   now: Date = new Date(),
@@ -489,10 +710,29 @@ export async function provisionMemberChannels(
    * behaviour without having to know the budget exists.
    */
   roleBudget: number = 2,
+  /**
+   * The tick's live channel occupancy, from ONE `listGuildChannels` call (see
+   * `lib/discord/capacity.ts`). Omitted/null = no listing this tick, and the
+   * member is provisioned into the FIRST configured category exactly as before:
+   * a read we could not make is not a reason to deny somebody their channels.
+   *
+   * MUTATED as channels are created, so the 40th create in a tick is measured
+   * against the 39 before it and not against the snapshot.
+   */
+  capacity: DiscordChannelCapacity | null = null,
+  editingEligibleDiscordIds?: ReadonlySet<string>,
+  confirmedLiteDiscordIds?: ReadonlySet<string>,
 ): Promise<
   | { status: "created"; editorRoleGranted?: boolean; roleWrites?: number }
-  | { status: "already"; editorRoleGranted?: boolean; roleWrites?: number }
-  | { status: "skipped"; reason: string; editorRoleGranted?: boolean; roleWrites?: number }
+  | { status: "already"; editorRoleGranted?: boolean; roleWrites?: number; editingChannelRemoved?: boolean }
+  | {
+      status: "skipped";
+      reason: string;
+      /** Set when the ONLY thing missing is somewhere to put the channel. */
+      capacityBlocked?: boolean;
+      editorRoleGranted?: boolean;
+      roleWrites?: number;
+    }
   | { status: "failed"; failure: DiscordFailure; editorRoleGranted?: boolean; roleWrites?: number }
 > {
   const discordUserId = member.user?.id;
@@ -522,6 +762,22 @@ export async function provisionMemberChannels(
     return { status: "skipped", reason: "member is a bot" };
   }
 
+  // An application records editor intent before approval grants a staff seat.
+  // Keep the applicant out of creator support rooms, while the seat remains
+  // the only authority for the editor role and private staff room. Approved
+  // profiles awaiting a seat are retried by the next sweep.
+  const isEditor = (await loadRippleEditorsByDiscordId()).has(discordUserId);
+  const applicant = isEditor ? null : await prisma.editorProfile.findFirst({
+    where: {
+      active: true,
+      status: { in: ["PENDING", "APPROVED"] },
+      user: { discordUserId },
+    },
+    select: { id: true },
+  });
+  const suppressSupport = Boolean(applicant);
+
+
   // ── 1. Atomic claim. The unique index on (guildId, discordUserId) is what
   //       makes this safe against a duplicate event or a second replica.
   const row = (await prisma.discordMemberProvision.upsert({
@@ -549,22 +805,31 @@ export async function provisionMemberChannels(
   //        promoted to editor next month must still get the role, and that
   //        member's channels already exist. See `grantEditorRole`.
   // An editor gets the EDITOR role; everybody else gets the CREATOR role
-  // (owner-supplied id, 2026-08-14). Exclusive on purpose: the two roles are
-  // labels for "which side of the marketplace are you on", and holding both
-  // would make every roster and every @mention ambiguous.
+  // (owner-supplied id, 2026-08-14). The one exception is a seated editor who
+  // is ALSO a creator customer (paying or on a live trial): they are on both
+  // sides of the marketplace, so they hold both roles (owner 2026-10-17). An
+  // editor APPLICANT holds no seat yet, so they keep the creator role and lose
+  // a hand-added editor role until the owner approves them in Admin > Editors.
   //
   // ⚠️ RECONCILED, NOT GRANTED. It runs on EVERY tick including for members
   // whose channels already exist — somebody's first Ripple campaign happens
   // long after they join, and a role granted only at first provisioning would
   // never reach them — but it issues a write ONLY when Discord's own member
   // listing says the state differs. See `reconcileMemberRole`.
-  const isEditor = editors.has(discordUserId);
+  // The caller's tick/OAuth snapshot is not authority for role or room access.
+  const editingEligible = !isEditor &&
+    (await loadEditingEligibleDiscordIds([discordUserId], now)).has(discordUserId);
+  const alsoCreator = isEditor && isCreatorCustomer(
+    await prisma.user.findUnique({ where: { discordUserId }, select: DISCORD_ACCESS_USER_SELECT }),
+    now,
+  );
   const roleResult = await reconcileMemberRole(
     config,
     member,
     discordUserId,
     isEditor,
     roleBudget,
+    alsoCreator,
   );
   const editorRoleGranted = roleResult.granted;
   // ⚠️ ONLY A RATE LIMIT STOPS THE TICK. The distinction is load-bearing in
@@ -590,23 +855,97 @@ export async function provisionMemberChannels(
   }
 
   // ── 2. Already done? Nothing to do — this is the rejoin / duplicate path.
-  if (row.supportChannelId && row.editingChannelId) {
+  //
+  // ⚠️ "DONE" IS NOT THE SAME SHAPE FOR BOTH AUDIENCES, AND IT MOVED WITH THE
+  // PLAN BELOW (owner, 2026-08-28: *"why did it create a support one and
+  // editing one, it shouldve just created the editing one"*). A Ripple editor
+  // is provisioned with ONE channel, so a `supportChannelId && editingChannelId`
+  // test would NEVER be true for them: every editor would fall through to the
+  // plan on every ten-minute tick forever, spending provisioning budget and
+  // re-running the role reconcile to change nothing. The done-condition has to
+  // be read against the same plan that decides what gets created — see
+  // `channelPlanFor`.
+  // ── 1c. HAS A RECORDED CHANNEL BEEN DELETED IN DISCORD? Clear the column so
+  //        the plan below re-creates it. Done BEFORE the "already" exit on
+  //        purpose: that exit is exactly where a deleted channel used to make
+  //        the member permanently unprovisionable. See `deadChannelSteps` for
+  //        how a DELETED channel is told apart from one the bot merely cannot
+  //        see — and why no listing means no change.
+  //
+  // ⚠️ WRITTEN TO THE DATABASE, not just ignored in memory. `resolveUserMoneyChannel`,
+  // ./support-link.ts and /paid's `resolveEditorFromChannel` all read these
+  // columns, and a column pointing at a dead channel is a lie to every one of
+  // them. Clearing one also un-completes the row, so `provisionedAt` is nulled
+  // rather than left claiming a completion that is no longer true.
+  const missing = deadChannelSteps(config, row, isEditor, capacity, editingEligible, suppressSupport);
+  const dead: ProvisionChannelStep[] = [];
+  for (const step of missing) {
+    const current = await fetchChannel(config.botToken, row[step.field]!);
+    // A stale listing or 403 is never evidence that a conversation vanished.
+    if (!current.ok && current.failure.kind === "not_found") dead.push(step);
+  }
+  if (dead.length > 0) {
+    const cleared: Record<string, null> = { provisionedAt: null };
+    for (const step of dead) {
+      cleared[step.field] = null;
+      row[step.field] = null;
+    }
+    row.provisionedAt = null;
+    await prisma.discordMemberProvision.update({ where: { id: row.id }, data: cleared });
+  }
+
+  // Only the client room is removable. Staff rooms and support never enter this path.
+  // Recheck a Lite decision under a User lock; an eligibility lookup failure is
+  // never evidence for deleting a conversation.
+  let editingChannelRemoved = false;
+  if (!isEditor && !editingEligible && row.editingChannelId &&
+      (confirmedLiteDiscordIds ?? await loadConfirmedLiteDiscordIds([discordUserId])).has(discordUserId)) {
+    const removed = await removeConfirmedLiteEditingChannel(config, discordUserId, row.id, row.editingChannelId);
+    if (!removed.ok) return { status: "failed", failure: removed.failure, editorRoleGranted, roleWrites: roleResult.writes };
+    if (removed.value) { row.editingChannelId = null; editingChannelRemoved = true; }
+  }
+
+  if (!isEditor && editingEligible && row.editingChannelId) {
+    const ensured = await ensureEligibleEditingRole(config, discordUserId, row.editingChannelId);
+    if (!ensured.ok) return { status: "failed", failure: ensured.failure, editorRoleGranted, roleWrites: roleResult.writes };
+  }
+
+  // Existing staff-room names came from the old shared editing- prefix.
+  // Preserve history and ACLs; a valid manual editor- name remains untouched.
+  if (isEditor && row.editingChannelId) {
+    const room = await fetchChannel(config.botToken, row.editingChannelId);
+    if (room.ok) {
+      const categories = resolveChannelCategoryIds(config, "editing", true);
+      const patch = roomPurposePatch(room.value, {guildId:config.guildId,discordUserId,kind:"editing",isEditor:true,categoryIds:categories,availableCategoryId:pickCategoryWithRoom(categories, capacity)});
+      if (patch) {
+        const repaired = await updateChannelPurpose(config.botToken, row.editingChannelId, patch);
+        if (!repaired.ok) return {status:"failed",failure:repaired.failure,editorRoleGranted,roleWrites:roleResult.writes};
+      }
+    }
+  }
+
+  // An applicant with no creator editing entitlement is owed no room. Keep
+  // the presence row (including rejoin updates), but do not mark a zero-room
+  // row provisioned: overwrite repair rotates completed rows and must spend
+  // its slots on actual channels. Existing room IDs and timestamps stay put.
+  if (channelPlanFor(isEditor, editingEligible, suppressSupport).length === 0) {
+    return { status: "already", editorRoleGranted, roleWrites: roleResult.writes, ...(editingChannelRemoved ? { editingChannelRemoved: true } : {}) };
+  }
+
+  if (isProvisionComplete(row, isEditor, editingEligible, suppressSupport)) {
     if (!row.provisionedAt) {
       await prisma.discordMemberProvision.update({
         where: { id: row.id },
         data: { provisionedAt: now, failedAttempts: 0, lastError: null },
       });
     }
-    return { status: "already", editorRoleGranted, roleWrites: roleResult.writes };
+    return { status: "already", editorRoleGranted, roleWrites: roleResult.writes, ...(editingChannelRemoved ? { editingChannelRemoved: true } : {}) };
   }
 
   // See `isGuildWideFailureKind`: a row parked on a 401/403 is un-parked the
   // moment we look at it, so fixing the bot's guild permissions is all the
   // operator has to do.
-  if (
-    row.failedAttempts >= MAX_PROVISION_ATTEMPTS &&
-    !isGuildWideFailureKind(failureKindOf(row.lastError))
-  ) {
+  if (isProvisionParked(row)) {
     return {
       status: "skipped",
       reason: `parked after ${row.failedAttempts} failed attempts`,
@@ -618,7 +957,7 @@ export async function provisionMemberChannels(
   // ── 2b. EVERY CHANNEL NEEDS A CATEGORY, AND THE TWO ARE NOT THE SAME ONE.
   //
   // Owner, 2026-08-15: a creator's support chat and their editor chat live in
-  // DIFFERENT categories. `resolveChannelCategoryId` is the only thing that
+  // DIFFERENT categories. `resolveChannelCategoryIds` is the only thing that
   // decides which, precisely so no caller has to choose between three
   // similarly-named ids ("Ripple-Creator", "Editor-chats", "Editors") — see
   // that function's docblock for the trap.
@@ -639,35 +978,82 @@ export async function provisionMemberChannels(
   // nothing is wrong with this member. The moment the id is set the next tick
   // provisions them normally, and nothing tells the
   // creator a channel is coming that is not.
-  const missingCategory = (["support", "editing"] as const).find(
-    (kind) => resolveChannelCategoryId(config, kind, isEditor) === null,
+  //
+  // ⚠️ ONLY THE KINDS STILL MISSING ARE CHECKED. A row with `supportChannelId`
+  // set and `editingChannelId` null is HALF PROVISIONED — a real production
+  // state, created when the support channel succeeded and the editing one hit
+  // the category ceiling — and it needs exactly one more channel. Judging it on
+  // both categories would let an unrelated support-side problem hold its
+  // missing channel hostage forever. "Refuse both or create both" still holds
+  // for a fresh row, where both kinds are missing and both are checked.
+  const needed = channelPlanFor(isEditor, editingEligible, suppressSupport).filter((step) => !row[step.field]);
+
+  const missingCategory = needed.find(
+    (step) => resolveChannelCategoryIds(config, step.kind, isEditor).length === 0,
   );
   if (missingCategory) {
     return {
       status: "skipped",
       reason:
-        `no category configured for the ${missingCategory} channel — set ` +
-        `${categoryEnvVarFor(missingCategory, isEditor)} ` +
+        `no category configured for the ${missingCategory.kind} channel — set ` +
+        `${categoryEnvVarFor(missingCategory.kind, isEditor)} ` +
         "(refusing to create a loose channel at the guild root)",
       editorRoleGranted,
       roleWrites: roleResult.writes,
     };
   }
 
+  // ── 2c. IS THERE ANYWHERE TO PUT IT? Overflow categories buy 50 slots each;
+  //        the GUILD's own 500 cap they do not move at all. Both are refused
+  //        HERE, in a sentence naming the variable to set, rather than being
+  //        discovered as an opaque `[HTTP 400] Invalid Form Body` after one of
+  //        the pair has already been created.
+  //
+  // ⚠️ NOT A FAILURE, exactly like the missing-category branch above:
+  // `failedAttempts` is untouched, because nothing is wrong with this member.
+  // The tick that first has room provisions them, and nothing has to un-park.
+  if (capacity && guildRoom(capacity) < needed.length) {
+    return {
+      status: "skipped",
+      capacityBlocked: true,
+      reason:
+        `the SERVER is at Discord's ${DISCORD_GUILD_CHANNEL_CAP}-channel ceiling ` +
+        `(${capacity.guildTotal} used, ${guildRoom(capacity)} free, ${needed.length} needed). ` +
+        "Adding an overflow category does NOT raise this — delete channels the " +
+        "server no longer needs, or split into a second guild",
+      editorRoleGranted,
+      roleWrites: roleResult.writes,
+    };
+  }
+
+  const targets = new Map<ProvisionedChannelKind, string>();
+  for (const step of needed) {
+    const ids = resolveChannelCategoryIds(config, step.kind, isEditor);
+    const target = pickCategoryWithRoom(ids, capacity);
+    if (target === null) {
+      const rooms = capacity
+        ? ids.map((id) => `${id} (${describeCategoryRoom(capacity, id)})`).join(", ")
+        : ids.join(", ");
+      return {
+        status: "skipped",
+        capacityBlocked: true,
+        reason:
+          `every category for the ${step.kind} channel is at Discord's 50-channel ` +
+          `limit: ${rooms}. Create another category in Discord and set ` +
+          `${nextOverflowCategoryEnvVar(step.kind, isEditor)} to its id`,
+        editorRoleGranted,
+        roleWrites: roleResult.writes,
+      };
+    }
+    targets.set(step.kind, target);
+  }
+
   const displayName = memberDisplayName(member);
 
   // ── 3. Create only what is MISSING, persisting each id the instant it exists.
-  const plan: Array<{ kind: ProvisionedChannelKind; field: "supportChannelId" | "editingChannelId" }> = [
-    { kind: "support", field: "supportChannelId" },
-    { kind: "editing", field: "editingChannelId" },
-  ];
-
-  for (const step of plan) {
-    if (row[step.field]) continue;
-
-    const created = await createGuildChannel(
-      config.botToken,
-      config.guildId,
+  for (const step of needed) {
+    const created = await createOwnedChannel(
+      config, discordUserId, row.id, step.field, isEditor,
       buildChannelCreatePayload({
         kind: step.kind,
         guildId: config.guildId,
@@ -687,25 +1073,45 @@ export async function provisionMemberChannels(
         // The PRIVACY of a channel still comes from its permission overwrites
         // (`buildPrivateChannelOverwrites`), never from where it is filed —
         // the category decides findability, not who can read it.
-        categoryId: resolveChannelCategoryId(config, step.kind, isEditor),
+        categoryId: targets.get(step.kind) ?? null,
         botUserId: config.botUserId,
       }),
     );
 
     if (!created.ok) {
       await recordFailure(row.id, created.failure);
-      return { status: "failed", failure: created.failure, editorRoleGranted };
+      // ⚠️ `roleWrites` IS REPORTED HERE TOO, AND IT IS NOT BOOKKEEPING. The
+      // caller spends ONE tick-wide MAX_ROLE_WRITES_PER_TICK budget across the
+      // whole listing (`roleWrites += result.roleWrites ?? 0`), so an exit that
+      // omits it books this member's role writes as ZERO. On a guild where
+      // every create fails `unavailable` — a category at the 50-channel
+      // ceiling, a 5xx, a network throw, all folded into that one kind — the
+      // tick does NOT break (only rate_limited/unauthorized/forbidden do) and
+      // walks every member with a budget that never moves. That is the exact
+      // hammering `reconcileMemberRole`'s "steady state is zero writes" and
+      // lib/discord/membership.ts's shared bucket exist to prevent.
+      return {
+        status: "failed",
+        failure: created.failure,
+        editorRoleGranted,
+        roleWrites: roleResult.writes,
+      };
     }
 
+    if (!created.value) return { status: "skipped", reason: "Discord room eligibility changed; retrying fresh", editorRoleGranted, roleWrites: roleResult.writes };
+
+    // Book the slot BEFORE the next iteration reads it, so a tick that creates
+    // 40 channels does not measure all 40 against the count from before the
+    // first one and walk into the ceiling it just made room around.
+    const usedCategory = targets.get(step.kind);
+    if (capacity && usedCategory) reserveChannelSlot(capacity, usedCategory);
+
     row[step.field] = created.value.id;
-    await prisma.discordMemberProvision.update({
-      where: { id: row.id },
-      data: { [step.field]: created.value.id },
-    });
+
 
     // Best-effort welcome. A failure here must NOT undo a real channel or
     // count as a provisioning failure — the channel exists and is correct.
-    await postChannelMessage(
+    if (!created.value.adopted) await postChannelMessage(
       config.botToken,
       created.value.id,
       buildWelcomeMessage(step.kind, discordUserId),
@@ -846,10 +1252,8 @@ export async function repairChannelOverwrites(
   limit: number = MAX_OVERWRITE_REPAIRS_PER_TICK,
   now: Date = new Date(),
   /**
-   * The tick's Ripple-editor set, from {@link loadRippleEditorsByDiscordId}.
-   * PASSED IN by the sweep, which already loaded it for the member loop —
-   * "ONE query for the whole tick" is a property this function must not break.
-   * Omitted (a direct call, or a test) means load it here.
+   * Historical caller argument retained for compatibility. Never authority:
+   * staff identity is re-read under the identity lock before each repair.
    */
   rippleEditorsByDiscordId?: ReadonlyMap<string, string>,
 ): Promise<{ repaired: number; failure?: DiscordFailure }> {
@@ -904,50 +1308,33 @@ export async function repairChannelOverwrites(
   // and get DIFFERENT overwrites — see `staffRoleIdsForKind`. Repairing
   // without this would re-assert the over-broad grant on every tick forever.
   //
-  // One query per tick, not one per row, and it is the same tiny set the
-  // member loop already loads. On failure it returns an EMPTY map, whose
-  // effect here is that an editor's own channel is treated like a creator's;
-  // that is the pre-existing failure shape of every caller of this function
-  // and it self-heals on the next tick.
-  const rippleEditors = !editorRoleId
-    ? null
-    : (rippleEditorsByDiscordId ?? (await loadRippleEditorsByDiscordId()));
-
+  // Reload staff identity under each member lock. A failed lookup stops repair
+  // instead of treating a private staff room as a creator room.
   let repaired = 0;
-  for (const row of rows) {
-    // ⚠️ PER KIND, NOT PER ROW. The two channels no longer share one overwrite
-    // set: the editor role reads the EDITING channel and not the SUPPORT one.
-    // This is also the whole BACKFILL — the rotation re-asserts the desired set
-    // on channels that already exist, so the ~15 channels created before the
-    // editor role existed converge without a one-off script. Idempotent by
-    // construction: `replaceChannelOverwrites` PATCHes the full desired set
-    // built by the same pure builder the create path uses, so repairing an
-    // already-correct channel is a no-op in effect, and the tick is bounded by
-    // MAX_OVERWRITE_REPAIRS_PER_TICK exactly as before.
-    const isRippleEditor = rippleEditors?.has(row.discordUserId) ?? false;
-
-    for (const [kind, channelId] of [
-      ["support", row.supportChannelId],
-      ["editing", row.editingChannelId],
-    ] as const) {
-      if (!channelId) continue;
-      const desired = buildPrivateChannelOverwrites({
-        guildId: config.guildId,
-        discordUserId: row.discordUserId,
-        staffRoleIds: staffRoleIdsForKind(kind, config.staffRoleIds, editorRoleId, isRippleEditor),
-        botUserId: config.botUserId,
+  for (const snapshot of rows) {
+    const result = await withDiscordIdentityLock(snapshot.discordUserId, async () => {
+      // A cached channel id or staff map must not retarget a permission repair.
+      const row = await prisma.discordMemberProvision.findUnique({
+        where: {id:snapshot.id},
+        select: {guildId:true,discordUserId:true,supportChannelId:true,editingChannelId:true},
       });
-      const res = await replaceChannelOverwrites(config.botToken, channelId, desired);
-      if (!res.ok) {
-        // Stop the tick on a real failure (unchanged behavior) — but nothing
-        // needs to be "rotated past" any more: the NEXT tick's window is
-        // purely time-derived, so one unrepairable channel (deleted in
-        // Discord, or above the bot in the hierarchy) can never pin the
-        // cursor or starve every other row the way a per-row cursor could.
-        return { repaired, failure: res.failure };
+      if (!row || row.guildId !== config.guildId || row.discordUserId !== snapshot.discordUserId) return {repaired:0};
+      const isRippleEditor = (await loadRippleEditorsByDiscordId()).has(row.discordUserId);
+      let count = 0;
+      for (const [kind, channelId] of [["support",row.supportChannelId],["editing",row.editingChannelId]] as const) {
+        if (!channelId) continue;
+        const desired = buildPrivateChannelOverwrites({
+          guildId:config.guildId,discordUserId:row.discordUserId,
+          staffRoleIds:staffRoleIdsForKind(kind,config.staffRoleIds,editorRoleId,isRippleEditor),botUserId:config.botUserId,
+        });
+        const response = await replaceChannelOverwrites(config.botToken,channelId,desired);
+        if (!response.ok) return {repaired:count,failure:response.failure};
+        count++;
       }
-      repaired++;
-    }
+      return {repaired:count};
+    });
+    repaired += result.repaired;
+    if (result.failure) return {repaired,failure:result.failure};
   }
 
   return { repaired };
@@ -1042,21 +1429,95 @@ export async function runDiscordMemberProvisioning(
     };
   }
 
+  // ── ONE channel listing for the whole tick — see lib/discord/capacity.ts.
+  //     This is the only new Discord request the ceiling fix adds, and it is
+  //     O(1) per tick rather than O(members) precisely because the sweep's
+  //     bucket is shared with the user-facing membership check.
+  //
+  // ⚠️ A FAILED LISTING DEGRADES, IT DOES NOT STOP THE TICK — except on a 429,
+  // which must propagate exactly like every other rate limit here. Without a
+  // listing `capacity` is null and every member is filed into the FIRST
+  // configured category, which is precisely today's behaviour: honest, and
+  // never a reason to deny somebody a channel over a read we could not make.
+  let capacity: DiscordChannelCapacity | null = null;
+  const channelListing = await listGuildChannels(config.value.botToken, config.value.guildId);
+  if (channelListing.ok) {
+    capacity = buildChannelCapacity(channelListing.value);
+  } else if (channelListing.failure.kind === "rate_limited") {
+    await setRetryDeadline(
+      RATE_LIMIT_DEADLINE_NAME,
+      now.getTime() + channelListing.failure.retryAfterMs,
+    );
+    return {
+      ...EMPTY_SUMMARY,
+      seen: listing.members.length,
+      stoppedReason: `rate limited by Discord while listing channels (retry after ~${Math.ceil(
+        channelListing.failure.retryAfterMs / 1000,
+      )}s)`,
+    };
+  } else {
+    console.warn(
+      `[discord/provisioning] could not read the guild's channel list (${channelListing.failure.kind}); ` +
+        "provisioning this tick without capacity checks.",
+    );
+  }
+
+  // ── FREE TIER / EXPIRED TRIAL LOSE ACCESS (owner, 2026-10-11). Only on a
+  //    COMPLETE listing, and BEFORE provisioning, so a member about to be
+  //    removed is never given a room or the creator role first. Their existing
+  //    channels stay (LEAVE POLICY); a paid rejoin reuses them.
+  const noPass: FreeTierRevocationPass = { removed: 0, attempts: 0, withheld: new Set<string>() };
+  const revokeMode = discordFreeTierRevokeMode();
+  const revocation: FreeTierRevocationPass = revokeMode !== "off" && listing.complete
+    ? await revokeFreeTierMembers(config.value, listing.members, now, revokeMode)
+    : noPass;
+  // ── UNLINKED AFTER THE LINK DEADLINE (owner, 2026-10-12). Same rules, run
+  //    second on what is left of the shared budget; never after a 429. A
+  //    dry-run free-tier pass removes nobody, so its attempts are not charged
+  //    to the budget a real pass gets.
+  const unlinkedMode = discordUnlinkedRevokeMode();
+  const freeTierSpent = revokeMode === "enforce" ? revocation.attempts : 0;
+  const unlinked: FreeTierRevocationPass = unlinkedMode !== "off" && listing.complete && !revocation.rateLimited
+    ? await revokeUnlinkedMembers(config.value, listing.members, now, unlinkedMode,
+      Math.max(0, MAX_REVOCATIONS_PER_TICK - freeTierSpent))
+    : noPass;
+  const withheld = new Set([...revocation.withheld, ...unlinked.withheld]);
+  const removalRateLimit = revocation.rateLimited ?? unlinked.rateLimited;
+  let stoppedReason: string | undefined;
+  if (removalRateLimit) {
+    await setRetryDeadline(RATE_LIMIT_DEADLINE_NAME, now.getTime() + removalRateLimit.retryAfterMs);
+    stoppedReason = `rate limited by Discord while removing ${revocation.rateLimited ? "free-tier" : "unlinked"} members (retry after ~${Math.ceil(
+      removalRateLimit.retryAfterMs / 1000,
+    )}s${removalRateLimit.global ? ", global — whole token paused" : ""})`;
+  }
+
   // ONE query for the whole tick — see loadRippleEditorsByDiscordId.
   const editors = await loadRippleEditorsByDiscordId();
+  const editingEligibleDiscordIds = await loadEditingEligibleDiscordIds(
+    listing.members.flatMap((member) => member.user?.id && !member.user.bot ? [member.user.id] : []),
+    now,
+  );
 
+  const confirmedLiteDiscordIds = await loadConfirmedLiteDiscordIds(
+    listing.members.flatMap((member) => member.user?.id && !member.user.bot ? [member.user.id] : []),
+  );
+
+  let capacityBlocked = 0;
+  let capacityReason: string | undefined;
   let provisioned = 0;
+  let channelRemovals = 0;
   let alreadyProvisioned = 0;
   let failed = 0;
   let editorRolesGranted = 0;
   let roleWrites = 0;
-  let stoppedReason: string | undefined;
 
-  for (const member of listing.members) {
-    if (provisioned >= MAX_PROVISIONS_PER_TICK) {
+  // A rate limit in the removal pass ends the tick: no member is provisioned.
+  for (const member of stoppedReason ? [] : listing.members) {
+    if (provisioned + channelRemovals >= MAX_PROVISIONS_PER_TICK) {
       stoppedReason = `hit the per-tick cap of ${MAX_PROVISIONS_PER_TICK}`;
       break;
     }
+    if (withheld.has(member.user?.id ?? "")) continue;
 
     // ⚠️ THE ROLE BUDGET IS SEPARATE FROM THE CHANNEL CAP, AND THAT SEPARATION
     // IS LOAD-BEARING. The channel cap above only bites when `provisioned`
@@ -1069,11 +1530,24 @@ export async function runDiscordMemberProvisioning(
       now,
       editors,
       Math.max(0, MAX_ROLE_WRITES_PER_TICK - roleWrites),
+      capacity,
+      editingEligibleDiscordIds,
+      confirmedLiteDiscordIds,
     );
     roleWrites += result.roleWrites ?? 0;
     if (result.editorRoleGranted) editorRolesGranted++;
     if (result.status === "created") provisioned++;
-    else if (result.status === "already") alreadyProvisioned++;
+    else if (result.status === "already") {
+      alreadyProvisioned++;
+      if (result.editingChannelRemoved) channelRemovals++;
+    }
+    else if (result.status === "skipped" && result.capacityBlocked) {
+      capacityBlocked++;
+      // The FIRST one, kept verbatim: it already names the exact env var to
+      // set. Every later member hits the same wall for the same reason, so
+      // repeating it would only make the alert longer.
+      capacityReason ??= result.reason;
+    }
     else if (result.status === "failed") {
       failed++;
       // A rate limit is guild-wide, not per-member: continuing would just burn
@@ -1128,6 +1602,23 @@ export async function runDiscordMemberProvisioning(
     departed = await markDepartedMembers(config.value.guildId, presentIds, now);
   }
 
+  // ⛳ THE CEILING MUST NEVER AGAIN BE DISCOVERED FROM A HALF-PROVISIONED
+  //    MEMBER. A tick where nothing FAILED but N members had nowhere to go is
+  //    not a clean tick, and `stoppedReason` is what the worker alerts on.
+  if (!stoppedReason && capacityBlocked > 0) {
+    stoppedReason =
+      `${capacityBlocked} member(s) have nowhere to put a channel — ${capacityReason}`;
+  }
+
+  // And the warning BEFORE the wall, once per tick, from a count we already have.
+  if (capacity && guildRoom(capacity) <= DISCORD_GUILD_WARN_ROOM) {
+    console.warn(
+      `[discord/provisioning] this server holds ${capacity.guildTotal} of Discord's ` +
+        `${DISCORD_GUILD_CHANNEL_CAP} channels — only ${guildRoom(capacity)} left. ` +
+        "Overflow categories do NOT raise this ceiling.",
+    );
+  }
+
   return {
     seen: listing.members.length,
     provisioned,
@@ -1137,6 +1628,16 @@ export async function runDiscordMemberProvisioning(
     editorRolesGranted,
     roleWrites,
     overwriteRepairs,
+    capacityBlocked,
+    membersRemoved: revocation.removed,
+    unlinkedRemoved: unlinked.removed,
+    ...(revocation.authBlocked ?? unlinked.authBlocked
+      ? {
+        freeTierRevokeBlocked: (revocation.authBlocked ?? unlinked.authBlocked)!,
+        freeTierRevokeBlockedCount: (revocation.authBlockedCount ?? 0) + (unlinked.authBlockedCount ?? 0),
+      }
+      : {}),
+    ...(capacity ? { channelsUsed: capacity.guildTotal } : {}),
     ...(stoppedReason ? { stoppedReason } : {}),
   };
 }

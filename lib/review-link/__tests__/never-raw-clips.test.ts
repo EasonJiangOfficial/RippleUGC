@@ -88,6 +88,9 @@ function row(over: Record<string, unknown> = {}) {
     videoId: CUT,
     creativePhase: "NOT_STARTED",
     editedVideoId: null,
+    // Reason 3 of the hold, added 2026-09-05. Empty = no editing job, which is
+    // what makes this default row an ordinary finished post.
+    plannedEditRequests: [],
     rejectionReason: null,
     reviewFeedback: null,
     reviewDecidedVia: null,
@@ -127,8 +130,9 @@ beforeEach(() => {
 
 describe("a post OUT AT AN EDITOR never exposes the raw clips", () => {
   it("mints no link while the row is out at the editor", async () => {
-    // HAND_OFF: raw clips in `videoId`, phase EDITING, nothing back yet.
-    h.state.rows = [row({ videoId: RAW, creativePhase: "EDITING" })];
+    // HAND_OFF: raw clips in `videoId`, the claim clock running, nothing back
+    // yet. The clock, not the Editing column, is the job (2026-10-13).
+    h.state.rows = [row({ videoId: RAW, creativePhase: "EDITING", editClaimDueAt: NOW })];
 
     const result = await syncReviewLinkForPost("post_1", NOW);
 
@@ -142,7 +146,7 @@ describe("a post OUT AT AN EDITOR never exposes the raw clips", () => {
     // creator handed the row to an editor. The gate is re-evaluated per
     // request, so no revocation sweep is needed for the link to go dark.
     h.state.rows = [
-      withLiveToken({ videoId: RAW, creativePhase: "EDITING" }),
+      withLiveToken({ videoId: RAW, creativePhase: "EDITING", editClaimDueAt: NOW }),
     ];
 
     const resolved = await resolveReviewLink("b".repeat(32), NOW);
@@ -302,5 +306,87 @@ describe("the token is a capability, not an identifier", () => {
     const second = (await syncReviewLinkForPost("post_1", NOW)).token!;
 
     expect(second).not.toBe(first);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE THIRD WINDOW — THE RIPPLE POOL (editing-assignment-14, review 2026-09-05)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The two windows above are the NAMED-editor rail, and both are visible on the
+ * post: HAND_OFF moves `creativePhase` to EDITING, the delivery writes
+ * `editedVideoId`. The RIPPLE POOL rail deliberately moves NEITHER — the send
+ * panel's `PATCH /api/posts/[id]` HAND_OFF `ripple:pool` arm creates the
+ * EditRequest, charges 4 credits and returns with `creativePhase` unchanged at
+ * FILMING.
+ *
+ * So a pool row looks EXACTLY like an ordinary finished post to a gate that
+ * reads only those two columns: `rawFootageOnly` answered `false`, with no type
+ * error and no failing test, and a brand could review and APPROVE the creator's
+ * raw clips while the paid cut was being made. That is the owner's rule broken
+ * on the rail he had just added — "the org never sees raw clips, they dont
+ * approve raw clips, the org only cares about the final videos".
+ *
+ * The fix is the one this file's header already argues for: the gate asks
+ * `editorHoldReason` the WHOLE question, so "may we publish this?" and "may we
+ * show this to a reviewer?" cannot disagree. `plannedEditRequests` is REQUIRED
+ * on `ReviewLinkEligibilityInput` so a future caller cannot fail open past it.
+ */
+describe("a post whose PAID Ripple-pool edit is out never exposes the raw clips", () => {
+  for (const status of ["AVAILABLE", "CLAIMED"] as const) {
+    it(`mints no link while the pool job is ${status}`, async () => {
+      h.state.rows = [
+        row({
+          videoId: RAW,
+          // ⛳ Both columns the older windows key on are INNOCENT here.
+          creativePhase: "FILMING",
+          editedVideoId: null,
+          plannedEditRequests: [{ id: "req_1", status }],
+        }),
+      ];
+
+      const result = await syncReviewLinkForPost("post_1", NOW);
+
+      expect(result.outcome).toBe("SKIPPED_RAW_FOOTAGE");
+      expect(result.token).toBeNull();
+      expect(h.state.rows[0].reviewPublicId).toBeNull();
+    });
+  }
+
+  it("an ALREADY-MINTED link goes dark the moment the clips go to the pool", async () => {
+    h.state.rows = [
+      withLiveToken({
+        videoId: RAW,
+        creativePhase: "FILMING",
+        editedVideoId: null,
+        plannedEditRequests: [{ id: "req_1", status: "CLAIMED" }],
+      }),
+    ];
+
+    const resolved = await resolveReviewLink("b".repeat(32), NOW);
+
+    expect(resolved.kind).toBe("UNAVAILABLE");
+    // NOT_READY, not NOT_ENABLED: "the final cut isn't ready" and "the link was
+    // switched off" are different sentences and the reviewer gets the true one.
+    expect(resolved).toMatchObject({ state: "NOT_READY" });
+  });
+
+  it("serves again once the job is CANCELLED and the row is the creator's own", async () => {
+    // The anti-stranding half. A refunded job holds nothing, so the post is an
+    // ordinary finished post again and its link works.
+    h.state.rows = [
+      withLiveToken({
+        videoId: CUT,
+        creativePhase: "FILMING",
+        editedVideoId: null,
+        reviewLinkVideoId: CUT,
+        plannedEditRequests: [{ id: "req_1", status: "CANCELLED" }],
+      }),
+    ];
+
+    const resolved = await resolveReviewLink("b".repeat(32), NOW);
+
+    expect(resolved.kind).toBe("OK");
   });
 });

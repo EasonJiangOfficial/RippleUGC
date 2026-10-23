@@ -38,7 +38,7 @@
  *    only. It is the DISABLE home; the enable home is the sidebar "Add creator
  *    account" button, which hides itself once enabled — so the two never overlap.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { cn } from "@/lib/utils";
@@ -68,13 +68,19 @@ export default function SettingsPage() {
   const { data: session, status } = useSession();
   const [facet, setFacet] = useState<SettingsFacet | null>(null);
 
-  if (status === "loading") {
-    return (
-      <div className="relative flex h-[50vh] items-center justify-center">
-        <RippleLoader variant="drop" className="absolute" />
-      </div>
-    );
-  }
+  // Unsubscribe emails land on /settings#emails. Force the creator facet
+  // (that is where Email notifications lives) and scroll to the card.
+  useEffect(() => {
+    if (window.location.hash !== "#emails") return;
+    setFacet("creator");
+  }, []);
+
+  // The Discord bot install for the community "Inspo channel" card lands on
+  // /settings?inspo=<status>. Open the Community facet so the card that
+  // announces it is the one on screen.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("inspo")) setFacet("community");
+  }, []);
 
   const user = session?.user as SettingsSessionUser | undefined;
   const role = user?.role;
@@ -122,6 +128,21 @@ export default function SettingsPage() {
 
   const active =
     facet && facets.some((f) => f.id === facet) ? facet : (facets[0]?.id ?? null);
+
+  useEffect(() => {
+    if (window.location.hash !== "#emails") return;
+    if (status === "loading") return;
+    if (active !== "creator") return;
+    document.getElementById("emails")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [active, status]);
+
+  if (status === "loading") {
+    return (
+      <div className="relative flex h-[50vh] items-center justify-center">
+        <RippleLoader variant="drop" className="absolute" />
+      </div>
+    );
+  }
 
   return (
     <div

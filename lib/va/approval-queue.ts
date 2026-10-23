@@ -19,8 +19,13 @@
  * video URL are exposed. NO pay / tokens / hashtags / earnings — ever.
  */
 import { prisma } from "@/lib/prisma";
+import {
+  isVaManagedFulfilmentActive,
+  MANAGED_FULFILMENT_SELECT,
+} from "@/lib/va/managed-creator";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
+import { facebookCrosspostUnits } from "@/lib/plan/premium-rail";
 
 /** Signed-URL TTL for the preview + the shareable "send to brand" link (10 min). */
 const PREVIEW_TTL_SECONDS = 600;
@@ -50,6 +55,10 @@ export interface VaApprovalQueueRow {
    * a creator's own / community post shows the VA's OWN-decision surface instead.
    */
   readonly isBrandSponsored: boolean;
+  /** True when Approve will debit the creator's boosted credits (V2). */
+  readonly premiumRail?: boolean;
+  /** Billed Instagram -> Facebook crossposts (one more unit each). Absent ⇒ 0. */
+  readonly facebookCrosspostUnits?: number;
   readonly campaign: {
     readonly id: string;
     readonly name: string;
@@ -117,7 +126,10 @@ export async function getVaApprovalQueue(
       createdAt: true,
       vaSentToBrandAt: true,
       vaDecidedAt: true,
-      user: { select: { id: true, name: true } },
+      premiumRail: true,
+      // MANAGED_FULFILMENT_SELECT feeds the ENTITLEMENT half of the gate
+      // below; id + name feed the card.
+      user: { select: { id: true, name: true, ...MANAGED_FULFILMENT_SELECT } },
       campaign: {
         select: {
           id: true,
@@ -127,12 +139,14 @@ export async function getVaApprovalQueue(
           // knows whether to render the brand affordances.
           brandId: true,
           brand: { select: { name: true, orgType: true } },
+          boostedFacebookCrosspost: true,
         },
       },
       video: { select: { id: true, filename: true, storagePath: true } },
       targets: {
         select: {
-          connectedAccount: { select: { platform: true, username: true } },
+          igFacebookCrosspost: true,
+          connectedAccount: { select: { platform: true, username: true, provider: true, swelloAccountMapping: { select: { facebookLinked: true } } } },
         },
       },
     },
@@ -140,8 +154,18 @@ export async function getVaApprovalQueue(
 
   // Resolve signed preview URLs in parallel; a missing object yields a null url
   // rather than failing the whole list (matches GET /api/brand/approval).
+  // ⛳ ENTITLEMENT HALF OF THE GATE. The `where` above narrows by ROSTER only —
+  // `effectivePlan` is not expressible as a Prisma filter (it UPGRADES a FREE
+  // row with a live trial to MAX, so a `plan: { in: [...] }` prefilter would
+  // drop entitled creators, and re-encoding the lapse rule in SQL would be a
+  // second implementation of it). So the roster query stays the cheap relational
+  // EXISTS it always was and the decision is made here, once, by the shared
+  // predicate. A creator whose plan lapsed drops OUT of every VA's queue while
+  // their VaAssignment row stays intact — suspension, not teardown.
+  const entitled = rows.filter((post) => isVaManagedFulfilmentActive(post.user));
+
   return Promise.all(
-    rows.map(async (post): Promise<VaApprovalQueueRow> => {
+    entitled.map(async (post): Promise<VaApprovalQueueRow> => {
       let videoUrl: string | null = null;
       if (post.video?.storagePath) {
         try {
@@ -164,6 +188,8 @@ export async function getVaApprovalQueue(
         vaDecidedAt: post.vaDecidedAt ? post.vaDecidedAt.toISOString() : null,
         student: { id: post.user.id, name: post.user.name },
         isBrandSponsored: isBrandSponsoredCampaign(post.campaign),
+        premiumRail: post.premiumRail,
+        facebookCrosspostUnits: facebookCrosspostUnits(post.targets, post.campaign?.boostedFacebookCrosspost === true),
         campaign: post.campaign
           ? {
               id: post.campaign.id,

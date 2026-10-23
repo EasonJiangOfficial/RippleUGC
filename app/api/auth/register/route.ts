@@ -1,3 +1,4 @@
+import { newCreatorTrialOfferData } from "@/lib/plan/creator-trial-offer-date";
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
@@ -5,9 +6,9 @@ import { z } from "zod";
 import { sendVerificationEmail } from "@/lib/notifications";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { randomInt } from "crypto";
-import { TRIAL_DURATION_MS } from "@/lib/stripe";
 import { attributeSignup } from "@/lib/referral/attribution";
 import { hashIp, readReferralCodeFromRequest } from "@/lib/referral/cookie";
+import { SOLD_TIERS } from "@/lib/pricing-display";
 
 
 // Control chars U+0000..U+001F plus DEL (U+007F). Built via RegExp so only ASCII
@@ -37,6 +38,23 @@ const registerSchema = z.object({
     .refine((s) => !NAME_CONTROL_CHARS.test(s), "Name contains invalid characters")
     .optional(),
   role: z.enum(["CREATOR", "BRAND"]).optional().default("CREATOR"),
+  // The tier the visitor clicked on a pricing card ("Choose Lite"). It is an
+  // INTENT, not an entitlement: it is validated against the real sold-tier list
+  // and echoed back so the client can route to that tier's checkout, and it is
+  // deliberately NOT written to `user.plan` (see registrationDefaults below).
+  // Anything else — an unknown tier, "FREE", a path — is coerced to null rather
+  // than 400ing, because a junk `?plan=` on a landing link must not block a
+  // signup. Lower-cased first so the landing card keys ("lite") and the
+  // checkout ids ("LITE") both resolve.
+  plan: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .transform((s) =>
+      (SOLD_TIERS as readonly string[]).includes(s) ? s : null,
+    )
+    .nullish()
+    .default(null),
   // Brand-specific fields (only required when role === "BRAND")
   brandName: z.string().min(1).optional(),
   brandRole: z.string().min(1).optional(),
@@ -58,10 +76,19 @@ export async function POST(req: NextRequest) {
     const parsed = registerSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
-        { error: parsed.error.flatten().fieldErrors },
-        { status: 400 }
-      );
+      // `error` MUST be a string. The register page does `new Error(data.error)`
+      // and renders `err.message`, so handing back the raw `fieldErrors` OBJECT
+      // printed the literal "[object Object]" at the first form in the product,
+      // for the most ordinary mistake there is (a password under 8 chars).
+      // The structured map still ships, under its own key, for callers that
+      // want per-field highlighting.
+      const fieldErrors = parsed.error.flatten().fieldErrors;
+      const message =
+        Object.values(fieldErrors)
+          .flat()
+          .find((m): m is string => typeof m === "string" && m.length > 0) ??
+        "Please check the details you entered and try again.";
+      return NextResponse.json({ error: message, fieldErrors }, { status: 400 });
     }
 
     // `email` is already trim+lowercased by the schema transform above, so it
@@ -70,7 +97,7 @@ export async function POST(req: NextRequest) {
     // aligned with the lowercased suppression/login/entitlement lookups
     // elsewhere (see lib/email/outbox.ts normaliseEmail and the
     // email-suppression post-mortem) and prevents case-variant duplicate rows.
-    const { email, password, name, role } = parsed.data;
+    const { email, password, name, role, plan: selectedTier } = parsed.data;
 
     // Public registration is creator-only. Brand & community accounts are
     // provisioned by the team (admin panel), never self-created — reject any
@@ -94,22 +121,14 @@ export async function POST(req: NextRequest) {
     const verificationCode = randomInt(100000, 1000000).toString();
     const verificationExpiry = new Date(Date.now() + 15 * 60 * 1000); // 15 min
 
-    // Role/plan/trial + brand fields that define a fresh (re-)registration.
-    // Shared between the create and unverified-update branches so that
-    // re-registering over an UNVERIFIED account fully re-applies the chosen
-    // role/plan instead of leaving the original ones stale. Previously the
-    // update branch only rewrote passwordHash/name/verificationCode, so e.g.
-    // re-registering CREATOR over an unverified BRAND left role=BRAND and a
-    // stale trial — a deterministic desync independent of any attacker.
-    // (The account is still unverified, so no verified user is affected; the
-    // verification code is only emailed to the real address owner.)
+    // Signup enrolls the offer only. The explicit Decide claim starts the
+    // MAX clock and funds credits atomically; selectedTier is only a destination.
     const registrationDefaults = {
       role,
-      plan: "MAX" as const,
-      trialEndsAt: new Date(Date.now() + TRIAL_DURATION_MS),
+      plan: "FREE" as const,
+      trialEndsAt: null,
       // Public registration is creator-only (brand accounts are admin-provisioned),
-      // so brand fields are always cleared — this also resets any stale brand
-      // fields from a prior (now-removed) BRAND attempt on the same unverified email.
+      // so new creator rows have no brand organization fields.
       brandName: null,
       brandRole: null,
       brandCompanySize: null,
@@ -118,22 +137,13 @@ export async function POST(req: NextRequest) {
 
     let userId: string;
     if (existing && !existing.emailVerified) {
-      // SECURITY: do NOT touch passwordHash/name here. An unverified row
-      // proves nothing about who is POSTing this request — anyone who knows
-      // (or guesses) an unverified address could otherwise overwrite its
-      // credentials and hijack the account before the real owner ever
-      // verifies it. The only thing this branch is allowed to do is
-      // re-issue a fresh verification code to the SAME (already-looked-up)
-      // address — a mistyped password is fixed via forgot-password instead,
-      // which requires proving control of the inbox. role/plan/trial/brand
-      // fields are still reset (registrationDefaults) since those aren't
-      // credentials and the account is unusable until verified anyway.
+      // An unverified address proves no ownership. Retry only sends a new
+      // verification code; preserve credentials and any existing entitlements.
       const updated = await prisma.user.update({
         where: { email },
         data: {
           verificationCode,
           verificationExpiry,
-          ...registrationDefaults,
         },
       });
       userId = updated.id;
@@ -146,6 +156,7 @@ export async function POST(req: NextRequest) {
           verificationCode,
           verificationExpiry,
           ...registrationDefaults,
+          ...newCreatorTrialOfferData(),
         },
       });
       userId = created.id;
@@ -166,7 +177,12 @@ export async function POST(req: NextRequest) {
       console.error("[register] Failed to send verification email:", emailErr);
     }
 
-    return NextResponse.json({ message: "Verification code sent" }, { status: 200 });
+    // `plan` is the SERVER-VALIDATED tier (or null). The client routes off this
+    // value, never off its own copy of the query param.
+    return NextResponse.json(
+      { message: "Verification code sent", plan: selectedTier ?? null },
+      { status: 200 },
+    );
   } catch (err) {
     console.error("[register]", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

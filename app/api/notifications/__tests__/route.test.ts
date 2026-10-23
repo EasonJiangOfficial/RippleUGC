@@ -30,6 +30,11 @@ import { GET as getNotifications } from "@/app/api/notifications/route";
 import { GET as getCount } from "@/app/api/notifications/count/route";
 import { PATCH as markRead } from "@/app/api/notifications/read/route";
 import { NextRequest } from "next/server";
+// The surface scoping every read is now bounded by — see
+// lib/notifications/surface.ts and ./surface-scope.test.ts. Spread here (rather
+// than re-typed) so these assertions stay about pagination and ids.
+import { notificationSurfaceWhere } from "@/lib/notifications/surface";
+const CREATOR = notificationSurfaceWhere("creator");
 
 describe("GET /api/notifications", () => {
   beforeEach(() => {
@@ -62,7 +67,7 @@ describe("GET /api/notifications", () => {
     expect(data[0].id).toBe("n1");
     expect(mockPrisma.notification.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { userId: "user-1" },
+        where: { userId: "user-1", ...CREATOR },
         take: 10,
         skip: 0,
       })
@@ -154,19 +159,23 @@ describe("GET /api/notifications/count", () => {
   it("returns unread notification count", async () => {
     mockPrisma.notification.count.mockResolvedValue(5);
 
-    const res = await getCount();
+    const res = await getCount(
+      new NextRequest("http://localhost/api/notifications/count"),
+    );
     const data = await res.json();
 
     expect(data.unread).toBe(5);
     expect(mockPrisma.notification.count).toHaveBeenCalledWith({
-      where: { userId: "user-1", read: false },
+      where: { userId: "user-1", read: false, ...CREATOR },
     });
   });
 
   it("returns 0 when no unread notifications", async () => {
     mockPrisma.notification.count.mockResolvedValue(0);
 
-    const res = await getCount();
+    const res = await getCount(
+      new NextRequest("http://localhost/api/notifications/count"),
+    );
     const data = await res.json();
 
     expect(data.unread).toBe(0);
@@ -212,7 +221,7 @@ describe("PATCH /api/notifications/read", () => {
 
     expect(data.ok).toBe(true);
     expect(mockPrisma.notification.updateMany).toHaveBeenCalledWith({
-      where: { userId: "user-1", read: false },
+      where: { userId: "user-1", read: false, ...CREATOR },
       data: { read: true },
     });
   });
@@ -230,7 +239,7 @@ describe("PATCH /api/notifications/read", () => {
     // Falls back to marking all as read
     expect(data.ok).toBe(true);
     expect(mockPrisma.notification.updateMany).toHaveBeenCalledWith({
-      where: { userId: "user-1", read: false },
+      where: { userId: "user-1", read: false, ...CREATOR },
       data: { read: true },
     });
   });

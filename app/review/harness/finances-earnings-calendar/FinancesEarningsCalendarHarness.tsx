@@ -9,7 +9,9 @@ import { UnifiedEarningsChart } from "@/components/finances/UnifiedEarningsChart
 import type { UnifiedChartPoint } from "@/lib/finances/earnings-report";
 import {
   buildEarningsCalendar,
+  computeMissedEarnings,
   type CalendarCampaignLine,
+  type CalendarDealTarget,
   type CalendarEarningRow,
 } from "@/lib/finances/earnings-calendar";
 
@@ -24,6 +26,7 @@ function row(
     description: "hook take",
     totalViews: 0,
     basePay: 0,
+    cpm: 0,
     bonus: 0,
     totalEarned: 0,
     tier: null,
@@ -60,7 +63,38 @@ const ROWS: CalendarEarningRow[] = [
     totalViews: 130,
     totalEarned: 40,
   }),
+  // Money Lost fixture: a mixed month. Glow Serum (1/day) is met on these
+  // days; Night Cream (1/day, joined Aug 5) is mostly missed, so most days
+  // carry both a green earned line and a red lost line.
+  ...["05", "06", "13", "14", "19", "20", "21"].map((d) =>
+    row({ postedAt: `2026-08-${d}T15:00:00`, totalViews: 900, totalEarned: 30 }),
+  ),
+  // July history, so early-August days have a trailing rate to price at.
+  row({ postedAt: "2026-07-28T15:00:00", totalViews: 700, totalEarned: 25 }),
 ];
+
+const TARGETS: CalendarDealTarget[] = [
+  {
+    campaignId: "deal-1",
+    dailyVideos: 1,
+    createdAt: "2026-07-01T09:00:00",
+    archivedAt: null,
+  },
+  {
+    campaignId: "deal-2",
+    dailyVideos: 1,
+    createdAt: "2026-08-05T09:00:00",
+    archivedAt: null,
+  },
+];
+
+const LOSS = computeMissedEarnings({
+  month: "2026-08",
+  targets: TARGETS,
+  rows: ROWS,
+  contentRows: ROWS,
+  now: NOW,
+});
 
 const LINES: CalendarCampaignLine[] = [
   {
@@ -84,6 +118,76 @@ const MODEL = buildEarningsCalendar({
   now: NOW,
   thisMonth: 345,
   avgPerVideo: 69,
+  loss: LOSS,
+});
+
+// `?state=empty` (owner, 2026-10-19: "money missed not posts missed"): a
+// month with NO earnings anywhere. A retainer-only deal prices at its terms
+// ($620 / 31 days = $20), a deal with no terms at Ripple's average ($18.40),
+// so every completed day reads in dollars, never "N missed".
+const EMPTY_TARGETS: CalendarDealTarget[] = [
+  {
+    campaignId: "deal-1",
+    dailyVideos: 1,
+    createdAt: "2026-07-01T09:00:00",
+    archivedAt: null,
+    retainerEnabled: true,
+    retainerAmount: 620,
+  },
+  {
+    campaignId: "deal-2",
+    dailyVideos: 2,
+    createdAt: "2026-07-01T09:00:00",
+    archivedAt: null,
+  },
+];
+
+const EMPTY_LOSS = computeMissedEarnings({
+  month: "2026-08",
+  targets: EMPTY_TARGETS,
+  rows: [],
+  contentRows: [],
+  platformAvgPerVideo: 18.4,
+  now: NOW,
+});
+
+const EMPTY_MODEL = buildEarningsCalendar({
+  rows: [],
+  lines: [],
+  month: "2026-08",
+  now: NOW,
+  thisMonth: 0,
+  avgPerVideo: 0,
+  loss: EMPTY_LOSS,
+});
+
+// `?state=floor`: the last resort. A CPM-only deal (no base pay, no
+// retainer), no pay history anywhere and Ripple's average unavailable: each
+// miss prices at MIN_LOSS_RATE_PER_VIDEO, never "-$0".
+const FLOOR_LOSS = computeMissedEarnings({
+  month: "2026-08",
+  targets: [
+    {
+      campaignId: "deal-cpm",
+      dailyVideos: 2,
+      createdAt: "2026-07-01T09:00:00",
+      archivedAt: null,
+    },
+  ],
+  rows: [],
+  contentRows: [],
+  platformAvgPerVideo: null,
+  now: NOW,
+});
+
+const FLOOR_MODEL = buildEarningsCalendar({
+  rows: [],
+  lines: [],
+  month: "2026-08",
+  now: NOW,
+  thisMonth: 0,
+  avgPerVideo: 0,
+  loss: FLOOR_LOSS,
 });
 
 const TREND: UnifiedChartPoint[] = [
@@ -93,15 +197,23 @@ const TREND: UnifiedChartPoint[] = [
   { ts: Date.parse("2026-08-24T00:00:00Z"), week: "Aug 24", earnings: 40, bonus: 0, projected: 70 },
 ];
 
-export function FinancesEarningsCalendarHarness() {
+export function FinancesEarningsCalendarHarness({
+  empty = false,
+  floor = false,
+}: {
+  empty?: boolean;
+  floor?: boolean;
+}) {
+  const model = floor ? FLOOR_MODEL : empty ? EMPTY_MODEL : MODEL;
   return (
     <div className="min-h-screen bg-[var(--background)] p-6">
       <div className="mx-auto max-w-[1120px] space-y-4">
         <h1 className="text-2xl font-bold text-themed">Finances</h1>
         <p className="text-themed-muted">Track your earnings across UGC deals.</p>
         <EarningsCalendarView
-          model={MODEL}
+          model={model}
           month="2026-08"
+          projected={1240}
           canPrev
           canNext={false}
           onPrev={() => undefined}

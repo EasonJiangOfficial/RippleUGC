@@ -99,6 +99,7 @@ function makeHeldPost(overrides: Record<string, unknown> = {}) {
     videoUrl: null,
     campaign: { id: "camp-1", name: "Personal Brand", color: "#3b82f6" },
     creatorRequireApproval: true,
+    approvalReady: true,
     targets: [
       {
         id: "t-1",
@@ -148,12 +149,35 @@ beforeEach(() => {
 });
 
 describe("PlannerSlideout — a SELF-held post can be released", () => {
+  it.each([
+    { video: null, videoId: null },
+    { videoId: "vid-1", creativePhase: "EDITING" },
+    { videoId: "vid-1", editedVideoId: "final-2" },
+  ])("does not offer approval before the final video is ready: %j", async (unfinished) => {
+    stubFetch(makeHeldPost({ ...unfinished, approvalReady: false }));
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    await screen.findByText("Personal Brand");
+    expect(screen.queryByTestId("self-approve-button")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("self-held-banner")).not.toBeInTheDocument();
+  });
+
   it("shows the waiting-for-approval banner and the release button", async () => {
     stubFetch(makeHeldPost());
     render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
 
     await screen.findByTestId("self-held-banner");
     expect(screen.getByTestId("self-approve-button")).toBeInTheDocument();
+    expect(screen.getByTestId("self-held-banner").textContent).not.toMatch(/spends/i);
+  });
+
+  // Spec change 2026-10-21: credits are for editing only, so even an old
+  // boosted self-held post no longer says approving spends credits.
+  it("an old boosted self-held post says nothing about credits", async () => {
+    stubFetch(makeHeldPost({ premiumRail: true }));
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    const banner = await screen.findByTestId("self-held-banner");
+    expect(banner.textContent).not.toMatch(/spends/i);
+    expect(banner.textContent).not.toMatch(/credit/i);
   });
 
   it("the release button POSTs to /self-approve", async () => {
@@ -180,10 +204,16 @@ describe("PlannerSlideout — a SELF-held post can be released", () => {
     // assert on every one of them rather than picking one.
     const badges = await screen.findAllByText("PENDING APPROVAL");
     expect(badges.length).toBeGreaterThan(0);
-    // The Badge component's "warning" variant is amber; "default" is neutral
-    // grey. Assert on the painted class rather than on the variant name so a
-    // silent fallback to `default` fails here.
-    for (const badge of badges) expect(badge.className).toMatch(/amber/);
+    // The Badge component's "warning" variant now paints the --color-warning
+    // TOKEN (it was a hand-paired amber literal until components/ui/Badge.tsx
+    // moved onto the semantic tokens). Still asserted on the painted class
+    // rather than the variant name, so a silent fallback to `default` fails
+    // here — which is the whole point of this test.
+    for (const badge of badges) {
+      expect(badge.className).toContain("--color-warning");
+      // …and explicitly NOT the neutral default it used to fall back to.
+      expect(badge.className).not.toContain("--surface-hover");
+    }
   });
 });
 

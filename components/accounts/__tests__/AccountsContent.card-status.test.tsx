@@ -49,6 +49,9 @@ vi.mock("@/lib/toast-context", () => ({
 vi.mock("@/lib/oauth-popup", () => ({
   launchOAuthWithPopupFallback: () => ({ mode: "popup" as const, window: { closed: false } as Window }),
   isPopupDefinitelyOpen: () => true,
+  // Added with the popup-cancel watchdog: AccountsContent now subscribes to
+  // the popup closing. No-op unsubscribe; this suite is not its subject.
+  watchPopupClosed: () => () => {},
 }));
 
 import { AccountsContent } from "@/components/accounts/AccountsContent";
@@ -155,5 +158,33 @@ describe("a genuinely expired credential still reads as expired", () => {
     expect(await screen.findByText("Token Expired")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Reconnect/i })).toBeInTheDocument();
     expect(screen.queryByText("Active")).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * A channel converted to YOUTUBE_DIRECT holds a Google access token that lives
+ * ONE HOUR and refreshes on demand, so the route reports `tokenExpiresInDays`
+ * 0 (or -1) on a perfectly healthy row. Like TikTok's 24h token, that must
+ * read Active, never "Expires in 0d".
+ */
+describe("a healthy YOUTUBE_DIRECT channel with an hour-long token", () => {
+  beforeEach(() =>
+    installFetch([
+      {
+        ...DEAD_ACCOUNT,
+        id: "ca_yt_direct",
+        provider: "YOUTUBE_DIRECT",
+        platform: "YOUTUBE",
+        username: "My Channel",
+        tokenExpired: false,
+        tokenExpiresInDays: 0,
+      },
+    ]),
+  );
+
+  it("shows Active and no expiry warning", async () => {
+    render(<AccountsContent hideHeading />);
+    expect(await screen.findByText("Active")).toBeInTheDocument();
+    expect(screen.queryByText(/Expires in/)).not.toBeInTheDocument();
   });
 });

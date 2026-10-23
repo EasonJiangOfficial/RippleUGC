@@ -144,6 +144,7 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     "stripe-connect-payouts",
     "wise-batch-payouts",
     "drive-watch",
+    "failed-account-refresh",
     "post-reminder",
     // scrape.ts
     "scrape-creator",
@@ -172,6 +173,20 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     // it is CPU-bound x264 and must not share cores with the user-facing mirror
     // pools. See lib/worker/roles.ts#ROLE_QUEUES.
     "lesson-transcode",
+    // Discord trending-drops (U7, tmp/PLAN-discord-trending-drops.md §6.2) —
+    // ONE queue, concurrency 1, shared by the scheduled sweep AND /trending.
+    "discord-trend-drop",
+    // filmstrip.ts — the cover picker's server-rendered frames. Housekeeping
+    // because ffmpeg already runs on that service, but note it is the OPPOSITE
+    // shape to lesson-transcode above: a creator IS waiting on it, and it is
+    // cheap (seeked single-frame grabs that range-read the source rather than
+    // downloading it). See lib/posts/filmstrip.ts.
+    "video-filmstrip",
+    // cover-still.ts — ONE JPEG of the creator's chosen cover frame, for the
+    // BOOSTED (Sheet) rail. Same role and same shape as the filmstrip above; a
+    // boosted post never reaches the publish worker, where the crop render
+    // lives, so the partner's cover has to be cut here.
+    "cover-still",
     // separate entrypoints
     "generate-portfolio",
   ];
@@ -184,8 +199,19 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
   // 21 → 22 (2026-08-02): worker/lesson-transcode.ts registers `lesson-transcode`.
   // 22 → 21: the ULTRA plan was deleted, taking the `va-warmup-reminder` queue
   // with it (it was hard-gated on plan ULTRA at enqueue and at fire time).
-  it("index.ts registers exactly 21 queues across ROLE_QUEUES", () => {
-    expect(flatRoleQueues.length).toBe(21);
+  // 21 → 22 (2026-08-26, the V2 catch-up merge): "discord-trend-drop", the
+  // BullMQ queue behind the Discord trending-drop sweep and its resume tick.
+  // Both crons were dropped by the merge and are re-registered in
+  // worker/index.ts; the queue they feed is counted here.
+  // 22 → 23 (2026-09-01): "video-filmstrip", registered by worker/filmstrip.ts
+  // so the cover picker's frames are cut by ffmpeg on the worker instead of
+  // being decoded by a browser that cannot open `video/quicktime`.
+  // 23 → 24 (2026-09-01): "cover-still", registered by worker/cover-still.ts —
+  // the boosted handoff Sheet's `cover_url` needs a real image, and a boosted
+  // post never reaches the publish worker where the crop render already runs.
+  // 24 → 25: bounded delayed retries for failed PFM account feeds only.
+  it("index.ts registers exactly 25 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(25);
   });
 
   it("every known queue is owned by exactly one place (no orphan)", () => {
@@ -236,9 +262,10 @@ describe("coverage invariant — every heartbeat service has an owner role", () 
     }
   });
 
-  it("every HEARTBEAT_OWNER role is a valid WorkerRole", () => {
-    for (const role of Object.values(HEARTBEAT_OWNER)) {
-      expect(EVERY_ROLE.includes(role)).toBe(true);
+  it("each heartbeat has a worker role, except the explicit independent Vercel observer", () => {
+    for (const [service, role] of Object.entries(HEARTBEAT_OWNER)) {
+      if (service === "heartbeat-monitor-vercel") expect(role).toBe("vercel-cron");
+      else expect(EVERY_ROLE.includes(role as WorkerRole)).toBe(true);
     }
   });
 

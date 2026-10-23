@@ -14,10 +14,12 @@ import {
  * `next dev`. It ships stubbed transport only — never a live query, never an
  * upload.
  *
- * `?gate=ready|loading|capped` picks the day-cap answer, because the refusal
- * this feature exists to get right is SITUATIONAL: an uncapped plan, a gate
- * still in flight, and a creator with two posts left are three different
- * screens.
+ * `?gate=ready|loading|capped` picks the day-cap answer, because the thing
+ * this feature exists to get right is SITUATIONAL: an uncapped plan, an
+ * allowance still in flight, and a creator with two posts left are three
+ * different screens. The panel WARNS on the plan screen rather than refusing
+ * on the source screen, and an in-flight allowance is never read as "0 left" —
+ * so `capped` is the only one of the three that renders a cap line at all.
  * `?run=ok|slow|fail|partial` picks what the run does, so mid-flight progress,
  * a finished run with a retry, and a PARTIAL success (which must never read as
  * a failure) are all reachable frames.

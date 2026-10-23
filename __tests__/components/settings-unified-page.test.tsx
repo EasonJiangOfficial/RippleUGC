@@ -57,7 +57,24 @@ vi.mock("@/components/settings/DiscordConnectionCard", () => ({
   DiscordConnectionCard: () => <div data-testid="discord-connection-card" />,
 }));
 
+import { ToastProvider } from "@/lib/toast-context";
 import SettingsPage from "@/app/settings/page";
+
+/**
+ * ⛳ THE PAGE HAS A ToastProvider ANCESTOR IN THE REAL APP — AppLayout mounts
+ * one, and `PartnerCallCard` (mounted unconditionally by the page) calls
+ * `useToast`, which THROWS without it. Rendering the page bare therefore
+ * crashed every case here on a missing fixture rather than on the gating logic
+ * the file is about. Wrapping mirrors the real ancestry instead of mocking the
+ * card away, so a child that starts needing the toast rail is still exercised.
+ */
+function renderSettings() {
+  return render(
+    <ToastProvider>
+      <SettingsPage />
+    </ToastProvider>,
+  );
+}
 
 interface SessionUserShape {
   role?: string;
@@ -86,6 +103,11 @@ function visibleGroups() {
   };
 }
 
+/** How many Discord cards the page rendered. Exactly one, or it is a bug. */
+function discordCardCount() {
+  return screen.queryAllByTestId("discord-connection-card").length;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   cleanup();
@@ -94,7 +116,7 @@ beforeEach(() => {
 describe("unified settings — facet matrix (present AND absent groups)", () => {
   it("PURE CREATOR: account group only", () => {
     stubSession({ role: "CREATOR", isCreatorEnabled: false, teamMemberships: [] });
-    render(<SettingsPage />);
+    renderSettings();
     expect(visibleGroups()).toEqual({
       creator: true,
       card: false,
@@ -105,7 +127,7 @@ describe("unified settings — facet matrix (present AND absent groups)", () => 
 
   it("PURE BRAND OWNER (not creator-enabled): brand group only — NO creator group, NO card", () => {
     stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: false });
-    render(<SettingsPage />);
+    renderSettings();
     expect(visibleGroups()).toEqual({
       creator: false,
       card: false,
@@ -116,7 +138,7 @@ describe("unified settings — facet matrix (present AND absent groups)", () => 
 
   it("COMMUNITY LEADER (not enabled): community group only — NO brand group", () => {
     stubSession({ role: "BRAND", orgType: "COMMUNITY", isCreatorEnabled: false });
-    render(<SettingsPage />);
+    renderSettings();
     expect(visibleGroups()).toEqual({
       creator: false,
       card: false,
@@ -127,7 +149,7 @@ describe("unified settings — facet matrix (present AND absent groups)", () => 
 
   it("BRAND + CREATOR (enabled brand owner): creator group + disable card + brand group", () => {
     stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: true });
-    render(<SettingsPage />);
+    renderSettings();
     expect(visibleGroups()).toEqual({
       creator: true,
       card: true,
@@ -145,7 +167,7 @@ describe("unified settings — facet matrix (present AND absent groups)", () => 
 
   it("COMMUNITY + CREATOR (enabled community leader): creator group + disable card + community group", () => {
     stubSession({ role: "BRAND", orgType: "COMMUNITY", isCreatorEnabled: true });
-    render(<SettingsPage />);
+    renderSettings();
     expect(visibleGroups()).toEqual({
       creator: true,
       card: true,
@@ -174,7 +196,7 @@ describe("unified settings — facet matrix (present AND absent groups)", () => 
       isCreatorEnabled: false,
       teamMemberships: [{ role: "MANAGER", orgType: "BRAND" }],
     });
-    render(<SettingsPage />);
+    renderSettings();
     expect(visibleGroups()).toEqual({
       creator: true,
       card: false,
@@ -203,7 +225,7 @@ describe("unified settings — STAFF CONFINEMENT (the security assertions)", () 
       isCreatorEnabled: true,
       teamMemberships: [{ role: "VA", orgType: "BRAND" }],
     });
-    render(<SettingsPage />);
+    renderSettings();
     expect(visibleGroups()).toEqual({
       creator: true,
       card: false,
@@ -218,7 +240,7 @@ describe("unified settings — STAFF CONFINEMENT (the security assertions)", () 
       isCreatorEnabled: true,
       teamMemberships: [{ role: "EDITOR", orgType: "COMMUNITY" }],
     });
-    render(<SettingsPage />);
+    renderSettings();
     expect(visibleGroups()).toEqual({
       creator: true,
       card: false,
@@ -236,7 +258,7 @@ describe("unified settings — STAFF CONFINEMENT (the security assertions)", () 
         { role: "VA", orgType: "COMMUNITY" },
       ],
     });
-    render(<SettingsPage />);
+    renderSettings();
     expect(visibleGroups()).toEqual({
       creator: true,
       card: false,
@@ -249,7 +271,7 @@ describe("unified settings — STAFF CONFINEMENT (the security assertions)", () 
 describe("unified settings — order, growth, and loading", () => {
   it("orders creator group ABOVE the brand group, with the disable card between (#820)", () => {
     stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: true });
-    render(<SettingsPage />);
+    renderSettings();
     expect(screen.getAllByRole("tab").map((el) => el.textContent)).toEqual([
       "Creator",
       "Brand",
@@ -268,7 +290,7 @@ describe("unified settings — order, growth, and loading", () => {
   it("enabling the creator account GROWS the page: brand-only owner gains the creator group + card", () => {
     // Before: a non-enabled brand owner sees only the brand group.
     stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: false });
-    const { rerender } = render(<SettingsPage />);
+    const { rerender } = renderSettings();
     expect(visibleGroups()).toEqual({
       creator: false,
       card: false,
@@ -277,7 +299,11 @@ describe("unified settings — order, growth, and loading", () => {
     });
     // After enabling (the session claim flips): the creator group + disable card appear.
     stubSession({ role: "BRAND", orgType: "BRAND", isCreatorEnabled: true });
-    rerender(<SettingsPage />);
+    rerender(
+      <ToastProvider>
+        <SettingsPage />
+      </ToastProvider>,
+    );
     expect(visibleGroups()).toEqual({
       creator: true,
       card: true,
@@ -290,12 +316,68 @@ describe("unified settings — order, growth, and loading", () => {
 
   it("shows a spinner (no groups) while the session is loading", () => {
     stubSession(undefined, "loading");
-    render(<SettingsPage />);
+    renderSettings();
     expect(visibleGroups()).toEqual({
       creator: false,
       card: false,
       brand: false,
       community: false,
     });
+  });
+});
+
+describe("unified settings — the Discord link card (the callback's landing pad)", () => {
+  /**
+   * app/api/oauth/discord/link/callback redirects to /settings?discord=<status>
+   * on ALL NINE of its outcomes, and requires only a session — not a creator
+   * facet. So the card that explains those statuses must be mounted for EVERY
+   * authenticated session shape, and exactly once (a second mount would be the
+   * duplicate-heading bug this repo has shipped before).
+   *
+   * MUTATION-SMOKE anchors (verified red, then restored):
+   *   (a) move <DiscordConnectionCard /> inside `showCreator && …` → the pure
+   *       brand-owner and community-leader rows go to 0 → RED.
+   *   (b) mount it a second time inside a facet group → the dual-account rows
+   *       go to 2 → RED.
+   */
+  const EVERY_SESSION_SHAPE: [string, SessionUserShape][] = [
+    ["pure creator", { role: "CREATOR", isCreatorEnabled: false, teamMemberships: [] }],
+    ["brand owner, not creator-enabled", { role: "BRAND", orgType: "BRAND", isCreatorEnabled: false }],
+    ["community leader, not enabled", { role: "BRAND", orgType: "COMMUNITY", isCreatorEnabled: false }],
+    ["creator-enabled brand owner", { role: "BRAND", orgType: "BRAND", isCreatorEnabled: true }],
+    ["creator-enabled community leader", { role: "BRAND", orgType: "COMMUNITY", isCreatorEnabled: true }],
+    [
+      "manager of a brand org",
+      { role: "CREATOR", isCreatorEnabled: false, teamMemberships: [{ role: "MANAGER", orgType: "BRAND" }] },
+    ],
+    [
+      "flagged VA on a brand org",
+      { role: "CREATOR", isCreatorEnabled: true, teamMemberships: [{ role: "VA", orgType: "BRAND" }] },
+    ],
+  ];
+
+  for (const [label, user] of EVERY_SESSION_SHAPE) {
+    it(`renders EXACTLY ONE Discord card for: ${label}`, () => {
+      stubSession(user);
+      renderSettings();
+      expect(discordCardCount()).toBe(1);
+    });
+  }
+
+  it("renders NO Discord card while the session is still loading", () => {
+    // The loading branch returns early — nothing but the ripple loader.
+    stubSession(undefined, "loading");
+    renderSettings();
+    expect(discordCardCount()).toBe(0);
+  });
+
+  it("sits ABOVE the creator group, so a post-redirect status needs no scrolling", () => {
+    stubSession({ role: "CREATOR", isCreatorEnabled: false, teamMemberships: [] });
+    renderSettings();
+    const markers = screen.getAllByTestId(/discord-connection-card|creator-group/);
+    expect(markers.map((m) => m.getAttribute("data-testid"))).toEqual([
+      "discord-connection-card",
+      "creator-group",
+    ]);
   });
 });

@@ -57,6 +57,9 @@ const {
     campaign: { findUnique: vi.fn() },
     user: { findUnique: vi.fn() },
     editorAssignment: { findMany: vi.fn(), findUnique: vi.fn() },
+    // HAND_OFF re-reads its job under the post's row lock in a transaction.
+    $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prismaMock)),
+    $queryRaw: vi.fn(async () => []),
   },
   notifyEditorsMock: vi.fn(),
   notifyVaMock: vi.fn(),
@@ -96,8 +99,38 @@ function makeReq(body: unknown): NextRequest {
 
 const params = Promise.resolve({ id: POST_ID });
 
-/** The creator is on FREE — no plan-tier access of their own. */
+/**
+ * The creator's plan row.
+ *
+ * WAS FREE, with the comment *"no plan-tier access of their own"* - the point
+ * being that the ASSIGNMENT, not the tier, opened the door. Owner, 2026-09-04:
+ * *"Editing is only included in the Pro and Max plans."* `canUseEditing` now
+ * carries that plan floor (editing-intake-01), so FREE is refused whatever the
+ * assignment says and a FREE fixture would make every case below a 403 about
+ * the PLAN rather than about the assignment.
+ *
+ * THE SUBJECT OF THIS FILE IS UNTOUCHED: the fence that decides WHICH editor
+ * may receive a hand-off is still `isEditorAssignedToCreator` (an
+ * EditorAssignment ROW, never a seat), and the refusal case below still proves
+ * it - on PRO, where the plan floor is out of the way.
+ */
 function freeCreator() {
+  return {
+    plan: "PRO",
+    trialEndsAt: null,
+    stripeSubscriptionId: null,
+    trialDecisionMade: true,
+  };
+}
+
+/**
+ * The ONE case that still needs a plan with no editing on it: "no assignment
+ * anywhere is refused". On PRO that is no longer true and must not be - the
+ * Ripple pool is a PRO creator's destination with no assignment at all (owner,
+ * 2026-08-27) - so the refusal it asserts is a PLAN refusal, and the fixture
+ * has to say so.
+ */
+function noEditingPlanCreator() {
   return {
     plan: "FREE",
     trialEndsAt: null,
@@ -126,9 +159,10 @@ function filmingPostInCampaign(campaignId: string | null) {
     editRevisionCount: 0,
     scheduledAt: null,
     videoId: "vid-1",
+    referenceVideoId: "ref-1",
     campaignId,
     publishJobId: null,
-    warmupScheduled: false,
+    warmupScheduled: false, publishTransport: null,
   };
 }
 
@@ -216,13 +250,17 @@ describe("PATCH /api/posts/[id] HAND_OFF — assignment, not org", () => {
 
   it("REFUSES a creator with no assignment anywhere, whatever the org", async () => {
     prismaMock.editorAssignment.findMany.mockResolvedValue([]);
+    // See `noEditingPlanCreator`: with NO assignment the only thing left to
+    // refuse on is the plan, so this case names one that has no editing.
+    prismaMock.user.findUnique.mockResolvedValue(noEditingPlanCreator());
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
       filmingPostInCampaign("campaign-a"),
     );
 
     const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
 
-    // FREE plan + no assignment anywhere = `canUseEditing` is false. Unchanged.
+    // No editing on the plan + no assignment anywhere = `canUseEditing` is
+    // false on BOTH arms. Unchanged.
     expect(res.status).toBe(403);
     expect(notifyEditorsMock).not.toHaveBeenCalled();
   });
@@ -239,5 +277,32 @@ describe("PATCH /api/posts/[id] HAND_OFF — assignment, not org", () => {
     expect(prismaMock.editorAssignment.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { creatorUserId: USER_ID } }),
     );
+  });
+});
+
+describe("HAND_OFF requires a real destination", () => {
+  it("refuses omitted recipient for a pool-only creator before any post mutation", async () => {
+    prismaMock.editorAssignment.findMany.mockResolvedValue([]);
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      filmingPostInCampaign("campaign-a"),
+    );
+    const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      reason: "EDITOR_DESTINATION_REQUIRED",
+    });
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(notifyEditorsMock).not.toHaveBeenCalled();
+    expect(postQueueMock.add).not.toHaveBeenCalled();
+  });
+
+  it("preserves the legacy omitted recipient when an assigned editor exists", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      filmingPostInCampaign("campaign-a"),
+    );
+    const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
+    expect(res.status).toBe(200);
+    expect(notifyEditorsMock).toHaveBeenCalledTimes(1);
   });
 });

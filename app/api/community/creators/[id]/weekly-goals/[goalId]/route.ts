@@ -9,7 +9,7 @@ import {
   setWeeklyGoalCompletionForLeader,
 } from "@/lib/community/weekly-goals";
 import { requireCommunityLeader } from "@/lib/community/auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { requireTodosAndWeeklyGoalsEnabled } from "@/lib/org/todos-weekly-goals-guard";
 import { requireOrgMember } from "@/lib/org/member-ops-http";
 
@@ -71,7 +71,7 @@ async function patchHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const PATCH = withJsonErrorBoundary(
+export const PATCH = routeHandler(
   "community/creators/[id]/weekly-goals/[goalId] PATCH",
   patchHandler,
 );
@@ -92,7 +92,7 @@ async function deleteHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary(
+export const DELETE = routeHandler(
   "community/creators/[id]/weekly-goals/[goalId] DELETE",
   deleteHandler,
 );

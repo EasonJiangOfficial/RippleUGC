@@ -5,13 +5,21 @@
  * org and no editor has nothing to see here, so typing the URL must bounce
  * them rather than render an empty board.
  *
- * ═══ THE RULE, AND THE CORRECTION IT CARRIES ═══════════════════════════════
- * An ASSIGNED EDITOR, or an editing job already in flight. Owner, 2026-08-21:
- * *"… and also dont see the editing page"*.
+ * ═══ THE RULE, AND THE CORRECTIONS IT CARRIES ══════════════════════════════
+ * An ASSIGNED EDITOR, a POOL-ELIGIBLE PLAN, or an editing job already in
+ * flight.
  *
- * ⚠️ That REVERSES the 2026-08-19 widening this file used to describe (*"the
- * page is now open to any creator in an org that HAS editors"*). Belonging to
- * an org that employs editors is no longer enough on its own.
+ * ⚠️ TWO REVERSALS, BOTH RECORDED. Owner 2026-08-21 (*"… and also dont see the
+ * editing page"*) reversed the 2026-08-19 widening this file used to describe
+ * (*"the page is now open to any creator in an org that HAS editors"*), so
+ * belonging to an org that employs editors stopped being enough. Owner
+ * 2026-08-27 (*"it doesnt matter if you have an assigned editor vs not, you as
+ * the creator should be able to submit videos to either your assigned editor
+ * or to Ripple editors"*) then added the PLAN arm — and only that arm.
+ * `orgHasEditors` is still not one.
+ *
+ * ⚠️ AN EMPTY QUEUE IS NOT A REASON TO REDIRECT. A pool-eligible creator with
+ * nothing sent yet gets the page and its empty copy.
  *
  * `resolveEditingPageAccess` (lib/editor/editing-page-access.ts) owns the rule,
  * including the in-flight exception that stops a held post being stranded when
@@ -32,6 +40,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { resolveEditingPageAccess } from "@/lib/editor/editing-page-access";
+import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 
 /** Where a creator with no way into editing goes. Their planner, not a dead end. */
 export const EDITING_FALLBACK_HREF = "/posts/create";
@@ -62,5 +71,9 @@ export async function requireEditingAccess(): Promise<void> {
   // unmigrated account on today's behaviour instead of silently locking it out.
   if (access.visible && user?.autoEditingEnabled !== false) return;
 
-  redirect(EDITING_FALLBACK_HREF);
+  // Not visible means no assigned editor, no job in flight AND a plan that does
+  // not reach Ripple's editors (PRO / MAX / ADMIN are always visible). That is
+  // the Lite / Free upsell the old plan lock sent to billing (owner 2026-10-21:
+  // "only availbe on max and pro plan unless assigned an editor").
+  redirect(access.visible ? EDITING_FALLBACK_HREF : PLAN_BILLING_HREF);
 }

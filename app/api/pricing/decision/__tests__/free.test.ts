@@ -7,7 +7,7 @@
  * decision is rejected, and an unauthenticated caller gets 401.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 // ── Mock session ───────────────────────────────────────────────────────────
 const mockRequireSession = vi.fn();
@@ -20,7 +20,7 @@ const mockUserFindUnique = vi.fn();
 const mockUserUpdate = vi.fn();
 const mockConnectedAccountUpdateMany = vi.fn();
 
-// The route now wraps the plan write + the ULTRA drive-folder backfill in one
+// The route now wraps the plan write + the managed drive-folder backfill in one
 // interactive transaction. The folder store is where-HONORING so a backfill can
 // be asserted for real; tx.user.update IS mockUserUpdate so existing assertions
 // on the plan write are unchanged.
@@ -94,28 +94,24 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 const mockCancelStripeSubscription = vi.fn();
-vi.mock("@/lib/plan", async (importOriginal) => ({
-  // Partial mock: the route also reads EFFECTIVE_PLAN_SELECT (the select that
-  // carries the trial post budget), so a total mock leaves it undefined and
-  // every case 500s.
-  ...(await importOriginal<typeof import("@/lib/plan")>()),
+// EFFECTIVE_PLAN_SELECT ADDED AT THE v2 MERGE (2026-08-31). On `main` this
+// route hand-listed four columns in its Prisma `select`; on this branch it
+// spreads `EFFECTIVE_PLAN_SELECT`, so the row carries the trial's POST BUDGET
+// that the gate reads. Without it the mock throws "No export is defined" at
+// import. It is re-exported from `@/lib/plan-entitlement`, a leaf with no
+// next-auth / Prisma imports, so the REAL select object can be used here rather
+// than a stand-in that would silently drop the budget fields.
+vi.mock("@/lib/plan", async () => ({
+  EFFECTIVE_PLAN_SELECT: (await import("@/lib/plan-entitlement")).EFFECTIVE_PLAN_SELECT,
   cancelStripeSubscription: (...args: unknown[]) => mockCancelStripeSubscription(...args),
   isRealStripeSubscriptionId: (id: string | null | undefined) =>
     typeof id === "string" && id.startsWith("sub_"),
 }));
 
 import { POST } from "../free/route";
+import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 
 const EXPIRED = new Date(Date.now() - 24 * 60 * 60 * 1000);
-/**
- * ⚠️ A PAST `trialEndsAt` NO LONGER ENDS A TRIAL (owner ruling, 2026-08-15):
- * it is only the MARKER that an account HAS one, and the trial ends after five
- * POSTED videos. Every fixture that means "this trial is over" therefore also
- * carries a spent budget — the rows EFFECTIVE_PLAN_SELECT returns.
- */
-const SPENT = Array.from({ length: 5 }, (_, i) => ({
-  createdAt: new Date(2026, 0, i + 1),
-}));
 
 describe("POST /api/pricing/decision/free", () => {
   beforeEach(() => {
@@ -132,21 +128,27 @@ describe("POST /api/pricing/decision/free", () => {
       userId: null,
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     });
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
     expect(res.status).toBe(401);
     expect(mockUserUpdate).not.toHaveBeenCalled();
   });
 
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was gated purely by a past
+  // `trialEndsAt` (`needsTrialDecision`'s old date trigger); the owner ruling
+  // deleted the clock, so a lapsed date alone no longer owes a decision. The
+  // fact this test protects — a FINISHED trial gets downgraded here — still
+  // holds; the fixture now finishes the trial the way it actually ends: all
+  // 5 videos posted.
   it("downgrades an expired-trial user to FREE and marks the decision", async () => {
     mockUserFindUnique.mockResolvedValue({
       plan: "PRO",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: false,
+      trialPostsPublished: TRIAL_FREE_POSTS,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(200);
     expect(mockUserUpdate).toHaveBeenCalledWith({
@@ -156,29 +158,45 @@ describe("POST /api/pricing/decision/free", () => {
         trialDecisionMade: true,
         stripeSubscriptionId: null,
         stripePriceId: null,
+        // The RECORDED BILLED AMOUNT is cleared with the price id — a retained
+        // amount would keep pricing a user who no longer has a subscription.
+        stripePriceAmountCents: null,
+        stripePriceInterval: null,
         planExpiresAt: null,
       },
     });
-    // Auto warmup is Pro-only — disabled on downgrade.
-    expect(mockConnectedAccountUpdateMany).toHaveBeenCalledWith({
-      where: { userId: "u1" },
-      data: { autoWarmup: false },
-    });
+    // TOMBSTONE + INVERSION (2026-08-08): this asserted the downgrade ALSO ran
+    // `connectedAccount.updateMany({ data: { autoWarmup: false } })` — auto
+    // warmup was Pro-only, so a self-downgrade to FREE had to turn it off on
+    // every account. `ConnectedAccount.autoWarmup` was dropped with the in-app
+    // warmup product, so the assertion is flipped: NO connectedAccount write.
+    expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
+    // THE LEGITIMATE PATH STILL WORKS, and it never reaches Stripe — a user who
+    // owes a decision has no real subscription by construction, so the route has
+    // nothing to cancel and no longer holds the ability to.
+    expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
   });
 
+  // ⚠️ INVERTED, NOT DELETED (2026-08-15). Was gated purely by a past
+  // `trialEndsAt`; the owner ruling deleted the clock, so a lapsed date alone
+  // no longer owes a decision. The fact this test protects — an ordinary MAX
+  // creator whose trial FINISHED still self-downgrades to FREE — still holds;
+  // the fixture now finishes the trial the way it actually ends: all 5
+  // videos posted.
   it("downgrades an expired-trial MAX user to FREE and marks the decision", async () => {
-    // Non-regression: an ordinary MAX creator (trial lapsed, no real sub) must
-    // still self-downgrade to FREE exactly as before — the ULTRA exemption must
-    // not accidentally block MAX.
+    // Non-regression: an ordinary MAX creator (trial finished, no real sub) must
+    // still self-downgrade to FREE exactly as before — the managed-creator
+    // exemption must not accidentally block an ordinary MAX creator. This is the
+    // spec-Q17 anchor: a plan-keyed refusal would trap all 140 MAX rows here.
     mockUserFindUnique.mockResolvedValue({
       plan: "MAX",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: false,
+      trialPostsPublished: TRIAL_FREE_POSTS,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(200);
     expect(mockUserUpdate).toHaveBeenCalledWith({
@@ -188,6 +206,10 @@ describe("POST /api/pricing/decision/free", () => {
         trialDecisionMade: true,
         stripeSubscriptionId: null,
         stripePriceId: null,
+        // The RECORDED BILLED AMOUNT is cleared with the price id — a retained
+        // amount would keep pricing a user who no longer has a subscription.
+        stripePriceAmountCents: null,
+        stripePriceInterval: null,
         planExpiresAt: null,
       },
     });
@@ -198,32 +220,70 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "FREE",
       stripeSubscriptionId: null,
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: true,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(200);
     expect(mockUserUpdate).toHaveBeenCalled();
   });
 
-  it("cancels a real Stripe subscription before clearing local billing fields", async () => {
+  /**
+   * ═══ BLOCKER 2 — THIS ROUTE CANCELLED A PAYING CUSTOMER'S SUBSCRIPTION ════
+   *
+   * The only guard was `if (!user.trialDecisionMade && !needsTrialDecision(user))`.
+   * A user who CONVERTED to a paid plan has `trialDecisionMade = true`, so
+   * `!user.trialDecisionMade` was false, the whole condition was false, and they
+   * fell straight through the guard: `cancelStripeSubscription(sub_…)`, then
+   * `plan: "FREE"` with every billing field nulled — and `needsFreePlanUpgrade`
+   * then walled them at /pricing/decide. The route's OWN docblock says it "must
+   * not strip Pro from a paying user".
+   *
+   * ⚠️ THIS `it()` REPLACES ONE THAT ASSERTED THE BUG. The old
+   * "cancels a real Stripe subscription before clearing local billing fields"
+   * used exactly this fixture (`sub_paid` + `trialDecisionMade: true`) and
+   * asserted 200 + a Stripe cancel — it pinned the defect as the contract. The
+   * cancel branch it covered is GONE from the route, because a real
+   * subscription is now refused before any mutation, which makes cancelling
+   * from here unreachable by construction rather than by argument.
+   */
+  it("BLOCKER 2 REGRESSION: a CONVERTED paying subscriber is REFUSED (409) and their Stripe subscription is never touched", async () => {
     mockUserFindUnique.mockResolvedValue({
       plan: "PRO",
-      stripeSubscriptionId: "sub_paid",
+      stripeSubscriptionId: "sub_live_customer",
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: true,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
-    expect(res.status).toBe(200);
-    expect(mockCancelStripeSubscription).toHaveBeenCalledWith("u1");
-    expect(mockCancelStripeSubscription.mock.invocationCallOrder[0]).toBeLessThan(
-      mockUserUpdate.mock.invocationCallOrder[0],
-    );
+    expect(res.status).toBe(409);
+    // NEVER call Stripe: a cancellation is irreversible and this is a live customer.
+    expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
+    // And nothing local is written either — no plan flip, no billing-field wipe.
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  it("BLOCKER 2 REGRESSION: a paying MAX subscriber mid-term is refused too, decided or not", async () => {
+    // Same hole, second shape: an ACTIVE trial window plus a real subscription.
+    // `needsTrialDecision` already returns false for any truthy subscription id,
+    // so a real subscriber is never owed a trial decision by any route.
+    for (const trialDecisionMade of [true, false]) {
+      vi.clearAllMocks();
+      mockUserFindUnique.mockResolvedValue({
+        plan: "MAX",
+        stripeSubscriptionId: "sub_live_customer",
+        trialEndsAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        trialDecisionMade,
+      });
+
+      const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
+
+      expect(res.status).toBe(409);
+      expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
+      expect(mockUserUpdate).not.toHaveBeenCalled();
+    }
   });
 
   it("does not call Stripe for sentinel or missing subscription IDs", async () => {
@@ -231,11 +291,10 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "FREE",
       stripeSubscriptionId: "admin-override",
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: true,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(200);
     expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
@@ -249,7 +308,7 @@ describe("POST /api/pricing/decision/free", () => {
       trialDecisionMade: false,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(409);
     expect(mockUserUpdate).not.toHaveBeenCalled();
@@ -260,11 +319,10 @@ describe("POST /api/pricing/decision/free", () => {
       plan: "PRO",
       stripeSubscriptionId: "sub_paid",
       trialEndsAt: EXPIRED,
-      scheduledPosts: SPENT,
       trialDecisionMade: false,
     });
 
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
 
     expect(res.status).toBe(409);
     expect(mockUserUpdate).not.toHaveBeenCalled();
@@ -272,7 +330,7 @@ describe("POST /api/pricing/decision/free", () => {
 
   it("returns 404 when the user row is missing", async () => {
     mockUserFindUnique.mockResolvedValue(null);
-    const res = await POST();
+    const res = await POST(new NextRequest("http://localhost/api/pricing/decision/free", { method: "POST" }));
     expect(res.status).toBe(404);
   });
 

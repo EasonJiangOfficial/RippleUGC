@@ -43,6 +43,8 @@ const mockFindMany = vi.fn();
 const mockFindUnique = vi.fn();
 /** What `loadCampaignPaySnapshot`'s underlying account lookup returns. */
 const mockAccountFindUnique = vi.fn();
+/** The SITE-level window, read when the caller supplies none. */
+const mockSiteSettingsFindUnique = vi.fn();
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -71,6 +73,12 @@ vi.mock("@/lib/prisma", () => ({
     },
     connectedAccount: {
       findUnique: (...a: unknown[]) => mockAccountFindUnique(...a),
+    },
+    // getSiteSettings' only query. Present because the sync now READS the
+    // site window when its caller supplies none, instead of falling through
+    // to the hardcoded 14 (see the last describe block).
+    siteSettings: {
+      findUnique: (...a: unknown[]) => mockSiteSettingsFindUnique(...a),
     },
   },
 }));
@@ -158,6 +166,13 @@ beforeEach(() => {
   mockUpdateMany.mockResolvedValue({ count: 1 });
   mockFindMany.mockResolvedValue([]); // no phantoms by default
   mockFindUnique.mockResolvedValue({ id: "existing-dbid" });
+  // The live production value. Every case below that passes no
+  // `viewFreezeDays` option now reads THIS rather than the module default —
+  // set to 14 so those cases keep asserting exactly what they always did.
+  mockSiteSettingsFindUnique.mockResolvedValue({
+    id: "default",
+    viewFreezeDays: 14,
+  });
   campaignWindow(null);
 });
 
@@ -304,16 +319,156 @@ describe("the PER-CAMPAIGN override wins over the site default", () => {
     expect(update!.viewCount).toBeUndefined();
   });
 
-  it("with NO site value supplied the chain ends at the shared 14-day default, not a local one", async () => {
+  it("with NO site value supplied the sync READS SiteSettings, not the hardcoded 14", async () => {
+    // Ticket dab2c1e3. Five live entry points call the sync with no site
+    // value — the three OAuth reconnect resyncs, POST /api/accounts/[id]/sync
+    // and POST /api/brand/pay-cycles/[id]/refresh-views. They used to land on
+    // resolveViewFreezeDays' terminal DEFAULT_VIEW_FREEZE_DAYS (14), which
+    // agrees with the rest of the system ONLY while the admin's setting also
+    // reads 14. The old version of this test asserted that 14 — it passed
+    // against the same constant the bug used, so it could never have caught it.
+    //
+    // Site at 60 and a 20-day-old post: the post is still INSIDE the window.
+    // Under the old behaviour it froze at 14 and its views stopped counting
+    // toward pay while the admin's own setting said they should not have.
+    mockSiteSettingsFindUnique.mockResolvedValue({
+      id: "default",
+      viewFreezeDays: 60,
+    });
     campaignWindow(null);
     feedWith(reelPostedDaysAgo(20));
 
-    // No `viewFreezeDays` option at all — resolveViewFreezeDays terminates at
-    // DEFAULT_VIEW_FREEZE_DAYS (14, lib/view-freeze-defaults.ts). A module-local
-    // 30 here (the bug PR #1503 fixed) would leave this post counting.
+    const { update } = await syncOnce();
+
+    expect(update!.viewsFrozen).toBe(false);
+    expect(update!.viewCount).toBe(9000);
+    expect(update!.viewsSyncedAt).toBeInstanceOf(Date);
+  });
+
+  it("a site setting NARROWER than the default binds too (it wins in both directions)", async () => {
+    mockSiteSettingsFindUnique.mockResolvedValue({
+      id: "default",
+      viewFreezeDays: 7,
+    });
+    campaignWindow(null);
+    feedWith(reelPostedDaysAgo(10));
+
     const { update } = await syncOnce();
 
     expect(update!.viewsFrozen).toBe(true);
     expect(update!.viewCount).toBeUndefined();
+  });
+
+  it("an ABSENT SiteSettings row still ends at the shared 14-day default", async () => {
+    // getSiteSettings returns its in-memory schema mirror when the singleton
+    // row has not been seeded, so the terminal fallback is still the shared
+    // constant — never a module-local number (the bug PR #1503 fixed).
+    mockSiteSettingsFindUnique.mockResolvedValue(null);
+    campaignWindow(null);
+    feedWith(reelPostedDaysAgo(20));
+
+    const { update } = await syncOnce();
+
+    expect(update!.viewsFrozen).toBe(true);
+    expect(update!.viewCount).toBeUndefined();
+  });
+});
+
+/**
+ * Ticket d0615eb0 — a MISSING `posted_at` must never un-freeze a frozen post.
+ *
+ * `posted_at` is optional on PFM's PlatformPostDto. The sync used to read an
+ * absent one as `new Date()` — "posted now" — which puts the row back inside
+ * the counting window: `viewsFrozen` flips to false and both view rewrites
+ * and pay counting resume on a post whose numbers were already final.
+ * Measured on production 2026-08-25: 22 non-Ripple rows carry the fabricated
+ * timestamp (postedAt within 2s of createdAt) and all 22 read
+ * `viewsFrozen = false`.
+ *
+ * The first fix skipped the WHOLE item, which threw away good view data: an
+ * EXISTING row already holds a trustworthy `postedAt`, and a later response
+ * carrying a fresh view count but omitting the optional timestamp updated
+ * nothing at all, leaving pay running on a stale count. The fallback is the
+ * STORED timestamp — never `new Date()` — and only on the UPDATE path.
+ */
+describe("an item with no posted_at is skipped, not read as 'posted now'", () => {
+  // No stored timestamp to fall back to: these cases must still refuse.
+  beforeEach(() => {
+    mockFindUnique.mockResolvedValue({ id: "existing-dbid", postedAt: null });
+  });
+
+  const noTimestamp = {
+    platform: "instagram",
+    platform_post_id: "ig_no_time",
+    caption: "leg day",
+    media: [{ thumbnail_url: "https://cdn/t.jpg" }],
+    metrics: { views: 9000, likes: 120, comments: 7, shares: 3, saved: 11 },
+  };
+
+  it("writes NOTHING and counts the item as an error", async () => {
+    feedWith(noTimestamp);
+
+    const { res } = await syncOnce();
+
+    expect(mockUpsert).not.toHaveBeenCalled();
+    expect(res).toEqual({ synced: 0, errors: 1 });
+  });
+
+  it("an UNPARSEABLE posted_at is refused the same way", async () => {
+    feedWith({ ...noTimestamp, posted_at: "not-a-date" });
+
+    const { res } = await syncOnce();
+
+    expect(mockUpsert).not.toHaveBeenCalled();
+    expect(res).toEqual({ synced: 0, errors: 1 });
+  });
+
+  it("an EXISTING row falls back to its STORED postedAt — the fresh view count is NOT discarded", async () => {
+    // Creators are paid on views. Discarding a good reading because an
+    // OPTIONAL timestamp was missing keeps pay running on a stale count.
+    mockFindUnique.mockResolvedValue({
+      id: "existing-dbid",
+      postedAt: new Date(daysAgoIso(3)),
+    });
+    feedWith(noTimestamp);
+
+    const { res, update } = await syncOnce();
+
+    expect(res).toEqual({ synced: 1, errors: 0 });
+    expect(update!.viewCount).toBe(9000);
+    expect(update!.viewsFrozen).toBe(false);
+  });
+
+  it("the STORED timestamp still freezes a post past its window — the fallback never un-freezes", async () => {
+    // The whole point of refusing `new Date()`: a frozen post must stay
+    // frozen. The stored value is the real publish time, so it freezes.
+    mockFindUnique.mockResolvedValue({
+      id: "existing-dbid",
+      postedAt: new Date(daysAgoIso(40)),
+    });
+    feedWith(noTimestamp);
+
+    const { res, update } = await syncOnce();
+
+    expect(res).toEqual({ synced: 1, errors: 0 });
+    expect("viewCount" in update!).toBe(false);
+    expect("viewsSyncedAt" in update!).toBe(false);
+    expect(update!.viewsFrozen).toBe(true);
+  });
+
+  it("a well-formed item in the SAME feed still syncs", async () => {
+    // The refusal is per-item, not a feed-level abort.
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        data: [noTimestamp, reelPostedDaysAgo(3, "ig_native_ok")],
+        meta: { cursor: null, has_more: false },
+      },
+    });
+
+    const { res, update } = await syncOnce();
+
+    expect(res).toEqual({ synced: 1, errors: 1 });
+    expect(update!.viewCount).toBe(9000);
+    expect(update!.viewsFrozen).toBe(false);
   });
 });

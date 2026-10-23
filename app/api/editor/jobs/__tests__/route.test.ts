@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * GET /api/editor/jobs — the ONE thing worth guarding here is the SCOPE.
  *
@@ -44,12 +45,18 @@ const post = (over: Record<string, unknown> = {}) => ({
   editRevisionCount: 0,
   editStartedAt: null,
   editorDeliveredAt: null,
-  editClaimDueAt: null,
   editDeliveryDueAt: null,
   user: { id: "c1", name: "Casey Reed", email: "casey@example.com", image: null },
   _count: { editAssets: 0 },
   editAssets: [],
   editBreaks: [],
+  // The default fixture is a NAMED hand-off: since 2026-10-13 that is the
+  // claim clock, not the Editing column. Another column is not handed off
+  // unless the fixture says so.
+  editClaimDueAt:
+    over.creativePhase === undefined || over.creativePhase === "EDITING"
+      ? new Date("2099-01-01T00:00:00Z")
+      : null,
   ...over,
 });
 
@@ -95,9 +102,53 @@ describe("GET /api/editor/jobs", () => {
     await GET();
     const where = mockPostFindMany.mock.calls[0][0].where;
     expect(where.OR).toEqual([
-      { creativePhase: "EDITING" },
+      OUT_AT_EDITOR_WHERE,
       { editedByUserId: "e1" },
     ]);
+  });
+
+  it("projects the hand-off note on the job detail, inside the same assignment bound", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "p1", editorHandOffNote: "Warm colour grade", editedByUserId: "e1" }),
+      post({ id: "p2", editedByUserId: "e1" }),
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as {
+      rows: { id: string; detail: { handOffNote?: string | null } }[];
+    };
+    expect(body.rows.map((r) => r.detail.handOffNote)).toEqual(["Warm colour grade", null]);
+    // Bound unchanged: only this editor's assigned creators are ever read.
+    expect(mockPostFindMany.mock.calls[0][0].where.userId).toEqual({ in: ["c1", "c2"] });
+  });
+
+  it("hides the note from another editor assigned to the same creator", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "p1", editorHandOffNote: "Warm colour grade", editedByUserId: "e2" }),
+      post({ id: "p2", editorHandOffNote: "Not named on this one", editedByUserId: null }),
+    ]);
+    const body = (await (await GET()).json()) as {
+      rows: { detail: { handOffNote?: string | null } }[];
+    };
+    expect(body.rows.map((r) => r.detail.handOffNote)).toEqual([null, null]);
+  });
+
+  it("under a preview, keys the note on the previewed editor id", async () => {
+    // requireEditor returns the PREVIEWED seat's id as userId.
+    mockRequireEditor.mockResolvedValue({ userId: "e2", creatorUserIds: ["c1"], error: null });
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "p1", editorHandOffNote: "For e2", editedByUserId: "e2" }),
+      post({ id: "p2", editorHandOffNote: "For e1", editedByUserId: "e1" }),
+    ]);
+    const body = (await (await GET()).json()) as {
+      rows: { detail: { handOffNote?: string | null } }[];
+    };
+    expect(body.rows.map((r) => r.detail.handOffNote)).toEqual(["For e2", null]);
+  });
+
+  it("an editor with no assignment to the creator never reads the post (no note)", async () => {
+    mockRequireEditor.mockResolvedValue({ userId: "e9", creatorUserIds: [], error: null });
+    expect(await (await GET()).json()).toEqual({ rows: [] });
+    expect(mockPostFindMany).not.toHaveBeenCalled();
   });
 
   it("derives the state with the shared function, not a second vocabulary", async () => {
@@ -141,6 +192,19 @@ describe("GET /api/editor/jobs", () => {
     const res = await GET();
     const body = (await res.json()) as { rows: { counterpartName: string }[] };
     expect(body.rows[0].counterpartName).toBe("casey@example.com");
+  });
+
+  // Owner, 2026-10-16: "for the editors why cant they see the brand for each job".
+  it("names the job's deal (brand) and its planner colour, null without one", async () => {
+    mockPostFindMany.mockResolvedValue([
+      post({ id: "p1", campaign: { id: "k1", name: " Higgsfield ", color: "#84cc16", brandId: null, brand: null } }),
+      post({ id: "p2", campaign: null }),
+    ]);
+    const res = await GET();
+    const body = (await res.json()) as { rows: { id: string; brandName: string | null; brandColor: string | null }[] };
+    const byId = Object.fromEntries(body.rows.map((r) => [r.id, r]));
+    expect(byId.p1).toMatchObject({ brandName: "Higgsfield", brandColor: "#84cc16" });
+    expect(byId.p2).toMatchObject({ brandName: null, brandColor: null });
   });
 
   it("threads the latest revision note onto the job detail", async () => {

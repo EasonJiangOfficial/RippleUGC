@@ -18,6 +18,7 @@
 
 import { useState } from "react";
 import AutoPosterPage from "@/app/posts/create/page";
+import { priceCredits } from "@/lib/credits/rates";
 import {
   HARNESS_WORLDS,
   type HarnessWorldName,
@@ -98,6 +99,33 @@ function installStubFetch(world: HarnessWorldName) {
     }
     if (pathOnly === "/api/posts/graph-data") return jsonResponse([]);
 
+    // ⛳ THE CREDIT BALANCE, so the rail control and the cost notes can render
+    // a real figure. `PremiumPostCostNote` / `PostRailChoice` gate on
+    // `metered` and read `postCostCredits` as the PER-PLATFORM unit price —
+    // read from the rate table here, never restated as a literal.
+    if (pathOnly === "/api/credits/balance") {
+      return jsonResponse({
+        metered: true,
+        plan: "PRO",
+        balanceCredits: 50,
+        monthlyAllotmentCredits: 100,
+        postCostCredits: priceCredits("PREMIUM_POST", 1),
+        editCostCredits: priceCredits("EDIT", 1),
+        accountStatus: "ACTIVE",
+        currentCycleKey: "2026-08",
+        lowBalance: false,
+      });
+    }
+    // Planner earnings calendar: only the `earnings` world is admitted by the
+    // Finances guard; every other world answers like a refused user.
+    if (pathOnly === "/api/creator/finances-access") {
+      return jsonResponse({ open: "finances" in w && w.finances != null });
+    }
+    if (pathOnly === "/api/finances" && "finances" in w) {
+      // A function answers each read for its own window (month-aware).
+      const f = w.finances;
+      return jsonResponse(typeof f === "function" ? f(url) : f);
+    }
     if (url.includes("/api/campaigns")) return jsonResponse(w.campaigns);
     if (url.includes("/api/posts/draft")) return jsonResponse({ id: "draft-1" });
     if (url.includes("/api/videos/presign")) {
@@ -155,6 +183,7 @@ function installStubFetch(world: HarnessWorldName) {
           tiktokIsBrandOrganic: false,
           tiktokIsBrandedContent: false,
           igTrialReelType: null,
+          ...t,
         })),
         totalViews: 0,
         revenue: null,
@@ -187,14 +216,15 @@ function installStubFetch(world: HarnessWorldName) {
       return jsonResponse({
         steps: [
           { id: "campaign", title: "Set up your campaign", description: "", href: "/campaigns", completed: true, skipped: false },
-          { id: "drive", title: "Connect posting source", description: "", href: "/posts/create", completed: true, skipped: false },
+          // "drive" was removed 2026-08-08 with the Google Drive onboarding
+          // requirement — 5 steps became 4.
           { id: "accounts", title: "Connect your accounts", description: "", href: "/posts/create?accounts=1", completed: true, skipped: false },
-          { id: "plan", title: "Open your planner", description: "", href: "/posts/create", completed: true, skipped: false },
-          { id: "publish", title: "Publish your first video", description: "", href: "/posts/create", completed: true, skipped: false },
+          { id: "plan", title: "Open your planner", description: "", href: "/posts/create?tab=planner", completed: true, skipped: false },
+          { id: "publish", title: "Publish your first video", description: "", href: "/posts/create?tab=new", completed: true, skipped: false },
         ],
         trail: [],
-        done: 5,
-        total: 5,
+        done: 4,
+        total: 4,
         pct: 100,
         nextStep: null,
         focusMode: false,

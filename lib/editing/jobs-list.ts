@@ -58,6 +58,57 @@ import {
   type CreatorEditingState,
 } from "@/components/creator-editing/editing-queue-format";
 import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
+import { translatorFor, type MessageKey } from "@/lib/i18n/catalogue";
+
+/**
+ * ═══ HOW A PURE MODULE TAKES PART IN TRANSLATION ═══════════════════════════
+ * It does not. It cannot: `useEditorT` is a hook, this file has no React, and
+ * threading a locale argument through nine exported functions would put the
+ * reader's language into the sort comparator.
+ *
+ * So every label below is exported TWICE: as a catalogue KEY, which
+ * `components/editing/EditingJobsList.tsx` resolves with the `t` it already
+ * holds, and as the ENGLISH string, rendered right here through `EN`. The
+ * English is not a second copy of the words: `lib/i18n/en/jobs.ts` is the only
+ * place they are written, and `EN` reads them back out.
+ *
+ * ⚠️ WHY THE ENGLISH SIDE STILL EXISTS. `/editing` is the CREATOR planner.
+ * It renders outside `EditorLocaleProvider`, and it must keep its exact words
+ * no matter what an editor picked. It gets them for free, because `useEditorT`
+ * falls back to the English translator outside the provider, so not one call
+ * site needs a `viewer === "EDITOR"` branch.
+ *
+ * ⚠️ THIS PARAGRAPH WAS REWRITTEN ON 2026-09-01 AND PUT BACK THE SAME DAY.
+ * A language selector was briefly added to `/editing`, which meant mounting a
+ * provider here, which made the sentence above false for a few hours. The
+ * owner then corrected the brief: *"I dont want the language selector on the
+ * editing page creator side I want it on editors route landing page and on the
+ * editor side becuase the editors are most likely international"*, and *"for
+ * creators most fo them understand english so dont ahve the language selector
+ * creator side"*.
+ *
+ * So the sentence above is true again, and the reason it is true is a PRODUCT
+ * ruling rather than an accident of wiring: the creator side reads English on
+ * purpose. The three places the control does live are `/editors`, the editor
+ * rail (`components/editor/EditorLanguageSelect.tsx`) and editor settings
+ * (`components/settings/EditorLanguageCard.tsx`) - all of them the editor's.
+ *
+ * ⛔ THEREFORE `jobBadge()` KEEPS `labelKey: null` FOR THE CREATOR, and the
+ * three creator arms of `liveStateMessage()` keep `key: null`. Those nulls
+ * were briefly replaced with real `creatorPage.*` keys and reverted with the
+ * rest. They are not an oversight to tidy up later - they say "this viewer
+ * reads English", which is now a decision somebody made out loud.
+ */
+const EN = translatorFor("en", "jobs");
+type JobsKey = MessageKey<"jobs">;
+
+// ponytail: JOB_FILTER_LABEL, JOB_SORT_LABEL, JOB_STEP_NAMES,
+// PAUSED_BADGE_LABEL and jobBadge().label lost their last render consumer when
+// EditingJobsList moved to the keys, so they are now English accessors nothing
+// calls outside this file. Kept because they are the readable proof that the
+// catalogue and this module agree, and because deleting exported API while
+// other agents hold this tree is not worth the token. Delete them once the
+// editor translation work has landed and nothing has picked them back up.
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -84,6 +135,15 @@ export interface EditingJobRow {
    */
   readonly counterpartName: string | null;
   readonly counterpartImage: string | null;
+  /**
+   * EDITOR side only: the UGC deal (brand) the job is for, with its planner
+   * colour. Owner, 2026-10-16, on an editor saying *"i can't see the brand
+   * name here i just based on the format"*: *"for the editors why cant they
+   * see the brand for each job ... it should show"*. On the creator side the
+   * deal already IS `counterpartName`, so it is left unset there.
+   */
+  readonly brandName?: string | null;
+  readonly brandColor?: string | null;
   /** The row headline. Posts carry no title, so the description is it. */
   readonly headline: string;
   /** PostEditAsset rows of kind VIDEO. The mock's "N clips". */
@@ -197,7 +257,57 @@ export interface JobLiveState {
 }
 
 /**
- * The sentence the mock puts under the row, in plain time.
+ * The editor's voice for the live line, as CATALOGUE KEYS. Every combination
+ * is its own key: gluing " for {duration}" or " (paused)" onto a translated
+ * head hard-codes English clause order, and a language that puts the span
+ * first could not be written at all.
+ *
+ * ⚠️ NULL FOR THE CREATOR, and that is the whole safety story. The creator's
+ * half of this vocabulary ("Waiting for your editor", "Back with your editor")
+ * renders only on /editing, outside the provider, so a key for it would move
+ * words without translating any. `text` below is always the English sentence,
+ * so the call site reads `key ? t(key, { duration }) : text` and never asks
+ * which viewer it is drawing for.
+ */
+export type JobLiveKey = Extract<
+  JobsKey,
+  | "list.live.notSent"
+  | "list.live.startOverdue"
+  | "list.live.deliveryOverdue"
+  | "list.live.waitingOnYou"
+  | "list.live.waitingOnYou.for"
+  | "list.live.editing"
+  | "list.live.editing.for"
+  | "list.live.editing.paused"
+  | "list.live.editing.for.paused"
+  | "list.live.revising"
+  | "list.live.revising.for"
+  | "list.live.revising.paused"
+  | "list.live.revising.for.paused"
+  | "list.live.withCreator"
+  | "list.live.withCreator.for"
+>;
+
+export interface JobLiveMessage extends JobLiveState {
+  /** The catalogue key, or NULL when this is the creator's voice. */
+  readonly key: JobLiveKey | null;
+  /** Already formatted by `durationLabel`. Null when the key takes no token. */
+  readonly duration: string | null;
+}
+
+/** The four shapes `EDITOR_WORKING` and `REVISING` can take. */
+function spanKey(
+  base: "editing" | "revising",
+  duration: string | null,
+  paused: boolean,
+): JobLiveKey {
+  const suffix = `${duration === null ? "" : ".for"}${paused ? ".paused" : ""}`;
+  return `list.live.${base}${suffix}` as JobLiveKey;
+}
+
+/**
+ * The sentence the mock puts under the row, in plain time, as a key plus its
+ * token. `liveStateLine` below is this function rendered in English.
  *
  * ⚠️ IT ONLY EVER CLAIMS A DEADLINE THAT EXISTS. "start overdue" is printed
  * from `editClaimDueAt` and "delivery overdue" from `editDeliveryDueAt`, both
@@ -205,56 +315,79 @@ export interface JobLiveState {
  * and a null clock says the neutral "waiting" line instead of inventing a
  * lateness nothing measured.
  */
-export function liveStateLine(
+export function liveStateMessage(
   row: EditingJobRow,
   viewer: JobViewer,
   now: number = Date.now(),
-): JobLiveState | null {
+): JobLiveMessage | null {
   const claimLate = since(row.editClaimDueAt, now);
   const deliveryLate = since(row.editDeliveryDueAt, now);
+  const say = (
+    key: JobLiveKey | null,
+    duration: string | null,
+    text: string,
+    overdue = false,
+  ): JobLiveMessage => ({
+    key,
+    duration,
+    // The English is READ BACK from the catalogue rather than written twice.
+    text: key === null ? text : EN(key, duration === null ? undefined : { duration }),
+    overdue,
+  });
 
   switch (row.state) {
     case "READY_TO_SEND":
-      return { text: "Not sent yet", overdue: false };
+      return say("list.live.notSent", null, "");
 
     case "AWAITING_EDITOR": {
       if (claimLate !== null && claimLate > 0) {
-        return { text: `Start overdue ${durationLabel(claimLate)}`, overdue: true };
+        const d = durationLabel(claimLate);
+        return say("list.live.startOverdue", d, "", true);
       }
       const waited = since(row.submittedAt, now);
-      const who = viewer === "CREATOR" ? "Waiting for your editor" : "Waiting on you";
-      return waited === null
-        ? { text: who, overdue: false }
-        : { text: `${who} ${durationLabel(waited)}`, overdue: false };
+      const d = waited === null ? null : durationLabel(waited);
+      if (viewer === "CREATOR") {
+        const who = "Waiting for your editor";
+        return say(null, d, d === null ? who : `${who} ${d}`);
+      }
+      return say(
+        d === null ? "list.live.waitingOnYou" : "list.live.waitingOnYou.for",
+        d,
+        "",
+      );
     }
 
     case "EDITOR_WORKING":
     case "REVISING": {
       if (deliveryLate !== null && deliveryLate > 0) {
-        return {
-          text: `Delivery overdue ${durationLabel(deliveryLate)}`,
-          overdue: true,
-        };
+        const d = durationLabel(deliveryLate);
+        return say("list.live.deliveryOverdue", d, "", true);
       }
       const running = since(row.editStartedAt, now);
-      const head =
-        row.state === "REVISING"
-          ? viewer === "CREATOR"
-            ? "Back with your editor"
-            : "Back with you for changes"
-          : "Editing";
       // No `editStartedAt` means the clock never started, so print the state
       // without a span rather than "Editing for 0m", which reads as a stall.
-      const body = running === null ? head : `${head} for ${durationLabel(running)}`;
-      return { text: row.paused ? `${body} (paused)` : body, overdue: false };
+      const d = running === null ? null : durationLabel(running);
+      if (viewer === "CREATOR" && row.state === "REVISING") {
+        const head = "Back with your editor";
+        const body = d === null ? head : `${head} for ${d}`;
+        return say(null, d, row.paused ? `${body} (paused)` : body);
+      }
+      const base = row.state === "REVISING" ? "revising" : "editing";
+      return say(spanKey(base, d, row.paused), d, "");
     }
 
     case "DELIVERED": {
       const back = since(row.editorDeliveredAt, now);
-      const head = viewer === "CREATOR" ? "Waiting on you" : "With the creator";
-      return back === null
-        ? { text: head, overdue: false }
-        : { text: `${head} ${durationLabel(back)}`, overdue: false };
+      const d = back === null ? null : durationLabel(back);
+      if (viewer === "CREATOR") {
+        const head = "Waiting on you";
+        return say(null, d, d === null ? head : `${head} ${d}`);
+      }
+      return say(
+        d === null ? "list.live.withCreator" : "list.live.withCreator.for",
+        d,
+        "",
+      );
     }
 
     case "IN_USE":
@@ -263,12 +396,33 @@ export function liveStateLine(
   }
 }
 
+/**
+ * The same sentence, in English, as `{ text, overdue }`.
+ *
+ * ⚠️ ITS SHAPE IS FROZEN. `jobTint` and `sortJobs` read `.overdue`, and the
+ * unit test asserts the whole object with `toEqual`, so the key and the token
+ * ride on `liveStateMessage` above rather than being added here.
+ */
+export function liveStateLine(
+  row: EditingJobRow,
+  viewer: JobViewer,
+  now: number = Date.now(),
+): JobLiveState | null {
+  const m = liveStateMessage(row, viewer, now);
+  return m === null ? null : { text: m.text, overdue: m.overdue };
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // THE BADGE
 // ═══════════════════════════════════════════════════════════════════════════
 
 export interface JobBadge {
   readonly label: string;
+  /**
+   * The catalogue key for `label`, or NULL for the creator's voice, which
+   * lives in CREATOR_EDITING_STATE_META and renders only outside the provider.
+   */
+  readonly labelKey: JobsKey | null;
   /** A token-backed text colour class. Never a raw hue, never the accent blue. */
   readonly tone: string;
 }
@@ -282,17 +436,22 @@ export interface JobBadge {
  * per view; a status marker that borrows it makes a row nobody can act on look
  * like the row they can.
  */
-const EDITOR_STATE_LABEL: Record<CreatorEditingState, string> = {
+export const EDITOR_STATE_KEY: Record<CreatorEditingState, JobsKey> = {
   // The editor never sees this state today (their read is phase EDITING only),
   // but the table stays total so a widened read cannot fall through to blank.
-  READY_TO_SEND: "Not sent yet",
-  AWAITING_EDITOR: "Assigned to you",
-  EDITOR_WORKING: "You are editing",
-  REVISING: "Back for changes",
-  DELIVERED: "Delivered",
-  IN_USE: "Approved",
-  EDITOR_FINISHED: "Finished",
+  READY_TO_SEND: "list.badge.readyToSend",
+  AWAITING_EDITOR: "list.badge.awaitingEditor",
+  EDITOR_WORKING: "list.badge.editorWorking",
+  REVISING: "list.badge.revising",
+  DELIVERED: "list.badge.delivered",
+  IN_USE: "list.badge.inUse",
+  EDITOR_FINISHED: "list.badge.editorFinished",
 };
+
+/** The same seven, in English, read back out of the catalogue. */
+const EDITOR_STATE_LABEL: Record<CreatorEditingState, string> = Object.fromEntries(
+  Object.entries(EDITOR_STATE_KEY).map(([state, key]) => [state, EN(key)]),
+) as Record<CreatorEditingState, string>;
 
 export function jobBadge(
   state: CreatorEditingState,
@@ -301,26 +460,41 @@ export function jobBadge(
   const meta = CREATOR_EDITING_STATE_META[state];
   return {
     label: viewer === "CREATOR" ? meta.label : EDITOR_STATE_LABEL[state],
+    labelKey: viewer === "CREATOR" ? null : EDITOR_STATE_KEY[state],
     tone: meta.tone,
   };
 }
 
 /** The mock's "clock paused" pill. A SECOND badge, only while really paused. */
-export const PAUSED_BADGE_LABEL = "Clock paused";
+export const PAUSED_BADGE_KEY: JobsKey = "list.pausedBadge";
+export const PAUSED_BADGE_LABEL = EN(PAUSED_BADGE_KEY);
 
 // ═══════════════════════════════════════════════════════════════════════════
 // THE ROW TINT
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * The mock tints rows by state: green = ready to review, amber = in flight,
- * plain = the rest.
+ * Two tints, not three: AMBER means somebody still owes a move on this row,
+ * plain means nobody does.
+ *
+ * ⚠️ THERE WAS A THIRD, `"review"`, AND IT PAINTED A GREEN RAIL UNDER AN
+ * AMBER BADGE. It existed for exactly one case — the creator looking at
+ * DELIVERED — and it was fine while that badge was green too. On 2026-09-01
+ * the badge moved to amber (`CREATOR_EDITING_STATE_META`, the fix for two
+ * states both labelled "Delivered"), which left the loudest signal on the row
+ * saying "settled" while the word next to it asked the creator to decide. A
+ * colour is read before a label is, so the row was lying first and correcting
+ * itself second.
+ *
+ * Green now carries ONE meaning across this surface — settled — and no tint
+ * spends it, because a settled row needs no tint at all. `IN_USE` and
+ * `EDITOR_FINISHED` keep their green BADGES; nothing else was repainted.
  *
  * ⚠️ COLOUR IS NEVER THE ONLY CARRIER. Every tinted row also gets a solid left
  * rail (form) and the badge above says the state in words. Returned as a
  * semantic key so the component picks the token and this file stays pure.
  */
-export type JobTint = "review" | "active" | "none";
+export type JobTint = "active" | "none";
 
 export function jobTint(
   row: EditingJobRow,
@@ -329,9 +503,8 @@ export function jobTint(
 ): JobTint {
   const live = liveStateLine(row, viewer, now);
   if (live?.overdue) return "active";
-  if (needsViewer(row.state, viewer) && row.state !== "READY_TO_SEND") {
-    return viewer === "CREATOR" && row.state === "DELIVERED" ? "review" : "active";
-  }
+  if (needsViewer(row.state, viewer) && row.state !== "READY_TO_SEND")
+    return "active";
   if (row.state === "EDITOR_WORKING" || row.state === "REVISING") return "active";
   return "none";
 }
@@ -353,12 +526,14 @@ export const JOB_STEP_TOTAL = 4;
  * file). The number is therefore gone from the row. What is left is a stepper
  * whose four segments are these, so it reads as a workflow.
  */
-export const JOB_STEP_NAMES = [
-  "Sent",
-  "Editing",
-  "Delivered",
-  "Accepted",
-] as const;
+export const JOB_STEP_NAME_KEYS = [
+  "list.stepName.sent",
+  "list.stepName.editing",
+  "list.stepName.delivered",
+  "list.stepName.accepted",
+] as const satisfies readonly JobsKey[];
+
+export const JOB_STEP_NAMES = JOB_STEP_NAME_KEYS.map((k) => EN(k));
 
 /**
  * A FINISHED JOB GETS NO PROGRESS AT ALL. The badge already says the round trip
@@ -379,12 +554,36 @@ export function showJobProgress(state: CreatorEditingState): boolean {
  * one state at zero: it is not on step one yet, so it says so rather than
  * claiming a step it has not reached.
  */
-export function jobStepLabel(state: CreatorEditingState): string {
+export interface JobStepMessage {
+  /** "Step {done} of {total}: {name}", or the not-started sentence. */
+  readonly key: JobsKey;
+  readonly done: number;
+  readonly total: number;
+  /** The `list.stepName.*` key for the `{name}` token. */
+  readonly nameKey: JobsKey;
+}
+
+export function jobStepMessage(state: CreatorEditingState): JobStepMessage {
   const done = jobProgress(state);
-  if (done === 0) {
-    return `Not started. Step 1 of ${JOB_STEP_TOTAL} is ${JOB_STEP_NAMES[0]}`;
-  }
-  return `Step ${done} of ${JOB_STEP_TOTAL}: ${JOB_STEP_NAMES[done - 1]}`;
+  return done === 0
+    ? {
+        key: "list.step.notStarted",
+        done,
+        total: JOB_STEP_TOTAL,
+        nameKey: JOB_STEP_NAME_KEYS[0],
+      }
+    : {
+        key: "list.step.at",
+        done,
+        total: JOB_STEP_TOTAL,
+        nameKey: JOB_STEP_NAME_KEYS[done - 1],
+      };
+}
+
+/** The same sentence, in English. See `jobStepMessage` for the translatable half. */
+export function jobStepLabel(state: CreatorEditingState): string {
+  const m = jobStepMessage(state);
+  return EN(m.key, { done: m.done, total: m.total, name: EN(m.nameKey) });
 }
 
 export function jobProgress(state: CreatorEditingState): number {
@@ -411,12 +610,16 @@ export function jobProgress(state: CreatorEditingState): number {
 export const JOB_FILTERS = ["ALL", "ACTIVE", "REVIEW", "DONE"] as const;
 export type JobFilter = (typeof JOB_FILTERS)[number];
 
-export const JOB_FILTER_LABEL: Record<JobFilter, string> = {
-  ALL: "All",
-  ACTIVE: "Active",
-  REVIEW: "Ready to review",
-  DONE: "Done",
+export const JOB_FILTER_KEY: Record<JobFilter, JobsKey> = {
+  ALL: "list.filter.all",
+  ACTIVE: "list.filter.active",
+  REVIEW: "list.filter.review",
+  DONE: "list.filter.done",
 };
+
+export const JOB_FILTER_LABEL: Record<JobFilter, string> = Object.fromEntries(
+  Object.entries(JOB_FILTER_KEY).map(([f, key]) => [f, EN(key)]),
+) as Record<JobFilter, string>;
 
 /**
  * ⚠️ ACTIVE and DONE ARE THE OWNER'S TWO TABS, NOT A FRESH OPINION. They
@@ -451,11 +654,15 @@ export function matchesFilter(
 export const JOB_SORTS = ["NEEDS_YOU", "NEWEST", "OLDEST"] as const;
 export type JobSort = (typeof JOB_SORTS)[number];
 
-export const JOB_SORT_LABEL: Record<JobSort, string> = {
-  NEEDS_YOU: "Needs you first",
-  NEWEST: "Newest",
-  OLDEST: "Oldest",
+export const JOB_SORT_KEY: Record<JobSort, JobsKey> = {
+  NEEDS_YOU: "list.sort.needsYou",
+  NEWEST: "list.sort.newest",
+  OLDEST: "list.sort.oldest",
 };
+
+export const JOB_SORT_LABEL: Record<JobSort, string> = Object.fromEntries(
+  Object.entries(JOB_SORT_KEY).map(([s, key]) => [s, EN(key)]),
+) as Record<JobSort, string>;
 
 /** The default, and the reason this surface exists rather than a date table. */
 export const DEFAULT_JOB_SORT: JobSort = "NEEDS_YOU";

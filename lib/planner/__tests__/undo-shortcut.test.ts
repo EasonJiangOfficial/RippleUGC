@@ -13,6 +13,10 @@ function keyEvent(overrides: Partial<Parameters<typeof isUndoDeleteShortcut>[0]>
 }
 
 describe("isUndoDeleteShortcut", () => {
+  it.each([undefined, null, 90])("ignores an event with invalid key %s", (key) => {
+    expect(isUndoDeleteShortcut(keyEvent({ key: key as unknown as string, metaKey: true }))).toBe(false);
+  });
+
   it("Cmd+Z (metaKey) with no target is the undo shortcut", () => {
     expect(isUndoDeleteShortcut(keyEvent({ metaKey: true }))).toBe(true);
   });

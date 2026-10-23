@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/Input";
 import { DateField } from "@/components/ui/DateField";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   DollarSign,
@@ -62,6 +63,7 @@ import {
   closeCycleButtonLabel,
   type ResolvedPayoutRoute,
 } from "@/lib/brand/close-cycle-label";
+import { PayCycleDispatchNotice } from "@/components/brand/PayCycleDispatchNotice";
 import { CloseCycleConfirmModal } from "@/components/brand/CloseCycleConfirmModal";
 
 // Weekday labels indexed by the JS getUTCDay convention (0=Sunday). The
@@ -183,6 +185,8 @@ interface MaturityPaymentsResponse {
 }
 
 interface PayCycleData {
+  dispatchPending?: boolean;
+  canRetryWiseBatch?: boolean;
   id: string;
   campaignId: string;
   frequency: string;
@@ -359,6 +363,13 @@ interface PaymentSettings {
 }
 
 type ActiveTab = "cycles" | "payments";
+
+// Module scope, not inline in the JSX: a fresh array literal on every render
+// makes `Tabs`' `items` a new reference each pass for no reason.
+const PAYMENTS_TABS: readonly TabItem<ActiveTab>[] = [
+  { id: "cycles", label: "Pay Cycles" },
+  { id: "payments", label: "Payments" },
+];
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -608,20 +619,13 @@ export default function BrandCreatorPaymentsPage() {
   // failed/pending fetch never fabricates an "unavailable" warning.
   const [stripeConnectEnabled, setStripeConnectEnabled] = useState(true);
   const [wisePayoutsEnabled, setWisePayoutsEnabled] = useState(true);
-  // Wise is launched, but a STRIPE_CONNECT brand's funding section shows only its
-  // bank card by default (BrandFundingSection). Clicking the unconnected "Connect
-  // Wise first" chip reveals the Wise connect card there and scrolls to it — the
-  // reachable destination that closes the pre-launch circular trap.
-  const [wiseConnectRevealed, setWiseConnectRevealed] = useState(false);
-  const revealWiseConnect = useCallback(() => {
-    setWiseConnectRevealed(true);
-    if (typeof document !== "undefined") {
-      document
-        .getElementById("brand-funding-source")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }, []);
-  // Mirror of the above for the opposite rail: a WISE-selected brand's
+  // NOTE: the old `wiseConnectRevealed` state + `revealWiseConnect` callback are
+  // gone. They existed to reveal the Wise connect card from a "Connect Wise first"
+  // chip on PayoutMethodSelector, which stopped being rendered here (owner,
+  // 2026-07-22/23). With no caller, the flag stayed false forever and brands had
+  // NO way to connect Wise. BrandFundingSection now mounts that card
+  // unconditionally, so no reveal state is needed.
+  // Mirror for the opposite rail: a WISE-selected brand's
   // PaymentIntegrationsCard now carries a Stripe row (owner request
   // 2026-07-23, per-creator Stripe/Wise rails from #959 made the missing
   // Stripe option confusing). Clicking its Connect/Manage action reveals the
@@ -684,6 +688,9 @@ export default function BrandCreatorPaymentsPage() {
 
   // Pay cycles state
   const [payCycles, setPayCycles] = useState<PayCycleData[]>([]);
+  // A committed close is monotonic even if an older list GET arrives later.
+  const committedCloses = useRef(new Map<string, boolean>());
+  const cycleReadVersion = useRef(0);
   const [campaigns, setCampaigns] = useState<CampaignOption[]>([]);
   const [cyclesLoading, setCyclesLoading] = useState(true);
   const [cycleFilter, setCycleFilter] = useState("");
@@ -935,11 +942,21 @@ export default function BrandCreatorPaymentsPage() {
   }, []);
 
   const fetchPayCycles = useCallback(() => {
-    setCyclesLoading(true);
-    fetch("/api/brand/pay-cycles")
+    const version = ++cycleReadVersion.current;
+    // Keep existing cards mounted during refresh so a queued retry stays acknowledged.
+    return fetch("/api/brand/pay-cycles")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then(setPayCycles)
-      .catch(() => toast.error("Failed to load pay cycles"))
+      .then((rows: PayCycleData[]) => {
+        if (version !== cycleReadVersion.current) return false;
+        setPayCycles(rows.map((row) => {
+          if (!committedCloses.current.has(row.id)) return row;
+          return row.status === "OPEN" || row.status === "HELD"
+            ? { ...row, status: "CLOSED", dispatchPending: committedCloses.current.get(row.id), canRetryWiseBatch: false }
+            : row;
+        }));
+        return true;
+      })
+      .catch(() => { toast.error("Failed to load pay cycles"); return false; })
       .finally(() => setCyclesLoading(false));
   }, [toast]);
 
@@ -1364,7 +1381,18 @@ export default function BrandCreatorPaymentsPage() {
         toast.error(data.error ?? "Failed to close pay cycle");
         return false;
       }
-      toast.success("Pay cycle closed");
+      const body = await res.json();
+      if (body?.closed !== true) {
+        toast.error("Could not confirm the cycle status. Refresh before trying again.");
+        fetchPayCycles();
+        return false;
+      }
+      const pending = body.dispatchPending === true;
+      committedCloses.current.set(id, pending);
+      cycleReadVersion.current += 1;
+      setPayCycles((rows) => rows.map((row) => row.id === id ? { ...row, status: "CLOSED", dispatchPending: pending, canRetryWiseBatch: false } : row));
+      if (pending) toast.info("Pay cycle closed. Payout dispatch is pending; automatic recovery will retry.");
+      else toast.success("Pay cycle closed. Check each creator’s payout status for payment confirmation.");
       fetchPayCycles();
       return true;
     } catch {
@@ -1461,8 +1489,8 @@ export default function BrandCreatorPaymentsPage() {
       }
       toast.success(
         includeThroughCapture
-          ? "Views snapshotted through now — today's posts are counted"
-          : "Views snapshotted — timestamped for your records",
+          ? "Views snapshotted through now: today's posts are counted"
+          : "Views snapshotted, timestamped for your records",
       );
       fetchPayCycles();
     } catch {
@@ -1541,7 +1569,7 @@ export default function BrandCreatorPaymentsPage() {
       }
       if (data.held) {
         toast.error(
-          "Not enough escrow to cover the top-up yet — fund your balance and retry.",
+          "Not enough escrow to cover the top-up yet: fund your balance and retry.",
         );
       } else if (data.totalDeltaCents > 0) {
         // "Confirmed / queued", never "paid": this wave mints PENDING rows, and
@@ -1549,17 +1577,17 @@ export default function BrandCreatorPaymentsPage() {
         // here told the brand money had moved when none had.
         toast.success(
           data.status === "PARTIAL"
-            ? `Top-up confirmed: ${fmtMoneyShort(data.totalDeltaCents / 100)} queued for payout — window still open, more may follow`
+            ? `Top-up confirmed: ${fmtMoneyShort(data.totalDeltaCents / 100)} queued for payout (window still open, more may follow)`
             : `Maturity top-up confirmed: ${fmtMoneyShort(data.totalDeltaCents / 100)} queued for payout`,
         );
       } else if (data.failedCents > 0) {
         // A zero delta with failed rows is NOT "nothing owed" — the failures were
         // reversed and re-entered the baseline, so the creators are still owed.
         toast.error(
-          `Maturity window closed, but ${fmtMoneyShort(data.failedCents / 100)} of top-ups failed to pay out — creators are still owed it. Retry those payouts.`,
+          `Maturity window closed, but ${fmtMoneyShort(data.failedCents / 100)} of top-ups failed to pay out: creators are still owed it. Retry those payouts.`,
         );
       } else {
-        toast.success("Maturity window closed — nothing additional owed");
+        toast.success("Maturity window closed, nothing additional owed");
       }
       fetchPayCycles();
     } catch {
@@ -1691,13 +1719,13 @@ export default function BrandCreatorPaymentsPage() {
 
       {/* Funding source — respects the brand's chosen rail: WISE brands see the
           Wise/PayPal integrations card; STRIPE_CONNECT brands see the ACH bank card
-          (or the legacy card when the Connect flag is off). The id is the scroll
-          target for the payout selector's "Connect Wise first" deep-link. */}
+          (or the legacy card when the Connect flag is off) WITH the Wise/PayPal
+          card beneath it. The id is the scroll target for deep-links that send a
+          brand here to connect Wise (e.g. PayNowModal's "Connect Wise" CTA). */}
       <div id="brand-funding-source">
         <BrandFundingSection
           onFundingChanged={refreshConnectAutoPay}
           payoutMethod={payoutMethod}
-          showWiseConnect={wiseConnectRevealed}
           showStripeConnect={stripeConnectRevealed}
           onManageStripe={revealStripeConnect}
         />
@@ -1767,7 +1795,7 @@ export default function BrandCreatorPaymentsPage() {
                         e.target.value as PayCycleFrequency,
                       )
                     }
-                    className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
+                    className="glass-input w-full h-9 px-3 py-1 text-sm rounded-control"
                   >
                     <option value="NONE">None</option>
                     <option value="WEEKLY">Weekly</option>
@@ -1798,7 +1826,7 @@ export default function BrandCreatorPaymentsPage() {
                           parseInt(e.target.value, 10),
                         )
                       }
-                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
+                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-control"
                       aria-label="Monthly cycle start day"
                     >
                       {Array.from({ length: 28 }, (_, i) => i + 1).map(
@@ -1830,7 +1858,7 @@ export default function BrandCreatorPaymentsPage() {
                           parseInt(e.target.value, 10),
                         )
                       }
-                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-xl"
+                      className="glass-input w-full h-9 px-3 py-1 text-sm rounded-control"
                       aria-label="Weekly cycle start day"
                     >
                       {WEEKDAY_ORDER.map((weekday) => (
@@ -2007,31 +2035,20 @@ export default function BrandCreatorPaymentsPage() {
         </div>
       )}
 
-      {/* Tab navigation */}
-      <div className="border-b border-themed">
-        <div className="flex gap-6">
-          <button
-            onClick={() => setActiveTab("cycles")}
-            className={`pb-3 text-sm font-medium transition-colors ${
-              activeTab === "cycles"
-                ? "text-themed border-b-2 border-[var(--color-primary)] -mb-px"
-                : "text-themed-muted hover:text-themed"
-            }`}
-          >
-            Pay Cycles
-          </button>
-          <button
-            onClick={() => setActiveTab("payments")}
-            className={`pb-3 text-sm font-medium transition-colors ${
-              activeTab === "payments"
-                ? "text-themed border-b-2 border-[var(--color-primary)] -mb-px"
-                : "text-themed-muted hover:text-themed"
-            }`}
-          >
-            Payments
-          </button>
-        </div>
-      </div>
+      {/* Tab navigation. `components/ui/Tabs` is THE tab bar (Ripple V2.1) and
+          its own docblock calls a third hand-rolled implementation a failed
+          unit — this page was exactly that: two bare <button>s in a plain
+          <div>, so the strip carried no `role="tablist"`, no `role="tab"` and
+          no `aria-selected`. Assistive tech was handed two unlabelled buttons
+          where the page has a tab set. The primitive's underline variant
+          already renders the bottom rule and the 2px Klein active border this
+          markup hand-rolled, so this is a delete, not a restyle. */}
+      <Tabs<ActiveTab>
+        items={PAYMENTS_TABS}
+        value={activeTab}
+        onChange={setActiveTab}
+        label="Payments view"
+      />
 
       {/* Tab content */}
       {activeTab === "cycles" ? (
@@ -2133,6 +2150,12 @@ export default function BrandCreatorPaymentsPage() {
                     </div>
                   </button>
 
+                  {cycle.status === "CLOSED" && <PayCycleDispatchNotice
+                    cycleId={cycle.id}
+                    pending={cycle.dispatchPending === true}
+                    canRetry={cycle.canRetryWiseBatch === true}
+                    onRefresh={fetchPayCycles}
+                  />}
                   <AnimatePresence>
                     {expandedId === cycle.id && (
                       <motion.div
@@ -2174,8 +2197,8 @@ export default function BrandCreatorPaymentsPage() {
                                         new Date(cycle.maturitySettlement.windowEndsAt),
                                         "MMM d, yyyy",
                                       )}
-                                    </span>{" "}
-                                    — this post can still earn bonuses/CPM until then.
+                                    </span>
+                                    . This post can still earn bonuses/CPM until then.
                                   </span>
                                 </>
                               )}
@@ -2183,7 +2206,7 @@ export default function BrandCreatorPaymentsPage() {
                                 <>
                                   <TrendingUp className="w-3.5 h-3.5 text-themed-muted shrink-0" />
                                   <span className="text-themed-muted">
-                                    Rolling top-ups active — window open until{" "}
+                                    Rolling top-ups active, window open until{" "}
                                     <span className="font-medium text-themed">
                                       {format(
                                         new Date(cycle.maturitySettlement.windowEndsAt),
@@ -2276,7 +2299,7 @@ export default function BrandCreatorPaymentsPage() {
                                           )}
                                         </span>{" "}
                                         sent but not confirmed by the payment
-                                        provider — reconciling.{" "}
+                                        provider, reconciling.{" "}
                                       </>
                                     )}
                                     {cycle.maturitySettlement.awaitingPayoutCents > 0 && (
@@ -2301,16 +2324,16 @@ export default function BrandCreatorPaymentsPage() {
                                          visual review). The amount and the action
                                          live in the red block below. */
                                       (cycle.maturitySettlement.failedCents === 0 ? (
-                                        <>Maturity window closed — nothing additional owed.</>
+                                        <>Maturity window closed, nothing additional owed.</>
                                       ) : (
-                                        <>Maturity window closed — no top-up was paid out.</>
+                                        <>Maturity window closed, no top-up was paid out.</>
                                       ))}
                                   </span>
                                 </>
                               )}
                               {cycle.maturitySettlement.status === "SKIPPED" && (
                                 <span className="text-themed-dim">
-                                  Maturity window closed — nothing additional earned.
+                                  Maturity window closed, nothing additional earned.
                                 </span>
                               )}
                             </div>
@@ -2353,7 +2376,7 @@ export default function BrandCreatorPaymentsPage() {
                                       {fmtMoneyShort(
                                         cycle.maturitySettlement.failedCents / 100,
                                       )}{" "}
-                                      of maturity top-ups failed to pay out — creators
+                                      of maturity top-ups failed to pay out, creators
                                       are still owed it
                                     </p>
                                     <p className="text-[11px] text-themed-muted mt-0.5">
@@ -2457,7 +2480,7 @@ export default function BrandCreatorPaymentsPage() {
                               isPayCyclePayday(cycle) && (
                                 <label
                                   className="flex items-center gap-1.5 text-[11px] text-themed-muted cursor-pointer select-none"
-                                  title="Counts views through the moment you snapshot — including today's posts up to now. Anything posted after this snapshot rolls into the next cycle."
+                                  title="Counts views through the moment you snapshot, including today's posts up to now. Anything posted after this snapshot rolls into the next cycle."
                                 >
                                   <input
                                     type="checkbox"
@@ -2904,8 +2927,8 @@ export default function BrandCreatorPaymentsPage() {
                 {formatUtcCalendarDate(
                   wrongCycleWarning.target.periodStart,
                   "MMM d, yyyy",
-                )}{" "}
-                — but the completed cycle{" "}
+                )}
+                , but the completed cycle{" "}
                 <span className="font-semibold text-themed">
                   {formatCycleRange(wrongCycleWarning.suggested)}
                 </span>{" "}

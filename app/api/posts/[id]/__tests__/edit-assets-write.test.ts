@@ -83,6 +83,8 @@ beforeEach(() => {
     _max: { sortOrder: null },
   });
   mockPrisma.postEditAsset.create.mockResolvedValue({});
+  // Presign re-reads ownership and status after taking the post row lock.
+  mockPrisma.$queryRaw.mockResolvedValue([{ status: "SCHEDULED" }]);
   // The route runs its admission under a row lock; the transaction just runs
   // the callback with the same client here.
   mockPrisma.$transaction.mockImplementation(
@@ -104,6 +106,7 @@ describe("presign is what actually creates a PostEditAsset row", () => {
     );
 
     expect(res.status).toBe(200);
+    expect(mockPrisma.$queryRaw).toHaveBeenCalledOnce();
     expect(mockPrisma.postEditAsset.create).toHaveBeenCalledTimes(1);
 
     const row = mockPrisma.postEditAsset.create.mock.calls[0][0].data;
@@ -146,6 +149,28 @@ describe("presign is what actually creates a PostEditAsset row", () => {
         contentType: "video/mp4",
         sizeBytes: 1_000,
       }),
+      params,
+    );
+    expect(res.status).toBe(404);
+    expect(mockPrisma.postEditAsset.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses an upload when the post was cancelled while presign waited for its lock", async () => {
+    mockPrisma.$queryRaw.mockResolvedValueOnce([{ status: "CANCELLED" }]);
+    const res = await POST(
+      post({ op: "presign", filename: "a.mp4", contentType: "video/mp4", sizeBytes: 1_000 }),
+      params,
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).reason).toBe("POST_CANCELLED");
+    expect(mockPrisma.postEditAsset.create).not.toHaveBeenCalled();
+    expect(mockSignedUpload).not.toHaveBeenCalled();
+  });
+
+  it("rechecks ownership after the lock before inserting an asset", async () => {
+    mockPrisma.$queryRaw.mockResolvedValueOnce([]);
+    const res = await POST(
+      post({ op: "presign", filename: "a.mp4", contentType: "video/mp4", sizeBytes: 1_000 }),
       params,
     );
     expect(res.status).toBe(404);

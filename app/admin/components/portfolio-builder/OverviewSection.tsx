@@ -9,7 +9,7 @@ import {
   RefreshCw,
   RotateCcw,
 } from "lucide-react";
-import { StatCard } from "../AdminUI";
+import { StatCard } from "@/components/ui/StatCard";
 import type { PfBuilderOverview } from "./types";
 
 /** Overview / monitoring section of the Portfolio Builder dashboard. */
@@ -82,7 +82,6 @@ export default function OverviewSection() {
           label="Total portfolios"
           value={data.portfolioTotal}
           icon={Layers}
-          color="primary"
         />
         <StatCard
           label="Live"
@@ -91,26 +90,26 @@ export default function OverviewSection() {
             (data.portfoliosByStatus.PAID ?? 0)
           }
           icon={Layers}
-          color="green"
+          tone="ok"
         />
         <StatCard
           label="Generating"
           value={data.portfoliosByStatus.GENERATING ?? 0}
           icon={Loader2}
-          color="amber"
+          tone="warn"
         />
         <StatCard
           label="Failed"
           value={data.portfoliosByStatus.GENERATION_FAILED ?? 0}
           icon={AlertTriangle}
-          color="red"
+          tone="danger"
         />
       </div>
 
       {/* Job + queue breakdown */}
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
-          <h3 className="mb-3 text-caption uppercase tracking-wide text-themed-muted">
+          <h3 className="mb-3 text-micro uppercase text-themed-muted">
             Generation jobs by status
           </h3>
           <div className="space-y-2">
@@ -127,7 +126,7 @@ export default function OverviewSection() {
         </div>
 
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
-          <h3 className="mb-3 text-caption uppercase tracking-wide text-themed-muted">
+          <h3 className="mb-3 text-micro uppercase text-themed-muted">
             Queue depth
           </h3>
           {data.queueDepth.available ? (
@@ -147,7 +146,7 @@ export default function OverviewSection() {
 
       {/* Recent failures */}
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
-        <h3 className="mb-3 text-caption uppercase tracking-wide text-themed-muted">
+        <h3 className="mb-3 text-micro uppercase text-themed-muted">
           Recent failures
         </h3>
         {data.recentFailures.length === 0 ? (

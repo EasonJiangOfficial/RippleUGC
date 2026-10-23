@@ -38,7 +38,7 @@ export function OwnerOnlyBadge({ className }: { className?: string }) {
 
 /** Shared tooltip text for disabled owner-only controls (title attribute). */
 export const OWNER_ONLY_TITLE =
-  "Owner only — ask your org owner to change this";
+  "Owner only: ask your org owner to change this";
 
 /**
  * Shared tooltip for a Save locked because the card's initial GET has not
@@ -47,4 +47,4 @@ export const OWNER_ONLY_TITLE =
  * stored row — the silent per-role visibility wipe.
  */
 export const SAVE_BLOCKED_UNTIL_LOADED_TITLE =
-  "Loading your current settings — saving now would overwrite them";
+  "Loading your current settings: saving now would overwrite them";

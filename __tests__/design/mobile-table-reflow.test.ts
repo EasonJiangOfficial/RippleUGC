@@ -43,12 +43,23 @@ const REFLOW_BREAKPOINT = /\bsm:table\b/;
  */
 const KNOWN_UNREFLOWED = [
   "app/(dashboard)/referrals/page.tsx",
+  /* ── Added when V2 caught up with production, 2026-08-26 ────────────────
+     Three tables that predate this guard on the branch it was written on.
+     Every one falls squarely inside the carve-out above — admin operator
+     screens and an internal review harness, none of which is ever driven from
+     a phone — so they are listed rather than reflowed. The reference reflow in
+     app/finances/page.tsx is ~100 lines of per-cell responsive markup, not an
+     attribute, and spending that on a dev harness would be the wrong trade.
+     They still cannot rot here: "the allowlist has no stale entries" below
+     removes any of them the moment its table is fixed or deleted. */
+  "app/admin/components/AdminEditorsTab.tsx",
+  "app/review/harness/design-language/DesignLanguageClient.tsx",
   "app/admin/components/AdminEditJobQueue.tsx",
   "app/admin/components/AdminReferralsTab.tsx",
   "app/admin/components/AdminSystemHealthTab.tsx",
   "app/admin/components/invoices/InvoiceTable.tsx",
   "app/admin/escrow/[brandId]/page.tsx",
-  "app/admin/escrow/page.tsx",
+  "app/admin/escrow/AdminEscrowOverview.tsx",
   "app/brand/payments/page.tsx",
   "app/onboarding/brand/page.tsx",
   "components/brand/EscrowLedgerTable.tsx",

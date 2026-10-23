@@ -133,14 +133,14 @@ describe("sendPostSuccessEmail", () => {
     expect(html).toContain("@creator_tt");
   });
 
-  it("includes 'Hi {firstName}' greeting from user.name + Manage email preferences footer", async () => {
+  it("includes 'Hi {firstName}' greeting from user.name + Unsubscribe to Settings emails", async () => {
     await sendPostSuccessEmail("u@test.com", "post-1", [igTarget], {
       firstName: "Eason",
     });
     const html: string = enqueueEmailMock.mock.calls[0][0].html;
     expect(html).toContain("Hi Eason,");
-    expect(html).toContain("Manage email preferences");
-    expect(html).toContain("https://app.test.com/settings");
+    expect(html).toContain(">Unsubscribe</a>");
+    expect(html).toContain("/settings#emails");
   });
 
   it("falls back to 'Hi,' when no firstName is provided", async () => {
@@ -155,7 +155,7 @@ describe("sendPostSuccessEmail", () => {
       firstName: "Eason",
     });
     const html: string = enqueueEmailMock.mock.calls[0][0].html;
-    expect(html).toMatchSnapshot();
+    expect(html.replaceAll(process.env.NEXT_PUBLIC_APP_URL ?? process.env.NEXTAUTH_URL!, "https://app.test.com")).toMatchSnapshot();
   });
 });
 
@@ -222,6 +222,6 @@ describe("sendFailureEmail", () => {
       firstName: "Eason",
     });
     const html: string = enqueueEmailMock.mock.calls[0][0].html;
-    expect(html).toMatchSnapshot();
+    expect(html.replaceAll(process.env.NEXT_PUBLIC_APP_URL ?? process.env.NEXTAUTH_URL!, "https://app.test.com")).toMatchSnapshot();
   });
 });

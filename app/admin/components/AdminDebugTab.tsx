@@ -12,7 +12,9 @@ import {
   ChevronDown,
   EyeOff,
 } from "lucide-react";
-import { StatCard, DebugContextPill, type DebugRequestsData } from "./AdminUI";
+import { StatCard } from "@/components/ui/StatCard";
+import { DebugContextPill, type DebugRequestsData } from "./AdminUI";
+import { AdminPlanBadge } from "./AdminPlanControl";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -46,11 +48,11 @@ export default function AdminDebugTab({
       {/* Summary cards */}
       {debugData && (
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          <StatCard label="Total" value={debugData.summary.total} icon={Bug} color="primary" />
-          <StatCard label="Open" value={debugData.summary.open} icon={AlertTriangle} color="red" />
-          <StatCard label="In Progress" value={debugData.summary.inProgress} icon={Clock} color="amber" />
-          <StatCard label="Resolved" value={debugData.summary.resolved} icon={CheckCircle2} color="green" />
-          <StatCard label="Dismissed" value={debugData.summary.dismissed} icon={EyeOff} color="blue" />
+          <StatCard label="Total" value={debugData.summary.total} icon={Bug} />
+          <StatCard label="Open" value={debugData.summary.open} icon={AlertTriangle} tone="danger" />
+          <StatCard label="In Progress" value={debugData.summary.inProgress} icon={Clock} tone="warn" />
+          <StatCard label="Resolved" value={debugData.summary.resolved} icon={CheckCircle2} tone="ok" />
+          <StatCard label="Dismissed" value={debugData.summary.dismissed} icon={EyeOff} />
         </div>
       )}
 
@@ -111,9 +113,13 @@ export default function AdminDebugTab({
                     <div className="flex items-center gap-3 mt-1 text-xs text-themed-dim">
                       <span>{dr.userEmail}</span>
                       <span>{new Date(dr.occurredAt).toLocaleString()}</span>
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${dr.userPlan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]" : "bg-[var(--surface-hover)] text-themed-muted"}`}>
-                        {dr.userPlan}
-                      </span>
+                      {/* ⛳ The shared badge. This was a THIRD hand-rolled plan
+                          pill and it coloured only PRO, so LITE, MAX and ADMIN
+                          every one of them rendered as the same grey "unknown"
+                          chip — an operator triaging a MAX customer's crash
+                          could not tell them from a lapsed free account, on the
+                          screen where tier IS the triage signal. */}
+                      <AdminPlanBadge plan={dr.userPlan} className="uppercase" />
                     </div>
                   </div>
                   <span className={`shrink-0 px-2 py-1 rounded-lg border text-xs font-medium ${statusColors[dr.status] ?? ""}`}>
@@ -125,19 +131,19 @@ export default function AdminDebugTab({
                 {isExpanded && (
                   <div className="border-t border-themed px-4 py-4 space-y-4">
                     <div className="rounded-lg bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] p-3">
-                      <span className="block text-[10px] font-medium text-[var(--color-danger)] uppercase mb-1">Error Message</span>
+                      <span className="block text-micro font-medium text-[var(--color-danger)] uppercase mb-1">Error Message</span>
                       <p className="text-sm text-themed break-all">{dr.errorMessage}</p>
                     </div>
 
                     {dr.userNote && (
                       <div className="rounded-lg bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] p-3">
-                        <span className="block text-[10px] font-medium text-[var(--color-primary)] uppercase mb-1">User Description</span>
+                        <span className="block text-micro font-medium text-[var(--color-primary)] uppercase mb-1">User Description</span>
                         <p className="text-sm text-themed">{dr.userNote}</p>
                       </div>
                     )}
 
                     <div>
-                      <span className="block text-[10px] font-medium text-themed-dim uppercase mb-2">User Context</span>
+                      <span className="block text-micro font-medium text-themed-dim uppercase mb-2">User Context</span>
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                         <DebugContextPill label="User" value={dr.userName ?? dr.userEmail} />
                         <DebugContextPill label="Plan" value={dr.userPlan} />
@@ -162,7 +168,7 @@ export default function AdminDebugTab({
 
                     {Array.isArray(dr.errorLogs) && dr.errorLogs.length > 0 && (
                       <div>
-                        <span className="block text-[10px] font-medium text-[var(--color-danger)] uppercase mb-2">
+                        <span className="block text-micro font-medium text-[var(--color-danger)] uppercase mb-2">
                           Error Log ({dr.errorLogs.length} entries)
                         </span>
                         <div className="rounded-lg bg-[var(--surface-secondary)] border border-themed overflow-hidden max-h-64 overflow-y-auto">
@@ -176,7 +182,7 @@ export default function AdminDebugTab({
                             return (
                               <div key={i} className="px-3 py-2 border-b border-themed last:border-0 text-xs">
                                 <div className="flex items-center gap-2 mb-1">
-                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${typeColors[log.type] ?? "text-themed-muted bg-[var(--surface-hover)]"}`}>
+                                  <span className={`px-1.5 py-0.5 rounded text-micro font-bold uppercase ${typeColors[log.type] ?? "text-themed-muted bg-[var(--surface-hover)]"}`}>
                                     {log.type}
                                   </span>
                                   {log.status && <span className="text-[var(--color-warning)] font-mono">{log.status}</span>}
@@ -185,7 +191,7 @@ export default function AdminDebugTab({
                                 </div>
                                 <p className="text-themed-muted font-mono break-all">{log.message}</p>
                                 {log.stack && (
-                                  <pre className="mt-1 text-[10px] text-themed-dim font-mono whitespace-pre-wrap break-all max-h-24 overflow-y-auto">
+                                  <pre className="mt-1 text-micro text-themed-dim font-mono whitespace-pre-wrap break-all max-h-24 overflow-y-auto">
                                     {log.stack}
                                   </pre>
                                 )}
@@ -197,7 +203,7 @@ export default function AdminDebugTab({
                     )}
 
                     <div>
-                      <label className="block text-[10px] font-medium text-themed-dim uppercase mb-1">Admin Note</label>
+                      <label className="block text-micro font-medium text-themed-dim uppercase mb-1">Admin Note</label>
                       <textarea
                         defaultValue={dr.adminNote ?? ""}
                         rows={2}
