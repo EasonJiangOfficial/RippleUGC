@@ -20,6 +20,8 @@ type Params = { params: Promise<{ id: string }> };
  */
 interface TimeseriesSqlRow {
   day: string;
+  /** The connected account's platform ("INSTAGRAM", "TIKTOK", ...). */
+  platform?: string;
   views: bigint | number;
   likes: bigint | number;
   comments: bigint | number;
@@ -28,6 +30,14 @@ interface TimeseriesSqlRow {
 }
 
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+
+interface DayMetrics {
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saved: number;
+}
 
 interface CampaignStatsResponse {
   postCount: number;
@@ -39,14 +49,15 @@ interface CampaignStatsResponse {
   /** Per-day engagement over the requested range (default 30d). One entry
    *  per calendar day with `date: "YYYY-MM-DD"`. Days with zero activity
    *  are included so the line chart renders a continuous x-axis. */
-  timeseries: Array<{
-    date: string;
-    views: number;
-    likes: number;
-    comments: number;
-    shares: number;
-    saved: number;
-  }>;
+  timeseries: Array<
+    { date: string } & DayMetrics & {
+      /** The same day split by the connected account's platform. Only
+       *  platforms with synced posts that day appear. The deal performance
+       *  card filters and stacks by platform from this, so one fetch serves
+       *  every platform filter. */
+      byPlatform: Record<string, DayMetrics>;
+    }
+  >;
   rangeDays: 7 | 30 | 90;
   connectedAccounts: Array<{
     id: string;
@@ -68,20 +79,16 @@ function parseRange(req: NextRequest): 7 | 30 | 90 {
 
 // Build a zero-filled date map for the last N days so the chart x-axis
 // stays continuous even on sparse data. Keys are ISO "YYYY-MM-DD".
-function buildDateBuckets(rangeDays: number): Map<
-  string,
-  { views: number; likes: number; comments: number; shares: number; saved: number }
-> {
-  const buckets = new Map<
-    string,
-    { views: number; likes: number; comments: number; shares: number; saved: number }
-  >();
+function buildDateBuckets(
+  rangeDays: number,
+): Map<string, DayMetrics & { byPlatform: Record<string, DayMetrics> }> {
+  const buckets = new Map<string, DayMetrics & { byPlatform: Record<string, DayMetrics> }>();
   const today = new Date();
   for (let i = rangeDays - 1; i >= 0; i--) {
     const d = new Date(today);
     d.setUTCDate(d.getUTCDate() - i);
     const key = d.toISOString().slice(0, 10);
-    buckets.set(key, { views: 0, likes: 0, comments: 0, shares: 0, saved: 0 });
+    buckets.set(key, { views: 0, likes: 0, comments: 0, shares: 0, saved: 0, byPlatform: {} });
   }
   return buckets;
 }
@@ -190,8 +197,10 @@ export async function GET(req: NextRequest, { params }: Params) {
     // Worst production campaign was at 813/1000 for the 90d range and growing.
     //
     // Bucketing in SQL removes the cap instead of papering over it: the result
-    // set is now one row per DAY (≤ 90), which is both correct and strictly
-    // cheaper than shipping a thousand rows to bucket them here.
+    // set is now one row per DAY per platform (≤ 90 × platforms), which is both
+    // correct and strictly cheaper than shipping a thousand rows to bucket them
+    // here. The platform split (2026-10-22) feeds the deal performance card's
+    // platform filter without a second query.
     //
     // `postedAt` is `TIMESTAMP(3)` WITHOUT time zone holding UTC (see
     // prisma/migrations/.../baseline), so `to_char(pp."postedAt",'YYYY-MM-DD')`
@@ -201,6 +210,7 @@ export async function GET(req: NextRequest, { params }: Params) {
     // the same (tz-free) domain as the column.
     prisma.$queryRaw<TimeseriesSqlRow[]>`
       SELECT to_char(pp."postedAt", 'YYYY-MM-DD')  AS day,
+             ca."platform"::text                   AS platform,
              COALESCE(SUM(pp."viewCount"), 0)      AS views,
              COALESCE(SUM(pp."likeCount"), 0)      AS likes,
              COALESCE(SUM(pp."commentCount"), 0)   AS comments,
@@ -211,7 +221,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       WHERE ca."campaignId" = ${id}
         AND ca."disconnectedAt" IS NULL
         AND pp."postedAt" >= ${since.toISOString()}::timestamp
-      GROUP BY 1
+      GROUP BY 1, 2
     `,
   ]);
 
@@ -221,11 +231,20 @@ export async function GET(req: NextRequest, { params }: Params) {
     if (!bucket) continue;
     // Postgres SUM(int) returns bigint — Prisma hands those back as BigInt,
     // which JSON.stringify throws on. Normalise at the boundary.
-    bucket.views += Number(row.views);
-    bucket.likes += Number(row.likes);
-    bucket.comments += Number(row.comments);
-    bucket.shares += Number(row.shares);
-    bucket.saved += Number(row.saved);
+    const m: DayMetrics = {
+      views: Number(row.views),
+      likes: Number(row.likes),
+      comments: Number(row.comments),
+      shares: Number(row.shares),
+      saved: Number(row.saved),
+    };
+    bucket.views += m.views;
+    bucket.likes += m.likes;
+    bucket.comments += m.comments;
+    bucket.shares += m.shares;
+    bucket.saved += m.saved;
+    // One row per (day, platform), so a platform appears at most once a day.
+    if (row.platform) bucket.byPlatform[row.platform] = m;
   }
   const timeseries = Array.from(buckets.entries()).map(([date, m]) => ({
     date,

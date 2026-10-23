@@ -125,22 +125,12 @@ import {
   Sparkles,
   Youtube,
 } from "lucide-react";
-import {
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts";
-import { format, isBefore, isSameDay, startOfDay, startOfMonth, subDays } from "date-fns";
+import { format, isBefore, startOfDay, startOfMonth } from "date-fns";
 import { formatHandle } from "@/lib/platform-display";
 import { formatCompactCount } from "@/lib/format-views";
 
 type SortOption = "recent" | "upcoming" | "oldest";
 type PlatformFilter = "ALL" | "instagram" | "tiktok";
-type TimeRange = "7d" | "30d" | "90d";
 
 // Scheduled Posts list is paginated client-side (campaign.scheduledPosts is
 // already fully loaded with the campaign fetch — no separate limit/offset
@@ -403,34 +393,6 @@ interface GraphEntry {
   source: "scheduled" | "synced";
 }
 
-function buildChartData(entries: GraphEntry[], range: TimeRange, platform: PlatformFilter) {
-  const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
-  const now = new Date();
-  return Array.from({ length: days }, (_, i) => {
-    const day = subDays(now, days - 1 - i);
-    let instagram = 0;
-    let tiktok = 0;
-    for (const entry of entries) {
-      if (!isSameDay(new Date(entry.date), day)) continue;
-      const platforms = entry.platforms ?? [];
-      if (platforms.includes("instagram")) instagram++;
-      if (platforms.includes("tiktok")) tiktok++;
-      if (platforms.length === 0) instagram++;
-    }
-    if (platform === "instagram") tiktok = 0;
-    if (platform === "tiktok") instagram = 0;
-    return { date: format(day, "MMM d"), instagram, tiktok };
-  });
-}
-
-function buildPlaceholderData() {
-  return Array.from({ length: 30 }, (_, i) => ({
-    date: format(subDays(new Date(), 29 - i), "MMM d"),
-    instagram: Math.round(Math.sin(i / 4) * 1.5 + 2),
-    tiktok: Math.round(Math.cos(i / 3.5) * 1.2 + 1.8),
-  }));
-}
-
 function fmt(n: number) {
   return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
@@ -440,22 +402,6 @@ function fmtViews(n: number) {
   // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
   return formatCompactCount(n);
 }
-
-export const CustomTooltip = ({ active, payload, label }: any) => {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm overlay-shadow">
-      <p className="text-themed-muted mb-2 text-xs">{label}</p>
-      {payload.map((entry: any) => (
-        <div key={entry.name} className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
-          <span className="text-themed capitalize">{entry.name}</span>
-          <span className="text-themed font-bold ml-1">{entry.value}</span>
-        </div>
-      ))}
-    </div>
-  );
-};
 
 /** Inline editable view count field */
 function ViewCountInput({
@@ -595,8 +541,6 @@ export default function CampaignDetailPage() {
   useEffect(() => {
     setPostsPage(1);
   }, [platformFilter, sort]);
-  const [timeRange, setTimeRange] = useState<TimeRange>("30d");
-  const [chartPlatform, setChartPlatform] = useState<PlatformFilter>("ALL");
   const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
 
@@ -1991,7 +1935,6 @@ export default function CampaignDetailPage() {
   }
 
   const posts = campaign.scheduledPosts;
-  const hasPosts = posts.length > 0;
 
   // Published = unique videos across all connected platforms (deduplicated via thumbnail matching)
   const publishedCount = campaignVideos.length;
@@ -2056,8 +1999,6 @@ export default function CampaignDetailPage() {
     postsPage * SCHEDULED_POSTS_PAGE_SIZE,
   );
 
-  const hasGraphData = graphEntries.length > 0;
-  const chartData = hasGraphData ? buildChartData(graphEntries, timeRange, chartPlatform) : (hasPosts ? buildChartData([], timeRange, chartPlatform) : buildPlaceholderData());
   const accentColor = campaign.color ?? DEFAULT_COLOR;
   // Readable text for the generated monogram fallback below (hardcoded
   // `text-white` was unreadable on a light DB-snapshot campaign color).
@@ -2841,78 +2782,13 @@ export default function CampaignDetailPage() {
         }}
       />
 
-      {/* Campaign engagement metrics — aggregate views/likes/comments/
-          shares/saved across the campaign's connected accounts, plus the
-          per-account follower/post counts. Shows up immediately after a
-          campaign has connected accounts with synced PlatformPost rows. */}
-      <CampaignStatsCard campaignId={id} />
-
-      {/* Activity Chart */}
-      <Card className="p-5 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-themed">Post Activity</h2>
-            {!hasPosts && !hasGraphData && <p className="text-xs text-themed-dim mt-0.5">Schedule posts to see real data</p>}
-          </div>
-          {/* flex-wrap (review UI-7): at 390 the two pill groups were 2px
-              wider than the card and scrolled the whole page sideways. */}
-          <div className="flex flex-wrap gap-2" data-testid="post-activity-controls">
-            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
-              {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((p) => (
-                <button key={p} onClick={() => setChartPlatform(p)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${chartPlatform === p ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                  {p === "ALL" ? "All" : p.charAt(0).toUpperCase() + p.slice(1)}
-                </button>
-              ))}
-            </div>
-            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
-              {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
-                <button key={r} onClick={() => setTimeRange(r)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${timeRange === r ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                  {r}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-        {/* ⚠️ THE DIMMING WRAPS THE CHART, NOT THE EMPTY STATE. Both classes
-            used to sit on this outer box, which also contains the "No posts
-            yet" overlay — so the overlay was rendered at 25% opacity AND its
-            "Schedule your first post →" link inherited `pointer-events: none`
-            and could not be clicked at all. The one call to action on an empty
-            UGC deal was inert. */}
-        <div className="h-52 relative">
-        <div className={`h-full w-full ${!hasPosts && !hasGraphData ? "opacity-25 pointer-events-none select-none" : ""}`}>
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
-              <defs>
-                <linearGradient id="igGradD" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--chart-instagram)" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="var(--chart-instagram)" stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="ttGradD" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--chart-tiktok)" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="var(--chart-tiktok)" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-              <XAxis dataKey="date" tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} interval={timeRange === "7d" ? 0 : timeRange === "30d" ? 4 : 13} />
-              <YAxis allowDecimals={false} tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} />
-              {(hasPosts || hasGraphData) && <Tooltip content={<CustomTooltip />} />}
-              {(chartPlatform === "ALL" || chartPlatform === "instagram") && <Area type="monotone" dataKey="instagram" stroke="var(--chart-instagram)" strokeWidth={2} fill="url(#igGradD)" dot={false} />}
-              {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="var(--chart-tiktok)" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
-            </AreaChart>
-          </ResponsiveContainer>
-          </div>
-          {!hasPosts && !hasGraphData && (
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="text-center">
-                <VideoIcon className="w-8 h-8 mx-auto mb-2 text-themed-muted" />
-                <p className="text-sm text-themed-muted font-medium">No posts yet</p>
-                <Link href="/posts/create" className="text-xs text-[var(--link)] hover:text-[var(--color-primary)] transition-colors mt-1 inline-block">Schedule your first post →</Link>
-              </div>
-            </div>
-          )}
-        </div>
-      </Card>
+      {/* UGC Deal performance — ONE card (owner 2026-10-22: "combine these
+          graphs into one on the ugc deals page"). It replaced both the old
+          engagement card and the separate Post Activity card: the six metric
+          tiles pick what the chart shows, and one range + platform control
+          drives all of them. Ripple's own posts (graph-data) feed the Posts
+          metric; the stats API feeds the engagement metrics. */}
+      <CampaignStatsCard campaignId={id} postEntries={graphEntries} />
 
       {/* Video Inspiration — Pro only */}
       <div className="relative">

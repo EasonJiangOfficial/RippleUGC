@@ -82,8 +82,16 @@ vi.mock("@/components/posts/PostCard", () => ({ PostCard: () => null }));
 vi.mock("@/components/campaigns/InspirationSection", () => ({
   InspirationSection: () => null,
 }));
+// A marker, not null: the page's ONE performance card (owner 2026-10-22,
+// "combine these graphs into one") must be found, and must be handed the
+// deal's graph-data posts. Its own behaviour is pinned in
+// components/campaigns/__tests__/DealPerformanceCard.test.tsx.
 vi.mock("@/components/campaigns/CampaignStatsCard", () => ({
-  CampaignStatsCard: () => null,
+  CampaignStatsCard: (props: { postEntries?: unknown[] }) => (
+    <section data-testid="deal-performance-card" data-post-entries={props.postEntries?.length}>
+      <h2>UGC Deal performance</h2>
+    </section>
+  ),
 }));
 vi.mock("@/components/campaigns/ManualMatchPanel", () => ({
   ManualMatchPanel: () => null,
@@ -391,6 +399,33 @@ describe("CampaignDetailPage — Default Hashtags / Posting Target same-row grid
   });
 });
 
+describe("CampaignDetailPage — ONE deal performance card (2026-10-22)", () => {
+  it("renders one performance card fed by graph-data, and no separate Post Activity card", async () => {
+    const f = mockFetchWithCampaign(campaignFixture());
+    f.mockImplementation(((input: RequestInfo | URL) => {
+      const url = String(input);
+      const res = (ok: boolean, body: unknown) =>
+        Promise.resolve({ ok, status: ok ? 200 : 404, json: () => Promise.resolve(body), text: () => Promise.resolve("") } as Response);
+      if (url === "/api/campaigns/camp-1") return res(true, campaignFixture());
+      if (url.includes("/api/posts/graph-data")) {
+        return res(true, [
+          { date: new Date().toISOString(), status: "PUBLISHED", views: 0, platforms: ["instagram"], source: "scheduled" },
+          { date: new Date().toISOString(), status: "SCHEDULED", views: 0, platforms: ["tiktok"], source: "scheduled" },
+        ]);
+      }
+      return res(false, {});
+    }) as never);
+    await renderPage();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("deal-performance-card").getAttribute("data-post-entries")).toBe("2"),
+    );
+    expect(screen.getAllByTestId("deal-performance-card")).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Post Activity" })).toBeNull();
+    expect(screen.queryByTestId("post-activity-controls")).toBeNull();
+  });
+});
+
 describe("CampaignDetailPage — combined deal settings card", () => {
   const card = () => screen.getByTestId("deal-settings-card");
   const revenueSection = () => within(card()).getByTestId("revenue-tracking-card");
@@ -433,11 +468,11 @@ describe("CampaignDetailPage — combined deal settings card", () => {
     expect(accountsSection!.nextElementSibling).toBe(card());
   });
 
-  it("[negative] Revenue Tracking no longer renders after the Activity chart", async () => {
+  it("[negative] Revenue Tracking no longer renders after the performance chart", async () => {
     mockFetchWithCampaign(campaignFixture());
     await renderPage();
 
-    const activity = screen.getByRole("heading", { name: "Post Activity" });
+    const activity = screen.getByRole("heading", { name: "UGC Deal performance" });
     const revenue = screen.getAllByRole("heading", { name: "Revenue Tracking" });
     expect(revenue).toHaveLength(1);
     // Revenue Tracking PRECEDES the activity chart — nothing of it follows.
