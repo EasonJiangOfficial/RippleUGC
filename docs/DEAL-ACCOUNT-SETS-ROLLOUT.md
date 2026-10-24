@@ -16,8 +16,9 @@ new web release. Verify all processes are new, no old deployment still serves,
 no publishing work is in flight for the campaigns to consolidate, and re-read
 migration status and database catalog. Do not globally pause unrelated queues.
 
-Phase 2 is a **separate reviewed release**, authored only after that evidence is
-available. Add migration `20261023180000_enable_deal_account_sets` with:
+Phase 2 is a **separate reviewed release**. Its candidate can be prepared locally,
+but no push or preview/production build may run until that evidence is available,
+because builds can apply migrations. The candidate includes migration `20261023180000_enable_deal_account_sets` with:
 
 ```sql
 DROP INDEX "DriveWatchFolder_campaignId_key";
@@ -28,10 +29,20 @@ are recorded in `_prisma_migrations`; never use `migrate resolve --applied` to
 pretend this SQL ran. No new schema edit is needed. Before apply, assert the
 legacy index exists and is unique on campaignId, the new campaign/folder unique
 index exists, phase 1 has a successful ledger entry, zero unresolved migration
-entries, and the exact new-client deployment/drain receipt is still valid.
+entries, and the exact phase 1 deployment/admission-fence/drain receipt is still valid.
+Run these operator prechecks before `migrate deploy` starts the enabling entry;
+a global unfinished-ledger check inside its SQL would reject its own started row.
 After apply, verify the old index absent, both new indexes present, phase 2's
 ledger entry successful and no unresolved migration entries. Only then allow
-second-folder creation and the guarded Higgsfield consolidation.
+second-folder creation. Before Higgsfield consolidation, also verify the final
+daily-row locking/provenance code is serving on the web and both workers. Require
+a fresh read-only runtime check of exact deployment IDs/commits, all canonical
+aliases, the active fence hash, the boundary setting and complete classified
+deployment inventory (including a freshly read, noncached delta). Both workers
+must be healthy sole deployments with no pending or old active replicas. The
+full fence and boundary must have drained for at least 300 seconds. A receipt
+expires within 60 seconds and is rechecked after the locked database snapshot
+comparison, before the first write; elapsed time alone is insufficient.
 
 The first release contains no phase 2 migration, so its build cannot prematurely
 drop the index. A pending OAuth callback completed during phase 1 gets a safe
