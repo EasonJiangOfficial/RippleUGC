@@ -641,3 +641,85 @@ describe("InlineVideoPlayer — race safety", () => {
     );
   });
 });
+
+describe("InlineVideoPlayer — an explicit playUrl (the coach post slideout, 2026-10-24)", () => {
+  const PLAY = "/api/org/members/c1/posts/p1/play?orgKind=community";
+
+  it("probes playUrl with &probe=1 when it already has a query, and falls back to playUrl itself as src", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(probeResponse({ state: "playable" }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<InlineVideoPlayer playUrl={PLAY} posterUrl={null} platform="TIKTOK" />);
+    await flush(0);
+    expect(fetchMock.mock.calls[0][0]).toBe(`${PLAY}&probe=1`);
+    expect(screen.getByTestId("inline-video-player").getAttribute("src")).toBe(PLAY);
+  });
+
+  it("uses ?probe=1 when playUrl has no query", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(probeResponse({ state: "playable", url: "https://cdn.example.com/a.mp4" }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<InlineVideoPlayer playUrl="/api/x/play" posterUrl={null} platform="INSTAGRAM" />);
+    await flush(0);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/x/play?probe=1");
+    expect(screen.getByTestId("inline-video-player").getAttribute("src")).toBe("https://cdn.example.com/a.mp4");
+  });
+
+  it("Retry re-probes playUrl with &probe=1&retry=1, never the inspiration route", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(probeResponse({ state: "unavailable", reason: "no-source-video" }))
+      .mockResolvedValueOnce(probeResponse({ state: "playable" }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<InlineVideoPlayer playUrl={PLAY} posterUrl={null} platform="TIKTOK" />);
+    await flush(0);
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    await flush(0);
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([`${PLAY}&probe=1`, `${PLAY}&probe=1&retry=1`]);
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/inspiration/"))).toBe(false);
+  });
+
+  it("re-probes when playUrl changes (a different post)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(probeResponse({ state: "playable" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { rerender } = render(<InlineVideoPlayer playUrl={PLAY} posterUrl={null} platform="TIKTOK" />);
+    await flush(0);
+    rerender(
+      <InlineVideoPlayer playUrl="/api/org/members/c1/posts/p2/play?orgKind=community" posterUrl={null} platform="TIKTOK" />,
+    );
+    await flush(0);
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
+      `${PLAY}&probe=1`,
+      "/api/org/members/c1/posts/p2/play?orgKind=community&probe=1",
+    ]);
+  });
+
+  it("without playUrl the derived inspiration URLs are unchanged", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(probeResponse({ state: "unavailable", reason: "tiktok-mirror-failed" }))
+      .mockResolvedValueOnce(probeResponse({ state: "playable" }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<InlineVideoPlayer {...BASE} platform="TIKTOK" />);
+    await flush(0);
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    await flush(0);
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
+      "/api/inspiration/video/v1/play?source=PUBLIC_CREATOR_VIDEO&probe=1",
+      "/api/inspiration/video/v1/play?source=PUBLIC_CREATOR_VIDEO&probe=1&retry=1",
+    ]);
+    expect(screen.getByTestId("inline-video-player").getAttribute("src")).toBe(
+      "/api/inspiration/video/v1/play?source=PUBLIC_CREATOR_VIDEO",
+    );
+  });
+
+  it("names Facebook in the unsupported copy", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(probeResponse({ state: "unsupported", reason: "no-playable-media-for-FACEBOOK" })),
+    );
+    render(<InlineVideoPlayer playUrl={PLAY} posterUrl={null} platform="FACEBOOK" postUrl="https://www.facebook.com/reel/1" />);
+    await flush(0);
+    expect(screen.getByText("Facebook playback isn't available on RippleUGC yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /retry/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open on Facebook/ })).toHaveAttribute("href", "https://www.facebook.com/reel/1");
+  });
+});

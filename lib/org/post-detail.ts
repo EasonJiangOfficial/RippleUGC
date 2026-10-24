@@ -119,7 +119,12 @@ export type PostInLens = Prisma.PlatformPostGetPayload<{
   select: typeof POST_IN_LENS_SELECT;
 }>;
 
-function lensFor(gate: OrgMemberGate, creatorId: string) {
+/**
+ * THE account lens for a coach's post reads: the org's DISPLAY lens
+ * (`orgVisibleAccountWhere`) for this creator. Exported so the playback read
+ * (lib/org/post-playback.ts) runs this exact predicate, never a second copy.
+ */
+export function postLensWhere(gate: OrgMemberGate, creatorId: string) {
   return orgVisibleAccountWhere(creatorId, { id: gate.orgId, orgType: gate.orgKind });
 }
 
@@ -130,7 +135,7 @@ export async function findPostInLens(
   postId: string,
 ): Promise<PostInLens | null> {
   return prisma.platformPost.findFirst({
-    where: { id: postId, connectedAccount: lensFor(gate, creatorId) },
+    where: { id: postId, connectedAccount: postLensWhere(gate, creatorId) },
     select: POST_IN_LENS_SELECT,
   });
 }
@@ -282,7 +287,7 @@ export async function loadPostDetail(
           where: {
             id: { not: post.id },
             unifiedVideoLink: { unifiedVideoId },
-            connectedAccount: lensFor(gate, creatorId),
+            connectedAccount: postLensWhere(gate, creatorId),
           },
           select: COPY_SELECT,
           orderBy: [{ postedAt: "asc" }, { id: "asc" }],

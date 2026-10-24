@@ -506,6 +506,21 @@ function installStubFetch(state: CreatorDetailCoachState, readOnly: boolean, twi
         201,
       );
     }
+    // The slideout's inline player (owner, 2026-10-24: "I should be able to
+    // play these videos on ripple"): the active student's clip plays; the new
+    // student's imported post shows the honest unavailable shell.
+    const play = new RegExp(`^/api/org/members/${CREATOR_ID}/posts/([^/]+)/play$`).exec(path);
+    if (play) {
+      return json(
+        active
+          ? {
+              state: "playable",
+              reason: "source-clip",
+              url: `${window.location.origin}/landing/devices/phone-screen.mp4`,
+            }
+          : { state: "unavailable", reason: "no-source-video" },
+      );
+    }
     const post = new RegExp(`^/api/org/members/${CREATOR_ID}/posts/([^/]+)$`).exec(path);
     if (post) {
       const v = videos.find((x) => x.postId === decodeURIComponent(post[1]));

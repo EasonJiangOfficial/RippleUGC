@@ -21,12 +21,22 @@
  *   3. `ReferenceVideoViewer`  — the ATTACHED reference on a planner post
  *   4. `InspirationPickerPanel` — the picker's two preview sub-views
  *
- * (1)-(3) had already converged on the same three children. (4) had not: its
+ * (1)-(3) had already converged on the same three children, but only (1), (3)
+ * and (4) mount THIS component. `AddToPlannerSlideout` still hand-builds the
+ * same children in its own layout (the script sits inside its insights column
+ * by a later owner ruling), so a change here does not reach it. (4) had not: its
  * `PickerPreview` rendered ZERO metrics and its `CampaignPreview` rendered two
  * (views + likes), and BOTH played through `EmbedFrame`, which only truly plays
  * YouTube iframes and raw `.mp4` URLs — so every Instagram and TikTok card fell
  * through to a static poster with a full-bleed "View on Instagram" pill. That
  * is the screenshot the owner sent.
+ *
+ * A fifth caller, `components/org/CreatorPostSlideout` (the coach's view of
+ * one member post), mounts it with the `insights` slot. Owner, 2026-10-24,
+ * verbatim: *"I should be able to play these videos on ripple, why is this a
+ * differnet slideout component I swear theres already a slideout component
+ * that shows this for isnpraitoni posts, just use that but wihtout the add to
+ * planner thing"*.
  *
  * Rather than copy the composition a fourth time, the composition itself is now
  * a component. "The slide out should be the same" is enforced structurally: a
@@ -47,10 +57,18 @@
  *                           reports false for (no playable-media path exists
  *                           anywhere in this codebase) and which therefore
  *                           still plays through the privacy-enhanced iframe.
+ *                           The coach slideout also uses it for an IMAGE or
+ *                           CAROUSEL post's poster (nothing to play).
  *   * `actions`           — the left column's surface-specific controls
  *                           (Attach as reference / Unlink / Use transcript…).
  *   * `transcriptActions` — the control in the SCRIPT header row.
  *   * `transcriptExtra`   — status/error lines under the script.
+ *   * `insights`          — replaces `VideoInsightsPanel` in the right column.
+ *                           For a row that is NOT an inspiration row (the
+ *                           coach slideout's PlatformPost, whose metrics and
+ *                           feedback come from its own org-gated contract).
+ *                           Pairs with `playUrl`, which points the inline
+ *                           player at that row's own play route.
  *
  * ## Transcript ownership is the CALLER's, deliberately
  *
@@ -93,10 +111,8 @@ export type VideoDetailSource = VideoInsightsSource;
 /** The normalised platform every child of this body demands. */
 export type VideoDetailPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
-export interface VideoDetailBodyProps {
+interface VideoDetailBodyCommonProps {
   readonly id: string;
-  readonly source: VideoDetailSource;
-  readonly platform: VideoDetailPlatform;
   /**
    * Poster behind the player's probing / preparing / failed shells. Callers
    * pass an ALREADY self-healed URL (`selfHealingThumbUrl`) — this component
@@ -144,22 +160,73 @@ export interface VideoDetailBodyProps {
   readonly showInsightsPerformance?: boolean;
 }
 
-export function VideoDetailBody({
-  id,
-  source,
-  platform,
-  posterUrl,
-  postUrl,
-  title,
-  subtitle,
-  player,
-  actions,
-  transcript,
-  transcriptActions,
-  transcriptExtra,
-  onStoredTranscript,
-  showInsightsPerformance = true,
-}: VideoDetailBodyProps) {
+/**
+ * An inspiration row (`source` + a normalised platform: the default insights
+ * column and the inspiration play route), OR a caller-owned `insights` column
+ * with an optional `playUrl` for the player (any platform string, so FACEBOOK
+ * gets through without widening `VideoInsightsItem`).
+ */
+export type VideoDetailBodyProps = VideoDetailBodyCommonProps &
+  (
+    | {
+        readonly source: VideoDetailSource;
+        readonly platform: VideoDetailPlatform;
+        readonly insights?: never;
+        readonly playUrl?: never;
+      }
+    | {
+        readonly insights: React.ReactNode;
+        /** The probe-contract play route for this row (see InlineVideoPlayer). */
+        readonly playUrl?: string;
+        readonly platform: string;
+        readonly source?: never;
+      }
+  );
+
+export function VideoDetailBody(props: VideoDetailBodyProps) {
+  const {
+    id,
+    platform,
+    posterUrl,
+    postUrl,
+    title,
+    subtitle,
+    player,
+    actions,
+    transcript,
+    transcriptActions,
+    transcriptExtra,
+    onStoredTranscript,
+    showInsightsPerformance = true,
+  } = props;
+  const inlinePlayer =
+    props.source !== undefined ? (
+      <InlineVideoPlayer
+        id={id}
+        source={props.source}
+        posterUrl={posterUrl}
+        platform={platform}
+        postUrl={postUrl}
+      />
+    ) : props.playUrl ? (
+      <InlineVideoPlayer
+        id={id}
+        playUrl={props.playUrl}
+        posterUrl={posterUrl}
+        platform={platform}
+        postUrl={postUrl}
+      />
+    ) : null;
+  const insightsColumn =
+    props.source !== undefined ? (
+      <VideoInsightsPanel
+        item={{ id, source: props.source, platform: props.platform }}
+        onTranscript={onStoredTranscript}
+        showPerformance={showInsightsPerformance}
+      />
+    ) : (
+      props.insights
+    );
   return (
     <div className="space-y-5" data-testid="video-detail-body">
       {/* Stacked below lg; side-by-side at lg+ — "beside the video" only means
@@ -167,15 +234,7 @@ export function VideoDetailBody({
       <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
         <div className="space-y-4 lg:w-[280px] lg:shrink-0">
           <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
-            {player ?? (
-              <InlineVideoPlayer
-                id={id}
-                source={source}
-                posterUrl={posterUrl}
-                platform={platform}
-                postUrl={postUrl}
-              />
-            )}
+            {player ?? inlinePlayer}
           </div>
 
           {(title || subtitle) && (
@@ -198,13 +257,7 @@ export function VideoDetailBody({
           {actions}
         </div>
 
-        <div className="min-w-0 flex-1">
-          <VideoInsightsPanel
-            item={{ id, source, platform }}
-            onTranscript={onStoredTranscript}
-            showPerformance={showInsightsPerformance}
-          />
-        </div>
+        <div className="min-w-0 flex-1">{insightsColumn}</div>
       </div>
 
       <VideoTranscriptSection

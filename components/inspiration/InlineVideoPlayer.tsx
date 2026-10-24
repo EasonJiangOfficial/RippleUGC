@@ -4,9 +4,10 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useEffect, useState } from "react";
 import { RefreshCw, ArrowUpRight } from "lucide-react";
 
-export interface InlineVideoPlayerProps {
-  readonly id: string;
-  readonly source: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | "TRENDING_FORMAT_EXAMPLE";
+/** The inspiration play route's `source` values. */
+export type InlineVideoSource = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | "TRENDING_FORMAT_EXAMPLE";
+
+interface InlineVideoPlayerCommonProps {
   readonly posterUrl: string | null;
   readonly platform: string;
   /**
@@ -15,6 +16,27 @@ export interface InlineVideoPlayerProps {
    * it simply gets no fallback link (no URL is ever invented here).
    */
   readonly postUrl?: string;
+}
+
+/**
+ * Either an inspiration row (`id` + `source`, played through
+ * /api/inspiration/video/[id]/play) or an explicit `playUrl` — a route that
+ * speaks the SAME probe contract (`?probe=1` -> 200 `{state, reason, url?}`,
+ * bare -> 302 / 202 / 501 / 503). The coach post slideout passes
+ * /api/org/members/[creatorId]/posts/[postId]/play?orgKind=… (owner,
+ * 2026-10-24: "I should be able to play these videos on ripple"). `playUrl`
+ * replaces BOTH derived URLs (the probe and the <video> fallback src); the
+ * state machine, `isSafePlaybackUrl` and the polling are unchanged.
+ */
+export type InlineVideoPlayerProps = InlineVideoPlayerCommonProps &
+  (
+    | { readonly id: string; readonly source: InlineVideoSource; readonly playUrl?: undefined }
+    | { readonly playUrl: string; readonly id?: string; readonly source?: InlineVideoSource }
+  );
+
+/** Append one `k=v` query pair, with `?` or `&` as the URL needs. */
+function withQuery(url: string, pair: string): string {
+  return `${url}${url.includes("?") ? "&" : "?"}${pair}`;
 }
 
 /**
@@ -46,6 +68,8 @@ function platformLabel(platform: string): string {
       return "TikTok";
     case "YOUTUBE":
       return "YouTube";
+    case "FACEBOOK":
+      return "Facebook";
     default:
       return platform || "the source";
   }
@@ -300,8 +324,9 @@ function preparingSecondaryMessage(reason: string | undefined): string {
  *           -> unavailable (terminal: mirror failed, poll timed out,
  *              network/probe failure, or server-reported unsupported)
  *
- * On mount (and whenever `id`, `source`, or a manual Retry changes), this
- * fetches `?probe=1` against the play route. A "preparing" answer polls again
+ * On mount (and whenever `id`, `source`, `playUrl` or a manual Retry
+ * changes), this fetches `?probe=1` against the play route (`playUrl` when
+ * given, else the inspiration route). A "preparing" answer polls again
  * on the RAMPED cadence in `POLL_SCHEDULE_MS` (fast while an answer is most
  * likely, settling to 3 s) up to `MAX_POLLS` times before giving up with a
  * retryable "preparing-timeout". A "playable" answer mounts a real <video>
@@ -327,7 +352,18 @@ function preparingSecondaryMessage(reason: string | undefined): string {
  * "Open on <Platform>" fallback link — the same escape hatch this component
  * has always offered once the tile itself stopped being a working `<a>`.
  */
-export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: InlineVideoPlayerProps) {
+export function InlineVideoPlayer({
+  id,
+  source,
+  posterUrl,
+  platform,
+  postUrl,
+  playUrl: explicitPlayUrl,
+}: InlineVideoPlayerProps) {
+  // The bare (non-probe) play URL: the caller's, else the inspiration route's.
+  const routePlayUrl =
+    explicitPlayUrl ??
+    `/api/inspiration/video/${encodeURIComponent(id ?? "")}/play?source=${source}`;
   const [playerState, setPlayerState] = useState<PlayerState>("probing");
   const [probeState, setProbeState] = useState<ProbeState | null>(null);
   const [reason, setReason] = useState<string | undefined>(undefined);
@@ -347,8 +383,8 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
   // unavailable/playing shell from the PREVIOUS video never lingers behind
   // the new one, even for one paint. Mirrors InspirationThumb's src-change
   // reset (see components/inspiration/InspirationThumb.tsx).
-  const [prevKey, setPrevKey] = useState(`${id}:${source}`);
-  const key = `${id}:${source}`;
+  const [prevKey, setPrevKey] = useState(`${explicitPlayUrl ?? id}:${source}`);
+  const key = `${explicitPlayUrl ?? id}:${source}`;
   if (key !== prevKey) {
     setPrevKey(key);
     setPlayerState("probing");
@@ -364,7 +400,7 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pollsSoFar = 0;
 
-    const probeUrl = `/api/inspiration/video/${encodeURIComponent(id)}/play?source=${source}&probe=1`;
+    const probeUrl = withQuery(routePlayUrl, "probe=1");
     // A manual Retry (`attempt > 0`) asks the server to override the 24h mirror
     // failure cooldown ONCE — see the play route's `retry=1` branch. Only the
     // FIRST probe of the retry carries it; the polls that follow are ordinary
@@ -454,7 +490,7 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `attempt` is a
     // deliberate re-run trigger for manual Retry, not a value read below.
-  }, [id, source, attempt]);
+  }, [explicitPlayUrl ?? id, source, attempt]);
 
   function handleRetry() {
     setPlayerState("probing");
@@ -468,7 +504,6 @@ export function InlineVideoPlayer({ id, source, posterUrl, platform, postUrl }: 
     setAttempt((n) => n + 1);
   }
 
-  const routePlayUrl = `/api/inspiration/video/${encodeURIComponent(id)}/play?source=${source}`;
   // Prefer the URL the probe already resolved (one fewer round trip, and media
   // Range requests go straight to the origin instead of re-entering the route
   // on every seek). Falls back to the redirecting route URL whenever the server

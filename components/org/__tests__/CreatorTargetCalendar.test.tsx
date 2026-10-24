@@ -96,6 +96,10 @@ beforeEach(() => {
       if (body === "fail") return { ok: false, status: 500, json: async () => ({ error: "boom" }) };
       return { ok: true, status: 200, json: async () => body };
     }
+    // The slideout's player probes the org play route (owner, 2026-10-24).
+    if (/\/posts\/[^/]+\/play$/.test(url.pathname)) {
+      return { ok: true, status: 200, json: async () => ({ state: "unavailable", reason: "no-source-video" }) };
+    }
     const m = url.pathname.match(/\/posts\/([^/]+)$/);
     if (m) return { ok: true, status: 200, json: async () => detail(m[1]) };
     throw new Error(`unexpected fetch ${url.pathname}`);
