@@ -97,6 +97,7 @@ export async function POST(req: NextRequest) {
       requestedPlatformPresent,
       boundElsewhere,
       facebookPagePick,
+      accountPick,
     } = await reconcilePfmAccounts({
         userId: userId!,
         attachCampaignId: writeCampaignId ? validCampaignId : null,
@@ -118,6 +119,9 @@ export async function POST(req: NextRequest) {
       // true → several Facebook Pages came back and none was attached: the
       // deal page opens its Page picker instead of waiting for an account.
       facebookPagePick,
+      // true → any other platform: several free accounts, none attached,
+      // nothing said which one was picked. The deal page says so.
+      accountPick,
     });
   } catch (err: unknown) {
     const detail =

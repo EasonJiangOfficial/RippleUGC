@@ -19,6 +19,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Row = Record<string, unknown> & { id: string };
 let table: Row[] = [];
+// Each insert gets its own, later createdAt — as the DB's now() default does.
+// One shared `new Date()` per run hid the createdAt ordering (review F5).
+let clock = 0;
 const mockAxiosGet = vi.fn();
 
 function matches(row: Row, where: Record<string, unknown> = {}): boolean {
@@ -53,7 +56,7 @@ const connectedAccount = {
   upsert: vi.fn(async ({ where, create, update }: any) => {
     const r = byKey(where.userId_platform_platformUserId);
     if (r) return { ...Object.assign(r, update) };
-    const row = { id: `row-${create.platformUserId}`, disconnectedAt: null, campaignId: null, createdAt: new Date(), ...create };
+    const row = { id: `row-${create.platformUserId}`, disconnectedAt: null, campaignId: null, createdAt: new Date(Date.now() + ++clock * 5), ...create };
     table.push(row);
     return { ...row };
   }),
@@ -128,9 +131,14 @@ async function reconcile(platform: P = "YOUTUBE", providerAccountIds?: string[])
   });
 }
 
-/** The callback's reconcile, then the deal page's six polls. */
-async function connectFlow(platform: P = "YOUTUBE") {
-  for (let i = 0; i < 7; i++) await reconcile(platform);
+/** The callback's reconcile, then the deal page's six polls. Returns the last poll's result. */
+async function connectFlow(platform: P = "YOUTUBE", campaignId = DEAL) {
+  const { reconcilePfmAccounts } = await import("../pfm-reconcile");
+  let last;
+  for (let i = 0; i < 7; i++) {
+    last = await reconcilePfmAccounts({ userId: "user-1", attachCampaignId: campaignId, connectedPlatform: platform });
+  }
+  return last!;
 }
 
 /** Channels on the deal, the way the deal page reads them (live rows). */
@@ -141,6 +149,7 @@ describe("reconcilePfmAccounts: one connect binds one channel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     table = [];
+    clock = 0;
     process.env = { ...ORIGINAL_ENV, POST_FOR_ME_API_KEY: "pfm_test" };
   });
   afterEach(() => {
@@ -195,11 +204,44 @@ describe("reconcilePfmAccounts: one connect binds one channel", () => {
     expect(connectedAccount.update).not.toHaveBeenCalled();
   });
 
-  it("no new channel and several free ones: the poll cannot tell which was picked, so it attaches none", async () => {
+  it("no new channel and several free ones: the poll cannot tell which was picked, so it attaches none and the deal page asks", async () => {
     table = [row("A", "YOUTUBE"), row("B", "YOUTUBE"), row("C", "YOUTUBE")];
     pfmLists(["A", "B", "C"]);
-    await connectFlow();
+    const result = await connectFlow();
     expect(onDeal()).toEqual([]);
+    expect(result.accountPick).toBe(true);
+  });
+
+  it("two channels new to us in one connect: list order does not pick, none is attached, and the deal page asks (review F1)", async () => {
+    pfmLists(["B1", "B2"]);
+    const result = await connectFlow();
+    expect(onDeal()).toEqual([]);
+    expect(result.accountPick).toBe(true);
+  });
+
+  it("a deal with X, and A and B new in one connect: X stays alone, nothing guessed, no ask (review F1)", async () => {
+    table = [row("X", "YOUTUBE", { campaignId: DEAL })];
+    pfmLists(["X", "A", "B"]);
+    const result = await connectFlow();
+    expect(onDeal()).toEqual(["X"]);
+    expect(result.accountPick).toBe(false);
+  });
+
+  it("a channel an earlier connect left free minutes ago is not taken by the next connect on another deal (review F3)", async () => {
+    // Connect 1 put B1 on deal X and left its sibling B2 free. Connect 2 is
+    // for old channel A on this deal, unscoped: B2 is fresh, but it is not
+    // this connect's pick.
+    const twoMinAgo = Date.now() - 2 * 60_000;
+    table = [
+      row("A", "YOUTUBE"),
+      row("B1", "YOUTUBE", { campaignId: "deal-X", createdAt: new Date(twoMinAgo) }),
+      row("B2", "YOUTUBE", { createdAt: new Date(twoMinAgo + 5) }),
+    ];
+    pfmLists(["A", "B1", "B2"]);
+    const result = await connectFlow();
+    expect(onDeal()).toEqual([]);
+    expect(table.find((r) => r.platformUserId === "B2")!.campaignId).toBeNull();
+    expect(result.accountPick).toBe(true);
   });
 
   it("a reconnect of the creator's only free channel still fills an empty deal", async () => {

@@ -221,6 +221,13 @@ export interface ReconcileResult {
    * See {@link facebookAttachPlan}.
    */
   facebookPagePick: boolean;
+  /**
+   * Any other platform: an unscoped connect came back to a deal with none on
+   * that platform, the creator has several free accounts there, and nothing
+   * says which one was picked — so none was attached. The deal page says so
+   * instead of going quiet. See {@link unscopedConnectPick}.
+   */
+  accountPick: boolean;
 }
 
 /**
@@ -352,21 +359,26 @@ export async function facebookAttachPlan(
  * ({@link facebookAttachPlan}).
  *
  *   1. An account THIS connect minted wins: no row yet, or a live row created
- *      inside the connect window (the webhook got there first). Newest first.
- *      It joins the deal beside older accounts (#1849), but only when it is
- *      newer than every account already there — so the poll after a landed
- *      connect never adds a second one.
+ *      inside the connect window (the webhook got there first). One with no
+ *      row yet beats a fresh row. Several of a kind is no answer, so list
+ *      order never picks. It joins the deal beside older accounts (#1849).
+ *      Not once a connect has LANDED: a fresh row of this creator already
+ *      sits on a deal. The other rows that connect left behind (this run's
+ *      own upserts included) are fresh too, and are not a pick — so the
+ *      polls after a landed connect add nothing, and a second connect within
+ *      the window does not take a channel the first one left.
  *   2. Else an EMPTY deal takes the free account only when there is exactly
  *      one. With several, nothing says which one the creator picked, and a
- *      wrong channel is worse than none.
+ *      wrong channel is worse than none: `ask` tells the deal page to say so.
  */
 async function unscopedConnectPick(
   userId: string,
   campaignId: string,
   platform: Platform,
   pfmAccounts: readonly PfmSocialAccount[],
-): Promise<string | null> {
+): Promise<{ pick: string | null; ask: boolean }> {
   const now = Date.now();
+  const fresh = (at: Date | null | undefined) => at != null && now - at.getTime() < FACEBOOK_FRESH_PAGE_MS;
   const ids = [
     ...new Set(
       pfmAccounts
@@ -377,29 +389,32 @@ async function unscopedConnectPick(
   // born: when this connect minted the account (Infinity = no row yet; 0 =
   // not minted by it, incl. a soft-disconnected row coming back).
   const free: { id: string; born: number }[] = [];
+  let landed = false;
   for (const platformUserId of ids) {
     const row = await prisma.connectedAccount.findUnique({
       where: { userId_platform_platformUserId: { userId, platform, platformUserId } },
     });
-    if (!pfmMayOverwriteRow(row) || decideCampaignAttach(row, campaignId).action !== "attach") continue;
+    if (!pfmMayOverwriteRow(row)) continue;
+    if (row && row.disconnectedAt == null && row.campaignId != null && fresh(row.createdAt)) landed = true;
+    if (decideCampaignAttach(row, campaignId).action !== "attach") continue;
     const born = !row ? Infinity : row.disconnectedAt == null && row.createdAt ? row.createdAt.getTime() : 0;
     free.push({ id: platformUserId, born });
   }
-  if (free.length === 0) return null;
+  if (free.length === 0) return { pick: null, ask: false };
   // Same window as a fresh Facebook Page: one OAuth round-trip.
-  const minted = free
-    .filter((c) => now - c.born < FACEBOOK_FRESH_PAGE_MS)
-    .reduce<{ id: string; born: number } | null>((best, c) => (!best || c.born > best.born ? c : best), null);
-  if (minted?.born === Infinity) return minted.id;
-  const newestOnDeal = await prisma.connectedAccount.findFirst({
+  const minted = landed ? [] : free.filter((c) => now - c.born < FACEBOOK_FRESH_PAGE_MS);
+  // One with no row yet beats a fresh row; between fresh rows there is no
+  // order (this very reconcile mints them one after another), so it takes
+  // exactly one.
+  const unseen = minted.filter((c) => c.born === Infinity);
+  const pool = unseen.length > 0 ? unseen : minted;
+  if (pool.length === 1) return { pick: pool[0].id, ask: false };
+  const onDeal = await prisma.connectedAccount.findFirst({
     where: { campaignId, platform, disconnectedAt: null, ...sameRailWhere(true) },
-    orderBy: { createdAt: "desc" },
-    select: { createdAt: true },
+    select: { id: true },
   });
-  if (minted) {
-    return !newestOnDeal || minted.born > (newestOnDeal.createdAt?.getTime() ?? 0) ? minted.id : null;
-  }
-  return !newestOnDeal && free.length === 1 ? free[0].id : null;
+  if (onDeal) return { pick: null, ask: false };
+  return free.length === 1 ? { pick: free[0].id, ask: false } : { pick: null, ask: true };
 }
 
 /**
@@ -754,13 +769,14 @@ export async function reconcilePfmAccounts(args: {
   const facebookPagePick = facebookPlan?.pick ?? false;
   // ONE CONNECT ADDS ONE ACCOUNT, everywhere but Facebook. Decided over the
   // whole list before the loop, so PFM's list order never picks the channel.
-  const unscopedPick =
+  const unscoped =
     requestedCampaignId !== null &&
     connectedPlatform !== null &&
     connectedPlatform !== "FACEBOOK" &&
     !reconnectIdentityConfirmed
       ? await unscopedConnectPick(userId, requestedCampaignId, connectedPlatform, pfmAccounts)
-      : undefined;
+      : null;
+  const unscopedPick = unscoped ? unscoped.pick : undefined;
 
   for (const sa of pfmAccounts) {
     const platform = PLATFORM_SLUG_TO_ENUM[sa.platform];
@@ -1279,5 +1295,6 @@ export async function reconcilePfmAccounts(args: {
     requestedPlatformPresent,
     boundElsewhere,
     facebookPagePick,
+    accountPick: unscoped?.ask ?? false,
   };
 }

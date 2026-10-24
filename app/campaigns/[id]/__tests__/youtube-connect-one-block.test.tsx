@@ -17,9 +17,10 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 // Hoisted: the page and the reconcile are imported statically below, so the
 // prisma mock is built before any top-level const would exist.
 type Row = Record<string, unknown> & { id: string };
-const { db, mockAxiosGet, connectedAccount } = vi.hoisted(() => {
+const { db, mockAxiosGet, connectedAccount, toast } = vi.hoisted(() => {
   type R = Record<string, unknown> & { id: string };
-  const db: { table: R[] } = { table: [] };
+  // `clock`: each insert gets its own, later createdAt, as the DB's now() does.
+  const db: { table: R[]; clock: number } = { table: [], clock: 0 };
   const matches = (row: R, where: Record<string, unknown> = {}): boolean =>
     Object.entries(where).every(([key, cond]) => {
       if (key === "NOT") return !matches(row, cond as Record<string, unknown>);
@@ -50,7 +51,7 @@ const { db, mockAxiosGet, connectedAccount } = vi.hoisted(() => {
     upsert: async ({ where, create, update }: any) => {
       const r = byKey(where.userId_platform_platformUserId);
       if (r) return { ...Object.assign(r, update) };
-      const row = { id: `row-${create.platformUserId}`, disconnectedAt: null, campaignId: null, createdAt: new Date(), ...create };
+      const row = { id: `row-${create.platformUserId}`, disconnectedAt: null, campaignId: null, createdAt: new Date(Date.now() + ++db.clock * 5), ...create };
       db.table.push(row);
       return { ...row };
     },
@@ -62,7 +63,8 @@ const { db, mockAxiosGet, connectedAccount } = vi.hoisted(() => {
     },
   };
   /* eslint-enable @typescript-eslint/no-explicit-any */
-  return { db, mockAxiosGet: vi.fn(), connectedAccount };
+  const toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(), dismiss: vi.fn() };
+  return { db, mockAxiosGet: vi.fn(), connectedAccount, toast };
 });
 
 vi.mock("axios", () => ({ default: { get: (...a: unknown[]) => mockAxiosGet(...a) }, isAxiosError: () => false }));
@@ -128,7 +130,7 @@ vi.mock("@/components/accounts/ConnectWarmupWarningModal", () => ({ ConnectWarmu
 vi.mock("@/components/ui/DateTimePicker", () => ({ DateTimePicker: () => null }));
 vi.mock("@/components/ui/VideoLinks", () => ({ VideoLinks: () => null }));
 vi.mock("@/lib/toast-context", () => ({
-  useToast: () => ({ toasts: [], success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(), dismiss: vi.fn() }),
+  useToast: () => ({ toasts: [], ...toast }),
 }));
 vi.mock("@/lib/oauth-popup", () => ({ startOAuthFlow: vi.fn() }));
 
@@ -144,8 +146,10 @@ const oldChannel = (c: string): Row => ({
   campaignId: null, disconnectedAt: null, createdAt: new Date("2026-06-01T00:00:00Z"),
 });
 
-/** GET /api/campaigns/camp-1 with the deal's live rows (its connectedAccounts include). */
+/** GET /api/campaigns/camp-1 with the deal's live rows (its connectedAccounts include),
+ *  read from the table on every request. The connect poll runs the REAL reconcile. */
 function serveDeal() {
+  const deal = () => {
   const connectedAccounts = db.table
     .filter((r) => r.campaignId === DEAL && r.disconnectedAt == null)
     .map((r) => ({
@@ -160,14 +164,19 @@ function serveDeal() {
     defaultHashtags: null, notes: null, dailyVideos: 1, connectedAccounts, scheduledPosts: [],
     _count: { scheduledPosts: 0, connectedAccounts: connectedAccounts.length },
   };
+  return campaign;
+  };
   const res = (ok: boolean, body: unknown, status = ok ? 200 : 404) =>
     Promise.resolve({ ok, status, json: () => Promise.resolve(body), text: () => Promise.resolve("") } as Response);
-  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url === `/api/campaigns/${DEAL}`) return res(true, campaign);
+    if (url === `/api/campaigns/${DEAL}`) return res(true, deal());
     if (url.includes("/refresh-views")) return res(true, { refreshesRemaining: 1, maxRefreshes: 1, isAdmin: false });
     if (url.includes("/videos")) return res(true, { videos: [] });
     if (url.includes("/api/posts/graph-data")) return res(true, []);
+    if (url.includes("/api/accounts/sync-from-pfm?") && url.includes("attach=true")) {
+      return res(true, await reconcilePfmAccounts({ userId: "user-1", attachCampaignId: DEAL, connectedPlatform: "YOUTUBE" }));
+    }
     if (url.includes("/api/accounts/sync-from-pfm")) return res(false, {}, 503);
     return res(false, {});
   }));
@@ -175,11 +184,14 @@ function serveDeal() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  db.clock = 0;
+  window.history.replaceState({}, "", `/campaigns/${DEAL}`);
   process.env = { ...ORIGINAL_ENV, POST_FOR_ME_API_KEY: "pfm_test" };
 });
 afterEach(() => {
   process.env = ORIGINAL_ENV;
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("deal page: connecting one YouTube channel shows one YouTube block", () => {
@@ -207,5 +219,30 @@ describe("deal page: connecting one YouTube channel shows one YouTube block", ()
     expect(within(youtubeCard).getByText("channel-B")).toBeTruthy();
     expect(within(youtubeCard).queryByText("channel-A")).toBeNull();
     expect(within(youtubeCard).queryByText("channel-C")).toBeNull();
+  });
+
+  it("several free channels and nothing says which was picked: the deal stays empty and the page says so (review F2)", async () => {
+    // Redis down: no marker, no PFM ids. The creator reconnects one of three
+    // channels they already had. The poll attaches none, and instead of going
+    // quiet the page tells them to choose the channel for this deal.
+    db.table = [oldChannel("A"), oldChannel("B"), oldChannel("C")];
+    mockAxiosGet.mockResolvedValue({
+      data: {
+        data: ["A", "B", "C"].map((c) => ({ id: `sa_${c}`, platform: "youtube", username: `channel-${c}`, user_id: c, status: "connected" })),
+      },
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    window.history.replaceState({}, "", `/campaigns/${DEAL}?success=youtube`);
+    serveDeal();
+    render(<CampaignDetailPage />);
+    // The poll's 6 attempts, 3s apart.
+    for (let i = 0; i < 10 && toast.info.mock.calls.length === 0; i++) await vi.advanceTimersByTimeAsync(3_100);
+
+    expect(toast.info).toHaveBeenCalledWith(
+      "YouTube connected. You have more than one YouTube account, so we did not pick one. Choose the one for this deal in Accounts.",
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(db.table.filter((r) => r.campaignId === DEAL)).toEqual([]);
   });
 });
