@@ -85,12 +85,14 @@ function pp(
     username?: string | null;
     platformPostId?: string;
     permalinkUrl?: string | null;
+    mediaType?: string | null;
   } = {},
 ) {
   return {
     id,
     platformPostId: opts.platformPostId ?? id,
     platform,
+    mediaType: opts.mediaType === undefined ? "VIDEO" : opts.mediaType,
     viewCount,
     mediaUrl: `https://cdn/${id}.jpg`,
     permalinkUrl: opts.permalinkUrl ?? null,
@@ -370,6 +372,8 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
       pp("p3", "TIKTOK", 10, { postedAt: ago(2) }),
       // Older than 7 days: not counted.
       pp("p4", "TIKTOK", 10, { postedAt: ago(30) }),
+      // A photo is not a video (the calendar counts VIDEO/REELS/REEL only).
+      pp("p5", "INSTAGRAM", 10, { postedAt: ago(1), mediaType: "IMAGE" }),
     ]);
     mockPrisma.progressLogEntry.findMany.mockResolvedValue([
       { creatorId: "creator-a", authorRole: "MEMBER", entryDate: new Date("2026-10-21T00:00:00.000Z"), body: "x" },

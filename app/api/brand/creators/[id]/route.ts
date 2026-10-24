@@ -166,6 +166,7 @@ export async function GET(
         mediaUrl: true,
         permalinkUrl: true,
         postedAt: true,
+        mediaType: true,
         unifiedVideoLink: { select: { unifiedVideoId: true } },
         connectedAccount: { select: { username: true } },
       },

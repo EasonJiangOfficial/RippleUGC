@@ -8,6 +8,8 @@
  * org's leader sees elsewhere (roster status/tracker, progress log, roadmap).
  */
 import { prisma } from "@/lib/prisma";
+import { clipKey } from "@/lib/finances/cross-rail-dedupe";
+import { VIDEO_MEDIA_TYPES } from "@/lib/targets/daily-target";
 import { getMemberRoadmapProgressForLeader } from "@/lib/community/roadmap";
 import { ALERT_VISIBILITY_DAYS } from "@/lib/alerts/creator-trends/queries";
 import { latestEntryPerCreatorQuery } from "@/lib/org/progress-log";
@@ -53,29 +55,45 @@ export interface CreatorNowMembership extends Partial<TrackerRowFields> {
 
 export interface CreatorNowPostLike {
   id: string;
+  platform: string;
+  permalinkUrl: string | null;
+  mediaType: string | null;
   postedAt: Date | null;
   unifiedVideoLink?: { unifiedVideoId: string } | null;
 }
 
 const DAY_MS = 86_400_000;
 
-/** Distinct videos posted within `days` of `now` (cross-posts count once). */
+/**
+ * Distinct VIDEOS posted within `days` of `now`, counted the calendar's way
+ * (`listDoneVideos`): VIDEO/REELS/REEL only (photos and carousels are not
+ * videos), one per UnifiedVideo group, and a cross-rail copy of the same clip
+ * (same `clipKey`) folded into its group.
+ */
 export function countVideosInWindow(
   posts: readonly CreatorNowPostLike[],
   now: Date,
   days = 7,
 ): number {
   const since = now.getTime() - days * DAY_MS;
-  const seen = new Set<string>();
+  // Union of the two identities a copy can share: its UnifiedVideo and its clip.
+  const parent = new Map<string, string>();
+  const find = (k: string): string => {
+    while (parent.get(k) !== k) k = parent.get(k)!;
+    return k;
+  };
   for (const p of posts) {
     if (!p.postedAt || p.postedAt.getTime() < since) continue;
-    seen.add(
-      p.unifiedVideoLink?.unifiedVideoId
-        ? `u:${p.unifiedVideoLink.unifiedVideoId}`
-        : `s:${p.id}`,
-    );
+    if (!p.mediaType || !VIDEO_MEDIA_TYPES.includes(p.mediaType)) continue;
+    const uv = p.unifiedVideoLink?.unifiedVideoId;
+    const clip = clipKey(p.platform, p.permalinkUrl);
+    const keys = [uv && `u:${uv}`, clip && `c:${clip}`].filter((k): k is string => !!k);
+    if (keys.length === 0) keys.push(`s:${p.id}`);
+    for (const k of keys) if (!parent.has(k)) parent.set(k, k);
+    const root = find(keys[0]);
+    for (const k of keys.slice(1)) parent.set(find(k), root);
   }
-  return seen.size;
+  return new Set([...parent.keys()].map(find)).size;
 }
 
 /**

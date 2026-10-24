@@ -37,18 +37,38 @@ beforeEach(() => {
 });
 
 describe("countVideosInWindow", () => {
+  const v = { platform: "TIKTOK", permalinkUrl: null, mediaType: "VIDEO" };
   it("counts a cross-posted UnifiedVideo once and ignores posts older than 7 days", () => {
     const n = countVideosInWindow(
       [
-        { id: "a", postedAt: ago(1), unifiedVideoLink: { unifiedVideoId: "u1" } },
-        { id: "b", postedAt: ago(2), unifiedVideoLink: { unifiedVideoId: "u1" } },
-        { id: "c", postedAt: ago(3), unifiedVideoLink: null },
-        { id: "d", postedAt: ago(8), unifiedVideoLink: null },
-        { id: "e", postedAt: null, unifiedVideoLink: null },
+        { ...v, id: "a", postedAt: ago(1), unifiedVideoLink: { unifiedVideoId: "u1" } },
+        { ...v, id: "b", postedAt: ago(2), unifiedVideoLink: { unifiedVideoId: "u1" } },
+        { ...v, id: "c", postedAt: ago(3), unifiedVideoLink: null },
+        { ...v, id: "d", postedAt: ago(8), unifiedVideoLink: null },
+        { ...v, id: "e", postedAt: null, unifiedVideoLink: null },
       ],
       NOW,
     );
     expect(n).toBe(2);
+  });
+
+  // The calendar's rule (listDoneVideos): videos only, cross-rail copies once.
+  it("skips photos/carousels/unknown media and folds a cross-rail copy of the same clip", () => {
+    const link = "https://www.instagram.com/reel/ABC/";
+    const n = countVideosInWindow(
+      [
+        { ...v, id: "v1", postedAt: ago(1), unifiedVideoLink: null },
+        { ...v, id: "v2", postedAt: ago(1), mediaType: "REELS", unifiedVideoLink: null },
+        { ...v, id: "ph", postedAt: ago(1), mediaType: "IMAGE", unifiedVideoLink: null },
+        { ...v, id: "ca", postedAt: ago(1), mediaType: "CAROUSEL_ALBUM", unifiedVideoLink: null },
+        { ...v, id: "nu", postedAt: ago(1), mediaType: null, unifiedVideoLink: null },
+        // One reel on two rails (two accounts), only one copy linked to a UnifiedVideo.
+        { ...v, id: "r1", platform: "INSTAGRAM", permalinkUrl: link, mediaType: "REEL", postedAt: ago(2), unifiedVideoLink: { unifiedVideoId: "u9" } },
+        { ...v, id: "r2", platform: "INSTAGRAM", permalinkUrl: "https://instagram.com/p/ABC", mediaType: "REEL", postedAt: ago(2), unifiedVideoLink: null },
+      ],
+      NOW,
+    );
+    expect(n).toBe(3);
   });
 });
 

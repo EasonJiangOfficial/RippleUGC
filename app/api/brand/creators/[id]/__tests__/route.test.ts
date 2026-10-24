@@ -607,9 +607,11 @@ describe("GET /api/brand/creators/[id] · now facts + needsReauth (parity)", () 
       { id: "a2", platform: "TIKTOK", username: "alicetok", platformUserId: null, needsReauthAt: null },
     ]);
     mocks.prisma.platformPost.findMany.mockResolvedValue([
-      { id: "p1", platformPostId: "ig-1", platform: "INSTAGRAM", viewCount: 1, mediaUrl: null, postedAt: ago(1), unifiedVideoLink: { unifiedVideoId: "uv-1" } },
-      { id: "p2", platformPostId: "tt-1", platform: "TIKTOK", viewCount: 1, mediaUrl: null, postedAt: ago(1), unifiedVideoLink: { unifiedVideoId: "uv-1" } },
-      { id: "p3", platformPostId: "tt-2", platform: "TIKTOK", viewCount: 1, mediaUrl: null, postedAt: ago(30), unifiedVideoLink: null },
+      { id: "p1", platformPostId: "ig-1", platform: "INSTAGRAM", mediaType: "REEL", viewCount: 1, mediaUrl: null, postedAt: ago(1), unifiedVideoLink: { unifiedVideoId: "uv-1" } },
+      { id: "p2", platformPostId: "tt-1", platform: "TIKTOK", mediaType: "VIDEO", viewCount: 1, mediaUrl: null, postedAt: ago(1), unifiedVideoLink: { unifiedVideoId: "uv-1" } },
+      { id: "p3", platformPostId: "tt-2", platform: "TIKTOK", mediaType: "VIDEO", viewCount: 1, mediaUrl: null, postedAt: ago(30), unifiedVideoLink: null },
+      // A carousel in the window is not a video (the calendar's rule).
+      { id: "p4", platformPostId: "ig-2", platform: "INSTAGRAM", mediaType: "CAROUSEL_ALBUM", viewCount: 1, mediaUrl: null, postedAt: ago(1), unifiedVideoLink: null },
     ]);
     mocks.prisma.progressLogEntry.findMany.mockResolvedValue([
       { creatorId: "creator-A", authorRole: "MEMBER", entryDate: new Date("2026-10-22T00:00:00.000Z"), body: "x" },
