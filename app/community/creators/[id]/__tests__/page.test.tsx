@@ -1,89 +1,37 @@
 // @vitest-environment jsdom
 /**
  * Page-level tests for the community creator-detail page
- * (app/community/creators/[id]/page.tsx) — the new "Latest posts" block
- * (owner: "I should be able to see their most recent posts as well as their
- * top posts — right now it's just the library of their top posts").
+ * (app/community/creators/[id]/page.tsx) — the coach page composition the
+ * 2026-10-23 ruling decided (owner: "the video should be the main aspect of
+ * the page"; "for the progress and reminders you can better use the space up
+ * and split it"):
  *
- * Mirrors the brand creator-detail page's test harness
- * (app/brand/creators/[id]/__tests__/page.test.tsx): recharts, framer-motion,
- * next/navigation, toast, impersonation and the heavy leader-only child cards
- * (roadmap/todos/info/progress-log) are stubbed; the page logic + the SHARED
- * BrandTopVideos/LatestPostsSection are mocked; page wiring is real.
+ *   identity → Videos → daily target calendar → Progress log | Reminders →
+ *   member-ops tabs
+ *
+ * The header card, the stat strip, the Brands & UGC Deals card, the chart band
+ * and the shared BrandTopVideos / LatestPostsSection are GONE from this page.
+ * The heavy self-fetching children are stubbed and ECHO the props this page is
+ * responsible for wiring (ids, org kind, readOnly); the identity block is real.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Suspense } from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 
-// A STABLE toast object (vi.hoisted) — the mock below must return the SAME
-// reference on every call. A fresh object per call breaks the page's
-// `loadDetail` useCallback memoization ([creatorId, toast] deps), which
-// retriggers the mount effect on every render and infinite-loops the page
-// back into its loading spinner.
 const state = vi.hoisted(() => ({
+  // A STABLE toast object: a fresh one per call breaks loadDetail's
+  // useCallback memoization and loops the page back into its spinner.
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
-  // Mutable so a case can put the page into a read-only "View as" session.
   impersonation: { readOnly: false },
+  props: {} as Record<string, Record<string, unknown> | null>,
 }));
-
-vi.mock("framer-motion", () => {
-  const React = require("react");
-  const cache = new Map<string, unknown>();
-  const passthrough = (tag: string) => {
-    if (!cache.has(tag)) {
-      cache.set(
-        tag,
-        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
-          const {
-            initial,
-            animate,
-            exit,
-            transition,
-            whileTap,
-            whileHover,
-            ...rest
-          } = props;
-          return React.createElement(tag, { ...rest, ref });
-        }),
-      );
-    }
-    return cache.get(tag);
-  };
-  return {
-    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
-    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
-  };
-});
-
-vi.mock("recharts", () => {
-  const React = require("react");
-  const Box = ({ children }: { children?: React.ReactNode }) =>
-    React.createElement("div", null, children);
-  const Nothing = () => null;
-  return {
-    ResponsiveContainer: Box,
-    AreaChart: Box,
-    BarChart: Box,
-    PieChart: Box,
-    Pie: Box,
-    Area: Nothing,
-    Bar: Nothing,
-    Cell: Nothing,
-    XAxis: Nothing,
-    YAxis: Nothing,
-    CartesianGrid: Nothing,
-    Tooltip: Nothing,
-  };
-});
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
-
 vi.mock("@/lib/toast-context", () => ({
   useToast: () => state.toast,
 }));
-
 vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({
     readOnly: state.impersonation.readOnly,
@@ -91,79 +39,48 @@ vi.mock("@/components/ImpersonationBanner", () => ({
   }),
 }));
 
-// Heavy leader-only cards — each self-fetches and is covered by its own
-// suite; stub to no-ops so this page's own tree/fetches stay isolated. The
-// member-ops stub ECHOES the props this page is responsible for wiring.
-const memberOpsProps = vi.hoisted(
-  () => ({ current: null as Record<string, unknown> | null }),
-);
+/** A stub that records its props under `name` and renders a marker. */
+function echo(name: string) {
+  return (props: Record<string, unknown>) => {
+    state.props[name] = props;
+    return <div data-testid={name} />;
+  };
+}
 vi.mock("@/components/community/CreatorMemberOpsCard", () => ({
-  CreatorMemberOpsCard: (props: Record<string, unknown>) => {
-    memberOpsProps.current = props;
-    return null;
-  },
+  CreatorMemberOpsCard: echo("member-ops"),
 }));
 vi.mock("@/components/org/ProgressLogTimeline", () => ({
-  ProgressLogTimeline: () => null,
+  ProgressLogTimeline: echo("progress-log"),
 }));
-vi.mock("@/components/charts/CreatorDetailChartBand", () => ({
-  CreatorDetailChartBand: () => null,
+vi.mock("@/components/org/CreatorRemindersCard", () => ({
+  CreatorRemindersCard: echo("reminders"),
 }));
-vi.mock("@/components/marketplace/ViewProfileButton", () => ({
-  ViewProfileButton: () => null,
+vi.mock("@/components/org/CreatorTargetCalendar", () => ({
+  CreatorTargetCalendar: echo("target-calendar"),
 }));
-
-const topVideosProps = vi.hoisted(
-  () => ({ current: null as Record<string, unknown> | null }),
-);
-vi.mock("@/app/brand/dashboard/BrandTopVideosSection", () => {
-  const React = require("react");
-  return {
-    BrandTopVideos: (props: Record<string, unknown>) => {
-      topVideosProps.current = props;
-      return React.createElement("div", { "data-testid": "top-videos" }, "Top videos");
-    },
-    // The page imports this stable-reference seed constant alongside
-    // BrandTopVideos (defect-1 fix) — a full mock replaces the whole module,
-    // so it must be re-exported here too or the import throws.
-    EMPTY_TOP_VIDEOS: [],
-  };
-});
-
-const latestPostsProps = vi.hoisted(
-  () => ({ current: null as Record<string, unknown> | null }),
-);
-vi.mock("@/app/brand/dashboard/LatestPostsSection", () => {
-  const React = require("react");
-  return {
-    LatestPostsSection: (props: Record<string, unknown>) => {
-      latestPostsProps.current = props;
-      return React.createElement(
-        "div",
-        { "data-testid": "latest-posts" },
-        "Latest Posts",
-        props.subtitle
-          ? React.createElement("span", null, String(props.subtitle))
-          : null,
-      );
-    },
-  };
+vi.mock("@/components/org/CreatorVideosCard", async () => {
+  const actual = await vi.importActual<typeof import("@/components/org/CreatorVideosCard")>(
+    "@/components/org/CreatorVideosCard",
+  );
+  return { ...actual, CreatorVideosCard: echo("videos") };
 });
 
 import CommunityCreatorDetailPage from "@/app/community/creators/[id]/page";
 
 const CREATOR_ID = "member-1";
 const DETAIL_URL = `/api/community/creators/${CREATOR_ID}`;
-const LATEST_POSTS_URL = `/api/community/creators/${CREATOR_ID}/latest-posts`;
-const TOP_VIDEOS_URL = `/api/community/creators/${CREATOR_ID}/top-videos`;
 
-interface DetailOver {
-  topVideos?: unknown[];
-  campaignOptions?: { id: string; name: string }[];
-}
-
-function detailPayload(over: DetailOver = {}) {
+function detailPayload() {
   return {
+    now: {
+      status: null,
+      tracker: { light: null, startDate: null, milestone: null, notes: null, phase: null },
+      dayN: 9,
+      roadmap: { done: 4, total: 12, overdue: 1 },
+      lastCheckIn: null,
+      videosLast7d: 3,
+      openAlerts: [],
+    },
     creator: {
       id: CREATOR_ID,
       name: "Riley Member",
@@ -174,54 +91,44 @@ function detailPayload(over: DetailOver = {}) {
       videoCount: 4,
       platforms: ["INSTAGRAM"],
       connectedAccountCount: 1,
-      brands: [],
-      brandCount: 0,
-      campaigns: [],
-      campaignCount: 0,
+      brands: ["Acme"],
+      brandCount: 1,
+      campaigns: ["Community Program"],
+      campaignCount: 1,
       publicProfileUrl: null,
+      accounts: [{ platform: "INSTAGRAM", username: "riley", profileUrl: null, needsReauth: false }],
     },
-    viewsOverTime: [],
+    viewsOverTime: [{ date: "2026-10-01", views: 8000 }],
     viewsPerPlatform: { instagram: 8000, tiktok: 0 },
-    postFrequency: [],
-    topVideos: over.topVideos ?? [],
-    campaignOptions: over.campaignOptions ?? [
-      { id: "camp-c", name: "Community Program" },
-    ],
+    postFrequency: [{ date: "2026-10-01", posts: 1 }],
+    topVideos: [],
+    campaignOptions: [{ id: "camp-c", name: "Community Program" }],
   };
 }
 
-function installFetch(over: DetailOver = {}) {
+function installFetch({ fail = false }: { fail?: boolean } = {}) {
   const calls: { url: string; method: string }[] = [];
-  const fetchMock = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
       calls.push({ url, method });
       const ok = (payload: unknown, status = 200) =>
         new Response(JSON.stringify(payload), { status });
-
       if (method === "GET" && url === DETAIL_URL) {
-        return ok(detailPayload(over));
+        return fail ? ok({ error: "boom" }, 500) : ok(detailPayload());
       }
-      if (method === "GET" && url.startsWith(LATEST_POSTS_URL)) {
-        return ok({ posts: [], nextOffset: null, total: 0 });
-      }
-      if (method === "GET" && url.startsWith(TOP_VIDEOS_URL)) {
-        return ok({ videos: [], nextOffset: null, total: 0, range: "all" });
-      }
+      if (url.startsWith("/api/org/member-statuses")) return ok({ statuses: [] });
       return ok({ error: "unexpected" }, 500);
-    },
+    }),
   );
-  vi.stubGlobal("fetch", fetchMock);
   return { calls };
 }
 
 function fulfilledParams(id: string): Promise<{ id: string }> {
   const value = { id };
-  return Object.assign(Promise.resolve(value), {
-    status: "fulfilled",
-    value,
-  });
+  return Object.assign(Promise.resolve(value), { status: "fulfilled", value });
 }
 
 function renderPage() {
@@ -235,86 +142,121 @@ function renderPage() {
 beforeEach(() => {
   vi.clearAllMocks();
   state.impersonation.readOnly = false;
-  topVideosProps.current = null;
-  latestPostsProps.current = null;
-  memberOpsProps.current = null;
+  state.props = {};
 });
 
-describe("CommunityCreatorDetailPage — Top Videos + Latest Posts parity", () => {
-  it("mounts SHARED BrandTopVideos + LatestPostsSection side by side with campaign options", async () => {
+describe("CommunityCreatorDetailPage — composition", () => {
+  it("renders identity, Videos, calendar, the notes row and the ops tabs, in that order", async () => {
+    installFetch();
+    renderPage();
+    const identity = await screen.findByTestId("creator-identity");
+    const order = [
+      identity,
+      screen.getByTestId("videos"),
+      screen.getByTestId("target-calendar"),
+      screen.getByTestId("progress-log"),
+      screen.getByTestId("reminders"),
+      screen.getByTestId("member-ops"),
+    ];
+    for (let i = 1; i < order.length; i++) {
+      expect(
+        order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+
+  it("Progress log and Reminders are the two DIRECT children of one lg:grid-cols-2 row", async () => {
+    installFetch();
+    renderPage();
+    const log = await screen.findByTestId("progress-log");
+    const row = log.parentElement!;
+    expect(row.className).toContain("lg:grid-cols-2");
+    expect(Array.from(row.children)).toEqual([log, screen.getByTestId("reminders")]);
+  });
+
+  // 2026-10-23 ruling: the header card, 4-tile stat strip, Brands & UGC Deals
+  // card, the three charts and the two shared dashboard cards are retired here.
+  it("the retired blocks are gone; total views has ONE home", async () => {
+    installFetch();
+    renderPage();
+    await screen.findByTestId("creator-identity");
+    expect(screen.getAllByText("8.0K")).toHaveLength(1);
+    for (const gone of [
+      "Total Views",
+      "Total Videos",
+      "Platforms",
+      "Brands & UGC Deals",
+      "Views over time",
+      "Views by platform",
+      "Posting cadence",
+      "Top videos",
+      "Latest Posts",
+    ]) {
+      expect(screen.queryByText(gone)).not.toBeInTheDocument();
+    }
+  });
+
+  it("brands and UGC deals are chips in the identity block, without counts", async () => {
+    installFetch();
+    renderPage();
+    const chips = await screen.findByRole("list", { name: "Accounts and UGC deals" });
+    expect(within(chips).getByText("Acme")).toBeInTheDocument();
+    expect(within(chips).getByText("Community Program")).toBeInTheDocument();
+    expect(within(chips).getByText("@riley")).toBeInTheDocument();
+    expect(screen.queryByText(/\(\d+\)/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("identity-now")).toHaveTextContent("Step 5 of 12");
+  });
+
+  it("wires the Videos card and calendar to THIS member on the community lens", async () => {
     const { calls } = installFetch();
     renderPage();
+    await screen.findByTestId("videos");
+    const videos = state.props.videos!;
+    expect(videos.creatorId).toBe(CREATOR_ID);
+    expect(videos.orgKind).toBe("community");
+    expect(videos.creatorName).toBe("Riley Member");
+    expect(videos.campaignOptions).toEqual([{ id: "camp-c", name: "Community Program" }]);
+    expect(state.props["target-calendar"]).toMatchObject({ creatorId: CREATOR_ID, orgKind: "community" });
 
-    expect(await screen.findByTestId("top-videos")).toBeInTheDocument();
-    expect(screen.getByTestId("latest-posts")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Newest posts from Riley Member/),
-    ).toBeInTheDocument();
-    expect(topVideosProps.current?.campaignOptions).toEqual([
-      { id: "camp-c", name: "Community Program" },
-    ]);
-    expect(latestPostsProps.current?.campaignOptions).toEqual([
-      { id: "camp-c", name: "Community Program" },
-    ]);
-
-    const fetchLp = latestPostsProps.current?.fetchLatestPosts as (args: {
-      offset: number;
-      limit: number;
-    }) => Promise<unknown>;
-    await fetchLp({ offset: 0, limit: 5 });
-    await waitFor(() => {
-      expect(
-        calls.some(
-          (c) => c.method === "GET" && c.url.startsWith(LATEST_POSTS_URL),
-        ),
-      ).toBe(true);
-    });
-    expect(calls.some((c) => c.url === "/api/community/latest-posts")).toBe(
-      false,
+    // The fetcher hits the community per-creator route, never the brand twin's.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        calls.push({ url: String(input), method: "GET" });
+        return new Response(JSON.stringify({ videos: [], nextOffset: null, total: 0, range: "all" }));
+      }),
     );
-    expect(
-      calls.some((c) => c.url.startsWith("/api/brand/creators")),
-    ).toBe(false);
+    await (videos.fetchVideos as (q: unknown) => Promise<unknown>)({
+      range: "all",
+      offset: 0,
+      limit: 12,
+      sort: "recent",
+    });
+    expect(calls.at(-1)!.url).toMatch(
+      new RegExp(`^/api/community/creators/${CREATOR_ID}/top-videos\\?`),
+    );
+    expect(calls.some((c) => c.url.startsWith("/api/brand/"))).toBe(false);
   });
 
-  it("passes a thumbnailHealUrl to BOTH Top Videos and Latest Posts (heal-rung mutation check)", async () => {
-    installFetch();
+  it("a failed load shows Retry, not an endless spinner", async () => {
+    installFetch({ fail: true });
     renderPage();
-    expect(await screen.findByTestId("top-videos")).toBeInTheDocument();
-    const tvHeal = topVideosProps.current?.thumbnailHealUrl as (
-      id: string,
-    ) => string;
-    const lpHeal = latestPostsProps.current?.thumbnailHealUrl as (
-      id: string,
-    ) => string;
-    expect(tvHeal("db-heal-1")).toBe(
-      "/api/thumbnail?id=db-heal-1&type=PLATFORM_POST",
-    );
-    expect(lpHeal("db-heal-1")).toBe(
-      "/api/thumbnail?id=db-heal-1&type=PLATFORM_POST",
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load this creator.");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 });
 
-describe("CommunityCreatorDetailPage — View-as threads readOnly into the member-ops card", () => {
-  // Identical wiring to the brand twin: the card's To-dos / Weekly goals /
-  // Notes panes all mutate, and the impersonation middleware 403s every one of
-  // them, so the page hands the card the SAME readOnly flag it already hands
-  // the progress log.
-  it("passes readOnly=true during a read-only View-as session", async () => {
-    state.impersonation.readOnly = true;
+describe("CommunityCreatorDetailPage — View-as threads readOnly into every composer", () => {
+  it.each([true, false])("readOnly=%s reaches every writing block", async (readOnly) => {
+    state.impersonation.readOnly = readOnly;
     installFetch();
     renderPage();
-    expect(await screen.findByTestId("top-videos")).toBeInTheDocument();
-    expect(memberOpsProps.current?.readOnly).toBe(true);
-  });
-
-  it("passes readOnly=false in a normal leader session (the guard can fail)", async () => {
-    installFetch();
-    renderPage();
-    expect(await screen.findByTestId("top-videos")).toBeInTheDocument();
-    expect(memberOpsProps.current?.readOnly).toBe(false);
-    // Still this org's own route family, not the brand twin's.
-    expect(memberOpsProps.current?.apiPrefix).toBe("/api/community/creators");
+    await screen.findByTestId("member-ops");
+    for (const name of ["member-ops", "progress-log", "reminders", "videos", "target-calendar"]) {
+      expect(state.props[name]?.readOnly, name).toBe(readOnly);
+    }
+    expect(state.props["member-ops"]?.apiPrefix).toBe("/api/community/creators");
+    expect(state.props["progress-log"]?.orgKind).toBe("community");
+    expect(state.props.reminders?.orgKind).toBe("community");
   });
 });

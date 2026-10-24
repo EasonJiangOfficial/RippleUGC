@@ -1,0 +1,473 @@
+"use client";
+
+/**
+ * CreatorIdentityBlock — the top of both coach creator pages
+ * (`/community/creators/[id]`, `/brand/creators/[id]`): who this creator is and
+ * where they are right now, in one compact card.
+ *
+ * Owner, 2026-10-23, on the old header card + stat strip + "Brands & UGC Deals"
+ * card: "combine these ... it needs to be optimized for me to give feedback as a
+ * coach to the creator and understand where they're at right now". It replaces
+ * all three.
+ *
+ *   line 1  back · avatar · name · status pill · phase chip ...... views · View portfolio
+ *   line 2  handle chips (amber "Reconnect" when the token lapsed) · UGC deal
+ *           chips · brand chips · Day N
+ *   line 3  the "now" facts (contract E): roadmap step, last check-in, videos in
+ *           7d, next milestone, bottleneck, up to 2 open alerts
+ *
+ * One home per figure: total views live ONLY here; platforms and handles live
+ * only in the handle chips; roadmap x/y only in line 3. No email, no money, so
+ * the same block serves the money-free community lens.
+ *
+ * The status pill is the roster's own `MemberStatusPicker` (pill-only under
+ * View-as). Phase, milestone and bottleneck are read-only here; they are edited
+ * in the roster Tracker.
+ */
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import {
+  ArrowLeft,
+  Building2,
+  Eye,
+  Film,
+  Flag,
+  Handshake,
+  Map as MapIcon,
+  NotebookPen,
+  OctagonAlert,
+  TriangleAlert,
+  type LucideIcon,
+} from "lucide-react";
+import { UserAvatar } from "@/components/ui/UserAvatar";
+import { ViewProfileButton } from "@/components/marketplace/ViewProfileButton";
+import {
+  MemberStatusPicker,
+  type MemberStatusOption,
+} from "@/components/org/MemberStatusPicker";
+import { PlatformMark } from "@/components/org/CreatorPostSlideout";
+import { formatHandle, getPlatformProfileUrl, platformDisplayName } from "@/lib/platform-display";
+import { formatCompactCount } from "@/lib/format-views";
+import { computeProgressLogFreshness } from "@/lib/org/progress-log";
+import { useToast } from "@/lib/toast-context";
+import type { CreatorNowFacts } from "@/lib/org/creator-now";
+import type { TrackerLight } from "@/lib/org/tracker";
+
+export interface CreatorIdentityAccount {
+  platform: string;
+  username: string;
+  /** Server-resolved profile URL (YouTube channel id / TikTok permalink). */
+  profileUrl?: string | null;
+  needsReauth?: boolean;
+}
+
+export interface CreatorIdentityBlockProps {
+  orgKind: "community" | "brand";
+  creatorId: string;
+  name: string | null;
+  username: string | null;
+  image: string | null;
+  /** ISO; the full date behind "Day N". */
+  joinedAt: string;
+  totalViews: number;
+  publicProfileUrl: string | null;
+  accounts: readonly CreatorIdentityAccount[];
+  /** The UGC deals in this org's lens (the Videos card's filter set). */
+  deals: readonly { id: string; name: string }[];
+  /** Community only: the brands this member works with. Empty hides the row. */
+  brands?: readonly string[];
+  /** Contract E; null on a legacy payload hides line 3. */
+  now: CreatorNowFacts | null;
+  readOnly: boolean;
+}
+
+// Mirrors CreatorTracker's LIGHT_META (components/org/CreatorTracker.tsx, which
+// this unit must not touch): the hue is the signal, the word always rides
+// beside it so the light is never colour alone.
+const LIGHT: Record<TrackerLight, { label: string; color: string }> = {
+  GREEN: { label: "On track", color: "var(--color-success)" },
+  YELLOW: { label: "At risk", color: "var(--color-warning)" },
+  RED: { label: "Blocked", color: "var(--color-danger)" },
+};
+
+const CHIP =
+  "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full surface-secondary px-2.5 py-1 text-xs font-medium text-themed";
+const WARN_CHIP =
+  "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2.5 py-1 text-xs font-medium text-[var(--color-warning)]";
+
+function initials(name: string | null, username: string | null): string {
+  const src = name?.trim() || username?.trim() || "?";
+  return src
+    .split(/[\s@._]+/)
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase()
+    .slice(0, 2);
+}
+
+function fullDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+/** "Step 6 of 12": the step they are on (done + 1), or "All 12 steps done". */
+function roadmapLabel(r: { done: number; total: number }): string {
+  return r.done >= r.total
+    ? `All ${r.total} steps done`
+    : `Step ${r.done + 1} of ${r.total}`;
+}
+
+export function CreatorIdentityBlock({
+  orgKind,
+  creatorId,
+  name,
+  username,
+  image,
+  joinedAt,
+  totalViews,
+  publicProfileUrl,
+  accounts,
+  deals,
+  brands = [],
+  now,
+  readOnly,
+}: CreatorIdentityBlockProps) {
+  const displayName = name?.trim() || (username ? formatHandle(username) : "Unknown creator");
+  const tracker = now?.tracker;
+  const phase = tracker?.phase?.label ?? null;
+  const light = tracker?.light ?? null;
+
+  return (
+    <section className="surface-card px-4 py-4 sm:px-5" data-testid="creator-identity">
+      {/* Line 1. One wrapping row: on a phone the pills and the views drop
+          under the name and use the card's full width. */}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+        <div className="flex min-w-0 max-w-full items-center gap-2.5">
+          <Link
+            href={`/${orgKind}/creators`}
+            aria-label="Back to Creators"
+            className="-ml-1.5 grid h-7 w-7 shrink-0 place-content-center rounded-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden />
+          </Link>
+          <UserAvatar
+            image={image}
+            fallback={initials(name, username)}
+            className="h-10 w-10 shrink-0 rounded-full border border-themed"
+            fallbackClassName="bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-sm text-themed"
+          />
+          <h1 className="min-w-0 truncate text-heading-3 text-themed">{displayName}</h1>
+        </div>
+        <StatusControl
+          orgKind={orgKind}
+          creatorId={creatorId}
+          initial={now?.status ?? null}
+          readOnly={readOnly}
+          displayName={displayName}
+        />
+        {(phase || light) && (
+          <span
+            className="inline-flex min-w-0 max-w-[14rem] items-center gap-1.5 rounded-full surface-secondary px-2 py-0.5 text-xs text-themed"
+            data-testid="identity-phase"
+          >
+            {light && (
+              <span
+                aria-hidden
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{ backgroundColor: LIGHT[light].color }}
+              />
+            )}
+            <span className="min-w-0 truncate">
+              {phase}
+              {phase && light && <span className="text-themed-dim"> · </span>}
+              {light && <span className={phase ? "text-themed-muted" : undefined}>{LIGHT[light].label}</span>}
+            </span>
+          </span>
+        )}
+        <div className="ml-auto flex shrink-0 items-center gap-3">
+          <p className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted">
+            <Eye className="h-3.5 w-3.5 text-themed-dim" aria-hidden />
+            <span className="nums font-semibold text-themed">{formatCompactCount(totalViews)}</span>
+            <span>views</span>
+          </p>
+          <ViewProfileButton
+            href={publicProfileUrl}
+            className="border-themed text-themed-muted hover:border-[var(--input-border)] hover:text-themed"
+          />
+        </div>
+      </div>
+
+      {/* Lines 2 and 3 start under the name from sm up: 82px = the back
+          arrow (28, pulled 6 into the padding) + 10 + the 40 avatar + 10. On a
+          phone they take the card's full width. */}
+      <div className="mt-2.5 space-y-2 sm:pl-[82px]">
+        {/* Line 2: where they post, what they post for, how long they have been here. */}
+        <ul
+          className="flex min-w-0 flex-wrap items-center gap-1.5"
+          aria-label="Accounts and UGC deals"
+        >
+          {accounts.map((a) => (
+            <li key={`${a.platform}:${a.username}`} className="min-w-0 max-w-full">
+              <HandleChip account={a} />
+            </li>
+          ))}
+          {deals.map((d) => (
+            <li key={d.id} className="min-w-0 max-w-full">
+              <span className={CHIP} title={d.name}>
+                <Handshake className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+                <span className="truncate">{d.name}</span>
+              </span>
+            </li>
+          ))}
+          {brands.map((b) => (
+            <li key={b} className="min-w-0 max-w-full">
+              <span className={CHIP} title={b}>
+                <Building2 className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+                <span className="truncate">{b}</span>
+              </span>
+            </li>
+          ))}
+          {now?.dayN != null && (
+            <li className="px-1 text-xs text-themed-muted" title={`Joined ${fullDate(joinedAt)}`}>
+              Day <span className="nums">{now.dayN}</span>
+            </li>
+          )}
+        </ul>
+
+        {now && <NowFacts now={now} orgKind={orgKind} />}
+      </div>
+    </section>
+  );
+}
+
+function HandleChip({ account: a }: { account: CreatorIdentityAccount }) {
+  const href = a.profileUrl ?? getPlatformProfileUrl(a.platform, a.username);
+  const handle = formatHandle(a.username);
+  const body = (
+    <>
+      <PlatformMark platform={a.platform} className="h-3.5 w-3.5" />
+      <span className="truncate">{handle}</span>
+      {a.needsReauth && <span className="shrink-0">· Reconnect</span>}
+    </>
+  );
+  const cls = a.needsReauth ? WARN_CHIP : CHIP;
+  const title = a.needsReauth ? `${handle} needs reconnecting` : undefined;
+  return href ? (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={title}
+      aria-label={`Open ${handle} on ${platformDisplayName(a.platform)}${a.needsReauth ? ", needs reconnecting" : ""}`}
+      className={`${cls} transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+    >
+      {body}
+    </a>
+  ) : (
+    <span className={cls} title={title}>
+      {body}
+    </span>
+  );
+}
+
+function Fact({
+  icon: Icon,
+  tone,
+  title,
+  className = "",
+  children,
+}: {
+  icon: LucideIcon;
+  tone?: "warning";
+  title?: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <li
+      title={title}
+      className={`inline-flex min-w-0 items-center gap-1.5 ${
+        tone === "warning" ? "font-medium text-[var(--color-warning)]" : ""
+      } ${className}`}
+    >
+      <Icon
+        className={`h-3.5 w-3.5 shrink-0 ${tone === "warning" ? "" : "text-themed-dim"}`}
+        aria-hidden
+      />
+      {children}
+    </li>
+  );
+}
+
+/** Line 3: where the creator is right now. Every fact hides when it has no value. */
+function NowFacts({ now, orgKind }: { now: CreatorNowFacts; orgKind: "community" | "brand" }) {
+  const checkIn = computeProgressLogFreshness(now.lastCheckIn);
+  const milestone = now.tracker.milestone?.trim();
+  const bottleneck = now.tracker.notes?.trim();
+  const videos = now.videosLast7d;
+
+  return (
+    <ul
+      className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 text-label text-themed-muted"
+      aria-label="Where they are now"
+      data-testid="identity-now"
+    >
+      {now.roadmap && now.roadmap.total > 0 && (
+        <Fact icon={MapIcon}>
+          <span className="nums">{roadmapLabel(now.roadmap)}</span>
+          {now.roadmap.overdue > 0 && (
+            <span className="nums font-medium text-[var(--color-warning)]">
+              · {now.roadmap.overdue} overdue
+            </span>
+          )}
+        </Fact>
+      )}
+      {checkIn.kind !== "never" && (
+        <Fact
+          icon={NotebookPen}
+          tone={checkIn.kind === "stale" ? "warning" : undefined}
+          title={now.lastCheckIn ? `Last check-in ${fullDate(now.lastCheckIn)}` : undefined}
+        >
+          <span className="nums">
+            {checkIn.kind === "today" ? "Checked in today" : `Checked in ${checkIn.daysAgo}d ago`}
+          </span>
+        </Fact>
+      )}
+      <Fact icon={Film}>
+        <span className="nums">
+          {videos} {videos === 1 ? "video" : "videos"} in 7d
+        </span>
+      </Fact>
+      {milestone && (
+        <Fact icon={Flag} title={milestone} className="max-w-full sm:max-w-[18rem]">
+          <span className="truncate">Next: {milestone}</span>
+        </Fact>
+      )}
+      {bottleneck && (
+        <Fact icon={OctagonAlert} title={bottleneck} className="max-w-full sm:max-w-[18rem]">
+          <span className="truncate">Bottleneck: {bottleneck}</span>
+        </Fact>
+      )}
+      {now.openAlerts.map((alert) => (
+        <li key={alert.id} className="min-w-0 max-w-full sm:max-w-[20rem]">
+          <Link
+            href={`/${orgKind}/alerts`}
+            title={alert.title}
+            className="inline-flex max-w-full items-center gap-1.5 font-medium text-[var(--color-warning)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span className="truncate">{alert.title}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * The roster's status picker, wired the way the roster page wires it: the
+ * org's definitions from /api/org/member-statuses, an optimistic PATCH to
+ * /api/org/members/[id]/status, rolled back with a toast on failure. Nothing
+ * when the org has no statuses and none is set (the roster owns that setup).
+ */
+function StatusControl({
+  orgKind,
+  creatorId,
+  initial,
+  readOnly,
+  displayName,
+}: {
+  orgKind: "community" | "brand";
+  creatorId: string;
+  initial: MemberStatusOption | null;
+  readOnly: boolean;
+  displayName: string;
+}) {
+  const toast = useToast();
+  const [status, setStatus] = useState<MemberStatusOption | null>(initial);
+  const [options, setOptions] = useState<MemberStatusOption[]>([]);
+  const [saving, setSaving] = useState(false);
+
+  // A silent hero refetch (brand matchVersion) can hand in a different status:
+  // adopt it during render (React's "adjust state on a prop change").
+  const initialId = initial?.id ?? null;
+  const [seenId, setSeenId] = useState(initialId);
+  if (initialId !== seenId) {
+    setSeenId(initialId);
+    setStatus(initial);
+  }
+
+  useEffect(() => {
+    if (readOnly) return;
+    let active = true;
+    fetch(`/api/org/member-statuses?orgKind=${orgKind}`)
+      .then((r) => (r.ok ? r.json() : { statuses: [] }))
+      .then((d: { statuses?: MemberStatusOption[] }) => {
+        if (active) setOptions(d.statuses ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [orgKind, readOnly]);
+
+  const change = useCallback(
+    async (statusId: string | null) => {
+      const prev = status;
+      setStatus(statusId ? (options.find((o) => o.id === statusId) ?? null) : null);
+      setSaving(true);
+      try {
+        const res = await fetch(
+          `/api/org/members/${encodeURIComponent(creatorId)}/status?orgKind=${orgKind}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ statusId }),
+          },
+        );
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          throw new Error(body?.error ?? "Could not update status");
+        }
+      } catch (err: unknown) {
+        setStatus(prev);
+        toast.error(err instanceof Error ? err.message : "Could not update status");
+      } finally {
+        setSaving(false);
+      }
+    },
+    [status, options, creatorId, orgKind, toast],
+  );
+
+  if (!readOnly && options.length === 0 && !status) return null;
+  return (
+    <MemberStatusPicker
+      status={status}
+      options={options}
+      onChange={(id) => void change(id)}
+      readOnly={readOnly || options.length === 0}
+      disabled={saving}
+      ariaLabel={`Set status for ${displayName}`}
+    />
+  );
+}
+
+/** Either twin's hero GET failed: say so and offer the one recovery. */
+export function CreatorLoadFailed({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div role="alert" className="surface-card flex flex-wrap items-center gap-3 px-5 py-4">
+      <p className="text-body-sm text-themed-muted">Couldn&apos;t load this creator.</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="rounded-md surface-secondary px-3 py-1.5 text-control text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+      >
+        Retry
+      </button>
+    </div>
+  );
+}

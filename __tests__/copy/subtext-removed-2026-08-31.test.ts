@@ -77,6 +77,13 @@ const REMOVED_COPY: readonly (readonly [string, string])[] = [
   ["reminders subtitle, dashboard sentence", "dashboard on the day, and the team gets an email"],
   ["reminders subtitle, visibility sentence", "Everyone on your team sees these; the creator never does."],
   ["reminders empty state", "Set one above and your team will see it right"],
+  // ── Same day, same page: the page composition. The Brands & UGC Deals card
+  // became chips in the identity block (an absent brand is not news), and the
+  // chart band's explainer hints went with the charts.
+  ["creator page, brands empty line", "No external brands yet."],
+  ["creator page, views chart hint", "Nothing this creator published in the last 90 days has views yet."],
+  ["creator page, platform donut hint", "This splits the creator's views across Instagram"],
+  ["creator page, cadence chart hint", "This creator has not published in the last 90 days."],
 ];
 
 /**

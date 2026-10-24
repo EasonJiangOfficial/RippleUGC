@@ -4039,6 +4039,63 @@ const SURFACES: Surface[] = [
       await page.getByRole("dialog").waitFor();
     },
   },
+  // ═══ Coach creator page, the whole page (2026-10-23) ═══
+  // The REAL app/community/creators/[id]/page.tsx over a stubbed fetch:
+  // S1 the screenshot creator, S2 an active student, S3 the post slideout,
+  // S4 a send to a creator with no Discord channel, S5 View-as (no
+  // composers), S6 sorted by Views on page 2, S7 a calendar day popover.
+  // The 1200x900 production-width shots and the three layout measurements
+  // are taken by the unit's own run (capture.ts only has 1440 and 390).
+  { slug: "creator-detail-coach-s1-new", path: "/review/harness/creator-detail-coach?state=new", settleMs: 600 },
+  { slug: "creator-detail-coach-s2-active", path: "/review/harness/creator-detail-coach", settleMs: 600 },
+  {
+    slug: "creator-detail-coach-s3-slideout",
+    path: "/review/harness/creator-detail-coach",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("creator-videos-card").locator("li > button").first().click();
+      await page.getByRole("list", { name: "Feedback history" }).waitFor();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    slug: "creator-detail-coach-s4-no-channel",
+    path: "/review/harness/creator-detail-coach?state=new",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("creator-videos-card").locator("li > button").first().click();
+      await page.getByRole("textbox", { name: "Feedback" }).fill("Open on the result, then show the routine.");
+      await page.getByRole("button", { name: "Send" }).click();
+      await page.getByRole("status").filter({ hasText: "Not sent: no Discord channel" }).waitFor();
+      await page.waitForTimeout(300);
+    },
+  },
+  { slug: "creator-detail-coach-s5-readonly", path: "/review/harness/creator-detail-coach?view=readonly", settleMs: 600 },
+  // The same student on the brand twin: coaching blocks, then the brand-only cards.
+  { slug: "creator-detail-coach-brand-twin", path: "/review/harness/creator-detail-coach?twin=brand", settleMs: 800 },
+  {
+    slug: "creator-detail-coach-s6-views-page-2",
+    path: "/review/harness/creator-detail-coach",
+    settleMs: 600,
+    action: async (page) => {
+      const card = page.getByTestId("creator-videos-card");
+      const tab = card.getByRole("button", { name: "Views", exact: true });
+      if (await tab.isVisible()) await tab.click();
+      else await card.getByRole("combobox", { name: "Videos sort" }).selectOption("views");
+      await card.getByRole("button", { name: "Next" }).click();
+      await card.getByLabel("Videos page").filter({ hasText: /^13/ }).waitFor();
+    },
+  },
+  {
+    slug: "creator-detail-coach-s7-day-popover",
+    path: "/review/harness/creator-detail-coach",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("creator-target-calendar").getByRole("button", { name: /videos?, Hit,/ }).last().click();
+      await page.getByRole("list", { name: /^Videos on / }).waitFor();
+      await page.waitForTimeout(300);
+    },
+  },
 ];
 
 const HANDOFF_NOTE =

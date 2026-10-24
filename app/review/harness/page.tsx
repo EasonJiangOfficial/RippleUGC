@@ -215,6 +215,10 @@ export default function HarnessIndex() {
       label: "Creator card identity — displayName null vs populated",
     },
     {
+      href: "/review/harness/creator-detail-coach",
+      label: "Coach creator page — the whole page (real page component, stubbed fetch); ?state=new, ?view=readonly",
+    },
+    {
       href: "/review/harness/creator-target-calendar",
       label: "Coach creator page — daily video target calendar (real component, stubbed GET)",
     },
