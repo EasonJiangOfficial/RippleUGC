@@ -41,7 +41,7 @@ test.describe("Brand creators page", () => {
     await expect(totalViewsCard).toBeVisible();
   });
 
-  test("clicking a creator row navigates to /brand/creators/[id] with charts", async ({
+  test("clicking a creator row navigates to /brand/creators/[id] with the coach layout", async ({
     page,
   }) => {
     await page.goto("/brand/creators");
@@ -60,15 +60,15 @@ test.describe("Brand creators page", () => {
     // Should navigate to /brand/creators/[id]
     await page.waitForURL(/\/brand\/creators\/[^/]+$/, { timeout: 10_000 });
 
-    // Detail page charts, by their real card titles. The old names
-    // ("Views Per Platform", "Earnings Per Month", "Post Frequency") were
-    // renamed in the app and had matched nothing since.
-    await expect(
-      page.getByRole("heading", { name: "Views over time" }),
-    ).toBeVisible({ timeout: 15_000 });
-    await expect(
-      page.getByRole("heading", { name: "Views by platform" }),
-    ).toBeVisible();
+    // 2026-10-23 ruling (coach creator page): the identity block, the combined
+    // Videos card and the daily target calendar replace the header card, the
+    // "Views over time" / "Views by platform" charts and the Top videos card.
+    // The brand-only cards below them keep their titles.
+    await expect(page.getByTestId("creator-identity")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Videos", exact: true }).first()).toBeVisible();
+    await expect(page.getByTestId("creator-videos-card")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Video targets" })).toBeVisible();
     await expect(
       page.getByRole("heading", { name: "Earnings over time" }),
     ).toBeVisible();
@@ -76,8 +76,8 @@ test.describe("Brand creators page", () => {
       page.getByRole("heading", { name: "Posting Cadence" }),
     ).toBeVisible();
 
-    await expect(
-      page.getByRole("heading", { name: "Top videos" }),
-    ).toBeVisible();
+    for (const gone of ["Views over time", "Views by platform", "Top videos"]) {
+      await expect(page.getByRole("heading", { name: gone })).toHaveCount(0);
+    }
   });
 });

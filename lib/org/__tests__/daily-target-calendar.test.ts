@@ -1,0 +1,364 @@
+/**
+ * The coach's daily video target calendar (lib/org/daily-target-calendar.ts,
+ * contract C): day math in the creator's zone across DST and month
+ * boundaries, deal start/end/pause, one count per video, per-deal hits,
+ * future and zero-target days, the summary, and the loader's reads (the
+ * published-only Ripple read, the org lens, community-owned deals counted).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mockPrisma = vi.hoisted(() => ({
+  user: { findUnique: vi.fn() },
+  campaign: { findMany: vi.fn() },
+  platformPost: { findMany: vi.fn() },
+  scheduledPost: { findMany: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+import {
+  buildDailyTargetCalendar,
+  dealActiveOn,
+  loadDailyTargetCalendar,
+  monthDays,
+  MONTH_PATTERN,
+  type CalendarDeal,
+  type TargetDay,
+} from "@/lib/org/daily-target-calendar";
+import { listDoneVideos, zonedDayWindow, type RipplePostRow, type SyncedVideoRow } from "@/lib/targets/daily-target";
+
+const NY = "America/New_York";
+/** 14:00 in New York on Thu 2026-10-22. */
+const NOW = new Date("2026-10-22T18:00:00Z");
+
+let n = 0;
+type Row = SyncedVideoRow & { mediaUrl: string | null };
+function row(over: Partial<Row> & { deal?: string } = {}): Row {
+  n++;
+  const { deal = "deal-a", ...rest } = over;
+  return {
+    id: `pp-${n}`,
+    platform: "TIKTOK",
+    platformPostId: `tt-${n}`,
+    permalinkUrl: null,
+    connectedAccountId: `acc-${deal}`,
+    viewCount: 10,
+    postedAt: new Date("2026-10-20T15:00:00Z"),
+    excludeFromEarnings: false,
+    markedIrrelevantAt: null,
+    manualEarningsOverride: null,
+    paymentPerVideoSnapshot: null,
+    unifiedVideoLink: null,
+    connectedAccount: { campaignId: deal },
+    mediaUrl: "https://p16-sign.tiktokcdn-us.com/x.jpeg",
+    ...rest,
+  };
+}
+function ripple(over: Partial<RipplePostRow> = {}): RipplePostRow {
+  return {
+    campaignId: "deal-a",
+    status: "PUBLISHED",
+    scheduledAt: new Date("2026-10-20T15:00:00Z"),
+    targets: [{ connectedAccountId: "acc-deal-a", platformPostId: null, publishedAt: new Date("2026-10-20T15:00:00Z"), platformPost: null, facebookCrosspostPlatformPost: null }],
+    ...over,
+  };
+}
+const JOINED = new Date("2026-09-01T12:00:00Z");
+function deal(over: Partial<CalendarDeal> = {}): CalendarDeal {
+  return { id: "deal-a", dailyVideos: 1, createdAt: JOINED, archivedAt: null, ...over };
+}
+
+function build(args: {
+  month?: string;
+  deals?: CalendarDeal[];
+  synced?: Row[];
+  ripple?: RipplePostRow[];
+  now?: Date;
+  tz?: string;
+}) {
+  const now = args.now ?? NOW;
+  return buildDailyTargetCalendar({
+    month: args.month ?? "2026-10",
+    timeZone: args.tz ?? NY,
+    now,
+    deals: args.deals ?? [deal()],
+    videos: listDoneVideos(args.synced ?? [], args.ripple ?? [], now),
+  });
+}
+const on = (days: TargetDay[], date: string) => days.find((d) => d.date === date)!;
+
+describe("monthDays and the month param", () => {
+  it("lists every calendar day, leap February included", () => {
+    expect(monthDays("2026-10")).toHaveLength(31);
+    expect(monthDays("2026-11")).toHaveLength(30);
+    expect(monthDays("2028-02")).toHaveLength(29);
+    expect(monthDays("2026-10")[0]).toBe("2026-10-01");
+    expect(monthDays("2026-10")[30]).toBe("2026-10-31");
+  });
+
+  it("accepts only YYYY-MM in 2000-2099", () => {
+    for (const ok of ["2026-10", "2000-01", "2099-12"]) expect(MONTH_PATTERN.test(ok)).toBe(true);
+    for (const bad of ["2026-13", "2026-00", "2026-1", "1999-12", "26-10", "2026-10-01", ""]) {
+      expect(MONTH_PATTERN.test(bad)).toBe(false);
+    }
+  });
+});
+
+describe("day math in the creator's zone", () => {
+  it("buckets by the creator's local day, not UTC (month boundary)", () => {
+    // 2026-11-01 03:30Z is Oct 31, 23:30 in New York (EDT, UTC-4).
+    const late = row({ postedAt: new Date("2026-11-01T03:30:00Z") });
+    const oct = build({ synced: [late], now: new Date("2026-11-05T18:00:00Z") });
+    expect(on(oct.days, "2026-10-31").posted).toBe(1);
+    const nov = build({ month: "2026-11", synced: [late], now: new Date("2026-11-05T18:00:00Z") });
+    expect(on(nov.days, "2026-11-01").posted).toBe(0);
+  });
+
+  it("keeps a 25-hour DST day whole (New York falls back on 2026-11-01)", () => {
+    const w = zonedDayWindow("2026-11-01", NY);
+    expect(w.end.getTime() - w.start.getTime()).toBe(25 * 3_600_000);
+    const now = new Date("2026-11-05T18:00:00Z");
+    const early = row({ postedAt: new Date("2026-11-01T04:30:00Z") }); // 00:30 EDT
+    const late = row({ postedAt: new Date("2026-11-02T04:30:00Z") }); // 23:30 EST, still Nov 1
+    const next = row({ postedAt: new Date("2026-11-02T05:30:00Z") }); // 00:30 EST Nov 2
+    const cal = build({ month: "2026-11", synced: [early, late, next], now });
+    expect(on(cal.days, "2026-11-01")).toMatchObject({ posted: 2, target: 1, status: "hit" });
+    expect(on(cal.days, "2026-11-02")).toMatchObject({ posted: 1, status: "hit" });
+  });
+
+  it("keeps a 23-hour DST day whole (New York springs forward on 2026-03-08)", () => {
+    const w = zonedDayWindow("2026-03-08", NY);
+    expect(w.end.getTime() - w.start.getTime()).toBe(23 * 3_600_000);
+    const now = new Date("2026-03-20T18:00:00Z");
+    const lastMinute = row({ postedAt: new Date("2026-03-09T03:59:00Z") }); // 23:59 EDT Mar 8
+    const cal = build({ month: "2026-03", synced: [lastMinute], deals: [deal({ createdAt: new Date("2026-01-01T00:00:00Z") })], now });
+    expect(on(cal.days, "2026-03-08").posted).toBe(1);
+    expect(on(cal.days, "2026-03-09").posted).toBe(0);
+  });
+
+  it("reports the zone and today in that zone", () => {
+    // 2026-10-23 02:00Z is still Oct 22 in New York but Oct 23 in Tokyo.
+    const now = new Date("2026-10-23T02:00:00Z");
+    expect(build({ now }).today).toBe("2026-10-22");
+    expect(build({ now, tz: "Asia/Tokyo" })).toMatchObject({ today: "2026-10-23", timeZone: "Asia/Tokyo" });
+  });
+});
+
+describe("deal start, end and pause (isDealActiveOnDay, zoned)", () => {
+  const created = new Date("2026-10-10T15:00:00Z"); // Oct 10, 11:00 NY
+  const archived = new Date("2026-10-20T15:00:00Z"); // Oct 20, 11:00 NY
+
+  it("a deal counts from the day after its row was created, until the day it is archived", () => {
+    const d = deal({ createdAt: created, archivedAt: archived });
+    expect(dealActiveOn(d, zonedDayWindow("2026-10-10", NY))).toBe(false);
+    expect(dealActiveOn(d, zonedDayWindow("2026-10-11", NY))).toBe(true);
+    expect(dealActiveOn(d, zonedDayWindow("2026-10-19", NY))).toBe(true);
+    expect(dealActiveOn(d, zonedDayWindow("2026-10-20", NY))).toBe(false);
+    const cal = build({ deals: [d] });
+    expect(on(cal.days, "2026-10-10")).toMatchObject({ target: 0, status: "none" });
+    expect(on(cal.days, "2026-10-11")).toMatchObject({ target: 1, status: "missed" });
+    expect(on(cal.days, "2026-10-19").target).toBe(1);
+    expect(on(cal.days, "2026-10-20")).toMatchObject({ target: 0, status: "none" });
+  });
+
+  it("dailyVideos 0 (paused) is a zero-target day, and a video that day still shows", () => {
+    const cal = build({ deals: [deal({ dailyVideos: 0 })], synced: [row({})] });
+    expect(on(cal.days, "2026-10-20")).toMatchObject({ target: 0, posted: 1, status: "none" });
+    expect(on(cal.days, "2026-10-20").videos).toHaveLength(1);
+  });
+
+  it("targets add across the deals active that day", () => {
+    const cal = build({ deals: [deal({ dailyVideos: 2 }), deal({ id: "deal-b", dailyVideos: 1 })] });
+    expect(on(cal.days, "2026-10-05").target).toBe(3);
+  });
+});
+
+describe("what counts as posted", () => {
+  it("a video cross-posted to several platforms counts once, with every platform", () => {
+    const g = { unifiedVideoLink: { unifiedVideoId: "uv-1" } };
+    const tt = row({ ...g, viewCount: 50 });
+    const ig = row({ ...g, platform: "INSTAGRAM", viewCount: 900, connectedAccountId: "acc-ig" });
+    const day = on(build({ synced: [tt, ig] }).days, "2026-10-20");
+    expect(day).toMatchObject({ posted: 1, target: 1, status: "hit", platforms: ["INSTAGRAM", "TIKTOK"] });
+    // The representative row is the most-viewed one, the row the slideout opens.
+    expect(day.videos).toEqual([
+      { postId: ig.id, thumbnailUrl: expect.any(String), platforms: ["INSTAGRAM", "TIKTOK"] },
+    ]);
+  });
+
+  it("over-delivery on one deal never covers another's miss", () => {
+    const deals = [deal(), deal({ id: "deal-b" })];
+    const day = on(build({ deals, synced: [row({}), row({})] }).days, "2026-10-20");
+    expect(day).toMatchObject({ posted: 2, target: 2, status: "partial" });
+    const both = on(build({ deals, synced: [row({}), row({ deal: "deal-b" })] }).days, "2026-10-20");
+    expect(both).toMatchObject({ posted: 2, target: 2, status: "hit" });
+  });
+
+  it("a published Ripple post not synced yet counts, with no row to show", () => {
+    const day = on(build({ ripple: [ripple()] }).days, "2026-10-20");
+    expect(day).toMatchObject({ posted: 1, status: "hit", videos: [] });
+  });
+
+  it("a video on an account outside the deal set never counts", () => {
+    const day = on(build({ synced: [row({ deal: "someone-elses-deal" })] }).days, "2026-10-20");
+    expect(day).toMatchObject({ posted: 0, status: "missed" });
+  });
+
+  it("orders a day's videos by when they went live", () => {
+    const later = row({ postedAt: new Date("2026-10-20T20:00:00Z") });
+    const earlier = row({ postedAt: new Date("2026-10-20T13:00:00Z") });
+    const day = on(build({ synced: [later, earlier] }).days, "2026-10-20");
+    expect(day.videos.map((v) => v.postId)).toEqual([earlier.id, later.id]);
+  });
+});
+
+describe("statuses and the summary", () => {
+  it("future days are 'future' and carry no videos", () => {
+    const cal = build({});
+    expect(on(cal.days, "2026-10-23")).toMatchObject({ status: "future", posted: 0, videos: [] });
+    expect(on(cal.days, "2026-10-31").status).toBe("future");
+  });
+
+  it("hit / partial / missed on completed days", () => {
+    const deals = [deal({ dailyVideos: 2 })];
+    const cal = build({
+      deals,
+      synced: [
+        row({ postedAt: new Date("2026-10-05T15:00:00Z") }),
+        row({ postedAt: new Date("2026-10-05T16:00:00Z") }),
+        row({ postedAt: new Date("2026-10-06T15:00:00Z") }),
+      ],
+    });
+    expect(on(cal.days, "2026-10-05").status).toBe("hit");
+    expect(on(cal.days, "2026-10-06").status).toBe("partial");
+    expect(on(cal.days, "2026-10-07").status).toBe("missed");
+  });
+
+  it("the summary counts finished days with a target, and today only once it is hit", () => {
+    // Joined Oct 15 (NY): Oct 16-21 are six finished target days; today is Oct 22.
+    const deals = [deal({ createdAt: new Date("2026-10-15T15:00:00Z") })];
+    const hits = ["2026-10-16", "2026-10-18", "2026-10-21"].map((d) => row({ postedAt: new Date(`${d}T15:00:00Z`) }));
+    const open = build({ deals, synced: hits });
+    expect(on(open.days, "2026-10-22").status).toBe("missed");
+    expect(open.summary).toEqual({ hitDays: 3, targetDays: 6 });
+    const doneToday = build({ deals, synced: [...hits, row({ postedAt: new Date("2026-10-22T14:00:00Z") })] });
+    expect(on(doneToday.days, "2026-10-22").status).toBe("hit");
+    expect(doneToday.summary).toEqual({ hitDays: 4, targetDays: 7 });
+  });
+
+  it("a month with no deal reads 'none' everywhere and an empty summary", () => {
+    const cal = build({ deals: [] , synced: [row({})] });
+    expect(cal.days.filter((d) => d.date <= "2026-10-22").every((d) => d.status === "none" && d.posted === 0)).toBe(true);
+    expect(cal.summary).toEqual({ hitDays: 0, targetDays: 0 });
+  });
+});
+
+describe("loadDailyTargetCalendar — the reads", () => {
+  const COMMUNITY = { orgId: "org-c", orgKind: "COMMUNITY" as const };
+  const BRAND = { orgId: "org-b", orgKind: "BRAND" as const };
+  const STATUSES_WHERE = (args: { where: { status: { in: string[] } } }) => args.where.status.in;
+  const scheduledRows: (RipplePostRow & { id: string })[] = [];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    scheduledRows.length = 0;
+    mockPrisma.user.findUnique.mockResolvedValue({ timezone: null, driveWatchFolders: [{ timezone: "America/Los_Angeles" }] });
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      { id: "deal-a", userId: "creator-1", brandId: null, dailyVideos: 1, createdAt: JOINED, archivedAt: null },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    // The DB's status filter, applied for real: only rows whose status the
+    // query asks for come back.
+    mockPrisma.scheduledPost.findMany.mockImplementation(async (args: { where: { status: { in: string[] } } }) =>
+      scheduledRows.filter((r) => STATUSES_WHERE(args).includes(r.status)),
+    );
+  });
+
+  it("never counts a scheduled-but-unpublished post on a past day, even inside the overdue grace", () => {
+    // 00:30 in Los Angeles on Oct 21; a post scheduled for 23:45 on Oct 20 is
+    // only 45 minutes past due, which the reminders would still count.
+    const now = new Date("2026-10-21T07:30:00Z");
+    scheduledRows.push(
+      { id: "sp-1", ...ripple({ status: "SCHEDULED", scheduledAt: new Date("2026-10-21T06:45:00Z"), targets: [{ connectedAccountId: "acc-deal-a", platformPostId: null, publishedAt: null, platformPost: null, facebookCrosspostPlatformPost: null }] }) },
+      { id: "sp-2", ...ripple({ status: "PUBLISHING", scheduledAt: new Date("2026-10-21T06:50:00Z"), targets: [{ connectedAccountId: "acc-deal-a", platformPostId: null, publishedAt: null, platformPost: null, facebookCrosspostPlatformPost: null }] }) },
+    );
+    return loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-10", now).then((cal) => {
+      expect(STATUSES_WHERE(mockPrisma.scheduledPost.findMany.mock.calls[0][0])).toEqual(["PUBLISHED", "PARTIALLY_PUBLISHED"]);
+      expect(on(cal.days, "2026-10-20")).toMatchObject({ posted: 0, status: "missed" });
+    });
+  });
+
+  it("reads the creator's zone the reminders' way and bounds the reads to that month", async () => {
+    const cal = await loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-10", NOW);
+    expect(cal.timeZone).toBe("America/Los_Angeles");
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt).toEqual({
+      gte: new Date("2026-10-01T07:00:00Z"),
+      lt: new Date("2026-11-01T07:00:00Z"),
+    });
+    expect(where.mediaType).toEqual({ in: ["VIDEO", "REELS", "REEL"] });
+  });
+
+  it("no month = the creator's current local month", async () => {
+    // 2026-11-01 05:00Z is still Oct 31 in Los Angeles.
+    const cal = await loadDailyTargetCalendar(COMMUNITY, "creator-1", null, new Date("2026-11-01T05:00:00Z"));
+    expect(cal.month).toBe("2026-10");
+  });
+
+  it("deals come from the org's display lens; a community-owned program deal IS counted", async () => {
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      // The community's own program deal (Campaign.brandId = the community):
+      // the reminders skip it (daily-target-reminders.ts:98); this page counts it.
+      { id: "deal-ugm", userId: "creator-1", brandId: "org-c", dailyVideos: 2, createdAt: JOINED, archivedAt: null },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([row({ deal: "deal-ugm" })]);
+    const cal = await loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-10", NOW);
+    const dealWhere = mockPrisma.campaign.findMany.mock.calls[0][0].where;
+    expect(dealWhere).toEqual({
+      userId: "creator-1",
+      isMaster: false,
+      connectedAccounts: { some: { userId: "creator-1", disconnectedAt: null } },
+    });
+    expect(JSON.stringify(dealWhere)).not.toMatch(/orgType/);
+    expect(on(cal.days, "2026-10-20")).toMatchObject({ target: 2, posted: 1, status: "partial" });
+    expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount).toEqual({
+      userId: "creator-1",
+      disconnectedAt: null,
+      campaignId: { in: ["deal-ugm"] },
+    });
+  });
+
+  it("the brand lens pins deals and posts to this brand's and the creator's personal deals", async () => {
+    await loadDailyTargetCalendar(BRAND, "creator-1", "2026-10", NOW);
+    const lens = {
+      userId: "creator-1",
+      disconnectedAt: null,
+      OR: [{ campaign: { brandId: "org-b" } }, { campaignId: null }, { campaign: { brandId: null } }],
+    };
+    expect(mockPrisma.campaign.findMany.mock.calls[0][0].where.connectedAccounts).toEqual({ some: lens });
+    expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount).toEqual({
+      ...lens,
+      campaignId: { in: ["deal-a"] },
+    });
+  });
+
+  it("drops the org-root deal row and skips the post reads when no deal is left", async () => {
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      { id: "root", userId: "org-b", brandId: "org-b", dailyVideos: 3, createdAt: JOINED, archivedAt: null },
+    ]);
+    const cal = await loadDailyTargetCalendar(BRAND, "creator-1", "2026-10", NOW);
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
+    expect(cal.days.every((d) => d.target === 0)).toBe(true);
+  });
+
+  it("the payload is money-free and email-free", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      row({ paymentPerVideoSnapshot: 12.5, manualEarningsOverride: 40 }),
+    ]);
+    const cal = await loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-10", NOW);
+    const json = JSON.stringify(cal);
+    expect(json).not.toMatch(/email|payment|earnings|override|snapshot|amount|\$/i);
+    expect(Object.keys(cal).sort()).toEqual(["days", "month", "summary", "timeZone", "today"]);
+    expect(Object.keys(cal.days[0]).sort()).toEqual(["date", "platforms", "posted", "status", "target", "videos"]);
+  });
+});

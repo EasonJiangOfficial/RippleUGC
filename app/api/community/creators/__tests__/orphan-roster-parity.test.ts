@@ -46,8 +46,16 @@ const mockPrisma = vi.hoisted(() => ({
   connectedAccount: { findMany: vi.fn() },
   portfolio: { findMany: vi.fn() },
   progressLogEntry: { findMany: vi.fn() },
+  // Detail "now" facts (lib/org/creator-now.ts) — not under test here.
+  creatorTrendAlert: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+// Detail "now" facts read the roadmap; not under test here.
+vi.mock("@/lib/community/roadmap", async (orig) => ({
+  ...(await orig<typeof import("@/lib/community/roadmap")>()),
+  getMemberRoadmapProgressForLeader: vi.fn(async () => null),
+}));
 
 vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: (v: string | null) => Promise.resolve(v),
@@ -216,6 +224,7 @@ beforeEach(() => {
   ]);
   mockPrisma.portfolio.findMany.mockResolvedValue([]);
   mockPrisma.progressLogEntry.findMany.mockResolvedValue([]);
+  mockPrisma.creatorTrendAlert.findMany.mockResolvedValue([]);
   mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
 
   // The two calls under test: each route's OWN `where`, evaluated for real.

@@ -41,11 +41,15 @@ import { isTodosAndWeeklyGoalsTabHidden } from "@/lib/org/todos-weekly-goals";
 
 type Tab = "roadmap" | "todos" | "weekly-goals" | "notes";
 
+// The "notes" tab is LABELLED "Info" (2026-10-23): it holds CreatorInfoCard's
+// contact and 1:1 details, and "Notes" collided with the Progress log beside
+// it on the same page. The id stays "notes" — lib/org/todos-weekly-goals.ts
+// and its structure test name tab ids, not labels.
 const ALL_TABS: { id: Tab; label: string; Icon: typeof MapIcon }[] = [
   { id: "roadmap", label: "Roadmap", Icon: MapIcon },
   { id: "todos", label: "To-dos", Icon: ListChecks },
   { id: "weekly-goals", label: "Weekly goals", Icon: Target },
-  { id: "notes", label: "Notes", Icon: IdCard },
+  { id: "notes", label: "Info", Icon: IdCard },
 ];
 
 /**
@@ -130,8 +134,11 @@ export function CreatorMemberOpsCard({
 
   return (
     <GlassCard data-testid="creator-member-ops-card">
+      {/* Below 640px the four tabs drop their icons and tighten, so all of
+          them fit the phone column (they used to overflow: "Weekly g", and
+          Info off-screen with no scroll cue). */}
       <nav
-        className="mb-5 flex gap-1 overflow-x-auto whitespace-nowrap border-b border-themed"
+        className="mb-5 flex gap-0.5 overflow-x-auto whitespace-nowrap border-b border-themed sm:gap-1"
         role="tablist"
         aria-label="Member ops"
       >
@@ -142,13 +149,13 @@ export function CreatorMemberOpsCard({
             role="tab"
             aria-selected={tab === id}
             onClick={() => setTab(id)}
-            className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition ${
+            className={`inline-flex items-center justify-center gap-1.5 border-b-2 px-1.5 py-2.5 text-sm font-medium transition max-sm:flex-1 sm:px-3 ${
               tab === id
                 ? "border-[var(--color-primary)] text-themed"
                 : "border-transparent text-themed-muted hover:text-themed"
             }`}
           >
-            <Icon className="h-4 w-4" />
+            <Icon className="hidden h-4 w-4 sm:block" aria-hidden />
             {label}
           </button>
         ))}

@@ -32,6 +32,8 @@ import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
 import { routeHandler } from "@/lib/api/json-boundary";
+import { loadCreatorNowFacts } from "@/lib/org/creator-now";
+import { TRACKER_PHASE_INCLUDE } from "@/lib/org/tracker";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD
@@ -90,6 +92,9 @@ export async function GET(
       creator: {
         select: { id: true, name: true, email: true, image: true },
       },
+      // "Now" facts: status pill + tracker columns (scalars ride the include).
+      status: { select: { id: true, label: true, color: true } },
+      ...TRACKER_PHASE_INCLUDE,
     },
   });
 
@@ -131,6 +136,7 @@ export async function GET(
         username: true,
         platformUserId: true,
         campaignId: true,
+        needsReauthAt: true,
         campaign: { select: { id: true, name: true } },
       },
     }),
@@ -160,6 +166,7 @@ export async function GET(
         mediaUrl: true,
         permalinkUrl: true,
         postedAt: true,
+        mediaType: true,
         unifiedVideoLink: { select: { unifiedVideoId: true } },
         connectedAccount: { select: { username: true } },
       },
@@ -342,7 +349,23 @@ export async function GET(
     ).values(),
   ).sort((a, b) => a.name.localeCompare(b.name));
 
+  // "Now" facts (status, tracker, day N, roadmap, MEMBER check-in, 7d videos),
+  // counted over the same de-duped post set as the hero numbers.
+  const nowFacts = await loadCreatorNowFacts({
+    orgId: brandId,
+    creatorId,
+    membership,
+    posts: uniquePosts,
+    now,
+  });
+  const reauthHandles = new Set(
+    connectedAccounts
+      .filter((a) => a.needsReauthAt)
+      .map((a) => `${a.platform}:${a.username}`),
+  );
+
   return NextResponse.json({
+    now: nowFacts,
     creator: {
       id: membership.creator.id,
       name: membership.creator.name,
@@ -373,6 +396,7 @@ export async function GET(
                 platform: a.platform,
                 username: a.username as string,
                 profileUrl: accountProfileUrls.get(a.id) ?? null,
+                needsReauth: reauthHandles.has(`${a.platform}:${a.username}`),
               },
             ]),
         ).values(),

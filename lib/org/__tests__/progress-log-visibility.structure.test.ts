@@ -168,7 +168,11 @@ const CREATOR_FACING = ["lib/community/member-progress-log.ts"];
  *   · both roster routes are behind requireBrandSession / requireCommunityLeader
  *     and are classified "not the view-as acting-user lane" in
  *     lib/community/impersonation-route-classes.ts;
- *   · the Discord dispatcher only WRITES.
+ *   · the Discord dispatcher only WRITES;
+ *   · lib/org/creator-now.ts (2026-10-23) reads only the latest MEMBER entry's
+ *     date for the "Checked in" fact on the creator-detail hero GETs
+ *     (requireBrandSession / requireCommunityLeader, classified "not the view-as
+ *     acting-user lane"); it never returns an entry body.
  */
 const LEADER_FACING = [
   "app/api/brand/creators/route.ts",
@@ -176,6 +180,7 @@ const LEADER_FACING = [
   "app/api/org/members/[creatorId]/progress-log/[entryId]/route.ts",
   "app/api/org/members/[creatorId]/progress-log/route.ts",
   "lib/discord/commands/handle.ts",
+  "lib/org/creator-now.ts",
 ];
 
 describe("the set of files touching ProgressLogEntry is pinned", () => {

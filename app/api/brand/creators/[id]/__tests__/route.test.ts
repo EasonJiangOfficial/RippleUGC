@@ -23,7 +23,12 @@ const mocks = vi.hoisted(() => ({
     portfolio: { findMany: vi.fn() },
     // Team-member resolution path of requireBrandSession (non-BRAND roles).
     brandTeamMember: { findMany: vi.fn() },
+    // "Now" facts (lib/org/creator-now.ts): MEMBER-authored check-ins.
+    progressLogEntry: { findMany: vi.fn() },
+    // "Now" facts: up to 2 open creator trend alerts.
+    creatorTrendAlert: { findMany: vi.fn() },
   },
+  roadmap: vi.fn(),
   getServerSession: vi.fn(),
   createId: vi.fn(() => "abcdefghxyz"),
 }));
@@ -32,6 +37,9 @@ vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 vi.mock("@paralleldrive/cuid2", () => ({ createId: mocks.createId }));
+vi.mock("@/lib/community/roadmap", () => ({
+  getMemberRoadmapProgressForLeader: (...a: unknown[]) => mocks.roadmap(...a),
+}));
 
 import { GET } from "@/app/api/brand/creators/[id]/route";
 import { NextRequest } from "next/server";
@@ -62,6 +70,9 @@ function seedBaseline() {
   mocks.prisma.platformPost.findMany.mockResolvedValue([]);
   mocks.prisma.user.findMany.mockResolvedValue([]);
   mocks.prisma.portfolio.findMany.mockResolvedValue([]);
+  mocks.prisma.progressLogEntry.findMany.mockResolvedValue([]);
+  mocks.prisma.creatorTrendAlert.findMany.mockResolvedValue([]);
+  mocks.roadmap.mockResolvedValue(null);
   mocks.prisma.payment.findMany.mockResolvedValue([]);
   mocks.prisma.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
 }
@@ -564,5 +575,95 @@ describe("GET /api/brand/creators/[id]", () => {
     expect(platformSum).toBe(350);
     expect(overTimeSum).toBe(350);
     expect(platformSum).toBe(overTimeSum);
+  });
+});
+
+describe("GET /api/brand/creators/[id] · now facts + needsReauth (parity)", () => {
+  const DAY = 86_400_000;
+  const ago = (d: number) => new Date(Date.now() - d * DAY);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
+  });
+
+  it("emits the same now-facts shape as the community route, MEMBER-only check-in, de-duped 7d videos", async () => {
+    seedBrand();
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue({
+      brandId: "brand-1",
+      creatorId: "creator-A",
+      joinedAt: ago(9.5),
+      creator: { id: "creator-A", name: "Alice", email: "a@x.com", image: null },
+      status: { id: "st-1", label: "Active", color: "#00aa00" },
+      trackerLight: "GREEN",
+      trackerStartDate: null,
+      trackerMilestone: null,
+      trackerNotes: null,
+      trackerPhase: null,
+    });
+    seedBaseline();
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([
+      { id: "a1", platform: "INSTAGRAM", username: "alice", platformUserId: null, needsReauthAt: new Date() },
+      { id: "a2", platform: "TIKTOK", username: "alicetok", platformUserId: null, needsReauthAt: null },
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      { id: "p1", platformPostId: "ig-1", platform: "INSTAGRAM", mediaType: "REEL", viewCount: 1, mediaUrl: null, postedAt: ago(1), unifiedVideoLink: { unifiedVideoId: "uv-1" } },
+      { id: "p2", platformPostId: "tt-1", platform: "TIKTOK", mediaType: "VIDEO", viewCount: 1, mediaUrl: null, postedAt: ago(1), unifiedVideoLink: { unifiedVideoId: "uv-1" } },
+      { id: "p3", platformPostId: "tt-2", platform: "TIKTOK", mediaType: "VIDEO", viewCount: 1, mediaUrl: null, postedAt: ago(30), unifiedVideoLink: null },
+      // A carousel in the window is not a video (the calendar's rule).
+      { id: "p4", platformPostId: "ig-2", platform: "INSTAGRAM", mediaType: "CAROUSEL_ALBUM", viewCount: 1, mediaUrl: null, postedAt: ago(1), unifiedVideoLink: null },
+    ]);
+    mocks.prisma.progressLogEntry.findMany.mockResolvedValue([
+      { creatorId: "creator-A", authorRole: "MEMBER", entryDate: new Date("2026-10-22T00:00:00.000Z"), body: "x" },
+    ]);
+    mocks.roadmap.mockResolvedValue({ done: 1, total: 4, overdue: 0, steps: [] });
+    mocks.prisma.creatorTrendAlert.findMany.mockResolvedValue([
+      { id: "al-1", title: "Views dropped 40%" },
+      { id: "al-2", title: "No posts in 5 days" },
+    ]);
+
+    const res = await GET(req(), params("creator-A"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    expect(body.now).toEqual({
+      status: { id: "st-1", label: "Active", color: "#00aa00" },
+      tracker: { light: "GREEN", startDate: null, milestone: null, notes: null, phase: null },
+      // 2026-10-23 ruling: Day N = the roster's days figure (join day = 0).
+      dayN: 9,
+      roadmap: { done: 1, total: 4, overdue: 0 },
+      lastCheckIn: "2026-10-22T00:00:00.000Z",
+      videosLast7d: 1,
+      openAlerts: [
+        { id: "al-1", title: "Views dropped 40%" },
+        { id: "al-2", title: "No posts in 5 days" },
+      ],
+    });
+    // Keyed on the session BRAND id (not a team member's userId), gated on Alerts.
+    expect(mocks.prisma.creatorTrendAlert.findMany.mock.calls[0][0].where).toMatchObject({
+      brandId: "brand-1",
+      creatorId: "creator-A",
+      dismissedAt: null,
+      brand: { alertsEnabled: true },
+    });
+    expect(mocks.prisma.progressLogEntry.findMany.mock.calls[0][0].where).toEqual({
+      brandId: "brand-1",
+      creatorId: { in: ["creator-A"] },
+      authorRole: "MEMBER",
+    });
+    const byUser = Object.fromEntries(
+      body.creator.accounts.map((a: { username: string; needsReauth: boolean }) => [a.username, a.needsReauth]),
+    );
+    expect(byUser).toEqual({ alice: true, alicetok: false });
+  });
+
+  it("keeps the 404 IDOR guard: a non-member never triggers a now-facts read", async () => {
+    seedBrand();
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue(null);
+    const res = await GET(req(), params("creator-A"));
+    expect(res.status).toBe(404);
+    expect(mocks.prisma.progressLogEntry.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.creatorTrendAlert.findMany).not.toHaveBeenCalled();
+    expect(mocks.roadmap).not.toHaveBeenCalled();
   });
 });

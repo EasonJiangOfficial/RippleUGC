@@ -1,0 +1,311 @@
+// @vitest-environment jsdom
+/**
+ * CreatorIdentityBlock — the top of both coach creator pages: identity plus the
+ * "now" facts (contract E). Owner, 2026-10-23: "combine these ... understand
+ * where they're at right now (with notes and updates and details and stuff)".
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
+import type { CreatorNowFacts } from "@/lib/org/creator-now";
+
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
+vi.mock("@/lib/toast-context", () => ({ useToast: () => toast }));
+
+import {
+  CreatorIdentityBlock,
+  type CreatorIdentityBlockProps,
+} from "@/components/org/CreatorIdentityBlock";
+
+const DAY = 86_400_000;
+
+/**
+ * A check-in `n` days before the viewer's local today, shaped the way the
+ * route sends it: a calendar date at UTC midnight. 2026-10-23 ruling (review
+ * UI-7): the block counts the viewer's local days, so a raw `Date.now() - n`
+ * instant no longer models the payload (it read one day off in a US evening).
+ */
+function checkInDaysAgo(n: number): string {
+  const d = new Date();
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate() - n)).toISOString();
+}
+
+function now(over: Partial<CreatorNowFacts> = {}): CreatorNowFacts {
+  return {
+    status: null,
+    tracker: { light: null, startDate: null, milestone: null, notes: null, phase: null },
+    dayN: 9,
+    roadmap: null,
+    lastCheckIn: null,
+    videosLast7d: 0,
+    openAlerts: [],
+    ...over,
+  };
+}
+
+function props(over: Partial<CreatorIdentityBlockProps> = {}): CreatorIdentityBlockProps {
+  return {
+    orgKind: "community",
+    creatorId: "c1",
+    name: "Francis Cedro",
+    username: "francis.cedro",
+    image: null,
+    joinedAt: "2026-10-14T15:00:00.000Z",
+    totalViews: 4400,
+    publicProfileUrl: null,
+    accounts: [{ platform: "TIKTOK", username: "francis.cedro", profileUrl: null }],
+    deals: [{ id: "d1", name: "Mohammed Studies" }],
+    brands: [],
+    now: now(),
+    readOnly: false,
+    ...over,
+  };
+}
+
+function installFetch(statuses: { id: string; label: string; color: string }[] = []) {
+  const calls: { url: string; method: string; body?: string }[] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, method: init?.method ?? "GET", body: init?.body as string | undefined });
+    if (url.startsWith("/api/org/member-statuses")) {
+      return new Response(JSON.stringify({ statuses }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return calls;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("CreatorIdentityBlock — identity", () => {
+  it("shows total views once, the handle chip, the UGC deal chip and Day N with the join date on hover", () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props()} />);
+    expect(screen.getByRole("heading", { level: 1, name: "Francis Cedro" })).toBeInTheDocument();
+    expect(screen.getAllByText("4.4K")).toHaveLength(1);
+    const chips = screen.getByRole("list", { name: "Accounts and UGC deals" });
+    expect(within(chips).getByText("@francis.cedro")).toBeInTheDocument();
+    expect(within(chips).getAllByLabelText("TikTok")).toHaveLength(1);
+    expect(within(chips).getByText("Mohammed Studies")).toBeInTheDocument();
+    const day = within(chips).getByText(/^Day/);
+    expect(day).toHaveTextContent("Day 9");
+    expect(day.getAttribute("title")).toMatch(/^Joined October 14, 2026$/);
+    expect(screen.getByRole("link", { name: "Back to Creators" })).toHaveAttribute(
+      "href",
+      "/community/creators",
+    );
+  });
+
+  it("marks a lapsed account amber with Reconnect, and no other chip", () => {
+    installFetch();
+    render(
+      <CreatorIdentityBlock
+        {...props({
+          accounts: [
+            { platform: "TIKTOK", username: "francis.cedro", needsReauth: false },
+            { platform: "INSTAGRAM", username: "francis.ig", needsReauth: true },
+          ],
+        })}
+      />,
+    );
+    const ig = screen.getByRole("link", { name: /francis\.ig on Instagram, needs reconnecting/ });
+    expect(ig).toHaveTextContent("Reconnect");
+    expect(ig.className).toContain("--color-warning");
+    const tt = screen.getByRole("link", { name: /francis\.cedro on TikTok$/ });
+    expect(tt).not.toHaveTextContent("Reconnect");
+  });
+
+  it("renders brand chips only when there are brands", () => {
+    installFetch();
+    const { rerender } = render(<CreatorIdentityBlock {...props()} />);
+    expect(screen.queryByText("Acme")).not.toBeInTheDocument();
+    rerender(<CreatorIdentityBlock {...props({ brands: ["Acme"] })} />);
+    expect(screen.getByText("Acme")).toBeInTheDocument();
+  });
+
+  it("falls back to the handle, never an email, when there is no name", () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props({ name: null, username: "casey" })} />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("@casey");
+  });
+});
+
+describe("CreatorIdentityBlock — the now facts line", () => {
+  it("S1: a new creator shows only the 7-day count (nothing to report is not news)", () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props({ now: now({ videosLast7d: 2 }) })} />);
+    const line = screen.getByTestId("identity-now");
+    expect(line).toHaveTextContent(/^2 videos in 7d$/);
+  });
+
+  it("an active student: step, overdue, check-in, singular video, milestone, bottleneck", () => {
+    installFetch();
+    render(
+      <CreatorIdentityBlock
+        {...props({
+          now: now({
+            roadmap: { done: 5, total: 12, overdue: 2 },
+            lastCheckIn: checkInDaysAgo(1),
+            videosLast7d: 1,
+            tracker: {
+              light: "YELLOW",
+              startDate: null,
+              milestone: "First 10K video",
+              notes: "Hooks run long",
+              phase: { id: "ph2", label: "Phase 2", sortOrder: 1 },
+            },
+          }),
+        })}
+      />,
+    );
+    const line = screen.getByTestId("identity-now");
+    expect(line).toHaveTextContent("Step 6 of 12");
+    expect(within(line).getByText("· 2 overdue")).toBeInTheDocument();
+    expect(line).toHaveTextContent("Checked in 1d ago");
+    expect(line).toHaveTextContent("1 video in 7d");
+    expect(within(line).getByText("Next: First 10K video").closest("li")).toHaveAttribute(
+      "title",
+      "First 10K video",
+    );
+    expect(within(line).getByText("Bottleneck: Hooks run long")).toBeInTheDocument();
+    // Phase and light in one chip, the light's word beside its dot.
+    expect(screen.getByTestId("identity-phase")).toHaveTextContent("Phase 2 · At risk");
+  });
+
+  it("a finished roadmap says so instead of a step past the end", () => {
+    installFetch();
+    render(
+      <CreatorIdentityBlock {...props({ now: now({ roadmap: { done: 12, total: 12, overdue: 0 } }) })} />,
+    );
+    expect(screen.getByTestId("identity-now")).toHaveTextContent("All 12 steps done");
+    expect(screen.queryByText(/overdue/)).not.toBeInTheDocument();
+  });
+
+  it("a stale check-in (3+ days) turns amber; a fresh one does not", () => {
+    installFetch();
+    const { rerender } = render(
+      <CreatorIdentityBlock
+        {...props({ now: now({ lastCheckIn: checkInDaysAgo(4) }) })}
+      />,
+    );
+    const stale = screen.getByText("Checked in 4d ago").closest("li")!;
+    expect(stale.className).toContain("--color-warning");
+    rerender(
+      <CreatorIdentityBlock
+        {...props({ now: now({ lastCheckIn: checkInDaysAgo(1) }) })}
+      />,
+    );
+    expect(screen.getByText("Checked in 1d ago").closest("li")!.className).not.toContain(
+      "--color-warning",
+    );
+  });
+
+  // A US evening after UTC midnight: 17:25 PDT on Oct 23 is 00:25 UTC on Oct 24.
+  // The newest check-in is dated Oct 22 (a calendar date, stored as UTC
+  // midnight), which is YESTERDAY for the coach, the same day the log row
+  // directly below prints.
+  it("'Checked in Nd ago' counts the viewer's local days, not UTC days", () => {
+    const tz = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-24T00:25:00.000Z"));
+    try {
+      installFetch();
+      render(<CreatorIdentityBlock {...props({ now: now({ lastCheckIn: "2026-10-22T00:00:00.000Z" }) })} />);
+      const line = screen.getByText("Checked in 1d ago").closest("li")!;
+      expect(line).toHaveAttribute("title", "Last check-in October 22, 2026");
+    } finally {
+      vi.useRealTimers();
+      process.env.TZ = tz;
+    }
+  });
+
+  it("lists up to the open alerts it is given, each linking to Alerts; none when alerts are off", () => {
+    installFetch();
+    const { rerender } = render(
+      <CreatorIdentityBlock
+        {...props({
+          orgKind: "brand",
+          now: now({ openAlerts: [{ id: "a1", title: "Views down 41% this week" }] }),
+        })}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "Views down 41% this week" })).toHaveAttribute(
+      "href",
+      "/brand/alerts",
+    );
+    rerender(<CreatorIdentityBlock {...props({ orgKind: "brand", now: now({ openAlerts: [] }) })} />);
+    expect(screen.queryByRole("link", { name: /Views down/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("CreatorIdentityBlock — status", () => {
+  const STATUSES = [
+    { id: "s1", label: "Posting daily", color: "#16a34a" },
+    { id: "s2", label: "Needs a call", color: "#dc2626" },
+  ];
+
+  it("View-as: pill only, no control, and no status fetch", () => {
+    const calls = installFetch(STATUSES);
+    render(
+      <CreatorIdentityBlock {...props({ readOnly: true, now: now({ status: STATUSES[0] }) })} />,
+    );
+    expect(screen.getByText("Posting daily")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(calls.some((c) => c.url.includes("member-statuses"))).toBe(false);
+  });
+
+  it("adopts a different status from a fresh payload (the brand twin's silent refetch)", () => {
+    installFetch(STATUSES);
+    const { rerender } = render(
+      <CreatorIdentityBlock {...props({ readOnly: true, now: now({ status: STATUSES[0] }) })} />,
+    );
+    expect(screen.getByText("Posting daily")).toBeInTheDocument();
+    rerender(
+      <CreatorIdentityBlock {...props({ readOnly: true, now: now({ status: STATUSES[1] }) })} />,
+    );
+    expect(screen.getByText("Needs a call")).toBeInTheDocument();
+    expect(screen.queryByText("Posting daily")).not.toBeInTheDocument();
+  });
+
+  it("a leader changes the status through the shared picker (optimistic PATCH)", async () => {
+    const calls = installFetch(STATUSES);
+    render(<CreatorIdentityBlock {...props({ now: now({ status: STATUSES[0] }) })} />);
+    const select = await screen.findByRole("combobox", { name: "Set status for Francis Cedro" });
+    fireEvent.change(select, { target: { value: "s2" } });
+    expect(select).toHaveValue("s2");
+    await waitFor(() => {
+      const patch = calls.find((c) => c.method === "PATCH");
+      expect(patch?.url).toBe("/api/org/members/c1/status?orgKind=community");
+      expect(JSON.parse(patch!.body!)).toEqual({ statusId: "s2" });
+    });
+  });
+
+  it("rolls back and toasts when the PATCH fails", async () => {
+    installFetch(STATUSES);
+    const base = globalThis.fetch as unknown as (i: RequestInfo | URL, n?: RequestInit) => Promise<Response>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        init?.method === "PATCH"
+          ? new Response(JSON.stringify({ error: "Member not found" }), { status: 404 })
+          : base(input, init),
+      ),
+    );
+    render(<CreatorIdentityBlock {...props({ now: now({ status: STATUSES[0] }) })} />);
+    const select = await screen.findByRole("combobox", { name: "Set status for Francis Cedro" });
+    fireEvent.change(select, { target: { value: "s2" } });
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Member not found"));
+    expect(select).toHaveValue("s1");
+  });
+
+  it("renders nothing for status when the org has no statuses and none is set", async () => {
+    const calls = installFetch([]);
+    render(<CreatorIdentityBlock {...props()} />);
+    await waitFor(() => expect(calls.some((c) => c.url.includes("member-statuses"))).toBe(true));
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Set up statuses/)).not.toBeInTheDocument();
+  });
+});

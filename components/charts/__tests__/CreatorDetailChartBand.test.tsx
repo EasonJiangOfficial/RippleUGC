@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 /**
- * CreatorDetailChartBand — compact ChartCard trio for leader creator-detail.
+ * CreatorDetailChartBand.tsx — the brand creator page's monthly earnings card.
  *
- * Callers: brand/community creator-detail pages (vitest only for this file).
- * API: none — props mirror GET /api/{brand|community}/creators/[id] chart fields.
- * Schema: viewsOverTime[{date,views}], viewsPerPlatform{instagram,tiktok,...},
- * earningsPerMonth[{month,earnings}] | postFrequency[{date,posts}].
- * User: "Replace these current components with the other ones."
+ * Caller: app/brand/creators/[id]/page.tsx (below the matching library).
+ * API: none — `earningsPerMonth` mirrors GET /api/brand/creators/[id].
+ * The views-over-time, views-by-platform and posting-cadence cards (and the
+ * band that held all three) were removed by the 2026-10-23 coach-page ruling.
  */
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -54,39 +53,25 @@ vi.mock("recharts", () => {
   };
 });
 
-import { CreatorDetailChartBand } from "@/components/charts/CreatorDetailChartBand";
+import * as band from "@/components/charts/CreatorDetailChartBand";
+import { MonthlyEarningsCard } from "@/components/charts/CreatorDetailChartBand";
 
-describe("CreatorDetailChartBand", () => {
-  it("renders the brand trio: views, platform donut, earnings", () => {
-    render(
-      <CreatorDetailChartBand
-        variant="brand"
-        viewsOverTime={[{ date: "2026-07-01", views: 1200 }]}
-        viewsPerPlatform={{
-          instagram: 800,
-          tiktok: 400,
-          youtube: 0,
-          facebook: 0,
-        }}
-        earningsPerMonth={[{ month: "2026-07", earnings: 250 }]}
-      />,
-    );
-    expect(screen.getByText("Views over time")).toBeTruthy();
-    expect(screen.getByText("Views by platform")).toBeTruthy();
+describe("MonthlyEarningsCard", () => {
+  it("renders the brand earnings chart", () => {
+    render(<MonthlyEarningsCard earningsPerMonth={[{ month: "2026-07", earnings: 250 }]} />);
     expect(screen.getByText("Earnings over time")).toBeTruthy();
-    expect(screen.queryByText("Posting cadence")).toBeNull();
+    expect(screen.queryByText("No earnings in the last 12 months")).toBeNull();
   });
 
-  it("renders posting cadence instead of earnings for community", () => {
-    render(
-      <CreatorDetailChartBand
-        variant="community"
-        viewsOverTime={[{ date: "2026-07-01", views: 50 }]}
-        viewsPerPlatform={{ instagram: 50, tiktok: 0 }}
-        postFrequency={[{ date: "2026-07-01", posts: 2 }]}
-      />,
-    );
-    expect(screen.getByText("Posting cadence")).toBeTruthy();
-    expect(screen.queryByText("Earnings over time")).toBeNull();
+  it("shows the empty state for a year with no earnings", () => {
+    render(<MonthlyEarningsCard earningsPerMonth={[{ month: "2026-07", earnings: 0 }]} />);
+    expect(screen.getByText("No earnings in the last 12 months")).toBeTruthy();
+  });
+
+  // 2026-10-23 coach-page ruling: the views charts and posting cadence are
+  // gone from both creator twins (the daily target calendar replaces cadence),
+  // and the three-card band went with them.
+  it("exports nothing but the earnings card", () => {
+    expect(Object.keys(band).sort()).toEqual(["MonthlyEarningsCard"]);
   });
 });
