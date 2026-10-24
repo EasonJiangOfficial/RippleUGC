@@ -261,6 +261,29 @@ describe("the cover picker follows the video, not the branch", () => {
     await expectPicker();
   });
 
+  it("follows the editor's cut once the creator uses it", async () => {
+    // The load sets persistedVideoId to the filmed clip. Accepting the cut
+    // makes the cut the video that posts, so the picker must move to it, not
+    // keep saving a cover onto a clip that no longer publishes.
+    stubFetch(
+      makePost({
+        video: VIDEO,
+        editedVideo: { id: "vid-cut", filename: "cut.mp4" },
+        editedVideoUrl: null,
+      }),
+    );
+    render(<PlannerSlideout {...slideoutProps()} />);
+    await expectPicker();
+
+    fireEvent.click(await screen.findByTestId("editor-delivery-use"));
+
+    await waitFor(() => {
+      expect(
+        vi.mocked(fetch).mock.calls.some(([u]) => String(u) === "/api/videos/vid-cut/cover"),
+      ).toBe(true);
+    });
+  });
+
   it("still shows on an existing post that already has a video", async () => {
     stubFetch(makePost({ video: VIDEO }));
     render(<PlannerSlideout {...slideoutProps()} />);

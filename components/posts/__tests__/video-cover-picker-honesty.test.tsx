@@ -27,13 +27,14 @@
  *
  *   1. frames come from the server, so no codec is required of the browser,
  *   2. no filmstrip means NO SLIDER — there is no scale left to fabricate,
- *   3. "Use this frame" is unclickable until a real frame is on screen,
+ *   3. "Use this frame" is unclickable until a real frame is on screen, and
+ *      gone entirely when there will never be one,
  *   4. what gets saved is the offset of the tile that was drawn,
  *   5. the way out ("Upload image") is offered exactly when picking cannot work.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { VideoCoverPicker } from "@/components/posts/VideoCoverPicker";
 
 vi.mock("@/lib/toast-context", () => ({
@@ -220,23 +221,24 @@ describe("a video whose frames cannot be produced is REFUSED, never faked", () =
     expect(screen.getByTestId("cover-frame-offset")).toHaveTextContent("");
   });
 
-  it("says so plainly instead of leaving a black box", async () => {
-    stubFetch({ filmstrip: { body: { status: "failed", reason: "no-video-stream" } } });
-    render(<VideoCoverPicker videoId="vid-1" />);
-    await openPicker();
-
-    expect(await screen.findByTestId("cover-frame-failed")).toHaveTextContent(
-      "We could not read frames from this video",
-    );
-  });
-
-  it("DISABLES 'Use this frame' — nobody saves a frame they could not see", async () => {
+  it("says so in ONE short line, never twice", async () => {
+    // Owner, 2026-10-23: the subtitle and a box under it said the same thing.
     stubFetch({ filmstrip: { body: { status: "failed", reason: "no-video-stream" } } });
     render(<VideoCoverPicker videoId="vid-1" />);
     await openPicker();
 
     await screen.findByTestId("cover-frame-failed");
-    expect(screen.getByRole("button", { name: "Use this frame" })).toBeDisabled();
+    expect(screen.getAllByText(/could not read frames/i)).toHaveLength(1);
+    expect(screen.queryByText(/nothing to pick|leave it and let/i)).not.toBeInTheDocument();
+  });
+
+  it("HIDES 'Use this frame' — no dead button with nothing to pick", async () => {
+    stubFetch({ filmstrip: { body: { status: "failed", reason: "no-video-stream" } } });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    await openPicker();
+
+    await screen.findByTestId("cover-frame-failed");
+    expect(screen.queryByRole("button", { name: "Use this frame" })).not.toBeInTheDocument();
   });
 
   it("keeps 'Use this frame' disabled while the render is still queued", async () => {
@@ -264,9 +266,37 @@ describe("a video whose frames cannot be produced is REFUSED, never faked", () =
     await openPicker();
 
     const refusal = await screen.findByTestId("cover-frame-failed");
-    expect(
-      within(refusal).getByRole("button", { name: "Upload image" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload image" })).toBe(refusal);
+  });
+});
+
+describe("a refusal says WHY, so the creator knows if reopening helps", () => {
+  it("says the file is gone for a posted video whose bytes were swept", async () => {
+    stubFetch({ filmstrip: { body: { status: "failed", reason: "missing-source" } } });
+    render(<VideoCoverPicker videoId="vid-1" />);
+    await openPicker();
+
+    await screen.findByTestId("cover-frame-failed");
+    expect(screen.getByText(/file is no longer stored/i)).toBeInTheDocument();
+    expect(screen.queryByText(/could not read frames/i)).not.toBeInTheDocument();
+  });
+
+  it("does not call a slow render a failure to read the video", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      stubFetch({ filmstrip: { body: { status: "pending" } } });
+      render(<VideoCoverPicker videoId="vid-1" />);
+      await openPicker();
+      await screen.findByTestId("cover-frame-pending");
+
+      await vi.advanceTimersByTimeAsync(2000 * 46);
+
+      await screen.findByTestId("cover-frame-failed");
+      expect(screen.getByText(/taking longer than usual/i)).toBeInTheDocument();
+      expect(screen.queryByText(/could not read frames/i)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -457,7 +487,7 @@ describe("zooming did NOT weaken the refusal — no frame, no controls", () => {
     await screen.findByTestId("cover-frame-failed");
     expect(screen.queryByLabelText("Cover zoom")).not.toBeInTheDocument();
     expect(screen.queryByTestId("cover-crop-window")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Use this frame" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Use this frame" })).not.toBeInTheDocument();
   });
 
   it("offers no zoom while the render is still queued", async () => {

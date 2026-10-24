@@ -1023,7 +1023,16 @@ async function addWithoutCorpse<T, R, N extends string>(
   if (typeof job?.getState !== "function") return true;
   const state = await job.getState();
   if (!corpseStates.includes(state)) return true;
-  await job.remove();
+  try {
+    await job.remove();
+  } catch (err) {
+    // A concurrent caller already swapped the corpse and its fresh job is
+    // locked by a worker, so `remove()` refuses. That fresh job IS the work
+    // this call wanted; only a corpse still sitting under the id is an error.
+    const now = await job.getState().catch(() => state);
+    if (corpseStates.includes(now)) throw err;
+    return true;
+  }
   await queue.add(name, data, opts);
   return true;
 }
@@ -1619,7 +1628,11 @@ export function filmstripJobId(videoId: string): string {
 
 /** Enqueue the filmstrip render. Idempotent: BullMQ ignores a duplicate jobId
  *  while the previous one is still waiting, active, completed or failed. */
-export async function enqueueFilmstrip(videoId: string): Promise<void> {
+export async function enqueueFilmstrip(
+  videoId: string,
+  /** Set by the route when it re-queues a failed render; see FILMSTRIP_MAX_RERUNS. */
+  reruns?: number,
+): Promise<void> {
   // ⛳ NOT a bare `add()` — see `addWithoutCorpse`. `removeOnFail: { count:
   // 500 }` retains a failed render under this static id, so a later enqueue
   // resolved successfully and produced NO runnable work; the picker answered
@@ -1627,15 +1640,13 @@ export async function enqueueFilmstrip(videoId: string): Promise<void> {
   // the corpse survived. Only `failed` is a corpse: a completed job is
   // retained on purpose so a late poll can still read its verdict.
   //
-  // ⚠️ THIS ALONE DOES NOT GIVE THE CREATOR A RETRY. `app/api/videos/[id]/
-  // filmstrip/route.ts` calls this only when `getJob()` returns null, and
-  // returns terminal `failed` when a failed job exists — so nothing on the
-  // read path ever reaches here to replace the corpse. That route is a
-  // separate owner's file; this makes the retry POSSIBLE, it does not wire it.
+  // `app/api/videos/[id]/filmstrip/route.ts` calls this when there is no job,
+  // and again for a FAILED job older than its retry cooldown — that second
+  // call is what this corpse swap exists for.
   await addWithoutCorpse(
     filmstripQueue,
     "video-filmstrip",
-    { videoId } satisfies FilmstripJobData,
+    (reruns ? { videoId, reruns } : { videoId }) satisfies FilmstripJobData,
     { jobId: filmstripJobId(videoId) },
     ["failed"],
   );

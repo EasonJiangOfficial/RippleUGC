@@ -14,6 +14,7 @@
  * rather than register new ones so handlers never double-fire.
  */
 import { reportClientError } from "@/lib/client-report";
+import { redactLogText } from "@/lib/log-redact";
 
 export interface ErrorLogEntry {
   timestamp: string;
@@ -27,7 +28,12 @@ export interface ErrorLogEntry {
 const MAX_ENTRIES = 50;
 const logs: ErrorLogEntry[] = [];
 
+// Entries reach debug reports. A failed fetch to a presigned S3 URL (an upload
+// PUT) would otherwise carry its X-Amz-Credential / X-Amz-Signature there.
 function push(entry: ErrorLogEntry) {
+  entry.message = redactLogText(entry.message);
+  if (entry.url) entry.url = redactLogText(entry.url);
+  if (entry.stack) entry.stack = redactLogText(entry.stack);
   logs.push(entry);
   if (logs.length > MAX_ENTRIES) logs.shift();
 }

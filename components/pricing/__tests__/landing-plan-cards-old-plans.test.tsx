@@ -15,11 +15,7 @@
  * card, and nothing for Lite. Everything else in the module is the real one.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
-
-import { ANSWERS_KEY } from "@/components/pricing/flow/storage";
-import { FLOW_DEFAULTS } from "@/lib/landing/earnings-flow";
-import { NEED_DEFAULTS } from "@/components/pricing/flow/recommend";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 
 vi.mock("@/lib/pricing-display", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/pricing-display")>();
@@ -106,15 +102,6 @@ beforeEach(() => {
     thresholds = [];
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } as any;
-  window.localStorage.setItem(
-    ANSWERS_KEY,
-    JSON.stringify({
-      v: 2,
-      answers: FLOW_DEFAULTS,
-      needs: NEED_DEFAULTS,
-      answeredAt: new Date().toISOString(),
-    }),
-  );
 });
 
 afterEach(() => {
@@ -122,15 +109,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// Ruling 2026-10-23 ("remove the typeform from everywhere"): the cards render on
+// load, so there is no questionnaire to walk through first.
 async function openCards() {
   const { default: LandingClient } = await import("@/app/LandingClient");
   render(<LandingClient />);
-  await waitFor(() =>
-    expect(document.querySelector("[data-flow-screen]")).not.toBeNull(),
-  );
-  fireEvent.click(screen.getByRole("button", { name: /Which plan fits/i }));
-  fireEvent.click(screen.getByRole("button", { name: /See all plans/i }));
-  return screen.getAllByTestId("plan-card");
+  return screen.findAllByTestId("plan-card");
 }
 
 describe("the landing pricing cards", () => {
