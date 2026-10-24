@@ -159,7 +159,11 @@ export default function BrandCreatorDetailPage({
         creatorName={creatorName}
       />
 
+      {/* Keyed on matchVersion too: a match / unmatch / irrelevant change
+          regroups videos, so the per-day counts and thumbnails refetch with
+          the Videos card above instead of disagreeing with it. */}
       <CreatorTargetCalendar
+        key={`targets-${creatorId}-${matchVersion}`}
         creatorId={creatorId}
         orgKind="brand"
         readOnly={readOnly}

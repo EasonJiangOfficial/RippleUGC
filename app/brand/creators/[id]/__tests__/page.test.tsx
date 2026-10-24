@@ -30,6 +30,7 @@ import { render, screen, fireEvent, waitFor, within } from "@testing-library/rea
 const state = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   cadenceMounts: { count: 0 },
+  calendarMounts: { count: 0 },
   // Mutable so a case can put the page into a read-only "View as" session.
   impersonation: { readOnly: false },
   props: {} as Record<string, Record<string, unknown> | null>,
@@ -120,9 +121,19 @@ vi.mock("@/components/org/ProgressLogTimeline", () => ({
 vi.mock("@/components/org/CreatorRemindersCard", () => ({
   CreatorRemindersCard: echo("reminders"),
 }));
-vi.mock("@/components/org/CreatorTargetCalendar", () => ({
-  CreatorTargetCalendar: echo("target-calendar"),
-}));
+vi.mock("@/components/org/CreatorTargetCalendar", () => {
+  const React = require("react");
+  return {
+    CreatorTargetCalendar: (props: Record<string, unknown>) => {
+      state.props["target-calendar"] = props;
+      // Counts mounts so the matchVersion-keyed remount can be pinned.
+      React.useEffect(() => {
+        state.calendarMounts.count += 1;
+      }, []);
+      return React.createElement("div", { "data-testid": "target-calendar" });
+    },
+  };
+});
 
 // Heavy, separately-tested children → stubs. The cadence stub counts mounts
 // so the keyed remount on matchVersion can be pinned; the matching-library
@@ -296,6 +307,7 @@ function topVideosGetCount(calls: { url: string; method: string }[]) {
 beforeEach(() => {
   vi.clearAllMocks();
   state.cadenceMounts.count = 0;
+  state.calendarMounts.count = 0;
   state.impersonation.readOnly = false;
   state.props = {};
 });
@@ -516,6 +528,7 @@ describe("BrandCreatorDetailPage — library changes invalidate the WHOLE page",
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
     await waitFor(() => {
       expect(state.cadenceMounts.count).toBe(1);
+      expect(state.calendarMounts.count).toBe(1);
       expect(topVideosGetCount(calls)).toBe(1);
     });
     expect(detailGetCount(calls)).toBe(1);
@@ -532,8 +545,11 @@ describe("BrandCreatorDetailPage — library changes invalidate the WHOLE page",
     // The same matchVersion bump remounts the keyed cadence section and the
     // combined Videos card (its key carries matchVersion, as the Top videos
     // card's did), which refetches onto the post-exclusion rows.
+    // The target calendar is keyed the same way, so its per-day counts and
+    // thumbnails refetch with the Videos card instead of going stale.
     await waitFor(() => {
       expect(state.cadenceMounts.count).toBe(2);
+      expect(state.calendarMounts.count).toBe(2);
       expect(topVideosGetCount(calls)).toBe(2);
     });
   });
