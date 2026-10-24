@@ -24,6 +24,15 @@ export interface DraftAutosaver {
   flush(): void;
   /** Seed the known-server baseline (suppresses redundant PATCHes). Resets pending. */
   setBaseline(fields: DraftServerFields): void;
+  /**
+   * Record fields another request just wrote on the server (e.g. the
+   * reference-video attach auto-fill) so mirroring them into the form does not
+   * PATCH them back. Merges into the baseline; other fields and their pending
+   * edits are untouched.
+   */
+  markSaved(fields: DraftServerFields): void;
+  /** The values last known to be on the server (a copy). */
+  baseline(): DraftServerFields;
   /** Update mutable config (postId / enabled) without recreating the instance. */
   update(config: { postId: string | null; enabled: boolean }): void;
   /** Flush a pending save and tear down (call on unmount). */
@@ -101,6 +110,12 @@ export function createDraftAutosaver(
       lastSent = { ...fields };
       pending = {};
       clearTimer();
+    },
+    markSaved(fields) {
+      lastSent = { ...lastSent, ...fields };
+    },
+    baseline() {
+      return { ...lastSent };
     },
     update(next) {
       postId = next.postId;
