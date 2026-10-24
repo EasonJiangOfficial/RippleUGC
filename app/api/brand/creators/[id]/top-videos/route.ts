@@ -93,7 +93,7 @@ export async function GET(req: NextRequest, { params }: Params) {
         email: membership.creator.email,
       },
     ],
-    { range, start, end, offset, limit, sort, rowIdTieBreak: true },
+    { range, start, end, offset, limit, sort, perCreator: true },
     // No scopeBrandId: keep the DISPLAY lens' unattached/personal-campaign
     // accounts (#244/#1178 — an account with no campaign is not an orphan).
     // hideMarkedIrrelevant opts into hiding brand-marked-irrelevant posts

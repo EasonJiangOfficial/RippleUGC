@@ -95,7 +95,7 @@ describe("creator video sorts", () => {
   // so platformPostId alone is not a total order and offset paging could repeat
   // or skip a tile. Input order is reversed between runs to prove it is total.
   it.each(["views", "recent"] as const)(
-    "rowIdTieBreak: sort=%s breaks a full tie on PlatformPost id asc, whatever the input order",
+    "perCreator: sort=%s breaks a full tie on PlatformPost id asc, whatever the input order",
     async (sort) => {
       const when = "2026-04-01T00:00:00Z";
       const twin = (id: string, platform: DashboardPlatform) => ({
@@ -106,7 +106,7 @@ describe("creator video sorts", () => {
       const r2 = twin("r2", "FACEBOOK");
       for (const input of [[r2, r1], [r1, r2]]) {
         mockPrisma.platformPost.findMany.mockResolvedValue(input);
-        const page = await aggregateTopVideos(["solo"], IDENTS, { range: "all", sort, rowIdTieBreak: true });
+        const page = await aggregateTopVideos(["solo"], IDENTS, { range: "all", sort, perCreator: true });
         expect(page.videos.map((v) => v.postId)).toEqual(["r1", "r2"]);
       }
     },
@@ -115,9 +115,9 @@ describe("creator video sorts", () => {
   it.each([
     "app/api/community/creators/[id]/top-videos/route.ts",
     "app/api/brand/creators/[id]/top-videos/route.ts",
-  ])("%s opts into the row-id tie-break", (file) => {
+  ])("%s opts into the per-creator contract", (file) => {
     const src = readFileSync(join(process.cwd(), file), "utf8");
-    expect(src).toContain("rowIdTieBreak: true");
+    expect(src).toContain("perCreator: true");
   });
 
   it("rows carry shares, saves and every platform of the de-duped video", async () => {
@@ -127,7 +127,8 @@ describe("creator video sorts", () => {
       post({ id: "ig", platform: "INSTAGRAM", views: 50, unified: "uv" }),
       post({ id: "solo-fb", platform: "FACEBOOK", views: 10 }),
     ]);
-    const page = await aggregateTopVideos(["solo"], IDENTS, { range: "all" });
+    // 2026-10-23 ruling (review TR-4): the extra fields ride the per-creator routes only.
+    const page = await aggregateTopVideos(["solo"], IDENTS, { range: "all", perCreator: true });
     expect(page.total).toBe(2);
     expect(page.videos[0]).toMatchObject({
       platformPostId: "tt",
@@ -153,6 +154,22 @@ describe("dashboard routes stay views|recent with an unchanged order", () => {
     expect(ids(views)).toEqual(["a", "b", "old", "new"]);
     const recent = await aggregateTopVideos(["solo"], IDENTS, { range: "all", sort: "recent" });
     expect(ids(recent)).toEqual(["new", "a", "b", "old"]);
+  });
+
+  it("without perCreator a row carries no shares / saves / platforms keys (dashboard payload unchanged)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "tt", platform: "TIKTOK", views: 900, shares: 4, saves: 2, unified: "uv" }),
+      post({ id: "yt", platform: "YOUTUBE", views: 100, unified: "uv" }),
+    ]);
+    for (const sort of ["views", "recent"] as const) {
+      const page = await aggregateTopVideos(["solo"], IDENTS, { range: "all", sort });
+      expect(Object.keys(page.videos[0]).sort()).toEqual(
+        [
+          "postId", "platformPostId", "platform", "thumbnailUrl", "permalinkUrl", "caption",
+          "views", "likes", "comments", "creatorId", "creatorName", "username", "creatorEmail", "postedAt",
+        ].sort(),
+      );
+    }
   });
 
   it.each([

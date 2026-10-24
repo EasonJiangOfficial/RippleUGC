@@ -429,10 +429,15 @@ function toIdentityMap(
   );
 }
 
-/** Serialize one de-duped row into the client `TopVideo` shape. */
+/**
+ * Serialize one de-duped row into the client `TopVideo` shape. `perCreator`
+ * adds the per-creator fields (shares, saves, platforms); without it the shape
+ * is the dashboards' unchanged one.
+ */
 function toTopVideo(
   r: ContentPostRow,
   identityByCreator: ReadonlyMap<string, CreatorIdentity>,
+  perCreator = false,
 ): TopVideo {
   const identity = identityByCreator.get(r.creatorId);
   return {
@@ -447,9 +452,9 @@ function toTopVideo(
     views: r.viewCount,
     likes: r.likeCount,
     comments: r.commentCount,
-    shares: r.shareCount,
-    saves: r.savedCount,
-    platforms: r.platforms ?? [r.platform],
+    ...(perCreator
+      ? { shares: r.shareCount, saves: r.savedCount, platforms: r.platforms ?? [r.platform] }
+      : {}),
     creatorId: r.creatorId,
     creatorName: identity?.name ?? null,
     username: r.username,
@@ -672,12 +677,13 @@ export interface TopVideosQuery {
    */
   sort?: TopVideosSort | CreatorVideosSort;
   /**
-   * PER-CREATOR routes only (contract D): every sort, `views` and `recent`
-   * included, breaks a full tie on the PlatformPost row `id` asc, a total
-   * order. The dashboard routes omit it and keep their `platformPostId`
-   * tie-break byte-identical.
+   * PER-CREATOR routes only (contract D). Every sort, `views` and `recent`
+   * included, breaks a full tie on the PlatformPost row `id` asc (a total
+   * order), and each row also carries `shares`, `saves` and `platforms`.
+   * The dashboard routes omit it, so their order and their payload keys stay
+   * byte-identical.
    */
-  rowIdTieBreak?: boolean;
+  perCreator?: boolean;
   /** Injectable clock for deterministic trailing-window tests. */
   now?: Date;
 }
@@ -801,7 +807,7 @@ export async function aggregateTopVideos(
   // both orders are total/deterministic, so the offset cursor stays stable.
   const sort = query.sort ?? "views";
   const ordered =
-    query.rowIdTieBreak || (sort !== "recent" && sort !== "views")
+    query.perCreator || (sort !== "recent" && sort !== "views")
       ? orderRankedByMetric(ranked, sort)
       : sort === "recent"
         ? orderRankedByRecency(ranked)
@@ -811,7 +817,7 @@ export async function aggregateTopVideos(
   const nextOffset = offset + slice.length < total ? offset + slice.length : null;
 
   return {
-    videos: slice.map((r) => toTopVideo(r, identityByCreator)),
+    videos: slice.map((r) => toTopVideo(r, identityByCreator, query.perCreator)),
     nextOffset,
     total,
     range,
