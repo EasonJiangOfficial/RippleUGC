@@ -387,27 +387,18 @@ describe("localStorage is the store, and nothing server-side crept back in", () 
     }
   });
 
-  it("the stamp is written on COMPLETE and never on skip", () => {
-    // The X on the flow is an exit (`onExit`), and a creator who exited has
-    // answered nothing. A stamp on that path would record a completion that
-    // never happened — and then, forever after, tell that person they have
-    // "answered these before".
+  // Ruling 2026-10-23 ("remove the typeform from everywhere"): the decide page no
+  // longer mounts the questionnaire, so nothing on it may stamp a completion.
+  it("the decide page never writes the completion stamp", () => {
     const decide = stripComments(read("app/pricing/decide/page.tsx"));
-    const stamp = 'fetch("/api/user/plan", { method: "POST" })';
-    expect(decide).toContain(stamp);
-    // Exactly one call site, and it is inside the completion handler.
-    expect(decide.split(stamp)).toHaveLength(2);
-    const handler = decide.indexOf("const handleComplete");
-    const exit = decide.indexOf("onExit={() => setGate(");
-    expect(handler).toBeGreaterThan(-1);
-    expect(decide.indexOf(stamp)).toBeGreaterThan(handler);
-    expect(decide.indexOf(stamp)).toBeLessThan(exit);
+    expect(decide).not.toContain('fetch("/api/user/plan", { method: "POST" })');
+    expect(decide).not.toContain("<EarningsFlow");
   });
 
-  it("reads the ONE key, after mount, and never during render", () => {
-    // Reading storage during render is a hydration mismatch.
-    expect(pageCode).toMatch(/useEffect\(\(\) => \{\s*const saved = readAnswers\(\);/);
-    // ⛔ STALE ANSWERS ARE NOT SHOWN AS CURRENT.
-    expect(pageCode).toContain("if (saved && !isStale(saved.answeredAt))");
+  // Ruling 2026-10-23: the landing no longer reads saved answers at all; the one
+  // thing it still restores after mount (never during render) is the interval.
+  it("reads no answers, and restores only the interval after mount", () => {
+    expect(pageCode).not.toContain("readAnswers(");
+    expect(pageCode).toMatch(/useEffect\(\(\) => setYearly\(readInterval\(\) === "yearly"\), \[\]\);/);
   });
 });
