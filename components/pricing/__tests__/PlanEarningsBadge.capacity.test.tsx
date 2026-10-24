@@ -52,7 +52,17 @@ describe("PlanEarningsBadge Deal capacity copy", () => {
   // UI-2 (2026-10-22): the scenario scales videos per Deal up to the Deal
   // limit, which can pass the plan's daily posting cap. The extra videos still
   // earn, but by hand, and the line says so in the plan's own numbers.
-  for (const plan of ["pro", "max"] as const) {
+  // 2026-10-23 ruling: Pro posts 20 a day, so only Max's scenario passes its cap.
+  it("pro: a scenario under the 20-a-day cap says nothing stays manual", () => {
+    const scenario = computeDealCapacityProjection(FLOW_DEFAULTS, "pro", 1);
+    expect(scenario.scenarioVideosPerDay).toBeLessThanOrEqual(PLAN_LIMITS.pro.postsPerDay);
+    render(
+      <PlanEarningsBadge plan="pro" activeDeals={1} projection={computePersonalizedPlanProjection(FLOW_DEFAULTS, "pro")} />,
+    );
+    expect(screen.getByText(/active Deals \(/)).not.toHaveTextContent(/stay manual/);
+  });
+
+  for (const plan of ["max"] as ("pro" | "max")[]) {
     it(`${plan}: a scenario past the daily posting cap says how many a day stay manual`, () => {
       const scenario = computeDealCapacityProjection(FLOW_DEFAULTS, plan, 1);
       expect(scenario.capacityLimitedByInput).toBe(false);

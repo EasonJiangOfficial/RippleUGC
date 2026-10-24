@@ -22,7 +22,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
+import { LEGACY_LITE_LIMITS, PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
 import { PLAN_TIERS, type PlanTier } from "@/lib/plan-tiers";
 import {
   LITE_TO_PRO_FEATURE_GAINS,
@@ -146,9 +146,13 @@ describe("LITE → PRO sells what LITE genuinely cannot do", () => {
   // day while existing LITE subscribers keep 40, so "10 API posts a day, up
   // from 40" would be a false line. A reason may only name a number that goes
   // UP; one that goes down is left out rather than misstated.
+  // 2026-10-23 ruling: Lite posts 5 a day and Pro 20, so the posts line is a
+  // real gain again; every "up from" still has to go up.
   it("states only the headroom PRO really adds over LITE", () => {
-    expect(PLAN_LIMITS.pro.postsPerDay).toBeLessThan(PLAN_LIMITS.lite.postsPerDay);
-    expect(PRO_UPGRADE_REASONS.some((r) => /posts a day/.test(r))).toBe(false);
+    expect(PLAN_LIMITS.pro.postsPerDay).toBeGreaterThan(PLAN_LIMITS.lite.postsPerDay);
+    expect(PRO_UPGRADE_REASONS).toContain(
+      `${PLAN_LIMITS.pro.postsPerDay} posts a day, up from ${PLAN_LIMITS.lite.postsPerDay}`,
+    );
     for (const reason of PRO_UPGRADE_REASONS) {
       const m = /^(\d+) .*, up from (\d+)$/.exec(reason);
       if (m) expect(Number(m[1])).toBeGreaterThan(Number(m[2]));
@@ -162,16 +166,18 @@ describe("LITE → PRO sells what LITE genuinely cannot do", () => {
 });
 
 /**
- * Review m3. LITE is off sale and keeps 40 posts a day; restored PRO has 10.
- * The PRO offer a LITE creator sees must say so before the click, and no other
+ * Review m3. A legacy Lite subscriber keeps 40 posts a day; PRO has 20.
+ * The PRO offer that creator sees must say so before the click, and no other
  * plan's offer may carry a loss line.
  */
 describe("what goes DOWN on the tier being sold", () => {
-  it("tells a LITE creator that Pro posts fewer a day", () => {
-    expect(PLAN_LIMITS.pro.postsPerDay).toBeLessThan(PLAN_LIMITS.lite.postsPerDay);
-    expect(planUpgradeOffer("LITE")?.losses).toEqual([
-      `${PLAN_LIMITS.pro.postsPerDay} posts a day, down from ${PLAN_LIMITS.lite.postsPerDay}`,
+  // 2026-10-23 ruling: only a LEGACY Lite creator (40 a day) loses posts on Pro.
+  it("tells a legacy LITE creator that Pro posts fewer a day, and a new one nothing", () => {
+    expect(PLAN_LIMITS.pro.postsPerDay).toBeLessThan(LEGACY_LITE_LIMITS.postsPerDay);
+    expect(planUpgradeOffer("LITE", { liteLegacyLimits: true })?.losses).toEqual([
+      `${PLAN_LIMITS.pro.postsPerDay} posts a day, down from ${LEGACY_LITE_LIMITS.postsPerDay}`,
     ]);
+    expect(planUpgradeOffer("LITE")?.losses).toEqual([]);
   });
 
   it.each(["FREE", "PRO"] as const)("a %s creator's offer loses nothing", (plan) => {

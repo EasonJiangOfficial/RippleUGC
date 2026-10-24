@@ -417,11 +417,12 @@ describe("the pricing section order", () => {
 });
 
 describe("the numbers those cards will print", () => {
-  it("monthly $49 / $69 / $99 and yearly $44 / $49 / $79", () => {
-    expect(PRICING.lite.monthly).toBe(49);
+  // 2026-10-23 ruling: Lite is $29 a month, $24 a month billed yearly.
+  it("monthly $29 / $69 / $99 and yearly $24 / $49 / $79", () => {
+    expect(PRICING.lite.monthly).toBe(29);
     expect(PRICING.pro.monthly).toBe(69);
     expect(PRICING.max.monthly).toBe(99);
-    expect(PRICING.lite.yearlyMonthly).toBe(44);
+    expect(PRICING.lite.yearlyMonthly).toBe(24);
     expect(PRICING.pro.yearlyMonthly).toBe(49);
     expect(PRICING.max.yearlyMonthly).toBe(79);
     for (const tier of SOLD_TIERS) {
@@ -484,17 +485,17 @@ describe("the numbers those cards will print", () => {
         `${tier}: no boosted row`,
       ).toHaveLength(0);
     }
-    // The owner's exact card copy.
+    // The owner's exact card copy. 2026-10-23 ruling: Lite 1 deal / 5 a day, Pro 20 a day.
     expect(PLAN_CARD_LINES.lite.get).toEqual([
-      "40 uploads a day",
-      "3 UGC deals",
+      "5 uploads a day",
+      "1 UGC deal",
       "Instagram, TikTok, YouTube, Facebook",
       "1 view refresh a day",
       "Google Drive batch import",
     ]);
     expect(PLAN_CARD_LINES.lite.not).toEqual(["Video editing"]);
     expect(PLAN_CARD_LINES.pro.get).toEqual([
-      "10 posts a day",
+      "20 posts a day",
       "3 UGC deals",
       "Video editing done for you",
       "Inspiration library",

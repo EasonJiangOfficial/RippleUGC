@@ -61,14 +61,20 @@
  *    mentions them. Lite's sell over the free tier is "Video editing done for
  *    you", a capability, not an allotment.
  *
- * 3. ⛔ **A REASON IS ONLY EVER AN INCREASE.** LITE keeps its own limits, some
- *    of which are HIGHER than PRO's restored pre-V2 ones (LITE 40 posts a day,
- *    PRO 10). A line reading "10 posts a day, up from 40" would be a lie, so
- *    {@link gain} drops any number that does not actually go up.
+ * 3. ⛔ **A REASON IS ONLY EVER AN INCREASE.** A Lite subscriber from before
+ *    2026-10-23 keeps the old Lite caps (LEGACY_LITE_LIMITS: 40 posts a day,
+ *    PRO has 20). A line reading "20 posts a day, up from 40" would be a lie,
+ *    so {@link gain} drops any number that does not actually go up, and
+ *    {@link planUpgradeOffer} reads the creator's own caps.
  *
  * VOCABULARY: never "premium" anything.
  */
-import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
+import {
+  LEGACY_LITE_LIMITS,
+  PLAN_FEATURES,
+  PLAN_LIMITS,
+  type PlanLimit,
+} from "@/lib/plan-features";
 import type { PlanTier } from "@/lib/plan-tiers";
 import { PLAN_UPGRADE_ACTION, type PlanRefusalAction } from "./refusal-action";
 
@@ -152,30 +158,40 @@ function loss(thing: string, to: number, from: number): string[] {
 }
 
 /**
- * ⛔ WHAT GOES DOWN ON THE WAY UP (review m3). LITE keeps its own limits and
- * one of them is HIGHER than restored PRO's (40 posts a day against 10), so
- * "Upgrade to Pro" cuts a LITE creator's daily posts. Ruling 3 keeps the false
- * "up from" line out of the reasons; this states the cut plainly, before the
- * click. Keyed by the plan the creator is ON. Derived, never typed.
+ * LITE → PRO, from the caps the creator actually holds. Capabilities first,
+ * because they are what LITE cannot do; then only the numbers that go up
+ * (`reasons`), and, review m3, the ones that go DOWN (`losses`), stated before
+ * the click. Derived, never typed.
  */
+function liteToPro(from: PlanLimit): { reasons: readonly string[]; losses: readonly string[] } {
+  const pro = PLAN_LIMITS.pro;
+  return Object.freeze({
+    reasons: Object.freeze([
+      ...LITE_TO_PRO_FEATURE_GAINS,
+      ...gain("posts a day", pro.postsPerDay, from.postsPerDay),
+      ...gain("UGC Deals", pro.campaigns, from.campaigns),
+      ...gain("view refreshes a day", pro.refreshesPerDay, from.refreshesPerDay),
+    ]),
+    losses: Object.freeze([
+      ...loss("posts a day", pro.postsPerDay, from.postsPerDay),
+      ...loss("UGC Deals", pro.campaigns, from.campaigns),
+      ...loss("view refreshes a day", pro.refreshesPerDay, from.refreshesPerDay),
+    ]),
+  });
+}
+
+/** A Lite subscriber on the 2026-10-23 caps. */
+const LITE_TO_PRO = liteToPro(PLAN_LIMITS.lite);
+/** A Lite subscriber from before 2026-10-23 (owner, "1. A"): 40 posts a day goes DOWN to Pro's 20. */
+const LEGACY_LITE_TO_PRO = liteToPro(LEGACY_LITE_LIMITS);
+
+/** Keyed by the plan the creator is ON. */
 const LOSSES_BY_PLAN: Readonly<Partial<Record<PlanTier, readonly string[]>>> = Object.freeze({
-  LITE: Object.freeze([
-    ...loss("posts a day", PLAN_LIMITS.pro.postsPerDay, PLAN_LIMITS.lite.postsPerDay),
-    ...loss("UGC Deals", PLAN_LIMITS.pro.campaigns, PLAN_LIMITS.lite.campaigns),
-    ...loss("view refreshes a day", PLAN_LIMITS.pro.refreshesPerDay, PLAN_LIMITS.lite.refreshesPerDay),
-  ]),
+  LITE: LITE_TO_PRO.losses,
 });
 
-/**
- * LITE → PRO. Capabilities first, because they are what LITE actually cannot
- * do; then only the numbers that genuinely go up.
- */
-export const PRO_UPGRADE_REASONS: readonly string[] = Object.freeze([
-  ...LITE_TO_PRO_FEATURE_GAINS,
-  ...gain("posts a day", PLAN_LIMITS.pro.postsPerDay, PLAN_LIMITS.lite.postsPerDay),
-  ...gain("UGC Deals", PLAN_LIMITS.pro.campaigns, PLAN_LIMITS.lite.campaigns),
-  ...gain("view refreshes a day", PLAN_LIMITS.pro.refreshesPerDay, PLAN_LIMITS.lite.refreshesPerDay),
-]);
+/** LITE → PRO for a creator on the current Lite caps. */
+export const PRO_UPGRADE_REASONS: readonly string[] = LITE_TO_PRO.reasons;
 
 /**
  * PRO → MAX. **Volume only** — see ruling 1 in the module header. Every line is
@@ -237,16 +253,21 @@ export function planUpgradeTier(plan: PlanTier): UpgradeTier | null {
  * disabled button and not a generic "see the plans". A MAX creator shown any
  * upgrade affordance is the failure this module exists to stop.
  */
-export function planUpgradeOffer(plan: PlanTier): PlanUpgradeOffer | null {
+export function planUpgradeOffer(
+  plan: PlanTier,
+  /** `User.liteLegacyLimits`: a pre-2026-10-23 Lite subscriber is sold from their own caps. */
+  opts?: { liteLegacyLimits?: boolean | null },
+): PlanUpgradeOffer | null {
   const tier = planUpgradeTier(plan);
   if (!tier) return null;
+  const legacyLite = plan === "LITE" && opts?.liteLegacyLimits === true;
   return {
     tier,
     tierLabel: TIER_LABEL[tier],
     availableOnLabel: AVAILABLE_ON_LABEL[tier],
     cta: `Upgrade to ${TIER_LABEL[tier]}`,
     action: PLAN_UPGRADE_ACTION,
-    reasons: REASONS[tier],
-    losses: LOSSES_BY_PLAN[plan] ?? [],
+    reasons: legacyLite ? LEGACY_LITE_TO_PRO.reasons : REASONS[tier],
+    losses: legacyLite ? LEGACY_LITE_TO_PRO.losses : (LOSSES_BY_PLAN[plan] ?? []),
   };
 }

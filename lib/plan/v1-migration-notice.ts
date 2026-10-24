@@ -319,7 +319,7 @@ export function v1MigrationCopyStrings(copy: V1MigrationCopyDeck): string[] {
   ].filter((value): value is string => value != null);
 }
 
-/** "Lite: $49 per month, or $528 per year." One renderer, both surfaces. */
+/** "Lite: $29 per month, or $288 per year." One renderer, both surfaces. */
 export function formatV1MigrationPlanLine(plan: V1MigrationPlanPrice): string {
   return `${plan.name}: ${plan.monthly}, or ${plan.yearly}.`;
 }

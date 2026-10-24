@@ -195,9 +195,10 @@ describe("landing card bullets are the delta from the tier below", () => {
     },
   );
 
-  it("Pro states the restored pre-V2 numbers (owner, 2026-10-21)", () => {
+  // 2026-10-23 ruling: Pro posts 20 a day ("up the pro to 20 posts a day").
+  it("Pro states its numbers (owner, 2026-10-21 and 2026-10-23)", () => {
     const joined = bullets("pro").join(" | ");
-    expect(joined).toContain("10 posts per day");
+    expect(joined).toContain("20 posts per day");
     expect(joined).toContain("3 UGC Deals");
     expect(joined).toContain("3 view refreshes per day");
     expect(joined).toContain("Video editing done for you");

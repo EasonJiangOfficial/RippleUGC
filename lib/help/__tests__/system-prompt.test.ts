@@ -78,21 +78,23 @@ describe("HELP_SYSTEM_PROMPT", () => {
   // versions" — "Old plans exactly"): Pro $69 / Max $99 with 10 / 40 posts a
   // day. The V2 prices ($149 / $349) and caps (60 / 100) must not be quoted.
   // "10 posts/day" was a retired-V1 marker here; it is Pro's real cap again.
-  it("quotes the restored Pro $69 / Max $99 prices and caps, not V2 or V1 ones", () => {
-    expect(HELP_SYSTEM_PROMPT).toContain("Lite Plan");
-    expect(HELP_SYSTEM_PROMPT).toContain("$49/mo");
+  // 2026-10-23 ruling: Lite is $29 ($24/mo yearly) with 1 deal / 5 a day, Pro
+  // posts 20 a day, and the old Lite subscribers keep 3 deals / 40 a day.
+  it("quotes the current Lite $29 / Pro $69 / Max $99 prices and caps, not V2 or V1 ones", () => {
+    expect(HELP_SYSTEM_PROMPT).toContain("**Lite Plan** ($29/mo, or $24/mo billed yearly");
     expect(HELP_SYSTEM_PROMPT).toContain("$69/mo");
     expect(HELP_SYSTEM_PROMPT).toContain("$99/mo");
-    expect(HELP_SYSTEM_PROMPT).toContain("Lite 40");
-    expect(HELP_SYSTEM_PROMPT).toContain("Pro 10");
+    expect(HELP_SYSTEM_PROMPT).toContain("Lite 5,");
+    expect(HELP_SYSTEM_PROMPT).toContain("Pro 20");
     expect(HELP_SYSTEM_PROMPT).toContain("Max 40");
+    expect(HELP_SYSTEM_PROMPT).toContain("keep their price and the old Lite limits: 3 UGC deals, 40 posts/day");
     // Retired V2 list prices and caps must not be stated as current.
     expect(HELP_SYSTEM_PROMPT).not.toContain("$149/mo");
     expect(HELP_SYSTEM_PROMPT).not.toContain("$349/mo");
     expect(HELP_SYSTEM_PROMPT).not.toContain("Pro 60");
     expect(HELP_SYSTEM_PROMPT).not.toContain("Max 100");
-    // Retired V1 list prices must not be stated as current.
-    expect(HELP_SYSTEM_PROMPT).not.toContain("$29/mo");
+    // Retired V1 list prices must not be stated as current. ($29 is Lite's
+    // real price again since the 2026-10-23 ruling.)
     expect(HELP_SYSTEM_PROMPT).not.toContain("$19/mo");
     expect(HELP_SYSTEM_PROMPT).not.toContain("$39/mo");
     expect(HELP_SYSTEM_PROMPT).not.toContain("30 posts/day");

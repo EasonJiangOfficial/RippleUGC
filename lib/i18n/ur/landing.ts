@@ -331,13 +331,13 @@ export const landing = {
   // below, which is the same word in every language. Mirrors
   // `plan.inherit` in lib/i18n/en/landing/pricing.ts.
 
-  // ⛳ 2026-10-21: the card lines are Pro and Max only (Lite is off sale), and
-  // values follow en/landing/pricing.ts.
+  // ⛳ 2026-10-23: the card lines are Lite, Pro and Max, and values follow
+  // en/landing/pricing.ts.
 
   // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
   // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
   "plan.line.lite.0": "روزانہ {posts} اپ لوڈ",
-  "plan.line.lite.1": "{deals} UGC ڈیلز",
+  "plan.line.lite.1": "{deals} UGC ڈیل",
   "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
   "plan.line.lite.3": "روزانہ {refreshes} ویو ریفریش",
   "plan.line.lite.4": "Google Drive سے بیچ امپورٹ",
@@ -456,7 +456,7 @@ export const landing = {
   "faq.editing.time.a": "جب کوئی ایڈیٹر آپ کی جاب لے لیتا ہے تو تیار ویڈیو {deliveryHours} گھنٹوں کے اندر واپس آ جاتی ہے۔ اگر {claimHours} گھنٹوں میں کوئی ایڈیٹر اسے نہیں لیتا تو یہ منسوخ ہو جاتی ہے۔",
   "faq.plans.price.q": "Ripple کی قیمت کیا ہے؟",
   "faq.plans.price.a":
-    "تین پلان ہیں، جن کا بل ماہانہ یا سالانہ آتا ہے۔ ہر پلان چاروں پلیٹ فارمز پر پوسٹ کرتا ہے۔ Pro اور Max میں آپ کے لیے ویڈیو ایڈیٹنگ بھی شامل ہے، اور Max میں سب سے زیادہ UGC ڈیلز اور AI ریسرچ ایجنٹ ملتے ہیں۔ ہر پلان کی قیمت اوپر Pricing میں دیکھیں۔ کوئی مفت پلان نہیں ہے۔",
+    "تین پلان ہیں، Lite، Pro اور Max، جن کا بل ماہانہ یا سالانہ آتا ہے۔ ہر پلان چاروں پلیٹ فارمز پر پوسٹ کرتا ہے۔ Pro اور Max میں آپ کے لیے ویڈیو ایڈیٹنگ بھی شامل ہے، اور Max میں سب سے زیادہ UGC ڈیلز اور AI ریسرچ ایجنٹ ملتے ہیں۔ ہر پلان کی قیمت اوپر Pricing میں دیکھیں۔ کوئی مفت پلان نہیں ہے۔",
   "faq.plans.trial.q": "کیا مفت ٹرائل ہے؟",
   "faq.plans.trial.a":
     "جی ہاں۔ {days} دن کی مکمل Max رسائی، کارڈ کی ضرورت نہیں، {edits} ایڈٹ شدہ ویڈیوز کے ساتھ۔ {days} دن پورے ہونے پر آگے چلنے کے لیے آپ ایک پلان چنتے ہیں۔ خود بخود کچھ چارج نہیں ہوتا۔",

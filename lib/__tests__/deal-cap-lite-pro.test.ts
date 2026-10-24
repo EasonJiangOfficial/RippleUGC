@@ -43,7 +43,7 @@ vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 vi.mock("@/lib/stripe", () => ({ stripe: {}, planForPriceId: vi.fn() }));
 
 import { canCreateCampaign, getCampaignLimit, PLAN_LIMITS } from "@/lib/plan";
-import { PLAN_LIMITS as MARKETED_PLAN_LIMITS } from "@/lib/plan-features";
+import { LEGACY_LITE_LIMITS, PLAN_LIMITS as MARKETED_PLAN_LIMITS } from "@/lib/plan-features";
 import { reconcileDowngrade } from "@/lib/campaign-archive";
 
 /** Give the plan lookup a user on `plan`, holding `held` active deals. */
@@ -55,24 +55,26 @@ function creatorOn(plan: string, held: number) {
 describe("1. the caps themselves", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("LITE is 3, PRO is 3 and MAX is 10, in the marketed table and the enforced one", () => {
+  // 2026-10-23 ruling: the new Lite holds 1 UGC deal; the old Lite subscribers keep 3.
+  it("LITE is 1 (legacy 3), PRO is 3 and MAX is 10, in the marketed table and the enforced one", () => {
     // Both tables, because they are the pair that historically drifted: the
     // enforced `PLAN_LIMITS` in lib/plan.ts re-exports the marketed rows, and
     // a future edit that breaks that aliasing is exactly what this catches.
-    expect(MARKETED_PLAN_LIMITS.lite.campaigns).toBe(3);
+    expect(MARKETED_PLAN_LIMITS.lite.campaigns).toBe(1);
+    expect(LEGACY_LITE_LIMITS.campaigns).toBe(3);
     expect(MARKETED_PLAN_LIMITS.pro.campaigns).toBe(3);
     expect(MARKETED_PLAN_LIMITS.max.campaigns).toBe(10);
-    expect(PLAN_LIMITS.LITE.campaigns).toBe(3);
+    expect(PLAN_LIMITS.LITE.campaigns).toBe(1);
     expect(PLAN_LIMITS.PRO.campaigns).toBe(3);
     expect(PLAN_LIMITS.MAX.campaigns).toBe(10);
   });
 
   it("ADMIN stays unlimited, and posts/day is the pre-V2 ladder", () => {
     expect(PLAN_LIMITS.ADMIN.campaigns).toBe(Infinity);
-    // Pre-V2 posts/day (5280b18a0): PRO 10, MAX 40. LITE keeps its 40 for the
-    // subscribers who still hold it.
-    expect(PLAN_LIMITS.LITE.postsPerDay).toBe(40);
-    expect(PLAN_LIMITS.PRO.postsPerDay).toBe(10);
+    // 2026-10-23 ruling: LITE 5, PRO 20, MAX 40. The old Lite subscribers keep 40.
+    expect(PLAN_LIMITS.LITE.postsPerDay).toBe(5);
+    expect(LEGACY_LITE_LIMITS.postsPerDay).toBe(40);
+    expect(PLAN_LIMITS.PRO.postsPerDay).toBe(20);
     expect(PLAN_LIMITS.MAX.postsPerDay).toBe(40);
   });
 });
@@ -81,7 +83,7 @@ describe("2. enforced where a deal is created", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it.each([
-    ["LITE", 3],
+    ["LITE", 1], // 2026-10-23 ruling
     ["PRO", 3],
     ["MAX", 10],
   ] as const)("%s is allowed below the cap and refused AT it", async (plan, cap) => {
@@ -132,7 +134,8 @@ describe("2. enforced where a deal is created", () => {
     creatorOn("PRO", 2);
     await expect(getCampaignLimit("u1")).resolves.toEqual({ used: 2, limit: 3 });
     creatorOn("LITE", 1);
-    await expect(getCampaignLimit("u1")).resolves.toEqual({ used: 1, limit: 3 });
+    // 2026-10-23 ruling: the new Lite holds 1.
+    await expect(getCampaignLimit("u1")).resolves.toEqual({ used: 1, limit: 1 });
     creatorOn("MAX", 9);
     await expect(getCampaignLimit("u1")).resolves.toEqual({ used: 9, limit: 10 });
     // `null` IS the wire spelling of unlimited — `Infinity` does not survive
@@ -160,12 +163,12 @@ describe("4. an over-cap creator keeps every deal", () => {
   // SPEC CHANGE 2026-10-21 (owner: existing deals stay on PRO / MAX; review
   // m2): reconcile is a LITE / FREE path now, so the over-cap creator is LITE.
   it("reconciling a downgrade ARCHIVES the overflow — it never deletes", async () => {
-    // The creator picks 3 of their 8 (LITE's cap); the other 5
-    // are soft-archived with
+    // The creator picks 3 of their 8 (a legacy Lite subscriber's cap, 2026-10-23
+    // ruling); the other 5 are soft-archived with
     // `DOWNGRADE`, which is the reason `restoreCampaignsOnUpgrade` looks for.
     // A MANUAL archive is deliberately NOT auto-restored, so a forced archive
     // must never be stamped MANUAL.
-    prismaMock.user.findUnique.mockResolvedValue({ plan: "LITE", trialEndsAt: null });
+    prismaMock.user.findUnique.mockResolvedValue({ plan: "LITE", trialEndsAt: null, liteLegacyLimits: true });
     const ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
     prismaMock.campaign.findMany.mockResolvedValue(ids.map((id) => ({ id })));
     prismaMock.campaign.updateMany.mockResolvedValue({ count: 5 });

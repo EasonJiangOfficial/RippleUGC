@@ -168,8 +168,8 @@ export interface UsageVolumes {
  *
  * ⚠️ WHY THE UNCOUPLING IS NEEDED. `estimateCredits` clamps `edited` to
  * `videos`, and on /credits that is right — its two sliders are "premium
- * posts" and "how many of those are edited". The plan recommender
- * (components/pricing/flow/recommend.ts) asks a DIFFERENT pair: total videos
+ * posts" and "how many of those are edited". The plan recommender (deleted
+ * with the typeform, 2026-10-23) asked a DIFFERENT pair: total videos
  * posted (mostly on the FREE API rail) and how many are edited. There, edits
  * legitimately exceed premium posts — somebody can have every video edited and
  * none boosted — and the old clamp silently quoted them ZERO editing credits.

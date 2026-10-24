@@ -1,6 +1,6 @@
 import { TRIAL_DURATION_MS, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { priceCredits } from "@/lib/credits/rates";
-import { PLAN_LIMITS } from "@/lib/plan-features";
+import { LEGACY_LITE_LIMITS, PLAN_LIMITS } from "@/lib/plan-features";
 import { MONTHLY_LIST_PRICE, YEARLY_MONTHLY_PRICE } from "@/lib/pricing-display";
 
 /** The trial's day bound, DERIVED — never typed, so it cannot go stale. */
@@ -10,7 +10,7 @@ const TRIAL_DAYS = Math.round(TRIAL_DURATION_MS / 86_400_000);
 // boosted posting ended; credits are for editing only).
 const EDIT_CREDITS = priceCredits("EDIT");
 const deals = (n: number) => (Number.isFinite(n) ? `${n} UGC deal${n === 1 ? "" : "s"}` : "unlimited UGC deals");
-const tierLine = (tier: "pro" | "max") =>
+const tierLine = (tier: "lite" | "pro" | "max") =>
   `$${MONTHLY_LIST_PRICE[tier]}/mo, or $${YEARLY_MONTHLY_PRICE[tier]}/mo billed yearly — ${deals(PLAN_LIMITS[tier].campaigns)}, ${PLAN_LIMITS[tier].postsPerDay} posts/day, ${PLAN_LIMITS[tier].refreshesPerDay} view refreshes/day`;
 
 
@@ -83,7 +83,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Free Plan** — Not a plan you can buy: it is what an account falls back to when a trial or subscription lapses. Post scheduling, 3 posts/day, 1 UGC deal, account connections, and the Portfolio Maker (free on every plan).
 
-**Lite Plan** ($${MONTHLY_LIST_PRICE.lite}/mo) — ${PLAN_LIMITS.lite.postsPerDay} posts/day and the Portfolio Maker. No Ripple editors unless an editor is assigned. No credit packs.
+**Lite Plan** (${tierLine("lite")}) — posting and the Portfolio Maker. No Ripple editors unless an editor is assigned. No credit packs. Lite subscribers who joined before October 23, 2026 keep their price and the old Lite limits: ${deals(LEGACY_LITE_LIMITS.campaigns)}, ${LEGACY_LITE_LIMITS.postsPerDay} posts/day.
 
 **Pro Plan** (${tierLine("pro")}) — Ripple's editors, with monthly editing included. The Portfolio Maker is included free here too.
 

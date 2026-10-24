@@ -55,7 +55,7 @@ import {
   effectiveCreatorPlan,
   EFFECTIVE_PLAN_SELECT,
   needsDealReconcile,
-  PLAN_LIMITS,
+  planLimitsFor,
   type EffectivePlanUser,
   type Plan,
 } from "@/lib/plan";
@@ -300,15 +300,18 @@ async function resolvePlanLimit(
 ): Promise<{ plan: Plan; campaignLimit: number } | null> {
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
+    select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true, liteLegacyLimits: true },
   });
   if (!user) return null;
   const plan = effectiveCreatorPlan(user);
   // A full admin resolves to MAX, whose deal cap is finite again (10) since the
   // 2026-10-21 restore. Same rule as campaignCapFor in lib/plan.ts: ADMIN is
-  // never capped, so /reconcile never asks an admin to archive.
+  // never capped, so /reconcile never asks an admin to archive. A legacy Lite
+  // subscriber keeps 3 (planLimitsFor), so /reconcile never asks them either.
   const campaignLimit =
-    user.adminRole === "ADMIN" ? Infinity : PLAN_LIMITS[plan].campaigns;
+    user.adminRole === "ADMIN"
+      ? Infinity
+      : planLimitsFor(plan, user.liteLegacyLimits).campaigns;
   return { plan, campaignLimit };
 }
 

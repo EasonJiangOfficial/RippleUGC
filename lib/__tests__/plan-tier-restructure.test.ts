@@ -68,7 +68,7 @@ import {
   isMaxTierPlan,
   isProTierPlan,
 } from "@/lib/plan";
-import { PLAN_LIMITS as MARKETED_LIMITS } from "@/lib/plan-features";
+import { LEGACY_LITE_LIMITS, PLAN_LIMITS as MARKETED_LIMITS } from "@/lib/plan-features";
 import { SOLD_TIERS } from "@/lib/pricing-display";
 import {
   PLAN_PUBLISH_ROUTING,
@@ -153,7 +153,9 @@ describe("LITE IS limited by the OLD plan-quota path (spec Q8)", () => {
     expect((await canCreatePost("lite-user")).allowed).toBe(true);
   });
 
-  it("⬅️ RE-INVERTED 2026-09-02 — LITE holds THREE UGC Deals, and that is the product", async () => {
+  // 2026-10-23 ruling: the new Lite holds ONE UGC deal ("1 ugc deal"); the
+  // pre-existing Lite subscribers keep three through LEGACY_LITE_LIMITS.
+  it("⬅️ RE-INVERTED 2026-10-23 — LITE holds ONE UGC Deal, and that is the product", async () => {
     // THIRD STATE OF THIS ASSERTION, so the history matters more than the
     // number. It began as "enforces a campaign cap for LITE" (cap 1). On
     // 2026-08-08 it became `Infinity`: normal deals are automatic posting only
@@ -162,16 +164,16 @@ describe("LITE IS limited by the OLD plan-quota path (spec Q8)", () => {
     // to three"* — and the previous note's own warning ("if a campaign cap ever
     // came back … it must not reappear without a decision") is what this now
     // records: it came back, and this is the decision.
-    expect(PLAN_LIMITS.LITE.campaigns).toBe(3);
+    expect(PLAN_LIMITS.LITE.campaigns).toBe(1);
 
     prismaMock.user.findUnique.mockResolvedValue(settled("LITE"));
     // Under the cap: allowed.
-    prismaMock.campaign.count.mockResolvedValue(2);
+    prismaMock.campaign.count.mockResolvedValue(0);
     expect((await canCreateCampaign("lite-user")).allowed).toBe(true);
     // At it: refused — and a creator already OVER it (the pre-existing
     // population) is refused too, never truncated. See
     // lib/__tests__/deal-cap-lite-pro.test.ts.
-    prismaMock.campaign.count.mockResolvedValue(3);
+    prismaMock.campaign.count.mockResolvedValue(1);
     expect((await canCreateCampaign("lite-user")).allowed).toBe(false);
     prismaMock.campaign.count.mockResolvedValue(999);
     expect((await canCreateCampaign("lite-user")).allowed).toBe(false);
@@ -228,7 +230,9 @@ describe("LITE's limits are an INDEPENDENT row, not an alias of FREE", () => {
     expect(PLAN_LIMITS.LITE).toBe(MARKETED_LIMITS.lite);
   });
 
-  it("⬅️ 2026-10-23 — LITE is ON SALE again and its row did not move", () => {
+  // 2026-10-23 ruling, second half: the Lite row DID move (to 1 / 5), and the
+  // old row is LEGACY_LITE_LIMITS for the subscribers who already held it.
+  it("⬅️ 2026-10-23 — LITE is ON SALE again, at the new 1 / 5 row; the old row is the legacy one", () => {
     // This was "sits at or below PRO on every dimension (LITE is the entry
     // tier)". The owner restored the pre-V2 PRO/MAX plans ("Old plans
     // exactly", 2026-10-21). PRO's restored 10 posts a day is below LITE's 40,
@@ -236,7 +240,8 @@ describe("LITE's limits are an INDEPENDENT row, not an alias of FREE", () => {
     // hold instead is that LITE's row did NOT move. SPEC CHANGE 2026-10-23
     // (owner: "make sure lite plan is still a thing"): it is a sold tier
     // again, so it must be in SOLD_TIERS.
-    expect(PLAN_LIMITS.LITE).toEqual({ campaigns: 3, postsPerDay: 40, refreshesPerDay: 1 });
+    expect(PLAN_LIMITS.LITE).toEqual({ campaigns: 1, postsPerDay: 5, refreshesPerDay: 1 });
+    expect(LEGACY_LITE_LIMITS).toEqual({ campaigns: 3, postsPerDay: 40, refreshesPerDay: 1 });
     expect(SOLD_TIERS as readonly string[]).toContain("lite");
   });
 });

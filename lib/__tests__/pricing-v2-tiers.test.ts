@@ -54,10 +54,10 @@ describe("sold tiers (owner, 2026-10-21: \"Old plans exactly\"; 2026-10-23: Lite
     // What Stripe must bill once a year.
     expect(PRICING.pro.yearlyTotal).toBe(588);
     expect(PRICING.max.yearlyTotal).toBe(948);
-    // LITE: $49 monthly, $44 a month billed yearly ($528 a year).
-    expect(MONTHLY_LIST_PRICE.lite).toBe(49);
-    expect(YEARLY_MONTHLY_PRICE.lite).toBe(44);
-    expect(PRICING.lite.yearlyTotal).toBe(528);
+    // 2026-10-23 ruling: LITE $29 monthly, $24 a month billed yearly ($288 a year).
+    expect(MONTHLY_LIST_PRICE.lite).toBe(29);
+    expect(YEARLY_MONTHLY_PRICE.lite).toBe(24);
+    expect(PRICING.lite.yearlyTotal).toBe(288);
     // The ladder must stay a ladder.
     expect(MONTHLY_LIST_PRICE.pro).toBeLessThan(MONTHLY_LIST_PRICE.max);
   });
@@ -99,7 +99,8 @@ describe("annual pricing is per-tier and self-consistent", () => {
     // and Max (99-79)/99 = 20%. Pinned as numbers, so neither can move alone.
     expect(ANNUAL_DISCOUNT_PERCENT.pro).toBe(29);
     expect(ANNUAL_DISCOUNT_PERCENT.max).toBe(20);
-    expect(ANNUAL_DISCOUNT_PERCENT.lite).toBe(10);
+    // 2026-10-23 ruling: Lite (29-24)/29 = 17%.
+    expect(ANNUAL_DISCOUNT_PERCENT.lite).toBe(17);
   });
 
   it("ANNUAL_DISCOUNT_PERCENT_MAX is the biggest declared discount on a tier on sale", () => {

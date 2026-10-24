@@ -345,8 +345,8 @@ export const landing = {
   // below, which is the same word in every language. Mirrors
   // `plan.inherit` in lib/i18n/en/landing/pricing.ts.
 
-  // ⛳ 2026-10-21: the card lines are Pro and Max only (Lite is off sale), and
-  // values follow en/landing/pricing.ts.
+  // ⛳ 2026-10-23: the card lines are Lite, Pro and Max, and values follow
+  // en/landing/pricing.ts.
 
   // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
   // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
@@ -469,7 +469,7 @@ export const landing = {
   "faq.editing.time.a": "Setelah seorang editor mengambil job-mu, video jadi kembali dalam {deliveryHours} jam. Kalau tidak ada editor yang mengambilnya dalam {claimHours} jam, job dibatalkan.",
   "faq.plans.price.q": "Berapa biaya Ripple?",
   "faq.plans.price.a":
-    "Ada tiga paket, ditagih bulanan atau tahunan. Setiap paket bisa posting ke keempat platform. Pro dan Max menambahkan editing video yang dikerjakan untukmu, dan Max menambahkan deal UGC terbanyak serta agen riset AI. Lihat Pricing di atas untuk biaya masing-masing. Tidak ada paket gratis.",
+    "Ada tiga paket, Lite, Pro dan Max, ditagih bulanan atau tahunan. Setiap paket bisa posting ke keempat platform. Pro dan Max menambahkan editing video yang dikerjakan untukmu, dan Max menambahkan deal UGC terbanyak serta agen riset AI. Lihat Pricing di atas untuk biaya masing-masing. Tidak ada paket gratis.",
   "faq.plans.trial.q": "Apakah ada uji coba gratis?",
   "faq.plans.trial.a":
     "Ada. {days} hari akses Max penuh, tanpa kartu, dengan {edits} video yang diedit. Setelah {days} hari selesai, kamu memilih paket untuk melanjutkan. Tidak ada tagihan otomatis.",

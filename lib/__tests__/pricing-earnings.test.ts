@@ -54,7 +54,8 @@ describe("computePlanEarnings", () => {
     expect(e.monthlyEarnings).toBe(500); // 20 × $25
   });
 
-  it("⬅️ 2026-10-21 — computes Pro: 9 videos/day, but the restored 10/day cap leaves room for 1 more → $750/mo", () => {
+  // 2026-10-23 ruling: Pro posts 20 a day, so the cap no longer cuts: $5,250.
+  it("⬅️ 2026-10-23 — computes Pro: 9 videos/day, and the 20/day cap leaves room for all 210 extra → $5,250/mo", () => {
     // The model is unchanged; its INPUT moved. Owner, 2026-10-21: "Old plans
     // exactly" puts PRO back at 10 posts a day (was 60), so the extra videos
     // the saved time could film are capped by the 1 post a day of headroom
@@ -65,9 +66,9 @@ describe("computePlanEarnings", () => {
     expect(e.videosPerDay).toBe(9);
     expect(e.minutesSavedPerVideo).toBe(35); // edit 15 + post 10 + ideate 10
     expect(e.hoursSavedPerMonth).toBe(157.5); // 9 × 35 × 30 / 60
-    expect(e.extraVideosPerMonth).toBe(30); // (10 − 9) × 30
-    expect(e.monthlyEarnings).toBe(750);
-    expect(e.monthlyEarnings).not.toBe(5250); // the V2 headline
+    expect(e.extraVideosPerMonth).toBe(210); // floor(9450 / 45), under (20 − 9) × 30
+    expect(e.monthlyEarnings).toBe(5250);
+    expect(e.monthlyEarnings).not.toBe(750); // the 10-a-day headline
   });
 
   it("computes Max: 10 videos/day — the 8-hour day, not 30 → $5,825/mo", () => {
@@ -82,15 +83,12 @@ describe("computePlanEarnings", () => {
     expect(e.monthlyEarnings).not.toBe(5000); // the stale headline
   });
 
-  it("⬅️ 2026-10-21 — puts Max well above Pro: the restored posting caps are a real gap again", () => {
-    // Under V2 (60 vs 100 a day) filming time bound long before either cap,
-    // so MAX earned barely more than PRO. With the pre-V2 caps (10 vs 40 a
-    // day) PRO's cap binds and MAX's does not, so the gap is large. Pinned as
-    // a direction, with Max still bound by the working day.
+  // 2026-10-23 ruling: at 20 vs 40 a day neither cap binds, so filming time
+  // decides and MAX earns more than PRO, but not 5x (it was, at 10 a day).
+  it("⬅️ 2026-10-23 — puts Max above Pro, with Max bound by the working day", () => {
     const pro = computePlanEarnings("pro").monthlyEarnings;
     const max = computePlanEarnings("max").monthlyEarnings;
     expect(max).toBeGreaterThan(pro);
-    expect(max / pro).toBeGreaterThan(5);
     expect(computePlanEarnings("max").boundBy).toBe("working-day");
   });
 
@@ -128,8 +126,8 @@ describe("the price framing", () => {
       expect(PRICING[tier].yearlyTotal).toBe(YEARLY_MONTHLY_PRICE[tier] * 12);
     }
     // ⬅️ 2026-10-21: the pre-V2 prices are back (owner: "Old plans exactly").
-    // ⬅️ 2026-10-23: LITE is a sold plan again, at $49 ($44 a month yearly).
-    expect(PRICING.lite.monthly).toBe(49);
+    // ⬅️ 2026-10-23: LITE is a sold plan again, at $29 ($24 a month yearly).
+    expect(PRICING.lite.monthly).toBe(29);
     expect(PRICING.pro.monthly).toBe(69);
     expect(PRICING.max.monthly).toBe(99);
   });

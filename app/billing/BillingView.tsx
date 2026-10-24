@@ -51,6 +51,8 @@ export interface BillingViewProps {
   readonly yearlySwitch: BillingActionsProps["yearlySwitch"];
   readonly upgradeInterval?: BillingActionsProps["upgradeInterval"];
   readonly hasSubscription: boolean;
+  /** `User.liteLegacyLimits`: a pre-2026-10-23 Lite subscriber keeps 3 / 40, so the Pro sell reads from those. */
+  readonly liteLegacyLimits?: boolean;
 }
 
 /** One label/value row. A `dl` because this is genuinely a definition list. */
@@ -73,9 +75,10 @@ export function BillingView({
   yearlySwitch,
   upgradeInterval = "monthly",
   hasSubscription,
+  liteLegacyLimits = false,
 }: BillingViewProps) {
   // `null` on MAX and ADMIN — there is nothing above them, so nothing renders.
-  const offer = planUpgradeOffer(plan);
+  const offer = planUpgradeOffer(plan, { liteLegacyLimits });
   // ⛔ EVERY UPGRADE BUTTON IS DESCRIBED (review UI-4, 2026-10-22). A Lite
   // subscriber gets "Move to Pro" AND "Move to Max", but the offer sells Pro
   // only. The Max button gets what Max adds OVER Pro, so nothing in the Pro
@@ -169,8 +172,9 @@ export function BillingView({
               </li>
             ))}
           </ul>
-          {/* Lite keeps its own limits, and one is higher than Pro's, so the
-              cut is said here, above the buttons, not discovered after. */}
+          {/* A Lite subscriber from before 2026-10-23 keeps 40 posts a day, more
+              than Pro's 20, so the cut is said here, above the buttons, not
+              discovered after. */}
           {offer.losses.length > 0 && (
             <div
               data-testid="billing-upgrade-losses"

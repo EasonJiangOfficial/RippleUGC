@@ -370,8 +370,8 @@ export const landing = {
   // below, which is the same word in every language. Mirrors
   // `plan.inherit` in lib/i18n/en/landing/pricing.ts.
 
-  // ⛳ 2026-10-21: the card lines are Pro and Max only (Lite is off sale), and
-  // values follow en/landing/pricing.ts.
+  // ⛳ 2026-10-23: the card lines are Lite, Pro and Max, and values follow
+  // en/landing/pricing.ts.
   // ⛔ `lite.5` DELETED 2026-09-03, mirroring the English source: the video
   // inspiration scraper is PRO+ now. `pro.6` keeps it.
 
@@ -496,7 +496,7 @@ export const landing = {
   "faq.editing.time.a": "जब कोई एडिटर आपका जॉब ले लेता है, तो तैयार वीडियो {deliveryHours} घंटे के अंदर वापस आ जाता है. अगर {claimHours} घंटे में कोई एडिटर जॉब नहीं लेता, तो वह कैंसल हो जाता है.",
   "faq.plans.price.q": "Ripple की कीमत क्या है?",
   "faq.plans.price.a":
-    "तीन प्लान हैं, जिनका बिल मंथली या सालाना आता है. हर प्लान चारों प्लेटफ़ॉर्म्स पर पोस्ट करता है. Pro और Max में आपके लिए वीडियो एडिटिंग भी शामिल है, और Max में सबसे ज़्यादा UGC डील और AI रिसर्च एजेंट मिलते हैं. हर प्लान की कीमत ऊपर Pricing में देखें. कोई फ़्री प्लान नहीं है.",
+    "तीन प्लान हैं, Lite, Pro और Max, जिनका बिल मंथली या सालाना आता है. हर प्लान चारों प्लेटफ़ॉर्म्स पर पोस्ट करता है. Pro और Max में आपके लिए वीडियो एडिटिंग भी शामिल है, और Max में सबसे ज़्यादा UGC डील और AI रिसर्च एजेंट मिलते हैं. हर प्लान की कीमत ऊपर Pricing में देखें. कोई फ़्री प्लान नहीं है.",
   "faq.plans.trial.q": "क्या फ़्री ट्रायल है?",
   "faq.plans.trial.a":
     "हाँ. {days} दिन का पूरा Max एक्सेस, कार्ड की ज़रूरत नहीं, {edits} एडिट किए गए वीडियो के साथ. {days} दिन पूरे होने पर आगे चलने के लिए आप एक प्लान चुनते हैं. अपने आप कुछ चार्ज नहीं होता.",

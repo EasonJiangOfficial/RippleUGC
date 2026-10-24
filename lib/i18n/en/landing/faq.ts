@@ -49,7 +49,7 @@ export const landingFaq = {
     "Once an editor takes your job, the finished video comes back within {deliveryHours} hours. If no editor takes it within {claimHours} hours, it is cancelled.",
 
   "faq.plans.price.q": "How much does Ripple cost?",
-  "faq.plans.price.a": "There are three plans, billed monthly or yearly. Every plan posts to all four platforms. Pro and Max add editing done for you, and Max adds the most UGC deals and the AI research agent. See Pricing above for what each one costs. There is no free plan.",
+  "faq.plans.price.a": "There are three plans, Lite, Pro and Max, billed monthly or yearly. Every plan posts to all four platforms. Pro and Max add editing done for you, and Max adds the most UGC deals and the AI research agent. See Pricing above for what each one costs. There is no free plan.",
 
   "faq.plans.trial.q": "Is there a free trial?",
   "faq.plans.trial.a": "Yes. {days} days of full Max access, no card required, with {edits} edited videos. When the {days} days are up you pick a plan to keep going. Nothing is charged automatically.",

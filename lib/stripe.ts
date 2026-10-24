@@ -103,10 +103,13 @@ export { TRIAL_DURATION_MS } from "@/lib/trial-duration";
  * keeps mapping a not-yet-swapped subscriber to the right tier until
  * lib/stripe/subscription-price-restore.ts moves them at their next renewal.
  *
- * LITE IS SOLD AGAIN (owner, 2026-10-23: "make sure lite plan is still a
- * thing"). It was off sale from 2026-10-21 (#1834) to 2026-10-23; its ids
- * never left this table. Checkout, /api/pricing/decision/lite and the live
- * plan change all sell it ($49 / month, $528 / year on Stripe "Ripple Lite").
+ * LITE IS SOLD AGAIN, AT A NEW PRICE (owner, 2026-10-23: "there should be a
+ * lite plan for $29"). Checkout, /api/pricing/decision/lite and the live plan
+ * change all sell it through STRIPE_LITE_PRICE_MONTHLY / _YEARLY, which hold
+ * the NEW $29 / month and $288 / year prices. The OLD $49 / $528 Lite prices
+ * that the existing Lite subscribers keep paying (owner, "1. A") go in
+ * STRIPE_PRICE_LEGACY_LITE_MONTHLY / _YEARLY, so their renewals still map to
+ * LITE (see LEGACY_LITE_IDS below).
  *
  * ⚠️ The Pro env vars are UNPREFIXED (`STRIPE_PRICE_MONTHLY`) for historical
  * reasons — Pro was the only paid tier when they were introduced. Lite follows
@@ -187,7 +190,24 @@ function parseLegacyIds(raw: string | undefined): string[] {
     .map((s) => s.trim())
     .filter(Boolean);
 }
-const LEGACY_LITE_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_LITE);
+/**
+ * THE OLD LITE PRICES ($49 / month, $528 / year), which the Lite subscribers
+ * from before 2026-10-23 keep paying. `STRIPE_PRICE_LEGACY_LITE` (CSV) is the
+ * older name and still counts.
+ *
+ * ⚠️ FAIL SAFE WHEN UNSET. If STRIPE_LITE_PRICE_MONTHLY / _YEARLY are
+ * repointed to the new prices and these stay empty, an old Lite id maps to
+ * `null`. Nobody is demoted by that: the webhook (`activatePro`) and
+ * `syncPlanFromStripe` record STRIPE_UNMAPPED_PRICE_ID and write nothing, the
+ * reconciler treats it as no expected plan, and the price restore skips it as
+ * "not a retired V2 price". The user stays LITE with their legacy flag. Set
+ * the two vars to stop the alerts.
+ */
+const LEGACY_LITE_IDS = [
+  ...parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_LITE),
+  ...parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_LITE_MONTHLY),
+  ...parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_LITE_YEARLY),
+];
 const LEGACY_PRO_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_PRO);
 const LEGACY_MAX_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_MAX);
 

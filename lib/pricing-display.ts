@@ -6,13 +6,18 @@
  * sends { tier, interval } and Stripe bills the real amount. Keep these in
  * sync with the Stripe dashboard prices.
  *
- * ═══ CURRENT DECISION — owner, 2026-10-23: LITE IS A SOLD PLAN AGAIN ═════
- * Boosted posting has ended, and the prices are the pre-V2 values (commit
- * 5280b18a0, the 2026-07-02 price raise) plus LITE:
+ * ═══ CURRENT DECISION — owner, 2026-10-23: THE NEW LITE ═════════════════════
+ * Boosted posting has ended, and PRO and MAX are the pre-V2 prices (commit
+ * 5280b18a0, the 2026-07-02 price raise). LITE is the new $29 plan (owner,
+ * 2026-10-23: *"there should be a lite plan for $29"*):
  *
- *   LITE $49 a month, or $44 a month billed yearly ($528 a year)
+ *   LITE $29 a month, or $24 a month billed yearly ($288 a year)
  *   PRO  $69 a month, or $49 a month billed yearly ($588 a year)
  *   MAX  $99 a month, or $79 a month billed yearly ($948 a year)
+ *
+ * The Lite yearly price is the orchestrator's default; the owner may adjust
+ * it. Lite subscribers from before 2026-10-23 keep paying the old $49 / $528
+ * Lite prices on Stripe (owner, "1. A"); these are the prices SOLD now.
  *
  * The tiers SOLD are LITE, PRO and MAX ({@link SOLD_TIERS}). Owner,
  * 2026-10-23: *"make sure lite plan is still a thing and shows up on landing
@@ -65,17 +70,13 @@ export const SOLD_TIERS: readonly SoldTier[] = ["lite", "pro", "max"];
  * compute the difference from the same data the cards render, so changing a
  * limit in `PLAN_LIMITS` moves the cards on its own.
  *
- * LITE and PRO both inherit from nothing, and that is on purpose. LITE posts
- * 40 a day against PRO's 10, so "Everything in Lite, plus:" on the PRO card
- * would be false: PRO has LESS posting than LITE. Each lists its features in
- * full. MAX inherits from PRO.
+ * LITE and PRO both inherit from nothing: each lists its features in full,
+ * and only MAX says "Everything in Pro, plus:".
  */
 
 /** The tier one step down the ladder, or `null` for the entry tier. */
 export const TIER_BELOW: Readonly<Record<SoldTier, SoldTier | null>> = {
   lite: null,
-  // NOT "lite": LITE's 40 posts a day is MORE than PRO's 10, so "Everything in
-  // Lite, plus:" would promise PRO something it does not have.
   pro: null,
   max: "pro",
 };
@@ -164,10 +165,10 @@ export interface TierDisplayPrice {
   annualDiscountPercent: number;
 }
 
-/** Monthly list price per tier — owner, 2026-10-21: "Old plans exactly", plus LITE back on sale (2026-10-23). */
+/** Monthly list price per tier — owner, 2026-10-21: "Old plans exactly"; LITE $29 (owner, 2026-10-23). */
 export const MONTHLY_LIST_PRICE: Readonly<Record<SoldTier, number>> =
   Object.freeze({
-    lite: 49,
+    lite: 29,
     pro: 69,
     max: 99,
   });
@@ -177,11 +178,11 @@ export const MONTHLY_LIST_PRICE: Readonly<Record<SoldTier, number>> =
  * {@link MONTHLY_LIST_PRICE} so both halves of one decision read together.
  *
  * Yearly totals this implies (`× 12`, what Stripe must actually bill):
- * LITE $528, PRO $588, MAX $948.
+ * LITE $288, PRO $588, MAX $948.
  */
 export const YEARLY_MONTHLY_PRICE: Readonly<Record<SoldTier, number>> =
   Object.freeze({
-    lite: 44,
+    lite: 24,
     pro: 49,
     max: 79,
   });
@@ -191,12 +192,12 @@ export const YEARLY_MONTHLY_PRICE: Readonly<Record<SoldTier, number>> =
  * percent. `annualise()` recomputes it from the prices and throws at import
  * time on a mismatch, so editing one number without the other crashes.
  *
- * lite (49-44)/49 = 10.20% -> 10, pro (69-49)/69 = 28.99% -> 29,
+ * lite (29-24)/29 = 17.24% -> 17, pro (69-49)/69 = 28.99% -> 29,
  * max (99-79)/99 = 20.20% -> 20.
  */
 export const ANNUAL_DISCOUNT_PERCENT: Readonly<Record<SoldTier, number>> =
   Object.freeze({
-    lite: 10,
+    lite: 17,
     pro: 29,
     max: 20,
   });
@@ -457,7 +458,7 @@ export const PLAN_CARD_LINES: Readonly<
   lite: {
     get: [
       `${PLAN_LIMITS.lite.postsPerDay} uploads a day`,
-      `${PLAN_LIMITS.lite.campaigns} UGC deals`,
+      `${PLAN_LIMITS.lite.campaigns} ${PLAN_LIMITS.lite.campaigns === 1 ? "UGC deal" : "UGC deals"}`,
       "Instagram, TikTok, YouTube, Facebook",
       `${PLAN_LIMITS.lite.refreshesPerDay} view refresh a day`,
       "Google Drive batch import",

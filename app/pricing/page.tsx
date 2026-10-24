@@ -19,7 +19,6 @@ import {
   tierInheritLine,
   type SoldTier,
 } from "@/lib/pricing-display";
-import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { safeInternalPath } from "@/lib/safe-redirect";
@@ -305,8 +304,7 @@ function PricingPageInner() {
           Yearly
         </span>
         {/* Neutral, not the success token: a discount label is a LABEL, not
-            state (spec §2). The single "money goes up" signal on this view is
-            PlanEarningsBadge. */}
+            state (spec §2). */}
         {/* Reads off the exported max (ANNUAL_DISCOUNT_PERCENT in
             lib/pricing-display.ts), never a literal, so it cannot drift. */}
         <span className="text-[13px] text-[var(--text-faint)]">
@@ -392,7 +390,9 @@ function PricingPageInner() {
                   : "Billed monthly"}
               </p>
 
-              <PlanEarningsBadge plan={c.key} className="mt-4" />
+              {/* ⛔ NO EARNINGS BADGE (owner, 2026-10-23: "remove the typeform
+                  from everywhere"). "Make up to $X/mo" was the questionnaire's
+                  model; the card carries the price and the plan's lines. */}
 
               {/* ── What this tier CHANGES, then what it still lacks ────
                   The inheritance line is a promise about the ✓ group ONLY.

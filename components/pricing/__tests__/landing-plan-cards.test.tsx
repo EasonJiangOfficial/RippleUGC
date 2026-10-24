@@ -119,29 +119,30 @@ describe("the landing pricing cards, on first mount", () => {
     expect(screen.queryByText(/Recommended for you/i)).toBeNull();
   });
 
-  it("print $49 / $69 / $99 a month, with the yearly offer under each", async () => {
+  // 2026-10-23 ruling: Lite is $29 a month, or $24 a month billed $288 a year.
+  it("print $29 / $69 / $99 a month, with the yearly offer under each", async () => {
     const [lite, pro, max] = (await mountLanding()).map((c) => c.textContent ?? "");
     expect(lite).toContain(`$${PRICING.lite.monthly}`);
     expect(pro).toContain(`$${PRICING.pro.monthly}`);
     expect(max).toContain(`$${PRICING.max.monthly}`);
-    expect(lite).toContain("$44/mo billed yearly");
+    expect(lite).toContain("$24/mo billed yearly");
     expect(pro).toContain("$49/mo billed yearly");
     expect(max).toContain("$79/mo billed yearly");
     // And the figures are the owner's, not just whatever PRICING says today.
-    expect([PRICING.lite.monthly, PRICING.pro.monthly, PRICING.max.monthly]).toEqual([49, 69, 99]);
+    expect([PRICING.lite.monthly, PRICING.pro.monthly, PRICING.max.monthly]).toEqual([29, 69, 99]);
     expect([
       PRICING.lite.yearlyMonthly,
       PRICING.pro.yearlyMonthly,
       PRICING.max.yearlyMonthly,
-    ]).toEqual([44, 49, 79]);
+    ]).toEqual([24, 49, 79]);
   });
 
   it("switch all three cards to the yearly figures with the toggle", async () => {
     await mountLanding();
     fireEvent.click(screen.getByRole("switch", { name: /yearly prices/i }));
     const [lite, pro, max] = screen.getAllByTestId("plan-card").map((c) => c.textContent ?? "");
-    expect(lite).toContain("$44");
-    expect(lite).toContain("$528 a year");
+    expect(lite).toContain("$24");
+    expect(lite).toContain("$288 a year");
     expect(pro).toContain("$49");
     expect(pro).toContain("$588 a year");
     expect(max).toContain("$79");
@@ -156,7 +157,11 @@ describe("the landing pricing cards, on first mount", () => {
       expect(text, card.id).not.toMatch(/boost|phone post|warm|premium/i);
     }
     const [lite, pro, max] = cards.map((c) => c.textContent ?? "");
-    expect(lite).toContain("40 uploads a day");
+    // 2026-10-23 ruling: Lite 1 UGC deal and 5 a day; Pro 20 a day.
+    expect(lite).toContain("5 uploads a day");
+    expect(lite).toContain("1 UGC deal");
+    expect(lite).not.toContain("1 UGC deals");
+    expect(pro).toContain("20 posts a day");
     expect(lite).toContain("Google Drive batch import");
     expect(lite).toContain("Video editing"); // under "Not included"
     expect(pro).toContain("Video editing done for you");

@@ -366,8 +366,8 @@ export const landing = {
   // below, which is the same word in every language. Mirrors
   // `plan.inherit` in lib/i18n/en/landing/pricing.ts.
 
-  // ⛳ 2026-10-21: the card lines are Pro and Max only (Lite is off sale), and
-  // values follow en/landing/pricing.ts.
+  // ⛳ 2026-10-23: the card lines are Lite, Pro and Max, and values follow
+  // en/landing/pricing.ts.
   // ⛔ `lite.5` DELETED 2026-09-03, mirroring the English source: the video
   // inspiration scraper is PRO+ now. `pro.6` keeps it.
 
@@ -493,7 +493,7 @@ export const landing = {
   "faq.editing.time.a": "Kapag may editor nang kumuha ng job mo, babalik ang tapos na video sa loob ng {deliveryHours} oras. Kung walang editor na kumuha nito sa loob ng {claimHours} oras, kakanselahin ito.",
   "faq.plans.price.q": "Magkano ang Ripple?",
   "faq.plans.price.a":
-    "May tatlong plan, sinisingil buwan-buwan o taun-taon. Nagpo-post ang bawat plan sa lahat ng apat na platform. Dagdag ng Pro at Max ang video editing na ginagawa para sa iyo, at dagdag ng Max ang pinakamaraming UGC deal at ang AI research agent. Tingnan ang Pricing sa itaas para makita kung magkano ang bawat isa. Walang libreng plan.",
+    "May tatlong plan, Lite, Pro at Max, sinisingil buwan-buwan o taun-taon. Nagpo-post ang bawat plan sa lahat ng apat na platform. Dagdag ng Pro at Max ang video editing na ginagawa para sa iyo, at dagdag ng Max ang pinakamaraming UGC deal at ang AI research agent. Tingnan ang Pricing sa itaas para makita kung magkano ang bawat isa. Walang libreng plan.",
   "faq.plans.trial.q": "May libreng trial ba?",
   "faq.plans.trial.a":
     "Oo. {days} araw ng buong Max access, hindi kailangan ng card, kasama ang {edits} na na-edit na video. Pagkatapos ng {days} araw, pipili ka ng plan para magpatuloy. Walang awtomatikong singil.",

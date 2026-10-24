@@ -287,7 +287,8 @@ describe("the cards come first: there is no typeform in front of the payment", (
     expect(screen.queryByText(/Update them/i)).toBeNull();
   });
 
-  it("three plan cards, in ascending order, at $49 / $69 / $99 monthly", async () => {
+  // 2026-10-23 ruling: Lite is $29 a month, or $24 a month billed $288 a year.
+  it("three plan cards, in ascending order, at $24 / $49 / $79 yearly and $29 / $69 / $99 monthly", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z")),
@@ -297,9 +298,24 @@ describe("the cards come first: there is no typeform in front of the payment", (
     const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(headings).toEqual(["Lite", "Pro", "Max"]);
     // Yearly is the page's default interval; the toggle flips it.
+    const cardText = () =>
+      screen.getAllByRole("heading", { level: 2 }).map((h) => h.closest("div.flex-col")?.textContent ?? "");
+    const [liteY, proY, maxY] = cardText();
+    expect(liteY).toContain("$24/mo");
+    expect(liteY).toContain("$288/year billed annually");
+    expect(proY).toContain("$49/mo");
+    expect(proY).toContain("$588/year billed annually");
+    expect(maxY).toContain("$79/mo");
+    expect(maxY).toContain("$948/year billed annually");
     fireEvent.click(screen.getByRole("switch"));
-    const text = document.body.textContent ?? "";
-    for (const price of ["$49", "$69", "$99"]) expect(text).toContain(price);
+    const [liteM, proM, maxM] = cardText();
+    expect(liteM).toContain("$29/mo");
+    expect(proM).toContain("$69/mo");
+    expect(maxM).toContain("$99/mo");
+    // The 2026-10-23 limits, on the cards.
+    expect(liteM).toContain("5 uploads a day");
+    expect(liteM).toContain("1 UGC deal");
+    expect(proM).toContain("20 posts a day");
   });
 
   it("states no credit count and no posting-rails sentence", async () => {

@@ -113,6 +113,7 @@ export default async function BillingPage() {
       stripePriceInterval: true,
       planExpiresAt: true,
       stripeCustomerId: true,
+      liteLegacyLimits: true,
     },
   });
   if (!user) redirect("/login");
@@ -172,6 +173,7 @@ export default async function BillingPage() {
       yearlySwitch={yearlySwitch}
       upgradeInterval={upgradeInterval}
       hasSubscription={hasSubscription}
+      liteLegacyLimits={user.liteLegacyLimits}
     />
   );
 }

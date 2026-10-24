@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 /**
  * UI-1 (review, 2026-10-22): the generic "Make up to $X+/mo" panel must explain
- * its own number. Restored PRO is modelled at 9 videos a day on a 10-a-day
- * plan, so the 157.5 hours it hands back would buy 210 videos, but only 30 fit:
- * $750, not $5,250. The panel used to print the uncapped arithmetic and then
- * "Bound by the brands modelled", which is the wrong limit under the wrong sum.
+ * its own number. When a posting cap cuts the headline (Pro at 10 a day,
+ * 2026-10-21 to 2026-10-23) the panel must name the cap, not "Bound by the
+ * brands modelled". At Pro's 20 a day (2026-10-23) nothing is cut.
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -18,14 +17,16 @@ function openPanel(plan: "pro" | "max") {
 }
 
 describe("PlanEarningsBadge why panel", () => {
-  it("Pro states the posting cap that cut the headline, with the figures that make it", () => {
+  // 2026-10-23 ruling: Pro posts 20 a day, so its 9 a day leave room for all
+  // 210 videos and the cap no longer cuts the headline.
+  it("Pro, whose 20-a-day headroom no longer binds, shows no cap line and its own bound", () => {
     const c = computePlanCeiling("pro");
+    expect(c.extraVideosPerMonth).toBe(c.uncappedExtraVideosPerMonth);
+    expect(PLAN_LIMITS.pro.postsPerDay).toBe(20);
     openPanel("pro");
-    const cap = screen.getByTestId("badge-headroom-cap");
-    expect(cap).toHaveTextContent(`Pro posts up to ${PLAN_LIMITS.pro.postsPerDay} a day`);
-    expect(cap).toHaveTextContent(`can only buy ${c.extraVideosPerMonth} more videos, not the ${c.uncappedExtraVideosPerMonth}`);
-    expect(screen.getByText(/Bound by this plan's posting cap/)).toBeInTheDocument();
-    expect(screen.queryByText(/Bound by the brands modelled/)).toBeNull();
+    expect(screen.queryByTestId("badge-headroom-cap")).toBeNull();
+    expect(screen.getByText(/Bound by the brands modelled/)).toBeInTheDocument();
+    expect(screen.queryByText(/Bound by this plan's posting cap/)).toBeNull();
   });
 
   it("Max, whose headroom does not bind, shows no cap line and keeps its own bound", () => {

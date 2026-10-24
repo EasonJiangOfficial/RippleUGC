@@ -1892,7 +1892,7 @@
     border-radius: inherit;
   }
 
-  /* ── The typeform stage ──────────────────────────────────
+  /* ── The page's snap container ──────────────────────────────
      ⚠️ `scroll-snap-type` MUST SIT ON THE SCROLL CONTAINER. A <section> in
      normal flow is not one, so putting it there does nothing at all. It goes
      on `html, body` — BOTH, because `html` alone is dead in Firefox and on any
@@ -1911,9 +1911,9 @@
      GUARANTEE is `min-height`; the alignment is a nicety, and no copy and no
      test rests on it.
 
-     THE SNAP IS SCOPED BY ALIGNMENT, NOT BY CONTAINER — only the stage and
-     the #plans block carry `scroll-snap-align`, so nothing else on the page
-     snaps. The consequence a builder must know: `html` is now a snap container
+     THE SNAP IS SCOPED BY ALIGNMENT, NOT BY CONTAINER. The earnings stage
+     that opted in is gone (owner, 2026-10-23), so nothing on the page carries
+     `scroll-snap-align` today. The consequence a builder must know: `html` is a snap container
      for the whole document, so anything that later gains a `scroll-snap-align`
      here will start snapping too. That trade is accepted; the alternative
      (giving the section its own `overflow-y: auto`) creates a nested scroll
@@ -1936,13 +1936,12 @@
      ⛔ LENIS AND NATIVE SCROLL-SNAP CANNOT SHARE ONE SCROLLER. Lenis animates
      the window's scroll position frame by frame; the browser's snap engine
      waits for scrolling to come to REST and then corrects it, and every frame
-     Lenis writes looks like a fresh rest. The two fight, so the typeform stage
+     Lenis writes looks like a fresh rest. The two fight, so a snapped section
      jitters and at low velocity never settles.
 
      ⚠️ THE RULE ABOVE IS UNCHANGED, AND THAT IS THE POINT. `y proximity`,
      `scroll-padding-top`, no `mandatory`, no `scroll-snap-stop: always` — the
-     declaration `app/__tests__/landing-typeform.test.ts` reads is still
-     exactly what it was, and nothing about the "⛔ NO SCROLL-JACKING" contract
+     declaration is still exactly what it was, and nothing about the "⛔ NO SCROLL-JACKING" contract
      is relaxed. Lenis adds `lenis-smooth` to `<html>` only while it is
      actually running, so this suspends the snap for precisely that window and
      hands it straight back:
@@ -1954,9 +1953,8 @@
 
      ⛔ AND NOT THE OTHER WAY ROUND. Deleting the snap rule and re-implementing
      the landing on `lenis/snap` would put the stage's resting position back
-     under JavaScript, which IS the scroll-jack the guard is named for: a
-     visitor who flicks past the typeform must reach the plans, not be pulled
-     back to a question. */
+     under JavaScript, which IS a scroll-jack: a visitor who flicks past a
+     section must reach the next one, not be pulled back. */
   html.lenis-smooth,
   html.lenis-smooth body {
     scroll-snap-type: none;

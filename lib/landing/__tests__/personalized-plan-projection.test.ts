@@ -46,12 +46,13 @@ describe("at the owner's defaults — 5 a day, $25, 10/10/15/10", () => {
     expect(lite.minutesSavedPerVideo).toBe(10);
     expect(lite.monthlyBasePay).toBe(3_750);
     expect(lite.hoursSavedPerMonth).toBe(25);
-    expect(lite.extraVideosPerMonth).toBe(33);
-    expect(lite.extraMonthlyEarnings).toBe(825);
-    expect(lite.totalMonthlyEarnings).toBe(4_575);
-    // Nothing is FULL here — LITE's number is smaller purely because it
-    // automates fewer legs, and the card has to say that instead of "full".
-    expect(lite.boundBy).toBe("missing-leg");
+    // 2026-10-23 ruling: Lite posts 5 a day, so the visitor's own 5 fill it.
+    // The saved hours have nowhere to go: flat, never down.
+    expect(lite.postingHeadroom).toBe(0);
+    expect(lite.extraVideosPerMonth).toBe(0);
+    expect(lite.extraMonthlyEarnings).toBe(0);
+    expect(lite.totalMonthlyEarnings).toBe(3_750);
+    expect(lite.boundBy).toBe("posting-headroom");
   });
 
   it("PRO and MAX automate the identical legs and tie at this volume", () => {
@@ -80,9 +81,10 @@ describe("50 a day — the volume that clips, and the defect that made this rule
   it("LITE goes FLAT, never DOWN: the 10 it cannot post stay manual and still earn", () => {
     const lite = computePersonalizedPlanProjection(fifty, "lite");
     expect(basePay).toBe(37_500);
-    expect(lite.videosAutomatedPerDay).toBe(40); // PLAN_LIMITS.lite.postsPerDay
-    expect(lite.videosManualPerDay).toBe(10);
-    expect(lite.monthlyBasePay).toBe(37_500); // ⛔ NOT capped to 40 a day
+    // 2026-10-23 ruling: Lite posts 5 a day, so 45 stay manual.
+    expect(lite.videosAutomatedPerDay).toBe(PLAN_LIMITS.lite.postsPerDay);
+    expect(lite.videosManualPerDay).toBe(50 - PLAN_LIMITS.lite.postsPerDay);
+    expect(lite.monthlyBasePay).toBe(37_500); // ⛔ NOT capped to the posting cap
     expect(lite.postingHeadroom).toBe(0);
     expect(lite.extraMonthlyEarnings).toBe(0);
     expect(lite.totalMonthlyEarnings).toBe(37_500);
@@ -114,16 +116,17 @@ describe("50 a day — the volume that clips, and the defect that made this rule
 });
 
 describe("no threshold may be hard-coded in copy — the crossover moves", () => {
-  // ⬅️ 33 / 34 at PRO's old 60-a-day cap; 5 / 6 at the restored 10 a day.
-  it("PRO and MAX are EQUAL at 5 a day and PRO first binds at 6", () => {
+  // ⬅️ 33 / 34 at PRO's old 60-a-day cap; 5 / 6 at 10 a day; 11 / 12 at the
+  // 2026-10-23 ruling's 20 a day.
+  it("PRO and MAX are EQUAL at 11 a day and PRO first binds at 12", () => {
     // Three drafts of the plan printed a different wrong threshold here. The
     // rule is now: compute the leader at the visitor's own volume. This test
     // is what makes a hard-coded number in copy indefensible.
     const at = (n: number, plan: "pro" | "max") =>
       computePersonalizedPlanProjection(answers({ videosPerDay: n }), plan)
         .extraVideosPerMonth;
-    expect(at(5, "pro")).toBe(at(5, "max"));
-    expect(at(6, "pro")).toBeLessThan(at(6, "max"));
+    expect(at(11, "pro")).toBe(at(11, "max"));
+    expect(at(12, "pro")).toBeLessThan(at(12, "max"));
   });
 });
 

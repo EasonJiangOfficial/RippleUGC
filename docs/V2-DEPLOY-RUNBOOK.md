@@ -5,8 +5,8 @@ The candidate has 202 local migration directories. All 201 prior local names
 are applied in production; the ledger has 409 distinct successful migrations and
 zero unresolved. The sole pending local migration is
 `20261022180000_deal_account_sets`. No production write was performed.
-This branch then adds `20261023100000_monthly_edit_limits` and
-`20261023110000_plan_credits_expiry` (204 directories, 3 pending; §1).
+This branch then adds `20261023100000_monthly_edit_limits`,
+`20261023110000_plan_credits_expiry` and `20261023120000_lite_legacy_limits` (205 directories, 4 pending; §1).
 Repeat §6 before applying any migration. This supersedes historical counts below.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -146,9 +146,9 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 204 migration
-   directories and 3 pending** against the 2026-10-23 20:32:19 UTC read-only refresh, plus the monthly edit limits
-   and the plan credits expiry, added on this branch 2026-10-23 (the figures §1 states, and the
+   both move. **The current local candidate carries 205 migration
+   directories and 4 pending** against the 2026-10-23 20:32:19 UTC read-only refresh, plus the monthly edit limits,
+   the plan credits expiry and the legacy Lite flag, added on this branch 2026-10-23 (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -449,18 +449,20 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-23 20:32:19 UTC read-only refresh, plus two migrations added 2026-10-23
+### Current production snapshot — 2026-10-23 20:32:19 UTC read-only refresh, plus three migrations added 2026-10-23
 
-`prisma/migrations/` has **204** migration directories in this branch. A fresh
+`prisma/migrations/` has **205** migration directories in this branch. A fresh
 read-only production query (2026-10-23 20:32:19 UTC) verified all 201 prior local names applied, 409 distinct
-successful migrations in the ledger and zero unresolved migrations. `20261023100000_monthly_edit_limits` and
-`20261023110000_plan_credits_expiry` were added on this branch after that read, so repeat §6 before the deploy.
-**3 are pending** in the local candidate:
+successful migrations in the ledger and zero unresolved migrations. `20261023100000_monthly_edit_limits`,
+`20261023110000_plan_credits_expiry` and `20261023120000_lite_legacy_limits` were added on this branch after that
+read, so repeat §6 before the deploy.
+**4 are pending** in the local candidate:
 
 ```text
 20261022180000_deal_account_sets
 20261023100000_monthly_edit_limits
 20261023110000_plan_credits_expiry
+20261023120000_lite_legacy_limits
 ```
 
 `20261022180000_deal_account_sets` is phase 1 only. It keeps the legacy campaignId unique index so
@@ -513,6 +515,24 @@ SELECT count(*) FROM "CreditLedgerEntry" e
 If any appear, the fix is `expireCycleCredits` (lib/credits/cycle.ts) for each of those users with a NEW
 `cycleKey` (e.g. `plan-credits-retired-2026-10-23-late`). Never re-run this file: `migrate deploy` will not run an
 applied migration again, and the `cycleKey` guard already marks those accounts as done.
+
+`20261023120000_lite_legacy_limits` is additive plus one flag write (owner 2026-10-23: the new Lite is $29 with
+1 UGC deal and 5 posts a day; asked about the existing Lite subscribers, "1. A": they keep their price and old
+limits). It adds `User.liteLegacyLimits BOOLEAN NOT NULL DEFAULT false` (`ADD COLUMN IF NOT EXISTS`; the DEFAULT
+fills every row with false) and sets it to true for every user with `plan = 'LITE'` and a non-null
+`stripeSubscriptionId`. Only rows still false are written, so a second run changes 0 rows. `planLimitsFor`
+(lib/plan.ts) gives a flagged user 3 UGC deals and 40 posts a day while they stay on LITE. Nothing in the app ever
+sets the flag, so a Lite subscriber who joins after the deploy gets 1 and 5. Pre-flight, read-only:
+
+```sql
+-- Users the file flags: expect 22 (2026-10-23 read-only count).
+SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripeSubscriptionId" IS NOT NULL;
+-- Lite users with no subscription id, who get the new 1 / 5 caps: read the number, then decide before the deploy.
+SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripeSubscriptionId" IS NULL;
+```
+
+The same deploy needs the Lite Stripe env change in §4 (old Lite ids into `STRIPE_PRICE_LEGACY_LITE_MONTHLY` /
+`_YEARLY`, new $29 / $288 ids into `STRIPE_LITE_PRICE_MONTHLY` / `_YEARLY`).
 
 `20261022120000_discord_trending_feed_one_per_org` is additive (community Inspo channel,
 handoffs/2026-10-22-community-discord-inspo-channel.md): it adds the nullable
@@ -1611,7 +1631,8 @@ in ONE change, on Vercel production AND on every Railway service that runs `hous
 | `STRIPE_PRICE_MAX_YEARLY` | the restored **$948.00/yr** Max id | Same. |
 | `STRIPE_PRICE_LEGACY_PRO` | keep every id it holds, and **add the retired $149/mo and $1,428/yr Pro ids** | The 5 live $149 subscribers must keep resolving to PRO until the restore job moves them. Without this, `planForPriceId` returns null for them and every webhook raises `STRIPE_UNMAPPED_PRICE_ID` (§7). |
 | `STRIPE_PRICE_LEGACY_MAX` | keep every id it holds, and **add the retired $349/mo and $3,108/yr Max ids** | Same, for the $3,108/yr Max subscriber. |
-| `STRIPE_LITE_PRICE_MONTHLY` / `STRIPE_LITE_PRICE_YEARLY` | unchanged ($49/mo, $528/yr) | Lite is off sale, but its existing subscribers keep it, so the ids must still resolve to LITE. Nothing sells them. |
+| `STRIPE_LITE_PRICE_MONTHLY` / `STRIPE_LITE_PRICE_YEARLY` | the NEW Lite **$29.00/mo** and **$288.00/yr** ids (2026-10-23) | Lite is sold again at the new price; checkout charges whatever these ids are. |
+| `STRIPE_PRICE_LEGACY_LITE_MONTHLY` / `STRIPE_PRICE_LEGACY_LITE_YEARLY` | the OLD Lite **$49.00/mo** and **$528.00/yr** ids (what the two vars above held before) | The 22 pre-2026-10-23 Lite subscribers keep paying the old prices (owner, "1. A"), so their renewals must still resolve to LITE. Unset, `planForPriceId` returns null for them: the webhook raises `STRIPE_UNMAPPED_PRICE_ID` and writes nothing, so nobody is demoted, but every renewal alerts. The price restore job skips LITE prices either way. |
 | `SUBSCRIPTION_PRICE_RESTORE_ENABLED` | **unset** at first; `true` only after the dry run below | The restore job (`/api/cron/subscription-price-restore`, `vercel.json`, hourly at :00 UTC so a swap always lands before a renewal; idempotent, already-restored subscriptions are skipped) is a DRY RUN unless this is exactly `true`. |
 
 **Then, in this order:**
@@ -1635,12 +1656,11 @@ in ONE change, on Vercel production AND on every Railway service that runs `hous
 6. **The Customer Portal catalog (Stripe Dashboard, before the deploy).** `/billing` "Change plan" opens the
    Stripe Customer Portal (`/api/stripe/portal`, `flow: "update"`), and the code passes no `configuration`, so the
    portal offers whatever the DEFAULT portal configuration lists. Stripe Dashboard → Settings → Billing → Customer
-   portal → Subscriptions → "Customers can switch plans": list only the Pro and Max products, with only the four
-   restored prices ($69/mo, $588/yr, $99/mo, $948/yr). Remove Lite ($49/mo, $528/yr) and the four retired V2
-   prices ($149/mo, $1,428/yr, $349/mo, $3,108/yr). Otherwise any subscriber can move onto Lite, or onto a retired
-   price, from the portal, and the webhook accepts it (`planForPriceId` still maps both). The webhook files a
-   `STRIPE_LITE_OFF_SALE_SWITCH` alert when a subscription moves onto Lite from another plan, so a missed step
-   shows up in the alerts, but it cannot undo the move.
+   portal → Subscriptions → "Customers can switch plans": list the Lite, Pro and Max products with only the six
+   sold prices (Lite $29/mo and $288/yr since 2026-10-23, Pro $69/mo and $588/yr, Max $99/mo and $948/yr).
+   Remove the old Lite prices ($49/mo, $528/yr) and the four retired V2 prices ($149/mo, $1,428/yr, $349/mo,
+   $3,108/yr). Otherwise any subscriber can move onto a retired price from the portal, and the webhook accepts it
+   (`planForPriceId` still maps it).
 
 **Gap found, not in the old runbook:** `worker/referral-withdrawal-reconcile.ts` and
 `worker/escrow-reconcile.ts` import `lib/stripe.ts` (`planForPriceId`), and Scheduler-Poster

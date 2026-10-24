@@ -96,6 +96,14 @@ model User {
   /// 34900 is $349/mo on a monthly price and $29.08/mo on a yearly one.
   /// Null whenever `stripePriceAmountCents` is null.
   stripePriceInterval  String?
+  /// TRUE for a Lite subscriber from before the 2026-10-23 Lite change (owner,
+  /// asked about the existing Lite subscribers, answered "1. A": keep their
+  /// price and old limits). They keep 3 UGC deals and 40 posts a day while
+  /// they stay on LITE (`planLimitsFor`, lib/plan.ts); on any other plan the
+  /// flag does nothing. Set ONCE by 20261023120000_lite_legacy_limits for every
+  /// LITE user with a stripeSubscriptionId; nothing in the app ever sets it,
+  /// so a new Lite subscriber never has it.
+  liteLegacyLimits     Boolean   @default(false)
   planExpiresAt            DateTime?
   trialEndsAt              DateTime? // 7-day free trial end date, set on registration
   trialPostsUsed           Int       @default(0)

@@ -186,14 +186,15 @@ describe("the plan ceilings", () => {
     expect(PLAN_AUTOMATED_LEGS.max).toEqual(AUTOMATED_LEGS);
   });
 
-  it("publishes $500 / $750 / $5,825 — recomputed, not the old figures", () => {
+  // 2026-10-23 ruling: Pro posts 20 a day, so its 9 a day leave room for the
+  // whole 210 videos the hours buy: $5,250 again.
+  it("publishes $500 / $5,250 / $5,825 — recomputed, not the old figures", () => {
     // The OLD published headlines were $500 / $1,500 / $5,000, from a model
     // with 15 min saved a video, 54 min to make one and $20 a video. All three
     // constants changed; two of these three numbers therefore had to move.
     expect(computePlanCeiling("lite").monthlyEarnings).toBe(500);
-    // ⬅️ $5,250 until 2026-10-21. PRO's restored cap is 10 a day, so the 9 a
-    // day it is modelled at leaves 1 a day of posting headroom: $750.
-    expect(computePlanCeiling("pro").monthlyEarnings).toBe(750);
+    // ⬅️ $750 from 2026-10-21 (a 10 a day cap) to 2026-10-23 (20 a day).
+    expect(computePlanCeiling("pro").monthlyEarnings).toBe(5_250);
     expect(computePlanCeiling("max").monthlyEarnings).toBe(5_825);
     expect(computePlanCeiling("pro").monthlyEarnings).not.toBe(1_500);
     expect(computePlanCeiling("max").monthlyEarnings).not.toBe(5_000);
@@ -223,8 +224,9 @@ describe("the plan ceilings", () => {
       expect(c.extraVideosPerMonth, tier).toBe(Math.min(c.uncappedExtraVideosPerMonth, (PLAN_LIMITS[tier].postsPerDay - c.videosPerDay) * DAYS_PER_MONTH));
       expect(c.monthlyEarnings, tier).toBe(c.extraVideosPerMonth * FLOW_DEFAULTS.basePayPerVideo);
     }
-    // PRO: 157.5 hours buy 210 videos; 9 of its 10 a day leave room for 30.
-    expect(computePlanCeiling("pro")).toMatchObject({ uncappedExtraVideosPerMonth: 210, extraVideosPerMonth: 30, monthlyEarnings: 750 });
+    // PRO: 157.5 hours buy 210 videos; 9 of its 20 a day leave room for 330,
+    // so nothing is cut (2026-10-23 ruling; it was cut to 30 at 10 a day).
+    expect(computePlanCeiling("pro")).toMatchObject({ uncappedExtraVideosPerMonth: 210, extraVideosPerMonth: 210, monthlyEarnings: 5_250 });
   });
 
   it("never advertises more videos than the plan lets you post", () => {

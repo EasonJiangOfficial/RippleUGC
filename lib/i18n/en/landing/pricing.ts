@@ -163,7 +163,8 @@ export const landingPricing = {
   // editing services for Pro and Max. Don't offer any credits."*).
   // ⛔ NO "Boosted phone posting" ROW under Lite: boosted posting has ended.
   "plan.line.lite.0": "{posts} uploads a day",
-  "plan.line.lite.1": "{deals} UGC deals",
+  // Singular: Lite holds one UGC deal (owner, 2026-10-23).
+  "plan.line.lite.1": "{deals} UGC deal",
   "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
   "plan.line.lite.3": "{refreshes} view refresh a day",
   "plan.line.lite.4": "Google Drive batch import",

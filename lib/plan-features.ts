@@ -6,13 +6,19 @@
  * upper-case plan keys, so the marketed limits and the enforced limits can
  * never drift (lib/__tests__/plan-limits-agree.test.ts asserts the two agree).
  *
- * ═══ OWNER, 2026-10-21: "Old plans exactly"; 2026-10-23: LITE IS SOLD ════════
+ * ═══ OWNER, 2026-10-21: "Old plans exactly"; 2026-10-23: THE NEW LITE ════════
  * Boosted posting has ended (the partner discontinued its service). The tiers
- * on sale are LITE, PRO and MAX, with the pre-V2 limits (commit 5280b18a0):
+ * on sale are LITE, PRO and MAX. Owner, 2026-10-23: *"there should be a lite
+ * plan for $29 they get 1 ugc deal 5 posts a day, up the pro to 20 posts a
+ * day and get rid of credits"*:
  *
- *   LITE  3 UGC deals · 40 posts a day · 1 view refresh a day
- *   PRO   3 UGC deals · 10 posts a day · 3 view refreshes a day
+ *   LITE  1 UGC deal  ·  5 posts a day · 1 view refresh a day
+ *   PRO   3 UGC deals · 20 posts a day · 3 view refreshes a day
  *   MAX  10 UGC deals · 40 posts a day · 5 view refreshes a day
+ *
+ * The Lite subscribers who paid before that change keep the old Lite caps
+ * (owner, asked, "1. A"): {@link LEGACY_LITE_LIMITS}, flagged per user by
+ * `User.liteLegacyLimits` and resolved by `planLimitsFor` (lib/plan.ts).
  *
  * FREE is the internal lapsed state (spec Q17: a "computed terminal state, NOT
  * a purchasable tier") and keeps a row because `canCreatePost` /
@@ -61,20 +67,19 @@ export const PLAN_LIMITS = {
     refreshesPerDay: 0,
   },
   /**
-   * LITE — on sale again (owner, 2026-10-23). 3 UGC deals (owner, 2026-09-02), 40 posts a day (owner,
-   * 2026-08-08) and 1 view refresh a day. The refresh cap is enforced from
-   * this constant (there is no `maxLiteRefreshes` settings column), so it may
-   * not drift.
+   * LITE — $29 a month (owner, 2026-10-23): 1 UGC deal, 5 posts a day and 1
+   * view refresh a day. The refresh cap is enforced from this constant (there
+   * is no `maxLiteRefreshes` settings column), so it may not drift.
    */
   lite: {
-    campaigns: 3,
-    postsPerDay: 40,
+    campaigns: 1,
+    postsPerDay: 5,
     refreshesPerDay: 1,
   },
-  /** PRO — the pre-V2 numbers, owner 2026-10-21: "Old plans exactly". */
+  /** PRO — the pre-V2 deals and refreshes; 20 posts a day (owner, 2026-10-23: "up the pro to 20 posts a day"). */
   pro: {
     campaigns: 3,
-    postsPerDay: 10,
+    postsPerDay: 20,
     refreshesPerDay: 3,
   },
   /** MAX — the pre-V2 numbers, owner 2026-10-21: "Old plans exactly". */
@@ -84,6 +89,20 @@ export const PLAN_LIMITS = {
     refreshesPerDay: 5,
   },
 } as const satisfies Record<"free" | "lite" | "pro" | "max", PlanLimit>;
+
+/**
+ * THE OLD LITE CAPS, for the Lite subscribers who paid before 2026-10-23
+ * (owner, asked "keep their price and old limits", answered "1. A"). Measured
+ * 2026-10-23: 22 users on LITE with a Stripe subscription. They are flagged
+ * once by `prisma/migrations/20261023120000_lite_legacy_limits` and nobody is
+ * flagged after it, so a new Lite subscriber always gets `PLAN_LIMITS.lite`.
+ * The flag only counts while the user is on LITE.
+ */
+export const LEGACY_LITE_LIMITS = {
+  campaigns: 3,
+  postsPerDay: 40,
+  refreshesPerDay: 1,
+} as const satisfies PlanLimit;
 
 /**
  * `false`: LITE's posts-a-day cap is an owner number, not a fail-closed floor.

@@ -697,8 +697,8 @@ function LandingPageBody() {
 
           A 400svh scroll track with one pinned stage inside it. Everything it
           needs lives in the component; the page just mounts it. It adds NO
-          `scroll-snap-align`, so it never competes with the typeform stage
-          below for the page's `y proximity` snap. */}
+          `scroll-snap-align`, so the page's `y proximity` snap never pulls
+          on it. */}
       <WordStack />
 
       {/* ── SECTION 4: the brand ribbon ────────────────────────────
@@ -794,14 +794,10 @@ function LandingPageBody() {
           sections; this removal is landing-page-only. */}
 
       {/* ── Pricing ────────────────────────────────────────────────── */}
-      {/* ⚠️ THE SECTION NO LONGER CARRIES THE 1200px COLUMN, AND THAT IS THE
-          POINT. The typeform stage is FULL BLEED (owner: the question stage
-          goes out of the column), and "full viewport" was already false
-          HORIZONTALLY while the stage sat inside `w-[90vw] max-w-[1200px]`.
-          The clamp moved DOWN onto the two children that still want it — the
-          heading and the plans block — rather than being defeated with a
-          `100vw` breakout, which would have added a horizontal scrollbar's
-          width of overflow on every desktop that shows one. */}
+      {/* ⚠️ THE SECTION CARRIES NO 1200px COLUMN. The Klein-blue band is full
+          bleed and `.landing-container` clamps the heading and the cards, so
+          nothing needs a `100vw` breakout (which would add a scrollbar's
+          width of horizontal overflow on every desktop that shows one). */}
       <section id="pricing" data-landing-anchor>
         {/* ═══ THE PRICING SECTION IS THE CARDS, AND NOTHING ELSE ═════════════
             Owner, 2026-10-23: *"make sure lite plan is still a thing and shows

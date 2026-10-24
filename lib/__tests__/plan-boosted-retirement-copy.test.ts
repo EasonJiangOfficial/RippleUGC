@@ -119,16 +119,23 @@ describe("an upgrade reason only ever names a number that goes UP", () => {
     }
   });
 
-  it("Lite → Pro does not claim more posts a day: the off-sale Lite row has more", () => {
-    expect(PLAN_LIMITS.lite.postsPerDay).toBeGreaterThan(PLAN_LIMITS.pro.postsPerDay);
-    expect(PRO_UPGRADE_REASONS.join(" | ")).not.toMatch(/posts a day/);
-    expect(PRO_UPGRADE_REASONS).toContain("3 view refreshes a day, up from 1");
+  // 2026-10-23 ruling: Lite is 1 deal / 5 a day, Pro 20 a day, so all three go up.
+  it("Lite → Pro sells the real steps: posts, UGC deals and refreshes", () => {
+    expect(PLAN_LIMITS.lite.postsPerDay).toBeLessThan(PLAN_LIMITS.pro.postsPerDay);
+    expect(PRO_UPGRADE_REASONS).toEqual(
+      expect.arrayContaining([
+        "20 posts a day, up from 5",
+        "3 UGC Deals, up from 1",
+        "3 view refreshes a day, up from 1",
+      ]),
+    );
   });
 
   it("Pro → Max sells the restored volume steps", () => {
     expect(MAX_UPGRADE_REASONS).toEqual(
       expect.arrayContaining([
-        "40 posts a day, up from 10",
+        // 2026-10-23 ruling: Pro posts 20 a day.
+        "40 posts a day, up from 20",
         "10 UGC Deals, up from 3",
         "5 view refreshes a day, up from 3",
       ]),

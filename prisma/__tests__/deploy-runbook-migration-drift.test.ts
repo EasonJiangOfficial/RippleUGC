@@ -519,13 +519,18 @@ const RUNBOOK_PATH = fileURLToPath(
 // 203 -> 204 on 2026-10-23: forward-merge of origin/main brings
 // 20261022180000_deal_account_sets (#1849, phase 1, pending on production at
 // that read). Pending now: it, then the two credits migrations above.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 204;
+// 204 -> 205 on 2026-10-23: 20261023120000_lite_legacy_limits (one additive
+// User column + one flag write for the LITE users with a subscription, 22 on
+// a 2026-10-23 read-only count; owner "1. A"). No _prisma_migrations read from
+// this branch.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 205;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
   "20261022180000_deal_account_sets",
   "20261023100000_monthly_edit_limits",
   "20261023110000_plan_credits_expiry",
+  "20261023120000_lite_legacy_limits",
 ];
 
 function migrationDirs(): string[] {
