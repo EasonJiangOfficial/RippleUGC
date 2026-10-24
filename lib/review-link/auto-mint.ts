@@ -8,6 +8,9 @@
  *    brands to approve the video or deny it"
  *
  * So: a video lands on a row -> a link exists, right then. No click, no opt-in.
+ * NARROWED 2026-10-23 (owner, "do A"): only while the post's approval is on.
+ * With approval off nothing is minted (`SKIPPED_APPROVAL_OFF`); turning
+ * Require approval on mints through ./approval-toggle.ts.
  *
  * ────────────────────────────────────────────────────────────────────────────
  * THIS REVERSES A DELIBERATE EARLIER DECISION. SAY SO OUT LOUD.
@@ -59,7 +62,12 @@
  */
 import { prisma } from "@/lib/prisma";
 import { EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
-import { publicReviewLinkAllowed, rawFootageOnly } from "./gate";
+import {
+  publicReviewLinkAllowed,
+  rawFootageOnly,
+  reviewLinkApprovalOn,
+  REVIEW_LINK_APPROVAL_SELECT,
+} from "./gate";
 import { generateReviewToken } from "./token";
 import { REVIEW_LINK_TTL_MS } from "./constants";
 
@@ -79,6 +87,11 @@ export type ReviewLinkSyncOutcome =
    * The creator pressing "Use this video" re-triggers this sync and mints then.
    */
   | "SKIPPED_RAW_FOOTAGE"
+  /**
+   * Approval is off on this post (owner 2026-10-23, "do A"): no review link
+   * exists unless Require approval is on, or a brand forces approval.
+   */
+  | "SKIPPED_APPROVAL_OFF"
   /** A kill switch is thrown (per-post or account-wide). */
   | "SKIPPED_SWITCHED_OFF"
   /** The link for THIS video was deliberately revoked; it stays dead. */
@@ -146,6 +159,8 @@ export async function syncReviewLinkForPost(
       user: { select: { reviewLinksDisabled: true } },
       plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
       batchEditRequest: { select: EDIT_HOLD_REQUEST_SELECT },
+      // Approval owns the link: no mint while it is off.
+      ...REVIEW_LINK_APPROVAL_SELECT,
     },
   });
   if (!post) return NO_LINK("SKIPPED_GONE");
@@ -162,6 +177,8 @@ export async function syncReviewLinkForPost(
     editedVideoId: post.editedVideoId,
     plannedEditRequests: post.plannedEditRequests,
     batchEditRequest: post.batchEditRequest,
+    creatorRequireApproval: post.creatorRequireApproval,
+    campaign: post.campaign,
   };
 
   if (!publicReviewLinkAllowed(eligibility)) {
@@ -170,6 +187,7 @@ export async function syncReviewLinkForPost(
     // outcome counts stay readable: "we deliberately skipped N unfinished
     // rows" is a very different report from "N users switched links off".
     if (rawFootageOnly(eligibility)) return NO_LINK("SKIPPED_RAW_FOOTAGE");
+    if (!reviewLinkApprovalOn(eligibility)) return NO_LINK("SKIPPED_APPROVAL_OFF");
     return NO_LINK("SKIPPED_SWITCHED_OFF");
   }
 

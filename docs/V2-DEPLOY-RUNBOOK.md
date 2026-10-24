@@ -1,12 +1,11 @@
 # V2 DEPLOY RUNBOOK
 
-**Latest verified snapshot — 2026-10-23 20:32:19 UTC read-only refresh:**
-The candidate has 202 local migration directories. All 201 prior local names
-are applied in production; the ledger has 409 distinct successful migrations and
-zero unresolved. The sole pending local migration at that read was
-`20261022180000_deal_account_sets`. No production write was performed.
-`20261023150000_post_feedback` landed after that read (203 directories, 2
-pending); it was not read against production.
+**Latest verified snapshot — 2026-10-24 02:28:10 UTC read-only refresh:**
+The production ledger has 411 distinct successful migrations and zero unresolved.
+All 203 local names at that read are applied, including phase 1 account sets and
+approval defaults. The candidate now has 205 directories and 2 pending:
+`20261023150000_post_feedback` (this branch; never read against production) and
+`20261023180000_enable_deal_account_sets`. No production write was performed.
 Repeat §6 before applying any migration. This supersedes historical counts below.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -146,8 +145,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 203 migration
-   directories and 2 pending** against the 2026-10-23 20:32:19 UTC read-only refresh
+   both move. **The current local candidate carries 205 migration
+   directories and 2 pending** against the 2026-10-24 02:28:10 UTC read-only refresh
    plus `20261023150000_post_feedback`, which landed after it
    (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
@@ -158,8 +157,9 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** are `20261022180000_deal_account_sets`
-   and `20261023150000_post_feedback` (one new table, additive).
+2. **The current pending migrations in §1** are `20261023150000_post_feedback`
+   (one new table, additive) and `20261023180000_enable_deal_account_sets`.
+   The enable migration removes the legacy uniqueness guard only after the phase 1 runtime gate.
    Follow [the staged account-set rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
@@ -449,21 +449,32 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-23 20:32:19 UTC read-only refresh
+### Current production snapshot — 2026-10-24 02:28:10 UTC read-only refresh
 
-`prisma/migrations/` has **203** migration directories in this branch. A fresh
-read-only production query verified all 201 prior local names applied, 409 distinct
+`prisma/migrations/` has **205** migration directories in this branch. A fresh
+read-only production query verified all 203 prior local names applied, 411 distinct
 successful migrations in the ledger and zero unresolved migrations.
 `20261023150000_post_feedback` landed after that query and was not read against
 production. **2 are pending** in the local candidate:
 
 ```text
-20261022180000_deal_account_sets
 20261023150000_post_feedback
+20261023180000_enable_deal_account_sets
 ```
 
-`20261022180000_deal_account_sets` is phase 1 only. It keeps the legacy campaignId unique index so
-old OAuth clients remain safe during release. See [the staged rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
+The enable migration removes `DriveWatchFolder_campaignId_key`. Do not push a
+preview or production build that can migrate until the complete phase 1 runtime
+admission fence and old-worker drain gate are cleared. Use the exact index and
+ledger prechecks in [the staged rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
+
+`20261023120000_user_require_approval_by_default` is additive only: `User.requireApprovalByDefault
+BOOLEAN NOT NULL DEFAULT false` (Settings -> "Require approval by default", owner 2026-10-23), `ADD COLUMN IF NOT
+EXISTS`, no backfill, no index. `false` is today's behaviour, so it cannot change any existing user and cannot fail on
+apply; it needs no pre-flight query. Every post-creation path reads the column (the app and the worker's Drive
+poller), so apply it before (or with) the app and worker deploy.
+
+The already-applied phase 1 migration retains the legacy campaignId unique index.
+The pending phase 2 migration removes it only after old clients are fenced and drained. See [the staged rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
 
 `20261023150000_post_feedback` is additive only: one new table, `"PostFeedback"` (a coach's feedback on a
 member's post, append-only), with one index, one unique index on `("authorUserId", "clientKey")`, four

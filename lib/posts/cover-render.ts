@@ -57,8 +57,9 @@ export function renderedCoverStoragePath(
  * One still, cropped.
  *
  * `-ss` BEFORE `-i` for the same reason the filmstrip does it: an INPUT seek
- * range-requests its way to the keyframe instead of decoding the file from
- * byte zero, so a 2 GB source costs about what a 20 MB one does.
+ * jumps to the keyframe instead of decoding the file from byte zero. `url` is
+ * a LOCAL path: the worker's static ffmpeg segfaults on any hostname, see
+ * lib/posts/filmstrip.ts "Why the source is DOWNLOADED first".
  *
  * The crop rectangle arrives already computed by `coverCropRect` — the SAME
  * function the picker's preview is drawn from. That shared call is the whole
@@ -96,8 +97,9 @@ export function buildCoverCropArgs(args: {
 }
 
 export interface CoverRenderDeps {
-  signUrl(storagePath: string): Promise<string>;
-  probe(url: string): Promise<unknown>;
+  /** Copy the source object to a local path. ffmpeg never gets a URL. */
+  downloadSource(storagePath: string, localPath: string): Promise<void>;
+  probe(input: string): Promise<unknown>;
   runFfmpeg(args: string[]): Promise<void>;
   uploadLocalFile(key: string, localPath: string, contentType: string): Promise<void>;
   objectExists(key: string): Promise<boolean>;
@@ -209,15 +211,16 @@ async function renderCroppedFrame(
   key: string,
   deps: CoverRenderDeps,
 ): Promise<void> {
-  const url = await deps.signUrl(storagePath);
-  const probe = parseFilmstripProbe(await deps.probe(url));
-  if (probe.width === null || probe.height === null) {
-    throw new Error("no video stream");
-  }
-  const rect = coverCropRect(probe.width, probe.height, crop);
-
   const dir = await deps.makeTempDir();
   try {
+    const url = deps.joinPath(dir, "source");
+    await deps.downloadSource(storagePath, url);
+    const probe = parseFilmstripProbe(await deps.probe(url));
+    if (probe.width === null || probe.height === null) {
+      throw new Error("no video stream");
+    }
+    const rect = coverCropRect(probe.width, probe.height, crop);
+
     const outputPath = deps.joinPath(dir, "cover.jpg");
     await deps.runFfmpeg(
       buildCoverCropArgs({ url, atMs: frameMs, rect, outputPath }),

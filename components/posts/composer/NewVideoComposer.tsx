@@ -100,6 +100,8 @@ import {
 } from "@/lib/scheduling/lead-time";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+import { newPostApprovalToSend, useRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
+import { ApprovalDefaultSettingsLink } from "@/components/posts/ApprovalDefaultSettingsLink";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -498,6 +500,19 @@ export function NewVideoComposer({
    * publishing. Nothing here touches an existing row.
    */
   const [requireApproval, setRequireApproval] = useState(NEW_POST_REQUIRE_APPROVAL);
+  /**
+   * The creator's Settings default ("Require approval by default", owner
+   * 2026-10-23). It seeds the toggle once known, unless the creator already
+   * flipped it this session.
+   */
+  const requireApprovalDefault = useRequireApprovalDefault();
+  const newPostApproval = requireApprovalDefault ?? NEW_POST_REQUIRE_APPROVAL;
+  const approvalTouchedRef = useRef(false);
+  useEffect(() => {
+    if (requireApprovalDefault != null && !approvalTouchedRef.current) {
+      setRequireApproval(requireApprovalDefault);
+    }
+  }, [requireApprovalDefault]);
   const [step, setStep] = useState<ComposerStepId>("campaign");
   /**
    * Ties the visually-hidden Continue refusal to the button it refuses. Up
@@ -995,7 +1010,7 @@ export function NewVideoComposer({
   const heldBoosted =
     premiumRail &&
     postNeedsApproval(campaign, {
-      creatorRequireApproval: path === "post" ? requireApproval : NEW_POST_REQUIRE_APPROVAL,
+      creatorRequireApproval: path === "post" ? requireApproval : newPostApproval,
     });
   const boostedLeadMinutes = heldBoosted ? HELD_BOOSTED_MIN_LEAD_MINUTES : BOOSTED_MIN_LEAD_MINUTES;
   const minLeadMinutes = premiumRail ? boostedLeadMinutes : 5;
@@ -1790,12 +1805,14 @@ export function NewVideoComposer({
           rowCampaign?.connectedAccounts ?? [],
           rowRail,
         );
-        next[item.ref] = seedBatchPostSettings(rowRail, rowAccounts);
+        // Unknown default stays UNSET on the row, so it follows the default
+        // once it arrives (or the server's, if it never does).
+        next[item.ref] = seedBatchPostSettings(rowRail, rowAccounts, requireApprovalDefault ?? undefined);
         changed = true;
       }
       return changed ? next : previous;
     });
-  }, [batch, step, batchItems, campaignById, campaignForRef]);
+  }, [batch, step, batchItems, campaignById, campaignForRef, requireApprovalDefault]);
 
   /** Every planned video carries a real time. A cleared box is the only way
    *  this is false, and it is a real reason to hold the batch. */
@@ -2363,7 +2380,8 @@ export function NewVideoComposer({
     // its Normal rail or approval choice the defaults for the next post. A
     // deal whose Boosted posting is paused starts on Normal (owner 2026-10-19).
     setRail(campaign?.fulfilment === "BOOSTED" && campaign?.boostedPostingCovered === false ? "NORMAL" : "BOOSTED");
-    setRequireApproval(NEW_POST_REQUIRE_APPROVAL);
+    approvalTouchedRef.current = false;
+    setRequireApproval(newPostApproval);
     setReference(null);
     setUploadPct(0);
     setAdvancedOpen(false);
@@ -2414,7 +2432,7 @@ export function NewVideoComposer({
     // anyway — but carrying a spent id forward would make "which run is this"
     // unanswerable from the row.
     batchRunIdRef.current = "";
-  }, [campaign, listRail]);
+  }, [campaign, listRail, newPostApproval]);
 
   // ─── Upload ───────────────────────────────────────────────────────────────
 
@@ -2853,8 +2871,10 @@ export function NewVideoComposer({
             ...serializeBatchPostSettings(resolvedBatchSettings(item.ref)),
             videoId: item.videoId,
             scheduledAt: at.toISOString(),
+            // Undefined (omitted) until the row or Settings decides; the
+            // server then applies the creator's stored default.
             creatorRequireApproval:
-              resolvedBatchSettings(item.ref).creatorRequireApproval ?? NEW_POST_REQUIRE_APPROVAL,
+              resolvedBatchSettings(item.ref).creatorRequireApproval ?? requireApprovalDefault ?? undefined,
           }),
         });
         if (res.ok) {
@@ -3649,7 +3669,10 @@ export function NewVideoComposer({
       if (campaignId) body.campaignId = campaignId;
       // POST path only. The Plan flow never renders the toggle, so sending its
       // default from there would arm a hold the creator was never asked about.
-      if (path === "post") body.creatorRequireApproval = requireApproval;
+      if (path === "post") {
+        const send = newPostApprovalToSend(requireApproval, approvalTouchedRef.current, requireApprovalDefault);
+        if (send !== undefined) body.creatorRequireApproval = send;
+      }
       if (videoId) body.videoId = videoId;
       // ⛳ THE CHOSEN RAIL, AS A BOOLEAN. Omitting it on a normal pick would
       // not mean "normal" — the server resolves an ABSENT choice with `?? true`
@@ -4284,7 +4307,7 @@ export function NewVideoComposer({
                       campaigns.find((c) => c.id === campaignForRef(v.id))
                         ?.name ?? null,
                     creatorRequireApproval:
-                      resolvedBatchSettings(v.id).creatorRequireApproval ?? NEW_POST_REQUIRE_APPROVAL,
+                      resolvedBatchSettings(v.id).creatorRequireApproval ?? newPostApproval,
                     approvalRequiredByBrand: (() => {
                       const rowCampaign = campaignById.get(campaignForRef(v.id));
                       return Boolean(rowCampaign?.brandId && rowCampaign.brand?.orgType === "BRAND" && rowCampaign.requireApproval === true && rowCampaign.approvalMode !== "NONE");
@@ -4333,15 +4356,21 @@ export function NewVideoComposer({
                   the "On: Ripple holds this post at Pending approval…"
                   sentence is gone. The label plus the switch's own on/off
                   state carry it. Do not put one back. */}
-              {!batch && <Toggle
-                checked={requireApproval}
-                onChange={setRequireApproval}
-                tone="blue"
-                size="sm"
-                className="rounded-xl border border-themed px-3 py-2.5 !mx-0"
-                testId="composer-require-approval"
-                label="Require approval before publishing"
-              />}
+              {!batch && <div className="flex flex-col gap-1">
+                <Toggle
+                  checked={requireApproval}
+                  onChange={(next) => {
+                    approvalTouchedRef.current = true;
+                    setRequireApproval(next);
+                  }}
+                  tone="blue"
+                  size="sm"
+                  className="rounded-xl border border-themed px-3 py-2.5 !mx-0"
+                  testId="composer-require-approval"
+                  label="Require approval before publishing"
+                />
+                <ApprovalDefaultSettingsLink className="ml-3" />
+              </div>}
 
               {/* NO raw-clips area here. The `video` step is POST-ONLY
                   (POST_TAIL has "video" where PLAN_TAIL has "clips"; both
@@ -4617,7 +4646,7 @@ export function NewVideoComposer({
                   ...prev,
                   [id]: {
                     ...seedBatchPostSettings(nextRail, eligibleAccounts(nextCampaign?.connectedAccounts ?? [], nextRail)),
-                    creatorRequireApproval: prev[id]?.creatorRequireApproval ?? NEW_POST_REQUIRE_APPROVAL,
+                    creatorRequireApproval: prev[id]?.creatorRequireApproval ?? requireApprovalDefault ?? undefined,
                   },
                 }));
               }}

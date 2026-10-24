@@ -24,6 +24,7 @@
 import { Prisma, type Campaign } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { canCreateCampaign } from "@/lib/plan";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import {
   autoAddBrandCreatorsAsInspirationSources,
@@ -237,7 +238,9 @@ export async function joinBrandCampaign({
     });
     status = "linked";
   } else {
-    if (!bypassPlanCap) {
+    // A COMMUNITY join is not a UGC deal (owner, 2026-10-23): its replica never
+    // counts toward the cap (ownActiveCampaignWhere), so the cap never refuses it.
+    if (!bypassPlanCap && master.brand?.orgType !== COMMUNITY_ORG_TYPE) {
       const planCheck = await canCreateCampaign(creatorId);
       if (!planCheck.allowed) {
         return {

@@ -129,3 +129,33 @@ describe("sliceBrandPosts — placeholders are exempt", () => {
     expect(out.visible[3].id).toBe("b");
   });
 });
+
+describe("sliceBrandPosts — rows added this session stay visible", () => {
+  const posts = Array.from({ length: ROW_LIMIT_PER_BRAND + 3 }, (_, i) => real(`r${i}`));
+  const lastId = `r${ROW_LIMIT_PER_BRAND + 2}`;
+
+  it("keeps a kept row past the limit, in its real order, and counts only the rest as hidden", () => {
+    const s = sliceBrandPosts({ posts, isShowAll: false, keepVisible: new Set([lastId]) });
+    expect(s.visible.map((p) => p.id)).toEqual([
+      ...posts.slice(0, ROW_LIMIT_PER_BRAND).map((p) => p.id),
+      lastId,
+    ]);
+    expect(s.realCount).toBe(ROW_LIMIT_PER_BRAND + 3);
+    expect(s.hiddenCount).toBe(2);
+    expect(s.showLink).toBe(true);
+  });
+
+  it("drops the Show all link when every row past the limit is kept", () => {
+    const keep = new Set(posts.slice(ROW_LIMIT_PER_BRAND).map((p) => p.id));
+    const s = sliceBrandPosts({ posts, isShowAll: false, keepVisible: keep });
+    expect(s.visible).toHaveLength(posts.length);
+    expect(s.hiddenCount).toBe(0);
+    expect(s.showLink).toBe(false);
+  });
+
+  it("a kept row inside the first N changes nothing", () => {
+    const s = sliceBrandPosts({ posts, isShowAll: false, keepVisible: new Set(["r0"]) });
+    expect(s.visible).toHaveLength(ROW_LIMIT_PER_BRAND);
+    expect(s.hiddenCount).toBe(3);
+  });
+});

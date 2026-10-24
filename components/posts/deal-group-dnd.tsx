@@ -57,12 +57,27 @@ export function parseDealDndId(
 export const dealAwareCollision: CollisionDetection = (args) => {
   const active = parseDealDndId(args.active.id);
   if (!active) {
-    return closestCenter({
-      ...args,
-      droppableContainers: args.droppableContainers.filter(
-        (c) => !parseDealDndId(c.id),
-      ),
-    });
+    const targets = args.droppableContainers.filter((c) => !parseDealDndId(c.id));
+    const hits = closestCenter({ ...args, droppableContainers: targets });
+    // A phase section is one big droppable whose centre sits among its own
+    // rows, so a drop near the middle of a section hit the SECTION and was a
+    // no-op (same phase). Where a section shows rows, the row drop wins: the
+    // nearest row inside it. An empty or collapsed section stays a target.
+    const section = targets.find((c) => c.id === hits[0]?.id);
+    const sectionNode = String(section?.id ?? "").startsWith("phase-drop:")
+      ? section?.node.current
+      : null;
+    if (!sectionNode) return hits;
+    const rowsInside = targets.filter(
+      (c) =>
+        c !== section &&
+        !String(c.id).startsWith("phase-drop:") &&
+        !!c.node.current &&
+        sectionNode.contains(c.node.current),
+    );
+    return rowsInside.length > 0
+      ? closestCenter({ ...args, droppableContainers: rowsInside })
+      : hits;
   }
   const own = args.droppableContainers.filter(
     (c) => parseDealDndId(c.id)?.section === active.section,

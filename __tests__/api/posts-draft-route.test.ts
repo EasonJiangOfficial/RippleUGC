@@ -27,6 +27,8 @@ const campaignFindFirstMock = vi.fn();
 const scheduledPostCreateMock = vi.fn();
 // Backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
 const connectedAccountCountMock = vi.fn();
+// Settings -> "Require approval by default" (owner 2026-10-23).
+const userFindUniqueMock = vi.fn();
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => requireSessionMock(),
@@ -43,6 +45,7 @@ vi.mock("@/lib/plan", () => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     driveWatchFolder: { findFirst: vi.fn(async () => null) },
+    user: { findUnique: (args: unknown) => userFindUniqueMock(args) },
     campaign: {
       findFirst: (args: unknown) => campaignFindFirstMock(args),
     },
@@ -83,6 +86,7 @@ beforeEach(() => {
   canCreatePostMock.mockResolvedValue({ allowed: true });
   campaignFindFirstMock.mockResolvedValue({ id: "cmp-1" });
   connectedAccountCountMock.mockResolvedValue(1);
+  userFindUniqueMock.mockResolvedValue({ requireApprovalByDefault: false });
   scheduledPostCreateMock.mockImplementation(
     ({ data }: { data: Record<string, unknown> }) =>
       Promise.resolve({
@@ -142,6 +146,20 @@ describe("POST /api/posts/draft — the creator approval hold is opt-in", () => 
     expect(
       scheduledPostCreateMock.mock.calls[0][0].data.creatorRequireApproval,
     ).toBe(false);
+  });
+});
+
+describe("POST /api/posts/draft — the creator's Settings default seeds the row (owner 2026-10-23)", () => {
+  it("writes creatorRequireApproval: true when \"Require approval by default\" is on", async () => {
+    userFindUniqueMock.mockResolvedValue({ requireApprovalByDefault: true });
+    const res = await POST(makeRequest({}));
+    expect(res.status).toBe(201);
+    expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
+    expect(scheduledPostCreateMock.mock.calls[0][0].data.creatorRequireApproval).toBe(true);
+    // Read for THIS user, not anyone else's.
+    expect(userFindUniqueMock).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "user-1" } }),
+    );
   });
 });
 

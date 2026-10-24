@@ -503,15 +503,20 @@ const RUNBOOK_PATH = fileURLToPath(
 // Boosted posting ends, owner 2026-10-21). No production read from this branch;
 // listed after boost_unpaid_at, whose column its boostUnpaidAt write needs.
 // Read-only refresh 2026-10-23T20:32:19.457Z: all 201 prior local names applied; zero unresolved.
-// 202 -> 203 on 2026-10-23: 20261023150000_post_feedback (one table, RLS, no
-// backfill). No production read from this branch; authored after the refresh
-// above, so it cannot have been applied and sorts last.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 203;
+// 202 -> 203 on 2026-10-23: 20261023120000_user_require_approval_by_default
+// (one defaulted boolean on User, no backfill). Authored after that read, so
+// it cannot have been applied; listed at the end of the pending list.
+// Read-only refresh 2026-10-24T02:28:10.891Z: all 203 prior local names applied;
+// 411 distinct successful ledger names, zero unresolved. Enable was the sole pending entry.
+// 204 -> 205 on the forward-merge into feat/coach-post-feedback:
+// 20261023150000_post_feedback (one table, RLS, no backfill). Never on main, so
+// the 02:28 refresh cannot have seen it; it sorts before enable on disk.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 205;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261022180000_deal_account_sets",
   "20261023150000_post_feedback",
+  "20261023180000_enable_deal_account_sets",
 ];
 
 function migrationDirs(): string[] {

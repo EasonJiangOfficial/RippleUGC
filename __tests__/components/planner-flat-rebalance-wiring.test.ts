@@ -46,31 +46,35 @@ describe("PostPlannerTable — flat drops rebalance globally, not per-section", 
     expect(dropPathRebalanceBlock()).toContain('groupModeRef.current === "none"');
   });
 
-  it("routes the flat case to the global plan BEFORE the per-section fallback", () => {
+  it("routes BOTH views to the global plan, never the per-section stamp", () => {
+    // 2026-10-23: the grouped view joined the flat one. A deal group is keyed
+    // by brand, so two UGC deals of one brand share a group and interleave;
+    // a per-campaign `(n-i)*STEP` stamp collides there exactly as in the flat
+    // list. The grouped case passes its (phase, deal group) scope; the flat
+    // case passes null (the whole list).
     const block = dropPathRebalanceBlock();
-    const flatIdx = block.indexOf("rebalanceFlatGlobally(");
-    const sectionIdx = block.indexOf("rebalanceSection(");
-    expect(flatIdx, "flat drops must call rebalanceFlatGlobally").toBeGreaterThan(-1);
-    expect(sectionIdx, "grouped drops must still call rebalanceSection").toBeGreaterThan(-1);
-    expect(flatIdx).toBeLessThan(sectionIdx);
+    expect(block, "drops must call rebalanceDropGlobally").toContain("rebalanceDropGlobally(");
+    expect(block, "the drop path must not re-stamp one section").not.toContain("rebalanceSection(");
+    expect(block).toMatch(/groupModeRef\.current === "none"\s*\?\s*null/);
   });
 
   it("derives the flat plan from the pure, unit-tested primitive", () => {
     expect(src).toContain("buildFlatDropRebalancePlan");
     // …and the global helper must be reached through it, not by re-deriving
     // per-section ranks in the component.
-    expect(src).toContain("const rebalanceFlatGlobally = useCallback(");
+    expect(src).toContain("const rebalanceDropGlobally = useCallback(");
   });
 
-  it("keeps rebalanceFlatGlobally in handleDragEnd's dependency list", () => {
+  it("keeps rebalanceDropGlobally in handleDragEnd's dependency list", () => {
     // A stale closure here would silently rebalance against a pre-drop
     // snapshot — the same class of bug Codex P1.2 fixed for sectionRowsFor.
-    expect(src).toContain("      rebalanceFlatGlobally,");
+    expect(src).toContain("      rebalanceDropGlobally,");
   });
 
   it("still guards the re-stamped ids against the 15s poll", () => {
-    const idx = src.indexOf("const rebalanceFlatGlobally = useCallback(");
-    const body = src.slice(idx, idx + 2_400);
+    const idx = src.indexOf("const rebalanceDropGlobally = useCallback(");
+    expect(idx).toBeGreaterThan(-1);
+    const body = src.slice(idx, idx + 3_200);
     expect(body).toContain("pendingSortOrderRef.current.add(id)");
     expect(body).toContain("pendingSortOrderRef.current.delete(id)");
     expect(body).toContain("fetchSeq.current += 1");

@@ -186,13 +186,17 @@ function heldPost(state: string) {
     totalViews: 0,
     revenue: null,
     logs: [],
-    reviewLink: state === "held-editing" ? null : {
-      state: "ACTIVE" as const,
-      url: "https://ripple.example.invalid/review/harness-token-abc123",
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-    },
+    // Owner 2026-10-23 ("do A"): the server sends a link ONLY while approval
+    // is on, so approval off renders no card at all.
+    reviewLink: state === "held-editing" || flag !== true ? null : HARNESS_LINK,
   };
 }
+
+const HARNESS_LINK = {
+  state: "ACTIVE" as const,
+  url: "https://ripple.example.invalid/review/harness-token-abc123",
+  expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+};
 
 function installStubFetch(state: string) {
   const post = heldPost(state);
@@ -203,6 +207,8 @@ function installStubFetch(state: string) {
     const method = (init?.method ?? "GET").toUpperCase();
 
     if (url.includes("/api/user/plan")) return jsonResponse({ isPro: true });
+    // The creator's "Require approval by default" (off, the shipped default).
+    if (url.includes("/api/user/profile")) return jsonResponse({ requireApprovalByDefault: false });
     // Stubbed release: a capture must never move a real post.
     if (url.includes("/self-approve")) return jsonResponse({ ok: true });
     if (url.includes(`/api/posts/${POST_ID}`)) {
@@ -218,6 +224,8 @@ function installStubFetch(state: string) {
             : "SCHEDULED";
           post.creatorRequireApproval = body.creatorRequireApproval;
           post.status = next;
+          // Off revokes (no card); on restores a link.
+          post.reviewLink = body.creatorRequireApproval ? HARNESS_LINK : null;
           // The route demotes/promotes the post's TARGETS under the same lock,
           // so the fixture must too — otherwise the capture would show a held
           // post whose accounts still read "SCHEDULED", i.e. exactly the

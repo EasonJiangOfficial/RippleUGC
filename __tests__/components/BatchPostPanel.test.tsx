@@ -77,6 +77,7 @@ vi.mock("@/lib/toast-context", () => ({
 }));
 
 import { BatchPostPanel } from "@/components/posts/composer/BatchPostPanel";
+import { resetRequireApprovalDefault, setRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -359,6 +360,50 @@ describe("⛳ the approval hold is offered on the batch, opt-IN", () => {
     expect(approvalToggle()).toHaveAttribute("aria-checked", "false");
   });
 
+  it("starts ON when the creator's \"Require approval by default\" is on, and links to it (owner 2026-10-23)", async () => {
+    setRequireApprovalDefault(true);
+    try {
+      gateRef.current = gate();
+      const user = userEvent.setup();
+      const view = renderPanel();
+      await stageAndArm(user, view, 2);
+      await waitFor(() => expect(approvalToggle()).toHaveAttribute("aria-checked", "true"));
+      expect(
+        screen.getByRole("link", { name: "Change default in Settings" }),
+      ).toHaveAttribute("href", "/settings#require-approval-default");
+      await user.click(runButton());
+      await waitFor(() => expect(createCalls()).toHaveLength(2));
+      for (const body of createBodies()) expect(body.creatorRequireApproval).toBe(true);
+    } finally {
+      setRequireApprovalDefault(false);
+    }
+  });
+
+  it("sends NO flag while the Settings default is still loading, so the server applies it", async () => {
+    // An explicit `false` sent before /api/user/profile answers would override
+    // a creator whose default is ON (POST /api/posts lets the request win).
+    resetRequireApprovalDefault();
+    try {
+      gateRef.current = gate();
+      const base = fetchMock.getMockImplementation() as (u: string, i?: RequestInit) => Promise<unknown>;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+        String(url) === "/api/user/profile"
+          ? new Promise(() => {})
+          : base(url, init),
+      );
+      const user = userEvent.setup();
+      const view = renderPanel();
+      await stageAndArm(user, view, 2);
+      await user.click(runButton());
+      await waitFor(() => expect(createCalls()).toHaveLength(2));
+      for (const body of createBodies()) {
+        expect("creatorRequireApproval" in body).toBe(false);
+      }
+    } finally {
+      resetRequireApprovalDefault();
+    }
+  });
+
   it("⛳ committing with it on sends the hold for EVERY video, not just the first", async () => {
     gateRef.current = gate();
     const user = userEvent.setup();
@@ -535,6 +580,42 @@ describe("⛳ each public link displays with ITS file", () => {
     expect(
       fetchMock.mock.calls.filter((c) => String(c[0]).endsWith("/review-link")),
     ).toHaveLength(0);
+  });
+
+  it("⛳ a brand deal whose approval is OFF shows no link row (owner 2026-10-23, \"do A\")", async () => {
+    // Any brandId puts approval "in play" client-side, but the brand decides:
+    // the server refuses the link with 409. The row must show nothing, never a
+    // "Review link" copy that can only 409 again.
+    gateRef.current = gate();
+    fetchMock.mockImplementation(async (url: string) => {
+      const u = String(url);
+      if (u === "/api/posts") {
+        return { ok: true, status: 201, json: async () => ({ id: "post-1" }) };
+      }
+      if (u.endsWith("/review-link")) {
+        return {
+          ok: false,
+          status: 409,
+          json: async () => ({ error: "Turn on Require approval to get a review link for this post." }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+    const user = userEvent.setup();
+    const view = renderPanel({
+      campaigns: [{ ...CAMPAIGNS[0], brandId: "brand-1" }],
+    });
+    await stageAndArm(user, view, 1);
+    await user.click(runButton());
+    await screen.findByTestId("batch-summary");
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.filter((c) => String(c[0]).endsWith("/review-link")),
+      ).toHaveLength(1),
+    );
+    const row = rowFor("clip-1.mp4");
+    expect(row.querySelector('[data-testid="review-link-share"]')).toBeNull();
+    expect(row.textContent).not.toMatch(/Review link/);
   });
 
   it("⛳ a batch above 30 rows PACES the refetch — every row still gets its link", async () => {

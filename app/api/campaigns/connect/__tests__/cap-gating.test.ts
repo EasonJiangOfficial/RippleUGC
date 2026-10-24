@@ -146,3 +146,36 @@ describe("POST /api/campaigns/connect — plan-cap gating on new campaign", () =
     expect(campaignUpdateMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("POST /api/campaigns/connect — a COMMUNITY join is not a UGC deal", () => {
+  // Owner, 2026-10-23: "why is it giving me this error for joining a community,
+  // it's not a ugc deal theyre differnet". A community program replica never
+  // counts toward the deal cap (ownActiveCampaignWhere), so the cap must never
+  // refuse the join either.
+  function communityCampaign() {
+    return {
+      ...brandCampaign(),
+      brand: { id: BRAND_ID, brandName: "User Generated Motion", orgType: "COMMUNITY" },
+    };
+  }
+
+  it("joins a creator who is AT their UGC deal cap, without running the cap", async () => {
+    campaignFindUniqueMock.mockResolvedValue(communityCampaign());
+    campaignFindFirstMock.mockImplementation((args: { where?: Record<string, unknown> }) =>
+      Promise.resolve(args?.where?.id ? communityCampaign() : null),
+    );
+    canCreateCampaignMock.mockResolvedValue({
+      allowed: false,
+      reason: "Free includes 1 UGC Deal, and you have 1.",
+    });
+    campaignCreateMock.mockResolvedValue({ id: "replica-1", name: "Acme UGC Program", paymentPerVideo: 50 });
+
+    const res = await POST(connectReq());
+    const json = await res.json();
+
+    expect(res.status).toBe(201);
+    expect(json.redirectTo).toBe(`/community-view/${BRAND_ID}`);
+    expect(canCreateCampaignMock).not.toHaveBeenCalled();
+    expect(campaignCreateMock).toHaveBeenCalledTimes(1);
+  });
+});

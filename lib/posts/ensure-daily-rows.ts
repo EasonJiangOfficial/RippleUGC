@@ -44,16 +44,16 @@
  *
  * RACE TOLERANCE
  * ──────────────
- * The whole compute-and-create runs inside a `$transaction` that re-counts
- * inside the transaction to shrink the double-creation window across concurrent
- * tab loads. Minor over-creation is acceptable (extra empty rows are harmless
- * and user-deletable) — we deliberately do not take a heavier lock.
+ * Generation takes the same owner → campaign → folder locks as Drive imports
+ * and consolidation, then rechecks eligibility and occupancy. A stale campaign
+ * list cannot create shells on a source that was archived while waiting.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createScheduledPostRows } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+import { loadNewPostRequireApproval } from "@/lib/posts/load-new-post-approval-default";
 
 /**
  * Cap on accumulated EMPTY unfilled drafts (videoId null AND no targets) per
@@ -173,13 +173,15 @@ interface ActiveCampaign {
 interface DraftRowInput {
   readonly userId: string;
   readonly campaignId: string;
+  readonly driveWatchFolderId: string | null;
   readonly description: "";
   readonly scheduledAt: Date;
   readonly status: "SCHEDULED";
   readonly creativePhase: "NOT_STARTED";
   /**
-   * Approval default for a brand-new row: NEW_POST_REQUIRE_APPROVAL (OFF since
-   * owner 2026-10-22). These rows carry no video and so can never publish as
+   * Approval default for a brand-new row: the creator's Settings switch
+   * (`loadNewPostRequireApproval`, owner 2026-10-23), else
+   * NEW_POST_REQUIRE_APPROVAL (OFF since owner 2026-10-22). These rows carry no video and so can never publish as
    * they stand; the planner slide-out reads the PERSISTED column to draw its
    * toggle, so the default is written explicitly; see NEW_POST_REQUIRE_APPROVAL for why never as a column default.
    */
@@ -249,36 +251,6 @@ export async function ensureDailyRows(
   );
   if (eligible.length === 0) return { created: 0 };
 
-  // ⛳ THE ACCOUNTS GATE, PER CAMPAIGN (owner, 2026-08-14) — the root-cause
-  // half of the fix; see lib/posts/require-linked-account-campaign.ts for the
-  // whole-user version this complements at the creation routes.
-  //
-  // THIS is what stops the specific bug that motivated both: production held
-  // 1,334 overdue ScheduledPost rows with no video and no PostTarget — empty
-  // planner shells generated, day after day, for a campaign nothing was ever
-  // connected to. A campaign with `dailyVideos > 0` but zero LIVE linked
-  // accounts must generate ZERO shell rows here. Do not relax this back to
-  // "any active campaign" — accumulating unfillable rows forever is exactly
-  // the bug this filter exists to stop, and it is invisible in the moment
-  // (each row alone looks harmless) which is why it went unnoticed this long.
-  const linkedAccountCampaignIds = new Set(
-    (
-      await prisma.connectedAccount.findMany({
-        where: {
-          userId,
-          disconnectedAt: null,
-          campaignId: { in: eligible.map((c) => c.id) },
-        },
-        select: { campaignId: true },
-        distinct: ["campaignId"],
-      })
-    )
-      .map((a) => a.campaignId)
-      .filter((id): id is string => id !== null),
-  );
-  eligible = eligible.filter((c) => linkedAccountCampaignIds.has(c.id));
-  if (eligible.length === 0) return { created: 0 };
-
   // Hygiene: legacy empty shells tied to isMaster templates (created before
   // isMaster was excluded). Soft-cancel so they vanish from the planner.
   await prisma.scheduledPost.updateMany({
@@ -294,48 +266,103 @@ export async function ensureDailyRows(
     data: { status: "CANCELLED" },
   });
 
-  // Sync stale replica dailyVideos from the linked master (e.g. Phrasely master
-  // raised to 6/day but the creator copy still reads 2 from join time).
-  const masterIds = [
-    ...new Set(
-      eligible
-        .map((c) => c.masterCampaignId)
-        .filter((id): id is string => id !== null),
-    ),
-  ];
-  if (masterIds.length > 0) {
-    const masters = await prisma.campaign.findMany({
-      where: { id: { in: masterIds } },
-      select: { id: true, dailyVideos: true },
-    });
-    const masterDaily = new Map(masters.map((m) => [m.id, m.dailyVideos]));
-    eligible = await Promise.all(
-      eligible.map(async (campaign) => {
-        if (!campaign.masterCampaignId) return campaign;
-        const masterDv = masterDaily.get(campaign.masterCampaignId);
-        if (masterDv === undefined || masterDv === campaign.dailyVideos) {
-          return campaign;
-        }
-        await prisma.campaign.update({
-          where: { id: campaign.id },
-          data: { dailyVideos: masterDv },
-        });
-        return { ...campaign, dailyVideos: masterDv };
-      }),
-    );
-    eligible = eligible.filter(
-      (c) =>
-        c.dailyVideos > 0 && isCampaignEligibleForDay(c.createdAt, window),
-    );
-    if (eligible.length === 0) return { created: 0 };
-  }
-
-  // Run the count-then-create inside a transaction, re-counting INSIDE so two
-  // concurrent tab loads see each other's writes and the double-creation
-  // window shrinks. Minor over-creation is acceptable; we don't lock harder.
+  // Snapshot reads above only select candidates. Revalidate all writes after
+  // the same locks used by imports/consolidation, in a stable global order.
+  const candidateIds = eligible.map(c => c.id).sort();
   const created = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
+    for (const campaignId of candidateIds) {
+      await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${campaignId} FOR UPDATE`;
+    }
+    eligible = (await tx.campaign.findMany({
+      where: {
+        id: { in: candidateIds }, userId, isMaster: false, archivedAt: null,
+        OR: [{ brandId: null }, { brand: { orgType: { not: COMMUNITY_ORG_TYPE } } }],
+      },
+      select: { id: true, dailyVideos: true, createdAt: true, masterCampaignId: true },
+    })).filter(c => c.dailyVideos > 0 && isCampaignEligibleForDay(c.createdAt, window));
+    if (!eligible.length) return 0;
+
+    // ⛳ THE ACCOUNTS GATE, PER CAMPAIGN (owner, 2026-08-14) — the root-cause
+    // half of the fix; see lib/posts/require-linked-account-campaign.ts for the
+    // whole-user version this complements at the creation routes.
+    //
+    // THIS is what stops the specific bug that motivated both: production held
+    // 1,334 overdue ScheduledPost rows with no video and no PostTarget — empty
+    // planner shells generated, day after day, for a campaign nothing was ever
+    // connected to. A campaign with `dailyVideos > 0` but zero LIVE linked
+    // accounts must generate ZERO shell rows here. Do not relax this back to
+    // "any active campaign" — accumulating unfillable rows forever is exactly
+    // the bug this filter exists to stop, and it is invisible in the moment
+    // (each row alone looks harmless) which is why it went unnoticed this long.
+    const linkedAccountCampaignIds = new Set(
+      (
+        await tx.connectedAccount.findMany({
+          where: {
+            userId,
+            disconnectedAt: null,
+            campaignId: { in: eligible.map((c) => c.id) },
+          },
+          select: { campaignId: true },
+          distinct: ["campaignId"],
+        })
+      )
+        .map((a) => a.campaignId)
+        .filter((id): id is string => id !== null),
+    );
+    eligible = eligible.filter((c) => linkedAccountCampaignIds.has(c.id));
+    if (eligible.length === 0) return 0;
+
+    // Sync stale replica dailyVideos from the linked master (e.g. Phrasely master
+    // raised to 6/day but the creator copy still reads 2 from join time).
+    const masterIds = [
+      ...new Set(
+        eligible
+          .map((c) => c.masterCampaignId)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    if (masterIds.length > 0) {
+      const masters = await tx.campaign.findMany({
+        where: { id: { in: masterIds } },
+        select: { id: true, dailyVideos: true },
+      });
+      const masterDaily = new Map(masters.map((m) => [m.id, m.dailyVideos]));
+      eligible = await Promise.all(
+        eligible.map(async (campaign) => {
+          if (!campaign.masterCampaignId) return campaign;
+          const masterDv = masterDaily.get(campaign.masterCampaignId);
+          if (masterDv === undefined || masterDv === campaign.dailyVideos) {
+            return campaign;
+          }
+          await tx.campaign.update({
+            where: { id: campaign.id },
+            data: { dailyVideos: masterDv },
+          });
+          return { ...campaign, dailyVideos: masterDv };
+        }),
+      );
+      eligible = eligible.filter(
+        (c) =>
+          c.dailyVideos > 0 && isCampaignEligibleForDay(c.createdAt, window),
+      );
+      if (eligible.length === 0) return 0;
+    }
+
+    const folders = await tx.$queryRaw<Array<{ id: string; campaignId: string }>>(Prisma.sql`
+      SELECT id, "campaignId" FROM "DriveWatchFolder"
+      WHERE "userId"=${userId} AND "campaignId" IN (${Prisma.join(eligible.map(c => c.id))})
+      ORDER BY id FOR UPDATE
+    `);
+    const soleFolder = new Map<string, string | null>();
+    for (const folder of folders) {
+      soleFolder.set(folder.campaignId, soleFolder.has(folder.campaignId) ? null : folder.id);
+    }
     let total = 0;
     const offsetBase = Date.now() % 1_000_000;
+    // The creator's "Require approval by default" (owner 2026-10-23), read
+    // once and only when a row is actually going to be created.
+    let requireApprovalDefault: boolean | undefined;
 
     for (const campaign of eligible) {
       // Today's slot occupancy: ANY real row (any status/phase) in the window
@@ -374,6 +401,7 @@ export async function ensureDailyRows(
       const toCreate = Math.min(deficit, room);
       if (toCreate <= 0) continue;
 
+      requireApprovalDefault ??= await loadNewPostRequireApproval(userId);
       const rows: DraftRowInput[] = [];
       for (let slot = 0; slot < toCreate; slot++) {
         const scheduledAt = slotScheduledAtUtc(
@@ -391,11 +419,12 @@ export async function ensureDailyRows(
         rows.push({
           userId,
           campaignId: campaign.id,
+          driveWatchFolderId: soleFolder.get(campaign.id) ?? null,
           description: "",
           scheduledAt,
           status: "SCHEDULED",
           creativePhase: "NOT_STARTED",
-          creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
+          creatorRequireApproval: requireApprovalDefault,
           // Distinct sortOrder per row so they don't collide; mirrors the
           // POST /api/posts/draft offset convention (INITIAL_TOP + small offset).
           // `total` makes the offset unique across campaigns within this call.

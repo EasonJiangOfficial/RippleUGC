@@ -117,6 +117,8 @@ interface UserProfile {
   hideDashboardTodos: boolean;
   /** The creator's own auto-editing switch. Defaults ON. */
   autoEditingEnabled: boolean;
+  /** "Require approval by default" (owner 2026-10-23). Defaults false. */
+  requireApprovalByDefault?: boolean;
   _count: {
     connectedAccounts: number;
     scheduledPosts: number;
@@ -678,6 +680,7 @@ export function CreatorSettingsSections() {
       <MyDashboardVisibilityCard
         hideRoadmap={profile?.hideDashboardRoadmap ?? false}
         hideTodos={profile?.hideDashboardTodos ?? false}
+        requireApprovalByDefault={profile?.requireApprovalByDefault ?? false}
       />
 
       {/* ── Preferences — rule 3, a share row of three short cards. NOT

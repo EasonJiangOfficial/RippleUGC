@@ -41,6 +41,7 @@ import {
   type AlertSource,
 } from "./registry";
 import { redactForAlert } from "./redact";
+import { redactLogText } from "@/lib/log-redact";
 import { shouldRecordAlert } from "./throttle";
 
 /** Hard cap on how long recordAlert is willing to wait on Prisma. */
@@ -162,7 +163,7 @@ export async function recordAlert(input: RecordAlertInput): Promise<void> {
 
     // Clip the message itself the same way the redactor clips strings, so a
     // 1 MB stringified error message can't blow up the row.
-    const message = clipMessage(input.message);
+    const message = clipMessage(redactLogText(input.message));
 
     // Ring-buffer entry for this occurrence.
     const newRingEntry: RingBufferEntry = {

@@ -201,9 +201,21 @@ export default function ReconcilePage() {
             </span>
           </h1>
           <p className="mt-3 text-base text-themed-muted max-w-xl mx-auto leading-relaxed">
-            You&apos;re now on{" "}
-            <span className="text-themed font-medium">{planLabel}</span>, which
-            includes {limit} active UGC Deal{limit === 1 ? "" : "s"}. You have{" "}
+            {/* FREE is the lapsed-trial state, never a plan name (owner,
+                2026-10-23: "there is no free tier"). */}
+            {data.plan.toUpperCase() === "FREE" ? (
+              <>
+                Your trial has ended. Choose Lite, Pro or Max to add UGC deals.
+                Until then you can keep {limit} active UGC Deal
+                {limit === 1 ? "" : "s"}. You have{" "}
+              </>
+            ) : (
+              <>
+                You&apos;re now on{" "}
+                <span className="text-themed font-medium">{planLabel}</span>, which
+                includes {limit} active UGC Deal{limit === 1 ? "" : "s"}. You have{" "}
+              </>
+            )}
             {data.activeCount}. Pick the {limit} to keep. The rest are{" "}
             <span className="text-themed font-medium">archived, not deleted</span>
             . Nothing is lost: archived UGC Deals keep all their posts and data,

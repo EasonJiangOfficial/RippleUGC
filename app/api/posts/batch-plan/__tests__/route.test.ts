@@ -62,6 +62,8 @@ const store = vi.hoisted(() => ({
    * see the `user` double.
    */
   trialEndsAt: null as Date | null,
+  // Settings -> "Require approval by default" (owner 2026-10-23).
+  requireApprovalByDefault: false,
   /**
    * The creator's campaign rows, filtered by the REAL admission where clause
    * below — so this suite exercises `plannableCampaignWhere` rather than
@@ -249,6 +251,7 @@ const prismaDouble = vi.hoisted(() => {
         trialEndsAt: store.trialEndsAt,
         trialDecisionMade: false,
         scheduledPosts: [],
+        requireApprovalByDefault: store.requireApprovalByDefault,
       })),
     },
     /**
@@ -416,6 +419,7 @@ beforeEach(() => {
   store.missOnce.clear();
   store.remaining = null;
   store.trialEndsAt = null;
+  store.requireApprovalByDefault = false;
   store.campaigns = [...DEFAULT_CAMPAIGNS];
   // body() sends vid-0..vid-N; every one belongs to the caller by default.
   store.videos = Array.from({ length: 60 }, (_, i) => ({
@@ -423,6 +427,19 @@ beforeEach(() => {
     userId: "u1",
   }));
   vi.clearAllMocks();
+});
+
+describe("the creator's \"Require approval by default\" seeds every planned row (owner 2026-10-23)", () => {
+  it("off (the default): every row is written false", async () => {
+    expect((await post(body(2))).status).toBe(200);
+    expect(store.posts.map((p) => p.creatorRequireApproval)).toEqual([false, false]);
+  });
+
+  it("on: every row is written true", async () => {
+    store.requireApprovalByDefault = true;
+    expect((await post(body(2))).status).toBe(200);
+    expect(store.posts.map((p) => p.creatorRequireApproval)).toEqual([true, true]);
+  });
 });
 
 describe("the batch is refused AS ONE THING", () => {

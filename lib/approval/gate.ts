@@ -28,9 +28,12 @@
  * "a post can NEVER enter approval by accident", which this change makes
  * false. The precise, still-true claims are:
  *
- *   - NO post is ever held without an EXPLICIT, per-post `true` written by
- *     the composer. There is no campaign-level, folder-level, or account-level
- *     state that can arm the creator branch, and the column has no DB default.
+ *   - NO post is ever held without an EXPLICIT, per-post `true` on its own
+ *     row. There is no campaign-level or folder-level state that can arm the
+ *     creator branch, and the column has no DB default. The ONE account-level
+ *     input is the creator's own "Require approval by default" switch (owner
+ *     2026-10-23), and it only SEEDS that per-post column when a row is
+ *     created (`newPostRequireApproval`); this gate still reads the column.
  *   - NO non-brand-sponsored post is ever held on CAMPAIGN state alone. The
  *     creator branch deliberately reads a DIFFERENT column than the brand
  *     branch, so the stale-row hazard (lib/remove-creator.ts and the admin
@@ -41,9 +44,10 @@
  *     `select campaign.brand.orgType`. A query that forgot it falls THROUGH to
  *     branch 2, where the `brandId != null` guard refuses to hold — the
  *     orgType trap still fails closed, in the safe direction.
- *   - Callers that pass NO second argument (the drive-batch route, the
- *     drive-watch poller in the worker) are byte-identical to before. Both are
- *     unattended imports with no per-post user intent, so they must never hold.
+ *   - Callers that pass NO second argument are byte-identical to before. The
+ *     drive-watch poller's NEW-row path now passes the creator's Settings
+ *     default (owner 2026-10-23) and stamps it on the row; it is OFF unless
+ *     the creator turned it on, so an untouched account never holds.
  *
  * `brandId == null` (rather than `!isBrandSponsoredCampaign`) is the creator
  * branch's guard ON PURPOSE: it is the SAME predicate the self-release route
