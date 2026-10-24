@@ -23,8 +23,7 @@
  * class of load there; `-threads 2` and `concurrency: 1` bound what it can take.
  */
 import { Worker, Job } from "bullmq";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileAsync } from "@/lib/exec-file";
 import { promises as fsPromises } from "node:fs";
 import { lessonTranscodeQueue, type LessonTranscodeJobData } from "@/lib/queue";
 import { prisma } from "@/lib/prisma";
@@ -48,8 +47,6 @@ import {
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
-
-const execFileAsync = promisify(execFile);
 
 /**
  * Hard ceiling on one ffmpeg run: 2 hours.

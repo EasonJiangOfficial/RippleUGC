@@ -25,8 +25,7 @@
  * encode for the container's cores.
  */
 import { Worker, Job } from "bullmq";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileAsync } from "@/lib/exec-file";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,8 +45,6 @@ import {
   getWorkerConnection as getRedisConnection,
   getQueuePrefix,
 } from "@/lib/redis-connection";
-
-const execFileAsync = promisify(execFile);
 
 /**
  * Hard ceiling on ONE ffmpeg run: 60 seconds.
