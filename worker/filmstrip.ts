@@ -18,7 +18,7 @@
  *
  * But unlike a lesson transcode, a creator IS standing in front of this one
  * watching a spinner in the cover picker, and the job is light: 48 seeked
- * single-frame grabs that RANGE-READ the source rather than downloading it.
+ * single-frame grabs from one local copy of the source.
  * `lesson-transcode`'s `concurrency: 1` is right for an hour of x264 and wrong
  * here — it would put one creator's picker behind another's. THREE, so a
  * handful of people can open the picker at once without this ever rivalling an
@@ -36,10 +36,11 @@ import { prisma } from "@/lib/prisma";
 import {
   runFilmstripJob,
   buildProbeArgs,
+  SOURCE_DOWNLOAD_TIMEOUT_MS,
   type FilmstripDeps,
   type FilmstripJobData,
 } from "@/lib/posts/filmstrip";
-import { createSignedDownloadUrl, uploadLocalFile } from "@/lib/storage";
+import { downloadToLocalFile, uploadLocalFile } from "@/lib/storage";
 import { getFfmpegBin, getFfprobeBin } from "@/lib/posting/transcode-for-instagram";
 import {
   getWorkerConnection as getRedisConnection,
@@ -59,14 +60,6 @@ const execFileAsync = promisify(execFile);
 const FFMPEG_TIMEOUT_MS = 60_000;
 
 /**
- * How long the signed source URL must stay valid. Every one of the ~49 ffmpeg
- * runs re-opens it, and the last one starts after the first 48 have finished,
- * so this covers the WHOLE job and not one read. An expiry mid-job surfaces as
- * a throw, which is classified retryable — correct, but a wasted attempt.
- */
-const SOURCE_URL_TTL_SEC = 30 * 60;
-
-/**
  * The ffmpeg/ffprobe binaries are resolved through the Instagram compat
  * transcoder's lazy resolver rather than re-derived here. That module's
  * docblock records the real `spawn ffprobe ENOENT` incident on a Railpack-built
@@ -79,7 +72,9 @@ const deps: FilmstripDeps = {
       where: { id: videoId },
       select: { userId: true, storagePath: true, durationSec: true },
     }),
-  signUrl: (storagePath) => createSignedDownloadUrl(storagePath, SOURCE_URL_TTL_SEC),
+  // A local copy, never a URL: the static ffmpeg segfaults on any hostname.
+  downloadSource: (storagePath, localPath) =>
+    downloadToLocalFile(storagePath, localPath, AbortSignal.timeout(SOURCE_DOWNLOAD_TIMEOUT_MS)),
   probe: async (url) => {
     const { stdout } = await execFileAsync(await getFfprobeBin(), buildProbeArgs(url), {
       maxBuffer: 1024 * 1024,

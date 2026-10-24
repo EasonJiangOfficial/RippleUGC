@@ -236,7 +236,7 @@ function makeDeps(over: Partial<FilmstripDeps> = {}): FilmstripDeps {
       storagePath: "videos/user-1/clip.mov",
       durationSec: null,
     })),
-    signUrl: vi.fn(async () => "https://bucket/signed"),
+    downloadSource: vi.fn(async () => {}),
     probe: vi.fn(async () => ({
       format: { duration: "10" },
       streams: [
@@ -363,6 +363,51 @@ describe("runFilmstripJob", () => {
     await expect(runFilmstripJob({ videoId: "vid-1" }, deps)).rejects.toThrow(
       "connection reset",
     );
+  });
+
+  it("hands ffmpeg/ffprobe ONLY the local copy — never a URL", async () => {
+    // The worker's static ffmpeg segfaults on any hostname (empty stderr,
+    // "Command failed: …ffprobe … https://…"). Every production filmstrip
+    // died that way until the source was downloaded first.
+    const deps = makeDeps();
+    await runFilmstripJob({ videoId: "vid-1" }, deps);
+    expect(deps.downloadSource).toHaveBeenCalledWith(
+      "videos/user-1/clip.mov",
+      "/tmp/strip/source",
+    );
+    expect(deps.probe).toHaveBeenCalledWith("/tmp/strip/source");
+    const ffmpegArgs = (deps.runFfmpeg as ReturnType<typeof vi.fn>).mock.calls.flat(2);
+    expect(ffmpegArgs.some((a) => /^[a-z]+:\/\//i.test(String(a)))).toBe(false);
+  });
+
+  it("calls a source that is GONE from the bucket a terminal verdict, not a retry", async () => {
+    // Bytes deleted (retention sweep, a removed upload): no retry can help, so
+    // the picker must say so once instead of re-queuing it every cooldown.
+    const gone = Object.assign(new Error("The specified key does not exist."), {
+      name: "NoSuchKey",
+    });
+    const deps = makeDeps({ downloadSource: vi.fn(async () => { throw gone; }) });
+    await expect(runFilmstripJob({ videoId: "vid-1" }, deps)).resolves.toEqual({
+      ok: false,
+      reason: "missing-source",
+    });
+    expect(deps.probe).not.toHaveBeenCalled();
+    expect(deps.removeTempDir).toHaveBeenCalledWith("/tmp/strip");
+  });
+
+  it("still RETRIES a download that broke off", async () => {
+    const deps = makeDeps({
+      downloadSource: vi.fn(async () => { throw new Error("socket hang up"); }),
+    });
+    await expect(runFilmstripJob({ videoId: "vid-1" }, deps)).rejects.toThrow("socket hang up");
+  });
+
+  it("cleans the scratch directory up when a terminal verdict returns early", async () => {
+    const deps = makeDeps({
+      probe: vi.fn(async () => ({ streams: [{ codec_type: "audio" }] })),
+    });
+    await runFilmstripJob({ videoId: "vid-1" }, deps);
+    expect(deps.removeTempDir).toHaveBeenCalledWith("/tmp/strip");
   });
 
   it("cleans the scratch directory up even when a render fails", async () => {
