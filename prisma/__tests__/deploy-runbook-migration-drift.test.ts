@@ -506,12 +506,13 @@ const RUNBOOK_PATH = fileURLToPath(
 // 202 -> 203 on 2026-10-23: 20261023120000_user_require_approval_by_default
 // (one defaulted boolean on User, no backfill). Authored after that read, so
 // it cannot have been applied; listed at the end of the pending list.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 203;
+// Read-only refresh 2026-10-24T02:28:10.891Z: all 203 prior local names applied;
+// 411 distinct successful ledger names, zero unresolved. Enable is the sole pending entry.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 204;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261022180000_deal_account_sets",
-  "20261023120000_user_require_approval_by_default",
+  "20261023180000_enable_deal_account_sets",
 ];
 
 function migrationDirs(): string[] {

@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
     connectedAccount: { findMany: vi.fn() },
     user: { findUnique: vi.fn() },
     scheduledPost: { count: vi.fn(), createMany: vi.fn(), updateMany: vi.fn() },
+    $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   },
 }));
@@ -147,6 +148,9 @@ describe("isCampaignEligibleForDay", () => {
  */
 function wireTransaction(): void {
   const tx = {
+    $queryRaw: mocks.prisma.$queryRaw,
+    campaign: mocks.prisma.campaign,
+    connectedAccount: mocks.prisma.connectedAccount,
     scheduledPost: {
       count: mocks.prisma.scheduledPost.count,
       createMany: mocks.prisma.scheduledPost.createMany,
@@ -159,6 +163,7 @@ function wireTransaction(): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.prisma.$queryRaw.mockResolvedValue([]);
   mocks.prisma.user.findUnique.mockResolvedValue({ plan: "PRO" });
   wireTransaction();
   mocks.prisma.scheduledPost.createMany.mockResolvedValue({ count: 0 });
@@ -577,6 +582,7 @@ describe("ensureDailyRows", () => {
           masterCampaignId: "master-1",
         },
       ])
+      .mockResolvedValueOnce([{ id: "replica-1", dailyVideos: 2, createdAt: new Date("2026-06-01T00:00:00Z"), masterCampaignId: "master-1" }])
       .mockResolvedValueOnce([{ id: "master-1", dailyVideos: 6 }]);
     mocks.prisma.scheduledPost.count
       .mockResolvedValueOnce(0)
@@ -700,4 +706,44 @@ describe("ensureDailyRows", () => {
     );
   });
 
+});
+
+
+describe("daily row consolidation boundary", () => {
+  const campaign = { id: "source", dailyVideos: 2, createdAt: new Date("2026-06-01T00:00:00Z"), masterCampaignId: null };
+  const args = { userId: "owner", today: "2026-06-18", tzOffsetMinutes: 0 };
+  beforeEach(() => {
+    mocks.prisma.campaign.findMany.mockReset().mockResolvedValue([campaign]);
+    mocks.prisma.scheduledPost.count.mockReset().mockResolvedValue(0);
+  });
+  it("drops a stale source snapshot after the lock-time active/owner read", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValueOnce([campaign]).mockResolvedValueOnce([]);
+    expect(await ensureDailyRows(args)).toEqual({ created: 0 });
+    expect(mocks.prisma.campaign.findMany.mock.calls[1][0].where).toMatchObject({ id: { in: ["source"] }, userId: "owner", archivedAt: null, isMaster: false });
+    expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
+    expect(mocks.prisma.scheduledPost.createMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.connectedAccount.findMany).not.toHaveBeenCalled();
+  });
+  it("locks owner then campaigns in sorted order before fresh reads", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([campaign, { ...campaign, id: "a" }]);
+    await ensureDailyRows(args);
+    const queries = mocks.prisma.$queryRaw.mock.calls;
+    expect(queries[0][0].join("?")).toContain('FROM "User"');
+    expect(queries[1][1]).toBe("a");
+    expect(queries[2][1]).toBe("source");
+    expect(mocks.prisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(mocks.prisma.campaign.findMany.mock.invocationCallOrder[1]);
+  });
+  it.each([[], [{ id: "one", campaignId: "source" }], [{ id: "one", campaignId: "source" }, { id: "two", campaignId: "source" }]].map(folders => [folders]))("stamps only a sole locked folder: %j", async folders => {
+    mocks.prisma.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce(folders);
+    await ensureDailyRows(args);
+    const rows = mocks.prisma.scheduledPost.createMany.mock.calls[0][0].data;
+    expect(rows.every((row: { driveWatchFolderId: string | null }) => row.driveWatchFolderId === (folders.length === 1 ? "one" : null))).toBe(true);
+  });
+  it("uses the fresh daily target and can retry an unchanged deficit", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValueOnce([campaign]).mockResolvedValue([{ ...campaign, dailyVideos: 1 }]);
+    expect(await ensureDailyRows(args)).toEqual({ created: 1 });
+    mocks.prisma.scheduledPost.count.mockResolvedValue(1);
+    expect(await ensureDailyRows(args)).toEqual({ created: 0 });
+    expect(mocks.prisma.scheduledPost.createMany).toHaveBeenCalledTimes(1);
+  });
 });
