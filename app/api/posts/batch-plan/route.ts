@@ -111,7 +111,7 @@ import { requireSession } from "@/lib/session";
 import { requireSoftwareFeatureUser } from "@/lib/plan";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { linkReferenceVideo } from "@/lib/posts/reference-video";
-import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+import { newPostRequireApproval } from "@/lib/posts/new-post-defaults";
 import {
   claimAskProposal,
   markAskProposalApplied,
@@ -1288,7 +1288,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // and the plan is the only place the answer lives.
     const planUser = await prisma.user.findUnique({
       where: { id: userId! },
-      select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true },
+      select: { ...EFFECTIVE_PLAN_SELECT, adminRole: true, requireApprovalByDefault: true },
     });
     if (!planUser) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
@@ -1819,8 +1819,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
                 // `phaseRow` first; a POSTED row MUST be born PUBLISHED.
                 ...bornAs,
                 sortOrder: INITIAL_TOP_SORT_ORDER + offsetBase + index,
-                // Approval default — same constant, same reasoning, as
-                // POST /api/posts/draft (OFF since owner 2026-10-22). A
+                // Approval default — the creator's Settings switch, same
+                // resolver and reasoning as POST /api/posts/draft (owner
+                // 2026-10-23; OFF unless the creator turned it on). A
                 // batch-planned row is targetless by design and opens in the
                 // same slide-out, whose toggle reads the persisted column, so
                 // the value is written explicitly.
@@ -1832,7 +1833,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
                 // drift `__tests__/design/fresh-planner-row-holds-approval.test.ts`
                 // and app/api/posts/__tests__/new-post-approval-default.test.ts
                 // both exist to refuse.
-                creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
+                creatorRequireApproval: newPostRequireApproval(planUser),
                 ...(item.videoId ? { videoId: item.videoId } : {}),
                 ...(rowCampaignId ? { campaignId: rowCampaignId } : {}),
                 premiumRail: resolvedPremiumRail(

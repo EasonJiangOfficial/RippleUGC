@@ -80,7 +80,11 @@ vi.mock("@/lib/va/warmup-reminder", () => ({
   scheduleVaWarmupRemindersForUltraPost: vi.fn(async () => {}),
 }));
 
-const dbState = vi.hoisted(() => ({ campaign: null as Record<string, unknown> | null }));
+const dbState = vi.hoisted(() => ({
+  campaign: null as Record<string, unknown> | null,
+  // Settings -> "Require approval by default" (owner 2026-10-23).
+  requireApprovalByDefault: false,
+}));
 const campaignFindFirst = vi.hoisted(() =>
   vi.fn(async ({ select }: { select?: Record<string, unknown> }) => {
     const c = dbState.campaign;
@@ -102,7 +106,13 @@ vi.mock("@/lib/prisma", () => {
     $queryRaw: vi.fn(async () => []),
     // These native Instagram fixtures have no persisted Swello consent.
     postTarget: { findFirst: vi.fn(async () => null) },
-    user: { findUnique: vi.fn(async () => ({ id: "creator-1", plan: "FREE" })) },
+    user: {
+      findUnique: vi.fn(async () => ({
+        id: "creator-1",
+        plan: "FREE",
+        requireApprovalByDefault: dbState.requireApprovalByDefault,
+      })),
+    },
     video: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; userId: string } }) =>
         where.id === "vid-1" && where.userId === "creator-1"
@@ -153,6 +163,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   store.posts = [];
   store.seq = 0;
+  dbState.requireApprovalByDefault = false;
   snapMocks.isVaGridManaged.mockReturnValue(false);
   dbState.campaign = {
     id: "camp-personal",
@@ -196,6 +207,27 @@ describe("POST /api/posts — a new post does NOT require approval by default", 
     const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
     expect(data.creatorRequireApproval).not.toBeNull();
     expect("creatorRequireApproval" in data).toBe(true);
+  });
+});
+
+// ─── The creator's own Settings default (owner 2026-10-23) ──────────────────
+
+describe("POST /api/posts — the creator's \"Require approval by default\" seeds a new post", () => {
+  it("an absent value takes the Settings default ON: written true and held", async () => {
+    dbState.requireApprovalByDefault = true;
+    const res = await POST(req({}));
+    expect(res.status).toBe(201);
+    const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.creatorRequireApproval).toBe(true);
+    expect(data.status).toBe("PENDING_APPROVAL");
+  });
+
+  it("the composer's explicit false still wins over a default that is ON", async () => {
+    dbState.requireApprovalByDefault = true;
+    await POST(req({ creatorRequireApproval: false }));
+    const data = txStub.scheduledPost.create.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.creatorRequireApproval).toBe(false);
+    expect(data.status).toBe("SCHEDULED");
   });
 });
 
@@ -260,8 +292,11 @@ describe("the default applies on EVERY creation path, not one of five", () => {
     ["POST /api/posts (composer single + slide-out save)", "app/api/posts/route.ts"],
   ])("%s writes the shared default", (_label, path) => {
     const src = read(path);
-    expect(src).toContain('from "@/lib/posts/new-post-defaults"');
-    expect(src).toMatch(/creatorRequireApproval[:,][\s\S]{0,60}NEW_POST_REQUIRE_APPROVAL|NEW_POST_REQUIRE_APPROVAL[\s\S]{0,40}creatorRequireApproval|z\.boolean\(\)\.default\(NEW_POST_REQUIRE_APPROVAL\)/);
+    // Owner 2026-10-23: through the creator's Settings default — the shared
+    // resolver (`newPostRequireApproval`) or its server loader, both of which
+    // fall back to NEW_POST_REQUIRE_APPROVAL.
+    expect(src).toMatch(/from "@\/lib\/posts\/(new-post-defaults|load-new-post-approval-default)"/);
+    expect(src).toMatch(/newPostRequireApproval\(|loadNewPostRequireApproval\(/);
     // Nobody restates the literal — that is how the paths drift apart.
     expect(src).not.toMatch(/creatorRequireApproval: (true|false),/);
   });

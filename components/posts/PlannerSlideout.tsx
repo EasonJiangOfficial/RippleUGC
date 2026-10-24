@@ -155,6 +155,8 @@ import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
 import { manualTikTokSettingsSchema, tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
 import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+import { newPostApprovalToSend, useRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
+import { ApprovalDefaultSettingsLink } from "@/components/posts/ApprovalDefaultSettingsLink";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -1076,6 +1078,21 @@ export function PlannerSlideout({
    */
   const [requireApproval, setRequireApproval] = useState(NEW_POST_REQUIRE_APPROVAL);
   /**
+   * The creator's Settings default ("Require approval by default", owner
+   * 2026-10-23) for that brand-new post. It seeds the local state once known,
+   * unless the creator already flipped it in this compose session. A row that
+   * exists never reads it: the server wrote the same default on the row.
+   */
+  const requireApprovalDefault = useRequireApprovalDefault();
+  const requireApprovalDefaultRef = useRef<boolean | null>(null);
+  const approvalTouchedRef = useRef(false);
+  useEffect(() => {
+    requireApprovalDefaultRef.current = requireApprovalDefault;
+    if (requireApprovalDefault != null && !approvalTouchedRef.current) {
+      setRequireApproval(requireApprovalDefault);
+    }
+  }, [requireApprovalDefault]);
+  /**
    * ─── The SINGLE source of truth for the creator hold ──────────────────────
    *
    * Owner bug, reported THREE times (#1198, #1199, and again on 2026-07-30):
@@ -1432,7 +1449,8 @@ export function PlannerSlideout({
     // left on. It cannot leak into an EXISTING post either way —
     // `effectiveRequireApproval` ignores this state once a row is loaded — but a
     // brand-new post must always start from the documented default.
-    setRequireApproval(NEW_POST_REQUIRE_APPROVAL);
+    approvalTouchedRef.current = false;
+    setRequireApproval(requireApprovalDefaultRef.current ?? NEW_POST_REQUIRE_APPROVAL);
     setShowRestoredBanner(false);
     setRestoredAt(null);
     setNeedsReattachVideo(false);
@@ -2228,6 +2246,7 @@ export function PlannerSlideout({
       void handleToggleRequireApproval(next);
       return;
     }
+    approvalTouchedRef.current = true;
     setRequireApproval(next);
   };
 
@@ -2960,7 +2979,11 @@ export function PlannerSlideout({
             // compose path whenever PLANNER_OPTIMISTIC_DRAFTS is on (it is, by
             // default). Suppressed on a brand-managed campaign so the request
             // carries no flag the server would ignore anyway.
-            ...(brandApprovalManaged
+            // Also omitted on a NEW post while neither the creator nor Settings
+            // has decided: the server (and the draft row) keep the stored default.
+            ...(brandApprovalManaged ||
+            (!existingPost &&
+              newPostApprovalToSend(effectiveRequireApproval, approvalTouchedRef.current, requireApprovalDefault) === undefined)
               ? {}
               : { creatorRequireApproval: effectiveRequireApproval }),
             // ⛳ THE CHOSEN RAIL. Sent as a BOOLEAN on any boosted deal, never
@@ -4131,23 +4154,26 @@ export function PlannerSlideout({
             ? approvalToggleOffLockReason(existingPost)
             : null;
           return (
-            <Toggle
-              checked={effectiveRequireApproval}
-              onChange={handleRequireApprovalChange}
-              disabled={isSavingRequireApproval || offLockReason != null}
-              tone="emerald"
-              testId="existing-creator-require-approval-toggle"
-              label="Require approval before publishing"
-              /* The 2026-08-31 ban on the "Pending approval" sentence stands:
-                 a description appears ONLY to explain a locked control. */
-              description={
-                offLockReason == null
-                  ? undefined
-                  : existingPost.status === "SCHEDULED"
-                    ? "Approved. This post is scheduled to go out."
-                    : offLockReason
-              }
-            />
+            <div className="flex flex-col gap-1">
+              <Toggle
+                checked={effectiveRequireApproval}
+                onChange={handleRequireApprovalChange}
+                disabled={isSavingRequireApproval || offLockReason != null}
+                tone="emerald"
+                testId="existing-creator-require-approval-toggle"
+                label="Require approval before publishing"
+                /* The 2026-08-31 ban on the "Pending approval" sentence stands:
+                   a description appears ONLY to explain a locked control. */
+                description={
+                  offLockReason == null
+                    ? undefined
+                    : existingPost.status === "SCHEDULED"
+                      ? "Approved. This post is scheduled to go out."
+                      : offLockReason
+                }
+              />
+              <ApprovalDefaultSettingsLink className="ml-14" />
+            </div>
           );
         })()}
 
@@ -5684,19 +5710,22 @@ export function PlannerSlideout({
             and keeping the ids apart is what stops a test from passing against
             the control it did not mean to assert. */}
         {!brandApprovalManaged && (
-          <Toggle
-            checked={effectiveRequireApproval}
-            onChange={handleRequireApprovalChange}
-            disabled={!!existingPost && isSavingRequireApproval}
-            tone="emerald"
-            testId="creator-require-approval-toggle"
-            label="Require approval before publishing"
-            /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of the
-               same control in the composer: the "Pending approval" sentence
-               under this toggle is gone on every surface that carries it. The
-               label plus the switch's own on/off state say it. Do not put one
-               back on either of the two mutually exclusive branches here. */
-          />
+          <div className="flex flex-col gap-1">
+            <Toggle
+              checked={effectiveRequireApproval}
+              onChange={handleRequireApprovalChange}
+              disabled={!!existingPost && isSavingRequireApproval}
+              tone="emerald"
+              testId="creator-require-approval-toggle"
+              label="Require approval before publishing"
+              /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of the
+                 same control in the composer: the "Pending approval" sentence
+                 under this toggle is gone on every surface that carries it. The
+                 label plus the switch's own on/off state say it. Do not put one
+                 back on either of the two mutually exclusive branches here. */
+            />
+            <ApprovalDefaultSettingsLink className="ml-14" />
+          </div>
         )}
 
 

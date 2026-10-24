@@ -47,6 +47,7 @@ import { BrandSettingsSections } from "@/components/settings/BrandSettingsSectio
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
 import { CreatorAccountCard } from "@/components/settings/CreatorAccountCard";
 import { DiscordConnectionCard } from "@/components/settings/DiscordConnectionCard";
+import { REQUIRE_APPROVAL_DEFAULT_SETTINGS_ID } from "@/lib/posts/new-post-defaults";
 import {
   sessionManagesBrandOrg,
   sessionManagesCommunityOrg,
@@ -68,10 +69,13 @@ export default function SettingsPage() {
   const { data: session, status } = useSession();
   const [facet, setFacet] = useState<SettingsFacet | null>(null);
 
-  // Unsubscribe emails land on /settings#emails. Force the creator facet
-  // (that is where Email notifications lives) and scroll to the card.
+  // Unsubscribe emails land on /settings#emails, and every "Require approval
+  // before publishing" switch's "Change default in Settings" on
+  // /settings#require-approval-default. Both live in the creator facet, so
+  // force it (each card scrolls itself into view).
   useEffect(() => {
-    if (window.location.hash !== "#emails") return;
+    const hash = window.location.hash;
+    if (hash !== "#emails" && hash !== `#${REQUIRE_APPROVAL_DEFAULT_SETTINGS_ID}`) return;
     setFacet("creator");
   }, []);
 

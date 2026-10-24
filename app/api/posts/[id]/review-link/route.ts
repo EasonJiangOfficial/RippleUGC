@@ -89,6 +89,11 @@ const REFUSALS: Record<string, { status: number; error: string }> = {
     status: 409,
     error: "Attach a video before sharing a review link.",
   },
+  // Owner 2026-10-23 ("do A"): a review link exists only while approval is on.
+  SKIPPED_APPROVAL_OFF: {
+    status: 409,
+    error: "Turn on Require approval to get a review link for this post.",
+  },
   SKIPPED_SWITCHED_OFF: {
     status: 409,
     error:

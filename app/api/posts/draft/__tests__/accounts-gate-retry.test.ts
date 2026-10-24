@@ -43,6 +43,8 @@ vi.mock("@/lib/prisma", async () => {
   batchOps.current = createFakeBatchOperationDelegate();
   const prismaStub: Record<string, unknown> = {
     driveWatchFolder: { findFirst: vi.fn(async () => null) },
+    // Settings -> "Require approval by default" (owner 2026-10-23), off.
+    user: { findUnique: vi.fn(async () => ({ requireApprovalByDefault: false })) },
     campaign: { findFirst: vi.fn(async () => null) },
     connectedAccount: { count: vi.fn(async () => accountCount.value) },
     scheduledPost: {

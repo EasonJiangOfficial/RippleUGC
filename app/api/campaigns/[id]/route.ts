@@ -424,6 +424,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
         editedVideoId: post.editedVideoId,
         plannedEditRequests: post.plannedEditRequests,
         batchEditRequest: post.batchEditRequest,
+        // The deal is the post's campaign: its row (with brand.orgType) is the
+        // approval rule's campaign input.
+        creatorRequireApproval: post.creatorRequireApproval,
+        campaign,
         reviewPublicId: post.reviewPublicId,
         reviewLinkExpiresAt: post.reviewLinkExpiresAt,
         reviewLinkRevokedAt: post.reviewLinkRevokedAt,

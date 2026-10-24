@@ -29,6 +29,8 @@ const scheduledPostCreateMock = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     driveWatchFolder: { findFirst: vi.fn(async () => null) },
+    // Settings -> "Require approval by default" (owner 2026-10-23), off.
+    user: { findUnique: vi.fn(async () => ({ requireApprovalByDefault: false })) },
     connectedAccount: { count: (...a: unknown[]) => connectedAccountCountMock(...a) },
     scheduledPost: {
       create: (...a: unknown[]) => scheduledPostCreateMock(...a),

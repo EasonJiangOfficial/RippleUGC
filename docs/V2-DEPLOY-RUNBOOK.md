@@ -1,10 +1,11 @@
 # V2 DEPLOY RUNBOOK
 
 **Latest verified snapshot — 2026-10-23 20:32:19 UTC read-only refresh:**
-The candidate has 202 local migration directories. All 201 prior local names
-are applied in production; the ledger has 409 distinct successful migrations and
-zero unresolved. The sole pending local migration is
-`20261022180000_deal_account_sets`. No production write was performed.
+At that read the candidate had 202 local migration directories. All 201 prior
+local names are applied in production; the ledger has 409 distinct successful
+migrations and zero unresolved. The pending local migrations are
+`20261022180000_deal_account_sets` and, added after that read,
+`20261023120000_user_require_approval_by_default`. No production write was performed.
 Repeat §6 before applying any migration. This supersedes historical counts below.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -144,8 +145,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 202 migration
-   directories and 1 pending** against the 2026-10-23 20:32:19 UTC read-only refresh
+   both move. **The current local candidate carries 203 migration
+   directories and 2 pending** against the 2026-10-23 20:32:19 UTC read-only refresh
    (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
@@ -155,7 +156,8 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migration in §1** is `20261022180000_deal_account_sets`.
+2. **The current pending migrations in §1** are `20261022180000_deal_account_sets`
+   and `20261023120000_user_require_approval_by_default` (additive only).
    Follow [the staged account-set rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
@@ -447,14 +449,21 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-10-23 20:32:19 UTC read-only refresh
 
-`prisma/migrations/` has **202** migration directories in this branch. A fresh
+`prisma/migrations/` has **203** migration directories in this branch. A fresh
 read-only production query verified all 201 prior local names applied, 409 distinct
-successful migrations in the ledger and zero unresolved migrations.
-**1 is pending** in the local candidate:
+successful migrations in the ledger and zero unresolved migrations; one migration
+landed after that read. **2 are pending** in the local candidate:
 
 ```text
 20261022180000_deal_account_sets
+20261023120000_user_require_approval_by_default
 ```
+
+`20261023120000_user_require_approval_by_default` is additive only: `User.requireApprovalByDefault
+BOOLEAN NOT NULL DEFAULT false` (Settings -> "Require approval by default", owner 2026-10-23), `ADD COLUMN IF NOT
+EXISTS`, no backfill, no index. `false` is today's behaviour, so it cannot change any existing user and cannot fail on
+apply; it needs no pre-flight query. Every post-creation path reads the column (the app and the worker's Drive
+poller), so apply it before (or with) the app and worker deploy.
 
 This migration is phase 1 only. It keeps the legacy campaignId unique index so
 old OAuth clients remain safe during release. See [the staged rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).

@@ -1,5 +1,6 @@
 import { editorDiscordContact } from "@/lib/discord/editor-contact";
 import type { AssignedEditorContact } from "@/lib/editor/editor-contact-types";
+import { loadNewPostRequireApproval } from "@/lib/posts/load-new-post-approval-default";
 /**
  * lib/editor/creator-requests.ts — THE CREATOR SIDE of the editing marketplace.
  *
@@ -908,6 +909,10 @@ export async function addDeliveredEditToPlanner(args: {
       };
     }
 
+    // The creator's "Require approval by default" (owner 2026-10-23): a
+    // delivered edit lands as a NEW planner row, so it starts like any other.
+    const requireApprovalDefault = await loadNewPostRequireApproval(args.creatorUserId);
+
     const row = await createScheduledPostRow(
       {
         origin: "EDIT_REQUEST_DELIVERY",
@@ -933,6 +938,7 @@ export async function addDeliveredEditToPlanner(args: {
             // The edit came back — the creative work is done, so the row lands
             // in the planner's EDITING-complete lane rather than NOT_STARTED.
             creativePhase: "FEEDBACK",
+            creatorRequireApproval: requireApprovalDefault,
             // Carried across (Q12.6 "the reference video"). The request could
             // not have existed without one — Q12.3 makes it mandatory.
             referenceVideoId: request.referenceVideoId,

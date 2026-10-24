@@ -15,7 +15,7 @@ function creationCallback(tx: unknown) {
   visit(source);
   expect(callback).toBeDefined();
   const js = ts.transpileModule(`const callback = ${callback!.getText(source)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  return new Function("tx", "folder", "video", "autoCaption", "scheduleTime", "status", "driveStampedPremiumRail", "INITIAL_TOP_SORT_ORDER", "fileIndex", "lockedTargetSeeds", "needsApproval", "hasExplicitSwelloIntent", `${js}; return callback();`)(tx, { userId: "u", campaignId: "c", swelloUseAccountDefaults: true, campaign: { defaultHashtags: [] } }, { id: "v" }, "caption", new Date(), "SCHEDULED", true, 1, 0, [{ connectedAccountId: "tt", status: "SCHEDULED", swelloUseAccountDefaults: true }], false, hasExplicitSwelloIntent);
+  return new Function("tx", "folder", "video", "autoCaption", "scheduleTime", "status", "driveStampedPremiumRail", "INITIAL_TOP_SORT_ORDER", "fileIndex", "lockedTargetSeeds", "needsApproval", "hasExplicitSwelloIntent", "driveRequireApproval", `${js}; return callback();`)(tx, { userId: "u", campaignId: "c", swelloUseAccountDefaults: true, campaign: { defaultHashtags: [] } }, { id: "v" }, "caption", new Date(), "SCHEDULED", true, 1, 0, [{ connectedAccountId: "tt", status: "SCHEDULED", swelloUseAccountDefaults: true }], false, hasExplicitSwelloIntent, false);
 }
 
 it("Drive targets exist before the creation callback returns to billing/transport selection", async () => {

@@ -87,18 +87,55 @@
  *     `resolveReviewLink` re-evaluates this gate on EVERY request.
  * ────────────────────────────────────────────────────────────────────────────
  *
- * RELATIONSHIP TO `postNeedsApproval` (lib/approval/gate.ts) — still two
- * DIFFERENT questions, and they still compose as UPSTREAM -> DOWNSTREAM.
- * `postNeedsApproval` decides whether a post is HELD in PENDING_APPROVAL at
- * all. This module decides whether a link may EXIST. A link exists for far more
- * posts than can be acted on, and that is intended: the owner wants the URL on
- * every row with a video so the creator can preview and share what the brand
- * would see. The action buttons appear only when the post is genuinely awaiting
- * a decision (`availableActionsFor`, and authoritatively the atomic claim
- * inside `handleApprovalDecision`).
+ * RELATIONSHIP TO `postNeedsApproval` (lib/approval/gate.ts) — CHANGED
+ * 2026-10-23. Owner, verbatim: "it generated an approval link even though the
+ * default was off ... why did it generate a link for it?", then "do A": a post
+ * has a review link ONLY when its effective approval is on. So this gate now
+ * READS `postNeedsApproval` (`reviewLinkApprovalOn` above): the creator's own
+ * Require approval, or a brand's forced approval. Approval off means no mint,
+ * no card on any surface, and an already-minted link answers NOT_ENABLED on
+ * its next request — no data write. The 2026-08-20 toggle coupling
+ * (./approval-toggle.ts: off = revoke, on = restore at a NEW token) is
+ * unchanged. A link still outlives the decision itself: the action buttons
+ * appear only while the post is genuinely awaiting one (`availableActionsFor`,
+ * and authoritatively the atomic claim inside `handleApprovalDecision`).
  */
 import { editorHoldReason } from "@/lib/posts/editor-hold";
+import { postNeedsApproval } from "@/lib/approval/gate";
 import type { ReviewLinkEligibilityInput } from "./types";
+
+/**
+ * Is approval ON for this post? Owner 2026-10-23 ("do A"): a post has a review
+ * link ONLY while Require approval is on — the creator's own hold, or a brand's
+ * forced campaign approval. Off means no link and no card anywhere.
+ *
+ * The answer is `postNeedsApproval`, never a local copy: "is this post held for
+ * a decision?" and "may a reviewer reach it?" must not disagree. Re-checked on
+ * every public request like the kill switches, so a link minted while approval
+ * was off stops opening with no data write.
+ */
+/**
+ * The columns `reviewLinkApprovalOn` reads, for a Prisma `select`. Spread it
+ * where the query has no `campaign` select of its own. `brand.orgType` is
+ * load-bearing: without it a brand-forced hold reads as "no hold".
+ */
+export const REVIEW_LINK_APPROVAL_SELECT = {
+  creatorRequireApproval: true,
+  campaign: {
+    select: {
+      brandId: true,
+      requireApproval: true,
+      approvalMode: true,
+      brand: { select: { orgType: true } },
+    },
+  },
+} as const;
+
+export function reviewLinkApprovalOn(
+  post: Pick<ReviewLinkEligibilityInput, "creatorRequireApproval" | "campaign">,
+): boolean {
+  return postNeedsApproval(post.campaign, post);
+}
 
 /**
  * The two kill switches, resolved. Split out from the structural checks so the
@@ -178,11 +215,12 @@ export function rawFootageOnly(post: ReviewLinkEligibilityInput): boolean {
 /**
  * Is this post eligible for a public review link at all?
  *
- * Exactly two things are required, and both are re-checked on every public
- * request rather than trusted from mint time:
+ * Three things are required, and all are re-checked on every public request
+ * rather than trusted from mint time:
  *
  *  - a video is attached (`videoId != null`) — the owner's own criterion, and
- *    the single column every one of the seven attach paths writes, and
+ *    the single column every one of the seven attach paths writes,
+ *  - approval is on (`reviewLinkApprovalOn`, owner 2026-10-23), and
  *  - neither kill switch is thrown.
  *
  * NOTE this deliberately does NOT check post STATUS. Eligibility to HOLD a link
@@ -196,6 +234,7 @@ export function publicReviewLinkAllowed(
 ): boolean {
   if (post.videoId == null) return false;
   if (rawFootageOnly(post)) return false;
+  if (!reviewLinkApprovalOn(post)) return false;
   return !reviewLinkSwitchedOff({
     postOverride: post.autoFeedbackOverride,
     ownerLinksDisabled: post.ownerLinksDisabled,

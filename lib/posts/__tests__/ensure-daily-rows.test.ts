@@ -224,6 +224,20 @@ describe("ensureDailyRows", () => {
     }
   });
 
+  it("each new row takes the creator's \"Require approval by default\" (owner 2026-10-23)", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ plan: "PRO", requireApprovalByDefault: true });
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      { id: "camp-frase", dailyVideos: 2, createdAt: new Date("2026-06-01T00:00:00Z") },
+    ]);
+    mocks.prisma.scheduledPost.count.mockResolvedValueOnce(0).mockResolvedValueOnce(0);
+
+    await ensureDailyRows({ userId: "u-owner", today: "2026-08-09", tzOffsetMinutes: 0 });
+
+    const rows = mocks.prisma.scheduledPost.createMany.mock.calls[0][0].data as Array<{ creatorRequireApproval: unknown }>;
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.creatorRequireApproval).toBe(true);
+  });
+
   /**
    * ⛳ THE ACCOUNTS GATE, PER CAMPAIGN (owner, 2026-08-14) — the root-cause
    * fix for the 1,334 overdue-ScheduledPost-row production bug. A campaign
@@ -431,7 +445,11 @@ describe("ensureDailyRows", () => {
     });
 
     expect(res.created).toBe(3);
-    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+    // The plan is never consulted. The ONE user read left is the creator's
+    // "Require approval by default" (owner 2026-10-23), and it selects only that.
+    for (const [args] of mocks.prisma.user.findUnique.mock.calls) {
+      expect(args).toEqual({ where: { id: "u1" }, select: { requireApprovalByDefault: true } });
+    }
   });
 
   it("respects the MAX_UNFILLED bound: at the cap → creates 0", async () => {

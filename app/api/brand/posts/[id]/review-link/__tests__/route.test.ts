@@ -56,14 +56,26 @@ function req(method: "POST" | "DELETE", query = "") {
   );
 }
 
-/** A post this brand owns, with a video and no kill switch thrown. */
+/**
+ * The brand's own campaign with approval FORCED ON (owner 2026-10-23, "do A":
+ * a post has a link only while its effective approval is on).
+ */
+const BRAND_APPROVAL_ON = {
+  brandId: BRAND_ID,
+  requireApproval: true,
+  approvalMode: "ON_SITE",
+  brand: { orgType: "BRAND" },
+};
+
+/** A post this brand owns, with a video, approval on and no kill switch thrown. */
 function eligiblePost(over: Record<string, unknown> = {}) {
   return {
     id: POST_ID,
     videoId: "vid-1",
     autoFeedbackOverride: null,
+    creatorRequireApproval: null,
     user: { reviewLinksDisabled: false },
-    campaign: { brandId: BRAND_ID },
+    campaign: BRAND_APPROVAL_ON,
     ...over,
   };
 }
@@ -167,6 +179,19 @@ describe("POST — the gate that changed", () => {
       eligiblePost({ autoFeedbackOverride: false }),
     );
     expect((await POST(req("POST"), params())).status).toBe(409);
+    expect(mocks.mintReviewLink).not.toHaveBeenCalled();
+  });
+
+  it("409s when the brand's approval is OFF, even with the creator's flag on (owner 2026-10-23)", async () => {
+    mocks.prisma.scheduledPost.findUnique.mockResolvedValue(
+      eligiblePost({
+        creatorRequireApproval: true,
+        campaign: { ...BRAND_APPROVAL_ON, requireApproval: false },
+      }),
+    );
+    const res = await POST(req("POST"), params());
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/approval is off/);
     expect(mocks.mintReviewLink).not.toHaveBeenCalled();
   });
 
