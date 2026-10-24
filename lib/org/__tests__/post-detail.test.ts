@@ -12,9 +12,11 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
-const mockDiscordStatus = vi.hoisted(() => vi.fn());
+const mockConn = vi.hoisted(() => vi.fn());
+const mockChannel = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/community/discord-digest", () => ({
-  resolveDigestDiscordStatus: (...args: unknown[]) => mockDiscordStatus(...args),
+  resolveOrgDiscordConnection: (...args: unknown[]) => mockConn(...args),
+  resolveDigestChannelId: (...args: unknown[]) => mockChannel(...args),
 }));
 
 import {
@@ -70,7 +72,8 @@ beforeEach(() => {
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.postViewSnapshot.findMany.mockResolvedValue([]);
   mockPrisma.postFeedback.findMany.mockResolvedValue([]);
-  mockDiscordStatus.mockResolvedValue({ connected: true, channelMapped: false });
+  mockConn.mockResolvedValue({ messagingId: "msg-1", botToken: "t", orgName: "UGM", isCommunity: true, guildId: "g" });
+  mockChannel.mockResolvedValue(null);
 });
 
 describe("the selects", () => {
@@ -239,11 +242,34 @@ describe("loadPostDetail", () => {
     ]);
   });
 
-  it("discord flags come from resolveDigestDiscordStatus(org, creator)", async () => {
-    mockDiscordStatus.mockResolvedValue({ connected: true, channelMapped: true });
+  it("feedback: a cross-posted video reads this org's rows on EVERY copy, not just this row", async () => {
+    await loadPostDetail(COMMUNITY, "creator-1", makePost({ unifiedVideoLink: { unifiedVideoId: "uv-1" } }));
+    const call = mockPrisma.postFeedback.findMany.mock.calls[0][0];
+    expect(call.where).toEqual({
+      orgId: "org-c",
+      creatorId: "creator-1",
+      OR: [
+        { platformPostId: "pp-1" },
+        { platformPost: { unifiedVideoLink: { unifiedVideoId: "uv-1" } } },
+      ],
+    });
+  });
+
+  // 2026-10-23 ruling (review F7): the flags come from the SEND's own resolvers,
+  // not the token-presence check, so the composer and the send never disagree.
+  it("discord flags come from the send path: resolveOrgDiscordConnection(org) + the creator's own channel", async () => {
+    mockChannel.mockResolvedValue("chan-9");
     const d = await loadPostDetail(BRAND, "creator-1", makePost());
-    expect(mockDiscordStatus).toHaveBeenCalledWith("org-b", "creator-1");
+    expect(mockConn).toHaveBeenCalledWith("org-b");
+    expect(mockChannel).toHaveBeenCalledWith(expect.objectContaining({ messagingId: "msg-1" }), "creator-1");
     expect(d.discord).toEqual({ connected: true, channelMapped: true });
+  });
+
+  it("a stored token that cannot be decrypted (connection null) reads as NOT connected, no channel lookup", async () => {
+    mockConn.mockResolvedValue(null);
+    const d = await loadPostDetail(COMMUNITY, "creator-1", makePost());
+    expect(d.discord).toEqual({ connected: false, channelMapped: false });
+    expect(mockChannel).not.toHaveBeenCalled();
   });
 
   it("carries no email and no money key anywhere in the payload", async () => {

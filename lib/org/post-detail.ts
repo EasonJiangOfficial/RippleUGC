@@ -26,7 +26,10 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgSession, type OrgKind } from "@/lib/brand-auth";
 import { parseOrgKindParam } from "@/lib/org/member-statuses";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
-import { resolveDigestDiscordStatus } from "@/lib/community/discord-digest";
+import {
+  resolveDigestChannelId,
+  resolveOrgDiscordConnection,
+} from "@/lib/community/discord-digest";
 import { getPlatformVideoUrl } from "@/lib/platform-display";
 import { computeEngagementRate } from "@/lib/inspiration/video-insights";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
@@ -236,6 +239,22 @@ export interface PostDetailPayload {
   discord: { connected: boolean; channelMapped: boolean };
 }
 
+/**
+ * The composer's Discord flags, resolved the way the feedback SEND resolves
+ * them (lib/org/post-feedback.ts): a connection whose bot token cannot be
+ * decrypted (and no env token) is NOT connected, so the slideout never shows
+ * "ready" for a send that would answer NOT_CONNECTED. The token never leaves
+ * this function.
+ */
+async function sendPathDiscordStatus(
+  orgId: string,
+  creatorId: string,
+): Promise<{ connected: boolean; channelMapped: boolean }> {
+  const conn = await resolveOrgDiscordConnection(orgId);
+  if (!conn) return { connected: false, channelMapped: false };
+  return { connected: true, channelMapped: !!(await resolveDigestChannelId(conn, creatorId)) };
+}
+
 const COPY_SELECT = {
   id: true,
   platform: true,
@@ -274,12 +293,24 @@ export async function loadPostDetail(
       orderBy: { capturedAt: "asc" },
       select: { capturedAt: true, views: true },
     }),
+    // Feedback lives on one PlatformPost row, but the Videos card and the
+    // calendar can pick different copies of one video as its representative.
+    // Read across every copy so the history is the same from either surface.
     prisma.postFeedback.findMany({
-      where: { orgId: gate.orgId, creatorId, platformPostId: post.id },
+      where: unifiedVideoId
+        ? {
+            orgId: gate.orgId,
+            creatorId,
+            OR: [
+              { platformPostId: post.id },
+              { platformPost: { unifiedVideoLink: { unifiedVideoId } } },
+            ],
+          }
+        : { orgId: gate.orgId, creatorId, platformPostId: post.id },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: FEEDBACK_SELECT,
     }),
-    resolveDigestDiscordStatus(gate.orgId, creatorId),
+    sendPathDiscordStatus(gate.orgId, creatorId),
   ]);
 
   const username = post.connectedAccount.username;

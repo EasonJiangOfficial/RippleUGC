@@ -31,9 +31,10 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
-const mockDiscordStatus = vi.hoisted(() => vi.fn());
+const mockConn = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/community/discord-digest", () => ({
-  resolveDigestDiscordStatus: (...args: unknown[]) => mockDiscordStatus(...args),
+  resolveOrgDiscordConnection: (...args: unknown[]) => mockConn(...args),
+  resolveDigestChannelId: async () => null,
 }));
 
 import { GET } from "@/app/api/org/members/[creatorId]/posts/[postId]/route";
@@ -105,7 +106,7 @@ beforeEach(() => {
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.postViewSnapshot.findMany.mockResolvedValue([]);
   mockPrisma.postFeedback.findMany.mockResolvedValue([]);
-  mockDiscordStatus.mockResolvedValue({ connected: true, channelMapped: false });
+  mockConn.mockResolvedValue({ messagingId: "msg-1", botToken: "t", orgName: "UGM", isCommunity: true, guildId: "g" });
 });
 
 describe("GET · gate matrix", () => {
@@ -201,7 +202,8 @@ describe("GET · allowed", () => {
     world.seats = [{ userId: "mgr-1", brandId: "org-c", role: "MANAGER", orgType: "COMMUNITY" }];
     const res = await GET(...req("creator-1", "pp-1"));
     expect(res.status).toBe(200);
-    expect(mockDiscordStatus).toHaveBeenCalledWith("org-c", "creator-1");
+    // 2026-10-23 ruling (review F7): the flags resolve via the send path, keyed on the session org.
+    expect(mockConn).toHaveBeenCalledWith("org-c");
   });
 
   it("a brand org with orgKind=brand reads through the brand lens", async () => {
