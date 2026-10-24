@@ -270,13 +270,24 @@ describe("a creator CAN connect their own accounts to a boosted campaign", () =>
 // a third component: the RAIL (`sameRailWhere`).
 // ═══════════════════════════════════════════════════════════════════════════
 describe("the platform slot is per RAIL, so both sets fit on one deal", () => {
-  it("does not treat a platform as an occupied account slot", async () => {
+  it("the unscoped poll's 'deal already has one' probe asks only about API-RAIL accounts", async () => {
+    // An unscoped poll adds an OLD unassigned account only when the deal has
+    // none on this platform (2026-10-23, pfm-reconcile-one-channel.test.ts).
+    // That probe must never count the partner's handle in the other rail.
     existingRow = OWN_OAUTH_ROW;
     mockCampaignFindMany.mockResolvedValue([BOOSTED]);
 
     await reconcile("camp_boosted");
 
-    expect(mockFindFirst).not.toHaveBeenCalled();
+    const probe = mockFindFirst.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+    };
+    expect(probe.where).toMatchObject({
+      campaignId: "camp_boosted",
+      platform: "INSTAGRAM",
+      disconnectedAt: null,
+      accessToken: { not: "" },
+    });
     expect(boundCampaignId()).toBe("camp_boosted");
   });
 

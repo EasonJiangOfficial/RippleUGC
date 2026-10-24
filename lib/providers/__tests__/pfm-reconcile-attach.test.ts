@@ -289,10 +289,17 @@ describe("reconcilePfmAccounts — attach integration", () => {
 describe("reconcilePfmAccounts — multiple handles share one platform", () => {
   beforeEach(() => { vi.clearAllMocks(); process.env = { ...ORIGINAL_ENV, POST_FOR_ME_API_KEY: "pfm_test" }; });
   afterEach(() => { process.env = ORIGINAL_ENV; });
-  it.each([null, { id: "local-1", campaignId: "stale-camp", disconnectedAt: new Date("2026-07-01") }])("attaches the explicit identity while retaining an existing platform account (%s)", async existing => {
+  // The explicit identity is a brand-new row (the unscoped poll's pick) or the
+  // account a SCOPED reconcile names. An unscoped poll can no longer re-add an
+  // OLD soft-disconnected account beside the deal's current one — that is the
+  // 2026-10-23 "connects to all of them" bug (pfm-reconcile-one-channel.test.ts).
+  it.each([
+    [null, undefined],
+    [{ id: "local-1", campaignId: "stale-camp", disconnectedAt: new Date("2026-07-01") }, ["sa_ig"]],
+  ])("attaches the explicit identity while retaining an existing platform account (%s)", async (existing, providerAccountIds) => {
     seedSingleIg(existing);
     mockFindFirst.mockResolvedValue({ id: "existing-handle", campaignId: "camp-requested" });
-    const result = await runReconcile({ attachCampaignId: "camp-requested", connectedPlatform: "INSTAGRAM" });
+    const result = await runReconcile({ attachCampaignId: "camp-requested", connectedPlatform: "INSTAGRAM", providerAccountIds });
     const saved = mockUpsert.mock.calls[0][0];
     expect(existing ? saved.update.campaignId : saved.create.campaignId).toBe("camp-requested");
     expect(result.boundElsewhere).toEqual([]);
