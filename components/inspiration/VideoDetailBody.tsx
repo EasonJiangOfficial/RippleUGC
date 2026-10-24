@@ -233,7 +233,10 @@ export function VideoDetailBody(props: VideoDetailBodyProps) {
           something once there is a column to put it in. */}
       <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
         <div className="space-y-4 lg:w-[280px] lg:shrink-0">
-          <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
+          {/* mx-auto: below lg the column is full width, and when max-h-[70vh]
+              caps the 9:16 box its width shrinks with it (332px at 390x844),
+              so without it the player hugs the left edge, short of the tiles. */}
+          <div className="mx-auto rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[70vh]">
             {player ?? inlinePlayer}
           </div>
 

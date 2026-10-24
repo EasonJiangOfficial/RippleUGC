@@ -381,7 +381,7 @@ export function CreatorPostSlideout({
               aria-label="Loading post"
               className="flex flex-col gap-5 lg:flex-row lg:items-start"
             >
-              <div className="aspect-[9/16] max-h-[70vh] w-full animate-pulse rounded-xl surface-secondary lg:w-[280px] lg:shrink-0" />
+              <div className="mx-auto aspect-[9/16] max-h-[70vh] w-full animate-pulse rounded-xl surface-secondary lg:w-[280px] lg:shrink-0" />
               <div className="min-w-0 flex-1 space-y-3">
                 <div className="h-3 w-24 animate-pulse rounded-sm surface-secondary" />
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
