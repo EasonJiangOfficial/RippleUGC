@@ -1054,6 +1054,10 @@ export default function CampaignDetailPage() {
       // Facebook only: several Pages came back, none was attached — open the
       // Page picker instead of waiting for an account that will not appear.
       let facebookPickHit = false;
+      // Any other platform: the connect came back, the creator has several free
+      // accounts there, and nothing said which one to attach (accountPick).
+      // Kept to the END of the window: the webhook may still bind the pick.
+      let accountPickHit = false;
       // PFM's answer to "did the platform you clicked actually come back?".
       // false ⇒ a wrong-platform connect (e.g. clicked TikTok but a Google/
       // YouTube account was signed into the browser, so PFM linked YouTube) —
@@ -1077,6 +1081,7 @@ export default function CampaignDetailPage() {
             setFacebookPickOpen(true);
             break;
           }
+          if (body?.accountPick === true) accountPickHit = true;
           const be = parseBoundElsewhere(body).find(
             (b) => b.platform.toUpperCase() === P,
           );
@@ -1117,6 +1122,12 @@ export default function CampaignDetailPage() {
         // <campaign>" state (BoundElsewhereCard) — no toast needed, and
         // definitely no wrong-account error below (the platform DID come
         // back from PFM, it's just already claimed elsewhere).
+        return;
+      } else if (accountPickHit) {
+        const label = resolvePlatformLabel(P);
+        toast.info(
+          `${label} connected. You have more than one ${label} account, so we did not pick one. Choose the one for this deal in Accounts.`,
+        );
         return;
       } else {
         // Only show the wrong-account error when PFM positively reported no

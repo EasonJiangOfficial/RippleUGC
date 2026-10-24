@@ -173,4 +173,24 @@ describe("createDraftAutosaver", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(bodyOf(fetchImpl, 1)).toEqual({ script: "s" }); // only the new diff
   });
+
+  it("markSaved folds a server-side write into the baseline without dropping other edits", () => {
+    const { saver, clock, fetchImpl } = make();
+    saver.setBaseline({ description: "", script: null, hashtags: "#a", campaignId: "c1" });
+    // The creator has an unsaved script edit pending.
+    saver.queueSave({ description: "", script: "mine", hashtags: "#a", campaignId: "c1" });
+    // The reference attach filled the caption on the server.
+    saver.markSaved({ description: "from ref" });
+    expect(saver.baseline()).toEqual({
+      description: "from ref",
+      script: null,
+      hashtags: "#a",
+      campaignId: "c1",
+    });
+    // Mirroring the fill into the form re-queues: only the script is sent.
+    saver.queueSave({ description: "from ref", script: "mine", hashtags: "#a", campaignId: "c1" });
+    clock.advance(500);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(bodyOf(fetchImpl)).toEqual({ script: "mine" });
+  });
 });

@@ -873,20 +873,25 @@ export async function listStorageObjects(
 export async function downloadToLocalFile(
   path: string,
   localPath: string,
+  // Bounds the WHOLE download, body included. The S3 client has no request
+  // timeout of its own, so without one a socket that stalls mid-body hangs the
+  // caller forever (the filmstrip and cover-render jobs pass one).
+  signal?: AbortSignal,
 ): Promise<void> {
   const fs = await import("node:fs");
   const stream = await import("node:stream");
   const { pipeline } = await import("node:stream/promises");
   const client = getS3Client();
   const response = await client.send(
-    new GetObjectCommand({ Bucket: getBucket(), Key: path })
+    new GetObjectCommand({ Bucket: getBucket(), Key: path }),
+    ...(signal ? [{ abortSignal: signal }] : []),
   );
   if (!response.Body) {
     throw new Error(`Failed to download from S3: empty body for ${path}`);
   }
   // Body is a Readable stream in Node runtimes
   const readable = response.Body as InstanceType<typeof stream.Readable>;
-  await pipeline(readable, fs.createWriteStream(localPath));
+  await pipeline(readable, fs.createWriteStream(localPath), signal ? { signal } : {});
 }
 
 /**

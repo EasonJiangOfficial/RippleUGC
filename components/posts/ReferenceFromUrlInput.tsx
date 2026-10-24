@@ -34,6 +34,11 @@ export interface ReferenceFromUrlInputProps {
     type: ReferenceVideoType;
     referenceVideoId: string;
     snapshot: ReferenceVideoSnapshot | null;
+    /** The post's script and caption AFTER the attach: the server fills each
+     *  one from the reference when it was empty. Forwarded so the open form
+     *  can show the fill without a reopen. */
+    script?: string | null;
+    description?: string | null;
   }) => void;
   /**
    * Optional pending-state signal — forwarded to the planner's row tracker
@@ -97,6 +102,8 @@ export function ReferenceFromUrlInput({
         referenceVideoType?: ReferenceVideoType | null;
         referenceVideoId?: string | null;
         referenceVideoSnapshot?: unknown;
+        script?: string | null;
+        description?: string | null;
       };
       if (!body.referenceVideoType || !body.referenceVideoId) {
         setError("Server returned an incomplete reference. Try again.");
@@ -106,6 +113,8 @@ export function ReferenceFromUrlInput({
         type: body.referenceVideoType,
         referenceVideoId: body.referenceVideoId,
         snapshot: decodeSnapshot(body.referenceVideoSnapshot),
+        script: body.script,
+        description: body.description,
       });
       setUrl("");
     } catch (err) {

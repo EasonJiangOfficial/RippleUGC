@@ -27,6 +27,10 @@ export interface UsePlannerServerDraftResult {
    * accidentally clear a field on the first post-hydration render.
    */
   setBaseline: (fields: DraftServerFields) => void;
+  /** Merge fields another request just wrote into the baseline (no PATCH). */
+  markSaved: (fields: DraftServerFields) => void;
+  /** The values last known to be on the server. */
+  baseline: () => DraftServerFields;
 }
 
 /**
@@ -70,5 +74,11 @@ export function usePlannerServerDraft(
     [],
   );
 
-  return { queueSave, flush, setBaseline };
+  const markSaved = useCallback(
+    (fields: DraftServerFields) => ref.current?.markSaved(fields),
+    [],
+  );
+  const baseline = useCallback(() => ref.current?.baseline() ?? {}, []);
+
+  return { queueSave, flush, setBaseline, markSaved, baseline };
 }

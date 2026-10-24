@@ -3,7 +3,8 @@
  * fix). The webhook is the dependable "account connected" signal but has no
  * campaign context, so it consumes the pending-attach intent recorded at
  * OAuth-start (keyed by userId+platform) and binds the EXACT just-connected
- * account to the campaign, taking the single per-platform slot.
+ * account to the campaign, beside the deal's other accounts on that platform
+ * (#1849; Facebook never binds here).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -91,7 +92,7 @@ beforeEach(() => {
 });
 
 describe("PFM webhook — reliable campaign attach", () => {
-  it("binds the just-connected account to the pending campaign, taking the slot", async () => {
+  it("binds the just-connected account to the pending campaign, beside the deal's other accounts", async () => {
     mockConsume.mockResolvedValue("camp1");
     mockCampaignFindFirst.mockResolvedValue({ id: "camp1" });
 
@@ -101,17 +102,11 @@ describe("PFM webhook — reliable campaign attach", () => {
 
     // Consumed the intent for (user, platform).
     expect(mockConsume).toHaveBeenCalledWith("u1", "TIKTOK");
-    // Moved any OTHER active account off this campaign+platform slot.
-    expect(mockAccountUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          campaignId: "camp1",
-          platform: "TIKTOK",
-          disconnectedAt: null,
-          NOT: { id: "acct-new" },
-        }),
-        data: { campaignId: null },
-      }),
+    // Evicted NOTHING: the deal's other TikTok account stays on it, exactly
+    // as the reconcile path keeps it (owner 2026-10-23 follow-up: the webhook
+    // used to drop it, so the outcome hung on whether Redis was up).
+    expect(mockAccountUpdateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: { campaignId: null } }),
     );
     // Bound the just-connected account.
     expect(mockAccountUpdate).toHaveBeenCalledWith({

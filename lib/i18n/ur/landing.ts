@@ -619,15 +619,6 @@ export const landing = {
   // ─── Testimonials (the band between the still deep and the floor) ───────
   // The five quotes themselves are NOT here: a testimonial is a quotation and
   // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
-  "compare.heading": "VA اور شیڈیولرز بمقابلہ Ripple",
-  "compare.row.edit": "ایڈٹ",
-  "compare.row.ideas": "آئیڈیاز",
-  "compare.row.deals": "UGC ڈیلز",
-  "compare.va.edit": "اضافی خرچ",
-  "compare.va.ideas": "ہاتھ سے",
-  "compare.va.deals": "ہاتھ سے",
-  "compare.no": "نہیں",
-  "compare.yes": "ہاں",
   "testimonials.heading": "کریئیٹرز جو Ripple پر چلتے ہیں",
   "testimonials.role": "UGC کریئیٹر",
   "testimonials.readMore": "باقی پڑھیں",

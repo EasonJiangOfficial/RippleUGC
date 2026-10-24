@@ -14,7 +14,7 @@
  * source. This mirrors the repo's static-source guard convention
  * (app/__tests__/landing-nav-no-marketplace.test.ts, landing-no-ai-feedback.test.ts).
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 
 /** Strip JSX comments {/* … *​/}, block comments, and // line comments. */
@@ -64,10 +64,18 @@ describe("pricing page renders no competitor-comparison section (follow-up remov
 });
 
 
-describe("landing mounts the Buffer / Repurpose compare (2026-09-18)", () => {
-  it("imports the new CompetitorCompare, not the old How we stack up table", () => {
-    expect(landingActive).toContain("CompetitorCompare");
-    expect(landingActive).toMatch(/<CompetitorCompare\s*\/>/);
+// Owner, 2026-10-23: "remove this section from landing page" — the "VAs and schedulers vs Ripple" compare is gone.
+describe("landing renders no VA / Buffer / Repurpose compare (removed 2026-10-23)", () => {
+  it("no ACTIVE import or render of CompetitorCompare survives on the landing page", () => {
+    expect(landingActive).not.toContain("CompetitorCompare");
+    expect(landingActive).not.toMatch(/<CompetitorCompare\b/);
     expect(landingActive).not.toContain("CompetitorComparisonTable");
+  });
+
+  it("the component and its heading copy are deleted, not left unreferenced", () => {
+    expect(existsSync(new URL("../../components/landing/CompetitorCompare.tsx", import.meta.url))).toBe(false);
+    const en = readFileSync(new URL("../../lib/i18n/en/landing/page.ts", import.meta.url), "utf8");
+    expect(en).not.toContain("VAs and schedulers vs Ripple");
+    expect(en).not.toMatch(/"compare\./);
   });
 });

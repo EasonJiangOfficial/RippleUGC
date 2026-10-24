@@ -914,6 +914,8 @@ export function InspirationPickerPanel({
       type: ReferenceVideoType;
       referenceVideoId: string;
       snapshot: ReferenceVideoSnapshot | null;
+      script?: string | null;
+      description?: string | null;
     }) => {
       const snapshot: ReferenceVideoSnapshot = update.snapshot ?? {
         title: null,
@@ -927,6 +929,10 @@ export function InspirationPickerPanel({
         type: update.type,
         referenceVideoId: update.referenceVideoId,
         snapshot,
+        // The from-url route fills an empty caption and script like the PATCH
+        // route does; without these the open slide-out kept the old caption.
+        script: update.script,
+        description: update.description,
       });
     },
     [onPicked],

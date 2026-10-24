@@ -18,7 +18,6 @@ import dynamic from "next/dynamic";
 // cannot drift apart — see the long note at that mount.
 import CheckerFlip from "@/components/landing/CheckerFlip";
 import FeatureCards from "@/components/landing/FeatureCards";
-import CompetitorCompare from "@/components/landing/CompetitorCompare";
 import HallOfFame from "@/components/landing/HallOfFame";
 import { useNearViewport, whenIdle } from "@/components/landing/warm-ahead";
 import UnderwaterGrid from "@/components/landing/UnderwaterGrid";
@@ -756,10 +755,6 @@ function LandingPageBody() {
           to move up here. */}
       <UnderwaterGrid>
         <FeatureCards />
-        {/* Owner, 2026-09-18: Buffer and Repurpose vs Ripple, checks, not
-            prose. New component — the old CompetitorComparisonTable stays
-            unused (2026-07-24 removal still holds for that table). */}
-        <CompetitorCompare />
         {/* The Hall of Fame: white, the creators as a particle field on the
             start side, "Made for UGC creators by a UGC creator" on the end
             side (owner, 2026-09-03). Normal flow after the cards. */}
