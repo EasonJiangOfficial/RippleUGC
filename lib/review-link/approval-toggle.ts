@@ -68,7 +68,8 @@ export type ApprovalToggleLinkOutcome =
   | "RESTORED"
   /**
    * Opted in on a post that never had a link (owner 2026-10-23, "do A": with
-   * approval off no link is minted, so turning it ON is what mints one).
+   * approval off no link is minted, so turning it ON is what mints one), or
+   * whose untombstoned token named a video no longer attached (a NEW URL).
    */
   | "MINTED"
   /**
@@ -115,15 +116,27 @@ export async function applyApprovalToggleToReviewLink(
     },
   });
   if (cleared.count === 0) {
-    // No tombstone. Any token the row already has is left exactly as before;
-    // only a row with NO token yet gets its first one.
+    // No tombstone. A token minted for the video still attached is left exactly
+    // as before. A row with NO token gets its first one, and a token minted for
+    // a DIFFERENT (or unknown) video is rotated: with approval off a swap does
+    // not rotate (sync stops at SKIPPED_APPROVAL_OFF), so turning approval on
+    // must not revive a URL that would show the new video.
     const row = await prisma.scheduledPost.findUnique({
       where: { id: postId },
-      select: { reviewPublicId: true },
+      select: { reviewPublicId: true, reviewLinkVideoId: true, videoId: true },
     });
-    if (row == null || row.reviewPublicId != null) return "UNCHANGED";
+    if (row == null) return "UNCHANGED";
+    if (
+      row.reviewPublicId != null &&
+      row.reviewLinkVideoId != null &&
+      row.reviewLinkVideoId === row.videoId
+    ) {
+      return "UNCHANGED";
+    }
     const first = await syncReviewLinkForPost(postId);
-    return first.outcome === "MINTED" ? "MINTED" : "UNCHANGED";
+    return first.outcome === "MINTED" || first.outcome === "ROTATED"
+      ? "MINTED"
+      : "UNCHANGED";
   }
 
   // Mints through the ONE shared entry point, so the raw-footage gate, the

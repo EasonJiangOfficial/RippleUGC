@@ -100,7 +100,7 @@ import {
 } from "@/lib/scheduling/lead-time";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
-import { useRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
+import { newPostApprovalToSend, useRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
 import { ApprovalDefaultSettingsLink } from "@/components/posts/ApprovalDefaultSettingsLink";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -1805,12 +1805,14 @@ export function NewVideoComposer({
           rowCampaign?.connectedAccounts ?? [],
           rowRail,
         );
-        next[item.ref] = seedBatchPostSettings(rowRail, rowAccounts, newPostApproval);
+        // Unknown default stays UNSET on the row, so it follows the default
+        // once it arrives (or the server's, if it never does).
+        next[item.ref] = seedBatchPostSettings(rowRail, rowAccounts, requireApprovalDefault ?? undefined);
         changed = true;
       }
       return changed ? next : previous;
     });
-  }, [batch, step, batchItems, campaignById, campaignForRef, newPostApproval]);
+  }, [batch, step, batchItems, campaignById, campaignForRef, requireApprovalDefault]);
 
   /** Every planned video carries a real time. A cleared box is the only way
    *  this is false, and it is a real reason to hold the batch. */
@@ -2869,8 +2871,10 @@ export function NewVideoComposer({
             ...serializeBatchPostSettings(resolvedBatchSettings(item.ref)),
             videoId: item.videoId,
             scheduledAt: at.toISOString(),
+            // Undefined (omitted) until the row or Settings decides; the
+            // server then applies the creator's stored default.
             creatorRequireApproval:
-              resolvedBatchSettings(item.ref).creatorRequireApproval ?? newPostApproval,
+              resolvedBatchSettings(item.ref).creatorRequireApproval ?? requireApprovalDefault ?? undefined,
           }),
         });
         if (res.ok) {
@@ -3665,7 +3669,10 @@ export function NewVideoComposer({
       if (campaignId) body.campaignId = campaignId;
       // POST path only. The Plan flow never renders the toggle, so sending its
       // default from there would arm a hold the creator was never asked about.
-      if (path === "post") body.creatorRequireApproval = requireApproval;
+      if (path === "post") {
+        const send = newPostApprovalToSend(requireApproval, approvalTouchedRef.current, requireApprovalDefault);
+        if (send !== undefined) body.creatorRequireApproval = send;
+      }
       if (videoId) body.videoId = videoId;
       // ⛳ THE CHOSEN RAIL, AS A BOOLEAN. Omitting it on a normal pick would
       // not mean "normal" — the server resolves an ABSENT choice with `?? true`
@@ -4639,7 +4646,7 @@ export function NewVideoComposer({
                   ...prev,
                   [id]: {
                     ...seedBatchPostSettings(nextRail, eligibleAccounts(nextCampaign?.connectedAccounts ?? [], nextRail)),
-                    creatorRequireApproval: prev[id]?.creatorRequireApproval ?? newPostApproval,
+                    creatorRequireApproval: prev[id]?.creatorRequireApproval ?? requireApprovalDefault ?? undefined,
                   },
                 }));
               }}

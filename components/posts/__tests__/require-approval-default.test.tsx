@@ -11,10 +11,14 @@ import { render, renderHook, screen, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import * as approvalDefault from "@/components/posts/use-require-approval-default";
 import { useRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
 import { ApprovalDefaultSettingsLink } from "@/components/posts/ApprovalDefaultSettingsLink";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  approvalDefault.resetRequireApprovalDefault?.();
+});
 
 describe("useRequireApprovalDefault", () => {
   it("reads the creator's switch from /api/user/profile, once for every caller", async () => {
@@ -30,6 +34,33 @@ describe("useRequireApprovalDefault", () => {
     await waitFor(() => expect(b.result.current).toBe(true));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe("/api/user/profile");
+  });
+});
+
+describe("an unread default is UNKNOWN, never OFF", () => {
+  it("a refused profile read is not cached as OFF; the next caller retries", async () => {
+    let call = 0;
+    const fetchMock = vi.fn(async (_url: string) => {
+      call += 1;
+      return call === 1
+        ? { ok: false, status: 500, json: async () => ({ error: "boom" }) }
+        : { ok: true, status: 200, json: async () => ({ requireApprovalByDefault: true }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const first = renderHook(() => useRequireApprovalDefault());
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    // Give the refused read time to settle; it must not publish `false`.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(first.result.current).toBeNull();
+    const second = renderHook(() => useRequireApprovalDefault());
+    await waitFor(() => expect(second.result.current).toBe(true));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a new post sends nothing until the creator or Settings decides", () => {
+    expect(approvalDefault.newPostApprovalToSend(false, false, null)).toBeUndefined();
+    expect(approvalDefault.newPostApprovalToSend(true, true, null)).toBe(true);
+    expect(approvalDefault.newPostApprovalToSend(false, false, true)).toBe(false);
   });
 });
 

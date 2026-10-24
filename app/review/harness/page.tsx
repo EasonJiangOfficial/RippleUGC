@@ -12,6 +12,11 @@ export default function HarnessIndex() {
 
   const pages = [
     {
+      href: "/review/harness/batch-results-review-links",
+      label:
+        "Batch results — review links per video: live card, rate-limited copy row, and a brand deal with approval off (no link)",
+    },
+    {
       href: "/review/harness/activity-log-summary",
       label:
         "Activity Log — humanised publish failures (YouTube upload quota, TikTok's app-wide creator cap, a dead credential) beside the raw rows that shipped before, with the full payload behind Technical details",

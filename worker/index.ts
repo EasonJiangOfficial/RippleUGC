@@ -258,7 +258,7 @@ import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { isPostingPaused } from "@/lib/posting/maintenance";
 import { postNeedsApproval } from "@/lib/approval/gate";
-import { newPostRequireApproval } from "@/lib/posts/new-post-defaults";
+import { loadNewPostRequireApproval } from "@/lib/posts/load-new-post-approval-default";
 // Read-only: the campaign fulfilment enum the Drive new-row create stamps its
 // rail default from. Same constant `lib/scheduling/destination.ts` routes on.
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
@@ -4506,9 +4506,10 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
             trialEndsAt: true,
             stripeSubscriptionId: true,
             trialDecisionMade: true,
-            // "Require approval by default" (owner 2026-10-23): a NEW row
-            // this poller creates starts with the creator's Settings switch.
-            requireApprovalByDefault: true,
+            // ⛔ NOT requireApprovalByDefault: the worker can go live before
+            // its migration (Railway builds run `prisma generate` only), and a
+            // missing column here would fail every poll. It is read through
+            // loadNewPostRequireApproval, which tolerates that window.
           },
         },
       },
@@ -4682,8 +4683,6 @@ type DriveWatchFolderWithRelations = Awaited<
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     trialDecisionMade: boolean;
-    /** Settings -> "Require approval by default" (owner 2026-10-23). */
-    requireApprovalByDefault?: boolean | null;
   };
 };
 
@@ -5058,6 +5057,8 @@ async function processDriveWatchFolder(
   // `fileIndex` only exists to give each imported row a DISTINCT sortOrder
   // (see the create below) — a poll that delivers five files should not stack
   // five rows on one value.
+  // The creator's "Require approval by default", read once per poll.
+  let driveRequireApprovalDefault: boolean | undefined;
   for (const [fileIndex, file] of files.entries()) {
     try {
       // Check upload limits
@@ -5158,7 +5159,8 @@ async function processDriveWatchFolder(
       // the NEW row's own flag, exactly as every in-app creation path does, and
       // the gate reads that flag. Default OFF, so an untouched account imports
       // exactly as before; the brand branch still wins on a brand campaign.
-      const driveRequireApproval = newPostRequireApproval(folder.user);
+      driveRequireApprovalDefault ??= await loadNewPostRequireApproval(folder.userId);
+      const driveRequireApproval = driveRequireApprovalDefault;
       const needsApproval = postNeedsApproval(folder.campaign, {
         creatorRequireApproval: driveRequireApproval,
       });

@@ -25,7 +25,12 @@ function publish(value: boolean) {
 
 function load(): Promise<boolean> {
   pending ??= fetch("/api/user/profile")
-    .then((res) => (res.ok ? res.json() : null))
+    .then((res) => {
+      // A refused read (401, 5xx) is UNKNOWN, never "default off": caching it
+      // would arm every new post of a creator whose default is on with OFF.
+      if (!res.ok) throw new Error(`profile ${res.status}`);
+      return res.json();
+    })
     .then((profile: { requireApprovalByDefault?: boolean } | null) => {
       const value = newPostRequireApproval(profile);
       publish(value);
@@ -38,6 +43,26 @@ function load(): Promise<boolean> {
       return newPostRequireApproval(null);
     });
   return pending;
+}
+
+/**
+ * The value a NEW post's request should carry: the creator's choice once they
+ * touched the switch or the Settings default is known; otherwise `undefined`,
+ * so the field is omitted and the server applies the stored default. An
+ * explicit `false` sent before the profile loads would override it.
+ */
+export function newPostApprovalToSend(
+  value: boolean,
+  touched: boolean,
+  known: boolean | null,
+): boolean | undefined {
+  return touched || known != null ? value : undefined;
+}
+
+/** Forget the cached value (tests; the next caller refetches). */
+export function resetRequireApprovalDefault(): void {
+  known = null;
+  pending = null;
 }
 
 /** Settings calls this after a successful save. */

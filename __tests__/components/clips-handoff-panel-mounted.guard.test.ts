@@ -178,7 +178,10 @@ describe("require-approval takes the shared OFF default for NEW posts only", () 
 
   it("the PLAN path never sends it, because it never asks", () => {
     const t = src("components/posts/composer/NewVideoComposer.tsx");
-    expect(t).toContain('if (path === "post") body.creatorRequireApproval = requireApproval;');
+    // POST path only; and even there it is omitted until the creator or the
+    // Settings default decides (newPostApprovalToSend), so the server applies it.
+    expect(t).toContain('if (path === "post") {\n        const send = newPostApprovalToSend(requireApproval, approvalTouchedRef.current, requireApprovalDefault);\n        if (send !== undefined) body.creatorRequireApproval = send;');
+    expect(t.match(/body\.creatorRequireApproval =/g)).toHaveLength(1);
   });
 
   it("an EXISTING row's stored value wins, so a NULL row is unaffected", () => {

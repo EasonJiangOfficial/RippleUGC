@@ -2557,6 +2557,11 @@ const SURFACES: Surface[] = [
   // it proves the interaction produces the state (Post now locks out, the
   // schedule label is relabelled) rather than proving a prop.
   {
+    slug: "batch-results-review-links",
+    path: "/review/harness/batch-results-review-links",
+    settleMs: 300,
+  },
+  {
     slug: "planner-creator-approval-on",
     path: "/review/harness/planner-creator-approval?state=on",
     settleMs: 500,

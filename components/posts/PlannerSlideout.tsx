@@ -154,7 +154,7 @@ import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
 import { manualTikTokSettingsSchema, tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
 import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
-import { useRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
+import { newPostApprovalToSend, useRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
 import { ApprovalDefaultSettingsLink } from "@/components/posts/ApprovalDefaultSettingsLink";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -2976,7 +2976,11 @@ export function PlannerSlideout({
             // compose path whenever PLANNER_OPTIMISTIC_DRAFTS is on (it is, by
             // default). Suppressed on a brand-managed campaign so the request
             // carries no flag the server would ignore anyway.
-            ...(brandApprovalManaged
+            // Also omitted on a NEW post while neither the creator nor Settings
+            // has decided: the server (and the draft row) keep the stored default.
+            ...(brandApprovalManaged ||
+            (!existingPost &&
+              newPostApprovalToSend(effectiveRequireApproval, approvalTouchedRef.current, requireApprovalDefault) === undefined)
               ? {}
               : { creatorRequireApproval: effectiveRequireApproval }),
             // ⛳ THE CHOSEN RAIL. Sent as a BOOLEAN on any boosted deal, never
