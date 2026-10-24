@@ -135,6 +135,7 @@ import {
   tail,
 } from "@/lib/portfolio/generation-error";
 import { expectedDistDir } from "@/lib/portfolio/dist-path";
+import { redactLogText } from "@/lib/log-redact";
 import { sanitizeLogEntry } from "@/lib/portfolio/log-sanitize";
 
 // ─── Job-skip signal ─────────────────────────────────────────────────────────
@@ -263,7 +264,8 @@ function redactSecrets(text: string): string {
   out = out
     .replace(/AKIA[0-9A-Z]{16}/g, "[redacted]")
     .replace(/\b[A-Za-z0-9_-]{40,}\b/g, "[redacted]");
-  return out;
+  // Presigned asset URLs from brief.json can be echoed by the CLI or a build.
+  return redactLogText(out);
 }
 
 // ─── Boot: install CLIs + write subscription credentials ─────────────────────

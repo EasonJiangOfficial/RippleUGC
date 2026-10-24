@@ -106,6 +106,9 @@ function row(over: Record<string, unknown> = {}) {
       brandId: "brand_1",
       approvalMode: "ON_SITE",
       requireApproval: true,
+      // The brand's forced approval is what keeps this link alive
+      // (owner 2026-10-23: no link unless approval is on).
+      brand: { orgType: "BRAND" },
     },
     video: { storagePath: "cut.mp4", thumbnailPath: null },
     ...over,

@@ -131,6 +131,19 @@ describe("opting back IN restores a working link", () => {
     );
   });
 
+  it("rotates an untombstoned token minted for a video that is no longer attached", async () => {
+    // With approval off a video swap does not rotate the token (sync stops at
+    // SKIPPED_APPROVAL_OFF). Turning approval ON must not revive the URL minted
+    // for the OLD video and show the new one under it.
+    seed({ reviewLinkVideoId: "vid_old" });
+    expect(await applyApprovalToggleToReviewLink(POST_ID, true)).toBe("MINTED");
+    const fresh = stored().reviewPublicId as string;
+    expect(fresh).toMatch(REVIEW_TOKEN_RE);
+    expect(fresh).not.toBe(SHARED_TOKEN);
+    expect(stored().reviewLinkVideoId).toBe("vid_final");
+    expect((await resolveReviewLink(SHARED_TOKEN, new Date())).kind).toBe("NOT_FOUND");
+  });
+
   it("does NOT churn a healthy link when the toggle is re-saved ON", async () => {
     seed();
     expect(await applyApprovalToggleToReviewLink(POST_ID, true)).toBe("UNCHANGED");

@@ -58,7 +58,9 @@ vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: tru
 vi.mock("@/lib/va/warmup-reminder", () => ({
   scheduleVaWarmupRemindersForUltraPost: vi.fn(),
 }));
-vi.mock("@/lib/approval/gate", () => ({ postNeedsApproval: vi.fn() }));
+// REAL: the GET's link gate reads `postNeedsApproval` (owner 2026-10-23: a
+// link only while approval is on), and only POST holds a post with it.
+vi.mock("@/lib/approval/gate", async (orig) => await orig());
 vi.mock("@/lib/messaging", () => ({ notifyApprovalRequest: vi.fn() }));
 vi.mock("@/lib/review-link/auto-mint", () => ({
   syncReviewLinkForPostSafe: vi.fn(async () => undefined),
@@ -141,10 +143,39 @@ beforeEach(() => {
   mocks.prisma.trendingFormat.findMany.mockResolvedValue([]);
   mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
   mocks.prisma.campaign.findMany.mockResolvedValue([
-    { id: "campA", userId: MEMBER, brandId: ORG_A, masterCampaignId: null },
+    {
+      id: "campA",
+      userId: MEMBER,
+      brandId: ORG_A,
+      masterCampaignId: null,
+      // The brand forces approval, so its rows carry a link.
+      requireApproval: true,
+      approvalMode: "ON_SITE",
+      brand: { orgType: "BRAND" },
+    },
   ]);
   setPlannerRows([row()]);
   mocks.prisma.user.findUnique.mockResolvedValue({ reviewLinksDisabled: false });
+});
+
+describe("GET /api/posts — approval owns the link (owner 2026-10-23)", () => {
+  it("a live token on a row whose brand has approval OFF ships NO link", async () => {
+    asSelf();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      { id: "campA", userId: MEMBER, brandId: ORG_A, masterCampaignId: null, requireApproval: false, approvalMode: "NONE", brand: { orgType: "BRAND" } },
+    ]);
+    setPlannerRows([row({ status: "SCHEDULED", creatorRequireApproval: true })]);
+    expect((await listOne()).reviewLink).toBeNull();
+  });
+
+  it("a creator's own row: no link with Require approval off, the link with it on", async () => {
+    asSelf();
+    setPlannerRows([row({ campaignId: null, status: "SCHEDULED", creatorRequireApproval: false })]);
+    expect((await listOne()).reviewLink).toBeNull();
+
+    setPlannerRows([row({ campaignId: null, creatorRequireApproval: true })]);
+    expect(((await listOne()).reviewLink as { state?: string } | null)?.state).toBe("ACTIVE");
+  });
 });
 
 describe("GET /api/posts — every row with a video carries its link", () => {

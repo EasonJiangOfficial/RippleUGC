@@ -42,6 +42,9 @@ function post(over: Partial<Parameters<typeof buildReviewLinkSurface>[0]> = {}) 
     // MOVED, 2026-09-05 — see the same note in gate.test.ts. A required gate
     // input now; empty means "no editing job on this row".
     plannedEditRequests: [] as ReadonlyArray<{ status?: string | null }>,
+    // Owner 2026-10-23: a link exists only while approval is on.
+    creatorRequireApproval: true as boolean | null,
+    campaign: null as Parameters<typeof buildReviewLinkSurface>[0]["campaign"],
     reviewPublicId: TOKEN,
     reviewLinkExpiresAt: new Date("2026-07-30T12:00:00.000Z"),
     reviewLinkRevokedAt: null,

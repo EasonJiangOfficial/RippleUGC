@@ -66,7 +66,10 @@ describe("fresh creator planner rows take the shared approval default", () => {
     expect(ENSURE_DAILY).toContain("createMany");
     expect(ENSURE_DAILY).toContain('creativePhase: "NOT_STARTED"');
 
-    expect(ENSURE_DAILY).toContain("creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL");
+    // Owner 2026-10-23: the creator's Settings default, read through the
+    // shared loader (which falls back to NEW_POST_REQUIRE_APPROVAL).
+    expect(ENSURE_DAILY).toContain("loadNewPostRequireApproval(userId)");
+    expect(ENSURE_DAILY).toContain("creatorRequireApproval: requireApprovalDefault");
   });
 
   it("batch-planned rows set it", () => {
@@ -96,7 +99,8 @@ describe("fresh creator planner rows take the shared approval default", () => {
       /creativePhase === "POSTED" \? "PUBLISHED" : "SCHEDULED"/,
     );
 
-    expect(BATCH_PLAN).toContain("creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL");
+    expect(BATCH_PLAN).toContain("creatorRequireApproval: newPostRequireApproval(planUser)");
+    expect(BATCH_PLAN).toMatch(/requireApprovalByDefault: true/);
   });
 
   it("neither seam restates a literal — the constant is the only default", () => {
@@ -113,8 +117,7 @@ describe("fresh creator planner rows take the shared approval default", () => {
     // constant back to true — the whole point of hoisting it is that ONE edit
     // moves every path, which cuts both ways. Owner 2026-10-22: OFF.
     expect(NEW_POST_REQUIRE_APPROVAL).toBe(false);
-    for (const src of [ENSURE_DAILY, BATCH_PLAN]) {
-      expect(src).toContain('from "@/lib/posts/new-post-defaults"');
-    }
+    expect(ENSURE_DAILY).toContain('from "@/lib/posts/load-new-post-approval-default"');
+    expect(BATCH_PLAN).toContain('from "@/lib/posts/new-post-defaults"');
   });
 });

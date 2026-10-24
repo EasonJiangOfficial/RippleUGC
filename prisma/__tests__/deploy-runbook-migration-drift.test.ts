@@ -523,11 +523,24 @@ const RUNBOOK_PATH = fileURLToPath(
 // User column + one flag write for the LITE users with a subscription, 22 on
 // a 2026-10-23 read-only count; owner "1. A"). No _prisma_migrations read from
 // this branch.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 205;
+// Read-only refresh 2026-10-23T20:32:19.457Z: all 201 prior local names applied; zero unresolved.
+// 202 -> 203 on 2026-10-23: 20261023120000_user_require_approval_by_default
+// (one defaulted boolean on User, no backfill). Authored after that read, so
+// it cannot have been applied; listed at the end of the pending list.
+// Read-only refresh 2026-10-24T02:28:10.891Z: all 203 prior local names applied;
+// 411 distinct successful ledger names, zero unresolved. Enable is the sole pending entry.
+// 205 -> 207 on 2026-10-24: forward-merge of origin/main brings
+// 20261023120000_user_require_approval_by_default (#1858) and
+// 20261023180000_enable_deal_account_sets (#1859). The 02:28:10 read shows
+// deal_account_sets and require_approval applied, so pending is enable, then
+// this branch's three credits migrations, renamed 20261024000100/000200/000300
+// the same day so they sort after every migration on main (migrate deploy
+// applies pending migrations in directory-name order).
+const EXPECTED_TOTAL_MIGRATION_DIRS = 207;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261022180000_deal_account_sets",
+  "20261023180000_enable_deal_account_sets",
   "20261024000100_monthly_edit_limits",
   "20261024000200_plan_credits_expiry",
   "20261024000300_lite_legacy_limits",

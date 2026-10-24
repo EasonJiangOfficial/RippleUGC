@@ -13,6 +13,7 @@ import {
   type ReferenceVideoType,
   initialReferenceFromPost,
 } from "@/lib/planner/reference-video";
+import { fieldAfterReferenceAttach } from "@/lib/planner/reference-video-state";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
 import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import { Badge } from "@/components/ui/Badge";
@@ -154,6 +155,8 @@ import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
 import { manualTikTokSettingsSchema, tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
 import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+import { newPostApprovalToSend, useRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
+import { ApprovalDefaultSettingsLink } from "@/components/posts/ApprovalDefaultSettingsLink";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -902,6 +905,8 @@ export function PlannerSlideout({
     queueSave: queueServerDraft,
     flush: flushServerDraft,
     setBaseline: seedServerDraftBaseline,
+    markSaved: markServerDraftSaved,
+    baseline: serverDraftBaseline,
   } = usePlannerServerDraft(existingPostId ?? null, {
     enabled: isBlankDraftMode,
   });
@@ -1072,6 +1077,21 @@ export function PlannerSlideout({
    * the open-effect, so it can only ever describe a brand-new compose session.
    */
   const [requireApproval, setRequireApproval] = useState(NEW_POST_REQUIRE_APPROVAL);
+  /**
+   * The creator's Settings default ("Require approval by default", owner
+   * 2026-10-23) for that brand-new post. It seeds the local state once known,
+   * unless the creator already flipped it in this compose session. A row that
+   * exists never reads it: the server wrote the same default on the row.
+   */
+  const requireApprovalDefault = useRequireApprovalDefault();
+  const requireApprovalDefaultRef = useRef<boolean | null>(null);
+  const approvalTouchedRef = useRef(false);
+  useEffect(() => {
+    requireApprovalDefaultRef.current = requireApprovalDefault;
+    if (requireApprovalDefault != null && !approvalTouchedRef.current) {
+      setRequireApproval(requireApprovalDefault);
+    }
+  }, [requireApprovalDefault]);
   /**
    * ─── The SINGLE source of truth for the creator hold ──────────────────────
    *
@@ -1429,7 +1449,8 @@ export function PlannerSlideout({
     // left on. It cannot leak into an EXISTING post either way —
     // `effectiveRequireApproval` ignores this state once a row is loaded — but a
     // brand-new post must always start from the documented default.
-    setRequireApproval(NEW_POST_REQUIRE_APPROVAL);
+    approvalTouchedRef.current = false;
+    setRequireApproval(requireApprovalDefaultRef.current ?? NEW_POST_REQUIRE_APPROVAL);
     setShowRestoredBanner(false);
     setRestoredAt(null);
     setNeedsReattachVideo(false);
@@ -2225,6 +2246,7 @@ export function PlannerSlideout({
       void handleToggleRequireApproval(next);
       return;
     }
+    approvalTouchedRef.current = true;
     setRequireApproval(next);
   };
 
@@ -2957,7 +2979,11 @@ export function PlannerSlideout({
             // compose path whenever PLANNER_OPTIMISTIC_DRAFTS is on (it is, by
             // default). Suppressed on a brand-managed campaign so the request
             // carries no flag the server would ignore anyway.
-            ...(brandApprovalManaged
+            // Also omitted on a NEW post while neither the creator nor Settings
+            // has decided: the server (and the draft row) keep the stored default.
+            ...(brandApprovalManaged ||
+            (!existingPost &&
+              newPostApprovalToSend(effectiveRequireApproval, approvalTouchedRef.current, requireApprovalDefault) === undefined)
               ? {}
               : { creatorRequireApproval: effectiveRequireApproval }),
             // ⛳ THE CHOSEN RAIL. Sent as a BOOLEAN on any boosted deal, never
@@ -3101,6 +3127,102 @@ export function PlannerSlideout({
   );
 
   // ─── Existing post read-only view ─────────────────────────────────────────
+
+  // ─── Reference attach / detach: ONE handler for both picker mounts ────────
+  // Owner, 2026-10-23: *"after i attach a reference video. I have to click out
+  // from the slide-out and then go back in for the caption to change."* The
+  // attach route auto-fills an EMPTY caption (the reference caption, hashtags
+  // stripped) and an EMPTY script (its transcript), and returns the post's
+  // caption and script. Only the script was mirrored, so the caption changed on
+  // the server and the open form kept showing the old one until a reopen.
+  // Hashtags are never written by an attach, so they stay as they are.
+  //
+  // Typed-and-unsaved text always wins: `fieldAfterReferenceAttach` adopts the
+  // server's value only when the field is empty in the form AND in the
+  // autosave baseline. An adopted value goes into that baseline too, so the
+  // mirror fires no PATCH of its own.
+  const handleReferencePicked = (update: {
+    type: ReferenceVideoType;
+    referenceVideoId: string;
+    snapshot: ReferenceVideoSnapshot;
+    script?: string | null;
+    description?: string | null;
+  }) => {
+    setAttachedReference({
+      type: update.type,
+      referenceVideoId: update.referenceVideoId,
+      snapshot: update.snapshot,
+    });
+    const known = serverDraftBaseline();
+    const serverCaption = update.description;
+    const serverScript = update.script;
+    // Functional updates: the PATCH was in flight, so the creator may have
+    // typed since the picker was clicked. Read the field as it is NOW.
+    setDescription((cur) => {
+      const next = fieldAfterReferenceAttach(cur, known.description, serverCaption);
+      if (next !== cur) markServerDraftSaved({ description: next });
+      return next;
+    });
+    setScript((cur) => {
+      const next = fieldAfterReferenceAttach(cur, known.script, serverScript);
+      if (next !== cur) markServerDraftSaved({ script: next.trim() || null });
+      return next;
+    });
+    // Edit mode shows the saved row (existingPost) and edits a copy
+    // (editCaption). The row takes the server's values; an open, untouched
+    // caption editor takes the fill too, so its Save cannot clear it.
+    setEditCaption((cur) =>
+      fieldAfterReferenceAttach(cur, existingPost?.description, serverCaption),
+    );
+    setExistingPost((p) =>
+      p
+        ? {
+            ...p,
+            referenceVideoType: update.type,
+            referenceVideoId: update.referenceVideoId,
+            referenceVideoSnapshot: update.snapshot,
+            ...(serverCaption !== undefined ? { description: serverCaption } : {}),
+            ...(serverScript !== undefined ? { script: serverScript } : {}),
+          }
+        : p,
+    );
+    setReferencePickerOpen(false);
+    toast.success("Reference video attached.");
+    // The planner row behind the slide-out shows the caption too. Same refresh
+    // every other in-place edit here uses; a GET, never a save.
+    onPostUpdated?.();
+  };
+
+  // Detach never touches the caption or script on the server, so the form
+  // keeps what it shows. Only the reference fields clear.
+  const handleReferenceUnlink = async (postId: string): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/posts/${postId}/reference-video`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: null, referenceVideoId: null }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        toast.error(body.error || "Failed to remove reference video.");
+        return false;
+      }
+      setAttachedReference(null);
+      setExistingPost((post) =>
+        post
+          ? { ...post, referenceVideoId: null, referenceVideoType: null, referenceVideoSnapshot: null }
+          : post,
+      );
+      setReferenceViewerOpen(false);
+      onPostUpdated?.();
+      return true;
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Network error removing reference.",
+      );
+      return false;
+    }
+  };
 
   function renderExistingPost() {
     if (loadingPost) {
@@ -3371,6 +3493,11 @@ export function PlannerSlideout({
             )
           }
           onUsed={(videoId) => {
+            // The cover picker reads `persistedVideoId` FIRST, and the load set
+            // it to the clip this cut replaces. Left alone, the picker kept
+            // showing (and saving a cover onto) a video that no longer posts.
+            setPersistedVideoId(videoId);
+            setPersistedVideoFilename(existingPost.editedVideo?.filename ?? null);
             setExistingPost((prev) =>
               prev
                 ? {
@@ -3888,18 +4015,7 @@ export function PlannerSlideout({
               setScript(t);
               setInspirationVideoId(videoId);
             }}
-            onPicked={(update) => {
-              setAttachedReference(update);
-              // The server auto-fills the post's script from the reference's
-              // stored transcript when it was empty — mirror that here so the
-              // Script field updates without waiting for a refetch (never
-              // clobbers text the user already typed).
-              if (update.script) {
-                setScript((cur) => (cur ? cur : update.script ?? ""));
-              }
-              setReferencePickerOpen(false);
-              toast.success("Reference video attached.");
-            }}
+            onPicked={handleReferencePicked}
           />
         </div>
 
@@ -4038,23 +4154,26 @@ export function PlannerSlideout({
             ? approvalToggleOffLockReason(existingPost)
             : null;
           return (
-            <Toggle
-              checked={effectiveRequireApproval}
-              onChange={handleRequireApprovalChange}
-              disabled={isSavingRequireApproval || offLockReason != null}
-              tone="emerald"
-              testId="existing-creator-require-approval-toggle"
-              label="Require approval before publishing"
-              /* The 2026-08-31 ban on the "Pending approval" sentence stands:
-                 a description appears ONLY to explain a locked control. */
-              description={
-                offLockReason == null
-                  ? undefined
-                  : existingPost.status === "SCHEDULED"
-                    ? "Approved. This post is scheduled to go out."
-                    : offLockReason
-              }
-            />
+            <div className="flex flex-col gap-1">
+              <Toggle
+                checked={effectiveRequireApproval}
+                onChange={handleRequireApprovalChange}
+                disabled={isSavingRequireApproval || offLockReason != null}
+                tone="emerald"
+                testId="existing-creator-require-approval-toggle"
+                label="Require approval before publishing"
+                /* The 2026-08-31 ban on the "Pending approval" sentence stands:
+                   a description appears ONLY to explain a locked control. */
+                description={
+                  offLockReason == null
+                    ? undefined
+                    : existingPost.status === "SCHEDULED"
+                      ? "Approved. This post is scheduled to go out."
+                      : offLockReason
+                }
+              />
+              <ApprovalDefaultSettingsLink className="ml-14" />
+            </div>
           );
         })()}
 
@@ -4572,37 +4691,7 @@ export function PlannerSlideout({
             snapshot={attachedReference.snapshot}
             referenceType={attachedReference.type}
             referenceVideoId={attachedReference.referenceVideoId}
-            onUnlink={async () => {
-              try {
-                const res = await fetch(
-                  `/api/posts/${existingPost.id}/reference-video`,
-                  {
-                    method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      type: null,
-                      referenceVideoId: null,
-                    }),
-                  },
-                );
-                if (!res.ok) {
-                  const body = await res.json().catch(() => ({}));
-                  toast.error(body.error || "Failed to remove reference video.");
-                  return false;
-                }
-                setAttachedReference(null);
-                setExistingPost((post) => post ? { ...post, referenceVideoId: null, referenceVideoType: null, referenceVideoSnapshot: null } : post);
-                setReferenceViewerOpen(false);
-                return true;
-              } catch (err) {
-                toast.error(
-                  err instanceof Error
-                    ? err.message
-                    : "Network error removing reference.",
-                );
-                return false;
-              }
-            }}
+            onUnlink={() => handleReferenceUnlink(existingPost.id)}
           />
         )}
       </div>
@@ -4932,18 +5021,7 @@ export function PlannerSlideout({
                 setScript(t);
                 setInspirationVideoId(videoId);
               }}
-              onPicked={(update) => {
-                setAttachedReference(update);
-                // The server auto-fills the post's script from the reference's
-                // stored transcript when it was empty — mirror that here so the
-                // Script field updates without waiting for a refetch (never
-                // clobbers text the user already typed).
-                if (update.script) {
-                  setScript((cur) => (cur ? cur : update.script ?? ""));
-                }
-                setReferencePickerOpen(false);
-                toast.success("Reference video attached.");
-              }}
+              onPicked={handleReferencePicked}
             />
             {referenceViewerOpen && attachedReference && (
               <ReferenceVideoViewer
@@ -4959,37 +5037,7 @@ export function PlannerSlideout({
                 snapshot={attachedReference.snapshot}
                 referenceType={attachedReference.type}
                 referenceVideoId={attachedReference.referenceVideoId}
-                onUnlink={async () => {
-                  try {
-                    const res = await fetch(
-                      `/api/posts/${existingPostId}/reference-video`,
-                      {
-                        method: "PATCH",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                          type: null,
-                          referenceVideoId: null,
-                        }),
-                      },
-                    );
-                    if (!res.ok) {
-                      const body = await res.json().catch(() => ({}));
-                      toast.error(body.error || "Failed to remove reference video.");
-                      return false;
-                    }
-                    setAttachedReference(null);
-                    setExistingPost((post) => post ? { ...post, referenceVideoId: null, referenceVideoType: null, referenceVideoSnapshot: null } : post);
-                    setReferenceViewerOpen(false);
-                    return true;
-                  } catch (err) {
-                    toast.error(
-                      err instanceof Error
-                        ? err.message
-                        : "Network error removing reference.",
-                    );
-                    return false;
-                  }
-                }}
+                onUnlink={() => handleReferenceUnlink(existingPostId)}
               />
             )}
           </div>
@@ -5662,19 +5710,22 @@ export function PlannerSlideout({
             and keeping the ids apart is what stops a test from passing against
             the control it did not mean to assert. */}
         {!brandApprovalManaged && (
-          <Toggle
-            checked={effectiveRequireApproval}
-            onChange={handleRequireApprovalChange}
-            disabled={!!existingPost && isSavingRequireApproval}
-            tone="emerald"
-            testId="creator-require-approval-toggle"
-            label="Require approval before publishing"
-            /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of the
-               same control in the composer: the "Pending approval" sentence
-               under this toggle is gone on every surface that carries it. The
-               label plus the switch's own on/off state say it. Do not put one
-               back on either of the two mutually exclusive branches here. */
-          />
+          <div className="flex flex-col gap-1">
+            <Toggle
+              checked={effectiveRequireApproval}
+              onChange={handleRequireApprovalChange}
+              disabled={!!existingPost && isSavingRequireApproval}
+              tone="emerald"
+              testId="creator-require-approval-toggle"
+              label="Require approval before publishing"
+              /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of the
+                 same control in the composer: the "Pending approval" sentence
+                 under this toggle is gone on every surface that carries it. The
+                 label plus the switch's own on/off state say it. Do not put one
+                 back on either of the two mutually exclusive branches here. */
+            />
+            <ApprovalDefaultSettingsLink className="ml-14" />
+          </div>
         )}
 
 

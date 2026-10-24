@@ -246,6 +246,19 @@ model User {
   // change removes.
   reviewLinksDisabled Boolean @default(false)
 
+  // ─── "Require approval by default" (owner 2026-10-23) ─────────────────────
+  // Settings -> My planner. Decides whether a NEW post starts with
+  // `ScheduledPost.creatorRequireApproval` on. Every creation path reads it
+  // through `newPostRequireApproval` (lib/posts/new-post-defaults.ts) and
+  // writes the result EXPLICITLY onto the new row; existing posts are never
+  // touched. A brand's forced approval still wins (lib/approval/gate.ts).
+  //
+  // `Boolean @default(false)`, not nullable: false IS today's behaviour (the
+  // 2026-10-22 "new posts start with Require approval OFF" ruling), so the
+  // default changes nothing for any existing user — the same reasoning as
+  // `editorsExclusive`.
+  requireApprovalByDefault Boolean @default(false)
+
   // Per-user opt-outs for the post-publish email pipeline (worker fires
   // these after a ScheduledPost finalises). Defaults ON so existing users
   // keep getting the failure email they had before, and so newly added

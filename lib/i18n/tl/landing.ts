@@ -411,15 +411,6 @@ export const landing = {
   // ─── Testimonials (the band between the still deep and the floor) ───────
   // The five quotes themselves are NOT here: a testimonial is a quotation and
   // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
-  "compare.heading": "Mga VA at scheduler kontra Ripple",
-  "compare.row.edit": "Edit",
-  "compare.row.ideas": "Ideya",
-  "compare.row.deals": "UGC deals",
-  "compare.va.edit": "Dagdag na bayad",
-  "compare.va.ideas": "Mano-mano",
-  "compare.va.deals": "Mano-mano",
-  "compare.no": "Hindi",
-  "compare.yes": "Oo",
   "testimonials.heading": "Mga creator na umaandar sa Ripple",
   "testimonials.role": "Creator ng UGC",
   "testimonials.readMore": "Basahin ang iba pa",

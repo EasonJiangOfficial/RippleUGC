@@ -336,18 +336,6 @@ export const landingPage = {
 
      Deleted from all five catalogues in the same commit. `pricing.perMonthUnit`
      ("/mo") and `pricing.yearlyBilling` survive and are the two the card uses. */
-  // ⛳ Buffer / Repurpose vs Ripple (2026-09-18). Checks, not a paragraph.
-  // Brand names stay literals at the table. Prices arrive as {price}.
-  "compare.heading": "VAs and schedulers vs Ripple",
-  "compare.row.edit": "Edit",
-  "compare.row.ideas": "Ideas",
-  "compare.row.deals": "UGC deals",
-  "compare.va.edit": "Extra cost",
-  "compare.va.ideas": "By hand",
-  "compare.va.deals": "By hand",
-  "compare.no": "No",
-  "compare.yes": "Yes",
-
   "pricing.perMonthUnit": "/mo",
   // The `$` lives INSIDE the value, beside the token, so the bidi isolate
   // `translate()` adds keeps it on the correct side for Urdu.

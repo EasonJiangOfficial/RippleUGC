@@ -88,6 +88,8 @@ function seed(over: Partial<Row> = {}) {
     reviewLinkExpiresAt: null,
     reviewLinkRevokedAt: null,
     user: { reviewLinksDisabled: false },
+    // Owner 2026-10-23: a link is minted only while approval is on.
+    creatorRequireApproval: true,
     ...over,
   };
   h.state.rows.push(row);

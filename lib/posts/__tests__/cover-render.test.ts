@@ -29,7 +29,7 @@ const VIDEO: CoverRenderVideo = {
 
 function deps(over: Partial<CoverRenderDeps> = {}): CoverRenderDeps {
   return {
-    signUrl: vi.fn(async () => "https://signed/clip.mp4"),
+    downloadSource: vi.fn(async () => {}),
     probe: vi.fn(async () => ({
       format: { duration: "10.0" },
       streams: [{ codec_type: "video", width: 1080, height: 1920 }],
@@ -52,7 +52,7 @@ describe("a cover with no crop is left completely alone", () => {
     const out = await applyCoverCrop(base, { ...VIDEO, coverCrop: null }, d);
     expect(out).toBe(base);
     expect(d.runFfmpeg).not.toHaveBeenCalled();
-    expect(d.signUrl).not.toHaveBeenCalled();
+    expect(d.downloadSource).not.toHaveBeenCalled();
   });
 
   it("treats a stored z = 1 as no crop — zooming back out really is unchanged", async () => {
@@ -191,6 +191,12 @@ describe("renderCoverStill — an image for a human, for every framing", () => {
     );
     expect(d.runFfmpeg).toHaveBeenCalledTimes(1);
     expect(d.uploadLocalFile).toHaveBeenCalledWith(key, "/tmp/cover/cover.jpg", "image/jpeg");
+    // A local copy, never a URL: the worker's static ffmpeg segfaults on DNS.
+    expect(d.downloadSource).toHaveBeenCalledWith(VIDEO.storagePath, "/tmp/cover/source");
+    expect(d.probe).toHaveBeenCalledWith("/tmp/cover/source");
+    expect((d.runFfmpeg as ReturnType<typeof vi.fn>).mock.calls[0][0]).toContain(
+      "/tmp/cover/source",
+    );
   });
 
   it("gives a CROPPED frame its own key, so the two can never be confused", async () => {
@@ -215,7 +221,7 @@ describe("renderCoverStill — an image for a human, for every framing", () => {
     const d = deps({ objectExists: vi.fn(async () => true) });
     await renderCoverStill({ ...VIDEO, coverFrameMs: 2500, coverCrop: null }, d);
     expect(d.runFfmpeg).not.toHaveBeenCalled();
-    expect(d.signUrl).not.toHaveBeenCalled();
+    expect(d.downloadSource).not.toHaveBeenCalled();
   });
 
   it("refuses a video with no frame rather than inventing one", async () => {

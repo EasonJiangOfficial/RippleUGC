@@ -129,12 +129,19 @@ export const PUBLIC_REVIEW_SELECT = {
   // `SCHEDULED_NO_APPROVAL_NEEDED` vs `APPROVED` below (see
   // `approvalWasGenuine`) — like `user.reviewLinksDisabled` above, they gate a
   // decision server-side and are never serialized into `PublicReviewView`.
+  // DECISION-ONLY (never serialized): with `campaign` below, the inputs to
+  // `reviewLinkApprovalOn` (./gate.ts) — approval off means the link no longer
+  // opens (owner 2026-10-23).
+  creatorRequireApproval: true,
   campaign: {
     select: {
       name: true,
       brandId: true,
       approvalMode: true,
       requireApproval: true,
+      // `postNeedsApproval`'s brand branch needs it, or a brand-forced hold
+      // reads as "no hold" and the link is refused.
+      brand: { select: { orgType: true } },
       // The campaign-level hashtag safety net. Same precedence the publisher
       // applies, so the page shows what will actually post rather than what
       // happens to be typed on the row.
@@ -182,6 +189,8 @@ export interface PublicReviewRow {
    * typechecks. Absent / null ⇒ the post is not on the partner rail.
    */
   premiumRail?: boolean | null;
+  /** Approval rule input (./gate.ts). Absent reads as "no hold": fails closed. */
+  creatorRequireApproval?: boolean | null;
   user: { name: string | null; reviewLinksDisabled: boolean } | null;
   campaign: {
     name: string;
@@ -189,6 +198,7 @@ export interface PublicReviewRow {
     approvalMode: string;
     requireApproval: boolean;
     defaultHashtags?: string | null;
+    brand?: { orgType: string | null } | null;
   } | null;
   video: { storagePath: string; thumbnailPath: string | null } | null;
   targets?: readonly { connectedAccount: { platform: string } | null }[];

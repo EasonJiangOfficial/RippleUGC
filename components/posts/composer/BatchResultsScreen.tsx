@@ -67,13 +67,14 @@ export function BatchResultsScreen({
    * ⚠️ THREE STATES, AND ONLY THE FIRST SHOWS A URL:
    *   undefined prop  → this flow has no approval hold (the PLAN flow). Nothing
    *                     is rendered and nothing is fetched.
-   *   ref present     → the fetched, live link. Its URL is on screen, copyable.
-   *   ref ABSENT      → we do not have the URL for this row yet (the fetch was
-   *                     refused, rate-limited, or the creator is offline). The
-   *                     row still shows the affordance and a copy that mints on
-   *                     the click — it must never claim the link does not
-   *                     exist, because `POST /api/posts` mints one before it
-   *                     answers. That honesty rule is 16a96fa6's.
+   *   ref with a URL  → the fetched, live link. Its URL is on screen, copyable.
+   *   ref, no URL     → the server has not handed the URL over (rate-limited,
+   *                     offline). The row shows the affordance and a copy that
+   *                     mints on the click — never a claim the link does not
+   *                     exist. That honesty rule is 16a96fa6's.
+   *   ref ABSENT      → nothing: not answered yet, or the server refused a link
+   *                     for this row (409, e.g. its approval is off — owner
+   *                     2026-10-23 "do A": no approval, no link, no card).
    */
   readonly reviewLinks?: Readonly<Record<string, ReviewLinkSurface>>;
   /** ref → what the posting partner did with this row (held, refused, ...). */
@@ -172,21 +173,15 @@ export function BatchResultsScreen({
                     files" asks for); `row` when we do not, which is the same
                     label plus a copy that mints on the click. Never a dead
                     field and never a claim of absence. */}
-                {reviewLinks && outcome?.status === "planned" && (
+                {reviewLinks?.[item.ref] && outcome?.status === "planned" && (
                   <span
                     data-testid={`batch-review-link-${item.ref}`}
                     className="mt-1 block"
                   >
                     <ReviewLinkShare
                       postId={outcome.postId}
-                      variant={reviewLinks[item.ref] ? "card" : "row"}
-                      link={
-                        reviewLinks[item.ref] ?? {
-                          state: "NONE",
-                          url: null,
-                          expiresAt: null,
-                        }
-                      }
+                      variant={reviewLinks[item.ref].url ? "card" : "row"}
+                      link={reviewLinks[item.ref]}
                     />
                   </span>
                 )}

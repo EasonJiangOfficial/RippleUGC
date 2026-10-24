@@ -23,7 +23,8 @@ it("phase1 preserves old native upserts, backfills provenance and refuses a seco
     await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT second_folder');
     expect(await tx.$queryRawUnsafe('SELECT id, "folderId" FROM "DriveWatchFolder"')).toEqual([{ id: "first", folderId: "rotated" }]);
     // Exact separately reviewed phase2 SQL unlocks the eventual model.
-    await tx.$executeRawUnsafe('DROP INDEX "DriveWatchFolder_campaignId_key"');
+    const enabling = readFileSync(new URL("../prisma/migrations/20261023180000_enable_deal_account_sets/migration.sql", import.meta.url), "utf8");
+    await tx.$executeRawUnsafe(enabling);
     await tx.$executeRawUnsafe(`INSERT INTO "DriveWatchFolder" VALUES ('second','deal','owner','drive-second')`);
     expect(await tx.$queryRawUnsafe('SELECT count(*)::int AS count FROM "DriveWatchFolder"')).toEqual([{ count: 2 }]);
   });
