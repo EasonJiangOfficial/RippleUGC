@@ -376,11 +376,13 @@ function orderRankedByRecency(
   });
 }
 
-/** Metric each non-recency {@link CreatorVideosSort} ranks on. */
-const CREATOR_SORT_METRIC: Record<
-  Exclude<CreatorVideosSort, "recent" | "views">,
-  (r: ContentPostRow) => number
-> = {
+/**
+ * Metric each {@link CreatorVideosSort} ranks on. `recent` has none (a
+ * constant), so it falls straight through to `postedAt` desc, then `id` asc.
+ */
+const CREATOR_SORT_METRIC: Record<CreatorVideosSort, (r: ContentPostRow) => number> = {
+  recent: () => 0,
+  views: (r) => r.viewCount,
   likes: (r) => r.likeCount,
   comments: (r) => r.commentCount,
   shares: (r) => r.shareCount,
@@ -669,6 +671,13 @@ export interface TopVideosQuery {
    * Community callers omit it and keep the views ranking.
    */
   sort?: TopVideosSort | CreatorVideosSort;
+  /**
+   * PER-CREATOR routes only (contract D): every sort, `views` and `recent`
+   * included, breaks a full tie on the PlatformPost row `id` asc, a total
+   * order. The dashboard routes omit it and keep their `platformPostId`
+   * tie-break byte-identical.
+   */
+  rowIdTieBreak?: boolean;
   /** Injectable clock for deterministic trailing-window tests. */
   now?: Date;
 }
@@ -792,11 +801,11 @@ export async function aggregateTopVideos(
   // both orders are total/deterministic, so the offset cursor stays stable.
   const sort = query.sort ?? "views";
   const ordered =
-    sort === "recent"
-      ? orderRankedByRecency(ranked)
-      : sort === "views"
-        ? ranked
-        : orderRankedByMetric(ranked, sort);
+    query.rowIdTieBreak || (sort !== "recent" && sort !== "views")
+      ? orderRankedByMetric(ranked, sort)
+      : sort === "recent"
+        ? orderRankedByRecency(ranked)
+        : ranked;
   const total = ordered.length;
   const slice = ordered.slice(offset, offset + limit);
   const nextOffset = offset + slice.length < total ? offset + slice.length : null;

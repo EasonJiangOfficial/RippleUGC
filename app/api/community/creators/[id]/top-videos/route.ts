@@ -76,7 +76,7 @@ export async function GET(req: NextRequest, { params }: Params) {
   const page: TopVideosPage = await aggregateTopVideos(
     [creatorId],
     [{ creatorId, name: user?.name ?? null }],
-    { range, start, end, offset, limit, sort },
+    { range, start, end, offset, limit, sort, rowIdTieBreak: true },
     undefined,
     withOptionalCampaignId(
       orgVisibleAccountWhere(creatorId, {

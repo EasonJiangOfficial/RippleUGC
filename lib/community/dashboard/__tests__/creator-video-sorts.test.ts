@@ -90,6 +90,36 @@ describe("creator video sorts", () => {
     expect(ids(page)).toEqual(["m", "z"]);
   });
 
+  // Contract D: the per-creator default sorts tie-break on the ROW id too. Two
+  // de-duped rows on different platforms can share an external platformPostId,
+  // so platformPostId alone is not a total order and offset paging could repeat
+  // or skip a tile. Input order is reversed between runs to prove it is total.
+  it.each(["views", "recent"] as const)(
+    "rowIdTieBreak: sort=%s breaks a full tie on PlatformPost id asc, whatever the input order",
+    async (sort) => {
+      const when = "2026-04-01T00:00:00Z";
+      const twin = (id: string, platform: DashboardPlatform) => ({
+        ...post({ id, platform, views: 7, at: when }),
+        platformPostId: "same-ext",
+      });
+      const r1 = twin("r1", "INSTAGRAM");
+      const r2 = twin("r2", "FACEBOOK");
+      for (const input of [[r2, r1], [r1, r2]]) {
+        mockPrisma.platformPost.findMany.mockResolvedValue(input);
+        const page = await aggregateTopVideos(["solo"], IDENTS, { range: "all", sort, rowIdTieBreak: true });
+        expect(page.videos.map((v) => v.postId)).toEqual(["r1", "r2"]);
+      }
+    },
+  );
+
+  it.each([
+    "app/api/community/creators/[id]/top-videos/route.ts",
+    "app/api/brand/creators/[id]/top-videos/route.ts",
+  ])("%s opts into the row-id tie-break", (file) => {
+    const src = readFileSync(join(process.cwd(), file), "utf8");
+    expect(src).toContain("rowIdTieBreak: true");
+  });
+
   it("rows carry shares, saves and every platform of the de-duped video", async () => {
     mockPrisma.platformPost.findMany.mockResolvedValue([
       post({ id: "tt", platform: "TIKTOK", views: 900, shares: 4, saves: 2, unified: "uv" }),
