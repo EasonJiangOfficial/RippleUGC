@@ -17,8 +17,7 @@
  * The compatible version is cached at `<original-path>.compat.mp4` in the
  * same S3 bucket so re-publishing the same video skips the work.
  */
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileAsync } from "@/lib/exec-file";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,8 +28,6 @@ import {
   objectExists,
   uploadLocalFile,
 } from "@/lib/storage";
-
-const execFileAsync = promisify(execFile);
 
 /**
  * ffmpeg/ffprobe binary resolution: env override → npm-installed binary →

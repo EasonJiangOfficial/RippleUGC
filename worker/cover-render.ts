@@ -8,8 +8,7 @@
  *
  * NEVER imported by the Next.js app — ffmpeg does not run there.
  */
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileAsync } from "@/lib/exec-file";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,8 +27,6 @@ import {
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { getFfmpegBin, getFfprobeBin } from "@/lib/posting/transcode-for-instagram";
 import type { MediaCover } from "@/lib/providers/types";
-
-const execFileAsync = promisify(execFile);
 
 /** One seeked frame grab. A minute means the read is wedged, not slow. */
 const FFMPEG_TIMEOUT_MS = 60_000;

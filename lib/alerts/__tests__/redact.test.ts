@@ -514,3 +514,23 @@ describe("redactForAlert — inline http(s) basic-auth credentials", () => {
     expect(JSON.stringify(out.value)).toContain("instagram.com/p/abc123");
   });
 });
+
+describe("redactForAlert — presigned URLs (2026-10-23 ffprobe log incident)", () => {
+  // An STS session key (ASIA...) — the AKIA pattern above never matched it.
+  const PRESIGNED =
+    "https://b.s3.us-east-1.amazonaws.com/u/v.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256" +
+    "&X-Amz-Credential=ASIAZZZZYYYYXXXXWWWW%2F20261023%2Fus-east-1%2Fs3%2Faws4_request" +
+    "&X-Amz-Security-Token=IQoJb3JpZ2luX2Vj&X-Amz-Signature=" + "ab".repeat(32);
+
+  it("redacts a context string carrying a presigned URL", () => {
+    const { value } = redactForAlert({ note: `Command failed: ffprobe -v error ${PRESIGNED}` });
+    expect(asRecord(value).note).toBe(REDACTED);
+  });
+
+  it("redacts it inside a flattened Error's message and stack", () => {
+    const { value } = redactForAlert({ err: new Error(`Command failed: ffprobe ${PRESIGNED}`) });
+    const serialized = JSON.stringify(value);
+    expect(serialized).not.toContain("X-Amz-Signature");
+    expect(serialized).not.toContain("ASIAZZZZYYYYXXXXWWWW");
+  });
+});

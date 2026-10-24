@@ -32,6 +32,8 @@
  * `contextTruncated` badge.
  */
 
+import { redactLogText } from "@/lib/log-redact";
+
 export const MAX_DEPTH = 4;
 export const MAX_KEYS_PER_OBJECT = 50;
 export const MAX_STRING_LEN = 2_048;
@@ -155,7 +157,9 @@ function stringMatchesBannedValue(s: string): boolean {
   for (const re of BANNED_VALUE_PATTERNS) {
     if (re.test(s)) return true;
   }
-  return false;
+  // Signed-URL queries (X-Amz-*, ...), ASIA session key ids, URL userinfo:
+  // the shared log redactor is the one definition of those.
+  return redactLogText(s) !== s;
 }
 
 /** Clip a string at MAX_STRING_LEN with an ellipsis marker. */
