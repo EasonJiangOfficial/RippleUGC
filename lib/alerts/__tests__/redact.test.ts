@@ -522,9 +522,17 @@ describe("redactForAlert — presigned URLs (2026-10-23 ffprobe log incident)", 
     "&X-Amz-Credential=ASIAZZZZYYYYXXXXWWWW%2F20261023%2Fus-east-1%2Fs3%2Faws4_request" +
     "&X-Amz-Security-Token=IQoJb3JpZ2luX2Vj&X-Amz-Signature=" + "ab".repeat(32);
 
-  it("redacts a context string carrying a presigned URL", () => {
+  // F4: redacted in place, so the rest of the diagnostic survives.
+  it("redacts a context string carrying a presigned URL in place", () => {
     const { value } = redactForAlert({ note: `Command failed: ffprobe -v error ${PRESIGNED}` });
-    expect(asRecord(value).note).toBe(REDACTED);
+    expect(asRecord(value).note).toBe(
+      "Command failed: ffprobe -v error https://b.s3.us-east-1.amazonaws.com/u/v.mp4?[redacted]",
+    );
+  });
+
+  it("keeps an unsigned URL with a generic policy= query", () => {
+    const { value } = redactForAlert({ url: "https://example.com/privacy?policy=terms" });
+    expect(asRecord(value).url).toBe("https://example.com/privacy?policy=terms");
   });
 
   it("redacts it inside a flattened Error's message and stack", () => {

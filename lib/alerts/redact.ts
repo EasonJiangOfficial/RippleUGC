@@ -157,9 +157,7 @@ function stringMatchesBannedValue(s: string): boolean {
   for (const re of BANNED_VALUE_PATTERNS) {
     if (re.test(s)) return true;
   }
-  // Signed-URL queries (X-Amz-*, ...), ASIA session key ids, URL userinfo:
-  // the shared log redactor is the one definition of those.
-  return redactLogText(s) !== s;
+  return false;
 }
 
 /** Clip a string at MAX_STRING_LEN with an ellipsis marker. */
@@ -200,7 +198,10 @@ function redactNode(node: unknown, depth: number, state: RedactState): unknown {
       state.bytesSoFar += REDACTED.length;
       return REDACTED;
     }
-    const clipped = clipString(node, state);
+    // Signed-URL queries (X-Amz-*, ...), session key ids, URL userinfo are
+    // redacted IN PLACE by the shared log redactor, so the rest of the
+    // diagnostic text (an ffprobe error line) survives.
+    const clipped = clipString(redactLogText(node), state);
     state.bytesSoFar += utf8Bytes(clipped);
     return clipped;
   }

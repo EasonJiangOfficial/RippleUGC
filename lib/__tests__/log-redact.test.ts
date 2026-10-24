@@ -85,6 +85,60 @@ describe("redactLogText", () => {
   it("keeps trailing punctuation outside the redacted URL", () => {
     expect(redactLogText(`(${PRESIGNED}).`)).toBe(`(${BASE}?[redacted]).`);
   });
+
+  // F1: a `[),.;:\]}]+$` trailing-punct regex backtracked quadratically —
+  // 150k `)` took ~20 s, and /api/client-errors feeds unclipped text here.
+  it("runs in linear time on a long run of punctuation inside a URL token", () => {
+    const evil = "https://a.com/" + ")".repeat(200_000) + "x";
+    const t0 = performance.now();
+    expect(redactLogText(evil)).toBe(evil);
+    expect(redactLogText(`${PRESIGNED}${").".repeat(100_000)}x`)).toContain(`${BASE}?[redacted]`);
+    expect(performance.now() - t0).toBeLessThan(1_000);
+  });
+
+  // F3: the URL token used to swallow whatever followed it up to whitespace.
+  it("keeps text glued on after a redacted query", () => {
+    expect(redactLogText(`see(${PRESIGNED})and`)).toBe(`see(${BASE}?[redacted])and`);
+    expect(redactLogText(`<${PRESIGNED}|Download>`)).toBe(`<${BASE}?[redacted]|Download>`);
+    const two = `${PRESIGNED},${PRESIGNED.replace("video_1", "video_2")}`;
+    expect(redactLogText(two)).toBe(`${BASE}?[redacted],${BASE.replace("video_1", "video_2")}?[redacted]`);
+  });
+
+  it("still drops trailing text that carries a signing param of its own", () => {
+    const out = redactLogText(`${BASE}?X-Amz-Date=1&a=(1)&X-Amz-Signature=${SIG}`);
+    expect(out).toBe(`${BASE}?[redacted]`);
+  });
+
+  // F2: third-party CDN signing params.
+  it("redacts TikTok x-signature / x-expires and Instagram oh / oe signed URLs", () => {
+    expect(redactLogText("https://v16.tiktokcdn.com/a.mp4?x-expires=1&x-signature=SECRETSIG")).toBe(
+      "https://v16.tiktokcdn.com/a.mp4?[redacted]",
+    );
+    expect(redactLogText("https://scontent.cdninstagram.com/v/t.mp4?_nc_ht=x&oh=SECRETHASH&oe=ABC")).toBe(
+      "https://scontent.cdninstagram.com/v/t.mp4?[redacted]",
+    );
+  });
+
+  // F4: `policy=` is not a signing param on its own (CloudFront's Policy
+  // always travels with Signature + Key-Pair-Id, which still match).
+  it("leaves an unsigned URL with a generic policy= query alone", () => {
+    expect(redactLogText("https://example.com/privacy?policy=terms")).toBe("https://example.com/privacy?policy=terms");
+    expect(redactLogText("https://d1.cloudfront.net/v.mp4?Policy=eyJ&Signature=abc&Key-Pair-Id=K1")).toBe(
+      "https://d1.cloudfront.net/v.mp4?[redacted]",
+    );
+  });
+
+  // F5: credential shapes outside a URL query.
+  it("masks SigV4 header signatures, header-form tokens, double-encoded params and glued key ids", () => {
+    const header = `Authorization: AWS4-HMAC-SHA256 Credential=${KEY_ID}/20261023/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=${"ab".repeat(32)}`;
+    const h = redactLogText(header);
+    expect(h).not.toContain("ab".repeat(32));
+    expect(h).not.toContain(KEY_ID);
+    expect(h).toContain("Signature=[redacted]");
+    expect(redactLogText("X-Amz-Security-Token: IQoJsecret")).toBe("X-Amz-Security-Token: [redacted]");
+    expect(redactLogText(`a%2526X-Amz-Signature%253D${SIG}`)).not.toContain(SIG);
+    expect(redactLogText(`${KEY_ID}X trailing`)).not.toContain(KEY_ID);
+  });
 });
 
 describe("redactError", () => {
@@ -104,6 +158,27 @@ describe("redactError", () => {
       expectClean(v);
     }
     expectClean(inspect(err));
+  });
+
+  // F8: nested errors and a URL TypeError's `input`.
+  it("follows cause and AggregateError errors, and redacts a TypeError's input", () => {
+    const typeErr = Object.assign(new TypeError("Invalid URL"), { input: PRESIGNED });
+    const inner = new Error(`fetch ${PRESIGNED} failed`);
+    const outer = new Error("upload failed", { cause: inner });
+    const agg = new AggregateError([new Error(`a ${PRESIGNED}`), typeErr], "all failed");
+    redactError(outer);
+    redactError(agg);
+    expectClean(inspect(outer));
+    expectClean(inspect(agg));
+    expect(typeErr.input).toBe(`${BASE}?[redacted]`);
+  });
+
+  it("survives a cause cycle", () => {
+    const a = new Error(`x ${PRESIGNED}`) as Error & { cause?: unknown };
+    const b = new Error("y", { cause: a });
+    a.cause = b;
+    expect(redactError(a)).toBe(a);
+    expectClean(a.message);
   });
 
   it("passes non-objects through", () => {

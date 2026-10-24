@@ -6,13 +6,16 @@
  * fix redacts at the boundary (lib/log-redact.ts, lib/exec-file.ts). This
  * guard keeps new code on that boundary:
  *
- *   1. No `promisify(execFile)` under lib/ or worker/ outside lib/exec-file.ts
- *      — its rejection is `Command failed: <every arg>`, URL included. Use
- *      `execFileAsync` from "@/lib/exec-file".
- *   2. No console.* / logger.* call under lib/ or worker/ that mentions a
- *      signed-URL variable — a name like `signedUrl` / `presignedUrl`, or any
- *      name bound from `createSignedDownloadUrl(...)` in that file — unless the
- *      call passes it through `redactLogText(...)`.
+ *   1. No file under lib/, worker/ or app/ uses child_process `execFile` /
+ *      `execFileSync` (promisified, `cp.execFile`, or the callback form)
+ *      outside lib/exec-file.ts — its failure is `Command failed: <every
+ *      arg>`, URL included. Use `execFileAsync` from "@/lib/exec-file". The
+ *      reviewed exceptions below drop or redact the error themselves.
+ *   2. No console.* / logger.* call under lib/, worker/ or app/ that mentions
+ *      a signed-URL variable — a name like `signedUrl` / `presignedUrl`, or any
+ *      name bound from a signing call (`createSignedDownloadUrl(...)`,
+ *      `deps.signUrl(...)`, `getSignedUrl(...)`, `presign...(...)`) in that
+ *      file — unless the call passes it through `redactLogText(...)`.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -31,7 +34,32 @@ function sourceFiles(dir: string): string[] {
   return out;
 }
 
-const FILES = ["lib", "worker"].flatMap((d) => sourceFiles(join(ROOT, d)));
+const FILES = ["lib", "worker", "app"].flatMap((d) => sourceFiles(join(ROOT, d)));
+
+/**
+ * Raw child_process execFile users, reviewed 2026-10-23. Each one either drops
+ * the error (`resolve(null)` / `resolve(!err)`) or passes it through
+ * redactLogText before it leaves. A new entry needs the same review.
+ */
+const RAW_EXECFILE_ALLOWED = new Set([
+  "lib/exec-file.ts", // the redacting wrapper itself
+  "lib/transcription.ts", // yt-dlp: callbacks discard err
+  "lib/inspiration/native-captions.ts", // yt-dlp: callback discards err
+  "lib/scrape/fetch-single-video.ts", // yt-dlp: err.message goes through redactLogText
+]);
+
+const CHILD_PROCESS_RE = /\bfrom\s+["'](?:node:)?child_process["']|\brequire\s*\(\s*["'](?:node:)?child_process["']\s*\)/;
+const EXECFILE_USE_RE = /\bexecFile(?:Sync)?\s*[(,)}]/;
+
+/** Source with // and /* *\/ comments blanked, so prose mentioning execFile doesn't count. */
+function stripComments(src: string): string {
+  return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+}
+
+function usesRawExecFile(src: string): boolean {
+  const code = stripComments(src);
+  return CHILD_PROCESS_RE.test(code) && EXECFILE_USE_RE.test(code);
+}
 
 /** Text of the call starting at the `(` at `open`, through its matching `)`. */
 function callText(src: string, open: number): string {
@@ -44,11 +72,14 @@ function callText(src: string, open: number): string {
 }
 
 const SIGNED_NAME_RE = /^(?:pre)?signed\w*url$/i;
+// The callee's last identifier: createSignedDownloadUrl, signUrl, getSignedUrl, presignPut, ...
+const SIGNING_CALL_BIND_RE =
+  /\b(?:const|let|var)\s+(\w+)\s*=\s*(?:await\s+)?(?:[\w$]+\.)*(?:\w*sign\w*url|presign\w*)\s*\(/gi;
 const LOG_CALL_RE = /\b(?:console\.(?:log|info|warn|error|debug)|logger\.(?:info|warn|error|stdout|stderr|phase))\s*\(/g;
 
 function signedNames(src: string): Set<string> {
   const names = new Set<string>();
-  for (const m of src.matchAll(/\b(?:const|let|var)\s+(\w+)\s*=\s*(?:await\s+)?createSignedDownloadUrl\s*\(/g)) {
+  for (const m of src.matchAll(SIGNING_CALL_BIND_RE)) {
     names.add(m[1]);
   }
   for (const m of src.matchAll(/\b\w+\b/g)) {
@@ -74,11 +105,25 @@ function findUnredactedSignedUrlLogs(file: string, src: string): string[] {
 }
 
 describe("presigned URLs never reach a log line unredacted", () => {
-  it("no promisify(execFile) outside lib/exec-file.ts", () => {
-    const offenders = FILES.filter((f) => relative(ROOT, f) !== join("lib", "exec-file.ts"))
-      .filter((f) => /promisify\s*\(\s*execFile\s*\)/.test(readFileSync(f, "utf8")))
-      .map((f) => relative(ROOT, f));
+  it("no raw child_process execFile outside lib/exec-file.ts and the reviewed exceptions", () => {
+    const offenders = FILES.map((f) => relative(ROOT, f).split("\\").join("/"))
+      .filter((rel) => !RAW_EXECFILE_ALLOWED.has(rel))
+      .filter((rel) => usesRawExecFile(readFileSync(join(ROOT, rel), "utf8")));
     expect(offenders).toEqual([]);
+  });
+
+  it("every reviewed exception still exists and still uses raw execFile (no stale entries)", () => {
+    for (const rel of RAW_EXECFILE_ALLOWED) {
+      expect(usesRawExecFile(readFileSync(join(ROOT, rel), "utf8")), rel).toBe(true);
+    }
+  });
+
+  it("the execFile scan catches every import shape and ignores prose", () => {
+    expect(usesRawExecFile('import { promisify } from "util";\nimport * as cp from "child_process";\nconst run = promisify(cp.execFile);')).toBe(true);
+    expect(usesRawExecFile('import { execFile } from "node:child_process";\nexecFile("ffprobe", [url], (err) => console.error(err));')).toBe(true);
+    expect(usesRawExecFile('const { execFileSync } = require("child_process");\nexecFileSync("ffprobe", [url]);')).toBe(true);
+    expect(usesRawExecFile('import { spawn } from "child_process";\n// unlike execFile(...), spawn streams\nspawn("x");')).toBe(false);
+    expect(usesRawExecFile('// see execFile( in lib/exec-file.ts\nconst x = 1;')).toBe(false);
   });
 
   it("no console/logger call mentions a signed-URL variable without redactLogText", () => {
@@ -91,14 +136,18 @@ describe("presigned URLs never reach a log line unredacted", () => {
       "const src = await createSignedDownloadUrl(path, 600);",
       "console.error(`[filmstrip] probe failed for ${src}:`, err.message);",
       "logger.warn(`asset failed: ${presignedUrl}`);",
+      "const url = await deps.signUrl(video.storagePath);",
+      "console.error(`[filmstrip] probe failed for ${url}`);",
     ].join("\n");
     expect(findUnredactedSignedUrlLogs(join(ROOT, "worker/x.ts"), leak)).toEqual([
       "worker/x.ts:2 logs `src`",
       "worker/x.ts:3 logs `presignedUrl`",
+      "worker/x.ts:5 logs `url`",
     ]);
     const clean = leak
       .replace("${src}", "${redactLogText(src)}")
-      .replace("${presignedUrl}", "${redactLogText(presignedUrl)}");
+      .replace("${presignedUrl}", "${redactLogText(presignedUrl)}")
+      .replace("${url}", "${redactLogText(url)}");
     expect(findUnredactedSignedUrlLogs(join(ROOT, "worker/x.ts"), clean)).toEqual([]);
   });
 });

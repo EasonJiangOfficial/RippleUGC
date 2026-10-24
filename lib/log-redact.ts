@@ -11,24 +11,36 @@
  *
  * What it does:
  *   - any http(s) URL whose query carries a signing param (X-Amz-*, X-Goog-*,
- *     Signature, Expires, GoogleAccessId, sig, Key-Pair-Id, Policy) keeps
- *     scheme://host/path and loses its query: `...mp4?[redacted]`;
+ *     [x-]Signature, [x-]Expires, GoogleAccessId, sig, Key-Pair-Id, and
+ *     Instagram's `oh`) keeps scheme://host/path and loses its query:
+ *     `...mp4?[redacted]` — text glued on after the query (`)and`, `|label`)
+ *     is kept;
  *   - inline basic-auth (`http://user:pass@host`) loses its userinfo;
  *   - AWS access key ids (AKIA / ASIA + 16) are masked anywhere in the text;
  *   - a stray `X-Amz-Signature=` / `X-Amz-Credential=` / `X-Amz-Security-Token=`
- *     outside a recognisable URL (an S3 error body, a split line) loses its value.
+ *     (also `%3D` / `%253D` / `: ` forms) outside a recognisable URL (an S3
+ *     error body, a header dump) loses its value, as does a SigV4
+ *     `Authorization` header's `Signature=<hex>`.
  *
  * Pure, no dependencies, safe in the browser (lib/error-log.ts uses it).
  */
 
-const URL_RE = /\bhttps?:\/\/[^\s"'<>`]+/gi;
-const TRAILING_PUNCT_RE = /[),.;:\]}]+$/;
+// A URL token runs to whitespace, a quote, `<>`, a backtick or `|` (Slack's
+// `<url|label>`), and stops before `,https://` so two comma-joined URLs stay
+// two tokens. The per-char lookahead is fixed-length, so this stays linear.
+const URL_RE = /\bhttps?:\/\/(?:(?!,https?:\/\/)[^\s"'<>`|])+/gi;
+const TRAILING_PUNCT = "),.;:]}";
+// Chars that can belong to a query string. A signed query is dropped only up
+// to the first char outside this set, so `see(<url>)and` keeps its `)and`.
+const QUERY_CHARS_RE = /[A-Za-z0-9\-._~%!$&*+,;=:@/?]*/y;
 const SIGNING_PARAM_RE =
-  /(?:^|[?&])(?:x-amz-[a-z-]+|x-goog-[a-z-]+|signature|expires|googleaccessid|sig|key-pair-id|policy)=/i;
+  /(?:^|[?&])(?:x-amz-[a-z-]+|x-goog-[a-z-]+|(?:x-)?signature|(?:x-)?expires|googleaccessid|sig|key-pair-id|oh)=/i;
 const USERINFO_RE = /^(https?:\/\/)[^\s/?#@]+@/i;
-const AWS_KEY_ID_RE = /(AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/g;
+const AWS_KEY_ID_RE = /(AKIA|ASIA)[A-Z0-9]{16}/g;
 const STRAY_AMZ_PARAM_RE =
-  /(X-Amz-(?:Signature|Credential|Security-Token)(?:=|%3D))[^&\s"'<>]+/gi;
+  /(X-Amz-(?:Signature|Credential|Security-Token)(?:=|%3D|%253D|:[ \t]*))[^&\s"'<>]+/gi;
+// SigV4 `Authorization: AWS4-HMAC-SHA256 Credential=..., Signature=<hex>`.
+const SIGV4_HEADER_SIG_RE = /(\bSignature=)[0-9a-f]{16,}/gi;
 
 function safeDecode(s: string): string {
   try {
@@ -38,16 +50,28 @@ function safeDecode(s: string): string {
   }
 }
 
+function hasSigningParam(text: string): boolean {
+  if (SIGNING_PARAM_RE.test(text)) return true;
+  const once = safeDecode(text);
+  return SIGNING_PARAM_RE.test(once) || SIGNING_PARAM_RE.test(safeDecode(once));
+}
+
 function redactUrl(raw: string): string {
-  const trailing = raw.match(TRAILING_PUNCT_RE)?.[0] ?? "";
-  let url = trailing ? raw.slice(0, -trailing.length) : raw;
-  url = url.replace(USERINFO_RE, "$1[redacted]@");
+  // Strip trailing punctuation with a loop, not a `[...]+$` regex: that one
+  // backtracks quadratically on a long run of `)` that isn't at the end.
+  let end = raw.length;
+  while (end > 0 && TRAILING_PUNCT.includes(raw[end - 1])) end--;
+  const trailing = raw.slice(end);
+  let url = raw.slice(0, end).replace(USERINFO_RE, "$1[redacted]@");
   const q = url.indexOf("?");
   if (q >= 0) {
-    const hash = url.indexOf("#", q);
-    const query = url.slice(q, hash >= 0 ? hash : undefined);
-    if (SIGNING_PARAM_RE.test(query) || SIGNING_PARAM_RE.test(safeDecode(query))) {
-      url = `${url.slice(0, q)}?[redacted]`;
+    QUERY_CHARS_RE.lastIndex = q;
+    QUERY_CHARS_RE.exec(url);
+    const queryEnd = QUERY_CHARS_RE.lastIndex;
+    const rest = url.slice(queryEnd);
+    if (hasSigningParam(url.slice(q, queryEnd))) {
+      // Keep text after the query only when it carries no signing param itself.
+      url = `${url.slice(0, q)}?[redacted]${hasSigningParam(rest) ? "" : rest}`;
     }
   }
   return url + trailing;
@@ -59,19 +83,27 @@ export function redactLogText(text: string): string {
   return text
     .replace(URL_RE, redactUrl)
     .replace(STRAY_AMZ_PARAM_RE, "$1[redacted]")
+    .replace(SIGV4_HEADER_SIG_RE, "$1[redacted]")
     .replace(AWS_KEY_ID_RE, "$1[redacted]");
 }
 
-const ERROR_STRING_FIELDS = ["message", "stack", "cmd", "stderr", "stdout", "path"] as const;
+const ERROR_STRING_FIELDS = ["message", "stack", "cmd", "stderr", "stdout", "path", "input"] as const;
 
 /**
  * Redact an error IN PLACE (keeps its class, `code`, `killed`, `signal`) and
  * return it. Covers what a child-process failure carries: `message`, `stack`,
  * `cmd`, `stderr`, `stdout` (ffprobe's JSON echoes the input URL as
- * `format.filename`), `path`, and `spawnargs` on a spawn ENOENT.
+ * `format.filename`), `path`, `spawnargs` on a spawn ENOENT, a URL TypeError's
+ * `input` — and follows `cause` and AggregateError `errors`.
  */
 export function redactError<T>(err: T): T {
-  if (!err || typeof err !== "object") return err;
+  redactErrorNode(err, new Set());
+  return err;
+}
+
+function redactErrorNode(err: unknown, seen: Set<object>): void {
+  if (!err || typeof err !== "object" || seen.has(err) || seen.size > 20) return;
+  seen.add(err);
   const e = err as Record<string, unknown>;
   for (const key of ERROR_STRING_FIELDS) {
     const v = e[key];
@@ -89,5 +121,6 @@ export function redactError<T>(err: T): T {
       // same as above
     }
   }
-  return err;
+  redactErrorNode(e.cause, seen);
+  if (Array.isArray(e.errors)) for (const inner of e.errors) redactErrorNode(inner, seen);
 }
