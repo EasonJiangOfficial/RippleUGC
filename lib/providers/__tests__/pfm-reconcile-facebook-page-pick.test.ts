@@ -305,7 +305,10 @@ describe("reconcilePfmAccounts — Facebook Page pick", () => {
 });
 
 describe("reconcilePfmAccounts — other platforms unchanged", () => {
-  it("an Instagram connect returning two new accounts attaches the first, as before, and never asks", async () => {
+  it("an Instagram connect returning two new accounts never opens the Page picker, and list order does not pick one", async () => {
+    // Was "attaches the first, as before": PFM's list order picking the
+    // account is the 2026-10-23 review's F1. Neither is attached; the deal
+    // page is told to ask (accountPick), not the Facebook Page picker.
     seed(
       [
         { id: "sa_ig1", platform: "instagram", user_id: "ig-1" },
@@ -316,7 +319,9 @@ describe("reconcilePfmAccounts — other platforms unchanged", () => {
     const result = await run({ connectedPlatform: "INSTAGRAM" });
 
     expect(result.facebookPagePick).toBe(false);
-    expect(upsertFor("ig-1").create).toMatchObject({ campaignId: "deal-B" });
+    expect(result.accountPick).toBe(true);
+    expect(upsertFor("ig-1").create.campaignId ?? null).toBeNull();
+    expect(upsertFor("ig-2").create.campaignId ?? null).toBeNull();
     expect(mockFindMany).not.toHaveBeenCalled();
   });
 
