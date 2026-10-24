@@ -29,6 +29,13 @@ export interface SliceArgs {
   readonly posts: ReadonlyArray<PlannerPost>;
   /** Whether the user has clicked "Show all" for this section. */
   readonly isShowAll: boolean;
+  /**
+   * Rows that stay visible even past the limit, in their real order: the rows
+   * the user added in this page session. Owner, 2026-10-23: "if I have show
+   * less activated and add a new video it should still show the new video
+   * row ... not hide it".
+   */
+  readonly keepVisible?: ReadonlySet<string>;
 }
 
 export interface SliceResult {
@@ -74,11 +81,16 @@ export function sliceBrandPosts(args: SliceArgs): SliceResult {
     };
   }
 
-  const visibleReals = reals.slice(0, ROW_LIMIT_PER_BRAND);
+  const keep = args.keepVisible;
+  const visibleReals = reals.filter(
+    (p, i) => i < ROW_LIMIT_PER_BRAND || (keep?.has(p.id) ?? false),
+  );
+  const hiddenCount = realCount - visibleReals.length;
   return {
     visible: [...placeholders, ...visibleReals],
     realCount,
-    hiddenCount: realCount - ROW_LIMIT_PER_BRAND,
-    showLink: true,
+    hiddenCount,
+    // Nothing left to reveal → no "Show all" that would do nothing.
+    showLink: hiddenCount > 0,
   };
 }

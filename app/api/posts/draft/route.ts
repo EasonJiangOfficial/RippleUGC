@@ -40,7 +40,7 @@ import { createScheduledPostRow } from "@/lib/scheduling/create";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
-import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+import { loadNewPostRequireApproval } from "@/lib/posts/load-new-post-approval-default";
 import {
   isCreatorScopedCampaign,
   plannableCampaignWhere,
@@ -214,6 +214,9 @@ export async function POST(req: NextRequest) {
       ? new Date(scheduledAt)
       : defaultPlannerScheduledAt(new Date(), await creatorPlannerTimeZone(userId!));
 
+    // The creator's "Require approval by default" (owner 2026-10-23).
+    const requireApprovalDefault = await loadNewPostRequireApproval(userId!);
+
     // The row payload. Built once and shared by the plain path and the
     // idempotent (`clientRef`) path below so the two can never drift apart.
     const draftData = {
@@ -228,8 +231,9 @@ export async function POST(req: NextRequest) {
       // stored as asked, Editing included: the column is a label, and the
       // editor hold reads job state only (lib/posts/editor-hold.ts).
       creativePhase: creativePhase ?? "NOT_STARTED",
-      // ─── Approval default for a brand-new row (NEW_POST_REQUIRE_APPROVAL,
-      // OFF since owner 2026-10-22) ──
+      // ─── Approval default for a brand-new row: the creator's Settings
+      // switch (`loadNewPostRequireApproval`, owner 2026-10-23), else
+      // NEW_POST_REQUIRE_APPROVAL (OFF since owner 2026-10-22) ──
       // Written here because the planner slide-out's toggle reads it: with
       // PLANNER_OPTIMISTIC_DRAFTS on (it is, by default) this endpoint mints
       // the row FIRST and the slide-out then opens on an EXISTING post, so it
@@ -238,7 +242,7 @@ export async function POST(req: NextRequest) {
       //
       // Written EXPLICITLY, never via a column `@default` — see
       // NEW_POST_REQUIRE_APPROVAL. Existing NULL rows are untouched.
-      creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
+      creatorRequireApproval: requireApprovalDefault,
       // Explicit sortOrder so drafts never inherit the 0 sentinel from
       // the column default — see lib/planner/sort-order.ts.
       //

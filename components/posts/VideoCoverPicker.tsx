@@ -118,7 +118,8 @@ interface CoverState {
 /** What the server says about this video's frames. `null` while we ask. */
 type Filmstrip =
   | { status: "pending" }
-  | { status: "failed" }
+  /** `reason` is the route's, or "slow" when the poll ceiling ran out. */
+  | { status: "failed"; reason?: string }
   | {
       status: "ready";
       url: string;
@@ -141,6 +142,17 @@ function formatOffset(ms: number): string {
   const mins = Math.floor(total / 60);
   const secs = total % 60;
   return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+/** ONE line per failure, so the creator knows whether reopening can help. */
+function failedLine(reason: string | undefined): string {
+  if (reason === "missing-source") {
+    return "This video's file is no longer stored, so there are no frames to pick from.";
+  }
+  if (reason === "slow") {
+    return "The frames are taking longer than usual. Close this and try again in a minute.";
+  }
+  return "We could not read frames from this video.";
 }
 
 /** Which source the crop window is showing. */
@@ -239,11 +251,15 @@ export function VideoCoverPicker({
           return;
         }
         if (data.status === "failed") {
-          setStrip({ status: "failed" });
+          setStrip({
+            status: "failed",
+            reason: typeof data.reason === "string" ? data.reason : undefined,
+          });
           return;
         }
         if (++polls >= FILMSTRIP_MAX_POLLS) {
-          setStrip({ status: "failed" });
+          // Not a verdict: a big file can still finish after we stop asking.
+          setStrip({ status: "failed", reason: "slow" });
           return;
         }
         timer = setTimeout(ask, FILMSTRIP_POLL_MS);
@@ -441,7 +457,7 @@ export function VideoCoverPicker({
                   ? "Drag the slider to a frame, then zoom and drag the picture to frame it."
                   : strip.status === "pending"
                     ? "Getting the frames ready. This takes a moment the first time."
-                    : "We could not read frames from this video."
+                    : failedLine(strip.reason)
                 : hasCover
                   ? "This is what people see before the video plays."
                   : "No cover chosen, so each platform picks its own frame."}
@@ -492,30 +508,6 @@ export function VideoCoverPicker({
             >
               Rendering the frames on our side, so this works whatever your
               camera recorded.
-            </div>
-          )}
-
-          {mode === "frame" && strip.status === "failed" && (
-            <div
-              data-testid="cover-frame-failed"
-              className="rounded-lg border border-themed p-3"
-            >
-              <p className="text-xs text-themed">
-                We could not read frames from this video, so there is nothing to
-                pick from. You can upload a cover image instead, or leave it and
-                let each platform choose its own frame.
-              </p>
-              <div className="mt-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={openFilePicker}
-                  disabled={isSaving}
-                >
-                  Upload image
-                </Button>
-              </div>
             </div>
           )}
 
@@ -618,6 +610,19 @@ export function VideoCoverPicker({
                   disabled={isSaving}
                 >
                   Save cover
+                </Button>
+              ) : mode === "frame" && strip.status === "failed" ? (
+                /* No frames will ever come: the subtitle says so in one line,
+                   and the only real choice left takes the save button's place.
+                   Owner 2026-10-23: no repeated sentence, no dead button. */
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="cover-frame-failed"
+                  onClick={openFilePicker}
+                  disabled={isSaving}
+                >
+                  Upload image
                 </Button>
               ) : (
                 /* Disabled until a real frame is on screen. This is the whole

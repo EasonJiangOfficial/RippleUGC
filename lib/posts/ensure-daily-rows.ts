@@ -53,7 +53,7 @@ import { prisma } from "@/lib/prisma";
 import { createScheduledPostRows } from "@/lib/scheduling/create";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
-import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+import { loadNewPostRequireApproval } from "@/lib/posts/load-new-post-approval-default";
 
 /**
  * Cap on accumulated EMPTY unfilled drafts (videoId null AND no targets) per
@@ -179,8 +179,9 @@ interface DraftRowInput {
   readonly status: "SCHEDULED";
   readonly creativePhase: "NOT_STARTED";
   /**
-   * Approval default for a brand-new row: NEW_POST_REQUIRE_APPROVAL (OFF since
-   * owner 2026-10-22). These rows carry no video and so can never publish as
+   * Approval default for a brand-new row: the creator's Settings switch
+   * (`loadNewPostRequireApproval`, owner 2026-10-23), else
+   * NEW_POST_REQUIRE_APPROVAL (OFF since owner 2026-10-22). These rows carry no video and so can never publish as
    * they stand; the planner slide-out reads the PERSISTED column to draw its
    * toggle, so the default is written explicitly; see NEW_POST_REQUIRE_APPROVAL for why never as a column default.
    */
@@ -359,6 +360,9 @@ export async function ensureDailyRows(
     }
     let total = 0;
     const offsetBase = Date.now() % 1_000_000;
+    // The creator's "Require approval by default" (owner 2026-10-23), read
+    // once and only when a row is actually going to be created.
+    let requireApprovalDefault: boolean | undefined;
 
     for (const campaign of eligible) {
       // Today's slot occupancy: ANY real row (any status/phase) in the window
@@ -397,6 +401,7 @@ export async function ensureDailyRows(
       const toCreate = Math.min(deficit, room);
       if (toCreate <= 0) continue;
 
+      requireApprovalDefault ??= await loadNewPostRequireApproval(userId);
       const rows: DraftRowInput[] = [];
       for (let slot = 0; slot < toCreate; slot++) {
         const scheduledAt = slotScheduledAtUtc(
@@ -419,7 +424,7 @@ export async function ensureDailyRows(
           scheduledAt,
           status: "SCHEDULED",
           creativePhase: "NOT_STARTED",
-          creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
+          creatorRequireApproval: requireApprovalDefault,
           // Distinct sortOrder per row so they don't collide; mirrors the
           // POST /api/posts/draft offset convention (INITIAL_TOP + small offset).
           // `total` makes the offset unique across campaigns within this call.

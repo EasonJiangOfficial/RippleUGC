@@ -9,7 +9,6 @@ import { isYouTubeSettingsValid } from "@/components/posts/YouTubePostSettings";
 import { tikTokSoundUrlSchema } from "@/lib/swello/tiktok-sound-settings";
 import type { PlatformSettingsGap } from "@/lib/planner/composer-steps";
 import { postNeedsApproval, type ApprovalCampaignInput } from "@/lib/approval/gate";
-import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 
 export interface BatchPostSettings {
   readonly rail: PostRail;
@@ -48,7 +47,7 @@ export interface ResolvedBatchPostSettings extends BatchPostSettings {
 
 const EMPTY_SETTINGS: BatchPostSettings = {
   rail: "NORMAL",
-  creatorRequireApproval: NEW_POST_REQUIRE_APPROVAL,
+  // creatorRequireApproval UNSET: undecided, so the creator's default applies.
   selectedAccountIds: [],
   tiktokByAccount: {},
   youtubeByAccount: {},
@@ -73,10 +72,16 @@ export const facebookChoice = (
 
 /** Facebook seeds null (follow the UGC deal); the server resolves it once, at
  * authorization. A stored choice exists only where the creator differs. */
-export function seedBatchPostSettings(rail: PostRail, accounts: ReadonlyArray<BatchSettingsAccount>): BatchPostSettings {
+export function seedBatchPostSettings(
+  rail: PostRail,
+  accounts: ReadonlyArray<BatchSettingsAccount>,
+  // The creator's Settings default (owner 2026-10-23), when the caller knows
+  // it. Unknown stays undefined: the row follows the default once it arrives.
+  creatorRequireApproval?: boolean,
+): BatchPostSettings {
   // Snapchat is never preselected: it isn't reliable yet, so it is opt-in.
   const selected = accounts.filter(account => accountMatchesRail(account, rail) && account.platform.toUpperCase() !== "SNAPCHAT");
-  return { ...EMPTY_SETTINGS, rail, selectedAccountIds: selected.map(account => account.id),
+  return { ...EMPTY_SETTINGS, rail, creatorRequireApproval, selectedAccountIds: selected.map(account => account.id),
     facebookByAccount: Object.fromEntries(selected.filter(account => account.platform === "INSTAGRAM").map(account => [account.id, null])),
     swelloDefaultsByAccount: Object.fromEntries(selected.filter(account => rail === "BOOSTED" && ((account.platform === "TIKTOK" && account.swelloTikTokDefaultsAvailable) || (account.platform === "YOUTUBE" && account.swelloYouTubeDefaultsAvailable))).map(account => [account.id, true])),
   };

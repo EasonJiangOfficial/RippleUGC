@@ -32,6 +32,8 @@
  * `contextTruncated` badge.
  */
 
+import { redactLogText } from "@/lib/log-redact";
+
 export const MAX_DEPTH = 4;
 export const MAX_KEYS_PER_OBJECT = 50;
 export const MAX_STRING_LEN = 2_048;
@@ -196,7 +198,10 @@ function redactNode(node: unknown, depth: number, state: RedactState): unknown {
       state.bytesSoFar += REDACTED.length;
       return REDACTED;
     }
-    const clipped = clipString(node, state);
+    // Signed-URL queries (X-Amz-*, ...), session key ids, URL userinfo are
+    // redacted IN PLACE by the shared log redactor, so the rest of the
+    // diagnostic text (an ffprobe error line) survives.
+    const clipped = clipString(redactLogText(node), state);
     state.bytesSoFar += utf8Bytes(clipped);
     return clipped;
   }

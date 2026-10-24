@@ -94,7 +94,7 @@ export async function resolveReviewLink(
   }
 
   // The gate is re-evaluated on EVERY request, not just at mint time. That is
-  // what keeps the two kill switches REAL: flipping `User.reviewLinksDisabled`
+  // what keeps the two kill switches — and the approval rule — REAL: flipping `User.reviewLinksDisabled`
   // or a post's `autoFeedbackOverride` to false kills every already-minted link
   // instantly, without hunting down and revoking each one. At ~41 new links a
   // day, per-post revocation alone would not be a usable response to a leak.
@@ -113,6 +113,10 @@ export async function resolveReviewLink(
     editedVideoId: row.editedVideoId,
     plannedEditRequests: row.plannedEditRequests,
     batchEditRequest: row.batchEditRequest,
+    // Approval owns the link (owner 2026-10-23): approval off answers the
+    // same NOT_ENABLED "switched off" screen as a kill switch, per request.
+    creatorRequireApproval: row.creatorRequireApproval ?? null,
+    campaign: row.campaign,
   };
 
   // NOT_READY is checked BEFORE the general gate purely so the reviewer gets

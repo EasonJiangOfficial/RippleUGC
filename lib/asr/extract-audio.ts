@@ -21,8 +21,7 @@
  * constant 32 kbps, 24 MB is ~104 minutes of audio, so splitting is the rare
  * path; it splits on 20-minute boundaries with timestamps reset per piece.
  */
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileAsync } from "@/lib/exec-file";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { getFfmpegBin } from "@/lib/posting/transcode-for-instagram";
@@ -32,8 +31,6 @@ import {
   joinChunkTranscripts,
   type GroqTranscriptionResult,
 } from "@/lib/groq-transcription";
-
-const execFileAsync = promisify(execFile);
 
 /** One ffmpeg run may take this long (a demux of an hour of video is ~seconds). */
 const FFMPEG_TIMEOUT_MS = 10 * 60 * 1000;

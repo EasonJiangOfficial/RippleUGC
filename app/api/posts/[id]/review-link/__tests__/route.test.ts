@@ -99,6 +99,8 @@ function seed(over: Record<string, unknown> = {}) {
     reviewLinkExpiresAt: null,
     reviewLinkRevokedAt: null,
     user: { reviewLinksDisabled: false },
+    // Owner 2026-10-23: a link exists only while approval is on.
+    creatorRequireApproval: true,
     ...over,
   };
   h.state.rows.push(row);
@@ -227,6 +229,16 @@ describe("what this endpoint refuses", () => {
     const res = await POST(req(), params());
 
     expect(res.status).toBe(409);
+    expect(stored().reviewPublicId).toBeNull();
+  });
+});
+
+describe("approval owns the link (owner 2026-10-23)", () => {
+  it("refuses 409 SKIPPED_APPROVAL_OFF and mints nothing while Require approval is off", async () => {
+    seed({ creatorRequireApproval: false });
+    const res = await POST(req(), params());
+    expect(res.status).toBe(409);
+    expect((await res.json()).outcome).toBe("SKIPPED_APPROVAL_OFF");
     expect(stored().reviewPublicId).toBeNull();
   });
 });

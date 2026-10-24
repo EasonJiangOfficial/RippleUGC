@@ -55,3 +55,30 @@
  * separate concept; do not conflate them.
  */
 export const NEW_POST_REQUIRE_APPROVAL = false;
+
+/**
+ * ─── THE CREATOR'S OWN DEFAULT (owner, 2026-10-23) ───────────────────────────
+ *
+ * Settings -> My planner -> "Require approval by default"
+ * (`User.requireApprovalByDefault`, default OFF). What a NEW post starts with:
+ * the creator's switch when it is known, else `NEW_POST_REQUIRE_APPROVAL`.
+ *
+ * Pure and client-safe on purpose (this module is imported by the composer,
+ * the slide-out and the batch panel): the server paths read the user row and
+ * pass it in (`lib/posts/load-new-post-approval-default.ts`), the client passes
+ * the profile it fetched. A brand's forced approval still wins in
+ * `postNeedsApproval`; this only seeds the creator's own per-post flag.
+ */
+export function newPostRequireApproval(
+  user: { readonly requireApprovalByDefault?: boolean | null } | null | undefined,
+): boolean {
+  return user?.requireApprovalByDefault ?? NEW_POST_REQUIRE_APPROVAL;
+}
+
+/**
+ * The Settings row that holds that switch. Every "Require approval before
+ * publishing" toggle carries a "Change default in Settings" link here; the
+ * Settings page opens the creator facet, scrolls to the switch and focuses it.
+ */
+export const REQUIRE_APPROVAL_DEFAULT_SETTINGS_ID = "require-approval-default";
+export const REQUIRE_APPROVAL_DEFAULT_SETTINGS_HREF = `/settings#${REQUIRE_APPROVAL_DEFAULT_SETTINGS_ID}`;

@@ -6,6 +6,7 @@
  * Prisma into the browser bundle (same rule as lib/approval/queue-types.ts).
  */
 import type { ReviewLinkState } from "./constants";
+import type { ApprovalCampaignInput } from "@/lib/approval/gate";
 
 /**
  * Everything `publicReviewLinkAllowed` needs. Structural (not a Prisma
@@ -63,6 +64,18 @@ export interface ReviewLinkEligibilityInput {
     readonly status?: string | null;
   }>;
   readonly batchEditRequest?: { readonly status?: string | null } | null;
+  /**
+   * APPROVAL OWNS THE LINK (owner 2026-10-23, "do A"): a post has a live link
+   * only while its EFFECTIVE approval is on — `postNeedsApproval(campaign,
+   * post)` in lib/approval/gate.ts. These two are that helper's inputs, and
+   * REQUIRED for the reason the editor-hold inputs are: a caller that forgot
+   * them would hand out a link on a post nobody approves.
+   *
+   * `campaign` MUST carry `brand.orgType`, or a brand-forced hold reads as
+   * "no hold" and the link is refused (fails closed).
+   */
+  readonly creatorRequireApproval: boolean | null;
+  readonly campaign: ApprovalCampaignInput | null;
 }
 
 /**

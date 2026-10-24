@@ -45,6 +45,7 @@ import {
   REVIEW_LINK_RAW_COLUMNS,
 } from "@/lib/review-link/surface";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
+import { REVIEW_LINK_APPROVAL_SELECT } from "@/lib/review-link/gate";
 import { approvalToggleOffLockReason } from "@/lib/review-link/decision-record";
 import { applyApprovalToggleToReviewLinkSafe } from "@/lib/review-link/approval-toggle";
 import { revokeReviewLinksForVideo } from "@/lib/review-link/token";
@@ -552,6 +553,10 @@ async function getHandler(_req: NextRequest, { params }: Params) {
           // ("Brand feedback") or the Ripple team did ("Ripple team feedback").
           brandId: true,
           brand: { select: { orgType: true } },
+          // With brandId + brand.orgType: the approval rule the review-link
+          // gate applies (owner 2026-10-23, no link unless approval is on).
+          requireApproval: true,
+          approvalMode: true,
         },
       },
       targets: {
@@ -878,6 +883,8 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       editDeliveryDueAt: post.editDeliveryDueAt,
       plannedEditRequests: post.plannedEditRequests,
       batchEditRequest: post.batchEditRequest,
+      creatorRequireApproval: post.creatorRequireApproval,
+      campaign: post.campaign,
       reviewPublicId: post.reviewPublicId,
       reviewLinkExpiresAt: post.reviewLinkExpiresAt,
       reviewLinkRevokedAt: post.reviewLinkRevokedAt,
@@ -6384,6 +6391,7 @@ async function patchHandler(
         reviewLinkExpiresAt: true,
         reviewLinkRevokedAt: true,
         user: { select: { reviewLinksDisabled: true } },
+        ...REVIEW_LINK_APPROVAL_SELECT,
       },
     });
     return NextResponse.json({
@@ -6405,6 +6413,8 @@ async function patchHandler(
             editDeliveryDueAt: linkRow.editDeliveryDueAt,
             plannedEditRequests: linkRow.plannedEditRequests,
             batchEditRequest: linkRow.batchEditRequest,
+            creatorRequireApproval: linkRow.creatorRequireApproval,
+            campaign: linkRow.campaign,
             reviewPublicId: linkRow.reviewPublicId,
             reviewLinkExpiresAt: linkRow.reviewLinkExpiresAt,
             reviewLinkRevokedAt: linkRow.reviewLinkRevokedAt,

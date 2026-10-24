@@ -417,27 +417,16 @@ async function handleAccountEvent(
     const decision =
       camp && !boostedRefusal ? decideCampaignAttach(priorRow, camp.id) : null;
     if (camp && !boostedRefusal && decision?.action === "attach") {
-      // The just-connected/reconnected pick wins the campaign's single
-      // per-platform slot: move any OTHER active account on this
-      // campaign+platform off it (it stays connected, just orphaned for
-      // reassignment), then bind this one — in ONE transaction so a concurrent
-      // client-poll reconcile never sees an empty slot (it could otherwise
-      // re-adopt the old orphan, leaving BOTH bound).
-      await prisma.$transaction([
-        prisma.connectedAccount.updateMany({
-          where: {
-            campaignId: camp.id,
-            platform,
-            disconnectedAt: null,
-            NOT: { id: account.id },
-          },
-          data: { campaignId: null },
-        }),
-        prisma.connectedAccount.update({
-          where: { id: account.id },
-          data: { campaignId: camp.id },
-        }),
-      ]);
+      // The just-connected/reconnected account joins the deal BESIDE the
+      // deal's other accounts on this platform (#1849: creator accounts share
+      // a platform; only Facebook keeps one Page per deal, and Facebook never
+      // binds here). It used to evict them, so the same connect kept or
+      // dropped the deal's other channel depending on whether Redis was up
+      // (the reconcile path keeps it).
+      await prisma.connectedAccount.update({
+        where: { id: account.id },
+        data: { campaignId: camp.id },
+      });
       console.log(
         `[pfm-webhook] attached ${platform} account ${account.id} to campaign ${camp.id} for user ${userId}`,
       );

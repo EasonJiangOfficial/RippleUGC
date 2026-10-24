@@ -649,3 +649,23 @@ describe("recordAlert — throttle integration (#17)", () => {
     expect(values).not.toContain(-5);
   });
 });
+
+describe("recordAlert — message redaction (2026-10-23 ffprobe log incident)", () => {
+  it("stores the alert message with presigned-URL credentials stripped", async () => {
+    const presigned =
+      "https://b.s3.us-east-1.amazonaws.com/u/v.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256" +
+      "&X-Amz-Credential=AKIAABCDEFGHIJKLMNOP%2F20261023%2Fus-east-1%2Fs3%2Faws4_request" +
+      "&X-Amz-Signature=" + "ab".repeat(32);
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.PUBLISH_POST,
+      code: ALERT_CODES.PUBLISH_FAILED,
+      message: `Command failed: ffprobe -v error ${presigned}`,
+    });
+    const stored = JSON.stringify(prismaMock.$executeRaw.mock.calls[0].slice(1));
+    expect(stored).toContain("https://b.s3.us-east-1.amazonaws.com/u/v.mp4?[redacted]");
+    expect(stored).not.toContain("X-Amz-Credential");
+    expect(stored).not.toContain("X-Amz-Signature");
+    expect(stored).not.toContain("AKIAABCDEFGHIJKLMNOP");
+  });
+});

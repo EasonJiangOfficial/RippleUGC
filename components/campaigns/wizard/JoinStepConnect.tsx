@@ -221,7 +221,7 @@ function connectErrorMessage(
  */
 const CONNECT_NOTICE_MESSAGES: Readonly<Record<string, string>> = {
   trial_recycled:
-    "This account was used on a previous RippleUGC account, so your free trial doesn't carry over, so you're on the Free plan. Upgrade anytime to unlock Pro/Max.",
+    "This account was used on a previous RippleUGC account, so your free trial doesn't carry over. Choose Lite, Pro or Max to keep going.",
 };
 
 function connectNoticeMessage(code: string | null | undefined): string | null {

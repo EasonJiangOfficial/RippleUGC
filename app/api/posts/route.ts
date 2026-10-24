@@ -49,13 +49,14 @@ import { TERMINAL_PHASES } from "@/lib/planner/creative-phase";
 import { comparePlannerWireOrder } from "@/lib/planner/wire-order";
 import { PLANNER_ROW_CAP, PLANNER_HIDDEN_HEADER } from "@/lib/planner/window";
 import { postNeedsApproval } from "@/lib/approval/gate";
-import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+import { newPostRequireApproval } from "@/lib/posts/new-post-defaults";
 import { notifyApprovalRequest } from "@/lib/messaging";
 import {
   isCreatorScopedCampaign,
   plannableCampaignWhere,
 } from "@/lib/campaigns/creator-scope";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
+import { REVIEW_LINK_APPROVAL_SELECT } from "@/lib/review-link/gate";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
@@ -200,20 +201,22 @@ const createSchema = z.object({
    * user standing by to release them.
    */
   /**
-   * Per-post creator self-hold. **DEFAULTS TO `NEW_POST_REQUIRE_APPROVAL`**,
-   * which is `false` since the owner's 2026-10-22 ruling (*"make require
-   * approval off by defualt instead of on"*): a client that says nothing gets
-   * no hold. `.default()` rather
-   * than `.optional()` is the entire fix for this route — the parsed value then
-   * flows unchanged into BOTH the `postNeedsApproval` call and the `create`
-   * below, so the status the row is born at and the column it stores can never
-   * disagree.
+   * Per-post creator self-hold. **DEFAULTS TO THE CREATOR'S SETTINGS SWITCH**
+   * (`newPostRequireApproval(planUser)`, owner 2026-10-23), which is itself
+   * `false` unless the creator turned "Require approval by default" on (the
+   * 2026-10-22 ruling: *"make require approval off by defualt instead of
+   * on"*). The resolved value then flows unchanged into BOTH the
+   * `postNeedsApproval` call and the `create` below, so the status the row is
+   * born at and the column it stores can never disagree.
    *
    * ⚠️ This defaults the REQUEST, not the COLUMN. See NEW_POST_REQUIRE_APPROVAL
-   * (lib/approval/gate.ts) for why a `@default` on the column would be an
+   * (lib/posts/new-post-defaults.ts) for why a `@default` on the column would be an
    * outage. A client that wants the hold sends `true` explicitly.
    */
-  creatorRequireApproval: z.boolean().default(NEW_POST_REQUIRE_APPROVAL),
+  // ⛳ OPTIONAL since owner 2026-10-23: an absent value takes the creator's
+  // Settings default ("Require approval by default", `newPostRequireApproval`)
+  // below, once the user row is read. Still never a column default.
+  creatorRequireApproval: z.boolean().optional(),
   // Per-account TikTok settings keyed by connectedAccountId. Required for
   // every TIKTOK accountId in `accountIds` — validated below. No default
   // values per TikTok's content sharing guidelines; the user must select
@@ -291,7 +294,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, postNow, creatorRequireApproval, premiumRail, batchRunId, batchItemRef } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, postNow, creatorRequireApproval: requestedRequireApproval, premiumRail, batchRunId, batchItemRef } = parsed.data;
 
   // ═══ REPLAY OF A BATCH ITEM THAT ALREADY COMMITTED ════════════════════════
   // Answered BEFORE any gate, any read and any write, so a retry of an item
@@ -366,8 +369,11 @@ export async function POST(req: NextRequest) {
     // Both the effective PLAN (credit/limit checks) and roster MEMBERSHIP (the
     // VA-grid snap) are read off this row — two different questions since spec
     // Q17; see lib/va/managed-creator.ts.
-    select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_FULFILMENT_SELECT, adminRole: true } as const,
+    select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_FULFILMENT_SELECT, adminRole: true, requireApprovalByDefault: true } as const,
   });
+  // The request's explicit choice wins; otherwise the creator's Settings default.
+  const creatorRequireApproval =
+    requestedRequireApproval ?? newPostRequireApproval(planUser);
 
   /**
    * ⛳ THE ROUTING DECISION, RESOLVED ONCE FOR THIS REQUEST.
@@ -742,8 +748,8 @@ export async function POST(req: NextRequest) {
       // post sent back to SCHEDULED, a campaign move) re-derives the SAME hold
       // decision from the row instead of silently un-holding it.
       //
-      // ALWAYS written now — the schema above defaults an absent field to
-      // `NEW_POST_REQUIRE_APPROVAL`, so there is no longer an "omitted" case to
+      // ALWAYS written now — an absent field resolves to the creator's Settings
+      // default (`newPostRequireApproval`), so there is no "omitted" case to
       // guard and a new row never lands on NULL. Pre-existing NULL rows are not
       // touched by this route and keep behaving exactly as they do today.
       creatorRequireApproval,
@@ -1447,6 +1453,22 @@ export async function GET(req: NextRequest) {
       )?.reviewLinksDisabled ?? false)
     : false;
 
+  // The approval rule's campaign input for every row that could carry a link
+  // (owner 2026-10-23: no link unless approval is on). One batched read, only
+  // when a link can show at all. `brand.orgType` is load-bearing.
+  const linkCampaignIds = needsOwnerKillSwitch
+    ? [...new Set(scopedPosts.flatMap((p) => (p.videoId != null && p.campaignId ? [p.campaignId] : [])))]
+    : [];
+  const linkCampaignById = new Map(
+    (linkCampaignIds.length > 0
+      ? await prisma.campaign.findMany({
+          where: { id: { in: linkCampaignIds } },
+          select: { id: true, ...REVIEW_LINK_APPROVAL_SELECT.campaign.select },
+        })
+      : []
+    ).map((c) => [c.id, c] as const),
+  );
+
   const providerTimes = await loadSwelloTargetDetails(scopedPosts.map(post => ({ ...post, visibleAccountIds: post.targets.map(t => t.connectedAccount.id) })));
   // Held Boosted rows carry the SAME approval deadline the post GET serves
   // (spec §2.7), from ONE batched journal read for the whole page, so the
@@ -1492,7 +1514,8 @@ export async function GET(req: NextRequest) {
       // The planner row's affordance. `null` means "this row may not have a
       // public link at all" (no video, or a kill switch) OR "you are viewing
       // somebody else's planner" — the row renders nothing in both cases.
-      reviewLink: impersonating
+      // A row whose campaign did not load gets no link (fails closed).
+      reviewLink: impersonating || (post.campaignId != null && !linkCampaignById.has(post.campaignId))
         ? null
         : buildReviewLinkSurface({
             videoId: post.videoId,
@@ -1503,6 +1526,8 @@ export async function GET(req: NextRequest) {
             editedVideoId: post.editedVideoId,
             plannedEditRequests: post.plannedEditRequests,
             batchEditRequest: post.batchEditRequest,
+            creatorRequireApproval: post.creatorRequireApproval,
+            campaign: post.campaignId != null ? (linkCampaignById.get(post.campaignId) ?? null) : null,
             reviewPublicId: post.reviewPublicId,
             reviewLinkExpiresAt: post.reviewLinkExpiresAt,
             reviewLinkRevokedAt: post.reviewLinkRevokedAt,

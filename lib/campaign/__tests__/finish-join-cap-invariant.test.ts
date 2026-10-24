@@ -157,8 +157,13 @@ describe("finishJoinOpenCampaign — cap invariant (real canCreateCampaign)", ()
       // what they hold and the cap, and to stop saying "Delete a UGC deal"
       // (nothing in this product deletes one). Matching on the shape rather
       // than the old headline keeps the assertion about the CAP, not the copy.
-      expect(r.message).toMatch(/includes 1 UGC Deal\b/i);
-      expect(r.message).toMatch(/archive/i);
+      // ⬅️ 2026-10-23: FREE is the lapsed-trial state, not a plan, so the
+      // refusal says the trial ended and never prints "Free" (owner: "there is
+      // no free tier, theres lite, pro and max").
+      expect(r.message).toBe(
+        "Your trial has ended. Choose Lite, Pro or Max to add UGC deals.",
+      );
+      expect(r.message).not.toMatch(/\bfree\b/i);
       expect(r.message).not.toMatch(/delete/i);
     }
     expect(txCampaignCreateMock).not.toHaveBeenCalled();
@@ -176,5 +181,24 @@ describe("finishJoinOpenCampaign — cap invariant (real canCreateCampaign)", ()
     if (r.ok) expect(r.status).toBe("created");
     expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
     expect(txCampaignCountMock).toHaveBeenCalled();
+  });
+
+  it("(f3) a COMMUNITY master joins even AT the cap — the cap never runs", async () => {
+    // Owner, 2026-10-23: joining a community is not a UGC deal.
+    wireFreeCreator(/* ownCount */ 1, /* replicaCount */ 0);
+    txCampaignMasterFindFirstMock.mockResolvedValue({
+      ...brandMaster(),
+      brand: { orgType: "COMMUNITY" },
+    });
+
+    const r = await finishJoinOpenCampaign({
+      creatorId: CREATOR,
+      masterCampaignId: MASTER_ID,
+    });
+
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("created");
+    expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
+    expect(txCampaignCountMock).not.toHaveBeenCalled();
   });
 });

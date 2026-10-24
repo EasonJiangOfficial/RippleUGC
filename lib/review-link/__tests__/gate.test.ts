@@ -51,6 +51,10 @@ const base = {
   // CLAIMED) was found to be fail-open here. Empty is "no editing job", which
   // is what makes `base` an ordinary eligible post.
   plannedEditRequests: [],
+  // Owner 2026-10-23 ("do A"): a link exists only while approval is on. The
+  // creator's own hold on a campaign-less post is the simplest "on".
+  creatorRequireApproval: true,
+  campaign: null,
 } as const;
 
 describe("publicReviewLinkAllowed — a video is the only requirement", () => {
@@ -167,6 +171,8 @@ describe("publicReviewLinkAllowed — the two kill switches", () => {
         editDeliveryDueAt: null,
         editedVideoId: null,
         plannedEditRequests: [],
+        creatorRequireApproval: true,
+        campaign: null,
       }),
     ).toBe(false);
   });

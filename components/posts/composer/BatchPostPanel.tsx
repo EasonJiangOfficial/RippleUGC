@@ -1,6 +1,8 @@
 "use client";
 
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
+import { newPostApprovalToSend, useRequireApprovalDefault } from "@/components/posts/use-require-approval-default";
+import { ApprovalDefaultSettingsLink } from "@/components/posts/ApprovalDefaultSettingsLink";
 
 /**
  * BatchPostPanel — "I have many finished videos", behind the Post card's fork.
@@ -244,6 +246,15 @@ export function BatchPostPanel({
    * ⚠️ NOT read directly on a brand-owned deal — see `brandApprovalManaged`.
    */
   const [requireApproval, setRequireApproval] = useState(NEW_POST_REQUIRE_APPROVAL);
+  // The creator's Settings default (owner 2026-10-23) seeds it once known,
+  // unless the creator already flipped it.
+  const requireApprovalDefault = useRequireApprovalDefault();
+  const approvalTouchedRef = useRef(false);
+  useEffect(() => {
+    if (requireApprovalDefault != null && !approvalTouchedRef.current) {
+      setRequireApproval(requireApprovalDefault);
+    }
+  }, [requireApprovalDefault]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [tiktokByAccount, setTiktokByAccount] = useState<
     Record<string, TikTokSettings>
@@ -357,6 +368,14 @@ export function BatchPostPanel({
    * link worth surfacing per row — that link is what a held post is waiting on.
    */
   const approvalInPlay = anyBrandApprovalManaged || requireApproval;
+  /**
+   * Per ROW: a brand deal's approval is the brand's (the server answers), a
+   * creator row's is this batch's switch. Only these rows ask for a link.
+   */
+  const rowApprovalMayBeOn = useCallback(
+    (ref: string) => requireApproval || isBrandOwned(dealFor(ref)),
+    [requireApproval, isBrandOwned, dealFor],
+  );
   /** Live accounts for the chosen campaign (expired tokens can't publish). */
   const availableAccounts = useMemo(() => {
     const roster = campaign ? campaign.connectedAccounts : [];
@@ -584,7 +603,10 @@ export function BatchPostPanel({
       // there, and sending it would persist a creator intent the gate never
       // consults. On a mixed batch it is sent — the brand rows ignore it, which
       // is the gate's own behaviour rather than something reproduced here.
-      ...(allBrandApprovalManaged
+      // Omitted, too, while neither the creator nor Settings has decided: the
+      // server then applies the creator's stored default.
+      ...(allBrandApprovalManaged ||
+      newPostApprovalToSend(requireApproval, approvalTouchedRef.current, requireApprovalDefault) === undefined
         ? {}
         : { creatorRequireApproval: requireApproval }),
       ...(campaignId ? { campaignId } : {}),
@@ -623,6 +645,7 @@ export function BatchPostPanel({
       campaignId,
       hashtags,
       requireApproval,
+      requireApprovalDefault,
       instagramByAccount,
       instagramSelected,
       premium,
@@ -713,13 +736,29 @@ export function BatchPostPanel({
         if (approvalInPlay) {
           const call = runDeps?.fetch ?? fetch;
           await runRatePaced(
-            result.filter((o) => o.status === "planned"),
+            // Only rows whose approval MAY be on: a creator row with the hold
+            // off has no link to ask for (owner 2026-10-23, "do A").
+            result.filter(
+              (o): o is Extract<BatchOutcome, { status: "planned" }> =>
+                o.status === "planned" && rowApprovalMayBeOn(o.ref),
+            ),
             async (o) => {
               const res = await call(
                 `/api/posts/${encodeURIComponent(o.postId)}/review-link`,
                 { method: "POST", signal: controller.signal },
               );
-              if (!res.ok) return;
+              // 409 = the server refused a link for this row (approval off on
+              // the brand's deal, raw clips, switched off). A copy button can't
+              // undo that, so the row shows nothing.
+              if (res.status === 409) return;
+              if (!res.ok) {
+                // Transient (429, 5xx): the row keeps a copy that mints on click.
+                setReviewLinks((prev) => ({
+                  ...prev,
+                  [o.ref]: { state: "NONE", url: null, expiresAt: null },
+                }));
+                return;
+              }
               const body = (await res.json().catch(() => null)) as {
                 reviewLink?: ReviewLinkSurface | null;
               } | null;
@@ -742,7 +781,7 @@ export function BatchPostPanel({
         runningRef.current = false;
       }
     },
-    [approvalInPlay, onScheduled, recordNotice, runDeps, targets],
+    [approvalInPlay, onScheduled, recordNotice, rowApprovalMayBeOn, runDeps, targets],
   );
 
   /**
@@ -1032,19 +1071,25 @@ export function BatchPostPanel({
               </p>
             )}
             {!allBrandApprovalManaged && (
-              <div className="rounded-xl border border-themed p-3">
-                <Toggle
-                  checked={requireApproval}
-                  onChange={setRequireApproval}
-                  tone="emerald"
-                  testId="batch-post-require-approval-toggle"
-                  label="Require approval before publishing"
-                  /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of
-                     the same control in the composer. Removed here too because
-                     this sentence was byte-identical across three surfaces, and
-                     copy that survives on one of them is copy that comes back
-                     to the others. Label + switch state carry it. */
-                />
+              <div className="flex flex-col gap-1">
+                <div className="rounded-xl border border-themed p-3">
+                  <Toggle
+                    checked={requireApproval}
+                    onChange={(next) => {
+                      approvalTouchedRef.current = true;
+                      setRequireApproval(next);
+                    }}
+                    tone="emerald"
+                    testId="batch-post-require-approval-toggle"
+                    label="Require approval before publishing"
+                    /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of
+                       the same control in the composer. Removed here too because
+                       this sentence was byte-identical across three surfaces, and
+                       copy that survives on one of them is copy that comes back
+                       to the others. Label + switch state carry it. */
+                  />
+                </div>
+                <ApprovalDefaultSettingsLink className="ml-3" />
               </div>
             )}
 

@@ -50,7 +50,11 @@ import {
   revokeReviewLink,
   buildReviewLinkUrl,
 } from "@/lib/review-link/token";
-import { publicReviewLinkAllowed, rawFootageOnly } from "@/lib/review-link/gate";
+import {
+  publicReviewLinkAllowed,
+  rawFootageOnly,
+  reviewLinkApprovalOn,
+} from "@/lib/review-link/gate";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -73,8 +77,16 @@ async function resolvePost(brandId: string, postId: string) {
       editedVideoId: true,
       autoFeedbackOverride: true,
       user: { select: { reviewLinksDisabled: true } },
+      creatorRequireApproval: true,
+      // `brandId` for the IDOR guard; the rest is the approval rule the gate
+      // applies (owner 2026-10-23: no link unless approval is on).
       campaign: {
-        select: { brandId: true },
+        select: {
+          brandId: true,
+          requireApproval: true,
+          approvalMode: true,
+          brand: { select: { orgType: true } },
+        },
       },
     },
   });
@@ -117,13 +129,17 @@ async function postHandler(req: NextRequest, { params }: Params) {
     editedVideoId: post.editedVideoId,
     plannedEditRequests: post.plannedEditRequests,
     batchEditRequest: post.batchEditRequest,
+    creatorRequireApproval: post.creatorRequireApproval,
+    campaign: post.campaign,
   };
   if (!publicReviewLinkAllowed(eligibility)) {
     return NextResponse.json(
       {
         error: rawFootageOnly(eligibility)
           ? "There's no finished video to review yet. This post is still in editing, so the only footage on it is the raw clips. A link is created on its own once the final cut is chosen."
-          : "This video can't have a review link. Attach a video first, or check that review links haven't been switched off for this post.",
+          : !reviewLinkApprovalOn(eligibility)
+            ? "This post has no review link because approval is off for it."
+            : "This video can't have a review link. Attach a video first, or check that review links haven't been switched off for this post.",
       },
       { status: 409 },
     );

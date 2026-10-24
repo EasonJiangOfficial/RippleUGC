@@ -41,6 +41,7 @@
  * Railway worker to avoid Vercel IP blocks.
  */
 import { execFile } from "child_process";
+import { redactLogText } from "@/lib/log-redact";
 import { fetchInstagramPostViaRapidApiDetailed } from "./instagram-inspiration";
 import { fetchTikTokPostDetailViaRapidApi } from "./tiktok-inspiration";
 import {
@@ -459,7 +460,8 @@ function fetchViaYtDlp(normalizedUrl: string): Promise<YtDlpResult> {
       { maxBuffer: 20 * 1024 * 1024, timeout: 60_000 },
       (err, stdout) => {
         if (err) {
-          return reject(new Error(`yt-dlp error: ${err.message}`));
+          // err.message is the whole command line, `--proxy http://user:pass@...` included.
+          return reject(new Error(`yt-dlp error: ${redactLogText(err.message)}`));
         }
         try {
           const item = JSON.parse(stdout.trim());
