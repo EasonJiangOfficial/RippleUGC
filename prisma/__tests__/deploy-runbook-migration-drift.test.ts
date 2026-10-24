@@ -509,14 +509,15 @@ const RUNBOOK_PATH = fileURLToPath(
 // Read-only refresh 2026-10-24T02:28:10.891Z: all 203 prior local names applied;
 // 411 distinct successful ledger names, zero unresolved. Enable was the sole pending entry.
 // 204 -> 205 on the forward-merge into feat/coach-post-feedback:
-// 20261023150000_post_feedback (one table, RLS, no backfill). Never on main, so
-// the 02:28 refresh cannot have seen it; it sorts before enable on disk.
+// 20261024000000_post_feedback (one table, RLS, no backfill). Never on main, so
+// the 02:28 refresh cannot have seen it. Renamed from 20261023150000 so it sorts
+// AFTER enable_deal_account_sets, which #1859's production build applied
+// (Vercel dpl_BXgm71J1s1fhU8UBGsDQfaYnvg88 log, 2026-10-24): the sole pending entry.
 const EXPECTED_TOTAL_MIGRATION_DIRS = 205;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261023150000_post_feedback",
-  "20261023180000_enable_deal_account_sets",
+  "20261024000000_post_feedback",
 ];
 
 function migrationDirs(): string[] {
