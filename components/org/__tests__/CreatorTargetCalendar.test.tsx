@@ -202,9 +202,15 @@ describe("<CreatorTargetCalendar /> — each day", () => {
     expect(dayButton(/^Saturday, October 10, 1 video, No target, TikTok$/)).toBeTruthy();
     expect(within(cell("2026-10-10")).getByText("1")).toBeTruthy();
     expect(within(cell("2026-10-09")).getByRole("group")).toHaveAccessibleName("Friday, October 9, No target");
+    // Colour + icon, never colour alone: "No target" draws its own muted mark,
+    // so it cannot be mistaken for a blank cell.
+    expect(cell("2026-10-09").querySelector("svg.lucide-circle-minus")).not.toBeNull();
+    expect(cell("2026-10-10").querySelector("svg.lucide-circle-minus")).not.toBeNull();
   });
 
-  it("draws the platforms and up to three thumbnails with +n, both hidden below 640px", async () => {
+  // 2026-10-23 ruling (review UI-2): below 640px a cell keeps compact platform
+  // dots ("counts + dots"); only the thumbnails are hidden there.
+  it("draws the platforms at every width and up to three thumbnails with +n, thumbnails hidden below 640px", async () => {
     renderCalendar();
     await screen.findByText("Hit 3 of 6 days");
     const c = cell("2026-10-18");
@@ -216,6 +222,32 @@ describe("<CreatorTargetCalendar /> — each day", () => {
     expect(within(c).getByText("+1").className).toMatch(/\bhidden\b.*\blg:inline\b/);
     const strip = thumbs[0].closest("span.hidden") as HTMLElement;
     expect(strip.className).toMatch(/\bhidden\b.*\bsm:flex\b/);
+    const dots = within(c).getByTestId("day-platforms");
+    expect(dots.className).not.toMatch(/(^|\s)hidden(\s|$)/);
+    expect(dots.querySelector('[role="img"][aria-label="TikTok"]')).not.toBeNull();
+    expect(dots.innerHTML).toContain("h-2 w-2 sm:h-3 sm:w-3");
+  });
+
+  // The heal rung (the old page tests' "heal-rung mutation check"): an expired
+  // CDN thumbnail falls back ONCE to the self-healing endpoint for that row.
+  it("a day thumbnail whose stored URL fails swaps to /api/thumbnail for its post row", async () => {
+    payloadFor = () =>
+      october({
+        "2026-10-16": {
+          posted: 1,
+          status: "hit",
+          platforms: ["TIKTOK"],
+          videos: [{ postId: "db-heal-1", thumbnailUrl: "https://cdn.example/expired.jpg", platforms: ["TIKTOK"] }],
+        },
+      });
+    renderCalendar();
+    await screen.findByText("Hit 3 of 6 days");
+    const img = cell("2026-10-16").querySelector("img") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe("https://cdn.example/expired.jpg");
+    fireEvent.error(img);
+    expect((cell("2026-10-16").querySelector("img") as HTMLImageElement).getAttribute("src")).toBe(
+      "/api/thumbnail?id=db-heal-1&type=PLATFORM_POST",
+    );
   });
 });
 

@@ -15,8 +15,8 @@
  * icon + tint + a spoken label (never colour alone), the platforms, and up to
  * three thumbnails with "+n". A day with videos opens a popover of them;
  * a video opens {@link CreatorPostSlideout}, stepping through that day only.
- * Below 640px a cell keeps the count and the state icon; thumbnails and
- * platforms move into the popover.
+ * Below 640px a cell keeps the count, the state icon and small platform
+ * marks (the "dots"); thumbnails move into the popover.
  *
  * Today is still open: below target it reads "In progress", never "Missed",
  * and the summary counts it only once it is hit.
@@ -32,6 +32,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheck,
+  CircleMinus,
   CircleX,
   Clock,
   Contrast,
@@ -82,7 +83,8 @@ const STATE: Record<CellState, { label: string; Icon: LucideIcon | null; icon: s
     cell: "border-transparent bg-[color-mix(in_srgb,var(--color-danger)_9%,transparent)]",
   },
   today: { label: "In progress", Icon: Clock, icon: "text-themed-dim", cell: "border-themed surface-secondary" },
-  none: { label: "No target", Icon: null, icon: "", cell: "border-themed" },
+  // Its own muted mark, so "no target" never reads as a blank, unused cell.
+  none: { label: "No target", Icon: CircleMinus, icon: "text-themed-dim", cell: "border-themed" },
   future: { label: "Upcoming", Icon: null, icon: "", cell: "border-dashed border-themed" },
 };
 
@@ -381,9 +383,9 @@ function DayCell({
         </span>
       )}
       {day.platforms.length > 0 && (
-        <span className="mt-1 hidden flex-wrap items-center gap-1 sm:flex" aria-hidden>
+        <span className="mt-1 flex flex-wrap items-center gap-0.5 sm:gap-1" aria-hidden data-testid="day-platforms">
           {day.platforms.map((p) => (
-            <PlatformMark key={p} platform={p} className="h-3 w-3" />
+            <PlatformMark key={p} platform={p} className="h-2 w-2 sm:h-3 sm:w-3" />
           ))}
         </span>
       )}

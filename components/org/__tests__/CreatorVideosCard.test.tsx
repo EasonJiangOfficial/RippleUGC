@@ -285,6 +285,16 @@ describe("<CreatorVideosCard /> — tiles and the slideout", () => {
     expect(tile(1).contains(link)).toBe(false);
   });
 
+  // The heal rung (the old page tests' "heal-rung mutation check"): a tile
+  // with no stored thumbnail starts at the self-healing endpoint for its
+  // representative PlatformPost row, so an expired CDN URL never sticks.
+  it("each tile's thumbnail heals through /api/thumbnail for its post row", async () => {
+    renderCard();
+    await screen.findByText("1–12 of 24");
+    const img = tile(1).querySelector("img");
+    expect(img?.getAttribute("src")).toBe("/api/thumbnail?id=p1&type=PLATFORM_POST");
+  });
+
   it("a tile click opens the Sheet for that post", async () => {
     renderCard();
     await screen.findByText("1–12 of 24");
