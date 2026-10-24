@@ -21,6 +21,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { Table, type TableColumn } from "@/components/ui/Table";
 import { TRIAL_GRANT_EDITS } from "@/lib/credits/trial-grant";
+import { LEGACY_LITE_LIMITS } from "@/lib/plan-features";
 import {
   PLAN_CARD_LINES,
   PLAN_CARD_TAGLINES,
@@ -231,6 +232,12 @@ export default function PricingDecidePage() {
    * lands, so an unknown visitor is never shown a claim about their billing.
    */
   const [subscribed, setSubscribed] = useState(false);
+  /**
+   * A Lite subscriber from before 2026-10-23 keeps 3 UGC deals and 40 posts a
+   * day on the OLD Lite price (owner, "1. A"). The Lite card below sells the
+   * NEW Lite, so it tells them choosing it moves them to the new limits.
+   */
+  const [legacyLite, setLegacyLite] = useState(false);
 
   /**
    * ═══ THE PRE-V2 LOYALTY DISCOUNT — % OFF THE FIRST MONTH, OR NULL ═══════
@@ -270,6 +277,7 @@ export default function PricingDecidePage() {
         setTrialOffer(data.creatorTrialOfferAvailable === true);
         setWalled(data.needsDecision !== false);
         setSubscribed(data.hasLiveSubscription === true);
+        setLegacyLite(data.liteLegacyLimits === true);
         // Absent on every payload that is not an eligible pre-V2 account.
         setLoyaltyPercentOff(
           typeof data.v2LoyaltyPercentOff === "number"
@@ -727,6 +735,15 @@ export default function PricingDecidePage() {
                       </li>
                     ))}
                   </ul>
+                  {c.key === "lite" && legacyLite ? (
+                    <p
+                      data-testid="decide-lite-legacy-note"
+                      className="mt-3 text-[13px] leading-[1.45] text-[var(--text-muted)]"
+                    >
+                      Your current Lite plan keeps {LEGACY_LITE_LIMITS.campaigns} UGC deals and{" "}
+                      {LEGACY_LITE_LIMITS.postsPerDay} posts a day. Choosing Lite here moves you to these new limits.
+                    </p>
+                  ) : null}
 
                   {PLAN_CARD_LINES[c.key].not.length > 0 ? (
                     <div className="mt-4 border-t border-[var(--glass-border)] pt-4">

@@ -67,9 +67,12 @@ const PLAN_VARS: Record<SoldTier, Record<string, string | number>> = {
   pro: {
     posts: PLAN_LIMITS.pro.postsPerDay,
     deals: PLAN_LIMITS.pro.campaigns,
+    // 2026-10-23 (review UI-1): Pro and Max state their view refreshes, a number that differs from Lite's.
+    refreshes: PLAN_LIMITS.pro.refreshesPerDay,
   },
   max: {
     posts: PLAN_LIMITS.max.postsPerDay,
+    refreshes: PLAN_LIMITS.max.refreshesPerDay,
     // MAX has a finite deal cap again (10) since 2026-10-21, so its card names it.
     deals: PLAN_LIMITS.max.campaigns,
   },
@@ -170,11 +173,11 @@ describe("landing pricing catalogue mirrors the shared pricing modules", () => {
     const keys = Object.keys(landingPricing);
     expect(keys).not.toContain("plan.railsSummary");
     expect(keys).not.toContain("plan.recommendedForYou");
+    // The earnings badge's copy left with the badge (review UI-3, 2026-10-23).
+    expect(keys.filter((k) => /^(badge\.|plan\.clip\.|plan\.sameAsPro$)/.test(k))).toEqual([]);
     const readFlow = keys.filter((k) => k.startsWith("flow.")).sort();
+    // 2026-10-23 (review UI-3): the capacity lines went with PlanEarningsBadge, their only reader.
     expect(readFlow).toEqual([
-      "flow.capacity.limit",
-      "flow.capacity.manual",
-      "flow.capacity.scenario",
       "flow.cards.billedYearly",
       "flow.cards.intervalAria",
       "flow.cards.monthly",

@@ -26,6 +26,7 @@ import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
 import { stripe, PLANS, planForPriceId } from "@/lib/stripe";
+import { liteLegacyLimitsWrite } from "@/lib/stripe/lite-legacy";
 import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
 import { isRetiredV2Price } from "@/lib/stripe/subscription-price-restore";
@@ -297,6 +298,9 @@ export async function applyLivePlanChange(opts: {
       plan: updatedPlan,
       stripeSubscriptionId: updatedSubscription.id,
       stripePriceId: updatedPriceId,
+      // The swap is FROM the live item's price, so a legacy Lite subscriber
+      // moved onto the new Lite (or any other) price leaves the old limits.
+      ...liteLegacyLimitsWrite(existingItem.price.id, updatedPriceId, planForPriceId(updatedPriceId) ?? fallbackTier),
       // Record WHAT IS BILLED after the in-place item swap — this path returns
       // the user to the app without waiting for the webhook, so it must leave
       // the amount as fresh as the price id it just wrote.

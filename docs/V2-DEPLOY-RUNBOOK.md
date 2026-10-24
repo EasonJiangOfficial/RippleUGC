@@ -521,8 +521,11 @@ applied migration again, and the `cycleKey` guard already marks those accounts a
 limits). It adds `User.liteLegacyLimits BOOLEAN NOT NULL DEFAULT false` (`ADD COLUMN IF NOT EXISTS`; the DEFAULT
 fills every row with false) and sets it to true for every user with `plan = 'LITE'` and a non-null
 `stripeSubscriptionId`. Only rows still false are written, so a second run changes 0 rows. `planLimitsFor`
-(lib/plan.ts) gives a flagged user 3 UGC deals and 40 posts a day while they stay on LITE. Nothing in the app ever
-sets the flag, so a Lite subscriber who joins after the deploy gets 1 and 5. Pre-flight, read-only:
+(lib/plan.ts) gives a flagged user 3 UGC deals and 40 posts a day while they stay on LITE. After the file, the flag
+follows the price (`liteLegacyLimitsWrite`, lib/stripe/lite-legacy.ts): the webhook, the Stripe sync and the in-place
+plan change set it true on an old Lite id, set it false when the price moves to anything else (the new $29 / $288
+Lite included) and when the subscription ends. A Lite subscriber who joins on the new price gets 1 and 5. /billing
+does not offer a flagged subscriber "Switch to yearly billing" (yearly is the new $288 price). Pre-flight, read-only:
 
 ```sql
 -- Users the file flags: expect 22 (2026-10-23 read-only count).
@@ -531,8 +534,28 @@ SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripeSubscriptionId" IS 
 SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripeSubscriptionId" IS NULL;
 ```
 
-The same deploy needs the Lite Stripe env change in §4 (old Lite ids into `STRIPE_PRICE_LEGACY_LITE_MONTHLY` /
-`_YEARLY`, new $29 / $288 ids into `STRIPE_LITE_PRICE_MONTHLY` / `_YEARLY`).
+The same deploy needs the Lite Stripe env change in §4, **in this order** (the env is read at build time, so any
+deploy of main built after a var changes runs with it, whichever code it carries):
+
+1. **Before merge, any time:** put the two OLD Lite ids ($49 / $528, what `STRIPE_LITE_PRICE_MONTHLY` / `_YEARLY` hold
+   today) in `STRIPE_PRICE_LEGACY_LITE` (CSV) AND in `STRIPE_PRICE_LEGACY_LITE_MONTHLY` / `_YEARLY`. The CSV name is the
+   one the code on main before this change reads, so a deploy of either code maps the old ids to LITE from now on.
+2. **Immediately before merging this change, and nothing else:** repoint `STRIPE_LITE_PRICE_MONTHLY` / `_YEARLY` to the
+   NEW $29 / $288 ids, then merge this change. Merge no other PR to main between the repoint and this change's
+   production deploy reaching Ready. A deploy of the OLD code with the repointed vars sells $29 Lite under the old
+   3 / 40 caps, and the flag migration would then grandfather those buyers.
+3. **After the deploy is Ready on Vercel and on all three Railway services,** reconcile the flag against the real price
+   (the old app kept selling $49 Lite while the new build ran `migrate deploy`, and those buyers are not flagged).
+   Substitute the ids from Stripe; read the counts first, then run the writes:
+
+```sql
+-- Expect 0 each. Old-price Lite rows without the flag, and new-price rows with it.
+SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripePriceId" IN ('<old $49 id>', '<old $528 id>') AND "liteLegacyLimits" = false;
+SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripePriceId" IN ('<new $29 id>', '<new $288 id>') AND "liteLegacyLimits" = true;
+-- Only if a count is not 0:
+UPDATE "User" SET "liteLegacyLimits" = true  WHERE "plan" = 'LITE' AND "stripePriceId" IN ('<old $49 id>', '<old $528 id>') AND "liteLegacyLimits" = false;
+UPDATE "User" SET "liteLegacyLimits" = false WHERE "plan" = 'LITE' AND "stripePriceId" IN ('<new $29 id>', '<new $288 id>') AND "liteLegacyLimits" = true;
+```
 
 `20261022120000_discord_trending_feed_one_per_org` is additive (community Inspo channel,
 handoffs/2026-10-22-community-discord-inspo-channel.md): it adds the nullable
@@ -1632,7 +1655,7 @@ in ONE change, on Vercel production AND on every Railway service that runs `hous
 | `STRIPE_PRICE_LEGACY_PRO` | keep every id it holds, and **add the retired $149/mo and $1,428/yr Pro ids** | The 5 live $149 subscribers must keep resolving to PRO until the restore job moves them. Without this, `planForPriceId` returns null for them and every webhook raises `STRIPE_UNMAPPED_PRICE_ID` (§7). |
 | `STRIPE_PRICE_LEGACY_MAX` | keep every id it holds, and **add the retired $349/mo and $3,108/yr Max ids** | Same, for the $3,108/yr Max subscriber. |
 | `STRIPE_LITE_PRICE_MONTHLY` / `STRIPE_LITE_PRICE_YEARLY` | the NEW Lite **$29.00/mo** and **$288.00/yr** ids (2026-10-23) | Lite is sold again at the new price; checkout charges whatever these ids are. |
-| `STRIPE_PRICE_LEGACY_LITE_MONTHLY` / `STRIPE_PRICE_LEGACY_LITE_YEARLY` | the OLD Lite **$49.00/mo** and **$528.00/yr** ids (what the two vars above held before) | The 22 pre-2026-10-23 Lite subscribers keep paying the old prices (owner, "1. A"), so their renewals must still resolve to LITE. Unset, `planForPriceId` returns null for them: the webhook raises `STRIPE_UNMAPPED_PRICE_ID` and writes nothing, so nobody is demoted, but every renewal alerts. The price restore job skips LITE prices either way. |
+| `STRIPE_PRICE_LEGACY_LITE` (CSV) AND `STRIPE_PRICE_LEGACY_LITE_MONTHLY` / `STRIPE_PRICE_LEGACY_LITE_YEARLY` | the OLD Lite **$49.00/mo** and **$528.00/yr** ids (what the two vars above held before). Set these FIRST, before the two vars above are repointed (§1, the lite_legacy_limits order) | The 22 pre-2026-10-23 Lite subscribers keep paying the old prices (owner, "1. A"), so their renewals must still resolve to LITE, and the CSV name is the one the code before this change reads. REQUIRED: unset, `planForPriceId` returns null for them, and the webhook raises `STRIPE_UNMAPPED_PRICE_ID` and returns before ANY write. The plan and the legacy flag stay (nobody is demoted), but a cancellation scheduled in the portal is not recorded (`planExpiresAt`) until the subscription is deleted, the billed amount and interval go stale, and a referral reward falls back to the generic amount. The price restore job skips LITE prices either way. |
 | `SUBSCRIPTION_PRICE_RESTORE_ENABLED` | **unset** at first; `true` only after the dry run below | The restore job (`/api/cron/subscription-price-restore`, `vercel.json`, hourly at :00 UTC so a swap always lands before a renewal; idempotent, already-restored subscriptions are skipped) is a DRY RUN unless this is exactly `true`. |
 
 **Then, in this order:**

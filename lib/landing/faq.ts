@@ -47,7 +47,6 @@ export interface LandingFaqGroup {
   readonly items: readonly LandingFaqItem[];
 }
 
-/** `$49` — the `$` travels INSIDE the value so an RTL locale cannot flip it. */
 /**
  * ⛔ NO PRICE AND NO PLAN ALLOWANCE HERE (2026-10-21). Those figures have one
  * home, the plan cards (owner, 2026-10-20: *"dont have ui repeating same info

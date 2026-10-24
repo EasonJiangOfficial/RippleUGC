@@ -23,6 +23,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { planForPriceId, stripe } from "@/lib/stripe";
+import { liteLegacyLimitsWrite } from "@/lib/stripe/lite-legacy";
 import { isCreditMeteredPlan } from "@/lib/credits/plans";
 import { notifyHeldCreditsOnUnmeteredPlan } from "@/lib/stripe/held-credits-notify";
 import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
@@ -263,6 +264,8 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
       stripePriceId: priceId,
       stripePriceAmountCents: billed.amountCents,
       stripePriceInterval: billed.interval,
+      // The old Lite limits follow the old Lite price, never a new one.
+      ...liteLegacyLimitsWrite(user.stripePriceId, priceId, plan),
       planExpiresAt,
       // Subscribing IS the trial decision — clear the pricing-decision gate
       // so a user who reaches Pro via Stripe checkout is never re-prompted.
@@ -395,6 +398,8 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
       stripePriceInterval: null,
       planExpiresAt: null,
       trialEndsAt: null,
+      // Gone with the old price: a later Lite checkout is a new Lite subscriber.
+      liteLegacyLimits: false,
     },
   });
 

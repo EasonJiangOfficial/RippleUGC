@@ -70,14 +70,16 @@ export const SOLD_TIERS: readonly SoldTier[] = ["lite", "pro", "max"];
  * compute the difference from the same data the cards render, so changing a
  * limit in `PLAN_LIMITS` moves the cards on its own.
  *
- * LITE and PRO both inherit from nothing: each lists its features in full,
- * and only MAX says "Everything in Pro, plus:".
+ * LITE is the entry tier and lists its features in full; PRO says
+ * "Everything in Lite, plus:" and MAX "Everything in Pro, plus:".
  */
 
 /** The tier one step down the ladder, or `null` for the entry tier. */
 export const TIER_BELOW: Readonly<Record<SoldTier, SoldTier | null>> = {
   lite: null,
-  pro: null,
+  // Lite is sold again and sits strictly below Pro (2026-10-23), so Pro
+  // inherits from it, as it did before Lite went off sale.
+  pro: "lite",
   max: "pro",
 };
 
@@ -393,7 +395,7 @@ export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
  */
 export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
   lite: [
-    `${PLAN_LIMITS.lite.postsPerDay} video uploads per day`,
+    `${PLAN_LIMITS.lite.postsPerDay} posts per day`,
     campaignLabel(PLAN_LIMITS.lite.campaigns),
     "Auto-post to Instagram, TikTok, YouTube & Facebook",
     `${PLAN_LIMITS.lite.refreshesPerDay} view refresh per day`,
@@ -457,7 +459,7 @@ export const PLAN_CARD_LINES: Readonly<
 > = {
   lite: {
     get: [
-      `${PLAN_LIMITS.lite.postsPerDay} uploads a day`,
+      `${PLAN_LIMITS.lite.postsPerDay} posts a day`,
       `${PLAN_LIMITS.lite.campaigns} ${PLAN_LIMITS.lite.campaigns === 1 ? "UGC deal" : "UGC deals"}`,
       "Instagram, TikTok, YouTube, Facebook",
       `${PLAN_LIMITS.lite.refreshesPerDay} view refresh a day`,
@@ -469,6 +471,7 @@ export const PLAN_CARD_LINES: Readonly<
     get: [
       `${PLAN_LIMITS.pro.postsPerDay} posts a day`,
       `${PLAN_LIMITS.pro.campaigns} UGC deals`,
+      `${PLAN_LIMITS.pro.refreshesPerDay} view refreshes a day`,
       "Video editing done for you",
       "Inspiration library",
     ],
@@ -478,6 +481,7 @@ export const PLAN_CARD_LINES: Readonly<
     get: [
       `${PLAN_LIMITS.max.postsPerDay} posts a day`,
       `${PLAN_LIMITS.max.campaigns} UGC deals`,
+      `${PLAN_LIMITS.max.refreshesPerDay} view refreshes a day`,
       "Video editing done for you",
       "AI research agent",
     ],

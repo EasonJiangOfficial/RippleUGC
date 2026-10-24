@@ -100,9 +100,12 @@ model User {
   /// asked about the existing Lite subscribers, answered "1. A": keep their
   /// price and old limits). They keep 3 UGC deals and 40 posts a day while
   /// they stay on LITE (`planLimitsFor`, lib/plan.ts); on any other plan the
-  /// flag does nothing. Set ONCE by 20261023120000_lite_legacy_limits for every
-  /// LITE user with a stripeSubscriptionId; nothing in the app ever sets it,
-  /// so a new Lite subscriber never has it.
+  /// flag does nothing. Set by 20261023120000_lite_legacy_limits for every
+  /// LITE user with a stripeSubscriptionId. After that it follows the price
+  /// (lib/stripe/lite-legacy.ts `liteLegacyLimitsWrite`): true on an old Lite
+  /// price id, false once the price moves to anything else (the new Lite
+  /// price included) or the subscription ends. A new Lite subscriber on the
+  /// new price never has it.
   liteLegacyLimits     Boolean   @default(false)
   planExpiresAt            DateTime?
   trialEndsAt              DateTime? // 7-day free trial end date, set on registration
@@ -669,36 +672,11 @@ model User {
   /// screen only displays what the server already resolved.
   v2LoyaltyClaimedAt DateTime?
 
-  /// ─── THE EARNINGS TYPEFORM: DID THIS *PERSON* EVER FINISH IT? ───────────
-  /// Set the first time a signed-in creator COMPLETES the earnings typeform
-  /// (components/pricing/EarningsFlow.tsx, via POST /api/user/plan). Never set
-  /// on skip — the X is an exit, and a creator who exits has answered nothing.
-  ///
-  /// ⚠️ WHY IT EXISTS, AND IT IS A BUG FIX, NOT A PREFERENCE. "Have they
-  /// filled it out" was decided ENTIRELY by one UNSCOPED localStorage key
-  /// (`ripple.earnings.answers`). That key is a fact about a BROWSER, so on a
-  /// shared browser creator B — who had never answered anything — skipped the
-  /// form and was shown creator A's earnings projection. A column makes
-  /// "never filled it out" a fact about a PERSON.
-  ///
-  /// ⛔ THE ANSWERS THEMSELVES ARE STILL NOT STORED SERVER-SIDE, and that half
-  /// of the 2026-09-03 owner ruling stands unchanged: *"I want to store it
-  /// locally, like the answers, and then the answer is stored locally."* This
-  /// is ONE TIMESTAMP. None of the four answer fields, and no earnings-profile
-  /// model of any kind. (Their names are spelled out in the guard —
-  /// app/__tests__/landing-typeform.test.ts — and deliberately NOT here, so
-  /// that a `grep` of this schema for any of them still comes back empty.)
-  ///
-  /// The consequence is deliberate and stated in app/pricing/decide/page.tsx:
-  /// a creator who
-  /// answered on another device arrives with a DATE and no ANSWERS, and is
-  /// asked again rather than shown generic ceilings under a line that claims
-  /// they are "the numbers you gave us".
-  ///
-  /// ⚠️ A TIMESTAMP, NOT A BOOLEAN — same reason as `v2LoyaltyClaimedAt` and
-  /// `migratedFromV1At` above.
-  /// ⛔ NEVER ACCEPTED FROM A CLIENT AS A VALUE. The POST carries no body; the
-  /// server stamps `now()` for the session's own user, once.
+  /// ─── RETIRED (2026-10-23): THE EARNINGS TYPEFORM'S COMPLETION STAMP ─────
+  /// Set the first time a signed-in creator finished the earnings typeform.
+  /// The typeform, its POST /api/user/plan stamp and every reader are gone
+  /// (owner: "remove the typeform from everywhere"). The column is kept so no
+  /// destructive migration ships with the change; nothing writes or reads it.
   earningsAnsweredAt DateTime?
 
   /// ─── THE ONBOARDING PAGE'S TWO DISPLAY STAMPS (/roadmap) ────────────────

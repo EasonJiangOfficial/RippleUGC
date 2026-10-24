@@ -113,16 +113,17 @@ const CARD_FEATURES: readonly PlanFeature[] = [...PLAN_FEATURES].sort(
  * "Everything in {previous}, plus:". Computed from the SAME table the card
  * renders, so a limit change moves the lists on its own.
  *
- * ⚠️ ONLY MAX INHERITS. Lite posts 40 a day and Pro posts 10, so "Everything
- * in Lite, plus:" on Pro would promise Pro something it does not have;
- * `TIER_BELOW.pro` is null and Lite and Pro each list their rows in full.
+ * Pro inherits Lite again (2026-10-23): Lite is 1 UGC deal and 5 posts a day,
+ * strictly below Pro's 3 and 20. (While Lite posted 40 a day against Pro's
+ * 10, "Everything in Lite, plus:" would have promised Pro too much, and
+ * `TIER_BELOW.pro` was null.)
  */
 function deltaFor(index: number): {
   rows: readonly PlanFeature[];
   inherit: string | null;
 } {
   // ONE delta rule for every pricing surface: the shared helpers read
-  // TIER_BELOW (Lite and Pro inherit nothing; Max inherits Pro), so this page
+  // TIER_BELOW (Lite inherits nothing; Pro inherits Lite; Max inherits Pro), so this page
   // and the landing cards cannot disagree about what a card repeats.
   const tier = CARD_TIERS[index];
   return {

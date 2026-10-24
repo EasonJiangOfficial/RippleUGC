@@ -282,6 +282,20 @@ describe("the page tells a customer where they stand", () => {
     });
   });
 
+  // Owner, 2026-10-23 ("1. A"): a legacy Lite subscriber keeps the old price
+  // and the old 3 / 40 limits. Yearly is the NEW $288 price, which would end them.
+  it("a LEGACY LITE monthly subscriber gets no yearly switch (it would move them to the new price)", async () => {
+    mockUserFindUnique.mockResolvedValue(
+      user({ plan: "LITE", stripePriceId: "price_lite_month", stripePriceAmountCents: 4900, liteLegacyLimits: true }),
+    );
+    await renderPage();
+    expect(actionProps().yearlySwitch).toBeNull();
+    expect(actionProps().upgrades).toEqual([
+      { tier: "PRO", label: "Move to Pro" },
+      { tier: "MAX", label: "Move to Max" },
+    ]);
+  });
+
   it("a LITE yearly subscriber gets no yearly switch", async () => {
     mockUserFindUnique.mockResolvedValue(
       user({

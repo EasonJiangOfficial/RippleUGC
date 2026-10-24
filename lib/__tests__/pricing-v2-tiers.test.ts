@@ -260,7 +260,8 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
 
   it("quotes LITE's real caps rather than hand-written numbers", () => {
     expect(PLAN_LANDING_INCLUDED.lite).toContain(
-      `${PLAN_LIMITS.lite.postsPerDay} video uploads per day`,
+      // 2026-10-23 (review UI-2): Lite says "posts a day", the same unit as Pro and Max.
+      `${PLAN_LIMITS.lite.postsPerDay} posts per day`,
     );
     // Pinned so a caps change can't leave the card stale.
     // ⬅️ WAS `toBe(0)` (2026-08-15). LITE now has a real, non-zero refresh

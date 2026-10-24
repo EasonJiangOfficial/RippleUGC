@@ -487,16 +487,20 @@ describe("the numbers those cards will print", () => {
     }
     // The owner's exact card copy. 2026-10-23 ruling: Lite 1 deal / 5 a day, Pro 20 a day.
     expect(PLAN_CARD_LINES.lite.get).toEqual([
-      "5 uploads a day",
+      // 2026-10-23 (review UI-2): Lite says "posts a day", the same unit as Pro and Max.
+      "5 posts a day",
       "1 UGC deal",
       "Instagram, TikTok, YouTube, Facebook",
       "1 view refresh a day",
       "Google Drive batch import",
     ]);
     expect(PLAN_CARD_LINES.lite.not).toEqual(["Video editing"]);
+    // 2026-10-23 (review UI-1): Pro and Max state their view refreshes, so the
+    // three aligned cards each carry five lines and Pro no longer reads smaller than Lite.
     expect(PLAN_CARD_LINES.pro.get).toEqual([
       "20 posts a day",
       "3 UGC deals",
+      "3 view refreshes a day",
       "Video editing done for you",
       "Inspiration library",
     ]);
@@ -504,6 +508,7 @@ describe("the numbers those cards will print", () => {
     expect(PLAN_CARD_LINES.max.get).toEqual([
       "40 posts a day",
       "10 UGC deals",
+      "5 view refreshes a day",
       "Video editing done for you",
       "AI research agent",
     ]);

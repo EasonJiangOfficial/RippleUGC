@@ -1,4 +1,5 @@
 import Stripe from "stripe";
+import { legacyLitePriceIds } from "@/lib/stripe/lite-legacy";
 
 let _stripe: Stripe | null = null;
 
@@ -195,19 +196,21 @@ function parseLegacyIds(raw: string | undefined): string[] {
  * from before 2026-10-23 keep paying. `STRIPE_PRICE_LEGACY_LITE` (CSV) is the
  * older name and still counts.
  *
- * ⚠️ FAIL SAFE WHEN UNSET. If STRIPE_LITE_PRICE_MONTHLY / _YEARLY are
- * repointed to the new prices and these stay empty, an old Lite id maps to
- * `null`. Nobody is demoted by that: the webhook (`activatePro`) and
- * `syncPlanFromStripe` record STRIPE_UNMAPPED_PRICE_ID and write nothing, the
- * reconciler treats it as no expected plan, and the price restore skips it as
- * "not a retired V2 price". The user stays LITE with their legacy flag. Set
- * the two vars to stop the alerts.
+ * ⚠️ UNSET IS SAFE FOR THE PLAN, NOT FOR THE BILLING FIELDS. If
+ * STRIPE_LITE_PRICE_MONTHLY / _YEARLY are repointed to the new prices and these
+ * stay empty, an old Lite id maps to `null`. The webhook (`activatePro`) and
+ * `syncPlanFromStripe` then record STRIPE_UNMAPPED_PRICE_ID and return BEFORE
+ * any write, so the plan, the legacy flag and the subscription id stay as they
+ * are and nobody is demoted. But the same early return also skips
+ * `planExpiresAt` (a cancellation scheduled in the portal is not recorded until
+ * `customer.subscription.deleted`), `stripePriceAmountCents` and
+ * `stripePriceInterval`, and the referral reward falls back to the generic
+ * `referrerRewardCents`. The reconciler treats the id as no expected plan and
+ * the price restore skips it. So these vars are REQUIRED in production:
+ * docs/V2-DEPLOY-RUNBOOK.md §4 sets them, and the older CSV name, BEFORE the
+ * sold Lite vars are repointed.
  */
-const LEGACY_LITE_IDS = [
-  ...parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_LITE),
-  ...parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_LITE_MONTHLY),
-  ...parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_LITE_YEARLY),
-];
+const LEGACY_LITE_IDS = legacyLitePriceIds();
 const LEGACY_PRO_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_PRO);
 const LEGACY_MAX_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_MAX);
 

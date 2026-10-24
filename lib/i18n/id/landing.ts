@@ -283,11 +283,8 @@ export const landing = {
   "demo.reel.mealPrep": "Siapkan Bekal",
 
   // ═══ THE PRICING CARDS (the earnings typeform is gone, 2026-10-23) ═══
-  // The Monthly / Yearly toggle over the landing cards, and the capacity lines
-  // PlanEarningsBadge prints. Values follow en/landing/pricing.ts.
-  "flow.capacity.scenario": "Dengan {deals} Deal aktif ({videos} video/hari), jumlah video per Deal, bayaran, dan waktu per video tetap sama: skenario {scenario}/bulan. {limit}",
-  "flow.capacity.limit": "Itu batas UGC Deal di {plan}.",
-  "flow.capacity.manual": "Melewati batas posting harian {plan}, {manual} per hari tetap manual.",
+  // The Monthly / Yearly toggle over the landing cards. Values follow
+  // en/landing/pricing.ts.
   "flow.cards.billedYearly":
     "Ditagih tahunan, ${total} setahun, hemat {percent}%",
   "flow.cards.monthly":
@@ -296,49 +293,6 @@ export const landing = {
     "Tahunan",
   "flow.cards.intervalAria":
     "Tampilkan harga tahunan, bukan bulanan",
-
-  "badge.cta": "Hasilkan sampai {amount}+/bln",
-  "badge.why": "Kenapa {amount}+/bln?",
-  "badge.assumption":
-    "{plan}: {videosPerDay} video/hari × {minutesSaved} menit diotomatiskan × {days} hari = {hoursBack} jam kembali, dipakai lagi dengan {minutesPerVideo} menit per video dan bayaran pokok {basePay}.",
-  "badge.bound.postingCap":
-    "Dibatasi kuota posting paket ini. Perkiraan kasar; kamu tetap butuh kampanyenya.",
-  "badge.bound.workingDay":
-    "Dibatasi hari kerja 8 jam. Perkiraan kasar; kamu tetap butuh kampanyenya.",
-  "badge.bound.brands":
-    "Dibatasi jumlah brand yang dihitung. Perkiraan kasar; kamu tetap butuh kampanyenya.",
-  "badge.personal.cta": "Kamu bisa dapat {amount}/bln di {plan}",
-  "badge.personal.why": "Bagaimana kami sampai ke {amount} tambahan di {plan}",
-  "badge.personal.today":
-    "Kamu membuat {videosPerDay} video sehari, jadi {videosPerMonth} sebulan dalam {days} hari yang kami hitung. Dengan {basePay} per video, itu {monthlyBasePay} yang sudah kamu dapat sekarang, untuk {hours} jam kerja dengan {minutes} menit per video.",
-  "badge.personal.automates":
-    "{plan} mengambil {saved} dari {minutes} menit itu. Syuting tetap urusan kamu. Itu {hoursBack} jam per bulan yang kembali.",
-  "badge.personal.reinvest":
-    "Jam-jam itu kami hitung dengan ritme kamu hari ini, {minutes} menit per video, bukan {withRipple} menit yang disisakan Ripple. Itu {extraVideos} video tambahan, atau {extraEarnings}.",
-  "badge.personal.noUplift":
-    "Jam yang dihemat tidak punya tempat untuk dipakai di paket ini, jadi kami tidak menghitung video tambahan maupun penghasilan tambahan.",
-  "badge.cap.none":
-    "{plan} bisa memposting sampai {postsPerDay} per hari, {postsPerMonth} per bulan, dan kamu akan memakai {used}, jadi tidak ada yang dibatasi paket di sini.",
-  "badge.cap.headroom":
-    "{plan} bisa memposting sampai {postsPerDay} per hari. Kamu sudah memakai {used} di antaranya, jadi jam yang kembali hanya cukup untuk {allowed} video lagi, bukan {wanted} yang sebenarnya sempat kamu kerjakan.",
-  "badge.cap.clipped":
-    "{plan} memposting {postsPerDay} per hari dan kamu membuat {videosPerDay}. Kami hanya menghitung yang benar-benar akan tayang, dan tidak tersisa ruang untuk memposting apa pun dari waktu yang dihemat.",
-  "badge.cap.missingLeg":
-    "{plan} mengotomatiskan {saved} dari {minutes} menit kamu. Sisanya tetap kamu kerjakan, dan paket di atasnya juga mengambil editing dan pencarian ide.",
-  "badge.personal.caveat":
-    "Ini perkiraan kasar: kamu tetap butuh kampanye untuk mengisi jam-jam itu.",
-
-  "plan.clip.postingCap":
-    "{plan} memposting {postsPerDay} per hari. Kamu bilang {videosPerDay}, jadi {manual} per hari tetap manual.",
-  "plan.clip.headroom":
-    "{postsPerDay} per hari milik {plan} sudah penuh di {used}. Masih ada ruang untuk {allowed} lagi, bukan {wanted} yang sebenarnya sempat kamu kerjakan.",
-  "plan.clip.missingLeg":
-    "{plan} mengotomatiskan {saved} dari {minutes} menit kamu. Editing dan pencarian ide tetap kamu kerjakan.",
-  "plan.clip.full":
-    "Dengan {videosPerDay} per hari, {plan} sudah penuh. Waktu yang dihemat tidak punya tempat untuk dipakai.",
-  "plan.clip.upgrade": "{plan} memposting {postsPerDay} per hari.",
-  "plan.clip.ceiling": "Max adalah batas tertinggi kami, {postsPerDay} per hari.",
-  "plan.sameAsPro": "Sama dengan Pro di volume ini. Max memberi {extraPosts} postingan lagi per hari saat kamu berkembang.",
 
   // ⛳ THE INHERITANCE LINE (2026-09-03). Pro and Max stopped restating
   // the rows they inherit; `{plan}` is the SHORT plan name of the tier
@@ -350,7 +304,7 @@ export const landing = {
 
   // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
   // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
-  "plan.line.lite.0": "{posts} unggahan sehari",
+  "plan.line.lite.0": "{posts} postingan per hari",
   "plan.line.lite.1": "{deals} deal UGC",
   "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
   "plan.line.lite.3": "{refreshes} refresh tayangan sehari",
@@ -358,12 +312,14 @@ export const landing = {
   "plan.not.lite.0": "Editing video",
   "plan.line.pro.0": "{posts} postingan per hari",
   "plan.line.pro.1": "{deals} deal UGC",
-  "plan.line.pro.2": "Editing video dikerjakan untukmu",
-  "plan.line.pro.3": "Pustaka inspirasi",
+  "plan.line.pro.2": "{refreshes} refresh tayangan sehari",
+  "plan.line.pro.3": "Editing video dikerjakan untukmu",
+  "plan.line.pro.4": "Pustaka inspirasi",
   "plan.line.max.0": "{posts} postingan per hari",
   "plan.line.max.1": "{deals} deal UGC",
-  "plan.line.max.2": "Editing video dikerjakan untukmu",
-  "plan.line.max.3": "Agen riset AI",
+  "plan.line.max.2": "{refreshes} refresh tayangan sehari",
+  "plan.line.max.3": "Editing video dikerjakan untukmu",
+  "plan.line.max.4": "Agen riset AI",
   "plan.not.pro.0": "Agen riset AI",
   "plan.getHeading": "Yang kamu dapat",
   "plan.notHeading": "Tidak termasuk",

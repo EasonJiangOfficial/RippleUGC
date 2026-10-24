@@ -56,19 +56,20 @@ const CARD_FEATURES = [...PLAN_FEATURES].sort(
   (a, b) => includedTierCount(b) - includedTierCount(a),
 );
 
-/** The tiers that inherit from one below them. LITE and PRO inherit from nothing. */
+/** The tiers that inherit from one below them. LITE inherits from nothing. */
 const INHERITING_TIERS = SOLD_TIERS.filter(
   (t) => TIER_BELOW[t] !== null,
 ) as readonly Exclude<SoldTier, "lite">[];
 
 describe("the inheritance line", () => {
-  it("Pro and Lite have none — each lists in full (Lite's 40 posts a day beats Pro's 10)", () => {
-    expect(INHERITING_TIERS).toEqual(["max"]);
-    expect(tierInheritLine("pro")).toBeNull();
+  // 2026-10-23: the new Lite (1 deal, 5 a day) is strictly below Pro (3, 20), so Pro inherits it again.
+  it("only Lite has none — it is the entry tier and lists in full", () => {
+    expect(INHERITING_TIERS).toEqual(["pro", "max"]);
     expect(tierInheritLine("lite")).toBeNull();
   });
 
   it("names the tier BELOW, in the owner's words", () => {
+    expect(tierInheritLine("pro")).toBe("Everything in Lite, plus:");
     expect(tierInheritLine("max")).toBe("Everything in Pro, plus:");
   });
 
@@ -86,8 +87,9 @@ describe("the inheritance line", () => {
 });
 
 describe("/pricing card rows are the delta from the tier below", () => {
-  it("Pro keeps every row — it inherits from nothing", () => {
-    expect(tierDeltaFeatures(CARD_FEATURES, "pro")).toEqual(CARD_FEATURES);
+  // 2026-10-23: Lite is the tier that inherits from nothing now.
+  it("Lite keeps every row — it inherits from nothing", () => {
+    expect(tierDeltaFeatures(CARD_FEATURES, "lite")).toEqual(CARD_FEATURES);
   });
 
   it.each(INHERITING_TIERS)(
@@ -142,6 +144,14 @@ describe("/pricing card rows are the delta from the tier below", () => {
     },
   );
 
+  // Review UI-1 (2026-10-23): "Everything in Lite, plus:" on Pro is a promise,
+  // so nothing Lite has may be missing on Pro.
+  it("Pro has every row Lite has, so 'Everything in Lite' is true", () => {
+    for (const f of PLAN_FEATURES) {
+      if (f.lite !== false) expect(f.pro, f.name).not.toBe(false);
+    }
+  });
+
   it("Pro still shows the Research agent as an absence", () => {
     // Not vacuous: it is `false` on Lite AND on Pro, so it is exactly the row
     // a naive delta would erase.
@@ -169,8 +179,9 @@ describe("landing card bullets are the delta from the tier below", () => {
       (i) => PLAN_LANDING_INCLUDED[tier][i],
     );
 
-  it("Pro keeps every bullet", () => {
-    expect(bullets("pro")).toEqual([...PLAN_LANDING_INCLUDED.pro]);
+  // 2026-10-23: Lite is the entry tier again, so it is the one that keeps every bullet.
+  it("Lite keeps every bullet", () => {
+    expect(bullets("lite")).toEqual([...PLAN_LANDING_INCLUDED.lite]);
   });
 
   it.each(INHERITING_TIERS)("%s: repeats no bullet from the tier below", (tier) => {

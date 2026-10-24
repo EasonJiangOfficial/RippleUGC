@@ -300,11 +300,8 @@ export const landing = {
   "demo.reel.mealPrep": "मील प्रेप",
 
   // ═══ THE PRICING CARDS (the earnings typeform is gone, 2026-10-23) ═══
-  // The Monthly / Yearly toggle over the landing cards, and the capacity lines
-  // PlanEarningsBadge prints. Values follow en/landing/pricing.ts.
-  "flow.capacity.scenario": "{deals} सक्रिय डील ({videos} वीडियो/दिन) पर, हर डील के वीडियो, भुगतान और प्रति वीडियो समय समान रखने पर: {scenario}/माह का उदाहरण। {limit}",
-  "flow.capacity.limit": "यह {plan} की UGC डील सीमा है।",
-  "flow.capacity.manual": "{plan} की रोज़ की पोस्टिंग सीमा से ऊपर, हर दिन {manual} हाथ से ही करने होंगे।",
+  // The Monthly / Yearly toggle over the landing cards. Values follow
+  // en/landing/pricing.ts.
   "flow.cards.billedYearly":
     "सालाना बिल, ${total} एक साल का, {percent}% छूट",
   "flow.cards.monthly":
@@ -313,52 +310,6 @@ export const landing = {
     "सालाना",
   "flow.cards.intervalAria":
     "मासिक के बजाय सालाना कीमतें दिखाएँ",
-
-  // ── PlanEarningsBadge ───────────────────────────────────────────────────
-  "badge.cta": "{amount}+/माह तक कमाएँ",
-  "badge.why": "{amount}+/माह क्यों?",
-  "badge.assumption":
-    "{plan}: {videosPerDay} वीडियो/दिन × {minutesSaved} मिनट ऑटोमेटेड × {days} दिन = {hoursBack} घंटे वापस, जिन्हें हर वीडियो {minutesPerVideo} मिनट और {basePay} बेस पे पर दोबारा लगाया गया.",
-  "badge.bound.postingCap":
-    "इस प्लान की पोस्टिंग लिमिट तक सीमित. मोटा अंदाज़ा; कैंपेन तो आपको चाहिए ही होंगे.",
-  "badge.bound.workingDay":
-    "8 घंटे के दिन तक सीमित. मोटा अंदाज़ा; कैंपेन तो आपको चाहिए ही होंगे.",
-  "badge.bound.brands":
-    "जितने ब्रांड मानकर चला गया, उतने तक सीमित. मोटा अंदाज़ा; कैंपेन तो आपको चाहिए ही होंगे.",
-  // ── The personalised badge, once the typeform is done ───────────────────
-  "badge.personal.cta": "{plan} पर आप {amount}/माह कमाते",
-  "badge.personal.why": "{plan} पर {amount} ज़्यादा तक हम कैसे पहुँचे",
-  "badge.personal.today":
-    "आप हर दिन {videosPerDay} वीडियो बनाते हैं, यानी जिन {days} दिनों का हम हिसाब लगाते हैं उनमें महीने के {videosPerMonth}. हर एक की {basePay} के हिसाब से यह वही {monthlyBasePay} है जो आप पहले से कमाते हैं, {hours} घंटे के काम के लिए, हर वीडियो {minutes} मिनट का.",
-  "badge.personal.automates":
-    "{plan} उन {minutes} मिनटों में से {saved} ले लेता है. शूटिंग आपकी ही रहती है. यानी हर महीने {hoursBack} घंटे वापस.",
-  "badge.personal.reinvest":
-    "उन घंटों की कीमत हम आपकी आज की रफ़्तार से लगाते हैं, हर वीडियो {minutes} मिनट, न कि {withRipple} जो Ripple के बाद बचते हैं. यानी {extraVideos} और वीडियो, या {extraEarnings}.",
-  "badge.personal.noUplift":
-    "इस प्लान पर बचे हुए घंटों को लगाने की कोई जगह नहीं है, इसलिए हम न कोई अतिरिक्त वीडियो गिनते हैं, न अतिरिक्त कमाई.",
-  "badge.cap.none":
-    "{plan} पर हर दिन {postsPerDay} तक और महीने में {postsPerMonth} तक पोस्ट होती हैं, और आप {used} इस्तेमाल कर रहे होते, इसलिए यहाँ प्लान की वजह से कुछ भी सीमित नहीं होता.",
-  "badge.cap.headroom":
-    "{plan} पर हर दिन {postsPerDay} तक पोस्ट होती हैं. उनमें से {used} आप पहले ही इस्तेमाल कर रहे होते, इसलिए वापस मिले घंटों से सिर्फ़ {allowed} और वीडियो बन पाते, न कि {wanted} जिनके लिए आपके पास समय होता.",
-  "badge.cap.clipped":
-    "{plan} हर दिन {postsPerDay} पोस्ट करता है और आप {videosPerDay} बनाते हैं. हमने सिर्फ़ उन्हीं को गिना जो यह सचमुच पब्लिश करता, और बचे हुए समय से बनने वाली किसी भी चीज़ को पोस्ट करने की जगह इसमें नहीं बचती.",
-  "badge.cap.missingLeg":
-    "{plan} आपके {minutes} मिनटों में से {saved} ऑटोमेट करता है. बाकी आपके ही पास रहता है, और इससे ऊपर के प्लान एडिटिंग और आइडिया सोचना भी ले लेते हैं.",
-  "badge.personal.caveat":
-    "यह मोटा अंदाज़ा है: उन घंटों को भरने के लिए कैंपेन तो आपको चाहिए ही होंगे.",
-
-  // ── The clip lines on a card whose ceiling binds ────────────────────────
-  "plan.clip.postingCap":
-    "{plan} हर दिन {postsPerDay} पोस्ट करता है. आपने {videosPerDay} बताया, इसलिए हर दिन {manual} हाथ से ही करने होंगे.",
-  "plan.clip.headroom":
-    "{plan} की हर दिन {postsPerDay} वाली सीमा {used} पर ही भर जाती है. {allowed} और की जगह बचती है, न कि {wanted} जिनके लिए आपके पास समय होता.",
-  "plan.clip.missingLeg":
-    "{plan} आपके {minutes} मिनटों में से {saved} ऑटोमेट करता है. एडिटिंग और आइडिया सोचना आपके ही पास रहते हैं.",
-  "plan.clip.full":
-    "हर दिन {videosPerDay} पर {plan} पहले ही भर जाता है. इससे बचने वाले समय को लगाने की कोई जगह नहीं बचती.",
-  "plan.clip.upgrade": "{plan} हर दिन {postsPerDay} पोस्ट करता है.",
-  "plan.clip.ceiling": "Max हमारी छत है, हर दिन {postsPerDay}.",
-  "plan.sameAsPro": "इस वॉल्यूम पर Pro जैसा ही। जब आप आगे बढ़ें, Max आपको रोज़ {extraPosts} और पोस्ट देता है।",
 
   // ── The shared pricing prose ────────────────────────────────────────────
   // ⬅️ BOTH RETRANSLATED 2026-09-03: the inspiration library moved from Lite to
@@ -377,7 +328,7 @@ export const landing = {
 
   // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
   // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
-  "plan.line.lite.0": "हर दिन {posts} अपलोड",
+  "plan.line.lite.0": "रोज़ {posts} पोस्ट",
   "plan.line.lite.1": "{deals} UGC डील",
   "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
   "plan.line.lite.3": "हर दिन {refreshes} व्यू रिफ़्रेश",
@@ -385,12 +336,14 @@ export const landing = {
   "plan.not.lite.0": "वीडियो एडिटिंग",
   "plan.line.pro.0": "रोज़ {posts} पोस्ट",
   "plan.line.pro.1": "{deals} UGC डील",
-  "plan.line.pro.2": "वीडियो एडिटिंग आपके लिए",
-  "plan.line.pro.3": "इंस्पिरेशन लाइब्रेरी",
+  "plan.line.pro.2": "हर दिन {refreshes} व्यू रिफ़्रेश",
+  "plan.line.pro.3": "वीडियो एडिटिंग आपके लिए",
+  "plan.line.pro.4": "इंस्पिरेशन लाइब्रेरी",
   "plan.line.max.0": "रोज़ {posts} पोस्ट",
   "plan.line.max.1": "{deals} UGC डील",
-  "plan.line.max.2": "वीडियो एडिटिंग आपके लिए",
-  "plan.line.max.3": "AI रिसर्च एजेंट",
+  "plan.line.max.2": "हर दिन {refreshes} व्यू रिफ़्रेश",
+  "plan.line.max.3": "वीडियो एडिटिंग आपके लिए",
+  "plan.line.max.4": "AI रिसर्च एजेंट",
   "plan.not.pro.0": "AI रिसर्च एजेंट",
   "plan.getHeading": "आपको क्या मिलता है",
   "plan.notHeading": "शामिल नहीं",

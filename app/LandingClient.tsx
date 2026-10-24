@@ -892,7 +892,12 @@ function LandingPageBody() {
                   id={`plan-${card.key}`}
                   data-landing-anchor
                   data-testid="plan-card"
-                  className={`relative bg-[var(--surface)] p-6 flex flex-col ${card.featured ? "z-10 border-2 border-[var(--landing-blue)]" : "border border-[var(--hairline)]"}`}
+                  // One 1px hairline on every card (review UI-5, 2026-10-23): the
+                  // featured card's 2px blue border was the same blue as the
+                  // section plate, so it vanished and Pro's white read 2px
+                  // inset against Lite and Max. The badge and the filled
+                  // button mark Pro; `z-10` keeps the badge over its neighbours.
+                  className={`relative border border-[var(--hairline)] bg-[var(--surface)] p-6 flex flex-col ${card.featured ? "z-10" : ""}`}
                 >
                   {card.badgeKey ? (
                     <div className="landing-eyebrow absolute -top-3.5 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap bg-[var(--landing-blue)] px-4 py-1.5 text-white" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */>

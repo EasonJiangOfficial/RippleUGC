@@ -269,11 +269,8 @@ export const landing = {
   "demo.reel.mealPrep": "میل پریپ",
 
   // ═══ THE PRICING CARDS (the earnings typeform is gone, 2026-10-23) ═══
-  // The Monthly / Yearly toggle over the landing cards, and the capacity lines
-  // PlanEarningsBadge prints. Values follow en/landing/pricing.ts.
-  "flow.capacity.scenario": "{deals} فعال ڈیلز ({videos} ویڈیوز/دن) پر، ہر ڈیل کی ویڈیوز، معاوضہ اور فی ویڈیو وقت یکساں رکھنے سے: {scenario}/ماہ کی مثال۔ {limit}",
-  "flow.capacity.limit": "یہ {plan} کی UGC ڈیل کی حد ہے۔",
-  "flow.capacity.manual": "{plan} کی روزانہ پوسٹنگ حد سے اوپر، روزانہ {manual} ہاتھ سے ہی کرنی ہوں گی۔",
+  // The Monthly / Yearly toggle over the landing cards. Values follow
+  // en/landing/pricing.ts.
   "flow.cards.billedYearly":
     "سالانہ بلنگ، ${total} فی سال، {percent}% رعایت",
   "flow.cards.monthly":
@@ -282,49 +279,6 @@ export const landing = {
     "سالانہ",
   "flow.cards.intervalAria":
     "ماہانہ کے بجائے سالانہ قیمتیں دکھائیں",
-
-  "badge.cta": "{amount}+/ماہ تک کمائیں",
-  "badge.why": "{amount}+/ماہ کیوں؟",
-  "badge.assumption":
-    "{plan}: {videosPerDay} ویڈیوز/دن × {minutesSaved} منٹ آٹومیٹڈ × {days} دن = {hoursBack} گھنٹے واپس، جو {minutesPerVideo} منٹ فی ویڈیو اور {basePay} بیس پے پر دوبارہ لگائے گئے۔",
-  "badge.bound.postingCap":
-    "اس پلان کی پوسٹنگ حد کے اندر۔ یہ ایک اندازہ ہے؛ کمپینز پھر بھی آپ کو چاہییں۔",
-  "badge.bound.workingDay":
-    "8 گھنٹے کے دن کے اندر۔ یہ ایک اندازہ ہے؛ کمپینز پھر بھی آپ کو چاہییں۔",
-  "badge.bound.brands":
-    "ماڈل کیے گئے برانڈز کے اندر۔ یہ ایک اندازہ ہے؛ کمپینز پھر بھی آپ کو چاہییں۔",
-  "badge.personal.cta": "{plan} پر آپ {amount}/ماہ کمائیں گے",
-  "badge.personal.why": "{plan} پر {amount} مزید تک ہم کیسے پہنچے",
-  "badge.personal.today":
-    "آپ روزانہ {videosPerDay} ویڈیوز بناتے ہیں، یعنی جن {days} دنوں کا ہم حساب لگاتے ہیں ان میں مہینے کی {videosPerMonth}۔ ہر ایک {basePay} کے حساب سے یہ وہی {monthlyBasePay} ہیں جو آپ پہلے ہی کماتے ہیں، {hours} گھنٹے کے کام کے بدلے، فی ویڈیو {minutes} منٹ پر۔",
-  "badge.personal.automates":
-    "{plan} ان {minutes} منٹوں میں سے {saved} لے لیتا ہے۔ فلمنگ آپ کی رہتی ہے۔ یعنی ہر ماہ {hoursBack} گھنٹے واپس۔",
-  "badge.personal.reinvest":
-    "ان گھنٹوں کی قدر ہم آپ کی آج والی رفتار پر لگاتے ہیں، فی ویڈیو {minutes} منٹ، نہ کہ {withRipple} جو Ripple کے بعد بچتے ہیں۔ یعنی {extraVideos} مزید ویڈیوز، یا {extraEarnings}۔",
-  "badge.personal.noUplift":
-    "اس پلان پر بچنے والے گھنٹوں کو لگانے کی کوئی جگہ نہیں، اس لیے ہم نہ کوئی اضافی ویڈیو گنتے ہیں نہ اضافی آمدنی۔",
-  "badge.cap.none":
-    "{plan} پر روزانہ {postsPerDay} تک اور مہینے میں {postsPerMonth} تک پوسٹس ہوتی ہیں، اور آپ {used} استعمال کر رہے ہوں گے، اس لیے یہاں پلان کی وجہ سے کچھ بھی محدود نہیں ہوتا۔",
-  "badge.cap.headroom":
-    "{plan} پر روزانہ {postsPerDay} تک پوسٹس ہوتی ہیں۔ ان میں سے {used} آپ پہلے ہی استعمال کر رہے ہوں گے، اس لیے واپس ملے گھنٹوں سے صرف {allowed} مزید ویڈیوز بن سکتی ہیں، نہ کہ {wanted} جن کے لیے آپ کے پاس وقت ہوتا۔",
-  "badge.cap.clipped":
-    "{plan} روزانہ {postsPerDay} پوسٹ کرتا ہے اور آپ {videosPerDay} بناتے ہیں۔ ہم نے صرف وہی گنی ہیں جو یہ واقعی شائع کرتا، اور بچے ہوئے وقت سے بننے والی کسی چیز کو پوسٹ کرنے کی گنجائش اس میں نہیں بچتی۔",
-  "badge.cap.missingLeg":
-    "{plan} آپ کے {minutes} منٹوں میں سے {saved} آٹومیٹ کرتا ہے۔ باقی آپ ہی کے پاس رہتا ہے، اور اس سے اوپر کے پلانز ایڈیٹنگ اور آئیڈیا سازی بھی لے لیتے ہیں۔",
-  "badge.personal.caveat":
-    "یہ ایک اندازہ ہے: ان گھنٹوں کو بھرنے کے لیے کمپینز پھر بھی آپ کو چاہییں۔",
-
-  "plan.clip.postingCap":
-    "{plan} روزانہ {postsPerDay} پوسٹ کرتا ہے۔ آپ نے {videosPerDay} بتایا، اس لیے روزانہ {manual} ہاتھ سے ہی کرنی ہوں گی۔",
-  "plan.clip.headroom":
-    "{plan} کی روزانہ {postsPerDay} والی گنجائش {used} پر ہی بھر جاتی ہے۔ {allowed} مزید کی جگہ ہے، نہ کہ {wanted} جن کے لیے آپ کے پاس وقت ہوتا۔",
-  "plan.clip.missingLeg":
-    "{plan} آپ کے {minutes} منٹوں میں سے {saved} آٹومیٹ کرتا ہے۔ ایڈیٹنگ اور آئیڈیا سازی آپ ہی کے پاس رہتی ہیں۔",
-  "plan.clip.full":
-    "روزانہ {videosPerDay} پر {plan} پہلے ہی بھر جاتا ہے۔ اس سے بچنے والے وقت کو لگانے کی کوئی جگہ نہیں بچتی۔",
-  "plan.clip.upgrade": "{plan} روزانہ {postsPerDay} پوسٹ کرتا ہے۔",
-  "plan.clip.ceiling": "Max ہماری آخری حد ہے، روزانہ {postsPerDay}۔",
-  "plan.sameAsPro": "اس والیوم پر Pro جیسا ہی۔ جب آپ آگے بڑھیں تو Max روزانہ {extraPosts} مزید پوسٹس دیتا ہے۔",
 
   // ⛳ THE INHERITANCE LINE (2026-09-03). Pro and Max stopped restating
   // the rows they inherit; `{plan}` is the SHORT plan name of the tier
@@ -336,7 +290,7 @@ export const landing = {
 
   // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
   // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
-  "plan.line.lite.0": "روزانہ {posts} اپ لوڈ",
+  "plan.line.lite.0": "روزانہ {posts} پوسٹس",
   "plan.line.lite.1": "{deals} UGC ڈیل",
   "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
   "plan.line.lite.3": "روزانہ {refreshes} ویو ریفریش",
@@ -344,12 +298,14 @@ export const landing = {
   "plan.not.lite.0": "ویڈیو ایڈیٹنگ",
   "plan.line.pro.0": "روزانہ {posts} پوسٹس",
   "plan.line.pro.1": "{deals} UGC ڈیلز",
-  "plan.line.pro.2": "ویڈیو ایڈیٹنگ آپ کے لیے",
-  "plan.line.pro.3": "انسپریشن لائبریری",
+  "plan.line.pro.2": "روزانہ {refreshes} ویو ریفریش",
+  "plan.line.pro.3": "ویڈیو ایڈیٹنگ آپ کے لیے",
+  "plan.line.pro.4": "انسپریشن لائبریری",
   "plan.line.max.0": "روزانہ {posts} پوسٹس",
   "plan.line.max.1": "{deals} UGC ڈیلز",
-  "plan.line.max.2": "ویڈیو ایڈیٹنگ آپ کے لیے",
-  "plan.line.max.3": "AI ریسرچ ایجنٹ",
+  "plan.line.max.2": "روزانہ {refreshes} ویو ریفریش",
+  "plan.line.max.3": "ویڈیو ایڈیٹنگ آپ کے لیے",
+  "plan.line.max.4": "AI ریسرچ ایجنٹ",
   "plan.not.pro.0": "AI ریسرچ ایجنٹ",
   "plan.getHeading": "آپ کو کیا ملتا ہے",
   "plan.notHeading": "شامل نہیں",

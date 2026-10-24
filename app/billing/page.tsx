@@ -150,7 +150,11 @@ export default async function BillingPage() {
   const yearlySwitch =
     hasSubscription &&
     (plan === "LITE" || plan === "PRO" || plan === "MAX") &&
-    user.stripePriceInterval === "month"
+    user.stripePriceInterval === "month" &&
+    // A legacy Lite subscriber's "yearly" is the NEW $288 Lite price, and the
+    // old 3 / 40 limits stay with the old price (owner, "1. A"), so the switch
+    // would quietly cut them to 1 / 5. Not offered.
+    !(plan === "LITE" && user.liteLegacyLimits)
       ? { tier: plan, label: "Switch to yearly billing" }
       : null;
   // Fail closed: a missing interval on a live sub must not default to monthly

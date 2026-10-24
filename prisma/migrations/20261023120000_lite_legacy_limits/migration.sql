@@ -7,8 +7,12 @@
 --   1. User.liteLegacyLimits BOOLEAN NOT NULL DEFAULT false. The DEFAULT fills
 --      every existing row with false, so nobody is grandfathered by the DDL.
 --   2. true for every user on LITE with a stripeSubscriptionId. Read-only
---      production count, 2026-10-23: 22 users. The app never writes this
---      column, so a Lite subscriber who joins after this file never has it.
+--      production count, 2026-10-23: 22 users. A comped LITE row holding a
+--      sentinel id ('admin-override') is counted on purpose: it had 3 / 40
+--      before, and the ruling keeps existing Lite users' limits. After this
+--      file the flag follows the price (lib/stripe/lite-legacy.ts): the app
+--      clears it when a subscriber leaves the old Lite price and never sets it
+--      for a new Lite price, so a Lite subscriber who joins later never has it.
 --
 -- lib/plan.ts `planLimitsFor` reads it, only while the user is on LITE:
 -- 3 UGC deals and 40 posts a day (LEGACY_LITE_LIMITS) instead of 1 and 5.

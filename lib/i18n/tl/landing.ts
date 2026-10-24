@@ -296,11 +296,8 @@ export const landing = {
   "demo.reel.mealPrep": "Meal Prep",
 
   // ═══ THE PRICING CARDS (the earnings typeform is gone, 2026-10-23) ═══
-  // The Monthly / Yearly toggle over the landing cards, and the capacity lines
-  // PlanEarningsBadge prints. Values follow en/landing/pricing.ts.
-  "flow.capacity.scenario": "Sa {deals} aktibong Deal ({videos} video/araw), kung pareho ang dami ng video bawat Deal, bayad, at oras bawat video: halimbawang {scenario}/buwan. {limit}",
-  "flow.capacity.limit": "Iyan ang limit ng UGC Deal sa {plan}.",
-  "flow.capacity.manual": "Lampas sa limit ng {plan} sa pag-post kada araw, {manual} kada araw ang mananatiling manu-mano.",
+  // The Monthly / Yearly toggle over the landing cards. Values follow
+  // en/landing/pricing.ts.
   "flow.cards.billedYearly":
     "Taunang bayad, ${total} kada taon, {percent}% tipid",
   "flow.cards.monthly":
@@ -309,52 +306,6 @@ export const landing = {
     "Taunan",
   "flow.cards.intervalAria":
     "Ipakita ang taunang presyo sa halip na buwanan",
-
-  // ── PlanEarningsBadge ───────────────────────────────────────────────────
-  "badge.cta": "Kumita ng hanggang {amount}+/buwan",
-  "badge.why": "Bakit {amount}+/buwan?",
-  "badge.assumption":
-    "{plan}: {videosPerDay} video/araw × {minutesSaved} min na naka-automate × {days} araw = {hoursBack} oras na nabawi, ibinalik sa {minutesPerVideo} min kada video at {basePay} base pay.",
-  "badge.bound.postingCap":
-    "Nakabatay sa posting cap ng plan na ito. Magaspang na tantiya; kailangan mo pa rin ng mga campaign.",
-  "badge.bound.workingDay":
-    "Nakabatay sa 8-oras na araw. Magaspang na tantiya; kailangan mo pa rin ng mga campaign.",
-  "badge.bound.brands":
-    "Nakabatay sa mga brand na ginamit sa modelo. Magaspang na tantiya; kailangan mo pa rin ng mga campaign.",
-  // ── Ang personalisadong badge, matapos ang typeform ────────────────────
-  "badge.personal.cta": "Kikita ka ng {amount}/buwan sa {plan}",
-  "badge.personal.why": "Paano namin narating ang {amount} na dagdag sa {plan}",
-  "badge.personal.today":
-    "{videosPerDay} video ang ginagawa mo kada araw, kaya {videosPerMonth} kada buwan sa loob ng {days} araw na ginagamit namin sa modelo. Sa {basePay} bawat isa, iyon ang {monthlyBasePay} na kinikita mo na, para sa {hours} oras na trabaho sa {minutes} minuto kada video.",
-  "badge.personal.automates":
-    "Kinukuha ng {plan} ang {saved} sa {minutes} minutong iyon. Sa iyo pa rin ang pag-film. Iyon ay {hoursBack} oras kada buwan na nabawi.",
-  "badge.personal.reinvest":
-    "Pinapahalagahan namin ang mga oras na iyon sa bilis mo ngayon, {minutes} minuto kada video, hindi sa {withRipple} na iniiwan ng Ripple. Iyon ay {extraVideos} pang video, o {extraEarnings}.",
-  "badge.personal.noUplift":
-    "Walang mapaglalagyan ang mga oras na naitipid sa plan na ito, kaya wala kaming binibilang na dagdag na video ni dagdag na kita.",
-  "badge.cap.none":
-    "Nagpo-post ang {plan} ng hanggang {postsPerDay} kada araw, {postsPerMonth} kada buwan, at {used} ang gagamitin mo, kaya walang nililimitahan ang plan dito.",
-  "badge.cap.headroom":
-    "Nagpo-post ang {plan} ng hanggang {postsPerDay} kada araw. {used} na roon ang gagamitin mo, kaya {allowed} pang video lang ang kayang bilhin ng nabawing oras, hindi ang {wanted} na may oras ka sana.",
-  "badge.cap.clipped":
-    "Nagpo-post ang {plan} ng {postsPerDay} kada araw at {videosPerDay} ang ginagawa mo. Ang mga talagang mailalathala lang ang binilang namin, at wala nang puwang para i-post ang anumang mabibili ng naitipid na oras.",
-  "badge.cap.missingLeg":
-    "Ina-automate ng {plan} ang {saved} sa {minutes} minuto mo. Sa iyo pa rin ang natitira, at kinukuha rin ng mga plan sa itaas ang pag-edit at pag-isip ng ideya.",
-  "badge.personal.caveat":
-    "Magaspang na tantiya: kailangan mo pa rin ng mga campaign na pupuno sa mga oras.",
-
-  // ── Ang clip lines sa card na umabot na sa hangganan nito ──────────────
-  "plan.clip.postingCap":
-    "Nagpo-post ang {plan} ng {postsPerDay} kada araw. {videosPerDay} ang sabi mo, kaya {manual} kada araw ang mananatiling manu-mano.",
-  "plan.clip.headroom":
-    "Puno na sa {used} ang {postsPerDay} kada araw ng {plan}. May puwang pa para sa {allowed}, hindi para sa {wanted} na may oras ka sana.",
-  "plan.clip.missingLeg":
-    "Ina-automate ng {plan} ang {saved} sa {minutes} minuto mo. Sa iyo pa rin ang pag-edit at pag-isip ng ideya.",
-  "plan.clip.full":
-    "Sa {videosPerDay} kada araw, puno na ang {plan}. Walang mapaglalagyan ang oras na naitipid nito.",
-  "plan.clip.upgrade": "Nagpo-post ang {plan} ng {postsPerDay} kada araw.",
-  "plan.clip.ceiling": "Ang Max ang hangganan namin, {postsPerDay} kada araw.",
-  "plan.sameAsPro": "Pareho sa Pro sa dami na ito. Nagbibigay ang Max ng {extraPosts} pang post bawat araw kapag lumaki ka na.",
 
   // ── Ang pinagsasaluhang pricing prose ──────────────────────────────────
   // ⬅️ BOTH RETRANSLATED 2026-09-03: the inspiration library moved from Lite to
@@ -373,7 +324,7 @@ export const landing = {
 
   // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
   // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
-  "plan.line.lite.0": "{posts} upload kada araw",
+  "plan.line.lite.0": "{posts} post bawat araw",
   "plan.line.lite.1": "{deals} UGC deal",
   "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
   "plan.line.lite.3": "{refreshes} view refresh kada araw",
@@ -381,12 +332,14 @@ export const landing = {
   "plan.not.lite.0": "Video editing",
   "plan.line.pro.0": "{posts} post bawat araw",
   "plan.line.pro.1": "{deals} UGC deal",
-  "plan.line.pro.2": "Video editing na gawa para sa iyo",
-  "plan.line.pro.3": "Inspiration library",
+  "plan.line.pro.2": "{refreshes} view refresh kada araw",
+  "plan.line.pro.3": "Video editing na gawa para sa iyo",
+  "plan.line.pro.4": "Inspiration library",
   "plan.line.max.0": "{posts} post bawat araw",
   "plan.line.max.1": "{deals} UGC deal",
-  "plan.line.max.2": "Video editing na gawa para sa iyo",
-  "plan.line.max.3": "AI research agent",
+  "plan.line.max.2": "{refreshes} view refresh kada araw",
+  "plan.line.max.3": "Video editing na gawa para sa iyo",
+  "plan.line.max.4": "AI research agent",
   "plan.not.pro.0": "AI research agent",
   "plan.getHeading": "Ang makukuha mo",
   "plan.notHeading": "Hindi kasama",

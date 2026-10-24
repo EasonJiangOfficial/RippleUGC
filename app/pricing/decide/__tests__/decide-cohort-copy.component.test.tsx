@@ -313,7 +313,8 @@ describe("the cards come first: there is no typeform in front of the payment", (
     expect(proM).toContain("$69/mo");
     expect(maxM).toContain("$99/mo");
     // The 2026-10-23 limits, on the cards.
-    expect(liteM).toContain("5 uploads a day");
+    // 2026-10-23 (review UI-2): Lite says "posts a day", the same unit as Pro and Max.
+    expect(liteM).toContain("5 posts a day");
     expect(liteM).toContain("1 UGC deal");
     expect(proM).toContain("20 posts a day");
   });

@@ -158,7 +158,8 @@ describe("the landing pricing cards, on first mount", () => {
     }
     const [lite, pro, max] = cards.map((c) => c.textContent ?? "");
     // 2026-10-23 ruling: Lite 1 UGC deal and 5 a day; Pro 20 a day.
-    expect(lite).toContain("5 uploads a day");
+    // 2026-10-23 (review UI-2): Lite says "posts a day", the same unit as Pro and Max.
+    expect(lite).toContain("5 posts a day");
     expect(lite).toContain("1 UGC deal");
     expect(lite).not.toContain("1 UGC deals");
     expect(pro).toContain("20 posts a day");

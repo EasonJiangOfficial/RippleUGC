@@ -60,6 +60,7 @@ import { hasInspirationAccess } from "@/lib/inspiration/ugm-access";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { planForPriceId, stripe } from "@/lib/stripe";
+import { liteLegacyLimitsWrite } from "@/lib/stripe/lite-legacy";
 import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
 import {
   needsTrialDecision,
@@ -230,8 +231,9 @@ export type { EffectivePlanUser };
 /**
  * THE ONE PER-USER LIMITS LOOKUP. `PLAN_LIMITS[plan]`, except a Lite
  * subscriber from before 2026-10-23 (`User.liteLegacyLimits`, owner "1. A")
- * keeps the old Lite caps while they stay on LITE. On any other plan the flag
- * does nothing. Every cap below and `lib/campaign-archive.ts` read this.
+ * keeps the old Lite caps while they stay on LITE AND on the old Lite price
+ * (the billing writes clear the flag when the price moves: see
+ * lib/stripe/lite-legacy.ts). On any other plan the flag does nothing. Every cap below and `lib/campaign-archive.ts` read this.
  */
 export function planLimitsFor(
   plan: Plan,
@@ -736,6 +738,7 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
       plan: true,
       stripeCustomerId: true,
       stripeSubscriptionId: true,
+      stripePriceId: true,
       trialEndsAt: true,
       creatorTrialAcceptedAt: true,
       creatorTrialCompletedAt: true,
@@ -829,6 +832,7 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
             ? { creatorTrialCompletedAt: new Date() }
             : {}),
           stripePriceId: priceId,
+          ...liteLegacyLimitsWrite(user.stripePriceId, priceId!, plan),
           // Record WHAT IS BILLED, not just which price — the tier alone
           // cannot price a grandfathered subscriber (see lib/pricing-revenue.ts).
           ...(() => {
@@ -925,6 +929,7 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
             plan,
             stripeSubscriptionId: trialingSub.id,
             stripePriceId: priceId,
+            ...liteLegacyLimitsWrite(user.stripePriceId, priceId!, plan),
             // Recorded on a TRIALING sub too: the amount is what they will be
             // billed when the trial converts. Revenue gating is a separate
             // question (costs-per-user zeroes MRR during an active trial).
@@ -985,6 +990,7 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
           stripePriceAmountCents: null,
           stripePriceInterval: null,
           planExpiresAt: null,
+          liteLegacyLimits: false,
         },
       });
       if (count === 0) {
@@ -1798,6 +1804,9 @@ export async function getPlanStatus(userId: string) {
     // ReconcileGate blocks the app and routes to /reconcile when this is true.
     needsReconcile,
     limits,
+    // A pre-2026-10-23 Lite subscriber on the old Lite caps. /pricing/decide
+    // tells them choosing Lite again moves them to the new Lite (review m4).
+    liteLegacyLimits: plan === "LITE" && user.liteLegacyLimits === true,
     trial: {
       isTrialing,
       // ⚠️ GUARDED ON THE SUBSCRIPTION, NOT ON `!isPro`. The old guard existed to
@@ -1965,6 +1974,8 @@ export function impersonationViewPlanStatus() {
     // consumers; lets new ones branch if needed.
     impersonating: true as const,
     limits,
+    // Shape parity with getPlanStatus.
+    liteLegacyLimits: false,
     trial: {
       isTrialing: false,
       trialExpired: false,

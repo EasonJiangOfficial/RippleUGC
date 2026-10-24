@@ -3,18 +3,19 @@
  *
  * Owner, 2026-08-31: *"also have it on the landing page nav bar too to
  * translate the landing page"*. This fragment covers the money half of that
- * page: `components/pricing/PlanEarningsBadge.tsx` (`badge.*`, `flow.capacity.*`),
- * the Monthly / Yearly toggle on the landing cards (`flow.cards.*`), and the
- * shared pricing prose the landing cards render (`plan.*`, `trial.*`).
+ * page: the Monthly / Yearly toggle on the landing cards (`flow.cards.*`) and
+ * the shared pricing prose the landing cards render (`plan.*`, `trial.*`).
+ * The earnings badge (`badge.*`, `plan.clip.*`, `plan.sameAsPro`,
+ * `flow.capacity.*`) went with the typeform on 2026-10-23.
  *
  * ⛔ THE EARNINGS TYPEFORM IS GONE (owner, 2026-10-23: *"get rid of the
  * typeform thing and just show the pricing cards"*). Its screens and the
  * `flow.*` keys only they read were deleted from all five catalogues. Do not
  * re-add a `flow.*` key without a reader.
  *
- * ═══ FOUR PREFIXES, AND ONLY FOUR ═════════════════════════════════════════
- * `flow.` `badge.` `plan.` `trial.`. The sibling fragments (`./page`,
- * `./demo`) own every other prefix; the spread in `./index` makes a collision
+ * ═══ THREE PREFIXES, AND ONLY THREE ═══════════════════════════════════════
+ * `flow.` `plan.` `trial.`. The sibling fragments (`./page`, `./demo`) own
+ * every other prefix; the spread in `./index` makes a collision
  * a TYPE error rather than a silent last-one-wins.
  *
  * ═══ WHOLE SENTENCES, NEVER FRAGMENTS ═════════════════════════════════════
@@ -54,13 +55,6 @@ import { TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
 import type { Translator, Vars } from "@/lib/i18n/catalogue";
 
 export const landingPricing = {
-  "flow.capacity.scenario": "At {deals} active Deals ({videos} videos/day), keeping your videos per Deal, pay, and time per video the same: {scenario}/mo scenario. {limit}",
-  "flow.capacity.limit": "That is {plan}'s UGC Deal limit.",
-  // UI-2 (2026-10-22): the scenario can run past the plan's daily posting cap
-  // (Pro 3 Deals at 5 a Deal is 15 a day on a 10-a-day plan). Said, not hidden.
-  // No cap figure here: the card's own list already prints posts a day, and a
-  // figure gets one home (owner 2026-10-20).
-  "flow.capacity.manual": "Past {plan}'s daily posting limit, {manual} a day would stay manual.",
 
   // ── The Monthly / Yearly toggle over the landing cards ──────────────────
   // The yearly view's sub-line. ⚠️ A SECOND KEY RATHER THAN A REUSE OF
@@ -72,83 +66,6 @@ export const landingPricing = {
   "flow.cards.monthly": "Monthly",
   "flow.cards.yearly": "Yearly",
   "flow.cards.intervalAria": "Show yearly prices instead of monthly",
-
-  // ── PlanEarningsBadge ───────────────────────────────────────────────────
-  "badge.cta": "Make up to {amount}+/mo",
-  "badge.why": "Why {amount}+/mo?",
-  // The plan name is a TOKEN, not a prefix concatenated in JSX: a translator
-  // has to be free to put it somewhere other than the front.
-  "badge.assumption":
-    "{plan}: {videosPerDay} videos/day × {minutesSaved} min automated × {days} days = {hoursBack} hrs back, reinvested at {minutesPerVideo} min a video and {basePay} base pay.",
-  // Three whole sentences rather than one sentence with a swapped-in clause.
-  // The clause ("an 8-hour day") is not orderable inside a translated
-  // sentence, and English grammar is not a contract other languages signed.
-  "badge.bound.postingCap":
-    "Bound by this plan's posting cap. Rough estimate; you still need the campaigns.",
-  "badge.bound.workingDay":
-    "Bound by an 8-hour day. Rough estimate; you still need the campaigns.",
-  "badge.bound.brands":
-    "Bound by the brands modelled. Rough estimate; you still need the campaigns.",
-
-  // ── The PERSONALISED badge, once the visitor has run the typeform ──────
-  // ⚠️ A DIFFERENT SENTENCE FROM `badge.cta`, ON PURPOSE. The generic figure
-  // is "up to, for a modelled creator"; this one is "for you, at the volume
-  // you just told us". Two different claims may not share one set of words.
-  "badge.personal.cta": "You'd make {amount}/mo on {plan}",
-  "badge.personal.why": "How we got to {amount} more on {plan}",
-  "badge.personal.today":
-    "You make {videosPerDay} videos a day, so {videosPerMonth} a month over the {days} days we model. At {basePay} each, that is the {monthlyBasePay} you already earn, for {hours} hours of work at {minutes} minutes a video.",
-  "badge.personal.automates":
-    "{plan} takes {saved} of those {minutes} minutes. Filming stays yours. That is {hoursBack} hours a month back.",
-  "badge.personal.reinvest":
-    "We value those hours at your own pace today, {minutes} minutes a video, not the {withRipple} Ripple leaves you. That is {extraVideos} more videos, or {extraEarnings}.",
-  // Shown INSTEAD of the reinvestment sentence when the uplift is zero. Saying
-  // "200 hours back, so 0 more videos" is the panel insulting its own number.
-  "badge.personal.noUplift":
-    "The hours it saves you have nowhere to go on this plan, so we count no extra videos and no extra income.",
-  // ⚠️ THE CAP DISCLOSURE IS MANDATORY AND HAS NO "OMIT" BRANCH. It has four
-  // forms and the component picks by which constraint actually bound.
-  "badge.cap.none":
-    "{plan} posts up to {postsPerDay} a day, {postsPerMonth} a month, and you'd be using {used}, so nothing here is capped by the plan.",
-  "badge.cap.headroom":
-    "{plan} posts up to {postsPerDay} a day. You'd already be using {used} of them, so the reclaimed hours can only buy {allowed} more videos, not the {wanted} you'd have time for.",
-  "badge.cap.clipped":
-    "{plan} posts {postsPerDay} a day and you make {videosPerDay}. We only counted the ones it would actually publish, and it leaves no room to post anything the saved time buys.",
-  "badge.cap.missingLeg":
-    "{plan} automates {saved} of your {minutes} minutes. The rest stays with you, and the plans above take editing and ideating too.",
-  // ⬅️ 2026-09-01: this used to say auto-warm-up "saves you no time here,
-  // because almost nobody was doing it by hand". The owner supplied a figure
-  // (*"warmup is like 10 mins per account that itd usually take"*) and that
-  // sentence became false on every surface that carried it. `{minutes}` is
-  // this plan's own `warmupMinutesSaved`, so LITE — which gets no warm-up at
-  // all — never sees this half of the sentence.
-  "badge.personal.caveat":
-    "A rough estimate: you still need the campaigns to fill the hours.",
-
-  // ── The clip lines on a card whose ceiling binds ────────────────────────
-  // A silently shrunken number reads as the product being weak, so the ceiling
-  // is stated in the card's own words and the plan that clears it is named.
-  // This is a FACT in --color-warning, not an error: the visitor has not done
-  // anything wrong.
-  "plan.clip.postingCap":
-    "{plan} posts {postsPerDay} a day. You said {videosPerDay}, so {manual} a day would stay manual.",
-  "plan.clip.headroom":
-    "{plan}'s {postsPerDay} a day is full at {used}. There is room for {allowed} more, not the {wanted} you'd have time for.",
-  "plan.clip.missingLeg":
-    "{plan} automates {saved} of your {minutes} minutes. Editing and ideating stay with you.",
-  "plan.clip.full":
-    "At {videosPerDay} a day, {plan} is already full. The time it saves you has nowhere to go.",
-  "plan.clip.upgrade": "{plan} posts {postsPerDay} a day.",
-  "plan.clip.ceiling": "Max is our ceiling, {postsPerDay} a day.",
-  // ⬅️ WAS a bare "Same as Pro at this volume." (2026-09-01). Owner: *"also
-  // how is pro and max the same earnings"*. The tie is REAL — PRO and MAX
-  // automate the identical legs, so nothing but posting capacity separates
-  // them until you exceed PRO's cap — and ⛔ inventing a gap on a pricing page
-  // would be worse than the tie. But a card that only admits the tie argues
-  // AGAINST itself on the tier it is trying to sell, and this is now also the
-  // card carrying the free trial. So it states the tie AND what MAX actually
-  // buys: posting headroom, derived from `PLAN_LIMITS`, never typed.
-  "plan.sameAsPro": "The same as Pro at this volume. Max buys {extraPosts} more posts a day for when you outgrow it.",
 
   // ⬅️ `plan.bridge` DELETED 2026-09-01 ("You'd post {count} a day. Here's
   // what each plan actually gets you."). Owner: *"get rid of this sectoin
@@ -162,7 +79,8 @@ export const landingPricing = {
   // typed. ⛔ NO LINE NAMES A CREDIT COUNT (owner, 2026-10-23: *"Just offer
   // editing services for Pro and Max. Don't offer any credits."*).
   // ⛔ NO "Boosted phone posting" ROW under Lite: boosted posting has ended.
-  "plan.line.lite.0": "{posts} uploads a day",
+  // The same unit as Pro and Max: the three cards sit side by side (review UI-2, 2026-10-23).
+  "plan.line.lite.0": "{posts} posts a day",
   // Singular: Lite holds one UGC deal (owner, 2026-10-23).
   "plan.line.lite.1": "{deals} UGC deal",
   "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
@@ -170,12 +88,14 @@ export const landingPricing = {
   "plan.line.lite.4": "Google Drive batch import",
   "plan.line.pro.0": "{posts} posts a day",
   "plan.line.pro.1": "{deals} UGC deals",
-  "plan.line.pro.2": "Video editing done for you",
-  "plan.line.pro.3": "Inspiration library",
+  "plan.line.pro.2": "{refreshes} view refreshes a day",
+  "plan.line.pro.3": "Video editing done for you",
+  "plan.line.pro.4": "Inspiration library",
   "plan.line.max.0": "{posts} posts a day",
   "plan.line.max.1": "{deals} UGC deals",
-  "plan.line.max.2": "Video editing done for you",
-  "plan.line.max.3": "AI research agent",
+  "plan.line.max.2": "{refreshes} view refreshes a day",
+  "plan.line.max.3": "Video editing done for you",
+  "plan.line.max.4": "AI research agent",
   "plan.not.lite.0": "Video editing",
   "plan.not.pro.0": "AI research agent",
   "plan.getHeading": "What you get",

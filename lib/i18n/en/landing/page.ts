@@ -3,7 +3,7 @@
  *
  * OWNED BY the page extraction of the landing i18n split. The sibling
  * fragments are `./demo.ts` (components/landing/InteractiveDemo.tsx) and
- * `./pricing.ts` (components/pricing/PlanEarningsBadge + the landing plan cards).
+ * `./pricing.ts` (the landing plan cards).
  * All three are spread into ONE flat `landing` namespace by `./index.ts`, so a
  * key defined twice is a TYPE error rather than a silent last-one-wins.
  *

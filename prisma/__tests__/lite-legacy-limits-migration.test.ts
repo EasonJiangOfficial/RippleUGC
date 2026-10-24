@@ -48,7 +48,10 @@ describe("lite_legacy_limits — shape", () => {
   });
 });
 
-describe("nothing in the app writes the flag", () => {
+// Moved 2026-10-23 (review M1): the app now CLEARS the flag when the price
+// leaves the old Lite price, so "no app writer" became "the app only ever
+// clears it, and only lib/stripe/lite-legacy.ts sets it, from an old Lite id".
+describe("the app only clears the flag; only an old Lite price id sets it", () => {
   function walk(dir: string, out: string[] = []): string[] {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === "node_modules" || entry.name === "__tests__") continue;
@@ -59,18 +62,53 @@ describe("nothing in the app writes the flag", () => {
     return out;
   }
 
-  it("the only writer is this migration (a new Lite subscriber never gets it)", () => {
+  it("every Prisma write of it is `false` or the price rule, and no raw SQL assigns it", () => {
     const files = ["app", "lib", "components", "worker", "scripts"].flatMap((d) => walk(join(process.cwd(), d)));
     expect(files.length).toBeGreaterThan(500);
-    const readers: string[] = [];
+    const writers: string[] = [];
     for (const file of files) {
       const src = readFileSync(file, "utf8");
       if (!src.includes("liteLegacyLimits")) continue;
-      readers.push(file);
-      // A Prisma write names it inside `data: { ... }`; raw SQL assigns it.
-      expect(src, file).not.toMatch(/data\s*:\s*\{[^}]*liteLegacyLimits/);
+      for (const m of src.matchAll(/data\s*:\s*\{[^}]*?liteLegacyLimits\s*:\s*([A-Za-z]+)/g)) {
+        expect(m[1], file).toBe("false");
+      }
       expect(src, file).not.toMatch(/"liteLegacyLimits"\s*=/);
+      if (src.includes("liteLegacyLimitsWrite(")) writers.push(file.slice(process.cwd().length + 1));
     }
-    expect(readers.length).toBeGreaterThan(0);
+    // The webhook, the Stripe sync and the in-place plan change: the three paths that write a price id.
+    expect(writers.sort()).toEqual([
+      "app/api/stripe/webhook/route.ts",
+      "lib/plan.ts",
+      "lib/stripe/lite-legacy.ts",
+      "lib/stripe/live-plan-change.ts",
+    ]);
+  });
+
+  it("the only `true` is the old-Lite-price branch", () => {
+    const src = readFileSync(join(process.cwd(), "lib", "stripe", "lite-legacy.ts"), "utf8");
+    expect(src.match(/liteLegacyLimits: true/g)).toHaveLength(1);
+    expect(src).toMatch(/nextPlan === "LITE" && legacyLitePriceIds\(\)\.includes\(nextPriceId\)\) \{\s*return \{ liteLegacyLimits: true \}/);
+  });
+});
+
+// Review M2 (2026-10-23): the env is read at build time, so a deploy of the OLD
+// code after the sold Lite vars are repointed sells $29 Lite under 3 / 40, and
+// the migration then grandfathers those buyers. The runbook must order it.
+describe("the runbook orders the Lite env change around the merge", () => {
+  const RUNBOOK = readFileSync(join(process.cwd(), "docs", "V2-DEPLOY-RUNBOOK.md"), "utf8");
+  const section = RUNBOOK.slice(RUNBOOK.indexOf("`20261023120000_lite_legacy_limits` is additive"));
+  const order = section.slice(0, section.indexOf("`20261022120000_discord_trending_feed_one_per_org`"));
+
+  it("sets the old ids in the CSV name the pre-merge code reads, BEFORE the repoint", () => {
+    const csv = order.indexOf("`STRIPE_PRICE_LEGACY_LITE` (CSV)");
+    const repoint = order.indexOf("repoint `STRIPE_LITE_PRICE_MONTHLY`");
+    expect(csv).toBeGreaterThan(0);
+    expect(repoint).toBeGreaterThan(csv);
+    expect(order).toContain("Merge no other PR to main between the repoint and this change's");
+  });
+
+  it("reconciles the flag against the real price after the deploy, both directions", () => {
+    expect(order).toMatch(/UPDATE "User" SET "liteLegacyLimits" = true\s+WHERE "plan" = 'LITE' AND "stripePriceId" IN \('<old \$49 id>'/);
+    expect(order).toMatch(/UPDATE "User" SET "liteLegacyLimits" = false WHERE "plan" = 'LITE' AND "stripePriceId" IN \('<new \$29 id>'/);
   });
 });
