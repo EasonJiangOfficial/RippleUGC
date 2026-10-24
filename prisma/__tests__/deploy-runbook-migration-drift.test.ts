@@ -509,9 +509,9 @@ const RUNBOOK_PATH = fileURLToPath(
 // 200 -> 201 on 2026-10-22: 20261022180000_user_daily_target_reminders (two
 // additive User columns, emailOnDailyTarget + timezone, no backfill). No
 // production read from this branch.
-// 201 -> 203 on 2026-10-23: 20261023100000_monthly_edit_limits (two nullable
+// 201 -> 203 on 2026-10-23: 20261024000100_monthly_edit_limits (two nullable
 // SiteSettings INTEGER columns with DEFAULT 7 / 11, the included monthly edits)
-// and 20261023110000_plan_credits_expiry (data only: plan credits expired,
+// and 20261024000200_plan_credits_expiry (data only: plan credits expired,
 // owner chose "expire"). Production counts in §1 are from a 2026-10-23
 // read-only read; no _prisma_migrations read from this branch.
 // Read-only refresh 2026-10-23T20:32:19.457Z (origin/main): all 201 prior local
@@ -519,7 +519,7 @@ const RUNBOOK_PATH = fileURLToPath(
 // 203 -> 204 on 2026-10-23: forward-merge of origin/main brings
 // 20261022180000_deal_account_sets (#1849, phase 1, pending on production at
 // that read). Pending now: it, then the two credits migrations above.
-// 204 -> 205 on 2026-10-23: 20261023120000_lite_legacy_limits (one additive
+// 204 -> 205 on 2026-10-23: 20261024000300_lite_legacy_limits (one additive
 // User column + one flag write for the LITE users with a subscription, 22 on
 // a 2026-10-23 read-only count; owner "1. A"). No _prisma_migrations read from
 // this branch.
@@ -528,9 +528,9 @@ const EXPECTED_TOTAL_MIGRATION_DIRS = 205;
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
   "20261022180000_deal_account_sets",
-  "20261023100000_monthly_edit_limits",
-  "20261023110000_plan_credits_expiry",
-  "20261023120000_lite_legacy_limits",
+  "20261024000100_monthly_edit_limits",
+  "20261024000200_plan_credits_expiry",
+  "20261024000300_lite_legacy_limits",
 ];
 
 function migrationDirs(): string[] {

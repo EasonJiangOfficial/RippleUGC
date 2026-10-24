@@ -100,7 +100,7 @@ model User {
   /// asked about the existing Lite subscribers, answered "1. A": keep their
   /// price and old limits). They keep 3 UGC deals and 40 posts a day while
   /// they stay on LITE (`planLimitsFor`, lib/plan.ts); on any other plan the
-  /// flag does nothing. Set by 20261023120000_lite_legacy_limits for every
+  /// flag does nothing. Set by 20261024000300_lite_legacy_limits for every
   /// LITE user with a stripeSubscriptionId. After that it follows the price
   /// (lib/stripe/lite-legacy.ts `liteLegacyLimitsWrite`): true on an old Lite
   /// price id, false once the price moves to anything else (the new Lite

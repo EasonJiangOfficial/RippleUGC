@@ -3,7 +3,7 @@
  *
  * Owner, 2026-10-23: "Just offer editing services for Pro and Max. Don't offer
  * any credits." Asked about the credits plans already granted, the owner chose
- * "expire". `20261023110000_plan_credits_expiry` runs once against production
+ * "expire". `20261024000200_plan_credits_expiry` runs once against production
  * money, so its guards are asserted here against the checked-in SQL rather
  * than trusted to review. The QA-lane test
  * `__tests__/qa/plan-credits-expiry-migration/` runs the same file on Postgres.
@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { CREDIT_RATE_VERSION } from "@/lib/credits/rates";
 import { acquireCreditAccountLock } from "@/lib/credits/tx";
 
-const DIR = "20261023110000_plan_credits_expiry";
+const DIR = "20261024000200_plan_credits_expiry";
 const MIGRATIONS = join(process.cwd(), "prisma", "migrations");
 const RAW = readFileSync(join(MIGRATIONS, DIR, "migration.sql"), "utf8");
 const HEADER = RAW.split("\n").filter((l) => l.trim().startsWith("--")).join("\n");

@@ -5,8 +5,8 @@ The candidate has 202 local migration directories. All 201 prior local names
 are applied in production; the ledger has 409 distinct successful migrations and
 zero unresolved. The sole pending local migration is
 `20261022180000_deal_account_sets`. No production write was performed.
-This branch then adds `20261023100000_monthly_edit_limits`,
-`20261023110000_plan_credits_expiry` and `20261023120000_lite_legacy_limits` (205 directories, 4 pending; §1).
+This branch then adds `20261024000100_monthly_edit_limits`,
+`20261024000200_plan_credits_expiry` and `20261024000300_lite_legacy_limits` (205 directories, 4 pending; §1).
 Repeat §6 before applying any migration. This supersedes historical counts below.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -159,8 +159,8 @@ on `main`):
    merge. Do not bump the number alone.
 2. **The current pending migrations in §1** (3 as of 2026-10-23: `20261022180000_deal_account_sets`, from
    `origin/main` (#1849); follow [the staged account-set rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md). Then
-   `20261023100000_monthly_edit_limits`, two additive `SiteSettings` columns, then
-   `20261023110000_plan_credits_expiry`, data only. Run §1's plan credits expiry pre-flight before the deploy).
+   `20261024000100_monthly_edit_limits`, two additive `SiteSettings` columns, then
+   `20261024000200_plan_credits_expiry`, data only. Run §1's plan credits expiry pre-flight before the deploy).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -453,28 +453,28 @@ After (still not cutover):
 
 `prisma/migrations/` has **205** migration directories in this branch. A fresh
 read-only production query (2026-10-23 20:32:19 UTC) verified all 201 prior local names applied, 409 distinct
-successful migrations in the ledger and zero unresolved migrations. `20261023100000_monthly_edit_limits`,
-`20261023110000_plan_credits_expiry` and `20261023120000_lite_legacy_limits` were added on this branch after that
+successful migrations in the ledger and zero unresolved migrations. `20261024000100_monthly_edit_limits`,
+`20261024000200_plan_credits_expiry` and `20261024000300_lite_legacy_limits` were added on this branch after that
 read, so repeat §6 before the deploy.
 **4 are pending** in the local candidate:
 
 ```text
 20261022180000_deal_account_sets
-20261023100000_monthly_edit_limits
-20261023110000_plan_credits_expiry
-20261023120000_lite_legacy_limits
+20261024000100_monthly_edit_limits
+20261024000200_plan_credits_expiry
+20261024000300_lite_legacy_limits
 ```
 
 `20261022180000_deal_account_sets` is phase 1 only. It keeps the legacy campaignId unique index so
 old OAuth clients remain safe during release. See [the staged rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
 
-`20261023100000_monthly_edit_limits` is additive only (owner 2026-10-23: "Just offer editing services for Pro and
+`20261024000100_monthly_edit_limits` is additive only (owner 2026-10-23: "Just offer editing services for Pro and
 Max. Don't offer any credits."): `SiteSettings.proMonthlyEditLimit INTEGER DEFAULT 7` and
 `SiteSettings.maxMonthlyEditLimit INTEGER DEFAULT 11`, both `ADD COLUMN IF NOT EXISTS`, nullable (NULL = unlimited).
 The DEFAULT fills the one existing row, so Pro includes 7 edits and Max 11 per billing period from the moment it
 applies. It cannot fail on apply. Each edit over the limit debits 4 purchased credits.
 
-`20261023110000_plan_credits_expiry` is data only (owner 2026-10-23, asked what happens to granted plan credits:
+`20261024000200_plan_credits_expiry` is data only (owner 2026-10-23, asked what happens to granted plan credits:
 "expire"). One `DO` block: every ACTIVE `CreditAccount` with `balanceCredits > 0`, no `TOPUP` ledger entry and no
 `CreditCycleEvent` (`cycleKey` `plan-credits-retired-2026-10-23`, `EXPIRY`) gets the credit-account advisory lock
 (same key and order as `lib/credits/tx.ts`), a row lock, one `EXPIRY` ledger entry for the whole balance, one
@@ -516,7 +516,7 @@ If any appear, the fix is `expireCycleCredits` (lib/credits/cycle.ts) for each o
 `cycleKey` (e.g. `plan-credits-retired-2026-10-23-late`). Never re-run this file: `migrate deploy` will not run an
 applied migration again, and the `cycleKey` guard already marks those accounts as done.
 
-`20261023120000_lite_legacy_limits` is additive plus one flag write (owner 2026-10-23: the new Lite is $29 with
+`20261024000300_lite_legacy_limits` is additive plus one flag write (owner 2026-10-23: the new Lite is $29 with
 1 UGC deal and 5 posts a day; asked about the existing Lite subscribers, "1. A": they keep their price and old
 limits). It adds `User.liteLegacyLimits BOOLEAN NOT NULL DEFAULT false` (`ADD COLUMN IF NOT EXISTS`; the DEFAULT
 fills every row with false) and sets it to true for every user with `plan = 'LITE'` and a non-null

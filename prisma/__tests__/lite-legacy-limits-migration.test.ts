@@ -11,7 +11,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const DIR = "20261023120000_lite_legacy_limits";
+const DIR = "20261024000300_lite_legacy_limits";
 const RAW = readFileSync(join(process.cwd(), "prisma", "migrations", DIR, "migration.sql"), "utf8");
 const SQL = RAW.split("\n")
   .filter((line) => !line.trim().startsWith("--"))
@@ -96,7 +96,7 @@ describe("the app only clears the flag; only an old Lite price id sets it", () =
 // the migration then grandfathers those buyers. The runbook must order it.
 describe("the runbook orders the Lite env change around the merge", () => {
   const RUNBOOK = readFileSync(join(process.cwd(), "docs", "V2-DEPLOY-RUNBOOK.md"), "utf8");
-  const section = RUNBOOK.slice(RUNBOOK.indexOf("`20261023120000_lite_legacy_limits` is additive"));
+  const section = RUNBOOK.slice(RUNBOOK.indexOf("`20261024000300_lite_legacy_limits` is additive"));
   const order = section.slice(0, section.indexOf("`20261022120000_discord_trending_feed_one_per_org`"));
 
   it("sets the old ids in the CSV name the pre-merge code reads, BEFORE the repoint", () => {
