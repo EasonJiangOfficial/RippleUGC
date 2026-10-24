@@ -1,0 +1,74 @@
+[
+  {
+    "key": "desktop-existing-missing",
+    "disabled": true,
+    "poolDisabled": true,
+    "poolLabel": "Send clips to Ripple editors · 4 credits",
+    "overflow": false,
+    "notice": "Raw clips for your editor\n\nSend these to Demo editor\n\nDrag your files here\n\nVideos, photos and sound files. Add as many as you need, up to 20 files and 1 GB in total.\n\nChoose multiple files\n\nraw-clip.mp4\n\nClip · 2 MB\n\n1 of 20 files · 2 MB of 1 GB used\n\nChoose where these clips go\nDemo editor\nRipple editors\nNotes for your editor (optional)\nSend clips to Demo editor\n\nAdd a reference video before sending clips to an editor.\n\nChoose a reference video\nAdd a reference video before sending clips to an editor.",
+    "errors": []
+  },
+  {
+    "key": "desktop-existing-reference",
+    "disabled": false,
+    "poolDisabled": false,
+    "poolLabel": "Send clips to Ripple editors · 4 credits",
+    "overflow": false,
+    "notice": "Raw clips for your editor\n\nSend these to Demo editor\n\nDrag your files here\n\nVideos, photos and sound files. Add as many as you need, up to 20 files and 1 GB in total.\n\nChoose multiple files\n\nraw-clip.mp4\n\nClip · 2 MB\n\n1 of 20 files · 2 MB of 1 GB used\n\nChoose where these clips go\nDemo editor\nRipple editors\nNotes for your editor (optional)\nSend clips to Demo editor",
+    "errors": []
+  },
+  {
+    "key": "desktop-draft-missing",
+    "disabled": true,
+    "poolDisabled": true,
+    "poolLabel": "Send clips to Ripple editors · 4 credits",
+    "overflow": false,
+    "notice": "Raw clips for your editor\n\nSend these to Demo editor\n\nDrag your files here\n\nVideos, photos and sound files. Add as many as you need, up to 20 files and 1 GB in total.\n\nChoose multiple files\n\nraw-clip.mp4\n\nClip · 2 MB\n\n1 of 20 files · 2 MB of 1 GB used\n\nChoose where these clips go\nDemo editor\nRipple editors\nNotes for your editor (optional)\nSend clips to Demo editor\n\nAdd a reference video before sending clips to an editor.\n\nChoose a reference video\nAdd a reference video before sending clips to an editor.",
+    "errors": []
+  },
+  {
+    "key": "desktop-draft-reference",
+    "disabled": false,
+    "poolDisabled": false,
+    "poolLabel": "Send clips to Ripple editors · 4 credits",
+    "overflow": false,
+    "notice": "Raw clips for your editor\n\nSend these to Demo editor\n\nDrag your files here\n\nVideos, photos and sound files. Add as many as you need, up to 20 files and 1 GB in total.\n\nChoose multiple files\n\nraw-clip.mp4\n\nClip · 2 MB\n\n1 of 20 files · 2 MB of 1 GB used\n\nChoose where these clips go\nDemo editor\nRipple editors\nNotes for your editor (optional)\nSend clips to Demo editor",
+    "errors": []
+  },
+  {
+    "key": "mobile-existing-missing",
+    "disabled": true,
+    "poolDisabled": true,
+    "poolLabel": "Send clips to Ripple editors · 4 credits",
+    "overflow": false,
+    "notice": "Raw clips for your editor\n\nSend these to Demo editor\n\nDrag your files here\n\nVideos, photos and sound files. Add as many as you need, up to 20 files and 1 GB in total.\n\nChoose multiple files\n\nraw-clip.mp4\n\nClip · 2 MB\n\n1 of 20 files · 2 MB of 1 GB used\n\nChoose where these clips go\nDemo editor\nRipple editors\nNotes for your editor (optional)\nSend clips to Demo editor\n\nAdd a reference video before sending clips to an editor.\n\nChoose a reference video\nAdd a reference video before sending clips to an editor.",
+    "errors": []
+  },
+  {
+    "key": "mobile-existing-reference",
+    "disabled": false,
+    "poolDisabled": false,
+    "poolLabel": "Send clips to Ripple editors · 4 credits",
+    "overflow": false,
+    "notice": "Raw clips for your editor\n\nSend these to Demo editor\n\nDrag your files here\n\nVideos, photos and sound files. Add as many as you need, up to 20 files and 1 GB in total.\n\nChoose multiple files\n\nraw-clip.mp4\n\nClip · 2 MB\n\n1 of 20 files · 2 MB of 1 GB used\n\nChoose where these clips go\nDemo editor\nRipple editors\nNotes for your editor (optional)\nSend clips to Demo editor",
+    "errors": []
+  },
+  {
+    "key": "mobile-draft-missing",
+    "disabled": true,
+    "poolDisabled": true,
+    "poolLabel": "Send clips to Ripple editors · 4 credits",
+    "overflow": false,
+    "notice": "Raw clips for your editor\n\nSend these to Demo editor\n\nDrag your files here\n\nVideos, photos and sound files. Add as many as you need, up to 20 files and 1 GB in total.\n\nChoose multiple files\n\nraw-clip.mp4\n\nClip · 2 MB\n\n1 of 20 files · 2 MB of 1 GB used\n\nChoose where these clips go\nDemo editor\nRipple editors\nNotes for your editor (optional)\nSend clips to Demo editor\n\nAdd a reference video before sending clips to an editor.\n\nChoose a reference video\nAdd a reference video before sending clips to an editor.",
+    "errors": []
+  },
+  {
+    "key": "mobile-draft-reference",
+    "disabled": false,
+    "poolDisabled": false,
+    "poolLabel": "Send clips to Ripple editors · 4 credits",
+    "overflow": false,
+    "notice": "Raw clips for your editor\n\nSend these to Demo editor\n\nDrag your files here\n\nVideos, photos and sound files. Add as many as you need, up to 20 files and 1 GB in total.\n\nChoose multiple files\n\nraw-clip.mp4\n\nClip · 2 MB\n\n1 of 20 files · 2 MB of 1 GB used\n\nChoose where these clips go\nDemo editor\nRipple editors\nNotes for your editor (optional)\nSend clips to Demo editor",
+    "errors": []
+  }
+]

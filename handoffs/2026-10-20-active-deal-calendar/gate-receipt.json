@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "repo": "/Users/easonjiangabc/.codex/worktrees/active-deal-calendar-targets/RippleUGC",
+  "inputsHash": "b0fe9c9e2e3d81773b1a457c403cc51d8fae986f87c6365bbe66737d36f49528",
+  "argv": [
+    "scripts/qa/infra/qa.sh",
+    "vitest"
+  ],
+  "exitCode": 0,
+  "startedAt": "2026-10-20T08:08:23.966Z",
+  "finishedAt": "2026-10-20T08:10:51.556Z"
+}
