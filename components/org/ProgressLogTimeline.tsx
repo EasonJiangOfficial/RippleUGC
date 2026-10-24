@@ -41,7 +41,7 @@
  * There is deliberately NO leader-facing edit: a leader edits their own note
  * by deleting and reposting (mirrors the API's own PATCH-free surface).
  */
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Lock, NotebookPen, Trash2 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 import type { ProgressLogEntryPayload } from "@/lib/org/progress-log";
@@ -79,6 +79,11 @@ function authorLabel(entry: ProgressLogEntryPayload): string {
   return entry.authorName ?? "Member";
 }
 
+const FADE_BOTTOM: CSSProperties = {
+  maskImage: "linear-gradient(to bottom, #000 calc(100% - 3rem), transparent)",
+  WebkitMaskImage: "linear-gradient(to bottom, #000 calc(100% - 3rem), transparent)",
+};
+
 export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Props) {
   const toast = useToast();
   const [entries, setEntries] = useState<ProgressLogEntryPayload[] | null>(null);
@@ -87,6 +92,15 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
   const [note, setNote] = useState("");
   const [posting, setPosting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // The list scrolls inside max-h-[24rem]. While more sits below the fold,
+  // its bottom edge fades out, so a cut-off row reads as "scroll for more"
+  // and not as clipped content. Gone once scrolled to the end.
+  const listRef = useRef<HTMLDivElement>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+  const updateMoreBelow = useCallback(() => {
+    const el = listRef.current;
+    setMoreBelow(!!el && el.scrollHeight - el.scrollTop - el.clientHeight > 1);
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -102,6 +116,10 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
       toast.error("Could not load the progress log");
     }
   }, [creatorId, orgKind, toast]);
+
+  useEffect(() => {
+    updateMoreBelow();
+  }, [entries, hasMore, updateMoreBelow]);
 
   useEffect(() => {
     void load();
@@ -227,7 +245,13 @@ export function ProgressLogTimeline({ orgKind, creatorId, readOnly = false }: Pr
         </div>
       )}
 
-      <div className="-mr-1 max-h-[24rem] min-h-0 flex-1 overflow-y-auto pr-1">
+      <div
+        ref={listRef}
+        onScroll={updateMoreBelow}
+        data-more-below={moreBelow || undefined}
+        style={moreBelow ? FADE_BOTTOM : undefined}
+        className="-mr-1 max-h-[24rem] min-h-0 flex-1 overflow-y-auto pr-1"
+      >
         {entries === null ? (
           <p className="text-sm text-themed-muted">Loading…</p>
         ) : entries.length === 0 ? (

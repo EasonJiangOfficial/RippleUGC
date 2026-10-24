@@ -68,6 +68,33 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+describe("ProgressLogTimeline · scroll cue", () => {
+  // jsdom has no layout: give the list a 1843px body in a 384px box, the
+  // measured S2 case (30 check-ins), so the overflow test is real arithmetic.
+  function fakeBox(el: HTMLElement, scrollHeight: number, clientHeight: number) {
+    Object.defineProperty(el, "scrollHeight", { configurable: true, value: scrollHeight });
+    Object.defineProperty(el, "clientHeight", { configurable: true, value: clientHeight });
+  }
+
+  it("fades the list's bottom edge while more entries sit below, and drops it at the end", async () => {
+    mockFetch(Array.from({ length: 30 }, (_, i) => entry({ id: `e${i}`, body: `Update ${i}` })));
+    const { container } = render(<ProgressLogTimeline orgKind="community" creatorId="c1" />);
+    await screen.findByText("Update 29");
+    const list = container.querySelector(".max-h-\\[24rem\\]") as HTMLElement;
+    expect(list.hasAttribute("data-more-below")).toBe(false);
+
+    fakeBox(list, 1843, 384);
+    fireEvent.scroll(list);
+    expect(list).toHaveAttribute("data-more-below", "true");
+    expect(list.style.maskImage || list.style.getPropertyValue("-webkit-mask-image")).toMatch(/linear-gradient/);
+
+    list.scrollTop = 1843 - 384;
+    fireEvent.scroll(list);
+    expect(list.hasAttribute("data-more-below")).toBe(false);
+    expect(list.style.maskImage).toBe("");
+  });
+});
+
 describe("ProgressLogTimeline · render", () => {
   it("shows the empty state when there are no entries", async () => {
     mockFetch([]);

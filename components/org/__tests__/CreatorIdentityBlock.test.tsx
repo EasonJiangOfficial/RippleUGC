@@ -18,6 +18,17 @@ import {
 
 const DAY = 86_400_000;
 
+/**
+ * A check-in `n` days before the viewer's local today, shaped the way the
+ * route sends it: a calendar date at UTC midnight. 2026-10-23 ruling (review
+ * UI-7): the block counts the viewer's local days, so a raw `Date.now() - n`
+ * instant no longer models the payload (it read one day off in a US evening).
+ */
+function checkInDaysAgo(n: number): string {
+  const d = new Date();
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate() - n)).toISOString();
+}
+
 function now(over: Partial<CreatorNowFacts> = {}): CreatorNowFacts {
   return {
     status: null,
@@ -136,7 +147,7 @@ describe("CreatorIdentityBlock — the now facts line", () => {
         {...props({
           now: now({
             roadmap: { done: 5, total: 12, overdue: 2 },
-            lastCheckIn: new Date(Date.now() - 1 * DAY).toISOString(),
+            lastCheckIn: checkInDaysAgo(1),
             videosLast7d: 1,
             tracker: {
               light: "YELLOW",
@@ -176,19 +187,39 @@ describe("CreatorIdentityBlock — the now facts line", () => {
     installFetch();
     const { rerender } = render(
       <CreatorIdentityBlock
-        {...props({ now: now({ lastCheckIn: new Date(Date.now() - 4 * DAY).toISOString() }) })}
+        {...props({ now: now({ lastCheckIn: checkInDaysAgo(4) }) })}
       />,
     );
     const stale = screen.getByText("Checked in 4d ago").closest("li")!;
     expect(stale.className).toContain("--color-warning");
     rerender(
       <CreatorIdentityBlock
-        {...props({ now: now({ lastCheckIn: new Date(Date.now() - 1 * DAY).toISOString() }) })}
+        {...props({ now: now({ lastCheckIn: checkInDaysAgo(1) }) })}
       />,
     );
     expect(screen.getByText("Checked in 1d ago").closest("li")!.className).not.toContain(
       "--color-warning",
     );
+  });
+
+  // A US evening after UTC midnight: 17:25 PDT on Oct 23 is 00:25 UTC on Oct 24.
+  // The newest check-in is dated Oct 22 (a calendar date, stored as UTC
+  // midnight), which is YESTERDAY for the coach, the same day the log row
+  // directly below prints.
+  it("'Checked in Nd ago' counts the viewer's local days, not UTC days", () => {
+    const tz = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-24T00:25:00.000Z"));
+    try {
+      installFetch();
+      render(<CreatorIdentityBlock {...props({ now: now({ lastCheckIn: "2026-10-22T00:00:00.000Z" }) })} />);
+      const line = screen.getByText("Checked in 1d ago").closest("li")!;
+      expect(line).toHaveAttribute("title", "Last check-in October 22, 2026");
+    } finally {
+      vi.useRealTimers();
+      process.env.TZ = tz;
+    }
   });
 
   it("lists up to the open alerts it is given, each linking to Alerts; none when alerts are off", () => {

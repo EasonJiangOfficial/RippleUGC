@@ -234,7 +234,7 @@ export function CreatorVideosCard({
   // six sort tabs plus two selects squeezed the title to "V…".
   return (
     <section className="chart-card flex flex-col p-4 sm:p-5" data-testid="creator-videos-card">
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="mr-auto flex min-w-0 items-center gap-2">
           <Film className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
           <h3 className="text-body-sm truncate text-themed">Videos</h3>

@@ -91,9 +91,9 @@ const LIGHT: Record<TrackerLight, { label: string; color: string }> = {
 };
 
 const CHIP =
-  "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full surface-secondary px-2.5 py-1 text-xs font-medium text-themed";
+  "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full surface-secondary px-2.5 py-0.5 text-xs font-medium text-themed";
 const WARN_CHIP =
-  "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2.5 py-1 text-xs font-medium text-[var(--color-warning)]";
+  "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-warning)]";
 
 function initials(name: string | null, username: string | null): string {
   const src = name?.trim() || username?.trim() || "?";
@@ -112,6 +112,29 @@ function fullDate(iso: string): string {
     day: "numeric",
     year: "numeric",
   });
+}
+
+/**
+ * A progress-log entryDate is a CALENDAR date stored as UTC midnight, so it is
+ * shown in UTC (a US evening must not print the day before).
+ */
+function fullCalendarDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/**
+ * The viewer's LOCAL calendar day as the UTC midnight
+ * `computeProgressLogFreshness` diffs on. Its default ("now" in UTC) runs a
+ * day ahead in a US evening, after UTC midnight, so "Checked in 2d ago" sat
+ * next to a log row dated yesterday.
+ */
+export function viewerCalendarToday(d: Date = new Date()): Date {
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
 }
 
 /** "Step 6 of 12": the step they are on (done + 1), or "All 12 steps done". */
@@ -142,7 +165,7 @@ export function CreatorIdentityBlock({
   const light = tracker?.light ?? null;
 
   return (
-    <section className="surface-card px-4 py-4 sm:px-5" data-testid="creator-identity">
+    <section className="surface-card px-4 py-3 sm:px-5" data-testid="creator-identity">
       {/* Line 1. One wrapping row: on a phone the pills and the views drop
           under the name and use the card's full width. */}
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
@@ -204,7 +227,7 @@ export function CreatorIdentityBlock({
       {/* Lines 2 and 3 start under the name from sm up: 82px = the back
           arrow (28, pulled 6 into the padding) + 10 + the 40 avatar + 10. On a
           phone they take the card's full width. */}
-      <div className="mt-2.5 space-y-2 sm:pl-[82px]">
+      <div className="mt-2 space-y-1.5 sm:pl-[82px]">
         {/* Line 2: where they post, what they post for, how long they have been here. */}
         <ul
           className="flex min-w-0 flex-wrap items-center gap-1.5"
@@ -303,9 +326,15 @@ function Fact({
   );
 }
 
+/**
+ * Milestone and bottleneck. On a phone they grow from a 7rem basis, so they
+ * share a row (truncated, full text on hover) instead of taking one line each.
+ */
+const LONG_FACT = "max-w-full max-sm:flex-1 max-sm:basis-[7rem] sm:max-w-[18rem]";
+
 /** Line 3: where the creator is right now. Every fact hides when it has no value. */
 function NowFacts({ now, orgKind }: { now: CreatorNowFacts; orgKind: "community" | "brand" }) {
-  const checkIn = computeProgressLogFreshness(now.lastCheckIn);
+  const checkIn = computeProgressLogFreshness(now.lastCheckIn, viewerCalendarToday());
   const milestone = now.tracker.milestone?.trim();
   const bottleneck = now.tracker.notes?.trim();
   const videos = now.videosLast7d;
@@ -330,7 +359,7 @@ function NowFacts({ now, orgKind }: { now: CreatorNowFacts; orgKind: "community"
         <Fact
           icon={NotebookPen}
           tone={checkIn.kind === "stale" ? "warning" : undefined}
-          title={now.lastCheckIn ? `Last check-in ${fullDate(now.lastCheckIn)}` : undefined}
+          title={now.lastCheckIn ? `Last check-in ${fullCalendarDate(now.lastCheckIn)}` : undefined}
         >
           <span className="nums">
             {checkIn.kind === "today" ? "Checked in today" : `Checked in ${checkIn.daysAgo}d ago`}
@@ -343,17 +372,17 @@ function NowFacts({ now, orgKind }: { now: CreatorNowFacts; orgKind: "community"
         </span>
       </Fact>
       {milestone && (
-        <Fact icon={Flag} title={milestone} className="max-w-full sm:max-w-[18rem]">
+        <Fact icon={Flag} title={milestone} className={LONG_FACT}>
           <span className="truncate">Next: {milestone}</span>
         </Fact>
       )}
       {bottleneck && (
-        <Fact icon={OctagonAlert} title={bottleneck} className="max-w-full sm:max-w-[18rem]">
+        <Fact icon={OctagonAlert} title={bottleneck} className={LONG_FACT}>
           <span className="truncate">Bottleneck: {bottleneck}</span>
         </Fact>
       )}
       {now.openAlerts.map((alert) => (
-        <li key={alert.id} className="min-w-0 max-w-full sm:max-w-[20rem]">
+        <li key={alert.id} className="min-w-0 max-w-full max-sm:flex-1 max-sm:basis-[7rem] sm:max-w-[20rem]">
           <Link
             href={`/${orgKind}/alerts`}
             title={alert.title}

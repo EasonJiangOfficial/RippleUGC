@@ -535,9 +535,21 @@ export function CreatorDetailCoachStates({
     return fulfilledParams(CREATOR_ID);
   });
   const Page = twin === "brand" ? BrandCreatorDetailPage : CommunityCreatorDetailPage;
+  // The production column's geometry. app/review/harness/layout.tsx already
+  // copies the main gutter, but not the w-60 desktop sidebar or the h-14
+  // phone top bar (components/layout/AppShellFrame.tsx), so this page used to
+  // render 240px wider (and 56px higher on a phone) than in the app, and "first
+  // tile < 300px at 1200" measured nothing. Two blank spacers restore the
+  // geometry only; no copy of the real chrome.
   return (
     <ImpersonationBanner>
-      <Page params={params} />
+      <div aria-hidden className="h-14 lg:hidden" />
+      <div className="flex">
+        <div aria-hidden data-testid="harness-sidebar-spacer" className="hidden w-60 shrink-0 lg:block" />
+        <div className="min-w-0 flex-1">
+          <Page params={params} />
+        </div>
+      </div>
     </ImpersonationBanner>
   );
 }
