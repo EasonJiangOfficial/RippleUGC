@@ -415,6 +415,14 @@ export function CampaignsPageContent({
     router.push(`/campaigns/join?master=${encodeURIComponent(target.id)}`);
   };
 
+  // Apply a /api/campaigns/limit body. A malformed body changes nothing.
+  const applyDealLimit = useCallback((value: unknown) => {
+    const body = value as { limit?: unknown; used?: unknown } | null;
+    if (!body || (typeof body.limit !== "number" && body.limit !== null)) return;
+    setCampaignLimit(body.limit);
+    if (typeof body.used === "number") setCampaignsUsed(body.used);
+  }, []);
+
   const loadCampaigns = useCallback(() => {
     setIsLoading(true);
     // Only ONE of these is load-bearing: the campaign list. A failed limit or
@@ -436,17 +444,7 @@ export function CampaignsPageContent({
         ) {
           setArchivedCampaigns(archivedResult.value);
         }
-        if (
-          limitResult.status === "fulfilled" &&
-          limitResult.value &&
-          (typeof limitResult.value.limit === "number" ||
-            limitResult.value.limit === null)
-        ) {
-          setCampaignLimit(limitResult.value.limit);
-          if (typeof limitResult.value.used === "number") {
-            setCampaignsUsed(limitResult.value.used);
-          }
-        }
+        if (limitResult.status === "fulfilled") applyDealLimit(limitResult.value);
         if (
           campaignsResult.status === "fulfilled" &&
           Array.isArray(campaignsResult.value)
@@ -458,7 +456,7 @@ export function CampaignsPageContent({
         }
       })
       .finally(() => setIsLoading(false));
-  }, []);
+  }, [applyDealLimit]);
 
   useEffect(() => {
     loadCampaigns();
@@ -483,6 +481,9 @@ export function CampaignsPageContent({
       if (res.ok) {
         setCampaigns((prev) => prev.filter((c) => c.id !== campaignToDelete.id));
         toast.success("UGC Deal deleted");
+        // Re-read the server's count rather than decrementing: the deleted
+        // row may be a joined replica the cap never counted.
+        fetchJson("/api/campaigns/limit").then(applyDealLimit).catch(() => {});
       } else {
         const d = await res.json().catch(() => ({}));
         toast.error(d.error || "Failed to delete UGC deal");

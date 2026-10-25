@@ -11,7 +11,7 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
@@ -75,10 +75,13 @@ function jsonResponse(body: unknown) {
   return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
 }
 
-function stubFetch(limit: unknown) {
-  fetchMock.mockImplementation((url: RequestInfo | URL) => {
+function stubFetch(limit: unknown | (() => unknown)) {
+  fetchMock.mockImplementation((url: RequestInfo | URL, init?: RequestInit) => {
     const u = String(url);
-    if (u === "/api/campaigns/limit") return jsonResponse(limit);
+    if (init?.method === "DELETE") return jsonResponse({ success: true });
+    if (u === "/api/campaigns/limit") {
+      return jsonResponse(typeof limit === "function" ? (limit as () => unknown)() : limit);
+    }
     if (u.startsWith("/api/campaigns/joinable")) return jsonResponse({ campaigns: [] });
     if (u.startsWith("/api/campaigns") && u.includes("archived=1")) return jsonResponse([]);
     if (u.startsWith("/api/campaigns")) return jsonResponse(LIST);
@@ -129,5 +132,37 @@ describe("CampaignsPageContent · UGC deal cap count", () => {
 
     expect(screen.queryByTestId("campaigns-used")).toBeNull();
     expect(screen.queryByText(/4\/3 UGC deals used/)).toBeNull();
+  });
+
+  it("after deleting an own deal, the count is the server's re-read, not the old number", async () => {
+    // The server's own-deal count drops to 2 once the DELETE has landed.
+    let deleted = false;
+    stubFetch(() => ({ used: deleted ? 2 : 3, limit: 3 }));
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "DELETE") deleted = true;
+      return base(url, init);
+    });
+    render(<CampaignsPageContent />);
+    const card = await screen.findByText("My Own Deal");
+    expect(await screen.findByTestId("campaigns-used")).toHaveTextContent("3/3 UGC deals used");
+
+    // The delete control sits on the hovered card's wrapper.
+    let wrapper: HTMLElement | null = card;
+    while (wrapper && !wrapper.className.includes("relative z-0")) wrapper = wrapper.parentElement;
+    fireEvent.mouseEnter(wrapper!);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete UGC deal" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("campaigns-used")).toHaveTextContent("2/3 UGC deals used"),
+    );
+    expect(screen.queryByText("(limit reached)")).toBeNull();
+    expect(screen.queryByText("My Own Deal")).toBeNull();
+    // Re-read from the server: the limit endpoint was fetched again after the DELETE.
+    const calls = fetchMock.mock.calls.map(([u, i]) => `${(i as RequestInit | undefined)?.method ?? "GET"} ${String(u)}`);
+    const del = calls.indexOf("DELETE /api/campaigns/own-1");
+    expect(del).toBeGreaterThan(-1);
+    expect(calls.slice(del + 1)).toContain("GET /api/campaigns/limit");
   });
 });
