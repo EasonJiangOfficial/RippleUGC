@@ -17,6 +17,17 @@
  *       allowed write, we GETDEL it and fold the value into the next
  *       occurrenceCount increment via the returned `pendingIncrement`.
  *
+ * Connection readiness: the client runs with `enableOfflineQueue: false`, so
+ *   ioredis rejects a command it cannot write right now. Every call first
+ *   awaits `waitForRedisReady` (lib/redis-ready.ts, bounded by
+ *   THROTTLE_REDIS_TIMEOUT_MS): a cold serverless instance's first call waits
+ *   for the handshake, and a thawed instance whose idle socket was dropped
+ *   waits for the reconnect, instead of failing open with "Stream isn't
+ *   writeable and enableOfflineQueue options is false" and skipping the
+ *   throttle. After a wait fails, calls fail open at once for
+ *   THROTTLE_NOT_READY_COOLDOWN_MS, so an outage costs one bounded wait per
+ *   cooldown, not one per alert.
+ *
  * Fail-open: if Redis is unreachable / errors, we return
  *   `{ proceed: true, pendingIncrement: 0 }` so a Redis outage does NOT drop
  *   alerts (it's better to over-write than to silently lose data during an
@@ -37,11 +48,21 @@
  */
 import IORedis from "ioredis";
 import { getKeyPrefix } from "@/lib/redis-namespace";
+import { isRedisWritable, waitForRedisReady } from "@/lib/redis-ready";
 
 /** Max DB writes per fingerprint per window, GLOBAL across all replicas. */
 export const MAX_WRITES_PER_WINDOW = 1;
 /** Throttle window in seconds. 5 s gives a storm reduction of ~5×/sec/fp. */
 export const WINDOW_SECONDS = 5;
+
+/**
+ * Bound on the readiness wait and on every command. recordAlert's own budget
+ * for the database is 1.5 s; the throttle in front of it must not add more
+ * than this on a slow or unreachable Redis.
+ */
+export const THROTTLE_REDIS_TIMEOUT_MS = 1_000;
+/** After a failed readiness wait, fail open without waiting for this long. */
+export const THROTTLE_NOT_READY_COOLDOWN_MS = WINDOW_SECONDS * 1000;
 
 /** Redis key namespaces — exported for tests. */
 export const THROTTLE_KEY_PREFIX = "alert:throttle:";
@@ -94,10 +115,15 @@ function getThrottleClient(): IORedis {
       ...parseRedisOpts(),
       // Bound retries so a hung Redis doesn't stall the worker on every alert.
       maxRetriesPerRequest: 1,
-      // Connect on first command so import-time failures don't crash startup.
+      // A command written to a socket that silently died (a frozen serverless
+      // instance's idle connection) gets no reply; time it out and fail open.
+      commandTimeout: THROTTLE_REDIS_TIMEOUT_MS,
+      // Never connect at import time; shouldRecordAlert connects through
+      // waitForRedisReady on the first call.
       lazyConnect: true,
-      // Cap reconnect backoff so we don't queue commands forever during an
-      // outage — instead we error out and fail open in shouldRecordAlert.
+      // No offline queue: during an outage a command fails at once instead of
+      // waiting in a queue. That also rejects a command issued before the
+      // handshake finishes, which is why every call awaits waitForRedisReady.
       enableOfflineQueue: false,
       // Namespaced per environment (lib/redis-namespace.ts): a laptop must
       // never read or write PRODUCTION's keys. Production keeps `""` — the key
@@ -113,12 +139,34 @@ function getThrottleClient(): IORedis {
       // prevent the 'error' event from crashing the Node process (Node
       // default: unhandled 'error' event → throw).
     });
-    client.connect().catch((err: unknown) => {
-      const msg = err instanceof Error ? err.message : "unknown";
-      console.error("[alerts/throttle] Initial connect failed:", msg);
-    });
   }
   return client;
+}
+
+/** When the last readiness wait failed (epoch ms), or 0. */
+let notReadySince = 0;
+
+/**
+ * Wait, bounded, until the client can write a command. Throws when it cannot;
+ * shouldRecordAlert's catch turns that into fail-open.
+ */
+async function readyThrottleClient(): Promise<IORedis> {
+  const redis = getThrottleClient();
+  if (isRedisWritable(redis)) return redis;
+  if (notReadySince && Date.now() - notReadySince < THROTTLE_NOT_READY_COOLDOWN_MS) {
+    throw new Error("Throttle Redis not ready (cooling down after a failed connect)");
+  }
+  try {
+    await waitForRedisReady(redis, {
+      timeoutMs: THROTTLE_REDIS_TIMEOUT_MS,
+      label: "Throttle Redis",
+    });
+  } catch (err) {
+    notReadySince = Date.now();
+    throw err;
+  }
+  notReadySince = 0;
+  return redis;
 }
 
 /**
@@ -135,6 +183,7 @@ export function __resetThrottleClientForTests(): void {
     }
   }
   client = null;
+  notReadySince = 0;
 }
 
 /**
@@ -154,7 +203,7 @@ export async function shouldRecordAlert(
   const pendingKey = `${PENDING_KEY_PREFIX}${fingerprint}`;
 
   try {
-    const redis = getThrottleClient();
+    const redis = await readyThrottleClient();
     const counter = await redis.incr(throttleKey);
 
     // First call in the window — set TTL so the counter resets after the
