@@ -283,6 +283,7 @@ describe("recordVideoMirrorOutcome", () => {
       trendVideo: { update: vi.fn().mockResolvedValue(undefined) },
       publicCreatorVideo: { update: vi.fn().mockResolvedValue(undefined) },
       trendingFormatExampleVideo: { update: vi.fn().mockResolvedValue(undefined) },
+      platformPost: { update: vi.fn().mockResolvedValue(undefined) },
     } satisfies VideoMirrorDb;
   }
 
@@ -323,6 +324,7 @@ describe("recordVideoMirrorOutcome", () => {
     ["PUBLIC_CREATOR_VIDEO", "publicCreatorVideo"],
     ["TRENDING_FORMAT_EXAMPLE", "trendingFormatExampleVideo"],
     ["TREND_VIDEO", "trendVideo"],
+    ["PLATFORM_POST", "platformPost"],
   ] as const)("routes %s to the %s table", async (source, table) => {
     // Dispatching to the wrong table would stamp one video's mirror key onto a
     // different row — silent cross-table corruption, so it gets its own test.
@@ -333,6 +335,51 @@ describe("recordVideoMirrorOutcome", () => {
     for (const other of Object.keys(db) as Array<keyof typeof db>) {
       if (other !== table) expect(db[other].update).not.toHaveBeenCalled();
     }
+  });
+
+  // Owner 2026-10-25 ("Yes, fetch and save"): a member post opened in the coach
+  // slideout is mirrored with source PLATFORM_POST. Before this source existed
+  // the dispatch ended in a bare `else` -> publicCreatorVideo, which would
+  // have written a member post's key onto an inspiration row.
+  it("PLATFORM_POST writes platformPost.update ONLY, key + timestamp on success", async () => {
+    const db = fakeDb();
+    const key = videoMirrorObjectKey("PLATFORM_POST", "pp-1", "video/mp4");
+    expect(key).toBe("inspiration/videos/PLATFORM_POST/pp-1.mp4");
+    await recordVideoMirrorOutcome("PLATFORM_POST", "pp-1", { status: "mirrored", key }, db, now);
+    expect(db.platformPost.update).toHaveBeenCalledWith({
+      where: { id: "pp-1" },
+      data: { mirroredVideoKey: key, mirroredVideoAt: now },
+    });
+    expect(db.trendVideo.update).not.toHaveBeenCalled();
+    expect(db.publicCreatorVideo.update).not.toHaveBeenCalled();
+    expect(db.trendingFormatExampleVideo.update).not.toHaveBeenCalled();
+  });
+
+  it("PLATFORM_POST failure stamps the LIVE cooldown, even on a forged warm flag (it has no warm column)", async () => {
+    const db = fakeDb();
+    await recordVideoMirrorOutcome("PLATFORM_POST", "pp-1", { status: "failed" }, db, now);
+    await recordVideoMirrorOutcome("PLATFORM_POST", "pp-1", { status: "failed", warm: true }, db, now);
+    expect(db.platformPost.update.mock.calls).toEqual([
+      [{ where: { id: "pp-1" }, data: { videoMirrorAttemptedAt: now } }],
+      [{ where: { id: "pp-1" }, data: { videoMirrorAttemptedAt: now } }],
+    ]);
+    expect(db.publicCreatorVideo.update).not.toHaveBeenCalled();
+  });
+
+  it("an unknown source (forged payload) writes NO table", async () => {
+    const db = fakeDb();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await recordVideoMirrorOutcome(
+      "SOMETHING_ELSE" as unknown as Parameters<typeof recordVideoMirrorOutcome>[0],
+      "x",
+      { status: "mirrored", key: "k" },
+      db,
+      now,
+    );
+    for (const table of Object.keys(db) as Array<keyof typeof db>) {
+      expect(db[table].update).not.toHaveBeenCalled();
+    }
+    warn.mockRestore();
   });
 
   it("swallows a DB write failure (the bytes are already safely in S3)", async () => {
@@ -740,6 +787,7 @@ describe("runVideoMirrorJob — strategy dispatch", () => {
       trendVideo: { update: vi.fn().mockResolvedValue(undefined) },
       publicCreatorVideo: { update: vi.fn().mockResolvedValue(undefined) },
       trendingFormatExampleVideo: { update: vi.fn().mockResolvedValue(undefined) },
+      platformPost: { update: vi.fn().mockResolvedValue(undefined) },
     } satisfies VideoMirrorDb;
     const mirrorDirect = vi.fn(async () => overrides.direct ?? MIRRORED);
     const mirrorTikTok = vi.fn(async () => overrides.tiktok ?? MIRRORED);
@@ -768,6 +816,42 @@ describe("runVideoMirrorJob — strategy dispatch", () => {
     );
     expect(d.mirrorDirect).not.toHaveBeenCalled();
     expect(out).toEqual({ status: "mirrored", key: MIRRORED.key, bytes: 1024 });
+  });
+
+  // The worker (worker/video-mirror.ts) hands runVideoMirrorJob the prisma
+  // client it already has, so a PLATFORM_POST job needs nothing new there:
+  // these two prove both strategies resolve and record on PlatformPost only.
+  it("a PLATFORM_POST TikTok job (interactive tier) records on platformPost only", async () => {
+    const d = jobDeps();
+    await runVideoMirrorJob(
+      { videoId: "pp-1", source: "PLATFORM_POST", pageUrl: TIKTOK_PAGE_URL, strategy: "yt-dlp" },
+      { attemptsMade: 0, configuredAttempts: 2 },
+      d,
+    );
+    expect(d.mirrorTikTok).toHaveBeenCalledWith("PLATFORM_POST", "pp-1", TIKTOK_PAGE_URL, "interactive");
+    expect(d.db.platformPost.update).toHaveBeenCalledWith({
+      where: { id: "pp-1" },
+      data: expect.objectContaining({ mirroredVideoKey: MIRRORED.key }),
+    });
+    expect(d.db.publicCreatorVideo.update).not.toHaveBeenCalled();
+    expect(d.db.trendVideo.update).not.toHaveBeenCalled();
+    expect(d.db.trendingFormatExampleVideo.update).not.toHaveBeenCalled();
+  });
+
+  it("a PLATFORM_POST Instagram job's final failure arms the cooldown on platformPost only", async () => {
+    const d = jobDeps({ direct: { status: "failed", reason: "upstream-error" } });
+    await expect(
+      runVideoMirrorJob(
+        { videoId: "pp-2", source: "PLATFORM_POST", sourceUrl: CDN_URL },
+        { attemptsMade: 1, configuredAttempts: 2 },
+        d,
+      ),
+    ).rejects.toThrow(/PLATFORM_POST\/pp-2/);
+    expect(d.db.platformPost.update).toHaveBeenCalledWith({
+      where: { id: "pp-2" },
+      data: { videoMirrorAttemptedAt: expect.any(Date) },
+    });
+    expect(d.db.publicCreatorVideo.update).not.toHaveBeenCalled();
   });
 
   it("routes an ABSENT strategy to the untouched Instagram path", async () => {
@@ -834,6 +918,7 @@ describe("runVideoMirrorJob — retry posture", () => {
       trendVideo: { update: vi.fn().mockResolvedValue(undefined) },
       publicCreatorVideo: { update: vi.fn().mockResolvedValue(undefined) },
       trendingFormatExampleVideo: { update: vi.fn().mockResolvedValue(undefined) },
+      platformPost: { update: vi.fn().mockResolvedValue(undefined) },
     } satisfies VideoMirrorDb;
     return {
       db,

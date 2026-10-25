@@ -3328,6 +3328,25 @@ model PlatformPost {
   // Provider measurement watermark, including accepted null-view partial stats.
   swelloMetricsAsOf DateTime?
 
+  /// Our own S3 copy of this post's VIDEO, for the coach slideout's inline
+  /// player (GET /api/org/members/[creatorId]/posts/[postId]/play). Owner,
+  /// 2026-10-25: "Yes, fetch and save (Recommended)". Written ONLY by the
+  /// mirror worker (lib/inspiration/video-mirror.ts#recordVideoMirrorOutcome,
+  /// source PLATFORM_POST) after a coach opened an imported post: one paid
+  /// RapidAPI call per post, then every later play presigns this key for free.
+  /// A KEY, never a URL (the route presigns a short-lived GET per request),
+  /// under `inspiration/videos/PLATFORM_POST/<id><ext>`. The clip retention
+  /// sweep never deletes it (it deletes only `Video.storagePath`): the owner's
+  /// 2026-10-25 exception to the 2026-08-31 retention ruling. Same column types
+  /// as the inspiration tables' mirror columns.
+  mirroredVideoKey       String?   @db.Text
+  /// When the mirror landed. Provenance only; nothing decides on it.
+  mirroredVideoAt        DateTime?
+  /// Last FAILED mirror attempt (worker-written). Arms the 24h cooldown in
+  /// `shouldEnqueueVideoMirror`, so a dead post is not re-paid on every play.
+  /// There is deliberately no warm column: PLATFORM_POST is never warmed.
+  videoMirrorAttemptedAt DateTime?
+
   connectedAccount    ConnectedAccount   @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
   scheduledPostTarget PostTarget?        @relation("ScheduledPostTargetPlatformPost", fields: [scheduledPostTargetId], references: [id], onDelete: SetNull)
   facebookCrosspostTarget PostTarget?     @relation("FacebookCrosspostTargetPlatformPost", fields: [facebookCrosspostTargetId], references: [id], onDelete: SetNull)

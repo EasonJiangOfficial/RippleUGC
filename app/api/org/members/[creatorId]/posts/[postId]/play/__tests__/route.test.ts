@@ -9,8 +9,16 @@
  * that EVALUATES the lens `where` (userId, disconnectedAt, the brand OR clause)
  * and projects the row through the route's own `select`. So a refused case is
  * refused by the predicate, not by a stub, and a column the select does not
- * name cannot reach the body. lib/storage, lib/queue and lib/rate-limit are
- * mocked: nothing here reaches S3, Redis or a paid API.
+ * name cannot reach the body. lib/storage, lib/queue, lib/rate-limit and the
+ * Looter2 single-post fetch are mocked: nothing here reaches S3, Redis or a
+ * paid API.
+ *
+ * Owner, 2026-10-25, "Yes, fetch and save (Recommended)": an imported
+ * Instagram / TikTok post with no live clip is fetched once through the paid
+ * provider and mirror-ENQUEUED (source PLATFORM_POST). The afterEach used to
+ * pin Lane A's "no mirror job, ever"; it now pins the new ruling: the app
+ * never writes storage or PlatformPost itself, never warms, and every mirror
+ * job it enqueues is a PLATFORM_POST job for the post being played.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -31,6 +39,8 @@ type Row = {
   permalinkUrl: string | null;
   mediaType: string | null;
   mediaUrl: string | null;
+  mirroredVideoKey: string | null;
+  videoMirrorAttemptedAt: Date | null;
   paymentPerVideoSnapshot: number;
   account: Account;
   scheduledPostTarget: { scheduledPost: { video: Clip | null; editedVideo?: Clip | null } } | null;
@@ -72,8 +82,24 @@ vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mockRateLimit(...args),
 }));
 
+// The Looter2 single-post fetch (the paid Instagram call). Everything else in
+// the module stays real.
+const mockLooter2 = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/scrape/instagram-inspiration", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/scrape/instagram-inspiration")>(
+    "@/lib/scrape/instagram-inspiration",
+  );
+  return {
+    ...actual,
+    fetchInstagramPostViaRapidApi: (...args: unknown[]) => mockLooter2(...args),
+  };
+});
+
 import { GET } from "@/app/api/org/members/[creatorId]/posts/[postId]/play/route";
-import { PLAYBACK_SELECT } from "@/lib/org/post-playback";
+import { IG_SCRAPE_WINDOW_SEC, PLAYBACK_SELECT } from "@/lib/org/post-playback";
+import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
+
+const FRESH_IG = "https://scontent.cdninstagram.com/v/t50/fresh-reel.mp4?oh=abc";
 
 const PRESIGNED = (key: string) =>
   `https://ripple-media.s3.amazonaws.com/${key}?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=deadbeef`;
@@ -95,6 +121,8 @@ function row(id: string, over: Partial<Row> = {}): Row {
     permalinkUrl: null,
     mediaType: "VIDEO",
     mediaUrl: `https://p16-sign.tiktokcdn.com/${id}-thumb.jpeg`,
+    mirroredVideoKey: null,
+    videoMirrorAttemptedAt: null,
     paymentPerVideoSnapshot: 25,
     account: acct(),
     scheduledPostTarget: null,
@@ -187,7 +215,11 @@ beforeEach(() => {
         scheduledPost: { video: { storagePath: "videos/creator-1/old.mp4", clipsDeletedAt: new Date("2026-10-01") } },
       },
     }),
-    row("pp-imp", { platform: "INSTAGRAM", permalinkUrl: "https://www.instagram.com/reel/DAbC/" }),
+    row("pp-imp", {
+      platform: "INSTAGRAM",
+      permalinkUrl: "https://www.instagram.com/reel/DAbC/",
+      mediaUrl: "https://scontent.cdninstagram.com/v/t51/pp-imp-thumb.jpg",
+    }),
     row("pp-fbimp", { platform: "FACEBOOK" }),
     row("pp-yt", { platform: "YOUTUBE" }),
     row("pp-img", {
@@ -237,18 +269,24 @@ beforeEach(() => {
   );
   storage.createSignedDownloadUrl.mockImplementation(async (key: string) => PRESIGNED(key));
   mockRateLimit.mockResolvedValue({ allowed: true, remaining: 10 });
+  mockLooter2.mockResolvedValue(null);
+  queue.enqueueVideoMirror.mockResolvedValue(true);
   for (const m of ["log", "info", "warn", "error", "debug"] as const) {
     logSpies.push(vi.spyOn(console, m));
   }
 });
 
 afterEach(() => {
-  // Lane A writes nothing: no storage write, no delete, no mirror job, ever.
+  // The app writes no storage and no PlatformPost row itself (the worker
+  // records the mirror), never deletes, never warms; every mirror job is a
+  // PLATFORM_POST job (owner 2026-10-25, moved from Lane A's "no job, ever").
   expect(storage.uploadBuffer).not.toHaveBeenCalled();
   expect(storage.deleteStorageObject).not.toHaveBeenCalled();
-  expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
   expect(queue.enqueueVideoMirrorWarm).not.toHaveBeenCalled();
   expect(mockPrisma.platformPost.update).not.toHaveBeenCalled();
+  for (const [job] of queue.enqueueVideoMirror.mock.calls) {
+    expect(job).toMatchObject({ source: "PLATFORM_POST" });
+  }
   // And no log line ever carries a signed URL.
   for (const spy of logSpies) {
     for (const call of spy.mock.calls) expect(JSON.stringify(call)).not.toMatch(/X-Amz-/);
@@ -389,22 +427,55 @@ describe("GET play · resolution", () => {
     expect(storage.createSignedDownloadUrl).toHaveBeenCalledWith("videos/creator-1/fb-cut.mp4");
   });
 
-  it("a swept clip (clipsDeletedAt set) is unavailable and never presigned", async () => {
+  // Moved to the 2026-10-25 ruling: a swept TikTok clip is still never
+  // presigned, and now falls through to the TikTok mirror path (preparing)
+  // instead of a dead "source-clip-deleted". That reason survives for a
+  // platform with no provider path (SNAPCHAT), below.
+  it("a swept clip (clipsDeletedAt set) is never presigned; a TikTok post falls through to the mirror", async () => {
     expect(await (await GET(...req("creator-1", "pp-del"))).json()).toEqual({
+      state: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+    expect(storage.createSignedDownloadUrl).not.toHaveBeenCalled();
+    expect(queue.enqueueVideoMirror).toHaveBeenCalledWith({
+      videoId: "pp-del",
+      source: "PLATFORM_POST",
+      pageUrl: "https://www.tiktok.com/@francis/video/73000pp-del",
+      strategy: "yt-dlp",
+    });
+  });
+
+  it("a swept clip on a platform with no provider path is unavailable (source-clip-deleted), bare 503", async () => {
+    world.rows.push(
+      row("pp-snap-del", {
+        platform: "SNAPCHAT",
+        scheduledPostTarget: {
+          scheduledPost: { video: { storagePath: "videos/creator-1/snap.mp4", clipsDeletedAt: new Date("2026-10-01") } },
+        },
+      }),
+    );
+    expect(await (await GET(...req("creator-1", "pp-snap-del"))).json()).toEqual({
       state: "unavailable",
       reason: "source-clip-deleted",
     });
-    const bare = await GET(...req("creator-1", "pp-del", "?orgKind=community"));
-    expect(bare.status).toBe(503);
+    expect((await GET(...req("creator-1", "pp-snap-del", "?orgKind=community"))).status).toBe(503);
     expect(storage.createSignedDownloadUrl).not.toHaveBeenCalled();
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+    expect(mockLooter2).not.toHaveBeenCalled();
   });
 
-  it("an imported post with no target is unavailable", async () => {
-    expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
+  // Moved to the 2026-10-25 ruling: pp-imp (an imported INSTAGRAM post) now
+  // plays through Looter2 (see "Lane B" below); "no-source-video" survives for
+  // an imported post on a platform with no provider path.
+  it("an imported post with no target and no provider path is unavailable (no-source-video)", async () => {
+    world.rows.push(row("pp-snap", { platform: "SNAPCHAT" }));
+    expect(await (await GET(...req("creator-1", "pp-snap"))).json()).toEqual({
       state: "unavailable",
       reason: "no-source-video",
     });
     expect(storage.createSignedDownloadUrl).not.toHaveBeenCalled();
+    expect(mockLooter2).not.toHaveBeenCalled();
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
   });
 
   it("an imported FACEBOOK post is unsupported (no recovery path); bare -> 501", async () => {
@@ -413,6 +484,9 @@ describe("GET play · resolution", () => {
       reason: "no-playable-media-for-FACEBOOK",
     });
     expect((await GET(...req("creator-1", "pp-fbimp", "?orgKind=community"))).status).toBe(501);
+    // No paid path exists for Facebook: nothing fetched, nothing enqueued.
+    expect(mockLooter2).not.toHaveBeenCalled();
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
   });
 
   it("an imported YOUTUBE post is unsupported (the slideout plays it through the iframe instead)", async () => {
@@ -469,5 +543,224 @@ describe("GET play · money-free, email-free, thumbnail-free", () => {
     for (const [args] of mockPrisma.platformPost.findFirst.mock.calls) {
       expect(args.select).toBe(PLAYBACK_SELECT);
     }
+  });
+});
+
+// ── Lane B: owner 2026-10-25, "Yes, fetch and save (Recommended)" ───────────
+// "One paid call per post, the first time a coach opens it, within the
+// existing daily caps." Every case counts the paid calls (mockLooter2 for
+// Instagram, enqueueVideoMirror jobs for TikTok) and the rate-limit keys.
+describe("GET play · Lane B fetch and save (one paid call per post)", () => {
+  /** An in-memory sliding window: each key admits `maxRequests` calls, then refuses. */
+  const hits = new Map<string, number>();
+  const rlKeys = () => mockRateLimit.mock.calls.map(([k]) => k as string);
+
+  beforeEach(() => {
+    signIn("org-c", "BRAND");
+    hits.clear();
+    mockRateLimit.mockImplementation(async (key: string, opts: { maxRequests: number }) => {
+      const n = (hits.get(key) ?? 0) + 1;
+      if (n > opts.maxRequests) return { allowed: false, remaining: 0, retryAfterSec: 30 };
+      hits.set(key, n);
+      return { allowed: true, remaining: opts.maxRequests - n, retryAfterSec: 0 };
+    });
+    world.rows.push(
+      row("pp-mir", { platform: "INSTAGRAM", permalinkUrl: "https://www.instagram.com/reel/MIR/", mirroredVideoKey: "inspiration/videos/PLATFORM_POST/pp-mir.mp4" }),
+      row("pp-ttmir", { mirroredVideoKey: "inspiration/videos/PLATFORM_POST/pp-ttmir.mp4" }),
+      row("pp-tt", { platformPostId: "7301234567890" }),
+      row("pp-tt-nohandle", { platformPostId: "7301234567891", account: acct({ username: "" }) }),
+      row("pp-ignum", { platform: "INSTAGRAM", platformPostId: "17890000000000000" }),
+      row("pp-igcode", { platform: "INSTAGRAM", platformPostId: "DXyZ12_ab" }),
+    );
+  });
+
+  it("a mirror hit presigns OUR key (origin mirror): zero RapidAPI calls, no job", async () => {
+    for (const id of ["pp-mir", "pp-ttmir"]) {
+      expect(await (await GET(...req("creator-1", id))).json()).toEqual({
+        state: "playable",
+        reason: "mirror",
+        url: PRESIGNED(`inspiration/videos/PLATFORM_POST/${id}.mp4`),
+      });
+    }
+    expect(mockLooter2).not.toHaveBeenCalled();
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+    expect(rlKeys().some((k) => k.startsWith("org-post-video-scrape:"))).toBe(false);
+  });
+
+  it("a mirror presign failure answers unavailable and never falls through to a paid call", async () => {
+    storage.createSignedDownloadUrl.mockRejectedValueOnce(new Error("s3 blip"));
+    expect(await (await GET(...req("creator-1", "pp-mir"))).json()).toEqual({
+      state: "unavailable",
+      reason: "presign-failed",
+    });
+    expect(mockLooter2).not.toHaveBeenCalled();
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+  });
+
+  it("a live clip still wins over a mirror key and over everything paid: no job, no RapidAPI", async () => {
+    const r = world.rows.find((x) => x.id === "pp-1")!;
+    r.mirroredVideoKey = "inspiration/videos/PLATFORM_POST/pp-1.mp4";
+    expect(await (await GET(...req("creator-1", "pp-1", "?orgKind=community&probe=1&retry=1"))).json()).toEqual({
+      state: "playable",
+      reason: "source-clip",
+      url: PRESIGNED("videos/creator-1/posted-cut.mp4"),
+    });
+    expect(storage.createSignedDownloadUrl).toHaveBeenCalledTimes(1);
+    expect(mockLooter2).not.toHaveBeenCalled();
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+  });
+
+  it("Instagram first play: ONE Looter2 call (permalink, interactive tier), refreshed, exactly one PLATFORM_POST job", async () => {
+    mockLooter2.mockResolvedValueOnce({ mediaUrl: FRESH_IG });
+    const res = await GET(...req("creator-1", "pp-imp"));
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(await res.json()).toEqual({ state: "playable", reason: "refreshed", url: FRESH_IG });
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
+    expect(mockLooter2).toHaveBeenCalledWith("https://www.instagram.com/reel/DAbC/", { tier: "interactive" });
+    expect(queue.enqueueVideoMirror).toHaveBeenCalledTimes(1);
+    expect(queue.enqueueVideoMirror).toHaveBeenCalledWith({
+      videoId: "pp-imp",
+      source: "PLATFORM_POST",
+      sourceUrl: FRESH_IG,
+    });
+    // The stored thumbnail is never treated as the video, and never cached over.
+    expect(JSON.stringify(queue.enqueueVideoMirror.mock.calls)).not.toMatch(/thumb/);
+    expect(rlKeys()).toContain("org-post-video-scrape:pp-imp");
+  });
+
+  it("a second open before the mirror lands shares the first call: preparing, zero further RapidAPI", async () => {
+    mockLooter2.mockResolvedValueOnce({ mediaUrl: FRESH_IG });
+    await GET(...req("creator-1", "pp-imp"));
+    // Another coach, the player's own poll, a re-open: the per-post window is spent.
+    signIn("mgr-1");
+    world.seats = [{ userId: "mgr-1", brandId: "org-c", role: "MANAGER", orgType: "COMMUNITY" }];
+    for (let i = 0; i < 3; i++) {
+      expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
+        state: "preparing",
+        reason: "instagram-mirror-pending",
+      });
+    }
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
+    expect(queue.enqueueVideoMirror).toHaveBeenCalledTimes(1);
+    expect(mockRateLimit).toHaveBeenCalledWith("org-post-video-scrape:pp-imp", {
+      maxRequests: 1,
+      windowSec: IG_SCRAPE_WINDOW_SEC,
+    });
+    // Once the worker records the key, the next poll is free.
+    world.rows.find((x) => x.id === "pp-imp")!.mirroredVideoKey = "inspiration/videos/PLATFORM_POST/pp-imp.mp4";
+    expect((await (await GET(...req("creator-1", "pp-imp"))).json()).reason).toBe("mirror");
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
+  });
+
+  it("Looter2 budget exhausted -> unavailable, no job", async () => {
+    mockLooter2.mockRejectedValueOnce(new Looter2BudgetExhaustedError("interactive", 7500, 7500));
+    expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
+      state: "unavailable",
+      reason: "scrape-budget-exhausted",
+    });
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+    // Residual, bounded: the per-post window is spent, so an ordinary re-open
+    // inside it makes no call (it polls); the player's Retry is the way back,
+    // on the person's own 10/min force bucket.
+    expect((await (await GET(...req("creator-1", "pp-imp"))).json()).state).toBe("preparing");
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
+    mockLooter2.mockResolvedValueOnce({ mediaUrl: FRESH_IG });
+    expect((await (await GET(...req("creator-1", "pp-imp", "?orgKind=community&probe=1&retry=1"))).json()).state).toBe(
+      "playable",
+    );
+    expect(mockLooter2).toHaveBeenCalledTimes(2);
+    expect(queue.enqueueVideoMirror).toHaveBeenCalledTimes(1);
+  });
+
+  it("Instagram with no constructible post URL (numeric Graph id, no permalink) -> unsupported missing-post-url, no call", async () => {
+    expect(await (await GET(...req("creator-1", "pp-ignum"))).json()).toEqual({
+      state: "unsupported",
+      reason: "missing-post-url",
+    });
+    expect(mockLooter2).not.toHaveBeenCalled();
+    expect(rlKeys().some((k) => k.startsWith("org-post-video-scrape:"))).toBe(false);
+  });
+
+  it("Instagram with a shortcode id and no permalink constructs the reel URL for Looter2", async () => {
+    mockLooter2.mockResolvedValueOnce({ mediaUrl: FRESH_IG });
+    expect((await (await GET(...req("creator-1", "pp-igcode"))).json()).state).toBe("playable");
+    expect(mockLooter2).toHaveBeenCalledWith("https://www.instagram.com/reel/DXyZ12_ab/", { tier: "interactive" });
+  });
+
+  it("Instagram inside the 24h mirror-failure cooldown: no call; Retry spends once on the force bucket, no job", async () => {
+    world.rows.find((x) => x.id === "pp-imp")!.videoMirrorAttemptedAt = new Date(Date.now() - 60 * 60 * 1000);
+    expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
+      state: "unavailable",
+      reason: "instagram-mirror-failed",
+    });
+    expect(mockLooter2).not.toHaveBeenCalled();
+
+    mockLooter2.mockResolvedValueOnce({ mediaUrl: FRESH_IG });
+    expect(await (await GET(...req("creator-1", "pp-imp", "?orgKind=community&probe=1&retry=1"))).json()).toEqual({
+      state: "playable",
+      reason: "refreshed",
+      url: FRESH_IG,
+    });
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
+    expect(mockRateLimit).toHaveBeenCalledWith("org-post-video-mirror-force:org-c", { maxRequests: 10, windowSec: 60 });
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+  });
+
+  it("TikTok: preparing + ONE yt-dlp job with the tiktok.com page URL; bare -> 202", async () => {
+    expect(await (await GET(...req("creator-1", "pp-tt"))).json()).toEqual({
+      state: "preparing",
+      reason: "tiktok-mirror-pending",
+    });
+    expect(queue.enqueueVideoMirror).toHaveBeenCalledTimes(1);
+    expect(queue.enqueueVideoMirror).toHaveBeenCalledWith({
+      videoId: "pp-tt",
+      source: "PLATFORM_POST",
+      pageUrl: "https://www.tiktok.com/@francis/video/7301234567890",
+      strategy: "yt-dlp",
+    });
+    const bare = await GET(...req("creator-1", "pp-tt", "?orgKind=community"));
+    expect(bare.status).toBe(202);
+    expect(bare.headers.get("cache-control")).toBe("private, no-store");
+    expect(mockLooter2).not.toHaveBeenCalled();
+  });
+
+  it("TikTok polls re-send the IDENTICAL payload (one deterministic jobId; route.spend.test proves the collapse)", async () => {
+    for (let i = 0; i < 5; i++) await GET(...req("creator-1", "pp-tt"));
+    const payloads = queue.enqueueVideoMirror.mock.calls.map((c) => JSON.stringify(c));
+    expect(new Set(payloads).size).toBe(1);
+    // Never the force namespace on an ordinary poll.
+    expect(queue.enqueueVideoMirror.mock.calls.every((c) => c.length === 1)).toBe(true);
+  });
+
+  it("TikTok with no handle (no constructible page URL) -> unavailable missing-post-url, no job", async () => {
+    expect(await (await GET(...req("creator-1", "pp-tt-nohandle"))).json()).toEqual({
+      state: "unavailable",
+      reason: "missing-post-url",
+    });
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+  });
+
+  it("TikTok inside the cooldown: tiktok-mirror-failed, no job; retry=1 forces at most 10 a minute", async () => {
+    world.rows.find((x) => x.id === "pp-tt")!.videoMirrorAttemptedAt = new Date(Date.now() - 60 * 60 * 1000);
+    expect(await (await GET(...req("creator-1", "pp-tt"))).json()).toEqual({
+      state: "unavailable",
+      reason: "tiktok-mirror-failed",
+    });
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+
+    const answers: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      answers.push((await (await GET(...req("creator-1", "pp-tt", "?orgKind=community&probe=1&retry=1"))).json()).state);
+    }
+    expect(answers.filter((a) => a === "preparing")).toHaveLength(10);
+    expect(answers.slice(10)).toEqual(["unavailable", "unavailable"]);
+    expect(queue.enqueueVideoMirror).toHaveBeenCalledTimes(10);
+    for (const call of queue.enqueueVideoMirror.mock.calls) {
+      expect(call).toEqual([
+        { videoId: "pp-tt", source: "PLATFORM_POST", pageUrl: "https://www.tiktok.com/@francis/video/7301234567890", strategy: "yt-dlp" },
+        { force: true },
+      ]);
+    }
+    expect(rlKeys().filter((k) => k === "org-post-video-mirror-force:org-c")).toHaveLength(12);
   });
 });

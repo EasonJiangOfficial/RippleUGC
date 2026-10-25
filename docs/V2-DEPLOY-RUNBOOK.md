@@ -5,8 +5,10 @@ The production ledger has 411 distinct successful migrations and zero unresolved
 All 203 local names at that read are applied, including phase 1 account sets and
 approval defaults. `20261023180000_enable_deal_account_sets` was applied by #1859's
 production build (Vercel `dpl_BXgm71J1s1fhU8UBGsDQfaYnvg88` log: "All migrations have been
-successfully applied."). The candidate now has 205 directories and 1 pending:
-`20261024000000_post_feedback` (this branch; never read against production). No production
+successfully applied."). `20261024000000_post_feedback` was applied by #1860's production
+build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
+`20261024000000_post_feedback`", then success). The candidate now has 206 directories and 1 pending:
+`20261025000000_platform_post_video_mirror` (this branch; never read against production). No production
 write was performed from this branch.
 Repeat §6 before applying any migration. This supersedes historical counts below.
 
@@ -147,9 +149,10 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 205 migration
+   both move. **The current local candidate carries 206 migration
    directories and 1 pending** against the 2026-10-24 02:28:10 UTC read-only refresh
-   plus `20261024000000_post_feedback`, which landed after it
+   plus `20261024000000_post_feedback` (applied by #1860's production build) and
+   `20261025000000_platform_post_video_mirror`, which landed after both
    (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
@@ -159,8 +162,9 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migration in §1** is `20261024000000_post_feedback`
-   (one new table, additive). `20261023180000_enable_deal_account_sets` is applied
+2. **The current pending migration in §1** is `20261025000000_platform_post_video_mirror`
+   (three nullable columns on `PlatformPost`, additive). `20261024000000_post_feedback` is
+   applied (#1860's production build). `20261023180000_enable_deal_account_sets` is applied
    (#1859's production build); see [the staged account-set rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
@@ -452,18 +456,28 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-10-24 02:28:10 UTC read-only refresh
 
-`prisma/migrations/` has **205** migration directories in this branch. A fresh
+`prisma/migrations/` has **206** migration directories in this branch. A fresh
 read-only production query verified all 203 prior local names applied, 411 distinct
 successful migrations in the ledger and zero unresolved migrations.
 `20261023180000_enable_deal_account_sets` (removes `DriveWatchFolder_campaignId_key`) was applied
 by #1859's production build on 2026-10-24 (Vercel `dpl_BXgm71J1s1fhU8UBGsDQfaYnvg88` build log).
-`20261024000000_post_feedback` landed after that query and was not read against
-production. It was authored as `20261023150000_post_feedback` and renamed so it sorts after
-the applied enable migration. **1 is pending** in the local candidate:
+`20261024000000_post_feedback` landed after that query (authored as `20261023150000_post_feedback`
+and renamed so it sorts after the applied enable migration) and was applied by #1860's production
+build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
+`20261024000000_post_feedback`", then success). `20261025000000_platform_post_video_mirror` was
+authored after that build and was not read against production. **1 is pending** in the local candidate:
 
 ```text
-20261024000000_post_feedback
+20261025000000_platform_post_video_mirror
 ```
+
+`20261025000000_platform_post_video_mirror` is additive only: three nullable columns on `"PlatformPost"`
+(`mirroredVideoKey TEXT`, `mirroredVideoAt TIMESTAMP(3)`, `videoMirrorAttemptedAt TIMESTAMP(3)`), `ADD COLUMN IF
+NOT EXISTS`, no default, no backfill, no index, no existing row changed. It cannot fail on apply and needs no
+pre-flight query. It backs the coach slideout's video mirror (owner 2026-10-25, "Yes, fetch and save
+(Recommended)"): the app selects the columns on the coach play route, and the Railway mirror worker writes them
+(source `PLATFORM_POST`). Apply it with the app, and deploy the Railway worker in the same release as, or before,
+the app: an older worker given a `PLATFORM_POST` job has no table for it and every play would pay again.
 
 `20261023120000_user_require_approval_by_default` is additive only: `User.requireApprovalByDefault
 BOOLEAN NOT NULL DEFAULT false` (Settings -> "Require approval by default", owner 2026-10-23), `ADD COLUMN IF NOT

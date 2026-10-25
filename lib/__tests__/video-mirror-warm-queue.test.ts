@@ -163,3 +163,27 @@ describe("cross-queue independence — a pending warm job must not mute a real u
     expect((live[0].opts as { priority?: number }).priority).toBeUndefined();
   });
 });
+
+// Owner 2026-10-25: a member post is mirrored only when a coach opens it.
+// `enqueueVideoMirrorWarm`'s type already excludes PLATFORM_POST; this pins the
+// runtime refusal for a caller that widens past the type.
+describe("enqueueVideoMirrorWarm refuses PLATFORM_POST", () => {
+  it("returns false and writes nothing to either queue", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const forged = { ...TIKTOK, source: "PLATFORM_POST" } as unknown as Parameters<
+      typeof enqueueVideoMirrorWarm
+    >[0];
+    await expect(enqueueVideoMirrorWarm(forged)).resolves.toBe(false);
+    expect(stored.size).toBe(0);
+    warn.mockRestore();
+  });
+
+  it("the live queue still takes a PLATFORM_POST job (the coach play path)", async () => {
+    await expect(
+      enqueueVideoMirror({ videoId: "pp-1", source: "PLATFORM_POST", pageUrl: TIKTOK.pageUrl, strategy: "yt-dlp" }),
+    ).resolves.toBe(true);
+    expect([...stored.keys()]).toEqual([
+      `inspiration-video-mirror::${videoMirrorJobId("pp-1", "PLATFORM_POST", Date.now())}`,
+    ]);
+  });
+});

@@ -16,16 +16,21 @@
  * Gate: lib/org/post-detail.ts, exactly (400 bad orgKind, 401 no session, 403
  * not an OWNER/MANAGER of that org or creator not on its roster, 404 post
  * outside the org's account lens). Resolution: lib/org/post-playback.ts.
- * Money-free and email-free; never calls a paid API, never writes storage,
- * never logs a URL. Rate-limited per signed-in person (`gate.userId`).
+ * Money-free and email-free; never writes storage itself and never logs a
+ * URL. Rate-limited per signed-in person (`gate.userId`).
+ *
+ * Owner, 2026-10-25, "Yes, fetch and save (Recommended)": an imported
+ * Instagram or TikTok post with no live Ripple clip is fetched ONCE through
+ * the paid provider (Looter2 / tiktok-api23, existing daily caps) and
+ * mirrored to S3 by the worker (enqueue only, source PLATFORM_POST); every
+ * later play presigns the mirror for free. The spend bound and its proof
+ * live in lib/org/post-playback.ts's module doc. `retry=1` (the player's
+ * Retry) may override the failure cooldown, 10/min per person.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireOrgMemberGate } from "@/lib/org/post-detail";
-import { findPostForPlayback, resolveOrgPostPlayback } from "@/lib/org/post-playback";
+import { NO_STORE, findPostForPlayback, playOrgPost } from "@/lib/org/post-playback";
 import { checkRateLimit } from "@/lib/rate-limit";
-
-/** Every answer can carry, or lead to, a presigned URL: never cache one. */
-const NO_STORE = { "Cache-Control": "private, no-store" } as const;
 
 export async function GET(
   req: NextRequest,
@@ -51,38 +56,9 @@ export async function GET(
     return NextResponse.json({ error: "Post not found" }, { status: 404, headers: NO_STORE });
   }
 
-  const resolution = await resolveOrgPostPlayback(post);
-
-  if (resolution.status === "playable") {
-    if (probe) {
-      return NextResponse.json(
-        { state: "playable", reason: resolution.origin, url: resolution.url },
-        { headers: NO_STORE },
-      );
-    }
-    return NextResponse.redirect(resolution.url, { status: 302, headers: NO_STORE });
-  }
-
-  if (probe) {
-    return NextResponse.json(
-      { state: resolution.status, reason: resolution.reason },
-      { headers: NO_STORE },
-    );
-  }
-  if (resolution.status === "preparing") {
-    return NextResponse.json(
-      { state: "preparing", reason: resolution.reason },
-      { status: 202, headers: NO_STORE },
-    );
-  }
-  if (resolution.status === "unsupported") {
-    return NextResponse.json(
-      { error: "Playback not supported for this post", reason: resolution.reason },
-      { status: 501, headers: NO_STORE },
-    );
-  }
-  return NextResponse.json(
-    { error: "Playback temporarily unavailable", reason: resolution.reason },
-    { status: 503, headers: NO_STORE },
-  );
+  return playOrgPost(post, {
+    userId: gate.userId,
+    probe,
+    retry: req.nextUrl.searchParams.get("retry") === "1",
+  });
 }

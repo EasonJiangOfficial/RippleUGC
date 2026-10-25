@@ -68,11 +68,41 @@ import { isAllowlistedThumbnailHost } from "@/lib/inspiration/thumbnail-proxy";
 import { resolveTikTokPlayableUrl } from "@/lib/scrape/tiktok-inspiration";
 import type { TikTokApi23Tier } from "@/lib/scrape/tiktok-api23-budget";
 
-/** Which table a mirrored row lives in. Mirrors the play route's `source`. */
+/**
+ * Which table a mirrored row lives in. Mirrors the play route's `source`.
+ *
+ * `PLATFORM_POST` is a member's own post (`PlatformPost`), mirrored when a
+ * coach opens it in the coach slideout (lib/org/post-playback.ts). Owner,
+ * 2026-10-25: "Yes, fetch and save (Recommended)". It is a LIVE-only source:
+ * a coach was waiting on it, so it is never warmed (see
+ * {@link WarmableVideoMirrorSource}).
+ */
 export type VideoMirrorSource =
   | "TREND_VIDEO"
   | "PUBLIC_CREATOR_VIDEO"
-  | "TRENDING_FORMAT_EXAMPLE";
+  | "TRENDING_FORMAT_EXAMPLE"
+  | "PLATFORM_POST";
+
+/**
+ * The sources the speculative warm path may touch. PLATFORM_POST is excluded
+ * on purpose: warming is spend nobody asked for, and the owner approved one
+ * paid call per member post ONLY "the first time a coach opens it". The
+ * PlatformPost table also has no `videoMirrorWarmAttemptedAt` column, so a
+ * warm stamp there would fail. Typed here and re-checked at runtime by
+ * {@link isWarmableVideoMirrorSource} wherever a warm job is enqueued or run.
+ */
+export type WarmableVideoMirrorSource = Exclude<VideoMirrorSource, "PLATFORM_POST">;
+
+/** Runtime twin of {@link WarmableVideoMirrorSource} (a job payload crosses Redis). */
+export function isWarmableVideoMirrorSource(
+  source: VideoMirrorSource,
+): source is WarmableVideoMirrorSource {
+  return (
+    source === "TREND_VIDEO" ||
+    source === "PUBLIC_CREATOR_VIDEO" ||
+    source === "TRENDING_FORMAT_EXAMPLE"
+  );
+}
 
 /**
  * Hard cap on the bytes we will accept for one mirrored video: 100 MB.
@@ -674,11 +704,13 @@ export async function mirrorTikTokVideoToStorage(
 
 // ─── Outcome bookkeeping (worker-side, but kept here so it is testable) ──────
 
-/** The three mirrorable tables, as a Prisma-shaped structural seam. */
+/** The four mirrorable tables, as a Prisma-shaped structural seam. */
 export interface VideoMirrorDb {
   trendVideo: { update: (args: unknown) => Promise<unknown> };
   publicCreatorVideo: { update: (args: unknown) => Promise<unknown> };
   trendingFormatExampleVideo: { update: (args: unknown) => Promise<unknown> };
+  /** A member's own post, mirrored for the coach slideout (live only, never warm). */
+  platformPost: { update: (args: unknown) => Promise<unknown> };
 }
 
 /**
@@ -714,20 +746,42 @@ export async function recordVideoMirrorOutcome(
   db: VideoMirrorDb,
   now: Date = new Date(),
 ): Promise<void> {
+  // PlatformPost has no warm column (it is never warmed). A warm failure for
+  // it can only come from a forged payload; it stamps the LIVE cooldown rather
+  // than writing a column that does not exist.
+  const warmStamp = outcome.status === "failed" && outcome.warm && source !== "PLATFORM_POST";
   const data =
     outcome.status === "mirrored"
       ? { mirroredVideoKey: outcome.key, mirroredVideoAt: now }
-      : outcome.warm
+      : warmStamp
         ? { videoMirrorWarmAttemptedAt: now }
         : { videoMirrorAttemptedAt: now };
   const args = { where: { id }, data };
   try {
-    if (source === "TREND_VIDEO") {
-      await db.trendVideo.update(args);
-    } else if (source === "TRENDING_FORMAT_EXAMPLE") {
-      await db.trendingFormatExampleVideo.update(args);
-    } else {
-      await db.publicCreatorVideo.update(args);
+    // EXHAUSTIVE on purpose. This used to end in a bare `else` that wrote
+    // publicCreatorVideo, so adding PLATFORM_POST would have stamped a member
+    // post's mirror key onto an inspiration row with the same id (or failed
+    // quietly and re-paid on every play). Every source names its table; an
+    // unknown value from a forged or future payload writes NOTHING.
+    switch (source) {
+      case "TREND_VIDEO":
+        await db.trendVideo.update(args);
+        break;
+      case "TRENDING_FORMAT_EXAMPLE":
+        await db.trendingFormatExampleVideo.update(args);
+        break;
+      case "PUBLIC_CREATOR_VIDEO":
+        await db.publicCreatorVideo.update(args);
+        break;
+      case "PLATFORM_POST":
+        await db.platformPost.update(args);
+        break;
+      default: {
+        const unknownSource: never = source;
+        console.warn(
+          `[video-mirror] refusing to record ${outcome.status} for unknown source ${String(unknownSource)}/${id}`,
+        );
+      }
     }
   } catch (err) {
     console.warn(
@@ -940,17 +994,27 @@ const WARM_STATE_SELECT = {
  * that has been queued for hours).
  */
 export async function readWarmMirrorState(
-  source: VideoMirrorSource,
+  source: WarmableVideoMirrorSource,
   id: string,
   db: VideoMirrorReadDb,
 ): Promise<WarmVideoMirrorState | null> {
   const args = { where: { id }, select: WARM_STATE_SELECT };
-  const table =
-    source === "TREND_VIDEO"
-      ? db.trendVideo
-      : source === "TRENDING_FORMAT_EXAMPLE"
-        ? db.trendingFormatExampleVideo
-        : db.publicCreatorVideo;
+  let table: VideoMirrorReadDb[keyof VideoMirrorReadDb];
+  switch (source) {
+    case "TREND_VIDEO":
+      table = db.trendVideo;
+      break;
+    case "TRENDING_FORMAT_EXAMPLE":
+      table = db.trendingFormatExampleVideo;
+      break;
+    case "PUBLIC_CREATOR_VIDEO":
+      table = db.publicCreatorVideo;
+      break;
+    default: {
+      const unknownSource: never = source;
+      throw new Error(`not a warmable mirror source: ${String(unknownSource)}`);
+    }
+  }
   return (await table.findUnique(args)) as WarmVideoMirrorState | null;
 }
 
@@ -1063,6 +1127,16 @@ export async function runWarmVideoMirrorJob(
 ): Promise<WarmVideoMirrorJobOutcome> {
   const logger = deps.logger ?? CONSOLE_LOGGER;
   const { videoId, source } = data;
+
+  // PLATFORM_POST is never warmed (see WarmableVideoMirrorSource). The enqueue
+  // side refuses it too; this is the point-of-use check, because a payload
+  // crosses Redis in between. Free: nothing read, nothing spent, nothing stamped.
+  if (!isWarmableVideoMirrorSource(source)) {
+    logger.warn(
+      `[video-mirror-warm] ${source}/${videoId} is not a warmable source — skipping before spending anything`,
+    );
+    return { status: "skipped-stale", reason: "not-warmable" };
+  }
 
   let state: WarmVideoMirrorState | null;
   try {
