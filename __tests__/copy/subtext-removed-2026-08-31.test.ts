@@ -88,6 +88,12 @@ const REMOVED_COPY: readonly (readonly [string, string])[] = [
   // "Matching library" (the coaching Videos card owns "Videos"), and the
   // sentence under its old "Videos" heading went with the title.
   ["brand creator page, matching library subtitle", "match cross-platform copies, set custom pay, and mark"],
+  // ── 2026-10-25, the video cover picker's pending state (handoff follow-up
+  // on #1855, owner rule "minimal UI, no helper sentences"). The subtitle
+  // shows nothing while frames load and the placeholder box pulses instead of
+  // explaining itself.
+  ["cover picker pending subtitle", "Getting the frames ready. This takes a moment the first time."],
+  ["cover picker pending box", "Rendering the frames on our side, so this works whatever your"],
 ];
 
 /**
