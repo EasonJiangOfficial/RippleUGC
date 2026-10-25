@@ -20,11 +20,11 @@ import { validateSwelloScheduleInput } from "./client";
 import { SWELLO_PENDING_TRANSPORT } from "./transport-selection";
 import { currentSwelloScheduleGroup, isDeadSwelloSchedule, isRefusedTrialReelSchedule } from "./errors";
 import { BOOSTED_PIPELINE_MIN_LEAD_MS } from "@/lib/scheduling/lead-time";
+import { SWELLO_MEDIA_LIFETIME_SECONDS as MEDIA_LIFETIME_SECONDS, swelloStoredMediaUrl } from "./media-url";
 import { inheritBoostedFacebookCrosspostForNewTargets } from "@/lib/connected-account/boosted-facebook-crosspost";
 
 export const SWELLO_AUTHORIZATION_KIND = "ripple-swello-authorized-v1";
 export const SWELLO_MEDIA_MIN_REMAINING_MS = 60_000;
-const MEDIA_LIFETIME_SECONDS = 3_600;
 const MAX_MEDIA_BYTES = BigInt(512 * 1_024 * 1_024);
 const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 type Source = Awaited<ReturnType<typeof buildSwelloScheduleSnapshotInTx>> & { caption: string };
@@ -137,11 +137,12 @@ export async function authorizeSwelloSchedule(input: {
   const initialMedia = { id: initial.video.id, storagePath: initial.video.storagePath, sizeBytes: initial.video.sizeBytes.toString(), mimeType: initial.video.mimeType };
   const issuedAt = new Date();
   const expiresAt = new Date(+issuedAt + MEDIA_LIFETIME_SECONDS * 1_000);
-  const videoUrl = await createSignedDownloadUrl(initialMedia.storagePath, MEDIA_LIFETIME_SECONDS);
-  try {
-    const url = new URL(videoUrl);
-    if (url.protocol !== "https:" || url.username || url.password) return refuse("INVALID_INPUT");
-  } catch { return refuse("INVALID_INPUT"); }
+  // The signature proves the object is signable now; only its credential-free
+  // URL is stored. Every send signs the stamped storage path afresh
+  // (media-url.ts): a presigned URL is a bearer credential, never a DB value.
+  const signed = await createSignedDownloadUrl(initialMedia.storagePath, MEDIA_LIFETIME_SECONDS);
+  let videoUrl: string;
+  try { videoUrl = swelloStoredMediaUrl(signed); } catch { return refuse("INVALID_INPUT"); }
 
   const result = await prisma.$transaction(async tx => {
     // The snapshot takes every source lock itself (User → Campaign → Post →

@@ -18,7 +18,7 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 // Pin a non-UTC zone so the local-day math genuinely exercises local getters
 // (a UTC slice would disagree with this zone for part of the day). Set at
@@ -296,5 +296,62 @@ describe("<CreatorRemindersCard /> — compact layout", () => {
     const scroller = screen.getByRole("list").parentElement!;
     expect(scroller.className).toContain("max-h-[24rem]");
     expect(scroller.className).toMatch(/\boverflow-y-auto\b/);
+  });
+});
+
+/**
+ * 2026-10-25 (review leftover f): the reminders list scrolls in the same
+ * capped box as the Progress log beside it, so it gets the same bottom fade,
+ * re-measured on scroll AND on resize (lib/hooks/useScrollFade.ts): opening
+ * "Done (n)" grows the content without any scroll.
+ */
+describe("<CreatorRemindersCard /> — scroll cue", () => {
+  it("fades the bottom edge when the content outgrows the box, on resize as well as scroll", async () => {
+    const observers: { cb: ResizeObserverCallback; targets: Element[] }[] = [];
+    class FakeResizeObserver {
+      targets: Element[] = [];
+      constructor(public cb: ResizeObserverCallback) {
+        observers.push(this);
+      }
+      observe(t: Element) {
+        this.targets.push(t);
+      }
+      unobserve() {}
+      disconnect() {
+        this.targets = [];
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    const box = (el: HTMLElement, scrollHeight: number, clientHeight: number) => {
+      Object.defineProperty(el, "scrollHeight", { configurable: true, value: scrollHeight });
+      Object.defineProperty(el, "clientHeight", { configurable: true, value: clientHeight });
+    };
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          reminders: [
+            { id: "o1", body: "open one", dueOn: addCalendarDays(localCalendarDate(), 2), doneAt: null, createdAt: "2026-10-20T10:00:00.000Z", createdByName: "Sam", createdByYou: false },
+            { id: "d1", body: "done one", dueOn: addCalendarDays(localCalendarDate(), -2), doneAt: "2026-10-21T10:00:00.000Z", createdAt: "2026-10-20T10:00:00.000Z", createdByName: "Sam", createdByYou: false },
+          ],
+        }),
+    });
+    render(<CreatorRemindersCard orgKind="community" creatorId="c1" />);
+    await screen.findByText("open one");
+    const scroller = screen.getAllByRole("list")[0].parentElement!;
+    expect(scroller.hasAttribute("data-more-below")).toBe(false);
+    expect(observers.flatMap((o) => o.targets)).toContain(scroller);
+
+    // "Done (n)" opened: taller content, no scroll event.
+    box(scroller, 700, 384);
+    act(() => {
+      for (const o of observers) o.cb([], o as unknown as ResizeObserver);
+    });
+    expect(scroller).toHaveAttribute("data-more-below", "true");
+    expect(scroller.style.maskImage || scroller.style.getPropertyValue("-webkit-mask-image")).toMatch(/linear-gradient/);
+
+    scroller.scrollTop = 700 - 384;
+    fireEvent.scroll(scroller);
+    expect(scroller.hasAttribute("data-more-below")).toBe(false);
   });
 });

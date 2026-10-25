@@ -10,9 +10,9 @@
  * coach to the creator and understand where they're at right now". It replaces
  * all three.
  *
- *   line 1  back · avatar · name · status pill · phase chip ...... views · View portfolio
+ *   line 1  back · avatar · name · status pill · phase chip · Day N ... views · View portfolio
  *   line 2  handle chips (amber "Reconnect" when the token lapsed) · UGC deal
- *           chips · brand chips · Day N
+ *           chips · brand chips (one sideways-scrolling row on a phone)
  *   line 3  the "now" facts (contract E): roadmap step, last check-in, videos in
  *           7d, next milestone, bottleneck, up to 2 open alerts
  *
@@ -91,9 +91,11 @@ const LIGHT: Record<TrackerLight, { label: string; color: string }> = {
 };
 
 const CHIP =
-  "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full surface-secondary px-2.5 py-0.5 text-xs font-medium text-themed";
+  "inline-flex min-w-0 max-w-full items-center gap-1 rounded-full surface-secondary px-2 py-0.5 text-xs font-medium text-themed";
+/** A chip's list item: truncates in the wrapping row, keeps its width in the phone scroller. */
+const CHIP_ITEM = "min-w-0 max-w-full max-sm:max-w-[14rem] max-sm:shrink-0";
 const WARN_CHIP =
-  "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-warning)]";
+  "inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--color-warning)]";
 
 function initials(name: string | null, username: string | null): string {
   const src = name?.trim() || username?.trim() || "?";
@@ -165,10 +167,10 @@ export function CreatorIdentityBlock({
   const light = tracker?.light ?? null;
 
   return (
-    <section className="surface-card px-4 py-3 sm:px-5" data-testid="creator-identity">
+    <section className="surface-card px-4 py-2.5 sm:px-5" data-testid="creator-identity">
       {/* Line 1. One wrapping row: on a phone the pills and the views drop
           under the name and use the card's full width. */}
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <div className="flex min-w-0 max-w-full items-center gap-2.5">
           <Link
             href={`/${orgKind}/creators`}
@@ -211,6 +213,15 @@ export function CreatorIdentityBlock({
             </span>
           </span>
         )}
+        {now?.dayN != null && (
+          <p
+            className="px-0.5 text-xs text-themed-muted"
+            title={`Joined ${fullDate(joinedAt)}`}
+            data-testid="identity-day"
+          >
+            Day <span className="nums">{now.dayN}</span>
+          </p>
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-3">
           <p className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted">
             <Eye className="h-3.5 w-3.5 text-themed-dim" aria-hidden />
@@ -219,27 +230,30 @@ export function CreatorIdentityBlock({
           </p>
           <ViewProfileButton
             href={publicProfileUrl}
-            className="border-themed text-themed-muted hover:border-[var(--input-border)] hover:text-themed"
+            className="border-themed text-themed-muted hover:border-[var(--input-border)] hover:text-themed max-sm:py-1"
           />
         </div>
       </div>
 
-      {/* Lines 2 and 3 start under the name from sm up: 82px = the back
-          arrow (28, pulled 6 into the padding) + 10 + the 40 avatar + 10. On a
-          phone they take the card's full width. */}
-      <div className="mt-2 space-y-1.5 sm:pl-[82px]">
-        {/* Line 2: where they post, what they post for, how long they have been here. */}
+      {/* Lines 2 and 3 start under the name only from xl up (82px = the back
+          arrow, 28 pulled 6 into the padding, + 10 + the 40 avatar + 10):
+          below that the indent cost the chips a second row and pushed the
+          first video tile under the 300px line at 1200 (View-as banner on). */}
+      <div className="mt-1.5 space-y-1.5 xl:pl-[82px]">
+        {/* Line 2: where they post and what they post for. On a phone it is
+            one row that scrolls sideways (it wrapped to four rows). */}
         <ul
-          className="flex min-w-0 flex-wrap items-center gap-1.5"
+          className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden"
           aria-label="Accounts and UGC deals"
+          data-testid="identity-chips"
         >
           {accounts.map((a) => (
-            <li key={`${a.platform}:${a.username}`} className="min-w-0 max-w-full">
+            <li key={`${a.platform}:${a.username}`} className={CHIP_ITEM}>
               <HandleChip account={a} />
             </li>
           ))}
           {deals.map((d) => (
-            <li key={d.id} className="min-w-0 max-w-full">
+            <li key={d.id} className={CHIP_ITEM}>
               <span className={CHIP} title={d.name}>
                 <Handshake className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
                 <span className="truncate">{d.name}</span>
@@ -247,18 +261,13 @@ export function CreatorIdentityBlock({
             </li>
           ))}
           {brands.map((b) => (
-            <li key={b} className="min-w-0 max-w-full">
+            <li key={b} className={CHIP_ITEM}>
               <span className={CHIP} title={b}>
                 <Building2 className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
                 <span className="truncate">{b}</span>
               </span>
             </li>
           ))}
-          {now?.dayN != null && (
-            <li className="px-1 text-xs text-themed-muted" title={`Joined ${fullDate(joinedAt)}`}>
-              Day <span className="nums">{now.dayN}</span>
-            </li>
-          )}
         </ul>
 
         {now && <NowFacts now={now} orgKind={orgKind} />}
@@ -341,7 +350,7 @@ function NowFacts({ now, orgKind }: { now: CreatorNowFacts; orgKind: "community"
 
   return (
     <ul
-      className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 text-label text-themed-muted"
+      className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-label text-themed-muted"
       aria-label="Where they are now"
       data-testid="identity-now"
     >

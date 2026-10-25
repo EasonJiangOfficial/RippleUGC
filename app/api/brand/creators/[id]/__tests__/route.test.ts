@@ -34,6 +34,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+const mockPostedInLastDays = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => 0));
+// The hero's "n videos in 7d" is the daily target calendar's own counter
+// (lib/org/daily-target-calendar.ts, tested there with its own reads).
+vi.mock("@/lib/org/daily-target-calendar", () => ({
+  loadPostedInLastDays: (...a: unknown[]) => mockPostedInLastDays(...a),
+}));
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 vi.mock("@paralleldrive/cuid2", () => ({ createId: mocks.createId }));
@@ -587,8 +593,12 @@ describe("GET /api/brand/creators/[id] · now facts + needsReauth (parity)", () 
     mocks.prisma.brandTeamMember.findMany.mockResolvedValue([]);
   });
 
-  it("emits the same now-facts shape as the community route, MEMBER-only check-in, de-duped 7d videos", async () => {
+  // Moved to the 2026-10-25 ruling (review leftover b): videosLast7d is the
+  // daily target calendar's own counter (loadPostedInLastDays), never a second
+  // count over this route's post list; its de-dupe is tested with it.
+  it("emits the same now-facts shape as the community route, MEMBER-only check-in, the calendar's 7d videos", async () => {
     seedBrand();
+    mockPostedInLastDays.mockResolvedValueOnce(1);
     mocks.prisma.brandMembership.findUnique.mockResolvedValue({
       brandId: "brand-1",
       creatorId: "creator-A",
@@ -655,6 +665,12 @@ describe("GET /api/brand/creators/[id] · now facts + needsReauth (parity)", () 
       body.creator.accounts.map((a: { username: string; needsReauth: boolean }) => [a.username, a.needsReauth]),
     );
     expect(byUser).toEqual({ alice: true, alicetok: false });
+    // The calendar's counter, keyed on the session BRAND id and lens.
+    expect(mockPostedInLastDays).toHaveBeenCalledWith(
+      { orgId: "brand-1", orgKind: "BRAND" },
+      "creator-A",
+      expect.any(Date),
+    );
   });
 
   it("keeps the 404 IDOR guard: a non-member never triggers a now-facts read", async () => {
@@ -665,5 +681,6 @@ describe("GET /api/brand/creators/[id] · now facts + needsReauth (parity)", () 
     expect(mocks.prisma.progressLogEntry.findMany).not.toHaveBeenCalled();
     expect(mocks.prisma.creatorTrendAlert.findMany).not.toHaveBeenCalled();
     expect(mocks.roadmap).not.toHaveBeenCalled();
+    expect(mockPostedInLastDays).not.toHaveBeenCalled();
   });
 });

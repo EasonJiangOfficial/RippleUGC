@@ -422,7 +422,23 @@ describe("BrandCreatorDetailPage — composition (2026-10-23 coach page)", () =>
     await waitFor(() => expect(topVideosGetCount(calls)).toBe(1));
     expect(calls.find((c) => c.url.startsWith(TOP_VIDEOS_URL))!.url).toContain("sort=recent");
     expect(calls.some((c) => c.url.includes("/latest-posts"))).toBe(false);
-    expect(state.props["target-calendar"]).toMatchObject({ creatorId: CREATOR_ID, orgKind: "brand" });
+    expect(state.props["target-calendar"]).toMatchObject({ creatorId: CREATOR_ID, orgKind: "brand", refreshToken: 0 });
+  });
+
+  // 2026-10-25 (review leftover h): Total Paid went with the old stat strip.
+  // It comes back ONCE, in the brand-only Payout Info card, from the route's
+  // own figure (SENT + CONFIRMED payments), never in the money-free identity
+  // block the community twin shares.
+  it("hands the route's totalPaid to the Payout Info card, and nowhere else", async () => {
+    installFetch();
+    renderPage();
+    expect(await screen.findByText("12.0K")).toBeInTheDocument();
+    expect(state.props["payout-info"]).toEqual({ creatorId: CREATOR_ID, totalPaid: 100 });
+    for (const [name, props] of Object.entries(state.props)) {
+      if (name === "payout-info") continue;
+      expect(Object.keys(props ?? {}), name).not.toContain("totalPaid");
+    }
+    expect(screen.getByTestId("creator-identity").textContent).not.toMatch(/\$|paid/i);
   });
 });
 
@@ -464,8 +480,11 @@ describe("BrandCreatorDetailPage — per-creator digest control relocated", () =
   });
 });
 
-describe("BrandCreatorDetailPage — the matching library keeps its own Videos card", () => {
-  it("mounts the library inside its Videos card (one surface, one header)", async () => {
+describe("BrandCreatorDetailPage — the matching library keeps its own card", () => {
+  // Moved to the 2026-10-25 ruling (review leftover g): the coaching Videos
+  // card owns "Videos", so the library's card is titled "Matching library"
+  // (its own region name), and the page shows exactly one "Videos" heading.
+  it("mounts the library inside its own card, titled Matching library (one surface, one header)", async () => {
     installFetch();
     renderPage();
     expect(await screen.findByText("12.0K")).toBeInTheDocument();
@@ -473,8 +492,15 @@ describe("BrandCreatorDetailPage — the matching library keeps its own Videos c
     const stub = screen.getByText("stub-matching-changed");
     const card = stub.closest(".surface-card");
     expect(card).not.toBeNull();
-    // The SAME card carries the Videos header.
-    expect(within(card as HTMLElement).getByText("Videos")).toBeInTheDocument();
+    // The SAME card carries the Matching library header, and nothing else.
+    expect(within(card as HTMLElement).getByRole("heading", { name: "Matching library" })).toBeInTheDocument();
+    expect(within(card as HTMLElement).queryByText("Videos")).not.toBeInTheDocument();
+    expect(within(card as HTMLElement).queryByText(/match cross-platform copies/)).not.toBeInTheDocument();
+    // One "Videos" title on the page: the coaching Videos card's.
+    expect(screen.getAllByRole("heading", { name: "Videos" })).toHaveLength(1);
+    expect(
+      within(screen.getByTestId("creator-videos-card")).getByRole("heading", { name: "Videos" }),
+    ).toBeInTheDocument();
   });
 
   it("the old ledger table, Video Matching card and Manage Matching slideout are GONE", async () => {
@@ -545,13 +571,15 @@ describe("BrandCreatorDetailPage — library changes invalidate the WHOLE page",
     // The same matchVersion bump remounts the keyed cadence section and the
     // combined Videos card (its key carries matchVersion, as the Top videos
     // card's did), which refetches onto the post-exclusion rows.
-    // The target calendar is keyed the same way, so its per-day counts and
-    // thumbnails refetch with the Videos card instead of going stale.
+    // Moved to the 2026-10-25 ruling (review leftover e): the target calendar
+    // is NOT remounted (a remount reset it to the current month); it gets the
+    // bump as refreshToken and refetches the month on screen in place.
     await waitFor(() => {
       expect(state.cadenceMounts.count).toBe(2);
-      expect(state.calendarMounts.count).toBe(2);
       expect(topVideosGetCount(calls)).toBe(2);
+      expect(state.props["target-calendar"]?.refreshToken).toBe(1);
     });
+    expect(state.calendarMounts.count).toBe(1);
   });
 });
 

@@ -84,6 +84,19 @@ const REMOVED_COPY: readonly (readonly [string, string])[] = [
   ["creator page, views chart hint", "Nothing this creator published in the last 90 days has views yet."],
   ["creator page, platform donut hint", "This splits the creator's views across Instagram"],
   ["creator page, cadence chart hint", "This creator has not published in the last 90 days."],
+  // ── 2026-10-25, the brand twin's matching library card. Retitled
+  // "Matching library" (the coaching Videos card owns "Videos"), and the
+  // sentence under its old "Videos" heading went with the title.
+  ["brand creator page, matching library subtitle", "match cross-platform copies, set custom pay, and mark"],
+  // ── 2026-10-25, the video cover picker's pending state (handoff follow-up
+  // on #1855, owner rule "minimal UI, no helper sentences"). The subtitle
+  // shows nothing while frames load and the placeholder box pulses instead of
+  // explaining itself.
+  ["cover picker pending subtitle", "Getting the frames ready. This takes a moment the first time."],
+  ["cover picker pending box", "Rendering the frames on our side, so this works whatever your"],
+  // Brand creator page "Earnings over time" empty state (2026-10-25, owner
+  // rule "minimal UI, no helper sentences"): the message line stays alone.
+  ["creator earnings empty hint", "This creator has not accrued anything in these months."],
 ];
 
 /**

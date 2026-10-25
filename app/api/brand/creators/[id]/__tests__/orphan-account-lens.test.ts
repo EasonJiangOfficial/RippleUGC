@@ -52,6 +52,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock("next-auth", () => ({ getServerSession: mocks.getServerSession }));
 vi.mock("@/lib/auth", () => ({ authOptions: { providers: [] } }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+const mockPostedInLastDays = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => 0));
+// The hero's "n videos in 7d" is the daily target calendar's own counter
+// (lib/org/daily-target-calendar.ts, tested there with its own reads).
+vi.mock("@/lib/org/daily-target-calendar", () => ({
+  loadPostedInLastDays: (...a: unknown[]) => mockPostedInLastDays(...a),
+}));
 vi.mock("@paralleldrive/cuid2", () => ({ createId: mocks.createId }));
 vi.mock("@/lib/brand-campaign", () => ({
   getOrCreateBrandCampaign: mocks.getOrCreateBrandCampaign,

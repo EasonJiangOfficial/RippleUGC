@@ -8,8 +8,8 @@
  * org's leader sees elsewhere (roster status/tracker, progress log, roadmap).
  */
 import { prisma } from "@/lib/prisma";
-import { clipKey } from "@/lib/finances/cross-rail-dedupe";
-import { VIDEO_MEDIA_TYPES } from "@/lib/targets/daily-target";
+import type { OrgKind } from "@/lib/brand-auth";
+import { loadPostedInLastDays } from "@/lib/org/daily-target-calendar";
 import { getMemberRoadmapProgressForLeader } from "@/lib/community/roadmap";
 import { ALERT_VISIBILITY_DAYS } from "@/lib/alerts/creator-trends/queries";
 import { latestEntryPerCreatorQuery } from "@/lib/org/progress-log";
@@ -37,7 +37,11 @@ export interface CreatorNowFacts {
   roadmap: { done: number; total: number; overdue: number } | null;
   /** ISO entryDate of the latest MEMBER-authored progress-log entry, else null. */
   lastCheckIn: string | null;
-  /** Distinct videos (one per UnifiedVideo) posted in the last 7 days. */
+  /**
+   * The daily target calendar's `posted` summed over the creator's last 7
+   * local days, today included (`loadPostedInLastDays`): the same counter as
+   * the cells, so the two can never disagree.
+   */
   videosLast7d: number;
   /**
    * Up to 2 OPEN (not dismissed, inside the Alerts page's 14-day window)
@@ -53,48 +57,7 @@ export interface CreatorNowMembership extends Partial<TrackerRowFields> {
   status?: CreatorNowStatus | null;
 }
 
-export interface CreatorNowPostLike {
-  id: string;
-  platform: string;
-  permalinkUrl: string | null;
-  mediaType: string | null;
-  postedAt: Date | null;
-  unifiedVideoLink?: { unifiedVideoId: string } | null;
-}
-
 const DAY_MS = 86_400_000;
-
-/**
- * Distinct VIDEOS posted within `days` of `now`, counted the calendar's way
- * (`listDoneVideos`): VIDEO/REELS/REEL only (photos and carousels are not
- * videos), one per UnifiedVideo group, and a cross-rail copy of the same clip
- * (same `clipKey`) folded into its group.
- */
-export function countVideosInWindow(
-  posts: readonly CreatorNowPostLike[],
-  now: Date,
-  days = 7,
-): number {
-  const since = now.getTime() - days * DAY_MS;
-  // Union of the two identities a copy can share: its UnifiedVideo and its clip.
-  const parent = new Map<string, string>();
-  const find = (k: string): string => {
-    while (parent.get(k) !== k) k = parent.get(k)!;
-    return k;
-  };
-  for (const p of posts) {
-    if (!p.postedAt || p.postedAt.getTime() < since) continue;
-    if (!p.mediaType || !VIDEO_MEDIA_TYPES.includes(p.mediaType)) continue;
-    const uv = p.unifiedVideoLink?.unifiedVideoId;
-    const clip = clipKey(p.platform, p.permalinkUrl);
-    const keys = [uv && `u:${uv}`, clip && `c:${clip}`].filter((k): k is string => !!k);
-    if (keys.length === 0) keys.push(`s:${p.id}`);
-    for (const k of keys) if (!parent.has(k)) parent.set(k, k);
-    const root = find(keys[0]);
-    for (const k of keys.slice(1)) parent.set(find(k), root);
-  }
-  return new Set([...parent.keys()].map(find)).size;
-}
 
 /**
  * Whole days since the join, clamped at 0 — the roster's `daysSinceJoined`
@@ -110,25 +73,25 @@ export function dayNFromJoinedAt(
 }
 
 /**
- * Load + assemble the facts. `membership` and `posts` are what the route has
- * already read (no duplicate queries); this adds the check-in and roadmap reads.
- * `orgId` is the session-derived org (community or brand id), never a request
+ * Load + assemble the facts. `membership` is what the route has already read;
+ * this adds the check-in, roadmap, alert and 7-day video reads. `orgId` /
+ * `orgKind` are the session-derived org (community or brand), never a request
  * value — the route's 404 guard has already proven membership.
  */
 export async function loadCreatorNowFacts(args: {
   orgId: string;
+  orgKind: OrgKind;
   creatorId: string;
   membership: CreatorNowMembership | null;
-  posts: readonly CreatorNowPostLike[];
   now?: Date;
 }): Promise<CreatorNowFacts> {
-  const { orgId, creatorId, membership, posts } = args;
+  const { orgId, orgKind, creatorId, membership } = args;
   const now = args.now ?? new Date();
 
   // Latest MEMBER-authored entry only: a LEADER note is the coach's own note,
   // not the creator checking in.
   const q = latestEntryPerCreatorQuery(orgId, [creatorId]);
-  const [entries, roadmap, openAlerts] = await Promise.all([
+  const [entries, roadmap, openAlerts, videosLast7d] = await Promise.all([
     prisma.progressLogEntry.findMany({
       ...q,
       where: { ...q.where, authorRole: "MEMBER" },
@@ -151,6 +114,7 @@ export async function loadCreatorNowFacts(args: {
       orderBy: [{ lastTriggeredAt: "desc" }, { id: "asc" }],
       take: 2,
     }),
+    loadPostedInLastDays({ orgId, orgKind }, creatorId, now),
   ]);
 
   return {
@@ -167,7 +131,7 @@ export async function loadCreatorNowFacts(args: {
       ? { done: roadmap.done, total: roadmap.total, overdue: roadmap.overdue }
       : null,
     lastCheckIn: entries[0]?.entryDate.toISOString() ?? null,
-    videosLast7d: countVideosInWindow(posts, now),
+    videosLast7d,
     openAlerts,
   };
 }

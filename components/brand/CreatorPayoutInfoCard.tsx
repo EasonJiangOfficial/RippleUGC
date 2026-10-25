@@ -19,7 +19,23 @@ interface PayoutInfo {
   hasPaymentLink?: boolean;
 }
 
-export function CreatorPayoutInfoCard({ creatorId }: { creatorId: string }) {
+/** The old stat strip's money format: dollars and cents. */
+function formatPaid(n: number): string {
+  return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
+export function CreatorPayoutInfoCard({
+  creatorId,
+  totalPaid,
+}: {
+  creatorId: string;
+  /**
+   * This brand's SENT + CONFIRMED payments to the creator, from the page's
+   * own GET (the figure the pre-2026-10-23 stat strip showed as "Total Paid").
+   * Omitted: no total.
+   */
+  totalPaid?: number;
+}) {
   const [info, setInfo] = useState<PayoutInfo | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -38,6 +54,11 @@ export function CreatorPayoutInfoCard({ creatorId }: { creatorId: string }) {
       <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
         <DollarSign className="h-5 w-5 text-[var(--color-success)]" />
         <h2 className="text-base font-semibold text-themed">Payout Info</h2>
+        {totalPaid !== undefined && (
+          <p className="ml-auto self-center text-sm text-themed-muted" data-testid="payout-total-paid">
+            <span className="nums font-semibold text-themed">{formatPaid(totalPaid)}</span> paid
+          </p>
+        )}
       </div>
       {info?.method ? (
         <div className="space-y-2">

@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import type { SwelloOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
-import { SwelloClient } from "./client";
+import { createSignedDownloadUrl } from "@/lib/storage";
+import { SwelloClient, validateSwelloScheduleInput } from "./client";
+import { signSwelloMediaForSend, type SwelloSignMedia } from "./media-url";
 import { classifySwelloMutationError, currentSwelloScheduleGroup, isRefusedTrialReelSchedule, SwelloError } from "./errors";
 import { swelloScheduleDispatchConfig } from "./config";
 import { canonicalSwelloRequest, confirmSwelloScheduleReceipt, recordSwelloAttempt } from "./operation-journal";
@@ -99,7 +101,7 @@ async function settleNeverSent(
  * UNKNOWN. An intent that can never be sent is settled, never looped (B9). */
 export async function dispatchSwelloSchedule(
   input: { operationId: string; userId: string },
-  dependencies: { fetch?: typeof fetch; now?: () => Date; limits?: () => Promise<BoostedLimits> } = {},
+  dependencies: { fetch?: typeof fetch; now?: () => Date; limits?: () => Promise<BoostedLimits>; signMedia?: SwelloSignMedia } = {},
 ): Promise<SwelloDispatchResult> {
   const config = swelloScheduleDispatchConfig();
   if (!config) return { status: "SKIPPED", reason: "DISABLED_OR_UNCONFIGURED" };
@@ -113,8 +115,9 @@ export async function dispatchSwelloSchedule(
   const body = first.requestBody;
   if (!body || Array.isArray(body) || typeof body !== "object") return { status: "SKIPPED", reason: "INVALID_BINDING" };
   // The journal mints the stable reference alongside (not inside) requestBody.
-  // Derive the wire body once; never refresh URLs, merge current post fields,
-  // add targets, force conflicts, or replace either persisted identifier.
+  // Derive the wire body once; never merge current post fields, add targets,
+  // force conflicts, or replace either persisted identifier. The one field set
+  // at send time is video_url: a fresh signature of the stamped video.
   const digest = createHash("sha256").update(canonicalSwelloRequest(body)).digest("hex");
   if (digest !== first.requestHash || !Array.isArray(body.accounts) || body.accounts.length !== 1 || body.accounts[0] !== first.remoteAccountId ||
       (body.client_reference !== undefined && body.client_reference !== first.clientReference) ||
@@ -182,6 +185,7 @@ export async function dispatchSwelloSchedule(
   let warningCodes: string[] | undefined;
   let retry: { code: "RATE_LIMITED" | "TEMPORARILY_UNAVAILABLE"; notBefore: Date } | undefined;
   let facebookSkipped = false;
+  let unsignable = false;
   const sendAt = clock().getTime();
   const remaining = scheduled - sendAt;
   const authorization = parseSwelloScheduleAuthorization(claimed.authorizationSnapshot);
@@ -193,7 +197,15 @@ export async function dispatchSwelloSchedule(
     if (authorization && remaining <= MAX_LEAD_MS &&
         canonicalSwelloRequest(claimed.requestBody) === canonicalSwelloRequest(body) &&
         claimed.clientReference === first.clientReference && claimed.idempotencyKey === first.idempotencyKey) {
-      const wire = { ...body, client_reference: claimed.clientReference } as unknown as SwelloScheduleInput;
+      // The stored body must stand on its own (a corrupt one is never sent);
+      // only then is the stamped, lock-verified storage path signed, right
+      // before the HTTP call. A legacy row's stored presigned URL (long
+      // expired) is never sent. A failed signature sends nothing, so it is a
+      // definite no-send, settled at once like a spent media window (B9).
+      validateSwelloScheduleInput({ ...body, client_reference: claimed.clientReference });
+      const video_url = await signSwelloMediaForSend(authorization.source.video?.storagePath, dependencies.signMedia ?? createSignedDownloadUrl)
+        .catch((error: unknown) => { unsignable = true; throw error; });
+      const wire = { ...body, video_url, client_reference: claimed.clientReference } as unknown as SwelloScheduleInput;
       const response = await client.schedule(wire, claimed.idempotencyKey);
       const post = response.data.posts[0];
       if (response.data.posts.length === 1 && post.account_id === claimed.remoteAccountId &&
@@ -226,6 +238,7 @@ export async function dispatchSwelloSchedule(
       }
     } else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=SEND_SKIPPED_AFTER_CLAIM`);
   } catch (error) {
+    if (unsignable) return await settled(lease, "MEDIA_EXPIRED", MEDIA_LOG) ?? { status: "UNKNOWN" };
     const verdict = classifySwelloMutationError(error);
     if (isConfirmationRequired(error)) {
       outcome = "CONFIRMATION_REQUIRED";

@@ -14,6 +14,7 @@ import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiratio
 import { createNotification } from "@/lib/notification-service";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { countsTowardDealCap } from "@/lib/campaign/deal-cap-scope";
 
 async function postHandler(
   _req: NextRequest,
@@ -147,19 +148,20 @@ async function postHandler(
       creatorId,
     );
   } else {
-    // Creating a brand-linked campaign adds a NEW active campaign to the
-    // creator's list, which counts toward their plan cap exactly like
-    // POST /api/campaigns (canCreateCampaign counts every non-archived
-    // campaign, brand-linked or not). Without this gate, a creator who already
-    // has a SOFT-ARCHIVED same-name campaign falls through the active-only name
-    // lookup above and creates an UNGATED active campaign, pushing their active
-    // count past the cap. Enforce the same cap POST /api/campaigns uses.
-    // A COMMUNITY invite is not a UGC deal (owner, 2026-10-23): the row it
-    // creates is linked to a COMMUNITY org, which ownActiveCampaignWhere leaves
-    // out of the count, so the cap never runs for it.
-    const planCheck = isCommunityInvite
-      ? { allowed: true as const }
-      : await canCreateCampaign(creatorId);
+    // The cap refuses only a row the cap counts (lib/campaign/deal-cap-scope.ts).
+    // Unlike a join replica, the row this route writes carries NO
+    // masterCampaignId, so a BRAND-org invite row IS counted and stays capped:
+    // a creator with a SOFT-ARCHIVED same-name campaign falls through the
+    // active-only name lookup above and must not get an ungated active row
+    // past the cap. A COMMUNITY invite row is never counted (owner, 2026-10-23:
+    // a community join is not a UGC deal), so the cap never runs for it.
+    const planCheck = countsTowardDealCap(creatorId, {
+      masterCampaignId: null,
+      brandId,
+      brandOrgType: invite.brand?.orgType,
+    })
+      ? await canCreateCampaign(creatorId)
+      : { allowed: true as const };
     if (!planCheck.allowed) {
       return NextResponse.json(
         { error: planCheck.reason, upgradeRequired: true },

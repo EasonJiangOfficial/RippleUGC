@@ -1,11 +1,15 @@
 /**
  * Plan-cap gating for POST /api/campaigns/connect.
  *
- * Same regression as the invite-accept route: the active-only same-name lookup
- * (`findFirst({ archivedAt: null })`) ignores a SOFT-ARCHIVED same-name campaign
- * and creates a fresh ACTIVE one. That create path must enforce the SAME cap
- * POST /api/campaigns enforces (canCreateCampaign) so joining a brand campaign
- * via invite code can't push the creator over their plan's active-campaign cap.
+ * ⬅️ RULING MOVED 2026-10-25. This file used to pin a 403 for a creator AT
+ * their cap joining a brand UGC deal by invite code. The row that join writes is
+ * a replica (`masterCampaignId` = the brand's campaign), which the cap count
+ * (`ownActiveCampaignWhere`) has always left out, so it could never push the
+ * creator over the cap. The cap refuses only a row the cap counts
+ * (lib/campaign/deal-cap-scope.ts; handoff: "Brand (non-community) program
+ * joins still run the UGC deal cap although replicas never count"), so a brand
+ * join at the cap now succeeds without running the cap, like a community join
+ * (#1851). The creator's OWN deal stays capped (app/api/campaigns/__tests__).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -92,23 +96,35 @@ beforeEach(() => {
 });
 
 describe("POST /api/campaigns/connect — plan-cap gating on new campaign", () => {
-  it("rejects with 403 when the creator is over their active-campaign cap", async () => {
-    // No active same-name campaign → would create a new one. Creator is at cap.
+  it("joins a creator who is AT their UGC deal cap, without running the cap (the replica never counts)", async () => {
+    // ⬅️ Moved 2026-10-25 from "rejects with 403 when the creator is over
+    // their active-campaign cap". No active same-name campaign → a new replica.
     mockJoinFindFirst(null);
     canCreateCampaignMock.mockResolvedValue({
       allowed: false,
-      reason: "Campaign limit reached (1 max). Delete a campaign to create a new one.",
+      reason: "Lite includes 3 UGC Deals, and you have 3.",
+    });
+    campaignCreateMock.mockResolvedValue({
+      id: "replica-1",
+      name: "Acme UGC Program",
+      paymentPerVideo: 50,
     });
 
     const res = await POST(connectReq());
     const json = await res.json();
 
-    expect(res.status).toBe(403);
-    expect(json.upgradeRequired).toBe(true);
-    expect(json.error).toMatch(/limit reached/i);
-    expect(campaignCreateMock).not.toHaveBeenCalled();
-    expect(brandMembershipUpsertMock).not.toHaveBeenCalled();
-    expect(canCreateCampaignMock).toHaveBeenCalledWith(CREATOR_ID);
+    expect(res.status).toBe(201);
+    expect(json.upgradeRequired).toBeUndefined();
+    expect(canCreateCampaignMock).not.toHaveBeenCalled();
+    expect(campaignCreateMock).toHaveBeenCalledTimes(1);
+    // The row it wrote is a replica of the brand's campaign: the shape the cap
+    // count leaves out.
+    const written = campaignCreateMock.mock.calls[0][0] as {
+      data: { masterCampaignId?: unknown; brandId?: unknown };
+    };
+    expect(written.data.masterCampaignId).toBe("brand-camp-1");
+    expect(written.data.brandId).toBe(BRAND_ID);
+    expect(brandMembershipUpsertMock).toHaveBeenCalledTimes(1);
   });
 
   it("creates + joins when under the cap (gate passes)", async () => {

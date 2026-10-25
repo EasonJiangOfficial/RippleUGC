@@ -196,6 +196,29 @@ describe("CommunityCreatorDetailPage — composition", () => {
     }
   });
 
+  // 2026-10-25 (review leftover h): Total paid came back on the BRAND twin
+  // only. The community lens stays money-free even if a payload carried it.
+  it("never shows a paid figure, even when the payload carries one", async () => {
+    const payload = detailPayload();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === DETAIL_URL) {
+          return new Response(JSON.stringify({ ...payload, creator: { ...payload.creator, totalPaid: 999 } }));
+        }
+        if (url.startsWith("/api/org/member-statuses")) return new Response(JSON.stringify({ statuses: [] }));
+        return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+      }),
+    );
+    const { container } = renderPage();
+    await screen.findByTestId("creator-identity");
+    expect(container.textContent).not.toMatch(/\$|paid|999/i);
+    for (const [name, props] of Object.entries(state.props)) {
+      expect(Object.keys(props ?? {}), name).not.toContain("totalPaid");
+    }
+  });
+
   it("brands and UGC deals are chips in the identity block, without counts", async () => {
     installFetch();
     renderPage();

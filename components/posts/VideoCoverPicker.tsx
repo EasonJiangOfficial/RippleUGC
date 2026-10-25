@@ -449,19 +449,19 @@ export function VideoCoverPicker({
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm font-medium text-themed">Cover image</p>
-          <p className="mt-0.5 text-xs text-themed-dim">
-            {mode === "image"
-              ? "Zoom and drag to frame it, then save."
-              : mode === "frame"
-                ? strip.status === "ready"
-                  ? "Drag the slider to a frame, then zoom and drag the picture to frame it."
-                  : strip.status === "pending"
-                    ? "Getting the frames ready. This takes a moment the first time."
-                    : failedLine(strip.reason)
-                : hasCover
-                  ? "This is what people see before the video plays."
-                  : "No cover chosen, so each platform picks its own frame."}
-          </p>
+          {!(mode === "frame" && strip.status === "pending") && (
+            <p className="mt-0.5 text-xs text-themed-dim">
+              {mode === "image"
+                ? "Zoom and drag to frame it, then save."
+                : mode === "frame"
+                  ? strip.status === "ready"
+                    ? "Drag the slider to a frame, then zoom and drag the picture to frame it."
+                    : failedLine(strip.status === "failed" ? strip.reason : undefined)
+                  : hasCover
+                    ? "This is what people see before the video plays."
+                    : "No cover chosen, so each platform picks its own frame."}
+            </p>
+          )}
         </div>
         {hasCover && !isPicking && (
           <Button
@@ -504,11 +504,11 @@ export function VideoCoverPicker({
           {mode === "frame" && strip.status === "pending" && (
             <div
               data-testid="cover-frame-pending"
-              className="flex h-40 w-full items-center justify-center rounded-lg bg-[var(--loud)] text-xs text-themed-dim"
-            >
-              Rendering the frames on our side, so this works whatever your
-              camera recorded.
-            </div>
+              role="status"
+              aria-busy="true"
+              aria-label="Loading frames"
+              className="h-40 w-full animate-pulse rounded-lg bg-[var(--loud)]"
+            />
           )}
 
           {showStage && (

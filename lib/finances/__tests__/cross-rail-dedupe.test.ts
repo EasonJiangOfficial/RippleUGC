@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { clipKey, dropCrossRailCopies, type CrossRailPost } from "../cross-rail-dedupe";
+import { clipKey, clipSearchToken, dropCrossRailCopies, type CrossRailPost } from "../cross-rail-dedupe";
 
 function post(o: Partial<CrossRailPost> & { id: string }): CrossRailPost {
   return {
@@ -34,6 +34,32 @@ describe("clipKey", () => {
   it("returns null for a missing or broken permalink", () => {
     expect(clipKey("TIKTOK", null)).toBeNull();
     expect(clipKey("TIKTOK", "not a url")).toBeNull();
+  });
+});
+
+// The coach post slideout finds a clip's other rail copies with one
+// `permalinkUrl contains <token>` read, then confirms each hit by clipKey. So
+// every permalink that shares a clip key must contain the token.
+describe("clipSearchToken", () => {
+  it("is inside every permalink with the same clip key", () => {
+    const groups: [string, string[]][] = [
+      ["INSTAGRAM", ["https://www.instagram.com/reel/DauKYFGEryw/", "https://instagram.com/p/DauKYFGEryw?igsh=x", "https://www.instagram.com/handle/reels/DauKYFGEryw"]],
+      ["YOUTUBE", ["https://www.youtube.com/watch?v=abc&t=3", "https://m.youtube.com/watch?v=abc"]],
+      ["TIKTOK", ["https://www.tiktok.com/@francis/video/7301", "https://m.tiktok.com/@francis/video/7301/"]],
+    ];
+    for (const [platform, links] of groups) {
+      expect(new Set(links.map((l) => clipKey(platform, l))).size).toBe(1);
+      for (const a of links) {
+        const token = clipSearchToken(a);
+        expect(token).toBeTruthy();
+        for (const b of links) expect(b).toContain(token!);
+      }
+    }
+  });
+  it("is null for a missing, broken or path-less permalink", () => {
+    expect(clipSearchToken(null)).toBeNull();
+    expect(clipSearchToken("not a url")).toBeNull();
+    expect(clipSearchToken("https://www.tiktok.com/")).toBeNull();
   });
 });
 

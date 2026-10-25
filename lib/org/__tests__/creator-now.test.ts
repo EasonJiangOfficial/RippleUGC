@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   alerts: vi.fn(),
   roadmap: vi.fn(),
+  posted: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -17,12 +18,11 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/community/roadmap", () => ({
   getMemberRoadmapProgressForLeader: (...a: unknown[]) => mocks.roadmap(...a),
 }));
+vi.mock("@/lib/org/daily-target-calendar", () => ({
+  loadPostedInLastDays: (...a: unknown[]) => mocks.posted(...a),
+}));
 
-import {
-  countVideosInWindow,
-  dayNFromJoinedAt,
-  loadCreatorNowFacts,
-} from "@/lib/org/creator-now";
+import { dayNFromJoinedAt, loadCreatorNowFacts } from "@/lib/org/creator-now";
 import { daysSinceJoined } from "@/components/org/CreatorTracker";
 
 const NOW = new Date("2026-10-23T12:00:00.000Z");
@@ -34,41 +34,22 @@ beforeEach(() => {
   mocks.findMany.mockResolvedValue([]);
   mocks.alerts.mockResolvedValue([]);
   mocks.roadmap.mockResolvedValue(null);
+  mocks.posted.mockResolvedValue(0);
 });
 
-describe("countVideosInWindow", () => {
-  const v = { platform: "TIKTOK", permalinkUrl: null, mediaType: "VIDEO" };
-  it("counts a cross-posted UnifiedVideo once and ignores posts older than 7 days", () => {
-    const n = countVideosInWindow(
-      [
-        { ...v, id: "a", postedAt: ago(1), unifiedVideoLink: { unifiedVideoId: "u1" } },
-        { ...v, id: "b", postedAt: ago(2), unifiedVideoLink: { unifiedVideoId: "u1" } },
-        { ...v, id: "c", postedAt: ago(3), unifiedVideoLink: null },
-        { ...v, id: "d", postedAt: ago(8), unifiedVideoLink: null },
-        { ...v, id: "e", postedAt: null, unifiedVideoLink: null },
-      ],
-      NOW,
-    );
-    expect(n).toBe(2);
-  });
-
-  // The calendar's rule (listDoneVideos): videos only, cross-rail copies once.
-  it("skips photos/carousels/unknown media and folds a cross-rail copy of the same clip", () => {
-    const link = "https://www.instagram.com/reel/ABC/";
-    const n = countVideosInWindow(
-      [
-        { ...v, id: "v1", postedAt: ago(1), unifiedVideoLink: null },
-        { ...v, id: "v2", postedAt: ago(1), mediaType: "REELS", unifiedVideoLink: null },
-        { ...v, id: "ph", postedAt: ago(1), mediaType: "IMAGE", unifiedVideoLink: null },
-        { ...v, id: "ca", postedAt: ago(1), mediaType: "CAROUSEL_ALBUM", unifiedVideoLink: null },
-        { ...v, id: "nu", postedAt: ago(1), mediaType: null, unifiedVideoLink: null },
-        // One reel on two rails (two accounts), only one copy linked to a UnifiedVideo.
-        { ...v, id: "r1", platform: "INSTAGRAM", permalinkUrl: link, mediaType: "REEL", postedAt: ago(2), unifiedVideoLink: { unifiedVideoId: "u9" } },
-        { ...v, id: "r2", platform: "INSTAGRAM", permalinkUrl: "https://instagram.com/p/ABC", mediaType: "REEL", postedAt: ago(2), unifiedVideoLink: null },
-      ],
-      NOW,
-    );
-    expect(n).toBe(3);
+// Moved to the 2026-10-25 ruling (review leftover b): "n videos in 7d" is the
+// daily target calendar's own counter, never a second count over the hero
+// route's post list. The de-dupe cases this block used to pin (a cross-posted
+// UnifiedVideo once, photos skipped, a cross-rail copy once) now live with
+// that counter in lib/org/__tests__/daily-target-calendar.test.ts.
+describe("videosLast7d", () => {
+  it("is loadPostedInLastDays for THIS org (session kind) and creator, as of now", async () => {
+    mocks.posted.mockResolvedValue(5);
+    const f = await loadCreatorNowFacts({
+      orgId: "org-b", orgKind: "BRAND", creatorId: "c-1", membership: null, now: NOW,
+    });
+    expect(f.videosLast7d).toBe(5);
+    expect(mocks.posted).toHaveBeenCalledWith({ orgId: "org-b", orgKind: "BRAND" }, "c-1", NOW);
   });
 });
 
@@ -98,7 +79,7 @@ describe("loadCreatorNowFacts", () => {
       orgId: "org-1",
       creatorId: "c-1",
       membership: null,
-      posts: [],
+      orgKind: "COMMUNITY",
       now: NOW,
     });
     const arg = mocks.findMany.mock.calls[0][0];
@@ -116,26 +97,26 @@ describe("loadCreatorNowFacts", () => {
       { creatorId: "c-1", authorRole: "MEMBER", entryDate: new Date("2026-10-20T00:00:00.000Z"), body: "x" },
     ]);
     const withEntry = await loadCreatorNowFacts({
-      orgId: "o", creatorId: "c-1", membership: null, posts: [], now: NOW,
+      orgId: "o", creatorId: "c-1", membership: null, orgKind: "COMMUNITY", now: NOW,
     });
     expect(withEntry.lastCheckIn).toBe("2026-10-20T00:00:00.000Z");
 
     mocks.findMany.mockResolvedValue([]);
     const none = await loadCreatorNowFacts({
-      orgId: "o", creatorId: "c-1", membership: null, posts: [], now: NOW,
+      orgId: "o", creatorId: "c-1", membership: null, orgKind: "COMMUNITY", now: NOW,
     });
     expect(none.lastCheckIn).toBeNull();
   });
 
   it("roadmap is null when unpublished, a trimmed {done,total,overdue} when published", async () => {
     const off = await loadCreatorNowFacts({
-      orgId: "o", creatorId: "c", membership: null, posts: [], now: NOW,
+      orgId: "o", creatorId: "c", membership: null, orgKind: "COMMUNITY", now: NOW,
     });
     expect(off.roadmap).toBeNull();
 
     mocks.roadmap.mockResolvedValue({ done: 2, total: 5, overdue: 1, steps: [{}], title: "t", pct: 40, memberName: "n" });
     const on = await loadCreatorNowFacts({
-      orgId: "o", creatorId: "c", membership: null, posts: [], now: NOW,
+      orgId: "o", creatorId: "c", membership: null, orgKind: "COMMUNITY", now: NOW,
     });
     expect(on.roadmap).toEqual({ done: 2, total: 5, overdue: 1 });
     expect(mocks.roadmap).toHaveBeenCalledWith("o", "c", NOW);
@@ -154,7 +135,7 @@ describe("loadCreatorNowFacts", () => {
         trackerNotes: "n",
         trackerPhase: { id: "p", label: "Ramp", sortOrder: 0 },
       },
-      posts: [],
+      orgKind: "COMMUNITY",
       now: NOW,
     });
     expect(f.status).toEqual({ id: "s", label: "Active", color: "#fff" });
@@ -168,7 +149,7 @@ describe("loadCreatorNowFacts", () => {
     expect(f.dayN).toBe(0);
 
     const empty = await loadCreatorNowFacts({
-      orgId: "o", creatorId: "c", membership: null, posts: [], now: NOW,
+      orgId: "o", creatorId: "c", membership: null, orgKind: "COMMUNITY", now: NOW,
     });
     expect(empty.status).toBeNull();
     expect(empty.dayN).toBeNull();
@@ -185,7 +166,7 @@ describe("openAlerts", () => {
       { id: "a2", title: "No posts in 5 days" },
     ]);
     const f = await loadCreatorNowFacts({
-      orgId: "org-1", creatorId: "c-1", membership: null, posts: [], now: NOW,
+      orgId: "org-1", creatorId: "c-1", membership: null, orgKind: "COMMUNITY", now: NOW,
     });
     expect(f.openAlerts).toEqual([
       { id: "a1", title: "Views dropped 40%" },
@@ -207,7 +188,7 @@ describe("openAlerts", () => {
 
   it("is an empty list when nothing is open (or Alerts is off)", async () => {
     const f = await loadCreatorNowFacts({
-      orgId: "o", creatorId: "c", membership: null, posts: [], now: NOW,
+      orgId: "o", creatorId: "c", membership: null, orgKind: "COMMUNITY", now: NOW,
     });
     expect(f.openAlerts).toEqual([]);
   });

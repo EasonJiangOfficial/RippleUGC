@@ -7,13 +7,21 @@
  * count toward the plan cap" invariant (owner 2026-07-02, lib/plan.ts:212-216)
  * is pinned end-to-end:
  *
- *   - (f1) own active campaigns AT the FREE cap (1) → join REJECTED with PLAN_CAP.
- *   - (f2) own campaigns BELOW cap while holding joined replicas → join SUCCEEDS,
- *          because the cap count filters `masterCampaignId: null` (own only).
+ *   - (f1) own active campaigns AT the FREE cap (1) → a BRAND join still
+ *          SUCCEEDS and the cap never runs: the replica never counts, so the cap
+ *          never refuses it. ⬅️ Moved 2026-10-25: until then (f1) pinned a
+ *          PLAN_CAP refusal for this join (handoff: "Brand (non-community)
+ *          program joins still run the UGC deal cap although replicas never
+ *          count"; the cap refuses only a row the cap counts,
+ *          lib/campaign/deal-cap-scope.ts).
+ *   - (f2) own campaigns BELOW cap while holding joined replicas → join SUCCEEDS.
+ *   - (f3) COMMUNITY master AT the cap → join SUCCEEDS (#1851).
+ *   - (f4) the creator's OWN deal at the cap is still REFUSED by the real
+ *          canCreateCampaign, with the trial-ended sentence (#1851 copy).
  *
  * The count mock is FILTER-AWARE and asserts the query carries
- * `masterCampaignId: null`: if the code ever dropped that filter, (f2) would
- * count the replicas, exceed the FREE cap, and go RED — so this is a real guard.
+ * `masterCampaignId: null`: (f4) proves the own-deal count still scopes to own
+ * campaigns, so joined replicas can never push it over the cap.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -63,6 +71,7 @@ vi.mock("@/lib/campaign/niche-stamp", () => ({
 }));
 
 import { finishJoinOpenCampaign } from "@/lib/campaign/finish-join-campaign";
+import { canCreateCampaign } from "@/lib/plan";
 
 const CREATOR = "creator-1";
 const MASTER_ID = "master-a";
@@ -142,31 +151,28 @@ beforeEach(() => {
 });
 
 describe("finishJoinOpenCampaign — cap invariant (real canCreateCampaign)", () => {
-  it("(f1) own campaigns AT the FREE cap (1) → PLAN_CAP, ZERO create", async () => {
+  it("(f1) a BRAND master joins even AT the cap — the cap never runs (the replica never counts)", async () => {
+    // ⬅️ Moved 2026-10-25 from "own campaigns AT the FREE cap → PLAN_CAP".
     wireFreeCreator(/* ownCount */ 1, /* replicaCount */ 0);
+    txCampaignMasterFindFirstMock.mockResolvedValue({
+      ...brandMaster(),
+      brand: { orgType: "BRAND" },
+    });
 
     const r = await finishJoinOpenCampaign({
       creatorId: CREATOR,
       masterCampaignId: MASTER_ID,
     });
 
-    expect(r.ok).toBe(false);
-    if (!r.ok) {
-      expect(r.code).toBe("PLAN_CAP");
-      // ⬅️ 2026-09-02: the refusal sentence was rewritten to NAME the plan,
-      // what they hold and the cap, and to stop saying "Delete a UGC deal"
-      // (nothing in this product deletes one). Matching on the shape rather
-      // than the old headline keeps the assertion about the CAP, not the copy.
-      // ⬅️ 2026-10-23: FREE is the lapsed-trial state, not a plan, so the
-      // refusal says the trial ended and never prints "Free" (owner: "there is
-      // no free tier, theres lite, pro and max").
-      expect(r.message).toBe(
-        "Your trial has ended. Choose Lite, Pro or Max to add UGC deals.",
-      );
-      expect(r.message).not.toMatch(/\bfree\b/i);
-      expect(r.message).not.toMatch(/delete/i);
-    }
-    expect(txCampaignCreateMock).not.toHaveBeenCalled();
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("created");
+    expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
+    const written = txCampaignCreateMock.mock.calls[0][0] as {
+      data: { masterCampaignId?: unknown; brandId?: unknown };
+    };
+    expect(written.data.masterCampaignId).toBe(MASTER_ID);
+    expect(written.data.brandId).toBe(BRAND_ID);
+    expect(txCampaignCountMock).not.toHaveBeenCalled();
   });
 
   it("(f2) BELOW cap (0 own) while holding 3 joined replicas → SUCCEEDS (replicas don't count)", async () => {
@@ -180,7 +186,26 @@ describe("finishJoinOpenCampaign — cap invariant (real canCreateCampaign)", ()
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.status).toBe("created");
     expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
-    expect(txCampaignCountMock).toHaveBeenCalled();
+    // ⬅️ 2026-10-25: a join never runs the cap at all (was: the count ran and
+    // came back under the cap).
+    expect(txCampaignCountMock).not.toHaveBeenCalled();
+  });
+
+  it("(f4) the creator's OWN deal AT the cap is still refused by the real gate, with the trial-ended sentence", async () => {
+    wireFreeCreator(/* ownCount */ 1, /* replicaCount */ 3);
+
+    const result = await canCreateCampaign(CREATOR, txMock as never);
+
+    expect(result.allowed).toBe(false);
+    if (result.allowed) throw new Error("unreachable");
+    // Owner, 2026-10-23: "there is no free tier, theres lite, pro and max".
+    expect(result.reason).toBe(
+      "Your trial has ended. Choose Lite, Pro or Max to add UGC deals.",
+    );
+    expect(result.reason).not.toMatch(/\bfree\b/i);
+    expect(result.reason).not.toMatch(/delete/i);
+    // The count ran, own-scoped (the filter assertion lives in the count mock).
+    expect(txCampaignCountMock).toHaveBeenCalledTimes(1);
   });
 
   it("(f3) a COMMUNITY master joins even AT the cap — the cap never runs", async () => {

@@ -31,6 +31,7 @@ import {
   resolveOrgDiscordConnection,
 } from "@/lib/community/discord-digest";
 import { getPlatformVideoUrl } from "@/lib/platform-display";
+import { clipKey, clipSearchToken } from "@/lib/finances/cross-rail-dedupe";
 import { computeEngagementRate } from "@/lib/inspiration/video-insights";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type { ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
@@ -239,7 +240,7 @@ export interface PostDetailPayload {
   }[];
   /** 0 series (no snapshots yet) or 1 (this post's PostViewSnapshot rows). */
   history: ViewHistorySeriesInput[];
-  /** This org's feedback on this post, newest first. */
+  /** This org's feedback on every copy of this video ({@link loadSameVideoRows}), newest first. */
   feedback: PostFeedbackPayload[];
   discord: { connected: boolean; channelMapped: boolean };
 }
@@ -270,8 +271,113 @@ const COPY_SELECT = {
   commentCount: true,
   shareCount: true,
   savedCount: true,
+  postedAt: true,
+  unifiedVideoLink: { select: { unifiedVideoId: true } },
   connectedAccount: { select: { username: true } },
 } satisfies Prisma.PlatformPostSelect;
+
+export type SameVideoRow = Prisma.PlatformPostGetPayload<{ select: typeof COPY_SELECT }>;
+
+/** Enough hops for UnifiedVideo -> rail copy -> that copy's UnifiedVideo. */
+const MAX_GROUP_HOPS = 3;
+
+/**
+ * Every row in this lens that is the SAME video as `post`, `post` first: the
+ * union of the two identities this page's surfaces group copies by, its
+ * UnifiedVideo (the Videos card's `rankDedupedVideos`) and its clip (the
+ * calendar's `listDoneVideos`, via `dropCrossRailCopies`: a boosted deal's
+ * PARTNER and Post-for-Me rows of one clip share a permalink but can never
+ * share a UnifiedVideo). Followed transitively, so whichever copy a surface
+ * picked as its representative opens the same group.
+ */
+export async function loadSameVideoRows(
+  gate: OrgMemberGate,
+  creatorId: string,
+  post: PostInLens,
+): Promise<SameVideoRow[]> {
+  const lens = postLensWhere(gate, creatorId);
+  const seed: SameVideoRow = {
+    id: post.id,
+    platform: post.platform,
+    platformPostId: post.platformPostId,
+    permalinkUrl: post.permalinkUrl,
+    viewCount: post.viewCount,
+    likeCount: post.likeCount,
+    commentCount: post.commentCount,
+    shareCount: post.shareCount,
+    savedCount: post.savedCount,
+    postedAt: post.postedAt,
+    unifiedVideoLink: post.unifiedVideoLink,
+    connectedAccount: post.connectedAccount,
+  };
+  const rows = new Map<string, SameVideoRow>([[post.id, seed]]);
+  const uvs = new Set<string>();
+  const clips = new Set<string>();
+  let frontier: SameVideoRow[] = [seed];
+
+  for (let hop = 0; hop < MAX_GROUP_HOPS && frontier.length > 0; hop++) {
+    const newUvs: string[] = [];
+    const newClips: { platform: SameVideoRow["platform"]; token: string }[] = [];
+    for (const r of frontier) {
+      const uv = r.unifiedVideoLink?.unifiedVideoId;
+      if (uv && !uvs.has(uv)) {
+        uvs.add(uv);
+        newUvs.push(uv);
+      }
+      const clip = clipKey(r.platform, r.permalinkUrl);
+      const token = clipSearchToken(r.permalinkUrl);
+      if (clip && token && !clips.has(clip)) {
+        clips.add(clip);
+        newClips.push({ platform: r.platform, token });
+      }
+    }
+    if (newUvs.length === 0 && newClips.length === 0) break;
+    const found = await prisma.platformPost.findMany({
+      where: {
+        connectedAccount: lens,
+        OR: [
+          ...(newUvs.length ? [{ unifiedVideoLink: { unifiedVideoId: { in: newUvs } } }] : []),
+          ...newClips.map((c) => ({ platform: c.platform, permalinkUrl: { contains: c.token } })),
+        ],
+      },
+      select: COPY_SELECT,
+    });
+    frontier = [];
+    for (const r of found) {
+      if (rows.has(r.id)) continue;
+      const uv = r.unifiedVideoLink?.unifiedVideoId;
+      const clip = clipKey(r.platform, r.permalinkUrl);
+      // `contains` only narrows the read; a row joins on an exact identity.
+      if (!(uv && uvs.has(uv)) && !(clip && clips.has(clip))) continue;
+      rows.set(r.id, r);
+      frontier.push(r);
+    }
+  }
+  return [...rows.values()];
+}
+
+/**
+ * The slideout's copies: the group's OTHER clips, one row per clip (its
+ * most-viewed rail copy), oldest first. A rail duplicate of the opened clip is
+ * the same post, never a copy of it.
+ */
+function copiesOf(post: PostInLens, rows: readonly SameVideoRow[]): SameVideoRow[] {
+  const own = clipKey(post.platform, post.permalinkUrl);
+  const byClip = new Map<string, SameVideoRow>();
+  for (const r of rows) {
+    if (r.id === post.id) continue;
+    const clip = clipKey(r.platform, r.permalinkUrl);
+    if (own && clip === own) continue;
+    const key = clip ?? `row:${r.id}`;
+    const prev = byClip.get(key);
+    if (!prev || r.viewCount > prev.viewCount || (r.viewCount === prev.viewCount && r.id < prev.id)) {
+      byClip.set(key, r);
+    }
+  }
+  return [...byClip.values()].sort(
+    (a, b) => a.postedAt.getTime() - b.postedAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+}
 
 /** Build contract A for a post `findPostInLens` already resolved. */
 export async function loadPostDetail(
@@ -279,44 +385,25 @@ export async function loadPostDetail(
   creatorId: string,
   post: PostInLens,
 ): Promise<PostDetailPayload> {
-  const unifiedVideoId = post.unifiedVideoLink?.unifiedVideoId ?? null;
-
-  const [copyRows, snapshots, feedbackRows, discord] = await Promise.all([
-    unifiedVideoId
-      ? prisma.platformPost.findMany({
-          where: {
-            id: { not: post.id },
-            unifiedVideoLink: { unifiedVideoId },
-            connectedAccount: postLensWhere(gate, creatorId),
-          },
-          select: COPY_SELECT,
-          orderBy: [{ postedAt: "asc" }, { id: "asc" }],
-        })
-      : Promise.resolve([]),
+  const [group, snapshots, discord] = await Promise.all([
+    loadSameVideoRows(gate, creatorId, post),
     prisma.postViewSnapshot.findMany({
       where: { platformPostId: post.id },
       orderBy: { capturedAt: "asc" },
       select: { capturedAt: true, views: true },
     }),
-    // Feedback lives on one PlatformPost row, but the Videos card and the
-    // calendar can pick different copies of one video as its representative.
-    // Read across every copy so the history is the same from either surface.
-    prisma.postFeedback.findMany({
-      where: unifiedVideoId
-        ? {
-            orgId: gate.orgId,
-            creatorId,
-            OR: [
-              { platformPostId: post.id },
-              { platformPost: { unifiedVideoLink: { unifiedVideoId } } },
-            ],
-          }
-        : { orgId: gate.orgId, creatorId, platformPostId: post.id },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      select: FEEDBACK_SELECT,
-    }),
     sendPathDiscordStatus(gate.orgId, creatorId),
   ]);
+  // Feedback is stored on the row it was written from, but the Videos card
+  // and the calendar can pick different copies of one video as its
+  // representative. Read across the whole group, so the history is the same
+  // whichever copy is opened.
+  const feedbackRows = await prisma.postFeedback.findMany({
+    where: { orgId: gate.orgId, creatorId, platformPostId: { in: group.map((r) => r.id) } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: FEEDBACK_SELECT,
+  });
+  const copyRows = copiesOf(post, group);
 
   const username = post.connectedAccount.username;
   return {

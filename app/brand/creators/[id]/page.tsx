@@ -49,6 +49,8 @@ interface CreatorDetail {
   username: string | null;
   joinedAt: string;
   totalViews: number;
+  /** SENT + CONFIRMED payments from this brand (GET /api/brand/creators/[id]). */
+  totalPaid?: number;
   publicProfileUrl: string | null;
   accounts?: CreatorIdentityAccount[];
 }
@@ -159,15 +161,17 @@ export default function BrandCreatorDetailPage({
         creatorName={creatorName}
       />
 
-      {/* Keyed on matchVersion too: a match / unmatch / irrelevant change
-          regroups videos, so the per-day counts and thumbnails refetch with
-          the Videos card above instead of disagreeing with it. */}
+      {/* A match / unmatch / irrelevant change regroups videos, so the
+          per-day counts and thumbnails refetch with the Videos card above.
+          refreshToken, not the key: a remount sent the calendar back to the
+          current month while the coach was reading an earlier one. */}
       <CreatorTargetCalendar
-        key={`targets-${creatorId}-${matchVersion}`}
+        key={`targets-${creatorId}`}
         creatorId={creatorId}
         orgKind="brand"
         readOnly={readOnly}
         creatorName={creatorName}
+        refreshToken={matchVersion}
       />
 
       {/* Notes row: both cards are direct grid children, so each stretches to
@@ -187,8 +191,10 @@ export default function BrandCreatorDetailPage({
 
       {/* ── BRAND-EXCLUSIVE cards, unchanged and in their existing order ──── */}
 
-      {/* Payout Info */}
-      <CreatorPayoutInfoCard creatorId={creatorId} />
+      {/* Payout Info, with this brand's Total paid (the old stat strip's
+          figure: the route's SENT + CONFIRMED payment sum). Its one home on
+          this page, and never on the community twin. */}
+      <CreatorPayoutInfoCard creatorId={creatorId} totalPaid={creator.totalPaid} />
 
       {/* Customize payment — per-creator override of the campaign deal
           (base pay / CPM / view bonuses, each independently inheritable). */}
@@ -207,18 +213,13 @@ export default function BrandCreatorDetailPage({
           SAME matchVersion so the hero totals, charts and cadence refetch
           too — the irrelevant flag drops the post from every brand
           statistic, not just this card. */}
+      {/* Titled after the library's own region ("Matching library"): the
+          coaching Videos card above owns "Videos", and two cards with one
+          title read as the same thing twice. */}
       <GlassCard>
         <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
           <Video className="mt-0.5 shrink-0 h-4 w-4 text-themed-dim shrink-0" />
-          <div className="min-w-0">
-            <h2 className="text-body-sm text-themed">Videos</h2>
-            <p className="text-xs text-themed-dim">
-              Every video on {creator.name ?? "this creator"}&apos;s connected
-              accounts: match cross-platform copies, set custom pay, and mark
-              videos irrelevant. A matched group counts once, on its best
-              platform. Click a thumbnail to open the post.
-            </p>
-          </div>
+          <h2 className="min-w-0 text-body-sm text-themed">Matching library</h2>
         </div>
         <BrandMatchingLibrary
           creatorId={creatorId}

@@ -69,7 +69,6 @@ import { ensureFreshAccountToken } from "@/lib/token-refresh";
 import { syncFollowerCount } from "@/lib/sync/follower-sync";
 import { getSiteSettings } from "@/lib/site-settings";
 import { matchQueue } from "@/lib/queue";
-import { generateHashes } from "@/lib/matching/hash";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { getPublicUrl } from "@/lib/storage";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";

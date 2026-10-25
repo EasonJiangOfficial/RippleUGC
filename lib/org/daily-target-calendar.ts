@@ -46,6 +46,11 @@
  * live account. On the brand twin that deal is outside the lens and never
  * counts.
  *
+ * ONE POSTED COUNTER. The identity block's "n videos in 7d" is
+ * `loadPostedInLastDays`: the cells' `posted` over the last 7 local days, from
+ * the same scope and month reads as the cells (`postedByDay`), never a second
+ * count over the hero route's own post list.
+ *
  * MONEY-FREE AND EMAIL-FREE: the payload carries ids, counts, thumbnails and
  * platforms only. (The read selects the pay-snapshot and override columns
  * because the cross-rail de-dupe ranks on them; none leaves this module.)
@@ -131,6 +136,34 @@ export function monthDays(month: string): string[] {
 
 type CalendarRow = SyncedVideoRow & { mediaUrl: string | null };
 
+/**
+ * Pure: the done list bucketed by the creator's local day, deal set applied.
+ * THE posted counter: a day cell's `posted` and the identity block's "n videos
+ * in 7d" ({@link postedInLastDays}) both read it, so they can never disagree.
+ */
+export function postedByDay<S extends SyncedVideoRow>(
+  videos: readonly DoneVideo<S>[],
+  deals: readonly { id: string }[],
+  timeZone: string,
+): Map<string, DoneVideo<S>[]> {
+  const dealIds = new Set(deals.map((d) => d.id));
+  const byDay = new Map<string, DoneVideo<S>[]>();
+  for (const v of videos) {
+    if (!v.dealId || !dealIds.has(v.dealId)) continue;
+    const day = zonedClock(v.at, timeZone).day;
+    byDay.set(day, [...(byDay.get(day) ?? []), v]);
+  }
+  return byDay;
+}
+
+/** The `count` calendar days ending on `today` ("YYYY-MM-DD"), oldest first. */
+export function lastLocalDays(today: string, count: number): string[] {
+  const [y, m, d] = today.split("-").map(Number);
+  return Array.from({ length: count }, (_, i) =>
+    new Date(Date.UTC(y, m - 1, d - (count - 1 - i))).toISOString().slice(0, 10),
+  );
+}
+
 /** Pure: contract C from the deals and the done list (exported for tests). */
 export function buildDailyTargetCalendar(args: {
   month: string;
@@ -141,15 +174,7 @@ export function buildDailyTargetCalendar(args: {
 }): DailyTargetCalendarPayload {
   const { month, timeZone, deals } = args;
   const today = zonedClock(args.now, timeZone).day;
-  const dealIds = new Set(deals.map((d) => d.id));
-
-  const byDay = new Map<string, DoneVideo<CalendarRow>[]>();
-  for (const v of args.videos) {
-    if (!v.dealId || !dealIds.has(v.dealId)) continue;
-    const day = zonedClock(v.at, timeZone).day;
-    if (!day.startsWith(`${month}-`)) continue;
-    byDay.set(day, [...(byDay.get(day) ?? []), v]);
-  }
+  const byDay = postedByDay(args.videos, deals, timeZone);
 
   const days = monthDays(month).map((date): TargetDay => {
     const done = (byDay.get(date) ?? []).sort(
@@ -207,17 +232,17 @@ export function buildDailyTargetCalendar(args: {
   };
 }
 
-/**
- * Read and build contract C. `gate` is the session-derived org (the route's
- * `requireOrgMemberGate` already proved the creator is on its roster); `month`
- * is validated by the route, and null means the creator's current local month.
- */
-export async function loadDailyTargetCalendar(
+interface CalendarScope {
+  lens: Prisma.ConnectedAccountWhereInput;
+  timeZone: string;
+  deals: CalendarDeal[];
+}
+
+/** The creator's zone and THE DEAL SET (module doc), read once per answer. */
+async function readCalendarScope(
   gate: { orgId: string; orgKind: OrgKind },
   creatorId: string,
-  month: string | null,
-  now: Date = new Date(),
-): Promise<DailyTargetCalendarPayload> {
+): Promise<CalendarScope> {
   const lens = orgVisibleAccountWhere(creatorId, { id: gate.orgId, orgType: gate.orgKind });
   const [user, dealRows] = await Promise.all([
     prisma.user.findUnique({
@@ -237,47 +262,118 @@ export async function loadDailyTargetCalendar(
       select: { id: true, userId: true, brandId: true, dailyVideos: true, createdAt: true, archivedAt: true },
     }),
   ]);
-  const timeZone = resolveTimeZone(user?.timezone, user?.driveWatchFolders[0]?.timezone);
-  const theMonth = month ?? zonedClock(now, timeZone).day.slice(0, 7);
-  const deals: CalendarDeal[] = dealRows.filter((d) => !isOrgRootBrandCampaign(d));
+  return {
+    lens,
+    timeZone: resolveTimeZone(user?.timezone, user?.driveWatchFolders[0]?.timezone),
+    deals: dealRows.filter((d) => !isOrgRootBrandCampaign(d)),
+  };
+}
 
-  const days = monthDays(theMonth);
+/**
+ * One month's done list, read the way the calendar has always read it (the
+ * month's local-day window, so a video is dated by its in-window rows).
+ */
+async function readMonthDone(
+  scope: CalendarScope,
+  month: string,
+  now: Date,
+): Promise<DoneVideo<CalendarRow>[]> {
+  const { lens, timeZone, deals } = scope;
+  const days = monthDays(month);
   const from = zonedDayWindow(days[0], timeZone).start;
   const to = zonedDayWindow(days[days.length - 1], timeZone).end;
   const ids = deals.map((d) => d.id);
+  if (ids.length === 0) return [];
 
-  const [synced, ripple] =
-    ids.length === 0
-      ? [[], []]
-      : await Promise.all([
-          prisma.platformPost.findMany({
-            where: {
-              mediaType: { in: VIDEO_MEDIA_TYPES },
-              postedAt: { gte: from, lt: to },
-              connectedAccount: { ...lens, campaignId: { in: ids } } satisfies Prisma.ConnectedAccountWhereInput,
-            },
-            select: { ...SYNCED_SELECT, mediaUrl: true },
-          }),
-          prisma.scheduledPost.findMany({
-            where: {
-              campaignId: { in: ids },
-              videoId: { not: null },
-              status: { in: PUBLISHED_POST_STATUSES },
-              targets: { some: {} },
-              OR: [
-                { scheduledAt: { gte: from, lt: to } },
-                { targets: { some: { publishedAt: { gte: from, lt: to } } } },
-              ],
-            },
-            select: RIPPLE_SELECT,
-          }),
-        ]);
+  const [synced, ripple] = await Promise.all([
+    prisma.platformPost.findMany({
+      where: {
+        mediaType: { in: VIDEO_MEDIA_TYPES },
+        postedAt: { gte: from, lt: to },
+        connectedAccount: { ...lens, campaignId: { in: ids } } satisfies Prisma.ConnectedAccountWhereInput,
+      },
+      select: { ...SYNCED_SELECT, mediaUrl: true },
+    }),
+    prisma.scheduledPost.findMany({
+      where: {
+        campaignId: { in: ids },
+        videoId: { not: null },
+        status: { in: PUBLISHED_POST_STATUSES },
+        targets: { some: {} },
+        OR: [
+          { scheduledAt: { gte: from, lt: to } },
+          { targets: { some: { publishedAt: { gte: from, lt: to } } } },
+        ],
+      },
+      select: RIPPLE_SELECT,
+    }),
+  ]);
+  return listDoneVideos(synced, ripple, now);
+}
 
+/**
+ * Read and build contract C. `gate` is the session-derived org (the route's
+ * `requireOrgMemberGate` already proved the creator is on its roster); `month`
+ * is validated by the route, and null means the creator's current local month.
+ */
+export async function loadDailyTargetCalendar(
+  gate: { orgId: string; orgKind: OrgKind },
+  creatorId: string,
+  month: string | null,
+  now: Date = new Date(),
+): Promise<DailyTargetCalendarPayload> {
+  const scope = await readCalendarScope(gate, creatorId);
+  const theMonth = month ?? zonedClock(now, scope.timeZone).day.slice(0, 7);
   return buildDailyTargetCalendar({
     month: theMonth,
-    timeZone,
+    timeZone: scope.timeZone,
     now,
-    deals,
-    videos: listDoneVideos(synced, ripple, now),
+    deals: scope.deals,
+    videos: await readMonthDone(scope, theMonth, now),
   });
+}
+
+/**
+ * Pure: the `posted` figures of the calendar cells for `days`, summed. Each
+ * entry pairs a day list with the done list of the month it belongs to, the
+ * read that day's cell is built from.
+ */
+export function postedInLastDays<S extends SyncedVideoRow>(
+  months: readonly { days: readonly string[]; videos: readonly DoneVideo<S>[] }[],
+  deals: readonly { id: string }[],
+  timeZone: string,
+): number {
+  let n = 0;
+  for (const { days, videos } of months) {
+    const byDay = postedByDay(videos, deals, timeZone);
+    for (const day of days) n += byDay.get(day)?.length ?? 0;
+  }
+  return n;
+}
+
+/**
+ * The identity block's "n videos in 7d" (contract E `videosLast7d`): the
+ * calendar's `posted` over the creator's last `count` local days, today
+ * included, from the SAME reads the calendar builds those cells from (one per
+ * month the days touch). So it always equals the sum of those cells: same
+ * deal set, same de-dupe (one per UnifiedVideo, cross-rail copies once), same
+ * dating, same zone, published Ripple posts not synced yet included.
+ */
+export async function loadPostedInLastDays(
+  gate: { orgId: string; orgKind: OrgKind },
+  creatorId: string,
+  now: Date = new Date(),
+  count = 7,
+): Promise<number> {
+  const scope = await readCalendarScope(gate, creatorId);
+  const days = lastLocalDays(zonedClock(now, scope.timeZone).day, count);
+  const byMonth = new Map<string, string[]>();
+  for (const d of days) byMonth.set(d.slice(0, 7), [...(byMonth.get(d.slice(0, 7)) ?? []), d]);
+  const months = await Promise.all(
+    [...byMonth].map(async ([month, monthDaysInRange]) => ({
+      days: monthDaysInRange,
+      videos: await readMonthDone(scope, month, now),
+    })),
+  );
+  return postedInLastDays(months, scope.deals, scope.timeZone);
 }

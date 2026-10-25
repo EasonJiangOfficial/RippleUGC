@@ -43,6 +43,15 @@ if (isQaWorktree() && !(globalThis as { __qaPreflightInstalled?: boolean }).__qa
   );
 }
 
+/** Every file lib/invoice/invoice-fonts.ts reads (its INVOICE_FONT_MODULES). */
+const INVOICE_FONT_FILES = [
+  "./node_modules/@fontsource/inter/files/inter-latin-400-normal.woff",
+  "./node_modules/@fontsource/inter/files/inter-latin-700-normal.woff",
+  "./node_modules/@fontsource/inter/files/inter-latin-900-normal.woff",
+  "./node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500-normal.woff",
+  "./node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-700-normal.woff",
+];
+
 const nextConfig: NextConfig = {
   // Point the BUILD's type-check at a tsconfig that excludes tests — see
   // tsconfig.build.json for why (Vercel OOM-killed the build worker while
@@ -126,6 +135,22 @@ const nextConfig: NextConfig = {
   // file named here is not the one the installed binding links.
   outputFileTracingIncludes: {
     "/api/videos/*/cover": ["./node_modules/@img/sharp-libvips-linux-x64/lib/libvips-cpp.so.8.18.3"],
+    // ⛔ THE INVOICE PDF FONTS, SAME CLASS (2026-10-25). lib/invoice/invoice-fonts.ts
+    // reads five @fontsource WOFFs by path for resvg. It used
+    // `require.resolve(<variable>)`, which Turbopack compiles to an
+    // unconditional "Cannot find module as expression is too dynamic" throw,
+    // and no font was traced, so every invoice render on Vercel threw
+    // InvoiceFontError. The module now reads them from
+    // `process.cwd()/node_modules` (with turbopackIgnore, or the whole project
+    // is traced into the function), and these keys ship them. Same two rules as
+    // above: `*` for `[id]`, and exact file names. Matching is unanchored, so
+    // even an exact `…-normal.woff` also ships its `.woff2` sibling (measured
+    // 2026-10-25: the PDF route traces 308 files, 10 of them @fontsource, the
+    // five WOFFs and their five WOFF2s). A glob would widen that further.
+    // __tests__/invoice-fonts-trace-guard.test.ts pins the list to
+    // INVOICE_FONT_MODULES and every route that reaches invoice-fonts.ts.
+    "/api/admin/invoices/*/pdf": [...INVOICE_FONT_FILES],
+    "/api/admin/invoices/*/issue": [...INVOICE_FONT_FILES],
   },
   experimental: {
     serverActions: {

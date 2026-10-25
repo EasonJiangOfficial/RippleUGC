@@ -43,6 +43,7 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { BellRing, ChevronRight, Trash2 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
+import { useScrollFade } from "@/lib/hooks/useScrollFade";
 import { DateField } from "@/components/ui/DateField";
 import {
   CREATOR_REMINDER_BODY_MAX,
@@ -75,6 +76,7 @@ export function CreatorRemindersCard({
     null,
   );
   const [text, setText] = useState("");
+  const fade = useScrollFade();
   // Read the browser clock ONCE per mount so every row on this card labels
   // itself against the same "today" (a render straddling midnight would
   // otherwise show two different relative days on one list), and so the
@@ -308,7 +310,15 @@ export function CreatorRemindersCard({
         </div>
       )}
 
-      <div className="-mr-1 max-h-[24rem] min-h-0 flex-1 overflow-y-auto pr-1">
+      {/* Same scroll cue as the Progress log beside it: the bottom edge
+          fades while more sits below (lib/hooks/useScrollFade.ts). */}
+      <div
+        ref={fade.ref}
+        onScroll={fade.onScroll}
+        data-more-below={fade.moreBelow || undefined}
+        style={fade.style}
+        className="-mr-1 max-h-[24rem] min-h-0 flex-1 overflow-y-auto pr-1"
+      >
         {reminders === null ? (
           <p className="text-sm text-themed-muted">Loading…</p>
         ) : reminders.length === 0 ? (

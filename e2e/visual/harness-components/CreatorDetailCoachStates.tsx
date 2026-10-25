@@ -18,8 +18,8 @@
  *  - `view=readonly` S5: the same student under a View-as session (the
  *              impersonation status answers impersonating), so no composer.
  *  - `twin=brand` the same fixture on `app/brand/creators/[id]/page.tsx`: the
- *              coaching blocks, then the brand-only cards (their own routes
- *              are not stubbed, so they show their own unavailable states).
+ *              coaching blocks, then the brand-only cards (payout info is
+ *              stubbed with a Total paid; the rest show their unavailable states).
  *
  * Dates are relative to the browser's clock so the month grid, the 7-day
  * count and every "n days ago" stay true whenever this runs. Thumbnails are
@@ -153,7 +153,8 @@ function topVideos(f: Fixture): TopVideo[] {
       creatorId: CREATOR_ID,
       creatorName: f.name,
       username: f.username,
-      postedAt: daysAgo(ago, 12 + (n % 8)).toISOString(),
+      // Never in the future: a tile read "in 7 hours" before noon.
+      postedAt: new Date(Math.min(daysAgo(ago, 12 + (n % 8)).getTime(), Date.now() - 20 * 60_000)).toISOString(),
       shares: Math.round(views * 0.003),
       saves: Math.round(views * 0.006),
       platforms: [...platforms],
@@ -296,7 +297,9 @@ function detail(f: Fixture, v: TopVideo, active: boolean): PostDetailPayload {
 
 function heroPayload(f: Fixture, videos: TopVideo[], active: boolean) {
   const totalViews = videos.reduce((s, v) => s + v.views, 0);
-  const week = videos.filter((v) => Date.parse(v.postedAt) >= Date.now() - 7 * DAY).length;
+  // Contract E: the calendar's posted over the last 7 local days, today included.
+  const lastWeek = new Set(Array.from({ length: 7 }, (_, i) => ymd(daysAgo(i))));
+  const week = videos.filter((v) => lastWeek.has(ymd(new Date(v.postedAt)))).length;
   return {
     now: {
       status: active ? { id: "st-1", label: "Posting daily", color: "#16a34a" } : null,
@@ -464,13 +467,16 @@ function installStubFetch(state: CreatorDetailCoachState, readOnly: boolean, twi
           ? {
               ...hero,
               // The brand route sends the email; the page must never print it.
-              creator: { ...hero.creator, email: "creator@example.com" },
+              creator: { ...hero.creator, email: "creator@example.com", totalPaid: active ? 1840.5 : 0 },
               earningsPerMonth: [{ month: month.month, earnings: 0 }],
             }
           : hero,
       );
     }
     if (path === `${base}/top-videos`) return json(videosPage(videos, url.searchParams));
+    if (twin === "brand" && path === `${base}/payout-info`) {
+      return json(active ? { method: "PAYPAL", paypalEmailMasked: "j***@example.com" } : { method: null });
+    }
     if (path === `${base}/roadmap`) return json(active ? roadmap() : { progress: null });
     if (path === `${base}/todos`) return json({ todos: [] });
     if (path === `${base}/info`) return json({ info: null });

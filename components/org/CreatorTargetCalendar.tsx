@@ -111,6 +111,12 @@ export interface CreatorTargetCalendarProps {
   readOnly: boolean;
   /** For the slideout's "Sent to <name>'s Discord channel." */
   creatorName?: string | null;
+  /**
+   * Bump to refetch the month on screen in place (the brand twin's
+   * matchVersion: a match / unmatch / irrelevant change regroups videos). Not
+   * a remount key, so the viewed month, an open day and the slideout survive.
+   */
+  refreshToken?: number;
 }
 
 export function CreatorTargetCalendar({
@@ -118,6 +124,7 @@ export function CreatorTargetCalendar({
   orgKind,
   readOnly,
   creatorName,
+  refreshToken = 0,
 }: CreatorTargetCalendarProps) {
   /** null = the creator's current local month (the server decides). */
   const [month, setMonth] = useState<string | null>(null);
@@ -130,13 +137,18 @@ export function CreatorTargetCalendar({
   const requestId = useRef(0);
   const triggers = useRef(new Map<string, HTMLButtonElement>());
   const picked = useRef(false);
+  // The month on screen, read by a refresh: before the first answer `month`
+  // is null (the server picks the creator's current month) and a refresh must
+  // stay on the month that answer showed, not ask the server again.
+  const shownRef = useRef<string | null>(null);
 
   useEffect(() => {
     const id = ++requestId.current;
     setLoading(true);
     setError(false);
     const params = new URLSearchParams({ orgKind });
-    if (month) params.set("month", month);
+    const want = month ?? shownRef.current;
+    if (want) params.set("month", want);
     fetch(`/api/org/members/${encodeURIComponent(creatorId)}/daily-targets?${params.toString()}`)
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -149,9 +161,12 @@ export function CreatorTargetCalendar({
       .finally(() => {
         if (id === requestId.current) setLoading(false);
       });
-  }, [creatorId, orgKind, month, attempt]);
+  }, [creatorId, orgKind, month, attempt, refreshToken]);
 
   const shown = month ?? data?.month ?? null;
+  useEffect(() => {
+    shownRef.current = shown;
+  }, [shown]);
   const thisMonth = data?.today.slice(0, 7) ?? null;
   const canNext = !!shown && !!thisMonth && shown < thisMonth;
 
