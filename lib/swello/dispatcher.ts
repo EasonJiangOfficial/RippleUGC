@@ -185,6 +185,7 @@ export async function dispatchSwelloSchedule(
   let warningCodes: string[] | undefined;
   let retry: { code: "RATE_LIMITED" | "TEMPORARILY_UNAVAILABLE"; notBefore: Date } | undefined;
   let facebookSkipped = false;
+  let unsignable = false;
   const sendAt = clock().getTime();
   const remaining = scheduled - sendAt;
   const authorization = parseSwelloScheduleAuthorization(claimed.authorizationSnapshot);
@@ -199,9 +200,11 @@ export async function dispatchSwelloSchedule(
       // The stored body must stand on its own (a corrupt one is never sent);
       // only then is the stamped, lock-verified storage path signed, right
       // before the HTTP call. A legacy row's stored presigned URL (long
-      // expired) is never sent. A failed signature sends nothing: UNKNOWN.
+      // expired) is never sent. A failed signature sends nothing, so it is a
+      // definite no-send, settled at once like a spent media window (B9).
       validateSwelloScheduleInput({ ...body, client_reference: claimed.clientReference });
-      const video_url = await signSwelloMediaForSend(authorization.source.video?.storagePath, dependencies.signMedia ?? createSignedDownloadUrl);
+      const video_url = await signSwelloMediaForSend(authorization.source.video?.storagePath, dependencies.signMedia ?? createSignedDownloadUrl)
+        .catch((error: unknown) => { unsignable = true; throw error; });
       const wire = { ...body, video_url, client_reference: claimed.clientReference } as unknown as SwelloScheduleInput;
       const response = await client.schedule(wire, claimed.idempotencyKey);
       const post = response.data.posts[0];
@@ -235,6 +238,7 @@ export async function dispatchSwelloSchedule(
       }
     } else console.warn(`[swello-dispatch] uncertain attempt op=${claimed.id} kind=SEND_SKIPPED_AFTER_CLAIM`);
   } catch (error) {
+    if (unsignable) return await settled(lease, "MEDIA_EXPIRED", MEDIA_LOG) ?? { status: "UNKNOWN" };
     const verdict = classifySwelloMutationError(error);
     if (isConfirmationRequired(error)) {
       outcome = "CONFIRMATION_REQUIRED";

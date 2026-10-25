@@ -350,15 +350,18 @@ describe("a presigned URL is signed at send time, never read from the row",()=>{
   expect(await run()).toEqual({status:"RECEIPT_PENDING"});
   expect(sent().video_url).toBe(FRESH);expect(String(fetcher.mock.calls[0][1]?.body)).not.toContain("expired");
  });
- it("a failed signature sends nothing",async()=>{
+ // Nothing was sent, so a failed signature is a definite no-send, settled at
+ // once with the lease (B9), never an UNKNOWN that holds the credits.
+ it("a failed signature sends nothing and settles the lease as REFUSED MEDIA_EXPIRED",async()=>{
   sign.mockRejectedValue(new Error("storage down"));
-  expect(await run()).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();
+  expect(await run()).toMatchObject({status:"REFUSED",reason:"MEDIA_EXPIRED"});expect(fetcher).not.toHaveBeenCalled();expect(mocks.record).not.toHaveBeenCalled();
+  expect(mocks.refuse).toHaveBeenCalledTimes(1);expect(mocks.refuse.mock.calls[0][2]).toMatchObject({refusalCode:"MEDIA_EXPIRED"});
  });
- it("a stamp that names no storage path sends nothing",async()=>{
+ it("a stamp that names no storage path sends nothing and settles as REFUSED MEDIA_EXPIRED",async()=>{
   const operation=structuredClone(make());
   Reflect.deleteProperty(operation.authorizationSnapshot.source.video,"storagePath");
   operation.authorizationSnapshot.sourceHash=hash(operation.authorizationSnapshot.source);operation.authorizationSnapshot.media.sourceHash=hash(operation.authorizationSnapshot.source.video);
   mocks.find.mockResolvedValue(operation);mocks.claim.mockResolvedValue({...operation,version:1,attemptToken:"lease-token"});
-  expect(await run()).toEqual({status:"UNKNOWN"});expect(sign).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
+  expect(await run()).toMatchObject({status:"REFUSED",reason:"MEDIA_EXPIRED"});expect(sign).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();expect(mocks.record).not.toHaveBeenCalled();
  });
 });
