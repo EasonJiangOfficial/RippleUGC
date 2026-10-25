@@ -108,10 +108,12 @@ function valueIdentifiers(sf: ts.SourceFile): Set<string> {
  *
  * An import the compiler ERASES never reaches the bundle, so it is skipped:
  * `import type`, `export type`, and an import none of whose names is used as
- * a value. That last rule is not hypothetical. app/api/dashboard/route.ts
- * imports `generateHashes` (lib/matching/hash.ts -> ./utils -> sharp) and only
- * names it in a comment; SWC drops the import and the built route's
- * .nft.json carries no sharp at all.
+ * a value. That last rule is not hypothetical. When this guard landed,
+ * app/api/dashboard/route.ts imported `generateHashes` (lib/matching/hash.ts
+ * -> ./utils -> sharp) and only named it in a comment; SWC dropped the import
+ * and the built route's .nft.json carried no sharp at all. That dead import
+ * has since been removed, but the rule stays: any such value-unused import is
+ * erased the same way and must not count as a runtime edge.
  */
 function runtimeSpecifiers(file: string): string[] {
   const sf = ts.createSourceFile(
