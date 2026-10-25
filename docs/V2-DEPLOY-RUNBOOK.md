@@ -477,7 +477,11 @@ NOT EXISTS`, no default, no backfill, no index, no existing row changed. It cann
 pre-flight query. It backs the coach slideout's video mirror (owner 2026-10-25, "Yes, fetch and save
 (Recommended)"): the app selects the columns on the coach play route, and the Railway mirror worker writes them
 (source `PLATFORM_POST`). Apply it with the app, and deploy the Railway worker in the same release as, or before,
-the app: an older worker given a `PLATFORM_POST` job has no table for it and every play would pay again.
+the app. That order is a requirement, not a preference: an older worker given a `PLATFORM_POST` job writes the
+outcome to the wrong table (it fails quietly) and records nothing on `PlatformPost`, so every Instagram open in a
+new 10-minute window pays Looter2 again and every TikTok poll after a finished job starts another paid tiktok-api23
+job (the deterministic jobId merges duplicates only while a job is waiting or active). Railway's release step runs
+`prisma migrate deploy` before the worker starts, so deploying the worker first also applies this migration.
 
 `20261023120000_user_require_approval_by_default` is additive only: `User.requireApprovalByDefault
 BOOLEAN NOT NULL DEFAULT false` (Settings -> "Require approval by default", owner 2026-10-23), `ADD COLUMN IF NOT

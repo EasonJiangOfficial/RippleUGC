@@ -96,6 +96,16 @@ export interface PlaybackResponseInput {
   readonly resolveDeps?: Omit<ResolvePlaybackDeps, "persistMediaUrl">;
   /** Extra headers on every answer (the redirect always carries no-store). */
   readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * The caller already spent a Retry override on this request (the org route's
+   * Instagram force path): a playable non-mirror answer enqueues its mirror
+   * with `{ force: true }` even inside the failure cooldown, so the paid fetch
+   * the Retry bought actually produces the S3 copy. Omitted by the inspiration
+   * route, whose playable branch is then exactly the pre-move one.
+   */
+  readonly forceMirror?: boolean;
+  /** Observe the resolution before any answer is built (the org route records a failed paid fetch). */
+  readonly onResolution?: (resolution: PlaybackResolution) => Promise<void>;
 }
 
 export async function playbackResponse(input: PlaybackResponseInput): Promise<NextResponse> {
@@ -108,6 +118,7 @@ export async function playbackResponse(input: PlaybackResponseInput): Promise<Ne
     ...resolveDeps,
     ...(persistMediaUrl ? { persistMediaUrl } : {}),
   });
+  if (input.onResolution) await input.onResolution(resolution);
 
   if (resolution.status === "playable") {
     // Background mirror on first play. We are about to serve an EXPIRING URL
@@ -121,8 +132,14 @@ export async function playbackResponse(input: PlaybackResponseInput): Promise<Ne
     // copy. The two de-dup layers are `shouldEnqueueVideoMirror` (row already
     // mirrored / inside the failure cooldown) and the deterministic jobId in
     // `enqueueVideoMirror`, which collapses concurrent first-plays into one job.
-    if (resolution.origin !== "mirror" && shouldEnqueueVideoMirror(row) && isMirrorableSourceUrl(resolution.url)) {
-      await enqueueVideoMirror({ videoId: row.id, source, sourceUrl: resolution.url });
+    // `forceMirror` (a Retry the caller already bounded) skips only the
+    // cooldown predicate, onto the forced 10-minute jobId namespace.
+    if (resolution.origin !== "mirror" && isMirrorableSourceUrl(resolution.url)) {
+      if (input.forceMirror) {
+        await enqueueVideoMirror({ videoId: row.id, source, sourceUrl: resolution.url }, { force: true });
+      } else if (shouldEnqueueVideoMirror(row)) {
+        await enqueueVideoMirror({ videoId: row.id, source, sourceUrl: resolution.url });
+      }
     }
 
     if (probe) {

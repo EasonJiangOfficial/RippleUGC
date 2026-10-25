@@ -73,6 +73,11 @@ vi.mock("@/lib/rate-limit", () => ({
     hits.set(key, n);
     return { allowed: true, remaining: opts.maxRequests - n, retryAfterSec: 0 };
   },
+  // The non-consuming read of the same window.
+  peekRateLimit: async (key: string, opts: { maxRequests: number }) =>
+    (hits.get(key) ?? 0) >= opts.maxRequests
+      ? { allowed: false, remaining: 0, retryAfterSec: 30 }
+      : { allowed: true, remaining: opts.maxRequests - (hits.get(key) ?? 0), retryAfterSec: 0 },
 }));
 
 const looter2 = vi.hoisted(() => vi.fn());
@@ -84,7 +89,8 @@ vi.mock("@/lib/scrape/instagram-inspiration", async () => {
 });
 
 const { GET } = await import("@/app/api/org/members/[creatorId]/posts/[postId]/play/route");
-const { videoMirrorJobId } = await import("@/lib/queue");
+const { videoMirrorJobId, VIDEO_MIRROR_FORCE_BUCKET_MS } = await import("@/lib/queue");
+const { IG_FORCE_WINDOW_SEC } = await import("@/lib/org/post-playback");
 
 const LIVE_QUEUE = "inspiration-video-mirror";
 
@@ -171,5 +177,50 @@ describe("coach play · spend bound against the real enqueue", () => {
     expect(liveJobs()).toHaveLength(1);
     expect(storage.uploadBuffer).not.toHaveBeenCalled();
     expect(storage.deleteStorageObject).not.toHaveBeenCalled();
+  });
+
+  it("the Instagram per-post force window is TikTok's forced-job bucket width", () => {
+    expect(IG_FORCE_WINDOW_SEC * 1000).toBe(VIDEO_MIRROR_FORCE_BUCKET_MS);
+  });
+
+  it("Instagram inside the cooldown: 12 Retries cost ONE Looter2 call and land ONE forced mirror job", async () => {
+    const fresh = "https://scontent.cdninstagram.com/v/t50/fresh.mp4";
+    looter2.mockResolvedValue({ mediaUrl: fresh });
+    findFirst.mockResolvedValue(
+      post({
+        id: "pp-ig",
+        platform: "INSTAGRAM",
+        permalinkUrl: "https://www.instagram.com/reel/DAbC/",
+        videoMirrorAttemptedAt: new Date(Date.now() - 60 * 60 * 1000),
+      }),
+    );
+    const states: string[] = [];
+    for (let i = 0; i < 12; i++) states.push((await (await play("pp-ig", "?orgKind=community&probe=1&retry=1")).json()).state);
+    expect(states[0]).toBe("playable");
+    expect(states.slice(1).every((s) => s === "unavailable")).toBe(true);
+    expect(looter2).toHaveBeenCalledTimes(1);
+    expect(liveJobs()).toEqual([
+      `${LIVE_QUEUE}::${videoMirrorJobId("pp-ig", "PLATFORM_POST", Date.now(), { force: true })}`,
+    ]);
+    expect(stored.get(liveJobs()[0])).toEqual({ videoId: "pp-ig", source: "PLATFORM_POST", sourceUrl: fresh });
+  });
+
+  it("Instagram, a null scrape: three later windows cost ZERO further Looter2 calls", async () => {
+    findFirst.mockResolvedValue(
+      post({ id: "pp-ig", platform: "INSTAGRAM", permalinkUrl: "https://www.instagram.com/reel/DAbC/" }),
+    );
+    const answers: string[] = [];
+    for (let w = 0; w < 4; w++) {
+      hits.delete("org-post-video-scrape:pp-ig"); // a new 10-minute window
+      answers.push((await (await play("pp-ig")).json()).reason);
+    }
+    expect(answers).toEqual([
+      expect.stringMatching(/^(ambiguous-null-scrape|no-rapidapi-key)$/), // varies with RAPIDAPI_KEY
+      "instagram-scrape-failed",
+      "instagram-scrape-failed",
+      "instagram-scrape-failed",
+    ]);
+    expect(looter2).toHaveBeenCalledTimes(1);
+    expect(liveJobs()).toHaveLength(0);
   });
 });

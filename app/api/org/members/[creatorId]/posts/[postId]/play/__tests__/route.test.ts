@@ -78,8 +78,10 @@ const queue = vi.hoisted(() => ({ enqueueVideoMirror: vi.fn(), enqueueVideoMirro
 vi.mock("@/lib/queue", () => queue);
 
 const mockRateLimit = vi.hoisted(() => vi.fn());
+const mockPeekRateLimit = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mockRateLimit(...args),
+  peekRateLimit: (...args: unknown[]) => mockPeekRateLimit(...args),
 }));
 
 // The Looter2 single-post fetch (the paid Instagram call). Everything else in
@@ -96,7 +98,12 @@ vi.mock("@/lib/scrape/instagram-inspiration", async () => {
 });
 
 import { GET } from "@/app/api/org/members/[creatorId]/posts/[postId]/play/route";
-import { IG_SCRAPE_WINDOW_SEC, PLAYBACK_SELECT } from "@/lib/org/post-playback";
+import {
+  IG_FORCE_WINDOW_SEC,
+  IG_SCRAPE_FAILURE_COOLDOWN_SEC,
+  IG_SCRAPE_WINDOW_SEC,
+  PLAYBACK_SELECT,
+} from "@/lib/org/post-playback";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 
 const FRESH_IG = "https://scontent.cdninstagram.com/v/t50/fresh-reel.mp4?oh=abc";
@@ -191,8 +198,18 @@ function keysOf(sel: unknown, out: string[] = []): string[] {
 
 const logSpies: ReturnType<typeof vi.spyOn>[] = [];
 
+/**
+ * Lane A's "no paid call, ever" pin, kept for every case whose ruling did not
+ * change: false unless a test is ABOUT the 2026-10-25 fetch-and-save path
+ * (the Lane B describe, the swept TikTok clip, the select sweep that opens
+ * pp-imp and pp-del). While false, the afterEach fails any test in which a
+ * mirror job was enqueued or Looter2 was asked.
+ */
+let paidAllowed = false;
+
 beforeEach(() => {
   vi.clearAllMocks();
+  paidAllowed = false;
   world.seats = [];
   world.orgs = {
     "org-c": { role: "BRAND", orgType: "COMMUNITY", brandName: "User Generated Motion", name: null },
@@ -269,6 +286,7 @@ beforeEach(() => {
   );
   storage.createSignedDownloadUrl.mockImplementation(async (key: string) => PRESIGNED(key));
   mockRateLimit.mockResolvedValue({ allowed: true, remaining: 10 });
+  mockPeekRateLimit.mockResolvedValue({ allowed: true, remaining: 1, retryAfterSec: 0 });
   mockLooter2.mockResolvedValue(null);
   queue.enqueueVideoMirror.mockResolvedValue(true);
   for (const m of ["log", "info", "warn", "error", "debug"] as const) {
@@ -286,6 +304,11 @@ afterEach(() => {
   expect(mockPrisma.platformPost.update).not.toHaveBeenCalled();
   for (const [job] of queue.enqueueVideoMirror.mock.calls) {
     expect(job).toMatchObject({ source: "PLATFORM_POST" });
+  }
+  // Outside the fetch-and-save cases, nothing paid ran at all.
+  if (!paidAllowed) {
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+    expect(mockLooter2).not.toHaveBeenCalled();
   }
   // And no log line ever carries a signed URL.
   for (const spy of logSpies) {
@@ -432,6 +455,7 @@ describe("GET play · resolution", () => {
   // instead of a dead "source-clip-deleted". That reason survives for a
   // platform with no provider path (SNAPCHAT), below.
   it("a swept clip (clipsDeletedAt set) is never presigned; a TikTok post falls through to the mirror", async () => {
+    paidAllowed = true;
     expect(await (await GET(...req("creator-1", "pp-del"))).json()).toEqual({
       state: "preparing",
       reason: "tiktok-mirror-pending",
@@ -534,6 +558,7 @@ describe("GET play · money-free, email-free, thumbnail-free", () => {
   });
 
   it("the route sends exactly PLAYBACK_SELECT, and no body carries mediaUrl or a money/email word", async () => {
+    paidAllowed = true; // pp-del (TikTok) enqueues, pp-imp (Instagram) asks Looter2
     signIn("org-c", "BRAND");
     for (const id of ["pp-1", "pp-fb", "pp-del", "pp-imp", "pp-fbimp", "pp-img"]) {
       const res = await GET(...req("creator-1", id));
@@ -556,6 +581,7 @@ describe("GET play · Lane B fetch and save (one paid call per post)", () => {
   const rlKeys = () => mockRateLimit.mock.calls.map(([k]) => k as string);
 
   beforeEach(() => {
+    paidAllowed = true;
     signIn("org-c", "BRAND");
     hits.clear();
     mockRateLimit.mockImplementation(async (key: string, opts: { maxRequests: number }) => {
@@ -564,6 +590,12 @@ describe("GET play · Lane B fetch and save (one paid call per post)", () => {
       hits.set(key, n);
       return { allowed: true, remaining: opts.maxRequests - n, retryAfterSec: 0 };
     });
+    // The non-consuming read of the same window.
+    mockPeekRateLimit.mockImplementation(async (key: string, opts: { maxRequests: number }) =>
+      (hits.get(key) ?? 0) >= opts.maxRequests
+        ? { allowed: false, remaining: 0, retryAfterSec: 30 }
+        : { allowed: true, remaining: opts.maxRequests - (hits.get(key) ?? 0), retryAfterSec: 0 },
+    );
     world.rows.push(
       row("pp-mir", { platform: "INSTAGRAM", permalinkUrl: "https://www.instagram.com/reel/MIR/", mirroredVideoKey: "inspiration/videos/PLATFORM_POST/pp-mir.mp4" }),
       row("pp-ttmir", { mirroredVideoKey: "inspiration/videos/PLATFORM_POST/pp-ttmir.mp4" }),
@@ -645,6 +677,7 @@ describe("GET play · Lane B fetch and save (one paid call per post)", () => {
     expect(mockRateLimit).toHaveBeenCalledWith("org-post-video-scrape:pp-imp", {
       maxRequests: 1,
       windowSec: IG_SCRAPE_WINDOW_SEC,
+      failClosed: true,
     });
     // Once the worker records the key, the next poll is free.
     world.rows.find((x) => x.id === "pp-imp")!.mirroredVideoKey = "inspiration/videos/PLATFORM_POST/pp-imp.mp4";
@@ -652,24 +685,124 @@ describe("GET play · Lane B fetch and save (one paid call per post)", () => {
     expect(mockLooter2).toHaveBeenCalledTimes(1);
   });
 
-  it("Looter2 budget exhausted -> unavailable, no job", async () => {
+  // Moved to the fix ruling (verifier, spend lens): a failed fetch used to
+  // leave only the 10-minute slot (an ordinary re-open answered `preparing`
+  // forever, then paid again in the next window). It now records the 24h
+  // per-post failure marker: re-opens answer the honest terminal reason, and
+  // Retry buys one forced call whose success enqueues a FORCED mirror job.
+  it("Looter2 budget exhausted -> unavailable, no job; re-opens make no call; Retry spends once and mirrors", async () => {
     mockLooter2.mockRejectedValueOnce(new Looter2BudgetExhaustedError("interactive", 7500, 7500));
     expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
       state: "unavailable",
       reason: "scrape-budget-exhausted",
     });
     expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
-    // Residual, bounded: the per-post window is spent, so an ordinary re-open
-    // inside it makes no call (it polls); the player's Retry is the way back,
-    // on the person's own 10/min force bucket.
-    expect((await (await GET(...req("creator-1", "pp-imp"))).json()).state).toBe("preparing");
+    expect(mockRateLimit).toHaveBeenCalledWith("org-post-video-scrape-failed:pp-imp", {
+      maxRequests: 1,
+      windowSec: IG_SCRAPE_FAILURE_COOLDOWN_SEC,
+    });
+    expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
+      state: "unavailable",
+      reason: "instagram-scrape-failed",
+    });
     expect(mockLooter2).toHaveBeenCalledTimes(1);
     mockLooter2.mockResolvedValueOnce({ mediaUrl: FRESH_IG });
     expect((await (await GET(...req("creator-1", "pp-imp", "?orgKind=community&probe=1&retry=1"))).json()).state).toBe(
       "playable",
     );
     expect(mockLooter2).toHaveBeenCalledTimes(2);
-    expect(queue.enqueueVideoMirror).toHaveBeenCalledTimes(1);
+    expect(queue.enqueueVideoMirror.mock.calls).toEqual([
+      [{ videoId: "pp-imp", source: "PLATFORM_POST", sourceUrl: FRESH_IG }, { force: true }],
+    ]);
+  });
+
+  it("a null scrape locks the post for 24h: a re-open after the 10-minute window makes NO further call", async () => {
+    // mockLooter2 resolves null (ambiguous: deleted, private or a provider
+    // blip; the reason names the key's presence, which varies by environment).
+    expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
+      state: "unavailable",
+      reason: expect.stringMatching(/^(ambiguous-null-scrape|no-rapidapi-key)$/),
+    });
+    hits.delete("org-post-video-scrape:pp-imp"); // the 10-minute window has passed
+    for (let i = 0; i < 4; i++) {
+      expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
+        state: "unavailable",
+        reason: "instagram-scrape-failed",
+      });
+    }
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+    // A forced Retry that fails again is recorded again and still enqueues nothing.
+    await GET(...req("creator-1", "pp-imp", "?orgKind=community&probe=1&retry=1"));
+    expect(mockLooter2).toHaveBeenCalledTimes(2);
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+    expect(rlKeys().filter((k) => k === "org-post-video-scrape-failed:pp-imp")).toHaveLength(2);
+    // and the next ordinary open is still refused without a call.
+    expect((await (await GET(...req("creator-1", "pp-imp"))).json()).reason).toBe("instagram-scrape-failed");
+    expect(mockLooter2).toHaveBeenCalledTimes(2);
+  });
+
+  it("retry=1 with nothing failed is an ordinary open: 12 Retry probes from one coach cost ONE Looter2 call", async () => {
+    mockLooter2.mockResolvedValue({ mediaUrl: FRESH_IG });
+    const states: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      states.push((await (await GET(...req("creator-1", "pp-imp", "?orgKind=community&probe=1&retry=1"))).json()).state);
+    }
+    expect(states[0]).toBe("playable");
+    expect(states.slice(1).every((x) => x === "preparing")).toBe(true);
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
+    expect(queue.enqueueVideoMirror.mock.calls).toEqual([
+      [{ videoId: "pp-imp", source: "PLATFORM_POST", sourceUrl: FRESH_IG }],
+    ]);
+    // No Retry override was consulted: nothing had failed.
+    expect(rlKeys().some((k) => k.includes("force"))).toBe(false);
+  });
+
+  it("three coaches mashing Retry on one post inside the cooldown cost ONE Looter2 call and ONE forced job", async () => {
+    world.rows.find((x) => x.id === "pp-imp")!.videoMirrorAttemptedAt = new Date(Date.now() - 60 * 60 * 1000);
+    mockLooter2.mockResolvedValue({ mediaUrl: FRESH_IG });
+    world.seats = ["mgr-1", "mgr-2"].map((userId) => ({ userId, brandId: "org-c", role: "MANAGER", orgType: "COMMUNITY" as const }));
+    const states: string[] = [];
+    for (const who of ["org-c", "mgr-1", "mgr-2"]) {
+      signIn(who, who === "org-c" ? "BRAND" : "CREATOR");
+      for (let i = 0; i < 4; i++) {
+        states.push((await (await GET(...req("creator-1", "pp-imp", "?orgKind=community&probe=1&retry=1"))).json()).state);
+      }
+    }
+    expect(states.filter((x) => x === "playable")).toHaveLength(1);
+    expect(states.filter((x) => x === "unavailable")).toHaveLength(11);
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
+    expect(queue.enqueueVideoMirror.mock.calls).toEqual([
+      [{ videoId: "pp-imp", source: "PLATFORM_POST", sourceUrl: FRESH_IG }, { force: true }],
+    ]);
+    expect(mockRateLimit).toHaveBeenCalledWith("org-post-video-scrape-force:pp-imp", {
+      maxRequests: 1,
+      windowSec: IG_FORCE_WINDOW_SEC,
+      failClosed: true,
+    });
+  });
+
+  it("a Redis outage never spends: every Instagram spend slot fails closed (opens and Retries alike)", async () => {
+    // The real limiter on a Redis error: deny when failClosed, else allow.
+    mockRateLimit.mockImplementation(async (_key: string, opts: { failClosed?: boolean; maxRequests: number }) =>
+      opts.failClosed
+        ? { allowed: false, remaining: 0, retryAfterSec: 60 }
+        : { allowed: true, remaining: opts.maxRequests, retryAfterSec: 0 },
+    );
+    mockPeekRateLimit.mockResolvedValue({ allowed: true, remaining: 1, retryAfterSec: 0 });
+    mockLooter2.mockResolvedValue({ mediaUrl: FRESH_IG });
+    for (const q of ["?orgKind=community&probe=1", "?orgKind=community&probe=1&retry=1"]) {
+      expect((await (await GET(...req("creator-1", "pp-imp", q))).json()).state).toBe("preparing");
+    }
+    world.rows.find((x) => x.id === "pp-imp")!.videoMirrorAttemptedAt = new Date(Date.now() - 60 * 60 * 1000);
+    expect((await (await GET(...req("creator-1", "pp-imp", "?orgKind=community&probe=1&retry=1"))).json()).state).toBe(
+      "unavailable",
+    );
+    expect(mockLooter2).not.toHaveBeenCalled();
+    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+    for (const [key, opts] of mockRateLimit.mock.calls as [string, { failClosed?: boolean }][]) {
+      if (/^org-post-video-(scrape|scrape-force|mirror-force):/.test(key)) expect(opts.failClosed).toBe(true);
+    }
   });
 
   it("Instagram with no constructible post URL (numeric Graph id, no permalink) -> unsupported missing-post-url, no call", async () => {
@@ -687,7 +820,10 @@ describe("GET play · Lane B fetch and save (one paid call per post)", () => {
     expect(mockLooter2).toHaveBeenCalledWith("https://www.instagram.com/reel/DXyZ12_ab/", { tier: "interactive" });
   });
 
-  it("Instagram inside the 24h mirror-failure cooldown: no call; Retry spends once on the force bucket, no job", async () => {
+  // Moved to the fix ruling (verifier, spend lens): the forced success used
+  // to enqueue NO job (the cooldown predicate refused it), so every Retry paid
+  // again and the post never got its S3 copy. It now enqueues ONE forced job.
+  it("Instagram inside the 24h mirror-failure cooldown: no call; Retry spends once and enqueues ONE forced mirror", async () => {
     world.rows.find((x) => x.id === "pp-imp")!.videoMirrorAttemptedAt = new Date(Date.now() - 60 * 60 * 1000);
     expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
       state: "unavailable",
@@ -702,8 +838,20 @@ describe("GET play · Lane B fetch and save (one paid call per post)", () => {
       url: FRESH_IG,
     });
     expect(mockLooter2).toHaveBeenCalledTimes(1);
-    expect(mockRateLimit).toHaveBeenCalledWith("org-post-video-mirror-force:org-c", { maxRequests: 10, windowSec: 60 });
-    expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
+    expect(mockRateLimit).toHaveBeenCalledWith("org-post-video-mirror-force:org-c", {
+      maxRequests: 10,
+      windowSec: 60,
+      failClosed: true,
+    });
+    expect(queue.enqueueVideoMirror.mock.calls).toEqual([
+      [{ videoId: "pp-imp", source: "PLATFORM_POST", sourceUrl: FRESH_IG }, { force: true }],
+    ]);
+    // A second Retry inside the force window: no call, the terminal answer.
+    expect(await (await GET(...req("creator-1", "pp-imp", "?orgKind=community&probe=1&retry=1"))).json()).toEqual({
+      state: "unavailable",
+      reason: "instagram-mirror-failed",
+    });
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
   });
 
   it("TikTok: preparing + ONE yt-dlp job with the tiktok.com page URL; bare -> 202", async () => {

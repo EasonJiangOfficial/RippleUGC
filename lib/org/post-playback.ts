@@ -48,7 +48,8 @@
  *     THUMBNAIL and is never selected here. The post URL is
  *     `getPlatformVideoUrl` (the stored `permalinkUrl` first; a shortcode id
  *     constructs; a numeric Graph id yields none) -> none is unsupported
- *     "missing-post-url" with no call.
+ *     "missing-post-url" with no call. A paid attempt that failed in the last
+ *     24h answers unavailable with no call (see SPEND BOUND).
  *  5. TIKTOK -> the same shared answer: `preparing` plus one tiktok-api23
  *     mirror job (`strategy: "yt-dlp"`, page URL gated by
  *     `isMirrorableTikTokPageUrl`), the 24h failure cooldown, and the
@@ -57,16 +58,35 @@
  *     anything else unavailable "no-source-video" / "source-clip-deleted".
  *
  * SPEND BOUND (the owner's "one paid call per post"):
- *  - Instagram: at most ONE Looter2 call per post per
+ *  - Instagram, nothing failed yet: at most ONE Looter2 call per post per
  *    `IG_SCRAPE_WINDOW_SEC` (a per-post Redis single-flight, so two coaches,
- *    a double probe or a re-open before the mirror lands share one call; the
- *    loser answers `preparing` and polls until the mirror key appears). Once
- *    mirrored, step 3 answers before any paid code runs. Inside the 24h
- *    failure cooldown no call is made ("instagram-mirror-failed"), unless a
- *    person presses Retry (`retry=1`, 10/min per person).
+ *    a double probe, a Retry or a re-open before the mirror lands share one
+ *    call; the loser answers `preparing` and polls until the mirror key
+ *    appears). Once mirrored, step 3 answers before any paid code runs.
+ *  - Instagram, a paid attempt failed inside the last 24h: no call at all.
+ *    A failed MIRROR is the worker's `videoMirrorAttemptedAt` stamp
+ *    ("instagram-mirror-failed"); a failed FETCH (null, dead, budget
+ *    exhausted, off-allowlist URL: no job, so no stamp) is the per-post Redis
+ *    marker `igScrapeFailedKey`, 24h ("instagram-scrape-failed"). Only Retry
+ *    (`retry=1`) spends here, on TikTok's force rules: the person's 10/min
+ *    bucket AND one forced call per POST per `IG_FORCE_WINDOW_SEC` across
+ *    every coach, and a forced success enqueues its mirror `{ force: true }`
+ *    so the Retry actually produces the S3 copy. Worst case, a post that
+ *    fails every time and has someone pressing Retry all day: 144 calls/day,
+ *    the same bound as TikTok's forced jobs.
+ *  - Every Instagram spend slot fails CLOSED: a Redis outage answers
+ *    `preparing` / the terminal reason and never calls Looter2 (the Looter2
+ *    daily budget check itself fails open, so it cannot be the guard).
  *  - TikTok: a `preparing` poll re-enqueues onto the SAME deterministic jobId
- *    (lib/queue.ts#videoMirrorJobId, one per post per 24h bucket), so polling
- *    never creates a second paid job; inside the cooldown nothing is enqueued.
+ *    (lib/queue.ts#videoMirrorJobId, one per post per 24h bucket). That
+ *    collapses polls only while the job is waiting or active: a re-add after
+ *    a FINISHED job replaces it (addWithoutCorpse), so the guarantee rests on
+ *    the worker RECORDING the outcome (the key, or the cooldown stamp) on
+ *    PlatformPost, after which the next poll presigns or answers
+ *    "tiktok-mirror-failed". An older worker that does not know PLATFORM_POST
+ *    records nothing, and then every poll after a finished job is another
+ *    paid tiktok-api23 job: deploy the Railway worker before (or with) the
+ *    app; that is a requirement, not a preference.
  *  - Both run under the existing daily provider caps (Looter2 interactive
  *    tier, tiktok-api23 interactive tier) and the per-person play/probe
  *    buckets on the route.
@@ -78,7 +98,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { redactLogText } from "@/lib/log-redact";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, peekRateLimit } from "@/lib/rate-limit";
 import { getPlatformVideoUrl } from "@/lib/platform-display";
 import type { PlaybackResolution } from "@/lib/inspiration/media-proxy";
 import type { RecoverMediaUrlDeps } from "@/lib/inspiration/transcript-recovery";
@@ -87,7 +107,7 @@ import {
   playbackResponse,
   type PlaybackRowWithMirror,
 } from "@/lib/inspiration/playback-response";
-import { shouldEnqueueVideoMirror } from "@/lib/inspiration/video-mirror";
+import { MIRROR_FAILURE_COOLDOWN_MS, shouldEnqueueVideoMirror } from "@/lib/inspiration/video-mirror";
 import { fetchInstagramPostViaRapidApi } from "@/lib/scrape/instagram-inspiration";
 import { postLensWhere, type OrgMemberGate } from "@/lib/org/post-detail";
 
@@ -171,6 +191,20 @@ const FROM_PLATFORM = new Set(["INSTAGRAM", "TIKTOK"]);
  * bucket width in lib/queue.ts#VIDEO_MIRROR_FORCE_BUCKET_MS.
  */
 export const IG_SCRAPE_WINDOW_SEC = 600;
+
+/**
+ * A Retry may buy at most one forced Looter2 call per post per this window:
+ * lib/queue.ts#VIDEO_MIRROR_FORCE_BUCKET_MS, TikTok's forced-job width (a
+ * literal, not an import, so this module stays clear of the BullMQ module;
+ * route.spend.test.ts pins the two equal).
+ */
+export const IG_FORCE_WINDOW_SEC = 600;
+
+/** A failed Looter2 fetch locks the post out this long, the mirror failure cooldown's width. */
+export const IG_SCRAPE_FAILURE_COOLDOWN_SEC = MIRROR_FAILURE_COOLDOWN_MS / 1000;
+
+/** The per-post "a paid Looter2 fetch failed" marker (a 1-entry sliding window). */
+export const igScrapeFailedKey = (postId: string) => `org-post-video-scrape-failed:${postId}`;
 
 async function presignOrUnavailable(
   key: string,
@@ -315,37 +349,71 @@ export async function playOrgPost(
 
   const row = platformPostPlaybackRow(post);
 
+  let forceMirror = false;
+  let onResolution: ((resolution: PlaybackResolution) => Promise<void>) | undefined;
+
   if (String(post.platform).toUpperCase() === "INSTAGRAM") {
     // No post URL: Looter2 cannot be asked, so answer without spending (the
     // same reason string `recoverFreshMediaUrl` would give).
     if (!row.postUrl) {
       return orgPlaybackAnswer({ status: "unsupported", reason: "missing-post-url" }, request.probe);
     }
-    // An explicit Retry may spend once more, on the person's own 10/min
-    // bucket (the TikTok force path's bucket and number).
-    const forced =
-      request.retry &&
-      (
+
+    // BLOCKED = a paid attempt on this post already failed inside the 24h
+    // window: the worker's mirror failed (`videoMirrorAttemptedAt`, the
+    // cooldown) or the Looter2 fetch itself failed (the per-post failure
+    // marker, below). Re-asking would pay again for an answer we already have.
+    // The marker peek fails OPEN on purpose: every spend below sits behind a
+    // fail-CLOSED slot, so a Redis error here can never become a paid call.
+    const mirrorFailed = !shouldEnqueueVideoMirror(row);
+    const scrapeFailed =
+      !mirrorFailed &&
+      !(
+        await peekRateLimit(igScrapeFailedKey(post.id), {
+          maxRequests: 1,
+          windowSec: IG_SCRAPE_FAILURE_COOLDOWN_SEC,
+        })
+      ).allowed;
+
+    if (mirrorFailed || scrapeFailed) {
+      const blocked = {
+        status: "unavailable",
+        reason: mirrorFailed ? "instagram-mirror-failed" : "instagram-scrape-failed",
+      } as const;
+      if (!request.retry) return orgPlaybackAnswer(blocked, request.probe);
+      // Retry (TikTok's force rules): the person's own 10/min bucket, then ONE
+      // forced Looter2 call per POST per force bucket, shared by every coach.
+      // Over either, the honest terminal answer, never a `preparing` nothing
+      // is working on.
+      const personOk = (
         await checkRateLimit(`org-post-video-mirror-force:${request.userId}`, {
           maxRequests: FORCE_RETRY_PER_MINUTE,
           windowSec: 60,
+          failClosed: true,
         })
       ).allowed;
-    if (!forced) {
-      // A mirror of this post failed inside the 24h cooldown: re-scraping
-      // would pay again for a copy the worker could not make.
-      if (!shouldEnqueueVideoMirror(row)) {
-        return orgPlaybackAnswer(
-          { status: "unavailable", reason: "instagram-mirror-failed" },
-          request.probe,
-        );
-      }
+      const postOk =
+        personOk &&
+        (
+          await checkRateLimit(`org-post-video-scrape-force:${post.id}`, {
+            maxRequests: 1,
+            windowSec: IG_FORCE_WINDOW_SEC,
+            failClosed: true,
+          })
+        ).allowed;
+      if (!postOk) return orgPlaybackAnswer(blocked, request.probe);
+      // The Retry paid for bytes: make sure they become the S3 copy.
+      forceMirror = true;
+    } else {
       // Per-POST single flight: one Looter2 call per post per window, shared
-      // by every coach. The loser is waiting on the winner's mirror job, so
-      // it answers `preparing` and the player polls into step 3.
+      // by every coach and by Retry (nothing has failed yet, so Retry is an
+      // ordinary open). The loser is waiting on the winner's mirror job, so it
+      // answers `preparing` and the player polls into step 3. Fails CLOSED: a
+      // Redis outage must answer, not spend.
       const slot = await checkRateLimit(`org-post-video-scrape:${post.id}`, {
         maxRequests: 1,
         windowSec: IG_SCRAPE_WINDOW_SEC,
+        failClosed: true,
       });
       if (!slot.allowed) {
         return orgPlaybackAnswer(
@@ -354,6 +422,18 @@ export async function playOrgPost(
         );
       }
     }
+
+    // Past this point Looter2 is asked. A fetch that yields nothing playable
+    // (null, dead, budget exhausted, off-allowlist) enqueues no job, so the
+    // worker never stamps the cooldown: record it here, or every new window
+    // would pay again.
+    onResolution = async (resolution) => {
+      if (resolution.status === "playable") return;
+      await checkRateLimit(igScrapeFailedKey(post.id), {
+        maxRequests: 1,
+        windowSec: IG_SCRAPE_FAILURE_COOLDOWN_SEC,
+      });
+    };
   }
 
   return playbackResponse({
@@ -369,5 +449,7 @@ export async function playOrgPost(
       ...(deps.presign ? { presignMirroredVideo: deps.presign } : {}),
     },
     headers: NO_STORE,
+    ...(forceMirror ? { forceMirror } : {}),
+    ...(onResolution ? { onResolution } : {}),
   });
 }
