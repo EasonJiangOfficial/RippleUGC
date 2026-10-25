@@ -174,8 +174,13 @@ function PlatformGlyph({
   return <Instagram className="h-3.5 w-3.5 text-instagram" />;
 }
 
-/** Section label — same uppercase/tracked style TrendingFormatCard already uses for "Working now" / "Experimental". */
-function SectionLabel({ children }: { children: React.ReactNode }) {
+/**
+ * Section label — same uppercase/tracked style TrendingFormatCard already uses for "Working now" / "Experimental".
+ * Exported (with `StatTile` and its surface) for the coach post slideout's own
+ * metrics column (components/org/CreatorPostSlideout.tsx), which sits in
+ * `VideoDetailBody`'s `insights` slot and must read as this same panel.
+ */
+export function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
     <span className="text-[10px] font-semibold uppercase tracking-wider text-themed-dim">
       {children}
@@ -183,7 +188,10 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-function StatTile({
+/** The tile surface `StatTile` paints; shared so a `<dl>` tile can match it exactly. */
+export const STAT_TILE_SURFACE = "rounded-lg surface-secondary px-3 py-2";
+
+export function StatTile({
   icon,
   value,
   label,
@@ -193,7 +201,7 @@ function StatTile({
   label: string;
 }) {
   return (
-    <div className="flex items-center gap-2 rounded-lg surface-secondary px-3 py-2">
+    <div className={`flex items-center gap-2 ${STAT_TILE_SURFACE}`}>
       <span className="text-themed-dim">{icon}</span>
       <div className="min-w-0">
         <div className="truncate text-sm font-semibold tabular-nums text-themed">

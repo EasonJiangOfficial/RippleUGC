@@ -2,7 +2,11 @@ import { Queue } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { warmupReminderAccounts, warmupReminderSelect } from "@/lib/posts/warmup-reminder-eligibility";
 import { createHash } from "crypto";
-import { MIRROR_FAILURE_COOLDOWN_MS } from "@/lib/inspiration/video-mirror";
+import {
+  MIRROR_FAILURE_COOLDOWN_MS,
+  type VideoMirrorSource,
+  type WarmableVideoMirrorSource,
+} from "@/lib/inspiration/video-mirror";
 import type { AskRetrievalContext } from "@/lib/inspiration/ask";
 import type { ReferenceVideoType } from "@prisma/client";
 import { getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
@@ -757,10 +761,11 @@ export const videoMirrorQueue = new Queue("inspiration-video-mirror", {
 export interface VideoMirrorJobData {
   /** Row id in the table named by `source`. */
   readonly videoId: string;
-  readonly source:
-    | "TREND_VIDEO"
-    | "PUBLIC_CREATOR_VIDEO"
-    | "TRENDING_FORMAT_EXAMPLE";
+  /**
+   * The table `videoId` lives in. `PLATFORM_POST` (a member's own post, the
+   * coach slideout) is LIVE-only: {@link enqueueVideoMirrorWarm} refuses it.
+   */
+  readonly source: VideoMirrorSource;
   /**
    * Which tiktok-api23 daily-budget tier this job's resolve spends against.
    *
@@ -1197,8 +1202,22 @@ export const videoMirrorWarmQueue = new Queue(VIDEO_MIRROR_WARM_QUEUE_NAME, {
  * anyway: a warm job enqueued at ingest may not run for hours.
  */
 export async function enqueueVideoMirrorWarm(
-  data: Omit<VideoMirrorJobData, "warm" | "tier">,
+  data: Omit<VideoMirrorJobData, "warm" | "tier" | "source"> & {
+    /** Never PLATFORM_POST: a member post is mirrored only when a coach opens it. */
+    readonly source: WarmableVideoMirrorSource;
+  },
 ): Promise<boolean> {
+  // The type already excludes PLATFORM_POST; this is the runtime twin, for a
+  // caller that widened its way past the type (owner 2026-10-25: one paid call
+  // per member post, "the first time a coach opens it" — never speculatively).
+  // Compared inline (not via isWarmableVideoMirrorSource) so the suites that
+  // stub lib/inspiration/video-mirror down to its one constant keep loading.
+  if ((data.source as VideoMirrorSource) === "PLATFORM_POST") {
+    console.warn(
+      `[video-mirror-warm] refusing a warm mirror for ${String(data.source)}/${data.videoId}: not a warmable source`,
+    );
+    return false;
+  }
   const payload: VideoMirrorJobData = { ...data, warm: true, tier: "warm" };
   try {
     const accepted = addWithoutCorpse(videoMirrorWarmQueue, VIDEO_MIRROR_WARM_QUEUE_NAME, payload, {

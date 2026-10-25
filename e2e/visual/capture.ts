@@ -4101,6 +4101,19 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+  // S5b (2026-10-24): View-as INSIDE the slideout. The player is present, the
+  // composer and the NO_CHANNEL line are not ("s5-readonly" shows the page only).
+  {
+    slug: "creator-detail-coach-s5b-readonly-slideout",
+    path: "/review/harness/creator-detail-coach?view=readonly",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("creator-videos-card").locator("li > button").first().click();
+      await page.getByRole("dialog").waitFor();
+      await page.getByTestId("video-detail-body").waitFor();
+      await page.waitForTimeout(500);
+    },
+  },
 ];
 
 const HANDOFF_NOTE =

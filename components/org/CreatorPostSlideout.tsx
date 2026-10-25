@@ -1,23 +1,39 @@
 "use client";
 
 /**
- * CreatorPostSlideout — one member post as a coach sees it: every stored metric,
- * the video's other platform copies, a views sparkline, and the feedback
- * thread with its composer.
+ * CreatorPostSlideout — one member post as a coach sees it: the video playing
+ * inside Ripple, every stored metric, the video's other platform copies, a
+ * views sparkline, and the feedback thread with its composer.
  *
  * Owner, 2026-10-23: "I should be able to click on the post and it'll give me a
  * slideout of all the metrics on the post along with a feedback field, if I
  * enter feedback for a post it shuold notify the creator in their channel".
  *
+ * Owner, 2026-10-24, verbatim: "I should be able to play these videos on
+ * ripple, why is this a differnet slideout component I swear theres already a
+ * slideout component that shows this for isnpraitoni posts, just use that but
+ * wihtout the add to planner thing". So the body IS the inspiration
+ * composition, `components/inspiration/VideoDetailBody` (what
+ * `VideoPreviewSlideout` mounts), with no planner UI of any kind: no actions,
+ * no transcript, nothing from `AddToPlannerSlideout`. Its `insights` slot
+ * carries this post's own metrics and the feedback composer (contract A is
+ * org-gated; the inspiration insights route is not).
+ *
  * Mounted by `CreatorVideosCard` and by the daily-target calendar. It owns its
  * fetches against contracts A (GET .../posts/[postId]) and B (POST
- * .../feedback); the parent owns only WHICH post is open and the ordered ids it
- * can step through (Prev/Next and ←/→).
+ * .../feedback); the player owns its probe against GET .../play. The parent
+ * owns only WHICH post is open and the ordered ids it can step through
+ * (Prev/Next and ←/→).
  *
  * - The shadcn Sheet (`bg-[var(--surface)]`), not `components/ui/SlideoutPanel`
- *   (hard-coded light glass, deprecated for new surfaces).
- * - No inline player in v1: TikTok/Instagram embeds do not load and the play
- *   route rejects PLATFORM_POST. A poster plus "Watch on <Platform>".
+ *   (hard-coded light glass, deprecated for new surfaces), widened to the
+ *   inspiration panels' `sm:max-w-5xl` so the body goes two-column at `lg`.
+ * - Inline player: IMAGE / CAROUSEL show the poster (nothing to play, no
+ *   probe); YOUTUBE plays through the privacy-enhanced iframe (`EmbedFrame`,
+ *   no probe); everything else is `InlineVideoPlayer` against the org play
+ *   route (lib/org/post-playback.ts). "Open on <Platform>" appears only when
+ *   playback fails; beside a working player the post is cited by a plain
+ *   "View on <Platform>" text link in the facts line.
  * - Never watch time or reach: they are not stored.
  * - View-as (`readOnly`): no composer. The middleware 403s the POST anyway.
  * - One `crypto.randomUUID()` clientKey per submit: a failed send retries with
@@ -31,12 +47,28 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { format, formatDistanceToNowStrict } from "date-fns";
-import { ChevronLeft, ChevronRight, ExternalLink, ImageOff } from "lucide-react";
+import {
+  Bookmark,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Eye,
+  Heart,
+  ImageOff,
+  MessageCircle,
+  Share2,
+  TrendingUp,
+} from "lucide-react";
 import { Sheet, SheetContent, SheetTitle } from "@/components/shadcn/sheet";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
+import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
+import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
+import { SectionLabel, STAT_TILE_SURFACE } from "@/components/inspiration/VideoInsightsPanel";
 import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
+import { deriveEmbed } from "@/lib/planner/reference-video";
 import { formatHandle, platformDisplayName } from "@/lib/platform-display";
 import { formatCompactCount } from "@/lib/format-views";
 import { fmtRatePct } from "@/app/community/dashboard/charts/chart-kit";
@@ -130,7 +162,11 @@ type Detail =
   | { kind: "loading" }
   | { kind: "error" }
   | { kind: "missing" }
-  | { kind: "ready"; data: PostDetailPayload };
+  /** `forPost` is the id this payload was FETCHED for (the prop, not the body). */
+  | { kind: "ready"; data: PostDetailPayload; forPost: string };
+
+/** Stills: nothing to play, so the player slot is the poster and nothing probes. */
+const STILL_MEDIA = new Set(["IMAGE", "CAROUSEL", "CAROUSEL_ALBUM"]);
 
 export interface CreatorPostSlideoutProps {
   creatorId: string;
@@ -168,6 +204,9 @@ export function CreatorPostSlideout({
   const opener = useRef<HTMLElement | null>(null);
 
   currentPost.current = postId;
+  // The post on screen: the open one, else (while the sheet animates out) the last.
+  const shownPost = useRef<string | null>(null);
+  if (postId) shownPost.current = postId;
   const base = postId
     ? `/api/org/members/${encodeURIComponent(creatorId)}/posts/${encodeURIComponent(postId)}`
     : null;
@@ -178,16 +217,18 @@ export function CreatorPostSlideout({
     if (!base) return;
     const ctl = new AbortController();
     setDetail({ kind: "loading" });
+    const forPost = postId!;
     fetch(`${base}?orgKind=${orgKind}`, { signal: ctl.signal })
       .then(async (res) => {
         if (res.status === 404) return setDetail({ kind: "missing" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        setDetail({ kind: "ready", data: (await res.json()) as PostDetailPayload });
+        setDetail({ kind: "ready", data: (await res.json()) as PostDetailPayload, forPost });
       })
       .catch(() => {
         if (!ctl.signal.aborted) setDetail({ kind: "error" });
       });
     return () => ctl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `base` encodes postId.
   }, [base, orgKind, attempt]);
 
   // A different post starts a fresh composer.
@@ -211,8 +252,9 @@ export function CreatorPostSlideout({
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    // Arrow keys belong to the caret while typing feedback.
-    if ((e.target as HTMLElement).closest("textarea, input, select, [contenteditable='true']")) return;
+    // Arrow keys belong to the caret while typing feedback, and to the native
+    // seek of a focused <video>.
+    if ((e.target as HTMLElement).closest("textarea, input, select, video, [contenteditable='true']")) return;
     if (e.key === "ArrowLeft" && prevId) {
       e.preventDefault();
       onNavigate(prevId);
@@ -268,7 +310,14 @@ export function CreatorPostSlideout({
     }
   }
 
-  const data = detail.kind === "ready" ? detail.data : null;
+  // A payload fetched for a different post than the one on screen is stale
+  // (the render between a Prev/Next and the load effect): show the skeleton,
+  // never the old post's player probing under the new post's key.
+  const data =
+    detail.kind === "ready" && detail.forPost === shownPost.current ? detail.data : null;
+  const loading = detail.kind === "loading" || (detail.kind === "ready" && !data);
+  /** The row id the open payload was fetched for: the body's key and play route. */
+  const shownId = shownPost.current ?? "";
   const title = data?.post.caption?.trim() || "Video";
   const navButton =
     "grid h-7 w-7 place-content-center rounded-md text-[var(--text-muted)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
@@ -278,7 +327,7 @@ export function CreatorPostSlideout({
       <SheetContent
         side="right"
         aria-describedby={undefined}
-        className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+        className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl"
         onOpenAutoFocus={() => {
           // Radix fires this before it moves focus in, so this is the opener.
           opener.current = document.activeElement as HTMLElement | null;
@@ -326,11 +375,20 @@ export function CreatorPostSlideout({
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
-          {detail.kind === "loading" ? (
-            <div aria-busy="true" aria-label="Loading post" className="grid gap-6 sm:grid-cols-[15rem_minmax(0,1fr)]">
-              <div className="aspect-[9/16] w-28 animate-pulse rounded-xl surface-secondary sm:w-full" />
-              <div className="space-y-3">
-                <div className="h-[8.5rem] animate-pulse rounded-xl surface-secondary" />
+          {loading ? (
+            <div
+              aria-busy="true"
+              aria-label="Loading post"
+              className="flex flex-col gap-5 lg:flex-row lg:items-start"
+            >
+              <div className="mx-auto aspect-[9/16] max-h-[70vh] w-full animate-pulse rounded-xl surface-secondary lg:w-[280px] lg:shrink-0" />
+              <div className="min-w-0 flex-1 space-y-3">
+                <div className="h-3 w-24 animate-pulse rounded-sm surface-secondary" />
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {Array.from({ length: 6 }, (_, i) => (
+                    <div key={i} className="h-[3.25rem] animate-pulse rounded-lg surface-secondary" />
+                  ))}
+                </div>
                 <div className="h-4 w-1/2 animate-pulse rounded-sm surface-secondary" />
                 <div className="h-14 animate-pulse rounded-lg surface-secondary" />
               </div>
@@ -350,80 +408,95 @@ export function CreatorPostSlideout({
             </div>
           ) : (
             data && (
-              <div className="grid gap-6 sm:grid-cols-[15rem_minmax(0,1fr)]">
-                <PostAside data={data} />
-                <div className="min-w-0 space-y-5">
-                  <MetricsBlock post={data.post} />
-                  {data.history[0] && <ViewsSparkline points={data.history[0].points} />}
-                  <section aria-labelledby="post-feedback-heading" className="border-t border-themed pt-5">
-                    <h3 id="post-feedback-heading" className="text-body-sm font-semibold text-themed">
-                      Feedback
-                    </h3>
-                    {!readOnly && (
-                      <div className="mt-2">
-                        {!data.discord.channelMapped && (
-                          <p className="mb-2 text-label text-themed-muted">
-                            No Discord channel for this creator.{" "}
-                            <Link
-                              href={`/${orgKind}/alerts`}
-                              className="font-medium text-[var(--color-primary)] hover:underline"
-                            >
-                              Map one
-                            </Link>
-                          </p>
-                        )}
-                        <div className="flex items-end gap-2">
-                          <textarea
-                            value={draft}
-                            onChange={(e) => setDraft(e.target.value)}
-                            maxLength={BODY_MAX}
-                            rows={2}
-                            placeholder={
-                              creatorName?.trim()
-                                ? `Feedback for ${creatorName.trim().split(/\s+/)[0]}…`
-                                : "Feedback for the creator…"
-                            }
-                            aria-label="Feedback"
-                            className="glass-input max-h-48 min-h-[3.75rem] min-w-0 flex-1 resize-none px-3 py-[7px] text-sm leading-5"
-                            style={{ fieldSizing: "content" } as CSSProperties}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void send()}
-                            disabled={!draft.trim() || sending}
-                            className="inline-flex h-9 shrink-0 items-center rounded-control bg-[var(--color-primary)] px-3 text-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
-                          >
-                            {sending ? "Sending…" : "Send"}
-                          </button>
-                        </div>
-                        {draft.length >= COUNTER_FROM && (
-                          <p className="mt-1 text-right text-xs tabular-nums text-themed-dim">
-                            {draft.length}/{BODY_MAX}
-                          </p>
-                        )}
-                        <div ref={outcomeRef}>
-                          {sendError && (
-                            <p role="alert" className="mt-2 text-label text-[var(--color-danger)]">
-                              {sendError}
-                            </p>
-                          )}
-                          {result && (
-                            <p
-                              role="status"
-                              className={`mt-2 inline-flex rounded-md px-2 py-1 text-label ${
-                                TONE[DELIVERY[result.status]?.tone ?? "muted"]
-                              }`}
-                            >
-                              {deliveryMessage(result, creatorName)}
-                            </p>
-                          )}
-                        </div>
+              <VideoDetailBody
+                key={shownId}
+                id={shownId}
+                platform={data.post.platform}
+                posterUrl={data.post.thumbnailUrl}
+                postUrl={data.post.videoUrl ?? undefined}
+                player={postPlayer(data.post)}
+                playUrl={`/api/org/members/${encodeURIComponent(creatorId)}/posts/${encodeURIComponent(
+                  shownId,
+                )}/play?orgKind=${orgKind}`}
+                insights={
+                  <div className="space-y-5">
+                    <MetricsBlock post={data.post} />
+                    {data.history[0] && (
+                      <div className="border-t border-themed pt-4">
+                        <ViewsSparkline points={data.history[0].points} />
                       </div>
                     )}
-                    <FeedbackHistory feedback={data.feedback} />
-                  </section>
-                </div>
-              </div>
+                    <AlsoPostedOn copies={data.copies} />
+                    <section aria-labelledby="post-feedback-heading" className="border-t border-themed pt-4">
+                      <h3 id="post-feedback-heading">
+                        <SectionLabel>Feedback</SectionLabel>
+                      </h3>
+                      {!readOnly && (
+                        <div className="mt-2">
+                          {!data.discord.channelMapped && (
+                            <p className="mb-2 text-label text-themed-muted">
+                              No Discord channel for this creator.{" "}
+                              <Link
+                                href={`/${orgKind}/alerts`}
+                                className="font-medium text-[var(--color-primary)] hover:underline"
+                              >
+                                Map one
+                              </Link>
+                            </p>
+                          )}
+                          <div className="flex items-end gap-2">
+                            <textarea
+                              value={draft}
+                              onChange={(e) => setDraft(e.target.value)}
+                              maxLength={BODY_MAX}
+                              rows={2}
+                              placeholder={
+                                creatorName?.trim()
+                                  ? `Feedback for ${creatorName.trim().split(/\s+/)[0]}…`
+                                  : "Feedback for the creator…"
+                              }
+                              aria-label="Feedback"
+                              className="glass-input max-h-48 min-h-[3.75rem] min-w-0 flex-1 resize-none px-3 py-[7px] text-sm leading-5"
+                              style={{ fieldSizing: "content" } as CSSProperties}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void send()}
+                              disabled={!draft.trim() || sending}
+                              className="inline-flex h-9 shrink-0 items-center rounded-control bg-[var(--color-primary)] px-3 text-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
+                            >
+                              {sending ? "Sending…" : "Send"}
+                            </button>
+                          </div>
+                          {draft.length >= COUNTER_FROM && (
+                            <p className="mt-1 text-right text-xs tabular-nums text-themed-dim">
+                              {draft.length}/{BODY_MAX}
+                            </p>
+                          )}
+                          <div ref={outcomeRef}>
+                            {sendError && (
+                              <p role="alert" className="mt-2 text-label text-[var(--color-danger)]">
+                                {sendError}
+                              </p>
+                            )}
+                            {result && (
+                              <p
+                                role="status"
+                                className={`mt-2 inline-flex rounded-md px-2 py-1 text-label ${
+                                  TONE[DELIVERY[result.status]?.tone ?? "muted"]
+                                }`}
+                              >
+                                {deliveryMessage(result, creatorName)}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      <FeedbackHistory feedback={data.feedback} />
+                    </section>
+                  </div>
+                }
+              />
             )
           )}
         </div>
@@ -432,62 +505,96 @@ export function CreatorPostSlideout({
   );
 }
 
-function WatchLink({ platform, url }: { platform: string; url: string | null }) {
-  if (!url) return <span className="text-label text-themed-dim">No public link</span>;
+/** "View on <Platform>": the plain citation link to the original post (no URL, no link). */
+function ViewOnLink({ platform, url }: { platform: string; url: string | null }) {
+  if (!url) return null;
   return (
     <a
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 text-label font-medium text-[var(--color-primary)] hover:underline"
+      className="inline-flex items-center gap-1 text-[var(--link)] hover:underline"
     >
-      Watch on {platformDisplayName(platform)}
+      View on {platformDisplayName(platform)}
       <ExternalLink className="h-3 w-3" aria-hidden />
     </a>
   );
 }
 
-function PostAside({ data }: { data: PostDetailPayload }) {
-  const { post, copies } = data;
+/** The poster, healing through /api/thumbnail, for a still or a failed embed. */
+function PostPoster({ post }: { post: PostDetailPayload["post"] }) {
   return (
-    <aside className="flex min-w-0 gap-4 sm:flex-col">
-      <div className="relative aspect-[9/16] w-28 shrink-0 overflow-hidden rounded-xl border border-themed surface-secondary sm:w-full">
-        <PostThumbnail
-          src={post.thumbnailUrl}
-          healUrl={platformPostHealUrl(post.postId)}
-          alt=""
-          imgClassName="h-full w-full object-cover"
-          fallback={
-            <div className="flex h-full w-full items-center justify-center">
-              <ImageOff className="h-6 w-6 text-themed-dim" aria-hidden />
+    <PostThumbnail
+      src={post.thumbnailUrl}
+      healUrl={platformPostHealUrl(post.postId)}
+      alt=""
+      imgClassName="h-full w-full object-contain"
+      fallback={
+        <div className="flex h-full w-full items-center justify-center">
+          <ImageOff className="h-6 w-6 text-[color-mix(in_srgb,#ffffff_50%,transparent)]" aria-hidden />
+        </div>
+      }
+    />
+  );
+}
+
+/**
+ * The player slot. A still has nothing to play; YouTube plays through the
+ * privacy-enhanced iframe; `undefined` lets `VideoDetailBody` mount
+ * `InlineVideoPlayer` against the org play route.
+ */
+function postPlayer(post: PostDetailPayload["post"]) {
+  if (STILL_MEDIA.has((post.mediaType ?? "").toUpperCase())) {
+    return (
+      <div className="h-full w-full" data-testid="post-still-poster">
+        <PostPoster post={post} />
+      </div>
+    );
+  }
+  if (post.platform === "YOUTUBE") {
+    return (
+      <EmbedFrame
+        embed={deriveEmbed({ platform: post.platform, videoUrl: post.videoUrl })}
+        snapshot={{
+          title: post.caption,
+          thumbnailUrl: post.thumbnailUrl,
+          videoUrl: post.videoUrl,
+          postUrl: post.videoUrl,
+          platform: post.platform,
+          createdAt: post.postedAt,
+        }}
+        externalUrl={post.videoUrl}
+      />
+    );
+  }
+  return undefined;
+}
+
+function AlsoPostedOn({ copies }: { copies: PostDetailPayload["copies"] }) {
+  if (copies.length === 0) return null;
+  return (
+    <div className="space-y-2 border-t border-themed pt-4">
+      <SectionLabel>Also posted on</SectionLabel>
+      <ul className="space-y-2">
+        {copies.map((c) => (
+          <li key={c.postId} className={`min-w-0 ${STAT_TILE_SURFACE}`}>
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <p className="flex min-w-0 items-center gap-1.5 text-sm text-themed">
+                <PlatformMark platform={c.platform} className="h-3 w-3" />
+                <span className="truncate">{formatHandle(c.username)}</span>
+              </p>
+              <span className="text-xs">
+                <ViewOnLink platform={c.platform} url={c.videoUrl} />
+              </span>
             </div>
-          }
-        />
-      </div>
-      <div className="min-w-0 space-y-3">
-        <WatchLink platform={post.platform} url={post.videoUrl} />
-        {copies.length > 0 && (
-          <div>
-            <p className="text-micro uppercase text-themed-muted">Also posted on</p>
-            <ul className="mt-1.5 space-y-2">
-              {copies.map((c) => (
-                <li key={c.postId} className="min-w-0">
-                  <p className="flex min-w-0 items-center gap-1.5 text-body-sm text-themed">
-                    <PlatformMark platform={c.platform} className="h-3 w-3" />
-                    <span className="truncate">{formatHandle(c.username)}</span>
-                  </p>
-                  <p className="nums text-label text-themed-dim">
-                    {formatCompactCount(c.metrics.views)} views · {formatCompactCount(c.metrics.likes)} likes ·{" "}
-                    {formatCompactCount(c.metrics.comments)} comments
-                  </p>
-                  <WatchLink platform={c.platform} url={c.videoUrl} />
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-    </aside>
+            <p className="nums mt-0.5 text-xs text-themed-dim">
+              {formatCompactCount(c.metrics.views)} views · {formatCompactCount(c.metrics.likes)} likes ·{" "}
+              {formatCompactCount(c.metrics.comments)} comments
+            </p>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -495,13 +602,26 @@ function MetricsBlock({ post }: { post: PostDetailPayload["post"] }) {
   const m = post.metrics;
   const notSynced = post.viewsSyncedAt == null && m.views === 0;
   const count = (n: number) => (notSynced ? "—" : n.toLocaleString("en-US"));
-  const cells: { label: string; value: string | null }[] = [
-    { label: "Views", value: count(m.views) },
-    { label: "Likes", value: count(m.likes) },
-    { label: "Comments", value: count(m.comments) },
-    { label: "Shares", value: m.shares == null ? null : count(m.shares) },
-    { label: "Saves", value: m.saves == null ? null : count(m.saves) },
-    { label: "Engagement", value: m.engagementRate == null ? "—" : fmtRatePct(m.engagementRate) },
+  const icon = "mr-1 inline-block h-3 w-3 align-[-2px]";
+  const cells: { label: string; icon: ReactNode; value: string | null }[] = [
+    { label: "Views", icon: <Eye className={icon} aria-hidden />, value: count(m.views) },
+    { label: "Likes", icon: <Heart className={icon} aria-hidden />, value: count(m.likes) },
+    { label: "Comments", icon: <MessageCircle className={icon} aria-hidden />, value: count(m.comments) },
+    {
+      label: "Shares",
+      icon: <Share2 className={icon} aria-hidden />,
+      value: m.shares == null ? null : count(m.shares),
+    },
+    {
+      label: "Saves",
+      icon: <Bookmark className={icon} aria-hidden />,
+      value: m.saves == null ? null : count(m.saves),
+    },
+    {
+      label: "Engagement",
+      icon: <TrendingUp className={icon} aria-hidden />,
+      value: m.engagementRate == null ? "—" : fmtRatePct(m.engagementRate),
+    },
   ];
   const facts = [
     `Posted ${format(new Date(post.postedAt), "MMM d, yyyy")}`,
@@ -513,22 +633,36 @@ function MetricsBlock({ post }: { post: PostDetailPayload["post"] }) {
     post.importedPost ? `Imported from ${platformDisplayName(post.platform)}` : null,
   ].filter(Boolean);
   return (
-    <div>
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-themed bg-[var(--glass-border)] sm:grid-cols-3">
+    <div className="space-y-2" data-testid="post-performance">
+      <SectionLabel>Performance</SectionLabel>
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {cells.map((c) => (
-          <div key={c.label} className="bg-[var(--surface)] px-3 py-2.5">
-            <dt className="text-micro uppercase text-themed-muted">{c.label}</dt>
-            <dd className="mt-1">
+          // dt before dd in the DOM (the pair reads label, value); the value
+          // paints on top, as StatTile's does.
+          <div key={c.label} className={`flex min-w-0 flex-col-reverse gap-0.5 ${STAT_TILE_SURFACE}`}>
+            <dt className="truncate text-[10px] text-themed-dim">
+              {c.icon}
+              {c.label}
+            </dt>
+            <dd className="min-w-0">
               {c.value == null ? (
-                <span className="text-body-sm text-themed-dim">Not reported</span>
+                <span className="text-sm text-themed-dim">Not reported</span>
               ) : (
-                <span className="nums text-heading-3 text-themed">{c.value}</span>
+                <span className="nums block truncate text-sm font-semibold text-themed">{c.value}</span>
               )}
             </dd>
           </div>
         ))}
       </dl>
-      <p className="mt-2 text-label text-themed-dim">{facts.join(" · ")}</p>
+      <p className="flex flex-wrap items-center gap-x-1 text-xs text-themed-dim">
+        <span>{facts.join(" · ")}</span>
+        {post.videoUrl && (
+          <>
+            <span aria-hidden>·</span>
+            <ViewOnLink platform={post.platform} url={post.videoUrl} />
+          </>
+        )}
+      </p>
     </div>
   );
 }

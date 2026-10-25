@@ -5,6 +5,12 @@
  * with a feedback field, if I enter feedback for a post it shuold notify the
  * creator in their channel"), against contracts A (detail GET) and B (feedback
  * POST) with `fetch` stubbed. No Discord is reachable from here.
+ *
+ * Owner, 2026-10-24: "I should be able to play these videos on ripple, why is
+ * this a differnet slideout component I swear theres already a slideout
+ * component that shows this for isnpraitoni posts, just use that but wihtout
+ * the add to planner thing". The body is now `VideoDetailBody` with the player
+ * probing GET .../play (stubbed here, default playable) and no planner UI.
  */
 import React, { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -75,9 +81,12 @@ function detail(over: {
 const fetchMock = vi.fn();
 let detailRes: (postId: string) => Res | Promise<Res>;
 let postRes: (body: { body: string; clientKey: string }) => Res | Promise<Res>;
+let playRes: (postId: string) => Res | Promise<Res>;
+const CLIP_URL = "https://media.example.com/videos/clip-p1.mp4?X-Amz-Signature=abc";
 
 beforeEach(() => {
   detailRes = () => ok(detail());
+  playRes = () => ok({ state: "playable", reason: "source-clip", url: CLIP_URL });
   postRes = (b) =>
     ok(
       { feedback: feedbackRow("new", { body: b.body }), discord: { status: "SENT" } },
@@ -87,6 +96,8 @@ beforeEach(() => {
   fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
     const url = new URL(String(input), "http://x");
     if (init?.method === "POST") return postRes(JSON.parse(String(init.body)));
+    const play = /\/posts\/([^/]+)\/play$/.exec(url.pathname);
+    if (play) return playRes(play[1]);
     const id = url.pathname.split("/").pop()!;
     return detailRes(id);
   });
@@ -129,6 +140,7 @@ async function openReady(props: React.ComponentProps<typeof Harness> = {}) {
 }
 
 const postCalls = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+const playCalls = () => fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/play"));
 const postBody = (i: number) =>
   JSON.parse(String(postCalls()[i][1].body)) as { body: string; clientKey: string };
 
@@ -215,17 +227,26 @@ describe("<CreatorPostSlideout /> — metrics", () => {
     expect(dialog).toHaveTextContent("Imported from TikTok");
   });
 
-  it("Watch on <Platform> links the video; no link reads 'No public link'", async () => {
+  // MOVED to the 2026-10-24 ruling (was "Watch on <Platform> links the video;
+  // no link reads 'No public link'"): the video plays here, so no Watch-on
+  // escape hatch sits beside a working player. The facts line cites the post
+  // with a plain "View on <Platform>" link; no URL means no link and no
+  // invented text.
+  it("a working player shows no Watch-on link; the facts line cites 'View on TikTok'; no videoUrl, no link", async () => {
     const dialog = await openReady();
-    expect(within(dialog).getByRole("link", { name: /Watch on TikTok/ })).toHaveAttribute(
+    await within(dialog).findByTestId("inline-video-player");
+    expect(within(dialog).queryByRole("link", { name: /Watch on|Open on/ })).not.toBeInTheDocument();
+    const facts = within(dialog).getByText(/^Posted Oct 3, 2026/).parentElement as HTMLElement;
+    expect(within(facts).getByRole("link", { name: /View on TikTok/ })).toHaveAttribute(
       "href",
       "https://www.tiktok.com/@ana/video/1",
     );
     cleanup();
     detailRes = () => ok(detail({ post: { videoUrl: null } }));
     const d2 = await openReady();
-    expect(within(d2).queryByRole("link", { name: /Watch on/ })).not.toBeInTheDocument();
-    expect(d2).toHaveTextContent("No public link");
+    await within(d2).findByTestId("inline-video-player");
+    expect(within(d2).queryByRole("link", { name: /View on|Watch on|Open on/ })).not.toBeInTheDocument();
+    expect(d2).not.toHaveTextContent("No public link");
   });
 
   it("lists each per-platform copy with its own metrics and link", async () => {
@@ -248,7 +269,8 @@ describe("<CreatorPostSlideout /> — metrics", () => {
     const dialog = await openReady();
     expect(dialog).toHaveTextContent("@ana.ig");
     expect(dialog).toHaveTextContent("4.2K views · 300 likes · 7 comments");
-    expect(within(dialog).getByRole("link", { name: /Watch on Instagram/ })).toHaveAttribute(
+    // MOVED to the 2026-10-24 ruling: each copy's link reads "View on <Platform>".
+    expect(within(dialog).getByRole("link", { name: /View on Instagram/ })).toHaveAttribute(
       "href",
       "https://www.instagram.com/reel/abc/",
     );
@@ -441,5 +463,176 @@ describe("<CreatorPostSlideout /> — composer", () => {
     expect(dialog).not.toHaveTextContent("/2000");
     type(dialog, "x".repeat(1800));
     expect(dialog).toHaveTextContent("1800/2000");
+  });
+});
+
+describe("<CreatorPostSlideout /> — plays on Ripple (owner, 2026-10-24)", () => {
+  it("mounts the shared VideoDetailBody and probes the org play route for the open post", async () => {
+    const dialog = await openReady();
+    expect(within(dialog).getByTestId("video-detail-body")).toBeInTheDocument();
+    await within(dialog).findByTestId("inline-video-player");
+    expect(playCalls()[0]).toBe("/api/org/members/c1/posts/p1/play?orgKind=community&probe=1");
+  });
+
+  it("the brand twin probes with orgKind=brand", async () => {
+    const dialog = await openReady({ orgKind: "brand" });
+    await within(dialog).findByTestId("inline-video-player");
+    expect(playCalls()[0]).toBe("/api/org/members/c1/posts/p1/play?orgKind=brand&probe=1");
+  });
+
+  it("a playable probe mounts a <video> pointed at the probe's url", async () => {
+    const dialog = await openReady();
+    const video = await within(dialog).findByTestId("inline-video-player");
+    expect(video.tagName).toBe("VIDEO");
+    expect(video).toHaveAttribute("src", CLIP_URL);
+  });
+
+  it("an unavailable probe shows the poster, Retry and 'Open on TikTok'", async () => {
+    playRes = () => ok({ state: "unavailable", reason: "no-source-video" });
+    detailRes = () => ok(detail({ post: { thumbnailUrl: "/api/thumbnail?id=p1&type=PLATFORM_POST" } }));
+    const dialog = await openReady();
+    const shell = await within(dialog).findByTestId("inline-video-player-unavailable");
+    expect(shell.querySelector("img")).toHaveAttribute("src", "/api/thumbnail?id=p1&type=PLATFORM_POST");
+    expect(within(shell).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(within(shell).getByRole("link", { name: /Open on TikTok/ })).toHaveAttribute(
+      "href",
+      "https://www.tiktok.com/@ana/video/1",
+    );
+  });
+
+  it("an unsupported probe hides Retry", async () => {
+    playRes = () => ok({ state: "unsupported", reason: "no-playable-media-for-FACEBOOK" });
+    detailRes = () =>
+      ok(detail({ post: { platform: "FACEBOOK", videoUrl: "https://www.facebook.com/reel/1" } }));
+    const dialog = await openReady();
+    const shell = await within(dialog).findByTestId("inline-video-player-unavailable");
+    expect(shell).toHaveTextContent("Facebook playback isn't available on RippleUGC yet.");
+    expect(within(shell).queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(within(shell).getByRole("link", { name: /Open on Facebook/ })).toBeInTheDocument();
+  });
+
+  it("YouTube plays through the youtube-nocookie iframe and never probes", async () => {
+    detailRes = () =>
+      ok(
+        detail({
+          post: { platform: "YOUTUBE", videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+          metrics: { shares: null, saves: null },
+        }),
+      );
+    const dialog = await openReady();
+    const frame = dialog.querySelector("iframe");
+    expect(frame).toHaveAttribute("src", "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(playCalls()).toHaveLength(0);
+    expect(within(dialog).queryByTestId("inline-video-player-probing")).not.toBeInTheDocument();
+  });
+
+  it.each(["IMAGE", "CAROUSEL"])("a %s post shows its poster and never probes", async (mediaType) => {
+    detailRes = () => ok(detail({ post: { mediaType } }));
+    const dialog = await openReady();
+    expect(within(dialog).getByTestId("post-still-poster")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(playCalls()).toHaveLength(0);
+  });
+
+  it("carries no planner UI and never calls an inspiration route", async () => {
+    const dialog = await openReady();
+    await within(dialog).findByTestId("inline-video-player");
+    // Portaled: assert on the whole document, not the render container.
+    expect(document.body.textContent).not.toMatch(/Add to Auto Poster|UGC Deal|Get script|Attach|Unlink/);
+    expect(
+      screen.queryByRole("button", { name: /Add to Auto Poster|UGC Deal|Get script|Attach|Unlink/ }),
+    ).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/api/inspiration/"))).toBe(false);
+  });
+
+  it("←/→ on a focused <video> seeks natively; it does not change post", async () => {
+    const dialog = await openReady();
+    const video = await within(dialog).findByTestId("inline-video-player");
+    fireEvent.keyDown(video, { key: "ArrowRight" });
+    expect(within(dialog).getByText(/1 of 2/)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([u]) => /\/posts\/p2\?/.test(String(u)))).toHaveLength(0);
+    // The control: the same key on the sheet itself does navigate.
+    fireEvent.keyDown(dialog, { key: "ArrowRight" });
+    await within(dialog).findByText(/2 of 2/);
+  });
+
+  it("a modifier with an arrow does not navigate", async () => {
+    const dialog = await openReady();
+    for (const mod of ["altKey", "ctrlKey", "metaKey", "shiftKey"] as const) {
+      fireEvent.keyDown(dialog, { key: "ArrowRight", [mod]: true });
+    }
+    expect(within(dialog).getByText(/1 of 2/)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([u]) => /\/posts\/p2\?/.test(String(u)))).toHaveLength(0);
+  });
+
+  it("hides the 'i of N' counter with one post", async () => {
+    const dialog = await openReady({ ids: ["p1"] });
+    expect(dialog).not.toHaveTextContent(/of 1/);
+    expect(within(dialog).getByRole("button", { name: "Next video" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Previous video" })).toBeDisabled();
+  });
+
+  it("a null engagement rate reads —", async () => {
+    detailRes = () => ok(detail({ metrics: { engagementRate: null } }));
+    const dialog = await openReady();
+    const dd = within(dialog).getByText("Engagement", { selector: "dt" }).nextElementSibling as HTMLElement;
+    expect(dd).toHaveTextContent("—");
+  });
+
+  it("readOnly keeps the player and the history, and drops the composer", async () => {
+    detailRes = () =>
+      ok(detail({ rest: { feedback: [feedbackRow("f1")], discord: { connected: true, channelMapped: false } } }));
+    const dialog = await openReady({ readOnly: true });
+    expect(await within(dialog).findByTestId("inline-video-player")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("textbox", { name: "Feedback" })).not.toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent("No Discord channel for this creator.");
+    expect(dialog).toHaveTextContent("Note f1");
+  });
+
+  it("navigating to another post rotates the clientKey even when the last send failed", async () => {
+    detailRes = (id) => ok(detail({ post: { postId: id, caption: `Clip ${id}` } }));
+    postRes = () => fail(500, { error: "Server hiccup" });
+    const dialog = await openReady();
+    type(dialog, "For p1");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await within(dialog).findByRole("alert");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next video" }));
+    await within(dialog).findByRole("heading", { name: "Clip p2" });
+    type(dialog, "For p2");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(postCalls()).toHaveLength(2));
+    expect(postCalls()[1][0]).toBe("/api/org/members/c1/posts/p2/feedback?orgKind=community");
+    expect(postBody(1).clientKey).not.toBe(postBody(0).clientKey);
+  });
+
+  it("a send that lands after navigating writes nothing into the new post", async () => {
+    detailRes = (id) => ok(detail({ post: { postId: id, caption: `Clip ${id}` } }));
+    let release!: (r: Res) => void;
+    postRes = () => new Promise<Res>((r) => (release = r));
+    const dialog = await openReady();
+    type(dialog, "Late note for p1");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(postCalls()).toHaveLength(1));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next video" }));
+    await within(dialog).findByRole("heading", { name: "Clip p2" });
+    release(ok({ feedback: feedbackRow("late", { body: "Late note for p1" }), discord: { status: "SENT" } }, 201));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(dialog).not.toHaveTextContent("Late note for p1");
+    expect(dialog).not.toHaveTextContent("Sent to Ana Lopez's Discord channel.");
+    expect(within(dialog).getByText("No feedback yet.")).toBeInTheDocument();
+  });
+
+  it("the player re-probes for the post it moved to", async () => {
+    detailRes = (id) => ok(detail({ post: { postId: id, caption: `Clip ${id}` } }));
+    const dialog = await openReady();
+    await within(dialog).findByTestId("inline-video-player");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next video" }));
+    await within(dialog).findByRole("heading", { name: "Clip p2" });
+    await waitFor(() =>
+      expect(playCalls()).toContain("/api/org/members/c1/posts/p2/play?orgKind=community&probe=1"),
+    );
+    // Never a probe for p1 issued under p2's body (one probe per post opened).
+    expect(playCalls().filter((u) => u.includes("/posts/p1/"))).toHaveLength(1);
   });
 });

@@ -513,11 +513,18 @@ const RUNBOOK_PATH = fileURLToPath(
 // the 02:28 refresh cannot have seen it. Renamed from 20261023150000 so it sorts
 // AFTER enable_deal_account_sets, which #1859's production build applied
 // (Vercel dpl_BXgm71J1s1fhU8UBGsDQfaYnvg88 log, 2026-10-24): the sole pending entry.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 205;
+// 205 -> 206 on 2026-10-25: 20261024000000_post_feedback was APPLIED by #1860's
+// production build (Vercel dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7 log: "Applying
+// migration `20261024000000_post_feedback`", then success), so it leaves the
+// pending list. 20261025000000_platform_post_video_mirror (three nullable
+// columns on PlatformPost, no backfill; the coach slideout's video mirror,
+// owner 2026-10-25 "Yes, fetch and save") is authored after that build and is
+// the sole pending entry. No production read from this branch.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 206;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261024000000_post_feedback",
+  "20261025000000_platform_post_video_mirror",
 ];
 
 function migrationDirs(): string[] {
