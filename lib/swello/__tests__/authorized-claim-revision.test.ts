@@ -11,8 +11,8 @@ import { validateSwelloScheduleClaimInTx } from "../authorized-claim";
 import { canonicalSwelloRequest } from "../operation-journal";
 const hash = (value: unknown) => createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 const now = new Date("2026-09-10T12:00:00Z");
-function fixture(older: Array<Record<string, unknown>>) {
-  const body = { accounts: [287], video_url: "https://example.invalid/video", caption: "caption", scheduled_for: "2026-09-11T12:00:00Z" };
+function fixture(older: Array<Record<string, unknown>>, videoUrl = "https://example.invalid/video") {
+  const body = { accounts: [287], video_url: videoUrl, caption: "caption", scheduled_for: "2026-09-11T12:00:00Z" };
   const stamp = { kind: "ripple-swello-authorized-v1", groupId: "625a5a9e-3905-4a94-9e6b-fcabcfaa3ea1", revision: 2, source: { ...f.source, caption: "caption" }, sourceHash: hash({ ...f.source, caption: "caption" }), expectedOperationCount: 1, operationIds: ["op2"], operationHashes: { op2: hash(body) }, media: { issuedAt: now.toISOString(), expiresAt: new Date(+now + 3_600_000).toISOString(), sourceHash: hash(f.source.video) }, credit: { accountId: "credit", required: 0.5, charged: 0.5, refunded: 0 } };
   const op = { id: "op2", scheduledPostId: "post", accountMappingId: "mapping", action: "SCHEDULE", revision: 2, state: "INTENT", firstAttemptAt: null, attemptToken: null, leaseExpiresAt: null, version: 0, remoteAccountId: 287, remoteContentId: null, remotePostId: null, remoteScheduledFor: null, receiptObservedAt: null, receiptConfirmedAt: null, refusalCode: null, requestBody: body, requestHash: hash(body), clientReference: "reference", authorizationSnapshot: stamp };
   const all = [...older, op];
@@ -26,6 +26,10 @@ beforeEach(() => {
 it("B2: a new revision claims over a dead older revision; the older rows are not part of its group", async () => {
   const test = fixture([old(), { id: "c1", action: "CANCEL", revision: 1, state: "CANCEL_CONFIRMED", accountMappingId: "mapping", requestBody: { scheduleOperationId: "op1" } }]);
   expect((await test.read())?.current.id).toBe("op2");
+});
+it("a legacy row whose stored body holds a presigned URL still claims (the send re-signs it)", async () => {
+  const legacy = fixture([], "https://example.invalid/video?X-Amz-Expires=3600&X-Amz-Signature=expired");
+  expect((await legacy.read())?.current.id).toBe("op2");
 });
 it("B2: a live older revision blocks the new one", async () => {
   await expect(fixture([old({ state: "RECEIPT_CONFIRMED", remoteContentId: 9, remotePostId: "p" })]).read()).rejects.toMatchObject({ reason: "INVALID_AUTHORIZATION" });

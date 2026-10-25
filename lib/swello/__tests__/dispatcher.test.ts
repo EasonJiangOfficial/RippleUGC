@@ -22,11 +22,14 @@ const now=new Date("2026-09-07T17:00:00Z");
 const body={accounts:[287],video_url:"https://media.example.invalid/final.mp4",caption:"  exact\ncaption  ",scheduled_for:"2026-09-08T17:00:00Z"};
 const hash=(value:unknown)=>createHash("sha256").update(canonicalSwelloRequest(value)).digest("hex");
 // A legacy half-credit stamp still needs its exact target allocation source.
-const source={kind:"ripple-swello-source-v2",video:{id:"synthetic-video"},targets:[{targetId:"target",connectedAccountId:"account",accountMappingId:"mapping",remoteAccountId:287,platform:"INSTAGRAM"}]};
+// The stamp names the video's storage path: every send signs it afresh.
+const source={kind:"ripple-swello-source-v2",video:{id:"synthetic-video",storagePath:"videos/creator/final.mp4"},targets:[{targetId:"target",connectedAccountId:"account",accountMappingId:"mapping",remoteAccountId:287,platform:"INSTAGRAM"}]};
 const authorization=(requestBody:Record<string,unknown>)=>({kind:"ripple-swello-authorized-v1",groupId:"625a5a9e-3905-4a94-9e6b-fcabcfaa3ea1",revision:1,source,sourceHash:hash(source),expectedOperationCount:1,operationIds:["operation"],operationHashes:{operation:hash(requestBody)},media:{issuedAt:now.toISOString(),expiresAt:new Date(+now+3_600_000).toISOString(),sourceHash:hash(source.video)},credit:{accountId:"credit",required:0.5,charged:0.5,refunded:0}});
 const make=(requestBody: Record<string,unknown> = body)=>({id:"operation",action:"SCHEDULE",state:"INTENT",version:0,scheduledPostId:"post",requestBody,authorizationSnapshot:authorization(requestBody),requestHash:createHash("sha256").update(canonicalSwelloRequest(requestBody)).digest("hex"),remoteAccountId:287,clientReference:"reference",idempotencyKey:"immutable-key",accountMapping:{platform:"INSTAGRAM"}});
 const fetcher=vi.fn<typeof fetch>();
-const run=(clock=()=>now)=>dispatchSwelloSchedule({operationId:"operation",userId:"creator"},{fetch:fetcher,now:clock,limits:async()=>LAST_KNOWN_BOOSTED_LIMITS});
+const FRESH="https://media.example.invalid/final.mp4?X-Amz-Credential=fresh&X-Amz-Signature=fresh";
+const sign=vi.fn(async(_path:string,_seconds:number)=>FRESH);
+const run=(clock=()=>now)=>dispatchSwelloSchedule({operationId:"operation",userId:"creator"},{fetch:fetcher,now:clock,limits:async()=>LAST_KNOWN_BOOSTED_LIMITS,signMedia:sign});
 const response=(over={})=>new Response(JSON.stringify({data:{object:"schedule",content_id:993,video:{url:body.video_url,bytes:100,source_url:null},posts:[{id:"remote",platform:"instagram",account:"fixture",account_id:287,status:"queued",scheduled_for:body.scheduled_for,requested_for:body.scheduled_for,jitter_minutes:0,post_date:"2026-09-08"}],warnings:[],...over}}),{status:200});
 beforeEach(()=>{
  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED","true");vi.stubEnv("SWELLO_API_KEY","synthetic-key");
@@ -35,6 +38,7 @@ beforeEach(()=>{
  mocks.group.mockReset().mockResolvedValue([]);
  mocks.tx={$queryRaw:vi.fn(),swelloOperation:{findUnique:mocks.current,findMany:mocks.group}};
  fetcher.mockReset().mockImplementation(async()=>response());
+ sign.mockReset().mockImplementation(async()=>FRESH);
 });
 afterEach(()=>vi.unstubAllEnvs());
 describe("schedule dispatcher fail-closed boundaries",()=>{
@@ -325,5 +329,36 @@ describe("B11: needs_confirmation tells the creator once per operation",()=>{
   fetcher.mockResolvedValue(new Response(JSON.stringify({error:{code:"needs_confirmation"},warnings:[{code:"duplicate_video"}]}),{status:409}));
   mocks.record.mockResolvedValue({state:"RECEIPT_CONFIRMED"});
   await run();expect(mocks.notify).not.toHaveBeenCalled();
+ });
+});
+
+describe("a presigned URL is signed at send time, never read from the row",()=>{
+ const sent=()=>JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+ it("signs the stamped storage path once, right before the POST, and sends that URL",async()=>{
+  expect(await run()).toEqual({status:"RECEIPT_PENDING"});
+  expect(sign).toHaveBeenCalledTimes(1);expect(sign).toHaveBeenCalledWith("videos/creator/final.mp4",3600);
+  expect(sign.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.claim.mock.invocationCallOrder[0]);
+  expect(sign.mock.invocationCallOrder[0]).toBeLessThan(fetcher.mock.invocationCallOrder[0]);
+  expect(sent()).toEqual({...body,video_url:FRESH,client_reference:"reference"});
+  // The row's body is untouched: the signature lives only in the request.
+  expect(JSON.stringify(mocks.record.mock.calls)).not.toMatch(/X-Amz-/);
+ });
+ it("a legacy row whose body holds an old presigned URL still dispatches, with a fresh one",async()=>{
+  const stale="https://media.example.invalid/final.mp4?X-Amz-Expires=3600&X-Amz-Date=20260901T000000Z&X-Amz-Signature=expired";
+  const legacy=make({...body,video_url:stale});
+  mocks.find.mockResolvedValue(legacy);mocks.claim.mockResolvedValue({...legacy,version:1,attemptToken:"lease-token"});
+  expect(await run()).toEqual({status:"RECEIPT_PENDING"});
+  expect(sent().video_url).toBe(FRESH);expect(String(fetcher.mock.calls[0][1]?.body)).not.toContain("expired");
+ });
+ it("a failed signature sends nothing",async()=>{
+  sign.mockRejectedValue(new Error("storage down"));
+  expect(await run()).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();
+ });
+ it("a stamp that names no storage path sends nothing",async()=>{
+  const operation=structuredClone(make());
+  Reflect.deleteProperty(operation.authorizationSnapshot.source.video,"storagePath");
+  operation.authorizationSnapshot.sourceHash=hash(operation.authorizationSnapshot.source);operation.authorizationSnapshot.media.sourceHash=hash(operation.authorizationSnapshot.source.video);
+  mocks.find.mockResolvedValue(operation);mocks.claim.mockResolvedValue({...operation,version:1,attemptToken:"lease-token"});
+  expect(await run()).toEqual({status:"UNKNOWN"});expect(sign).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
  });
 });

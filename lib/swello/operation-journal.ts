@@ -3,6 +3,7 @@ import { Prisma, type SwelloOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { normalizeConfirmationWarningCodes } from "./confirmation-warning-codes";
+import { swelloBodyCarriesSignedUrl } from "./media-url";
 import { currentSwelloScheduleGroup, hasSwelloScheduleReceipt, isDeadSwelloSchedule, isTiedToSwelloSchedule, SWELLO_RETRY_PREFIX } from "./errors";
 
 // No transport, credits, notifications, or legacy handoff imports. Callers must
@@ -91,6 +92,9 @@ export function prepareSwelloOperation(input: PrepareSwelloOperationInput) {
 export async function prepareSwelloOperationInTx(tx: Tx, input: PrepareSwelloOperationInput) {
   if (!input.userId || !input.scheduledPostId || !input.accountMappingId || !ACTIONS.includes(input.action) || !Number.isSafeInteger(input.revision) || input.revision < 1 || input.revision > 2_147_483_647) return refuse("INVALID_INPUT");
   if (!input.requestBody || Array.isArray(input.requestBody) || typeof input.requestBody !== "object") return refuse("INVALID_INPUT");
+  // A presigned URL is a bearer credential: no body that holds one is ever
+  // journaled. Sends sign the stamped storage path afresh (media-url.ts).
+  if (swelloBodyCarriesSignedUrl(input.requestBody)) return refuse("INVALID_INPUT");
   const body = canonicalSwelloRequest(input.requestBody);
   const requestHash = createHash("sha256").update(body).digest("hex");
   const mapping = await lockSwelloOperationScopeInTx(tx, input.scheduledPostId, input.accountMappingId, input.userId);
