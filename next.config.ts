@@ -92,6 +92,41 @@ const nextConfig: NextConfig = {
     "172.16.*.*",
   ],
   serverExternalPackages: ["sharp", "@resvg/resvg-js"],
+  // ⛔ SHARP'S LIBVIPS IS NOT TRACED, SO SHIP IT BY HAND (2026-10-25).
+  //
+  // Production threw on every hit of /api/videos/[id]/cover from 2026-09-07
+  // (744 errors from 32 users in Vercel's report of 2026-10-25):
+  //
+  //     Could not load the "sharp" module using the linux-x64 runtime
+  //     ERR_DLOPEN_FAILED: libvips-cpp.so.8.18.3: cannot open shared object file
+  //
+  // sharp 0.35 loads `@img/sharp-linux-x64/lib/sharp-linux-x64-<v>.node`, and
+  // that binary links `libvips-cpp.so.<v>` from the sibling package
+  // `@img/sharp-libvips-linux-x64/lib/` through its RPATH. No `require` names
+  // the .so, so the build's file trace copies the .node and the libvips
+  // package's index.js/package.json into the function, and NOT the 18MB library
+  // the .node cannot start without. Measured in a local `next build`: the
+  // route's .nft.json listed 390 files and no libvips-cpp.so.
+  //
+  // Not the `allowScripts` warning on the Vercel build: the sharp it names
+  // (0.34.5) is the copy nested under `next`; the top-level 0.35.3 this route
+  // loads has no install script at all.
+  //
+  // Two shapes here are load-bearing, both measured with Turbopack builds:
+  //  · The key is `*`, not `[id]`. A literal `/api/videos/[id]/stream` key
+  //    added nothing to that route's trace.
+  //  · The path names the EXACT file. Turbopack matches include globs anywhere
+  //    in a path, so `@img/sharp-libvips-linux-x64/lib/**/*` also shipped
+  //    `next/node_modules/@img/.../libvips-cpp.so.8.17.3`, 16.6MB that nothing
+  //    loads, and an outputFileTracingExcludes entry for it did not remove it.
+  //    A sharp bump that moves libvips must update the version here.
+  //
+  // __tests__/sharp-libvips-trace-guard.test.ts walks the import graph from
+  // every route and fails when one reaches sharp without this file, or when the
+  // file named here is not the one the installed binding links.
+  outputFileTracingIncludes: {
+    "/api/videos/*/cover": ["./node_modules/@img/sharp-libvips-linux-x64/lib/libvips-cpp.so.8.18.3"],
+  },
   experimental: {
     serverActions: {
       bodySizeLimit: "5mb",
