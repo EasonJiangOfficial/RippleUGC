@@ -45,6 +45,8 @@ vi.mock("@/lib/campaign/niche-stamp", () => ({
 }));
 
 import { finishJoinOpenCampaign } from "@/lib/campaign/finish-join-campaign";
+import { getActiveCampaignCount } from "@/lib/campaign-archive";
+import { canCreateCampaign } from "@/lib/plan";
 
 const prisma = makeTestPrisma();
 const TABLES = ["BrandMembership", "Campaign", "User"] as const;
@@ -85,11 +87,9 @@ async function createJoinableMaster(name: string): Promise<string> {
 
 /**
  * A creator who OWNS a standalone joinable master — the self-join subject (owner
- * report 2026-07-17). PRO (campaign cap 3) so the owner's OWN master (1 own-count,
- * masterCampaignId null) leaves headroom for the self-join replica; a FREE owner
- * (cap 1) would already be AT cap on the master alone and be rejected PLAN_CAP,
- * which is the correct "cap applies exactly as any join" behaviour proven in the
- * CONTROL case above.
+ * report 2026-07-17). PRO (campaign cap 3). The cap no longer matters here: the
+ * self-join replica never counts and the cap refuses only a row it counts
+ * (lib/campaign/deal-cap-scope.ts, 2026-10-25), exactly as for any join.
  */
 async function createOwnerWithJoinableMaster(
   name: string,
@@ -200,7 +200,10 @@ describe("finish-join concurrency (real Postgres)", () => {
     expect(names).toEqual(["Program A", "Program B"]);
   });
 
-  it("CONTROL — a FREE creator with an OWN campaign at cap is REJECTED (proves the cap check is live)", async () => {
+  it("CONTROL — a FREE creator AT the cap still JOINS, and their OWN next deal is still refused (proves the cap is live where it counts)", async () => {
+    // ⬅️ Moved 2026-10-25 from "a FREE creator with an OWN campaign at cap is
+    // REJECTED": the replica never counts, so the cap never refuses the join
+    // (lib/campaign/deal-cap-scope.ts).
     const creatorId = await createCreator();
     // One OWN (masterCampaignId null) active campaign → at the FREE cap of 1.
     await prisma.campaign.create({
@@ -213,10 +216,14 @@ describe("finish-join concurrency (real Postgres)", () => {
       prisma,
     );
 
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.code).toBe("PLAN_CAP");
-    // No replica was written.
-    expect(await ownReplicaCount(creatorId)).toBe(0);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("created");
+    expect(await ownReplicaCount(creatorId)).toBe(1);
+    // The count the cap reads is still 1 (the replica is not in it), and the
+    // creator's own next deal is still refused.
+    expect(await getActiveCampaignCount(creatorId, prisma)).toBe(1);
+    const own = await canCreateCampaign(creatorId, prisma);
+    expect(own.allowed).toBe(false);
   });
 
   // ─── HIGH fix (join-finish-r2): same-name collision that is NOT a replica of

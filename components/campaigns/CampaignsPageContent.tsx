@@ -379,11 +379,14 @@ export function CampaignsPageContent({
   const [campaignToDelete, setCampaignToDelete] = useState<Campaign | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Plan campaign cap (null = unlimited). Drives the "{used}/{limit}" label and
-  // disables the create button at the limit. Fetched from /api/campaigns/limit
-  // so it reflects the user's actual plan (Free 1, Pro 3, Max 10) — never a
-  // hardcoded number.
+  // Plan campaign cap (null = unlimited) and the server's count against it.
+  // Drives the "{used}/{limit}" label. Both come from /api/campaigns/limit so
+  // they reflect the user's actual plan and the cap's own count — never a
+  // hardcoded number, and never `campaigns.length`: that list includes joined
+  // brand program replicas, which never count toward the cap
+  // (lib/campaign/deal-cap-scope.ts).
   const [campaignLimit, setCampaignLimit] = useState<number | null>(null);
+  const [campaignsUsed, setCampaignsUsed] = useState<number | null>(null);
 
   // Load the OPEN (admin-flagged joinable) campaigns whenever the New
   // Campaign modal opens; default back to the Join tab each time.
@@ -440,6 +443,9 @@ export function CampaignsPageContent({
             limitResult.value.limit === null)
         ) {
           setCampaignLimit(limitResult.value.limit);
+          if (typeof limitResult.value.used === "number") {
+            setCampaignsUsed(limitResult.value.used);
+          }
         }
         if (
           campaignsResult.status === "fulfilled" &&
@@ -497,11 +503,14 @@ export function CampaignsPageContent({
     );
   }
 
-  // Plan cap reached? (null limit = unlimited, never at limit.)
+  // Plan cap reached? (null limit = unlimited, never at limit.) Counted the
+  // cap's way: own deals only, from the server.
   const atCampaignLimit =
-    campaignLimit !== null && campaigns.length >= campaignLimit;
+    campaignLimit !== null && campaignsUsed !== null && campaignsUsed >= campaignLimit;
   const campaignsRemaining =
-    campaignLimit === null ? null : Math.max(0, campaignLimit - campaigns.length);
+    campaignLimit === null || campaignsUsed === null
+      ? null
+      : Math.max(0, campaignLimit - campaignsUsed);
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -526,16 +535,14 @@ export function CampaignsPageContent({
             <Link2 className="w-4 h-4 mr-2 shrink-0" />
             Join Brand/Community
           </Button>
+          {/* Never disabled at the cap: the modal opens on "Join a UGC deal",
+              and a join is never capped (its replica never counts). "Create
+              your own" is capped where the deal is created (/campaigns/new
+              and POST /api/campaigns). */}
           <Button
             data-tutorial="new-campaign-btn"
             variant="primary"
             onClick={() => setShowCreate(true)}
-            disabled={atCampaignLimit}
-            title={
-              atCampaignLimit
-                ? "UGC Deal limit reached. Upgrade your plan to add more"
-                : undefined
-            }
           >
             <Plus className="w-4 h-4 mr-2 shrink-0" />
             New UGC Deal
@@ -543,18 +550,24 @@ export function CampaignsPageContent({
         </div>
       </div>
 
-      {/* Campaign count */}
-      <div className="flex items-center gap-2 text-xs text-themed-muted">
-        <span className={`font-medium ${atCampaignLimit ? "text-[var(--color-danger)]" : ""}`}>
-          {campaigns.length}/{campaignLimit ?? "∞"} UGC deals used
-        </span>
-        {campaignsRemaining === 1 && (
-          <span className="text-[var(--color-warning)]">(1 remaining)</span>
-        )}
-        {atCampaignLimit && (
-          <span className="text-[var(--color-danger)]">(limit reached)</span>
-        )}
-      </div>
+      {/* Campaign count — the cap's own count; hidden when the server did not
+          answer (a guess from the list would count joined replicas). */}
+      {campaignsUsed !== null && (
+        <div className="flex items-center gap-2 text-xs text-themed-muted">
+          <span
+            data-testid="campaigns-used"
+            className={`font-medium ${atCampaignLimit ? "text-[var(--color-danger)]" : ""}`}
+          >
+            {campaignsUsed}/{campaignLimit ?? "∞"} UGC deals used
+          </span>
+          {campaignsRemaining === 1 && (
+            <span className="text-[var(--color-warning)]">(1 remaining)</span>
+          )}
+          {atCampaignLimit && (
+            <span className="text-[var(--color-danger)]">(limit reached)</span>
+          )}
+        </div>
+      )}
 
       {/* ── Campaign sections ── */}
       {/* (The stat-tiles row — Total Videos / Published / Instagram / TikTok —

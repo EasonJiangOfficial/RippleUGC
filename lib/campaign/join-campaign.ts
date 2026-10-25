@@ -16,7 +16,9 @@
  *          the creator copy is what campaign-pay-snapshot snapshots from, so
  *          a missing field makes new joiners snapshot defaults; Codex HIGH
  *          PR #280)
- *      Otherwise → plan-cap gate (canCreateCampaign) then create the replica.
+ *      Otherwise → create the replica. The plan-cap gate (canCreateCampaign)
+ *      runs only for a row the cap counts (lib/campaign/deal-cap-scope.ts), and
+ *      a replica never is one.
  *   3. AWAIT BrandMembership upsert (load-bearing: the brand creators list
  *      reads it; fire-and-forget was dropped on serverless freeze) + the
  *      inspiration auto-add + the campaign-niche stamp (both best-effort).
@@ -24,7 +26,7 @@
 import { Prisma, type Campaign } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { canCreateCampaign } from "@/lib/plan";
-import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { countsTowardDealCap } from "@/lib/campaign/deal-cap-scope";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import {
   autoAddBrandCreatorsAsInspirationSources,
@@ -238,9 +240,19 @@ export async function joinBrandCampaign({
     });
     status = "linked";
   } else {
-    // A COMMUNITY join is not a UGC deal (owner, 2026-10-23): its replica never
-    // counts toward the cap (ownActiveCampaignWhere), so the cap never refuses it.
-    if (!bypassPlanCap && master.brand?.orgType !== COMMUNITY_ORG_TYPE) {
+    // The cap refuses only a row the cap counts (lib/campaign/deal-cap-scope.ts).
+    // The replica written below carries `masterCampaignId`, which the count has
+    // always left out, so a brand, standalone or community join never runs it
+    // (owner, 2026-10-23: a community join is not a UGC deal; the same holds
+    // for every program replica).
+    if (
+      !bypassPlanCap &&
+      countsTowardDealCap(creatorId, {
+        masterCampaignId: master.id,
+        brandId: master.brandId,
+        brandOrgType: master.brand?.orgType,
+      })
+    ) {
       const planCheck = await canCreateCampaign(creatorId);
       if (!planCheck.allowed) {
         return {
