@@ -50,6 +50,12 @@ const mockPrisma = vi.hoisted(() => ({
   creatorTrendAlert: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+const mockPostedInLastDays = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => 0));
+// The hero's "n videos in 7d" is the daily target calendar's own counter
+// (lib/org/daily-target-calendar.ts, tested there with its own reads).
+vi.mock("@/lib/org/daily-target-calendar", () => ({
+  loadPostedInLastDays: (...a: unknown[]) => mockPostedInLastDays(...a),
+}));
 
 // Detail "now" facts read the roadmap; not under test here.
 vi.mock("@/lib/community/roadmap", async (orig) => ({

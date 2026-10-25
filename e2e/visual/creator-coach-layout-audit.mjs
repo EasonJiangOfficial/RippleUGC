@@ -9,12 +9,15 @@
 //      the number means nothing: fail closed).
 //   2. No horizontal page scroll at 390 (scrollWidth == clientWidth).
 //   3. The ops tab strip fits at 390 (no hidden "Info" tab).
-//   4. The identity block at 390 is <= 300px tall (it was ~360).
+//   4. The identity block at 390 is <= 240px tall (it was ~360, then 297-327;
+//      2026-10-25 target ~232).
 //   5. Calendar cells keep visible platform dots at 390.
 //   6. The Progress log list shows its "more below" fade when it overflows.
 //   7. The notes columns end level at >= 1024.
-// View-as (S5) adds the impersonation banner on top; its tile top is printed,
-// not asserted.
+//   8. View-as (S5, the impersonation banner on top): first video tile top
+//      < 300px at 1200x900 and 1440x900 too (2026-10-25; it was 333).
+//   9. Brand twin: one "Videos" heading (the matching library card has its own
+//      title) and Total paid exactly once, never on the community twin.
 //
 // Usage (starts nothing; a dev server for THIS worktree must be running):
 //   BASE=http://localhost:3147 node e2e/visual/creator-coach-layout-audit.mjs
@@ -83,9 +86,12 @@ try {
       }
       await page.close();
     }
-    const s5 = await open(w, h, "?view=readonly");
-    console.log(`INFO S5 (View-as banner) ${w}x${h}: first video tile top ${await tileTop(s5)}px`);
-    await s5.close();
+    for (const [name, q] of [["S5", "?view=readonly"], ["S5 brand twin", "?view=readonly&twin=brand"]]) {
+      const s5 = await open(w, h, q);
+      const top = await tileTop(s5);
+      check(top < 300, `${name} (View-as banner) ${w}x${h}: first video tile top ${top}px < 300`);
+      await s5.close();
+    }
   }
 
   for (const [name, q] of [["S1", "?state=new"], ["S2", ""], ["S5", "?view=readonly"]]) {
@@ -106,7 +112,7 @@ try {
     });
     check(m.sw === m.cw, `${name} 390: no horizontal page scroll (${m.sw} / ${m.cw})`);
     check(m.tabs[0] <= m.tabs[1], `${name} 390: ops tabs fit (${m.tabs[0]} / ${m.tabs[1]})`);
-    check(m.identity <= 300, `${name} 390: identity block ${m.identity}px <= 300`);
+    check(m.identity <= 240, `${name} 390: identity block ${m.identity}px <= 240`);
     if (name === "S2") {
       check(
         m.dots.length > 0 && m.dots.every((x) => x > 0),
@@ -114,6 +120,18 @@ try {
       );
     }
     console.log(`INFO ${name} 390: first video tile top ${await tileTop(page)}px`);
+    await page.close();
+  }
+  for (const [name, q, paid] of [["brand twin", "?twin=brand", 1], ["community twin", "", 0]]) {
+    const page = await open(1440, 900, q);
+    await page.waitForTimeout(800);
+    const m = await page.evaluate(() => ({
+      videosHeadings: [...document.querySelectorAll("h2, h3")].filter((e) => e.textContent?.trim() === "Videos").length,
+      paid: document.querySelectorAll('[data-testid="payout-total-paid"]').length,
+      paidText: (document.body.textContent?.match(/\$[\d,]+\.\d\d paid/g) ?? []).length,
+    }));
+    check(m.videosHeadings === 1, `${name}: one "Videos" heading (${m.videosHeadings})`);
+    check(m.paid === paid && m.paidText === paid, `${name}: Total paid shown ${paid}x (${m.paid}/${m.paidText})`);
     await page.close();
   }
 } finally {

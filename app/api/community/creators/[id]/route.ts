@@ -297,7 +297,7 @@ export async function GET(
     orgId: communityId,
     creatorId,
     membership,
-    posts: platformPosts,
+    orgKind: "COMMUNITY",
     now,
   });
   const reauthHandles = new Set(

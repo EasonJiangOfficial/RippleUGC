@@ -6,7 +6,7 @@
  * readOnly), and the moderation delete affordance.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 const { toastError, stableToast } = vi.hoisted(() => {
   const toastError = vi.fn();
@@ -92,6 +92,49 @@ describe("ProgressLogTimeline · scroll cue", () => {
     fireEvent.scroll(list);
     expect(list.hasAttribute("data-more-below")).toBe(false);
     expect(list.style.maskImage).toBe("");
+  });
+
+  // 2026-10-25 (review leftover f): measured on scroll alone, the fade went
+  // stale whenever the box or its rows resized without a scroll (rows loading,
+  // the equal-height notes row stretching the box, a window resize).
+  it("re-measures when the box or its rows resize, with no scroll event", async () => {
+    const observers: { cb: ResizeObserverCallback; targets: Element[] }[] = [];
+    class FakeResizeObserver {
+      targets: Element[] = [];
+      constructor(public cb: ResizeObserverCallback) {
+        observers.push(this);
+      }
+      observe(t: Element) {
+        this.targets.push(t);
+      }
+      unobserve() {}
+      disconnect() {
+        this.targets = [];
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    const resize = () =>
+      act(() => {
+        for (const o of observers) o.cb([], o as unknown as ResizeObserver);
+      });
+
+    mockFetch(Array.from({ length: 30 }, (_, i) => entry({ id: `e${i}`, body: `Update ${i}` })));
+    const { container } = render(<ProgressLogTimeline orgKind="community" creatorId="c1" />);
+    await screen.findByText("Update 29");
+    const list = container.querySelector(".max-h-\\[24rem\\]") as HTMLElement;
+    // The box itself and the rows list are both observed.
+    const observed = observers.flatMap((o) => o.targets);
+    expect(observed).toContain(list);
+    expect(observed).toContain(list.querySelector("ul"));
+
+    fakeBox(list, 1843, 384);
+    resize();
+    expect(list).toHaveAttribute("data-more-below", "true");
+
+    // The row stretched the box past its content: no fade, still no scroll.
+    fakeBox(list, 300, 384);
+    resize();
+    expect(list.hasAttribute("data-more-below")).toBe(false);
   });
 });
 

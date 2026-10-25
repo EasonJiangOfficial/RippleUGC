@@ -34,6 +34,12 @@ const mockPrisma = vi.hoisted(() => ({
   creatorTrendAlert: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+const mockPostedInLastDays = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => 0));
+// The hero's "n videos in 7d" is the daily target calendar's own counter
+// (lib/org/daily-target-calendar.ts, tested there with its own reads).
+vi.mock("@/lib/org/daily-target-calendar", () => ({
+  loadPostedInLastDays: (...a: unknown[]) => mockPostedInLastDays(...a),
+}));
 
 const mockRoadmap = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/community/roadmap", () => ({
@@ -364,7 +370,11 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
     ]);
   });
 
-  it("emits status, tracker, dayN, roadmap, MEMBER-only lastCheckIn and de-duped 7d videos", async () => {
+  // Moved to the 2026-10-25 ruling (review leftover b): videosLast7d is the
+  // daily target calendar's own counter (loadPostedInLastDays), never a second
+  // count over this route's post list; its de-dupe is tested with it.
+  it("emits status, tracker, dayN, roadmap, MEMBER-only lastCheckIn and the calendar's 7d videos", async () => {
+    mockPostedInLastDays.mockResolvedValueOnce(2);
     mockPrisma.platformPost.findMany.mockResolvedValue([
       // One cross-posted video (2 platform copies) + one standalone = 2 videos.
       pp("p1", "INSTAGRAM", 10, { uvId: "uv-1", postedAt: ago(1) }),
@@ -417,6 +427,12 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
       authorRole: "MEMBER",
     });
     expect(mockRoadmap).toHaveBeenCalledWith("community-1", "creator-a", expect.any(Date));
+    // The calendar's counter, for the leader's community lens.
+    expect(mockPostedInLastDays).toHaveBeenCalledWith(
+      { orgId: "community-1", orgKind: "COMMUNITY" },
+      "creator-a",
+      expect.any(Date),
+    );
   });
 
   it("roadmap is null when unpublished and lastCheckIn is null with no MEMBER entry", async () => {

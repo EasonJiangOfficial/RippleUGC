@@ -89,7 +89,11 @@ describe("CreatorIdentityBlock — identity", () => {
     expect(within(chips).getByText("@francis.cedro")).toBeInTheDocument();
     expect(within(chips).getAllByLabelText("TikTok")).toHaveLength(1);
     expect(within(chips).getByText("Mohammed Studies")).toBeInTheDocument();
-    const day = within(chips).getByText(/^Day/);
+    // Moved to the 2026-10-25 ruling (review leftovers c/d): Day N sits on
+    // line 1 beside the status and phase pills, so the chip row keeps one
+    // row at 1200 and never hides it in the phone's sideways scroller.
+    expect(within(chips).queryByText(/^Day/)).toBeNull();
+    const day = screen.getByTestId("identity-day");
     expect(day).toHaveTextContent("Day 9");
     expect(day.getAttribute("title")).toMatch(/^Joined October 14, 2026$/);
     expect(screen.getByRole("link", { name: "Back to Creators" })).toHaveAttribute(
@@ -123,6 +127,24 @@ describe("CreatorIdentityBlock — identity", () => {
     expect(screen.queryByText("Acme")).not.toBeInTheDocument();
     rerender(<CreatorIdentityBlock {...props({ brands: ["Acme"] })} />);
     expect(screen.getByText("Acme")).toBeInTheDocument();
+  });
+
+  // 2026-10-25 (review leftovers c/d). jsdom has no layout, so these pin the
+  // classes; the measured proof is the 1200/1440/390 harness capture (first
+  // tile top < 300 under the View-as banner, identity <= 240 at 390).
+  it("the chip row scrolls sideways on a phone instead of wrapping, and indents only from xl", () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props({ brands: ["Acme"] })} />);
+    const chips = screen.getByRole("list", { name: "Accounts and UGC deals" });
+    expect(chips.className).toMatch(/max-sm:flex-nowrap/);
+    expect(chips.className).toMatch(/max-sm:overflow-x-auto/);
+    for (const li of within(chips).getAllByRole("listitem")) {
+      // In the scroller a chip keeps its width (truncating at 14rem).
+      expect(li.className).toMatch(/max-sm:shrink-0/);
+    }
+    const lines = chips.parentElement as HTMLElement;
+    expect(lines.className).toMatch(/xl:pl-\[82px\]/);
+    expect(lines.className).not.toMatch(/(^|\s)sm:pl-/);
   });
 
   it("falls back to the handle, never an email, when there is no name", () => {

@@ -349,13 +349,13 @@ export async function GET(
     ).values(),
   ).sort((a, b) => a.name.localeCompare(b.name));
 
-  // "Now" facts (status, tracker, day N, roadmap, MEMBER check-in, 7d videos),
-  // counted over the same de-duped post set as the hero numbers.
+  // "Now" facts (status, tracker, day N, roadmap, MEMBER check-in, 7d videos).
+  // The 7d videos are the daily target calendar's own count, not this post set.
   const nowFacts = await loadCreatorNowFacts({
     orgId: brandId,
     creatorId,
     membership,
-    posts: uniquePosts,
+    orgKind: "BRAND",
     now,
   });
   const reauthHandles = new Set(

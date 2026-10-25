@@ -136,6 +136,7 @@ export default function CommunityCreatorDetailPage({
       />
 
       <CreatorTargetCalendar
+        key={`targets-${creatorId}`}
         creatorId={creatorId}
         orgKind="community"
         readOnly={readOnly}

@@ -18,9 +18,13 @@ vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 import {
   buildDailyTargetCalendar,
   dealActiveOn,
+  lastLocalDays,
   loadDailyTargetCalendar,
+  loadPostedInLastDays,
   monthDays,
   MONTH_PATTERN,
+  postedByDay,
+  postedInLastDays,
   type CalendarDeal,
   type TargetDay,
 } from "@/lib/org/daily-target-calendar";
@@ -360,5 +364,95 @@ describe("loadDailyTargetCalendar — the reads", () => {
     expect(json).not.toMatch(/email|payment|earnings|override|snapshot|amount|\$/i);
     expect(Object.keys(cal).sort()).toEqual(["days", "month", "summary", "timeZone", "today"]);
     expect(Object.keys(cal.days[0]).sort()).toEqual(["date", "platforms", "posted", "status", "target", "videos"]);
+  });
+});
+
+// 2026-10-25 (review leftover b): the identity block's "n videos in 7d" is
+// THIS module's posted counter over the last 7 local days, from the same
+// reads the cells are built from, so it always equals the sum of those cells.
+describe("loadPostedInLastDays — the identity block's 7-day count is the cells' sum", () => {
+  const COMMUNITY = { orgId: "org-c", orgKind: "COMMUNITY" as const };
+  /** 11:00 in Los Angeles on Tue 2026-11-03 (after the Nov 1 DST change). */
+  const NOV3 = new Date("2026-11-03T19:00:00Z");
+  let rows: Row[] = [];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPrisma.user.findUnique.mockResolvedValue({ timezone: "America/Los_Angeles", driveWatchFolders: [] });
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      { id: "deal-a", userId: "creator-1", brandId: null, dailyVideos: 1, createdAt: JOINED, archivedAt: null },
+    ]);
+    // The DB's window and deal filters, applied for real.
+    mockPrisma.platformPost.findMany.mockImplementation(
+      async (args: { where: { postedAt: { gte: Date; lt: Date }; connectedAccount: { campaignId: { in: string[] } } } }) =>
+        rows.filter(
+          (r) =>
+            r.postedAt >= args.where.postedAt.gte &&
+            r.postedAt < args.where.postedAt.lt &&
+            args.where.connectedAccount.campaignId.in.includes(r.connectedAccount.campaignId ?? ""),
+        ),
+    );
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+    const link = "https://www.instagram.com/reel/RAIL1/";
+    rows = [
+      // Oct 27 local: one day outside the window.
+      row({ postedAt: new Date("2026-10-28T05:00:00Z") }),
+      // Oct 29: one video cross-posted to two platforms (one UnifiedVideo).
+      row({ postedAt: new Date("2026-10-29T15:00:00Z"), unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+      row({ platform: "INSTAGRAM", postedAt: new Date("2026-10-29T16:00:00Z"), unifiedVideoLink: { unifiedVideoId: "uv-1" } }),
+      // Oct 31: one reel on two rails (two accounts, one permalink).
+      row({ platform: "INSTAGRAM", permalinkUrl: link, connectedAccountId: "acc-partner", postedAt: new Date("2026-10-31T17:00:00Z") }),
+      row({ platform: "INSTAGRAM", permalinkUrl: "https://instagram.com/p/RAIL1", connectedAccountId: "acc-pfm", postedAt: new Date("2026-10-31T17:00:00Z") }),
+      // Nov 1, 00:30 local (still PDT).
+      row({ postedAt: new Date("2026-11-01T07:30:00Z") }),
+      // Nov 2.
+      row({ postedAt: new Date("2026-11-02T20:00:00Z") }),
+      // Nov 3, on a deal outside this creator's set: never counted.
+      row({ deal: "deal-z", postedAt: new Date("2026-11-03T16:00:00Z") }),
+      // A video whose most-viewed copy went up Oct 27: the October read dates
+      // it Oct 27, so it is outside the 7 days even though a copy is inside.
+      row({ postedAt: new Date("2026-10-27T18:00:00Z"), viewCount: 1000, unifiedVideoLink: { unifiedVideoId: "uv-2" } }),
+      row({ platform: "INSTAGRAM", postedAt: new Date("2026-10-29T18:00:00Z"), viewCount: 5, unifiedVideoLink: { unifiedVideoId: "uv-2" } }),
+    ];
+  });
+
+  it("equals the posted figures of the last 7 calendar cells, across a month boundary", async () => {
+    const n = await loadPostedInLastDays(COMMUNITY, "creator-1", NOV3);
+    const oct = await loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-10", NOV3);
+    const nov = await loadDailyTargetCalendar(COMMUNITY, "creator-1", "2026-11", NOV3);
+    const week = lastLocalDays("2026-11-03", 7);
+    expect(week).toEqual(["2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"]);
+    const cells = [...oct.days, ...nov.days].filter((d) => week.includes(d.date));
+    expect(cells).toHaveLength(7);
+    const sum = cells.reduce((s, d) => s + d.posted, 0);
+    // Oct 29 (one cross-post), Oct 31 (one reel, two rails), Nov 1, Nov 2.
+    expect(sum).toBe(4);
+    expect(n).toBe(sum);
+  });
+
+  it("reads each month the days touch with that month's window (the cells' reads)", async () => {
+    await loadPostedInLastDays(COMMUNITY, "creator-1", NOV3);
+    const windows = mockPrisma.platformPost.findMany.mock.calls.map((c) => c[0].where.postedAt);
+    expect(windows).toEqual([
+      { gte: new Date("2026-10-01T07:00:00Z"), lt: new Date("2026-11-01T07:00:00Z") },
+      { gte: new Date("2026-11-01T07:00:00Z"), lt: new Date("2026-12-01T08:00:00Z") },
+    ]);
+  });
+
+  it("is 0 with no deal in the lens, without reading posts", async () => {
+    mockPrisma.campaign.findMany.mockResolvedValue([]);
+    expect(await loadPostedInLastDays(COMMUNITY, "creator-1", NOV3)).toBe(0);
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("postedInLastDays sums postedByDay over the given days only", () => {
+    const videos = listDoneVideos(rows.filter((r) => r.connectedAccount.campaignId === "deal-a"), [], NOV3);
+    const byDay = postedByDay(videos, [{ id: "deal-a" }], "America/Los_Angeles");
+    // uv-1 only: uv-2 is dated by its most-viewed copy, on Oct 27.
+    expect(byDay.get("2026-10-29")).toHaveLength(1);
+    expect(byDay.get("2026-10-27")).toHaveLength(2); // uv-2 + the 22:00 local post
+    expect(postedInLastDays([{ days: ["2026-10-31", "2026-11-02"], videos }], [{ id: "deal-a" }], "America/Los_Angeles")).toBe(2);
+    // A deal outside the set contributes nothing.
+    expect(postedInLastDays([{ days: ["2026-10-31"], videos }], [{ id: "deal-q" }], "America/Los_Angeles")).toBe(0);
   });
 });

@@ -354,4 +354,52 @@ describe("<CreatorTargetCalendar /> — month pager", () => {
     await screen.findByRole("list", { name: "Oct 2026" });
     expect(calendarCalls().at(-1)!.searchParams.get("month")).toBe("2026-10");
   });
+
+  // 2026-10-25 (review leftover e): the brand twin used to key this calendar
+  // on matchVersion, so every match / irrelevant change remounted it onto the
+  // current month while the coach was reading an earlier one. A bump of
+  // refreshToken refetches the month ON SCREEN, in place.
+  it("a refreshToken bump refetches the viewed month and keeps it", async () => {
+    const september = (posted: number): DailyTargetCalendarPayload => ({
+      ...october(),
+      month: "2026-09",
+      days: Array.from({ length: 30 }, (_, i) => ({
+        date: `2026-09-${String(i + 1).padStart(2, "0")}`,
+        target: 1,
+        posted: i === 9 ? posted : 0,
+        status: i === 9 && posted > 0 ? ("hit" as const) : ("missed" as const),
+        platforms: [],
+        videos: [],
+      })),
+      summary: { hitDays: posted > 0 ? 1 : 0, targetDays: 30 },
+    });
+    let septemberPosted = 1;
+    payloadFor = (month) => (month === "2026-09" ? september(septemberPosted) : DEFAULT);
+    const { rerender } = renderCalendar({ orgKind: "brand", refreshToken: 0 });
+    await screen.findByText("Hit 3 of 6 days");
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    await screen.findByText("Hit 1 of 30 days");
+
+    // The match regrouped videos: the server's September changed.
+    septemberPosted = 0;
+    const before = calendarCalls().length;
+    rerender(
+      <CreatorTargetCalendar creatorId="c1" orgKind="brand" readOnly={false} creatorName="Ana Lopez" refreshToken={1} />,
+    );
+    await screen.findByText("Hit 0 of 30 days");
+    expect(calendarCalls()).toHaveLength(before + 1);
+    expect(calendarCalls().at(-1)!.searchParams.get("month")).toBe("2026-09");
+    expect(screen.getByRole("list", { name: "Sep 2026" })).toBeInTheDocument();
+  });
+
+  it("a refresh before any month step stays on the month the first answer showed", async () => {
+    const { rerender } = renderCalendar({ refreshToken: 0 });
+    await screen.findByText("Hit 3 of 6 days");
+    expect(calendarCalls()[0].searchParams.get("month")).toBeNull();
+    rerender(
+      <CreatorTargetCalendar creatorId="c1" orgKind="community" readOnly={false} creatorName="Ana Lopez" refreshToken={1} />,
+    );
+    await waitFor(() => expect(calendarCalls()).toHaveLength(2));
+    expect(calendarCalls()[1].searchParams.get("month")).toBe("2026-10");
+  });
 });
