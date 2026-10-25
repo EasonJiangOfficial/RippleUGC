@@ -94,6 +94,9 @@ const REMOVED_COPY: readonly (readonly [string, string])[] = [
   // explaining itself.
   ["cover picker pending subtitle", "Getting the frames ready. This takes a moment the first time."],
   ["cover picker pending box", "Rendering the frames on our side, so this works whatever your"],
+  // Brand creator page "Earnings over time" empty state (2026-10-25, owner
+  // rule "minimal UI, no helper sentences"): the message line stays alone.
+  ["creator earnings empty hint", "This creator has not accrued anything in these months."],
 ];
 
 /**
