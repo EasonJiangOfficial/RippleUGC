@@ -56,6 +56,7 @@ export type ImpersonationRouteClass =
 export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   Record<string, ImpersonationRouteClass>
 > = {
+  "app/api/internal/legacy-resubscribe-eligibility/route.ts": "exempt: exact HMAC-authenticated read-only service POST; no session or account data",
   "app/api/cron/worker-observer/route.ts": "exempt: exact service-only CRON_SECRET authentication; no session or account data",
   "app/api/cron/subscription-price-restore/route.ts": "exempt: exact service-only CRON_SECRET authentication; no session or account data",
   "app/api/accounts/[id]/cookies/route.ts": "exempt: session-user's OWN connected accounts (requireSession self-scope; not resolveActingUserId)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator

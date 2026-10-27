@@ -99,6 +99,8 @@ export async function middleware(req: NextRequest) {
   // Independent scheduled observer has its own fail-closed bearer secret.
   // Exact GET only: no user session, role redirect or broad /api/cron exemption.
   if (req.method === "GET" && pathname === "/api/cron/worker-observer") return NextResponse.next();
+  // Exact read-only service POST authenticates timestamp/body HMAC in its route.
+  if (req.method === "POST" && pathname === "/api/internal/legacy-resubscribe-eligibility") return NextResponse.next();
 
   // ── /api/oauth/** — never hand a DOCUMENT to something that is not mid-flow ─
   //

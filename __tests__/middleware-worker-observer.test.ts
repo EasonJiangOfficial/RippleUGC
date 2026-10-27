@@ -15,3 +15,10 @@ it("does not exempt sibling, nested or write routes from existing role confineme
     expect(response.status).toBe(403);
   }
 });
+it("lets only exact service POST reach the legacy HMAC guard", async () => {
+  const response = await middleware(new NextRequest("https://app.test/api/internal/legacy-resubscribe-eligibility", { method: "POST" }));
+  expect(response.headers.get("x-middleware-next")).toBe("1"); expect(getToken).not.toHaveBeenCalled();
+  for (const [path, method] of [["/api/internal/legacy-resubscribe-eligibility", "GET"], ["/api/internal/legacy-resubscribe-eligibility/other", "POST"], ["/api/internal/other", "POST"]]) {
+    expect((await middleware(new NextRequest(`https://app.test${path}`, { method }))).status).toBe(403);
+  }
+});
