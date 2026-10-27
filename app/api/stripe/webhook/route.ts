@@ -1115,6 +1115,8 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
     case "customer.subscription.deleted": {
       const subscription = event.data.object as Stripe.Subscription;
       await deactivatePro(subscription.customer as string, subscription.id);
+      const { enqueueLegacyResubscribeNotice } = await import("@/lib/email/legacy-paid-migration");
+      await enqueueLegacyResubscribeNotice(subscription);
       break;
     }
 

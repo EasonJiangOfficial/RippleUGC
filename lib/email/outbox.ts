@@ -483,6 +483,26 @@ async function processOutboxRow(
     ? (row.attempts as AttemptRecord[])
     : [];
 
+  if (row.messageKey.startsWith("legacy-resubscribe:")) {
+    const { legacyResubscribeStillEligible } = await import("./legacy-paid-migration");
+    let eligible: boolean;
+    try {
+      eligible = await legacyResubscribeStillEligible(row.messageKey, row.to);
+    } catch {
+      const tries = [...attempts, { provider: "(legacy-resubscribe-recheck)", attemptedAt: new Date().toISOString(), status: "retryable", error: "eligibility-read-failed" } satisfies AttemptRecord];
+      const giveUp = tries.filter(a => a.status === "retryable").length >= MAX_RETRYABLE_ATTEMPTS;
+      await prisma.emailOutbox.update({ where: { id: row.id }, data: {
+        ...(giveUp ? { status: "FAILED", failedAt: new Date() } : { status: "PENDING" }),
+        lastError: "legacy-resubscribe-recheck", attempts: toJsonValue(tries),
+      } });
+      return giveUp ? "failed" : "retry";
+    }
+    if (!eligible) {
+      await prisma.emailOutbox.update({ where: { id: row.id }, data: { status: "FAILED", failedAt: new Date(), lastError: "legacy-resubscribe-ineligible" } });
+      return "failed";
+    }
+  }
+
   // Recheck persisted ownership at delivery, including old queued reminders.
   if (row.messageKey.startsWith("warmup-reminder:")) {
     const postId = row.messageKey.slice("warmup-reminder:".length);
