@@ -50,20 +50,24 @@ import { POST } from "@/app/api/webhooks/post-for-me/route";
 
 const CHANNEL = "UCaaaaaaaaaaaaaaaaaaaaaa";
 
-function webhookReq(): NextRequest {
+function webhookReq(platform = "youtube"): NextRequest {
   return new Request("http://localhost/api/webhooks/post-for-me", {
     method: "POST",
     headers: { "content-type": "application/json", "post-for-me-webhook-secret": "secret" },
     body: JSON.stringify({
       event_type: "social.account.updated",
-      data: { id: "spc_yt", platform: "youtube", user_id: CHANNEL, external_id: "u1", status: "connected" },
+      data: { id: "spc_yt", platform, user_id: CHANNEL, external_id: "u1", status: "connected" },
     }),
   }) as unknown as NextRequest;
 }
 
-beforeEach(() => {
-  vi.clearAllMocks();
+beforeEach(async () => {
+  vi.resetAllMocks();
   vi.stubEnv("POST_FOR_ME_WEBHOOK_SECRET", "secret");
+  const { prisma } = await import("@/lib/prisma");
+  vi.mocked(prisma.campaign.findFirst).mockResolvedValue(null);
+  const { consumePfmPendingAttach } = await import("@/lib/oauth-pfm-pending-attach");
+  vi.mocked(consumePfmPendingAttach).mockResolvedValue(null);
   mockUserFindUnique.mockResolvedValue({ id: "u1" });
   mockAccountFindUnique.mockResolvedValue({
     id: "ca_yt",
@@ -89,11 +93,61 @@ describe("PFM account webhook vs a YOUTUBE_DIRECT row", () => {
     expect(mockAccountUpsert).not.toHaveBeenCalled();
   });
 
+  it("conversion after its initial read skips all follow-on account work", async () => {
+    vi.stubEnv("YOUTUBE_DIRECT_ROLLOUT", "all");
+    mockAccountFindUnique.mockResolvedValueOnce({ id: "ca_yt", platform: "YOUTUBE", provider: "POST_FOR_ME", campaignId: null, disconnectedAt: null });
+    const response = await POST(webhookReq());
+    expect(await response.json()).toEqual({ ok: true, skipped: "youtube_direct" });
+    expect(mockAccountUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ provider: { not: "YOUTUBE_DIRECT" } }) }));
+    expect(mockAccountUpsert).toHaveBeenCalledWith(expect.objectContaining({ update: {} }));
+    const { consumePfmPendingAttach, recordPfmLinkedAccount } = await import("@/lib/oauth-pfm-pending-attach");
+    expect(consumePfmPendingAttach).not.toHaveBeenCalled();
+    expect(recordPfmLinkedAccount).not.toHaveBeenCalled();
+  });
+
+  it.each(["quota", "all"])("%s: late conversion cannot overwrite the linked identity or consume an unrelated pending intent", async (mode) => {
+    vi.stubEnv("YOUTUBE_DIRECT_ROLLOUT", mode);
+    const live = { id: "ca_yt", platform: "YOUTUBE", provider: "POST_FOR_ME", campaignId: null, disconnectedAt: null };
+    mockAccountFindUnique.mockImplementation(async () => ({ ...live }));
+    mockAccountUpdateMany.mockResolvedValueOnce({ count: 1 });
+    const { consumePfmPendingAttach, recordPfmLinkedAccount } = await import("@/lib/oauth-pfm-pending-attach");
+    let linkedIdentity = "chosen-channel-B";
+    let pendingIntent: string | null = "chosen-deal";
+    vi.mocked(recordPfmLinkedAccount).mockImplementationOnce(async () => { linkedIdentity = "stale-channel-A"; });
+    vi.mocked(consumePfmPendingAttach).mockImplementationOnce(async () => { const value = pendingIntent; pendingIntent = null; return value; });
+    const retirement = await import("@/lib/accounts/retire-superseded");
+    const spy = vi.spyOn(retirement, "retireSupersededAccounts").mockImplementationOnce(async () => {
+      Object.assign(live, { provider: "YOUTUBE_DIRECT", campaignId: "direct-deal" });
+      return { retiredAccountIds: [], repointedTargetIds: [], duplicateTargetIds: [], adoptedCampaignId: null };
+    });
+    try {
+      expect((await POST(webhookReq())).status).toBe(200);
+      expect(linkedIdentity).toBe("chosen-channel-B");
+      expect(pendingIntent).toBe("chosen-deal");
+      expect(recordPfmLinkedAccount).not.toHaveBeenCalled();
+      expect(consumePfmPendingAttach).not.toHaveBeenCalled();
+      expect(live).toMatchObject({ provider: "YOUTUBE_DIRECT", campaignId: "direct-deal" });
+    } finally { spy.mockRestore(); }
+  });
+
+  it("all: other platforms still record the linked identity and consume their attach intent", async () => {
+    vi.stubEnv("YOUTUBE_DIRECT_ROLLOUT", "all");
+    mockAccountFindUnique.mockResolvedValue({ id: "ca_ig", platform: "INSTAGRAM", provider: "POST_FOR_ME", campaignId: null, disconnectedAt: null });
+    mockAccountUpsert.mockResolvedValue({ id: "ca_ig", platform: "INSTAGRAM", provider: "POST_FOR_ME" });
+    await POST(webhookReq("instagram"));
+    const { consumePfmPendingAttach, recordPfmLinkedAccount } = await import("@/lib/oauth-pfm-pending-attach");
+    expect(recordPfmLinkedAccount).toHaveBeenCalledWith("u1", "INSTAGRAM", "spc_yt");
+    expect(consumePfmPendingAttach).toHaveBeenCalledWith("u1", "INSTAGRAM");
+  });
+
   it("off: today's behaviour, the row is re-asserted as Post for Me", async () => {
     vi.stubEnv("YOUTUBE_DIRECT_ROLLOUT", "off");
     await POST(webhookReq());
     expect(mockAccountUpsert).toHaveBeenCalledWith(
       expect.objectContaining({ update: expect.objectContaining({ provider: "POST_FOR_ME" }) }),
     );
+    const { consumePfmPendingAttach, recordPfmLinkedAccount } = await import("@/lib/oauth-pfm-pending-attach");
+    expect(recordPfmLinkedAccount).toHaveBeenCalledWith("u1", "YOUTUBE", "spc_yt");
+    expect(consumePfmPendingAttach).toHaveBeenCalledWith("u1", "YOUTUBE");
   });
 });

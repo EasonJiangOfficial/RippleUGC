@@ -292,3 +292,16 @@ describe("Drive auto-post — the deal's default hashtags are OPTIONAL", () => {
     expect(screen.getByTestId("drive-connect-button")).not.toBeDisabled();
   });
 });
+
+
+it.each([false, true])("Drive selection follows server tokenExpired:%s for an expired direct access token", async (tokenExpired) => {
+  const deals = campaigns({});
+  Object.assign(deals[0].connectedAccounts[0], { platform: "YOUTUBE", username: "refreshable-channel", provider: "YOUTUBE_DIRECT", tokenExpiresAt: "2020-01-01T00:00:00.000Z", tokenExpired });
+  await openPanel(watchConfig(), deals);
+  const choice = screen.queryByText("@refreshable-channel");
+  if (tokenExpired) expect(choice).toBeNull();
+  else {
+    expect(choice).toBeInTheDocument();
+    expect(choice!.closest("label")!.querySelector("input")).not.toBeDisabled();
+  }
+});

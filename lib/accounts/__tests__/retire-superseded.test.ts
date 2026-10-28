@@ -565,3 +565,30 @@ describe("retireSupersededAccounts — the rest of the surface", () => {
     expect(result.adoptedCampaignId).toBeNull();
   });
 });
+
+
+describe("YouTube canonical channel identity", () => {
+  it.each(["POST_FOR_ME", "YOUTUBE_DIRECT"])("%s never retires another channel with the same title", async (provider) => {
+    const direct: Account = { ...NEW_PFM, id: "direct", platform: "YOUTUBE", provider: "YOUTUBE_DIRECT", platformUserId: "UCaaaaaaaaaaaaaaaaaaaaaa", username: "Shared title" };
+    const other: Account = { ...direct, id: "other", provider: "POST_FOR_ME", platformUserId: "UCbbbbbbbbbbbbbbbbbbbbbb", campaignId: null };
+    const survivor = provider === "POST_FOR_ME" ? other : direct;
+    const accounts = [direct, other];
+    const targets: Target[] = [{ id: "pending", scheduledPostId: "post", connectedAccountId: direct.id, status: "SCHEDULED", publishedAt: null, platformPostId: null }];
+    const result = await retireSupersededAccounts(survivorOf(survivor), makeDb(accounts, targets, []));
+    expect(result.retiredAccountIds).toEqual([]);
+    expect(result.repointedTargetIds).toEqual([]);
+    expect(accounts.every((a) => a.disconnectedAt === null)).toBe(true);
+    expect(direct.campaignId).toBe("camp_1");
+    expect(other.campaignId).toBeNull();
+    expect(targets[0].connectedAccountId).toBe(direct.id);
+  });
+
+  it("does no read or write for YouTube, even if the caller's survivor is stale", async () => {
+    const unexpected = async () => { throw new Error("YouTube must not enter handle cleanup"); };
+    const result = await retireSupersededAccounts({ ...survivorOf(NEW_PFM), platform: "YOUTUBE" }, {
+      connectedAccount: { findMany: unexpected, updateMany: unexpected },
+      postTarget: { findMany: unexpected, updateMany: unexpected },
+    } as any);
+    expect(result.retiredAccountIds).toEqual([]);
+  });
+});

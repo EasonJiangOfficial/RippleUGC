@@ -1,4 +1,5 @@
 "use client";
+import { accountIsStale } from "@/lib/accounts/client-health";
 
 /**
  * NewVideoComposer — the Auto Poster's front door.
@@ -312,10 +313,8 @@ export interface ComposerAccount {
 /**
  * "This account cannot publish, so do not offer it as a target."
  *
- * Both clauses matter: `tokenExpired` is the SAME flag the accounts page
- * renders its "Needs Reconnect" badge from, and `tokenExpiresAt` is the
- * original (still correct for direct providers, merely never true for
- * aggregator rows, which all carry a NULL expiry) local check.
+ * Server-computed health includes direct-provider refresh grace. Raw access
+ * expiry is only a fallback when an older payload omits the health flag.
  *
  * The bug this replaces: filtering on `tokenExpiresAt` alone excluded nothing
  * — every stored account has a NULL expiry — so the composer listed 503 dead
@@ -328,10 +327,7 @@ export interface ComposerAccount {
  * ConnectedAccount.provider. Removed 2026-08-20; do not reintroduce it.
  */
 export function composerAccountIsStale(account: ComposerAccount): boolean {
-  if (account.tokenExpired === true) return true;
-  return account.tokenExpiresAt
-    ? new Date(account.tokenExpiresAt) <= new Date()
-    : false;
+  return accountIsStale(account);
 }
 
 export interface ComposerCampaign {

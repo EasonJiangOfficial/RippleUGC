@@ -1,4 +1,5 @@
 "use client";
+import { accountIsStale } from "@/lib/accounts/client-health";
 
 import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -140,7 +141,7 @@ import {
   Sparkles,
   Youtube,
 } from "lucide-react";
-import { format, isBefore, startOfDay, startOfMonth } from "date-fns";
+import { format, startOfDay, startOfMonth } from "date-fns";
 import { formatHandle } from "@/lib/platform-display";
 import { formatCompactCount } from "@/lib/format-views";
 
@@ -2643,7 +2644,7 @@ export default function CampaignDetailPage() {
           ) : (
             <div className="space-y-2">
               {instagramAccounts.map((a) => {
-                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                const expired = accountIsStale(a);
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
@@ -2796,7 +2797,7 @@ export default function CampaignDetailPage() {
           ) : (
             <div className="space-y-2">
               {youtubeAccounts.map((a) => {
-                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                const expired = accountIsStale(a);
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
@@ -2886,7 +2887,7 @@ export default function CampaignDetailPage() {
                 />
               )}
               {facebookAccounts.map((a, i) => {
-                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
+                const expired = accountIsStale(a);
                 return (
                   <FacebookPagePicker
                     key={a.id}

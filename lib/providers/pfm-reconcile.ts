@@ -1,3 +1,4 @@
+import { upsertPfmAccount } from "@/lib/providers/pfm-account-write";
 /**
  * Shared Post for Me account reconciliation.
  *
@@ -377,6 +378,16 @@ async function unscopedConnectPick(
   platform: Platform,
   pfmAccounts: readonly PfmSocialAccount[],
 ): Promise<{ pick: string | null; ask: boolean }> {
+  // The direct callback already chose and attached the channel. Its old PFM
+  // list is not evidence of another choice, even if it contains fresh rows
+  // or omits the direct channel. Do this before the fresh-PFM shortcut below.
+  if (platform === "YOUTUBE" && !pfmMayOverwriteRow({ platform, provider: "YOUTUBE_DIRECT" })) {
+    const directOnDeal = await prisma.connectedAccount.findFirst({
+      where: { userId, campaignId, platform, provider: "YOUTUBE_DIRECT", disconnectedAt: null, ...sameRailWhere(true) },
+      select: { id: true },
+    });
+    if (directOnDeal) return { pick: null, ask: false };
+  }
   const now = Date.now();
   const fresh = (at: Date | null | undefined) => at != null && now - at.getTime() < FACEBOOK_FRESH_PAGE_MS;
   const ids = [
@@ -1058,7 +1069,7 @@ export async function reconcilePfmAccounts(args: {
     const storedDisplayName = resolvePfmStoredDisplayName(sa, platform);
     const provider = assignedProvider("POST_FOR_ME", platform);
 
-    const account = await prisma.connectedAccount.upsert({
+    const account = await upsertPfmAccount({
       where: {
         userId_platform_platformUserId: { userId, platform, platformUserId },
       },
@@ -1142,6 +1153,8 @@ export async function reconcilePfmAccounts(args: {
           : {}),
       },
     });
+
+    if (!account) continue;
 
     // RETIRE THE ROW THIS RECONNECT SUPERSEDED — the return leg of the
     // provider move. The Outstand callback always did this for
