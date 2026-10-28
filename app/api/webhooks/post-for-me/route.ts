@@ -1,3 +1,4 @@
+import { upsertPfmAccount } from "@/lib/providers/pfm-account-write";
 /**
  * POST /api/webhooks/post-for-me
  *
@@ -260,7 +261,7 @@ async function handleAccountEvent(
   const facebookDealConnect =
     platform === "FACEBOOK" && (await peekPfmPendingAttach(userId, platform)) !== null;
 
-  const account = await prisma.connectedAccount.upsert({
+  const account = await upsertPfmAccount({
     where: {
       userId_platform_platformUserId: { userId, platform, platformUserId },
     },
@@ -310,6 +311,8 @@ async function handleAccountEvent(
     },
   });
 
+  if (!account) return NextResponse.json({ ok: true, skipped: "youtube_direct" });
+
   // RETIRE THE ROW THIS CONNECT SUPERSEDED — the missing third leg.
   //
   // `lib/providers/pfm-reconcile.ts` calls this after its upsert (so did the
@@ -358,7 +361,14 @@ async function handleAccountEvent(
   // path that reliably knows sa.id at connect time. Best-effort; keyed by
   // userId+platform. Fires for BOTH created and updated (a reconnect of an
   // account already bound elsewhere is exactly the case this unblocks).
-  await recordPfmLinkedAccount(userId, platform, sa.id);
+  // With direct rollout active every NEW YouTube OAuth goes through Google's
+  // callback. PFM still emits events for old grants, but those events cannot
+  // name the current direct connect. Never let them overwrite its linked
+  // identity marker or consume its pending intent. A database re-read would
+  // still race a direct conversion across these separate Redis operations.
+  const directYouTubeOAuth =
+    platform === "YOUTUBE" && !pfmMayOverwriteRow({ platform, provider: "YOUTUBE_DIRECT" });
+  if (!directYouTubeOAuth) await recordPfmLinkedAccount(userId, platform, sa.id);
 
   // RELIABLE CAMPAIGN BIND (the "connect defaults back to nothing" fix AND the
   // reconnect-loop fix). The webhook is the dependable "account connected"
@@ -378,7 +388,7 @@ async function handleAccountEvent(
   // `updated` for an in-use account can never be hijacked onto an abandoned
   // connect's campaign.
   const pendingCampaignId =
-    platform === "FACEBOOK" ? null : await consumePfmPendingAttach(userId, platform);
+    platform === "FACEBOOK" || directYouTubeOAuth ? null : await consumePfmPendingAttach(userId, platform);
   if (pendingCampaignId) {
     // Re-validate ownership (the intent could be stale / the campaign deleted).
     const camp = await prisma.campaign.findFirst({
