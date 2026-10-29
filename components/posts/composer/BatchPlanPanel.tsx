@@ -101,7 +101,7 @@ import {
   stageIngredientFiles,
 } from "@/lib/editor/ingredient-upload-client";
 import { MAX_EDITOR_NOTES_LENGTH } from "@/components/posts/composer/ComposerAssetsStep";
-import { DealOptionRow } from "@/components/posts/composer/DealOptionRow";
+import { DealEdge, DealOptionRow, NO_DEAL_LABEL } from "@/components/posts/composer/DealOptionRow";
 import { SelectField, type SelectFieldOption } from "@/components/ui/SelectField";
 import {
   MAX_MATERIAL_VIDEOS,
@@ -150,11 +150,30 @@ import {
  * The deal dropdowns' rows. "" is the STORED "No UGC Deal" answer (an explicit
  * override on a row), so it is a real option, never the placeholder. Deals draw
  * as `DealOptionRow`, the same row VideosStep uses; `textValue` keeps typeahead.
+ * The no-deal answer is VideosStep's `DealOptionRow(null)` row too (hollow
+ * tile, "No UGC deal"): owner 2026-10-29, "the ui need to match". The
+ * trigger's 3px deal edge (VideosStep's `DealEdge`) rides in the row, hidden
+ * in the menu and shown only inside a trigger carrying {@link DEAL_TRIGGER}.
  */
-const NO_DEAL_OPTION: SelectFieldOption = { value: "", label: "No UGC Deal" };
+const DEAL_TRIGGER = "relative overflow-hidden pl-3 [&_[data-deal-edge]]:inline";
+const NO_DEAL_OPTION: SelectFieldOption = {
+  value: "",
+  label: <DealOptionRow compact campaign={null} />,
+  textValue: NO_DEAL_LABEL,
+};
 const dealOption = (c: BatchPlanCampaign): SelectFieldOption => ({
   value: c.id,
-  label: <DealOptionRow compact campaign={c} />,
+  label: (
+    <DealOptionRow
+      compact
+      campaign={c}
+      trailing={
+        <span data-deal-edge className="hidden">
+          <DealEdge />
+        </span>
+      }
+    />
+  ),
   textValue: c.name,
 });
 
@@ -1099,7 +1118,9 @@ function PlanScreen({
       </div>
 
       {campaigns.length > 1 && (
-        <label className="block">
+        <div>
+          {/* A div, not a <label>: a label forwards a click on its text to the
+              dropdown's trigger button, which opens the menu from outside it. */}
           <span className="mb-1.5 block text-control text-themed-muted">
             UGC Deal for all of them
           </span>
@@ -1107,9 +1128,10 @@ function PlanScreen({
             value={campaignId}
             onValueChange={onCampaign}
             aria-label="UGC Deal"
+            className={DEAL_TRIGGER}
             options={[NO_DEAL_OPTION, ...campaigns.map(dealOption)]}
           />
-        </label>
+        </div>
       )}
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -1274,13 +1296,13 @@ function PlanScreen({
                 onValueChange={(v) => onRowDeal(item.ref, v)}
                 aria-label={`UGC Deal for ${item.filename}`}
                 data-testid={`batch-row-deal-${item.ref}`}
-                className="mt-2"
+                className={`mt-2 ${DEAL_TRIGGER}`}
                 options={[
                   {
                     value: FOLLOW_BATCH,
                     label: `Same as the batch: ${
                       campaigns.find((c) => c.id === campaignId)?.name ??
-                      "No UGC Deal"
+                      NO_DEAL_LABEL
                     }`,
                   },
                   NO_DEAL_OPTION,

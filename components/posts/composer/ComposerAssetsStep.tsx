@@ -572,7 +572,11 @@ export function ComposerAssetsStep({
               Ripple&apos;s editors. They return the number of finished videos
               you request below.
             </span>
-            {onVideoCountChange && autoEdit && gate?.planEligible && <label className="mt-3 block text-control text-themed">
+            {/* A span, not a <label>: it sits inside the auto-edit toggle's <label>,
+                and a label forwards a click on its text to a labelable child, here
+                the dropdown's trigger button (it opened the menu from the caption).
+                preventDefault also stops the outer label toggling auto-edit. */}
+            {onVideoCountChange && autoEdit && gate?.planEligible && <span className="mt-3 block text-control text-themed" onClick={(e) => e.preventDefault()}>
               Finished videos requested
               <SelectField
                 aria-label="Finished videos requested"
@@ -585,7 +589,7 @@ export function ComposerAssetsStep({
                 }))}
               />
               <span className="mt-1 block text-caption text-themed-muted">{OUTPUT_COUNT_WARNING}</span>
-            </label>}
+            </span>}
             {/* Owner: "mention that the editor will get the video to you
                   within 24 hours after an editor has taken your job request".
                   DERIVED from the delivery window that is actually enforced —

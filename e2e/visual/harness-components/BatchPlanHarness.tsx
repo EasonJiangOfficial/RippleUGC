@@ -451,14 +451,24 @@ function feed(input: HTMLInputElement, names: readonly string[]) {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-/** Set a `<select>` and fire the change React listens for. */
-function choose(select: HTMLSelectElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(
-    HTMLSelectElement.prototype,
-    "value",
-  )?.set;
-  setter?.call(select, value);
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+/**
+ * Pick from the app's dropdown (owner 2026-10-29: the native `<select>`s became
+ * the Radix `SelectField`) by opening the trigger and clicking the option whose
+ * text is `label`. A synthetic `click()` carries no pointer type, which Radix
+ * treats as touch: it opens the menu on click and selects an option on click.
+ * Throws if the option is missing, so a broken world fails instead of
+ * screenshotting the unassigned pile.
+ */
+function choose(trigger: HTMLElement, label: string, then?: () => void) {
+  trigger.click();
+  whenPresent('[role="option"]', () => {
+    const option = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ).find((o) => o.textContent?.trim() === label);
+    if (!option) throw new Error(`choose: no option "${label}"`);
+    option.click();
+    then?.();
+  });
 }
 
 function seed(world: World) {
@@ -489,12 +499,10 @@ function seed(world: World) {
             const target = names.length - (world.leaveUnassigned ?? 0);
             const assignNext = (i: number) => {
               if (i >= target) return;
-              whenPresent('[data-testid^="batch-assign-"]', (sel) => {
-                choose(
-                  sel as HTMLSelectElement,
-                  `video-${(i % world.organiseInto!) + 1}`,
+              whenPresent('[data-testid^="batch-assign-"]', (trigger) => {
+                choose(trigger, `Video ${(i % world.organiseInto!) + 1}`, () =>
+                  assignNext(i + 1),
                 );
-                assignNext(i + 1);
               });
             };
             assignNext(0);

@@ -786,8 +786,8 @@ describe("⛳ the UGC Deal is adjustable per video", () => {
     const view = renderPanel({ campaigns: TWO_DEALS });
     await stageWithDeals(user, view, 2, "c1");
 
-    await pickOption(rowDeal("clip-1.mp4"), "No UGC Deal");
-    expect(selectedText(rowDeal("clip-1.mp4"))).toBe("No UGC Deal");
+    await pickOption(rowDeal("clip-1.mp4"), "No UGC deal");
+    expect(selectedText(rowDeal("clip-1.mp4"))).toBe("No UGC deal");
 
     await user.click(runButton());
     await waitFor(() => expect(createCalls()).toHaveLength(2));
@@ -871,7 +871,7 @@ describe("⛳ the UGC Deal is adjustable per video", () => {
     // native <select> became the app's dropdown), so open each one in turn.
     for (const label of ["UGC Deal", "UGC Deal for clip-1.mp4"]) {
       const names = openOptions(screen.getByLabelText(label)).map((o) => o.textContent);
-      expect(names).toContain("No UGC Deal");
+      expect(names).toContain("No UGC deal");
       closeOptions();
     }
     expect(screen.queryByText("No campaign")).toBeNull();

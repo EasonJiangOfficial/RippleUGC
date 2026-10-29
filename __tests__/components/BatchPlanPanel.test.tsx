@@ -11,11 +11,11 @@
  * warning appears BEFORE the button rather than after it.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import userEvent from "@testing-library/user-event";
-import { closeOptions, openOptions, pickOption } from "@/__tests__/helpers/select-field";
+import { closeOptions, openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 import { PREMIUM_RAIL_CREDIT_COST, type PremiumRailGate } from "@/lib/plan/premium-rail";
 
@@ -57,6 +57,8 @@ vi.mock("@/lib/toast-context", () => ({
 }));
 
 import { BatchPlanPanel } from "@/components/posts/composer/BatchPlanPanel";
+import { BatchOrganiseScreen } from "@/components/posts/composer/BatchOrganiseScreen";
+import { MAX_MATERIAL_PER_VIDEO } from "@/lib/planner/material-groups";
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -1202,7 +1204,7 @@ describe("⛳ the plan flow's UGC Deal is adjustable per video", () => {
     await stageAndContinue(user, 2);
 
     await pickOption(screen.getByLabelText("UGC Deal"), DEAL_NAMES.c1);
-    await pickOption(screen.getByLabelText("UGC Deal for clip-1.mp4"), "No UGC Deal");
+    await pickOption(screen.getByLabelText("UGC Deal for clip-1.mp4"), "No UGC deal");
 
     await user.click(screen.getByRole("button", { name: /Plan 2 videos/i }));
     await waitFor(() => expect(screen.getByTestId("batch-summary")).toBeTruthy());
@@ -1213,6 +1215,25 @@ describe("⛳ the plan flow's UGC Deal is adjustable per video", () => {
     // Absent still means absent — the two are not collapsed into one shape.
     expect(body.items[1].campaignId).toBeUndefined();
     expect("campaignId" in body.items[1]).toBe(false);
+  });
+
+  it('⛳ the BATCH "No UGC deal" pick clears the batch deal (no sentinel on the wire)', async () => {
+    gateRef.current = gate();
+    stubPlanOk();
+    const user = userEvent.setup();
+    renderPanel({ campaigns: TWO_DEALS });
+    await stageAndContinue(user, 1);
+
+    await pickOption(screen.getByLabelText("UGC Deal"), DEAL_NAMES.c1);
+    await pickOption(screen.getByLabelText("UGC Deal"), "No UGC deal");
+    expect(selectedText(screen.getByLabelText("UGC Deal"))).toBe("No UGC deal");
+
+    await user.click(screen.getByRole("button", { name: /Plan 1 video/i }));
+    await waitFor(() => expect(screen.getByTestId("batch-summary")).toBeTruthy());
+    const body = plannedBody();
+    // "" maps to undefined (no batch deal); never the wrapper's sentinel.
+    expect(body.campaignId).toBeUndefined();
+    expect(JSON.stringify(body)).not.toContain("__select_empty__");
   });
 
   it("the concept is called a UGC Deal here too", async () => {
@@ -1227,9 +1248,55 @@ describe("⛳ the plan flow's UGC Deal is adjustable per video", () => {
     // <select> became the app's dropdown), so open each one in turn.
     for (const label of ["UGC Deal", "UGC Deal for clip-1.mp4"]) {
       const names = openOptions(screen.getByLabelText(label)).map((o) => o.textContent);
-      expect(names).toContain("No UGC Deal");
+      expect(names).toContain("No UGC deal");
       closeOptions();
     }
     expect(screen.queryByText("No campaign")).toBeNull();
+  });
+});
+
+describe("⛳ the organiser's per-file dropdown: Unassigned and full videos", () => {
+  const file = (n: string) => ({ storagePath: n, filename: n, kind: "VIDEO" as const, sizeBytes: 1 });
+  const fullPaths = Array.from({ length: MAX_MATERIAL_PER_VIDEO }, (_, i) => `f${i}.mp4`);
+  const renderBoard = () => {
+    const onAssign = vi.fn();
+    render(
+      <BatchOrganiseScreen
+        material={[...fullPaths, "a.mp4", "b.mp4"].map(file)}
+        videos={[
+          { id: "video-1", materialPaths: fullPaths },
+          { id: "video-2", materialPaths: ["a.mp4"] },
+        ]}
+        onAssign={onAssign}
+        onNewVideo={() => {}}
+        onRemoveVideo={() => {}}
+      />,
+    );
+    return onAssign;
+  };
+
+  it('picking "Unassigned" sends null, once, never "" or the sentinel', async () => {
+    const onAssign = renderBoard();
+    await pickOption(screen.getByLabelText("Which video a.mp4 belongs to"), /^Unassigned$/);
+    expect(onAssign).toHaveBeenCalledTimes(1);
+    expect(onAssign).toHaveBeenCalledWith("a.mp4", null);
+  });
+
+  it("a full video is listed but disabled, and clicking it assigns nothing", () => {
+    const onAssign = renderBoard();
+    const options = openOptions(screen.getByLabelText("Which video b.mp4 belongs to"));
+    const byName = (n: string) => options.find((o) => o.textContent === n)!;
+    expect(byName("Video 1")).toHaveAttribute("aria-disabled", "true");
+    expect(byName("Video 2")).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(byName("Video 1"));
+    expect(onAssign).not.toHaveBeenCalled();
+    closeOptions();
+  });
+
+  it("a file already IN the full video can still pick that video", () => {
+    renderBoard();
+    const options = openOptions(screen.getByLabelText("Which video f0.mp4 belongs to"));
+    expect(options.find((o) => o.textContent === "Video 1")).not.toHaveAttribute("aria-disabled");
+    closeOptions();
   });
 });

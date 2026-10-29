@@ -146,20 +146,25 @@ function seed(world: World) {
       // Pick the batch's deal for real: with two deals the panel starts with
       // none chosen (and therefore no accounts), which is a legitimate state
       // but not the one under review.
-      whenPresent('select[aria-label="UGC Deal"]', (sel) => {
-        (sel as HTMLSelectElement).value = "c1";
-        sel.dispatchEvent(new Event("change", { bubbles: true }));
-        const run = () => {
-          if (world.run) whenPresent("[data-batch-post-run]", (b) => b.click());
-        };
-        if (world.hold) {
-          whenPresent('[data-testid="batch-post-require-approval-toggle"]', (t) => {
-            t.click();
+      // The deal picker is the app's Radix dropdown (owner 2026-10-29), not a
+      // native <select>: open the trigger, then click the option. A synthetic
+      // click() has no pointer type, which Radix opens and selects on.
+      whenPresent('[aria-label="UGC Deal"]', (trigger) => {
+        trigger.click();
+        whenPresent('[role="option"]', (option) => {
+          option.click();
+          const run = () => {
+            if (world.run) whenPresent("[data-batch-post-run]", (b) => b.click());
+          };
+          if (world.hold) {
+            whenPresent('[data-testid="batch-post-require-approval-toggle"]', (t) => {
+              t.click();
+              run();
+            });
+          } else {
             run();
-          });
-        } else {
-          run();
-        }
+          }
+        }, /^Glow Skincare$/);
       });
     }, /^Continue$/);
   });
