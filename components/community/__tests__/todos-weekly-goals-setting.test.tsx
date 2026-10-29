@@ -290,7 +290,8 @@ describe.each(ORGS)(
       );
 
       expect(screen.getByRole("tab", { name: /roadmap/i })).toBeTruthy();
-      expect(screen.getByRole("tab", { name: /^notes$/i })).toBeTruthy();
+      // 2026-10-23 ruling: the "Notes" tab is labelled "Info" (tab id stays "notes").
+      expect(screen.getByRole("tab", { name: /^info$/i })).toBeTruthy();
       expect(screen.getByRole("tab", { name: /to-dos/i })).toBeTruthy();
       expect(screen.getByRole("tab", { name: /weekly goals/i })).toBeTruthy();
 
@@ -329,7 +330,7 @@ describe.each(ORGS)(
       }
     });
 
-    it("OFF: both tabs disappear on THIS lens, Roadmap + Notes stay", async () => {
+    it("OFF: both tabs disappear on THIS lens, Roadmap + Info stay", async () => {
       stubApis({ settingsField: false });
       render(
         <CreatorMemberOpsCard
@@ -347,7 +348,8 @@ describe.each(ORGS)(
       expect(screen.queryByTestId("pane-weekly-goals")).toBeNull();
       // Scoped: the tabs this setting does NOT govern are untouched.
       expect(screen.getByRole("tab", { name: /roadmap/i })).toBeTruthy();
-      expect(screen.getByRole("tab", { name: /^notes$/i })).toBeTruthy();
+      // 2026-10-23 ruling: the "Notes" tab is labelled "Info" (tab id stays "notes").
+      expect(screen.getByRole("tab", { name: /^info$/i })).toBeTruthy();
     });
 
     it("a FAILED settings read leaves the tabs SHOWING (fail open, never flash-hide)", async () => {

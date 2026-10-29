@@ -30,7 +30,7 @@ if (!["localhost", "127.0.0.1"].includes(url.hostname) || !/^\/ripplev2_qa_[a-z0
   throw Error("This suite expires every qualifying credit account in its database: run it on a disposable QA lane");
 }
 
-const SQL = readFileSync(join(process.cwd(), "prisma/migrations/20261024000200_plan_credits_expiry/migration.sql"), "utf8")
+const SQL = readFileSync(join(process.cwd(), "prisma/migrations/20261029000200_plan_credits_expiry/migration.sql"), "utf8")
   .split("\n").filter((l) => !l.trim().startsWith("--")).join("\n").trim().replace(/;\s*$/, "");
 const apply = () => db.$transaction([db.$executeRawUnsafe(SQL)]);
 const CK = "plan-credits-retired-2026-10-23";

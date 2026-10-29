@@ -2,7 +2,7 @@
  * The legacy Lite flag migration, run for real on a QA Postgres lane.
  *
  * Owner, 2026-10-23: the existing Lite subscribers keep their price and old
- * limits ("1. A"). `20261024000300_lite_legacy_limits` flags every user on
+ * limits ("1. A"). `20261029000300_lite_legacy_limits` flags every user on
  * LITE with a stripeSubscriptionId (22 on production, 2026-10-23) and nobody
  * else.
  *
@@ -29,7 +29,7 @@ if (!["localhost", "127.0.0.1"].includes(url.hostname) || !/^\/ripplev2_qa_[a-z0
   throw Error("This suite flags every qualifying user in its database: run it on a disposable QA lane");
 }
 
-const SQL = readFileSync(join(process.cwd(), "prisma/migrations/20261024000300_lite_legacy_limits/migration.sql"), "utf8")
+const SQL = readFileSync(join(process.cwd(), "prisma/migrations/20261029000300_lite_legacy_limits/migration.sql"), "utf8")
   .split("\n").filter((l) => !l.trim().startsWith("--")).join("\n").trim();
 const STATEMENTS = SQL.split(";").map((s) => s.trim()).filter(Boolean);
 const apply = () => db.$transaction(STATEMENTS.map((s) => db.$executeRawUnsafe(s)));

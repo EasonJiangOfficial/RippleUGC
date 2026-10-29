@@ -12,7 +12,8 @@
  *   (e) foreign / hidden / nonexistent master → MASTER_NOT_FOUND with a BYTE-
  *       IDENTICAL result (the in-tx joinable gate returns null for all three, so
  *       no case-specific info leaks).
- *   (f1) own campaigns at cap → PLAN_CAP, ZERO create (cap semantics preserved).
+ *   (f1) a creator AT the cap still joins: the replica never counts, so the cap
+ *        never runs (moved 2026-10-25 from "own campaigns at cap → PLAN_CAP").
  *
  * NOTE: the plan-cap check is MOCKED here for isolation. The "joined replicas
  * NEVER count toward the cap" invariant is pinned against the REAL
@@ -639,12 +640,19 @@ describe("finishJoinOpenCampaign — (e) foreign/hidden/nonexistent → identica
   });
 });
 
-describe("finishJoinOpenCampaign — (f1) own-campaigns at cap rejects", () => {
-  it("cap check IN-TX fails → PLAN_CAP with the cap reason, ZERO create", async () => {
-    txMasterFindFirstMock.mockResolvedValue(brandMaster());
+describe("finishJoinOpenCampaign — (f1) a creator AT the cap still joins", () => {
+  // ⬅️ Moved 2026-10-25. This pinned "cap check IN-TX fails → PLAN_CAP" for a
+  // brand join. The replica carries masterCampaignId, which the cap count has
+  // always left out, and the cap refuses only a row the cap counts
+  // (lib/campaign/deal-cap-scope.ts; handoff: "Brand (non-community) program
+  // joins still run the UGC deal cap although replicas never count").
+  it("a BRAND join AT the cap creates the replica and never runs the cap", async () => {
+    txMasterFindFirstMock.mockResolvedValue(
+      brandMaster({ brand: { orgType: "BRAND" } }),
+    );
     canCreateCampaignMock.mockResolvedValue({
       allowed: false,
-      reason: "UGC Deal limit reached (1 max). Delete a UGC deal to create a new one.",
+      reason: "Lite includes 3 UGC Deals, and you have 3.",
     });
 
     const r = await finishJoinOpenCampaign({
@@ -652,15 +660,10 @@ describe("finishJoinOpenCampaign — (f1) own-campaigns at cap rejects", () => {
       masterCampaignId: MASTER_ID,
     });
 
-    expect(r).toEqual({
-      ok: false,
-      code: "PLAN_CAP",
-      message:
-        "UGC Deal limit reached (1 max). Delete a UGC deal to create a new one.",
-    });
-    expect(txCampaignCreateMock).not.toHaveBeenCalled();
-    // The cap check ran against the TRANSACTION client (in-tx hardening).
-    expect(canCreateCampaignMock).toHaveBeenCalledWith(CREATOR, txMock);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("created");
+    expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
+    expect(canCreateCampaignMock).not.toHaveBeenCalled();
   });
 
   it("non-creator account → NOT_CREATOR before any master/cap work, ZERO create", async () => {
@@ -694,7 +697,7 @@ describe("finishJoinOpenCampaign — (f1) own-campaigns at cap rejects", () => {
  *   (self-2) name edited to EQUAL the master's name → still CREATE (never
  *            NAME_CONFLICT), master untouched
  *   (self-3) SECOND self-join → already-joined (by masterCampaignId), zero mutation
- *   (self-4) cap check still applies to the self-join replica → PLAN_CAP
+ *   (self-4) the self-join replica is never capped (moved 2026-10-25 from PLAN_CAP)
  *   (self-5) pay invariants still apply → PAY_INVALID
  *   (self-6) a DIFFERENT same-name master the owner also owns is STILL a conflict
  *            (the query excludes ONLY the master being joined, id === master.id)
@@ -817,13 +820,16 @@ describe("finishJoinOpenCampaign — self-join (owner joins their own open campa
     });
   });
 
-  it("(self-4) cap check STILL applies to the self-join replica → PLAN_CAP, ZERO create", async () => {
+  it("(self-4) the self-join replica is never capped, exactly as any join → CREATED AT the cap", async () => {
+    // ⬅️ Moved 2026-10-25 from "cap check STILL applies to the self-join
+    // replica → PLAN_CAP": the replica carries masterCampaignId and never
+    // counts, so the cap never refuses it (lib/campaign/deal-cap-scope.ts).
     txMasterFindFirstMock.mockResolvedValue(ownStandaloneMaster());
-    // Master excluded by id → no same-name row → the create branch's cap gate runs.
+    // Master excluded by id → no same-name row → the create branch runs.
     txExistingFindFirstMock.mockResolvedValue(null);
     canCreateCampaignMock.mockResolvedValue({
       allowed: false,
-      reason: "UGC Deal limit reached (1 max). Delete a UGC deal to create a new one.",
+      reason: "Lite includes 3 UGC Deals, and you have 3.",
     });
 
     const r = await finishJoinOpenCampaign({
@@ -831,11 +837,10 @@ describe("finishJoinOpenCampaign — self-join (owner joins their own open campa
       masterCampaignId: "master-b",
     });
 
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.code).toBe("PLAN_CAP");
-    expect(txCampaignCreateMock).not.toHaveBeenCalled();
-    // The cap check ran against the TRANSACTION client, exactly as any join.
-    expect(canCreateCampaignMock).toHaveBeenCalledWith(CREATOR, txMock);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.status).toBe("created");
+    expect(txCampaignCreateMock).toHaveBeenCalledTimes(1);
+    expect(canCreateCampaignMock).not.toHaveBeenCalled();
   });
 
   it("(self-5) BOTH lanes on the resulting self-join structure are ALLOWED (owner 2026-07-22) — join succeeds", async () => {

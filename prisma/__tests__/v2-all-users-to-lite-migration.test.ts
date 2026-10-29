@@ -193,7 +193,7 @@ describe("v2_all_users_to_lite — it CANNOT run with the deploy", () => {
         const sql = readFileSync(p, "utf8")
           .replace(/\/\*[\s\S]*?\*\//g, "")
           .replace(/^\s*--.*$/gm, "");
-        // 2026-10-23 ruling: 20261024000300_lite_legacy_limits READS plan =
+        // 2026-10-23 ruling: 20261029000300_lite_legacy_limits READS plan =
         // 'LITE' in a WHERE to flag the grandfathered Lite subscribers, so the
         // guard matches a write of the plan COLUMN (inside SET, before WHERE).
         return /UPDATE\s+"?User"?\s+SET\s+(?:(?!\bWHERE\b)[^;])*?\bplan"?\s*=\s*'LITE'/i.test(sql);

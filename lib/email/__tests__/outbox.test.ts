@@ -846,3 +846,26 @@ describe("drainOutbox — alert routing on all-providers-definite-failure (post-
     expect(updateData?.failedAt).toBeInstanceOf(Date);
   });
 });
+
+const legacyEligible = vi.hoisted(() => vi.fn());
+vi.mock("../legacy-paid-migration", () => ({ legacyResubscribeStillEligible: legacyEligible }));
+describe("migration resubscribe delivery recheck", () => {
+  it("suppresses a queued notice after resubscription", async () => {
+    legacyEligible.mockResolvedValue(false);
+    prismaMock.emailOutbox.findMany.mockResolvedValue([makeOutboxRow({ messageKey: "legacy-resubscribe:u:sub_old:2000" })]);
+    const provider = makeStubProvider("resend", { status: "sent", providerMessageId: "mail1" });
+    const result = await drainOutbox({ providers: [provider] });
+    expect(result.failed).toBe(1);
+    expect(provider.send).not.toHaveBeenCalled();
+    expect(prismaMock.emailOutbox.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ lastError: "legacy-resubscribe-ineligible" }) }));
+  });
+  it("retries eligibility read failure rather than sending stale mail or losing the claim", async () => {
+    legacyEligible.mockRejectedValue(new Error("read failure"));
+    prismaMock.emailOutbox.findMany.mockResolvedValue([makeOutboxRow({ messageKey: "legacy-resubscribe:u:sub_old:2000" })]);
+    const provider = makeStubProvider("resend", { status: "sent", providerMessageId: "mail1" });
+    const result = await drainOutbox({ providers: [provider] });
+    expect(result.retried).toBe(1);
+    expect(provider.send).not.toHaveBeenCalled();
+    expect(prismaMock.emailOutbox.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "PENDING", lastError: "legacy-resubscribe-recheck" }) }));
+  });
+});

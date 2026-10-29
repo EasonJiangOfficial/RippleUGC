@@ -30,10 +30,20 @@
  * Date and cannot day-shift. `localCalendarDate()` supplies today from the
  * BROWSER's clock for the relative labels, and the field defaults to
  * tomorrow (owner: "the default should be the next day").
+ *
+ * LAYOUT (2026-10-23): this card sits beside ProgressLogTimeline in a
+ * `lg:grid-cols-2` row — it fills its grid cell (`h-full flex-col`) and the
+ * list scrolls inside `max-h-[24rem]`, so both columns end on one line. Open
+ * reminders come first; acknowledged ones fold into a closed "Done (n)"
+ * disclosure. Each row carries ONE date (the old row printed the due label AND
+ * the raw `dueOn` beside it). The subtitle is gone (owner: no helper
+ * sentences); the placeholder names the audience instead — the team, never
+ * "me", because every teammate sees every row.
  */
-import { useCallback, useEffect, useState } from "react";
-import { BellRing, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { BellRing, ChevronRight, Trash2 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
+import { useScrollFade } from "@/lib/hooks/useScrollFade";
 import { DateField } from "@/components/ui/DateField";
 import {
   CREATOR_REMINDER_BODY_MAX,
@@ -45,6 +55,9 @@ import {
 } from "@/lib/org/creator-reminders";
 
 type ReminderOrgKind = "brand" | "community";
+
+/** The counter only appears once a reminder is within 200 characters of the cap. */
+const COUNTER_FROM = CREATOR_REMINDER_BODY_MAX - 200;
 
 interface Props {
   orgKind: ReminderOrgKind;
@@ -63,6 +76,7 @@ export function CreatorRemindersCard({
     null,
   );
   const [text, setText] = useState("");
+  const fade = useScrollFade();
   // Read the browser clock ONCE per mount so every row on this card labels
   // itself against the same "today" (a render straddling midnight would
   // otherwise show two different relative days on one list), and so the
@@ -182,33 +196,93 @@ export function CreatorRemindersCard({
     [busyId, reminders, creatorId, orgKind, toast],
   );
 
+  const open = (reminders ?? []).filter((r) => r.doneAt === null);
+  const done = (reminders ?? []).filter((r) => r.doneAt !== null);
+
+  const row = (r: CreatorReminderPayload) => {
+    const isDone = r.doneAt !== null;
+    const due = !isDone && r.dueOn <= today;
+    return (
+      <li key={r.id} className="flex items-start gap-3 surface-secondary px-3 py-2">
+        {!readOnly && (
+          <input
+            type="checkbox"
+            checked={isDone}
+            disabled={busyId === r.id}
+            onChange={() => void setDone(r.id, !isDone)}
+            aria-label={isDone ? "Mark as not complete" : "Mark as complete"}
+            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-primary)]"
+          />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-themed-dim">
+            {/* ONE date per row. Due today or earlier: the relative label
+                (Today / Yesterday / n days overdue), the day itself on hover.
+                Otherwise: the day. */}
+            <span
+              className={
+                due
+                  ? "font-medium text-[var(--color-warning)]"
+                  : isDone
+                    ? "tabular-nums"
+                    : "font-medium tabular-nums text-themed"
+              }
+              title={due ? fmtDay(r.dueOn, today) : undefined}
+            >
+              {due ? dueLabel(r.dueOn, today) : fmtDay(r.dueOn, today)}
+            </span>
+            <span aria-hidden>·</span>
+            <span>set by {reminderAuthorLabel(r)}</span>
+          </div>
+          <p
+            className={`mt-0.5 whitespace-pre-wrap text-sm ${
+              isDone ? "text-themed-dim line-through" : "text-themed"
+            }`}
+          >
+            {r.body}
+          </p>
+        </div>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={() => void remove(r.id)}
+            disabled={busyId === r.id}
+            className="shrink-0 rounded-control p-1.5 text-themed-dim transition hover:text-[var(--color-danger)] disabled:opacity-40"
+            aria-label="Delete reminder"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </li>
+    );
+  };
+
   return (
-    <div className="surface-card p-6" data-testid="creator-reminders-card">
-      <div className="mb-1 flex items-center gap-2">
-        <BellRing className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
+    <section
+      className="surface-card flex h-full flex-col p-4 sm:p-5"
+      data-testid="creator-reminders-card"
+    >
+      <div className="mb-3 flex shrink-0 items-center gap-2">
+        <BellRing className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
         <h2 className="text-body-sm text-themed">Reminders</h2>
       </div>
-      <p className="mb-4 text-sm text-themed-muted">
-        Notes to check in on this person, on a date you choose. They show up on
-        your team&apos;s dashboard on the day, and the team gets an email.{" "}
-        <span className="font-medium">
-          Everyone on your team sees these; the creator never does.
-        </span>
-      </p>
 
       {!readOnly && (
-        <div className="mb-5 space-y-2 rounded-xl surface-secondary p-3">
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            maxLength={CREATOR_REMINDER_BODY_MAX}
-            rows={2}
-            placeholder="Remind me to check in about…"
-            aria-label="What to remember"
-            className="w-full resize-y rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none"
-          />
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+        <div className="mb-3 shrink-0">
+          <div className="flex flex-wrap items-end gap-2">
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              maxLength={CREATOR_REMINDER_BODY_MAX}
+              rows={1}
+              placeholder="Remind your team about…"
+              aria-label="What to remember"
+              className="glass-input max-h-40 min-w-[12rem] flex-1 resize-none px-3 py-[7px] text-sm leading-5"
+              // One line at rest, grows with the text (the house auto-grow —
+              // PostCommentThread / EditorNoteField).
+              style={{ fieldSizing: "content" } as CSSProperties}
+            />
+            <div className="flex shrink-0 items-center gap-2">
               <span className="text-xs text-themed-muted">On</span>
               <DateField
                 value={dueOn}
@@ -216,93 +290,78 @@ export function CreatorRemindersCard({
                 allowPast={false}
                 size="sm"
                 placeholder="Pick a date"
+                ariaLabel="Reminder date"
               />
-              <span className="text-xs text-themed-dim tabular-nums">
-                {text.length}/{CREATOR_REMINDER_BODY_MAX}
-              </span>
+              <button
+                type="button"
+                onClick={() => void create()}
+                disabled={!text.trim() || !dueOn || saving}
+                className="inline-flex h-9 items-center rounded-control bg-[var(--color-primary)] px-3 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
+              >
+                {saving ? "Saving…" : "Set reminder"}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void create()}
-              disabled={!text.trim() || !dueOn || saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
-            >
-              {saving ? "Saving…" : "Set reminder"}
-            </button>
           </div>
+          {text.length >= COUNTER_FROM && (
+            <p className="mt-1 text-right text-xs tabular-nums text-themed-dim">
+              {text.length}/{CREATOR_REMINDER_BODY_MAX}
+            </p>
+          )}
         </div>
       )}
 
-      {reminders === null ? (
-        <p className="text-sm text-themed-muted">Loading…</p>
-      ) : reminders.length === 0 ? (
-        <p className="text-sm text-themed-muted">
-          No reminders yet. Set one above and your team will see it right
-          away.
-        </p>
-      ) : (
-        <ul className="space-y-2">
-          {reminders.map((r) => {
-            const done = r.doneAt !== null;
-            return (
-              <li
-                key={r.id}
-                className="flex items-start gap-3 rounded-lg surface-secondary px-3 py-2.5"
+      {/* Same scroll cue as the Progress log beside it: the bottom edge
+          fades while more sits below (lib/hooks/useScrollFade.ts). */}
+      <div
+        ref={fade.ref}
+        onScroll={fade.onScroll}
+        data-more-below={fade.moreBelow || undefined}
+        style={fade.style}
+        className="-mr-1 max-h-[24rem] min-h-0 flex-1 overflow-y-auto pr-1"
+      >
+        {reminders === null ? (
+          <p className="text-sm text-themed-muted">Loading…</p>
+        ) : reminders.length === 0 ? (
+          <p className="text-sm text-themed-muted">No reminders yet.</p>
+        ) : (
+          <>
+            {open.length > 0 && <ul className="space-y-1.5">{open.map(row)}</ul>}
+            {done.length > 0 && (
+              <details
+                className={`group ${open.length > 0 ? "mt-3" : ""}`}
+                data-testid="creator-reminders-done"
               >
-                {!readOnly && (
-                  <input
-                    type="checkbox"
-                    checked={done}
-                    disabled={busyId === r.id}
-                    onChange={() => void setDone(r.id, !done)}
-                    aria-label={done ? "Mark as not complete" : "Mark as complete"}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-primary)]"
+                <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-xs font-medium text-themed-muted transition hover:text-themed [&::-webkit-details-marker]:hidden">
+                  <ChevronRight
+                    className="h-3.5 w-3.5 transition-transform group-open:rotate-90"
+                    aria-hidden
                   />
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-themed-dim">
-                    <span
-                      className={
-                        done
-                          ? "font-medium text-themed-dim"
-                          : r.dueOn <= today
-                            ? "font-medium text-[var(--color-warning)]"
-                            : "font-medium text-themed"
-                      }
-                    >
-                      {done ? "Complete" : dueLabel(r.dueOn, today)}
-                    </span>
-                    <span aria-hidden>·</span>
-                    <span className="tabular-nums">{r.dueOn}</span>
-                    <span aria-hidden>·</span>
-                    <span>set by {reminderAuthorLabel(r)}</span>
-                  </div>
-                  <p
-                    className={`mt-1 whitespace-pre-wrap text-sm ${
-                      done ? "text-themed-dim line-through" : "text-themed"
-                    }`}
-                  >
-                    {r.body}
-                  </p>
-                </div>
-                {!readOnly && (
-                  <button
-                    type="button"
-                    onClick={() => void remove(r.id)}
-                    disabled={busyId === r.id}
-                    className="shrink-0 rounded-md p-1.5 text-themed-dim transition hover:text-[var(--color-danger)] disabled:opacity-40"
-                    aria-label="Delete reminder"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
+                  {`Done (${done.length})`}
+                </summary>
+                <ul className="mt-2 space-y-1.5">{done.map(row)}</ul>
+              </details>
+            )}
+          </>
+        )}
+      </div>
+    </section>
   );
+}
+
+/**
+ * "Oct 24" for a plain `YYYY-MM-DD` (with the year when it is not this year).
+ * Built from the date's own parts and formatted in UTC, so it can never
+ * day-shift through the browser's zone — the same guarantee the rest of this
+ * file keeps by never routing `dueOn` through a local Date.
+ */
+function fmtDay(ymd: string, today: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(ymd.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
+    timeZone: "UTC",
+  });
 }
 
 /**

@@ -235,3 +235,17 @@ describe("CampaignDetailPage — expired-account badge agrees with components/ac
     expect(within(wrapper as HTMLElement).queryByText("Needs Reconnect")).toBeNull();
   });
 });
+
+
+it("keeps a refreshable direct YouTube channel connected after its raw access-token expiry", async () => {
+  mockFetchWithCampaign(campaignFixture({
+    connectedAccounts: [accountFixture({ platform: "YOUTUBE", provider: "YOUTUBE_DIRECT", tokenExpiresAt: "2020-01-01T00:00:00.000Z", tokenExpired: false })],
+    _count: { scheduledPosts: 0, connectedAccounts: 1 },
+  }));
+  await renderPage();
+  const wrapper = document.querySelector('[data-tutorial="campaign-accounts"]') as HTMLElement;
+  expect(within(wrapper).queryByText("Token Expired")).toBeNull();
+  expect(within(wrapper).queryByText("Needs Reconnect")).toBeNull();
+  expect(within(wrapper).getByRole("button", { name: "Disconnect account" })).toBeTruthy();
+  expect(within(wrapper).queryByRole("button", { name: "Reconnect account" })).toBeNull();
+});

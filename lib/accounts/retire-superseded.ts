@@ -20,7 +20,10 @@
  *
  * WHAT "SAME ACCOUNT" MEANS HERE, AND WHAT IT GETS WRONG
  * ─────────────────────────────────────────────────────
- * There is no cross-provider identifier. `platformUserId` and
+ * EXCEPTION: YouTube uses canonical channel ids across providers and never
+ * enters handle retirement; same-channel connects update the unique row.
+ *
+ * For the other platforms there is no cross-provider identifier. `platformUserId` and
  * `providerAccountId` are both provider-scoped, so the ONLY signal shared by a
  * Post-for-Me row and an Outstand row for one social account is the @handle.
  * The rule is therefore:
@@ -138,6 +141,13 @@ export async function findSupersededAccounts(
 ): Promise<
   Array<{ id: string; username: string; provider: string; campaignId: string | null }>
 > {
+  // YouTube titles are not handles or identities. Both PFM and Google use
+  // the canonical UC channel id in our unique key, so a same-channel connect
+  // updates that row in place. A second row is never evidence of a provider
+  // move, even with the same title. Return before reads or writes so stale
+  // cleanup selections cannot disconnect a concurrent direct reconnect.
+  if (survivor.platform.toUpperCase() === "YOUTUBE") return [];
+
   // A row on a RETIRED provider can never be the survivor. This rule keeps
   // the survivor and retires everything that matches it, so accepting a dead
   // row here would soft-retire the creator's WORKING account — the exact

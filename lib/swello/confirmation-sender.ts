@@ -5,10 +5,7 @@ import { swelloScheduleDispatchConfig } from "./config";
 import { parseSwelloScheduleAuthorization } from "./authorization";
 import { swelloReferenceAgrees, type SwelloScheduleInput } from "./types";
 import { classifySwelloMutationError, SwelloError, TRIAL_REEL_REFUSAL_CODES } from "./errors";
-
-/** A fresh signature for the confirmed send: Swello fetches the video once, so
- * a confirm made an hour after the warning must not carry a dead link (B11). */
-const MEDIA_LIFETIME_SECONDS = 3_600;
+import { signSwelloMediaForSend, type SwelloSignMedia } from "./media-url";
 
 /** `facebookCrosspost`: the receipt's own word on the Facebook cross-post, when it gives one (K14). */
 /** REFUSED: Swello refused the trial reel (D6) and wrote nothing. */
@@ -16,7 +13,7 @@ export type ConfirmationSendResult = { status: "UNKNOWN" } | { status: "REFUSED"
 /** Called only by the winner of the durable confirmation claim. Never retries.
  * The stored body is resent with force=true and a re-signed video_url of the
  * same stamped (lock-verified) video object; nothing else changes. */
-export async function sendSwelloConfirmation(operation: SwelloOperation, platform: string, attemptKey: string, dependencies: { fetch?: typeof fetch; now?: () => Date; signMedia?: (storagePath: string, seconds: number) => Promise<string> } = {}): Promise<ConfirmationSendResult> {
+export async function sendSwelloConfirmation(operation: SwelloOperation, platform: string, attemptKey: string, dependencies: { fetch?: typeof fetch; now?: () => Date; signMedia?: SwelloSignMedia } = {}): Promise<ConfirmationSendResult> {
   const config = swelloScheduleDispatchConfig();
   const now = (dependencies.now ?? (() => new Date()))().getTime();
   const stamp = parseSwelloScheduleAuthorization(operation.authorizationSnapshot);
@@ -25,7 +22,9 @@ export async function sendSwelloConfirmation(operation: SwelloOperation, platfor
   const storagePath: unknown = stamp?.source.video?.storagePath;
   if (!config || !stamp || !Number.isFinite(now) || scheduled - now < 2 * 3_600_000 || scheduled - now > 120 * 86_400_000 || typeof storagePath !== "string" || !storagePath) return { status: "UNKNOWN" };
   try {
-    const videoUrl = await (dependencies.signMedia ?? createSignedDownloadUrl)(storagePath, MEDIA_LIFETIME_SECONDS);
+    // A fresh signature for the confirmed send: Swello fetches the video once,
+    // so a confirm made an hour after the warning must not carry a dead link (B11).
+    const videoUrl = await signSwelloMediaForSend(storagePath, dependencies.signMedia ?? createSignedDownloadUrl);
     const client = new SwelloClient({ ...config, timeoutMs: 10_000 }, { fetch: dependencies.fetch });
     const response = await client.schedule({ ...body, video_url: videoUrl, client_reference: operation.clientReference, force: true } as unknown as SwelloScheduleInput, attemptKey);
     const post = response.data.posts[0];

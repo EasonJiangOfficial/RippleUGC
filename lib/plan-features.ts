@@ -94,7 +94,7 @@ export const PLAN_LIMITS = {
  * THE OLD LITE CAPS, for the Lite subscribers who paid before 2026-10-23
  * (owner, asked "keep their price and old limits", answered "1. A"). Measured
  * 2026-10-23: 22 users on LITE with a Stripe subscription. They are flagged
- * once by `prisma/migrations/20261024000300_lite_legacy_limits` and nobody is
+ * once by `prisma/migrations/20261029000300_lite_legacy_limits` and nobody is
  * flagged after it, so a new Lite subscriber always gets `PLAN_LIMITS.lite`.
  * The flag only counts while the user is on LITE.
  */

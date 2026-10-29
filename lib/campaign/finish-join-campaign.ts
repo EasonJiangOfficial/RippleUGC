@@ -21,11 +21,13 @@
  *      — its replica would take the org-root userId===brandId shape and be filtered
  *      out of every creator surface / rejected by the post + draft writers (an
  *      unusable campaign), so the carve-out is standalone-only.
- *   3. Re-run the EXISTING own-campaigns plan-cap check IN-TX. Semantics are
- *      unchanged (owner invariant 2026-07-02, lib/plan.ts:212-216): only the
- *      creator's OWN active campaigns (masterCampaignId: null) count — joined
- *      replicas NEVER do — but today the check DOES reject a join when the
- *      creator's own campaigns are at cap, and that is preserved exactly.
+ *   3. The plan cap never refuses the replica. Only the creator's OWN active
+ *      campaigns (masterCampaignId: null) count toward it (owner invariant
+ *      2026-07-02) and a joined replica never does, so a creator AT their cap
+ *      still joins (owner, 2026-10-23, community first; every program replica
+ *      since). The create branch asks countsTowardDealCap
+ *      (lib/campaign/deal-cap-scope.ts) and runs canCreateCampaign IN-TX only
+ *      for a row the cap counts.
  *   4. IDEMPOTENCY FIRST — look up an ACTIVE replica of THIS master for this
  *      creator by { userId, masterCampaignId: master.id, archivedAt: null },
  *      INDEPENDENT of the (possibly edited) name. If one exists the finish is a
@@ -62,9 +64,9 @@
  *        - otherwise eligible → LINK it into this master (brandId +
  *          masterCampaignId + legacy pay base + the joiner's PERMITTED wizard
  *          edits on top — Codex R2 #3), status "linked"
- *      Only when NO same-name row exists does the cap gate run and the replica
- *      get created. The AUTHORITATIVE claim is still the partial unique
- *      (userId, name) WHERE archivedAt IS NULL AND isMaster = false.
+ *      Only when NO same-name row exists does the replica get created. The
+ *      AUTHORITATIVE claim is still the partial unique (userId, name) WHERE
+ *      archivedAt IS NULL AND isMaster = false.
  *   7. Upsert the BrandMembership in the SAME transaction (load-bearing: the
  *      brand creators list reads it) for both the create and the link branch. An
  *      upsert never throws P2002 — it is NOT the claim mechanism.
@@ -86,7 +88,7 @@
 import { Prisma, type Campaign, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { canCreateCampaign } from "@/lib/plan";
-import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { countsTowardDealCap } from "@/lib/campaign/deal-cap-scope";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import {
   autoAddBrandCreatorsAsInspirationSources,
@@ -817,16 +819,22 @@ export async function finishJoinOpenCampaign(
         return { kind: "linked", campaign: linked, brandId: master.brandId };
       }
 
-      // 6. No same-name row → own-campaigns cap check IN-TX (legacy runs the cap
-      //    ONLY on the create branch), then create the replica. The partial unique
+      // 6. No same-name row → create the replica. The partial unique
       //    (userId, name) is the claim: a P2002 here ROLLS BACK the whole tx and is
       //    recovered OUTSIDE (below).
-      //    A COMMUNITY join is not a UGC deal (owner, 2026-10-23): its replica
-      //    never counts toward the cap, so the cap never runs for it.
-      const planCheck =
-        master.brand?.orgType === COMMUNITY_ORG_TYPE
-          ? { allowed: true as const }
-          : await canCreateCampaign(creatorId, tx);
+      //    The cap refuses only a row the cap counts (lib/campaign/deal-cap-scope.ts).
+      //    This replica carries `masterCampaignId`, which the count has always
+      //    left out, so a brand, standalone or community join never runs it
+      //    (owner, 2026-10-23: a community join is not a UGC deal; the same holds
+      //    for every program replica). Were a counted row ever written here, the
+      //    check runs IN-TX under the per-creator lock.
+      const planCheck = countsTowardDealCap(creatorId, {
+        masterCampaignId: data.masterCampaignId,
+        brandId: data.brandId,
+        brandOrgType: master.brand?.orgType,
+      })
+        ? await canCreateCampaign(creatorId, tx)
+        : { allowed: true as const };
       if (!planCheck.allowed) {
         return {
           kind: "fail",

@@ -173,6 +173,28 @@ describe("reconcilePfmAccounts and a YOUTUBE_DIRECT row", () => {
     expect(table.find((r) => r.id === "ca_yt")!.disconnectedAt).toBeNull();
   });
 
+  it("does not retire a direct channel when PFM lists another UC id with the same title", async () => {
+    vi.stubEnv("YOUTUBE_DIRECT_ROLLOUT", "all");
+    mockAxiosGet.mockResolvedValue({ data: { data: [{ id: "spc_other", platform: "youtube", username: "My Channel", user_id: "UCbbbbbbbbbbbbbbbbbbbbbb", status: "connected" }] } });
+    await reconcile(null);
+    expect(table.find((r) => r.id === "ca_yt")).toMatchObject({ provider: "YOUTUBE_DIRECT", campaignId: "camp_1", disconnectedAt: null });
+    expect(table.find((r) => r.platformUserId === "UCbbbbbbbbbbbbbbbbbbbbbb")).toMatchObject({ provider: "POST_FOR_ME" });
+  });
+
+  it("a direct conversion after the initial read wins and emits no stale updated row", async () => {
+    vi.stubEnv("YOUTUBE_DIRECT_ROLLOUT", "all");
+    const yt = table.find((r) => r.id === "ca_yt")!;
+    yt.provider = "POST_FOR_ME";
+    const original = connectedAccount.upsert.getMockImplementation()!;
+    connectedAccount.upsert.mockImplementationOnce(async (args: any) => {
+      Object.assign(yt, { provider: "YOUTUBE_DIRECT", accessToken: "fresh-direct-token" });
+      return original(args);
+    });
+    const result = await reconcile("YOUTUBE");
+    expect(yt).toMatchObject({ provider: "YOUTUBE_DIRECT", accessToken: "fresh-direct-token", campaignId: "camp_1", disconnectedAt: null });
+    expect(result.updated.map((r) => r.id)).not.toContain("ca_yt");
+  });
+
   it("off: Post for Me wins again, exactly as before the rollout (the rollback)", async () => {
     vi.stubEnv("YOUTUBE_DIRECT_ROLLOUT", "off");
     await reconcile("YOUTUBE");

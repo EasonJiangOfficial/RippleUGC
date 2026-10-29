@@ -148,3 +148,29 @@ describe("GET /api/community/creators/[id]/top-videos · scope", () => {
     });
   });
 });
+
+describe("GET /api/community/creators/[id]/top-videos · contract D", () => {
+  it("accepts the extended sort keys and falls back to views on junk", async () => {
+    for (const sort of ["recent", "likes", "comments", "shares", "saves"]) {
+      mockAggregateTopVideos.mockClear();
+      await GET(req(`?sort=${sort}`), params());
+      expect(mockAggregateTopVideos.mock.calls[0][2].sort).toBe(sort);
+    }
+    mockAggregateTopVideos.mockClear();
+    await GET(req("?sort=garbage"), params());
+    expect(mockAggregateTopVideos.mock.calls[0][2].sort).toBe("views");
+  });
+
+  it("drops creatorEmail from every row and never resolves the email", async () => {
+    mockAggregateTopVideos.mockResolvedValue({
+      ...emptyPage,
+      videos: [{ postId: "p1", creatorEmail: "creator@example.com" }],
+    });
+    const body = await (await GET(req(), params())).json();
+    expect(body.videos[0]).toEqual({ postId: "p1" });
+    expect("creatorEmail" in body.videos[0]).toBe(false);
+    expect(mockAggregateTopVideos.mock.calls[0][1]).toEqual([
+      { creatorId: CREATOR_ID, name: "Creator One" },
+    ]);
+  });
+});

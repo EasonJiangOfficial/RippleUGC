@@ -49,6 +49,26 @@ export function clipKey(platform: string, permalink: string | null | undefined):
   return `${platform}:${host}${path}${id ? `?v=${id}` : ""}`;
 }
 
+/**
+ * A substring every permalink with the same {@link clipKey} contains (the
+ * YouTube `v` id, else the last path segment), so a reader can find a clip's
+ * other rail copies with one `contains` query and confirm each hit with
+ * `clipKey`. Null when the permalink has no such segment.
+ */
+export function clipSearchToken(permalink: string | null | undefined): string | null {
+  if (!permalink) return null;
+  let url: URL;
+  try {
+    url = new URL(permalink);
+  } catch {
+    return null;
+  }
+  const v = url.searchParams.get("v");
+  if (v) return v;
+  const last = url.pathname.replace(/\/+$/, "").split("/").pop();
+  return last || null;
+}
+
 function rank(p: CrossRailPost): number[] {
   const decided =
     p.manualEarningsOverride != null || p.excludeFromEarnings || p.markedIrrelevantAt != null;

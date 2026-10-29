@@ -90,7 +90,7 @@ import {
   shouldEnqueueVideoMirror,
   isMirrorableSourceUrl,
   isMirrorableTikTokPageUrl,
-  type VideoMirrorSource,
+  type WarmableVideoMirrorSource,
   type WarmVideoMirrorState,
 } from "@/lib/inspiration/video-mirror";
 
@@ -212,10 +212,10 @@ export const WARM_CANDIDATE_SELECT = {
  */
 export function warmMirrorPayload(
   row: WarmMirrorCandidate,
-  source: VideoMirrorSource,
+  source: WarmableVideoMirrorSource,
 ):
-  | { videoId: string; source: VideoMirrorSource; pageUrl: string; strategy: "yt-dlp" }
-  | { videoId: string; source: VideoMirrorSource; sourceUrl: string; strategy: "direct-fetch" }
+  | { videoId: string; source: WarmableVideoMirrorSource; pageUrl: string; strategy: "yt-dlp" }
+  | { videoId: string; source: WarmableVideoMirrorSource; sourceUrl: string; strategy: "direct-fetch" }
   | null {
   if (row.platform === "TIKTOK") {
     // TikTok rows carry NO mediaUrl at all (verified: 0 of 2,927 PCV and 0 of
@@ -256,7 +256,7 @@ export function warmMirrorPayload(
  */
 export async function enqueueWarmMirrors(
   rows: readonly WarmMirrorCandidate[],
-  source: VideoMirrorSource,
+  source: WarmableVideoMirrorSource,
   now: number = Date.now(),
 ): Promise<WarmMirrorSummary> {
   let enqueued = 0;
@@ -472,7 +472,7 @@ export async function warmMirrorPublicCreatorVideos(
  */
 export async function warmMirrorPastedReference(
   row: WarmMirrorCandidate,
-  source: VideoMirrorSource,
+  source: WarmableVideoMirrorSource,
   now: number = Date.now(),
 ): Promise<boolean> {
   // The LIVE predicate, not the warm one — this is user-intent work, so it is

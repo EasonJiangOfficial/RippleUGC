@@ -1,4 +1,5 @@
 "use client";
+import { accountIsStale } from "@/lib/accounts/client-health";
 
 /**
  * DriveAutoPostSettings — the Google Drive "posting source" configuration.
@@ -138,6 +139,7 @@ interface CampaignAccount {
   platform: string;
   username: string;
   tokenExpiresAt: string | null;
+  tokenExpired?: boolean;
   /** Posting provider for this account. "YOUTUBE_DIRECT" is the only one
    *  that honors the YouTube category field; PFM accounts ignore it. */
   provider?: string | null;
@@ -712,7 +714,7 @@ export function DriveAutoPostSettings({
     driveCampaignBoosted && (drivePremiumRail ?? true) ? "BOOSTED" : "NORMAL";
   const driveAccountsOnCampaign = (
     driveCampaign?.connectedAccounts ?? []
-  ).filter((a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date());
+  ).filter((a) => !accountIsStale(a));
   /**
    * ⛳ THE ACCOUNT LIST FOLLOWS THE TOGGLE (owner, 2026-08-31, verbatim: *"make
    * sure that the count selection for Boosted versus normal is correct on there

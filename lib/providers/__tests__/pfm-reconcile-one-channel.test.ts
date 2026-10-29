@@ -156,6 +156,23 @@ describe("reconcilePfmAccounts: one connect binds one channel", () => {
     process.env = ORIGINAL_ENV;
   });
 
+  it.each(["absent", "listed"])("direct channel already on deal: unrelated PFM choices (%s direct) do not produce a warning or attach", async (listed) => {
+    process.env.YOUTUBE_DIRECT_ROLLOUT = "all";
+    table = [row("DIRECT", "YOUTUBE", { provider: "YOUTUBE_DIRECT", campaignId: DEAL }), row("A", "YOUTUBE"), row("C", "YOUTUBE", { disconnectedAt: new Date() })];
+    pfmLists(listed === "listed" ? ["DIRECT", "A", "NEW", "C"] : ["A", "NEW", "C"]);
+    const result = await reconcile();
+    expect(result.accountPick).toBe(false);
+    expect(onDeal()).toEqual(["DIRECT"]);
+  });
+
+  it.each(["other deal", "disconnected"])("a direct channel on %s does not suppress a genuine multiple-channel choice", async (state) => {
+    process.env.YOUTUBE_DIRECT_ROLLOUT = "all";
+    table = [row("DIRECT", "YOUTUBE", { provider: "YOUTUBE_DIRECT", campaignId: state === "other deal" ? "other" : DEAL, disconnectedAt: state === "disconnected" ? new Date() : null }), row("A", "YOUTUBE"), row("C", "YOUTUBE")];
+    pfmLists(["A", "C"]);
+    const result = await reconcile();
+    expect(result.accountPick).toBe(true);
+  });
+
   it.each(["YOUTUBE", "INSTAGRAM", "TIKTOK"] as const)(
     "%s: 3 channels, the creator connects B to deal D, and only B lands on D (the reported bug)",
     async (platform) => {

@@ -3,10 +3,14 @@
 **Latest verified snapshot — 2026-10-24 02:28:10 UTC read-only refresh:**
 The production ledger has 411 distinct successful migrations and zero unresolved.
 All 203 local names at that read are applied, including phase 1 account sets and
-approval defaults. The candidate now has 204 directories; its sole pending entry
-is `20261023180000_enable_deal_account_sets`. No production write was performed.
-This branch then adds `20261024000100_monthly_edit_limits`,
-`20261024000200_plan_credits_expiry` and `20261024000300_lite_legacy_limits` (207 directories, 4 pending; §1).
+approval defaults. `20261023180000_enable_deal_account_sets` was applied by #1859's
+production build (Vercel `dpl_BXgm71J1s1fhU8UBGsDQfaYnvg88` log: "All migrations have been
+successfully applied."). `20261024000000_post_feedback` was applied by #1860's production
+build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
+`20261024000000_post_feedback`", then success). `20261025000000_platform_post_video_mirror` was applied by #1865's production deploy (orchestrator report,
+2026-10-28; no production read from this branch). This branch then adds `20261029000100_monthly_edit_limits`,
+`20261029000200_plan_credits_expiry` and `20261029000300_lite_legacy_limits` (209 directories, 3 pending; §1).
+No production write was performed from this branch.
 Repeat §6 before applying any migration. This supersedes historical counts below.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -146,9 +150,11 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 207 migration
-   directories and 4 pending** against the 2026-10-24 02:28:10 UTC read-only refresh, plus the monthly edit limits,
-   the plan credits expiry and the legacy Lite flag, added on this branch 2026-10-23 (the figures §1 states, and the
+   both move. **The current local candidate carries 209 migration
+   directories and 3 pending** against the 2026-10-24 02:28:10 UTC read-only refresh
+   plus `20261024000000_post_feedback` (applied by #1860's production build) and
+   `20261025000000_platform_post_video_mirror` (applied by #1865's production deploy), plus the monthly edit
+   limits, the plan credits expiry and the legacy Lite flag, added on this branch (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -157,13 +163,12 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** (4 as of 2026-10-24): `20261023180000_enable_deal_account_sets`, from
-   `origin/main` (#1859). It removes the legacy uniqueness guard only after the phase 1 runtime gate.
-   Follow [the staged account-set rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md). Then
-   `20261024000100_monthly_edit_limits`, two additive `SiteSettings` columns, then
-   `20261024000200_plan_credits_expiry`, data only (run §1's plan credits expiry pre-flight before the deploy), then
-   `20261024000300_lite_legacy_limits`, one additive `User` column plus one flag write (§1's pre-flight and the §4
-   Lite Stripe env order).
+2. **The current pending migrations in §1** (3 as of 2026-10-28): `20261029000100_monthly_edit_limits`, two additive
+   `SiteSettings` columns, then `20261029000200_plan_credits_expiry`, data only (run §1's plan credits expiry pre-flight
+   before the deploy), then `20261029000300_lite_legacy_limits`, one additive `User` column plus one flag write (§1's
+   pre-flight and the §4 Lite Stripe env order). `20261025000000_platform_post_video_mirror` and
+   `20261024000000_post_feedback` are applied. `20261023180000_enable_deal_account_sets` is applied
+   (#1859's production build); see [the staged account-set rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -454,27 +459,39 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-10-24 02:28:10 UTC read-only refresh, plus three migrations added 2026-10-23
 
-`prisma/migrations/` has **207** migration directories in this branch. A fresh
-read-only production query (2026-10-24 02:28:10 UTC) verified all 203 prior local names applied, 411 distinct
-successful migrations in the ledger and zero unresolved migrations. `20261024000100_monthly_edit_limits`,
-`20261024000200_plan_credits_expiry` and `20261024000300_lite_legacy_limits` were added on this branch (renamed
-2026-10-24 so they sort after every migration on main), so repeat §6 before the deploy.
-**4 are pending** in the local candidate:
+`prisma/migrations/` has **209** migration directories in this branch. A fresh
+read-only production query verified all 203 prior local names applied, 411 distinct
+successful migrations in the ledger and zero unresolved migrations.
+`20261023180000_enable_deal_account_sets` (removes `DriveWatchFolder_campaignId_key`) was applied
+by #1859's production build on 2026-10-24 (Vercel `dpl_BXgm71J1s1fhU8UBGsDQfaYnvg88` build log).
+`20261024000000_post_feedback` landed after that query (authored as `20261023150000_post_feedback`
+and renamed so it sorts after the applied enable migration) and was applied by #1860's production
+build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
+`20261024000000_post_feedback`", then success). `20261025000000_platform_post_video_mirror` was
+applied by #1865's production deploy (orchestrator report, 2026-10-28; no production read from this branch).
+`20261029000100_monthly_edit_limits`, `20261029000200_plan_credits_expiry` and `20261029000300_lite_legacy_limits`
+were added on this branch (renamed 2026-10-28 so they sort after every applied migration), so repeat §6 before the
+deploy. **3 are pending** in the local candidate:
 
 ```text
-20261023180000_enable_deal_account_sets
-20261024000100_monthly_edit_limits
-20261024000200_plan_credits_expiry
-20261024000300_lite_legacy_limits
+20261029000100_monthly_edit_limits
+20261029000200_plan_credits_expiry
+20261029000300_lite_legacy_limits
 ```
 
-`prisma migrate deploy` applies all four in this order in one run, so the enable migration's gate below holds back
-the three credits migrations too: do not push a build that can migrate until that gate is cleared.
+`prisma migrate deploy` applies all three in this order in one run.
 
-`20261023180000_enable_deal_account_sets` removes `DriveWatchFolder_campaignId_key`. Do not push a
-preview or production build that can migrate until the complete phase 1 runtime
-admission fence and old-worker drain gate are cleared. Use the exact index and
-ledger prechecks in [the staged rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
+`20261025000000_platform_post_video_mirror` is additive only: three nullable columns on `"PlatformPost"`
+(`mirroredVideoKey TEXT`, `mirroredVideoAt TIMESTAMP(3)`, `videoMirrorAttemptedAt TIMESTAMP(3)`), `ADD COLUMN IF
+NOT EXISTS`, no default, no backfill, no index, no existing row changed. It cannot fail on apply and needs no
+pre-flight query. It backs the coach slideout's video mirror (owner 2026-10-25, "Yes, fetch and save
+(Recommended)"): the app selects the columns on the coach play route, and the Railway mirror worker writes them
+(source `PLATFORM_POST`). Apply it with the app, and deploy the Railway worker in the same release as, or before,
+the app. That order is a requirement, not a preference: an older worker given a `PLATFORM_POST` job writes the
+outcome to the wrong table (it fails quietly) and records nothing on `PlatformPost`, so every Instagram open in a
+new 10-minute window pays Looter2 again and every TikTok poll after a finished job starts another paid tiktok-api23
+job (the deterministic jobId merges duplicates only while a job is waiting or active). Railway's release step runs
+`prisma migrate deploy` before the worker starts, so deploying the worker first also applies this migration.
 
 `20261023120000_user_require_approval_by_default` is additive only: `User.requireApprovalByDefault
 BOOLEAN NOT NULL DEFAULT false` (Settings -> "Require approval by default", owner 2026-10-23), `ADD COLUMN IF NOT
@@ -485,13 +502,13 @@ poller), so apply it before (or with) the app and worker deploy.
 The already-applied phase 1 migration retains the legacy campaignId unique index.
 The pending phase 2 migration removes it only after old clients are fenced and drained. See [the staged rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
 
-`20261024000100_monthly_edit_limits` is additive only (owner 2026-10-23: "Just offer editing services for Pro and
+`20261029000100_monthly_edit_limits` is additive only (owner 2026-10-23: "Just offer editing services for Pro and
 Max. Don't offer any credits."): `SiteSettings.proMonthlyEditLimit INTEGER DEFAULT 7` and
 `SiteSettings.maxMonthlyEditLimit INTEGER DEFAULT 11`, both `ADD COLUMN IF NOT EXISTS`, nullable (NULL = unlimited).
 The DEFAULT fills the one existing row, so Pro includes 7 edits and Max 11 per billing period from the moment it
 applies. It cannot fail on apply. Each edit over the limit debits 4 purchased credits.
 
-`20261024000200_plan_credits_expiry` is data only (owner 2026-10-23, asked what happens to granted plan credits:
+`20261029000200_plan_credits_expiry` is data only (owner 2026-10-23, asked what happens to granted plan credits:
 "expire"). One `DO` block: every ACTIVE `CreditAccount` with `balanceCredits > 0`, no `TOPUP` ledger entry and no
 `CreditCycleEvent` (`cycleKey` `plan-credits-retired-2026-10-23`, `EXPIRY`) gets the credit-account advisory lock
 (same key and order as `lib/credits/tx.ts`), a row lock, one `EXPIRY` ledger entry for the whole balance, one
@@ -533,7 +550,7 @@ If any appear, the fix is `expireCycleCredits` (lib/credits/cycle.ts) for each o
 `cycleKey` (e.g. `plan-credits-retired-2026-10-23-late`). Never re-run this file: `migrate deploy` will not run an
 applied migration again, and the `cycleKey` guard already marks those accounts as done.
 
-`20261024000300_lite_legacy_limits` is additive plus one flag write (owner 2026-10-23: the new Lite is $29 with
+`20261029000300_lite_legacy_limits` is additive plus one flag write (owner 2026-10-23: the new Lite is $29 with
 1 UGC deal and 5 posts a day; asked about the existing Lite subscribers, "1. A": they keep their price and old
 limits). It adds `User.liteLegacyLimits BOOLEAN NOT NULL DEFAULT false` (`ADD COLUMN IF NOT EXISTS`; the DEFAULT
 fills every row with false) and sets it to true for every user with `plan = 'LITE'` and a non-null
@@ -573,6 +590,13 @@ SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripePriceId" IN ('<new 
 UPDATE "User" SET "liteLegacyLimits" = true  WHERE "plan" = 'LITE' AND "stripePriceId" IN ('<old $49 id>', '<old $528 id>') AND "liteLegacyLimits" = false;
 UPDATE "User" SET "liteLegacyLimits" = false WHERE "plan" = 'LITE' AND "stripePriceId" IN ('<new $29 id>', '<new $288 id>') AND "liteLegacyLimits" = true;
 ```
+
+`20261024000000_post_feedback` is additive only: one new table, `"PostFeedback"` (a coach's feedback on a
+member's post, append-only), with one index, one unique index on `("authorUserId", "clientKey")`, four
+cascading FKs (`User` x3, `PlatformPost`) and the role-guarded RLS block. No backfill, no existing row
+touched. The unique index is on an empty table, so it cannot fail on apply and needs no pre-flight query.
+Until it is applied, the coach post-feedback routes
+(`app/api/org/members/[creatorId]/posts/[postId]/**`) error, so deploy the migration with the app.
 
 `20261022120000_discord_trending_feed_one_per_org` is additive (community Inspo channel,
 handoffs/2026-10-22-community-discord-inspo-channel.md): it adds the nullable

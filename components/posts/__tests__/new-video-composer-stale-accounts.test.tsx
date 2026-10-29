@@ -166,10 +166,15 @@ describe("composerAccountIsStale", () => {
     ).toBe(true);
   });
 
+  it("keeps a refreshable direct YouTube account selectable when server health is false", () => {
+    expect(composerAccountIsStale({ ...HEALTHY, platform: "YOUTUBE", provider: "YOUTUBE_DIRECT", tokenExpired: false, tokenExpiresAt: "2020-01-01T00:00:00.000Z" })).toBe(false);
+  });
+
   it("is true for a genuinely expired direct-provider token", () => {
     expect(
       composerAccountIsStale({
         ...HEALTHY,
+        tokenExpired: undefined,
         tokenExpiresAt: "2020-01-01T00:00:00.000Z",
       }),
     ).toBe(true);
@@ -250,6 +255,7 @@ describe("the boundary between live and stale", () => {
     expect(
       composerAccountIsStale({
         ...HEALTHY,
+        tokenExpired: undefined,
         tokenExpiresAt: new Date().toISOString(),
       }),
     ).toBe(true);

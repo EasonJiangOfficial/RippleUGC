@@ -51,6 +51,9 @@ const FONT_SOURCES = [
   },
 ] as const;
 
+/** The files read at runtime, shipped by next.config.ts outputFileTracingIncludes. */
+export const INVOICE_FONT_MODULES: readonly string[] = FONT_SOURCES.map((s) => s.module);
+
 /** Where the per-process TTF copies live (resvg only accepts file PATHS). */
 export const INVOICE_FONT_DIR = path.join(tmpdir(), "rippleugc-invoice-fonts");
 
@@ -67,20 +70,44 @@ function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/**
+ * Where a font source lives on disk.
+ *
+ * Turbopack compiles `require.resolve(<variable>)` into an unconditional
+ * "Cannot find module as expression is too dynamic" throw, so in the
+ * production bundle the module-resolution path below ALWAYS fails. The
+ * function root's `node_modules`, where `outputFileTracingIncludes` ships
+ * these exact files (next.config.ts), is tried first; module
+ * resolution stays as the fallback for unbundled runs (tsx, vitest) where
+ * `node_modules` is not under the cwd.
+ */
+async function resolveFontSource(moduleId: string): Promise<string> {
+  const shipped = path.join(/*turbopackIgnore: true*/ process.cwd(), "node_modules", moduleId);
+  try {
+    await stat(/*turbopackIgnore: true*/ shipped);
+    return shipped;
+  } catch {
+    // fall through to module resolution
+  }
+  try {
+    return require.resolve(moduleId);
+  } catch (err) {
+    throw new InvoiceFontError(
+      `cannot resolve ${moduleId} (not at ${shipped}; is the @fontsource package a production dep?): ${describeError(err)}`,
+    );
+  }
+}
+
 async function prepareFontFile(
   source: (typeof FONT_SOURCES)[number],
 ): Promise<string> {
-  let woffPath: string;
-  try {
-    woffPath = require.resolve(source.module);
-  } catch (err) {
-    throw new InvoiceFontError(
-      `cannot resolve ${source.module} (is the @fontsource package a production dep?): ${describeError(err)}`,
-    );
-  }
+  const woffPath = await resolveFontSource(source.module);
   let woffBytes: Buffer;
   try {
-    woffBytes = await readFile(woffPath);
+    // turbopackIgnore on every fs call that sees a cwd-rooted path: without
+    // it Turbopack traces the WHOLE project into the function (measured:
+    // 298 -> 4,763 files for the invoice PDF route).
+    woffBytes = await readFile(/*turbopackIgnore: true*/ woffPath);
   } catch (err) {
     throw new InvoiceFontError(`cannot read ${woffPath}: ${describeError(err)}`);
   }

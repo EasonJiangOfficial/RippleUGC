@@ -100,24 +100,13 @@ import { prisma } from "@/lib/prisma";
 import { requireReferenceVideoViewer } from "@/lib/inspiration/reference-video-access";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
-  resolvePlayableVideoUrl,
-  type PlaybackRow,
-  type PlaybackResolution,
-} from "@/lib/inspiration/media-proxy";
-import { enqueueVideoMirror } from "@/lib/queue";
-import {
-  shouldEnqueueVideoMirror,
-  isMirrorableSourceUrl,
-  isMirrorableTikTokPageUrl,
-  type VideoMirrorState,
-} from "@/lib/inspiration/video-mirror";
+  playbackResponse,
+  type PlaybackRowWithMirror,
+} from "@/lib/inspiration/playback-response";
 
 type Params = { params: Promise<{ id: string }> };
 
 type VideoSource = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | "TRENDING_FORMAT_EXAMPLE";
-
-/** Row shape this route needs: playback inputs plus the mirror bookkeeping. */
-type PlaybackRowWithMirror = PlaybackRow & VideoMirrorState;
 
 function parseSource(raw: string | null): VideoSource | null {
   if (raw === "TREND_VIDEO") return "TREND_VIDEO";
@@ -213,33 +202,6 @@ async function persistMediaUrl(source: VideoSource, id: string, mediaUrl: string
   await prisma.publicCreatorVideo.update({ where: { id }, data: { mediaUrl } });
 }
 
-/** The exact JSON body every `?probe=1` request answers with, regardless of
- *  which of the four PlaybackResolution states was resolved. Always 200. */
-interface ProbeBody {
-  readonly state: PlaybackResolution["status"];
-  readonly reason: string;
-  /**
-   * The resolved playable URL — present ONLY when `state === "playable"`.
-   *
-   * Added 2026-07-26 to delete a whole round trip from every play. The probe
-   * had already resolved a real playable URL (a presigned S3 GET, or a live CDN
-   * link) and then threw it away; the client reacted by pointing
-   * `<video src>` at THIS SAME ROUTE minus `probe=1`, which re-ran
-   * requireSession + a second rate-limit EVAL + a second Prisma findUnique + a
-   * fresh presign purely to 302 to a URL the previous request already held.
-   *
-   * This is NOT a new disclosure: the 302 hands that exact URL to that exact
-   * browser one request later, so the client's capability is unchanged — only
-   * the number of hops is. It also fixes SCRUBBING: the redirect is
-   * `private, no-store`, so the browser could not cache it and re-entered this
-   * route (session + rate limit + DB read + presign) on every media Range
-   * request during a seek, which is what made the 60/min play bucket reachable
-   * at all. Pointing `<video>` straight at the origin sends Range where it
-   * belongs.
-   */
-  readonly url?: string;
-}
-
 export async function GET(req: NextRequest, { params }: Params) {
   // ⬅️ WAS `requireSession()` (2026-09-03) — see the insights sibling for the
   // full note. Playback resolves an inspiration-corpus row and can trigger a
@@ -295,197 +257,18 @@ export async function GET(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  const resolution = await resolvePlayableVideoUrl(row, {
+  // Resolve -> playable (+ lazy mirror) / preparing (TikTok enqueue, the 24h
+  // cooldown, the retry=1 force path) / terminal answers. Moved verbatim to
+  // lib/inspiration/playback-response.ts (2026-10-25) so the coach slideout's
+  // member-post play route runs the SAME spend rules; the module doc above
+  // still describes every branch.
+  return playbackResponse({
+    source,
+    row,
+    userId,
+    probe,
+    retry: req.nextUrl.searchParams.get("retry") === "1",
+    rateKeyPrefix: "inspiration",
     persistMediaUrl: (rowId, mediaUrl) => persistMediaUrl(source, rowId, mediaUrl),
   });
-
-  if (resolution.status === "playable") {
-    // Background mirror on first play. We are about to serve an EXPIRING URL
-    // (a live Instagram CDN link, whether stored or freshly re-scraped), so
-    // this is the one moment we are guaranteed to hold bytes worth copying.
-    // Strictly a side-effect: `enqueueVideoMirror` never throws, and nothing
-    // below depends on its outcome, so a Redis outage or a failed mirror
-    // leaves this response byte-identical to the pre-mirror behavior.
-    //
-    // `origin === "mirror"` means we are already serving from S3 — nothing to
-    // copy. The two de-dup layers are `shouldEnqueueVideoMirror` (row already
-    // mirrored / inside the failure cooldown) and the deterministic jobId in
-    // `enqueueVideoMirror`, which collapses concurrent first-plays into one job.
-    if (resolution.origin !== "mirror" && shouldEnqueueVideoMirror(row) && isMirrorableSourceUrl(resolution.url)) {
-      await enqueueVideoMirror({ videoId: row.id, source, sourceUrl: resolution.url });
-    }
-
-    if (probe) {
-      return NextResponse.json(
-        {
-          state: "playable",
-          reason: resolution.origin,
-          url: resolution.url,
-        } satisfies ProbeBody,
-      );
-    }
-    return NextResponse.redirect(resolution.url, {
-      status: 302,
-      headers: {
-        // Never let the browser or an intermediary cache this redirect: the
-        // target is either a short-lived signed CDN link that may already have
-        // rotated on the next open, or a presigned S3 GET that expires in an
-        // hour. Both are per-request; caching either would break playback.
-        "Cache-Control": "private, no-store",
-      },
-    });
-  }
-
-  if (resolution.status === "preparing") {
-    // TikTok, no mirror yet (see media-proxy.ts's module doc — this is
-    // TikTok's ONLY path to playable bytes). `shouldEnqueueVideoMirror` is the
-    // SAME dedup predicate the playable branch above uses for Instagram: it
-    // is false only when a PRIOR attempt already failed and we're still
-    // inside the 24h cooldown, which is exactly the "don't retry a
-    // deleted/400 post forever" signal this route needs.
-    // A mirror job is worthless without a page url to resolve against, and
-    // enqueuing one anyway would cost the user the full 60s poll before the
-    // worker rejected it as `missing-source`. `postUrl` is non-nullable in all
-    // three source tables today, so this is defense-in-depth against a future
-    // schema change rather than a live path — but the honest answer is
-    // available immediately, so give it immediately.
-    //
-    // The url is ALSO host-gated here, mirroring the `isMirrorableSourceUrl`
-    // check the Instagram branch above applies before enqueuing: `pageUrl`
-    // becomes the `url` query param to tiktok-api23's RapidAPI
-    // `/api/download/video` resolve endpoint on the worker, so it must
-    // already be a real tiktok.com post url before it ever reaches Redis.
-    // The worker re-validates at the point of use too — a job payload
-    // crosses Redis in between — but a bad row must never become a job in
-    // the first place.
-    if (!row.postUrl || !isMirrorableTikTokPageUrl(row.postUrl)) {
-      const body = {
-        state: "unavailable",
-        reason: row.postUrl ? "unmirrorable-post-url" : "missing-post-url",
-      } as const;
-      return probe
-        ? NextResponse.json(body satisfies ProbeBody)
-        : NextResponse.json(
-            { error: "Playback temporarily unavailable", reason: body.reason },
-            { status: 503 },
-          );
-    }
-
-    // `retry=1` — the user pressed Retry on a `tiktok-mirror-failed` panel.
-    //
-    // Without this the button was a LIE. `shouldEnqueueVideoMirror` stays false
-    // for the whole 24h `MIRROR_FAILURE_COOLDOWN_MS`, so Retry re-probed, got
-    // the same `unavailable` / `tiktok-mirror-failed` answer, and rendered the
-    // identical panel — for a full day, on a failure whose dominant cause is a
-    // TRANSIENT tiktok-api23 204 (measured 2026-07-26: 5 of 6 posts that failed
-    // a resolve resolved successfully within the next minute). An explicit
-    // human "try this again" is exactly the signal the cooldown cannot see, so
-    // it overrides it.
-    //
-    // Bounded three ways so it can never become a budget hole: it costs its own
-    // narrow rate-limit bucket (below), repeated clicks inside
-    // VIDEO_MIRROR_FORCE_BUCKET_MS collapse onto one deterministic jobId, and
-    // the resolve itself still runs under `ensureTikTokApi23Budget`.
-    const forceRetry = req.nextUrl.searchParams.get("retry") === "1";
-    if (forceRetry && !shouldEnqueueVideoMirror(row)) {
-      const forceRl = await checkRateLimit(`inspiration-video-mirror-force:${userId}`, {
-        maxRequests: 10,
-        windowSec: 60,
-      });
-      if (forceRl.allowed) {
-        await enqueueVideoMirror(
-          {
-            videoId: row.id,
-            source,
-            pageUrl: row.postUrl,
-            strategy: "yt-dlp",
-          },
-          { force: true },
-        );
-        const body = { state: "preparing", reason: "tiktok-mirror-pending" } as const;
-        return probe
-          ? NextResponse.json(body satisfies ProbeBody)
-          : NextResponse.json(body, { status: 202 });
-      }
-      // Over the force budget: fall through to the honest terminal answer
-      // below rather than inventing a `preparing` state nothing is working on.
-    }
-
-    if (shouldEnqueueVideoMirror(row)) {
-      // The return value is deliberately OBSERVED rather than discarded.
-      // `enqueueVideoMirror` never throws (by design — see its doc), so a
-      // dropped job used to be indistinguishable from a queued one right here:
-      // this branch answered `preparing` either way and the client polled for
-      // 58 s regardless. Logging the false case is what makes "the user saw
-      // Preparing but nothing was ever working on it" a greppable event
-      // instead of an inference. Still NOT an error to the caller: a mirror we
-      // could not queue is retried on the very next play (no
-      // `videoMirrorAttemptedAt` is stamped), so failing the request would
-      // turn a recoverable side-effect miss into a user-visible outage.
-      const queued = await enqueueVideoMirror({
-        videoId: row.id,
-        source,
-        // TikTok has no CDN url to hand the worker (see module doc) — only
-        // the page url, which the worker exchanges for a directly-fetchable
-        // CDN url via tiktok-api23's RapidAPI `/api/download/video` endpoint
-        // (lib/inspiration/video-mirror.ts#mirrorTikTokVideoToStorage).
-        pageUrl: row.postUrl,
-        // Wire value is a legacy name kept for backward compat with in-flight
-        // Redis jobs — nothing on this path spawns yt-dlp any more.
-        strategy: "yt-dlp",
-      });
-
-      if (!queued) {
-        console.warn(
-          `[video-mirror] play route could NOT confirm a mirror job for ${source}/${row.id} — answering "preparing" anyway, but this play has nothing working on it`,
-        );
-      }
-
-      if (probe) {
-        return NextResponse.json(
-          { state: "preparing", reason: resolution.reason } satisfies ProbeBody,
-        );
-      }
-      return NextResponse.json(
-        { state: "preparing", reason: resolution.reason },
-        { status: 202 },
-      );
-    }
-
-    // shouldEnqueueVideoMirror() is false: a previous mirror attempt already
-    // failed and we're still inside MIRROR_FAILURE_COOLDOWN_MS (24h). Report
-    // this honestly as a terminal failure rather than `preparing` again —
-    // otherwise a deleted/geo-blocked/400 TikTok post would poll forever.
-    if (probe) {
-      return NextResponse.json(
-        { state: "unavailable", reason: "tiktok-mirror-failed" } satisfies ProbeBody,
-      );
-    }
-    return NextResponse.json(
-      { error: "Playback temporarily unavailable", reason: "tiktok-mirror-failed" },
-      { status: 503 },
-    );
-  }
-
-  if (resolution.status === "unsupported") {
-    if (probe) {
-      return NextResponse.json(
-        { state: "unsupported", reason: resolution.reason } satisfies ProbeBody,
-      );
-    }
-    return NextResponse.json(
-      { error: "Playback not supported for this video", reason: resolution.reason },
-      { status: 501 },
-    );
-  }
-
-  if (probe) {
-    return NextResponse.json(
-      { state: "unavailable", reason: resolution.reason } satisfies ProbeBody,
-    );
-  }
-  return NextResponse.json(
-    { error: "Playback temporarily unavailable", reason: resolution.reason },
-    { status: 503 },
-  );
 }

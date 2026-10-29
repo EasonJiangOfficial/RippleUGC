@@ -30,7 +30,9 @@ import {
 import type { TopVideosPage } from "@/lib/community/dashboard-types";
 
 const rangeSchema = z.enum(["day", "week", "month", "all", "custom"]).catch("all");
-const sortSchema = z.enum(["views", "recent"]).catch("views");
+const sortSchema = z
+  .enum(["recent", "views", "likes", "comments", "shares", "saves"])
+  .catch("views");
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -91,7 +93,7 @@ export async function GET(req: NextRequest, { params }: Params) {
         email: membership.creator.email,
       },
     ],
-    { range, start, end, offset, limit, sort },
+    { range, start, end, offset, limit, sort, perCreator: true },
     // No scopeBrandId: keep the DISPLAY lens' unattached/personal-campaign
     // accounts (#244/#1178 — an account with no campaign is not an orphan).
     // hideMarkedIrrelevant opts into hiding brand-marked-irrelevant posts

@@ -24,6 +24,9 @@ interface MockEntry {
 }
 
 const { mockState, ioRedisCtor } = vi.hoisted(() => {
+  // vi.hoisted runs before the file's imports are bound.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { EventEmitter } = require("node:events") as typeof import("node:events");
   type State = {
     store: Map<string, { value: number; expiresAt: number | null }>;
     now: number;
@@ -37,6 +40,27 @@ const { mockState, ioRedisCtor } = vi.hoisted(() => {
      * it from here and invoke it directly.
      */
     errorHandlers: Array<(err: Error) => void>;
+    /**
+     * How `connect()` behaves. The mock follows real ioredis 5's connection
+     * lifecycle (`wait` -> `connecting` -> `ready`) and its offline-queue
+     * guard: with `enableOfflineQueue: false` a command issued while the
+     * client is not `ready`, or while its socket is no longer writable, is
+     * REJECTED with the exact production message
+     * (node_modules/ioredis/built/Redis.js, `sendCommand`). "async" (the
+     * default) is ready 5 ms later, like a real handshake; "manual" waits for
+     * `becomeReady()`; "fail" rejects the connect like ECONNREFUSED.
+     */
+    connectMode: "async" | "manual" | "fail";
+    /** Every client constructed, with the options it was given. */
+    clients: Array<{
+      options: Record<string, unknown>;
+      instance: {
+        status: string;
+        becomeReady(): void;
+        dropSocket(): void;
+        listenerCount(event: string): number;
+      };
+    }>;
   };
   const state: State = {
     store: new Map(),
@@ -44,6 +68,8 @@ const { mockState, ioRedisCtor } = vi.hoisted(() => {
     throwOnNextCall: false,
     callLog: [],
     errorHandlers: [],
+    connectMode: "async",
+    clients: [],
   };
 
   function reapExpired(): void {
@@ -60,20 +86,69 @@ const { mockState, ioRedisCtor } = vi.hoisted(() => {
     }
   }
 
-  class MockRedis {
-    on(event: string, handler: (...args: unknown[]) => void): this {
+  class MockRedis extends EventEmitter {
+    status = "wait";
+    stream: { writable: boolean } | null = null;
+    readonly options: Record<string, unknown>;
+    constructor(options: Record<string, unknown> = {}) {
+      super();
+      this.options = options;
+      state.clients.push({ options, instance: this });
+    }
+    on(event: string | symbol, handler: (...args: unknown[]) => void): this {
       if (event === "error") {
         state.errorHandlers.push(handler as (err: Error) => void);
       }
-      return this;
+      return super.on(event, handler);
+    }
+    /** Finish the handshake: the socket is writable and `ready` fires. */
+    becomeReady(): void {
+      this.stream = { writable: true };
+      this.status = "ready";
+      this.emit("ready");
+    }
+    /**
+     * The socket died under a `ready` client (a Vercel instance thawed after
+     * its idle TCP connection was dropped). ioredis keeps reporting `ready`
+     * until its close handler runs, then reconnects (`reconnecting` -> `ready`).
+     */
+    dropSocket(): void {
+      if (this.stream) this.stream.writable = false;
+      setTimeout(() => {
+        this.status = "reconnecting";
+        this.stream = null;
+        setTimeout(() => this.becomeReady(), 50);
+      }, 0);
     }
     async connect(): Promise<void> {
-      // no-op
+      if (this.status !== "wait" && this.status !== "end") {
+        throw new Error("Redis is already connecting/connected");
+      }
+      this.status = "connecting";
+      if (state.connectMode === "fail") {
+        this.status = "reconnecting";
+        throw new Error("connect ECONNREFUSED 127.0.0.1:6379");
+      }
+      if (state.connectMode === "manual") return;
+      await new Promise((r) => setTimeout(r, 5));
+      this.becomeReady();
     }
     async quit(): Promise<"OK"> {
+      this.status = "end";
       return "OK";
     }
+    /** ioredis `sendCommand`'s writability check under `enableOfflineQueue: false`. */
+    private guard(): void {
+      const writable =
+        this.status === "ready" && this.stream !== null && this.stream.writable;
+      if (!writable && this.options.enableOfflineQueue === false) {
+        throw new Error(
+          "Stream isn't writeable and enableOfflineQueue options is false",
+        );
+      }
+    }
     async incr(key: string): Promise<number> {
+      this.guard();
       maybeThrow();
       state.callLog.push(`incr:${key}`);
       reapExpired();
@@ -86,6 +161,7 @@ const { mockState, ioRedisCtor } = vi.hoisted(() => {
       return next;
     }
     async expire(key: string, seconds: number): Promise<number> {
+      this.guard();
       maybeThrow();
       state.callLog.push(`expire:${key}:${seconds}`);
       reapExpired();
@@ -96,6 +172,7 @@ const { mockState, ioRedisCtor } = vi.hoisted(() => {
       return 1;
     }
     async get(key: string): Promise<string | null> {
+      this.guard();
       maybeThrow();
       state.callLog.push(`get:${key}`);
       reapExpired();
@@ -103,12 +180,14 @@ const { mockState, ioRedisCtor } = vi.hoisted(() => {
       return e ? String(e.value) : null;
     }
     async del(key: string): Promise<number> {
+      this.guard();
       maybeThrow();
       state.callLog.push(`del:${key}`);
       reapExpired();
       return state.store.delete(key) ? 1 : 0;
     }
     async getdel(key: string): Promise<string | null> {
+      this.guard();
       maybeThrow();
       state.callLog.push(`getdel:${key}`);
       reapExpired();
@@ -138,6 +217,8 @@ import {
   WINDOW_SECONDS,
   THROTTLE_KEY_PREFIX,
   PENDING_KEY_PREFIX,
+  THROTTLE_REDIS_TIMEOUT_MS,
+  THROTTLE_NOT_READY_COOLDOWN_MS,
 } from "../throttle";
 
 beforeEach(() => {
@@ -146,6 +227,8 @@ beforeEach(() => {
   mockState.throwOnNextCall = false;
   mockState.callLog = [];
   mockState.errorHandlers = [];
+  mockState.connectMode = "async";
+  mockState.clients = [];
   __resetThrottleClientForTests();
 });
 
@@ -324,5 +407,150 @@ describe("throttle client's on('error', ...) handler", () => {
     }
     expect(consoleErr).not.toHaveBeenCalled();
     consoleErr.mockRestore();
+  });
+});
+
+// ─── Connection not ready (production: Vercel /api/cron/worker-observer) ────
+//
+// Regression for the recurring Vercel runtime error
+//   "[alerts/throttle] Redis error for fp=…: Stream isn't writeable and
+//    enableOfflineQueue options is false"
+// The throttle client runs with `enableOfflineQueue: false`, and ioredis
+// REJECTS a command issued before the handshake finishes or after the socket
+// died. Every cold serverless instance issued its first INCR while the client
+// was still `connecting`, so its first alert skipped the throttle (fail-open:
+// an unthrottled DB write, the window never opened, the pending count never
+// drained) and logged the error above. A thawed instance whose idle socket
+// had been dropped hit the same rejection. The client must wait, bounded, for
+// a writable connection before issuing a command.
+describe("shouldRecordAlert — connection not ready yet", () => {
+  it("a cold client's first call waits for the handshake and reaches Redis, with no error logged", async () => {
+    const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {});
+    const first = await shouldRecordAlert("fp_cold");
+    expect(first).toEqual({ proceed: true, pendingIncrement: 0 });
+    expect(mockState.callLog).toContain(`incr:${THROTTLE_KEY_PREFIX}fp_cold`);
+    expect(mockState.callLog).toContain(`expire:${THROTTLE_KEY_PREFIX}fp_cold:${WINDOW_SECONDS}`);
+    // The first call opened the window, so the second is throttled.
+    expect((await shouldRecordAlert("fp_cold")).proceed).toBe(false);
+    expect(consoleErr).not.toHaveBeenCalled();
+    consoleErr.mockRestore();
+  });
+
+  it("a burst on a fresh instance is throttled: concurrent first calls write once", async () => {
+    const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {});
+    const decisions = await Promise.all(
+      Array.from({ length: 5 }, () => shouldRecordAlert("fp_burst")),
+    );
+    const allowed = decisions.filter((d) => d.proceed);
+    expect(allowed).toHaveLength(1);
+    // Every suppressed occurrence is counted once: either folded into the
+    // allowed write (its GETDEL ran after some of the INCRs) or still pending.
+    const stillPending = mockState.store.get(`${PENDING_KEY_PREFIX}fp_burst`)?.value ?? 0;
+    expect(allowed[0].pendingIncrement + stillPending).toBe(4);
+    expect(mockState.clients).toHaveLength(1);
+    expect(consoleErr).not.toHaveBeenCalled();
+    expect(mockState.clients[0].instance.listenerCount("ready")).toBe(0);
+    expect(mockState.clients[0].instance.listenerCount("end")).toBe(0);
+    consoleErr.mockRestore();
+  });
+
+  it("a socket dropped under a 'ready' client (thawed instance) waits for the reconnect instead of failing open", async () => {
+    const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {});
+    await shouldRecordAlert("fp_thaw"); // warm the client
+    const client = mockState.clients[0].instance;
+    expect(client.status).toBe("ready");
+    mockState.now += WINDOW_SECONDS * 1000 + 1;
+
+    client.dropSocket();
+    const decision = await shouldRecordAlert("fp_thaw");
+    expect(decision).toEqual({ proceed: true, pendingIncrement: 0 });
+    expect(client.status).toBe("ready");
+    expect((await shouldRecordAlert("fp_thaw")).proceed).toBe(false);
+    expect(consoleErr).not.toHaveBeenCalled();
+    consoleErr.mockRestore();
+  });
+
+  it("a client that never becomes ready fails open within the bound, logs once, issues no command and leaves no listeners", async () => {
+    vi.useFakeTimers();
+    try {
+      const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {});
+      mockState.connectMode = "manual";
+      const pending = shouldRecordAlert("fp_hung");
+      await vi.advanceTimersByTimeAsync(THROTTLE_REDIS_TIMEOUT_MS);
+      await expect(pending).resolves.toEqual({ proceed: true, pendingIncrement: 0 });
+      expect(consoleErr).toHaveBeenCalledTimes(1);
+      expect(consoleErr.mock.calls[0]?.[0]).toContain("[alerts/throttle]");
+      expect(consoleErr.mock.calls[0]?.[0]).toContain("readiness timed out");
+      expect(mockState.callLog).toEqual([]);
+      const client = mockState.clients[0].instance;
+      expect(client.listenerCount("ready")).toBe(0);
+      expect(client.listenerCount("end")).toBe(0);
+      consoleErr.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("after a failed wait, calls inside the cooldown fail open at once; after it, the recovered client throttles again", async () => {
+    vi.useFakeTimers();
+    try {
+      const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {});
+      mockState.connectMode = "manual";
+      const first = shouldRecordAlert("fp_outage");
+      await vi.advanceTimersByTimeAsync(THROTTLE_REDIS_TIMEOUT_MS);
+      await first;
+
+      // Inside the cooldown: no second bounded wait per alert during an outage.
+      let settled = false;
+      const second = shouldRecordAlert("fp_outage").then((d) => {
+        settled = true;
+        return d;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(true);
+      expect(await second).toEqual({ proceed: true, pendingIncrement: 0 });
+      expect(mockState.callLog).toEqual([]);
+
+      // Redis comes back; past the cooldown the throttle works again.
+      mockState.clients[0].instance.becomeReady();
+      await vi.advanceTimersByTimeAsync(THROTTLE_NOT_READY_COOLDOWN_MS);
+      expect((await shouldRecordAlert("fp_outage")).proceed).toBe(true);
+      expect((await shouldRecordAlert("fp_outage")).proceed).toBe(false);
+      consoleErr.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a refused connect fails open with no unhandled rejection", async () => {
+    const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {});
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      mockState.connectMode = "fail";
+      const decision = await shouldRecordAlert("fp_refused");
+      expect(decision).toEqual({ proceed: true, pendingIncrement: 0 });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+      expect(consoleErr).toHaveBeenCalledTimes(1);
+      expect(mockState.callLog).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      consoleErr.mockRestore();
+    }
+  });
+
+  it("keeps the offline queue off, connects lazily and bounds every command", async () => {
+    await shouldRecordAlert("fp_options");
+    expect(mockState.clients).toHaveLength(1);
+    expect(mockState.clients[0].options).toEqual(
+      expect.objectContaining({
+        enableOfflineQueue: false,
+        lazyConnect: true,
+        maxRetriesPerRequest: 1,
+        commandTimeout: THROTTLE_REDIS_TIMEOUT_MS,
+      }),
+    );
   });
 });

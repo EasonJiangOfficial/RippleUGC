@@ -107,7 +107,7 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
     expect(screen.getByTestId("pane-roadmap")).toBeTruthy();
     expect(screen.queryByTestId("pane-notes")).toBeNull();
 
-    await user.click(screen.getByRole("tab", { name: /^notes$/i }));
+    await user.click(screen.getByRole("tab", { name: /^info$/i }));
     expect(screen.getByTestId("pane-notes")).toBeTruthy();
     expect(screen.queryByTestId("pane-roadmap")).toBeNull();
   });
@@ -125,9 +125,26 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
     // is that the tabs come BACK by default on the coaching AND brand side —
     // this suite runs describe.each over both apiPrefixes.
     expect(screen.getByRole("tab", { name: /roadmap/i })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /^notes$/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /^info$/i })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /to-dos/i })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /weekly goals/i })).toBeTruthy();
+  });
+
+  it("labels the contact/1:1 tab 'Info', not 'Notes' (2026-10-23 — the progress log is the notes)", () => {
+    render(
+      <CreatorMemberOpsCard
+        memberId="m-1"
+        apiPrefix={apiPrefix}
+        orgLabel={orgLabel}
+      />,
+    );
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+      "Roadmap",
+      "To-dos",
+      "Weekly goals",
+      "Info",
+    ]);
+    expect(screen.queryByRole("tab", { name: /notes/i })).toBeNull();
   });
 
   it("threads this org's apiPrefix (and `embedded`) into EVERY pane", async () => {
@@ -145,7 +162,7 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
       [/roadmap/i, "pane-roadmap"],
       [/to-dos/i, "pane-todos"],
       [/weekly goals/i, "pane-weekly-goals"],
-      [/^notes$/i, "pane-notes"],
+      [/^info$/i, "pane-notes"],
     ];
     for (const [tabName, testid] of panes) {
       await user.click(screen.getByRole("tab", { name: tabName }));
@@ -175,7 +192,7 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
       [/roadmap/i, "pane-roadmap"],
       [/to-dos/i, "pane-todos"],
       [/weekly goals/i, "pane-weekly-goals"],
-      [/^notes$/i, "pane-notes"],
+      [/^info$/i, "pane-notes"],
     ];
     for (const [tabName, testid] of mutatingPanes) {
       await user.click(screen.getByRole("tab", { name: tabName }));
@@ -197,7 +214,7 @@ describe.each(ORGS)("CreatorMemberOpsCard [$orgLabel]", ({ apiPrefix, orgLabel }
       [/roadmap/i, "pane-roadmap"],
       [/to-dos/i, "pane-todos"],
       [/weekly goals/i, "pane-weekly-goals"],
-      [/^notes$/i, "pane-notes"],
+      [/^info$/i, "pane-notes"],
     ];
     for (const [tabName, testid] of mutatingPanes) {
       await user.click(screen.getByRole("tab", { name: tabName }));

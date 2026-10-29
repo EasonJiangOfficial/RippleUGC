@@ -552,6 +552,13 @@ export async function remainingPostsToday(
  */
 type CampaignCapDb = Pick<PrismaClient, "user" | "campaign">;
 
+/**
+ * ⛔ The cap refuses only a row the cap counts. A path that writes a campaign
+ * row asks `countsTowardDealCap` (lib/campaign/deal-cap-scope.ts) about that row
+ * first and calls this only on a yes: a joined program replica never counts,
+ * so a join never runs this (owner, 2026-10-23, community first; every replica
+ * since).
+ */
 export async function canCreateCampaign(
   userId: string,
   db: CampaignCapDb = prisma,

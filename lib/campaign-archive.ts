@@ -59,6 +59,7 @@ import {
   type EffectivePlanUser,
   type Plan,
 } from "@/lib/plan";
+import { ownActiveCampaignWhere } from "@/lib/campaign/deal-cap-scope";
 
 /** Reason an archive was created. */
 export const ARCHIVE_REASON = {
@@ -91,44 +92,13 @@ export function activeCampaignWhere(userId: string): Prisma.CampaignWhereInput {
 }
 
 /**
- * The WHERE clause for campaigns that COUNT TOWARD THE PERSONAL PLAN CAP —
- * the creator's OWN campaigns only. A joined brand/community program replica
- * (created by lib/campaign/join-campaign.ts with `masterCampaignId` set) is
- * NOT the creator's own campaign: it must never consume a plan slot, never
- * force a downgrade reconcile, and never be archived by one. Owner-reported
- * bug 2026-07-02: joining open programs (Cantina, "UGC Program" campaigns,
- * communities) was eating the campaign cap and those programs were being
- * archived on downgrade with no way to reactivate. `masterCampaignId: null`
- * is the single discriminator (own standalone campaign).
+ * The WHERE clause for campaigns that COUNT TOWARD THE PERSONAL PLAN CAP. It
+ * lives in lib/campaign/deal-cap-scope.ts beside `countsTowardDealCap`, its JS
+ * twin that every create path asks before running the cap, so the count and
+ * the gate cannot drift apart again. Re-exported here, where its readers
+ * import it from.
  */
-export function ownActiveCampaignWhere(
-  userId: string,
-): Prisma.CampaignWhereInput {
-  return {
-    userId,
-    archivedAt: null,
-    masterCampaignId: null,
-    // Community program replicas + open master templates (isMaster/isJoinable)
-    // never consume a personal plan slot — archiving them hides programs other
-    // creators joined (owner bug 2026-07-03: Cantina/Liftoff masters vanished).
-    AND: [
-      { NOT: { isMaster: true, isJoinable: true } },
-      // SQL NOT (brandId = userId) is UNKNOWN for ordinary brandId=NULL
-      // campaigns, so it silently drops every personal deal. Spell out the
-      // null branch. The other branch admits only foreign non-community brands;
-      // org-root campaigns remain excluded from count, chooser and archive.
-      {
-        OR: [
-          { brandId: null },
-          {
-            brandId: { not: userId },
-            brand: { orgType: { not: "COMMUNITY" } },
-          },
-        ],
-      },
-    ],
-  };
-}
+export { ownActiveCampaignWhere };
 
 /**
  * Pause every Drive-watch folder belonging to the given campaigns. Archiving a
