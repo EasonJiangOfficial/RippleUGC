@@ -524,6 +524,36 @@ describe("CreatorTracker · inline edits PATCH partials", () => {
     expect(calls[0].body).toEqual({ phaseId: null });
   });
 
+  it("clearing the light PATCHes { light: null }, never the empty string", async () => {
+    const calls = mockFetch();
+    render(
+      <CreatorTracker
+        orgKind="brand"
+        creators={[creator({ tracker: { ...EMPTY_TRACKER, light: "GREEN" } })]}
+        phaseOptions={[ONBOARDING]}
+      />,
+    );
+    await pickOption(screen.getByLabelText(/tracker light for alice/i), "No light");
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toEqual({ light: null });
+  });
+
+  it("a phase id missing from phaseOptions reads 'No phase', not a blank trigger", () => {
+    mockFetch();
+    render(
+      <CreatorTracker
+        orgKind="brand"
+        creators={[
+          creator({
+            tracker: { ...EMPTY_TRACKER, phase: { id: "gone", label: "Deleted", sortOrder: 9 } },
+          }),
+        ]}
+        phaseOptions={[ONBOARDING]}
+      />,
+    );
+    expect(selectedText(screen.getByLabelText(/set phase for alice/i))).toBe("No phase");
+  });
+
   it("the start date PATCHes { startDate } on change and clears to null when emptied", async () => {
     const calls = mockFetch();
     render(<CreatorTracker orgKind="brand" creators={[creator()]} phaseOptions={[]} />);
@@ -650,6 +680,21 @@ describe("CreatorTracker · status in the Notes dropdown", () => {
     const select = screen.getByLabelText(/set status for alice/i);
     await pickOption(select, "No status");
     expect(onStatusChange).toHaveBeenCalledWith("c1", null);
+  });
+
+  it("a status id missing from statusOptions reads 'No status', not a blank pill", () => {
+    mockFetch();
+    render(
+      <CreatorTracker
+        orgKind="brand"
+        creators={[creator({ status: { id: "gone", label: "Deleted", color: "#000000" } })]}
+        phaseOptions={[]}
+        statusOptions={[STATUS_ACTIVE, STATUS_PAUSED]}
+        onStatusChange={vi.fn()}
+      />,
+    );
+    openNotes("Alice");
+    expect(selectedText(screen.getByLabelText(/set status for alice/i))).toBe("No status");
   });
 
   it("renders pill-only with no dropdown when onStatusChange is omitted", () => {

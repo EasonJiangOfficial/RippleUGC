@@ -153,8 +153,11 @@ export function MemberOpportunitiesView({ communityId }: { communityId: string }
   }, [view, loadBrowse, loadMine]);
 
   const allNiches = useMemo(
-    () => Array.from(new Set(opps.flatMap((o) => o.niches))).sort(),
-    [opps],
+    // The active niche stays listed even when the current results no longer
+    // carry it (a search that returns nothing), so the trigger keeps naming
+    // the filter that is still applied.
+    () => Array.from(new Set([...opps.flatMap((o) => o.niches), ...(niche ? [niche] : [])])).sort(),
+    [opps, niche],
   );
 
   async function submitReferral(values: OpportunityFormValues) {

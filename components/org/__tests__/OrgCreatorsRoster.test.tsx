@@ -794,6 +794,27 @@ describe("OrgCreatorsRoster · phase is set by org staff", () => {
     vi.unstubAllGlobals();
   });
 
+  it("picking 'No phase' PATCHes { phaseId: null }, never the empty string", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ tracker: { phase: null } }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    withPhase({ canEditPhase: true }, PHASES[1]);
+
+    await pickOption(screen.getByLabelText("Set phase for Alice"), "No phase");
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ phaseId: null });
+    vi.unstubAllGlobals();
+  });
+
+  it("a phase id missing from phaseOptions reads 'No phase', not a blank chip", () => {
+    withPhase({ canEditPhase: true }, { id: "gone", label: "Deleted", sortOrder: 9 });
+    expect(selectedText(screen.getByLabelText("Set phase for Alice"))).toBe("No phase");
+  });
+
   it("rolls the picker back when the server refuses the write (403)", async () => {
     const fetchMock = vi.fn(async () => ({
       ok: false,

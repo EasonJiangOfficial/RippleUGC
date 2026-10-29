@@ -462,6 +462,8 @@ function CreatorCard({
       <SelectField
         aria-label={`Set phase for ${label}`}
         value={phase?.id ?? ""}
+        // A phase id missing from phaseOptions reads as "No phase", never a blank pill.
+        placeholder="No phase"
         disabled={phaseSaving}
         // The card itself is a link: clicks, presses and keys on the chip or
         // its menu must not open it.

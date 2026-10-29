@@ -154,6 +154,20 @@ describe("MemberOpportunitiesView — the niche filter", () => {
     expect(last.searchParams.has("niche")).toBe(false);
     expect(calls.map((c) => c.url).join(" ")).not.toContain("__select_empty__");
   });
+
+  it("keeps naming the applied niche when the filtered results come back empty", async () => {
+    const opps = [makeOpp()];
+    const calls = await renderBoard(opps);
+    // Every fetch from here on returns nothing, so no result carries "fitness".
+    opps.length = 0;
+    await pickOption(screen.getByLabelText("Filter by niche"), "fitness");
+    await waitFor(() => expect(screen.queryByText("Launch UGC batch")).toBeNull());
+    expect(
+      calls.some((c) => new URL(c.url, "http://x").searchParams.get("niche") === "fitness"),
+    ).toBe(true);
+    // The filter is still applied, so the trigger must say so, not go blank.
+    expect(selectedText(screen.getByLabelText("Filter by niche"))).toBe("fitness");
+  });
 });
 
 describe("MemberOpportunitiesView — the card opens the detail", () => {

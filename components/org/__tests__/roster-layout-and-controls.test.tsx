@@ -409,6 +409,10 @@ describe("OrgCreatorsRoster · selects own their chevron in both themes", () => 
     // pair, and not a hand-placed sibling chevron).
     expect(select.querySelectorAll("svg")).toHaveLength(1);
     expect(select.parentElement!.querySelectorAll("svg")).toHaveLength(1);
+    // Room for it: the trigger spaces label and chevron apart (it replaces the
+    // old pr-8), so the selected label never crowds the chevron.
+    expect(tokens(select).has("justify-between")).toBe(true);
+    expect(tokens(select).has("gap-2")).toBe(true);
 
     // Real options exist once it opens.
     expect(openOptions(select).length).toBeGreaterThan(1);

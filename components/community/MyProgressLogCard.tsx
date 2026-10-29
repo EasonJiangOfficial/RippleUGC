@@ -92,7 +92,12 @@ export function MyProgressLogCard() {
       const res = await fetch("/api/community/member/progress-log", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(communities.length > 1 ? { body, orgId } : { body }),
+        // The picker shows the first community until one is picked, so post to
+        // that one too: an untouched picker used to send orgId "" and the
+        // server refused it ("pick a community") for a member of 2+.
+        body: JSON.stringify(
+          communities.length > 1 ? { body, orgId: orgId || communities[0].orgId } : { body },
+        ),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({ error: "" }));
@@ -105,7 +110,7 @@ export function MyProgressLogCard() {
     } finally {
       setSaving(false);
     }
-  }, [draft, saving, communities.length, orgId, load]);
+  }, [draft, saving, communities, orgId, load]);
 
   const update = useCallback(async () => {
     if (!todayEntry || saving) return;

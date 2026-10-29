@@ -123,6 +123,8 @@ export function MemberStatusPicker({
     <SelectField
       aria-label={ariaLabel}
       value={status?.id ?? ""}
+      // A status id missing from options reads as "No status", never a blank pill.
+      placeholder={<NoStatusPill />}
       disabled={disabled}
       onValueChange={(v) => onChange(v === "" ? null : v)}
       stopPropagation
