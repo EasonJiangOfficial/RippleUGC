@@ -11,11 +11,13 @@ export function driveFolderQueueWhere(folder: { id: string; postToAccountIds: st
   ] };
 }
 
-/** Delete one folder and hand its unfilled rows back to the deal's queue, in the
- * import / daily-row lock order (User -> Campaign -> Folder). The row's folder id is
- * a bare column with no FK: left behind, no queue ever claims that id again, and a
- * sole surviving or replacement folder claims only NULL. On a deal that keeps 2+
- * folders, ensureDailyRows deals the freed untouched shells out again. */
+/** Delete one folder and release its unfilled rows to NULL, in the import /
+ * daily-row lock order (User -> Campaign -> Folder). The row's folder id is a bare
+ * column with no FK: left behind, no queue ever claims that id again. A sole
+ * surviving or replacement folder claims the released targetless rows. On a deal
+ * that keeps 2+ folders, ensureDailyRows deals the released untouched shells out
+ * again; a row the creator wrote on (a caption, or a phase past NOT_STARTED) stays
+ * NULL, and no multi-folder queue claims it (as before this change). */
 export async function deleteWatchFolderInTx(tx: Prisma.TransactionClient, folder: { id: string; userId: string; campaignId: string }) {
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${folder.userId} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id=${folder.campaignId} FOR UPDATE`;
