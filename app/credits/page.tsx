@@ -410,6 +410,8 @@ function CreditsPageInner() {
             <p className="text-body-sm text-themed">
               {purchasable === false && refusal === "TRIAL"
                 ? "Pick a plan to buy credit packs."
+                : purchasable === false && refusal === "EDITING_PAUSED"
+                ? "Editing is paused right now, so credit packs are not on sale."
                 : purchasable === false
                 ? "Credit packs are for plans that use credits, so there is nothing here to buy on yours."
                 : "Credit packs aren't available right now. Please contact support."}

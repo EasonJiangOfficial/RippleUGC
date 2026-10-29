@@ -85,6 +85,11 @@ vi.mock("@/lib/prisma", () => ({
   prisma: { user: { findUnique: (...a: unknown[]) => mockUserFindUnique(...a) } },
 }));
 
+const editing = vi.hoisted(() => ({ paused: false }));
+vi.mock("@/lib/editor/monthly-edit-budget", () => ({
+  monthlyEditingPaused: vi.fn(async () => editing.paused),
+}));
+
 const mockRecordAlert = vi.fn(async (..._a: unknown[]) => {});
 vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
@@ -104,6 +109,7 @@ beforeEach(() => {
   session.creditMetered = null;
   session.adminRole = "USER";
   session.trialFunded = false;
+  editing.paused = false;
   guard.response = null;
   process.env.NEXTAUTH_URL = "http://localhost:3000";
   process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_topup";
@@ -193,6 +199,19 @@ describe("PACKS ARE FOR PRO AND MAX ONLY", () => {
     expect(mockSessionsCreate).toHaveBeenCalledTimes(0);
     expect(mockPriceRetrieve).toHaveBeenCalledTimes(0);
     expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+});
+
+describe("a paused plan (monthly edit limit 0)", () => {
+  it("is refused before any Stripe call", async () => {
+    editing.paused = true;
+
+    const { status, body } = await call();
+
+    expect(status).toBe(403);
+    expect(body.error).toBe("Editing is paused right now.");
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+    expect(mockPriceRetrieve).not.toHaveBeenCalled();
   });
 });
 

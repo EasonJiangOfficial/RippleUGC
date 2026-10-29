@@ -133,6 +133,12 @@ describe("metered (PRO/MAX)", () => {
     expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
   });
 
+  it("a paused plan keeps its balance but is NOT offered more credits", () => {
+    render(<SidebarCredits balance={{ ...METERED, editingPaused: true }} />);
+    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("142 credits");
+    expect(screen.queryByTestId("sidebar-credits-topup")).toBeNull();
+  });
+
   /**
    * This used to assert the button POSTed straight to /api/credits/topup and
    * surfaced the server's refusal. It now NAVIGATES to /credits instead, where

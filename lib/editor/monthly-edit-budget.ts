@@ -81,3 +81,17 @@ export async function remainingMonthlyEdits(
   const used = rows.reduce((sum, row) => sum + row.videoCount, 0);
   return Math.max(0, limit - used);
 }
+
+/**
+ * Is this plan's editing paused (its monthly limit is 0)? The pack routes ask
+ * this so a paused plan is never sold credits it cannot spend.
+ */
+export async function monthlyEditingPaused(client: PrismaOrTx, plan: Plan): Promise<boolean> {
+  if (plan !== "PRO" && plan !== "MAX") return false;
+  const settings =
+    (await client.siteSettings.findUnique({
+      where: SITE_SETTINGS_UNIQUE_WHERE,
+      select: { proMonthlyEditLimit: true, maxMonthlyEditLimit: true },
+    })) ?? DEFAULT_MONTHLY_EDIT_LIMITS;
+  return (plan === "PRO" ? settings.proMonthlyEditLimit : settings.maxMonthlyEditLimit) === 0;
+}

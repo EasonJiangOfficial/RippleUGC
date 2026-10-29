@@ -57,6 +57,13 @@ vi.mock("@/lib/editor/creator-session", async () => {
   };
 });
 
+const editing = vi.hoisted(() => ({ paused: false }));
+vi.mock("@/lib/editor/monthly-edit-budget", () => ({
+  monthlyEditingPaused: vi.fn(async () => editing.paused),
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+
 const stripeMock = vi.hoisted(() => ({
   /** priceId -> unit_amount, or a thrown error when the id is absent. */
   amounts: new Map<string, number>(),
@@ -88,6 +95,7 @@ beforeEach(() => {
   session.creditMetered = null;
   session.adminRole = "USER";
   session.trialFunded = false;
+  editing.paused = false;
   for (const v of ALL_ENV_VARS) {
     PREV[v] ??= process.env[v];
     delete process.env[v];
@@ -119,6 +127,22 @@ describe("a Max trial is NOT sold packs", () => {
     expect(body.purchasable).toBe(false);
     expect(body.reason).toBe("TRIAL");
     expect(body.packs).toEqual([]);
+  });
+});
+
+describe("a paused plan (monthly edit limit 0) is NOT sold packs", () => {
+  it("is not purchasable, is told EDITING_PAUSED, and never reaches Stripe", async () => {
+    process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_starter";
+    stripeMock.amounts.set("price_starter", 5000);
+    editing.paused = true;
+
+    const { status, body } = await call();
+
+    expect(status).toBe(200);
+    expect(body.purchasable).toBe(false);
+    expect(body.reason).toBe("EDITING_PAUSED");
+    expect(body.packs).toEqual([]);
+    expect(stripeMock.retrieved).toEqual([]);
   });
 });
 
@@ -230,7 +254,7 @@ describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
     // plan, no admin carve-out.
     const packsSrc = readFileSync(join(__dirname, "../packs/route.ts"), "utf8");
     const topupSrc = readFileSync(join(__dirname, "../topup/route.ts"), "utf8");
-    expect(packsSrc).toMatch(/const purchasable = creditMetered && !trialFunded;/);
+    expect(packsSrc).toMatch(/const purchasable = creditMetered && !trialFunded && !paused;/);
     expect(topupSrc).toMatch(/if \(trialFunded\) \{/);
     expect(topupSrc).toMatch(/if \(!creditMetered\) \{/);
     for (const src of [packsSrc, topupSrc]) {

@@ -147,6 +147,8 @@ export function SidebarCredits({
   // The plan still covers the next edit and nothing was bought: no credit wall
   // (owner, 2026-10-23: "Don't offer any credits").
   if (balance.nextEditNeedsCredits === false && balance.balanceCredits === 0) return null;
+  // Paused editing (limit 0): credits buy nothing, so nothing is offered.
+  const offerMore = !balance.editingPaused;
 
   const frozen = balance.accountStatus === "FROZEN";
   const status = frozen ? "On hold" : balance.lowBalance ? "Low" : null;
@@ -292,9 +294,9 @@ export function SidebarCredits({
         <p className="mt-2 text-label text-themed-muted">
           Nothing can be scheduled while this account is on hold.
         </p>
-      ) : (
+      ) : offerMore ? (
         topUpButton
-      )}
+      ) : null}
     </div>
   );
 }

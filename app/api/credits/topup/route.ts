@@ -42,6 +42,7 @@ import { CREDIT_PACKS } from "@/lib/credits/packs";
 import { minimumSellablePackCents, packPriceLosesMoney } from "@/lib/credits/pack-floor";
 import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
+import { monthlyEditingPaused } from "@/lib/editor/monthly-edit-budget";
 import { prisma } from "@/lib/prisma";
 import { stripe } from "@/lib/stripe";
 import {
@@ -157,6 +158,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       { error: "Credit packs come with Pro and Max." },
       { status: 403 },
     );
+  }
+
+  // A paused plan (monthly limit 0) cannot spend credits, so none are sold.
+  if (await monthlyEditingPaused(prisma, plan)) {
+    return NextResponse.json({ error: "Editing is paused right now." }, { status: 403 });
   }
 
   const body = (await req.json().catch(() => null)) as

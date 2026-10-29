@@ -38,6 +38,8 @@ import { sellablePacks, toPublicPack, type PublicCreditPack } from "@/lib/credit
 import { packPriceLosesMoney } from "@/lib/credits/pack-floor";
 import { packPriceCents } from "@/lib/stripe/pack-prices";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
+import { monthlyEditingPaused } from "@/lib/editor/monthly-edit-budget";
+import { prisma } from "@/lib/prisma";
 
 /**
  * Why `purchasable` is false. A closed TOKEN, never a figure (Q8).
@@ -46,6 +48,8 @@ import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 export type CreditPacksRefusal =
   /** On the trial. `/pricing/decide` is the way out. */
   | "TRIAL"
+  /** The plan's monthly edit limit is 0: credits would buy nothing. */
+  | "EDITING_PAUSED"
   /** Not PRO/MAX (LITE, FREE, the ADMIN plan, a full admin). */
   | "PLAN_NOT_METERED";
 
@@ -63,10 +67,11 @@ export interface CreditPacksResponse {
 }
 
 export async function GET(): Promise<NextResponse> {
-  const { creditMetered, trialFunded, error } = await requireCreatorWithPlan();
+  const { plan, creditMetered, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
 
-  const purchasable = creditMetered && !trialFunded;
+  const paused = creditMetered && !trialFunded && (await monthlyEditingPaused(prisma, plan));
+  const purchasable = creditMetered && !trialFunded && !paused;
 
   // Not merely hidden by the client: a refused creator is never SENT the
   // list, so no future render path can surface it. Q8 also means the Stripe
@@ -74,7 +79,7 @@ export async function GET(): Promise<NextResponse> {
   if (!purchasable) {
     return NextResponse.json({
       purchasable,
-      reason: trialFunded ? "TRIAL" : "PLAN_NOT_METERED",
+      reason: trialFunded ? "TRIAL" : paused ? "EDITING_PAUSED" : "PLAN_NOT_METERED",
       packs: [],
     } satisfies CreditPacksResponse);
   }
