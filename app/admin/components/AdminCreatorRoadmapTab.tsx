@@ -1740,9 +1740,10 @@ function StepMaterial({
                   aria-label="Add material to this step"
                   value=""
                   placeholder="Add a video…"
-                  // Desktop cap for the long course · module · title labels;
-                  // each row truncates and keeps its full label in `title`.
-                  contentClassName="sm:max-w-[min(36rem,var(--radix-popper-available-width))]"
+                  // Long course · module · title labels: the shared
+                  // SelectContent cap (36rem or the trigger, whichever is
+                  // wider) bounds the menu; each row truncates and keeps its
+                  // full label in `title`.
                   onValueChange={(v) => {
                     if (v === "") return;
                     attachLesson(v);

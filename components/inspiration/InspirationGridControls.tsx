@@ -34,6 +34,10 @@ export function InspirationGridControls({
   sources,
   campaignNicheId,
 }: InspirationGridControlsProps) {
+  // Sources are unique per (platform, username), and the filter matches a
+  // username on every platform, so one handle is one option with the summed count.
+  const counts = new Map<string, number>();
+  for (const s of sources) counts.set(s.username, (counts.get(s.username) ?? 0) + s.videoCount);
   return (
     <div className="flex items-center gap-2 flex-wrap">
       <SelectField
@@ -41,13 +45,16 @@ export function InspirationGridControls({
         onValueChange={onFilterCreator}
         aria-label="Filter by creator"
         className="h-8 w-auto min-w-0 max-w-full text-xs"
+        // A stale handle, or "niche" with no niche, matches no option: show
+        // the "all" label, as the native select showed its first option.
+        placeholder="All tracked creators"
         options={[
           { value: "all", label: "All tracked creators" },
           { value: "campaign", label: "Same UGC deal" },
           ...(campaignNicheId ? [{ value: "niche", label: "Same niche" }] : []),
-          ...sources.map((s) => ({
-            value: s.username,
-            label: `${formatHandle(s.username)} (${s.videoCount})`,
+          ...Array.from(counts, ([username, n]) => ({
+            value: username,
+            label: `${formatHandle(username)} (${n})`,
           })),
         ]}
       />
