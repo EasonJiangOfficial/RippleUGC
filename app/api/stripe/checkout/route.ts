@@ -35,10 +35,14 @@ import {
   moneyDownRefusal,
 } from "@/lib/stripe/live-plan-change";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { legacyLitePriceIds } from "@/lib/stripe/lite-legacy";
+import { LEGACY_LITE_LIMITS, PLAN_LIMITS } from "@/lib/plan-features";
 
 const schema = z.object({
   tier: z.enum(["LITE", "PRO", "MAX"]).default("PRO"),
   interval: z.enum(["monthly", "yearly"]),
+  /** The legacy Lite subscriber saw LEGACY_LITE_CONFIRM and chose the new Lite. */
+  confirmLegacyLite: z.boolean().optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -113,6 +117,32 @@ export async function POST(req: NextRequest) {
   // a trial with no real Stripe sub (no portal) must still reach Checkout.
   if (user.plan === "ADMIN") {
     return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
+  }
+
+  // ═══ A LEGACY LITE SUBSCRIBER CONFIRMS BEFORE LEAVING THE OLD PRICE ═══════
+  // Owner, 2026-10-23, "1. A": the Lite subscribers from before keep their
+  // price and 3 UGC deals / 40 posts a day. Moving onto the new Lite price
+  // ends that (liteLegacyLimitsWrite clears the flag), so it is never one
+  // click: the first request is refused with the sentence, and the client
+  // resends with `confirmLegacyLite` once the creator has chosen it.
+  if (
+    hasLiveSubscription &&
+    user.plan === "LITE" &&
+    user.liteLegacyLimits === true &&
+    parsed.data.tier === "LITE" &&
+    !legacyLitePriceIds().includes(priceId) &&
+    parsed.data.confirmLegacyLite !== true
+  ) {
+    return NextResponse.json(
+      {
+        code: "LEGACY_LITE_CONFIRM",
+        error:
+          `Your current Lite plan keeps ${LEGACY_LITE_LIMITS.campaigns} UGC deals and ` +
+          `${LEGACY_LITE_LIMITS.postsPerDay} posts a day. The new Lite is ` +
+          `${PLAN_LIMITS.lite.campaigns} UGC deal and ${PLAN_LIMITS.lite.postsPerDay} posts a day.`,
+      },
+      { status: 409 },
+    );
   }
 
   // The DB's price cannot tell whether Stripe has a pending cancellation.

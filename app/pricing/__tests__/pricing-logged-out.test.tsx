@@ -173,3 +173,51 @@ describe("S3 (receiving half) — the carried tier preselects its card", () => {
     expect(screen.queryByTestId("pricing-card-chosen")).not.toBeInTheDocument();
   });
 });
+
+// billing-F4: a legacy Lite subscriber is asked before the new Lite replaces
+// their old price, and nothing is resent unless they confirm.
+describe("a legacy Lite subscriber choosing Lite on /pricing", () => {
+  const REFUSAL = {
+    code: "LEGACY_LITE_CONFIRM",
+    error: "Your current Lite plan keeps 3 UGC deals and 40 posts a day. The new Lite is 1 UGC deal and 5 posts a day.",
+  };
+
+  it("declining the confirm sends nothing more", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, REFUSAL));
+    await clickBuy(/get ripple lite/i);
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("3 UGC deals")));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    confirmSpy.mockRestore();
+  });
+
+  it("confirming resends with confirmLegacyLite", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(409, REFUSAL))
+      .mockResolvedValueOnce(jsonResponse(200, { url: null, error: "Already subscribed" }));
+    await clickBuy(/get ripple lite/i);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const second = JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string);
+    expect(second).toMatchObject({ tier: "LITE", confirmLegacyLite: true });
+    confirmSpy.mockRestore();
+  });
+});
+
+// ui-F3: owner, 2026-09-02 — the Lite card "should not mention not having the
+// ripple agent". Pro still lists it as absent.
+describe("the /pricing Lite card", () => {
+  it("does not list the research agent under Not in this plan; Pro still does", async () => {
+    render(<PricingPage />);
+    const liteButton = await screen.findByRole("button", { name: /get ripple lite/i });
+    const proButton = await screen.findByRole("button", { name: /get creator pro/i });
+    // Walk up to the nearest ancestor holding both the button and a feature list.
+    const card = (el: HTMLElement) => {
+      let n: HTMLElement | null = el;
+      while (n && !n.querySelector("ul")) n = n.parentElement;
+      return n!;
+    };
+    expect(card(liteButton).textContent).not.toContain("Research agent");
+    expect(card(proButton).textContent).toContain("Research agent");
+  });
+});

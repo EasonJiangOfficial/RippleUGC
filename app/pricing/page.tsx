@@ -172,14 +172,14 @@ function PricingPageInner() {
       : null;
   })();
 
-  const handleUpgrade = async (tier: Tier) => {
+  const handleUpgrade = async (tier: Tier, confirmLegacyLite = false) => {
     setLoading(tier);
     setCheckoutError("");
     try {
       const res = await fetch("/api/stripe/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tier, interval }),
+        body: JSON.stringify({ tier, interval, ...(confirmLegacyLite ? { confirmLegacyLite } : {}) }),
       });
 
       // S4 — /pricing is in the sitemap and ungated, so search traffic lands
@@ -201,6 +201,14 @@ function PricingPageInner() {
       }
 
       const data = await res.json();
+      // A legacy Lite subscriber choosing the new Lite loses 3 / 40. The
+      // server names it; the switch happens only once they confirm.
+      if (data.code === "LEGACY_LITE_CONFIRM") {
+        if (window.confirm(`${data.error} Switch to the new Lite?`)) {
+          await handleUpgrade(tier, true);
+        }
+        return;
+      }
       if (data.url) {
         window.location.href = data.url;
       } else if (data.error === "Already subscribed") {
@@ -405,7 +413,11 @@ function PricingPageInner() {
                 {(() => {
                   const { rows, inherit } = deltaFor(c.index);
                   const included = rows.filter((f) => f[c.key] !== false);
-                  const absent = rows.filter((f) => f[c.key] === false);
+                  // Owner, 2026-09-02: the Lite card "should not mention not
+                  // having the ripple agent" (landing and /pricing/decide follow it).
+                  const absent = rows.filter(
+                    (f) => f[c.key] === false && !(c.key === "lite" && f.name === "Research agent"),
+                  );
                   return (
                     <>
                       {inherit ? (

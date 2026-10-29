@@ -28,6 +28,7 @@ const { PLANS } = vi.hoisted(() => ({
   PLANS: {
     PRO: { monthlyPriceId: "price_pro_month", yearlyPriceId: "price_pro_year" },
     MAX: { monthlyPriceId: "price_max_month", yearlyPriceId: "price_max_year" },
+    LITE: { monthlyPriceId: "price_lite_month", yearlyPriceId: "price_lite_year" },
   },
 }));
 const DEFAULT_PLANS = JSON.parse(JSON.stringify(PLANS));
@@ -101,6 +102,61 @@ describe("POST /api/stripe/checkout", () => {
     // Restore price ids mutated by the "not configured" test.
     PLANS.PRO = { ...DEFAULT_PLANS.PRO };
     PLANS.MAX = { ...DEFAULT_PLANS.MAX };
+  });
+
+  // billing-F4: one click on /pricing must not swap a legacy Lite subscriber
+  // ($49, 3 UGC deals / 40 posts a day) onto the new $29 Lite (1 / 5).
+  describe("a legacy Lite subscriber choosing the new Lite", () => {
+    const LEGACY_USER = {
+      id: "u1",
+      email: "lite@example.com",
+      name: "Lite User",
+      plan: "LITE",
+      liteLegacyLimits: true,
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+      stripePriceId: "price_lite_old49",
+    };
+
+    it("is refused 409 LEGACY_LITE_CONFIRM with the limits, before Stripe is called", async () => {
+      process.env.STRIPE_PRICE_LEGACY_LITE_MONTHLY = "price_lite_old49";
+      mockUserFindUnique.mockResolvedValue(LEGACY_USER);
+      const res = await POST(req({ tier: "LITE", interval: "monthly" }));
+      expect(res.status).toBe(409);
+      const body = await res.json();
+      expect(body.code).toBe("LEGACY_LITE_CONFIRM");
+      expect(body.error).toContain("3 UGC deals and 40 posts a day");
+      expect(body.error).toContain("1 UGC deal and 5 posts a day");
+      expect(mockSubscriptionRetrieve).not.toHaveBeenCalled();
+      expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+      expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    });
+
+    it("goes through once confirmed", async () => {
+      process.env.STRIPE_PRICE_LEGACY_LITE_MONTHLY = "price_lite_old49";
+      mockUserFindUnique.mockResolvedValue(LEGACY_USER);
+      mockSubscriptionRetrieve.mockResolvedValue({
+        id: "sub_1",
+        status: "active",
+        items: { data: [{ id: "si_1", price: { id: "price_lite_old49" } }] },
+      });
+      mockSubscriptionUpdate.mockResolvedValue({
+        id: "sub_1",
+        status: "active",
+        items: { data: [{ id: "si_1", price: { id: "price_lite_month" } }] },
+      });
+      const res = await POST(req({ tier: "LITE", interval: "monthly", confirmLegacyLite: true }));
+      const body = await res.json().catch(() => ({}));
+      expect(body.code).toBeUndefined();
+      expect(mockSubscriptionRetrieve).toHaveBeenCalled();
+    });
+
+    it("a new-price Lite subscriber (flag false) is never asked", async () => {
+      mockUserFindUnique.mockResolvedValue({ ...LEGACY_USER, liteLegacyLimits: false, stripePriceId: "price_lite_year" });
+      const res = await POST(req({ tier: "LITE", interval: "monthly" }));
+      const body = await res.json().catch(() => ({}));
+      expect(body.code).toBeUndefined();
+    });
   });
 
   it("updates an existing real subscription instead of creating a second checkout subscription", async () => {
