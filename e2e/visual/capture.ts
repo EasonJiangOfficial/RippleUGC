@@ -359,6 +359,12 @@ const SURFACES: Surface[] = [
       await shootSelect("Latest posts UGC deal filter", "brand-latest-posts-deal-filter-open-shot")(page);
     },
   },
+  // Every ChartCard header with an action slot, at 1440 AND 390: Top videos,
+  // Top creators (5-tab range strip), Latest posts, Posting cadence; then the
+  // platform donut tabs and the earnings tabs + month pager.
+  { slug: "chart-card-actions", path: "/review/harness/chart-card-actions", settleMs: 1000 },
+  { slug: "chart-card-actions-donut", path: "/review/harness/analytics-day-calendars", settleMs: 500 },
+  { slug: "chart-card-actions-earnings", path: "/review/harness/finances-earnings-calendar", settleMs: 500 },
   // ═══ Trending video drops card: channels listed / listing refused ═══════
   // Owner 2026-10-22: "It doesn't show the channel." A refused listing now
   // reads "Couldn't load channels" + Retry, never an empty picker.

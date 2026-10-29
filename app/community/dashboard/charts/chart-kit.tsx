@@ -292,20 +292,30 @@ export function ChartCard({
       data-chart-collapsed={collapsed ? "true" : undefined}
     >
       <div className="chart-card flex h-full flex-col p-4 sm:p-5">
-        <div className="mb-4 flex shrink-0 items-center gap-2">
-          <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
-          <div className="min-w-0">
-            <h3 className="text-body-sm truncate text-themed">{title}</h3>
-            {subtitle && (
-              <p className="text-label mt-0.5 truncate text-themed-dim">
-                {subtitle}
-              </p>
-            )}
+        {/* The action never shrinks below its content. A bare `min-w-0`
+            squeezed the Latest posts deal filter to "A…" at 390 and stacked
+            the donut tabs. Below sm the header WRAPS: when title + action do
+            not fit, the action drops to its own row, so neither is cut.
+            From sm up it stays one row and the action is capped at 60%, so
+            the title truncates first but keeps its share. Icon and title are
+            one group so a wrap can never strand the icon. */}
+        <div className="mb-4 flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
+          <div className="flex min-w-0 flex-[1_1_auto] items-center gap-2">
+            <Icon className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
+            <div className="min-w-0">
+              <h3 className="text-body-sm truncate text-themed">{title}</h3>
+              {subtitle && (
+                <p className="text-label mt-0.5 truncate text-themed-dim">
+                  {subtitle}
+                </p>
+              )}
+            </div>
           </div>
-          {/* `shrink-0 max-w-[60%]`: the title truncates first. A bare
-              `min-w-0` let a long subtitle squeeze a deal filter to "A…" at
-              390 (Latest posts); 60% still leaves the title its share. */}
-          {action && <div className="ml-auto min-w-0 max-w-[60%] shrink-0">{action}</div>}
+          {action && (
+            <div className="ml-auto min-w-0 max-w-full shrink-0 sm:max-w-[60%]">
+              {action}
+            </div>
+          )}
         </div>
         {/* ONE code path for both height modes — never a branch that changes
             the wrapper depth. Callers may switch `height` between a number
