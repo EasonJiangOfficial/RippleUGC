@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn() }),
@@ -33,8 +34,36 @@ describe("DiscordTrendingFeedSettings", () => {
       reply({ connected: true, channels: [{ id: "c1", name: "general" }], config: null }),
     );
     render(<DiscordTrendingFeedSettings />);
-    expect(await screen.findByRole("option", { name: "#general" })).toBeTruthy();
+    const channel = await screen.findByRole("combobox", { name: "Channel" });
+    expect(selectedText(channel)).toBe("Select a channel…");
+    expect(openOptions(channel).map((o) => o.textContent)).toEqual(["#general"]);
     expect(screen.queryByText("Couldn't load channels")).toBeNull();
+  });
+
+  it("a picked channel and cadence reach the PUT", async () => {
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? reply({ config: null })
+        : reply({ connected: true, channels: [{ id: "c1", name: "general" }], config: null }),
+    );
+    render(<DiscordTrendingFeedSettings />);
+    const save = await screen.findByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await pickOption(screen.getByRole("combobox", { name: "Channel" }), "#general");
+    const cadence = screen.getByRole("combobox", { name: "Cadence" });
+    expect(selectedText(cadence)).toBe("Daily");
+    expect(openOptions(cadence).map((o) => o.textContent)).toEqual(["Daily", "Weekdays", "Weekly"]);
+    fireEvent.click(screen.getByRole("option", { name: "Weekly" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true),
+    );
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(JSON.parse(put?.[1]?.body as string)).toMatchObject({
+      channelId: "c1",
+      channelName: "general",
+      cadence: "WEEKLY",
+    });
   });
 
   it("shows Couldn't load channels + Retry in place of the picker on listError, and Retry reloads", async () => {
@@ -48,6 +77,7 @@ describe("DiscordTrendingFeedSettings", () => {
     expect(screen.queryByRole("combobox", { name: "Channel" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    openOptions(await screen.findByRole("combobox", { name: "Channel" }));
     expect(await screen.findByRole("option", { name: "#general" })).toBeTruthy();
     await waitFor(() => expect(screen.queryByText("Couldn't load channels")).toBeNull());
     expect(fetchMock).toHaveBeenCalledTimes(2);

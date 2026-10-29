@@ -43,6 +43,7 @@ vi.mock("framer-motion", () => ({
 }));
 
 import AdminSettingsTab from "@/app/admin/components/AdminSettingsTab";
+import { closeOptions, openOptions } from "@/__tests__/helpers/select-field";
 
 /** The ONE request the Settings tab is allowed to make on mount today. */
 const TRENDING_FEED_URL = "/api/admin/discord-trending-feed";
@@ -144,7 +145,11 @@ describe("AdminSettingsTab — mount-time network footprint", () => {
 
     // The picker itself, not an affordance that would produce it.
     expect(await screen.findByText("Cadence")).toBeInTheDocument();
-    expect(await screen.findByText("#editor-chats")).toBeInTheDocument();
+    // The channel list is in the standard dropdown (owner 2026-10-29: "the ui
+    // need to match"), whose options mount when it opens.
+    openOptions(await screen.findByRole("combobox", { name: "Channel" }));
+    expect(await screen.findByRole("option", { name: "#editor-chats" })).toBeInTheDocument();
+    closeOptions();
     expect(screen.queryByRole("button", { name: /load settings/i })).toBeNull();
   });
 });

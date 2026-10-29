@@ -4,7 +4,7 @@
  * SharedFeedbackChannelPicker — the optional campaign-wide feedback channel
  * for one messaging platform (brand settings, Auto Feedback).
  *
- * A single <select> over the connected workspace's channels (the same
+ * A single dropdown (the standard SelectField) over the connected workspace's channels (the same
  * available-channels list the per-creator mapping uses). Picking a channel
  * PUTs { channelId, channelName } to
  * /api/brand/messaging/[platform]/feedback-channel; picking "Off" PUTs
@@ -19,6 +19,7 @@
  */
 
 import { useState } from "react";
+import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
 import type {
   AvailableChannel,
@@ -127,21 +128,21 @@ export function SharedFeedbackChannelPicker({
           connecting.
         </p>
       )}
-      <select
+      <SelectField
         aria-label="Shared feedback channel"
         data-testid={`feedback-channel-select-${platform.toLowerCase()}`}
         value={feedbackChannelId ?? OFF}
         disabled={disabled}
-        onChange={(e) => handleSelect(e.target.value)}
-        className="glass-input w-full max-w-xs px-3 py-2 text-body-sm disabled:opacity-50"
-      >
-        <option value={OFF}>Off (no shared feedback)</option>
-        {options.map((c) => (
-          <option key={c.id} value={c.id}>
-            {platform === "SLACK" ? `#${c.name}` : c.name}
-          </option>
-        ))}
-      </select>
+        onValueChange={handleSelect}
+        className="max-w-xs"
+        options={[
+          { value: OFF, label: "Off (no shared feedback)" },
+          ...options.map((c) => ({
+            value: c.id,
+            label: platform === "SLACK" ? `#${c.name}` : c.name,
+          })),
+        ]}
+      />
     </div>
   );
 }

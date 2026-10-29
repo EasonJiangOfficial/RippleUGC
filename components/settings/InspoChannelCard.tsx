@@ -32,6 +32,7 @@ import { Lightbulb } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { Toggle } from "@/components/ui/Toggle";
+import { SelectField } from "@/components/ui/SelectField";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { DiscordIcon } from "@/components/ui/PlatformIcon";
 import { useImpersonation } from "@/components/ImpersonationBanner";
@@ -99,14 +100,8 @@ function normalizeView(raw: Partial<InspoChannelView> | null): InspoChannelView 
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]";
 
-const SELECT = cn(
-  "h-9 w-full min-w-0 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-secondary)] px-3 text-body-sm text-themed disabled:cursor-not-allowed disabled:opacity-50 sm:w-64",
-  FOCUS_RING,
-);
-
-/** Keys that step a CLOSED select's value without opening it (Windows,
- *  ChromeOS), each firing `change`. */
-const STEP_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
+/** The app's standard dropdown trigger; only width and the card's focus ring here. */
+const SELECT = cn("w-full min-w-0 sm:w-64", FOCUS_RING);
 
 export interface InspoChannelCardViewProps {
   /** null while the first GET is in flight; "error" when it failed. */
@@ -165,23 +160,20 @@ export function InspoChannelCardView({
     refocus.current = false;
     if (document.activeElement && document.activeElement !== document.body) return;
     cardRef.current
-      ?.querySelector<HTMLElement>("select:not([disabled]), button:not([disabled]):not([aria-disabled=true])")
+      ?.querySelector<HTMLElement>("button:not([disabled]):not([aria-disabled=true])")
       ?.focus();
   }, [view, busy]);
   const spinner = (kind: Busy) =>
     busy === kind && <RippleLoader variant="inline" hideLabel color="current" label="Loading" className="mr-2" />;
 
-  // Keyboard steps through a closed select stay a local draft until Enter or
-  // blur, so arrowing past three channels is one save, not three. A pointer
-  // pick saves at once. The select is never disabled while saving, so it keeps
-  // focus; a change during a save is ignored (React puts the value back).
-  const stepping = useRef(false);
-  const [draft, setDraft] = useState<string | null>(null);
-  useEffect(() => setDraft(null), [view]);
+  // The dropdown only changes on a pick (pointer, or Enter/Space on an open
+  // menu's item): arrowing through the open menu moves the highlight and saves
+  // nothing, and Escape closes it with the saved channel standing. So a pick is
+  // exactly one save. The trigger is never disabled while saving, so it keeps
+  // focus; a pick during a save is ignored (the controlled value stands).
   const savedChannelId = view !== null && view !== "error" ? view.channelId : null;
-  const commit = (value: string | null) => {
-    stepping.current = false;
-    setDraft(null);
+  const pick = (value: string) => {
+    if (busy !== null) return;
     if (value && value !== savedChannelId) onSelectChannel(value);
   };
 
@@ -235,54 +227,34 @@ export function InspoChannelCardView({
             </span>
           </div>
 
-          <div className="flex min-w-0 items-center gap-3">
-            <select
+          {/* The picker's save in flight (the trigger stays focusable, so it is
+              said here; SelectField's trigger takes no aria-busy). */}
+          <div className="flex min-w-0 items-center gap-3" aria-busy={busy !== null}>
+            <SelectField
               aria-label="Channel"
-              aria-busy={busy !== null}
               data-testid="inspo-channel-select"
               className={SELECT}
-              value={draft ?? view.channelId ?? ""}
+              value={view.channelId ?? ""}
               disabled={readOnly || view.channels.length === 0}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commit(draft);
-                else if (e.key === "Escape") {
-                  // Back out of a keyboard step: the saved channel stands.
-                  stepping.current = false;
-                  setDraft(null);
-                } else if (STEP_KEYS.has(e.key)) stepping.current = true;
-              }}
-              // A native popup (macOS opens one on ArrowDown) can swallow the
-              // Enter keydown that picks; its keyup still reaches the select.
-              onKeyUp={(e) => {
-                if (e.key === "Enter" && draft !== null) commit(draft);
-              }}
-              onPointerDown={() => {
-                stepping.current = false;
-              }}
-              onChange={(e) => {
-                if (busy !== null) return;
-                if (stepping.current) setDraft(e.target.value);
-                else commit(e.target.value);
-              }}
-              onBlur={() => {
-                if (stepping.current) commit(draft);
-              }}
-            >
-              {!view.channelId && <option value="">Pick a channel</option>}
-              {view.channelId && !view.channels.some((c) => c.id === view.channelId) && (
-                // Not in the listing (Discord unreachable, the bot lost, or
-                // the channel gone): the name it was saved with, not a guess.
-                <option value={view.channelId}>
-                  {view.channelName ? `#${view.channelName}` : "Unknown channel"}
-                </option>
-              )}
-              {view.channels.map((c) => (
-                <option key={c.id} value={c.id}>
-                  #{c.name}
-                  {c.canPost === false && c.id !== view.channelId ? " (can't post)" : ""}
-                </option>
-              ))}
-            </select>
+              onValueChange={pick}
+              placeholder="Pick a channel"
+              options={[
+                ...(view.channelId && !view.channels.some((c) => c.id === view.channelId)
+                  ? [
+                      // Not in the listing (Discord unreachable, the bot lost,
+                      // or the channel gone): the name it was saved with, not a guess.
+                      {
+                        value: view.channelId,
+                        label: view.channelName ? `#${view.channelName}` : "Unknown channel",
+                      },
+                    ]
+                  : []),
+                ...view.channels.map((c) => ({
+                  value: c.id,
+                  label: `#${c.name}${c.canPost === false && c.id !== view.channelId ? " (can't post)" : ""}`,
+                })),
+              ]}
+            />
             <Toggle
               // Disconnected posts nothing, so the switch never reads on there.
               checked={view.enabled && view.status !== "disconnected"}

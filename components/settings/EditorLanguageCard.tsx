@@ -25,6 +25,7 @@
  */
 import { useState } from "react";
 import { Card } from "@/components/shadcn/card";
+import { SelectField } from "@/components/ui/SelectField";
 import { Languages } from "lucide-react";
 import { LOCALE_LIST, type Locale } from "@/lib/i18n/locales";
 import { hasTranslations } from "@/lib/i18n/catalogue";
@@ -77,35 +78,28 @@ export function EditorLanguageCard() {
             </p>
           ) : null}
         </div>
-        <select
+        <SelectField
           aria-label={t("settings.language.rowLabel")}
           data-testid="editor-language-select"
           disabled={loading}
           value={locale}
-          onChange={(e) => {
+          onValueChange={(v) => {
             setFailed(false);
-            void setLocale(e.target.value as Locale).then((ok) =>
-              setFailed(!ok),
-            );
+            void setLocale(v as Locale).then((ok) => setFailed(!ok));
           }}
-          className="h-10 shrink-0 rounded-lg border border-[var(--glass-border)] bg-[var(--surface)] px-3 text-sm text-themed disabled:opacity-50"
-        >
-          {LOCALE_LIST.map((l) => {
+          className="w-auto min-w-[160px] shrink-0"
+          options={LOCALE_LIST.map((l) => {
             const ready = hasTranslations(l.code);
-            return (
-              <option
-                key={l.code}
-                value={l.code}
-                title={l.englishName}
-                disabled={!ready}
-              >
-                {ready
-                  ? l.endonym
-                  : t("settings.language.notReady", { language: l.endonym })}
-              </option>
-            );
+            return {
+              value: l.code,
+              title: l.englishName,
+              disabled: !ready,
+              label: ready
+                ? l.endonym
+                : t("settings.language.notReady", { language: l.endonym }),
+            };
           })}
-        </select>
+        />
       </div>
     </Card>
   );

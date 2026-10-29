@@ -11,7 +11,7 @@
  *     whole page laid out backwards for the reader.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import {
   EditorDirection,
   EditorLocaleProvider,
@@ -19,7 +19,14 @@ import {
 } from "@/lib/i18n/useEditorLocale";
 import { EditorLanguageCard } from "@/components/settings/EditorLanguageCard";
 import { hasTranslations } from "@/lib/i18n/catalogue";
-import type { Locale } from "@/lib/i18n/locales";
+import { LOCALE_LIST, type Locale } from "@/lib/i18n/locales";
+import { closeOptions, openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
+
+/** The language an open-menu option stands for (its label is the endonym). */
+const codeOf = (option: HTMLElement): Locale | undefined =>
+  LOCALE_LIST.find((l) => option.textContent?.includes(l.endonym))?.code;
+/** What the closed trigger shows for a locale code. */
+const endonymOf = (code: Locale) => LOCALE_LIST.find((l) => l.code === code)?.endonym;
 
 const fetchMock = vi.fn();
 
@@ -124,9 +131,10 @@ describe("the settings language selector", () => {
     await waitFor(() =>
       expect(screen.getByTestId("editor-language-select")).not.toBeDisabled(),
     );
-    const labels = Array.from(
-      screen.getByTestId("editor-language-select").querySelectorAll("option"),
-    ).map((o) => o.textContent);
+    const labels = openOptions(screen.getByTestId("editor-language-select")).map(
+      (o) => o.textContent,
+    );
+    closeOptions();
     // Every language is named in its OWN script — a reader looking for their
     // language finds it without reading English first.
     //
@@ -155,17 +163,16 @@ describe("the settings language selector", () => {
     await waitFor(() =>
       expect(screen.getByTestId("editor-language-select")).not.toBeDisabled(),
     );
-    const options = Array.from(
-      screen
-        .getByTestId("editor-language-select")
-        .querySelectorAll("option"),
-    );
+    const options = openOptions(screen.getByTestId("editor-language-select"));
+    expect(options).toHaveLength(LOCALE_LIST.length);
+    const isDisabled = (o: HTMLElement) => o.getAttribute("aria-disabled") === "true";
     for (const option of options) {
-      const code = option.getAttribute("value") as Locale;
+      const code = codeOf(option) as Locale;
+      expect(code).toBeDefined();
       // Asserted against hasTranslations, not against a frozen list, so this
       // test starts REQUIRING the option to be enabled the day its catalogue
       // lands instead of having to be rewritten.
-      expect({ code, disabled: option.hasAttribute("disabled") }).toEqual({
+      expect({ code, disabled: isDisabled(option) }).toEqual({
         code,
         disabled: !hasTranslations(code),
       });
@@ -177,7 +184,7 @@ describe("the settings language selector", () => {
     // guard either way — it is derived from `hasTranslations`, so it will start
     // demanding a disabled option again the moment a locale ships empty.
     expect(
-      options.filter((o) => o.hasAttribute("disabled")).map((o) => o.getAttribute("value")),
+      options.filter(isDisabled).map(codeOf),
       "every shipped locale is translated, so none should be disabled",
     ).toEqual([]);
   });
@@ -189,7 +196,7 @@ describe("the settings language selector", () => {
     await waitFor(() => expect(select).not.toBeDisabled());
 
     fetchMock.mockReturnValue(ok({ locale: "ur" }));
-    fireEvent.change(select, { target: { value: "ur" } });
+    await pickOption(select, endonymOf("ur")!);
 
     // In place: no reload, and the shell is already right to left.
     await waitFor(() => expect(shellDir()).toBe("rtl"));
@@ -205,14 +212,14 @@ describe("the settings language selector", () => {
     fetchMock.mockReturnValue(ok({ locale: "hi", country: "IN" }));
     mount();
     const select = screen.getByTestId("editor-language-select");
-    await waitFor(() => expect(select).toHaveValue("hi"));
+    await waitFor(() => expect(selectedText(select)).toBe(endonymOf("hi")));
 
     fetchMock.mockResolvedValue({ ok: false, json: () => Promise.resolve({}) });
-    fireEvent.change(select, { target: { value: "ur" } });
+    await pickOption(select, endonymOf("ur")!);
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     // Back to what is actually on the server, not to what was clicked.
-    expect(select).toHaveValue("hi");
+    expect(selectedText(screen.getByTestId("editor-language-select"))).toBe(endonymOf("hi"));
     expect(window.localStorage.getItem("ripple.editor.locale")).toBe("hi");
   });
 });

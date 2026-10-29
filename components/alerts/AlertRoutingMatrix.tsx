@@ -16,6 +16,7 @@ import { Route } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Toggle } from "@/components/ui/Toggle";
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
 import type { AvailableChannel } from "@/lib/approval/messaging-types";
 import {
@@ -240,22 +241,19 @@ export function AlertRoutingMatrix() {
             <p className="mb-2 text-body-sm text-themed-dim">
               Celebration channel for win-type alerts. Off by default.
             </p>
-            <select
+            <SelectField
               id="wins-channel-select"
               aria-label="Wins channel"
               data-testid="wins-channel-select"
               value={winsChannelId ?? WINS_OFF}
               disabled={winsChannelDisabled}
-              onChange={(e) => void handleWinsChannelSelect(e.target.value)}
-              className="glass-input w-full max-w-xs px-3 py-2 text-body-sm disabled:opacity-50"
-            >
-              <option value={WINS_OFF}>Off (no Wins channel)</option>
-              {winsChannelOptions.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+              onValueChange={(v) => void handleWinsChannelSelect(v)}
+              className="max-w-xs"
+              options={[
+                { value: WINS_OFF, label: "Off (no Wins channel)" },
+                ...winsChannelOptions.map((c) => ({ value: c.id, label: c.name })),
+              ]}
+            />
           </div>
           {WINS_ALERT_TYPES.map((type) => (
             <RoutingRow
@@ -343,27 +341,28 @@ function RoutingRow({
         {ALERT_TYPE_LABEL[type]}
       </span>
       <div className="flex items-center gap-3">
-        <select
+        <SelectField
           aria-label={`${ALERT_TYPE_LABEL[type]} target`}
           data-testid={`routing-target-${type}`}
           value={config.target}
           disabled={saving || !config.autoPing}
-          onChange={(e) =>
-            onChange(type, { ...config, target: e.target.value })
-          }
-          className="glass-input px-2 py-1 text-body-sm disabled:opacity-50"
-        >
-          {isWin ? (
-            <option value={TARGET_WINS}>Wins channel</option>
-          ) : (
-            <option value={TARGET_CREATORS}>Each creator&apos;s channel</option>
-          )}
-          {channels.map((c) => (
-            <option key={c.id} value={c.id}>
-              #{c.name}
-            </option>
-          ))}
-        </select>
+          onValueChange={(v) => onChange(type, { ...config, target: v })}
+          className="w-auto min-w-[180px]"
+          options={[
+            isWin
+              ? { value: TARGET_WINS, label: "Wins channel" }
+              : { value: TARGET_CREATORS, label: "Each creator's channel" },
+            ...channels.map((c) => ({ value: c.id, label: `#${c.name}` })),
+            // A saved channel missing from the listing (listing failed, or the
+            // channel was deleted) still reads as set, never a blank trigger.
+            ...(config.target &&
+            config.target !== TARGET_WINS &&
+            config.target !== TARGET_CREATORS &&
+            !channels.some((c) => c.id === config.target)
+              ? [{ value: config.target, label: "Saved channel (unavailable)" }]
+              : []),
+          ]}
+        />
         {/* The canonical Toggle. This row used to hand-roll its own switch
             (map §3A #13) — same role/aria/testId contract, one implementation. */}
         <Toggle

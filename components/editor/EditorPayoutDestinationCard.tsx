@@ -21,6 +21,7 @@
 import { useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { SelectField } from "@/components/ui/SelectField";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 export function EditorPayoutDestinationCard({
@@ -96,12 +97,18 @@ export function EditorPayoutDestinationCard({
         <form onSubmit={saveDestination} className="flex flex-wrap items-end gap-3">
           <div className="w-full">
             <label htmlFor="editor-payout-method" className="mb-1 block text-xs font-medium text-themed-muted">{t("payout.method.label")}</label>
-            <select id="editor-payout-method" value={selectedMethod} disabled={saving} onChange={e => setSelectedMethod(e.target.value as "PAYPAL" | "WISE")} className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed">
-              {/* i18n-exempt: PayPal is the provider brand name. */}
-              <option value="PAYPAL">PayPal</option>
-              {/* i18n-exempt: Wise is the provider brand name. */}
-              <option value="WISE">Wise</option>
-            </select>
+            <SelectField
+              id="editor-payout-method"
+              value={selectedMethod}
+              disabled={saving}
+              onValueChange={(v) => setSelectedMethod(v as "PAYPAL" | "WISE")}
+              options={[
+                // i18n-exempt: PayPal is the provider brand name.
+                { value: "PAYPAL", label: "PayPal" },
+                // i18n-exempt: Wise is the provider brand name.
+                { value: "WISE", label: "Wise" },
+              ]}
+            />
           </div>
           <div className="w-full min-w-0 basis-full">
             <label

@@ -3,7 +3,7 @@
 /**
  * ChannelMappingTable — per-creator channel mapping for one platform (R1).
  *
- * Each creator in the brand's roster gets a <select> of the connected
+ * Each creator in the brand's roster gets a dropdown of the connected
  * workspace's channels. Choosing a channel PUTs { creatorUserId, channelId,
  * channelName } to /api/brand/messaging/[platform]/channels; choosing the blank
  * "— No channel —" option DELETEs the mapping (the creator falls back to the
@@ -14,12 +14,12 @@
  * (`pending`), any existing mapping is still shown (and removable), and a hint
  * explains the live list will appear once the integration finishes.
  *
- * Design system: `components/ui/Table` (V2.1 raised frame + hairline rules),
- * themed glass-input selects, dark-mode-correct.
+ * Design system: the app's standard dropdown (`components/ui/SelectField`),
+ * dark-mode-correct.
  */
 
 import { useState } from "react";
-import { Table, type TableColumn } from "@/components/ui/Table";
+import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
 import {
   messagingCreatorName,
@@ -135,39 +135,6 @@ export function ChannelMappingTable({
     );
   }
 
-  const columns: TableColumn<MessagingCreator>[] = [
-    {
-      key: "creator",
-      header: "Creator",
-      render: (creator) => messagingCreatorName(creator),
-    },
-    {
-      key: "channel",
-      header: "Channel",
-      render: (creator) => {
-        const current = mappingFor(creator.id);
-        const options = optionsFor(creator.id);
-        return (
-          <select
-            aria-label={`Channel for ${messagingCreatorName(creator)}`}
-            data-testid={`channel-select-${creator.id}`}
-            value={current?.channelId ?? NO_CHANNEL}
-            disabled={options.length === 0 || savingId === creator.id}
-            onChange={(e) => handleSelect(creator, e.target.value, options)}
-            className="glass-input w-full max-w-xs px-3 py-2 text-body-sm disabled:opacity-50"
-          >
-            <option value={NO_CHANNEL}>No channel</option>
-            {options.map((c) => (
-              <option key={c.id} value={c.id}>
-                {platform === "SLACK" ? `#${c.name}` : c.name}
-              </option>
-            ))}
-          </select>
-        );
-      },
-    },
-  ];
-
   return (
     <div className="space-y-2">
       {pending && (
@@ -203,23 +170,21 @@ export function ChannelMappingTable({
                     {messagingCreatorName(creator)}
                   </td>
                   <td className="px-4 py-2.5">
-                    <select
+                    <SelectField
                       aria-label={`Channel for ${messagingCreatorName(creator)}`}
                       data-testid={`channel-select-${creator.id}`}
                       value={current?.channelId ?? NO_CHANNEL}
                       disabled={disabled || savingId === creator.id}
-                      onChange={(e) =>
-                        handleSelect(creator, e.target.value, options)
-                      }
-                      className="glass-input w-full max-w-xs px-3 py-2 text-sm rounded-lg disabled:opacity-50"
-                    >
-                      <option value={NO_CHANNEL}>No channel</option>
-                      {options.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {platform === "SLACK" ? `#${c.name}` : c.name}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={(v) => handleSelect(creator, v, options)}
+                      className="max-w-xs"
+                      options={[
+                        { value: NO_CHANNEL, label: "No channel" },
+                        ...options.map((c) => ({
+                          value: c.id,
+                          label: platform === "SLACK" ? `#${c.name}` : c.name,
+                        })),
+                      ]}
+                    />
                   </td>
                 </tr>
               );
