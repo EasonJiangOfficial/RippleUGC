@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
     // are unaffected; the one test that IS about it overrides the mock.
     connectedAccount: { findMany: vi.fn() },
     user: { findUnique: vi.fn() },
-    scheduledPost: { count: vi.fn(), createMany: vi.fn(), updateMany: vi.fn() },
+    scheduledPost: { count: vi.fn(), createMany: vi.fn(), updateMany: vi.fn(), findMany: vi.fn() },
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
   },
@@ -35,6 +35,7 @@ import {
   slotScheduledAtUtc,
   parseLocalDate,
   isCampaignEligibleForDay,
+  assignShellFolders,
   MAX_UNFILLED_AUTO_ROWS,
 } from "@/lib/posts/ensure-daily-rows";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
@@ -154,6 +155,8 @@ function wireTransaction(): void {
     scheduledPost: {
       count: mocks.prisma.scheduledPost.count,
       createMany: mocks.prisma.scheduledPost.createMany,
+      findMany: mocks.prisma.scheduledPost.findMany,
+      updateMany: mocks.prisma.scheduledPost.updateMany,
     },
   };
   mocks.prisma.$transaction.mockImplementation(
@@ -168,6 +171,7 @@ beforeEach(() => {
   wireTransaction();
   mocks.prisma.scheduledPost.createMany.mockResolvedValue({ count: 0 });
   mocks.prisma.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
+  mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
   mocks.prisma.campaign.update.mockResolvedValue({});
   // Every campaign the engine asks about has a live linked account, by
   // default — one row per requested campaignId. Real shape: only
@@ -733,11 +737,35 @@ describe("daily row consolidation boundary", () => {
     expect(queries[2][1]).toBe("source");
     expect(mocks.prisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(mocks.prisma.campaign.findMany.mock.invocationCallOrder[1]);
   });
-  it.each([[], [{ id: "one", campaignId: "source" }], [{ id: "one", campaignId: "source" }, { id: "two", campaignId: "source" }]].map(folders => [folders]))("stamps only a sole locked folder: %j", async folders => {
+  // F1: a multi-folder deal's shells are dealt across its ACTIVE folders
+  // (oldest first); 0 or 1 folder keeps the old sole-folder stamp.
+  const folder = (id: string, isActive = true, day = 1) => ({ id, campaignId: "source", isActive, createdAt: new Date(`2026-05-0${day}T00:00:00Z`) });
+  it.each([
+    [[], [null, null]],
+    [[folder("one")], ["one", "one"]],
+    [[folder("one", false)], ["one", "one"]],
+    [[folder("two", true, 2), folder("one", true, 1)], ["one", "two"]],
+    [[folder("one"), folder("two", false, 2)], ["one", "one"]],
+    [[folder("one", false), folder("two", false, 2)], [null, null]],
+  ])("stamps the locked folders %j as %j", async (folders, expected) => {
     mocks.prisma.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce(folders);
     await ensureDailyRows(args);
     const rows = mocks.prisma.scheduledPost.createMany.mock.calls[0][0].data;
-    expect(rows.every((row: { driveWatchFolderId: string | null }) => row.driveWatchFolderId === (folders.length === 1 ? "one" : null))).toBe(true);
+    expect(rows.map((row: { driveWatchFolderId: string | null }) => row.driveWatchFolderId)).toEqual(expected);
+  });
+  it("repairs a today-or-later unassigned shell under the folder locks before the deficit", async () => {
+    mocks.prisma.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([folder("one"), folder("two", true, 2)]);
+    mocks.prisma.scheduledPost.findMany
+      .mockResolvedValueOnce([{ scheduledAt: new Date("2026-06-18T09:00:00Z"), driveWatchFolderId: "one" }])
+      .mockResolvedValueOnce([{ id: "orphan", scheduledAt: new Date("2026-06-18T13:00:00Z") }]);
+    mocks.prisma.scheduledPost.count.mockResolvedValueOnce(2).mockResolvedValue(0);
+    expect(await ensureDailyRows(args)).toEqual({ created: 0 });
+    const shellQuery = mocks.prisma.scheduledPost.findMany.mock.calls[1][0].where;
+    expect(shellQuery).toMatchObject({ campaignId: "source", videoId: null, targets: { none: {} }, status: "SCHEDULED", scheduledAt: { gte: new Date("2026-06-18T00:00:00Z") } });
+    expect(shellQuery.OR).toEqual([{ driveWatchFolderId: null }, { driveWatchFolderId: { notIn: ["one", "two"] } }]);
+    expect(mocks.prisma.scheduledPost.updateMany).toHaveBeenLastCalledWith({ where: { AND: [shellQuery, { id: { in: ["orphan"] } }] }, data: { driveWatchFolderId: "two" } });
+    expect(mocks.prisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(mocks.prisma.scheduledPost.findMany.mock.invocationCallOrder[0]);
+    expect(mocks.prisma.scheduledPost.updateMany.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.prisma.scheduledPost.count.mock.invocationCallOrder[0]);
   });
   it("uses the fresh daily target and can retry an unchanged deficit", async () => {
     mocks.prisma.campaign.findMany.mockResolvedValueOnce([campaign]).mockResolvedValue([{ ...campaign, dailyVideos: 1 }]);
@@ -745,5 +773,64 @@ describe("daily row consolidation boundary", () => {
     mocks.prisma.scheduledPost.count.mockResolvedValue(1);
     expect(await ensureDailyRows(args)).toEqual({ created: 0 });
     expect(mocks.prisma.scheduledPost.createMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─── Pure helper: assignShellFolders (F1) ────────────────────────────────────
+
+describe("assignShellFolders", () => {
+  const at = (day: number) => new Date(`2026-05-${String(day).padStart(2, "0")}T00:00:00Z`);
+  const A = { id: "a", createdAt: at(1), isActive: true };
+  const B = { id: "b", createdAt: at(2), isActive: true };
+  const C = { id: "c", createdAt: at(3), isActive: true };
+  const none = new Map<string, number>();
+  const tally = (ids: Array<string | null>) => ids.reduce<Record<string, number>>((t, id) => ({ ...t, [String(id)]: (t[String(id)] ?? 0) + 1 }), {});
+
+  it.each([
+    // folders, daily target, per-folder split
+    [[A], 0, {}],
+    [[A], 1, { a: 1 }],
+    [[A], 5, { a: 5 }],
+    [[A], 7, { a: 7 }],
+    [[A, B], 0, {}],
+    [[A, B], 1, { a: 1 }],
+    [[A, B], 5, { a: 3, b: 2 }],
+    [[A, B], 7, { a: 4, b: 3 }],
+    [[A, B, C], 0, {}],
+    [[A, B, C], 1, { a: 1 }],
+    [[A, B, C], 5, { a: 2, b: 2, c: 1 }],
+    [[A, B, C], 7, { a: 3, b: 2, c: 2 }],
+  ])("%j folders, target %i → %j (remainder to the earliest)", (folders, target, split) => {
+    const picks = assignShellFolders(folders, none, target);
+    expect(picks).toHaveLength(target);
+    expect(tally(picks)).toEqual(split);
+  });
+
+  it("deals round-robin, oldest folder first, whatever order the rows were read in", () => {
+    expect(assignShellFolders([C, A, B], none, 7)).toEqual(["a", "b", "c", "a", "b", "c", "a"]);
+    const sameDay = { ...B, createdAt: A.createdAt, id: "0" };
+    expect(assignShellFolders([A, sameDay], none, 2)).toEqual(["0", "a"]);
+  });
+
+  it("skips an archived (inactive) folder on a multi-folder deal", () => {
+    expect(tally(assignShellFolders([A, { ...B, isActive: false }, C], none, 5))).toEqual({ a: 3, c: 2 });
+    expect(assignShellFolders([A, { ...B, isActive: false }], none, 3)).toEqual(["a", "a", "a"]);
+  });
+
+  it("gives null on a multi-folder deal with no active folder, and keeps the sole-folder stamp otherwise", () => {
+    expect(assignShellFolders([{ ...A, isActive: false }, { ...B, isActive: false }], none, 2)).toEqual([null, null]);
+    expect(assignShellFolders([{ ...A, isActive: false }], none, 2)).toEqual(["a", "a"]);
+    expect(assignShellFolders([], none, 2)).toEqual([null, null]);
+  });
+
+  it("is stable across re-runs: a top-up fills only the short folders and lands on the same split", () => {
+    const first = assignShellFolders([A, B, C], none, 7);
+    expect(assignShellFolders([A, B, C], none, 7)).toEqual(first);
+    // Same day, two of A's three shells deleted (B and C still at their
+    // share): the top-up goes back to A, and the split is the fresh one again.
+    const have = new Map([["a", 1], ["b", 2], ["c", 2]]);
+    expect(assignShellFolders([A, B, C], have, 2)).toEqual(["a", "a"]);
+    // Folder B already over its share (imports): new shells go elsewhere.
+    expect(assignShellFolders([A, B], new Map([["b", 3]]), 2)).toEqual(["a", "a"]);
   });
 });

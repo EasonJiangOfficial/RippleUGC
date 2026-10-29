@@ -47,6 +47,17 @@
  * Generation takes the same owner → campaign → folder locks as Drive imports
  * and consolidation, then rechecks eligibility and occupancy. A stale campaign
  * list cannot create shells on a source that was archived while waiting.
+ *
+ * MULTI-FOLDER DEALS (F1)
+ * ───────────────────────
+ * A deal with more than one owned DriveWatchFolder is in multi-folder mode —
+ * the SAME count lib/drive/folder-queue.ts and the worker use — and there a
+ * folder's queue never claims a NULL-provenance targetless row. So every shell
+ * on such a deal is born with a folder: the day's target (still PER DEAL, never
+ * multiplied) is dealt round-robin across the ACTIVE folders, oldest first
+ * (`assignShellFolders`). Today-and-later shells that still have no folder, or
+ * one that is not this deal's, are repaired the same way under the same locks.
+ * An import still never guesses: provenance is decided here, not at import.
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -205,6 +216,47 @@ export function isCampaignEligibleForDay(
   return createdAt.getTime() < window.endUtc.getTime();
 }
 
+/** One owned DriveWatchFolder of a deal, as the shell assignment reads it. */
+export interface ShellFolder {
+  readonly id: string;
+  readonly createdAt: Date;
+  readonly isActive: boolean;
+}
+
+/**
+ * The folder for each of `count` new shells on ONE day of ONE deal. Pure.
+ *
+ *   - 0 or 1 owned folder: that folder (or null) for every shell — exactly the
+ *     old sole-folder stamp, active or not.
+ *   - 2+ owned folders: only ACTIVE folders take shells, ordered by createdAt
+ *     then id. Folder i owns the day's virtual slots i, i+k, i+2k, … and each
+ *     shell goes to the folder whose next free slot comes first, counting the
+ *     rows `have` already gives it that day. A fresh day of 5 over 2 folders is
+ *     A,B,A,B,A (the remainder goes to the earliest folders), and a top-up only
+ *     fills the folders that are short. No active folder: null (nothing imports).
+ */
+export function assignShellFolders(
+  owned: readonly ShellFolder[],
+  have: ReadonlyMap<string, number>,
+  count: number,
+): Array<string | null> {
+  if (owned.length <= 1) return Array.from({ length: count }, () => owned[0]?.id ?? null);
+  const active = owned
+    .filter((f) => f.isActive)
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  if (active.length === 0) return Array.from({ length: count }, () => null);
+  const k = active.length;
+  const filled = active.map((f) => have.get(f.id) ?? 0);
+  const out: string[] = [];
+  for (let n = 0; n < count; n++) {
+    let best = 0;
+    for (let i = 1; i < k; i++) if (i + k * filled[i] < best + k * filled[best]) best = i;
+    filled[best]++;
+    out.push(active[best].id);
+  }
+  return out;
+}
+
 /**
  * Generate the deficit of empty draft rows for each active campaign on the
  * client's local day `today`. Idempotent (deficit-based): repeated calls on the
@@ -349,15 +401,20 @@ export async function ensureDailyRows(
       if (eligible.length === 0) return 0;
     }
 
-    const folders = await tx.$queryRaw<Array<{ id: string; campaignId: string }>>(Prisma.sql`
-      SELECT id, "campaignId" FROM "DriveWatchFolder"
+    // Locked, so a pause, delete or move waits for this commit. A folder
+    // INSERTED meanwhile can be missed (drive-watch's no-consent fast path
+    // takes no lock): it gets no shells until the next run, and a folder this
+    // run does stamp can still claim its shells (provenance-first queue).
+    const folders = await tx.$queryRaw<Array<ShellFolder & { campaignId: string }>>(Prisma.sql`
+      SELECT id, "campaignId", "createdAt", "isActive" FROM "DriveWatchFolder"
       WHERE "userId"=${userId} AND "campaignId" IN (${Prisma.join(eligible.map(c => c.id))})
       ORDER BY id FOR UPDATE
     `);
-    const soleFolder = new Map<string, string | null>();
+    const ownedFolders = new Map<string, ShellFolder[]>();
     for (const folder of folders) {
-      soleFolder.set(folder.campaignId, soleFolder.has(folder.campaignId) ? null : folder.id);
+      ownedFolders.set(folder.campaignId, [...(ownedFolders.get(folder.campaignId) ?? []), folder]);
     }
+    const dayOf = (at: Date) => Math.floor((at.getTime() - window.startUtc.getTime()) / 86_400_000);
     let total = 0;
     const offsetBase = Date.now() % 1_000_000;
     // The creator's "Require approval by default" (owner 2026-10-23), read
@@ -365,6 +422,50 @@ export async function ensureDailyRows(
     let requireApprovalDefault: boolean | undefined;
 
     for (const campaign of eligible) {
+      const owned = ownedFolders.get(campaign.id) ?? [];
+      // Rows each folder already holds, per local day (0 = today), any status.
+      const haveByDay = new Map<number, Map<string, number>>();
+      const countRow = (day: number, folderId: string) => {
+        const have = haveByDay.get(day) ?? new Map<string, number>();
+        haveByDay.set(day, have.set(folderId, (have.get(folderId) ?? 0) + 1));
+      };
+      const assign = (day: number, count: number) => {
+        const picks = assignShellFolders(owned, haveByDay.get(day) ?? new Map(), count);
+        for (const id of picks) if (id) countRow(day, id);
+        return picks;
+      };
+      const activeIds = owned.filter((f) => f.isActive).map((f) => f.id);
+      if (owned.length > 1 && activeIds.length > 0) {
+        for (const row of await tx.scheduledPost.findMany({
+          where: { userId, campaignId: campaign.id, scheduledAt: { gte: window.startUtc }, driveWatchFolderId: { in: activeIds } },
+          select: { scheduledAt: true, driveWatchFolderId: true },
+        })) countRow(dayOf(row.scheduledAt), row.driveWatchFolderId!);
+        // Repair: today-and-later open shells with no folder of this deal.
+        // Past rows are left alone. The write re-checks the shell shape.
+        const unassigned: Prisma.ScheduledPostWhereInput = {
+          userId, campaignId: campaign.id, scheduledAt: { gte: window.startUtc },
+          videoId: null, targets: { none: {} }, status: "SCHEDULED",
+          OR: [{ driveWatchFolderId: null }, { driveWatchFolderId: { notIn: owned.map((f) => f.id) } }],
+        };
+        const shells = await tx.scheduledPost.findMany({
+          where: unassigned, select: { id: true, scheduledAt: true },
+          orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
+        });
+        const repairs = new Map<string, string[]>();
+        for (let i = 0; i < shells.length;) {
+          const day = dayOf(shells[i].scheduledAt);
+          let j = i;
+          while (j < shells.length && dayOf(shells[j].scheduledAt) === day) j++;
+          assign(day, j - i).forEach((folderId, n) => {
+            repairs.set(folderId!, [...(repairs.get(folderId!) ?? []), shells[i + n].id]);
+          });
+          i = j;
+        }
+        for (const [folderId, ids] of repairs) {
+          await tx.scheduledPost.updateMany({ where: { AND: [unassigned, { id: { in: ids } }] }, data: { driveWatchFolderId: folderId } });
+        }
+      }
+
       // Today's slot occupancy: ANY real row (any status/phase) in the window
       // counts so a filled-or-posted slot never re-grows the deficit.
       const todayCount = await tx.scheduledPost.count({
@@ -402,6 +503,7 @@ export async function ensureDailyRows(
       if (toCreate <= 0) continue;
 
       requireApprovalDefault ??= await loadNewPostRequireApproval(userId);
+      const folderFor = assign(0, toCreate);
       const rows: DraftRowInput[] = [];
       for (let slot = 0; slot < toCreate; slot++) {
         const scheduledAt = slotScheduledAtUtc(
@@ -419,7 +521,7 @@ export async function ensureDailyRows(
         rows.push({
           userId,
           campaignId: campaign.id,
-          driveWatchFolderId: soleFolder.get(campaign.id) ?? null,
+          driveWatchFolderId: folderFor[slot],
           description: "",
           scheduledAt,
           status: "SCHEDULED",
