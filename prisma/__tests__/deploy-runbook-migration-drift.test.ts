@@ -542,19 +542,18 @@ const RUNBOOK_PATH = fileURLToPath(
 // owner 2026-10-25 "Yes, fetch and save") is authored after that build and is
 // the sole pending entry. No production read from this branch.
 // 206 -> 209 on 2026-10-28: forward-merge of origin/main (#1860-#1865) into
-// feat/remove-credits. The orchestrator reports 20261024000000_post_feedback and
-// 20261025000000_platform_post_video_mirror both applied on production (no
-// production read from this branch). This branch's three credits migrations
-// are renamed 20261029000100 / 000200 / 000300 so they sort after every applied
-// one (migrate deploy applies pending migrations in directory-name order); they
-// are the pending list.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 209;
+// feat/remove-credits; its three credits migrations 20261029000100 / 000200 / 000300.
+// 209 -> 210 on 2026-10-29: 20261029100000_higgs_consolidation (DATA ONLY, one guarded DO
+// block: the Higgsfield JAY -> VO move; every failure skips with a WARNING instead of failing
+// deploy; scripts/verify-higgs-consolidation.ts says whether it moved). A read-only
+// _prisma_migrations read on 2026-10-29 found the three credits migrations (#1867),
+// 20261024000000_post_feedback and 20261025000000_platform_post_video_mirror all APPLIED on
+// production, so the Higgsfield file is the only pending one.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 210;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
-  "20261029000100_monthly_edit_limits",
-  "20261029000200_plan_credits_expiry",
-  "20261029000300_lite_legacy_limits",
+  "20261029100000_higgs_consolidation",
 ];
 
 function migrationDirs(): string[] {

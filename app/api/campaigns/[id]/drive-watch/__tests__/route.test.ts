@@ -36,8 +36,13 @@ const {
       update: vi.fn(),
       delete: vi.fn(),
     },
+    // DELETE runs in a transaction: lock, release the folder's rows, delete.
+    scheduledPost: { updateMany: vi.fn() },
+    $queryRaw: vi.fn(async () => []),
+    $transaction: vi.fn(),
   },
 }));
+prismaMock.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(prismaMock));
 
 vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
 vi.mock("@/lib/plan", () => ({ requireSoftwareFeatureUser: requireProUserMock }));
@@ -871,6 +876,7 @@ describe("DELETE /api/campaigns/[id]/drive-watch — stays session-only", () => 
     expect(res.status).toBe(200);
     expect(requireSessionMock).toHaveBeenCalled();
     expect(requireProUserMock).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.delete).toHaveBeenCalledWith({ where: { id: "wf-1", campaignId: CAMPAIGN_ID } });
   });
 });
 

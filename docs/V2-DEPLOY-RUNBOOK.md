@@ -7,10 +7,11 @@ approval defaults. `20261023180000_enable_deal_account_sets` was applied by #185
 production build (Vercel `dpl_BXgm71J1s1fhU8UBGsDQfaYnvg88` log: "All migrations have been
 successfully applied."). `20261024000000_post_feedback` was applied by #1860's production
 build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
-`20261024000000_post_feedback`", then success). `20261025000000_platform_post_video_mirror` was applied by #1865's production deploy (orchestrator report,
-2026-10-28; no production read from this branch). This branch then adds `20261029000100_monthly_edit_limits`,
-`20261029000200_plan_credits_expiry` and `20261029000300_lite_legacy_limits` (209 directories, 3 pending; §1).
-No production write was performed from this branch.
+`20261024000000_post_feedback`", then success). `20261025000000_platform_post_video_mirror` was applied by #1865's
+production deploy, and the three credits migrations (`20261029000100_monthly_edit_limits`,
+`20261029000200_plan_credits_expiry`, `20261029000300_lite_legacy_limits`) by #1867's production build on 2026-10-29
+(read-only `_prisma_migrations` read: all finished, 0 failed). The candidate now has 210 directories and 1 pending:
+`20261029100000_higgs_consolidation` (the guarded Higgsfield data move, §1). No production write was performed from this branch.
 Repeat §6 before applying any migration. This supersedes historical counts below.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -150,11 +151,12 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 209 migration
-   directories and 3 pending** against the 2026-10-24 02:28:10 UTC read-only refresh
-   plus `20261024000000_post_feedback` (applied by #1860's production build) and
-   `20261025000000_platform_post_video_mirror` (applied by #1865's production deploy), plus the monthly edit
-   limits, the plan credits expiry and the legacy Lite flag, added on this branch (the figures §1 states, and the
+   both move. **The current local candidate carries 210 migration
+   directories and 1 pending** against the 2026-10-24 02:28:10 UTC read-only refresh
+   plus `20261024000000_post_feedback` (applied by #1860's production build),
+   `20261025000000_platform_post_video_mirror` (applied by #1865's production deploy), the
+   monthly edit limits, the plan credits expiry and the legacy Lite flag (applied by #1867's
+   production build, 2026-10-29), and `20261029100000_higgs_consolidation` (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -163,11 +165,11 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** (3 as of 2026-10-28): `20261029000100_monthly_edit_limits`, two additive
-   `SiteSettings` columns, then `20261029000200_plan_credits_expiry`, data only (run §1's plan credits expiry pre-flight
-   before the deploy), then `20261029000300_lite_legacy_limits`, one additive `User` column plus one flag write (§1's
-   pre-flight and the §4 Lite Stripe env order). `20261025000000_platform_post_video_mirror` and
-   `20261024000000_post_feedback` are applied. `20261023180000_enable_deal_account_sets` is applied
+2. **The current pending migrations in §1** (1 as of 2026-10-29): `20261029100000_higgs_consolidation`, data only, a
+   guarded DO block that skips with a WARNING on any failure (run the §1 verifier right before the merge and right
+   after the deploy). The three credits migrations (`20261029000100_monthly_edit_limits`,
+   `20261029000200_plan_credits_expiry`, `20261029000300_lite_legacy_limits`) are applied (#1867, 2026-10-29).
+   `20261025000000_platform_post_video_mirror` and `20261024000000_post_feedback` are applied. `20261023180000_enable_deal_account_sets` is applied
    (#1859's production build); see [the staged account-set rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
@@ -459,7 +461,7 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-10-24 02:28:10 UTC read-only refresh, plus three migrations added 2026-10-23
 
-`prisma/migrations/` has **209** migration directories in this branch. A fresh
+`prisma/migrations/` has **210** migration directories in this branch. A fresh
 read-only production query verified all 203 prior local names applied, 411 distinct
 successful migrations in the ledger and zero unresolved migrations.
 `20261023180000_enable_deal_account_sets` (removes `DriveWatchFolder_campaignId_key`) was applied
@@ -468,18 +470,39 @@ by #1859's production build on 2026-10-24 (Vercel `dpl_BXgm71J1s1fhU8UBGsDQfaYnv
 and renamed so it sorts after the applied enable migration) and was applied by #1860's production
 build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
 `20261024000000_post_feedback`", then success). `20261025000000_platform_post_video_mirror` was
-applied by #1865's production deploy (orchestrator report, 2026-10-28; no production read from this branch).
-`20261029000100_monthly_edit_limits`, `20261029000200_plan_credits_expiry` and `20261029000300_lite_legacy_limits`
-were added on this branch (renamed 2026-10-28 so they sort after every applied migration), so repeat §6 before the
-deploy. **3 are pending** in the local candidate:
+authored after that build and was applied by #1865's production deploy. `20261029000100_monthly_edit_limits`,
+`20261029000200_plan_credits_expiry` and `20261029000300_lite_legacy_limits` were applied by #1867's production
+build on 2026-10-29 (read-only `_prisma_migrations` read: all three finished, 0 failed).
+`20261029100000_higgs_consolidation` was authored on 2026-10-29. **1 is pending** in the local candidate:
 
 ```text
-20261029000100_monthly_edit_limits
-20261029000200_plan_credits_expiry
-20261029000300_lite_legacy_limits
+20261029100000_higgs_consolidation
 ```
 
-`prisma migrate deploy` applies all three in this order in one run.
+`20261029100000_higgs_consolidation` is DATA ONLY and can never fail a deploy. It moves the Higgsfield
+duplicate deal JAY (`cmqy7kjmz0001ju04ecb9m0oh`) into the owner's Higgsfield member deal VO
+(`cmqy72l7k0004la04wcakrcz4`): 26 posts, 3 accounts and 1 Drive folder, then archives JAY with reason
+`MANUAL`. It is one `DO` block that takes the writer's row locks (User -> Campaign -> Folder -> Post ->
+Target -> Account, `lock_timeout` 10s; plus every other post holding a target on a JAY account and a SHARE
+lock on `AdminAccountConnection`, because guards read them), checks every guard against today's pins
+(exact ids for owner, master, accounts, folders and routes; for the rows that grow every day, every
+pinned post, target and pay row by id, so a lost one skips even when new rows grew meanwhile), and on ANY failure (a guard, a held lock, a deadlock, an unexpected error) rolls back to its savepoint, writes
+nothing and RAISEs `WARNING 'HIGGS_CONSOLIDATION_SKIPPED <code>'`. The migration is still recorded as
+applied, so a skip is silent at deploy time and permanent: run the read-only verifier after the deploy,
+
+```sh
+railway run --service Scheduler-Poster --environment production -- \
+  sh -c 'exec node_modules/.bin/tsx scripts/verify-higgs-consolidation.ts' < /dev/null
+```
+
+It prints `HIGGS_CONSOLIDATION_VERDICT=MOVED` (exit 0), `SKIPPED` (exit 2: nothing moved, author a new
+migration directory with fresh pins) or `PARTIAL` (exit 3: stop and look). Run it right after the
+deploy and right before the merge: the verdict is only meaningful then, because ordinary edits later
+recreate pinned target ids or delete pinned rows (a real MOVED can read PARTIAL days later), and an edit
+before the deploy makes the migration skip (SKIPPED, nothing moved). Ship it only after the
+multi-folder daily-row fix (`lib/posts/ensure-daily-rows.ts`, branch `fix/multi-folder-daily-rows`) is
+live: after the move VO is a two-folder deal. Never roll the app back past deal account sets
+(#1849/#1859) once it has moved.
 
 `20261025000000_platform_post_video_mirror` is additive only: three nullable columns on `"PlatformPost"`
 (`mirroredVideoKey TEXT`, `mirroredVideoAt TIMESTAMP(3)`, `videoMirrorAttemptedAt TIMESTAMP(3)`), `ADD COLUMN IF
