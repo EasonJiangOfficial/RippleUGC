@@ -151,7 +151,9 @@ function seed(world: World) {
       // click() has no pointer type, which Radix opens and selects on.
       whenPresent('[aria-label="UGC Deal"]', (trigger) => {
         trigger.click();
-        whenPresent('[role="option"]', (option) => {
+        // Match the option by the deal's testid, not its text: the option is a
+        // DealOptionRow whose initial tile ("G") prefixes the name in textContent.
+        whenPresent('[role="option"]:has([data-testid="deal-option-c1"])', (option) => {
           option.click();
           const run = () => {
             if (world.run) whenPresent("[data-batch-post-run]", (b) => b.click());
@@ -164,7 +166,7 @@ function seed(world: World) {
           } else {
             run();
           }
-        }, /^Glow Skincare$/);
+        });
       });
     }, /^Continue$/);
   });
