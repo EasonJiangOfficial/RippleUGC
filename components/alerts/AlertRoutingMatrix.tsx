@@ -353,6 +353,14 @@ function RoutingRow({
               ? { value: TARGET_WINS, label: "Wins channel" }
               : { value: TARGET_CREATORS, label: "Each creator's channel" },
             ...channels.map((c) => ({ value: c.id, label: `#${c.name}` })),
+            // A saved channel missing from the listing (listing failed, or the
+            // channel was deleted) still reads as set, never a blank trigger.
+            ...(config.target &&
+            config.target !== TARGET_WINS &&
+            config.target !== TARGET_CREATORS &&
+            !channels.some((c) => c.id === config.target)
+              ? [{ value: config.target, label: "Saved channel (unavailable)" }]
+              : []),
           ]}
         />
         {/* The canonical Toggle. This row used to hand-roll its own switch

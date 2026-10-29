@@ -271,6 +271,19 @@ describe("InspoChannelCard", () => {
     expect(screen.queryByText("Loading")).toBeNull();
   });
 
+  it("a channel pick's save in flight is announced (aria-busy on the picker's row) and clears after", async () => {
+    await mount(view({ channelId: null, enabled: false, status: "off" }));
+    const trigger = await screen.findByTestId("inspo-channel-select");
+    const row = trigger.parentElement as HTMLElement;
+    expect(row.getAttribute("aria-busy")).toBe("false");
+    let finish: (v: unknown) => void = () => {};
+    fetchMock.mockImplementationOnce(() => new Promise((r) => (finish = r)));
+    await pickOption(trigger, "#inspo");
+    await waitFor(() => expect(row.getAttribute("aria-busy")).toBe("true"));
+    finish(await reply(view()));
+    await waitFor(() => expect(row.getAttribute("aria-busy")).toBe("false"));
+  });
+
   it("the switch keeps keyboard focus while its save runs, and a second press is ignored", async () => {
     await mount(view());
     const toggle = await screen.findByTestId("inspo-channel-toggle");

@@ -227,7 +227,9 @@ export function InspoChannelCardView({
             </span>
           </div>
 
-          <div className="flex min-w-0 items-center gap-3">
+          {/* The picker's save in flight (the trigger stays focusable, so it is
+              said here; SelectField's trigger takes no aria-busy). */}
+          <div className="flex min-w-0 items-center gap-3" aria-busy={busy !== null}>
             <SelectField
               aria-label="Channel"
               data-testid="inspo-channel-select"

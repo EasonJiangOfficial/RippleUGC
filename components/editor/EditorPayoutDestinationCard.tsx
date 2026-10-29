@@ -102,7 +102,6 @@ export function EditorPayoutDestinationCard({
               value={selectedMethod}
               disabled={saving}
               onValueChange={(v) => setSelectedMethod(v as "PAYPAL" | "WISE")}
-              className="h-10 text-sm"
               options={[
                 // i18n-exempt: PayPal is the provider brand name.
                 { value: "PAYPAL", label: "PayPal" },

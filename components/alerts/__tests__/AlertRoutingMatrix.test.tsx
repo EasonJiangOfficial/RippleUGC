@@ -66,6 +66,26 @@ describe("AlertRoutingMatrix", () => {
     expect(screen.getByText("Auto-ping routing")).toBeTruthy();
   });
 
+  it("a row saved to a channel missing from the listing names it, not a blank trigger", async () => {
+    fetchMock.mockImplementation(() =>
+      reply({
+        connected: true,
+        channels: [],
+        listError: "unauthorized",
+        winsChannelId: null,
+        routing: {
+          ...buildRoutingMatrix(null),
+          "roadmap-due": { autoPing: true, target: "gone-123" },
+        },
+      }),
+    );
+    render(<AlertRoutingMatrix />);
+    await screen.findByText("Couldn't load channels");
+    expect(selectedText(screen.getByTestId("routing-target-roadmap-due"))).toBe(
+      "Saved channel (unavailable)",
+    );
+  });
+
   it("no error line when the listing works", async () => {
     listOk = true;
     render(<AlertRoutingMatrix />);
