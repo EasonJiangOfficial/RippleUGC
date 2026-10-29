@@ -22,6 +22,10 @@
  * shell the creator deleted (before or after the move) does not count against it. Targets and
  * pay rows are checked by pinned id, as the migration's G13/G17 are: a pinned post that carried
  * a target and is gone, or a lost pay row, reads as PARTIAL even when new rows grew meanwhile.
+ *
+ * ⚠️ RUN IT RIGHT AFTER THE DEPLOY. The verdict is only meaningful then. Ordinary later edits
+ * recreate pinned target ids (PATCH /api/posts/[id] deletes and recreates the targets of a post
+ * with nothing published) or delete pinned rows, so days later a real MOVED can read PARTIAL.
  */
 import { createHash } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
@@ -312,6 +316,7 @@ async function main(): Promise<number> {
     }, { timeout: 60_000 });
     const { verdict, failed } = classify(facts);
     console.log(`HIGGS_CONSOLIDATION_VERDICT=${verdict}`);
+    console.log("Valid only right after the deploy: later edits change pinned rows (see the header).");
     console.log(JSON.stringify({ verdict, failed, readOnly: true, dbTargetIsProduction: dbTargetIsProduction(), facts }, null, 2));
     return verdict === "MOVED" ? 0 : verdict === "SKIPPED" ? 2 : 3;
   } finally {

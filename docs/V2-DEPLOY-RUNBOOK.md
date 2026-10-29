@@ -499,7 +499,10 @@ railway run --service Scheduler-Poster --environment production -- \
 ```
 
 It prints `HIGGS_CONSOLIDATION_VERDICT=MOVED` (exit 0), `SKIPPED` (exit 2: nothing moved, author a new
-migration directory with fresh pins) or `PARTIAL` (exit 3: stop and look). Ship it only after the
+migration directory with fresh pins) or `PARTIAL` (exit 3: stop and look). Run it right after the
+deploy and right before the merge: the verdict is only meaningful then, because ordinary edits later
+recreate pinned target ids or delete pinned rows (a real MOVED can read PARTIAL days later), and an edit
+before the deploy makes the migration skip (SKIPPED, nothing moved). Ship it only after the
 multi-folder daily-row fix (`lib/posts/ensure-daily-rows.ts`, branch `fix/multi-folder-daily-rows`) is
 live: after the move VO is a two-folder deal. Never roll the app back past deal account sets
 (#1849/#1859) once it has moved.
