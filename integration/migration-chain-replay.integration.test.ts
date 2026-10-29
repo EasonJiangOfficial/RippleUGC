@@ -53,9 +53,12 @@ import { resolveTestDatabaseUrl } from "./db";
 
 const REPO_ROOT = join(__dirname, "..");
 
-/** Databases this file creates. Both names contain "test" — see the rail below. */
-const PRODUCTION_SHAPED_DB = "ripple_migration_replay_prod_test";
-const EMPTY_START_DB = "ripple_migration_replay_empty_test";
+/** Databases this file creates. Both names contain "test" — see the rail below —
+ *  and "_qa", because the sealed QA environment's preflight
+ *  (scripts/qa/guard/qa-preflight.cjs) refuses any PrismaClient on the lane
+ *  server whose database name lacks it. */
+const PRODUCTION_SHAPED_DB = "ripple_migration_replay_prod_qa_test";
+const EMPTY_START_DB = "ripple_migration_replay_empty_qa_test";
 
 /**
  * Derive the maintenance ("postgres") URL and a scratch-database URL from the
@@ -75,9 +78,14 @@ function scratchUrl(dbName: string): string {
   return assertScratchUrl(u.toString());
 }
 
+/**
+ * The connection that issues CREATE/DROP DATABASE. It is the suite's OWN test
+ * database, not the server's "postgres" database: Postgres only refuses to drop
+ * the database a session is connected to, never a sibling, and the sealed QA
+ * preflight refuses a PrismaClient on "postgres" (its name has no "_qa").
+ */
 function maintenanceUrl(): string {
   const u = serverUrl();
-  u.pathname = "/postgres";
   u.search = "";
   return u.toString();
 }

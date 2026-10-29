@@ -93,7 +93,7 @@ describe("C1 rung 12: the overdue sweep re-enqueues a post the worker will alway
   it("the worker's hold predicate is truthy for this row (so every re-enqueue is refused)", async () => {
     const row = await prisma.scheduledPost.findUniqueOrThrow({
       where: { id: postId },
-      select: { creativePhase: true, videoId: true, editedVideoId: true },
+      select: { creativePhase: true, videoId: true, editedVideoId: true, editClaimDueAt: true },
     });
     expect(editorHoldReason(row)).toBe(
       "Held: this post is with your editor, so Ripple did not publish the raw clips. It will publish once the edited video is back.",
