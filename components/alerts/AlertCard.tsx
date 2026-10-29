@@ -48,6 +48,7 @@ import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
 import type { AvailableChannel } from "@/lib/approval/messaging-types";
 import type { AlertsVariant } from "./useUnreadAlerts";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { SelectField } from "@/components/ui/SelectField";
 
 // Re-exported so existing importers (and tests) keep resolving it from here
 // while the money-free implementation lives in the shared chip module.
@@ -302,20 +303,15 @@ export function AlertCard({
           {/* Inline channel picker for the manual Discord ping */}
           {canPing && pickerOpen && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <select
+              <SelectField
                 aria-label="Discord channel to ping"
                 value={pingChannelId}
                 disabled={pinging}
-                onChange={(e) => setPingChannelId(e.target.value)}
-                className="glass-input max-w-[220px] px-3 py-1.5 text-body-sm disabled:opacity-50"
-              >
-                <option value="">Choose a channel…</option>
-                {discordChannels.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+                onValueChange={setPingChannelId}
+                placeholder="Choose a channel…"
+                className="w-auto min-w-[160px] max-w-[220px]"
+                options={discordChannels.map((c) => ({ value: c.id, label: c.name }))}
+              />
               <button
                 type="button"
                 onClick={handlePing}
