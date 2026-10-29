@@ -283,6 +283,7 @@ const COPY_SELECT = {
   facebookCrosspostTarget: { select: { scheduledPostId: true } },
   unifiedVideoLink: { select: { unifiedVideoId: true } },
   connectedAccount: { select: { username: true } },
+  markedIrrelevantAt: true,
 } satisfies Prisma.PlatformPostSelect;
 
 export type SameVideoRow = Prisma.PlatformPostGetPayload<{ select: typeof COPY_SELECT }>;
@@ -342,6 +343,8 @@ export async function loadSameVideoRows(
     facebookCrosspostTarget: post.facebookCrosspostTarget ?? null,
     unifiedVideoLink: post.unifiedVideoLink,
     connectedAccount: post.connectedAccount,
+    // The opened post is always in its own video ({@link videoOf} keeps it).
+    markedIrrelevantAt: null,
   };
   const rows = new Map<string, SameVideoRow>([[post.id, seed]]);
   const uvs = new Set<string>();
@@ -409,9 +412,19 @@ export async function loadSameVideoRows(
  * most-viewed rail copy, oldest first; a rail duplicate of the opened clip is
  * the same post, never a copy of it), and `combined` is the video's totals
  * when it has any other copy.
+ *
+ * BRAND: a brand-marked-irrelevant copy is dropped BEFORE grouping, exactly
+ * as the brand Videos card's read drops it (`hideMarkedIrrelevant`,
+ * lib/community/dashboard/content.ts), so `combined` sums the tile's rows and
+ * such a copy can never bridge two videos. Feedback still reads the whole
+ * group ({@link loadSameVideoRows}). The opened post itself always counts.
  */
-function videoOf(post: PostInLens, rows: readonly SameVideoRow[]) {
-  const group = groupSameVideo(rows.map(toGroupInput)).find((g) => g.memberIds.includes(post.id));
+function videoOf(gate: OrgMemberGate, post: PostInLens, rows: readonly SameVideoRow[]) {
+  const counted =
+    gate.orgKind === "BRAND"
+      ? rows.filter((r) => r.id === post.id || r.markedIrrelevantAt == null)
+      : rows;
+  const group = groupSameVideo(counted.map(toGroupInput)).find((g) => g.memberIds.includes(post.id));
   if (!group) return { copies: [] as SameVideoRow[], combined: null };
   const copies = group.clips.filter((_, i) => !group.clipMemberIds[i].includes(post.id));
   return { copies, combined: copies.length > 0 ? group.totals : null };
@@ -441,7 +454,7 @@ export async function loadPostDetail(
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: FEEDBACK_SELECT,
   });
-  const { copies: copyRows, combined } = videoOf(post, group);
+  const { copies: copyRows, combined } = videoOf(gate, post, group);
 
   const username = post.connectedAccount.username;
   return {
