@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { makeTestPrisma } from "./db";
 import { lockDriveImportSettingsInTx } from "@/lib/swello/drive-settings";
-import { claimDriveSlotInTx } from "@/lib/drive/folder-queue";
+import { claimDriveSlotInTx, deleteWatchFolderInTx } from "@/lib/drive/folder-queue";
 const h = vi.hoisted(() => ({ client: null as any }));
 vi.mock("@/lib/prisma", () => ({ get prisma() { return h.client; } }));
 import { ensureDailyRows } from "@/lib/posts/ensure-daily-rows";
@@ -193,7 +193,8 @@ it("a folder deleted after it was dealt shells: the deal's sole folder can claim
   expect(await split()).toEqual({ [folder.id]: 1, [second.id]: 1 });
   // A future row the creator captioned on the second folder's share.
   const planned = await shell("2030-06-03T09:00:00Z", { description: "Plan two", driveWatchFolderId: second.id });
-  // Exactly what DELETE /api/campaigns/[id]/drive-watch does: the folder row only.
+  // A raw folder delete (rows left pinned, as DELETE did before it released them):
+  // the daily-row run is the backstop that clears the dead id.
   await db.driveWatchFolder.delete({ where: { id: second.id } });
   expect(await generate()).toEqual({ created: 0 });
   expect(await split()).toEqual({ [folder.id]: 1, null: 2 });
@@ -204,6 +205,45 @@ it("a folder deleted after it was dealt shells: the deal's sole folder can claim
     const claim = await db.$transaction(tx => claimDriveSlotInTx(tx, sole, { where: { id, videoId: null }, data: { hashtags: "#filled" } }));
     expect(claim.count).toBe(1);
   }
+});
+
+async function claimable(f: { id: string }, ids: string[]) {
+  const live = await db.driveWatchFolder.findUniqueOrThrow({ where: { id: f.id } });
+  for (const id of ids) {
+    const claim = await db.$transaction(tx => claimDriveSlotInTx(tx, live, { where: { id, videoId: null }, data: { hashtags: "#filled" } }));
+    expect(claim.count, id).toBe(1);
+  }
+}
+
+it("DELETE hands a folder's unfilled rows straight back: the sole folder claims them with no daily-row run in between", async () => {
+  const second = await addFolder("second");
+  await db.campaign.update({ where: { id: campaignId }, data: { dailyVideos: 2 } });
+  expect(await generate()).toEqual({ created: 2 });
+  const dealt = (await db.scheduledPost.findFirstOrThrow({ where: { campaignId, driveWatchFolderId: second.id } })).id;
+  const planned = await shell("2030-06-03T09:00:00Z", { description: "Plan two", driveWatchFolderId: second.id });
+  const overdue = await shell("2030-05-20T09:00:00Z", { driveWatchFolderId: second.id });
+  const video = await db.video.create({ data: { userId, filename: "clip.mp4", storagePath: `${userId}/clip.mp4`, sizeBytes: 1, mimeType: "video/mp4" } });
+  const filled = await shell("2030-06-04T09:00:00Z", { driveWatchFolderId: second.id, videoId: video.id });
+  await db.$transaction(tx => deleteWatchFolderInTx(tx, second));
+  expect(await db.driveWatchFolder.count({ where: { id: second.id } })).toBe(0);
+  // The worker imports before anyone opens the planner: no ensureDailyRows here.
+  for (const id of [dealt, planned.id, overdue.id]) expect(await folderOf(id)).toBeNull();
+  await claimable(folder, [dealt, planned.id, overdue.id]);
+  // A filled row keeps where its video came from.
+  expect(await folderOf(filled.id)).toBe(second.id);
+});
+
+it("DELETE on a deal that no longer generates rows (daily target 0) still hands them back", async () => {
+  const second = await addFolder("second");
+  await db.campaign.update({ where: { id: campaignId }, data: { dailyVideos: 2 } });
+  expect(await generate()).toEqual({ created: 2 });
+  const dealt = (await db.scheduledPost.findFirstOrThrow({ where: { campaignId, driveWatchFolderId: second.id } })).id;
+  await db.campaign.update({ where: { id: campaignId }, data: { dailyVideos: 0 } });
+  await db.$transaction(tx => deleteWatchFolderInTx(tx, second));
+  // Ineligible: the daily-row run filters this deal out before its own clear.
+  expect(await generate()).toEqual({ created: 0 });
+  expect(await folderOf(dealt)).toBeNull();
+  await claimable(folder, [dealt]);
 });
 
 it("a sole folder deleted and replaced: the new folder can claim the old folder's open rows", async () => {
