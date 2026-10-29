@@ -53,6 +53,7 @@ vi.mock("@/lib/upload/lesson-upload", () => ({
 }));
 
 import AdminCreatorRoadmapTab from "@/app/admin/components/AdminCreatorRoadmapTab";
+import { pickOption } from "@/__tests__/helpers/select-field";
 
 const fetchMock = vi.fn();
 
@@ -349,7 +350,8 @@ describe("the Welcome video can be uploaded on the admin tab", () => {
     await openWelcome();
     fireEvent.click(await screen.findByRole("button", { name: /from ripple's library/i }));
     const select = await screen.findByTestId("creator-roadmap-welcome-lessonId");
-    fireEvent.change(select, { target: { value: "clx-reusable" } });
+    // Owner 2026-10-29: the picker is the app's SelectField; open it, click the lesson.
+    await pickOption(select, /How Ripple works/);
 
     await waitFor(() => expect(lastBody("/api/admin/settings", "PATCH")).not.toBeNull());
     const body = lastBody("/api/admin/settings", "PATCH")!;

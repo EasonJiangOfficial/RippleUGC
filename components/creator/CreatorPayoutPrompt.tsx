@@ -14,6 +14,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
  */
 import { useEffect, useState } from "react";
 import { Landmark } from "lucide-react";
+import { SelectField } from "@/components/ui/SelectField";
 import {
   DEFAULT_PAYOUT_COUNTRY,
   SUPPORTED_PAYOUT_COUNTRY_OPTIONS,
@@ -112,19 +113,18 @@ export function CreatorPayoutPrompt() {
       <div className="flex shrink-0 items-center gap-2">
         {/* Country selector — only before the account exists; immutable after. */}
         {state.country === null && (
-          <select
+          <SelectField
             aria-label="Country where you live or your business is registered"
             value={selectedCountry}
-            onChange={(e) => setSelectedCountry(e.target.value)}
+            onValueChange={setSelectedCountry}
             disabled={connecting}
-            className="glass-input h-9 px-3 text-body-sm disabled:opacity-60"
-          >
-            {SUPPORTED_PAYOUT_COUNTRY_OPTIONS.map((o) => (
-              <option key={o.code} value={o.code}>
-                {o.name}
-              </option>
-            ))}
-          </select>
+            className="w-auto min-w-0 max-w-[12rem]"
+            contentClassName="max-h-80"
+            options={SUPPORTED_PAYOUT_COUNTRY_OPTIONS.map((o) => ({
+              value: o.code,
+              label: o.name,
+            }))}
+          />
         )}
         <button
           onClick={() => void connect()}

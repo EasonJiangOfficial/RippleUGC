@@ -30,6 +30,7 @@ import {
 } from "./AdminUI";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import { AdminToggle } from "./AdminPrimitives";
+import { SelectField } from "@/components/ui/SelectField";
 import { DiscordTrendingFeedSettings } from "@/components/alerts/DiscordTrendingFeedSettings";
 import { AdminDiscordHealthCard } from "./AdminDiscordHealthCard";
 import { ToastProvider } from "@/lib/toast-context";
@@ -148,7 +149,7 @@ function BrandBillingSettingsGroup({
 
   // On failure, `brands` is deliberately left `null` (not `[]`) so the
   // `brands !== null || loadingBrands` guard below still allows a retry the
-  // next time the selector gains focus, instead of silently bricking the
+  // next time the selector is opened, instead of silently bricking the
   // feature until a full page reload.
   const loadBrands = async () => {
     if (brands !== null || loadingBrands) return;
@@ -383,23 +384,23 @@ function BrandBillingSettingsGroup({
           </p>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <select
+          <SelectField
             aria-label="Brand to invoice"
             value={selectedBrandId}
-            onChange={(e) => setSelectedBrandId(e.target.value)}
-            onFocus={loadBrands}
-            className="glass-input h-9 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed sm:max-w-sm"
-          >
-            <option value="">
-              {loadingBrands ? "Loading brands…" : "Select a brand…"}
-            </option>
-            {(brands ?? []).map((b) => (
-              <option key={b.id} value={b.id}>
-                {(b.brandName ?? b.email) +
-                  ` · ${b.seatCount} seat${b.seatCount === 1 ? "" : "s"}`}
-              </option>
-            ))}
-          </select>
+            onValueChange={setSelectedBrandId}
+            // Lazy load on open (was onFocus on the native select).
+            onOpenChange={(open) => {
+              if (open) void loadBrands();
+            }}
+            placeholder={loadingBrands ? "Loading brands…" : "Select a brand…"}
+            className="sm:max-w-sm"
+            options={(brands ?? []).map((b) => ({
+              value: b.id,
+              label:
+                (b.brandName ?? b.email) +
+                ` · ${b.seatCount} seat${b.seatCount === 1 ? "" : "s"}`,
+            }))}
+          />
           <button
             type="button"
             onClick={handleSendInvoice}

@@ -18,7 +18,7 @@
  * These tests assert the RULES the shared control enforces, not its markup.
  */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 
 import {
   AdminPlanControl,
@@ -26,6 +26,12 @@ import {
   planOptionDisabledReason,
 } from "@/app/admin/components/AdminPlanControl";
 import { PLAN_TIERS } from "@/lib/plan-tiers";
+import {
+  closeOptions,
+  openOptions,
+  pickOption,
+  selectedText,
+} from "@/__tests__/helpers/select-field";
 
 function renderControl(
   over: Partial<React.ComponentProps<typeof AdminPlanControl>> = {},
@@ -43,10 +49,23 @@ function renderControl(
   return { onSelect };
 }
 
+/**
+ * Owner 2026-10-29 ("the ui need to match"): the native <select> is now the
+ * app's SelectField, so options exist only while the menu is open. Each
+ * option's tier is the first word of its label ("PRO (cancel in Stripe
+ * first)" -> PRO). Opens, reads, closes.
+ */
+type Opt = { tier: string; disabled: boolean };
+function readOptions(): Opt[] {
+  const opts = openOptions(screen.getByTestId("admin-plan-select-u-1")).map((o) => ({
+    tier: (o.textContent ?? "").trim().split(" ")[0],
+    disabled: o.getAttribute("aria-disabled") === "true",
+  }));
+  closeOptions();
+  return opts;
+}
 function optionTexts(): string[] {
-  return Array.from(
-    document.querySelectorAll<HTMLOptionElement>("option"),
-  ).map((o) => o.value);
+  return readOptions().map((o) => o.tier);
 }
 
 describe("AdminPlanControl — every sold tier is reachable", () => {
@@ -59,22 +78,18 @@ describe("AdminPlanControl — every sold tier is reachable", () => {
     expect(optionTexts()).toContain("LITE");
   });
 
-  it("reaches LITE from MAX in ONE interaction, not four", () => {
+  it("reaches LITE from MAX in ONE interaction, not four", async () => {
     // Under the old cycle MAX→LITE was MAX→ADMIN→FREE→LITE: three live,
     // Stripe-affecting writes to land on the fourth.
     const { onSelect } = renderControl({ plan: "MAX" });
-    fireEvent.change(screen.getByTestId("admin-plan-select-u-1"), {
-      target: { value: "LITE" },
-    });
+    await pickOption(screen.getByTestId("admin-plan-select-u-1"), "LITE");
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith("LITE");
   });
 
-  it("never fires for a no-op re-selection of the current tier", () => {
+  it("never fires for a no-op re-selection of the current tier", async () => {
     const { onSelect } = renderControl({ plan: "PRO" });
-    fireEvent.change(screen.getByTestId("admin-plan-select-u-1"), {
-      target: { value: "PRO" },
-    });
+    await pickOption(screen.getByTestId("admin-plan-select-u-1"), "PRO");
     expect(onSelect).not.toHaveBeenCalled();
   });
 
@@ -82,10 +97,8 @@ describe("AdminPlanControl — every sold tier is reachable", () => {
     // plan-cycle.ts's rule, preserved: a stray interaction on a legacy row
     // must never silently downgrade a paying customer.
     renderControl({ plan: "ULTRA" });
-    const select = screen.getByTestId(
-      "admin-plan-select-u-1",
-    ) as HTMLSelectElement;
-    expect(select.value).toBe("ULTRA");
+    const select = screen.getByTestId("admin-plan-select-u-1");
+    expect(selectedText(select)).toBe("ULTRA (legacy tier)");
     expect(optionTexts()).toContain("ULTRA");
   });
 });
@@ -96,11 +109,9 @@ describe("AdminPlanControl — a real Stripe payer's paid tiers are not offered"
     // holder with a 409, surfaced as an alert(). Offering those options was
     // offering four buttons that can only ever fail.
     renderControl({ plan: "PRO", hasRealSubscription: true });
-    const disabled = Array.from(
-      document.querySelectorAll<HTMLOptionElement>("option"),
-    )
+    const disabled = readOptions()
       .filter((o) => o.disabled)
-      .map((o) => o.value);
+      .map((o) => o.tier);
     expect(disabled.sort()).toEqual(["ADMIN", "LITE", "MAX"]);
   });
 
@@ -109,17 +120,13 @@ describe("AdminPlanControl — a real Stripe payer's paid tiers are not offered"
     // its id, and route.ts:690-695 records it as the only in-product way to
     // cancel somebody. Disabling it would remove that capability.
     renderControl({ plan: "MAX", hasRealSubscription: true });
-    const free = Array.from(
-      document.querySelectorAll<HTMLOptionElement>("option"),
-    ).find((o) => o.value === "FREE");
+    const free = readOptions().find((o) => o.tier === "FREE");
     expect(free?.disabled).toBe(false);
   });
 
   it("leaves every tier writable when the id is a sentinel or absent", () => {
     renderControl({ plan: "FREE", hasRealSubscription: false });
-    const disabled = Array.from(
-      document.querySelectorAll<HTMLOptionElement>("option"),
-    ).filter((o) => o.disabled);
+    const disabled = readOptions().filter((o) => o.disabled);
     expect(disabled).toHaveLength(0);
   });
 

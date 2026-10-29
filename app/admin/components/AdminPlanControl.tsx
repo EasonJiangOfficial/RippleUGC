@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown } from "lucide-react";
+import { SelectField } from "@/components/ui/SelectField";
 import { PLAN_TIERS, type PlanTier } from "@/lib/plan-tiers";
 import { adminPlanBadgeClass } from "@/app/admin/plan-cycle";
 
@@ -158,61 +158,46 @@ export function AdminPlanControl({
 
   return (
     /**
-     * ⚠️ THE CARET IS NOT DECORATION. `appearance-none` is what keeps the pill
-     * looking like the badge it replaces, and it also removes the native
-     * dropdown arrow — leaving a control that is indistinguishable from the
-     * static text label it used to be. Nothing else in this row is a select,
-     * so an operator has no reason to try clicking it. The chevron is the only
-     * thing telling them a tier can be chosen at all.
-     *
-     * `pointer-events-none` on the wrapper's chevron so the whole pill, caret
-     * included, opens the menu.
+     * ⚠️ THE CARET IS NOT DECORATION. The pill keeps the look of the badge it
+     * replaces, so the caret is the only thing telling an operator a tier can
+     * be chosen at all. Since the owner's 2026-10-29 ruling ("the ui need to
+     * match") this is the app's SelectField: its own trigger chevron is that
+     * caret (shrunk to the pill), and there is exactly one.
      */
-    <span className="relative inline-flex items-center shrink-0">
-      <select
-        data-testid={`admin-plan-select-${userId}`}
-        aria-label={`Plan (billing tier) for ${userLabel}`}
-        disabled={busy}
-        value={plan}
-        onChange={(e) => {
-          const next = e.target.value;
-          if (next === plan) return;
-          onSelect(next);
-        }}
-        title={
-          lockedReason
-            ? `Plan (billing tier). ${lockedReason}`
-            : "Plan (billing tier). Choose the tier to move this account to."
-        }
-        className={`${BADGE_BASE} ${adminPlanBadgeClass(plan)} cursor-pointer appearance-none pr-6 border border-transparent hover:border-themed focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)] disabled:opacity-50 disabled:cursor-not-allowed`}
-      >
-        {options.map((p) => {
-          const reason = planOptionDisabledReason(p, plan, hasRealSubscription);
-          const unknown = !SELECTABLE_PLANS.includes(p as PlanTier);
-          return (
-            <option
-              key={p}
-              value={p}
-              disabled={unknown ? p !== plan : reason !== null}
-              className="bg-[var(--surface)] text-themed"
-            >
-              {busy && p === plan
-                ? `${p} …`
-                : p === plan && displayPlan
-                  ? displayPlan
+    <SelectField
+      data-testid={`admin-plan-select-${userId}`}
+      aria-label={`Plan (billing tier) for ${userLabel}`}
+      disabled={busy}
+      value={plan}
+      onValueChange={(next) => {
+        if (next === plan) return;
+        onSelect(next);
+      }}
+      title={
+        lockedReason
+          ? `Plan (billing tier). ${lockedReason}`
+          : "Plan (billing tier). Choose the tier to move this account to."
+      }
+      className={`${BADGE_BASE} ${adminPlanBadgeClass(plan)} h-auto w-auto shrink-0 gap-1 cursor-pointer border-transparent hover:border-themed [&>svg]:h-3 [&>svg]:w-3 [&>svg]:opacity-60`}
+      contentClassName="min-w-[10rem]"
+      options={options.map((p) => {
+        const reason = planOptionDisabledReason(p, plan, hasRealSubscription);
+        const unknown = !SELECTABLE_PLANS.includes(p as PlanTier);
+        return {
+          value: p,
+          disabled: unknown ? p !== plan : reason !== null,
+          label:
+            busy && p === plan
+              ? `${p} …`
+              : p === plan && displayPlan
+                ? displayPlan
                 : unknown
                   ? `${p} (legacy tier)`
                   : reason
                     ? `${p} (cancel in Stripe first)`
-                    : p}
-            </option>
-          );
-        })}
-      </select>
-      <ChevronDown
-        aria-hidden="true"
-        className="pointer-events-none absolute right-1.5 h-3 w-3 opacity-60"
-      />
-    </span>
+                    : p,
+        };
+      })}
+    />
   );
 }

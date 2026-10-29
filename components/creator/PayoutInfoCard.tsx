@@ -46,6 +46,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
+import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
 import {
   AVAILABLE_PAYOUT_CURRENCIES,
@@ -527,30 +528,32 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                               Optional
                             </span>
                           </label>
-                          <select
+                          <SelectField
                             id="wise-payout-currency"
                             value={wiseCurrency}
-                            onChange={(e) => setWiseCurrency(e.target.value)}
-                            className="glass-input h-9 w-full px-3 text-body text-themed"
-                          >
-                            <optgroup label="Available">
-                              {AVAILABLE_PAYOUT_CURRENCIES.map((c) => (
-                                <option key={c.code} value={c.code}>
-                                  {c.code}: {c.name}
-                                </option>
-                              ))}
-                            </optgroup>
-                            {/* Listed but refused on purpose: a creator hunting
-                                for EUR should find it and learn WHY, rather than
-                                conclude we forgot their currency. */}
-                            <optgroup label="Needs bank details we don't collect">
-                              {BANK_DETAIL_PAYOUT_CURRENCIES.map((c) => (
-                                <option key={c.code} value={c.code}>
-                                  {c.code}: {c.name}
-                                </option>
-                              ))}
-                            </optgroup>
-                          </select>
+                            onValueChange={setWiseCurrency}
+                            contentClassName="max-h-80"
+                            options={[
+                              {
+                                group: "Available",
+                                options: AVAILABLE_PAYOUT_CURRENCIES.map((c) => ({
+                                  value: c.code,
+                                  label: `${c.code}: ${c.name}`,
+                                })),
+                              },
+                              // Listed but refused on purpose (still SELECTABLE,
+                              // so the warning below can explain it): a creator
+                              // hunting for EUR should find it and learn WHY,
+                              // rather than conclude we forgot their currency.
+                              {
+                                group: "Needs bank details we don't collect",
+                                options: BANK_DETAIL_PAYOUT_CURRENCIES.map((c) => ({
+                                  value: c.code,
+                                  label: `${c.code}: ${c.name}`,
+                                })),
+                              },
+                            ]}
+                          />
                           {currencyIssue ? (
                             <div className="flex items-start gap-2.5 border border-[var(--hairline)] border-l-2 border-l-[var(--color-warning)] p-3">
                               <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]" />
