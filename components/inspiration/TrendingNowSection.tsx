@@ -42,7 +42,6 @@ import { INSPIRATION_VIDEO_PARAM } from "@/lib/inspiration/deep-link";
  */
 const PAGE_SIZE = 8;
 
-
 type RecencyRange = "daily" | "weekly" | "all";
 const RECENCY_OPTIONS: ReadonlyArray<{ id: RecencyRange; label: string }> = [
   { id: "daily", label: "Daily" },
@@ -55,7 +54,6 @@ const RECENCY_DAYS: Record<RecencyRange, number | null> = {
   all: null,
 };
 
-
 interface TrendingNowSectionProps {
   /** Currently-selected niche id, or null for "All" — owned by the page. */
   selectedNiche: string | null;
@@ -63,6 +61,10 @@ interface TrendingNowSectionProps {
   deepLinkVideoId?: string | null;
   /** Human-readable name of the selected niche, for empty-state copy. */
   selectedNicheName: string | null;
+  /** The page's UGC deal filter, or null. Overrides the niche when set. */
+  selectedDeal?: string | null;
+  /** Name of the selected UGC deal, for empty-state copy. */
+  selectedDealName?: string | null;
 }
 
 /**
@@ -77,6 +79,8 @@ export function TrendingNowSection({
   selectedNiche,
   selectedNicheName,
   deepLinkVideoId = null,
+  selectedDeal = null,
+  selectedDealName = null,
 }: TrendingNowSectionProps) {
   const [items, setItems] = useState<TrendingItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -111,12 +115,18 @@ export function TrendingNowSection({
   }, []);
 
   const fetchFeed = useCallback(
-    async (nicheId: string | null, recencyDays: number | null) => {
+    async (
+      nicheId: string | null,
+      recencyDays: number | null,
+      dealId: string | null = null,
+    ) => {
       setLoading(true);
       setError(null);
       try {
         const params = new URLSearchParams();
-        if (nicheId) params.set("nicheId", nicheId);
+        // The deal overrides the niche (lib/inspiration/deal-scope.ts).
+        if (dealId) params.set("campaignId", dealId);
+        else if (nicheId) params.set("nicheId", nicheId);
         if (recencyDays != null) params.set("recencyDays", String(recencyDays));
         const qs = params.toString() ? `?${params.toString()}` : "";
         const res = await fetch(`/api/inspiration/trending${qs}`);
@@ -133,9 +143,9 @@ export function TrendingNowSection({
   );
 
   useEffect(() => {
-    fetchFeed(selectedNiche, RECENCY_DAYS[recencyRange]);
+    fetchFeed(selectedNiche, RECENCY_DAYS[recencyRange], selectedDeal);
     setPage(1);
-  }, [fetchFeed, selectedNiche, recencyRange]);
+  }, [fetchFeed, selectedNiche, recencyRange, selectedDeal]);
 
   // Deep link (`/inspiration?video=<id>`, lib/inspiration/deep-link.ts — the
   // Discord trending drop posts it): open the slide-out on that video. Fetched
@@ -218,16 +228,18 @@ export function TrendingNowSection({
         <ErrorRetry
           message={error}
           onRetry={() =>
-            fetchFeed(selectedNiche, RECENCY_DAYS[recencyRange])
+            fetchFeed(selectedNiche, RECENCY_DAYS[recencyRange], selectedDeal)
           }
         />
       ) : items.length === 0 ? (
         <EmptyState
           icon={Flame}
           title={
-            selectedNicheName
-              ? `No popular-creator trends in ${selectedNicheName} yet`
-              : "Still gathering trends"
+            selectedDeal
+              ? `No popular-creator trends in ${selectedDealName ?? "this UGC deal"} yet`
+              : selectedNicheName
+                ? `No popular-creator trends in ${selectedNicheName} yet`
+                : "Still gathering trends"
           }
           description="Trending only shows videos from popular creators. Nothing has landed in this time range yet. Try a wider range, or check back as new posts come in."
         />
@@ -274,10 +286,7 @@ export function TrendingNowSection({
       {/* Tile click → preview / transcribe / add-to-planner slide-out.
           Portalled to document.body by SlideoutPanel, so placement here is
           purely logical. */}
-      <AddToPlannerSlideout
-        item={activeItem}
-        onClose={closeSlideout}
-      />
+      <AddToPlannerSlideout item={activeItem} onClose={closeSlideout} />
     </section>
   );
 }
@@ -431,5 +440,9 @@ function clearDeepLinkParam() {
   const url = new URL(window.location.href);
   if (!url.searchParams.has(INSPIRATION_VIDEO_PARAM)) return;
   url.searchParams.delete(INSPIRATION_VIDEO_PARAM);
-  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  window.history.replaceState(
+    null,
+    "",
+    `${url.pathname}${url.search}${url.hash}`,
+  );
 }

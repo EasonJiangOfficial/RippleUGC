@@ -23,6 +23,13 @@ interface TrendingFormatsSectionProps {
   selectedNicheName: string | null;
   /** id → name lookup for labelling niche tags inside each card. */
   nicheNames: Record<string, string>;
+  /**
+   * The page's UGC deal filter, or null. Formats have no deal link, so a deal
+   * shows its niche's formats (the server resolves it); no niche, no formats.
+   */
+  selectedDeal?: string | null;
+  /** Name of the selected UGC deal, for empty-state copy. */
+  selectedDealName?: string | null;
 }
 
 interface FormatRanking {
@@ -121,6 +128,8 @@ export function TrendingFormatsSection({
   selectedNiche,
   selectedNicheName,
   nicheNames,
+  selectedDeal = null,
+  selectedDealName = null,
 }: TrendingFormatsSectionProps) {
   const [formats, setFormats] = useState<SectionFormat[]>([]);
   const [rankings, setRankings] = useState<FormatRanking[]>([]);
@@ -131,9 +140,7 @@ export function TrendingFormatsSection({
   const [pageIndex, setPageIndex] = useState(0);
   // Example-video tile click → the on-RippleUGC video preview slide-out.
   // Null = closed.
-  const [activeVideo, setActiveVideo] = useState<VideoPreviewItem | null>(
-    null,
-  );
+  const [activeVideo, setActiveVideo] = useState<VideoPreviewItem | null>(null);
 
   const visibleFormats = useMemo(
     () => formats.filter((f) => formatInWindow(f, recencyWindow)),
@@ -162,7 +169,10 @@ export function TrendingFormatsSection({
     formats,
     window: recencyWindow,
   });
-  if (pageResetFor.formats !== formats || pageResetFor.window !== recencyWindow) {
+  if (
+    pageResetFor.formats !== formats ||
+    pageResetFor.window !== recencyWindow
+  ) {
     setPageResetFor({ formats, window: recencyWindow });
     setPageIndex(0);
   }
@@ -194,21 +204,35 @@ export function TrendingFormatsSection({
     return map;
   }, [rankings]);
 
-  const fetchFormats = useCallback(async (nicheId: string | null) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = nicheId ? `?nicheId=${encodeURIComponent(nicheId)}` : "";
-      const res = await fetch(`/api/inspiration/trending-formats${qs}`);
-      if (!res.ok) throw new Error("Failed to load trending formats");
-      const data = await res.json();
-      setFormats(data.formats ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load formats");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  /** Resolves to the niche the listing used: the deal's, when one is set. */
+  const fetchFormats = useCallback(
+    async (
+      nicheId: string | null,
+      dealId: string | null = null,
+    ): Promise<string | null> => {
+      setLoading(true);
+      setError(null);
+      try {
+        // The deal overrides the niche (lib/inspiration/deal-scope.ts).
+        const qs = dealId
+          ? `?campaignId=${encodeURIComponent(dealId)}`
+          : nicheId
+            ? `?nicheId=${encodeURIComponent(nicheId)}`
+            : "";
+        const res = await fetch(`/api/inspiration/trending-formats${qs}`);
+        if (!res.ok) throw new Error("Failed to load trending formats");
+        const data = await res.json();
+        setFormats(data.formats ?? []);
+        return dealId ? (data.nicheId ?? null) : nicheId;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load formats");
+        return null;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
 
   // Live format rankings need a niche — only fetched when one is selected.
   const fetchRankings = useCallback(async (nicheId: string | null) => {
@@ -232,10 +256,25 @@ export function TrendingFormatsSection({
     }
   }, []);
 
+  // Without a deal the two requests run side by side, as before. With one,
+  // the rankings wait for the niche the server resolved for that deal.
+  const load = useCallback(
+    (nicheId: string | null, dealId: string | null) => {
+      if (!dealId) {
+        void fetchFormats(nicheId);
+        void fetchRankings(nicheId);
+        return;
+      }
+      void fetchFormats(nicheId, dealId).then((dealNicheId) =>
+        fetchRankings(dealNicheId),
+      );
+    },
+    [fetchFormats, fetchRankings],
+  );
+
   useEffect(() => {
-    fetchFormats(selectedNiche);
-    fetchRankings(selectedNiche);
-  }, [fetchFormats, fetchRankings, selectedNiche]);
+    load(selectedNiche, selectedDeal);
+  }, [load, selectedNiche, selectedDeal]);
 
   return (
     <section className="space-y-5" aria-labelledby="trending-formats-heading">
@@ -290,18 +329,17 @@ export function TrendingFormatsSection({
       ) : error ? (
         <ErrorRetry
           message={error}
-          onRetry={() => {
-            fetchFormats(selectedNiche);
-            fetchRankings(selectedNiche);
-          }}
+          onRetry={() => load(selectedNiche, selectedDeal)}
         />
       ) : formats.length === 0 ? (
         <EmptyState
           icon={Layers}
           title={
-            selectedNicheName
-              ? `No format playbook for ${selectedNicheName} yet`
-              : "No formats published yet"
+            selectedDeal
+              ? `No format playbook for ${selectedDealName ?? "this UGC deal"} yet`
+              : selectedNicheName
+                ? `No format playbook for ${selectedNicheName} yet`
+                : "No formats published yet"
           }
           description="Format breakdowns are written niche by niche. As trends are analysed, proven playbooks land here."
         />

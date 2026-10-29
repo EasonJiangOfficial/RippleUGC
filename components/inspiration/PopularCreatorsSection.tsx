@@ -42,6 +42,13 @@ interface PopularCreatorsSectionProps {
   selectedNiche: string | null;
   /** Human-readable name of the selected niche, for empty-state copy. */
   selectedNicheName: string | null;
+  /**
+   * The page's UGC deal filter, or null. Strict: only creators attached to
+   * this deal (or its master), and it overrides the niche.
+   */
+  selectedDeal?: string | null;
+  /** Name of the selected UGC deal, for empty-state copy. */
+  selectedDealName?: string | null;
 }
 
 /**
@@ -51,6 +58,8 @@ interface PopularCreatorsSectionProps {
 export function PopularCreatorsSection({
   selectedNiche,
   selectedNicheName,
+  selectedDeal = null,
+  selectedDealName = null,
 }: PopularCreatorsSectionProps) {
   const [creators, setCreators] = useState<PopularCreatorCardData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -65,9 +74,7 @@ export function PopularCreatorsSection({
   // admin-managed) so paging here is cheap.
   const [page, setPage] = useState(1);
   // Tile click → the on-RippleUGC video preview slide-out. Null = closed.
-  const [activeVideo, setActiveVideo] = useState<VideoPreviewItem | null>(
-    null,
-  );
+  const [activeVideo, setActiveVideo] = useState<VideoPreviewItem | null>(null);
 
   const filteredCreators = useMemo(
     () => filterPopularCreators(creators, query),
@@ -110,26 +117,36 @@ export function PopularCreatorsSection({
     [sortedCreators, clampedPage],
   );
 
-  const fetchCreators = useCallback(async (nicheId: string | null) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = nicheId ? `?nicheId=${encodeURIComponent(nicheId)}` : "";
-      const res = await fetch(`/api/inspiration/popular-creators${qs}`);
-      if (!res.ok) throw new Error("Failed to load popular creators");
-      const data = await res.json();
-      setCreators(data.creators ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load creators");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const fetchCreators = useCallback(
+    async (nicheId: string | null, dealId: string | null = null) => {
+      setLoading(true);
+      setError(null);
+      try {
+        // The deal overrides the niche (lib/inspiration/deal-scope.ts).
+        const qs = dealId
+          ? `?campaignId=${encodeURIComponent(dealId)}`
+          : nicheId
+            ? `?nicheId=${encodeURIComponent(nicheId)}`
+            : "";
+        const res = await fetch(`/api/inspiration/popular-creators${qs}`);
+        if (!res.ok) throw new Error("Failed to load popular creators");
+        const data = await res.json();
+        setCreators(data.creators ?? []);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Failed to load creators",
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
-    fetchCreators(selectedNiche);
+    fetchCreators(selectedNiche, selectedDeal);
     setQuery("");
-  }, [fetchCreators, selectedNiche]);
+  }, [fetchCreators, selectedNiche, selectedDeal]);
 
   return (
     <section className="space-y-5" aria-labelledby="popular-creators-heading">
@@ -157,15 +174,17 @@ export function PopularCreatorsSection({
       ) : error ? (
         <ErrorRetry
           message={error}
-          onRetry={() => fetchCreators(selectedNiche)}
+          onRetry={() => fetchCreators(selectedNiche, selectedDeal)}
         />
       ) : creators.length === 0 ? (
         <EmptyState
           icon={Star}
           title={
-            selectedNicheName
-              ? `No creators picked for ${selectedNicheName} yet`
-              : "No creators picked yet"
+            selectedDeal
+              ? `No creators picked for ${selectedDealName ?? "this UGC deal"} yet`
+              : selectedNicheName
+                ? `No creators picked for ${selectedNicheName} yet`
+                : "No creators picked yet"
           }
           description="Our team curates standout creators niche by niche. This list grows as new picks are added. Check back soon."
         />
@@ -196,7 +215,9 @@ export function PopularCreatorsSection({
                   onChange={(e) =>
                     setSort(e.target.value as PopularCreatorSortKey)
                   }
-                  title={POPULAR_CREATOR_SORTS.find((s) => s.key === sort)?.hint}
+                  title={
+                    POPULAR_CREATOR_SORTS.find((s) => s.key === sort)?.hint
+                  }
                   className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-[var(--color-primary)] focus:outline-none"
                 >
                   {POPULAR_CREATOR_SORTS.map((option) => (
