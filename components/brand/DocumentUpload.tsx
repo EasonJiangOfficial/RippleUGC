@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -174,18 +175,16 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
       <h3 className="text-lg font-semibold text-themed">Onboarding Documents</h3>
 
       <div className="flex items-center gap-3">
-        <label className="text-sm text-themed-dim">Category:</label>
-        <select
+        <label htmlFor="document-upload-category" className="text-sm text-themed-dim">
+          Category:
+        </label>
+        <SelectField
+          id="document-upload-category"
           value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          className="bg-[var(--surface-hover)] border border-themed rounded-lg px-3 py-1.5 text-sm text-themed focus:outline-none focus:border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
-        >
-          {CATEGORIES.map((c) => (
-            <option key={c.value} value={c.value}>
-              {c.label}
-            </option>
-          ))}
-        </select>
+          onValueChange={setCategory}
+          className="w-auto min-w-[10rem]"
+          options={CATEGORIES.map((c) => ({ value: c.value, label: c.label }))}
+        />
       </div>
 
       {/* Drop zone */}

@@ -27,6 +27,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Download, Plus, Check, X } from "lucide-react";
+import { SelectField } from "@/components/ui/SelectField";
 import type { DashboardWindow } from "@/lib/community/dashboard-types";
 import { costPerDownload, fmtCpm } from "@/lib/brand/cpm";
 import {
@@ -190,22 +191,23 @@ export function CostPerDownloadTile({ window }: CostPerDownloadTileProps) {
           </button>
         ) : (
           <div className="flex flex-wrap items-end gap-2">
-            <label className="flex flex-col gap-1 text-[11px] text-themed-dim">
+            <div className="flex flex-col gap-1 text-[11px] text-themed-dim">
               <span>Month</span>
-              <select
+              {/* Compact on purpose: it sits in one inline row with the
+                  26px downloads input and the Save/Cancel icon buttons. */}
+              <SelectField
                 aria-label="Downloads month"
-                value={editMonth ?? ""}
-                onChange={(e) => setEditMonth(Number(e.target.value))}
+                value={editMonth == null ? "" : String(editMonth)}
+                onValueChange={(v) => setEditMonth(Number(v))}
                 disabled={isSaving}
-                className="rounded-md border border-themed bg-[var(--surface-secondary)] px-2 py-1 text-xs text-themed focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:opacity-60"
-              >
-                {MONTH_LABELS.map((label, i) => (
-                  <option key={label} value={i + 1}>
-                    {label} {editYear ?? ""}
-                  </option>
-                ))}
-              </select>
-            </label>
+                placeholder="Month"
+                className="h-7 w-36 px-2 text-xs"
+                options={MONTH_LABELS.map((label, i) => ({
+                  value: String(i + 1),
+                  label: `${label} ${editYear ?? ""}`.trim(),
+                }))}
+              />
+            </div>
             <label className="flex flex-col gap-1 text-[11px] text-themed-dim">
               <span>Downloads</span>
               <input

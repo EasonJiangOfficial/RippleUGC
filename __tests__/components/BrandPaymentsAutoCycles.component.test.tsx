@@ -19,6 +19,11 @@
  *     change shows the helper in the same session without a reload.
  *  6. The Payments tab header exposes the Add Payment button.
  *
+ *
+ * The pickers are the app's standard dropdown (components/ui/SelectField,
+ * owner 2026-10-29: "the ui need to match"), not native <select>s, so the
+ * tests open the trigger and click the option instead of fireEvent.change.
+ *
  * Deterministic: all network access is stubbed, no DB/Redis.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -28,7 +33,14 @@ import {
   fireEvent,
   waitFor,
   act,
+  within,
 } from '@testing-library/react';
+import {
+  closeOptions,
+  openOptions,
+  pickOption,
+  selectedText,
+} from '@/__tests__/helpers/select-field';
 import { ToastProvider } from '@/lib/toast-context';
 import { ToastWrapper } from '@/components/ui/ToastWrapper';
 import BrandPaymentsPage from '@/app/brand/payments/page';
@@ -124,10 +136,11 @@ function renderPage() {
   );
 }
 
-/** The Pay Cycle frequency select is the one offering the None option. */
+/** The Payment Settings frequency dropdown (it starts on None). */
 async function findFrequencySelect() {
-  const noneOption = await screen.findByRole('option', { name: 'None' });
-  return noneOption.closest('select') as HTMLSelectElement;
+  const trigger = await screen.findByLabelText('Frequency');
+  expect(selectedText(trigger)).toBe('None');
+  return trigger;
 }
 
 beforeEach(() => {
@@ -159,16 +172,17 @@ describe('BrandPaymentsPage — pay-cycle anchor settings', () => {
   it('MONTHLY reveals the day-of-month anchor defaulting to the 1st, and saving persists it', async () => {
     renderPage();
     const frequencySelect = await findFrequencySelect();
-    fireEvent.change(frequencySelect, { target: { value: 'MONTHLY' } });
+    await pickOption(frequencySelect, 'Monthly');
 
-    const anchorSelect = screen.getByLabelText(
-      'Monthly cycle start day',
-    ) as HTMLSelectElement;
-    expect(anchorSelect.value).toBe('1');
+    const anchorSelect = screen.getByLabelText('Monthly cycle start day');
+    expect(selectedText(anchorSelect)).toBe('The 1st of each month');
     // 1-28 only: no 29/30/31 options exist.
-    expect(anchorSelect.options).toHaveLength(28);
+    const options = openOptions(anchorSelect);
+    expect(options).toHaveLength(28);
+    expect(options[27].textContent?.trim()).toBe('The 28th of each month');
 
-    fireEvent.change(anchorSelect, { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('option', { name: 'The 15th of each month' }));
+    expect(selectedText(anchorSelect)).toBe('The 15th of each month');
     fireEvent.click(
       screen.getByRole('button', { name: /save payment settings/i }),
     );
@@ -188,15 +202,12 @@ describe('BrandPaymentsPage — pay-cycle anchor settings', () => {
   it('WEEKLY reveals the weekday anchor defaulting to Monday, and saving persists the default', async () => {
     renderPage();
     const frequencySelect = await findFrequencySelect();
-    fireEvent.change(frequencySelect, { target: { value: 'WEEKLY' } });
+    await pickOption(frequencySelect, 'Weekly');
 
-    const anchorSelect = screen.getByLabelText(
-      'Weekly cycle start day',
-    ) as HTMLSelectElement;
-    expect(anchorSelect.value).toBe('1'); // Monday
-    expect(
-      Array.from(anchorSelect.options).map((o) => o.text)[0],
-    ).toBe('Monday');
+    const anchorSelect = screen.getByLabelText('Weekly cycle start day');
+    expect(selectedText(anchorSelect)).toBe('Monday');
+    expect(openOptions(anchorSelect)[0].textContent?.trim()).toBe('Monday');
+    closeOptions();
 
     fireEvent.click(
       screen.getByRole('button', { name: /save payment settings/i }),
@@ -217,26 +228,29 @@ describe('BrandPaymentsPage — pay-cycle anchor settings', () => {
       payCycleAnchorDay: 22,
     };
     renderPage();
-    const anchorSelect = (await screen.findByLabelText(
-      'Monthly cycle start day',
-    )) as HTMLSelectElement;
-    expect(anchorSelect.value).toBe('22');
+    const anchorSelect = await screen.findByLabelText('Monthly cycle start day');
+    await waitFor(() =>
+      expect(selectedText(anchorSelect)).toBe('The 22nd of each month'),
+    );
   });
 });
 
-/** Open the New Pay Cycle modal and return its campaign select. The modal's
- * select is the one with the "Select UGC deal..." placeholder (the campaign
- * FILTER select renders "All Campaigns" instead). */
+/** Open the New Pay Cycle modal and return its UGC deal dropdown, which
+ * starts on the "Select UGC deal..." placeholder. */
 async function openNewCycleModal() {
   const buttons = await screen.findAllByRole('button', {
     name: /new pay cycle/i,
   });
   fireEvent.click(buttons[0]);
-  const placeholder = await screen.findByRole('option', {
-    name: 'Select UGC deal...',
-  });
-  return placeholder.closest('select') as HTMLSelectElement;
+  const dialog = await screen.findByRole('dialog');
+  const trigger = within(dialog).getByLabelText('UGC Deal');
+  expect(selectedText(trigger)).toBe('Select UGC deal...');
+  return trigger;
 }
+
+/** Deal rows render DealOptionRow (logo tile + name), so match the name's end. */
+const SUMMER = /Summer Campaign$/;
+const SUMMER_COPY = /Summer Campaign \(Alice\)$/;
 
 describe('BrandPaymentsPage — auto/manual coexistence copy in the modal', () => {
   it('shows the auto-cycles helper line when the selected campaign has auto cycles on', async () => {
@@ -250,7 +264,7 @@ describe('BrandPaymentsPage — auto/manual coexistence copy in the modal', () =
     ];
     renderPage();
     const campaignSelect = await openNewCycleModal();
-    fireEvent.change(campaignSelect, { target: { value: 'camp-1' } });
+    await pickOption(campaignSelect, SUMMER);
 
     expect(
       screen.getByText(
@@ -262,7 +276,7 @@ describe('BrandPaymentsPage — auto/manual coexistence copy in the modal', () =
   it('shows no helper line for a campaign without auto cycles', async () => {
     renderPage();
     const campaignSelect = await openNewCycleModal();
-    fireEvent.change(campaignSelect, { target: { value: 'camp-1' } });
+    await pickOption(campaignSelect, SUMMER);
 
     expect(
       screen.queryByText(/cycles are created automatically for this UGC deal/i),
@@ -289,12 +303,12 @@ describe('BrandPaymentsPage — auto/manual coexistence copy in the modal', () =
     renderPage();
     const campaignSelect = await openNewCycleModal();
 
-    fireEvent.change(campaignSelect, { target: { value: 'camp-copy' } });
+    await pickOption(campaignSelect, SUMMER_COPY);
     expect(
       screen.queryByText(/cycles are created automatically for this UGC deal/i),
     ).toBeNull();
 
-    fireEvent.change(campaignSelect, { target: { value: 'camp-1' } });
+    await pickOption(campaignSelect, SUMMER);
     expect(
       screen.getByText(/cycles are created automatically for this UGC deal/i),
     ).toBeTruthy();
@@ -304,7 +318,7 @@ describe('BrandPaymentsPage — auto/manual coexistence copy in the modal', () =
     // Mount with auto cycles off everywhere.
     renderPage();
     const frequencySelect = await findFrequencySelect();
-    fireEvent.change(frequencySelect, { target: { value: 'MONTHLY' } });
+    await pickOption(frequencySelect, 'Monthly');
 
     // After the PATCH the server reports the new cadence; the page must
     // refetch the list (stale mount-time data hid the helper before).
@@ -351,12 +365,12 @@ describe('BrandPaymentsPage — auto/manual coexistence copy in the modal', () =
     // here — no waitFor/findBy* needed for either.
     const buttons = screen.getAllByRole('button', { name: /new pay cycle/i });
     fireEvent.click(buttons[0]);
-    const placeholder = screen.getByRole('option', {
-      name: 'Select UGC deal...',
-    });
-    const campaignSelect = placeholder.closest('select') as HTMLSelectElement;
+    const campaignSelect = within(screen.getByRole('dialog')).getByLabelText(
+      'UGC Deal',
+    );
+    expect(selectedText(campaignSelect)).toBe('Select UGC deal...');
 
-    fireEvent.change(campaignSelect, { target: { value: 'camp-1' } });
+    await pickOption(campaignSelect, SUMMER);
     expect(
       screen.getByText(/cycles are created automatically for this UGC deal/i),
     ).toBeTruthy();

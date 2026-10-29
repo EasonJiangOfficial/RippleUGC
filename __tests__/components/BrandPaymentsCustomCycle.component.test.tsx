@@ -11,11 +11,22 @@
  *   4. Client-side validation blocks a Custom window longer than 92 days
  *      before any network call.
  *
+ *
+ * The pickers are the app's standard dropdown (components/ui/SelectField,
+ * owner 2026-10-29: "the ui need to match"), not native <select>s, so the
+ * tests open the trigger and click the option instead of fireEvent.change.
+ *
  * Deterministic: all network access is stubbed, no DB/Redis.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
+import {
+  closeOptions,
+  openOptions,
+  pickOption,
+  selectedText,
+} from '@/__tests__/helpers/select-field';
 import { ToastProvider } from '@/lib/toast-context';
 import { ToastWrapper } from '@/components/ui/ToastWrapper';
 import BrandPaymentsPage from '@/app/brand/payments/page';
@@ -112,9 +123,10 @@ async function openCreateModal() {
     name: /new pay cycle/i,
   });
   fireEvent.click(buttons[0]);
-  // The cadence select inside the modal is the only one with a Custom option.
-  const customOption = await screen.findByRole('option', { name: 'Custom' });
-  const frequencySelect = customOption.closest('select') as HTMLSelectElement;
+  // The modal's own Frequency dropdown (the settings card has one too).
+  const dialog = await screen.findByRole('dialog');
+  const frequencySelect = within(dialog).getByLabelText('Frequency');
+  expect(selectedText(frequencySelect)).toBe('Monthly');
   // The two day fields are <DateField> (the shared calendar popover), stood in
   // for by the test double — a native `input[type="date"]` here would mean the
   // page had regressed to the OS picker.
@@ -141,15 +153,16 @@ describe('BrandPaymentsPage — custom pay cycle dates', () => {
     renderPage();
     const { frequencySelect } = await openCreateModal();
 
-    const labels = Array.from(frequencySelect.options).map((o) => o.text);
+    const labels = openOptions(frequencySelect).map((o) => o.textContent?.trim());
     expect(labels).toEqual(['Weekly', 'Bi-weekly', 'Monthly', 'Custom']);
+    closeOptions();
   });
 
   it('Custom shows explicit date inputs with no prefill and the one-off helper copy', async () => {
     renderPage();
     const { frequencySelect, startInput, endInput } = await openCreateModal();
 
-    fireEvent.change(frequencySelect, { target: { value: 'CUSTOM' } });
+    await pickOption(frequencySelect, 'Custom');
     fireEvent.change(startInput, { target: { value: '2026-07-03' } });
 
     // No cadence-derived prefill for Custom — the brand picks the end date.
@@ -175,7 +188,7 @@ describe('BrandPaymentsPage — custom pay cycle dates', () => {
     expect(endInput.value).toBe('2026-02-28');
 
     // Switching cadence re-derives the prefill from the same start date.
-    fireEvent.change(frequencySelect, { target: { value: 'WEEKLY' } });
+    await pickOption(frequencySelect, 'Weekly');
     expect(endInput.value).toBe('2026-02-07');
 
     // The prefill is only a default — the brand can still override it.
@@ -187,13 +200,12 @@ describe('BrandPaymentsPage — custom pay cycle dates', () => {
     renderPage();
     const { frequencySelect, startInput, endInput } = await openCreateModal();
 
-    const campaignOption = screen.getByRole('option', {
-      name: 'Summer Campaign',
-    });
-    const campaignSelect = campaignOption.closest('select') as HTMLSelectElement;
-    fireEvent.change(campaignSelect, { target: { value: 'camp-1' } });
+    await pickOption(
+      within(screen.getByRole('dialog')).getByLabelText('UGC Deal'),
+      /Summer Campaign$/,
+    );
 
-    fireEvent.change(frequencySelect, { target: { value: 'CUSTOM' } });
+    await pickOption(frequencySelect, 'Custom');
     fireEvent.change(startInput, { target: { value: '2026-01-01' } });
     fireEvent.change(endInput, { target: { value: '2026-06-01' } });
 
@@ -210,13 +222,12 @@ describe('BrandPaymentsPage — custom pay cycle dates', () => {
     renderPage();
     const { frequencySelect, startInput, endInput } = await openCreateModal();
 
-    const campaignOption = screen.getByRole('option', {
-      name: 'Summer Campaign',
-    });
-    const campaignSelect = campaignOption.closest('select') as HTMLSelectElement;
-    fireEvent.change(campaignSelect, { target: { value: 'camp-1' } });
+    await pickOption(
+      within(screen.getByRole('dialog')).getByLabelText('UGC Deal'),
+      /Summer Campaign$/,
+    );
 
-    fireEvent.change(frequencySelect, { target: { value: 'CUSTOM' } });
+    await pickOption(frequencySelect, 'Custom');
     fireEvent.change(startInput, { target: { value: '2026-07-20' } });
     fireEvent.change(endInput, { target: { value: '2026-07-01' } });
 
@@ -235,10 +246,10 @@ describe('BrandPaymentsPage — custom pay cycle dates', () => {
     // which is documented as never prefilling.
     renderPage();
     const { frequencySelect, startInput, endInput } = await openCreateModal();
-    fireEvent.change(frequencySelect, { target: { value: 'WEEKLY' } });
+    await pickOption(frequencySelect, 'Weekly');
     fireEvent.change(startInput, { target: { value: '2026-06-15' } });
     expect(endInput.value).toBe('2026-06-22'); // weekly prefill (+7d)
-    fireEvent.change(frequencySelect, { target: { value: 'CUSTOM' } });
+    await pickOption(frequencySelect, 'Custom');
     expect(endInput.value).toBe('');
   });
 });
