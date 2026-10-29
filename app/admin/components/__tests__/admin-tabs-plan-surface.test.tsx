@@ -19,6 +19,13 @@ import { createElement, type ReactNode } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { TRIAL_FREE_EDITS } from "@/lib/trial-gate";
+import { PLAN_TIERS } from "@/lib/plan-tiers";
+import {
+  closeOptions,
+  openOptions,
+  pickOption,
+  selectedText,
+} from "@/__tests__/helpers/select-field";
 
 vi.mock("framer-motion", () => ({
   motion: new Proxy({} as Record<string, unknown>, {
@@ -170,9 +177,19 @@ function trialPill(container: HTMLElement): HTMLButtonElement {
 describe("AdminManageTab — the plan control is the SHARED one", () => {
   it("shows trial status while preserving MAX as the selected write value", () => {
     renderManage([row()]);
-    const select = screen.getByTestId("admin-plan-select-u-1") as HTMLSelectElement;
-    expect(select.value).toBe("MAX");
-    expect(select.selectedOptions[0].textContent).toBe("Trial");
+    // Owner 2026-10-29: the plan pill is the app's SelectField now, so the
+    // write value is read from the open menu. The checked item reads "Trial"
+    // and sits exactly where MAX sits in the canonical tier list (only the
+    // current tier's label is swapped for displayPlan), so MAX is the value.
+    const select = screen.getByTestId("admin-plan-select-u-1");
+    expect(selectedText(select)).toBe("Trial");
+    const opts = openOptions(select);
+    expect(opts.map((o) => o.textContent)).toEqual(
+      PLAN_TIERS.map((t) => (t === "MAX" ? "Trial" : t)),
+    );
+    const checked = opts.filter((o) => o.getAttribute("data-state") === "checked");
+    expect(checked.map((o) => o.textContent)).toEqual(["Trial"]);
+    closeOptions();
     expect(screen.getByText(/Trial · User/)).toBeTruthy();
   });
   it("renders the shared selector, not a per-tab badge ternary", () => {
@@ -180,12 +197,11 @@ describe("AdminManageTab — the plan control is the SHARED one", () => {
     expect(screen.getByTestId("admin-plan-select-u-1")).toBeTruthy();
   });
 
-  it("can put a creator on LITE — the tier no admin control could reach", () => {
+  it("can put a creator on LITE — the tier no admin control could reach", async () => {
     const onSetPlan = vi.fn();
     renderManage([row({ plan: "MAX" })], onSetPlan);
-    fireEvent.change(screen.getByTestId("admin-plan-select-u-1"), {
-      target: { value: "LITE" },
-    });
+    await pickOption(screen.getByTestId("admin-plan-select-u-1"), "LITE");
+    expect(onSetPlan).toHaveBeenCalledTimes(1);
     expect(onSetPlan).toHaveBeenCalledWith(
       "u-1",
       "MAX",

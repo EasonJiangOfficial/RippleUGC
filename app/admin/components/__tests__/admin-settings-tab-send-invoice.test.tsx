@@ -18,6 +18,7 @@ import { createElement, type ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import type { SiteSettingsData } from "@/app/admin/components/AdminUI";
+import { closeOptions } from "@/__tests__/helpers/select-field";
 
 vi.mock("framer-motion", () => ({
   motion: new Proxy({} as Record<string, unknown>, {
@@ -162,15 +163,19 @@ function renderTab(form: SiteSettingsData = baseForm()) {
   );
 }
 
-async function openSelectorAndPick(mock: ReturnType<typeof stubFetch>, brandId: string) {
+/**
+ * Owner 2026-10-29: the brand picker is the app's SelectField (Radix), so the
+ * lazy load fires when the menu OPENS (it was the native select's focus).
+ * Open, wait for the GET, then click the brand's option.
+ */
+async function openSelectorAndPick(mock: ReturnType<typeof stubFetch>, name: RegExp) {
   const select = screen.getByLabelText("Brand to invoice");
-  fireEvent.focus(select);
+  fireEvent.click(select);
   await waitFor(() =>
     expect(mock).toHaveBeenCalledWith("/api/admin/brand-billing"),
   );
   // Option is present once brands resolve.
-  await screen.findByRole("option", { name: /Acme Co/ });
-  fireEvent.change(select, { target: { value: brandId } });
+  fireEvent.click(await screen.findByRole("option", { name }));
 }
 
 beforeEach(() => {
@@ -204,7 +209,7 @@ describe("AdminSettingsTab — Send Stripe invoice", () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     renderTab();
 
-    await openSelectorAndPick(mock, ACME.id);
+    await openSelectorAndPick(mock, /Acme Co/);
     fireEvent.click(screen.getByRole("button", { name: /Send invoice/ }));
 
     await waitFor(() =>
@@ -235,7 +240,7 @@ describe("AdminSettingsTab — Send Stripe invoice", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     renderTab();
 
-    await openSelectorAndPick(mock, ACME.id);
+    await openSelectorAndPick(mock, /Acme Co/);
     fireEvent.click(screen.getByRole("button", { name: /Send invoice/ }));
 
     expect(
@@ -253,7 +258,7 @@ describe("AdminSettingsTab — Send Stripe invoice", () => {
     vi.spyOn(window, "confirm").mockReturnValue(false);
     renderTab();
 
-    await openSelectorAndPick(mock, ACME.id);
+    await openSelectorAndPick(mock, /Acme Co/);
     fireEvent.click(screen.getByRole("button", { name: /Send invoice/ }));
 
     // Give any (erroneous) async POST a chance to fire.
@@ -273,7 +278,7 @@ describe("AdminSettingsTab — Send Stripe invoice", () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     renderTab(baseForm({ brandSeatPriceUsd: 0 }));
 
-    await openSelectorAndPick(mock, ACME.id);
+    await openSelectorAndPick(mock, /Acme Co/);
     fireEvent.click(screen.getByRole("button", { name: /Send invoice/ }));
 
     expect(confirmSpy).not.toHaveBeenCalled();
@@ -299,7 +304,7 @@ describe("AdminSettingsTab — Send Stripe invoice: GET failure robustness", () 
     renderTab();
 
     const select = screen.getByLabelText("Brand to invoice");
-    fireEvent.focus(select);
+    fireEvent.click(select);
 
     await waitFor(() =>
       expect(mock).toHaveBeenCalledWith("/api/admin/brand-billing"),
@@ -308,10 +313,11 @@ describe("AdminSettingsTab — Send Stripe invoice: GET failure robustness", () 
       await screen.findByText(/Failed to load brands/),
     ).toBeInTheDocument();
     // No brands loaded, so nothing selectable — Send stays disabled.
+    closeOptions();
     expect(screen.getByRole("button", { name: /Send invoice/ })).toBeDisabled();
   });
 
-  it("re-fetches on the next selector focus after a GET failure, and a successful retry clears the error banner and populates options", async () => {
+  it("re-fetches on the next selector open after a GET failure, and a successful retry clears the error banner and populates options", async () => {
     let getCount = 0;
     const mock = vi.fn(async (url: string) => {
       if (url === "/api/admin/brand-billing") {
@@ -335,15 +341,15 @@ describe("AdminSettingsTab — Send Stripe invoice: GET failure robustness", () 
 
     const select = screen.getByLabelText("Brand to invoice");
 
-    // First focus: GET fails, error banner shows.
-    fireEvent.focus(select);
+    // First open: GET fails, error banner shows.
+    fireEvent.click(select);
     await waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
     await screen.findByText(/Failed to load brands/);
 
-    // Second focus (e.g. admin re-opens the selector): must re-fetch, not
+    // Second open (the admin re-opens the selector): must re-fetch, not
     // stay bricked by a stale non-null `brands` value.
-    fireEvent.blur(select);
-    fireEvent.focus(select);
+    closeOptions();
+    fireEvent.click(select);
     await waitFor(() => expect(mock).toHaveBeenCalledTimes(2));
 
     await screen.findByRole("option", { name: /Acme Co/ });

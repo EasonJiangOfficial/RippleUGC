@@ -33,6 +33,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
+import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
 import {
   DEFAULT_PAYOUT_COUNTRY,
@@ -300,19 +301,18 @@ export function ConnectPayoutsCard() {
           >
             Country where you live (or where your business is registered)
           </label>
-          <select
+          <SelectField
             id="payout-country"
             value={selectedCountry}
-            onChange={(e) => setSelectedCountry(e.target.value)}
+            onValueChange={setSelectedCountry}
             disabled={isStarting}
-            className="glass-input w-full px-4 py-2.5 text-sm rounded-xl sm:max-w-xs"
-          >
-            {SUPPORTED_PAYOUT_COUNTRY_OPTIONS.map((o) => (
-              <option key={o.code} value={o.code}>
-                {o.name}
-              </option>
-            ))}
-          </select>
+            className="sm:max-w-xs"
+            contentClassName="max-h-[min(20rem,var(--radix-select-content-available-height))]"
+            options={SUPPORTED_PAYOUT_COUNTRY_OPTIONS.map((o) => ({
+              value: o.code,
+              label: o.name,
+            }))}
+          />
           <p className="mt-1.5 text-xs text-themed-dim">
             The country where you reside, or where your business is legally
             established, not necessarily your bank&apos;s country. You&apos;re

@@ -44,6 +44,7 @@ import type { TrendingFormatView } from "@/lib/inspiration/trending-formats";
 import { hasManuallySetNiche } from "@/lib/inspiration/niche-provenance";
 import { formatHandle } from "@/lib/platform-display";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { SelectField } from "@/components/ui/SelectField";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -1118,21 +1119,21 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
             className="flex-1 min-w-[12rem] surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
             disabled={adding}
           />
-          <select
+          <SelectField
             value={addPlatform}
-            onChange={(e) =>
-              setAddPlatform(
-                e.target.value as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
-              )
+            onValueChange={(v) =>
+              setAddPlatform(v as "INSTAGRAM" | "TIKTOK" | "YOUTUBE")
             }
             disabled={adding}
-            className="surface-secondary border border-themed rounded-lg px-2 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+            aria-label="Platform for a bare @handle"
+            className="w-auto"
             title="Used when only a bare @handle is entered. URLs override this."
-          >
-            <option value="INSTAGRAM">Instagram</option>
-            <option value="TIKTOK">TikTok</option>
-            <option value="YOUTUBE">YouTube</option>
-          </select>
+            options={[
+              { value: "INSTAGRAM", label: "Instagram" },
+              { value: "TIKTOK", label: "TikTok" },
+              { value: "YOUTUBE", label: "YouTube" },
+            ]}
+          />
           <button
             onClick={addCreator}
             disabled={adding || !addInput.trim()}
@@ -1368,9 +1369,10 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     // actually rendered.
                     const { value, derived } = campaignSelectState(c, campaigns);
                     return (
-                      <select
+                      <SelectField
                         value={value}
-                        onChange={(e) => assignToCampaign(c, e.target.value)}
+                        onValueChange={(v) => assignToCampaign(c, v)}
+                        aria-label="UGC deal"
                         // Assigning implies "show this creator to that
                         // campaign's members", which only means anything once
                         // the creator is actually on the page. Promote first.
@@ -1382,22 +1384,20 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                               ? "UGC Deal auto-derived from this creator's inspiration link, not yet persisted. Pick it (or another) to save the assignment."
                               : "Assign a UGC deal (sets niche from it) or No UGC deal to clear: they stay popular under their niche"
                         }
-                        className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] ${
-                          derived ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]" : "border-themed"
+                        className={`w-auto max-w-[14rem] ${
+                          derived ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]" : ""
                         }`}
-                      >
-                        <option value="">No UGC deal</option>
-                        {campaigns.map((cp) => (
-                          <option key={cp.id} value={cp.id}>
-                            {cp.name}
-                          </option>
-                        ))}
-                      </select>
+                        options={[
+                          { value: "", label: "No UGC deal" },
+                          ...campaigns.map((cp) => ({ value: cp.id, label: cp.name })),
+                        ]}
+                      />
                     );
                   })()}
-                <select
+                <SelectField
                   value={c.popularNicheId ?? ""}
-                  onChange={(e) => setNiche(c, e.target.value || null)}
+                  onValueChange={(v) => setNiche(c, v || null)}
+                  aria-label="Niche"
                   disabled={busyId === c.id || !c.isPopular}
                   title={
                     !c.isPopular
@@ -1406,30 +1406,29 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                         ? "Niche auto-derived from the UGC deal this creator inspires. Pick a niche to override."
                         : undefined
                   }
-                  className={`surface-secondary border rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] ${
+                  className={`w-auto max-w-[14rem] ${
                     !c.popularNicheId && c.derivedNicheId
                       ? "border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
-                      : "border-themed"
+                      : ""
                   }`}
-                >
-                  {/* Empty value = "use the campaign-derived default". Its label
-                      reflects that derived niche when one exists, so the admin
-                      sees where the creator will land without any manual pick.
-                      Selecting a specific niche overrides (manual wins). */}
-                  <option value="">
-                    {!c.popularNicheId && c.derivedNicheId
-                      ? `Auto: ${
-                          niches.find((n) => n.id === c.derivedNicheId)?.name ??
-                          "UGC deal niche"
-                        }`
-                      : "No niche"}
-                  </option>
-                  {niches.map((n) => (
-                    <option key={n.id} value={n.id}>
-                      {n.name}
-                    </option>
-                  ))}
-                </select>
+                  // Empty value = "use the campaign-derived default". Its label
+                  // reflects that derived niche when one exists, so the admin
+                  // sees where the creator will land without any manual pick.
+                  // Selecting a specific niche overrides (manual wins).
+                  options={[
+                    {
+                      value: "",
+                      label:
+                        !c.popularNicheId && c.derivedNicheId
+                          ? `Auto: ${
+                              niches.find((n) => n.id === c.derivedNicheId)?.name ??
+                              "UGC deal niche"
+                            }`
+                          : "No niche",
+                    },
+                    ...niches.map((n) => ({ value: n.id, label: n.name })),
+                  ]}
+                />
                 <button
                   onClick={() => rescrape(c)}
                   disabled={rescrapingId === c.id}
@@ -2581,19 +2580,15 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
 
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <SelectField
                 value={seedNicheId}
-                onChange={(e) => setSeedNicheId(e.target.value)}
+                onValueChange={setSeedNicheId}
                 disabled={seeding}
-                className="surface-card border border-themed rounded-lg px-2 py-2 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
-              >
-                <option value="">Pick a niche</option>
-                {niches.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {n.name}
-                  </option>
-                ))}
-              </select>
+                aria-label="Niche to seed"
+                placeholder="Pick a niche"
+                className="w-auto min-w-[10rem]"
+                options={niches.map((n) => ({ value: n.id, label: n.name }))}
+              />
               <button
                 onClick={runSeed}
                 disabled={seeding || !seedNicheId}

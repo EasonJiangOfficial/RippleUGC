@@ -54,6 +54,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { SelectField } from "@/components/ui/SelectField";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   LessonAttachmentSlot,
@@ -1713,42 +1714,44 @@ function StepMaterial({
                     placeholder, because a step carries a list now and a control
                     that showed one selected value would be lying about the
                     other. Removing and reordering live in the list itself. */}
-                <select
+                <SelectField
                   data-testid={`creator-roadmap-${id}-lessonId`}
                   aria-label="Add material to this step"
-                  className={INPUT}
                   value=""
-                  onChange={(e) => {
-                    if (e.target.value === "") return;
-                    attachLesson(e.target.value);
+                  placeholder="Add a video…"
+                  onValueChange={(v) => {
+                    if (v === "") return;
+                    attachLesson(v);
                   }}
-                >
-                  <option value="">Add a video…</option>
-                  {lessons
-                    .filter((l) => l.isPlatformOrg)
-                    .map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.courseTitle} · {l.moduleTitle} · {l.title} - {l.summary}
-                      </option>
-                    ))}
-                  {/* LISTED, NOT SELECTABLE. A lesson outside the platform org
-                      is refused by `resolveCreatorStepMedia`, so attaching one
-                      would put a video on the step that renders as nothing at
-                      all. Showing it disabled is how the admin learns the
-                      course has to be adopted first, instead of finding an
-                      empty step later. */}
-                  {lessons.some((l) => !l.isPlatformOrg) && (
-                    <optgroup label="Adopt the course first">
-                      {lessons
-                        .filter((l) => !l.isPlatformOrg)
-                        .map((l) => (
-                          <option key={l.id} value={l.id} disabled>
-                            {l.orgName} · {l.courseTitle} · {l.title} - {l.summary}
-                          </option>
-                        ))}
-                    </optgroup>
-                  )}
-                </select>
+                  options={[
+                    ...lessons
+                      .filter((l) => l.isPlatformOrg)
+                      .map((l) => ({
+                        value: l.id,
+                        label: `${l.courseTitle} · ${l.moduleTitle} · ${l.title} - ${l.summary}`,
+                      })),
+                    // LISTED, NOT SELECTABLE. A lesson outside the platform org
+                    // is refused by `resolveCreatorStepMedia`, so attaching one
+                    // would put a video on the step that renders as nothing at
+                    // all. Showing it disabled is how the admin learns the
+                    // course has to be adopted first, instead of finding an
+                    // empty step later.
+                    ...(lessons.some((l) => !l.isPlatformOrg)
+                      ? [
+                          {
+                            group: "Adopt the course first",
+                            options: lessons
+                              .filter((l) => !l.isPlatformOrg)
+                              .map((l) => ({
+                                value: l.id,
+                                disabled: true,
+                                label: `${l.orgName} · ${l.courseTitle} · ${l.title} - ${l.summary}`,
+                              })),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
                 <p className={`mt-1 ${HELP}`}>
                   Adds material that already exists, so one video can serve several steps.
                   Removing it from a step never deletes it. Material in another org&apos;s
