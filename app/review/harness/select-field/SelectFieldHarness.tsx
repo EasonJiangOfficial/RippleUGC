@@ -122,6 +122,11 @@ function Controls({ prefix }: { prefix: string }) {
       <Row label="Disabled" testId={`${prefix}-disabled`}>
         <SelectField aria-label="Disabled" value="teamily" onValueChange={() => {}} options={DEALS} disabled />
       </Row>
+      {/* VaShiftEditor's pattern: the label's space-y-1 must still put 4px above the trigger. */}
+      <label data-testid={`${prefix}-spacey`} className="block space-y-1">
+        <span className="block text-[12px] font-medium text-[var(--text-muted)]">space-y-1 parent (Timezone)</span>
+        <SelectField aria-label="Timezone" value={deal} onValueChange={setDeal} options={DEALS} />
+      </label>
     </div>
   );
 }

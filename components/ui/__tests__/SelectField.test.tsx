@@ -175,11 +175,45 @@ describe("SelectField: name and FormData", () => {
         <Controlled initial="d1" />
       </form>,
     );
-    // Radix renders its bubble <select> only inside a form: prove it exists.
-    expect(document.querySelector("select")).not.toBeNull();
+    // Radix renders its bubble <select> only inside a form: prove it exists,
+    // and that it sits right after the trigger (the guard keys on that).
+    const bubble = document.querySelector("select");
+    expect(bubble).not.toBeNull();
+    expect(bubble?.previousElementSibling).toBe(trigger());
+    const rawSpy = vi.fn();
+    bubble!.closest("form")!.addEventListener("change", rawSpy);
     await pickOption(trigger(), "No UGC deal");
     expect(screen.getByTestId("state").textContent).toBe('""');
     expect(onFormChange).not.toHaveBeenCalled();
+    expect(rawSpy).not.toHaveBeenCalled();
+  });
+
+  it("adds no wrapper element: the trigger is a direct child, so space-y and peer-* still match", () => {
+    render(
+      <div data-testid="parent" className="space-y-1">
+        <span>Timezone</span>
+        <SelectField value="d1" onValueChange={() => {}} options={DEALS} name="tz" />
+      </div>,
+    );
+    const parent = screen.getByTestId("parent");
+    expect(trigger().parentElement).toBe(parent);
+    expect(trigger().previousElementSibling?.textContent).toBe("Timezone");
+    expect(parent.querySelector("span.contents")).toBeNull();
+  });
+
+  it("a native <select> elsewhere in the form still bubbles change", () => {
+    const onFormChange = vi.fn();
+    render(
+      <form onChange={() => onFormChange()}>
+        <Controlled initial="d1" />
+        <select data-testid="native" defaultValue="a">
+          <option value="a">A</option>
+          <option value="b">B</option>
+        </select>
+      </form>,
+    );
+    fireEvent.change(screen.getByTestId("native"), { target: { value: "b" } });
+    expect(onFormChange).toHaveBeenCalledTimes(1);
   });
 
   it("required sets aria-required only, so native submit is never blocked by the hidden select", () => {

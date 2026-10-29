@@ -40,10 +40,12 @@ import {
  *     bubble <select> would block native submit with a validation bubble on a
  *     1px invisible element, and it would count the "" option (sentinel) as
  *     filled. Validate in the submit handler.
- * (9) Inside a <form>, Radix renders a hidden bubble <select> that dispatches a
- *     bubbling native "change" whose target.value is the sentinel. The wrapper
- *     stops it at its own React boundary, so a React `<form onChange>` never
- *     sees it; a raw addEventListener("change") on an ancestor still would.
+ * (9) Inside a <form>, Radix renders a hidden bubble <select> right after the
+ *     trigger that dispatches a bubbling native "change" whose target.value is
+ *     the sentinel. One document capture listener stops that event before any
+ *     ancestor (React `<form onChange>` or a raw listener) sees it. There is no
+ *     wrapper element: the trigger stays a direct child of its parent, so
+ *     space-y-* margins and peer-* selectors work as they did on the <select>.
  * (10) `stopPropagation` stops click, pointerdown, pointerup and keydown on the
  *     trigger and the menu, so a clickable card/row never opens with it.
  *
@@ -97,6 +99,24 @@ const stopHandlers = {
   onKeyDown: stop,
 };
 
+const MARK = "data-select-field";
+let bubbleGuardInstalled = false;
+/** Rule 9. Radix puts its bubble <select> immediately after the trigger. */
+function installBubbleGuard() {
+  if (bubbleGuardInstalled || typeof document === "undefined") return;
+  bubbleGuardInstalled = true;
+  document.addEventListener(
+    "change",
+    (e) => {
+      const t = e.target;
+      if (t instanceof HTMLSelectElement && t.previousElementSibling?.hasAttribute(MARK)) {
+        e.stopPropagation();
+      }
+    },
+    true,
+  );
+}
+
 export function SelectField({
   value,
   onValueChange,
@@ -125,6 +145,8 @@ export function SelectField({
       ? SELECT_FIELD_EMPTY
       : "";
 
+  React.useEffect(installBubbleGuard, []);
+
   const handleChange = (next: string) => {
     // Radix can emit "" itself (form reset / autofill on its bubble select).
     // A user pick of the "" option always arrives as the sentinel, so a bare
@@ -146,9 +168,7 @@ export function SelectField({
   );
 
   return (
-    // display:contents keeps layout identical; the span only exists to stop
-    // Radix's bubble-select "change" (sentinel value) at this boundary (rule 9).
-    <span className="contents" onChange={stop}>
+    <>
       <Select
         value={radixValue}
         onValueChange={handleChange}
@@ -158,6 +178,7 @@ export function SelectField({
         <SelectTrigger
           {...triggerProps}
           aria-required={required || undefined}
+          {...{ [MARK]: "" }}
           className={className}
           {...(stopPropagation ? stopHandlers : null)}
         >
@@ -182,6 +203,6 @@ export function SelectField({
         </SelectContent>
       </Select>
       {name ? <input type="hidden" name={name} value={value ?? ""} /> : null}
-    </span>
+    </>
   );
 }
