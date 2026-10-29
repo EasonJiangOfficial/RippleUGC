@@ -1229,9 +1229,9 @@ export function AccountsContent({
 
               DESIGN (docs/design/ripple-v2-visual-spec.md): the label is a
               micro mono caps eyebrow (a quiet, non-interactive label — caps
-              are legal here and only here); the select is a control, so it is
-              sentence case at 36px height with a 1px load-bearing border and
-              radius 0. No pill, no fill. */}
+              are legal here and only here); the picker is the app's standard
+              dropdown at 36px, rounded like the Connect button beside it
+              (owner 2026-10-29: "the ui need to match"). */}
           {campaigns.length > 0 && (
             <div className="flex items-center gap-2">
               <span className="text-micro font-mono uppercase text-themed-muted">
@@ -1242,7 +1242,7 @@ export function AccountsContent({
                 aria-label="UGC Deal the next connected account joins"
                 value={connectCampaignId ?? ""}
                 onValueChange={setConnectCampaignId}
-                className="h-9 w-auto min-w-[9rem] max-w-[12rem] rounded-none"
+                className="h-9 w-auto min-w-[9rem] max-w-[12rem]"
                 options={[
                   ...campaigns.map((c) => ({
                     value: c.id,
@@ -1696,9 +1696,10 @@ export function AccountsContent({
                       value={account.campaignId ?? ""}
                       onValueChange={(v) => handleCampaignChange(account.id, v)}
                       className="h-11 sm:h-9"
-                      // A bound deal missing from the list (archived, or the
-                      // list still loading) shows its own name, not a blank.
-                      placeholder={account.campaign?.name ?? NO_DEAL_LABEL}
+                      // Shows only for a bound deal missing from the list
+                      // (archived, or the list still loading): its own name,
+                      // never "No UGC deal" for a bound account.
+                      placeholder={account.campaign?.name ?? "Saved deal (unavailable)"}
                       options={[
                         // "" unbinds: a real choice, not a placeholder.
                         {

@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/Input";
 import { DateField, todayLocalISODate } from "@/components/ui/DateField";
 import { Toggle } from "@/components/ui/Toggle";
 import { SelectField } from "@/components/ui/SelectField";
-import { DealOptionRow, NO_DEAL_LABEL } from "@/components/posts/composer/DealOptionRow";
+import { DealOptionRow } from "@/components/posts/composer/DealOptionRow";
 import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { useToast } from "@/lib/toast-context";
 import { EXPENSE_CATEGORIES, expenseCategoryLabel } from "@/lib/finances/expenses";
@@ -187,8 +187,9 @@ export function ExpensesCard({
             placeholder="Deleted deal"
             className="h-12 px-4 text-sm"
             options={[
-              // The standard "no deal" row (hollow tile), as VideosStep draws it.
-              { value: "", label: <DealOptionRow compact campaign={null} />, textValue: NO_DEAL_LABEL },
+              // The standard "no deal" row (hollow tile), named "General" as the
+              // saved expense row below names it: one label per concept.
+              { value: "", label: <DealOptionRow compact campaign={null} label="General" />, textValue: "General" },
               ...campaigns.map((c) => ({
                 value: c.id,
                 label: <DealOptionRow compact campaign={c} />,

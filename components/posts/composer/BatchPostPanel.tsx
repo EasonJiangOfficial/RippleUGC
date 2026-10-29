@@ -191,6 +191,7 @@ const followBatchOption = (batchDeal: ComposerCampaign | undefined): SelectField
         compact
         campaign={batchDeal ?? null}
         label={text}
+        testId="deal-option-follow-batch"
         trailing={
           batchDeal && (
             <span data-deal-edge className="hidden">

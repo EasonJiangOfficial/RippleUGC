@@ -83,6 +83,11 @@ export function MyProgressLogCard() {
     if (todayEntry) setDraft(todayEntry.body);
   }, [todayEntry?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The picked community while it is still listed, else the first one.
+  const pickedOrgId = communities.some((c) => c.orgId === orgId)
+    ? orgId
+    : (communities[0]?.orgId ?? "");
+
   const post = useCallback(async () => {
     const body = draft.trim();
     if (!body || saving) return;
@@ -92,11 +97,11 @@ export function MyProgressLogCard() {
       const res = await fetch("/api/community/member/progress-log", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        // The picker shows the first community until one is picked, so post to
-        // that one too: an untouched picker used to send orgId "" and the
-        // server refused it ("pick a community") for a member of 2+.
+        // The picker shows the first community until one is picked (or when
+        // the pick left the list), so post to that one too: an untouched
+        // picker used to send orgId "" and the server refused it.
         body: JSON.stringify(
-          communities.length > 1 ? { body, orgId: orgId || communities[0].orgId } : { body },
+          communities.length > 1 ? { body, orgId: pickedOrgId } : { body },
         ),
       });
       if (!res.ok) {
@@ -110,7 +115,7 @@ export function MyProgressLogCard() {
     } finally {
       setSaving(false);
     }
-  }, [draft, saving, communities, orgId, load]);
+  }, [draft, saving, communities, pickedOrgId, load]);
 
   const update = useCallback(async () => {
     if (!todayEntry || saving) return;
@@ -157,7 +162,7 @@ export function MyProgressLogCard() {
             <SelectField
               id="progress-log-community"
               aria-label="Community"
-              value={orgId || communities[0]?.orgId}
+              value={pickedOrgId}
               onValueChange={setOrgId}
               options={communities.map((c) => ({ value: c.orgId, label: c.orgName }))}
               className="mt-1"

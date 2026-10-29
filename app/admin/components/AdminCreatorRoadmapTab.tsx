@@ -1145,14 +1145,22 @@ export default function AdminCreatorRoadmapTab() {
   );
 }
 
-/** A truncating Add-a-video row; the full label stays in `title` and typeahead. */
-function lessonOption(value: string, text: string) {
+/**
+ * An Add-a-video row: the lesson title first, on its own line, because it is
+ * what tells two rows apart (the course and module are shared by every row
+ * and used to push it past the truncation point). The context goes on a
+ * quieter second line. Both lines truncate; the full text stays in `title`
+ * and typeahead.
+ */
+function lessonOption(value: string, title: string, context: string) {
+  const text = `${title} · ${context}`;
   return {
     value,
     textValue: text,
     label: (
-      <span className="block truncate" title={text}>
-        {text}
+      <span className="block min-w-0" title={text}>
+        <span className="block truncate">{title}</span>
+        <span className="block truncate text-[11px] text-[var(--text-muted)]">{context}</span>
       </span>
     ),
   };
@@ -1743,7 +1751,7 @@ function StepMaterial({
                     ...lessons
                       .filter((l) => l.isPlatformOrg)
                       .map((l) =>
-                        lessonOption(l.id, `${l.courseTitle} · ${l.moduleTitle} · ${l.title} - ${l.summary}`),
+                        lessonOption(l.id, l.title, [l.courseTitle, l.moduleTitle, l.summary].filter(Boolean).join(" · ")),
                       ),
                     // LISTED, NOT SELECTABLE. A lesson outside the platform org
                     // is refused by `resolveCreatorStepMedia`, so attaching one
@@ -1758,7 +1766,7 @@ function StepMaterial({
                             options: lessons
                               .filter((l) => !l.isPlatformOrg)
                               .map((l) => ({
-                                ...lessonOption(l.id, `${l.orgName} · ${l.courseTitle} · ${l.title} - ${l.summary}`),
+                                ...lessonOption(l.id, l.title, [l.orgName, l.courseTitle, l.summary].filter(Boolean).join(" · ")),
                                 disabled: true,
                               })),
                           },

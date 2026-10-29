@@ -227,6 +227,8 @@ export default function AdminCampaignsTab() {
         brands: { id: string; label: string }[];
       };
       setMasters(cData.masters);
+      // A picked target that an absorb or delete removed must not be posted.
+      setGroupTargetMasterId((cur) => (cData.masters.some((m) => m.id === cur) ? cur : ""));
       setUngrouped(cData.ungrouped);
       setBrands(cData.brands);
       if (nRes.ok) {
@@ -956,12 +958,14 @@ export default function AdminCampaignsTab() {
                         aria-label="Niche"
                         value={editor.nicheId}
                         onValueChange={(v) => setEditor({ ...editor, nicheId: v })}
-                        // Shows only when the saved niche is not in the list
-                        // (archived); Save keeps sending it, so say so.
-                        placeholder="Archived niche (kept on save)"
                         options={[
                           { value: "", label: "No niche" },
                           ...niches.map((n) => ({ value: n.id, label: n.name })),
+                          // The saved niche missing from the list (the niches
+                          // fetch failed, or it is gone) keeps its own name.
+                          ...(m.niche && !niches.some((n) => n.id === m.niche!.id)
+                            ? [{ value: m.niche.id, label: m.niche.name }]
+                            : []),
                         ]}
                       />
                     </div>
@@ -1446,7 +1450,6 @@ export default function AdminCampaignsTab() {
                 value={groupTargetMasterId}
                 onValueChange={setGroupTargetMasterId}
                 aria-label="Group under master"
-                placeholder="Master no longer listed"
                 className="w-auto min-w-0 max-w-[14rem] truncate sm:max-w-xs"
                 options={[
                   { value: "", label: "New standalone master" },

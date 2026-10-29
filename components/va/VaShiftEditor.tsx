@@ -244,7 +244,7 @@ export function VaShiftEditor({
                       : [timezone, ...tzOptions]
                     ).map((tz) => ({ value: tz, label: tz }))}
                     className="px-2.5"
-                    contentClassName="max-h-72"
+                    contentClassName="max-h-[min(18rem,var(--radix-select-content-available-height))]"
                   />
                 </label>
                 <label className="block space-y-1">

@@ -58,6 +58,10 @@ const MAX_NOTE_LENGTH = 500;
 const FIELD_LABEL_CLASS =
   "mb-1.5 block font-mono text-micro uppercase text-themed-muted";
 
+/** The dropdowns take the height and size of this form's `Input`, so the
+ *  Amount / Method row (and the whole form) has one control height. */
+const FIELD_SELECT_CLASS = "h-12 px-4 text-sm";
+
 export function AddPaymentModal({
   isOpen,
   onClose,
@@ -193,6 +197,7 @@ export function AddPaymentModal({
             value={creatorId}
             onValueChange={setCreatorId}
             aria-label="Creator"
+            className={FIELD_SELECT_CLASS}
             placeholder={
               creatorsLoading ? "Loading creators..." : "Select creator..."
             }
@@ -204,13 +209,14 @@ export function AddPaymentModal({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-themed-muted mb-1.5">
+          <label className={FIELD_LABEL_CLASS}>
             UGC Deal
           </label>
           <SelectField
             value={campaignId}
             onValueChange={setCampaignId}
             aria-label="UGC Deal"
+            className={FIELD_SELECT_CLASS}
             placeholder="Select UGC deal..."
             options={campaigns.map((c) => ({
               value: c.id,
@@ -243,6 +249,7 @@ export function AddPaymentModal({
               value={method}
               onValueChange={setMethod}
               aria-label="Payment method"
+              className={FIELD_SELECT_CLASS}
               options={PAYMENT_METHODS.map((m) => ({
                 value: m.value,
                 label: m.label,

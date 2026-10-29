@@ -227,9 +227,11 @@ export function InspoChannelCardView({
             </span>
           </div>
 
-          {/* The picker's save in flight (the trigger stays focusable, so it is
-              said here; SelectField's trigger takes no aria-busy). */}
-          <div className="flex min-w-0 items-center gap-3" aria-busy={busy !== null}>
+          {/* A save from this row (channel pick or the toggle) in flight. The
+              trigger stays focusable, so it is said here; SelectField's
+              trigger takes no aria-busy. Connect, retry and disconnect are
+              not this row's saves. */}
+          <div className="flex min-w-0 items-center gap-3" aria-busy={busy === "save"}>
             <SelectField
               aria-label="Channel"
               data-testid="inspo-channel-select"

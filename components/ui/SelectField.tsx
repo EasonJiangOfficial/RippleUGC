@@ -48,10 +48,13 @@ import {
  *     space-y-* margins and peer-* selectors work as they did on the <select>.
  * (10) `stopPropagation` stops click, pointerdown, pointerup and keydown on the
  *     trigger and the menu, so a clickable card/row never opens with it.
+ * (11) No options: the menu shows one disabled "Nothing to choose yet" row,
+ *     never an empty sliver that reads as broken.
  *
  * Tests drive it with `__tests__/helpers/select-field.ts`.
  */
 export const SELECT_FIELD_EMPTY = "__select_empty__";
+const SELECT_FIELD_NONE = "__select_none__";
 
 export type SelectFieldOption = {
   value: string;
@@ -59,7 +62,11 @@ export type SelectFieldOption = {
   /** Typeahead text. Defaults to the label when it is a string; pass it when the label is a node. */
   textValue?: string;
   disabled?: boolean;
+  /** Tooltip on the whole row. A disabled row only shows it with `hoverable`. */
   title?: string;
+  /** Let a disabled row take hover, so its `title` tooltip shows anywhere on
+   *  the row. It still cannot be picked. */
+  hoverable?: boolean;
 };
 
 export type SelectFieldGroup = { group: string; options: SelectFieldOption[] };
@@ -132,8 +139,11 @@ export function SelectField({
   ...triggerProps
 }: SelectFieldProps) {
   const values = new Set(options.flatMap((o) => (isGroup(o) ? o.options : [o]).map((x) => x.value)));
-  if (process.env.NODE_ENV !== "production" && values.has(SELECT_FIELD_EMPTY)) {
-    throw new Error(`SelectField: "${SELECT_FIELD_EMPTY}" is reserved; no option may use it as its value`);
+  if (
+    process.env.NODE_ENV !== "production" &&
+    (values.has(SELECT_FIELD_EMPTY) || values.has(SELECT_FIELD_NONE))
+  ) {
+    throw new Error(`SelectField: "${SELECT_FIELD_EMPTY}" and "${SELECT_FIELD_NONE}" are reserved option values`);
   }
   // Never undefined: the Root must stay controlled for its whole life. A value
   // outside the options falls back to "" so Radix shows the placeholder.
@@ -161,6 +171,7 @@ export function SelectField({
       value={o.value === "" ? SELECT_FIELD_EMPTY : o.value}
       disabled={o.disabled}
       title={o.title}
+      className={o.hoverable ? "data-[disabled]:pointer-events-auto" : undefined}
       textValue={o.textValue ?? (typeof o.label === "string" ? o.label : undefined)}
     >
       {o.label}
@@ -190,6 +201,11 @@ export function SelectField({
           // React tree, so an option click would reach the parent card too.
           {...(stopPropagation ? stopHandlers : null)}
         >
+          {values.size === 0 ? (
+            <SelectItem value={SELECT_FIELD_NONE} disabled>
+              Nothing to choose yet
+            </SelectItem>
+          ) : null}
           {options.map((o) =>
             isGroup(o) ? (
               <SelectGroup key={`group:${o.group}`}>

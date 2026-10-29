@@ -116,7 +116,7 @@ function DetailBody({ requestId }: { requestId: string }) {
           {(request.videoCount ?? 1) > 1 && (delivery.addedScheduledPostId ? <Link href={`/posts/create?tab=planner&post=${encodeURIComponent(delivery.addedScheduledPostId)}`} className="text-[var(--link)]">{t("creatorRequest.viewPlanner")}</Link> : data.canMutate ? <Button size="sm" disabled={busy || !campaignId} onClick={() => void act("POST", "/add-to-planner", { campaignId, deliveryIndex: delivery.index })}>{t("creatorRequest.addPlanner")}</Button> : null)}
         </div>)}
         {data.canMutate && !request.addedScheduledPostId ? <div className="space-y-2 text-caption text-themed"><span>{t("creatorRequest.deal")}</span>
-          <SelectField value={campaignId} onValueChange={setCampaignId} disabled={busy} aria-label={t("creatorRequest.deal")} 
+          <SelectField value={campaignId} onValueChange={setCampaignId} disabled={busy} aria-label={t("creatorRequest.deal")}
             // "" stays pickable, as the native option was: it clears the deal.
             options={[{ value: "", label: t("creatorRequest.chooseDeal") }, ...data.campaigns.map((campaign) => ({ value: campaign.id, label: <DealOptionRow compact campaign={campaign} />, textValue: campaign.name }))]} />
         </div> : null}

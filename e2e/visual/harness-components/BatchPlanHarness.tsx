@@ -405,8 +405,24 @@ function whenPresent(selector: string, then: (el: HTMLElement) => void): void {
       return;
     }
     if ((tries += 1) < 120) setTimeout(tick, 25);
+    else fail(`whenPresent: "${selector}" never appeared`);
   };
   setTimeout(tick, 25);
+}
+
+/**
+ * A seeding step that did not happen. Logged (the capture run prints console
+ * errors) AND painted over the page, so the screenshot of a wrong world can
+ * never pass for the world it is named after.
+ */
+function fail(message: string): void {
+  console.error(`[batch-plan harness] ${message}`);
+  const banner = document.createElement("div");
+  banner.setAttribute("data-harness-error", "");
+  banner.textContent = `HARNESS SEED FAILED: ${message}`;
+  banner.style.cssText =
+    "position:fixed;inset:0 0 auto 0;z-index:100000;padding:12px;background:#b00020;color:#fff;font:600 14px/1.4 monospace";
+  document.body.prepend(banner);
 }
 
 /**
@@ -456,19 +472,34 @@ function feed(input: HTMLInputElement, names: readonly string[]) {
  * the Radix `SelectField`) by opening the trigger and clicking the option whose
  * text is `label`. A synthetic `click()` carries no pointer type, which Radix
  * treats as touch: it opens the menu on click and selects an option on click.
- * Throws if the option is missing, so a broken world fails instead of
- * screenshotting the unassigned pile.
+ * The outcome is checked, not the attempt: a trigger click lost before
+ * hydration is retried, and a missing or disabled option, or a pick that does
+ * not close the menu, fails the world (see `fail`).
  */
 function choose(trigger: HTMLElement, label: string, then?: () => void) {
-  trigger.click();
-  whenPresent('[role="option"]', () => {
-    const option = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="option"]'),
-    ).find((o) => o.textContent?.trim() === label);
-    if (!option) throw new Error(`choose: no option "${label}"`);
+  let tries = 0;
+  const pick = () => {
+    const options = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
+    if (options.length === 0) {
+      if ((tries += 1) > 40) return fail(`choose: the menu never opened for "${label}"`);
+      trigger.click();
+      setTimeout(pick, 50);
+      return;
+    }
+    const option = options.find((o) => o.textContent?.trim() === label);
+    if (!option) return fail(`choose: no option "${label}"`);
+    if (option.hasAttribute("data-disabled")) return fail(`choose: option "${label}" is disabled`);
     option.click();
-    then?.();
-  });
+    let waits = 0;
+    const closed = () => {
+      if (!document.querySelector('[role="option"]')) return then?.();
+      if ((waits += 1) > 40) return fail(`choose: picking "${label}" did not take`);
+      setTimeout(closed, 25);
+    };
+    closed();
+  };
+  trigger.click();
+  setTimeout(pick, 50);
 }
 
 function seed(world: World) {

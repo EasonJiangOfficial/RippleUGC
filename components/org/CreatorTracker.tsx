@@ -355,8 +355,9 @@ function TrackerRow({
             <SelectField
               aria-label={`Set phase for ${displayName}`}
               value={t.phase?.id ?? ""}
-              // A phase id missing from phaseOptions reads as "No phase", never blank.
-              placeholder="No phase"
+              // A phase id missing from phaseOptions (added in another tab)
+              // keeps its own label, never blank and never "No phase".
+              placeholder={t.phase?.label || "No phase"}
               onValueChange={(v) => onCommit(c.id, { phaseId: v === "" ? null : v })}
               options={[
                 { value: "", label: "No phase" },

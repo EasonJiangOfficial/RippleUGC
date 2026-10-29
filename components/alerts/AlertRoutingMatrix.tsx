@@ -48,6 +48,10 @@ interface WinsChannelResponse {
 
 const TARGET_WINS = "wins";
 const TARGET_CREATORS = "creators";
+const SENTINEL_LABEL: Record<string, string> = {
+  [TARGET_WINS]: "Wins channel",
+  [TARGET_CREATORS]: "Each creator's channel",
+};
 const WINS_OFF = "";
 
 export function AlertRoutingMatrix() {
@@ -260,7 +264,7 @@ export function AlertRoutingMatrix() {
               key={type}
               type={type}
               config={routing[type]}
-              channels={channels}
+              channels={winsChannelOptions}
               saving={savingType === type}
               onChange={persist}
             />
@@ -272,7 +276,7 @@ export function AlertRoutingMatrix() {
         heading="Creator alerts"
         types={CREATOR_ALERT_TYPES}
         routing={routing}
-        channels={channels}
+        channels={winsChannelOptions}
         savingType={savingType}
         onChange={persist}
       />
@@ -340,28 +344,34 @@ function RoutingRow({
       <span className="text-body-sm font-medium text-themed">
         {ALERT_TYPE_LABEL[type]}
       </span>
-      <div className="flex items-center gap-3">
+      <div className="flex min-w-0 max-w-full items-center gap-3">
         <SelectField
           aria-label={`${ALERT_TYPE_LABEL[type]} target`}
           data-testid={`routing-target-${type}`}
           value={config.target}
           disabled={saving || !config.autoPing}
           onValueChange={(v) => onChange(type, { ...config, target: v })}
-          className="w-auto min-w-[180px]"
-          options={[
-            isWin
-              ? { value: TARGET_WINS, label: "Wins channel" }
-              : { value: TARGET_CREATORS, label: "Each creator's channel" },
-            ...channels.map((c) => ({ value: c.id, label: `#${c.name}` })),
-            // A saved channel missing from the listing (listing failed, or the
-            // channel was deleted) still reads as set, never a blank trigger.
-            ...(config.target &&
-            config.target !== TARGET_WINS &&
-            config.target !== TARGET_CREATORS &&
-            !channels.some((c) => c.id === config.target)
-              ? [{ value: config.target, label: "Saved channel (unavailable)" }]
-              : []),
-          ]}
+          className="w-auto min-w-0 max-w-[20rem] sm:min-w-[180px]"
+          options={(() => {
+            const listed = [
+              isWin
+                ? { value: TARGET_WINS, label: SENTINEL_LABEL[TARGET_WINS] }
+                : { value: TARGET_CREATORS, label: SENTINEL_LABEL[TARGET_CREATORS] },
+              ...channels.map((c) => ({ value: c.id, label: `#${c.name}` })),
+            ];
+            // A saved target missing from the list (the other group's
+            // sentinel, a failed listing, a deleted channel) still reads as
+            // set, never a blank trigger.
+            return config.target && !listed.some((o) => o.value === config.target)
+              ? [
+                  ...listed,
+                  {
+                    value: config.target,
+                    label: SENTINEL_LABEL[config.target] ?? "Saved channel (unavailable)",
+                  },
+                ]
+              : listed;
+          })()}
         />
         {/* The canonical Toggle. This row used to hand-roll its own switch
             (map §3A #13) — same role/aria/testId contract, one implementation. */}

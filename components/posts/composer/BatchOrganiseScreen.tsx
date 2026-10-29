@@ -472,7 +472,10 @@ export function BatchOrganiseScreen({
                   ? { backgroundColor: tint("--color-primary", 6) }
                   : undefined
               }
-              className={`rounded-xl border px-3 transition-colors ${
+              // min-w-0: a grid item's min-width is auto, so a long filename
+              // inflated the card past its 284px column at 390px and pushed
+              // every per-file picker off screen.
+              className={`min-w-0 rounded-xl border px-3 transition-colors ${
                 video.materialPaths.length === 0 ? "py-2" : "py-3"
               } ${
                 dragOver === video.id

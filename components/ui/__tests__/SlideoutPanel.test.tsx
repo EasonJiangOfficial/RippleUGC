@@ -191,3 +191,32 @@ describe("SlideoutPanel — ref-counted body scroll lock", () => {
     expect(document.body.style.overflow).toBe("");
   });
 });
+
+describe("SlideoutPanel Escape vs an open select", () => {
+  it("an Escape inside an open SelectField closes only the menu; the next Escape closes the panel", async () => {
+    const { SelectField } = await import("@/components/ui/SelectField");
+    await import("@/__tests__/helpers/select-field");
+    const onClose = vi.fn();
+    render(
+      <SlideoutPanel open onClose={onClose} title="Post">
+        <SelectField
+          aria-label="Privacy"
+          value="a"
+          onValueChange={() => {}}
+          options={[
+            { value: "a", label: "Public" },
+            { value: "b", label: "Only me" },
+          ]}
+        />
+      </SlideoutPanel>,
+    );
+    fireEvent.click(screen.getByRole("combobox", { name: "Privacy" }));
+    const listbox = await screen.findByRole("listbox");
+    fireEvent.keyDown(listbox, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Privacy" }), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

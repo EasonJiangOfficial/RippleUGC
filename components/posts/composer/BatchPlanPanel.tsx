@@ -186,6 +186,7 @@ const followBatchOption = (batchDeal: BatchPlanCampaign | undefined): SelectFiel
         compact
         campaign={batchDeal ?? null}
         label={text}
+        testId="deal-option-follow-batch"
         trailing={
           batchDeal && (
             <span data-deal-edge className="hidden">

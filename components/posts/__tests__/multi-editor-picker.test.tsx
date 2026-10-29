@@ -30,6 +30,27 @@ vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({ readOnly: false }),
 }));
 
+/**
+ * `parseSendClips` already swaps an unlisted default for the first editor, so
+ * a stubbed server cannot hand the button an unlisted default. This seam
+ * rewrites the parsed access AFTER the parse, so the button's own guard is
+ * what the "missing from the roster" test exercises.
+ */
+type AccessState = import("@/components/posts/SendClipsAccess").SendClipsAccessState;
+const accessOverride = vi.hoisted(() => ({
+  current: null as null | ((a: AccessState) => AccessState),
+}));
+vi.mock("@/components/posts/SendClipsAccess", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/components/posts/SendClipsAccess")>();
+  return {
+    ...mod,
+    useSendClipsAccess: (...args: Parameters<typeof mod.useSendClipsAccess>) => {
+      const access = mod.useSendClipsAccess(...args);
+      return accessOverride.current ? accessOverride.current(access) : access;
+    },
+  };
+});
+
 interface Editor {
   userId: string;
   name: string | null;
@@ -115,7 +136,10 @@ function panel() {
   );
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  accessOverride.current = null;
+});
 afterEach(() => vi.unstubAllGlobals());
 
 describe("two orgs, two editors", () => {
@@ -147,7 +171,8 @@ describe("two orgs, two editors", () => {
     // The server's default left the roster: the trigger must show, and the
     // send must target, a listed destination, not a blank trigger over an
     // unknown id.
-    stubServer([SAM, RILEY], "ed-gone");
+    stubServer([SAM, RILEY], SAM.userId);
+    accessOverride.current = (a) => ({ ...a, defaultEditorUserId: "ed-gone" });
     mount(panel());
     const picker = await screen.findByTestId("send-clips-editor-picker");
     expect(selectedText(picker)).toBe("Sam");

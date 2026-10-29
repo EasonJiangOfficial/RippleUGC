@@ -84,15 +84,15 @@ describe("TikTok privacy dropdown — CSG rules survive the standard dropdown", 
     const selfOnly = openOptions(trigger).find((o) => /Only me/.test(o.textContent ?? ""));
     expect(selfOnly).toBeDefined();
     expect(selfOnly).toHaveAttribute("aria-disabled", "true");
-    // The shadcn item sets data-[disabled]:pointer-events-none, so a title on
-    // the item itself can never be hovered. The tooltip must sit on a child
-    // that takes pointer events back.
-    const tip = selfOnly!.querySelector("[title]");
-    expect(tip).toHaveAttribute(
+    // The shadcn item sets data-[disabled]:pointer-events-none, so the
+    // tooltip row takes pointer events back for the WHOLE row (padding
+    // included), not only for a span around its text.
+    expect(selfOnly).toHaveAttribute(
       "title",
       "Branded content visibility cannot be set to private.",
     );
-    expect(tip).toHaveClass("pointer-events-auto");
+    expect(selfOnly).toHaveClass("data-[disabled]:pointer-events-auto");
+    expect(selfOnly).not.toHaveClass("data-[disabled]:pointer-events-none");
     expect(selfOnly).toHaveTextContent("Only me (branded content cannot be private)");
   });
 

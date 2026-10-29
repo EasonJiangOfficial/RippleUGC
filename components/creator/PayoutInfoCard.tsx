@@ -152,7 +152,9 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
       setPaypalEmail(data.details?.paypalEmail ?? "");
       setWiseEmail(data.details?.wiseEmail ?? "");
       setWiseLink(data.details?.wisePaymentLink ?? "");
-      setWiseCurrency(data.details?.wisePayoutCurrency ?? DEFAULT_PAYOUT_CURRENCY);
+      // Upper-cased, as classifyPayoutCurrency and the API read it, so a
+      // stored "gbp" matches the GBP option.
+      setWiseCurrency(data.details?.wisePayoutCurrency?.trim().toUpperCase() || DEFAULT_PAYOUT_CURRENCY);
 
       // Rail read is best-effort: a non-OK read (e.g. a transient error) just
       // means "no automatic rail known" — never blocks the rest of the card.
@@ -532,9 +534,8 @@ export function PayoutInfoCard({ brandId, brandName }: PayoutInfoCardProps) {
                             id="wise-payout-currency"
                             value={wiseCurrency}
                             onValueChange={setWiseCurrency}
-                            // A stored code outside both lists (legacy or
-                            // lowercase) still shows itself, not a blank
-                            // trigger; the warning below explains it.
+                            // A stored code outside both lists (legacy) still
+                            // shows itself, not a blank trigger.
                             placeholder={wiseCurrency || "Choose a currency"}
                             contentClassName="max-h-[min(20rem,var(--radix-select-content-available-height))]"
                             options={[

@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 describe("ExpensesCard deal picker", () => {
-  it("sends campaignId null when 'No UGC deal' is picked, never the sentinel", async () => {
+  it("sends campaignId null when 'General' (no deal) is picked, never the sentinel", async () => {
     const onChanged = vi.fn();
     render(
       <ToastProvider>
@@ -53,8 +53,8 @@ describe("ExpensesCard deal picker", () => {
 
     const deal = screen.getByLabelText("UGC deal");
     expect(within(deal).getByTestId("deal-option-camp-1")).toBeTruthy();
-    await pickOption(deal, "No UGC deal");
-    expect(selectedText(deal)).toBe("No UGC deal");
+    await pickOption(deal, "General");
+    expect(selectedText(deal)).toBe("General");
     expect(within(deal).getByTestId("deal-option-none")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Amount (USD)"), {

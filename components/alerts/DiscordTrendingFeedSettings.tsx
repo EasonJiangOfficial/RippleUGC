@@ -15,6 +15,8 @@ import { Toggle } from "@/components/ui/Toggle";
 import { Button } from "@/components/ui/Button";
 import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
+import { cn } from "@/lib/utils";
+import { inputBaseClass } from "@/components/shadcn/input";
 import type { AvailableChannel } from "@/lib/approval/messaging-types";
 
 interface FeedConfig {
@@ -68,13 +70,13 @@ const REQUIRED_PERMISSIONS =
  * So: NO hardcoded colour in this file. Text goes through the themed tokens,
  * edges through `--border-strong` (the load-bearing 3.4:1 edge, not the
  * decorative hairline), and both buttons go through `Button`, which already
- * solved the disabled-state contrast problem. Radius is 0 per the V2 spec.
+ * solved the disabled-state contrast problem. Controls use the app's standard
+ * dropdown and input (owner 2026-10-29: "the ui need to match").
  */
 const FIELD_LABEL = "font-mono text-micro uppercase text-themed-muted";
 
-/** 36px control, 1px load-bearing edge, radius 0 (docs/design/ripple-v2-visual-spec.md). */
-const FIELD_CONTROL =
-  "h-9 border border-[var(--border-strong)] bg-[var(--surface-secondary)] px-3 text-body-sm text-themed";
+/** The app's standard input, so the number boxes match the dropdowns above them. */
+const NUMBER_CONTROL = cn(inputBaseClass, "w-20 font-mono tabular-nums");
 /** Channel + cadence use the app's standard dropdown; only its width is set here. */
 const SELECT_TRIGGER = "w-auto min-w-[180px] max-w-[260px]";
 
@@ -286,7 +288,7 @@ export function DiscordTrendingFeedSettings({
               type="number"
               min={1}
               max={10}
-              className={`${FIELD_CONTROL} w-20 font-mono tabular-nums`}
+              className={NUMBER_CONTROL}
               value={maxPerDrop}
               onChange={(e) => setMaxPerDrop(Number(e.target.value) || 1)}
             />
@@ -301,7 +303,7 @@ export function DiscordTrendingFeedSettings({
               type="number"
               min={1}
               max={90}
-              className={`${FIELD_CONTROL} w-20 font-mono tabular-nums`}
+              className={NUMBER_CONTROL}
               value={recencyDays}
               onChange={(e) => setRecencyDays(Number(e.target.value) || 1)}
             />

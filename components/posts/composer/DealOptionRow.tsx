@@ -66,6 +66,7 @@ export function DealOptionRow({
   compact = false,
   trailing,
   label,
+  testId,
 }: {
   /** `null` renders the "No UGC deal" answer, which is a real choice. */
   readonly campaign: DealOptionCampaign | null;
@@ -80,6 +81,9 @@ export function DealOptionRow({
   readonly trailing?: ReactNode;
   /** Row text in place of the deal's name (the tile still shows the deal). */
   readonly label?: string;
+  /** In place of `deal-option-<id>`, for a row that draws a deal it is not
+   *  (e.g. "Same as the batch: X"), so the id stays unique in one menu. */
+  readonly testId?: string;
 }) {
   // ⚠️ THROUGH THE HELPER, NEVER `campaign.color` RAW: an unclamped stored
   // colour can drop under 3:1 on one of the two grounds, and this is the only
@@ -100,7 +104,7 @@ export function DealOptionRow({
       className="flex min-w-0 flex-1 items-center gap-2.5"
       style={style}
       data-testid={
-        campaign ? `deal-option-${campaign.id}` : "deal-option-none"
+        testId ?? (campaign ? `deal-option-${campaign.id}` : "deal-option-none")
       }
     >
       {/* NO LOGO IS A REAL STATE, not a failure: the tile keeps the deal's own

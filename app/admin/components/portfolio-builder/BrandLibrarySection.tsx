@@ -392,7 +392,9 @@ export default function BrandLibrarySection() {
                           })
                         }
                         placeholder="Merge into…"
-                        className="w-auto"
+                        // Row height: matches the Approve / Reject / Merge
+                        // buttons beside it.
+                        className="h-7 w-auto px-2 text-xs"
                         options={approvedTargets
                           .filter((t) => t.id !== b.id)
                           .map((t) => ({ value: t.id, label: t.name }))}

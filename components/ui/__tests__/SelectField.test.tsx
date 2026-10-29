@@ -427,3 +427,16 @@ describe("SelectField: stopPropagation", () => {
     expect(onCardClick).toHaveBeenCalled();
   });
 });
+
+describe("rule 11: no options", () => {
+  it("opens to one disabled 'Nothing to choose yet' row, never an empty menu", () => {
+    const spy = vi.fn();
+    render(<Controlled options={[]} placeholder="Pick a creator" onSpy={spy} />);
+    expect(selectedText(trigger())).toBe("Pick a creator");
+    const options = openOptions(trigger());
+    expect(options.map((o) => o.textContent)).toEqual(["Nothing to choose yet"]);
+    expect(options[0]).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(options[0]);
+    expect(spy).not.toHaveBeenCalled();
+  });
+});

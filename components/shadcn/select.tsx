@@ -125,6 +125,9 @@ const SelectContent = React.forwardRef<
         // trigger-width)]` on the Viewport below only sets a FLOOR, not a
         // ceiling. Found via the campaign-picker mobile capture: an
         // unclamped long name overflowed the viewport by ~60px.
+        // The ceiling is also never past max(trigger width, 36rem): one long
+        // option (a PDF title) used to stretch a desktop menu edge to edge
+        // (1420px under a 590px trigger). Past the cap, options wrap.
         //
         // `z-[200]`, NOT `z-50`: incident from the planner campaign-picker
         // dropdown (#1297/#1298). At `z-50`, this content — which portals to
@@ -142,7 +145,7 @@ const SelectContent = React.forwardRef<
         // clears the current z-[120] ceiling with headroom for the next
         // layer someone adds; see `__tests__/select-content-zindex-guard.
         // test.ts` for the guard that pins the ordering.
-        "overlay-shadow relative z-[200] max-h-[--radix-select-content-available-height] max-w-[--radix-popper-available-width] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-xl border border-[var(--glass-border)] bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-select-content-transform-origin]",
+        "overlay-shadow relative z-[200] max-h-[--radix-select-content-available-height] max-w-[min(var(--radix-popper-available-width),max(var(--radix-select-trigger-width),36rem))] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-xl border border-[var(--glass-border)] bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-select-content-transform-origin]",
         position === "popper" &&
           "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
         className

@@ -810,9 +810,9 @@ describe("OrgCreatorsRoster · phase is set by org staff", () => {
     vi.unstubAllGlobals();
   });
 
-  it("a phase id missing from phaseOptions reads 'No phase', not a blank chip", () => {
+  it("a phase id missing from phaseOptions keeps its own label, not a blank chip or 'No phase'", () => {
     withPhase({ canEditPhase: true }, { id: "gone", label: "Deleted", sortOrder: 9 });
-    expect(selectedText(screen.getByLabelText("Set phase for Alice"))).toBe("No phase");
+    expect(selectedText(screen.getByLabelText("Set phase for Alice"))).toBe("Deleted");
   });
 
   it("rolls the picker back when the server refuses the write (403)", async () => {

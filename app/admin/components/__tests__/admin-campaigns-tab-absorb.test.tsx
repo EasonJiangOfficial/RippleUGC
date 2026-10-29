@@ -412,7 +412,7 @@ describe("AdminCampaignsTab — absorb flow (brand-linked and standalone targets
     await waitFor(() => expect(screen.getAllByText("Axle").length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByText("Axle")[0]);
     const niche = await screen.findByLabelText("Niche");
-    expect(selectedText(niche)).toBe("Archived niche (kept on save)");
+    expect(selectedText(niche)).toBe("Old Niche");
   });
 });
 

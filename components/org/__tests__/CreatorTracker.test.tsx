@@ -538,7 +538,7 @@ describe("CreatorTracker · inline edits PATCH partials", () => {
     expect(calls[0].body).toEqual({ light: null });
   });
 
-  it("a phase id missing from phaseOptions reads 'No phase', not a blank trigger", () => {
+  it("a phase id missing from phaseOptions keeps its own label, not a blank trigger or 'No phase'", () => {
     mockFetch();
     render(
       <CreatorTracker
@@ -551,7 +551,7 @@ describe("CreatorTracker · inline edits PATCH partials", () => {
         phaseOptions={[ONBOARDING]}
       />,
     );
-    expect(selectedText(screen.getByLabelText(/set phase for alice/i))).toBe("No phase");
+    expect(selectedText(screen.getByLabelText(/set phase for alice/i))).toBe("Deleted");
   });
 
   it("the start date PATCHes { startDate } on change and clears to null when emptied", async () => {
@@ -682,7 +682,7 @@ describe("CreatorTracker · status in the Notes dropdown", () => {
     expect(onStatusChange).toHaveBeenCalledWith("c1", null);
   });
 
-  it("a status id missing from statusOptions reads 'No status', not a blank pill", () => {
+  it("a status id missing from statusOptions keeps its own pill, not a blank one or 'No status'", () => {
     mockFetch();
     render(
       <CreatorTracker
@@ -694,7 +694,7 @@ describe("CreatorTracker · status in the Notes dropdown", () => {
       />,
     );
     openNotes("Alice");
-    expect(selectedText(screen.getByLabelText(/set status for alice/i))).toBe("No status");
+    expect(selectedText(screen.getByLabelText(/set status for alice/i))).toBe("Deleted");
   });
 
   it("renders pill-only with no dropdown when onStatusChange is omitted", () => {
