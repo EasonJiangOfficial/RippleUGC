@@ -118,7 +118,14 @@ describe("the legacy flag follows the old Lite price", () => {
 
   it("a new Lite subscriber on the $29 price is never flagged", async () => {
     await deliver({ plan: "FREE", stripePriceId: null, liteLegacyLimits: false }, "price_lite_29", 2900, "month");
-    expect(written()).not.toHaveProperty("liteLegacyLimits");
+    expect(written()).toMatchObject({ liteLegacyLimits: false });
+  });
+
+  // billing-F1: an admin Set FREE (or a row from before the price column) leaves
+  // the flag with stripePriceId = null. Buying the new $29 Lite must clear it.
+  it("a flagged user with no stored price who buys the new $29 Lite loses it", async () => {
+    await deliver({ ...LEGACY, plan: "FREE", stripePriceId: null }, "price_lite_29", 2900, "month");
+    expect(written()).toMatchObject({ plan: "LITE", stripePriceId: "price_lite_29", liteLegacyLimits: false });
   });
 
   it("a cancellation (subscription deleted) clears it", async () => {
@@ -152,9 +159,29 @@ describe("liteLegacyLimitsWrite", () => {
     ["old to new Lite", "price_lite_49", "price_lite_29", "LITE", { liteLegacyLimits: false }],
     ["old to Max", "price_lite_528", "price_max_99", "MAX", { liteLegacyLimits: false }],
     ["same new price", "price_lite_29", "price_lite_29", "LITE", {}],
-    ["previous unknown, new price", undefined, "price_lite_29", "LITE", {}],
+    ["previous unknown, new price", undefined, "price_lite_29", "LITE", { liteLegacyLimits: false }],
+    ["previous null, new price", null, "price_lite_29", "LITE", { liteLegacyLimits: false }],
+    ["previous null, Pro", null, "price_pro_69", "PRO", { liteLegacyLimits: false }],
     ["an old id that resolved to another tier is not Lite", "price_x", "price_lite_49", "PRO", { liteLegacyLimits: false }],
   ])("%s", (_name, prev, next, plan, expected) => {
     expect(liteLegacyLimitsWrite(prev, next, plan)).toEqual(expected);
+  });
+});
+
+describe("liteLegacyLimitsWrite with NO legacy ids configured", () => {
+  it("an unknown previous price leaves the flag alone (an old id cannot be told from a new one)", () => {
+    const saved = [process.env.STRIPE_PRICE_LEGACY_LITE, process.env.STRIPE_PRICE_LEGACY_LITE_MONTHLY, process.env.STRIPE_PRICE_LEGACY_LITE_YEARLY];
+    delete process.env.STRIPE_PRICE_LEGACY_LITE;
+    delete process.env.STRIPE_PRICE_LEGACY_LITE_MONTHLY;
+    delete process.env.STRIPE_PRICE_LEGACY_LITE_YEARLY;
+    try {
+      expect(liteLegacyLimitsWrite(null, "price_lite_29", "LITE")).toEqual({});
+    } finally {
+      const keys = ["STRIPE_PRICE_LEGACY_LITE", "STRIPE_PRICE_LEGACY_LITE_MONTHLY", "STRIPE_PRICE_LEGACY_LITE_YEARLY"] as const;
+      keys.forEach((k, i) => {
+        if (saved[i] === undefined) delete process.env[k];
+        else process.env[k] = saved[i];
+      });
+    }
   });
 });

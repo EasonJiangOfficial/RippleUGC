@@ -33,7 +33,9 @@ export function legacyLitePriceIds(): string[] {
  *   - LITE on an old Lite id                     → `true`;
  *   - the price CHANGED to anything else         → `false` (a switch to the new
  *     $29 / $288 Lite, or to Pro or Max: the old limits do not follow them);
- *   - same price, or the previous price unknown  → `{}`, the flag is left as is.
+ *   - the previous price unknown (null)          → `false` too, unless the
+ *     legacy list is empty and the next plan is LITE (`{}`);
+ *   - same price                                 → `{}`, the flag is left as is.
  * "Same price" keeps the flag on purpose: a renewal on an old id that the env
  * does not list yet must never clear it.
  */
@@ -45,6 +47,14 @@ export function liteLegacyLimitsWrite(
   if (nextPlan === "LITE" && legacyLitePriceIds().includes(nextPriceId)) {
     return { liteLegacyLimits: true };
   }
-  if (!prevPriceId || prevPriceId === nextPriceId) return {};
+  if (prevPriceId && prevPriceId === nextPriceId) return {};
+  // The previous price is unknown: an admin Set FREE or the free decision
+  // nulled it, or the row predates the column (most paying rows did). A price
+  // that is not an old Lite id still clears the flag, so a flagged user who
+  // buys the new $29 / $288 Lite cannot keep 3 / 40. The one exception is an
+  // empty legacy list: then an old id cannot be told from a new one.
+  if (!prevPriceId && nextPlan === "LITE" && legacyLitePriceIds().length === 0) {
+    return {};
+  }
   return { liteLegacyLimits: false };
 }

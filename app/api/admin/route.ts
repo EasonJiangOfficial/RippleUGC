@@ -1025,6 +1025,10 @@ async function patchHandler(req: NextRequest) {
 
       updateData.stripeSubscriptionId = null;
       updateData.stripePriceId = null;
+      // The old Lite limits go with the old Lite price. The later
+      // subscription.deleted webhook matches 0 rows (the id is nulled here),
+      // so this is the only place that clears it.
+      updateData.liteLegacyLimits = false;
       // Cleared with the price id — see the webhook's deactivatePro.
       updateData.stripePriceAmountCents = null;
       updateData.stripePriceInterval = null;
