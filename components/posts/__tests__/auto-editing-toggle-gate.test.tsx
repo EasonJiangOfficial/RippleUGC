@@ -22,6 +22,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { openOptions } from "@/__tests__/helpers/select-field";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import {
   SendClipsAccessProvider,
@@ -238,10 +239,9 @@ describe("the rendered control", () => {
       autoEditing: true,
     });
     renderButton();
-    const picker = (await screen.findByTestId(
-      "send-clips-editor-picker",
-    )) as HTMLSelectElement;
-    expect([...picker.options].map((o) => o.textContent)).toEqual([
+    const picker = await screen.findByTestId("send-clips-editor-picker");
+    // The standard dropdown (owner 2026-10-29): open it to read its options.
+    expect(openOptions(picker).map((o) => o.textContent)).toEqual([
       "Sam",
       "Ripple editors",
     ]);

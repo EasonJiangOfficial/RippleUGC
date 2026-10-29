@@ -85,7 +85,6 @@ import {
   Eye,
   Heart,
   Plus,
-  ChevronDown,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import {
@@ -95,6 +94,8 @@ import {
 import { Spinner } from "@/components/ui/Spinner";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
+import { DealOptionRow } from "@/components/posts/composer/DealOptionRow";
 import { useToast } from "@/lib/toast-context";
 import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { ReferenceFromUrlInput } from "@/components/posts/ReferenceFromUrlInput";
@@ -1335,28 +1336,23 @@ function PickerNotice({
           >
             UGC Deal
           </label>
-          <div className="relative mt-1.5">
-            <select
-              id="picker-notice-campaign"
-              data-testid="picker-notice-campaign"
-              value=""
-              onChange={(e) => {
-                if (e.target.value) chooser.onChange(e.target.value);
-              }}
-              className="w-full appearance-none rounded-xl border border-themed bg-[var(--surface-secondary)] py-2.5 pl-3 pr-9 text-sm text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
-            >
-              <option value="">Select a UGC deal…</option>
-              {chooser.options.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
-              aria-hidden
-            />
-          </div>
+          {/* Action picker: always value="" so the placeholder comes back
+              after each pick, and the pick is handed straight to the opener. */}
+          <SelectField
+            id="picker-notice-campaign"
+            data-testid="picker-notice-campaign"
+            value=""
+            onValueChange={(v) => {
+              if (v) chooser.onChange(v);
+            }}
+            placeholder="Select a UGC deal…"
+            className="mt-1.5"
+            options={chooser.options.map((c) => ({
+              value: c.id,
+              label: <DealOptionRow compact campaign={c} />,
+              textValue: c.name,
+            }))}
+          />
         </div>
       )}
       <div className="mt-4">

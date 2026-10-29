@@ -20,6 +20,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { closeOptions, openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 import type { ReactNode } from "react";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { SEND_CLIPS_NO_EDITOR_REASON } from "@/lib/editor/send-clips-copy";
@@ -121,10 +122,9 @@ describe("two orgs, two editors", () => {
   it("offers BOTH editors, not only the post's own org", async () => {
     stubServer([SAM, RILEY], SAM.userId);
     mount(panel());
-    const picker = (await screen.findByTestId(
-      "send-clips-editor-picker",
-    )) as HTMLSelectElement;
-    expect([...picker.options].map((o) => o.textContent)).toEqual([
+    const picker = await screen.findByTestId("send-clips-editor-picker");
+    // The standard dropdown (owner 2026-10-29): open it to read its options.
+    expect(openOptions(picker).map((o) => o.textContent)).toEqual([
       "Sam",
       "Riley",
     ]);
@@ -133,18 +133,37 @@ describe("two orgs, two editors", () => {
   it("defaults to the editor the server pre-selected", async () => {
     stubServer([RILEY, SAM], SAM.userId);
     mount(panel());
-    const picker = (await screen.findByTestId(
-      "send-clips-editor-picker",
-    )) as HTMLSelectElement;
-    expect(picker.value).toBe(SAM.userId);
+    const picker = await screen.findByTestId("send-clips-editor-picker");
+    expect(selectedText(picker)).toBe("Sam");
+    expect(openOptions(picker).find((o) => o.textContent === "Sam")).toHaveAttribute(
+      "data-state",
+      "checked",
+    );
+    closeOptions();
     expect(await screen.findByText("Send clips to Sam")).toBeTruthy();
+  });
+
+  it("a default editor missing from the roster never becomes a hidden target", async () => {
+    // The server's default left the roster: the trigger must show, and the
+    // send must target, a listed destination, not a blank trigger over an
+    // unknown id.
+    stubServer([SAM, RILEY], "ed-gone");
+    mount(panel());
+    const picker = await screen.findByTestId("send-clips-editor-picker");
+    expect(selectedText(picker)).toBe("Sam");
+    fireEvent.click(await screen.findByTestId("send-clips-to-editor"));
+    await waitFor(() => expect(patches.length).toBe(1));
+    expect(patches[0]).toEqual({
+      footageAction: "HAND_OFF",
+      handOffEditorUserId: SAM.userId,
+    });
   });
 
   it("picking the second editor renames the button and SENDS to that editor", async () => {
     stubServer([SAM, RILEY], SAM.userId);
     mount(panel());
     const picker = await screen.findByTestId("send-clips-editor-picker");
-    fireEvent.change(picker, { target: { value: RILEY.userId } });
+    await pickOption(picker, "Riley");
 
     expect(await screen.findByText("Send clips to Riley")).toBeTruthy();
 
@@ -162,6 +181,23 @@ describe("two orgs, two editors", () => {
       <SendClipsToEditorButton referenceVideoId="ref-1" postId="p1" creativePhase="FILMING" hasVideo />,
     );
     expect(await screen.findByTestId("send-clips-editor-picker")).toBeTruthy();
+  });
+
+  it("picking on the planner ROW never opens the clickable row it sits in", async () => {
+    stubServer([SAM, RILEY], SAM.userId);
+    const openRow = vi.fn();
+    mount(
+      <div onClick={openRow} onPointerDown={openRow}>
+        <SendClipsToEditorButton referenceVideoId="ref-1" postId="p1" creativePhase="FILMING" hasVideo />
+      </div>,
+    );
+    const picker = await screen.findByTestId("send-clips-editor-picker");
+    // A real mouse opens Radix on pointerdown, which the row's own click guard
+    // does not cover; the picker must stop it too.
+    fireEvent.pointerDown(picker);
+    await pickOption(picker, "Riley");
+    expect(await screen.findByText("Send clips to Riley")).toBeTruthy();
+    expect(openRow).not.toHaveBeenCalled();
   });
 });
 
