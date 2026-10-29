@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { prisma as db } from "@/lib/prisma";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 const state=vi.hoisted(()=>({runAt:new Date(Date.now()-10_000).toISOString()}));
-vi.mock("@/lib/worker-heartbeat",()=>({STALE_THRESHOLDS:{},readAllHeartbeats:async()=>({services:{"auto-refresh-views":{service:"auto-refresh-views",status:"ok",message:"76 users, 7613 posts synced, 0 errors",lastRunAt:state.runAt,stale:false}},workerStartedAt:null})}));
+vi.mock("@/lib/worker-heartbeat",()=>({STALE_THRESHOLDS:{},RETIRED_HEARTBEAT_SERVICES:new Set<string>(),readAllHeartbeats:async()=>({services:{"auto-refresh-views":{service:"auto-refresh-views",status:"ok",message:"76 users, 7613 posts synced, 0 errors",lastRunAt:state.runAt,stale:false}},workerStartedAt:null})}));
 vi.mock("@/lib/site-settings",()=>({getSiteSettings:async()=>({autoRefreshEnabled:true,inspirationAutoRefresh:true})}));
 vi.mock("@/lib/alerts/record",()=>({recordAlert:vi.fn(),resolveAlert:vi.fn().mockResolvedValue(0)}));
 import { checkHeartbeatStaleness } from "@/lib/alerts/heartbeat-staleness";
