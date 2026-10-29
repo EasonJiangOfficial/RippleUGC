@@ -17,7 +17,6 @@ import { easternDeadlineLabel } from "@/components/posts/SwelloSubmissionStatus"
 const { toastMock } = vi.hoisted(() => ({ toastMock: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => toastMock }));
 vi.mock("@/components/posts/VideoThumbnail", () => ({ VideoThumbnail: () => null }));
-vi.mock("@/components/posts/ReferenceVideoCell", () => ({ ReferenceVideoCell: () => null }));
 
 const CAMPAIGNS = [{ id: "camp-1", name: "Main Program", color: "#3366ff", brandId: null, brand: null, dailyVideos: 0, driveWatchFolder: null }];
 const SCHEDULED_AT = new Date(Date.now() + 2 * 24 * 3_600_000).toISOString();

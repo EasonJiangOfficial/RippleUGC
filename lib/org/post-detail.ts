@@ -34,6 +34,8 @@ import { getPlatformVideoUrl } from "@/lib/platform-display";
 import { clipKey, clipSearchToken } from "@/lib/finances/cross-rail-dedupe";
 import { computeEngagementRate } from "@/lib/inspiration/video-insights";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { reportedOrNull } from "@/lib/platform-metric-support";
+import { groupSameVideo, type SameVideoInputRow } from "@/lib/org/video-group";
 import type { ViewHistorySeriesInput } from "@/components/posts/ViewsOverTimeChart";
 
 export interface OrgMemberGate {
@@ -112,6 +114,7 @@ export const POST_IN_LENS_SELECT = {
   viewsSyncedAt: true,
   scheduledPostTargetId: true,
   scheduledPostTarget: { select: { scheduledPostId: true } },
+  facebookCrosspostTarget: { select: { scheduledPostId: true } },
   unifiedVideoLink: { select: { unifiedVideoId: true } },
   connectedAccount: { select: { username: true } },
 } satisfies Prisma.PlatformPostSelect;
@@ -155,14 +158,9 @@ export function postVideoUrl(post: {
   );
 }
 
-// ponytail: platform rule, not a per-row signal. YouTube reports neither
-// shares nor saves and TikTok no saves, so their stored 0 means "not reported".
-function shares(platform: string, n: number): number | null {
-  return platform === "YOUTUBE" ? null : n;
-}
-function saves(platform: string, n: number): number | null {
-  return platform === "YOUTUBE" || platform === "TIKTOK" ? null : n;
-}
+// The "not reported" platform rule lives in lib/platform-metric-support.ts.
+const shares = (platform: string, n: number) => reportedOrNull(platform, "shares", n);
+const saves = (platform: string, n: number) => reportedOrNull(platform, "saves", n);
 
 // ─── Feedback rows (shared with lib/org/post-feedback.ts) ───────────────────
 
@@ -203,6 +201,15 @@ export function toFeedbackPayload(
 
 // ─── The detail payload (contract A) ────────────────────────────────────────
 
+export interface PostDetailMetrics {
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number | null;
+  saves: number | null;
+  engagementRate: number | null;
+}
+
 export interface PostDetailPayload {
   post: {
     postId: string;
@@ -216,15 +223,15 @@ export interface PostDetailPayload {
     postedAt: string;
     viewsSyncedAt: string | null;
     importedPost: boolean;
-    metrics: {
-      views: number;
-      likes: number;
-      comments: number;
-      shares: number | null;
-      saves: number | null;
-      engagementRate: number | null;
-    };
+    /** This one platform copy's own counts. */
+    metrics: PostDetailMetrics;
   };
+  /**
+   * The VIDEO's totals across every platform copy (lib/org/video-group.ts),
+   * the same sum the Videos card tile shows. Null (or absent from an older
+   * payload) when the opened post is the video's only copy.
+   */
+  combined?: PostDetailMetrics | null;
   copies: {
     postId: string;
     platform: string;
@@ -272,23 +279,48 @@ const COPY_SELECT = {
   shareCount: true,
   savedCount: true,
   postedAt: true,
+  scheduledPostTarget: { select: { scheduledPostId: true } },
+  facebookCrosspostTarget: { select: { scheduledPostId: true } },
   unifiedVideoLink: { select: { unifiedVideoId: true } },
   connectedAccount: { select: { username: true } },
+  markedIrrelevantAt: true,
 } satisfies Prisma.PlatformPostSelect;
 
 export type SameVideoRow = Prisma.PlatformPostGetPayload<{ select: typeof COPY_SELECT }>;
 
-/** Enough hops for UnifiedVideo -> rail copy -> that copy's UnifiedVideo. */
-const MAX_GROUP_HOPS = 3;
+/**
+ * Enough hops for rail copy -> UnifiedVideo -> scheduled post -> that leg's
+ * UnifiedVideo (each hop is one read, and only while it finds a new edge).
+ */
+const MAX_GROUP_HOPS = 4;
+
+/** The Ripple post a row went out through (directly, or as a Facebook crosspost leg). */
+function scheduledPostOf(r: {
+  scheduledPostTarget?: { scheduledPostId: string } | null;
+  facebookCrosspostTarget?: { scheduledPostId: string } | null;
+}): string | null {
+  return r.scheduledPostTarget?.scheduledPostId ?? r.facebookCrosspostTarget?.scheduledPostId ?? null;
+}
+
+/** A group-read row in the shape {@link groupSameVideo} takes. */
+function toGroupInput(r: SameVideoRow): SameVideoRow & SameVideoInputRow {
+  return {
+    ...r,
+    campaignId: null,
+    unifiedVideoId: r.unifiedVideoLink?.unifiedVideoId ?? null,
+    scheduledPostId: scheduledPostOf(r),
+  };
+}
 
 /**
  * Every row in this lens that is the SAME video as `post`, `post` first: the
- * union of the two identities this page's surfaces group copies by, its
- * UnifiedVideo (the Videos card's `rankDedupedVideos`) and its clip (the
- * calendar's `listDoneVideos`, via `dropCrossRailCopies`: a boosted deal's
- * PARTNER and Post-for-Me rows of one clip share a permalink but can never
- * share a UnifiedVideo). Followed transitively, so whichever copy a surface
- * picked as its representative opens the same group.
+ * union of the three identities lib/org/video-group.ts groups copies by, so
+ * the Videos card's tile and this slideout read one group. Its UnifiedVideo,
+ * its clip (a boosted deal's PARTNER and Post-for-Me rows of one clip share a
+ * permalink but can never share a UnifiedVideo), and its Ripple scheduled
+ * post (one post published to several platforms, a Facebook crosspost leg
+ * included). Followed transitively, so whichever copy a surface picked as its
+ * representative opens the same group.
  */
 export async function loadSameVideoRows(
   gate: OrgMemberGate,
@@ -307,17 +339,23 @@ export async function loadSameVideoRows(
     shareCount: post.shareCount,
     savedCount: post.savedCount,
     postedAt: post.postedAt,
+    scheduledPostTarget: post.scheduledPostTarget ?? null,
+    facebookCrosspostTarget: post.facebookCrosspostTarget ?? null,
     unifiedVideoLink: post.unifiedVideoLink,
     connectedAccount: post.connectedAccount,
+    // The opened post is always in its own video ({@link videoOf} keeps it).
+    markedIrrelevantAt: null,
   };
   const rows = new Map<string, SameVideoRow>([[post.id, seed]]);
   const uvs = new Set<string>();
   const clips = new Set<string>();
+  const scheds = new Set<string>();
   let frontier: SameVideoRow[] = [seed];
 
   for (let hop = 0; hop < MAX_GROUP_HOPS && frontier.length > 0; hop++) {
     const newUvs: string[] = [];
     const newClips: { platform: SameVideoRow["platform"]; token: string }[] = [];
+    const newScheds: string[] = [];
     for (const r of frontier) {
       const uv = r.unifiedVideoLink?.unifiedVideoId;
       if (uv && !uvs.has(uv)) {
@@ -330,14 +368,25 @@ export async function loadSameVideoRows(
         clips.add(clip);
         newClips.push({ platform: r.platform, token });
       }
+      const sp = scheduledPostOf(r);
+      if (sp && !scheds.has(sp)) {
+        scheds.add(sp);
+        newScheds.push(sp);
+      }
     }
-    if (newUvs.length === 0 && newClips.length === 0) break;
+    if (newUvs.length === 0 && newClips.length === 0 && newScheds.length === 0) break;
     const found = await prisma.platformPost.findMany({
       where: {
         connectedAccount: lens,
         OR: [
           ...(newUvs.length ? [{ unifiedVideoLink: { unifiedVideoId: { in: newUvs } } }] : []),
           ...newClips.map((c) => ({ platform: c.platform, permalinkUrl: { contains: c.token } })),
+          ...(newScheds.length
+            ? [
+                { scheduledPostTarget: { scheduledPostId: { in: newScheds } } },
+                { facebookCrosspostTarget: { scheduledPostId: { in: newScheds } } },
+              ]
+            : []),
         ],
       },
       select: COPY_SELECT,
@@ -347,8 +396,9 @@ export async function loadSameVideoRows(
       if (rows.has(r.id)) continue;
       const uv = r.unifiedVideoLink?.unifiedVideoId;
       const clip = clipKey(r.platform, r.permalinkUrl);
+      const sp = scheduledPostOf(r);
       // `contains` only narrows the read; a row joins on an exact identity.
-      if (!(uv && uvs.has(uv)) && !(clip && clips.has(clip))) continue;
+      if (!(uv && uvs.has(uv)) && !(clip && clips.has(clip)) && !(sp && scheds.has(sp))) continue;
       rows.set(r.id, r);
       frontier.push(r);
     }
@@ -357,26 +407,27 @@ export async function loadSameVideoRows(
 }
 
 /**
- * The slideout's copies: the group's OTHER clips, one row per clip (its
- * most-viewed rail copy), oldest first. A rail duplicate of the opened clip is
- * the same post, never a copy of it.
+ * The opened post's video as {@link groupSameVideo} resolves it over the
+ * group read: its `copies` are the OTHER clips (one row per clip, its
+ * most-viewed rail copy, oldest first; a rail duplicate of the opened clip is
+ * the same post, never a copy of it), and `combined` is the video's totals
+ * when it has any other copy.
+ *
+ * BRAND: a brand-marked-irrelevant copy is dropped BEFORE grouping, exactly
+ * as the brand Videos card's read drops it (`hideMarkedIrrelevant`,
+ * lib/community/dashboard/content.ts), so `combined` sums the tile's rows and
+ * such a copy can never bridge two videos. Feedback still reads the whole
+ * group ({@link loadSameVideoRows}). The opened post itself always counts.
  */
-function copiesOf(post: PostInLens, rows: readonly SameVideoRow[]): SameVideoRow[] {
-  const own = clipKey(post.platform, post.permalinkUrl);
-  const byClip = new Map<string, SameVideoRow>();
-  for (const r of rows) {
-    if (r.id === post.id) continue;
-    const clip = clipKey(r.platform, r.permalinkUrl);
-    if (own && clip === own) continue;
-    const key = clip ?? `row:${r.id}`;
-    const prev = byClip.get(key);
-    if (!prev || r.viewCount > prev.viewCount || (r.viewCount === prev.viewCount && r.id < prev.id)) {
-      byClip.set(key, r);
-    }
-  }
-  return [...byClip.values()].sort(
-    (a, b) => a.postedAt.getTime() - b.postedAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  );
+function videoOf(gate: OrgMemberGate, post: PostInLens, rows: readonly SameVideoRow[]) {
+  const counted =
+    gate.orgKind === "BRAND"
+      ? rows.filter((r) => r.id === post.id || r.markedIrrelevantAt == null)
+      : rows;
+  const group = groupSameVideo(counted.map(toGroupInput)).find((g) => g.memberIds.includes(post.id));
+  if (!group) return { copies: [] as SameVideoRow[], combined: null };
+  const copies = group.clips.filter((_, i) => !group.clipMemberIds[i].includes(post.id));
+  return { copies, combined: copies.length > 0 ? group.totals : null };
 }
 
 /** Build contract A for a post `findPostInLens` already resolved. */
@@ -403,7 +454,7 @@ export async function loadPostDetail(
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: FEEDBACK_SELECT,
   });
-  const copyRows = copiesOf(post, group);
+  const { copies: copyRows, combined } = videoOf(gate, post, group);
 
   const username = post.connectedAccount.username;
   return {
@@ -432,6 +483,7 @@ export async function loadPostDetail(
         ),
       },
     },
+    combined,
     copies: copyRows.map((c) => ({
       postId: c.id,
       platform: c.platform,
