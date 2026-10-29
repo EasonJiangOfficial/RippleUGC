@@ -101,7 +101,9 @@ export function VaShiftEditor({
       }
       const profile = (data as ProfileResponse).profile;
       const wh = profile?.workingHours ?? null;
-      setTimezone(profile?.timezone ?? DEFAULT_TZ);
+      // `||`, not `??`: a stored "" would render a blank trigger and a blank
+      // first row, and the PUT schema refuses "" anyway (min(1)).
+      setTimezone(profile?.timezone || DEFAULT_TZ);
       if (wh) {
         setUseDefault(false);
         setStart(wh.start);

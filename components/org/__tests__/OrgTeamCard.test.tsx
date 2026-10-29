@@ -240,26 +240,70 @@ describe.each(ORG_KINDS)("OrgTeamCard (orgKind=%s)", (orgKind) => {
     closeOptions();
   });
 
-  it("picking a row role PATCHes that role exactly once", async () => {
+  // The option list above reads LABELS. These two pin the VALUE each label
+  // sends, which the native `.options[].value` check used to cover.
+  it("each invite role label POSTs its own role value", async () => {
     const fetchMock = stubFetch(teamBody());
     renderCard(orgKind);
+    const posts = () =>
+      fetchMock.mock.calls.filter(
+        ([u, init]) =>
+          String(u) === `/api/${orgKind}/team` &&
+          (init as RequestInit | undefined)?.method === "POST",
+      );
 
-    await pickOption(
-      await screen.findByRole("combobox", {
-        name: "Role for manager@example.com",
-      }),
-      "Editor",
-    );
-    await waitFor(() => {
-      const patches = fetchMock.mock.calls.filter(
+    const pairs: Array<[string, string]> = [
+      ["Editor", "EDITOR"],
+      ["Head editor", "HEAD_EDITOR"],
+      ["VA", "VA"],
+      ["Manager", "MANAGER"],
+    ];
+    for (const [i, [label, value]] of pairs.entries()) {
+      const inviteRole = await screen.findByRole("combobox", {
+        name: "Invite role",
+      });
+      await pickOption(inviteRole, label);
+      expect(selectedText(inviteRole)).toBe(label);
+      fireEvent.change(screen.getByPlaceholderText("teammate@example.com"), {
+        target: { value: "new@example.com" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /add to team/i }));
+      await waitFor(() => expect(posts()).toHaveLength(i + 1));
+      expect(JSON.parse(String((posts()[i][1] as RequestInit).body))).toEqual({
+        email: "new@example.com",
+        role: value,
+      });
+    }
+  });
+
+  it("each row role label PATCHes its own role value, exactly once per pick", async () => {
+    const fetchMock = stubFetch(teamBody());
+    renderCard(orgKind);
+    const patches = () =>
+      fetchMock.mock.calls.filter(
         ([, init]) => (init as RequestInit | undefined)?.method === "PATCH",
       );
-      expect(patches).toHaveLength(1);
-      expect(String(patches[0][0])).toBe(`/api/${orgKind}/team/m2`);
-      expect(JSON.parse(String((patches[0][1] as RequestInit).body))).toEqual({
-        role: "EDITOR",
+
+    // MANAGER is the row's current role, so picking it is a no-op (as on a
+    // native select); every other value must go out once.
+    const pairs: Array<[string, string]> = [
+      ["Editor", "EDITOR"],
+      ["Head editor", "HEAD_EDITOR"],
+      ["VA", "VA"],
+      ["Owner", "OWNER"],
+    ];
+    for (const [i, [label, value]] of pairs.entries()) {
+      const rowRole = await screen.findByRole("combobox", {
+        name: "Role for manager@example.com",
       });
-    });
+      await waitFor(() => expect(rowRole).not.toBeDisabled());
+      await pickOption(rowRole, label);
+      await waitFor(() => expect(patches()).toHaveLength(i + 1));
+      expect(String(patches()[i][0])).toBe(`/api/${orgKind}/team/m2`);
+      expect(JSON.parse(String((patches()[i][1] as RequestInit).body))).toEqual({
+        role: value,
+      });
+    }
   });
 
   it("removal goes through a confirm DIALOG, not a native confirm()", async () => {

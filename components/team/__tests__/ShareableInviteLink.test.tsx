@@ -5,6 +5,12 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { READ_ONLY_SESSION_CODE } from "@/lib/community/mutation-guard";
 import { ShareableInviteLink } from "@/components/team/ShareableInviteLink";
+import {
+  closeOptions,
+  openOptions,
+  pickOption,
+  selectedText,
+} from "@/__tests__/helpers/select-field";
 
 function stubFetch(postBody: Record<string, unknown>) {
   vi.stubGlobal(
@@ -50,5 +56,23 @@ describe("ShareableInviteLink — read-only preview", () => {
     stubFetch({ error: "Nope" });
     await clickGenerate();
     expect(await screen.findByText("Nope")).toBeTruthy();
+  });
+});
+
+describe("ShareableInviteLink — role picker (owner 2026-10-29: standard dropdown)", () => {
+  it("defaults to Manager and generates the picked role's link", async () => {
+    stubFetch({ error: "Nope" });
+    render(<ShareableInviteLink apiBase="/api/brand/team" />);
+    const picker = await screen.findByRole("combobox", { name: "Invite link role" });
+    expect(selectedText(picker)).toBe("Manager");
+    expect(openOptions(picker).map((o) => o.textContent)).toEqual(["Manager", "Editor", "VA"]);
+    closeOptions();
+
+    await pickOption(screen.getByRole("combobox", { name: "Invite link role" }), "VA");
+    await userEvent.click(screen.getByRole("button", { name: /generate link/i }));
+    const post = vi
+      .mocked(fetch)
+      .mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "POST");
+    expect(JSON.parse(String((post![1] as RequestInit).body))).toEqual({ role: "VA" });
   });
 });
