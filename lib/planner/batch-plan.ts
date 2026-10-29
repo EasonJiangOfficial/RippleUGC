@@ -70,7 +70,11 @@ import {
   type PremiumRailHiddenReason,
 } from "@/lib/plan/premium-rail";
 // PURE (no imports), safe in the browser bundle this module also ships in.
-import { MONTHLY_EDIT_LIMIT_MESSAGE, paidEditUnits } from "@/lib/editor/ingredients";
+import {
+  MONTHLY_EDIT_LIMIT_MESSAGE,
+  MONTHLY_EDITING_PAUSED_MESSAGE,
+  paidEditUnits,
+} from "@/lib/editor/ingredients";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // BOUNDS
@@ -930,6 +934,8 @@ export interface BatchEditGate {
    * = nothing quoted; `createEditRequest` counts again under the lock.
    */
   readonly monthlyEditsRemaining?: number | null;
+  /** The plan's monthly edit limit is 0 (an admin paused editing). */
+  readonly editingPaused?: boolean;
 }
 
 export type BatchEditBlockedReason =
@@ -955,7 +961,7 @@ export type BatchEditBlockedReason =
 export interface BatchEditUnavailable {
   readonly offered: false;
   /** `GATE_UNKNOWN` while the gate fetch is in flight — fail closed. */
-  readonly reason: "GATE_UNKNOWN" | "PLAN_NOT_ELIGIBLE";
+  readonly reason: "GATE_UNKNOWN" | "PLAN_NOT_ELIGIBLE" | "EDITING_PAUSED";
   /** Plain words, printed next to the DISABLED toggle. Never a tooltip. */
   readonly detail: string;
   /** Does a plan change fix it? Drives the upgrade link, and nothing else. */
@@ -1051,6 +1057,15 @@ export function evaluateBatchEditAssign(
       // editing is included with Pro and Max, not bought with credits).
       detail: "Editing comes with Pro and Max.",
       upgradeRequired: true,
+    };
+  // Paused by an admin: the toggle greys out with the reason and the batch
+  // still plans without an editor. No plan change fixes it.
+  if (gate.editingPaused)
+    return {
+      offered: false,
+      reason: "EDITING_PAUSED",
+      detail: MONTHLY_EDITING_PAUSED_MESSAGE,
+      upgradeRequired: false,
     };
 
   const count = Math.max(0, Math.trunc(editCount));

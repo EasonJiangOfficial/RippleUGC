@@ -59,7 +59,11 @@ vi.mock("@/lib/credits/account", () => ({
 // The included edits (trial or the month's Pro / Max edits). Default: the
 // month's edits are used, so the next edit needs credits.
 const included = vi.hoisted(() => ({
-  value: { trialEditsRemaining: null as number | null, monthlyEditsRemaining: 0 as number | null },
+  value: {
+    trialEditsRemaining: null as number | null,
+    monthlyEditsRemaining: 0 as number | null,
+    editingPaused: false,
+  },
 }));
 vi.mock("@/lib/editor/creator-requests", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/editor/creator-requests")>()),
@@ -76,7 +80,7 @@ beforeEach(() => {
   session.plan = "PRO";
   session.error = null;
   session.creditMetered = null;
-  included.value = { trialEditsRemaining: null, monthlyEditsRemaining: 0 };
+  included.value = { trialEditsRemaining: null, monthlyEditsRemaining: 0, editingPaused: false };
   balanceReads.count = 0;
   vi.mocked(getCreditBalance).mockClear();
 });
@@ -208,9 +212,10 @@ describe("a metered creator", () => {
 
   // ui-F1: a Pro creator with included edits left must not be told "low".
   it.each([
-    ["included Pro edits left", { trialEditsRemaining: null, monthlyEditsRemaining: 7 }],
-    ["an unlimited or paused month", { trialEditsRemaining: null, monthlyEditsRemaining: null }],
-    ["a trial (credits never pay for its edits)", { trialEditsRemaining: 0, monthlyEditsRemaining: null }],
+    ["included Pro edits left", { trialEditsRemaining: null, monthlyEditsRemaining: 7, editingPaused: false }],
+    ["an unlimited month", { trialEditsRemaining: null, monthlyEditsRemaining: null, editingPaused: false }],
+    ["a paused month", { trialEditsRemaining: null, monthlyEditsRemaining: null, editingPaused: true }],
+    ["a trial (credits never pay for its edits)", { trialEditsRemaining: 0, monthlyEditsRemaining: null, editingPaused: false }],
   ])("a 0 balance is NOT low with %s", async (_label, value) => {
     included.value = value;
     vi.mocked(getCreditBalance).mockResolvedValueOnce({
@@ -227,6 +232,8 @@ describe("a metered creator", () => {
     expect(body).toMatchObject({ balanceCredits: 0, nextEditNeedsCredits: false, lowBalance: false });
     // The monthly limit itself is never sent.
     expect(body).not.toHaveProperty("monthlyEditsRemaining");
+    // r1-NEW-1: paused is said, not folded into "included".
+    expect(body.editingPaused).toBe(value.editingPaused);
   });
 
   it("passes an operator FREEZE through, so the client can say so instead of selling credits", async () => {

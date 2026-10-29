@@ -54,6 +54,12 @@ export interface EditRequestGateDto {
    * `MONTHLY_EDIT_LIMIT` 402 stays the authority on submit.
    */
   monthlyEditsRemaining?: number | null;
+  /**
+   * An admin set this plan's monthly edit limit to 0. Optional on the wire for
+   * the cross-deploy reason above; absent reads as not paused, and the
+   * server's 403 stays the authority on submit.
+   */
+  editingPaused?: boolean;
 }
 
 /**

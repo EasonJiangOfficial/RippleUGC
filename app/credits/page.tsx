@@ -36,6 +36,7 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/lib/toast-context";
 import { priceCredits } from "@/lib/credits/rates";
+import { MONTHLY_EDITING_PAUSED_MESSAGE } from "@/lib/editor/ingredients";
 import {
   centsPerCredit,
   packSavingPercent,
@@ -354,7 +355,11 @@ function CreditsPageInner() {
               </p>
             </Stat>
             <Stat label="That buys">
-              {balance.balanceCredits < editUnitCredits ? (
+              {balance.editingPaused ? (
+                <p className="text-body-sm text-themed-muted" data-testid="credits-page-editing-paused">
+                  {MONTHLY_EDITING_PAUSED_MESSAGE}
+                </p>
+              ) : balance.balanceCredits < editUnitCredits ? (
                 <p className="text-body-sm text-themed-muted">
                   {balance.nextEditNeedsCredits === false
                     ? "Your next edit is included."

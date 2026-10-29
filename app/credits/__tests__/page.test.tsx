@@ -253,6 +253,23 @@ describe("balance visibility", () => {
     expect(screen.getByTestId("credits-page-balance").textContent).not.toMatch(/unblocks/i);
   });
 
+  // r1-NEW-1: a paused plan (limit 0) is not told its next edit is included.
+  it("says editing is paused, never 'included' or an edit count, when an admin paused it", async () => {
+    for (const balanceCredits of [0, 40]) {
+      stubFetch({ balance: { ...METERED, balanceCredits, nextEditNeedsCredits: false, editingPaused: true } });
+      const { unmount } = render(<CreditsPage />);
+      await waitFor(() =>
+        expect(screen.getByTestId("credits-page-balance").textContent).toContain(
+          "Editing is paused right now.",
+        ),
+      );
+      const text = screen.getByTestId("credits-page-balance").textContent ?? "";
+      expect(text).not.toContain("included");
+      expect(text).not.toMatch(/\d+ edits/);
+      unmount();
+    }
+  });
+
   it("a trial is told to pick a plan, not that its plan does not use credits", async () => {
     stubFetch({ balance: METERED, packs: { purchasable: false, reason: "TRIAL", packs: [] } });
     render(<CreditsPage />);

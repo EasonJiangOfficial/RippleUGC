@@ -185,6 +185,7 @@ export function PostEditRequestPanel({
     requiredCredits: gate?.requiredCredits ?? 0,
     videoCount,
     monthlyEditsRemaining: gate?.monthlyEditsRemaining,
+    editingPaused: gate?.editingPaused,
     // The free trial's subsidised-edit budget. `?? null` covers BOTH "the gate
     // has not landed yet" and "an older bundle parsed a response without the
     // field" — and null means "do not block", so this can never be the reason

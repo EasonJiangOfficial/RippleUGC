@@ -261,7 +261,7 @@ async function pickReferenceOnEveryCard() {
 }
 
 describe("what the press costs, said before the press", () => {
-  const panel = (gate?: ReturnType<typeof GATE> | null) => (
+  const panel = (gate?: React.ComponentProps<typeof BatchSendToEditorPanel>["gate"]) => (
     <BatchSendToEditorPanel onSent={() => {}} onCancel={() => {}} gate={gate} />
   );
 
@@ -356,6 +356,20 @@ describe("what the press costs, said before the press", () => {
       fireEvent.click(screen.getByTestId("batch-send-buy-credits"));
     });
     expect(startCreditTopup).toHaveBeenCalledWith("create");
+  });
+
+  // r1-NEW-1: paused used to read as unlimited, so the send was live and free.
+  it("PAUSED: Ripple's editors say editing is paused and the send is dead, with no price", async () => {
+    serve(METERED(0));
+    render(panel({ ...GATE(0, null), editingPaused: true }));
+    await buildBoard(2);
+    await pickReferenceOnEveryCard();
+
+    expect(await screen.findByText("Editing is paused right now.")).toBeTruthy();
+    const submit = screen.getByTestId("batch-send-submit") as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    expect(submit.textContent).not.toMatch(/credit/);
+    expect(screen.queryByTestId("batch-send-buy-credits")).toBeNull();
   });
 
   it("an unknown allowance prices at zero: no figure, nothing blocked", async () => {

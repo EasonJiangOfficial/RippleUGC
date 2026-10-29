@@ -271,6 +271,22 @@ describe("included monthly edits price only the clips over the limit", () => {
     }
   });
 
+  // r1-NEW-1: paused is not unlimited. The toggle greys out with the reason,
+  // no plan link, no price.
+  it("a paused plan (limit 0) is not offered, says so, and asks for no upgrade", () => {
+    const o = evaluateBatchEditAssign(
+      gate({ editingPaused: true, monthlyEditsRemaining: null, balanceCredits: 0 }),
+      3,
+      true,
+    );
+    expect(o).toEqual({
+      offered: false,
+      reason: "EDITING_PAUSED",
+      detail: "Editing is paused right now.",
+      upgradeRequired: false,
+    });
+  });
+
   it("an ineligible plan is told editing comes with Pro and Max, in no credit words", () => {
     const o = evaluateBatchEditAssign(gate({ planEligible: false }), 3, true);
     expect(o).toMatchObject({ offered: false, reason: "PLAN_NOT_ELIGIBLE", detail: "Editing comes with Pro and Max.", upgradeRequired: true });

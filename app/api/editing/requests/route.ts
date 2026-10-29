@@ -91,6 +91,7 @@ import {
 import {
   MAX_INGREDIENTS_PER_REQUEST,
   MONTHLY_EDIT_LIMIT_MESSAGE,
+  MONTHLY_EDITING_PAUSED_MESSAGE,
   evaluateEditRequestReadiness,
   paidEditUnits,
 } from "@/lib/editor/ingredients";
@@ -263,6 +264,7 @@ async function postHandler(req: NextRequest) {
     requiredCredits: gate.requiredCredits,
     videoCount: parsed.data.videoCount,
     monthlyEditsRemaining: gate.monthlyEditsRemaining,
+    editingPaused: gate.editingPaused,
     hasReferenceVideo: parsed.data.referenceVideoId.trim().length > 0,
     // The free trial's subsidised-edit budget, so a creator who has spent it is
     // refused HERE — before the HEAD calls, before the transaction — with the
@@ -306,7 +308,7 @@ async function postHandler(req: NextRequest) {
       // buy-top-ups upsell — a trialing creator who has spent their 5
       // subsidised edits usually still has credits, and selling them more would
       // not unblock anything. Same status `createEditRequest` returns for it.
-      blocker === "PLAN_NOT_ELIGIBLE" || blocker === "TRIAL_EDIT_LIMIT"
+      blocker === "PLAN_NOT_ELIGIBLE" || blocker === "TRIAL_EDIT_LIMIT" || blocker === "EDITING_PAUSED"
         ? 403
         : blocker === "MONTHLY_EDIT_LIMIT"
           ? 402
@@ -479,6 +481,8 @@ function blockerMessage(blocker: string): string {
       );
     case "MONTHLY_EDIT_LIMIT":
       return MONTHLY_EDIT_LIMIT_MESSAGE;
+    case "EDITING_PAUSED":
+      return MONTHLY_EDITING_PAUSED_MESSAGE;
     case "NO_REFERENCE_VIDEO":
       return "Attach a reference video before sending this request to the editors.";
     case "AUTO_EDIT_WITHOUT_MATERIAL":

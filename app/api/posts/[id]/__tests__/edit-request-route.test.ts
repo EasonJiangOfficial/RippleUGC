@@ -76,7 +76,7 @@ vi.mock("@/lib/credits", async (importActual) => {
 // Included monthly edits (2026-10-23). The count itself is proven on Postgres
 // in lib/editor/__tests__/monthly-edit-budget.db.test.ts; this file proves the
 // route hands the gate's figure to the slideout.
-const monthlyEdits = vi.hoisted(() => ({ remaining: 5 as number | null, calls: [] as unknown[][] }));
+const monthlyEdits = vi.hoisted(() => ({ remaining: 5 as number | null | "PAUSED", calls: [] as unknown[][] }));
 vi.mock("@/lib/editor/monthly-edit-budget", () => ({
   remainingMonthlyEdits: vi.fn(async (...args: unknown[]) => {
     monthlyEdits.calls.push(args);
@@ -228,6 +228,16 @@ describe("the included monthly edits (owner, 2026-10-23)", () => {
     monthlyEdits.remaining = null;
     const body = await (await GET(req(), ctx)).json();
     expect(body.gate.monthlyEditsRemaining).toBeNull();
+    expect(body.gate.editingPaused).toBe(false);
+  });
+
+  // r1-NEW-1: paused used to fold into null, the same wire value as unlimited.
+  it("a 0 limit (PAUSED) is a paused gate that prices nothing, not an unlimited one", async () => {
+    db.creatorUser = { id: CREATOR, createdAt: new Date("2026-01-05T00:00:00Z"), adminRole: null, stripeSubscriptionId: "sub_live_1", trialEndsAt: null };
+    monthlyEdits.remaining = "PAUSED";
+    const body = await (await GET(req(), ctx)).json();
+    expect(body.gate.monthlyEditsRemaining).toBeNull();
+    expect(body.gate.editingPaused).toBe(true);
   });
 
   it("a LITE creator has no monthly figure and nothing is counted", async () => {

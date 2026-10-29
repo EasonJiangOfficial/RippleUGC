@@ -128,6 +128,21 @@ describe("the button is on the CREDIT branch and no other", () => {
     expect(screen.queryByTestId(BUTTON)).toBeNull();
   });
 
+  // r1-NEW-1: a paused plan (limit 0) is told before it assembles anything,
+  // with no buy button and no plan link (neither fixes it).
+  it("does NOT render on EDITING_PAUSED, which says so instead of pricing the edit free", () => {
+    const gate = { ...BROKE, balanceCredits: 0, monthlyEditsRemaining: null, editingPaused: true };
+    expect(assetsStepRefusal({ gate, hasReferenceVideo: true, assetCount: 0 })?.reason).toBe(
+      "EDITING_PAUSED",
+    );
+    renderStep({ gate });
+    expect(screen.getByTestId("composer-assets-refusal").textContent).toContain(
+      "Editing is paused right now.",
+    );
+    expect(screen.queryByTestId(BUTTON)).toBeNull();
+    expect(screen.queryByRole("link", { name: /plan/i })).toBeNull();
+  });
+
   it("does NOT render on TRIAL_EDIT_LIMIT — they usually still HOLD credits", () => {
     // Buying more would be both untrue and useless; the thing that unblocks
     // them is choosing a plan.

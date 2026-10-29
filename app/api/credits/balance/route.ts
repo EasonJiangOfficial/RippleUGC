@@ -88,6 +88,8 @@ export type CreditBalanceResponse =
        * need. A boolean on purpose: the monthly limit is never sent.
        */
       nextEditNeedsCredits: boolean;
+      /** An admin set this plan's monthly edit limit to 0: no edit is sent or sold. */
+      editingPaused: boolean;
       /** Low only when the next edit needs credits and the balance is at the threshold. */
       lowBalance: boolean;
     };
@@ -121,6 +123,7 @@ export async function GET(): Promise<NextResponse> {
     accountStatus: balance.status,
     currentCycleKey: balance.currentCycleKey,
     nextEditNeedsCredits: needsCredits,
+    editingPaused: included.editingPaused,
     // "Low" is the shared threshold (lib/credits/low-balance.ts), and only
     // once the plan no longer covers the next edit.
     lowBalance: needsCredits && balance.balanceCredits <= LOW_BALANCE_THRESHOLD_CREDITS,

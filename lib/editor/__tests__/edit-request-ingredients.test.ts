@@ -256,6 +256,18 @@ describe("evaluateEditRequestReadiness — THE shared submit predicate", () => {
     expect(r.shortfallCredits).toBe(3);
   });
 
+  // r1-NEW-1: a 0 monthly limit (editing paused) is not "included".
+  it("BLOCKS with EDITING_PAUSED alone, before credits and assembly, and prices nothing", () => {
+    const r = evaluateEditRequestReadiness({
+      ...metered,
+      editingPaused: true,
+      monthlyEditsRemaining: null,
+      balanceCredits: 0,
+      hasReferenceVideo: false,
+    });
+    expect(r).toEqual({ canSubmit: false, blockers: ["EDITING_PAUSED"], shortfallCredits: 0 });
+  });
+
   it("inside the month's included edits nothing is priced, whatever the balance", () => {
     const r = evaluateEditRequestReadiness({
       ...metered,

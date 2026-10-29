@@ -103,6 +103,13 @@ export interface CreatorEditRequestGate {
    * `createEditRequest` takes under the creator's advisory lock.
    */
   monthlyEditsRemaining: number | null;
+  /**
+   * The plan's monthly edit limit is 0: an admin paused editing. No edit is
+   * sent and none is sold, so every surface says "Editing is paused" before
+   * the creator assembles anything. `monthlyEditsRemaining` is null here, so
+   * nothing is priced. Advisory; `createEditRequest`'s 403 is the authority.
+   */
+  editingPaused: boolean;
 }
 
 /**
@@ -148,6 +155,7 @@ export async function resolveCreatorEditRequestGate(
       // the trial rule in every caller.
       trialEditsRemaining: await remainingTrialEdits(userId),
       monthlyEditsRemaining: null,
+      editingPaused: false,
     };
   }
 
@@ -175,17 +183,24 @@ export async function resolveCreatorEditRequestGate(
 export async function includedEditsLeft(
   userId: string,
   plan: Plan,
-): Promise<Pick<CreatorEditRequestGate, "trialEditsRemaining" | "monthlyEditsRemaining">> {
+): Promise<
+  Pick<CreatorEditRequestGate, "trialEditsRemaining" | "monthlyEditsRemaining" | "editingPaused">
+> {
   const [trialEditsRemaining, user] = await Promise.all([
     remainingTrialEdits(userId),
     prisma.user.findUnique({ where: { id: userId }, select: { id: true, createdAt: true, adminRole: true } }),
   ]);
+  // A trial is never debited (its five-edit cap is the bound), so the
+  // monthly limit does not apply to it.
+  const left =
+    trialEditsRemaining === null && user ? await remainingMonthlyEdits(prisma, user, plan) : null;
+  // A paused plan (limit 0) prices nothing (`monthlyEditsRemaining` null, so
+  // no pack is sold for it) and says so (`editingPaused`), so no surface calls
+  // the next edit "included" and the creator never meets the 403 cold.
   return {
     trialEditsRemaining,
-    // A trial is never debited (its five-edit cap is the bound), so the
-    // monthly limit does not apply to it.
-    monthlyEditsRemaining:
-      trialEditsRemaining === null && user ? await gateMonthlyEdits(user, plan) : null,
+    monthlyEditsRemaining: left === "PAUSED" ? null : left,
+    editingPaused: left === "PAUSED",
   };
 }
 
@@ -1008,17 +1023,4 @@ export async function addDeliveredEditToPlanner(args: {
 
     return { ok: true, scheduledPostId: row.id, created: true };
   });
-}
-
-/**
- * The gate's included-edits figure. A paused plan (limit 0) reads as no limit
- * here, so no surface shows the "buy a credit pack" wall for it; the submit
- * then gets createEditRequest's 403 "Editing is paused right now."
- */
-async function gateMonthlyEdits(
-  user: { id: string; createdAt: Date; adminRole: string | null },
-  plan: Plan,
-): Promise<number | null> {
-  const left = await remainingMonthlyEdits(prisma, user, plan);
-  return left === "PAUSED" ? null : left;
 }

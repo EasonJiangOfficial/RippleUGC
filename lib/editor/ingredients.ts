@@ -284,6 +284,8 @@ export function paidEditUnits(
  */
 export type EditRequestBlocker =
   | "PLAN_NOT_ELIGIBLE"
+  /** An admin set the plan's monthly edit limit to 0. */
+  | "EDITING_PAUSED"
   | "TRIAL_EDIT_LIMIT"
   /** The month's included edits are used and the credits for the rest are short. */
   | "MONTHLY_EDIT_LIMIT"
@@ -327,6 +329,11 @@ export interface EditRequestReadinessInput {
    * own count inside `createEditRequest` is the authority either way.
    */
   monthlyEditsRemaining?: number | null;
+  /**
+   * `gate.editingPaused`: the plan's monthly edit limit is 0. Absent = not
+   * paused; `createEditRequest`'s 403 is the authority either way.
+   */
+  editingPaused?: boolean;
   /**
    * How many of the FREE TRIAL's subsidised edits this creator has left, or
    * `null` when they are not trial-funded (a paying subscriber, a comped
@@ -433,6 +440,12 @@ export function evaluateEditRequestReadiness(
       blockers: ["PLAN_NOT_ELIGIBLE"],
       shortfallCredits: 0,
     };
+  }
+
+  // Paused editing outranks everything after it: no edit is sent and none is
+  // sold, so neither a credit wall nor an assembly hint can unblock it.
+  if (input.editingPaused) {
+    return { canSubmit: false, blockers: ["EDITING_PAUSED"], shortfallCredits: 0 };
   }
 
   const blockers: EditRequestBlocker[] = [];

@@ -58,7 +58,7 @@ import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { uploadEditAssetFile } from "@/lib/upload/edit-asset-upload";
 import { stageIngredientFiles, type StagedIngredient } from "@/lib/editor/ingredient-upload-client";
-import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
+import { MAX_INGREDIENTS_PER_REQUEST, MONTHLY_EDITING_PAUSED_MESSAGE } from "@/lib/editor/ingredients";
 import { OUTPUT_COUNT_WARNING } from "@/lib/editor/output-count-warning";
 import {
   canSeeAutoEditingUi,
@@ -590,8 +590,14 @@ export function BatchSendToEditorPanel({
    * the creator has an editor and can fix this from where they stand.
    */
   const nothingAssigned = !videos.some((v) => v.materialPaths.length > 0);
-  const blocked = offer.offered ? (offer.blocked?.detail ?? null) : offer.detail;
+  // Ripple's editors only: an admin paused editing (monthly limit 0). An
+  // assigned editor is the creator's own, so it is not paused.
+  const poolPaused = toPool && gate?.editingPaused === true;
+  const blocked = poolPaused
+    ? MONTHLY_EDITING_PAUSED_MESSAGE
+    : offer.offered ? (offer.blocked?.detail ?? null) : offer.detail;
   const canSend =
+    !poolPaused &&
     offer.offered &&
     !offer.blocked &&
     !nothingAssigned &&

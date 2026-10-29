@@ -108,6 +108,7 @@ import { planRefusalAction } from "@/lib/plan/refusal-action";
 import {
   INGREDIENT_ACCEPT_ATTRIBUTE,
   MAX_INGREDIENTS_PER_REQUEST,
+  MONTHLY_EDITING_PAUSED_MESSAGE,
   evaluateEditRequestReadiness,
   formatBytes,
   type EditRequestBlocker,
@@ -233,6 +234,7 @@ export function assetsStepRefusal(input: {
     requiredCredits: input.gate.requiredCredits,
     videoCount: input.videoCount ?? 1,
     monthlyEditsRemaining: input.gate.monthlyEditsRemaining,
+    editingPaused: input.gate.editingPaused,
     // The free trial's subsidised-edit budget. `?? null` because an older
     // bundle can outlive a deploy and parse a gate without the field; null
     // means "do not block", so the refusal below can never be shown to a
@@ -273,6 +275,9 @@ export function assetsStepRefusal(input: {
         title: "Editing comes with Pro and Max.",
         detail: "You can still plan this post — leave editing off and carry on.",
       };
+    case "EDITING_PAUSED":
+      // An admin paused editing. No plan change or pack fixes it, so no action.
+      return { reason: "EDITING_PAUSED", title: MONTHLY_EDITING_PAUSED_MESSAGE, detail: "" };
     case "TRIAL_EDIT_LIMIT":
       if ((input.gate.trialEditsRemaining ?? 0) > 0 && (input.videoCount ?? 1) > input.gate.trialEditsRemaining!) {
         return {
@@ -407,7 +412,9 @@ export function ComposerAssetsStep({
                 ? "Adjust video count"
                 : refusal.reason === "MONTHLY_EDIT_LIMIT"
                   ? "Monthly edits used"
-                  : "Plan required"
+                  : refusal.reason === "EDITING_PAUSED"
+                    ? "Editing paused"
+                    : "Plan required"
           }
           title={refusal.title}
           detail={
@@ -543,7 +550,7 @@ export function ComposerAssetsStep({
                 // with the buy action, so the reason stays on the control for a
                 // screen reader only (2026-10-23 ruling: no helper sentences).
                 className={
-                  refusal.reason === "MONTHLY_EDIT_LIMIT"
+                  refusal.reason === "MONTHLY_EDIT_LIMIT" || refusal.reason === "EDITING_PAUSED"
                     ? "sr-only"
                     : "mt-1.5 block text-control font-medium text-themed"
                 }
@@ -552,6 +559,8 @@ export function ComposerAssetsStep({
                   ? "Pick a reference video first, then you can turn this on. You can also carry on without an editor."
                   : refusal.reason === "MONTHLY_EDIT_LIMIT"
                     ? "Editing is locked until you buy a credit pack."
+                  : refusal.reason === "EDITING_PAUSED"
+                    ? MONTHLY_EDITING_PAUSED_MESSAGE
                   : trialCountTooHigh
                     ? `Reduce the count to ${gate?.trialEditsRemaining} finished video${gate?.trialEditsRemaining === 1 ? "" : "s"} or fewer to use your remaining trial allowance.`
                     : "Not included in your plan yet, so this stays off. You can still finish this post without an editor — just press Continue."}

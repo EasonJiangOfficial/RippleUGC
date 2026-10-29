@@ -1555,8 +1555,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json(
           {
             error:
-              "Sending videos to the editors is available on the Pro and Max plans. " +
-              "Un-mark these and plan them without an editor.",
+              offer.reason === "EDITING_PAUSED"
+                ? offer.detail
+                : "Sending videos to the editors is available on the Pro and Max plans. " +
+                  "Un-mark these and plan them without an editor.",
             code: offer.reason,
             // `evaluateBatchEditAssign` already says whether a plan change
             // fixes it; carry that to the wire so `planRefusalAction` renders
