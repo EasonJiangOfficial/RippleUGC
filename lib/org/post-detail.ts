@@ -313,6 +313,29 @@ function toGroupInput(r: SameVideoRow): SameVideoRow & SameVideoInputRow {
 }
 
 /**
+ * What {@link loadSameVideoRows} needs of the opened post: its identities and
+ * counts. The detail read's row and the playback read's row both carry them.
+ */
+export type SameVideoSeed = Pick<
+  PostInLens,
+  | "id"
+  | "platform"
+  | "platformPostId"
+  | "permalinkUrl"
+  | "viewCount"
+  | "likeCount"
+  | "commentCount"
+  | "shareCount"
+  | "savedCount"
+  | "postedAt"
+  | "unifiedVideoLink"
+  | "connectedAccount"
+> & {
+  scheduledPostTarget?: { scheduledPostId: string } | null;
+  facebookCrosspostTarget?: { scheduledPostId: string } | null;
+};
+
+/**
  * Every row in this lens that is the SAME video as `post`, `post` first: the
  * union of the three identities lib/org/video-group.ts groups copies by, so
  * the Videos card's tile and this slideout read one group. Its UnifiedVideo,
@@ -325,9 +348,11 @@ function toGroupInput(r: SameVideoRow): SameVideoRow & SameVideoInputRow {
 export async function loadSameVideoRows(
   gate: OrgMemberGate,
   creatorId: string,
-  post: PostInLens,
+  post: SameVideoSeed,
 ): Promise<SameVideoRow[]> {
   const lens = postLensWhere(gate, creatorId);
+  const target = (t: { scheduledPostId: string } | null | undefined) =>
+    t ? { scheduledPostId: t.scheduledPostId } : null;
   const seed: SameVideoRow = {
     id: post.id,
     platform: post.platform,
@@ -339,8 +364,8 @@ export async function loadSameVideoRows(
     shareCount: post.shareCount,
     savedCount: post.savedCount,
     postedAt: post.postedAt,
-    scheduledPostTarget: post.scheduledPostTarget ?? null,
-    facebookCrosspostTarget: post.facebookCrosspostTarget ?? null,
+    scheduledPostTarget: target(post.scheduledPostTarget),
+    facebookCrosspostTarget: target(post.facebookCrosspostTarget),
     unifiedVideoLink: post.unifiedVideoLink,
     connectedAccount: post.connectedAccount,
     // The opened post is always in its own video ({@link videoOf} keeps it).
@@ -418,13 +443,21 @@ export async function loadSameVideoRows(
  * lib/community/dashboard/content.ts), so `combined` sums the tile's rows and
  * such a copy can never bridge two videos. Feedback still reads the whole
  * group ({@link loadSameVideoRows}). The opened post itself always counts.
+ *
+ * `openedVideoGroup` is that group; the coach play route
+ * (lib/org/post-playback.ts) plays from its members, so a copy this slideout
+ * would not count is never played either.
  */
-function videoOf(gate: OrgMemberGate, post: PostInLens, rows: readonly SameVideoRow[]) {
+export function openedVideoGroup(gate: OrgMemberGate, postId: string, rows: readonly SameVideoRow[]) {
   const counted =
     gate.orgKind === "BRAND"
-      ? rows.filter((r) => r.id === post.id || r.markedIrrelevantAt == null)
+      ? rows.filter((r) => r.id === postId || r.markedIrrelevantAt == null)
       : rows;
-  const group = groupSameVideo(counted.map(toGroupInput)).find((g) => g.memberIds.includes(post.id));
+  return groupSameVideo(counted.map(toGroupInput)).find((g) => g.memberIds.includes(postId)) ?? null;
+}
+
+function videoOf(gate: OrgMemberGate, post: PostInLens, rows: readonly SameVideoRow[]) {
+  const group = openedVideoGroup(gate, post.id, rows);
   if (!group) return { copies: [] as SameVideoRow[], combined: null };
   const copies = group.clips.filter((_, i) => !group.clipMemberIds[i].includes(post.id));
   return { copies, combined: copies.length > 0 ? group.totals : null };

@@ -43,8 +43,20 @@ type Row = {
   videoMirrorAttemptedAt: Date | null;
   paymentPerVideoSnapshot: number;
   account: Account;
-  scheduledPostTarget: { scheduledPost: { video: Clip | null; editedVideo?: Clip | null } } | null;
-  facebookCrosspostTarget: { scheduledPost: { video: Clip | null } } | null;
+  scheduledPostTarget: {
+    scheduledPostId?: string;
+    scheduledPost: { video: Clip | null; editedVideo?: Clip | null };
+  } | null;
+  facebookCrosspostTarget: { scheduledPostId?: string; scheduledPost: { video: Clip | null } } | null;
+  // The same-video group read's identities and counts (lib/org/post-detail.ts).
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  shareCount: number;
+  savedCount: number;
+  postedAt: Date;
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+  markedIrrelevantAt: Date | null;
 };
 
 const world = vi.hoisted(() => ({
@@ -100,7 +112,10 @@ vi.mock("@/lib/scrape/instagram-inspiration", async () => {
 import { GET } from "@/app/api/org/members/[creatorId]/posts/[postId]/play/route";
 import {
   IG_FORCE_WINDOW_SEC,
+  IG_SCRAPE_DAILY_MAX,
+  IG_SCRAPE_DAILY_WINDOW_SEC,
   IG_SCRAPE_FAILURE_COOLDOWN_SEC,
+  IG_SCRAPE_TRANSIENT_COOLDOWN_SEC,
   IG_SCRAPE_WINDOW_SEC,
   PLAYBACK_SELECT,
 } from "@/lib/org/post-playback";
@@ -134,8 +149,46 @@ function row(id: string, over: Partial<Row> = {}): Row {
     account: acct(),
     scheduledPostTarget: null,
     facebookCrosspostTarget: null,
+    viewCount: 100,
+    likeCount: 10,
+    commentCount: 1,
+    shareCount: 0,
+    savedCount: 0,
+    postedAt: new Date("2026-10-20T12:00:00Z"),
+    unifiedVideoLink: null,
+    markedIrrelevantAt: null,
     ...over,
   };
+}
+
+/**
+ * Evaluate a PlatformPost `where` the same-video group read and the sibling
+ * playback read send. Unknown keys fail closed, like `accountMatches`.
+ */
+function rowMatches(r: Row, w: Record<string, unknown>): boolean {
+  for (const [k, v] of Object.entries(w)) {
+    if (k === "connectedAccount") {
+      if (!accountMatches(r.account, v as Record<string, unknown>)) return false;
+    } else if (k === "id") {
+      if (!(v as { in: string[] }).in.includes(r.id)) return false;
+    } else if (k === "OR") {
+      if (!(v as Record<string, unknown>[]).some((c) => rowMatches(r, c))) return false;
+    } else if (k === "platform") {
+      if (r.platform !== v) return false;
+    } else if (k === "permalinkUrl") {
+      if (!r.permalinkUrl?.includes((v as { contains: string }).contains)) return false;
+    } else if (k === "unifiedVideoLink") {
+      const want = (v as { unifiedVideoId: { in: string[] } }).unifiedVideoId.in;
+      if (!r.unifiedVideoLink || !want.includes(r.unifiedVideoLink.unifiedVideoId)) return false;
+    } else if (k === "scheduledPostTarget" || k === "facebookCrosspostTarget") {
+      const want = (v as { scheduledPostId: { in: string[] } }).scheduledPostId.in;
+      const sp = r[k]?.scheduledPostId;
+      if (!sp || !want.includes(sp)) return false;
+    } else {
+      throw new Error(`unmodelled PlatformPost predicate: ${k}`);
+    }
+  }
+  return true;
 }
 
 /** Evaluate the ConnectedAccount `where` the route sends. Unknown keys fail closed. */
@@ -284,6 +337,10 @@ beforeEach(() => {
       return project(r as unknown as Record<string, unknown>, select);
     },
   );
+  mockPrisma.platformPost.findMany.mockImplementation(
+    async ({ where, select }: { where: Record<string, unknown>; select: Record<string, unknown> }) =>
+      world.rows.filter((r) => rowMatches(r, where)).map((r) => project(r as unknown as Record<string, unknown>, select)),
+  );
   storage.createSignedDownloadUrl.mockImplementation(async (key: string) => PRESIGNED(key));
   mockRateLimit.mockResolvedValue({ allowed: true, remaining: 10 });
   mockPeekRateLimit.mockResolvedValue({ allowed: true, remaining: 1, retryAfterSec: 0 });
@@ -310,6 +367,9 @@ afterEach(() => {
     expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
     expect(mockLooter2).not.toHaveBeenCalled();
   }
+  // The sibling read never failed quietly behind its own catch.
+  const lines = logSpies.flatMap((s) => s.mock.calls).map((c) => JSON.stringify(c));
+  expect(lines.filter((l) => l.includes("sibling read failed"))).toEqual([]);
   // And no log line ever carries a signed URL.
   for (const spy of logSpies) {
     for (const call of spy.mock.calls) expect(JSON.stringify(call)).not.toMatch(/X-Amz-/);
@@ -687,9 +747,11 @@ describe("GET play · Lane B fetch and save (one paid call per post)", () => {
 
   // Moved to the fix ruling (verifier, spend lens): a failed fetch used to
   // leave only the 10-minute slot (an ordinary re-open answered `preparing`
-  // forever, then paid again in the next window). It now records the 24h
-  // per-post failure marker: re-opens answer the honest terminal reason, and
-  // Retry buys one forced call whose success enqueues a FORCED mirror job.
+  // forever, then paid again in the next window). It now records a per-post
+  // failure marker: re-opens answer the honest terminal reason, and Retry buys
+  // one forced call whose success enqueues a FORCED mirror job.
+  // Moved again, owner 2026-10-29 (lane 6, item e): budget exhaustion is
+  // TRANSIENT, so its marker is the 1h one, not the 24h one.
   it("Looter2 budget exhausted -> unavailable, no job; re-opens make no call; Retry spends once and mirrors", async () => {
     mockLooter2.mockRejectedValueOnce(new Looter2BudgetExhaustedError("interactive", 7500, 7500));
     expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
@@ -697,10 +759,11 @@ describe("GET play · Lane B fetch and save (one paid call per post)", () => {
       reason: "scrape-budget-exhausted",
     });
     expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
-    expect(mockRateLimit).toHaveBeenCalledWith("org-post-video-scrape-failed:pp-imp", {
+    expect(mockRateLimit).toHaveBeenCalledWith("org-post-video-scrape-transient:pp-imp", {
       maxRequests: 1,
-      windowSec: IG_SCRAPE_FAILURE_COOLDOWN_SEC,
+      windowSec: IG_SCRAPE_TRANSIENT_COOLDOWN_SEC,
     });
+    expect(rlKeys()).not.toContain("org-post-video-scrape-failed:pp-imp");
     expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
       state: "unavailable",
       reason: "instagram-scrape-failed",
@@ -716,7 +779,10 @@ describe("GET play · Lane B fetch and save (one paid call per post)", () => {
     ]);
   });
 
-  it("a null scrape locks the post for 24h: a re-open after the 10-minute window makes NO further call", async () => {
+  // Moved to the ruling of 2026-10-29 (lane 6, item e): an ambiguous null is
+  // TRANSIENT, so it locks the post through the 1h marker (was the 24h one);
+  // route.spend.test.ts walks the clock past that hour.
+  it("a null scrape locks the post (transient, 1h): a re-open after the 10-minute window makes NO further call", async () => {
     // mockLooter2 resolves null (ambiguous: deleted, private or a provider
     // blip; the reason names the key's presence, which varies by environment).
     expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
@@ -736,7 +802,8 @@ describe("GET play · Lane B fetch and save (one paid call per post)", () => {
     await GET(...req("creator-1", "pp-imp", "?orgKind=community&probe=1&retry=1"));
     expect(mockLooter2).toHaveBeenCalledTimes(2);
     expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
-    expect(rlKeys().filter((k) => k === "org-post-video-scrape-failed:pp-imp")).toHaveLength(2);
+    expect(rlKeys().filter((k) => k === "org-post-video-scrape-transient:pp-imp")).toHaveLength(2);
+    expect(rlKeys()).not.toContain("org-post-video-scrape-failed:pp-imp");
     // and the next ordinary open is still refused without a call.
     expect((await (await GET(...req("creator-1", "pp-imp"))).json()).reason).toBe("instagram-scrape-failed");
     expect(mockLooter2).toHaveBeenCalledTimes(2);
@@ -801,7 +868,7 @@ describe("GET play · Lane B fetch and save (one paid call per post)", () => {
     expect(mockLooter2).not.toHaveBeenCalled();
     expect(queue.enqueueVideoMirror).not.toHaveBeenCalled();
     for (const [key, opts] of mockRateLimit.mock.calls as [string, { failClosed?: boolean }][]) {
-      if (/^org-post-video-(scrape|scrape-force|mirror-force):/.test(key)) expect(opts.failClosed).toBe(true);
+      if (/^org-post-video-(scrape|scrape-force|scrape-day|mirror-force):/.test(key)) expect(opts.failClosed).toBe(true);
     }
   });
 
@@ -910,5 +977,332 @@ describe("GET play · Lane B fetch and save (one paid call per post)", () => {
       ]);
     }
     expect(rlKeys().filter((k) => k === "org-post-video-mirror-force:org-c")).toHaveLength(12);
+  });
+});
+
+// ── Lane 6: owner 2026-10-29, "it doesn't allow me to play the video" ───────
+// The Videos card opens a video's most-viewed copy, often Facebook's, which
+// has no path to bytes. The answer now comes from the SAME video's other
+// copies in the SAME lens: free first, then TikTok, then Instagram, with at
+// most one paid attempt per request.
+describe("GET play · sibling fallback (one video, any copy, same lens)", () => {
+  const hits = new Map<string, number>();
+  const rlKeys = () => mockRateLimit.mock.calls.map(([k]) => k as string);
+  const swept = (path: string): Clip => ({ storagePath: path, clipsDeletedAt: new Date("2026-10-01") });
+  const MIRROR = (id: string) => `inspiration/videos/PLATFORM_POST/${id}.mp4`;
+
+  /** One Ripple post (sp-1) that went out to Facebook, TikTok and Instagram; every clip swept. */
+  function video(over: { tt?: Partial<Row>; ig?: Partial<Row>; fb?: Partial<Row> } = {}) {
+    world.rows.push(
+      row("v-fb", {
+        platform: "FACEBOOK",
+        viewCount: 9000, // the most-viewed copy: what the Videos card opens
+        facebookCrosspostTarget: { scheduledPostId: "sp-1", scheduledPost: { video: swept("videos/creator-1/sp1.mp4") } },
+        ...over.fb,
+      }),
+      row("v-tt", {
+        platformPostId: "7302000000001",
+        scheduledPostTarget: { scheduledPostId: "sp-1", scheduledPost: { video: swept("videos/creator-1/sp1.mp4") } },
+        ...over.tt,
+      }),
+      row("v-ig", {
+        platform: "INSTAGRAM",
+        permalinkUrl: "https://www.instagram.com/reel/SIBIG/",
+        scheduledPostTarget: { scheduledPostId: "sp-1", scheduledPost: { video: swept("videos/creator-1/sp1.mp4") } },
+        ...over.ig,
+      }),
+    );
+  }
+  const drop = (id: string) => {
+    world.rows = world.rows.filter((r) => r.id !== id);
+  };
+  const playLines = () =>
+    logSpies
+      .flatMap((s) => s.mock.calls)
+      .map((c) => String(c[0]))
+      .filter((l) => l.startsWith("[org-post-play] post="));
+
+  beforeEach(() => {
+    signIn("org-c", "BRAND");
+    hits.clear();
+    mockRateLimit.mockImplementation(async (key: string, opts: { maxRequests: number }) => {
+      const n = (hits.get(key) ?? 0) + 1;
+      if (n > opts.maxRequests) return { allowed: false, remaining: 0, retryAfterSec: 30 };
+      hits.set(key, n);
+      return { allowed: true, remaining: opts.maxRequests - n, retryAfterSec: 0 };
+    });
+    mockPeekRateLimit.mockImplementation(async (key: string, opts: { maxRequests: number }) =>
+      (hits.get(key) ?? 0) >= opts.maxRequests
+        ? { allowed: false, remaining: 0, retryAfterSec: 30 }
+        : { allowed: true, remaining: opts.maxRequests - (hits.get(key) ?? 0), retryAfterSec: 0 },
+    );
+  });
+
+  it("Facebook opened, its TikTok copy mirrored: plays that mirror FREE, names playedPostId, zero paid calls", async () => {
+    video({ tt: { mirroredVideoKey: MIRROR("v-tt") } });
+    expect(await (await GET(...req("creator-1", "v-fb"))).json()).toEqual({
+      state: "playable",
+      reason: "mirror",
+      url: PRESIGNED(MIRROR("v-tt")),
+      playedPostId: "v-tt",
+    });
+    const bare = await GET(...req("creator-1", "v-fb", "?orgKind=community"));
+    expect(bare.status).toBe(302);
+    expect(bare.headers.get("location")).toBe(PRESIGNED(MIRROR("v-tt")));
+    // paidAllowed stays false: the afterEach fails on any job or Looter2 call.
+    expect(rlKeys().some((k) => k.startsWith("org-post-video-scrape"))).toBe(false);
+  });
+
+  it("Facebook opened, its TikTok copy unmirrored: preparing on the TikTok copy's job; Looter2 never asked", async () => {
+    paidAllowed = true;
+    video();
+    expect(await (await GET(...req("creator-1", "v-fb"))).json()).toEqual({
+      state: "preparing",
+      reason: "tiktok-mirror-pending",
+      playedPostId: "v-tt",
+    });
+    expect(queue.enqueueVideoMirror.mock.calls).toEqual([
+      [{ videoId: "v-tt", source: "PLATFORM_POST", pageUrl: "https://www.tiktok.com/@francis/video/7302000000001", strategy: "yt-dlp" }],
+    ]);
+    expect(mockLooter2).not.toHaveBeenCalled();
+    // The worker records the key: the next poll of the SAME Facebook post plays it free.
+    world.rows.find((r) => r.id === "v-tt")!.mirroredVideoKey = MIRROR("v-tt");
+    expect((await (await GET(...req("creator-1", "v-fb"))).json()).reason).toBe("mirror");
+    expect(queue.enqueueVideoMirror).toHaveBeenCalledTimes(1);
+  });
+
+  it("Facebook opened, TikTok copy in its cooldown: falls to the Instagram copy, ONE Looter2 call on ITS guards", async () => {
+    paidAllowed = true;
+    video({ tt: { videoMirrorAttemptedAt: new Date(Date.now() - 60 * 60 * 1000) } });
+    mockLooter2.mockResolvedValueOnce({ mediaUrl: FRESH_IG });
+    expect(await (await GET(...req("creator-1", "v-fb"))).json()).toEqual({
+      state: "playable",
+      reason: "refreshed",
+      url: FRESH_IG,
+      playedPostId: "v-ig",
+    });
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
+    expect(mockLooter2).toHaveBeenCalledWith("https://www.instagram.com/reel/SIBIG/", { tier: "interactive" });
+    expect(queue.enqueueVideoMirror.mock.calls).toEqual([[{ videoId: "v-ig", source: "PLATFORM_POST", sourceUrl: FRESH_IG }]]);
+    expect(rlKeys()).toContain("org-post-video-scrape:v-ig");
+    expect(rlKeys()).toContain("org-post-video-scrape-day:v-ig");
+    expect(rlKeys().some((k) => k.endsWith(":v-fb"))).toBe(false);
+  });
+
+  it("ONE paid attempt per request: two failing Instagram copies cost one call per request, each on its own lockout", async () => {
+    paidAllowed = true;
+    video();
+    drop("v-tt");
+    world.rows.push(
+      row("v-ig2", {
+        platform: "INSTAGRAM",
+        permalinkUrl: "https://www.instagram.com/reel/SIBIG2/",
+        scheduledPostTarget: { scheduledPostId: "sp-1", scheduledPost: { video: swept("videos/creator-1/sp1.mp4") } },
+      }),
+    );
+    // mockLooter2 resolves null: an ambiguous, transient failure.
+    const first = await (await GET(...req("creator-1", "v-fb"))).json();
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
+    // Facebook's own answer is a dead end, so the sibling's retryable one is answered.
+    expect(first).toMatchObject({ state: "unavailable" });
+    const second = await (await GET(...req("creator-1", "v-fb"))).json();
+    expect(mockLooter2).toHaveBeenCalledTimes(2);
+    expect(second.playedPostId).not.toBe(first.playedPostId);
+    expect(await (await GET(...req("creator-1", "v-fb"))).json()).toMatchObject({
+      state: "unavailable",
+      reason: "instagram-scrape-failed",
+    });
+    expect(mockLooter2).toHaveBeenCalledTimes(2);
+    expect(rlKeys().filter((k) => k.startsWith("org-post-video-scrape-transient:")).sort()).toEqual([
+      "org-post-video-scrape-transient:v-ig",
+      "org-post-video-scrape-transient:v-ig2",
+    ]);
+  });
+
+  it("a copy OUTSIDE the lens is never played: a disconnected account's and another creator's mirrored copies", async () => {
+    video();
+    drop("v-tt");
+    drop("v-ig");
+    world.rows.push(
+      row("v-tt-disc", {
+        account: acct({ disconnectedAt: new Date("2026-09-01") }),
+        mirroredVideoKey: MIRROR("v-tt-disc"),
+        scheduledPostTarget: { scheduledPostId: "sp-1", scheduledPost: { video: swept("videos/creator-1/sp1.mp4") } },
+      }),
+      row("v-tt-other", {
+        account: acct({ userId: "creator-2" }),
+        mirroredVideoKey: MIRROR("v-tt-other"),
+        scheduledPostTarget: { scheduledPostId: "sp-1", scheduledPost: { video: swept("videos/creator-1/sp1.mp4") } },
+      }),
+    );
+    expect(await (await GET(...req("creator-1", "v-fb"))).json()).toEqual({
+      state: "unsupported",
+      reason: "no-playable-media-for-FACEBOOK",
+    });
+    expect(storage.createSignedDownloadUrl).not.toHaveBeenCalled();
+    // Every sibling read ran through the lens.
+    for (const [args] of mockPrisma.platformPost.findMany.mock.calls) {
+      expect(args.where.connectedAccount).toEqual({ userId: "creator-1", disconnectedAt: null });
+    }
+  });
+
+  it("brand lens: a brand-marked-irrelevant copy is never played (the slideout's own group)", async () => {
+    signIn("org-b", "BRAND");
+    const brand = acct({ campaign: { brandId: "org-b" } });
+    video({
+      fb: { account: brand },
+      tt: { account: brand, mirroredVideoKey: MIRROR("v-tt"), markedIrrelevantAt: new Date("2026-10-21") },
+      ig: { account: brand, platform: "SNAPCHAT", permalinkUrl: null },
+    });
+    expect(await (await GET(...req("creator-1", "v-fb", "?orgKind=brand&probe=1"))).json()).toEqual({
+      state: "unsupported",
+      reason: "no-playable-media-for-FACEBOOK",
+    });
+    expect(storage.createSignedDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it("Instagram opened, its TikTok copy mirrored: the free mirror plays before anything is paid", async () => {
+    video({ tt: { mirroredVideoKey: MIRROR("v-tt") } });
+    expect(await (await GET(...req("creator-1", "v-ig"))).json()).toEqual({
+      state: "playable",
+      reason: "mirror",
+      url: PRESIGNED(MIRROR("v-tt")),
+      playedPostId: "v-tt",
+    });
+    expect(rlKeys().some((k) => k.startsWith("org-post-video-scrape"))).toBe(false);
+  });
+
+  it("Instagram opened, its TikTok copy unmirrored: TikTok prepares first and Looter2 is never asked", async () => {
+    paidAllowed = true;
+    video();
+    expect(await (await GET(...req("creator-1", "v-ig"))).json()).toEqual({
+      state: "preparing",
+      reason: "tiktok-mirror-pending",
+      playedPostId: "v-tt",
+    });
+    expect(mockLooter2).not.toHaveBeenCalled();
+    expect(queue.enqueueVideoMirror.mock.calls[0][0]).toMatchObject({ videoId: "v-tt" });
+  });
+
+  it("a rail duplicate's mirror of the opened Instagram clip plays free (same permalink, one clip)", async () => {
+    world.rows.push(
+      row("v-ig", { platform: "INSTAGRAM", permalinkUrl: "https://www.instagram.com/reel/RAIL1/" }),
+      row("v-ig-pfm", {
+        platform: "INSTAGRAM",
+        permalinkUrl: "https://instagram.com/reel/RAIL1",
+        mirroredVideoKey: MIRROR("v-ig-pfm"),
+      }),
+    );
+    expect(await (await GET(...req("creator-1", "v-ig"))).json()).toEqual({
+      state: "playable",
+      reason: "mirror",
+      url: PRESIGNED(MIRROR("v-ig-pfm")),
+      playedPostId: "v-ig-pfm",
+    });
+  });
+
+  it("the opened post outside the lens still 404s, and no sibling is read", async () => {
+    expect((await GET(...req("creator-1", "pp-disc"))).status).toBe(404);
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("a copy with bytes of its own never reads its siblings", async () => {
+    expect((await (await GET(...req("creator-1", "pp-1"))).json()).reason).toBe("source-clip");
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+    expect(playLines()).toEqual(["[org-post-play] post=pp-1 platform=TIKTOK status=playable reason=source-clip"]);
+  });
+
+  it("logs ONE line per resolution (post, platform, played, status, reason) and never a URL", async () => {
+    paidAllowed = true;
+    video({ tt: { mirroredVideoKey: MIRROR("v-tt") } });
+    await GET(...req("creator-1", "v-fb"));
+    drop("v-tt");
+    mockLooter2.mockRejectedValueOnce(
+      new Error("request failed url=https://www.instagram.com/reel/SIBIG/?oh=00_sig&oe=1 (timeout)"),
+    );
+    expect((await (await GET(...req("creator-1", "v-fb"))).json()).state).toBe("unavailable");
+    const lines = playLines();
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe(
+      "[org-post-play] post=v-fb platform=FACEBOOK played=v-tt playedPlatform=TIKTOK status=playable reason=mirror",
+    );
+    expect(lines[1]).toMatch(
+      /^\[org-post-play\] post=v-fb platform=FACEBOOK played=v-ig playedPlatform=INSTAGRAM status=unavailable reason=request failed url=\[url\]/,
+    );
+    for (const l of lines) {
+      expect(l).not.toMatch(/https?:|X-Amz|oh=|amazonaws/);
+    }
+  });
+});
+
+describe("GET play · Instagram lockouts and the daily ceiling (owner 2026-10-29, item e)", () => {
+  const hits = new Map<string, number>();
+  const rlKeys = () => mockRateLimit.mock.calls.map(([k]) => k as string);
+
+  beforeEach(() => {
+    paidAllowed = true;
+    signIn("org-c", "BRAND");
+    hits.clear();
+    mockRateLimit.mockImplementation(async (key: string, opts: { maxRequests: number }) => {
+      const n = (hits.get(key) ?? 0) + 1;
+      if (n > opts.maxRequests) return { allowed: false, remaining: 0, retryAfterSec: 30 };
+      hits.set(key, n);
+      return { allowed: true, remaining: opts.maxRequests - n, retryAfterSec: 0 };
+    });
+    mockPeekRateLimit.mockImplementation(async (key: string, opts: { maxRequests: number }) =>
+      (hits.get(key) ?? 0) >= opts.maxRequests
+        ? { allowed: false, remaining: 0, retryAfterSec: 30 }
+        : { allowed: true, remaining: opts.maxRequests - (hits.get(key) ?? 0), retryAfterSec: 0 },
+    );
+  });
+
+  it("a DEFINITE failure (the post has no video) writes the 24h marker, never the 1h one", async () => {
+    mockLooter2.mockResolvedValueOnce({ mediaUrl: null });
+    expect(await (await GET(...req("creator-1", "pp-imp"))).json()).toEqual({
+      state: "unavailable",
+      reason: "scrape-returned-no-media",
+    });
+    expect(mockRateLimit).toHaveBeenCalledWith("org-post-video-scrape-failed:pp-imp", {
+      maxRequests: 1,
+      windowSec: IG_SCRAPE_FAILURE_COOLDOWN_SEC,
+    });
+    expect(rlKeys()).not.toContain("org-post-video-scrape-transient:pp-imp");
+    expect((await (await GET(...req("creator-1", "pp-imp"))).json()).reason).toBe("instagram-scrape-failed");
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
+  });
+
+  it("a thrown timeout is TRANSIENT: the 1h marker", async () => {
+    mockLooter2.mockRejectedValueOnce(new Error("timeout of 15000ms exceeded"));
+    expect((await (await GET(...req("creator-1", "pp-imp"))).json()).state).toBe("unavailable");
+    expect(mockRateLimit).toHaveBeenCalledWith("org-post-video-scrape-transient:pp-imp", {
+      maxRequests: 1,
+      windowSec: IG_SCRAPE_TRANSIENT_COOLDOWN_SEC,
+    });
+    expect(IG_SCRAPE_TRANSIENT_COOLDOWN_SEC).toBe(3600);
+    expect(IG_SCRAPE_FAILURE_COOLDOWN_SEC).toBe(86_400);
+  });
+
+  it("every paid call passes the daily ceiling (24 per post per rolling day, fail-closed); past it, no call", async () => {
+    mockLooter2.mockResolvedValueOnce({ mediaUrl: FRESH_IG });
+    await GET(...req("creator-1", "pp-imp"));
+    expect(mockRateLimit).toHaveBeenCalledWith("org-post-video-scrape-day:pp-imp", {
+      maxRequests: IG_SCRAPE_DAILY_MAX,
+      windowSec: IG_SCRAPE_DAILY_WINDOW_SEC,
+      failClosed: true,
+    });
+    expect(IG_SCRAPE_DAILY_MAX).toBe(24);
+    // The ceiling spent (a day of forced Retries): neither an open nor a Retry calls.
+    hits.clear();
+    hits.set("org-post-video-scrape-day:pp-imp", IG_SCRAPE_DAILY_MAX);
+    world.rows.find((x) => x.id === "pp-imp")!.videoMirrorAttemptedAt = new Date(Date.now() - 60 * 60 * 1000);
+    expect(await (await GET(...req("creator-1", "pp-imp", "?orgKind=community&probe=1&retry=1"))).json()).toEqual({
+      state: "unavailable",
+      reason: "instagram-scrape-capped",
+    });
+    expect(mockLooter2).toHaveBeenCalledTimes(1);
+    // The full ceiling is read before any spend bucket: the capped Retry takes
+    // neither the person's force bucket nor the post's force window.
+    expect(rlKeys()).not.toContain("org-post-video-scrape-force:pp-imp");
+    expect(rlKeys().some((k) => k.startsWith("org-post-video-mirror-force:"))).toBe(false);
   });
 });

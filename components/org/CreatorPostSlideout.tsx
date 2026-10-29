@@ -67,6 +67,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/shadcn/sheet";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
 import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
+import { COACH_PREPARING_WAIT_MS } from "@/components/inspiration/InlineVideoPlayer";
 import { SectionLabel, STAT_TILE_SURFACE } from "@/components/inspiration/VideoInsightsPanel";
 import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
 import { deriveEmbed } from "@/lib/planner/reference-video";
@@ -419,6 +420,7 @@ export function CreatorPostSlideout({
                 playUrl={`/api/org/members/${encodeURIComponent(creatorId)}/posts/${encodeURIComponent(
                   shownId,
                 )}/play?orgKind=${orgKind}`}
+                preparingWaitMs={COACH_PREPARING_WAIT_MS}
                 insights={
                   <div className="space-y-5">
                     <MetricsBlock post={data.post} combined={data.combined} />
