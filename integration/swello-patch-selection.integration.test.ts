@@ -74,11 +74,13 @@ async function tikTokFixture() {
   await db.scheduledPost.update({ where: { id: pid }, data: { status: "PENDING_APPROVAL", creatorRequireApproval: true } });
   await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { status: "PENDING_APPROVAL" } });
 }
-// BOOSTED POSTING HAS ENDED (#1834): Swello target intent is hard-off on the
-// save paths, so the successful-save half of this table (which proved the
-// Swello defaults were stored) is retired. The rollback half is live: a
-// failure on a later target leaves the whole post untouched.
-it.each([["TIKTOK", true], ["YOUTUBE", true]] as const)("mixed %s/Instagram settings are atomic, injected failure=%s", async (platform, fail) => {
+// Both halves are live. A failure on a later target leaves the whole post
+// untouched. A successful save on a held Boosted row (premiumRail, null
+// transport) is still accepted and stores the description and the Instagram
+// trial-reel choice, but BOOSTED POSTING HAS ENDED (#1834): the Swello
+// account-defaults intent is hard-off on the save path, so it is NOT stored
+// (it used to be), and the row gains no transport.
+it.each([["TIKTOK", false], ["TIKTOK", true], ["YOUTUBE", false], ["YOUTUBE", true]] as const)("mixed %s/Instagram settings are atomic, injected failure=%s", async (platform, fail) => {
   if (platform === "TIKTOK") await tikTokFixture(); else await youTubeFixture();
   const before = await db.scheduledPost.findUnique({ where: { id: pid }, include: { targets: { orderBy: { id: "asc" } } } });
   const original = appDb.$transaction.bind(appDb);
@@ -95,7 +97,14 @@ it.each([["TIKTOK", true], ["YOUTUBE", true]] as const)("mixed %s/Instagram sett
     expect(response.status, JSON.stringify(await response.json())).toBe(fail ? 500 : 200);
   } finally { spy?.mockRestore(); }
   const after = await db.scheduledPost.findUnique({ where: { id: pid }, include: { targets: { orderBy: { id: "asc" } } } });
-  expect(after).toEqual(before);
+  if (fail) expect(after).toEqual(before);
+  else {
+    expect(after?.description).toBe("mixed update");
+    expect(after?.publishTransport).toBeNull();
+    expect(after?.targets.find(t => t.connectedAccountId === ttId)?.swelloUseAccountDefaults).toBeNull();
+    expect(after?.targets.find(t => t.connectedAccountId !== ttId)?.igTrialReelType).toBeNull();
+    expect(edges.submit).not.toHaveBeenCalled(); expect(edges.queue).not.toHaveBeenCalled(); expect(edges.sheet).not.toHaveBeenCalled();
+  }
 });
 beforeEach(() => {
   edges.actor = uid;

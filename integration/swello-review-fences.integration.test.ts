@@ -83,15 +83,30 @@ describe("stored transport fences actual review mutations", () => {
     expect(after.reviewDecidedVia).toBe(surface === "undo" ? "PUBLIC_LINK" : null);
     expect(after.targets[0].status).toBe(surface === "undo" ? "SCHEDULED" : "PENDING_APPROVAL"); noEffects();
   });
-  // A normal post: null transport and premiumRail false, the only shape a
-  // post can have since #1834 (a premiumRail row is refused on approval).
-  it.each<Surface>(["approve", "reject", "public approve", "public reject", "undo"])("%s still succeeds on the existing null transport", async surface => {
-    await db.scheduledPost.update({ where: { id: pid }, data: { premiumRail: false } });
+  // Null transport, on both row shapes that exist in production: a normal post
+  // (premiumRail false) and a Boosted post held from before #1834 (premiumRail
+  // true). Every surface works on the normal post; on the held Boosted row
+  // only APPROVE is retired (see the next test), so reject, public reject and
+  // undo must keep working there.
+  it.each<[Surface, boolean]>([["approve", false], ["reject", false], ["public approve", false], ["public reject", false], ["undo", false], ["reject", true], ["public reject", true], ["undo", true]])("%s still succeeds on the existing null transport (premiumRail=%s)", async (surface, premiumRail) => {
+    await db.scheduledPost.update({ where: { id: pid }, data: { premiumRail } });
     if (surface === "undo") await undoFixture();
     expect(await run(surface)).toBe(true);
     const expected = surface === "undo" ? "PENDING_APPROVAL" : surface.includes("reject") ? "REJECTED" : "SCHEDULED";
     const row = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
     expect(row.status).toBe(expected); expect(row.targets[0].status).toBe(expected);
+  });
+  // BOOSTED POSTING HAS ENDED (#1834): a held Boosted row (premiumRail, null
+  // transport) is never approved out, by the brand or through the public link.
+  it.each<Surface>(["approve", "public approve"])("%s of a premiumRail post with null transport is refused Boosted posting has ended", async surface => {
+    const before = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
+    expect(before).toMatchObject({ premiumRail: true, publishTransport: null });
+    if (surface === "approve") expect(await handleApprovalDecision(pid, null, "APPROVED", uid, "Synthetic")).toEqual({ success: false, error: "Boosted posting has ended" });
+    else expect(await run(surface)).toBe(false);
+    const after = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
+    const clockless = ({ updatedAt: _clock, ...row }: typeof after) => row;
+    expect(clockless(after)).toEqual(clockless(before));
+    noEffects();
   });
   it.each<Surface>(["approve", "reject", "public approve", "public reject", "undo"])("%s refuses unknown non-null ownership", async surface => {
     if (surface === "undo") await undoFixture();
