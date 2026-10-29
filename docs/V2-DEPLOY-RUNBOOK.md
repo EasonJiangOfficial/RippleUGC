@@ -376,7 +376,7 @@ and unrun.
 |---|---|---|
 | Vercel build red, migrate did not apply | Old deployment stays live. Fix the branch, forward-merge, re-gate, re-PR. | Nothing applied. Safe. |
 | Vercel build red after migrate applied | New schema, old code still serving. Fix forward. Do not `migrate reset`. | Additive migrations already on the database. |
-| New build is serving and is wrong | Vercel rollback to the prior production deployment. Railway: redeploy the prior SHA on each worker. Safe only while the destructive warmup migration has **not** run. | Additive schema stays. Old code must tolerate the new columns (it does not select them). |
+| New build is serving and is wrong | Vercel rollback to the prior production deployment. Railway: redeploy the prior SHA on each worker. Safe only while the destructive warmup migration has **not** run. | Additive schema stays. Old code must tolerate the new columns (it does not select them). **Not the plan credits expiry:** `20261029000200_plan_credits_expiry` is a data change with no reverse migration. It zeroed about 117 balances (17,171 credits). The old code still meters every edit with credits, so after a rollback those Pro/Max creators are refused edits, and the old worker writes monthly GRANTs again. Fix forward. If a rollback is unavoidable, restore each balance from its `EXPIRY` ledger row (`cycleKey` `plan-credits-retired-2026-10-23`) with a reviewed follow-up script. |
 | `prisma migrate deploy` stops mid-batch | Read the Vercel or Railway **Release** log. Fix forward or `prisma migrate resolve --rolled-back <name>` / `--applied <name>` per `docs/RUNBOOK.md`. | A half-applied migration. Never edit an applied folder. Write a follow-up. |
 | Destructive warmup already ran | No rollback. SQL is `DROP ... IF EXISTS`. Restore from backup only if you dropped non-empty tables (you were supposed to stop at the empty-table check). | Tables and columns are gone. |
 | Cutover scripts were run by mistake | Stop. Do not send email. Do not run `--apply` again. Treat as an incident. This runbook does not contain a cutover undo. | User markers and mail. |
@@ -512,8 +512,9 @@ applies. It cannot fail on apply. Each edit over the limit debits 4 purchased cr
 "expire"). One `DO` block: every ACTIVE `CreditAccount` with `balanceCredits > 0`, no `TOPUP` ledger entry and no
 `CreditCycleEvent` (`cycleKey` `plan-credits-retired-2026-10-23`, `EXPIRY`) gets the credit-account advisory lock
 (same key and order as `lib/credits/tx.ts`), a row lock, one `EXPIRY` ledger entry for the whole balance, one
-`CreditCycleEvent`, and balance + plan pile set to 0 with `version + 1`. FROZEN accounts and any account that ever
-bought a pack are left alone. A second run changes 0 rows.
+`CreditCycleEvent`, and balance + plan pile set to 0 with `version + 1`. An account that ever bought a pack loses
+only its plan pile (`planBalanceCredits`) and keeps its purchased credits. FROZEN accounts are left alone. A second
+run changes 0 rows. **It cannot be undone** (see §0.7).
 
 **Plan credits expiry pre-flight (read-only, before the deploy).** Expected production figures are from the
 2026-10-23 read-only read.
@@ -522,13 +523,20 @@ bought a pack are left alone. A second run changes 0 rows.
 -- 1. Accounts the file expires, and the credits: expect 117 accounts, 17,171 credits, 3,717 in the plan pile.
 SELECT count(*), sum("balanceCredits"), sum("planBalanceCredits") FROM "CreditAccount" a
  WHERE a."balanceCredits" > 0 AND a."status" = 'ACTIVE'
-   AND NOT EXISTS (SELECT 1 FROM "CreditLedgerEntry" e WHERE e."creditAccountId" = a."id" AND e."type" = 'TOPUP');
+   AND (a."planBalanceCredits" > 0
+        OR NOT EXISTS (SELECT 1 FROM "CreditLedgerEntry" e WHERE e."creditAccountId" = a."id" AND e."type" = 'TOPUP'));
 -- 2. Purchased packs: expect 0.
 SELECT count(*) FROM "CreditLedgerEntry" WHERE "type" = 'TOPUP';
 -- 3. FROZEN accounts: expect 0.
 SELECT count(*) FROM "CreditAccount" WHERE "status" = 'FROZEN';
 -- 4. Open charged edit requests (a later refund would hand back expired credits): expect 0.
+--    Run it again right before `migrate deploy`: the old code charges until the cut-over.
 SELECT count(*) FROM "EditRequest" WHERE "status" IN ('AVAILABLE', 'CLAIMED') AND "creditsCharged" > 0 AND "refundedAt" IS NULL;
+-- 4b. Charged "[Tutorial] " posts (the tutorial cleanup refunds them): expect 0.
+SELECT count(*) FROM "ScheduledPost" p
+ WHERE p."description" LIKE '[Tutorial] %'
+   AND (SELECT COALESCE(sum(e."amountCredits"), 0) FROM "CreditLedgerEntry" e
+         WHERE e."refType" = 'SCHEDULED_POST' AND e."refId" = p."id" AND e."type" IN ('DEBIT', 'REFUND')) < 0;
 -- 5. SiteSettings rows (the limit DEFAULT fills each one): expect 1.
 SELECT count(*) FROM "SiteSettings";
 -- 6. Accounts whose cached balance does not match the ledger (the EXPIRY keeps any gap): expect 0.
@@ -544,6 +552,15 @@ worker can still grant plan credits until it redeploys, so once all three Railwa
 SELECT count(*) FROM "CreditLedgerEntry" e
  WHERE e."type" = 'GRANT'
    AND e."createdAt" > (SELECT min(c."createdAt") FROM "CreditCycleEvent" c WHERE c."cycleKey" = 'plan-credits-retired-2026-10-23');
+-- Expect 0. A REFUND after the expiry, for a DEBIT from before it, on an account the file expired, hands
+-- expired credits back. Re-run this one a week after the deploy too (edit timeouts refund late).
+SELECT count(*) FROM "CreditLedgerEntry" r
+  JOIN "CreditCycleEvent" c ON c."creditAccountId" = r."creditAccountId"
+                           AND c."cycleKey" = 'plan-credits-retired-2026-10-23' AND c."kind" = 'EXPIRY'
+ WHERE r."type" = 'REFUND' AND r."createdAt" > c."createdAt"
+   AND EXISTS (SELECT 1 FROM "CreditLedgerEntry" d
+                WHERE d."creditAccountId" = r."creditAccountId" AND d."type" = 'DEBIT'
+                  AND d."refType" = r."refType" AND d."refId" = r."refId" AND d."createdAt" < c."createdAt");
 ```
 
 If any appear, the fix is `expireCycleCredits` (lib/credits/cycle.ts) for each of those users with a NEW

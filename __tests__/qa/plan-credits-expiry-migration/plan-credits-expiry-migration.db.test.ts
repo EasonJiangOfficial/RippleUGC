@@ -48,6 +48,11 @@ const SHAPES = {
   zero: { balance: 0, plan: 0, status: "ACTIVE", entries: [] },
   frozen: { balance: 20, plan: 20, status: "FROZEN", entries: [{ type: "GRANT", amount: 20, plan: 20, refType: "CYCLE" }] },
   topup: { balance: 30, plan: 0, status: "ACTIVE", entries: [{ type: "TOPUP", amount: 30, plan: 0, refType: "STRIPE_TOPUP" }] },
+  // migrations-MIG-3: a pack buyer with a plan pile loses only the pile.
+  topupPlanPile: { balance: 12.5, plan: 2.5, status: "ACTIVE", entries: [
+    { type: "TOPUP", amount: 10, plan: 0, refType: "STRIPE_TOPUP" },
+    { type: "GRANT", amount: 2.5, plan: 2.5, refType: "CYCLE" },
+  ] },
 } as const;
 type Shape = keyof typeof SHAPES;
 const TARGETS: Shape[] = ["planPile", "noPile", "priorExpiry"];
@@ -157,6 +162,19 @@ describe("plan_credits_expiry on Postgres", () => {
       expect(Number(account.lifetimeGrantedCredits), s).toBe(old.entries.reduce((n, x) => n + x.amount, 0));
       expect(Number(account.lifetimeSpentCredits), s).toBe(0);
     }
+  });
+
+  it("a pack buyer with a plan pile loses only the pile and keeps the purchased credits", async () => {
+    const entries = await db.creditLedgerEntry.findMany({ where: { creditAccountId: acct("topupPlanPile"), type: "EXPIRY" } });
+    expect(entries).toHaveLength(1);
+    expect(Number(entries[0].amountCredits)).toBe(-2.5);
+    expect(Number(entries[0].balanceAfterCredits)).toBe(10);
+    expect(Number(entries[0].planAmountCredits)).toBe(-2.5);
+    const account = await db.creditAccount.findUniqueOrThrow({ where: { id: acct("topupPlanPile") } });
+    expect(Number(account.balanceCredits)).toBe(10);
+    expect(Number(account.planBalanceCredits)).toBe(0);
+    const events = await db.creditCycleEvent.findMany({ where: { creditAccountId: acct("topupPlanPile"), cycleKey: CK } });
+    expect(events.map((e) => Number(e.creditsApplied))).toEqual([2.5]);
   });
 
   it("the earlier '2026-10' event is kept beside the new one", async () => {

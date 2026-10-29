@@ -71,10 +71,12 @@ describe("plan_credits_expiry — who is expired", () => {
     expect(SQL.match(/'plan-credits-retired-[^']*'/g)).toEqual([`'${CYCLE_KEY}'`]);
   });
 
-  it("targets ACTIVE accounts with a positive balance, no TOPUP ever, and no EXPIRY under this key, in id order", () => {
+  // migrations-MIG-3: a TOPUP account is a target too when it holds a plan
+  // pile, so plan credits survive nowhere ("no plan credits on any plan").
+  it("targets ACTIVE accounts with a positive balance, no TOPUP ever OR a plan pile, and no EXPIRY under this key, in id order", () => {
     expect(loop).toContain(`a."balanceCredits" > 0`);
     expect(loop).toContain(`a."status" = 'ACTIVE'`);
-    expect(loop).toContain(`NOT EXISTS (SELECT 1 FROM "CreditLedgerEntry" e WHERE e."creditAccountId" = a."id" AND e."type" = 'TOPUP')`);
+    expect(loop).toContain(`(a."planBalanceCredits" > 0 OR NOT EXISTS (SELECT 1 FROM "CreditLedgerEntry" e WHERE e."creditAccountId" = a."id" AND e."type" = 'TOPUP'))`);
     expect(loop).toContain(`NOT EXISTS (SELECT 1 FROM "CreditCycleEvent" c WHERE c."creditAccountId" = a."id" AND c."cycleKey" = ck AND c."kind" = 'EXPIRY')`);
     expect(loop).toContain(`ORDER BY a."id"`);
   });
@@ -82,8 +84,12 @@ describe("plan_credits_expiry — who is expired", () => {
   it("re-checks every target condition on the LOCKED row before writing", () => {
     const recheck = SQL.slice(SQL.indexOf("CONTINUE WHEN"), SQL.indexOf("entry_id :="));
     expect(recheck).toContain(`locked."balanceCredits" <= 0`);
+    expect(recheck).toContain(`expired <= 0`);
     expect(recheck).toContain(`locked."status" <> 'ACTIVE'`);
-    expect(recheck).toContain(`e."type" = 'TOPUP'`);
+    const amount = SQL.slice(SQL.indexOf("has_topup :="), SQL.indexOf("CONTINUE WHEN"));
+    expect(amount).toContain(`e."type" = 'TOPUP'`);
+    // A pack buyer loses only the plan pile; everyone else the whole balance.
+    expect(amount).toContain(`expired := CASE WHEN has_topup THEN locked."planBalanceCredits" ELSE locked."balanceCredits" END`);
     expect(recheck).toContain(`c."cycleKey" = ck AND c."kind" = 'EXPIRY'`);
   });
 });
@@ -114,21 +120,21 @@ describe("plan_credits_expiry — the same lock, the same rows the app writes", 
   it("the EXPIRY entry is the shape expireCycleCreditsInTx writes, at the current rate version", () => {
     expect(CREDIT_RATE_VERSION).toBe(3);
     const values = SQL.slice(SQL.indexOf('INSERT INTO "CreditLedgerEntry"'), SQL.indexOf('INSERT INTO "CreditCycleEvent"'));
-    expect(values).toContain(`entry_id, locked."id", locked."userId", 'EXPIRY', -locked."balanceCredits", 0, -locked."planBalanceCredits", ${CREDIT_RATE_VERSION}, NULL, NULL, ck, 'CYCLE', ck, idem, 'Plan credits retired 2026-10-23', NULL, CURRENT_TIMESTAMP`);
+    expect(values).toContain(`entry_id, locked."id", locked."userId", 'EXPIRY', -expired, locked."balanceCredits" - expired, -locked."planBalanceCredits", ${CREDIT_RATE_VERSION}, NULL, NULL, ck, 'CYCLE', ck, idem, 'Plan credits retired 2026-10-23', NULL, CURRENT_TIMESTAMP`);
     // The default key of expireCycleCreditsInTx (lib/credits/cycle.ts).
     expect(readFileSync(join(process.cwd(), "lib", "credits", "cycle.ts"), "utf8"))
       .toContain("`credit-expire:${account.id}:${input.cycleKey}`");
     expect(SQL).toContain(`idem := 'credit-expire:' || locked."id" || ':' || ck`);
   });
 
-  it("the cycle event records the old balance and points at the entry, under the same key", () => {
+  it("the cycle event records the expired amount and points at the entry, under the same key", () => {
     const event = SQL.slice(SQL.indexOf('INSERT INTO "CreditCycleEvent"'), SQL.indexOf('UPDATE "CreditAccount"'));
-    expect(event).toContain(`gen_random_uuid()::text, locked."id", locked."userId", ck, 'EXPIRY', locked."balanceCredits", entry_id, idem, CURRENT_TIMESTAMP`);
+    expect(event).toContain(`gen_random_uuid()::text, locked."id", locked."userId", ck, 'EXPIRY', expired, entry_id, idem, CURRENT_TIMESTAMP`);
   });
 
-  it("zeroes the balance and the plan pile, bumps the version, and leaves the lifetime rollups alone", () => {
+  it("takes the expired amount off the balance, zeroes the plan pile, bumps the version, and leaves the lifetime rollups alone", () => {
     const update = SQL.slice(SQL.indexOf('UPDATE "CreditAccount"'), SQL.indexOf("END LOOP"));
-    expect(update).toContain(`"balanceCredits" = 0`);
+    expect(update).toContain(`"balanceCredits" = locked."balanceCredits" - expired`);
     expect(update).toContain(`"planBalanceCredits" = 0`);
     expect(update).toContain(`"version" = "version" + 1`);
     expect(update).toContain(`WHERE "id" = locked."id"`);
