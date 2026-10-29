@@ -30,6 +30,7 @@
  */
 import { useEffect, useState } from "react";
 import { Link2, Mail, Plus, X } from "lucide-react";
+import { DirectionProvider } from "@radix-ui/react-direction";
 import { SelectField, type SelectFieldOption } from "@/components/ui/SelectField";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
@@ -48,7 +49,7 @@ import {
 import { EDIT_REQUEST_DELIVERY_WINDOW_HOURS } from "@/lib/editor/windows";
 import { COUNTRY_LIST, type CountryCode } from "@/lib/i18n/locales";
 import { EDITOR_COUNTRY_KEYS } from "@/lib/editor/application";
-import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import { useEditorLocale, useEditorT } from "@/lib/i18n/useEditorLocale";
 
 type Errors = Partial<Record<keyof EditorApplicationAnswers, string>>;
 
@@ -112,9 +113,12 @@ function Question({
 
 /**
  * The app's standard dropdown (owner 2026-10-29: "the ui need to match") at
- * this form's h-11 field scale. The trigger carries its own end-side chevron
- * and logical padding, so it flips with the page's `dir` for Urdu; the
- * portalled menu inherits the `<html dir>` the locale provider sets.
+ * this form's h-11 field scale.
+ *
+ * ⚠️ RADIX DOES NOT INHERIT `dir`. With no DirectionProvider it writes an
+ * explicit `dir="ltr"` on the trigger AND the portalled menu, overriding both
+ * the RTL wrapper and `<html dir>` that EditorDirection sets for Urdu (the old
+ * native <select> inherited it). The provider hands Radix the locale's dir.
  */
 function Select({
   id,
@@ -131,16 +135,19 @@ function Select({
   placeholder: string;
   options: SelectFieldOption[];
 }) {
+  const { dir } = useEditorLocale();
   return (
-    <SelectField
-      id={id}
-      value={value}
-      onValueChange={onChange}
-      placeholder={placeholder}
-      options={options}
-      aria-invalid={invalid || undefined}
-      className="h-11 text-sm"
-    />
+    <DirectionProvider dir={dir}>
+      <SelectField
+        id={id}
+        value={value}
+        onValueChange={onChange}
+        placeholder={placeholder}
+        options={options}
+        aria-invalid={invalid || undefined}
+        className="h-11 text-sm"
+      />
+    </DirectionProvider>
   );
 }
 

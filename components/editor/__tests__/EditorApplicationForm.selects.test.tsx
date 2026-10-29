@@ -7,13 +7,17 @@
  * label, to onSubmit.
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { pickOption, selectedText } from "@/__tests__/helpers/select-field";
 import { EditorApplicationForm } from "@/components/editor/EditorApplicationForm";
+import { EditorDirection, EditorLocaleProvider } from "@/lib/i18n/useEditorLocale";
 
 const IDS = ["ea-country", "ea-years", "ea-capacity", "ea-turnaround"];
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
 
 function trigger(id: string) {
   const el = document.getElementById(id);
@@ -65,5 +69,22 @@ describe("EditorApplicationForm pickers", () => {
       weeklyVideoCapacity: 8,
       turnaround: "TWO_TO_THREE_DAYS",
     });
+  });
+
+  // Radix writes dir="ltr" on the trigger and the portalled menu unless a
+  // DirectionProvider says otherwise; the native <select> inherited RTL.
+  it("in Urdu, every trigger and the open menu are right to left", async () => {
+    window.localStorage.setItem("ripple.editor.locale", "ur");
+    render(
+      <EditorLocaleProvider persist={false}>
+        <EditorDirection>
+          <EditorApplicationForm accountEmail="a@example.com" maxActiveClaims={3} onSubmit={vi.fn()} />
+        </EditorDirection>
+      </EditorLocaleProvider>,
+    );
+    await waitFor(() => expect(document.documentElement.getAttribute("dir")).toBe("rtl"));
+    for (const id of IDS) expect(trigger(id).getAttribute("dir")).toBe("rtl");
+    fireEvent.click(trigger("ea-country"));
+    expect((await screen.findByRole("listbox")).getAttribute("dir")).toBe("rtl");
   });
 });
