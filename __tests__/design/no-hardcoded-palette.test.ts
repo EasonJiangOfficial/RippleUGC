@@ -282,7 +282,10 @@ const NOT_YET_CONVERTED = [
   "components/fable/GrindMarquee.tsx",
   "components/fable/HeroSection.tsx",
   "components/fable/PoolsSection.tsx",
-  "components/inspiration/AddToPlannerSlideout.tsx",
+  // `components/inspiration/AddToPlannerSlideout.tsx` CAME OFF this list
+  // (2026-10-29): its only offender was the player's `bg-black` plate, which
+  // now lives in VideoDetailBody (already listed) since the slide-out renders
+  // that shared body.
   "components/inspiration/AskPanelFullPage.tsx",
   // TODO(contrast): the “Copied” checkmark is 1.05:1 on its black pill in Day (a toast still fires)
   "components/inspiration/CopyLinkButton.tsx",
@@ -302,8 +305,6 @@ const NOT_YET_CONVERTED = [
   "components/onboarding/StepCampaign.tsx",
   "components/portfolio/FormSteps.tsx",
   "components/posts/InspirationPickerPanel.tsx",
-  // TODO(contrast): the earnings calculator’s ONLY forward CTA loses its label on hover in Night
-  "components/pricing/EarningsFlow.tsx",
   // TODO(contrast): the brand-colour preview swatch loses its edge when the chosen colour is light
   "components/settings/BrandSettingsSections.tsx",
   // TODO(contrast): mirrored copy of the same swatch defect — fix both together

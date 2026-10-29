@@ -54,7 +54,6 @@ vi.mock("framer-motion", () => {
 });
 
 vi.mock("@/components/posts/VideoThumbnail", () => ({ VideoThumbnail: () => null }));
-vi.mock("@/components/posts/ReferenceVideoCell", () => ({ ReferenceVideoCell: () => null }));
 
 /** Local `YYYY-MM-DD` for a Date — mirrors the component's own `today`. */
 function localDate(d: Date): string {

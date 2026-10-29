@@ -5,14 +5,16 @@ import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { creatorRolloutTrialEndsAt, needsCreatorTrialOffer } from "@/lib/plan/creator-trial-rollout";
-import { getOrCreateCreditAccountInTx } from "@/lib/credits/account";
-import { postCreditEntryInTx } from "@/lib/credits/ledger";
-import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
-import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
 import { isTrialFunded } from "@/lib/trial-gate";
 import { TRIAL_DURATION_MS } from "@/lib/trial-duration";
 
-/** Claim, clock, and ledger grant commit together. No Stripe billing mutation. */
+/**
+ * Claim and clock commit together. No Stripe billing mutation.
+ *
+ * ⛔ NO CREDIT GRANT (owner, 2026-10-23: *"Just offer editing services for Pro
+ * and Max. Don't offer any credits."*). The trial writes no CreditLedgerEntry;
+ * its five edits are bounded by `TRIAL_FREE_EDITS` (lib/editor/trial-subsidy.ts).
+ */
 export async function POST() {
   const session = await requireSession();
   if (session.error) return session.error;
@@ -49,27 +51,8 @@ export async function POST() {
       if (winner.creatorTrialCompletedAt) return { status: 409, error: "You have already chosen a plan." };
       return { status: 200, trialEndsAt: creatorRolloutTrialEndsAt(winner) };
     }
-    const account = await getOrCreateCreditAccountInTx(tx, user.id);
-    // Native trials may have received 27.5 credits under the earlier rate table.
-    // Replaying that lifetime key with today's 30 would be a payload mismatch.
-    // Preserve a recorded grant; repair only a genuinely missing grant.
-    if (continuing) {
-      const priorGrant = await tx.creditLedgerEntry.findUnique({
-        where: { idempotencyKey: `credit-trial-grant:${account.id}` },
-      });
-      if (priorGrant) return { status: 200, trialEndsAt };
-    }
-    await postCreditEntryInTx(tx, {
-      creditAccountId: account.id,
-      type: "GRANT",
-      amountCredits: TRIAL_CREDIT_GRANT,
-      refType: "TRIAL",
-      refId: user.id,
-      idempotencyKey: continuing ? `credit-trial-grant:${account.id}` : `creator-rollout-trial:${user.id}`,
-      memo: "Creator rollout: seven-day MAX trial",
-    });
     return { status: 200, trialEndsAt };
-  }, CREDIT_TX_OPTIONS);
+  });
   if (result.status === 200) after(() => ensureUserDiscordChannels(session.userId!));
   return NextResponse.json(result, { status: result.status });
 }

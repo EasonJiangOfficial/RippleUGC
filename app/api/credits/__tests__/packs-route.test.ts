@@ -22,12 +22,12 @@ const session = vi.hoisted(() => ({
   plan: "PRO" as Plan | null,
   error: null as unknown,
   /**
-   * Mirrors what `requireCreatorWithPlan` now resolves (2026-08-13): PRO/MAX
-   * are metered UNLESS the account is on a free trial. `null` means "derive it
-   * from `plan`", which is what every pre-existing test in this file wants; a
-   * test modelling a TRIALING creator sets it to `false` explicitly.
+   * Mirrors what `requireCreatorWithPlan` resolves. `null` means "derive it
+   * with the REAL `isCreditMeteredUser`" from `plan` + `adminRole`, so the
+   * route is fed the same answer production computes.
    */
   creditMetered: null as boolean | null,
+  adminRole: "USER" as string,
   /**
    * Is Ripple's trial paying for this account? Owner, 2026-08-31: *"don't allow
    * them to buy credits on trial. If they try to, tell them to upgrade to one
@@ -36,22 +36,33 @@ const session = vi.hoisted(() => ({
    */
   trialFunded: false,
 }));
-vi.mock("@/lib/editor/creator-session", () => ({
-  requireCreatorWithPlan: vi.fn(async () => ({
-    userId: "u1",
-    plan: session.plan,
-    creditMetered:
-      session.creditMetered ?? ["PRO", "MAX"].includes(session.plan as string),
-    trialFunded: session.trialFunded,
-    error: session.error,
-  })),
+vi.mock("@/lib/editor/creator-session", async () => {
+  const { isCreditMeteredUser } = await vi.importActual<typeof import("@/lib/credits/plans")>("@/lib/credits/plans");
+  return {
+    requireCreatorWithPlan: vi.fn(async () => ({
+      userId: "u1",
+      plan: session.plan,
+      creditMetered:
+        session.creditMetered ??
+        (session.plan !== null &&
+          isCreditMeteredUser({
+            plan: session.plan,
+            adminRole: session.adminRole,
+            stripeSubscriptionId: null,
+            trialEndsAt: null,
+          })),
+      trialFunded: session.trialFunded,
+      error: session.error,
+    })),
+  };
+});
+
+const editing = vi.hoisted(() => ({ paused: false }));
+vi.mock("@/lib/editor/monthly-edit-budget", () => ({
+  monthlyEditingPaused: vi.fn(async () => editing.paused),
 }));
 
-/** Is the session user a FULL admin (`isCreditExempt`, lib/credits/debit.ts)? */
-const exempt = vi.hoisted(() => ({ value: false }));
-vi.mock("@/lib/credits/debit", () => ({
-  isCreditExempt: vi.fn(async () => exempt.value),
-}));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 const stripeMock = vi.hoisted(() => ({
   /** priceId -> unit_amount, or a thrown error when the id is absent. */
@@ -82,8 +93,9 @@ beforeEach(() => {
   session.plan = "PRO";
   session.error = null;
   session.creditMetered = null;
+  session.adminRole = "USER";
   session.trialFunded = false;
-  exempt.value = false;
+  editing.paused = false;
   for (const v of ALL_ENV_VARS) {
     PREV[v] ??= process.env[v];
     delete process.env[v];
@@ -101,31 +113,36 @@ async function call() {
   return { status: res.status, body: await res.json() };
 }
 
-describe("a TRIALING creator is never sold credits", () => {
-  it("is not purchasable and is sent an EMPTY pack list", async () => {
-    // Not merely hidden by the client: a non-metered creator is never SENT the
-    // list, so no future render path can surface a Buy button to an account
-    // that is outside the credit system (owner, 2026-08-13).
+// billing-F2: a trialing creator is never sold credits. Trial edits are never
+// debited and stop at TRIAL_EDIT_LIMIT, so a pack would buy nothing.
+describe("a Max trial is NOT sold packs", () => {
+  it("is not purchasable, is told TRIAL, and gets no pack list", async () => {
     process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_starter";
     session.plan = "MAX";
-    session.creditMetered = false;
+    session.trialFunded = true;
 
     const { status, body } = await call();
 
     expect(status).toBe(200);
     expect(body.purchasable).toBe(false);
+    expect(body.reason).toBe("TRIAL");
     expect(body.packs).toEqual([]);
   });
+});
 
-  it("PROVES THE ABOVE IS NOT VACUOUS: the same MAX plan, NOT trialing, is sold packs", async () => {
+describe("a paused plan (monthly edit limit 0) is NOT sold packs", () => {
+  it("is not purchasable, is told EDITING_PAUSED, and never reaches Stripe", async () => {
     process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_starter";
-    session.plan = "MAX";
-    session.creditMetered = true;
+    stripeMock.amounts.set("price_starter", 5000);
+    editing.paused = true;
 
-    const { body } = await call();
+    const { status, body } = await call();
 
-    expect(body.purchasable).toBe(true);
-    expect(body.packs).toHaveLength(1);
+    expect(status).toBe(200);
+    expect(body.purchasable).toBe(false);
+    expect(body.reason).toBe("EDITING_PAUSED");
+    expect(body.packs).toEqual([]);
+    expect(stripeMock.retrieved).toEqual([]);
   });
 });
 
@@ -192,6 +209,7 @@ describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
     const { body } = await call();
 
     expect(body.purchasable).toBe(false);
+    expect(body.reason).toBe("PLAN_NOT_METERED");
     // Not merely hidden by the client — never SENT, so no render path can
     // surface it. `POST /api/credits/topup` 403s these plans anyway; offering
     // them a pack list would be buttons that exist to fail.
@@ -213,90 +231,36 @@ describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
   });
 
   /**
-   * ⬅️ ADMIN LEFT THE Q8 LIST ON 2026-08-31. It used to be asserted here as
-   * `purchasable: false` alongside LITE/FREE; the owner walked the sidebar's
-   * admin-only "Get more credits" link into the refusal this produced and
-   * called the resulting page a dead end. See the route docblock. The case is
-   * REWRITTEN, not deleted — Q8 itself is untouched, and LITE/FREE above prove
-   * it still bites.
+   * SPEC CHANGED 2026-10-23 (packs: "pro and max"). The 2026-08-31 ADMIN
+   * allowance and the trial refusal are gone: the ADMIN plan and a full admin
+   * are refused like LITE. A trial is refused with TRIAL (see the block above).
    */
-  it("ADMIN gets purchasable:true and the full pack list", async () => {
+  it.each([
+    { label: "plan ADMIN", plan: "ADMIN" as Plan, adminRole: "USER" },
+    { label: "a full admin", plan: "MAX" as Plan, adminRole: "ADMIN" },
+  ])("$label gets purchasable:false, PLAN_NOT_METERED and NO packs", async ({ plan, adminRole }) => {
     for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
-    session.plan = "ADMIN";
+    session.plan = plan;
+    session.adminRole = adminRole;
 
     const { body } = await call();
 
-    expect(body.purchasable).toBe(true);
-    expect(body.packs.map((p: { id: string }) => p.id)).toEqual(
-      CREDIT_PACKS.map((p) => p.id),
-    );
-  });
-
-  it("a FULL admin (MAX, unmetered since 2026-10-12) may still buy, like ADMIN", async () => {
-    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
-    session.plan = "MAX";
-    session.creditMetered = false;
-    exempt.value = true;
-
-    const { body } = await call();
-
-    expect(body.purchasable).toBe(true);
-    expect(body.packs).toHaveLength(CREDIT_PACKS.length);
-  });
-
-  /**
-   * ⚠️ Companion to the topup route's own trial case. A trial that ever reads
-   * as credit-metered must STILL be sent an empty pack list, or /credits
-   * renders Buy buttons that the top-up route then 403s — the exact
-   * list/purchase disagreement the ADMIN reversal was about.
-   */
-  it("a funded trial is never sold packs, even if it reads as credit-metered", async () => {
-    for (const p of CREDIT_PACKS) process.env[p.priceEnvVar] = `price_${p.id}`;
-    session.plan = "MAX";
-    session.trialFunded = true;
-    session.creditMetered = true;
-
-    const { body } = await call();
-
-    expect(body.purchasable).toBe(false);
-    // Q8: a non-purchasable creator is sent no figures at all, not even a size.
-    expect(body.packs).toEqual([]);
+    expect(body).toEqual({ purchasable: false, reason: "PLAN_NOT_METERED", packs: [] });
+    expect(stripeMock.retrieved).toEqual([]);
   });
 
   it("list purchasable and topup admit the SAME set — a Buy button never 403s", () => {
-    // The invariant was never "ADMIN is refused"; it is that the list and the
-    // purchase agree. Both read `creditMetered` plus the one named plan, and
-    // — since 2026-08-31 — both exclude a funded trial FIRST.
+    // Both read `creditMetered` and `trialFunded` and nothing else: no named
+    // plan, no admin carve-out.
     const packsSrc = readFileSync(join(__dirname, "../packs/route.ts"), "utf8");
     const topupSrc = readFileSync(join(__dirname, "../topup/route.ts"), "utf8");
-    // Since 2026-10-12 both also admit a FULL admin by the same predicate.
-    expect(packsSrc).toMatch(
-      /const purchasable =\s*!trialFunded && \(creditMetered \|\| plan === "ADMIN" \|\| \(await isCreditExempt\(userId\)\)\)/,
-    );
-    expect(topupSrc).toMatch(
-      /if \(!creditMetered && plan !== "ADMIN" && !\(await isCreditExempt\(userId\)\)\)/,
-    );
-  });
-
-  /**
-   * ═══ NO CREDIT TOP-UPS ON THE TRIAL (owner, 2026-08-31) ══════════════════
-   * Verbatim: *"don't allow them to buy credits on trial. If they try to, tell
-   * them to upgrade to one of the plans"*.
-   *
-   * ⚠️ PINNED ON `trialFunded`, NOT ON `creditMetered`, AND THAT IS THE WHOLE
-   * POINT OF THE TEST. A funded trial is not credit-metered TODAY, so both
-   * routes would already refuse it by accident. The SAME 2026-08-31 ruling
-   * funds the trial with real credits (lib/credits/trial-grant.ts) — the
-   * change most likely to make a trial read as metered and silently re-open
-   * both surfaces to the one cohort the owner excluded.
-   */
-  it("both routes exclude a funded trial on its OWN flag, not via creditMetered", () => {
-    const packsSrc = readFileSync(join(__dirname, "../packs/route.ts"), "utf8");
-    const topupSrc = readFileSync(join(__dirname, "../topup/route.ts"), "utf8");
-    expect(packsSrc).toMatch(/!trialFunded/);
-    expect(topupSrc).toMatch(/if \(trialFunded\)/);
-    // And the refusal must send them somewhere, not just say no.
-    expect(topupSrc).toMatch(/Upgrade to one of the plans/i);
+    expect(packsSrc).toMatch(/const purchasable = creditMetered && !trialFunded && !paused;/);
+    expect(topupSrc).toMatch(/if \(trialFunded\) \{/);
+    expect(topupSrc).toMatch(/if \(!creditMetered\) \{/);
+    for (const src of [packsSrc, topupSrc]) {
+      expect(src).not.toMatch(/isCreditExempt/);
+      expect(src).not.toMatch(/plan [!=]== "ADMIN"/);
+    }
   });
 });
 

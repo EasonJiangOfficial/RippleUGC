@@ -22,11 +22,9 @@ export const earnings = {
   "withdraw.loading": "आपकी कमाई लोड हो रही है",
   "withdraw.loadFailed": "आपकी कमाई लोड नहीं हुई। फिर कोशिश करने के लिए रिफ़्रेश करें।",
   "withdraw.available.title": "निकालने के लिए उपलब्ध",
-  // ⚠️ BOTH UNITS, ALWAYS: an editor earns credits but is paid dollars.
-  "withdraw.available.rate": "{credits} क्रेडिट · 1 क्रेडिट = $1.00",
   "withdraw.minimum.shortfall": "कम से कम ${minimum}। ${shortfall} और चाहिए।",
   "withdraw.minimum.met": "${minimum} की न्यूनतम राशि से ऊपर।",
-  "withdraw.amount.label": "कितना (क्रेडिट)",
+  "withdraw.amount.label": "कितना ($)",
   "withdraw.amount.hint.floor": "माँगने के लिए कम से कम ${minimum}।",
   "withdraw.amount.hint.range": "${minimum} से ${available} तक, ज़्यादा से ज़्यादा दो दशमलव।",
   "withdraw.cta": "${amount} माँगें",
@@ -207,8 +205,7 @@ export const earnings = {
 
   "orgCharge.title": "संगठन का शुल्क",
   "orgCharge.blurb":
-    "संगठन के काम के लिए Ripple आपको क्रेडिट नहीं देता। एक डिफ़ॉल्ट दर सेट करें, फिर जिस वीडियो में मेहनत कम या ज़्यादा हो उसे बदलें। कुल हर वीडियो की अपनी दर से बनता है।",
-  "orgCharge.creditsPerVideo": "डिफ़ॉल्ट क्रेडिट",
+    "संगठन के काम का भुगतान Ripple नहीं करता। एक डिफ़ॉल्ट दर सेट करें, फिर जिस वीडियो में मेहनत कम या ज़्यादा हो उसे बदलें। कुल हर वीडियो की अपनी दर से बनता है।",
   "orgCharge.usdPerVideo": "डिफ़ॉल्ट USD",
   "orgCharge.save": "दरें सहेजें",
   "orgCharge.saving": "सहेजा जा रहा है",
@@ -218,11 +215,10 @@ export const earnings = {
   "orgCharge.error.network": "नेटवर्क में दिक्कत, कुछ भी नहीं सहेजा गया।",
   "orgCharge.creator": "क्रिएटर",
   "orgCharge.videos": "एडिट किए गए वीडियो",
-  "orgCharge.creditsDue": "क्रेडिट",
   "orgCharge.usdDue": "USD",
   "orgCharge.emptyCreators": "इस संगठन के लिए अभी कोई पूरा वीडियो नहीं है।",
   "orgCharge.totals": "कुल",
-  "orgCharge.rateHint": "1 क्रेडिट = $1.00. डिफ़ॉल्ट हर पूरे वीडियो पर लगता है, जब तक आप उस वीडियो पर अलग दर न सेट करें।",
+  "orgCharge.rateHint": "डिफ़ॉल्ट हर पूरे वीडियो पर लगता है, जब तक आप उस वीडियो पर अलग दर न सेट करें।",
 
   "orgCharge.defaultTitle": "डिफ़ॉल्ट प्रति वीडियो",
   "orgCharge.perVideoTitle": "हर वीडियो",

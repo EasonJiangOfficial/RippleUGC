@@ -73,6 +73,10 @@ export const SETTINGS_FIELD_GRANT: Record<string, AdminGrant | null> = {
   wiseAllSendsEnabled: "settings.payouts", // global Wise emergency stop
   paypalAllSendsEnabled: "settings.payouts", // global PayPal emergency stop
   payoutLaunchAllowlist: "settings.payouts",
+  // Included monthly edits (2026-10-23). Each included edit is editor pay
+  // Ripple funds, so these sit with the money switches. null = unlimited.
+  proMonthlyEditLimit: "settings.payouts",
+  maxMonthlyEditLimit: "settings.payouts",
 
   // ── TIER 1: security / outbound reach / global feature. ──────────────────
   opsAlertEmails: "settings.security", // blinds ops AND exfiltrates

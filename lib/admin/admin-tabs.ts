@@ -36,7 +36,9 @@ export const ADMIN_TABS = [
   "referrals",
   "costs",
   "invoices",
-  "credit-calculator",
+  // TOMBSTONE (2026-10-23): the credit calculator tab went with plan credits
+  // (owner: "Just offer editing services for Pro and Max. Don't offer any
+  // credits."). A stored ?tab= holding it now falls back to the default tab.
   "escrow",
   "inspiration-content",
   "portfolio-builder",

@@ -88,6 +88,9 @@ vi.mock("@/lib/prisma", () => {
       },
       updateMany: async () => ({ count: 0 }),
     },
+    // #1849's assertPublishContextCurrent row-locks the post via $queryRaw. No
+    // row back = no deal move, which is this fixture (it never moves deals).
+    $queryRaw: async () => [],
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
   };
   return { prisma };

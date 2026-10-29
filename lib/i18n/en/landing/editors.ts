@@ -28,16 +28,19 @@
  * all five languages:
  *
  *   · The `<img alt="Ripple">` wordmark. A brand name, not a word.
- *   · The mono readouts: `3.50 CR`, `6`, `24H`, `72H`, `T+72H`, `1:1`. Digits
- *     and a unit code. `H FROM CLAIM` is NOT one of these — those are English
+ *   · The mono readouts: `$3.50`, `6`, `24H`, `72H`, `T+72H`. Digits and a
+ *     unit code. `H FROM CLAIM` is NOT one of these — those are English
  *     words, so it is `editors.specs.deliveryValue` with an `{hours}` token.
  *
  * ⚠️ EVERY FIGURE ARRIVES AS A `{token}`, NEVER GLUED ON IN JSX.
  * `translate()` wraps each substituted value in FSI…PDI, which is the only
- * reason `$1.00 USD` does not render as `USD 1.00$` for an Urdu reader. So
- * `editors.rate.creditValue` is `"{value} USD"` and not a bare ` USD` text
- * node beside `{CREDIT_VALUE_USD}`. Same for `{max}`, `{hours}`, `{credits}`
- * and `{minimum}`.
+ * reason `$3.50` does not render as `3.50$` for an Urdu reader. So the dollar
+ * figures (`{pay}`, `{minimum}`) arrive WITH their `$` inside the value, never
+ * as a bare `$` text node beside a number. Same for `{max}` and `{hours}`.
+ *
+ * ⛔ PAY IS SAID IN DOLLARS (owner, 2026-10-23). The ledger still counts
+ * credits (one credit is one dollar), but this recruiting page does not use
+ * the word, and it no longer shows the creator-pays / Ripple-keeps split.
  *
  * ⚠️ THE WITHDRAWAL PARAGRAPH IS LOAD-BEARING AND IS GUARDED.
  * `__tests__/design/editors-landing-facts.test.ts` reads
@@ -63,13 +66,12 @@ export const landingEditors = {
   "editors.hero.titleLine1": "Claim the job.",
   "editors.hero.titleLine2": "Cut it. Get paid.",
   "editors.hero.body":
-    "Ripple's creators submit short-form footage that needs an editor. You take the jobs you want from a live queue, deliver inside the window, and earn credits that withdraw as dollars.",
+    "Ripple's creators submit short-form footage that needs an editor. You take the jobs you want from a live queue, deliver inside the window, and earn {pay} for every edit you deliver.",
   "editors.hero.seeNumbers": "See the numbers",
 
   // ─── Spec plate ─────────────────────────────────────────────────────────
   "editors.specs.heading": "The job, on paper",
   "editors.specs.pay": "Pay per delivered edit",
-  "editors.specs.credit": "One credit",
   "editors.specs.claims": "Active claims, max",
   "editors.specs.delivery": "Delivery window",
   /* The one SPEC VALUE that is words rather than digits.
@@ -102,22 +104,18 @@ export const landingEditors = {
     "The clock starts when you claim, not when the job is posted. The deadline is written onto the job the moment you take it.",
   "editors.steps.balance.title": "Watch the balance move",
   "editors.steps.balance.body":
-    "Every delivered edit adds {credits} credits to your editor balance, and a credit is a dollar.",
+    "Every delivered edit adds {pay} to your editor balance.",
 
   // ─── 02 · The money ─────────────────────────────────────────────────────
   "editors.money.idx": "02 / The money",
   "editors.money.title": "One edit, itemised",
   "editors.money.note":
-    "The whole price list is four lines, and every figure is the number the system actually enforces.",
+    "The whole price list is one line, and the figure is the number the system actually enforces.",
 
   "editors.rate.heading": "Rate card / per edit",
-  "editors.rate.creatorPays": "Creator pays",
   "editors.rate.youEarn": "You earn",
-  "editors.rate.rippleKeeps": "Ripple keeps",
-  "editors.rate.oneCredit": "1 credit",
-  "editors.rate.creditValue": "{value} USD",
   "editors.rate.withdrawal":
-    "Credits accrue to your editor balance as you deliver. When you want cash, you request a withdrawal. Requesting does not send money. Ripple pays your PayPal by hand, so it is not instant. No auto-pay, no SLA. The minimum is {minimum} credits. A tax form (W-9 in the US, W-8BEN elsewhere) must be on file first.",
+    "Earnings accrue to your editor balance as you deliver. When you want cash, you request a withdrawal. Requesting does not send money. Ripple pays your PayPal by hand, so it is not instant. No auto-pay, no SLA. The minimum is {minimum}. A tax form (W-9 in the US, W-8BEN elsewhere) must be on file first.",
 
   // ─── 03 · The discipline ────────────────────────────────────────────────
   "editors.discipline.idx": "03 / The discipline",
@@ -137,9 +135,6 @@ export const landingEditors = {
   "editors.rules.delivery.title": "Delivery deadline",
   "editors.rules.delivery.body":
     "Measured from your claim. Miss it and the job is released back to the queue, so claim what you can finish.",
-  "editors.rules.parity.title": "Credits to dollars",
-  "editors.rules.parity.body":
-    "One credit is one US dollar. The rate on the job is the rate on your balance, with nothing to decode.",
 
   // ─── Closing band ───────────────────────────────────────────────────────
   "editors.closing.title": "The queue is open.",

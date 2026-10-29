@@ -43,7 +43,11 @@ describe("no boosted copy on the landing", () => {
     }
   });
 
-  it("no Lite card line or Lite absence is left to render", () => {
-    expect(Object.keys(en).filter((k) => /^plan\.(line|not)\.lite\./.test(k))).toEqual([]);
+  // 2026-10-23 ruling ("make sure lite plan is still a thing"): Lite is a card
+  // again, so its lines exist; none of them sells credits.
+  it("the Lite card has its lines back, and none of them names credits", () => {
+    const lite = Object.entries(en).filter(([k]) => /^plan\.(line|not)\.lite\./.test(k));
+    expect(lite.length).toBeGreaterThan(0);
+    expect(lite.filter(([, v]) => /credit/i.test(v))).toEqual([]);
   });
 });

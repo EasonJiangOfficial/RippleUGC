@@ -43,48 +43,34 @@ const page = fs.readFileSync(
   path.join(process.cwd(), "app/credits/page.tsx"),
   "utf8",
 );
+const layout = fs.readFileSync(
+  path.join(process.cwd(), "app/credits/layout.tsx"),
+  "utf8",
+);
 
-/** The refusal token is what the page branches on; without it nothing else holds. */
-const READS_THE_REASON =
-  page.includes("CreditPacksRefusal") && page.includes('body.reason ?? null');
-
+/**
+ * ⚠️ MOVED TO THE 2026-10-23 RULING. Plans and trials grant no credits
+ * ("Just offer editing services for Pro and Max. Don't offer any credits."),
+ * so there is no trial grant and no monthly allotment left to mislabel, and a
+ * Max trial counts as MAX for packs. The invariant is unchanged: a money
+ * surface states what will actually happen. The assertions now pin that the
+ * page promises no refill of any kind and that only a credit-metered account
+ * reaches it.
+ */
 describe("journey-06 — the trial's credit copy", () => {
-  it("reads the packs route's named refusal, rather than re-deriving it", () => {
-    expect(READS_THE_REASON).toBe(true);
+  it("promises no monthly allotment, to a trial or anyone", () => {
+    expect(page).not.toContain('<Stat label="Every month">');
+    expect(page).not.toContain("monthlyAllotmentCredits");
+    expect(page).not.toContain("Added on top of whatever is left");
+    expect(page).not.toMatch(/credits a month/i);
   });
 
-  it("does not label a one-off trial grant 'Every month'", () => {
-    // The trial branch comes FIRST and owns the allotment figure for a trial.
-    const trialStat = page.slice(
-      page.indexOf('{refusal === "TRIAL" ? ('),
-      page.indexOf('<Stat label="Every month">'),
-    );
-    expect(trialStat.length).toBeGreaterThan(0);
-    expect(trialStat).toContain("balance.monthlyAllotmentCredits");
-    // It must deny the refill in words, not merely omit the promise.
-    expect(trialStat).toContain("nothing is added next month");
-    expect(trialStat).not.toContain("Added on top of whatever is left");
-
-    // The subscription branch keeps the honest monthly copy for the cohort it
-    // is actually true for.
-    const monthlyStat = page.slice(
-      page.indexOf('<Stat label="Every month">'),
-      page.indexOf('<Stat label="Every month">') + 400,
-    );
-    expect(monthlyStat).toContain("Added on top of whatever is left");
+  it("has no trial refusal branch: a Max trial buys packs like Max", () => {
+    expect(page).not.toContain('refusal === "TRIAL"');
+    expect(page).not.toContain("aren't part of the free trial");
   });
 
-  it("the unavailable-packs sentence blames the trial, not the plan, and names a way out", () => {
-    const around = page.slice(
-      page.indexOf("Credit packs are for plans that use credits") - 1200,
-      page.indexOf("Credit packs are for plans that use credits") + 900,
-    );
-    // The plan sentence survives — it is TRUE for LITE/FREE — but only on the
-    // branch that is not the trial.
-    expect(around).toContain('refusal === "TRIAL"');
-    expect(around).toContain("aren't part of the free trial");
-    // A refusal names the one thing that resolves it.
-    expect(around).toContain("TRIAL_UPGRADE_HREF");
-    expect(around).toContain("credit-packs-trial-upgrade");
+  it("only a credit-metered account reaches the page; everyone else goes to /billing", () => {
+    expect(layout).toContain('if (!creditMetered) redirect("/billing");');
   });
 });

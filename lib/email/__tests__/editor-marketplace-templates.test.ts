@@ -23,6 +23,7 @@ import {
   buildCreatorRequestCancelledEmail,
   buildCreatorRequestClaimedEmail,
   buildCreatorRequestDeliveredEmail,
+  buildCreatorRequestReturnedEmail,
   buildEditorClaimConfirmedEmail,
   buildEditorClaimReturnedEmail,
   buildEditorJobAvailableEmail,
@@ -314,7 +315,7 @@ describe("the copy says the right thing for each state", () => {
     expect(delivery.html).toMatch(/delivery window ran out/i);
   });
 
-  it("a zero refund says so rather than printing '0 credits'", () => {
+  it("a zero refund has NO refund paragraph at all (2026-10-23)", () => {
     const mail = buildCreatorRequestCancelledEmail({
       creatorName: null,
       title: null,
@@ -322,8 +323,44 @@ describe("the copy says the right thing for each state", () => {
       cause: "CLAIM_TIMEOUT",
       linkPath: "/p",
     });
-    expect(mail.html).toMatch(/nothing was charged/i);
-    expect(mail.html).not.toMatch(/0 credits/);
+    expect(mail.html).not.toMatch(/nothing was charged|nothing to refund/i);
+    expect(mail.html).not.toMatch(/0 credits|went straight back/);
+  });
+
+  it("a creator withdrawal that refunded nothing is titled 'Edit request withdrawn'", () => {
+    const free = buildCreatorRequestCancelledEmail({
+      creatorName: null, title: null, refundedCredits: 0, cause: "CREATOR", linkPath: "/p",
+    });
+    expect(free.subject).toBe("Edit request withdrawn");
+    expect(free.html).not.toMatch(/refund/i);
+    const paid = buildCreatorRequestCancelledEmail({
+      creatorName: null, title: null, refundedCredits: 4, cause: "CREATOR", linkPath: "/p",
+    });
+    expect(paid.subject).toBe("Edit request withdrawn, and refunded");
+    expect(paid.html).toContain("4 credits</strong>");
+  });
+
+  it("claimed and returned emails promise credits back only when credits were charged", () => {
+    const base = {
+      creatorName: null,
+      title: null,
+      editorName: "Sam",
+      clocks: { deliveryDeadlineAt: new Date("2026-08-02T00:00:00Z"), scheduledAt: null },
+      linkPath: "/p",
+      now: new Date("2026-08-01T12:00:00Z"),
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const claimedFree = buildCreatorRequestClaimedEmail(base as any);
+    expect(claimedFree.html).not.toMatch(/credits go back/);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const claimedPaid = buildCreatorRequestClaimedEmail({ ...base, creditsCharged: 4 } as any);
+    expect(claimedPaid.html).toMatch(/your credits go back/);
+
+    const returnedFree = buildCreatorRequestReturnedEmail({ creatorName: null, title: null, linkPath: "/p" });
+    expect(returnedFree.html).not.toMatch(/credit|charged/i);
+    const returnedPaid = buildCreatorRequestReturnedEmail({ creatorName: null, title: null, linkPath: "/p", creditsCharged: 4 });
+    expect(returnedPaid.html).toMatch(/not charged again/);
+    expect(returnedPaid.html).toMatch(/credits go back/);
   });
 
   it("a single credit is singular", () => {

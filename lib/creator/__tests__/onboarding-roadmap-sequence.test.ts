@@ -55,13 +55,8 @@ describe("the walk: one current step, everything after it locked", () => {
     const r = build();
     expect(stateOf(r)).toEqual({
       discord: "current",
-      // ⛳ "credits" AND "finances" JOINED 2026-09-05, when the owner handed
-      // over the step videos (*"you might need to make more steps on onboarding
-      // for some of these"* — `credits.mp4`, `finances.mp4`), and "credits"
-      // MOVED to second later that day (*"Move this step above the campaign
-      // creation thing."*). This fixture is PRO, which is credit-metered, so it
-      // is not complete and everything under it locks.
-      credits: "locked",
+      // ("credits" was the second row from 2026-09-05 until it was retired
+      // 2026-10-23.)
       campaign: "locked",
       accounts: "locked",
       inspiration: "locked",
@@ -77,13 +72,10 @@ describe("the walk: one current step, everything after it locked", () => {
 
   it("finishing a step moves `current` down exactly one row", () => {
     const r = build({ discordJoined: true });
-    // ⛳ THE ROW BELOW `discord` IS "credits" SINCE 2026-09-05, not "campaign".
-    // Owner: *"Move this step above the campaign creation thing."* The property
-    // this case pins — exactly ONE row moves — is unchanged.
+    // The property this case pins — exactly ONE row moves — is unchanged.
     expect(stateOf(r)).toEqual({
       discord: "done",
-      credits: "current",
-      campaign: "locked",
+      campaign: "current",
       accounts: "locked",
       inspiration: "locked",
       editing: "locked",
@@ -145,16 +137,7 @@ describe("the walk: one current step, everything after it locked", () => {
     );
     expect(step(r, "editing").skipped).toBe(true);
     expect(step(r, "editing").state).toBe("done");
-    // ⛳ "credits" IS NOT SKIPPED ANY MORE, AND IT STILL DOES NOT HOLD LITE UP
-    // — which is the point worth pinning. It was skipped for a few hours on
-    // 2026-09-05 (LITE is outside the credit system, owner spec Q8), then the
-    // owner renamed it *"How boosted versus normal UGC deals and credits
-    // work"* and gave it a plan-neutral lesson, so it applies to LITE too. On
-    // an unmetered plan it COMPLETES rather than being hidden: the step is
-    // there, the video is watchable, and nobody is stranded on it.
-    expect(step(r, "credits").skipped).toBe(false);
-    expect(step(r, "credits").completed).toBe(true);
-    expect(step(r, "credits").state).toBe("done");
+    expect(r.steps.some((x) => (x.id as string) === "credits")).toBe(false);
     // "finances" applies to every plan, so on LITE it is the step that opens.
     expect(step(r, "finances").state).toBe("current");
     expect(step(r, "publish").state).toBe("locked");
@@ -178,14 +161,11 @@ describe("the walk: one current step, everything after it locked", () => {
     const r = build({ discordIndeterminate: true });
     expect(step(r, "discord").optional).toBe(true);
     expect(step(r, "discord").state).toBe("current");
-    // ⛳ "credits", NOT "campaign" — the row directly under `discord` since
-    // 2026-09-05. The property is the same: the step AFTER the optional one
-    // opens anyway.
-    expect(step(r, "credits").state).toBe("current");
-    expect(step(r, "campaign").state).toBe("locked");
+    // The step AFTER the optional one opens anyway.
+    expect(step(r, "campaign").state).toBe("current");
     expect(step(r, "accounts").state).toBe("locked");
     // …and it is still not anybody's `nextStep`.
-    expect(r.nextStep?.id).toBe("credits");
+    expect(r.nextStep?.id).toBe("campaign");
   });
 
   it("`publish` becomes current — never blocking — once every required step is done", () => {
@@ -195,11 +175,8 @@ describe("the walk: one current step, everything after it locked", () => {
       accountCount: 1,
       inspirationVisited: true,
       editingVisited: true,
-      // ⛳ ADDED 2026-09-05 with the two steps the owner's videos needed. This
-      // fixture means "every REQUIRED step is done", so it has to satisfy them
-      // or `publish` stays locked behind them and the case stops being about
-      // publish.
-      creditsVisited: true,
+      // This fixture means "every REQUIRED step is done", so it has to satisfy
+      // the finances step or `publish` stays locked behind it.
       financesVisited: true,
     });
     expect(step(r, "publish").state).toBe("current");
@@ -240,35 +217,14 @@ it.each(["LITE", "FREE"] as const)("drops the Benson booking link on %s", (plan)
 });
 
 /**
- * ⛳ THE `credits` STEP STOPPED BEING PLAN-SKIPPED ON 2026-09-05.
- *
- * It used to carry `skipped: !isCreditMeteredPlan(plan)` — LITE is not
- * credit-metered, so a LITE creator never saw the step. The step is now
- * plan-neutral; only its COMPLETION predicate is plan-keyed. The lessons that
- * used to finish it for LITE are gone (owner, 2026-09-16).
+ * ⛔ THE `credits` STEP WAS RETIRED 2026-10-23 (owner: "Just offer editing
+ * services for Pro and Max. Don't offer any credits."). No plan sees it.
  */
-describe("`credits` applies on every plan; only its predicate is metered", () => {
-  it("a LITE creator SEES the step and it completes without a /credits visit", () => {
-    const lite = buildCreatorOnboardingRoadmap({ ...BASE, discordJoined: true }, "LITE");
-    const s = lite.steps.find((x) => x.id === "credits")!;
-    expect(s.skipped).toBe(false);
-    expect(s.completed).toBe(true);
-    expect(s.state).toBe("done");
-    expect(lite.nextStep?.id).toBe("campaign");
-  });
-
-  it("a MAX creator still has to visit /credits", () => {
-    const max = buildCreatorOnboardingRoadmap({ ...BASE, discordJoined: true }, "MAX");
-    const s = max.steps.find((x) => x.id === "credits")!;
-    expect(s.skipped).toBe(false);
-    expect(s.completed).toBe(false);
-    expect(s.state).toBe("current");
-
-    const visited = buildCreatorOnboardingRoadmap(
-      { ...BASE, discordJoined: true, creditsVisited: true },
-      "MAX",
-    );
-    expect(visited.steps.find((x) => x.id === "credits")!.state).toBe("done");
+describe("`credits` is gone on every plan", () => {
+  it.each(["FREE", "LITE", "PRO", "MAX", "ADMIN"] as const)("%s has no credits step", (plan) => {
+    const r = buildCreatorOnboardingRoadmap({ ...BASE, discordJoined: true }, plan);
+    expect(r.steps.some((x) => (x.id as string) === "credits")).toBe(false);
+    expect(r.nextStep?.id).toBe("campaign");
   });
 });
 
@@ -304,13 +260,11 @@ describe("MANUAL mode: the creator ticks their own steps", () => {
   it("a step the system CANNOT see waits for the tick as well — one rule, not two", () => {
     // `campaign` has no deal behind it, so its live predicate is false. It is
     // reached the only way any MANUAL step is reached: the row above was ticked.
-    // ⛳ TWO ticks, not one, since 2026-09-05: "credits" sits between them and
-    // in MANUAL mode it waits for its own tick like every other row.
     const ticked = { manualCompletedAt: new Date("2026-09-05T12:00:00.000Z") };
     const r = build({
       ...manual,
       discordJoined: true,
-      stepProgress: { discord: ticked, credits: ticked },
+      stepProgress: { discord: ticked },
     });
     expect(step(r, "campaign").completed).toBe(false);
     expect(step(r, "campaign").state).toBe("current");
@@ -331,10 +285,9 @@ describe("MANUAL mode: the creator ticks their own steps", () => {
       stepProgress: { discord: { manualCompletedAt: new Date("2026-09-04T12:00:00.000Z") } },
     });
     expect(step(r, "discord").state).toBe("done");
-    // ⛳ "credits" is the row under `discord` since 2026-09-05, and a MANUAL
-    // creator ticks it themselves like any other.
-    expect(step(r, "credits").state).toBe("current");
-    expect(step(r, "credits").canCheckOff).toBe(true);
+    // …and a MANUAL creator ticks the next row themselves like any other.
+    expect(step(r, "campaign").state).toBe("current");
+    expect(step(r, "campaign").canCheckOff).toBe(true);
   });
 
   it("later steps can be marked complete without earlier tasks", () => {
@@ -358,10 +311,7 @@ describe("MANUAL mode: the creator ticks their own steps", () => {
         accounts: done,
         inspiration: done,
         editing: done,
-        // ⛳ ADDED 2026-09-05: in MANUAL mode a step is done when the creator
-        // ticks it, so the two new steps need ticks here for the same reason
-        // every other row above does.
-        credits: done,
+        // In MANUAL mode a step is done when the creator ticks it.
         finances: done,
       },
     });

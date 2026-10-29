@@ -103,14 +103,6 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     // and it is intact: "discord" is absent from the countable list below
     // while every OTHER required step is present.
     expect(countableIds(r)).toEqual([
-      // ⛳ "credits" JOINED THIS LIST 2026-09-05 TOO, later the same day, and
-      // it is a REVERSAL. It was `skipped` on FREE (owner spec Q8: *"LITE isn't
-      // credit-metered at all"*) until the owner renamed it *"How boosted
-      // versus normal UGC deals and credits work"* and put the plan-neutral
-      // boosted lesson on it. Skipping it would have hidden that video from
-      // every LITE and FREE creator, so the step applies to all of them and
-      // only its completion predicate is credit-metered.
-      "credits",
       "campaign",
       "accounts",
       "inspiration",
@@ -124,15 +116,9 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     expect(r.steps.filter((s) => !s.skipped).some((s) => s.id === "discord")).toBe(false);
   });
 
+  // SPEC CHANGE 2026-10-23: the credits onboarding step is removed from every list in this file.
   it("an unconfigured deployment leaves nextStep exactly where it was: campaign", () => {
-    // ⛳ STILL "campaign" AFTER THE 2026-09-05 MOVE, and the reason is worth
-    // reading. "credits" now sits ABOVE this row — but this fixture passes no
-    // plan, so it resolves to FREE, which is not credit-metered, so that step
-    // completes on its lessons alone (there are none here) and the walk carries
-    // straight on. That is the "a LITE creator is never stranded on the new
-    // step" half of the ruling, observed from the other side.
     const r = buildCreatorOnboardingRoadmap({ ...newCreator, discordJoinConfigured: false });
-    expect(r.steps.find((s) => s.id === "credits")?.completed).toBe(true);
     expect(r.nextStep?.id).toBe("campaign");
   });
 
@@ -214,14 +200,6 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     // countable list, and it is FIRST.
     expect(countableIds(r)).toEqual([
       "discord",
-      // ⛳ "credits" JOINED THIS LIST 2026-09-05 TOO, later the same day, and
-      // it is a REVERSAL. It was `skipped` on FREE (owner spec Q8: *"LITE isn't
-      // credit-metered at all"*) until the owner renamed it *"How boosted
-      // versus normal UGC deals and credits work"* and put the plan-neutral
-      // boosted lesson on it. Skipping it would have hidden that video from
-      // every LITE and FREE creator, so the step applies to all of them and
-      // only its completion predicate is credit-metered.
-      "credits",
       "campaign",
       "accounts",
       "inspiration",
@@ -293,9 +271,6 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
       // list is named instead, which is what actually carries the claim:
       // "discord" is not in it.
       expect(countableIds(r)).toEqual([
-        // ⛳ "credits" APPLIES ON EVERY PLAN SINCE 2026-09-05 (see the note on
-        // the first countable list in this file), so it joins the FREE list.
-        "credits",
         "campaign",
         "accounts",
         "inspiration",
@@ -396,8 +371,6 @@ describe("AN UNCONFIGURED / NOT-APPLICABLE PARTNER CALL MUST NOT BLOCK ANYTHING"
       // The countable list is the same either way — the retired signal cannot
       // add, remove, or de-count a row.
       expect(countableIds(r), `required=${required}`).toEqual([
-        // ⛳ "credits" APPLIES ON EVERY PLAN SINCE 2026-09-05, and sits second.
-        "credits",
         "campaign",
         "accounts",
         "inspiration",

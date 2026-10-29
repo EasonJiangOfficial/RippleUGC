@@ -75,6 +75,7 @@ function detail(postId: string): PostDetailPayload {
       importedPost: false,
       metrics: { views: 1000 * n, likes: 10 * n, comments: n, shares: n, saves: null, engagementRate: 0.011 },
     },
+    combined: null,
     copies: [],
     history: [],
     feedback: [],
@@ -232,6 +233,80 @@ describe("<CreatorVideosCard /> — query params", () => {
       target: { value: "deal-1" },
     });
     await waitFor(() => expect(lastQuery().get("campaignId")).toBe("deal-1"));
+  });
+
+  // Owner 2026-10-28: "Allow me to sort videos by the UGC deal." The filter
+  // existed but sat last in the header, capped at 11rem.
+  it("the UGC deal filter is the header's first control, even with one deal", async () => {
+    renderCard({ campaignOptions: [{ id: "deal-1", name: "Glow Serum" }] });
+    await screen.findByText("1–12 of 24");
+    const header = screen.getByRole("heading", { name: "Videos" }).closest("div")!.parentElement!;
+    const controls = header.querySelectorAll("select, button, input");
+    expect(controls[0]).toBe(screen.getByRole("combobox", { name: "Videos UGC deal filter" }));
+  });
+
+  it("the chosen deal reads in full on the closed select (no 11rem cap)", async () => {
+    const name = "Glow Serum Summer Launch Partnership";
+    renderCard({ campaignOptions: [{ id: "deal-1", name }] });
+    await screen.findByText("1–12 of 24");
+    const select = screen.getByRole("combobox", { name: "Videos UGC deal filter" }) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "deal-1" } });
+    await waitFor(() => expect(lastQuery().get("campaignId")).toBe("deal-1"));
+    expect(select.selectedOptions[0]).toHaveTextContent(name);
+    expect(select.className).not.toContain("max-w-[11rem]");
+    expect(select.className).toContain("max-w-full");
+  });
+
+  it("no deals: no deal filter", async () => {
+    renderCard({ campaignOptions: [] });
+    await screen.findByText("1–12 of 24");
+    expect(screen.queryByRole("combobox", { name: "Videos UGC deal filter" })).not.toBeInTheDocument();
+  });
+});
+
+describe("<CreatorVideosCard /> — one tile per video (owner 2026-10-28)", () => {
+  function serve(videos: TopVideo[]) {
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: string) => {
+      const url = new URL(String(input), "http://x");
+      if (url.pathname.endsWith("/top-videos")) {
+        const page: TopVideosPage = { videos, nextOffset: null, total: videos.length, range: "all" };
+        return { ok: true, status: 200, json: async () => page };
+      }
+      return base(input);
+    });
+  }
+
+  it("a tile shows the video's totals; '—' only when the total is null", async () => {
+    serve([
+      // A YouTube representative whose Instagram copy reports shares: a number, not "—".
+      video(1, { platform: "YOUTUBE", platforms: ["INSTAGRAM", "YOUTUBE"], views: 5400, shares: 3, saves: 0 }),
+      // YouTube only: no platform reports shares or saves.
+      video(2, { platform: "YOUTUBE", platforms: ["YOUTUBE"], shares: null, saves: null }),
+    ]);
+    renderCard();
+    await screen.findByRole("button", { name: /^Clip 1,/ });
+    expect(tile(1)).toHaveAccessibleName("Clip 1, 5.4K views");
+    fireEvent.click(screen.getByRole("button", { name: "Shares" }));
+    await waitFor(() => expect(tile(1)).toHaveAccessibleName("Clip 1, 3 shares"));
+    expect(tile(2)).toHaveAccessibleName("Clip 2, — shares");
+    fireEvent.click(screen.getByRole("button", { name: "Saves" }));
+    await waitFor(() => expect(tile(1)).toHaveAccessibleName("Clip 1, 0 saves"));
+    expect(tile(2)).toHaveAccessibleName("Clip 2, — saves");
+  });
+
+  it("one pill carries every platform of the video and opens the representative's post", async () => {
+    serve([video(1, { platforms: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] })]);
+    renderCard();
+    await screen.findByRole("button", { name: /^Clip 1,/ });
+    const pill = screen.getByRole("link", { name: "Open on TikTok" });
+    expect(pill).toHaveAttribute("href", "https://www.tiktok.com/@ana/video/1");
+    expect(within(pill).getAllByRole("img").map((i) => i.getAttribute("aria-label"))).toEqual([
+      "Instagram",
+      "TikTok",
+      "YouTube",
+    ]);
+    expect(screen.getAllByRole("link", { name: /^Open on/ })).toHaveLength(1);
   });
 });
 

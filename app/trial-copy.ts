@@ -223,12 +223,13 @@ export function trialEndingHeadline(endsAt: Date): string {
  * The live-trial body. Same three facts the ended copy carries (where they
  * are, what the choice is, that nothing is charged yet) with the one addition
  * that only makes sense before the fact: choosing now costs no interruption.
- * The choice is Max or Pro: Lite is off sale (owner, 2026-10-21).
+ * The choice is Max, Pro or Lite: Lite is a sold plan again (owner,
+ * 2026-10-23).
  */
 export function trialEndingBody(endsAt: Date): string {
   return `You are on Max for the rest of your trial, until ${trialEndsOnLabel(
     endsAt,
-  )}. Pick a plan before then and you keep posting without a break: keep Max, or step down to Pro.`;
+  )}. Pick a plan before then and you keep posting without a break: keep Max, step down to Pro, or step down to Lite.`;
 }
 
 /**

@@ -153,28 +153,68 @@ export const LATE_CHOICE_COPY = {
     "If you do nothing, we cancel it and refund you automatically after another 24 hours.",
 } as const;
 
+/**
+ * THE CREDIT CLAUSES ARE TRUE ONLY WHEN MONEY MOVED (2026-10-23). Editing is
+ * included in Pro and Max, so most requests carry `creditsCharged === 0` and
+ * "Your credits stay on it" / "returns your credits" would describe a charge
+ * that never happened. `LATE_CHOICE_COPY` above is the CHARGED wording; this
+ * returns it as is when `creditsCharged > 0` and drops the clause at 0.
+ */
+export function lateChoiceCopy(creditsCharged: number) {
+  if (creditsCharged > 0) return LATE_CHOICE_COPY;
+  return {
+    heading: LATE_CHOICE_COPY.heading,
+    note: LATE_CHOICE_COPY.note,
+    repool: {
+      label: LATE_CHOICE_COPY.repool.label,
+      note: "Puts the job back in the pool.",
+    },
+    refund: {
+      label: "Cancel the job",
+      note: "Cancels the job.",
+    },
+    ifIgnored: "If you do nothing, we cancel it automatically after another 24 hours.",
+  } as const;
+}
+
 /** Remaining grace, named in hours so the creator sees a clock, not a slogan. */
 export function lateChoiceIgnoredNote(
   deliveryDeadlineAt: string | Date | null,
   now: Date = new Date(),
+  creditsCharged = 0,
 ): string {
-  if (!deliveryDeadlineAt) return LATE_CHOICE_COPY.ifIgnored;
+  const copy = lateChoiceCopy(creditsCharged);
+  const and = creditsCharged > 0 ? " and refund you" : "";
+  if (!deliveryDeadlineAt) return copy.ifIgnored;
   const due =
     deliveryDeadlineAt instanceof Date
       ? deliveryDeadlineAt
       : new Date(deliveryDeadlineAt);
-  if (Number.isNaN(due.getTime())) return LATE_CHOICE_COPY.ifIgnored;
+  if (Number.isNaN(due.getTime())) return copy.ifIgnored;
   const remainingMs =
     due.getTime() + EDIT_REQUEST_LATE_DECISION_GRACE_MS - now.getTime();
   if (remainingMs <= 0) {
-    return "If you do nothing, we cancel it and refund you automatically any moment now.";
+    return `If you do nothing, we cancel it${and} automatically any moment now.`;
   }
   const hours = Math.max(1, Math.ceil(remainingMs / 3_600_000));
-  return `If you do nothing, we cancel it and refund you automatically in ${hours} hour${hours === 1 ? "" : "s"}.`;
+  return `If you do nothing, we cancel it${and} automatically in ${hours} hour${hours === 1 ? "" : "s"}.`;
 }
 
 /** `1 credit` / `4 credits` — a hard-coded plural reads as a bug to the person
  *  being told what their balance is. */
+/**
+ * The state's label, told truthfully. The two timeout states are labelled
+ * "Refunded: ..." in the table above, which is only true when credits were
+ * charged; an included edit that timed out refunded nothing.
+ */
+export function creatorRequestLabel(r: CreatorRequestDto): string {
+  const meta = CREATOR_REQUEST_STATE_META[r.state];
+  if (r.creditsCharged > 0) return meta.label;
+  if (r.state === "TIMED_OUT_UNCLAIMED") return "Cancelled: nobody claimed it";
+  if (r.state === "TIMED_OUT_UNDELIVERED") return "Cancelled: editor didn't deliver";
+  return meta.label;
+}
+
 export function credits(n: number, noun = "credit"): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }

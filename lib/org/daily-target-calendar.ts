@@ -238,6 +238,21 @@ interface CalendarScope {
   deals: CalendarDeal[];
 }
 
+/**
+ * THE DEAL SET's row predicate (module doc): the creator's own deal rows, not
+ * a master, with a live account inside the org's display lens. The org-root
+ * row is dropped after the read ({@link isOrgRootBrandCampaign}). Exported so
+ * the coach's deal edit (lib/org/member-deal-edit.ts) narrows THIS set and
+ * never re-derives it.
+ */
+export function orgDealSetWhere(
+  gate: { orgId: string; orgKind: OrgKind },
+  creatorId: string,
+): Prisma.CampaignWhereInput {
+  const lens = orgVisibleAccountWhere(creatorId, { id: gate.orgId, orgType: gate.orgKind });
+  return { userId: creatorId, isMaster: false, connectedAccounts: { some: lens } };
+}
+
 /** The creator's zone and THE DEAL SET (module doc), read once per answer. */
 async function readCalendarScope(
   gate: { orgId: string; orgKind: OrgKind },
@@ -258,7 +273,7 @@ async function readCalendarScope(
       },
     }),
     prisma.campaign.findMany({
-      where: { userId: creatorId, isMaster: false, connectedAccounts: { some: lens } },
+      where: orgDealSetWhere(gate, creatorId),
       select: { id: true, userId: true, brandId: true, dailyVideos: true, createdAt: true, archivedAt: true },
     }),
   ]);

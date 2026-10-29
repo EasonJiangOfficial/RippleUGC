@@ -27,6 +27,12 @@ import {
 } from "@/lib/platform-post-identity";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { orgCanonicalAccountWhere } from "@/lib/brand/member-visibility";
+import {
+  groupSameVideo,
+  postedInWindow,
+  type SameVideoGroup,
+  type SameVideoInputRow,
+} from "@/lib/org/video-group";
 import type {
   ContentData,
   DashboardPlatform,
@@ -148,6 +154,38 @@ const TOP_VIDEOS_ORDER_BY: Prisma.PlatformPostOrderByWithRelationInput[] = [
   { postedAt: "desc" },
   { id: "asc" },
 ];
+
+/**
+ * The per-creator Videos card's read: {@link TOP_VIDEOS_SELECT} plus the edges
+ * {@link groupSameVideo} joins copies on (the scheduled post, directly or
+ * through a Facebook crosspost leg) and the posting account's UGC deal.
+ */
+const CREATOR_VIDEOS_SELECT = {
+  ...TOP_VIDEOS_SELECT,
+  connectedAccountId: true,
+  connectedAccount: { select: { userId: true, username: true, campaignId: true } },
+  scheduledPostTarget: { select: { scheduledPostId: true } },
+  facebookCrosspostTarget: { select: { scheduledPostId: true } },
+} satisfies Prisma.PlatformPostSelect;
+
+type RawCreatorVideoRow = Prisma.PlatformPostGetPayload<{
+  select: typeof CREATOR_VIDEOS_SELECT;
+}>;
+
+/** One per-creator row: the content row plus the grouping edges. */
+type CreatorVideoRow = ContentPostRow & SameVideoInputRow;
+
+function toCreatorVideoRow(p: RawCreatorVideoRow): CreatorVideoRow {
+  return {
+    ...toContentPostRow(p),
+    connectedAccountId: p.connectedAccountId ?? null,
+    campaignId: p.connectedAccount.campaignId ?? null,
+    scheduledPostId:
+      p.scheduledPostTarget?.scheduledPostId ??
+      p.facebookCrosspostTarget?.scheduledPostId ??
+      null,
+  };
+}
 
 /** Shape of one raw PlatformPost row returned by {@link TOP_VIDEOS_SELECT}. */
 type RawTopVideoRow = Prisma.PlatformPostGetPayload<{
@@ -430,14 +468,12 @@ function toIdentityMap(
 }
 
 /**
- * Serialize one de-duped row into the client `TopVideo` shape. `perCreator`
- * adds the per-creator fields (shares, saves, platforms); without it the shape
- * is the dashboards' unchanged one.
+ * Serialize one de-duped row into the dashboards' client `TopVideo` shape
+ * (no shares / saves / platforms keys: that payload is pinned unchanged).
  */
 function toTopVideo(
   r: ContentPostRow,
   identityByCreator: ReadonlyMap<string, CreatorIdentity>,
-  perCreator = false,
 ): TopVideo {
   const identity = identityByCreator.get(r.creatorId);
   return {
@@ -452,15 +488,72 @@ function toTopVideo(
     views: r.viewCount,
     likes: r.likeCount,
     comments: r.commentCount,
-    ...(perCreator
-      ? { shares: r.shareCount, saves: r.savedCount, platforms: r.platforms ?? [r.platform] }
-      : {}),
     creatorId: r.creatorId,
     creatorName: identity?.name ?? null,
     username: r.username,
     creatorEmail: identity?.email ?? null,
     postedAt: (r.postedAt ?? new Date(0)).toISOString(),
   };
+}
+
+/**
+ * Serialize one VIDEO for the per-creator Videos card: the representative
+ * copy's identity (row id, link, thumbnail, caption, handle) carrying the
+ * video's TOTALS across every platform it went out on, every platform, and
+ * the date it was first posted.
+ */
+function toCreatorTopVideo(
+  g: SameVideoGroup<CreatorVideoRow>,
+  identityByCreator: ReadonlyMap<string, CreatorIdentity>,
+): TopVideo {
+  return {
+    ...toTopVideo(g.representative, identityByCreator),
+    views: g.totals.views,
+    likes: g.totals.likes,
+    comments: g.totals.comments,
+    shares: g.totals.shares,
+    saves: g.totals.saves,
+    platforms: PLATFORMS.filter((p) => g.platforms.includes(p)),
+    postedAt: (g.firstPostedAt ?? new Date(0)).toISOString(),
+  };
+}
+
+/** The total each per-creator sort ranks on; an unreported metric sorts last. */
+function creatorSortValue(g: SameVideoGroup<CreatorVideoRow>, sort: CreatorVideosSort): number {
+  switch (sort) {
+    case "recent":
+      return 0;
+    case "views":
+      return g.totals.views;
+    case "likes":
+      return g.totals.likes;
+    case "comments":
+      return g.totals.comments;
+    case "shares":
+      return g.totals.shares ?? -1;
+    case "saves":
+      return g.totals.saves ?? -1;
+  }
+}
+
+/**
+ * Per-creator order: the sort's total desc, then first-posted desc, then the
+ * representative's row id asc. A TOTAL order, so offset paging never repeats
+ * or skips a tile. "Newest" (`recent`) is the first-posted date alone.
+ */
+function orderCreatorVideos(
+  groups: readonly SameVideoGroup<CreatorVideoRow>[],
+  sort: CreatorVideosSort,
+): SameVideoGroup<CreatorVideoRow>[] {
+  return [...groups].sort((a, b) => {
+    const d = creatorSortValue(b, sort) - creatorSortValue(a, sort);
+    if (d !== 0) return d;
+    const t = (b.firstPostedAt?.getTime() ?? 0) - (a.firstPostedAt?.getTime() ?? 0);
+    if (t !== 0) return t;
+    const ai = a.representative.id;
+    const bi = b.representative.id;
+    return ai < bi ? -1 : ai > bi ? 1 : 0;
+  });
 }
 
 /**
@@ -677,13 +770,22 @@ export interface TopVideosQuery {
    */
   sort?: TopVideosSort | CreatorVideosSort;
   /**
-   * PER-CREATOR routes only (contract D). Every sort, `views` and `recent`
-   * included, breaks a full tie on the PlatformPost row `id` asc (a total
-   * order), and each row also carries `shares`, `saves` and `platforms`.
-   * The dashboard routes omit it, so their order and their payload keys stay
-   * byte-identical.
+   * PER-CREATOR routes only (contract D, owner 2026-10-28: one block per
+   * video). Rows are grouped into VIDEOS by {@link groupSameVideo} over the
+   * creator's whole lens, each video's counts are its totals across every
+   * platform, and each row also carries `shares`, `saves` and `platforms`.
+   * Every sort breaks a full tie on first-posted desc, then the representative
+   * row `id` asc (a total order). The dashboard routes omit it, so their order
+   * and their payload keys stay byte-identical.
    */
   perCreator?: boolean;
+  /**
+   * PER-CREATOR only: one UGC deal. A video belongs to the deal of its
+   * most-viewed copy (the calendar's rule), so a video is listed under one
+   * deal, never split. Applied in memory over the lens, so it can only
+   * narrow it.
+   */
+  campaignId?: string;
   /** Injectable clock for deterministic trailing-window tests. */
   now?: Date;
 }
@@ -760,6 +862,41 @@ export async function aggregateTopVideos(
     end: query.end,
     now: query.now,
   });
+
+  if (query.perCreator) {
+    // The whole lens, undated: a video is in the window when ANY of its copies
+    // is, and its totals cover every copy, so the window and the deal filter
+    // apply to whole videos AFTER grouping, never to rows before it.
+    const raw = await prisma.platformPost.findMany({
+      where: {
+        connectedAccount: {
+          userId: { in: [...memberIds] },
+          disconnectedAt: null,
+          ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
+          ...(accountWhere ?? {}),
+        },
+        ...(scopeBrandId || hideMarkedIrrelevant ? { markedIrrelevantAt: null } : {}),
+      },
+      select: CREATOR_VIDEOS_SELECT,
+      orderBy: TOP_VIDEOS_ORDER_BY,
+    });
+    const deal = query.campaignId?.trim() || null;
+    // No `dedupePlatformPosts` first: `groupSameVideo` already counts one
+    // platform post fetched by two providers as ONE clip (max, never sum),
+    // and dropping the duplicate row up front would also drop its edges (the
+    // scheduled post may sit on the lower-viewed copy).
+    const groups = groupSameVideo(raw.map(toCreatorVideoRow)).filter(
+      (g) => (!deal || g.dealId === deal) && postedInWindow(g, window),
+    );
+    const ordered = orderCreatorVideos(groups, query.sort ?? "views");
+    const slice = ordered.slice(offset, offset + limit);
+    return {
+      videos: slice.map((g) => toCreatorTopVideo(g, identityByCreator)),
+      nextOffset: offset + slice.length < ordered.length ? offset + slice.length : null,
+      total: ordered.length,
+      range,
+    };
+  }
   const postedAtFilter =
     window.gte || window.lte
       ? {
@@ -807,7 +944,7 @@ export async function aggregateTopVideos(
   // both orders are total/deterministic, so the offset cursor stays stable.
   const sort = query.sort ?? "views";
   const ordered =
-    query.perCreator || (sort !== "recent" && sort !== "views")
+    sort !== "recent" && sort !== "views"
       ? orderRankedByMetric(ranked, sort)
       : sort === "recent"
         ? orderRankedByRecency(ranked)
@@ -817,7 +954,7 @@ export async function aggregateTopVideos(
   const nextOffset = offset + slice.length < total ? offset + slice.length : null;
 
   return {
-    videos: slice.map((r) => toTopVideo(r, identityByCreator, query.perCreator)),
+    videos: slice.map((r) => toTopVideo(r, identityByCreator)),
     nextOffset,
     total,
     range,

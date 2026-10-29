@@ -76,6 +76,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Clock, Layers } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
+import { startCreditTopup } from "@/components/credits/start-topup";
 import { Card } from "@/components/shadcn/card";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { Input } from "@/components/ui/Input";
@@ -406,6 +407,14 @@ export function BatchPlanPanel({
   const editCostNote = batchEditCostNote(editOffer);
   const editBlocked =
     editOffer.offered && editOffer.blocked !== null ? editOffer.blocked : null;
+  // The ONE buy action on this screen: the over-limit refusal's.
+  const [buyError, setBuyError] = useState<string | null>(null);
+  const buyCredits = useCallback(() => {
+    setBuyError(null);
+    void startCreditTopup("create").then((res) => {
+      if (!res.ok) setBuyError(res.error);
+    });
+  }, []);
   /**
    * ⛔ THE DISCORD ANSWER NO LONGER DISABLES ANYTHING.
    *
@@ -957,8 +966,18 @@ export function BatchPlanPanel({
             notes={notes}
             onNotes={setNotes}
             editCostNote={editCostNote}
-            editCostLabel={editOffer.offered && editOffer.creditMetered && editOffer.editCount > 0 ? `${editOffer.totalCredits} ${editOffer.totalCredits === 1 ? "credit" : "credits"}` : !autoEdit ? "Free" : null}
+            editCostLabel={
+              // A figure rides the button ONLY when something is owed and the
+              // balance covers it; never a "Free" suffix (2026-10-23).
+              editOffer.offered && editOffer.creditMetered && editOffer.editCount > 0 &&
+              editOffer.totalCredits > 0 && editBlocked?.reason !== "MONTHLY_EDIT_LIMIT"
+                ? `${editOffer.totalCredits} ${editOffer.totalCredits === 1 ? "credit" : "credits"}`
+                : null
+            }
             editBlockedDetail={editBlocked?.detail ?? null}
+            editBlockedBuyable={editBlocked?.reason === "MONTHLY_EDIT_LIMIT"}
+            buyError={buyError}
+            onBuyCredits={buyCredits}
             onStart={start}
           />
         )}
@@ -1009,6 +1028,9 @@ function PlanScreen({
   editCostNote,
   editCostLabel,
   editBlockedDetail,
+  editBlockedBuyable,
+  buyError,
+  onBuyCredits,
   onStart,
 }: {
   readonly campaigns: readonly BatchPlanCampaign[];
@@ -1045,6 +1067,9 @@ function PlanScreen({
   readonly editCostNote: string | null;
   readonly editCostLabel: string | null;
   readonly editBlockedDetail: string | null;
+  readonly editBlockedBuyable: boolean;
+  readonly buyError: string | null;
+  readonly onBuyCredits: () => void;
   readonly onStart: () => void;
 }) {
   return (
@@ -1185,6 +1210,22 @@ function PlanScreen({
             >
               {editBlockedDetail}
             </p>
+          )}
+          {editBlockedDetail && editBlockedBuyable && (
+            <div>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={onBuyCredits}
+                data-testid="batch-edit-buy-credits"
+              >
+                Buy top-up credits
+              </Button>
+              {buyError && (
+                <p className="mt-1 text-caption text-[var(--color-danger)]">{buyError}</p>
+              )}
+            </div>
           )}
         </div>
       )}

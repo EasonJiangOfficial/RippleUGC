@@ -18,14 +18,21 @@
  * both are asserted here against the REAL tier data rather than a fixture, so
  * the day a limit stops differing the card stops repeating it on its own.
  *
- * ⬅️ 2026-10-21: the tiers on sale are PRO and MAX again (owner: "Old plans
- * exactly"), so PRO is the entry tier — it lists in full — and MAX is the one
- * card that says "Everything in Pro, plus:". The Lite→Pro cases that stood
- * here were rewritten one rung up; the delta rule itself is unchanged.
+ * ⬅️ 2026-10-21: the pre-V2 plans came back (owner: "Old plans exactly"),
+ * and PRO posts 10 a day where LITE posts 40, so "Everything in Lite, plus:"
+ * on PRO would promise PRO something it does not have. PRO therefore lists in
+ * full, and MAX is the one card that says "Everything in Pro, plus:". The
+ * Lite→Pro cases that stood here were rewritten one rung up; the delta rule
+ * itself is unchanged.
+ *
+ * ⬅️ 2026-10-23: LITE is a sold plan again (owner: "make sure lite plan is
+ * still a thing"). It is a THIRD card that inherits from nothing, for the same
+ * reason PRO does. Plans no longer state a credit allotment (owner: "Don't
+ * offer any credits."), so the cases that pinned "N credits a month for
+ * editing" now pin "Video editing done for you".
  */
 import { describe, expect, it } from "vitest";
 
-import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import {
   NON_PHONE_POSTING_FEATURE,
   PLAN_FEATURES,
@@ -49,19 +56,20 @@ const CARD_FEATURES = [...PLAN_FEATURES].sort(
   (a, b) => includedTierCount(b) - includedTierCount(a),
 );
 
-/** The tiers that inherit from one below them. PRO (the entry tier) inherits from nothing. */
+/** The tiers that inherit from one below them. LITE inherits from nothing. */
 const INHERITING_TIERS = SOLD_TIERS.filter(
   (t) => TIER_BELOW[t] !== null,
 ) as readonly Exclude<SoldTier, "lite">[];
 
 describe("the inheritance line", () => {
-  it("Pro (the entry tier on sale) has none — it lists in full; so does off-sale Lite", () => {
-    expect(INHERITING_TIERS).toEqual(["max"]);
-    expect(tierInheritLine("pro")).toBeNull();
+  // 2026-10-23: the new Lite (1 deal, 5 a day) is strictly below Pro (3, 20), so Pro inherits it again.
+  it("only Lite has none — it is the entry tier and lists in full", () => {
+    expect(INHERITING_TIERS).toEqual(["pro", "max"]);
     expect(tierInheritLine("lite")).toBeNull();
   });
 
   it("names the tier BELOW, in the owner's words", () => {
+    expect(tierInheritLine("pro")).toBe("Everything in Lite, plus:");
     expect(tierInheritLine("max")).toBe("Everything in Pro, plus:");
   });
 
@@ -79,8 +87,9 @@ describe("the inheritance line", () => {
 });
 
 describe("/pricing card rows are the delta from the tier below", () => {
-  it("Pro keeps every row — it inherits from nothing", () => {
-    expect(tierDeltaFeatures(CARD_FEATURES, "pro")).toEqual(CARD_FEATURES);
+  // 2026-10-23: Lite is the tier that inherits from nothing now.
+  it("Lite keeps every row — it inherits from nothing", () => {
+    expect(tierDeltaFeatures(CARD_FEATURES, "lite")).toEqual(CARD_FEATURES);
   });
 
   it.each(INHERITING_TIERS)(
@@ -135,6 +144,14 @@ describe("/pricing card rows are the delta from the tier below", () => {
     },
   );
 
+  // Review UI-1 (2026-10-23): "Everything in Lite, plus:" on Pro is a promise,
+  // so nothing Lite has may be missing on Pro.
+  it("Pro has every row Lite has, so 'Everything in Lite' is true", () => {
+    for (const f of PLAN_FEATURES) {
+      if (f.lite !== false) expect(f.pro, f.name).not.toBe(false);
+    }
+  });
+
   it("Pro still shows the Research agent as an absence", () => {
     // Not vacuous: it is `false` on Lite AND on Pro, so it is exactly the row
     // a naive delta would erase.
@@ -162,8 +179,9 @@ describe("landing card bullets are the delta from the tier below", () => {
       (i) => PLAN_LANDING_INCLUDED[tier][i],
     );
 
-  it("Pro keeps every bullet", () => {
-    expect(bullets("pro")).toEqual([...PLAN_LANDING_INCLUDED.pro]);
+  // 2026-10-23: Lite is the entry tier again, so it is the one that keeps every bullet.
+  it("Lite keeps every bullet", () => {
+    expect(bullets("lite")).toEqual([...PLAN_LANDING_INCLUDED.lite]);
   });
 
   it.each(INHERITING_TIERS)("%s: repeats no bullet from the tier below", (tier) => {
@@ -188,12 +206,14 @@ describe("landing card bullets are the delta from the tier below", () => {
     },
   );
 
-  it("Pro states the restored pre-V2 numbers (owner, 2026-10-21)", () => {
+  // 2026-10-23 ruling: Pro posts 20 a day ("up the pro to 20 posts a day").
+  it("Pro states its numbers (owner, 2026-10-21 and 2026-10-23)", () => {
     const joined = bullets("pro").join(" | ");
-    expect(joined).toContain("10 posts per day");
+    expect(joined).toContain("20 posts per day");
     expect(joined).toContain("3 UGC Deals");
     expect(joined).toContain("3 view refreshes per day");
-    expect(joined).toContain(`${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month for editing`);
+    expect(joined).toContain("Video editing done for you");
+    expect(joined).not.toMatch(/credit/i);
   });
 
   it("Max keeps its own numbers and its MAX-only features", () => {
@@ -201,7 +221,7 @@ describe("landing card bullets are the delta from the tier below", () => {
     expect(joined).toContain("40 posts per day");
     expect(joined).toContain("10 UGC Deals");
     expect(joined).toContain("5 view refreshes per day");
-    expect(joined).toContain(`${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month for editing`);
+    expect(joined).not.toMatch(/credit/i);
     expect(joined).toContain("AI research agent");
   });
 
@@ -211,7 +231,7 @@ describe("landing card bullets are the delta from the tier below", () => {
     for (const shared of [
       "Google Drive batch import",
       "Video inspiration scraper",
-      "Video editing done for you (auto-editing and editor requests)",
+      "Video editing done for you",
     ]) {
       expect(PLAN_LANDING_INCLUDED.pro).toContain(shared);
       expect(PLAN_LANDING_INCLUDED.max).toContain(shared);

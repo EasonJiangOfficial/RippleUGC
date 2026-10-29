@@ -142,6 +142,8 @@ async function postHandler() {
       trialDecisionMade: true,
       stripeSubscriptionId: null,
       stripePriceId: null,
+      // The old Lite limits go with the old Lite price.
+      liteLegacyLimits: false,
       // Cleared WITH the price id — see the webhook's deactivatePro. Leaving a
       // stale amount behind books phantom revenue for a user who just chose
       // FREE (lib/admin/costs-per-user.ts reads this column). Lost in the V2

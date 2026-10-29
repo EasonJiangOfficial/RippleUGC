@@ -428,17 +428,20 @@ describe("reason 3's sentence is true in every state it can fire in", () => {
     expect(EDITOR_HOLD_OPEN_REQUEST_EXPLANATION).not.toMatch(/raw footage/i);
   });
 
-  it("names BOTH exits: the delivery AND the refund", () => {
+  it("names BOTH exits: the delivery AND the nobody-finishes-it fallback", () => {
     for (const copy of [
       EDITOR_HOLD_OPEN_REQUEST_REASON,
       EDITOR_HOLD_OPEN_REQUEST_EXPLANATION,
     ]) {
       // Exit 1 — a cut arrives, reason 2 takes over, the creator decides.
       expect(copy).toMatch(/choose whether to use it/);
-      // Exit 2 — nobody finishes it, the credits are refunded, the post goes
-      // out as it stands. THIS is the clause the first draft was missing.
+      // Exit 2 — nobody finishes it and the post goes out as it stands. THIS is
+      // the clause the first draft was missing. The "your credits come back"
+      // half is GONE (2026-10-23): editing is included in Pro and Max, so a
+      // hold sentence cannot promise a refund for a charge that may not exist.
       expect(copy).toMatch(/if no editor finishes it/);
-      expect(copy).toMatch(/credits come back/);
+      expect(copy).toMatch(/publishes as/);
+      expect(copy).not.toMatch(/credit/i);
     }
   });
 

@@ -68,6 +68,8 @@ function baseForm(overrides: Partial<SiteSettingsData> = {}): SiteSettingsData {
     maxFreeRefreshes: 3,
     maxProRefreshes: 10,
     maxMaxRefreshes: 20,
+    proMonthlyEditLimit: 7,
+    maxMonthlyEditLimit: 11,
     viewFreezeDays: 30,
     cyclePayoutMode: "CYCLE_ONLY",
     maturityWindowDays: 14,

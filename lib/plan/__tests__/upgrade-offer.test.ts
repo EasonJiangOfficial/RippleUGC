@@ -22,8 +22,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
-import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
+import { LEGACY_LITE_LIMITS, PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
 import { PLAN_TIERS, type PlanTier } from "@/lib/plan-tiers";
 import {
   LITE_TO_PRO_FEATURE_GAINS,
@@ -80,11 +79,8 @@ describe("PRO → MAX sells volume, never features", () => {
    * auto editing, auto posting, all the features"*. The gap is allotment.
    */
   it("every MAX reason is a headroom delta between two enforced numbers", () => {
-    // ⬅️ 2026-10-21: credits are for editing only, so the line says so; and
-    // the posts line no longer says "API" (there is no other posting rail).
-    expect(MAX_UPGRADE_REASONS).toContain(
-      `${MONTHLY_CREDIT_ALLOTMENT.MAX} editing credits a month, up from ${MONTHLY_CREDIT_ALLOTMENT.PRO}`,
-    );
+    // ⬅️ 2026-10-23: no credit line. Credits are bought packs for editing,
+    // not an allotment an upgrade raises.
     expect(MAX_UPGRADE_REASONS).toContain(
       `${PLAN_LIMITS.max.postsPerDay} posts a day, up from ${PLAN_LIMITS.pro.postsPerDay}`,
     );
@@ -131,28 +127,18 @@ describe("LITE → PRO sells what LITE genuinely cannot do", () => {
     expect(LITE_TO_PRO_FEATURE_GAINS).toContain("Video inspiration scraper");
   });
 
-  /**
-   * The Hyper Credits row also has `lite: false` (LITE is outside the credit
-   * system, so `creditsCell("LITE")` is `false`) and would otherwise be swept
-   * in — printing the allotment twice, and dragging in a marketed name that as
-   * of this SHA reads *"credits for premium posting & editing"*, which breaks
-   * the owner's "never premium anything" rule. It is excluded by name.
-   */
-  it("excludes the credits row from the CAPABILITY gains", () => {
-    for (const feature of LITE_TO_PRO_FEATURE_GAINS) {
-      expect(feature).not.toMatch(/credits/i);
-    }
+  it("sells editing as a capability", () => {
+    expect(PRO_UPGRADE_REASONS.some((r) => r.startsWith("Video editing done for you"))).toBe(true);
   });
 
-  it("never describes LITE as a metered plan with zero credits", () => {
-    const creditLine = PRO_UPGRADE_REASONS.find((r) => r.includes("credits a month"));
-    expect(creditLine).toBeDefined();
-    expect(creditLine).toContain(String(MONTHLY_CREDIT_ALLOTMENT.PRO));
-    // The forbidden shape: a LITE allotment of 0, in any phrasing.
-    expect(creditLine).toContain("Lite does not use credits at all");
-    for (const reason of PRO_UPGRADE_REASONS) {
-      expect(reason).not.toMatch(/\b0 credits\b/i);
-      expect(reason).not.toMatch(/up from 0 credits/i);
+  // ⬅️ 2026-10-23: the two credit lines ("56 credits a month for editing. Lite
+  // does not use credits at all", "80 editing credits a month, up from 56")
+  // are gone. Credits are bought packs, not an allotment an upgrade raises.
+  it("states no credit allotment in either offer", () => {
+    for (const reason of [...PRO_UPGRADE_REASONS, ...MAX_UPGRADE_REASONS]) {
+      // No credit text at all: the PLAN_FEATURES credits row ("Credits for
+      // editing (4 per video)") also has `lite: false`, and is filtered out.
+      expect(reason).not.toMatch(/credits/i);
     }
   });
 
@@ -160,9 +146,13 @@ describe("LITE → PRO sells what LITE genuinely cannot do", () => {
   // day while existing LITE subscribers keep 40, so "10 API posts a day, up
   // from 40" would be a false line. A reason may only name a number that goes
   // UP; one that goes down is left out rather than misstated.
+  // 2026-10-23 ruling: Lite posts 5 a day and Pro 20, so the posts line is a
+  // real gain again; every "up from" still has to go up.
   it("states only the headroom PRO really adds over LITE", () => {
-    expect(PLAN_LIMITS.pro.postsPerDay).toBeLessThan(PLAN_LIMITS.lite.postsPerDay);
-    expect(PRO_UPGRADE_REASONS.some((r) => /posts a day/.test(r))).toBe(false);
+    expect(PLAN_LIMITS.pro.postsPerDay).toBeGreaterThan(PLAN_LIMITS.lite.postsPerDay);
+    expect(PRO_UPGRADE_REASONS).toContain(
+      `${PLAN_LIMITS.pro.postsPerDay} posts a day, up from ${PLAN_LIMITS.lite.postsPerDay}`,
+    );
     for (const reason of PRO_UPGRADE_REASONS) {
       const m = /^(\d+) .*, up from (\d+)$/.exec(reason);
       if (m) expect(Number(m[1])).toBeGreaterThan(Number(m[2]));
@@ -176,16 +166,18 @@ describe("LITE → PRO sells what LITE genuinely cannot do", () => {
 });
 
 /**
- * Review m3. LITE is off sale and keeps 40 posts a day; restored PRO has 10.
- * The PRO offer a LITE creator sees must say so before the click, and no other
+ * Review m3. A legacy Lite subscriber keeps 40 posts a day; PRO has 20.
+ * The PRO offer that creator sees must say so before the click, and no other
  * plan's offer may carry a loss line.
  */
 describe("what goes DOWN on the tier being sold", () => {
-  it("tells a LITE creator that Pro posts fewer a day", () => {
-    expect(PLAN_LIMITS.pro.postsPerDay).toBeLessThan(PLAN_LIMITS.lite.postsPerDay);
-    expect(planUpgradeOffer("LITE")?.losses).toEqual([
-      `${PLAN_LIMITS.pro.postsPerDay} posts a day, down from ${PLAN_LIMITS.lite.postsPerDay}`,
+  // 2026-10-23 ruling: only a LEGACY Lite creator (40 a day) loses posts on Pro.
+  it("tells a legacy LITE creator that Pro posts fewer a day, and a new one nothing", () => {
+    expect(PLAN_LIMITS.pro.postsPerDay).toBeLessThan(LEGACY_LITE_LIMITS.postsPerDay);
+    expect(planUpgradeOffer("LITE", { liteLegacyLimits: true })?.losses).toEqual([
+      `${PLAN_LIMITS.pro.postsPerDay} posts a day, down from ${LEGACY_LITE_LIMITS.postsPerDay}`,
     ]);
+    expect(planUpgradeOffer("LITE")?.losses).toEqual([]);
   });
 
   it.each(["FREE", "PRO"] as const)("a %s creator's offer loses nothing", (plan) => {

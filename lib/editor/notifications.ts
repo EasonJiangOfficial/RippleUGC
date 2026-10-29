@@ -807,13 +807,13 @@ function creatorReturnedToPoolBody(
 ): string {
   switch (cause) {
     case "EDITOR_RELEASE":
-      return `The editor who had ${label} handed it back, so it's been reopened for another editor to pick up. No credits were charged again.`;
+      return `The editor who had ${label} handed it back, so it's been reopened for another editor to pick up.`;
     case "ADMIN_REPOOL":
-      return `Ripple reopened ${label} for another editor to pick up. No credits were charged again.`;
+      return `Ripple reopened ${label} for another editor to pick up.`;
     case "CREATOR_REPOOL":
-      return `You reopened ${label} for another editor to pick up. No credits were charged again.`;
+      return `You reopened ${label} for another editor to pick up.`;
     case "DEADLINE":
-      return `The editor who claimed ${label} didn't deliver in time, so it's been reopened for another editor to pick up. No credits were charged again.`;
+      return `The editor who claimed ${label} didn't deliver in time, so it's been reopened for another editor to pick up.`;
     default: {
       const _exhaustive: never = cause;
       return _exhaustive;
@@ -858,6 +858,7 @@ export async function notifyCreatorRequestReturnedToPool(
         caption: true,
         scheduledPostId: true,
         reclaimCount: true,
+        creditsCharged: true,
       },
     });
     if (!row) return false;
@@ -901,6 +902,7 @@ export async function notifyCreatorRequestReturnedToPool(
       title: label,
       linkPath: creatorEditRequestLink(row.scheduledPostId, editRequestId),
       reclaimCount: row.reclaimCount,
+      creditsCharged: row.creditsCharged,
     }).catch(() => undefined);
     return res.ok;
   } catch {
@@ -963,7 +965,9 @@ export async function notifyCreatorRequestCancelled(
       type: "EDIT_REQUEST_CANCELLED",
       title:
         cause === "CREATOR"
-          ? "Edit request withdrawn, and refunded"
+          ? refundedCredits > 0
+            ? "Edit request withdrawn, and refunded"
+            : "Edit request withdrawn"
           : cause === "DELIVERY_TIMEOUT"
             ? "Edit request cancelled: editor didn't deliver"
             : "Edit request cancelled: nobody claimed it",

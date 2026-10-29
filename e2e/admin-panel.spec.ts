@@ -58,15 +58,8 @@ test.describe('Admin Panel UI', () => {
     await expect(page.getByRole('tab', { name: /Settings/ })).toBeVisible();
   });
 
-  test('Credit Calculator and Escrow load as admin tabs', async ({ page }) => {
-    const economicsResponse = page.waitForResponse((response) =>
-      response.url().endsWith('/api/admin/credit-calculator'),
-    );
-    await page.getByRole('tab', { name: 'Credit Calculator' }).click();
-    expect((await economicsResponse).status()).toBe(200);
-    await expect(page.getByRole('heading', { name: 'Credit calculator' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Plan economics' })).toBeVisible();
-
+  // 2026-10-23: the Credit Calculator tab is retired (plans grant no credits).
+  test('Escrow loads as an admin tab', async ({ page }) => {
     const escrowResponse = page.waitForResponse((response) =>
       response.url().endsWith('/api/admin/escrow'),
     );

@@ -14,7 +14,7 @@
  *     message. The padlock reads `stepSatisfied` (`completed || skipped ||
  *     optional`); the bounce read `nextStep`, which the 2026-09-04 step-video
  *     gate had redefined. Two predicates, one route.
- *   · A LITE→PRO UPGRADE. `editing` and `credits` are plan-keyed and appear
+ *   · A LITE→PRO UPGRADE. `editing` is plan-keyed and appears
  *     mid-sequence, so a creator who had finished onboarding was thrown back
  *     into it the moment their payment landed — off pages their own `accounts`
  *     step had already unlocked.
@@ -70,12 +70,10 @@ describe("creatorOnboardingBounce agrees with the nav rules", () => {
     }
     // …and the roadmap really is unfinished, so this is the escape doing the
     // work rather than the "finished" short-circuit above it.
-    // ⬅️ MOVED TO THE NEW RULING 2026-09-05, NOT WEAKENED. The owner put the
-    // credits step ABOVE campaign — *"Move this step above the campaign creation
-    // thing"* — so the first unfinished step is now `credits`. The point of the
-    // line is unchanged: it proves the roadmap really is unfinished, so the
-    // escape above is doing the work rather than a "finished" short-circuit.
-    expect(roadmap.nextStep?.id).toBe("credits");
+    // SPEC CHANGE 2026-10-23: the credits step is removed, so the next step is inspiration.
+    // The first unfinished step is `inspiration` (its visit stamp is the one
+    // thing this fixture leaves out).
+    expect(roadmap.nextStep?.id).toBe("inspiration");
   });
 
   it("still bounces off a gated route whose rule is NOT satisfied", () => {
@@ -89,18 +87,12 @@ describe("creatorOnboardingBounce agrees with the nav rules", () => {
     // `navLockStep` fails OPEN here, so a bare `isNavUnlocked` read would let
     // every ungated pathname through and delete the landing rule.
     const roadmap = setUpButUnwatched();
-    // ⬅️ SPLIT IN TWO 2026-09-05, AND BOTH HALVES ARE STRONGER THAN THE ONE
-    // THEY REPLACE. This used to use `/credits` as its "ungated pathname" and
-    // assert it bounced. After the owner moved the credits step above campaign
-    // — *"Move this step above the campaign creation thing"* — `/credits` is the
-    // CURRENT step's own destination, and `creatorOnboardingBounce` deliberately
-    // never bounces a creator off that (onboarding-roadmap-shared.ts:2149). So
-    // the old line was asserting the opposite of the rule.
-    //
     // (a) the current step's destination is LET THROUGH, on purpose:
-    expect(isNavUnlocked("/credits", roadmap.steps, roadmap.navRules)).toBe(true);
-    expect(creatorOnboardingBounce("/credits", roadmap)).toBeNull();
-    expect(roadmap.nextStep?.href.split(/[?#]/)[0]).toBe("/credits");
+    // `creatorOnboardingBounce` never bounces a creator off the page their own
+    // current step points at (onboarding-roadmap-shared.ts).
+    expect(isNavUnlocked("/inspiration", roadmap.steps, roadmap.navRules)).toBe(true);
+    expect(creatorOnboardingBounce("/inspiration", roadmap)).toBeNull();
+    expect(roadmap.nextStep?.href.split(/[?#]/)[0]).toBe("/inspiration");
     // (b) and an ungated pathname the table does NOT name still bounces, which
     // is the original point — `navLockStep` fails OPEN, so a bare
     // `isNavUnlocked` read would let every such pathname through:

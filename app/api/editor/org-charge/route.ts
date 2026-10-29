@@ -9,6 +9,9 @@
  *   GET   — orgs, default rates, each finished video and its effective rate.
  *   PATCH — default rates (brandId) OR one video's rate (scheduledPostId).
  *
+ * Rates are USD only (owner 2026-10-23: no credits). A `creditsPerVideo` in
+ * the body is IGNORED and the DB column is written as 0.
+ *
  * ⛔ SCOPED TO THE SESSION USER. ALWAYS. A `userId` in the body is ignored.
  * ⛔ These rates never mint EditorEarning and never raise the Ripple withdrawal
  *    balance. They are a calculator the editor uses against the organization.
@@ -49,7 +52,6 @@ async function patchHandler(req: Request) {
         brandId?: unknown;
         scheduledPostId?: unknown;
         clear?: unknown;
-        creditsPerVideo?: unknown;
         usdPerVideo?: unknown;
       }
     | null;
@@ -69,18 +71,13 @@ async function patchHandler(req: Request) {
       const orgs = await listEditorOrgChargeOrgs(userId);
       return NextResponse.json({ ok: true, orgs });
     }
-    const credits = parseOrgChargeAmount(body?.creditsPerVideo, "credits");
-    if (!credits.ok) {
-      return NextResponse.json({ error: credits.error }, { status: 400 });
-    }
-    const usd = parseOrgChargeAmount(body?.usdPerVideo, "usd");
+    const usd = parseOrgChargeAmount(body?.usdPerVideo);
     if (!usd.ok) {
       return NextResponse.json({ error: usd.error }, { status: 400 });
     }
     const saved = await saveEditorOrgChargeVideoRate({
       editorUserId: userId,
       scheduledPostId,
-      creditsPerVideoCents: credits.cents,
       usdCentsPerVideo: usd.cents,
     });
     if (!saved.ok) {
@@ -95,11 +92,7 @@ async function patchHandler(req: Request) {
     return NextResponse.json({ error: "Pick an organization." }, { status: 400 });
   }
 
-  const credits = parseOrgChargeAmount(body?.creditsPerVideo, "credits");
-  if (!credits.ok) {
-    return NextResponse.json({ error: credits.error }, { status: 400 });
-  }
-  const usd = parseOrgChargeAmount(body?.usdPerVideo, "usd");
+  const usd = parseOrgChargeAmount(body?.usdPerVideo);
   if (!usd.ok) {
     return NextResponse.json({ error: usd.error }, { status: 400 });
   }
@@ -107,7 +100,6 @@ async function patchHandler(req: Request) {
   const saved = await saveEditorOrgChargeRates({
     editorUserId: userId,
     brandId,
-    creditsPerVideoCents: credits.cents,
     usdCentsPerVideo: usd.cents,
   });
   if (!saved.ok) {

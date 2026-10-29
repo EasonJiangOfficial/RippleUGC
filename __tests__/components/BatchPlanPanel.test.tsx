@@ -405,6 +405,10 @@ function editGate(over: Record<string, unknown> = {}) {
     requiredCredits: EDIT_CREDITS,
     accountStatus: "ACTIVE" as const,
     trialEditsRemaining: null,
+    // 2026-10-23 ruling: Pro and Max include monthly edits and only the videos
+    // past them cost credits. 0 left = every video is paid, which is what the
+    // pricing cases below quote.
+    monthlyEditsRemaining: 0,
     ...over,
   };
 }
@@ -508,7 +512,8 @@ describe("⛳ the auto-edit toggle is on SCREEN ①, where the flow forks", () =
     expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeEnabled();
   });
 
-  it("⛳ LITE: disabled, told WHY in credit words, and given a plan to choose", () => {
+  // 2026-10-23 ruling: editing comes with Pro and Max, not with credits.
+  it("⛳ LITE: disabled, told WHY in plain words, and given a plan to choose", () => {
     renderPanel({
       editGate: editGate({ planEligible: false, creditMetered: false, balanceCredits: 0 }),
       autoEditGate: OPEN_DISCORD,
@@ -519,9 +524,8 @@ describe("⛳ the auto-edit toggle is on SCREEN ①, where the flow forks", () =
     // The reason is TEXT ON THE PAGE, never a tooltip — a hover explanation does
     // not exist on a phone.
     const locked = screen.getByTestId("batch-auto-edit-locked");
-    expect(locked).toHaveTextContent(
-      new RegExp(`costs ${EDIT_CREDITS} credits each, and your plan doesn't include credits`, "i"),
-    );
+    expect(locked).toHaveTextContent("Editing comes with Pro and Max.");
+    expect(locked).not.toHaveTextContent(/credit/i);
     expect(locked.querySelector("[title]")).toBeNull();
     const link = screen.getByTestId("batch-auto-edit-upgrade");
     expect(link).toHaveAttribute("href", "/pricing");
@@ -751,7 +755,8 @@ describe("⛳ the editor total is quoted BEFORE the commit, as one number", () =
     );
 
     const blocked = await screen.findByTestId("batch-edit-blocked");
-    expect(blocked).toHaveTextContent(`${3 * EDIT_CREDITS} credits`);
+    // 2026-10-23 ruling: the over-limit refusal is the pinned MONTHLY_EDIT_LIMIT sentence.
+    expect(blocked).toHaveTextContent("This month's edits are used. Buy a credit pack for more.");
     expect(screen.getByRole("button", { name: /Plan 3 videos/i })).toBeDisabled();
     // The refusal already names the total; two sentences about one number is
     // the stacking `batchEditCostNote` refuses.
@@ -779,6 +784,22 @@ describe("⛳ the editor total is quoted BEFORE the commit, as one number", () =
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /Plan 2 videos/i })).toBeEnabled(),
     );
+  });
+
+  it("quotes nothing while the batch fits inside the month's included edits", async () => {
+    const user = userEvent.setup();
+    stubIngredientUploads();
+    renderPanel({ editGate: editGate({ monthlyEditsRemaining: 2 }), autoEditGate: OPEN_DISCORD });
+    await organiseAndContinue(user, ["a.mp4", "b.mp4"], 2);
+    await user.type(
+      screen.getByTestId("batch-edit-reference"),
+      "https://www.tiktok.com/@ref/video/1",
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Plan 2 videos/i })).toBeEnabled(),
+    );
+    expect(screen.queryByTestId("batch-edit-cost")).toBeNull();
+    expect(screen.queryByTestId("batch-edit-blocked")).toBeNull();
   });
 
   it("deleting a video stops it being quoted for", async () => {

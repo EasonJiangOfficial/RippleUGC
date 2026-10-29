@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 
 import { PLAN_LIMITS as BACKEND } from "@/lib/plan";
-import { PLAN_LIMITS as MARKETED } from "@/lib/plan-features";
+import { LEGACY_LITE_LIMITS, PLAN_LIMITS as MARKETED } from "@/lib/plan-features";
 
 describe("PLAN_LIMITS — backend and marketed modules agree", () => {
   it("FREE limits match", () => {
@@ -44,7 +44,7 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     expect(BACKEND.MAX).toBe(MARKETED.max);
   });
 
-  it("matches the values MARKETED on the pricing surfaces (owner 2026-10-21: Pro 3/10/3, Max 10/40/5)", () => {
+  it("matches the values MARKETED on the pricing surfaces (owner 2026-10-23: Lite 1/5/1, Pro 3/20/3, Max 10/40/5)", () => {
     // These literals are duplicated intentionally: if a future edit changes a
     // marketed limit, this assertion forces the pricing cards / decide page /
     // competitor table to be updated in lockstep (they're reviewed together).
@@ -58,9 +58,12 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     // keeps 3 deals, 40 posts and 1 refresh a day until they switch. Its
     // refresh cap is enforced straight from this constant (there is no
     // `maxLiteRefreshes` SiteSettings column), so it stays pinned exactly.
-    expect(MARKETED.pro).toEqual({ campaigns: 3, postsPerDay: 10, refreshesPerDay: 3 });
+    // 2026-10-23 ruling: the new Lite is 1 deal / 5 a day and Pro posts 20 a day;
+    // the old Lite row lives on as LEGACY_LITE_LIMITS for its existing subscribers.
+    expect(MARKETED.pro).toEqual({ campaigns: 3, postsPerDay: 20, refreshesPerDay: 3 });
     expect(MARKETED.max).toEqual({ campaigns: 10, postsPerDay: 40, refreshesPerDay: 5 });
-    expect(MARKETED.lite).toEqual({ campaigns: 3, postsPerDay: 40, refreshesPerDay: 1 });
+    expect(MARKETED.lite).toEqual({ campaigns: 1, postsPerDay: 5, refreshesPerDay: 1 });
+    expect(LEGACY_LITE_LIMITS).toEqual({ campaigns: 3, postsPerDay: 40, refreshesPerDay: 1 });
     // FREE is no longer marketed, but is still enforced (lapsed trials).
     expect(MARKETED.free.postsPerDay).toBe(3);
     expect(MARKETED.free.campaigns).toBe(1);

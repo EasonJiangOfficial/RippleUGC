@@ -35,6 +35,7 @@ import {
   FLAT_DECREASING_RATE_MESSAGE,
 } from "@/lib/pay-validation";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
+import { DEAL_NAME_TAKEN_MESSAGE } from "@/lib/org/member-deal-edit";
 import { partnerInstagramFacebookDefault } from "@/lib/connected-account/boosted-facebook-crosspost";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import { reallyScheduledWhere } from "@/lib/posts/really-scheduled-where";
@@ -808,6 +809,17 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       ...(isOrgOwnedRow ? { budgetCap: toNumOrNull(rawUpdatedBudgetCap) } : {}),
     });
   } catch (err: unknown) {
+    // A rename onto another live deal's name hits the partial unique index
+    // Campaign_userId_name_active_key (prisma/schema.prisma, model Campaign).
+    // `name` is the only unique column this PATCH writes. Same sentence as the
+    // coach's edit (lib/org/member-deal-edit.ts).
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      (err as { code?: string }).code === "P2002"
+    ) {
+      return NextResponse.json({ error: DEAL_NAME_TAKEN_MESSAGE }, { status: 409 });
+    }
     const msg = err instanceof Error ? err.message : "Update failed";
     console.error("[Campaign PATCH] Update failed:", msg);
     return NextResponse.json({ error: msg }, { status: 500 });

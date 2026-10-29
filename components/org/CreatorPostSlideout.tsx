@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * CreatorPostSlideout — one member post as a coach sees it: the video playing
- * inside Ripple, every stored metric, the video's other platform copies, a
- * views sparkline, and the feedback thread with its composer.
+ * CreatorPostSlideout — one member video as a coach sees it: the opened copy
+ * playing inside Ripple, the video's totals across every platform (the Videos
+ * card tile's figure), a per-platform breakdown, the opened copy's views
+ * sparkline, and the feedback thread with its composer.
  *
  * Owner, 2026-10-23: "I should be able to click on the post and it'll give me a
  * slideout of all the metrics on the post along with a feedback field, if I
@@ -66,6 +67,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/shadcn/sheet";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
 import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
+import { COACH_PREPARING_WAIT_MS } from "@/components/inspiration/InlineVideoPlayer";
 import { SectionLabel, STAT_TILE_SURFACE } from "@/components/inspiration/VideoInsightsPanel";
 import { PlatformGlyph } from "@/components/marketplace/PlatformGlyph";
 import { deriveEmbed } from "@/lib/planner/reference-video";
@@ -418,15 +420,16 @@ export function CreatorPostSlideout({
                 playUrl={`/api/org/members/${encodeURIComponent(creatorId)}/posts/${encodeURIComponent(
                   shownId,
                 )}/play?orgKind=${orgKind}`}
+                preparingWaitMs={COACH_PREPARING_WAIT_MS}
                 insights={
                   <div className="space-y-5">
-                    <MetricsBlock post={data.post} />
+                    <MetricsBlock post={data.post} combined={data.combined} />
                     {data.history[0] && (
                       <div className="border-t border-themed pt-4">
                         <ViewsSparkline points={data.history[0].points} />
                       </div>
                     )}
-                    <AlsoPostedOn copies={data.copies} />
+                    <ByPlatform post={data.post} copies={data.copies} />
                     <section aria-labelledby="post-feedback-heading" className="border-t border-themed pt-4">
                       <h3 id="post-feedback-heading">
                         <SectionLabel>Feedback</SectionLabel>
@@ -570,13 +573,35 @@ function postPlayer(post: PostDetailPayload["post"]) {
   return undefined;
 }
 
-function AlsoPostedOn({ copies }: { copies: PostDetailPayload["copies"] }) {
+const PLATFORM_ORDER = ["INSTAGRAM", "TIKTOK", "YOUTUBE", "FACEBOOK"];
+const platformRank = (p: string) => {
+  const i = PLATFORM_ORDER.indexOf(p);
+  return i === -1 ? PLATFORM_ORDER.length : i;
+};
+
+/**
+ * Every platform copy of the video, the opened one included, each with its
+ * own counts (owner 2026-10-28: the block is the video, not one platform).
+ * Only when the video went out on more than one; the opened copy carries no
+ * link here, because the facts line above already cites it.
+ */
+function ByPlatform({
+  post,
+  copies,
+}: {
+  post: PostDetailPayload["post"];
+  copies: PostDetailPayload["copies"];
+}) {
   if (copies.length === 0) return null;
+  const rows = [
+    { postId: post.postId, platform: post.platform, username: post.username, videoUrl: null, metrics: post.metrics },
+    ...copies,
+  ].sort((a, b) => platformRank(a.platform) - platformRank(b.platform));
   return (
-    <div className="space-y-2 border-t border-themed pt-4">
-      <SectionLabel>Also posted on</SectionLabel>
+    <div className="space-y-2 border-t border-themed pt-4" data-testid="post-by-platform">
+      <SectionLabel>By platform</SectionLabel>
       <ul className="space-y-2">
-        {copies.map((c) => (
+        {rows.map((c) => (
           <li key={c.postId} className={`min-w-0 ${STAT_TILE_SURFACE}`}>
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <p className="flex min-w-0 items-center gap-1.5 text-sm text-themed">
@@ -598,8 +623,19 @@ function AlsoPostedOn({ copies }: { copies: PostDetailPayload["copies"] }) {
   );
 }
 
-function MetricsBlock({ post }: { post: PostDetailPayload["post"] }) {
-  const m = post.metrics;
+/**
+ * Performance: the VIDEO's totals across every platform (`combined`, the same
+ * figure as the Videos card tile) when it went out on more than one, else this
+ * post's own counts.
+ */
+function MetricsBlock({
+  post,
+  combined,
+}: {
+  post: PostDetailPayload["post"];
+  combined: PostDetailPayload["combined"];
+}) {
+  const m = combined ?? post.metrics;
   const notSynced = post.viewsSyncedAt == null && m.views === 0;
   const count = (n: number) => (notSynced ? "—" : n.toLocaleString("en-US"));
   const icon = "mr-1 inline-block h-3 w-3 align-[-2px]";

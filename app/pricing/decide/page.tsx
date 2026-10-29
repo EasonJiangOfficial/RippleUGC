@@ -20,12 +20,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
 import { Table, type TableColumn } from "@/components/ui/Table";
-import { clearAnswers } from "@/components/pricing/flow/storage";
-import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
-import {
-  DECIDE_POSTING_OPTIONS_SUMMARY,
-  PostingRailsNote,
-} from "@/components/pricing/PostingRailsNote";
+import { TRIAL_GRANT_EDITS } from "@/lib/credits/trial-grant";
+import { LEGACY_LITE_LIMITS } from "@/lib/plan-features";
 import {
   PLAN_CARD_LINES,
   PLAN_CARD_TAGLINES,
@@ -46,17 +42,24 @@ type Action = SoldTier | null;
  * Forced pricing decision page (post-trial, and now post-free-plan-retirement).
  *
  * Trial users are on MAX during the trial. When it ends they must choose:
- * Keep Max (checkout) or Downgrade to Pro (checkout). ⬅️ Lite is off sale
- * (owner, 2026-10-21: *"Old plans exactly"*), so it is no longer a choice here.
- * The card is never charged until they pick a paid tier. TrialGate routes
+ * Keep Max (checkout), Downgrade to Pro (checkout), or step down to Lite
+ * (checkout). Lite is a sold plan again (owner, 2026-10-23: *"make sure lite
+ * plan is still a thing"*). The card is never charged until they pick a paid
+ * tier. TrialGate routes
  * expired-trial users here and blocks the rest of the app until they decide.
  *
  * ═══ RIPPLE x LINEAR redesign ══════════════════════════════════════════════
  * Three filled blue buttons stood side by side here, which is spec §6 broken
  * three times over. Only ONE choice is being recommended — Max, the plan the
  * user is already on and the one the badge calls out — so Max keeps the filled
- * accent and Pro becomes a neutral ghost. Every button still fires the
- * same handler it did before.
+ * accent and Pro and Lite become neutral ghosts. Every button still fires
+ * the same handler it did before.
+ *
+ * ⛔ THERE IS NO TYPEFORM HERE ANY MORE (owner, 2026-10-23: *"get rid of the
+ * typeform thing and just show the pricing cards"*). The earnings questions,
+ * their saved answers, the `earningsAnsweredAt` stamp and the per-user storage
+ * scope went with it. The cards always render. The generic earnings badge
+ * went too (it was built from the questionnaire's model).
  *
  * ⚠️ A REAL COPY DEFECT, not a restyle: this page hand-wrote its own
  * CARD_HIGHLIGHTS and advertised Max as including "AI Video Feedback" and a
@@ -229,6 +232,12 @@ export default function PricingDecidePage() {
    * lands, so an unknown visitor is never shown a claim about their billing.
    */
   const [subscribed, setSubscribed] = useState(false);
+  /**
+   * A Lite subscriber from before 2026-10-23 keeps 3 UGC deals and 40 posts a
+   * day on the OLD Lite price (owner, "1. A"). The Lite card below sells the
+   * NEW Lite, so it tells them choosing it moves them to the new limits.
+   */
+  const [legacyLite, setLegacyLite] = useState(false);
 
   /**
    * ═══ THE PRE-V2 LOYALTY DISCOUNT — % OFF THE FIRST MONTH, OR NULL ═══════
@@ -268,6 +277,7 @@ export default function PricingDecidePage() {
         setTrialOffer(data.creatorTrialOfferAvailable === true);
         setWalled(data.needsDecision !== false);
         setSubscribed(data.hasLiveSubscription === true);
+        setLegacyLite(data.liteLegacyLimits === true);
         // Absent on every payload that is not an eligible pre-V2 account.
         setLoyaltyPercentOff(
           typeof data.v2LoyaltyPercentOff === "number"
@@ -309,13 +319,6 @@ export default function PricingDecidePage() {
 
   const handleSignOut = useCallback(async () => {
     setSigningOut(true);
-    // ⛳ THE PRODUCTION CALLER `clearAnswers()` NEVER HAD. Signing out leaves
-    // this browser to the next person; an unconsumed ANONYMOUS answer set is
-    // exactly what they would adopt. No argument on purpose — the SCOPED keys
-    // stay, because they are already unreadable by anyone else and wiping them
-    // would ask a returning creator on their own laptop to answer six questions
-    // again for nothing.
-    clearAnswers();
     try {
       await signOut({ callbackUrl: "/login" });
     } catch {
@@ -432,7 +435,7 @@ export default function PricingDecidePage() {
             {logOut}
           </div>
           <p className="mt-3 max-w-[620px] text-[15px] leading-relaxed text-[var(--text-muted)]">
-            {trialEndsAt ? `Your trial runs until ${new Date(trialEndsAt).toLocaleDateString()}. Keep exploring Max with your remaining trial credits.` : `Explore Max with ${TRIAL_CREDIT_GRANT} credits for editing. No card is needed to start. Choose a plan when your trial ends.`}
+            {trialEndsAt ? `Your trial runs until ${new Date(trialEndsAt).toLocaleDateString()}.` : `Full Max, with ${TRIAL_GRANT_EDITS} edited videos. No card needed.`}
           </p>
           {loyaltyPercentOff !== null && loyaltyPercentOff > 0 && (
             <div className="mt-5 inline-block max-w-full rounded-md border border-[var(--glass-border)] bg-[var(--surface)] px-3 py-2">
@@ -443,20 +446,29 @@ export default function PricingDecidePage() {
           {subscribed && <p className="mt-3 text-sm text-[var(--text-muted)]">Starting this trial does not change your current subscription billing. When you choose a new plan, unused paid time is credited toward it.</p>}
         </div>
         <div className="mx-auto mt-8 w-full max-w-[1080px] space-y-4 px-6">
-            <button type="button" disabled={startingTrial} onClick={startTrial} className="rounded-md bg-[var(--accent-fill)] px-6 py-3 text-sm font-semibold text-[var(--accent-fill-label)] disabled:opacity-50">
-              {startingTrial ? "Opening your trial…" : trialEndsAt ? "Continue free trial" : "Start my free trial"}
-            </button>
-            <button type="button" onClick={() => setTrialOffer(false)} className="block text-sm text-[var(--text-muted)] underline">Choose a paid plan instead</button>
-            {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
+          <button type="button" disabled={startingTrial} onClick={startTrial} className="rounded-md bg-[var(--accent-fill)] px-6 py-3 text-sm font-semibold text-[var(--accent-fill-label)] disabled:opacity-50">
+            {startingTrial ? "Opening your trial…" : trialEndsAt ? "Continue free trial" : "Start my free trial"}
+          </button>
+          <button type="button" onClick={() => setTrialOffer(false)} className="block text-sm text-[var(--text-muted)] underline">Choose a paid plan instead</button>
+          {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
         </div>
       </div>
     );
   }
 
-  // Order: Pro (left) · Max (right) — ascending. Every card is a real
-  // checkout; the decline path is the link rendered under the grid, not a
-  // card. ⬅️ Lite is off sale (2026-10-21) and is not offered here.
+  // Order: Lite (left) · Pro (middle) · Max (right) — ascending, matching
+  // SOLD_TIERS. Every card is a real checkout; the decline path is the link
+  // rendered under the grid, not a card.
   const cards = [
+    {
+      key: "lite" as const,
+      label: "Lite",
+      price: PRICING.lite,
+      badge: "",
+      cta: hadTrial ? "Downgrade to Lite" : "Choose Lite",
+      onClick: () => choosePaid("lite"),
+      primary: false,
+    },
     {
       key: "pro" as const,
       label: "Pro",
@@ -519,19 +531,12 @@ export default function PricingDecidePage() {
               : hadTrial
                 ? trialEndsAt
                   ? trialEndingBody(new Date(trialEndsAt))
-                  : "You've been on Max during your trial. Keep it, or step down to Pro."
-                : "Pick the plan you want to post on. Pro and Max both post to your accounts."}{" "}
+                  : "You've been on Max during your trial. Keep it, step down to Pro, or step down to Lite."
+                : "Pick the plan you want to post on. Lite, Pro and Max all post to your accounts."}{" "}
             <span className="text-[var(--text-body)]">
               No charge until you pick a paid plan.
             </span>
           </p>
-          {/* THE POSTING FACT. Without it a buyer reads the credit numbers
-            below as their posting budget: posting is free, credits are for
-            editing only. */}
-          <PostingRailsNote
-            summary={DECIDE_POSTING_OPTIONS_SUMMARY}
-            className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]"
-          />
           {/* THE WAY BACK, for a visit nobody forced. Only rendered when the app
             is not actually gated, so the walled user still has no exit that
             would bounce them straight back here. */}
@@ -585,6 +590,7 @@ export default function PricingDecidePage() {
         )}
       </div>
 
+      {/* The payment: the billing toggle and the three choices. */}
       <div className="mx-auto w-full max-w-[1080px] px-6">
           {/* ── Billing interval ────────────────────────────────────────── */}
           <div className="mt-8 flex items-center gap-3">
@@ -623,8 +629,8 @@ export default function PricingDecidePage() {
             </span>
           </div>
 
-          {/* ── The two choices ─────────────────────────────────────────── */}
-          <div className="mt-8 grid max-w-[860px] grid-cols-1 items-stretch gap-4 md:grid-cols-2">
+          {/* ── The three choices ───────────────────────────────────────── */}
+          <div className="mt-8 grid grid-cols-1 items-stretch gap-4 md:grid-cols-3">
             {cards.map((c) => {
               const monthly = c.price
                 ? yearly
@@ -651,7 +657,9 @@ export default function PricingDecidePage() {
                       </span>
                     )}
                   </div>
-                  <p className="mt-1.5 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                  {/* Two lines reserved at md+, so a one-line tagline (Lite)
+                      does not lift its price and list above Pro and Max. */}
+                  <p className="mt-1.5 text-[13px] leading-[1.45] text-[var(--text-muted)] md:min-h-[2.9em]">
                     {PLAN_CARD_TAGLINES[c.key]}
                   </p>
 
@@ -727,6 +735,15 @@ export default function PricingDecidePage() {
                       </li>
                     ))}
                   </ul>
+                  {c.key === "lite" && legacyLite ? (
+                    <p
+                      data-testid="decide-lite-legacy-note"
+                      className="mt-3 text-[13px] leading-[1.45] text-[var(--text-muted)]"
+                    >
+                      Your current Lite plan keeps {LEGACY_LITE_LIMITS.campaigns} UGC deals and{" "}
+                      {LEGACY_LITE_LIMITS.postsPerDay} posts a day. Choosing Lite here moves you to these new limits.
+                    </p>
+                  ) : null}
 
                   {PLAN_CARD_LINES[c.key].not.length > 0 ? (
                     <div className="mt-4 border-t border-[var(--glass-border)] pt-4">
@@ -744,6 +761,8 @@ export default function PricingDecidePage() {
                     </div>
                   ) : null}
 
+                  {/* Pushes the CTA to the card's foot so all three line up. */}
+                  <div aria-hidden className="grow" />
                   <button
                     onClick={c.onClick}
                     disabled={action !== null}
@@ -791,9 +810,9 @@ export default function PricingDecidePage() {
           )}
 
           {/* ⬅️ THE FULL COMPARISON GRID IS GONE (2026-10-21). It restated
-              every figure the two cards above already print (owner,
-              2026-10-20: *"dont have ui repeating same info multiple
-              times"*), and with two tiers the cards ARE the comparison. */}
+              every figure the cards above already print (owner, 2026-10-20:
+              *"dont have ui repeating same info multiple times"*), so the
+              cards ARE the comparison. */}
           <p className="mt-4 text-[13px] text-[var(--text-faint)]">
             You can upgrade or downgrade anytime from Settings.
           </p>

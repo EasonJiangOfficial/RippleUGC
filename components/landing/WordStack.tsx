@@ -47,17 +47,15 @@
  * Nothing here calls `scrollTo`, captures a wheel event, or slows the page
  * down. A visitor who flicks past reaches the pricing section at exactly the
  * speed their own input asked for; what they skip is the animation, not the
- * page. `app/__tests__/landing-typeform.test.ts` owns the page-level version
- * of that rule, and this section adds no `scroll-snap-align`, so it never
- * competes with the typeform stage below it for a snap.
+ * page. This section adds no `scroll-snap-align`, so the page's `y proximity`
+ * snap container (app/globals.css) never pulls on it.
  *
  * ⚠️ THE NAV IS FIXED AND 56px TALL, AND THAT NUMBER IS NOT WRITTEN HERE. The
  * stage pins to `var(--nav-height)` and is `calc(100svh - var(--nav-height))`
  * tall, so "fill the screen" means the part of it the visitor can actually
- * see. The token is declared once in `app/globals.css` and mirrored by
- * `NAV_HEIGHT_PX` in `components/pricing/EarningsFlow.tsx` and by `h-14` on
- * the nav itself; `landing-typeform.test.ts` pins all three, and this file
- * spends the TOKEN rather than adding a fourth literal.
+ * see. The token is declared once in `app/globals.css` and matched by `h-14`
+ * on the nav itself; this file spends the TOKEN rather than adding a second
+ * literal.
  *
  * ⚠️ `100svh`, NOT `100vh`. On mobile Safari `100vh` is the tallest the
  * viewport ever gets, so a pinned stage sized in `vh` hides its own bottom
@@ -623,8 +621,7 @@ export function WordStack() {
 
          ⛔ DO NOT RAISE THIS ABOVE `z-0`. */
       // ⛔ NO `scroll-snap-align` HERE. The page is a `y proximity` snap
-      // container for the typeform stage below; a second opt-in would make
-      // this section compete with it for the same gesture.
+      // container (app/globals.css); an opt-in here would snap this track.
       // ⚠️ THE TRACK'S OWN GROUND IS THE BLUE, NOT WHITE. The pinned stage
       // covers the viewport, so this is only ever seen in the 56px strip
       // behind the fixed nav and for the instant the stage unpins at the very

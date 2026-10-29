@@ -98,17 +98,9 @@ const LESSON_SECONDS: Record<string, number> = {
   "lesson-publish": 218,
 };
 
-/**
- * ⛳ THE ORDER AND THE SECOND ROW ARE THE 2026-09-05 RULING. The owner walked
- * their own onboarding and said, at the credits row: *"For this step rename it
- * to How boosted versus normal UGC deals and credits work: have both the
- * credits video and the boosted video under that. Move this step above the
- * campaign creation thing."* So `credits` sits second and carries TWO lessons,
- * and `accounts` carries none — its own live predicate completes it.
- */
+/** The checklist as shipped. (The credits row was retired 2026-10-23.) */
 const SEQUENCE: Array<{ id: CreatorOnboardingStepId; title: string; description: string; href: string; lessons?: string[] }> = [
   { id: "discord", title: "Join the Ripple Discord", description: "Your private support channel opens the moment you join.", href: "/settings" },
-  { id: "credits", title: "How boosted versus normal UGC deals and credits work", description: "How a boosted deal differs from a normal one, and what your credits pay for.", href: "/credits", lessons: ["lesson-boosted", "lesson-credits"] },
   { id: "campaign", title: "Set up your UGC deal", description: "Create a UGC deal or join your brand's program.", href: "/campaigns", lessons: ["lesson-campaign"] },
   { id: "accounts", title: "Connect your accounts", description: "Attach the accounts this deal posts from.", href: "/posts/create?accounts=1" },
   { id: "inspiration", title: "Find your inspiration", description: "The library of what is working right now.", href: "/inspiration", lessons: ["lesson-inspiration"] },
@@ -202,7 +194,7 @@ function sequenceRoadmap(opts: {
 
 const CASES: Record<string, CreatorOnboardingRoadmap> = {
   "rollout-return": {
-    ...sequenceRoadmap({ mode: "MANUAL", currentIndex: 8, watched: true }),
+    ...sequenceRoadmap({ mode: "MANUAL", currentIndex: 7, watched: true }),
     partnerCallBookingUrl: "https://example.com/benson-booking-fixture",
     display: { celebrated: true, dismissed: true, rolloutPending: true, rolloutVersion: "2026-09-07T07:00:00.000Z" },
   },

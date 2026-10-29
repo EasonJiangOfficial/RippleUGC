@@ -18,6 +18,7 @@
 import { createElement, type ReactNode } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+import { TRIAL_FREE_EDITS } from "@/lib/trial-gate";
 
 vi.mock("framer-motion", () => ({
   motion: new Proxy({} as Record<string, unknown>, {
@@ -62,7 +63,7 @@ function row(over: Partial<AdminStats["posts"]["allUsers"][number]> = {}) {
     onboardingCompleted: true,
     postCount: 2,
     trialUser: true,
-    trialCreditsRemaining: 18.5,
+    trialEditsRemaining: 3,
     /**
      * ⛳ A DEAD FIELD, KEPT ON PURPOSE. `trialPostsLeft` no longer exists on
      * the row shape. It is here so the pre-fix proof is EXACT rather than
@@ -208,20 +209,20 @@ describe("AdminManageTab — the trial pill (owner: 'the trial time is 7 days')"
     expect(container.textContent).not.toMatch(/posts left/i);
   });
 
-  it("shows the credits that actually run out", () => {
-    const { container } = renderManage([row({ trialCreditsRemaining: 18.5 })]);
+  // SPEC CHANGE 2026-10-23: trials hold no credits, so the pill counts edits (pinned interface 4).
+  it("shows the free edits used out of the trial's five", () => {
+    const { container } = renderManage([row({ trialEditsRemaining: 3 })]);
     const pill = trialPill(container);
-    expect(pill.textContent).toContain("18.5");
-    expect(pill.textContent).toContain("cr");
+    expect(pill.textContent).toContain(`2/${TRIAL_FREE_EDITS} edits`);
+    expect(pill.textContent).not.toMatch(/\bcr\b/);
   });
 
-  it("renders no credit figure when the balance is unavailable", () => {
-    // Scoped to the PILL: "cr" is a substring of "Creators" and "Credits"
-    // elsewhere on the row, so a whole-container assertion proves nothing.
-    const { container } = renderManage([row({ trialCreditsRemaining: null })]);
+  // SPEC CHANGE 2026-10-23: trialCreditsRemaining is renamed trialEditsRemaining.
+  it("renders no edits figure when the count is unavailable", () => {
+    const { container } = renderManage([row({ trialEditsRemaining: null })]);
     const pill = trialPill(container);
     expect(pill.textContent).toMatch(/days left/i);
-    expect(pill.textContent).not.toContain("cr");
+    expect(pill.textContent).not.toContain("edits");
   });
 
   it("⛔ PREFILLS THE TRIAL PROMPT WITH DAYS, NOT THE POST COUNT", () => {
@@ -242,7 +243,7 @@ describe("AdminManageTab — the trial pill (owner: 'the trial time is 7 days')"
     // A row with THREE of whatever the old pill counted, so the pre-fix
     // prefill is "3" and pressing Enter grants a 3-day trial.
     const { container } = renderManage(
-      [row({ trialCreditsRemaining: 3 })],
+      [row({ trialEditsRemaining: 3 })],
       noop,
       onSetTrialDays,
     );
@@ -259,9 +260,9 @@ describe("AdminManageTab — the trial pill (owner: 'the trial time is 7 days')"
     fireEvent.click(trialPill(container));
     const message = String(promptSpy.mock.calls[0]?.[0] ?? "");
     expect(message).toMatch(/number of DAYS/);
-    // The stale figure. TRIAL_CREDIT_GRANT moved to 30 on 2026-09-06 and ~14
-    // comments still say 27.5; no admin-facing copy may reprint it.
-    expect(message).not.toContain("27.5");
+    // SPEC CHANGE 2026-10-23: no trial credit grant exists to mention.
+    // No credit-grant sentence: the trial is edits and days, never credits.
+    expect(message).not.toMatch(/credit/i);
     promptSpy.mockRestore();
   });
 });

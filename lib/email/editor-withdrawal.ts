@@ -16,14 +16,11 @@
  * failure modes, so keeping the COPY separable means this wording is testable
  * without mocking a transport.
  *
- * ═══ ⚠️ CREDITS AND DOLLARS ARE BOTH SHOWN, ALWAYS, AND LABELLED ═══════════
- * 1 credit = $1.00 (lib/credits/cash-value.ts), so "10.50" is ten dollars fifty
- * — but an editor earns 3.5 CREDITS per edit and the owner pays DOLLARS into
- * PayPal, and a bare "10.50" in an email is exactly the kind of figure a person
- * reads in whichever unit they were already thinking in. At a 1:1 rate a
- * misread costs nothing; the moment the owner re-values a credit it costs the
- * difference, in real money, silently. So every amount below appears as
- * `$10.50 (10.50 credits)` with both units spelled out.
+ * ═══ DOLLARS ONLY ══════════════════════════════════════════════════════════
+ * Owner, 2026-10-23: *"Don't offer any credits."* An editor earns dollars and
+ * the owner pays dollars into PayPal. Every amount below appears as `$10.50`.
+ * The stored amount is whole cents; `formatCredits` is only the exact
+ * integer-cents to "10.50" formatter (cents / 100, no float).
  *
  * ═══ ⚠️ THE PAYPAL ADDRESS IS SHOWN IN FULL, AND ONLY HERE ═════════════════
  * Every other surface in this lane shows `ed****@example.com`. The owner has to
@@ -78,17 +75,11 @@ export interface EditorWithdrawalRequestEmailParams {
 }
 
 /**
- * Render an amount in BOTH units, always in this order and always labelled.
- * `$10.50 (10.50 credits)`.
- *
- * Dollars FIRST because the action the owner is about to take is denominated in
- * dollars — he is typing a number into PayPal — and credits second because that
- * is the unit the editor earned it in and the unit the threshold ("minimum
- * threshold is 10 credits") is expressed in.
+ * Render an amount in dollars: `$10.50`. The owner is typing this number into
+ * PayPal, so it is the only unit shown.
  */
-export function formatMoneyBothUnits(cents: number): string {
-  const figure = formatCredits(cents);
-  return `$${figure} (${figure} credits)`;
+export function formatMoney(cents: number): string {
+  return `$${formatCredits(cents)}`;
 }
 
 /** `Sat, Aug 9, 14:00 UTC` — absolute and unambiguous, pinned to UTC. */
@@ -127,10 +118,10 @@ export function buildEditorWithdrawalRequestEmail(
   params: EditorWithdrawalRequestEmailParams,
 ): EditorWithdrawalEmail {
   const who = params.editorName?.trim() || params.editorEmail;
-  const amount = formatMoneyBothUnits(params.amountCents);
+  const amount = formatMoney(params.amountCents);
   const actionUrl = `${params.appBaseUrl.replace(/\/+$/, "")}/admin?tab=editors`;
 
-  const subject = `Editor withdrawal request: ${amount.split(" ")[0]} for ${who}`;
+  const subject = `Editor withdrawal request: ${amount} for ${who}`;
 
   const inner = [
     emailEyebrow("Editor payouts"),
@@ -157,7 +148,7 @@ export function buildEditorWithdrawalRequestEmail(
     `</table>`,
     emailButton(actionUrl, "Open the withdrawal queue"),
     emailFootnote(
-      `1 credit = $1.00. This is a contractor payment out of Ripple's own ` +
+      `This is a contractor payment out of Ripple's own ` +
         `revenue: it is not escrow and not a brand payout. Marking it paid ` +
         `records that YOU sent it; it does not send money.`,
     ),

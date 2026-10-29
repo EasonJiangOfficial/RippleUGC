@@ -3,7 +3,8 @@ import type { WorkerRole } from './roles';
 /** Finite active fleet roster; each schedule/name pair is checked against actual registrations.
  * ⛔ The Swello, boosted-charge and boosted-refresh crons were removed 2026-10-21
  * (owner: "turn off boosted posting across the board for everyone, swello is
- * disconinuiign services"), so the operational probe never pages on their gap. */
+ * disconinuiign services"), so the operational probe never pages on their gap.
+ * ⛔ credit-cycle-rollover was removed 2026-10-23 (owner: "Don't offer any credits."). */
 export const CRON_REGISTRY = {
   "publish-stuck-recovery": {
     "schedule": "* * * * *",
@@ -72,11 +73,6 @@ export const CRON_REGISTRY = {
   },
   "stripe-reconciliation": {
     "schedule": "0 5 * * *",
-    "role": "housekeeping",
-    "maxGapMs": 97200000
-  },
-  "credit-cycle-rollover": {
-    "schedule": "0 3 * * *",
     "role": "housekeeping",
     "maxGapMs": 97200000
   },

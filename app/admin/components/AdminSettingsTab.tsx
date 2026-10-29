@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import {
   SettingField,
+  SettingNullableField,
   SettingTextField,
   type SiteSettingsData,
 } from "./AdminUI";
@@ -552,6 +553,30 @@ export default function AdminSettingsTab({
                   value={settingsForm.maxMaxRefreshes}
                   onChange={(v) =>
                     onSetSettingsForm({ ...settingsForm, maxMaxRefreshes: v })
+                  }
+                />
+              </div>
+            </SettingsGroup>
+
+            <SettingsGroup
+              icon={Sparkles}
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
+              title="Editing plans"
+            >
+              <div className="grid grid-cols-2 gap-4">
+                <SettingNullableField
+                  label="Pro edits a month"
+                  value={settingsForm.proMonthlyEditLimit}
+                  onChange={(v) =>
+                    onSetSettingsForm({ ...settingsForm, proMonthlyEditLimit: v })
+                  }
+                />
+                <SettingNullableField
+                  label="Max edits a month"
+                  value={settingsForm.maxMonthlyEditLimit}
+                  onChange={(v) =>
+                    onSetSettingsForm({ ...settingsForm, maxMonthlyEditLimit: v })
                   }
                 />
               </div>

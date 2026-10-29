@@ -11,11 +11,13 @@
  *
  * It replaces Top videos + Latest Posts on these two pages only; the shared
  * `BrandTopVideos` / `LatestPostsSection` cards and their dashboards are not
- * touched. One 9:16 tile per VIDEO (de-duped per UnifiedVideo by the per-creator
- * top-videos routes, contract D), Newest first, 12 per page, range and UGC deal
- * filters. Clicking a tile opens {@link CreatorPostSlideout}; the platform pill
- * on the thumbnail is a SEPARATE anchor that opens the live post (it is never
- * nested inside the tile button).
+ * touched. One 9:16 tile per VIDEO, never one per platform (owner 2026-10-28):
+ * the per-creator top-videos routes (contract D) group every copy of a video
+ * (lib/org/video-group.ts) and the tile shows the video's totals across all of
+ * them. Newest first, 12 per page; the UGC deal filter is the first control,
+ * then sort and range. Clicking a tile opens {@link CreatorPostSlideout}; the
+ * platform pill on the thumbnail is a SEPARATE anchor that opens the
+ * representative copy's live post (it is never nested inside the tile button).
  *
  * One home per figure: the video count lives only in the pager ("1–12 of N").
  * No creator email is rendered, even when the brand route sends one.
@@ -112,12 +114,12 @@ const RANGE_OPTIONS: ReadonlyArray<{ value: TopVideosRange; label: string }> = [
   { value: "custom", label: "Custom" },
 ];
 
-// ponytail: platform rule, mirrored from lib/org/post-detail.ts (server-only).
-// YouTube reports neither shares nor saves and TikTok no saves.
-function notReported(platform: string, key: "shares" | "saves"): boolean {
-  return platform === "YOUTUBE" || (key === "saves" && platform === "TIKTOK");
-}
-
+/**
+ * The tile's figure: the VIDEO's total for the sorted metric, across every
+ * platform it went out on. The route sends null for shares / saves when no
+ * platform of the video reports them (lib/platform-metric-support.ts), and
+ * only then the tile reads "—".
+ */
 function tileMetric(v: TopVideo, sort: CreatorVideosSort): { value: string; unit: string } {
   const key = sort === "recent" ? "views" : sort;
   const n =
@@ -128,12 +130,10 @@ function tileMetric(v: TopVideo, sort: CreatorVideosSort): { value: string; unit
         : key === "comments"
           ? v.comments
           : key === "shares"
-            ? (v.shares ?? 0)
-            : (v.saves ?? 0);
+            ? v.shares
+            : v.saves;
+  if (n == null) return { value: "—", unit: key };
   const unit = n === 1 ? key.slice(0, -1) : key;
-  if ((key === "shares" || key === "saves") && notReported(v.platform, key)) {
-    return { value: "—", unit };
-  }
   return { value: key === "views" ? formatViewCount(n) : formatCompactCount(n), unit };
 }
 
@@ -239,15 +239,27 @@ export function CreatorVideosCard({
           <Film className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
           <h3 className="text-body-sm truncate text-themed">Videos</h3>
         </div>
-        {/* Phones get the sort as one native select; six tabs do not fit. */}
-        <label className="sm:hidden">
+        {/* The UGC deal comes first (owner 2026-10-28: "sort videos by the UGC
+            deal"), uncapped so the chosen deal's name reads in full. */}
+        <CampaignFilterSelect
+          options={campaignOptions}
+          value={query.campaignId}
+          onChange={(id) => setFilter("campaignId", id)}
+          disabled={customPending}
+          ariaLabel="Videos UGC deal filter"
+          className="max-w-full max-sm:w-full"
+          labelClassName="max-sm:w-full"
+        />
+        {/* Phones get the sort as one native select; six tabs do not fit.
+            Sort and range then split the row under the deal in two halves. */}
+        <label className="flex-1 sm:hidden">
           <span className="sr-only">Videos sort</span>
           <select
             aria-label="Videos sort"
             value={query.sort}
             disabled={customPending}
             onChange={(e) => setFilter("sort", e.target.value as CreatorVideosSort)}
-            className={selectClass}
+            className={`${selectClass} w-full`}
           >
             {SORT_OPTIONS.map((s) => (
               <option key={s.value} value={s.value}>
@@ -266,30 +278,21 @@ export function CreatorVideosCard({
             disableButtons
           />
         </div>
-        <div className="flex items-center gap-2 max-sm:w-full">
-          <label className="flex items-center">
-            <span className="sr-only">Videos range</span>
-            <select
-              aria-label="Videos range"
-              value={query.range}
-              onChange={(e) => setFilter("range", e.target.value as TopVideosRange)}
-              className={selectClass}
-            >
-              {RANGE_OPTIONS.map((r) => (
-                <option key={r.value} value={r.value}>
-                  {r.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <CampaignFilterSelect
-            options={campaignOptions}
-            value={query.campaignId}
-            onChange={(id) => setFilter("campaignId", id)}
-            disabled={customPending}
-            ariaLabel="Videos UGC deal filter"
-          />
-        </div>
+        <label className="flex items-center max-sm:flex-1">
+          <span className="sr-only">Videos range</span>
+          <select
+            aria-label="Videos range"
+            value={query.range}
+            onChange={(e) => setFilter("range", e.target.value as TopVideosRange)}
+            className={`${selectClass} max-sm:w-full`}
+          >
+            {RANGE_OPTIONS.map((r) => (
+              <option key={r.value} value={r.value}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       {query.range === "custom" && (
@@ -334,7 +337,13 @@ export function CreatorVideosCard({
       ) : videos.length === 0 ? (
         <ChartEmpty
           icon={Film}
-          message={query.range === "all" && !query.campaignId ? "No videos yet" : "No videos in this range"}
+          message={
+            query.range !== "all"
+              ? "No videos in this range"
+              : query.campaignId
+                ? "No videos on this UGC deal"
+                : "No videos yet"
+          }
         />
       ) : (
         <>

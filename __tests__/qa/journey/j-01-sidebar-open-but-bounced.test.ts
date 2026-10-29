@@ -45,7 +45,6 @@ function laneRoadmap() {
       discordJoined: true,
       inspirationVisited: false,
       editingVisited: false,
-      creditsVisited: false,
       financesVisited: false,
     },
     "MAX",

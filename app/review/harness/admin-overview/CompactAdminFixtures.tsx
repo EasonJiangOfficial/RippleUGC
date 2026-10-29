@@ -2,7 +2,7 @@
 
 /** Synthetic props for visual review of the shipped admin controls. The route
  * that imports these fixtures must be dev-only and intercept admin GETs. */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import AdminManageTab from "@/app/admin/components/AdminManageTab";
 import AdminSettingsTab from "@/app/admin/components/AdminSettingsTab";
 import type { AdminStats, SiteSettingsData } from "@/app/admin/components/AdminUI";
@@ -19,8 +19,8 @@ const creator: AdminStats["posts"]["allUsers"][number] = {
   onboardingCompleted: false,
   postCount: 18,
   trialUser: true,
-  trialCreditsRemaining: 12.5,
-  trialEndsAt: "2026-09-27T18:00:00.000Z",
+  trialEditsRemaining: 3,
+  trialEndsAt: new Date(Date.now() + 3.5 * 24 * 60 * 60 * 1000).toISOString(),
   hasRealSubscription: false,
   communities: ["Demo Creators Community"],
   brands: ["Demo Brand Collective"],
@@ -31,10 +31,10 @@ const manageStats = {
   brands: { brandList: [] },
   posts: { allUsers: [
     creator,
-    { ...creator, id: "demo-expired", name: "Demo Expired Trial", email: "expired@example.invalid", planDisplay: "Trial over", trialUser: false, trialCreditsRemaining: null, trialEndsAt: "2026-09-01T00:00:00.000Z", communities: [], brands: [] },
-    { ...creator, id: "demo-subscriber", name: "Demo Subscription", email: "subscriber@example.invalid", planDisplay: "MAX · subscription", trialUser: false, trialCreditsRemaining: null, trialEndsAt: null, hasRealSubscription: true, communities: [], brands: [] },
-    { ...creator, id: "demo-grant", name: "Demo Admin Grant", email: "grant@example.invalid", planDisplay: "MAX · grant", trialUser: false, trialCreditsRemaining: null, trialEndsAt: null, communities: [], brands: [] },
-    { ...creator, id: "demo-completed", name: "Demo Completed Trial", email: "completed@example.invalid", planDisplay: "FREE", plan: "FREE", trialUser: false, trialCreditsRemaining: null, trialEndsAt: null, communities: [], brands: [] },
+    { ...creator, id: "demo-expired", name: "Demo Expired Trial", email: "expired@example.invalid", planDisplay: "Trial over", trialUser: false, trialEditsRemaining: null, trialEndsAt: "2026-09-01T00:00:00.000Z", communities: [], brands: [] },
+    { ...creator, id: "demo-subscriber", name: "Demo Subscription", email: "subscriber@example.invalid", planDisplay: "MAX · subscription", trialUser: false, trialEditsRemaining: null, trialEndsAt: null, hasRealSubscription: true, communities: [], brands: [] },
+    { ...creator, id: "demo-grant", name: "Demo Admin Grant", email: "grant@example.invalid", planDisplay: "MAX · grant", trialUser: false, trialEditsRemaining: null, trialEndsAt: null, communities: [], brands: [] },
+    { ...creator, id: "demo-completed", name: "Demo Completed Trial", email: "completed@example.invalid", planDisplay: "FREE", plan: "FREE", trialUser: false, trialEditsRemaining: null, trialEndsAt: null, communities: [], brands: [] },
   ], topUsers: [creator] },
 } as unknown as AdminStats;
 
@@ -44,6 +44,8 @@ const initialSettings: SiteSettingsData = {
   maxFreeRefreshes: 3,
   maxProRefreshes: 10,
   maxMaxRefreshes: 20,
+  proMonthlyEditLimit: 7,
+  maxMonthlyEditLimit: 11,
   viewFreezeDays: 30,
   cyclePayoutMode: "CYCLE_ONLY",
   maturityWindowDays: 14,
@@ -96,6 +98,12 @@ export function CompactManageFixture() {
 
 export function CompactSettingsFixture() {
   const [settingsForm, setSettingsForm] = useState(initialSettings);
+  // ?limits=empty previews the two monthly edit limits unset (Unlimited).
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("limits") === "empty") {
+      setSettingsForm((form) => ({ ...form, proMonthlyEditLimit: null, maxMonthlyEditLimit: null }));
+    }
+  }, []);
   return (
     <AdminSettingsTab
       settingsForm={settingsForm}

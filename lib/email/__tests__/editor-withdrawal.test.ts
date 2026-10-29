@@ -13,7 +13,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildEditorWithdrawalRequestEmail,
-  formatMoneyBothUnits,
+  formatMoney,
 } from "../editor-withdrawal";
 
 const BASE = {
@@ -36,14 +36,12 @@ describe("the owner can act on this email without looking anything up", () => {
     expect(subject).toContain("Ed Itor");
   });
 
-  it("says HOW MUCH, in BOTH units, labelled", () => {
-    // ⚠️ 1 credit = $1.00, so "10.50" is ten dollars fifty — but an editor
-    // earns 3.5 CREDITS per edit and the owner types DOLLARS into PayPal. A
-    // bare figure is read in whichever unit the reader was already thinking in,
-    // and the moment a credit is re-valued that misread costs real money.
+  it("says HOW MUCH, in dollars only", () => {
+    // Owner, 2026-10-23: no credits anywhere. 1050 stored cents is "$10.50".
     expect(html).toContain("$10.50");
-    expect(html).toContain("10.50 credits");
     expect(subject).toContain("$10.50");
+    expect(html).not.toMatch(/credit/i);
+    expect(subject).not.toMatch(/credit/i);
   });
 
   it("says WHERE — the REAL PayPal address, in full", () => {
@@ -86,7 +84,6 @@ describe("the owner can act on this email without looking anything up", () => {
     // Spec Q13's legal distinction, restated where a human will actually read
     // it — the owner is the person who could otherwise conflate them.
     expect(html).toMatch(/not escrow/i);
-    expect(html).toMatch(/1 credit = \$1\.00/);
   });
 });
 
@@ -119,22 +116,20 @@ describe("escaping", () => {
   });
 });
 
-describe("formatMoneyBothUnits", () => {
+describe("formatMoney", () => {
   it.each([
-    [1000, "$10.00 (10.00 credits)"],
-    [1050, "$10.50 (10.50 credits)"],
-    [350, "$3.50 (3.50 credits)"],
-    [123456, "$1234.56 (1234.56 credits)"],
+    [1000, "$10.00"],
+    [1050, "$10.50"],
+    [350, "$3.50"],
+    [123456, "$1234.56"],
   ])("renders %d cents as %s", (cents, expected) => {
-    // Dollars FIRST because the action is denominated in dollars; credits
-    // second because that is the unit the threshold is expressed in.
-    expect(formatMoneyBothUnits(cents)).toBe(expected);
+    expect(formatMoney(cents)).toBe(expected);
   });
 
   it("uses integer arithmetic, never toFixed on a float", () => {
     // `formatCredits` is exact for every safe integer; `/100` is not.
-    expect(formatMoneyBothUnits(1)).toBe("$0.01 (0.01 credits)");
-    expect(formatMoneyBothUnits(1005)).toBe("$10.05 (10.05 credits)");
+    expect(formatMoney(1)).toBe("$0.01");
+    expect(formatMoney(1005)).toBe("$10.05");
   });
 });
 

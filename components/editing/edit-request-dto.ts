@@ -14,8 +14,9 @@ import type { AssignedEditorContact } from "@/lib/editor/editor-contact-types";
  *   - `components/editing/PostEditRequestPanel.tsx`      (the row slideout),
  *   - `e2e/visual/fixtures/edit-requests.ts`             (the visual harness).
  *
- * Types only. No component, no `"use client"`, nothing to bundle — so importing
- * the shapes never drags a tree of UI into a caller.
+ * Types, plus two pure helpers that read nothing but the gate. No component, no
+ * `"use client"`, nothing to bundle — so importing the shapes never drags a
+ * tree of UI into a caller.
  */
 export type { StagedIngredient } from "@/lib/editor/ingredient-upload-client";
 
@@ -42,6 +43,43 @@ export interface EditRequestGateDto {
    * still refusing on submit. Never absent from a current server.
    */
   trialEditsRemaining?: number | null;
+  /**
+   * How many of this month's INCLUDED edits are left (Pro and Max include
+   * editing; credits are only for what goes past the allowance), or `null` when
+   * no monthly allowance applies to this creator.
+   *
+   * ⚠️ OPTIONAL ON THE WIRE for the cross-deploy reason on `trialEditsRemaining`.
+   * Absent reads as "unknown", which {@link paidEditUnits} prices at ZERO: the
+   * page shows no cost and blocks nothing, and the server's own
+   * `MONTHLY_EDIT_LIMIT` 402 stays the authority on submit.
+   */
+  monthlyEditsRemaining?: number | null;
+  /**
+   * An admin set this plan's monthly edit limit to 0. Optional on the wire for
+   * the cross-deploy reason above; absent reads as not paused, and the
+   * server's 403 stays the authority on submit.
+   */
+  editingPaused?: boolean;
+}
+
+/**
+ * How many of `videoCount` finished videos go PAST the month's included edits,
+ * i.e. the only ones that cost credits. `null`/absent allowance is zero paid.
+ */
+export function paidEditUnits(
+  gate: Pick<EditRequestGateDto, "monthlyEditsRemaining"> | null | undefined,
+  videoCount: number,
+): number {
+  const left = gate?.monthlyEditsRemaining;
+  return left == null ? 0 : Math.max(0, videoCount - left);
+}
+
+/** Credits owed for `videoCount` videos: paid units only, at the gate's price. */
+export function paidEditCost(
+  gate: Pick<EditRequestGateDto, "monthlyEditsRemaining" | "requiredCredits"> | null | undefined,
+  videoCount: number,
+): number {
+  return paidEditUnits(gate, videoCount) * (gate?.requiredCredits ?? 0);
 }
 
 /**

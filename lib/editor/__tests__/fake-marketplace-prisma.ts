@@ -237,6 +237,8 @@ export interface FakeUserRow {
   /** Written by the Resend webhook. Anything but "ok"/null is SUPPRESSED, and
    *  the send layer must refuse before it ever reaches the outbox. */
   emailDeliveryStatus: string | null;
+  /** The billing anchor `remainingMonthlyEdits` counts the month from. */
+  createdAt: Date;
 }
 
 export interface FakeBrandTeamMemberRow {
@@ -1072,6 +1074,7 @@ export function createFakeMarketplacePrisma() {
         editorsMayWorkOutside: (data.editorsMayWorkOutside as boolean | undefined) ?? true,
         email: (data.email as string | null) ?? null,
         emailDeliveryStatus: (data.emailDeliveryStatus as string | null) ?? null,
+        createdAt: (data.createdAt as Date | undefined) ?? new Date(),
       };
       users.set(row.id, row);
       return { ...row };
@@ -1450,6 +1453,18 @@ export function createFakeMarketplacePrisma() {
 
   const client: Record<string, unknown> = {
     editRequest,
+    // 2026-10-23: Pro and Max include monthly edits (SiteSettings limits). The
+    // fake includes NONE, so every video is a paid edit: the money these
+    // suites assert. A suite that wants the allowance mocks
+    // @/lib/editor/monthly-edit-budget instead.
+    // ponytail: -1, not 0. A real limit of 0 PAUSES editing (ruling "null =
+    // unlimited, 0 = editing paused"); -1 is unreachable through Admin (zod
+    // min 0) and leaves 0 included edits, which is what these suites need.
+    siteSettings: {
+      async findUnique() {
+        return { proMonthlyEditLimit: -1, maxMonthlyEditLimit: -1 };
+      },
+    },
     editRequestDelivery: {
       async findMany({ where }: { where: { editRequestId: string } }) {
         return [...editRequestDeliveries.values()].filter((delivery) => delivery.editRequestId === where.editRequestId)
@@ -1644,6 +1659,7 @@ export function createFakeMarketplacePrisma() {
         // A test that wants the unmailable case sets it explicitly.
         email: `${partial.id}@example.test`,
         emailDeliveryStatus: "ok",
+        createdAt: new Date("2026-01-01T00:00:00Z"),
         ...partial,
       };
       users.set(row.id, row);

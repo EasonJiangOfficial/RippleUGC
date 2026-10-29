@@ -10,7 +10,7 @@
  * Replaces decide-typeform-identity.component.test.tsx, whose subject (whose
  * stored answers skip the questionnaire) no longer exists. Its two assertions
  * about behaviour that still exists are kept below: creator B never sees
- * creator A's numbers, and signing out clears the anonymous answer set.
+ * creator A's numbers, and nobody adopts an old anonymous answer set.
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -29,7 +29,10 @@ vi.mock("next/navigation", () => ({
 vi.mock("next-auth/react", () => ({ signOut: mockSignOut }));
 
 import PricingDecidePage from "@/app/pricing/decide/page";
-import { ANSWERS_KEY, answersKeyFor } from "@/components/pricing/flow/storage";
+// 2026-10-23 ruling: the questionnaire's storage module is deleted, so the
+// keys it wrote are spelled out here; old browsers still hold them.
+const ANSWERS_KEY = "ripple.earnings.answers";
+const answersKeyFor = (userId: string) => `${ANSWERS_KEY}:${userId}`;
 
 const A = "user_creator_a";
 const B = "user_creator_b";
@@ -236,14 +239,22 @@ describe("Log out is visible in every state and signs the user out", () => {
     await clickLogOut();
   });
 
-  it("signing out clears the anonymous answer set the next person would adopt", async () => {
+  // 2026-10-23 ruling: no code reads the old answer set any more, so the next
+  // person on this browser adopts nothing; sign-out has nothing to clear.
+  it("an old anonymous answer set is never adopted, before or after Log out", async () => {
     window.localStorage.setItem(ANSWERS_KEY, completedSet());
     vi.stubGlobal("fetch", planFetch({ userScope: A }));
-    render(<PricingDecidePage />);
+    const first = render(<PricingDecidePage />);
     await screen.findByText("Keep Max");
+    expectNoQuestionnaire();
 
     await clickLogOut();
-    expect(window.localStorage.getItem(ANSWERS_KEY)).toBeNull();
+    first.unmount();
+
+    vi.stubGlobal("fetch", planFetch({ userScope: B }));
+    render(<PricingDecidePage />);
+    await screen.findByText("Keep Max");
+    expectNoQuestionnaire();
   });
 });
 

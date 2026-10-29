@@ -108,11 +108,21 @@ export interface PlaybackResponseInput {
   readonly onResolution?: (resolution: PlaybackResolution) => Promise<void>;
 }
 
-export async function playbackResponse(input: PlaybackResponseInput): Promise<NextResponse> {
-  const { source, row, userId, probe, rateKeyPrefix, persistMediaUrl, resolveDeps } = input;
-  const headers = input.headers;
-  const json = (body: unknown, init: { status?: number } = {}) =>
-    headers ? NextResponse.json(body, { ...init, headers }) : NextResponse.json(body, init);
+/**
+ * The play answer for one row, with every side effect (the lazy mirror
+ * enqueue, the TikTok job, the Retry force bucket) already done but no HTTP
+ * response built. Split out of {@link playbackResponse} (2026-10-29) so the
+ * coach route (lib/org/post-playback.ts) can try one copy of a video, see that
+ * it cannot play, and try the next copy before answering. `playbackResponse`
+ * is exactly `playbackAnswerResponse(await resolvePlaybackAnswer(input))`, so
+ * the inspiration route's answers are unchanged.
+ */
+export type PlaybackAnswer =
+  | { readonly status: "playable"; readonly url: string; readonly origin: string }
+  | { readonly status: "preparing" | "unsupported" | "unavailable"; readonly reason: string };
+
+export async function resolvePlaybackAnswer(input: PlaybackResponseInput): Promise<PlaybackAnswer> {
+  const { source, row, userId, rateKeyPrefix, persistMediaUrl, resolveDeps } = input;
 
   const resolution = await resolvePlayableVideoUrl(row, {
     ...resolveDeps,
@@ -141,27 +151,7 @@ export async function playbackResponse(input: PlaybackResponseInput): Promise<Ne
         await enqueueVideoMirror({ videoId: row.id, source, sourceUrl: resolution.url });
       }
     }
-
-    if (probe) {
-      return json(
-        {
-          state: "playable",
-          reason: resolution.origin,
-          url: resolution.url,
-        } satisfies ProbeBody,
-      );
-    }
-    return NextResponse.redirect(resolution.url, {
-      status: 302,
-      headers: {
-        ...headers,
-        // Never let the browser or an intermediary cache this redirect: the
-        // target is either a short-lived signed CDN link that may already have
-        // rotated on the next open, or a presigned S3 GET that expires in an
-        // hour. Both are per-request; caching either would break playback.
-        "Cache-Control": "private, no-store",
-      },
-    });
+    return { status: "playable", url: resolution.url, origin: resolution.origin };
   }
 
   if (resolution.status === "preparing") {
@@ -185,16 +175,10 @@ export async function playbackResponse(input: PlaybackResponseInput): Promise<Ne
     // crosses Redis in between — but a bad row must never become a job in
     // the first place.
     if (!row.postUrl || !isMirrorableTikTokPageUrl(row.postUrl)) {
-      const body = {
-        state: "unavailable",
+      return {
+        status: "unavailable",
         reason: row.postUrl ? "unmirrorable-post-url" : "missing-post-url",
-      } as const;
-      return probe
-        ? json(body satisfies ProbeBody)
-        : json(
-            { error: "Playback temporarily unavailable", reason: body.reason },
-            { status: 503 },
-          );
+      };
     }
 
     // `retry=1` — the user pressed Retry on a `tiktok-mirror-failed` panel.
@@ -227,10 +211,7 @@ export async function playbackResponse(input: PlaybackResponseInput): Promise<Ne
           },
           { force: true },
         );
-        const body = { state: "preparing", reason: "tiktok-mirror-pending" } as const;
-        return probe
-          ? json(body satisfies ProbeBody)
-          : json(body, { status: 202 });
+        return { status: "preparing", reason: "tiktok-mirror-pending" };
       }
       // Over the force budget: fall through to the honest terminal answer
       // below rather than inventing a `preparing` state nothing is working on.
@@ -265,52 +246,76 @@ export async function playbackResponse(input: PlaybackResponseInput): Promise<Ne
           `[video-mirror] play route could NOT confirm a mirror job for ${source}/${row.id} — answering "preparing" anyway, but this play has nothing working on it`,
         );
       }
-
-      if (probe) {
-        return json(
-          { state: "preparing", reason: resolution.reason } satisfies ProbeBody,
-        );
-      }
-      return json(
-        { state: "preparing", reason: resolution.reason },
-        { status: 202 },
-      );
+      return { status: "preparing", reason: resolution.reason };
     }
 
     // shouldEnqueueVideoMirror() is false: a previous mirror attempt already
     // failed and we're still inside MIRROR_FAILURE_COOLDOWN_MS (24h). Report
     // this honestly as a terminal failure rather than `preparing` again —
     // otherwise a deleted/geo-blocked/400 TikTok post would poll forever.
-    if (probe) {
-      return json(
-        { state: "unavailable", reason: "tiktok-mirror-failed" } satisfies ProbeBody,
-      );
-    }
-    return json(
-      { error: "Playback temporarily unavailable", reason: "tiktok-mirror-failed" },
-      { status: 503 },
-    );
+    return { status: "unavailable", reason: "tiktok-mirror-failed" };
   }
 
-  if (resolution.status === "unsupported") {
+  return { status: resolution.status, reason: resolution.reason };
+}
+
+/**
+ * The HTTP shape of one {@link PlaybackAnswer}: `probe=1` is always 200 JSON
+ * ({@link ProbeBody}); bare is a 302 to the bytes (never cached), 202
+ * preparing, 501 unsupported, 503 unavailable.
+ */
+export function playbackAnswerResponse(
+  answer: PlaybackAnswer,
+  opts: { readonly probe: boolean; readonly headers?: Readonly<Record<string, string>> },
+): NextResponse {
+  const { probe, headers } = opts;
+  const json = (body: unknown, init: { status?: number } = {}) =>
+    headers ? NextResponse.json(body, { ...init, headers }) : NextResponse.json(body, init);
+
+  if (answer.status === "playable") {
     if (probe) {
       return json(
-        { state: "unsupported", reason: resolution.reason } satisfies ProbeBody,
+        {
+          state: "playable",
+          reason: answer.origin,
+          url: answer.url,
+        } satisfies ProbeBody,
       );
     }
-    return json(
-      { error: "Playback not supported for this video", reason: resolution.reason },
-      { status: 501 },
-    );
+    return NextResponse.redirect(answer.url, {
+      status: 302,
+      headers: {
+        ...headers,
+        // Never let the browser or an intermediary cache this redirect: the
+        // target is either a short-lived signed CDN link that may already have
+        // rotated on the next open, or a presigned S3 GET that expires in an
+        // hour. Both are per-request; caching either would break playback.
+        "Cache-Control": "private, no-store",
+      },
+    });
   }
 
   if (probe) {
+    return json({ state: answer.status, reason: answer.reason } satisfies ProbeBody);
+  }
+  if (answer.status === "preparing") {
+    return json({ state: "preparing", reason: answer.reason }, { status: 202 });
+  }
+  if (answer.status === "unsupported") {
     return json(
-      { state: "unavailable", reason: resolution.reason } satisfies ProbeBody,
+      { error: "Playback not supported for this video", reason: answer.reason },
+      { status: 501 },
     );
   }
   return json(
-    { error: "Playback temporarily unavailable", reason: resolution.reason },
+    { error: "Playback temporarily unavailable", reason: answer.reason },
     { status: 503 },
   );
+}
+
+export async function playbackResponse(input: PlaybackResponseInput): Promise<NextResponse> {
+  return playbackAnswerResponse(await resolvePlaybackAnswer(input), {
+    probe: input.probe,
+    headers: input.headers,
+  });
 }

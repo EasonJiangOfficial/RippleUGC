@@ -187,18 +187,10 @@ describe("⛳ LITE IS REFUSED HERE, NOT ABSENT (owner, 2026-08-15)", () => {
     // NOT blank any more — that blankness was the bug the owner reported.
     await waitFor(() => expect(container.textContent).not.toBe(""));
     const card = screen.getByTestId("post-edit-request-plan-gate");
-    // ⚠️ INVERTED 2026-08-15. This used to pin "Editor requests are on Pro and
-    // Max" — a tier name with no price. Owner: "make sure lite auto-editing in
-    // any of the flows is greyed out and shows that they need to upgrade and
-    // allows them to skip it." `PostEditRequestPanel`'s refusal copy now names
-    // the actual PRICE and states the plan carries no credits to pay it with —
-    // "Having an editor cut this costs 4 credits, and your plan doesn't
-    // include credits. Planning and posting this video yourself carries on as
-    // normal." — which is a stronger, more honest disclosure than the tier
-    // name it replaced, not a weaker one.
-    expect(card).toHaveTextContent(
-      /Having an editor cut this costs 4 credits, and your plan doesn't include credits\. Planning and posting this video yourself carries on as normal\./i,
-    );
+    // 2026-10-23: editing is INCLUDED in Pro and Max, so the plan gate states
+    // that and nothing else. No price, no "your plan doesn't include credits".
+    expect(card).toHaveTextContent("Editing comes with Pro and Max.");
+    expect(card.textContent).not.toMatch(/credit/i);
     // A reachable upgrade action, on the page and not behind a hover.
     expect(card.querySelector('a[href="/pricing"]')).not.toBeNull();
     expect(card.querySelector("[title]")).toBeNull();
@@ -235,13 +227,9 @@ describe("⛳ LITE IS REFUSED HERE, NOT ABSENT (owner, 2026-08-15)", () => {
     const { container } = renderSection();
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(container.textContent).not.toBe("");
-    // ⚠️ INVERTED 2026-08-15 alongside the LITE case above — see that test's
-    // comment for why. `PostEditRequestPanel`'s refusal copy (not
-    // ComposerAssetsStep's — this surface renders its own gate block) now
-    // names the price rather than the tier.
-    expect(container.textContent).toMatch(
-      /Having an editor cut this costs 4 credits, and your plan doesn't include credits\./i,
-    );
+    // Same card as LITE (2026-10-23): editing comes with Pro and Max.
+    expect(container.textContent).toContain("Editing comes with Pro and Max.");
+    expect(container.textContent).not.toMatch(/credit/i);
   });
 
   it("PRO and MAX keep the full section", async () => {

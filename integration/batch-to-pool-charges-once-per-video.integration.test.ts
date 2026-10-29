@@ -54,6 +54,9 @@ const CREATOR_ID = `usr_creator_${SUFFIX}`;
 /** The three planner rows one batch of three mints, one per video. */
 const POST_IDS = [1, 2, 3].map((n) => `sp_${SUFFIX}_${n}`);
 const REFERENCE_URL = "https://www.tiktok.com/@ripple/video/7000000000000000001";
+/** The included-edits case: its own creator and its own three rows. */
+const INCLUDED_CREATOR_ID = `usr_creator_${SUFFIX}_included`;
+const INCLUDED_POST_IDS = [1, 2, 3].map((n) => `sp_${SUFFIX}_included_${n}`);
 
 /** ⛳ THE RATE IS READ, NEVER TYPED. Two docblocks in this repo said "50
  *  credits" for a month after that rate moved; a test that hard-codes today's
@@ -77,12 +80,13 @@ async function balance(): Promise<number> {
 }
 
 async function cleanup(): Promise<void> {
-  await prisma.editRequest.deleteMany({ where: { creatorUserId: CREATOR_ID } });
-  await prisma.scheduledPost.deleteMany({ where: { id: { in: POST_IDS } } });
-  await prisma.creditLedgerEntry.deleteMany({ where: { userId: CREATOR_ID } });
-  await prisma.creditCycleEvent.deleteMany({ where: { userId: CREATOR_ID } }).catch(() => {});
-  await prisma.creditAccount.deleteMany({ where: { userId: CREATOR_ID } });
-  await prisma.user.deleteMany({ where: { id: CREATOR_ID } });
+  const users = [CREATOR_ID, INCLUDED_CREATOR_ID];
+  await prisma.editRequest.deleteMany({ where: { creatorUserId: { in: users } } });
+  await prisma.scheduledPost.deleteMany({ where: { id: { in: [...POST_IDS, ...INCLUDED_POST_IDS] } } });
+  await prisma.creditLedgerEntry.deleteMany({ where: { userId: { in: users } } });
+  await prisma.creditCycleEvent.deleteMany({ where: { userId: { in: users } } }).catch(() => {});
+  await prisma.creditAccount.deleteMany({ where: { userId: { in: users } } });
+  await prisma.user.deleteMany({ where: { id: { in: users } } });
 }
 
 /** One press of "Send 3 videos to Ripple editors", as the browser loop runs it. */
@@ -109,8 +113,28 @@ async function pressSend() {
   return results;
 }
 
+/**
+ * Owner, 2026-10-23: Pro and Max include an admin-set number of edits a month,
+ * and only the videos over it debit. The first suite below is about the PAID
+ * rail, so the limits are 0 (every video debits) while it runs; the last suite
+ * sets one included edit. Both are put back in `afterAll`.
+ */
+let savedEditLimits: { proMonthlyEditLimit: number | null; maxMonthlyEditLimit: number | null } | null = null;
+async function setEditLimits(pro: number | null, max: number | null) {
+  await prisma.siteSettings.upsert({
+    where: { id: "default" },
+    create: { id: "default", proMonthlyEditLimit: pro, maxMonthlyEditLimit: max },
+    update: { proMonthlyEditLimit: pro, maxMonthlyEditLimit: max },
+  });
+}
+
 beforeAll(async () => {
   await cleanup();
+  savedEditLimits = await prisma.siteSettings.findUnique({
+    where: { id: "default" },
+    select: { proMonthlyEditLimit: true, maxMonthlyEditLimit: true },
+  });
+  await setEditLimits(0, 0);
   await prisma.user.create({
     data: {
       id: CREATOR_ID,
@@ -135,12 +159,20 @@ beforeAll(async () => {
       description: `Batch pool video ${i + 1}`,
       scheduledAt: new Date(Date.now() + (i + 1) * 3_600_000),
       creativePhase: "NOT_STARTED" as const,
+      // The panel attaches the reference to the row BEFORE the hand-off, and
+      // `createEditRequest` refuses a `post-handoff:` key whose post has none.
+      referenceVideoId: REFERENCE_URL,
     })),
   });
 });
 
 afterAll(async () => {
   await cleanup();
+  if (savedEditLimits) {
+    await setEditLimits(savedEditLimits.proMonthlyEditLimit, savedEditLimits.maxMonthlyEditLimit);
+  } else {
+    await prisma.siteSettings.deleteMany({ where: { id: "default" } });
+  }
   await prisma.$disconnect();
 });
 
@@ -221,5 +253,50 @@ describe("a batch of three sent to Ripple's editors", () => {
       select: { id: true },
     });
     expect(new Set(ids.map((r) => r.id)).size).toBe(3);
+  });
+});
+
+describe("a batch of three with ONE included edit left this month (2026-10-23)", () => {
+  it("debits only the two videos over the limit, once each", async () => {
+    await setEditLimits(1, 1);
+    await prisma.user.create({
+      data: { id: INCLUDED_CREATOR_ID, email: `creator+${SUFFIX}-included@example.test`, name: "Included Creator", plan: "PRO" },
+    });
+    await prisma.creditAccount.create({ data: { userId: INCLUDED_CREATOR_ID, balanceCredits: STARTING_BALANCE } });
+    await prisma.scheduledPost.createMany({
+      data: INCLUDED_POST_IDS.map((id, i) => ({
+        id,
+        userId: INCLUDED_CREATOR_ID,
+        description: `Included video ${i + 1}`,
+        scheduledAt: new Date(Date.now() + (i + 1) * 3_600_000),
+        creativePhase: "NOT_STARTED" as const,
+        referenceVideoId: REFERENCE_URL,
+      })),
+    });
+
+    const results = [];
+    for (const postId of INCLUDED_POST_IDS) {
+      results.push(await createEditRequest({
+        creatorUserId: INCLUDED_CREATOR_ID,
+        plan: "PRO",
+        referenceVideoId: REFERENCE_URL,
+        scheduledPostId: postId,
+        clientKey: clientKeyFor(postId),
+      }));
+    }
+    expect(results.map((r) => (r.ok ? r.creditsCharged : r.reason))).toEqual([0, EDIT_COST, EDIT_COST]);
+
+    const entries = await prisma.creditLedgerEntry.findMany({
+      where: { userId: INCLUDED_CREATOR_ID },
+      select: { amountCredits: true, unitCount: true, type: true },
+    });
+    expect(entries).toHaveLength(2);
+    for (const e of entries) {
+      expect(e.type).toBe("DEBIT");
+      expect(Number(e.amountCredits)).toBe(-EDIT_COST);
+      expect(e.unitCount).toBe(1);
+    }
+    const account = await prisma.creditAccount.findUnique({ where: { userId: INCLUDED_CREATOR_ID } });
+    expect(Number(account?.balanceCredits)).toBe(STARTING_BALANCE - 2 * EDIT_COST);
   });
 });

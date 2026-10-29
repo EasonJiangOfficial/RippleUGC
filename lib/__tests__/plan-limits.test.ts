@@ -47,9 +47,10 @@ describe("PLAN_LIMITS", () => {
     // ⬅️ 2026-10-21: the pre-V2 limits are back (owner: "Old plans exactly",
     // commit 5280b18a0). This replaces the V2 numbers (PRO 5/60, MAX
     // unlimited/100), which the owner withdrew with boosted posting.
+    // 2026-10-23 ruling: PRO posts 20 a day ("up the pro to 20 posts a day").
     expect(PLAN_LIMITS.PRO).toEqual({
       campaigns: 3,
-      postsPerDay: 10,
+      postsPerDay: 20,
       refreshesPerDay: 3,
     });
     expect(PLAN_LIMITS.MAX).toEqual({

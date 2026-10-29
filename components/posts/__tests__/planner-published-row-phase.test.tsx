@@ -38,7 +38,6 @@ vi.mock("framer-motion", () => {
   };
 });
 vi.mock("@/components/posts/VideoThumbnail", () => ({ VideoThumbnail: () => null }));
-vi.mock("@/components/posts/ReferenceVideoCell", () => ({ ReferenceVideoCell: () => null }));
 
 const CAMPAIGNS = [{ id: "camp-1", name: "Main Program", color: "#3366ff", brandId: null, brand: null, dailyVideos: 0, driveWatchFolder: null }];
 const POSTS = [{

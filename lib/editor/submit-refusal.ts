@@ -18,8 +18,8 @@ export function editorSubmitRefusal(body: unknown): EditorSubmitRefusal {
   return {
     message: typeof value.error === "string" ? value.error : "The editing request could not be confirmed. Retry to check the same request.",
     action,
-    buyCredits: reason === "INSUFFICIENT_CREDITS" && !action,
-    discarded: plan || reason === "INSUFFICIENT_CREDITS",
+    buyCredits: (reason === "MONTHLY_EDIT_LIMIT" || reason === "INSUFFICIENT_CREDITS") && !action,
+    discarded: plan || reason === "MONTHLY_EDIT_LIMIT" || reason === "INSUFFICIENT_CREDITS",
     invalidFiles: ["INVALID_ASSET_PATH", "UPLOAD_NOT_FOUND", "UNSUPPORTED_TYPE", "FILE_TOO_LARGE", "REQUEST_TOO_LARGE"].includes(String(reason)),
   };
 }

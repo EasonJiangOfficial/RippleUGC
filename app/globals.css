@@ -76,12 +76,9 @@
     --duration-state: 200ms;
     --ease-state: ease;
 
-    /* The fixed landing nav's height. ⚠️ ONE CONSTANT, THREE PLACES, AND A
-       TEST PINS ALL THREE: this token, `h-14` on the nav in app/page.tsx, and
-       `NAV_HEIGHT_PX` in components/pricing/EarningsFlow.tsx. The typeform
-       stage is `100svh` MINUS this, because a full-viewport stage whose own
-       bar is also 56px puts its step counter and its exit underneath a
-       `fixed top-0 z-50` nav at the exact moment a scroll-snap succeeds. */
+    /* The fixed landing nav's height: this token and `h-14` on the nav in
+       app/page.tsx. Pinned sections are `100svh` MINUS this, so nothing sits
+       under the `fixed top-0 z-50` nav when a scroll-snap lands. */
     --nav-height: 56px;
 
     /* ═══ THE LANDING'S DEEP BLUE — ONE TOKEN, TWO SECTIONS ═══════════════
@@ -1711,10 +1708,9 @@
   }
 
   /* ═══ THE QUIZ IS THE LANDING'S THIRD GROUND, AND IT SHOULD NOT BE (C3) ══
-     `<EarningsFlow />`'s stage paints `--loud` (#02093a, a near-black navy).
-     That is right where the component started — it is a dark display PLATE
-     inside the APP, and it is still that on `/pricing/decide` and in the
-     review harness. On the LANDING it is a third ground on a page whose two
+     A `.surface-display` stage paints `--loud` (#02093a, a near-black navy).
+     That is a dark display PLATE inside the APP. On the LANDING it is a third
+     ground on a page whose two
      grounds are white and International Klein Blue (DESIGN.md § Colour), and
      it lands between a white section and a white section.
 
@@ -1896,7 +1892,7 @@
     border-radius: inherit;
   }
 
-  /* ── The typeform stage ──────────────────────────────────
+  /* ── The page's snap container ──────────────────────────────
      ⚠️ `scroll-snap-type` MUST SIT ON THE SCROLL CONTAINER. A <section> in
      normal flow is not one, so putting it there does nothing at all. It goes
      on `html, body` — BOTH, because `html` alone is dead in Firefox and on any
@@ -1915,9 +1911,9 @@
      GUARANTEE is `min-height`; the alignment is a nicety, and no copy and no
      test rests on it.
 
-     THE SNAP IS SCOPED BY ALIGNMENT, NOT BY CONTAINER — only the stage and
-     the #plans block carry `scroll-snap-align`, so nothing else on the page
-     snaps. The consequence a builder must know: `html` is now a snap container
+     THE SNAP IS SCOPED BY ALIGNMENT, NOT BY CONTAINER. The earnings stage
+     that opted in is gone (owner, 2026-10-23), so nothing on the page carries
+     `scroll-snap-align` today. The consequence a builder must know: `html` is a snap container
      for the whole document, so anything that later gains a `scroll-snap-align`
      here will start snapping too. That trade is accepted; the alternative
      (giving the section its own `overflow-y: auto`) creates a nested scroll
@@ -1940,13 +1936,12 @@
      ⛔ LENIS AND NATIVE SCROLL-SNAP CANNOT SHARE ONE SCROLLER. Lenis animates
      the window's scroll position frame by frame; the browser's snap engine
      waits for scrolling to come to REST and then corrects it, and every frame
-     Lenis writes looks like a fresh rest. The two fight, so the typeform stage
+     Lenis writes looks like a fresh rest. The two fight, so a snapped section
      jitters and at low velocity never settles.
 
      ⚠️ THE RULE ABOVE IS UNCHANGED, AND THAT IS THE POINT. `y proximity`,
      `scroll-padding-top`, no `mandatory`, no `scroll-snap-stop: always` — the
-     declaration `app/__tests__/landing-typeform.test.ts` reads is still
-     exactly what it was, and nothing about the "⛔ NO SCROLL-JACKING" contract
+     declaration is still exactly what it was, and nothing about the "⛔ NO SCROLL-JACKING" contract
      is relaxed. Lenis adds `lenis-smooth` to `<html>` only while it is
      actually running, so this suspends the snap for precisely that window and
      hands it straight back:
@@ -1958,9 +1953,8 @@
 
      ⛔ AND NOT THE OTHER WAY ROUND. Deleting the snap rule and re-implementing
      the landing on `lenis/snap` would put the stage's resting position back
-     under JavaScript, which IS the scroll-jack the guard is named for: a
-     visitor who flicks past the typeform must reach the plans, not be pulled
-     back to a question. */
+     under JavaScript, which IS a scroll-jack: a visitor who flicks past a
+     section must reach the next one, not be pulled back. */
   html.lenis-smooth,
   html.lenis-smooth body {
     scroll-snap-type: none;
@@ -1994,546 +1988,6 @@
     height: auto;
   }
 
-  /* ═══ THE TYPEFORM'S QUESTION-TO-QUESTION TRANSITION ═══════════════════
-     Owner, 2026-09-04, on the first water build: *"the animations right now
-     look amateur"*. That build played four different canvas effects (drops, a
-     wave sweep, a ring, a calm), crossfaded the stage's colour on its own
-     clock beside them, and cut the outgoing question in one frame. Four
-     gimmicks on three clocks is what "amateur" names.
-
-     ═══ ONE MOVE, AND EVERYTHING ON THE STAGE IS A BEAT OF IT ═════════════
-     components/pricing/flow/water.ts names the beats (`WATER_BEATS`, in units
-     of `--duration-state`); this block plays them:
-
-       0.0  a drop in the NEXT ground's colour falls onto the answer that was
-            just chosen — `[data-flow-ring]` at `--flow-drop` scale, held 3rem
-            up and let go with an ease-in (gravity is the one curve here that
-            is not the water ease).
-       0.8  it lands, and the SAME element expands as a ring until it covers
-            the stage. The ring IS the next ground: the section's own plate
-            switches colour the frame the step changes, the OLD colour is held
-            on `[data-flow-plate]` underneath, and the ring in `--loud` grows
-            over it. Colour and ripple are one event; the colour can never
-            arrive late, and there is nothing to crossfade.
-       0.8  the outgoing screen (`data-active="leaving"`) holds still under
-            the falling drop, then sinks 0.5rem and dissolves in the ink it
-            HAD (`--flow-from-ink`) as the ring passes, gone by 1.5. (On Back
-            the ring drains from frame 0, and so does the screen.)
-       1.5  the incoming headline surfaces from below, after the outgoing one
-            is gone — never both half-there in the same slot; the hint
-            follows at +0.4, the chips at +0.8 (60–90ms at the default
-            token). The ghost numeral, the counter and Back
-            (`[data-flow-beat]`) come in on the headline's beat.
-       4.0  the ring is the plate. `animationend` on the ring ends the run and
-            the layers unmount under a section already painted the same.
-
-     The sticky Back/Next bar is painted from the SAME ring: its `::before` is
-     the old plate and its `::after` is the ring's colour, clipped to the
-     ring's own circle in the bar's own coordinates, on the same keyframe
-     percentages and the same ease. Back plays all of it in reverse: the ring
-     is the OLD colour, it drains into the Back button and the drop lifts.
-
-     ⚠️ EVERY NUMBER IS `--duration-state`, and the two files agree on the
-     beats by name. Under `prefers-reduced-motion` the run is never started
-     (EarningsFlow.tsx refuses it), the token is 0 regardless, and the stage
-     cuts: ground and ink switch in the same frame. ⛔ Never a literal ms.
-
-     ⛔ ONE EASE. `--flow-ease` is the water: quick start, long settle.
-     ⛔ ONLY transform, opacity, clip-path and visibility are animated.
-     ⛔ NOTHING ANIMATES OUTSIDE A RUN. Every entrance is gated on
-        `[data-flow-run]`, so first paint, a restored /pricing/decide mount,
-        reduced motion and a stage with no layout are all still. */
-  [data-flow-run] [data-flow-screen][data-active="true"] {
-    /* The distance the incoming screen surfaces from. Down is where the
-       water is, so it rises from below on Next AND on Back — Back drains the
-       ring; the screens still surface. The reveal alone gets 0: it is all
-       numbers, and a figure must never be mid-move while somebody reads it. */
-    --flow-shift: 1.25rem;
-    animation: flow-screen-in calc(var(--duration-state) * 1.4) var(--flow-ease)
-      calc(var(--duration-state) * 1.5) both;
-  }
-  [data-flow-screen="reveal"][data-active="true"] {
-    --flow-shift: 0rem;
-  }
-  @keyframes flow-screen-in {
-    from {
-      opacity: 0;
-      transform: translate3d(0, var(--flow-shift, 1.25rem), 0);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-
-  /* THE OUTGOING SCREEN. EarningsFlow.tsx keeps it mounted for the run —
-     inert, `aria-hidden`, laid over the incoming screen's slot so it takes no
-     space — and it is painted in the ink it HAD: the stage's tokens have
-     already flipped to the next ground's, and a white question going dark
-     while it sinks into a still-dark plate is exactly the half-state a
-     crossfade produces. It sinks and dissolves under the ring's edge and is
-     gone before the ring is wide. */
-  [data-flow-screen][data-active="leaving"] {
-    position: absolute;
-    inset: 0 0 auto 0;
-    pointer-events: none;
-    --loud-text: var(--flow-from-ink, currentColor);
-    --loud-muted: var(--flow-from-muted, currentColor);
-    color: var(--flow-from-ink, currentColor);
-    animation: flow-screen-out calc(var(--duration-state) * 0.7) var(--flow-ease)
-      calc(var(--duration-state) * 0.8) both;
-  }
-  /* Back has no fall: the ring drains from the first frame, so the screen
-     it is draining from under goes with it from the first frame too. */
-  [data-flow-dir="back"] [data-flow-screen][data-active="leaving"] {
-    animation-delay: calc(var(--duration-state) * 0);
-  }
-  @keyframes flow-screen-out {
-    from {
-      opacity: 1;
-      transform: none;
-    }
-    to {
-      opacity: 0;
-      transform: translate3d(0, 0.5rem, 0);
-      visibility: hidden;
-    }
-  }
-
-  /* ── THE STAGGER: headline → hint → chips ───────────────────────────────
-     Cascading for the prose — the question, then its hint, in the order they
-     are read — then everything below together: a grid of chips is a set of
-     peers and arrives as one. 0.4 of the token a beat (80ms at the default),
-     which is a rhythm rather than a queue.
-     ⚠️ THE QUESTION IS ON THE FIRST BEAT. The thing the visitor is there to
-     read is never the thing being waited on. ⛔ Do not add a later beat. */
-  [data-flow-run] [data-flow-screen][data-active="true"] > * {
-    animation: flow-part-in calc(var(--duration-state) * 1.4) var(--flow-ease)
-      calc(var(--duration-state) * 1.5) both;
-  }
-  [data-flow-run] [data-flow-screen][data-active="true"] > :nth-child(2) {
-    animation-delay: calc(var(--duration-state) * 1.9);
-  }
-  [data-flow-run] [data-flow-screen][data-active="true"] > :nth-child(n + 3) {
-    animation-delay: calc(var(--duration-state) * 2.3);
-  }
-  @keyframes flow-part-in {
-    from {
-      opacity: 0;
-      transform: translate3d(0, 1rem, 0);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-
-  /* THE ONE BIG TYPE MOVE. The question is the biggest thing on the screen
-     and the one element with a statement entrance: it surfaces from further
-     down and settles INTO the layout rather than fading onto it.
-     ⛔ ONE. Not eight. A screen where every element makes a statement has no
-     statement in it. ⛔ NEVER ON THE REVEAL, which is where the money is. */
-  [data-flow-run]
-    [data-flow-screen][data-active="true"]:not([data-flow-screen="reveal"])
-    > legend {
-    animation: flow-legend-in calc(var(--duration-state) * 1.55) var(--flow-ease)
-      calc(var(--duration-state) * 1.5) both;
-  }
-  @keyframes flow-legend-in {
-    from {
-      opacity: 0;
-      transform: translate3d(0, 2.25rem, 0);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-
-  /* The step numeral, the counter and Back count on the headline's beat.
-     They are keyed on the step in EarningsFlow.tsx, so they re-mount with it
-     and this entrance restarts. */
-  [data-flow-run] [data-flow-beat] {
-    animation: flow-part-in calc(var(--duration-state) * 1.4) var(--flow-ease)
-      calc(var(--duration-state) * 1.5) both;
-  }
-
-  /* BACK ARRIVES SOONER. There is no fall on Back — the ring drains from the
-     first frame on the water ease and is past the question by 0.8 — so the
-     whole arrival sheet above shifts up half a unit (`WATER_BEATS.inBack`).
-     Measured before this: the stage sat empty from ~250ms to 300ms with one
-     white disc closing into the Back button, which is a dead frame. */
-  [data-flow-run][data-flow-dir="back"] [data-flow-screen][data-active="true"],
-  [data-flow-run][data-flow-dir="back"] [data-flow-screen][data-active="true"] > *,
-  [data-flow-run][data-flow-dir="back"]
-    [data-flow-screen][data-active="true"]:not([data-flow-screen="reveal"])
-    > legend,
-  [data-flow-run][data-flow-dir="back"] [data-flow-beat] {
-    animation-delay: calc(var(--duration-state) * 1);
-  }
-  [data-flow-run][data-flow-dir="back"]
-    [data-flow-screen][data-active="true"]
-    > :nth-child(2) {
-    animation-delay: calc(var(--duration-state) * 1.4);
-  }
-  [data-flow-run][data-flow-dir="back"]
-    [data-flow-screen][data-active="true"]
-    > :nth-child(n + 3) {
-    animation-delay: calc(var(--duration-state) * 1.8);
-  }
-
-  /* The progress rail fills left-to-right instead of blinking a new colour on.
-     `transform`, not `width`, so it never triggers layout. ⚠️ The rail is
-     `aria-hidden` decoration (the real count rides in the fieldset's
-     accessible name), so this carries no information on its own. */
-  [data-flow-rail] {
-    position: relative;
-    overflow: hidden;
-  }
-  [data-flow-rail]::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: var(--loud-link);
-    transform: scaleX(0);
-    transform-origin: left center;
-    transition: transform calc(var(--duration-state) * 1.2) var(--flow-ease);
-  }
-  [dir="rtl"] [data-flow-rail]::after {
-    transform-origin: right center;
-  }
-  [data-flow-rail][data-filled="true"]::after {
-    transform: scaleX(1);
-  }
-
-  /* The chip that was just chosen gets one small, fast acknowledgement. This
-     is the only motion in the flow the visitor causes directly, so it is the
-     one that most makes the form feel answered rather than submitted. */
-  [data-flow-screen][data-active="true"] input:checked + .nums,
-  [data-flow-screen][data-active="true"] input:checked ~ span {
-    animation: flow-chip-pop calc(var(--duration-state) * 0.9)
-      var(--flow-ease) both;
-  }
-  @keyframes flow-chip-pop {
-    0% {
-      transform: scale(1);
-    }
-    45% {
-      transform: scale(1.06);
-    }
-    100% {
-      transform: scale(1);
-    }
-  }
-
-  /* ⚠️ `will-change` IS PROMOTED ONLY FOR THE LENGTH OF A RUN, and the whole
-     point is that it is REMOVED afterwards: `[data-flow-run]` leaves the stage
-     with the run, the leaving screen unmounts, and the ring and plate are
-     keyed on the run and go with it. Nothing retains a compositor layer for a
-     move that is over. */
-  [data-flow-run] [data-flow-screen][data-active="true"],
-  [data-flow-run] [data-flow-screen][data-active="true"] > *,
-  [data-flow-screen][data-active="leaving"],
-  [data-flow-ring],
-  [data-flow-plate] {
-    will-change: transform, opacity;
-  }
-
-  /* THE ONE EASE, the water's: quick start, long settle. It is what makes a
-     ring read as a ripple (fast where the drop hit, slow at the shore) and a
-     rising line read as surfacing rather than sliding. Gravity, on the drop,
-     is the only other curve in the flow. */
-  :root {
-    --flow-ease: cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-
-  /* ══════════════════════════════════════════════════════════════════════
-     THE RING IS THE GROUND
-     ══════════════════════════════════════════════════════════════════════
-     Owner, 2026-09-04: *"It could change the background color to a darker
-     blue, a lighter blue, or white alongside a different animation effect"*.
-
-     ═══ HOW ONE ATTRIBUTE RE-GROUNDS THE WHOLE STAGE ══════════════════════
-     `.surface-display` paints the stage from `--loud` / `--loud-text`, and
-     every hairline, chip, rail and ghost numeral inside it reads a `--loud-*`
-     token. So a ground is a re-declaration of that token set ON THE STAGE, and
-     custom properties inherit: one attribute moves the plate, the ink, the
-     rules and the accent together. ⛔ Not a class per element, and not a
-     second colour system.
-
-     ═══ AND THE COLOUR ARRIVES AS WATER, NOT AS A CROSSFADE ═══════════════
-     The section's own paint SNAPS to the new `--loud` the frame the step
-     changes — there is no `background-color` transition here any more. What
-     the visitor sees instead is the two layers EarningsFlow.tsx mounts for
-     the run: `[data-flow-plate]`, the colour that was on screen (`--flow-from`,
-     measured at the click), and `[data-flow-ring]`, a circle in the NEW
-     colour that lands as a drop and expands until it covers the stage. The
-     mapping below is the whole trick — forward, the plate is the old colour
-     and the ring is the new; Back, the ring is the old colour draining off
-     the new plate, which is the section's own paint. At rest both resolve to
-     `--loud`, so the bar's two fills are seamless before, during and after.
-
-     ═══ EVERY GROUND WAS MEASURED TWICE, AND THAT IS WHY THE INK MOVES TOO ═
-     At rest, and again under a crest at its measured ceiling
-     (`WATER_MAX_ALPHA`, 0.13 of the ground's own ink) covering the text
-     outright — which is the worst case a question screen can reach:
-
-                              text          muted         link
-       ground 0  #002FA7   10.69 / 7.82   6.19 / 4.87   5.64 / 4.13
-       ground 1  #02093a   19.04 / 13.85  9.88 / 7.90   6.95 / 5.05
-       ground 2  #C6DAF7   12.46 / 9.69   5.89 / 5.10   7.52 / 5.85
-       ground 3  #ffffff   17.72 / 13.55  7.00 / 6.14  10.69 / 8.17
-
-     ⚠️ ground 0's washed LINK is 4.13, and it is the one figure under 4.5. On
-     a QUESTION screen `--loud-link` is never text — it is the chosen chip's
-     border and the progress rail's fill, where the floor is 3:1. It IS text on
-     the reveal (the uplift figure, the comparison values, the top-up
-     sentence), and the reveal is precisely where WaterTransition.tsx draws
-     nothing at all and the ground stays `home`.
-
-     ⛔ THE TWO LIGHT GROUNDS COULD NOT KEEP THE DARK PLATE'S INK, and that is
-     the whole reason they carry six declarations rather than one. White text
-     on #C6DAF7 is 1.42:1 and `--landing-ink-muted` on it is 3.91:1 — under the
-     floor — so the muted rung is `--landing-ink` at 72%. Ground 3 uses the
-     same 72% ink rather than the `--landing-ink-muted` token for the SAME
-     reason one rung down: the grey token is 5.55 on plain white but 4.25 under
-     a crest, and a crest is what a visitor sees on the way in. Changing a
-     ground without re-measuring its rungs BOTH ways is how this quietly drops
-     half the flow's text under 4.5:1.
-
-     ⚠️ THE INK NEVER SITS ON THE WRONG PLATE. The tokens flip with the step,
-     but the outgoing screen keeps the ink it had (`--flow-from-ink`, above)
-     and the incoming one does not surface until the ring has passed where it
-     stands (the 1.2 beat), so on every sampled frame a line of text is over
-     the ground it was measured on, or dissolving at under a fifth of its
-     opacity. */
-  [data-flow-ground] {
-    --flow-plate: var(--loud);
-    --flow-ring: var(--loud);
-    --flow-rim: var(--loud-text);
-  }
-  [data-flow-run][data-flow-ground] {
-    --flow-plate: var(--flow-from, var(--loud));
-  }
-  [data-flow-run][data-flow-dir="back"] {
-    --flow-plate: var(--loud);
-    --flow-ring: var(--flow-from, var(--loud));
-    --flow-rim: var(--flow-from-ink, var(--loud-text));
-  }
-
-  /* THE TWO LAYERS. Mounted by EarningsFlow.tsx for the run, keyed on it, and
-     sized to the stage as it was at the click (`--flow-h`): on the landing the
-     reveal appends the plan cards to the same section, and the layers must
-     not be stretched over them. ⛔ NOT `overflow: hidden` on the stage: that
-     makes it a scrollport, the pinned-section trap DESIGN.md names, and this
-     ring is larger than the stage by design. `clip-path` clips paint only. */
-  [data-flow-layers] {
-    position: absolute;
-    inset: 0 auto auto 0;
-    width: 100%;
-    height: var(--flow-h, 100%);
-    z-index: 0;
-    pointer-events: none;
-    clip-path: inset(0);
-  }
-  [data-flow-plate] {
-    position: absolute;
-    inset: 0;
-    background: var(--flow-plate);
-  }
-  [data-flow-dir="back"] [data-flow-plate] {
-    display: none;
-  }
-  /* The drop and the ring are ONE element: a circle centred where the drop
-     lands, wide enough to reach the farthest corner (`--flow-r`, measured),
-     scaled down to a drop and let go. Its rim is a hairline of its own ink at
-     the measured ceiling, INSIDE the edge, so the colour front reads as a
-     wave's crest and not as a wipe; it scales with the ring, so it is finest
-     while the ring is small. */
-  [data-flow-ring] {
-    position: absolute;
-    inset: var(--flow-oy, 50%) auto auto var(--flow-ox, 50%);
-    width: calc(var(--flow-r, 100vmax) * 2);
-    height: calc(var(--flow-r, 100vmax) * 2);
-    margin: calc(var(--flow-r, 100vmax) * -1) 0 0 calc(var(--flow-r, 100vmax) * -1);
-    border-radius: var(--radius-pill); /* a circle on a square box; the radius vocabulary has no literal */
-    background: var(--flow-ring);
-    box-shadow: inset 0 0 0 0.25rem
-      color-mix(in srgb, var(--flow-rim) 13%, transparent);
-    transform: translate3d(0, -3rem, 0) scale(var(--flow-drop, 0.005));
-    animation: flow-ring-in calc(var(--duration-state) * 4) var(--flow-ease) both;
-  }
-  /* 0–20% is the fall (0.8 of 4 units), on gravity; 20–100% is the ring, on
-     the water ease. The same percentages drive the bar's clip below. */
-  @keyframes flow-ring-in {
-    0% {
-      transform: translate3d(0, -3rem, 0) scale(var(--flow-drop, 0.005));
-      animation-timing-function: cubic-bezier(0.5, 0, 1, 0.6);
-    }
-    20% {
-      transform: translate3d(0, 0, 0) scale(var(--flow-drop, 0.005));
-      animation-timing-function: var(--flow-ease);
-    }
-    100% {
-      transform: none;
-    }
-  }
-  /* Back: the same ring, the old colour, draining into the button the visitor
-     pressed on the SAME water ease (quick start, long settle — the water
-     rushes back to the point and closes slowly), then the drop lifts away.
-     ⛔ Not an ease-in "played backwards": measured, that left the old colour
-     over the whole stage until ~500ms and put the incoming ink on it. */
-  [data-flow-dir="back"] [data-flow-ring] {
-    animation-name: flow-ring-out;
-  }
-  @keyframes flow-ring-out {
-    0% {
-      transform: none;
-      animation-timing-function: var(--flow-ease);
-    }
-    80% {
-      transform: translate3d(0, 0, 0) scale(var(--flow-drop, 0.005));
-      animation-timing-function: cubic-bezier(0.3, 0, 0.7, 1);
-    }
-    100% {
-      transform: translate3d(0, -3rem, 0) scale(var(--flow-drop, 0.005));
-    }
-  }
-
-  /* ⛔ THE STICKY BACK/NEXT BAR IS PAINTED FROM THE SAME RING. It has no fill
-     of its own: `::before` is the plate's colour and `::after` is the ring's,
-     clipped to the ring's own circle in the bar's coordinates (`--flow-bar-*`,
-     measured at the click), on the same keyframe percentages and the same
-     ease as `[data-flow-ring]`. Measured before this existed, with the bar
-     painted from `--loud` directly: at t=53ms after Next the bar was already
-     rgb(2, 9, 58) and the section still rgb(0, 47, 167), a hard-edged band
-     across the bottom ~85px of the stage. The bar cannot now show a colour a
-     frame before the plate under it does, because it is the same circle. */
-  [data-flow-bar] {
-    z-index: 0;
-  }
-  [data-flow-bar]::before,
-  [data-flow-bar]::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-  }
-  [data-flow-bar]::before {
-    background: var(--flow-plate);
-  }
-  [data-flow-bar]::after {
-    background: var(--flow-ring);
-    clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
-    visibility: hidden;
-  }
-  [data-flow-run] [data-flow-bar]::after {
-    visibility: visible;
-    animation: flow-bar-ring-in calc(var(--duration-state) * 4) var(--flow-ease) both;
-  }
-  @keyframes flow-bar-ring-in {
-    0% {
-      clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
-      animation-timing-function: step-end;
-    }
-    20% {
-      clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
-      animation-timing-function: var(--flow-ease);
-    }
-    100% {
-      clip-path: circle(var(--flow-r, 100vmax) at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
-    }
-  }
-  [data-flow-run][data-flow-dir="back"] [data-flow-bar]::after {
-    animation-name: flow-bar-ring-out;
-  }
-  @keyframes flow-bar-ring-out {
-    0% {
-      clip-path: circle(var(--flow-r, 100vmax) at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
-      animation-timing-function: var(--flow-ease);
-    }
-    80% {
-      clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
-      animation-timing-function: step-end;
-    }
-    100% {
-      clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
-    }
-  }
-
-  /* GROUND 0 — the page's own Klein blue, and it is DECLARED rather than
-     inherited. Inheriting it was right on the landing, where `.landing-quiz`
-     already re-grounds `--loud` to Klein, and wrong on /pricing/decide, whose
-     mount is the navy ground 1 paints: measured on the real page, steps 0 and 1
-     came back the same colour and the first Next changed nothing but the
-     motion. The reveal uses `data-flow-ground="home"`, which declares nothing,
-     so each surface keeps its own plate exactly where the money is. */
-  [data-flow-ground="0"] {
-    --loud: var(--landing-blue);
-    --loud-text: #ffffff;
-    --loud-muted: rgba(255, 255, 255, 0.72);
-    /* ⛔ NOT `#7C96FF`: 3.90:1 on Klein, under the floor. The lifted
-       `#A6BAFF` is 5.64:1 and is the same value `.landing-quiz` uses. */
-    --loud-link: #A6BAFF;
-    --loud-border: rgba(166, 186, 255, 0.75);
-    --loud-hairline: rgba(255, 255, 255, 0.16);
-    --gridline: rgba(230, 232, 238, 0.09);
-  }
-
-  /* GROUND 1 — the darker blue: the seabed's rock, the same navy the landing
-     footer uses (DESIGN.md, "the floor"). `--accent-midnight` is the root
-     token for it, read rather than retyped, because `--loud` itself is already
-     overridden on the landing and cannot be read back from in here. */
-  [data-flow-ground="1"] {
-    --loud: var(--accent-midnight);
-    --loud-text: #ffffff;
-    --loud-muted: rgba(255, 255, 255, 0.72);
-    --loud-link: #7C96FF;
-    --loud-border: rgba(124, 150, 255, 0.75);
-    --loud-hairline: rgba(255, 255, 255, 0.16);
-    --gridline: rgba(230, 232, 238, 0.09);
-  }
-
-  /* GROUND 2 — the lighter blue. `--landing-ink-on-blue-muted` is the page's
-     existing pale blue; the ink flips to the landing's own dark ink because
-     white on it is 1.42:1. */
-  [data-flow-ground="2"] {
-    --loud: var(--landing-ink-on-blue-muted);
-    --loud-text: var(--landing-ink);
-    --loud-muted: rgba(26, 24, 21, 0.72);
-    --loud-link: var(--landing-blue);
-    --loud-border: rgba(0, 47, 167, 0.75);
-    --loud-hairline: rgba(26, 24, 21, 0.16);
-    --gridline: rgba(26, 24, 21, 0.08);
-  }
-
-  /* GROUND 3 — white, the landing's other ground. Same fill in both themes:
-     this is a poster plate, not a room light (see `.surface-display`). */
-  [data-flow-ground="3"] {
-    --loud: #ffffff;
-    --loud-text: var(--landing-ink);
-    /* ⛔ NOT `--landing-ink-muted`: 5.55 at rest but 4.25 under the wave. */
-    --loud-muted: rgba(26, 24, 21, 0.72);
-    --loud-link: var(--landing-blue);
-    --loud-border: rgba(0, 47, 167, 0.75);
-    --loud-hairline: rgba(26, 24, 21, 0.14);
-    --gridline: rgba(26, 24, 21, 0.06);
-  }
-
-  /* THE CANVAS. The three crests that trail the ring are drawn in JS
-     (WaterTransition.tsx): they ride the ring's own origin and radius, read
-     back from the custom properties above, and they are what makes a ring of
-     colour read as water. The only thing CSS owns here is that it never
-     intercepts a pointer and never sits on a question — it is `z-0` under the
-     form's `z-10`. `will-change` is added by the component for the life of
-     one run and removed with it, so no layer is retained.
-     ⛔ NOTHING LOOPS. The canvas draws one run per navigation and stops. */
-  [data-flow-water] {
-    pointer-events: none;
-  }
-
   /* ── Reduced motion ─────────────────────────────────────
      Zeroing --duration-state here is what makes the new 200ms default safe
      to hand to every hover and state transition in the app at once: the
@@ -2562,46 +2016,6 @@
       background-position: 50% center !important;
     }
 
-    /* ⛔ THE WATER COLLAPSES TO INSTANT, AND IT DOES IT EXPLICITLY.
-       Zeroing --duration-state is not enough for a canvas: a
-       `requestAnimationFrame` loop is not stopped by a 0ms duration, so
-       WaterTransition.tsx reads THIS SAME media query itself and draws exactly
-       one frame — the settled one, which is an empty stage. This block is the
-       CSS half: the ring, the held plate and the leaving screen never
-       mount, the ground swaps, and every `will-change` goes so no compositor
-       layer is retained for motion that will never happen.
-
-       ⬅️ IT USED TO STOP THE THREE AMBIENCE DIRECTIONS ([data-flow-field],
-       [data-morph-rank], and the shared-element `view-transition-name`). All
-       three were deleted on 2026-09-04 with the graphs the owner cut, so there
-       is nothing left to loop and nothing left to capture.
-
-       ⚠️ THE LOOK SURVIVES. The grounds, the ghost numerals, the display scale
-       and the contrast are all untouched here. Only movement goes. */
-    [data-flow-ground],
-    [data-flow-bar] {
-      transition: none !important;
-    }
-    /* The ring, the held plate and the bar's clipped fill are never mounted
-       under reduced motion (EarningsFlow.tsx refuses the run); this is the
-       belt to that brace, so a stale `[data-flow-run]` could not animate. */
-    [data-flow-layers],
-    [data-flow-ring],
-    [data-flow-plate],
-    [data-flow-bar]::after,
-    [data-flow-screen][data-active="leaving"] {
-      animation: none !important;
-      display: none !important;
-    }
-    [data-flow-water] {
-      will-change: auto !important;
-    }
-    [data-flow-screen][data-active="true"],
-    [data-flow-screen][data-active="true"] > *,
-    [data-flow-beat] {
-      animation: none !important;
-      will-change: auto !important;
-    }
     .skeleton-shimmer::after {
       animation: none !important;
     }

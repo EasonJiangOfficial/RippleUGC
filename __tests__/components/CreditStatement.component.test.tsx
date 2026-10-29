@@ -157,6 +157,16 @@ describe("the empty state", () => {
       await screen.findByTestId("credit-statement-table-empty"),
     ).toHaveTextContent(/will show up here/i);
   });
+
+  // SPEC CHANGE 2026-10-23: plans grant no credits, so the empty statement
+  // must not promise monthly credits.
+  it("never promises monthly plan credits", async () => {
+    mockLedger({ metered: true, entries: [], hasMore: false });
+    render(<CreditStatement />);
+    const empty = await screen.findByTestId("credit-statement-table-empty");
+    expect(empty).not.toHaveTextContent(/monthly/i);
+    expect(empty).toHaveTextContent(/credit packs you buy/i);
+  });
 });
 
 describe("the creator statement", () => {

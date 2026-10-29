@@ -384,13 +384,24 @@ describe("checkHeartbeatStaleness — a FRESH heartbeat that reports status=erro
   });
 });
 
+// SPEC CHANGE (owner 2026-10-23, "Don't offer any credits."): the daily
+// example cron in this block was credit-cycle-rollover, which is retired. The
+// stand-in is stripe-reconciliation, another live daily housekeeping cron.
+describe("credit-cycle-rollover is retired (2026-10-23)", () => {
+  it("sits in the REAL RETIRED_HEARTBEAT_SERVICES and has no staleness threshold", async () => {
+    const actual = await vi.importActual<typeof import("@/lib/worker-heartbeat")>("@/lib/worker-heartbeat");
+    expect(actual.RETIRED_HEARTBEAT_SERVICES.has("credit-cycle-rollover")).toBe(true);
+    expect(Object.keys(actual.STALE_THRESHOLDS)).not.toContain("credit-cycle-rollover");
+  });
+});
+
 describe("checkHeartbeatStaleness — expected services that have NEVER written", () => {
   it("gives a newly started worker one full service cadence before calling an absent cron stalled", async () => {
     const now = new Date("2026-09-07T20:00:00.000Z");
     vi.spyOn(Date, "now").mockReturnValue(now.getTime());
     Object.assign(mockStaleThresholds, {
       "edit-request-timeout-sweep": 30 * 60_000,
-      "credit-cycle-rollover": 27 * 60 * 60_000,
+      "stripe-reconciliation": 27 * 60 * 60_000,
     });
     mockReadAllHeartbeats.mockResolvedValue({
       services: {},
@@ -400,13 +411,13 @@ describe("checkHeartbeatStaleness — expected services that have NEVER written"
     const report = await checkHeartbeatStaleness();
 
     expect(report.absentServices).toContain("edit-request-timeout-sweep");
-    expect(report.absentServices).not.toContain("credit-cycle-rollover");
+    expect(report.absentServices).not.toContain("stripe-reconciliation");
   });
 
   it("reports a daily cron that is still absent after a full cadence", async () => {
     const now = new Date("2026-09-09T00:00:00.000Z");
     vi.spyOn(Date, "now").mockReturnValue(now.getTime());
-    Object.assign(mockStaleThresholds, { "credit-cycle-rollover": 27 * 60 * 60_000 });
+    Object.assign(mockStaleThresholds, { "stripe-reconciliation": 27 * 60 * 60_000 });
     mockReadAllHeartbeats.mockResolvedValue({
       services: {},
       workerStartedAt: new Date(now.getTime() - 28 * 60 * 60_000).toISOString(),
@@ -414,14 +425,14 @@ describe("checkHeartbeatStaleness — expected services that have NEVER written"
 
     const report = await checkHeartbeatStaleness();
 
-    expect(report.absentServices).toContain("credit-cycle-rollover");
+    expect(report.absentServices).toContain("stripe-reconciliation");
   });
 
   it("reports the absent ones and does NOT file one alert row each", async () => {
     Object.assign(mockStaleThresholds, {
       "escrow-disburse": 1,
       "edit-request-timeout-sweep": 1,
-      "credit-cycle-rollover": 1,
+      "stripe-reconciliation": 1,
     });
     mockReadAllHeartbeats.mockResolvedValue({
       services: { "escrow-disburse": hb("escrow-disburse", false) },
@@ -430,9 +441,9 @@ describe("checkHeartbeatStaleness — expected services that have NEVER written"
 
     const report = await checkHeartbeatStaleness();
 
-    expect(report.absentServices).toEqual(["edit-request-timeout-sweep", "credit-cycle-rollover"]);
+    expect(report.absentServices).toEqual(["edit-request-timeout-sweep", "stripe-reconciliation"]);
     // They ARE in staleServices — that is the field every caller pages on.
-    expect(report.staleServices).toEqual(["edit-request-timeout-sweep", "credit-cycle-rollover"]);
+    expect(report.staleServices).toEqual(["edit-request-timeout-sweep", "stripe-reconciliation"]);
     expect(report.staleCount).toBe(2);
     // …but N CRITICAL rows for one fact is the storm `disabledServiceNames`
     // exists to avoid. worker/index.ts files ONE aggregate row instead.

@@ -21,16 +21,30 @@ function answerText(id: string): string {
 }
 
 describe("support FAQs — every number is read, never typed", () => {
-  // SPEC CHANGE 2026-10-21 (owner: "disable the credits system except for
-  // editing"; "boosted posting no longer exists"). The answer used to quote
-  // PREMIUM_POST and BOOSTED_CAMPAIGN prices; it now quotes the edit price only.
-  it("quotes the live rate table for editing, and says posting is free", () => {
-    const text = answerText("what-costs-credits");
-    // One credit is exactly $1.00 (lib/credits/cash-value.ts): derive both halves.
-    const edit = priceCredits("EDIT");
-    expect(text).toContain(`${edit} credits ($${edit.toFixed(2)})`);
-    expect(text).toMatch(/Auto-posting is free on every plan/);
+  // SPEC CHANGE 2026-10-23 (owner: editing only on Pro and Max, no plan credits,
+  // packs for extra edits). One credits answer, priced from the live rate table.
+  it("answers 'Can I get more edits?' with the pack price per edit and a link", () => {
+    const faq = buildSupportFaqs().flatMap((s) => s.items).find((f) => f.id === "more-edits");
+    expect(faq?.question).toBe("Can I get more edits?");
+    expect(faq?.link?.href).toBe("/credits");
+    const text = answerText("more-edits");
+    expect(text).toContain("Pro and Max include monthly editing.");
+    expect(text).toContain(`${priceCredits("EDIT")} credits an edit`);
     expect(text).not.toMatch(/boost|premium/i);
+  });
+
+  it("no longer carries the retired credit Q&As or the charge sentence", () => {
+    const ids = buildSupportFaqs().flatMap((s) => s.items).map((f) => f.id);
+    for (const id of ["what-are-credits", "what-costs-credits", "credits-expire"]) {
+      expect(ids).not.toContain(id);
+    }
+    expect(answerText("how-editing-works")).not.toMatch(/come off your balance/i);
+  });
+
+  it("says Lite has no included editing, but an assigned editor works on any plan", () => {
+    const text = answerText("who-can-edit");
+    expect(text).toMatch(/Lite has no included editing/);
+    expect(text).toMatch(/On any plan, if an editor is assigned/);
   });
 
   it("answers the boosted question with the retirement, not a benefit pitch", () => {
@@ -89,13 +103,8 @@ describe("support FAQs — every number is read, never typed", () => {
     // …and the page must SAY that posting does not use the trial up, because
     // that is the thing a creator reading this page most needs to know.
     expect(text).toMatch(/free on every plan/i);
-    // The five survives ONLY as a description of what the credits buy.
-    expect(text).toMatch(new RegExp(`${TRIAL_FREE_POSTS} videos edited and posted`));
-  });
-
-  it("says credits roll over and do not expire", () => {
-    expect(answerText("credits-expire")).toMatch(/roll over/i);
-    expect(answerText("credits-expire")).toMatch(/never replace it/i);
+    // The five survives ONLY as the count of edited videos the trial includes.
+    expect(text).toContain(`The trial includes ${TRIAL_FREE_POSTS} edited videos.`);
   });
 
   it("says revisions are unlimited and free", () => {

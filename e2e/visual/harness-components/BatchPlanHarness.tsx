@@ -71,6 +71,8 @@ interface World {
     requiredCredits: number;
     accountStatus: "ACTIVE" | "FROZEN" | null;
     trialEditsRemaining: number | null;
+    /** Included edits left this month (the new gate field); `null` = no allowance. */
+    monthlyEditsRemaining?: number | null;
   } | null;
   readonly autoEditGate?: AutoEditGatePayload | null;
   /**
@@ -115,7 +117,7 @@ const DISCORD_OPEN: AutoEditGatePayload = {
   userActionable: false,
 };
 
-function editingGate(balanceCredits: number) {
+function editingGate(balanceCredits: number, monthlyEditsRemaining: number | null = null) {
   return {
     planEligible: true,
     creditMetered: true,
@@ -123,6 +125,7 @@ function editingGate(balanceCredits: number) {
     requiredCredits: EDIT_CREDITS,
     accountStatus: "ACTIVE" as const,
     trialEditsRemaining: null,
+    monthlyEditsRemaining,
   };
 }
 
