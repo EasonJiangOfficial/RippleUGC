@@ -37,6 +37,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { DirectionProvider } from "@radix-ui/react-direction";
 import {
   DEFAULT_LOCALE,
   LOCALES,
@@ -230,7 +231,7 @@ export function useEditorT<N extends NamespaceName>(
 /**
  * ⚠️ URDU IS RIGHT TO LEFT, AND NOBODY ASKED FOR THAT — IT JUST IS.
  *
- * Two mechanisms, because one is not enough:
+ * Three mechanisms, because one is not enough:
  *
  *  1. THE SUBTREE. `<div dir className="contents">` around the workspace.
  *     `dir` is an INHERITED HTML attribute, so every descendant flips with it
@@ -253,12 +254,16 @@ export function useEditorT<N extends NamespaceName>(
  * `popover`, `select`, `dropdown-menu`, `tooltip`, plus Sonner toasts. An
  * editor reading Urdu would get a mirrored page and left-to-right dialogs.
  *
- * ⛔ THE ALTERNATIVE WAS `dir` ON EVERY PORTAL, AND IT WAS REJECTED. Radix
- * takes `dir` on a per-primitive `<DirectionProvider>` and each of the two
- * hand-rolled portals would need its own prop; that is ~12 components to
- * change, plus a standing obligation on every portal added later — the exact
- * shape of bug that returns quietly. One attribute on the document covers all
- * of them, including ones not written yet.
+ * ⚠️ RADIX DOES NOT READ EITHER ONE. Every Radix primitive (`select`,
+ * `dialog`, `popover`, `dropdown-menu`, `tooltip`, ...) takes its direction
+ * ONLY from a `<DirectionProvider>`, and with none mounted it writes an
+ * explicit `dir="ltr"` on its own trigger and portalled content, which beats
+ * both the inherited subtree `dir` and `<html dir>`. So (3):
+ *
+ *  3. RADIX. ONE `<DirectionProvider dir>` here, fed by the same locale. It is
+ *     React context, so it reaches through portals, and it covers every Radix
+ *     primitive under an editor page, including ones not written yet. No
+ *     per-component `dir` prop and no per-component provider.
  *
  * ⛔ AND IT IS STILL NOT `<html dir>` IN THE MARKUP. app/layout.tsx is the
  * ROOT SERVER layout; it does not know whether the request is for /editor or
@@ -298,9 +303,11 @@ export function EditorDirection({ children }: { children: ReactNode }) {
   }, [dir, locale]);
 
   return (
-    <div dir={dir} className="contents">
-      {children}
-    </div>
+    <DirectionProvider dir={dir}>
+      <div dir={dir} className="contents">
+        {children}
+      </div>
+    </DirectionProvider>
   );
 }
 
