@@ -21,10 +21,18 @@ if [ ! -f "$QA_REPO_ROOT/.env.qa" ]; then
   return 1 2>/dev/null || exit 1
 fi
 
+# WORKER_ROLES is a LANE choice, so a caller's value outranks the `.env.qa`
+# default. Before this, `.env.qa` re-set it under `set -a` and a lane that
+# exported `WORKER_ROLES=housekeeping` got `publish` with no error (e2e run,
+# 2026-10-29). Only a non-empty value is kept; unset/empty falls through to the
+# file, and the guard still refuses one that resolves to ALL roles.
+_qa_caller_worker_roles="${WORKER_ROLES:-}"
 set -a
 # shellcheck disable=SC1091
 . "$QA_REPO_ROOT/.env.qa"
 set +a
+if [ -n "$_qa_caller_worker_roles" ]; then WORKER_ROLES="$_qa_caller_worker_roles"; export WORKER_ROLES; fi
+unset _qa_caller_worker_roles
 
 # ── A LANE IS THREE NUMBERS AND A NAME ──────────────────────────────────────
 #

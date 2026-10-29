@@ -770,6 +770,20 @@ describe("the shared files carry their rails, conditionally", () => {
     }
   });
 
+  it("env.sh lets a lane's exported WORKER_ROLES outrank the .env.qa default", () => {
+    // e2e run 2026-10-29: `.env.qa` is sourced under `set -a`, so it re-set
+    // WORKER_ROLES=publish over a lane's `WORKER_ROLES=housekeeping`, silently.
+    // (A behaviour test would have to spawn a shell script, which the guard in
+    // this very process refuses, so the order is asserted on the source.)
+    const env = readFileSync(path.join(root, "scripts/qa/infra/env.sh"), "utf8");
+    const save = env.indexOf('_qa_caller_worker_roles="${WORKER_ROLES:-}"');
+    const load = env.indexOf('. "$QA_REPO_ROOT/.env.qa"');
+    const restore = env.indexOf('if [ -n "$_qa_caller_worker_roles" ]; then WORKER_ROLES="$_qa_caller_worker_roles"; export WORKER_ROLES; fi');
+    expect(save).toBeGreaterThan(-1);
+    expect(save).toBeLessThan(load);
+    expect(restore).toBeGreaterThan(load);
+  });
+
   it("env.sh derives every per-lane base from QA_PORT and QA_STUB_PORT", () => {
     const env = readFileSync(path.join(root, "scripts/qa/infra/env.sh"), "utf8");
     for (const v of [
@@ -1360,6 +1374,75 @@ describe("the node_modules allowance is a package list, not a directory", () => 
     expect(out.match(/WRAPPER BLOCKED true/g)).toHaveLength(4);
     expect(out.match(/REMOTE WRAPPER BLOCKED true/g)).toHaveLength(2);
     expect(out).not.toContain('WRAPPER ESCAPED');
+  });
+
+  it("allows only the pinned ffmpeg executable, on local files, without QA_CHILD_ALLOW or FFMPEG_PATH", () => {
+    const ffmpeg = require_("@ffmpeg-installer/ffmpeg").path;
+    expect(ffmpeg).toBe(`${root}/node_modules/@ffmpeg-installer/${process.platform}-${process.arch}/ffmpeg`);
+    expect(guard.toolchainAllowance(ffmpeg)).toEqual({ ok: true });
+    expect(() => assertChildAllowed(ffmpeg, ["-version"])).not.toThrow();
+    const out = inSealedChild(`
+      const cp=require('node:child_process'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+      const p=require('@ffmpeg-installer/ffmpeg').path;
+      const media=${JSON.stringify(root)}+'/scripts/qa/seed/fixtures/onboarding-step-stub.mp4';
+      const dir=fs.mkdtempSync(path.join(os.tmpdir(),'qa-ffmpeg-'));
+      try {
+        cp.execFileSync(p,['-hide_banner','-loglevel','error','-ss','0.000','-i',media,'-frames:v','1','-vf','scale=64:36:force_original_aspect_ratio=decrease,pad=64:36:(ow-iw)/2:(oh-ih)/2:color=0x101010','-q:v','4','-y',path.join(dir,'f-000.jpg')]);
+        cp.execFileSync(p,['-hide_banner','-loglevel','error','-start_number','0','-i',path.join(dir,'f-%03d.jpg'),'-vf','tile=1x1','-frames:v','1','-q:v','5','-y',path.join(dir,'strip.jpg')]);
+        console.log('STRIP', fs.statSync(path.join(dir,'strip.jpg')).size > 0);
+        for (const args of [
+          ['-i','https://example.com/video.mp4','-y',path.join(dir,'x.jpg')],
+          ['-i',media,'-f','mpegts','udp://127.0.0.1:41999'],
+          ['-f','lavfi','-i',media,'-vf','movie=http\\://example.com/x.mp4','-y',path.join(dir,'y.jpg')],
+          ['-i',path.join(dir,'missing.mp4'),'-y',path.join(dir,'z.jpg')],
+        ]) {
+          try { cp.execFileSync(p,args,{stdio:'pipe'}); console.log('FFMPEG ESCAPED') }
+          catch(e) { console.log('FFMPEG BLOCKED',e.message.includes('qa-preflight')) }
+        }
+        for(const [file,args] of [['/usr/bin/env',['QA=1',p,'-version']],['/bin/sh',['-c',p+' -version']]]) {
+          try {cp.execFileSync(file,args,{stdio:'pipe'});console.log('WRAPPER ESCAPED')}
+          catch(e){console.log('WRAPPER BLOCKED',e.message.includes('qa-preflight'))}
+        }
+      } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+    `, { QA_CHILD_ALLOW: "", FFMPEG_PATH: "" });
+    expect(out).toContain("STRIP true");
+    expect(out.match(/FFMPEG BLOCKED true/g)).toHaveLength(4);
+    expect(out.match(/WRAPPER BLOCKED true/g)).toHaveLength(2);
+    expect(out).not.toMatch(/ESCAPED/);
+  });
+
+  it("REFUSES a copy of ffmpeg elsewhere, a symlink out of node_modules, and look-alike packages", () => {
+    const fs = require_("node:fs") as typeof import("node:fs");
+    const os = require_("node:os") as typeof import("node:os");
+    const ffmpeg = require_("@ffmpeg-installer/ffmpeg").path as string;
+    const arch = `${process.platform}-${process.arch}`;
+    // A byte-identical copy outside this worktree's node_modules.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qa-ffmpeg-copy-"));
+    const copy = path.join(dir, "ffmpeg");
+    fs.copyFileSync(ffmpeg, copy);
+    fs.chmodSync(copy, 0o755);
+    // A link planted inside node_modules that resolves out of it.
+    const linkDir = `${root}/node_modules/@ffmpeg-installer/qa-escape-link`;
+    fs.mkdirSync(linkDir, { recursive: true });
+    const link = path.join(linkDir, "ffmpeg");
+    fs.symlinkSync(copy, link);
+    try {
+      expect(() => assertChildAllowed(copy, ["-version"])).toThrow(/qa-preflight/);
+      expect(() => assertChildAllowed(link, ["-version"])).toThrow(/qa-preflight/);
+      expect(guard.toolchainAllowance(link)).toMatchObject({ ok: false });
+      for (const lookAlike of [
+        `${root}/node_modules/@ffmpeg-installer/${arch}-evil/ffmpeg`,
+        `${root}/node_modules/@ffmpeg-installers/${arch}/ffmpeg`,
+        `${root}/node_modules/ffmpeg-installer/${arch}/ffmpeg`,
+        `${root}/node_modules/@ffmpeg-installer/${arch}/ffmpeg-other`,
+        `${root}/node_modules/@ffmpeg-installer/ffmpeg/ffmpeg`,
+      ]) {
+        expect(guard.toolchainAllowance(lookAlike)).toMatchObject({ ok: false });
+      }
+    } finally {
+      fs.rmSync(linkDir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("allows .bin and the lockfile-pinned toolchain packages", () => {

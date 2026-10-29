@@ -1346,13 +1346,14 @@ const TOOLCHAIN_PACKAGES = new Set([
 ]);
 const TOOLCHAIN_SCOPES = new Set(["@esbuild", "@prisma", "@playwright", "@vitest"]);
 
-// The worker probes downloaded media with this optional platform dependency.
-// Permit one installed file, not every executable in the installer scope.
-function isPinnedFfprobe(p) {
+// The worker probes downloaded media with this optional platform dependency,
+// and renders filmstrip/cover stills with its @ffmpeg-installer sibling.
+// Permit one installed file per tool, not every executable in the scope.
+function isPinnedInstallerBinary(p, tool) {
   const fs = require("node:fs"), path = require("node:path");
-  const pkg = `@ffprobe-installer/${process.platform}-${process.arch}`;
+  const pkg = `@${tool}-installer/${process.platform}-${process.arch}`;
   const dir = path.join(REPO_ROOT, "node_modules", pkg);
-  const expected = path.join(dir, "ffprobe");
+  const expected = path.join(dir, tool);
   if (path.resolve(String(p)) !== expected) return false;
   try {
     const stat = fs.lstatSync(expected);
@@ -1364,6 +1365,47 @@ function isPinnedFfprobe(p) {
     return installed.name === pkg && installed.version === pinned?.version && /^sha512-/.test(pinned?.integrity || "");
   } catch { return false; }
 }
+const isPinnedFfprobe = (p) => isPinnedInstallerBinary(p, "ffprobe");
+const isPinnedFfmpeg = (p) => isPinnedInstallerBinary(p, "ffmpeg");
+
+/** The pinned ffmpeg is a native process the socket preload cannot follow, and
+ *  "ffmpeg with a URL" is one of the escapes this allow-list exists to refuse.
+ *  So it runs only on local files: every `-i` must be an existing file (or an
+ *  image-sequence pattern in an existing directory) and gets
+ *  `-protocol_whitelist file,pipe` in front of it, and no argument anywhere may
+ *  name a protocol (`scheme:`/`://`) or a `movie` source filter — that covers
+ *  network outputs and filtergraph inputs, which the whitelist does not. */
+function localFfmpegArgs(file, args, options, effectiveBin = file) {
+  const direct = isPinnedFfmpeg(resolveBinaryPath(file) ?? file);
+  if (isPinnedFfmpeg(resolveBinaryPath(effectiveBin) ?? effectiveBin) && !direct) {
+    throw new Error("qa-preflight: wrapped ffmpeg invocation is refused; use direct execFile/spawn");
+  }
+  if (!direct) return args;
+  if (options?.shell) throw new Error("qa-preflight: ffmpeg must use execFile/spawn with local-file arguments, not a shell");
+  const fs = require("node:fs"), path = require("node:path");
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = String(args[i]);
+    const bare = a.replace(/[\\'"]/g, "");
+    if (/^[a-z][a-z0-9+.-]*:/i.test(bare) || bare.includes("://") || /\bmovie\s*=/i.test(bare)) {
+      throw new Error(`qa-preflight: ffmpeg argument "${a.slice(0, 80)}" names a protocol or source filter — local files only`);
+    }
+    if (a === "-i") {
+      const input = String(args[i + 1] ?? "");
+      let local = false;
+      try { local = input.includes("%") ? fs.statSync(path.dirname(input)).isDirectory() : fs.statSync(input).isFile(); }
+      catch { /* not local */ }
+      if (!local) throw new Error("qa-preflight: ffmpeg input must be an existing local file");
+      out.push("-protocol_whitelist", "file,pipe");
+    }
+    out.push(a);
+  }
+  return out;
+}
+
+/** Both pinned media tools' argument rails, in one call. */
+const localMediaArgs = (file, args, options, bin) =>
+  localFfmpegArgs(file, localFfprobeArgs(file, args, options, bin), options, bin);
 
 function localFfprobeArgs(file, args, options, effectiveBin = file) {
   const directProbe = isPinnedFfprobe(resolveBinaryPath(file) ?? file);
@@ -1403,6 +1445,7 @@ function toolchainAllowance(p) {
   const scope = seg[0].startsWith("@") ? seg[0] : null;
   const pkg = scope ? `${scope}/${seg[1] ?? ""}` : seg[0];
   if (scope === "@ffprobe-installer" && isPinnedFfprobe(p)) return { ok: true };
+  if (scope === "@ffmpeg-installer" && isPinnedFfmpeg(p)) return { ok: true };
   if (TOOLCHAIN_PACKAGES.has(pkg) || (scope && TOOLCHAIN_SCOPES.has(scope))) return { ok: true };
   return {
     ok: false,
@@ -1947,7 +1990,7 @@ function installChildProcessGuard() {
       const { bin, argv } = effectiveCommand(command, args, options);
       assertChildAllowed(bin, argv);
       const opts = { ...options, env: childEnv(bin, options.env) };
-      return original[name](command, localFfprobeArgs(command, args, options, bin), opts);
+      return original[name](command, localMediaArgs(command, args, options, bin), opts);
     };
     fn.__qaGuarded = true;
     cp[name] = fn;
@@ -1963,7 +2006,7 @@ function installChildProcessGuard() {
       const { bin, argv } = effectiveCommand(file, args, options);
       assertChildAllowed(bin, argv);
       const opts = { ...options, env: childEnv(bin, options.env) };
-      const safeArgs = localFfprobeArgs(file, args, options, bin);
+      const safeArgs = localMediaArgs(file, args, options, bin);
       return cb ? original[name](file, safeArgs, opts, cb) : original[name](file, safeArgs, opts);
     };
     fn.__qaGuarded = true;
@@ -1980,6 +2023,9 @@ function installChildProcessGuard() {
       const bin = shellHead(command);
       if (isPinnedFfprobe(resolveBinaryPath(bin) ?? bin)) {
         throw new Error("qa-preflight: ffprobe must use execFile/spawn with local-file arguments, not a shell");
+      }
+      if (isPinnedFfmpeg(resolveBinaryPath(bin) ?? bin)) {
+        throw new Error("qa-preflight: ffmpeg must use execFile/spawn with local-file arguments, not a shell");
       }
       assertChildAllowed(bin, String(command).trim().split(/\s+/).slice(1));
       const opts = { ...options, env: childEnv(bin, options.env) };
