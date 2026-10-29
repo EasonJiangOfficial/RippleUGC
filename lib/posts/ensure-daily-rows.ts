@@ -57,9 +57,10 @@
  * multiplied) is dealt round-robin across the ACTIVE folders, oldest first
  * (`assignShellFolders`). Today-and-later untouched shells (description "",
  * NOT_STARTED) that still have no folder are repaired the same way under the
- * same locks; a row the creator wrote on is never dealt one. On every deal, an
- * open row whose folder is no longer this deal's (deleted or moved) loses that
- * dead id, so the deal's queue can claim it again.
+ * same locks; a row the creator wrote on is never dealt one. Deleting a folder
+ * hands its unfilled rows back at once (deleteWatchFolderInTx, any deal); as a
+ * backstop, on every deal generating rows, an open row whose folder is no
+ * longer this deal's (deleted or moved) loses that dead id here too.
  * An import still never guesses: provenance is decided here, not at import.
  */
 import { Prisma } from "@prisma/client";
@@ -442,10 +443,12 @@ export async function ensureDailyRows(
         userId, campaignId: campaign.id, scheduledAt: { gte: window.startUtc },
         videoId: null, targets: { none: {} }, status: "SCHEDULED",
       };
-      // A folder deleted from this deal (or moved off it) leaves its id on the
-      // rows it held: a bare column, no FK, and no queue ever claims that id
-      // again. Clear it on EVERY deal: NULL is what a sole folder's queue
-      // claims, and what the multi-folder repair below deals out.
+      // A folder deleted from this deal (or moved off it) can leave its id on
+      // the rows it held: a bare column, no FK, and no queue ever claims that
+      // id again. DELETE /api/campaigns/[id]/drive-watch releases them itself
+      // (deleteWatchFolderInTx), so this is the backstop for rows left before
+      // that, on deals still generating. Clear it on EVERY such deal: NULL is
+      // what a sole folder's queue claims, and what the repair below deals out.
       const ownedIds = owned.map((f) => f.id);
       await tx.scheduledPost.updateMany({
         where: { ...open, driveWatchFolderId: { not: null, ...(ownedIds.length ? { notIn: ownedIds } : {}) } },

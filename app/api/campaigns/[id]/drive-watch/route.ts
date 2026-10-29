@@ -1,4 +1,5 @@
 import { DRIVE_FOLDER_ROLLOUT_MESSAGE, isDriveFolderRolloutRefusal } from "@/lib/drive/folder-rollout";
+import { deleteWatchFolderInTx } from "@/lib/drive/folder-queue";
 /**
  * GET    /api/campaigns/[id]/drive-watch — get watch folder config (or null)
  * POST   /api/campaigns/[id]/drive-watch — link a Drive folder to this campaign
@@ -1331,7 +1332,8 @@ export async function DELETE(
     );
   }
 
-  await prisma.driveWatchFolder.delete({ where: { id: existing.id, campaignId: id } });
+  // Its unfilled rows go back to the deal's queue in the same transaction.
+  await prisma.$transaction((tx) => deleteWatchFolderInTx(tx, { id: existing.id, userId: userId!, campaignId: id }));
 
   return NextResponse.json({ ok: true });
 }
