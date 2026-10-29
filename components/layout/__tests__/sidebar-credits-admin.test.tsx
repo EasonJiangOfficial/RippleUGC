@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 /**
- * The rail's credit readout, admin vs creator (2026-10-12). `creditUnlimited`
- * off GET /api/user/plan is a second door into the readout: an admin whose
- * stored tier the old `hasProAccess` test does not name still gets the pill,
- * and it says "Unlimited". A LITE creator still gets nothing.
+ * The rail's credit chip, who sees it (reversed 2026-10-23: "Just offer editing
+ * services for Pro and Max. Don't offer any credits."). PRO and MAX see
+ * "Credits {n}" plus "Get more". LITE, FREE and admins see nothing: an admin on
+ * a stored tier the old `hasProAccess` test does not name no longer gets an
+ * "Unlimited" pill through `creditUnlimited`, and an admin who does pass the
+ * test gets an unmetered balance, which renders nothing.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -90,39 +92,79 @@ beforeEach(() => {
   });
 });
 
-describe("sidebar credit readout", () => {
-  it("admin on a tier hasProAccess does not name: the plan flag still mounts it, as Unlimited", async () => {
+describe("sidebar credit chip", () => {
+  it("an admin on a tier hasProAccess does not name: no chip, even with the plan flag", async () => {
     renderRail(
       { plan: "LITE", creditUnlimited: true },
       { metered: false, unlimited: true, plan: "LITE" },
     );
-    expect((await screen.findByTestId("sidebar-credits-amount")).textContent).toBe("Unlimited");
-    expect(screen.getByText("Included for admins")).toBeTruthy();
-    expect(screen.getByText("Get more credits")).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId("sidebar-credits")).toBeNull();
+    expect(screen.queryByText(/unlimited/i)).toBeNull();
   });
 
-  it("LITE creator (no flag): no readout at all", async () => {
+  it("an admin on the ADMIN plan: the balance is unmetered, so no chip and no Unlimited", async () => {
+    renderRail(
+      { plan: "ADMIN", creditUnlimited: true },
+      { metered: false, unlimited: true, plan: "ADMIN" },
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId("sidebar-credits")).toBeNull();
+    expect(screen.queryByText(/unlimited|included for admins/i)).toBeNull();
+    expect(screen.queryByText(/get more/i)).toBeNull();
+  });
+
+  it("LITE creator: no chip at all", async () => {
     renderRail({ plan: "LITE", creditUnlimited: false }, { metered: false, plan: "LITE" });
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByTestId("sidebar-credits")).toBeNull();
   });
 
-  it("MAX creator: the figure, not Unlimited", async () => {
+  it("LITE creator never even asks for the balance", async () => {
+    renderRail({ plan: "LITE", creditUnlimited: false }, { metered: false, plan: "LITE" });
+    await new Promise((r) => setTimeout(r, 50));
+    const urls = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) =>
+      String(c[0]),
+    );
+    expect(urls.some((u) => u.includes("/api/credits/balance"))).toBe(false);
+  });
+
+  it("FREE creator: no chip", async () => {
+    renderRail({ plan: "FREE" }, { metered: false, plan: "FREE" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId("sidebar-credits")).toBeNull();
+  });
+
+  const METERED = (plan: string) => ({
+    metered: true,
+    plan,
+    balanceCredits: 12,
+    monthlyAllotmentCredits: 190,
+    postCostCredits: 0,
+    editCostCredits: 4,
+    accountStatus: "ACTIVE",
+    currentCycleKey: null,
+    lowBalance: false,
+  });
+
+  it("MAX creator: the figure and Get more, not Unlimited", async () => {
+    renderRail({ plan: "MAX", creditUnlimited: false }, METERED("MAX"));
+    expect(await screen.findByText("12 credits")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-credits-topup").textContent).toBe("Get more");
+    expect(screen.queryByText(/unlimited/i)).toBeNull();
+  });
+
+  it("PRO creator: the figure and Get more", async () => {
+    renderRail({ plan: "PRO" }, METERED("PRO"));
+    expect(await screen.findByText("12 credits")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-credits-topup").getAttribute("href")).toBe("/credits");
+  });
+
+  it("a Max TRIAL creator (stored plan MAX, trialing): the chip shows", async () => {
     renderRail(
-      { plan: "MAX", creditUnlimited: false },
-      {
-        metered: true,
-        plan: "MAX",
-        balanceCredits: 12,
-        monthlyAllotmentCredits: 190,
-        postCostCredits: 0.5,
-        editCostCredits: 4,
-        accountStatus: "ACTIVE",
-        currentCycleKey: null,
-        lowBalance: false,
-      },
+      { plan: "FREE", trial: { isTrialing: true, trialExpired: false, trialEndsAt: null } },
+      METERED("MAX"),
     );
     expect(await screen.findByText("12 credits")).toBeTruthy();
-    expect(screen.queryByText(/unlimited/i)).toBeNull();
   });
 });

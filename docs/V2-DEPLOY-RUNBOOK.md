@@ -7,11 +7,11 @@ approval defaults. `20261023180000_enable_deal_account_sets` was applied by #185
 production build (Vercel `dpl_BXgm71J1s1fhU8UBGsDQfaYnvg88` log: "All migrations have been
 successfully applied."). `20261024000000_post_feedback` was applied by #1860's production
 build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
-`20261024000000_post_feedback`", then success). The candidate now has 207 directories and 2 pending:
-`20261025000000_platform_post_video_mirror` and `20261029100000_higgs_consolidation` (the guarded
-Higgsfield data move, §1). ⚠️ A read-only ledger read on 2026-10-29 found
-`20261025000000_platform_post_video_mirror` already APPLIED on production; it stays listed only to
-match `origin/main` and comes out at the next §6 refresh. No production write was performed from this branch.
+`20261024000000_post_feedback`", then success). `20261025000000_platform_post_video_mirror` was applied by #1865's
+production deploy, and the three credits migrations (`20261029000100_monthly_edit_limits`,
+`20261029000200_plan_credits_expiry`, `20261029000300_lite_legacy_limits`) by #1867's production build on 2026-10-29
+(read-only `_prisma_migrations` read: all finished, 0 failed). The candidate now has 210 directories and 1 pending:
+`20261029100000_higgs_consolidation` (the guarded Higgsfield data move, §1). No production write was performed from this branch.
 Repeat §6 before applying any migration. This supersedes historical counts below.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -151,12 +151,12 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 207 migration
-   directories and 2 pending** against the 2026-10-24 02:28:10 UTC read-only refresh
+   both move. **The current local candidate carries 210 migration
+   directories and 1 pending** against the 2026-10-24 02:28:10 UTC read-only refresh
    plus `20261024000000_post_feedback` (applied by #1860's production build),
-   `20261025000000_platform_post_video_mirror`, which landed after both, and
-   `20261029100000_higgs_consolidation`
-   (the figures §1 states, and the
+   `20261025000000_platform_post_video_mirror` (applied by #1865's production deploy), the
+   monthly edit limits, the plan credits expiry and the legacy Lite flag (applied by #1867's
+   production build, 2026-10-29), and `20261029100000_higgs_consolidation` (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -165,9 +165,11 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migration in §1** is `20261025000000_platform_post_video_mirror`
-   (three nullable columns on `PlatformPost`, additive). `20261024000000_post_feedback` is
-   applied (#1860's production build). `20261023180000_enable_deal_account_sets` is applied
+2. **The current pending migrations in §1** (1 as of 2026-10-29): `20261029100000_higgs_consolidation`, data only, a
+   guarded DO block that skips with a WARNING on any failure (run the §1 verifier right before the merge and right
+   after the deploy). The three credits migrations (`20261029000100_monthly_edit_limits`,
+   `20261029000200_plan_credits_expiry`, `20261029000300_lite_legacy_limits`) are applied (#1867, 2026-10-29).
+   `20261025000000_platform_post_video_mirror` and `20261024000000_post_feedback` are applied. `20261023180000_enable_deal_account_sets` is applied
    (#1859's production build); see [the staged account-set rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
    The following load-bearing Boosted prerequisites are already applied:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
@@ -376,7 +378,7 @@ and unrun.
 |---|---|---|
 | Vercel build red, migrate did not apply | Old deployment stays live. Fix the branch, forward-merge, re-gate, re-PR. | Nothing applied. Safe. |
 | Vercel build red after migrate applied | New schema, old code still serving. Fix forward. Do not `migrate reset`. | Additive migrations already on the database. |
-| New build is serving and is wrong | Vercel rollback to the prior production deployment. Railway: redeploy the prior SHA on each worker. Safe only while the destructive warmup migration has **not** run. | Additive schema stays. Old code must tolerate the new columns (it does not select them). |
+| New build is serving and is wrong | Vercel rollback to the prior production deployment. Railway: redeploy the prior SHA on each worker. Safe only while the destructive warmup migration has **not** run. | Additive schema stays. Old code must tolerate the new columns (it does not select them). **Not the plan credits expiry:** `20261029000200_plan_credits_expiry` is a data change with no reverse migration. It zeroed about 117 balances (17,171 credits). The old code still meters every edit with credits, so after a rollback those Pro/Max creators are refused edits, and the old worker writes monthly GRANTs again. Fix forward. If a rollback is unavoidable, restore each balance from its `EXPIRY` ledger row (`cycleKey` `plan-credits-retired-2026-10-23`) with a reviewed follow-up script. |
 | `prisma migrate deploy` stops mid-batch | Read the Vercel or Railway **Release** log. Fix forward or `prisma migrate resolve --rolled-back <name>` / `--applied <name>` per `docs/RUNBOOK.md`. | A half-applied migration. Never edit an applied folder. Write a follow-up. |
 | Destructive warmup already ran | No rollback. SQL is `DROP ... IF EXISTS`. Restore from backup only if you dropped non-empty tables (you were supposed to stop at the empty-table check). | Tables and columns are gone. |
 | Cutover scripts were run by mistake | Stop. Do not send email. Do not run `--apply` again. Treat as an incident. This runbook does not contain a cutover undo. | User markers and mail. |
@@ -457,9 +459,9 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-10-24 02:28:10 UTC read-only refresh
+### Current production snapshot — 2026-10-24 02:28:10 UTC read-only refresh, plus three migrations added 2026-10-23
 
-`prisma/migrations/` has **207** migration directories in this branch. A fresh
+`prisma/migrations/` has **210** migration directories in this branch. A fresh
 read-only production query verified all 203 prior local names applied, 411 distinct
 successful migrations in the ledger and zero unresolved migrations.
 `20261023180000_enable_deal_account_sets` (removes `DriveWatchFolder_campaignId_key`) was applied
@@ -468,19 +470,14 @@ by #1859's production build on 2026-10-24 (Vercel `dpl_BXgm71J1s1fhU8UBGsDQfaYnv
 and renamed so it sorts after the applied enable migration) and was applied by #1860's production
 build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
 `20261024000000_post_feedback`", then success). `20261025000000_platform_post_video_mirror` was
-authored after that build and was not read against production. `20261029100000_higgs_consolidation` was
-authored on 2026-10-29. ⚠️ A read-only `_prisma_migrations` read on 2026-10-29 found
-`20261025000000_platform_post_video_mirror` finished (applied) on production; it is kept below only to match
-`origin/main`, and leaves the list at the next §6 refresh. **2 are pending** in the local candidate:
+authored after that build and was applied by #1865's production deploy. `20261029000100_monthly_edit_limits`,
+`20261029000200_plan_credits_expiry` and `20261029000300_lite_legacy_limits` were applied by #1867's production
+build on 2026-10-29 (read-only `_prisma_migrations` read: all three finished, 0 failed).
+`20261029100000_higgs_consolidation` was authored on 2026-10-29. **1 is pending** in the local candidate:
 
 ```text
-20261025000000_platform_post_video_mirror
 20261029100000_higgs_consolidation
 ```
-
-The credits branch plans three more directories (`20261029000300_lite_legacy_limits` and two siblings).
-They sort BEFORE `20261029100000_higgs_consolidation`, so whichever lands second inserts its names into
-this list in disk order and bumps both counts.
 
 `20261029100000_higgs_consolidation` is DATA ONLY and can never fail a deploy. It moves the Higgsfield
 duplicate deal JAY (`cmqy7kjmz0001ju04ecb9m0oh`) into the owner's Higgsfield member deal VO
@@ -527,6 +524,113 @@ poller), so apply it before (or with) the app and worker deploy.
 
 The already-applied phase 1 migration retains the legacy campaignId unique index.
 The pending phase 2 migration removes it only after old clients are fenced and drained. See [the staged rollout](DEAL-ACCOUNT-SETS-ROLLOUT.md).
+
+`20261029000100_monthly_edit_limits` is additive only (owner 2026-10-23: "Just offer editing services for Pro and
+Max. Don't offer any credits."): `SiteSettings.proMonthlyEditLimit INTEGER DEFAULT 7` and
+`SiteSettings.maxMonthlyEditLimit INTEGER DEFAULT 11`, both `ADD COLUMN IF NOT EXISTS`, nullable (NULL = unlimited).
+The DEFAULT fills the one existing row, so Pro includes 7 edits and Max 11 per billing period from the moment it
+applies. It cannot fail on apply. Each edit over the limit debits 4 purchased credits.
+
+`20261029000200_plan_credits_expiry` is data only (owner 2026-10-23, asked what happens to granted plan credits:
+"expire"). One `DO` block: every ACTIVE `CreditAccount` with `balanceCredits > 0`, no `TOPUP` ledger entry and no
+`CreditCycleEvent` (`cycleKey` `plan-credits-retired-2026-10-23`, `EXPIRY`) gets the credit-account advisory lock
+(same key and order as `lib/credits/tx.ts`), a row lock, one `EXPIRY` ledger entry for the whole balance, one
+`CreditCycleEvent`, and balance + plan pile set to 0 with `version + 1`. An account that ever bought a pack loses
+only its plan pile (`planBalanceCredits`) and keeps its purchased credits. FROZEN accounts are left alone. A second
+run changes 0 rows. **It cannot be undone** (see §0.7).
+
+**Plan credits expiry pre-flight (read-only, before the deploy).** Expected production figures are from the
+2026-10-23 read-only read.
+
+```sql
+-- 1. Accounts the file expires, and the credits: expect 117 accounts, 17,171 credits, 3,717 in the plan pile.
+SELECT count(*), sum("balanceCredits"), sum("planBalanceCredits") FROM "CreditAccount" a
+ WHERE a."balanceCredits" > 0 AND a."status" = 'ACTIVE'
+   AND (a."planBalanceCredits" > 0
+        OR NOT EXISTS (SELECT 1 FROM "CreditLedgerEntry" e WHERE e."creditAccountId" = a."id" AND e."type" = 'TOPUP'));
+-- 2. Purchased packs: expect 0.
+SELECT count(*) FROM "CreditLedgerEntry" WHERE "type" = 'TOPUP';
+-- 3. FROZEN accounts: expect 0.
+SELECT count(*) FROM "CreditAccount" WHERE "status" = 'FROZEN';
+-- 4. Open charged edit requests (a later refund would hand back expired credits): expect 0.
+--    Run it again right before `migrate deploy`: the old code charges until the cut-over.
+SELECT count(*) FROM "EditRequest" WHERE "status" IN ('AVAILABLE', 'CLAIMED') AND "creditsCharged" > 0 AND "refundedAt" IS NULL;
+-- 4b. Charged "[Tutorial] " posts (the tutorial cleanup refunds them): expect 0.
+SELECT count(*) FROM "ScheduledPost" p
+ WHERE p."description" LIKE '[Tutorial] %'
+   AND (SELECT COALESCE(sum(e."amountCredits"), 0) FROM "CreditLedgerEntry" e
+         WHERE e."refType" = 'SCHEDULED_POST' AND e."refId" = p."id" AND e."type" IN ('DEBIT', 'REFUND')) < 0;
+-- 5. SiteSettings rows (the limit DEFAULT fills each one): expect 1.
+SELECT count(*) FROM "SiteSettings";
+-- 6. Accounts whose cached balance does not match the ledger (the EXPIRY keeps any gap): expect 0.
+SELECT count(*) FROM "CreditAccount" a
+ WHERE a."balanceCredits" <> COALESCE((SELECT sum(e."amountCredits") FROM "CreditLedgerEntry" e WHERE e."creditAccountId" = a."id"), 0);
+```
+
+A non-zero answer to 2, 3, 4 or 6 is resolved by hand before the deploy. **Post-deploy re-check:** the OLD Railway
+worker can still grant plan credits until it redeploys, so once all three Railway services run the new commit, run:
+
+```sql
+-- Expect 0. A GRANT the old worker wrote after the expiry is plan credit the file did not see.
+SELECT count(*) FROM "CreditLedgerEntry" e
+ WHERE e."type" = 'GRANT'
+   AND e."createdAt" > (SELECT min(c."createdAt") FROM "CreditCycleEvent" c WHERE c."cycleKey" = 'plan-credits-retired-2026-10-23');
+-- Expect 0. A REFUND after the expiry, for a DEBIT from before it, on an account the file expired, hands
+-- expired credits back. Re-run this one a week after the deploy too (edit timeouts refund late).
+SELECT count(*) FROM "CreditLedgerEntry" r
+  JOIN "CreditCycleEvent" c ON c."creditAccountId" = r."creditAccountId"
+                           AND c."cycleKey" = 'plan-credits-retired-2026-10-23' AND c."kind" = 'EXPIRY'
+ WHERE r."type" = 'REFUND' AND r."createdAt" > c."createdAt"
+   AND EXISTS (SELECT 1 FROM "CreditLedgerEntry" d
+                WHERE d."creditAccountId" = r."creditAccountId" AND d."type" = 'DEBIT'
+                  AND d."refType" = r."refType" AND d."refId" = r."refId" AND d."createdAt" < c."createdAt");
+```
+
+If any appear, the fix is `expireCycleCredits` (lib/credits/cycle.ts) for each of those users with a NEW
+`cycleKey` (e.g. `plan-credits-retired-2026-10-23-late`). Never re-run this file: `migrate deploy` will not run an
+applied migration again, and the `cycleKey` guard already marks those accounts as done.
+
+`20261029000300_lite_legacy_limits` is additive plus one flag write (owner 2026-10-23: the new Lite is $29 with
+1 UGC deal and 5 posts a day; asked about the existing Lite subscribers, "1. A": they keep their price and old
+limits). It adds `User.liteLegacyLimits BOOLEAN NOT NULL DEFAULT false` (`ADD COLUMN IF NOT EXISTS`; the DEFAULT
+fills every row with false) and sets it to true for every user with `plan = 'LITE'` and a
+`stripeSubscriptionId`: the real `sub_` subscribers and the admin-comped `admin-override` rows (the owner's "1. A"
+covered "the 22 existing Lite subscribers", a count that included the comps). Only rows still false are written, so a second run changes 0 rows. `planLimitsFor`
+(lib/plan.ts) gives a flagged user 3 UGC deals and 40 posts a day while they stay on LITE. After the file, the flag
+follows the price (`liteLegacyLimitsWrite`, lib/stripe/lite-legacy.ts): the webhook, the Stripe sync and the in-place
+plan change set it true on an old Lite id, set it false when the price moves to anything else (the new $29 / $288
+Lite included) and when the subscription ends. A Lite subscriber who joins on the new price gets 1 and 5. /billing
+does not offer a flagged subscriber "Switch to yearly billing" (yearly is the new $288 price). Pre-flight, read-only:
+
+```sql
+-- Users the file flags. Read-only counts: 22 on 2026-10-23; 19 on 2026-10-28 (3 real `sub_` + 16 admin-override).
+SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripeSubscriptionId" IS NOT NULL;
+-- Lite users with no subscription id, who get the new 1 / 5 caps: read the number, then decide before the deploy.
+SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripeSubscriptionId" IS NULL;
+```
+
+The same deploy needs the Lite Stripe env change in §4, **in this order** (the env is read at build time, so any
+deploy of main built after a var changes runs with it, whichever code it carries):
+
+1. **Before merge, any time:** put the two OLD Lite ids ($49 / $528, what `STRIPE_LITE_PRICE_MONTHLY` / `_YEARLY` hold
+   today) in `STRIPE_PRICE_LEGACY_LITE` (CSV) AND in `STRIPE_PRICE_LEGACY_LITE_MONTHLY` / `_YEARLY`. The CSV name is the
+   one the code on main before this change reads, so a deploy of either code maps the old ids to LITE from now on.
+2. **Immediately before merging this change, and nothing else:** repoint `STRIPE_LITE_PRICE_MONTHLY` / `_YEARLY` to the
+   NEW $29 / $288 ids, then merge this change. Merge no other PR to main between the repoint and this change's
+   production deploy reaching Ready. A deploy of the OLD code with the repointed vars sells $29 Lite under the old
+   3 / 40 caps, and the flag migration would then grandfather those buyers.
+3. **After the deploy is Ready on Vercel and on all three Railway services,** reconcile the flag against the real price
+   (the old app kept selling $49 Lite while the new build ran `migrate deploy`, and those buyers are not flagged).
+   Substitute the ids from Stripe; read the counts first, then run the writes:
+
+```sql
+-- Expect 0 each. Old-price Lite rows without the flag, and new-price rows with it.
+SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripePriceId" IN ('<old $49 id>', '<old $528 id>') AND "liteLegacyLimits" = false;
+SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripePriceId" IN ('<new $29 id>', '<new $288 id>') AND "liteLegacyLimits" = true;
+-- Only if a count is not 0:
+UPDATE "User" SET "liteLegacyLimits" = true  WHERE "plan" = 'LITE' AND "stripePriceId" IN ('<old $49 id>', '<old $528 id>') AND "liteLegacyLimits" = false;
+UPDATE "User" SET "liteLegacyLimits" = false WHERE "plan" = 'LITE' AND "stripePriceId" IN ('<new $29 id>', '<new $288 id>') AND "liteLegacyLimits" = true;
+```
 
 `20261024000000_post_feedback` is additive only: one new table, `"PostFeedback"` (a coach's feedback on a
 member's post, append-only), with one index, one unique index on `("authorUserId", "clientKey")`, four
@@ -1632,7 +1736,8 @@ in ONE change, on Vercel production AND on every Railway service that runs `hous
 | `STRIPE_PRICE_MAX_YEARLY` | the restored **$948.00/yr** Max id | Same. |
 | `STRIPE_PRICE_LEGACY_PRO` | keep every id it holds, and **add the retired $149/mo and $1,428/yr Pro ids** | The 5 live $149 subscribers must keep resolving to PRO until the restore job moves them. Without this, `planForPriceId` returns null for them and every webhook raises `STRIPE_UNMAPPED_PRICE_ID` (§7). |
 | `STRIPE_PRICE_LEGACY_MAX` | keep every id it holds, and **add the retired $349/mo and $3,108/yr Max ids** | Same, for the $3,108/yr Max subscriber. |
-| `STRIPE_LITE_PRICE_MONTHLY` / `STRIPE_LITE_PRICE_YEARLY` | unchanged ($49/mo, $528/yr) | Lite is off sale, but its existing subscribers keep it, so the ids must still resolve to LITE. Nothing sells them. |
+| `STRIPE_LITE_PRICE_MONTHLY` / `STRIPE_LITE_PRICE_YEARLY` | the NEW Lite **$29.00/mo** and **$288.00/yr** ids (2026-10-23) | Lite is sold again at the new price; checkout charges whatever these ids are. |
+| `STRIPE_PRICE_LEGACY_LITE` (CSV) AND `STRIPE_PRICE_LEGACY_LITE_MONTHLY` / `STRIPE_PRICE_LEGACY_LITE_YEARLY` | the OLD Lite **$49.00/mo** and **$528.00/yr** ids (what the two vars above held before). Set these FIRST, before the two vars above are repointed (§1, the lite_legacy_limits order) | The 22 pre-2026-10-23 Lite subscribers keep paying the old prices (owner, "1. A"), so their renewals must still resolve to LITE, and the CSV name is the one the code before this change reads. REQUIRED: unset, `planForPriceId` returns null for them, and the webhook raises `STRIPE_UNMAPPED_PRICE_ID` and returns before ANY write. The plan and the legacy flag stay (nobody is demoted), but a cancellation scheduled in the portal is not recorded (`planExpiresAt`) until the subscription is deleted, the billed amount and interval go stale, and a referral reward falls back to the generic amount. The price restore job skips LITE prices either way. |
 | `SUBSCRIPTION_PRICE_RESTORE_ENABLED` | **unset** at first; `true` only after the dry run below | The restore job (`/api/cron/subscription-price-restore`, `vercel.json`, hourly at :00 UTC so a swap always lands before a renewal; idempotent, already-restored subscriptions are skipped) is a DRY RUN unless this is exactly `true`. |
 
 **Then, in this order:**
@@ -1656,12 +1761,11 @@ in ONE change, on Vercel production AND on every Railway service that runs `hous
 6. **The Customer Portal catalog (Stripe Dashboard, before the deploy).** `/billing` "Change plan" opens the
    Stripe Customer Portal (`/api/stripe/portal`, `flow: "update"`), and the code passes no `configuration`, so the
    portal offers whatever the DEFAULT portal configuration lists. Stripe Dashboard → Settings → Billing → Customer
-   portal → Subscriptions → "Customers can switch plans": list only the Pro and Max products, with only the four
-   restored prices ($69/mo, $588/yr, $99/mo, $948/yr). Remove Lite ($49/mo, $528/yr) and the four retired V2
-   prices ($149/mo, $1,428/yr, $349/mo, $3,108/yr). Otherwise any subscriber can move onto Lite, or onto a retired
-   price, from the portal, and the webhook accepts it (`planForPriceId` still maps both). The webhook files a
-   `STRIPE_LITE_OFF_SALE_SWITCH` alert when a subscription moves onto Lite from another plan, so a missed step
-   shows up in the alerts, but it cannot undo the move.
+   portal → Subscriptions → "Customers can switch plans": list the Lite, Pro and Max products with only the six
+   sold prices (Lite $29/mo and $288/yr since 2026-10-23, Pro $69/mo and $588/yr, Max $99/mo and $948/yr).
+   Remove the old Lite prices ($49/mo, $528/yr) and the four retired V2 prices ($149/mo, $1,428/yr, $349/mo,
+   $3,108/yr). Otherwise any subscriber can move onto a retired price from the portal, and the webhook accepts it
+   (`planForPriceId` still maps it).
 
 **Gap found, not in the old runbook:** `worker/referral-withdrawal-reconcile.ts` and
 `worker/escrow-reconcile.ts` import `lib/stripe.ts` (`planForPriceId`), and Scheduler-Poster

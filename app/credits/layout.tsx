@@ -1,23 +1,22 @@
 /**
- * The server half of `/credits`, and it exists for exactly one reason: the page
- * itself is a client component, so there is no server render of it to stamp the
- * "See how credits work" onboarding step on (moved above the deal step by the
- * owner, 2026-09-05).
+ * The server half of `/credits`. The page itself is a client component, so the
+ * plan gate lives here.
  *
- * ⛔ IT ADDS NO GATE. `/credits` is where a creator BUYS credits, which puts it
- * in the same class as `/pricing` — a surface a creator locked out of cannot
- * buy their way out of the lock from. It is deliberately absent from both
- * `NAV_RULES` and `CREATOR_GATEABLE_ROUTES`. The plan story is already told
- * where it belongs: `SidebarCredits` renders nothing at all on an unmetered
- * plan, so a LITE creator never sees the link.
+ * Credits buy editing, and only Pro and Max use them (owner, 2026-10-23). Every
+ * account that is not credit-metered right now — LITE, FREE, an admin — is sent
+ * to `/billing` instead of a page with nothing to sell them. The sidebar chip
+ * is hidden for the same accounts, so this only catches a typed URL or an old
+ * link.
+ *
+ * ⚠️ PRESENTATION, NEVER ENTITLEMENT. The packs, top-up and ledger routes
+ * re-decide server-side; this redirect only keeps people off a dead page.
  */
 import type { Metadata } from "next";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
-import { markCreditsVisited } from "@/lib/creator/credits-visit";
+import { redirect } from "next/navigation";
+import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 
-// Reaches Postgres per request (`@/lib/auth` -> session lookup, and the
-// credits-visit write); never prerendered.
+// Reaches Postgres per request (`requireCreatorWithPlan` -> session + user
+// lookup); never prerendered.
 // See __tests__/no-db-at-build-time.guard.test.ts.
 export const dynamic = "force-dynamic";
 
@@ -31,16 +30,9 @@ export default async function CreditsLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // ⛳ THE ONBOARDING STEP'S ONLY SIGNAL (owner, 2026-09-05, handing over
-  // `credits.mp4`). Stamped for ANY signed-in visitor, plan and all — the
-  // step's plan rule lives in the roadmap builder so it can follow an upgrade.
-  // See `markCreditsVisited` for why it is first-wins and never throws.
-  //
-  // ⚠️ THE SESSION USER, NOT THE ACTING ONE — an admin viewing as a creator is
-  // not that creator reading this page.
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string } | undefined)?.id;
-  if (userId) await markCreditsVisited(userId);
+  const { creditMetered, error } = await requireCreatorWithPlan();
+  if (error) redirect("/login");
+  if (!creditMetered) redirect("/billing");
 
   return <>{children}</>;
 }

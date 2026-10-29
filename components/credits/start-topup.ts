@@ -53,7 +53,7 @@
  * /api/credits/topup` already points its own 403's `upgradeHref`. So the two
  * doors into a top-up agree, and the owner's ruling — *"tell them to upgrade
  * to one of the plans"* — is a NAVIGATION rather than a sentence in a toast a
- * creator cannot act on. `PLAN_NOT_METERED` (LITE/FREE) keeps the sentence,
+ * creator cannot act on. `PLAN_NOT_METERED` (LITE/FREE) keeps a sentence ("Credit packs come with Pro and Max."),
  * because for them it is true.
  */
 /**
@@ -99,7 +99,7 @@ export async function startCreditTopup(
         window.location.href = TRIAL_UPGRADE_HREF;
         return { ok: true };
       }
-      return { ok: false, error: "Your plan doesn't use credits." };
+      return { ok: false, error: "Credit packs come with Pro and Max." };
     }
     if (!body.packs?.length) {
       return {

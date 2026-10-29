@@ -33,12 +33,17 @@ vi.mock("@/lib/admin-auth", () => ({
 
 const findUniqueMock = vi.hoisted(() => vi.fn());
 const updateMock = vi.hoisted(() => vi.fn());
+// Tripwires: an operator-granted trial writes NO credit row (2026-10-23).
+const creditWriteMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
       findUnique: (...args: unknown[]) => findUniqueMock(...args),
       update: (...args: unknown[]) => updateMock(...args),
     },
+    creditAccount: { create: creditWriteMock, upsert: creditWriteMock },
+    creditLedgerEntry: { create: creditWriteMock, upsert: creditWriteMock },
+    $transaction: creditWriteMock,
   },
 }));
 
@@ -58,7 +63,8 @@ vi.mock("@/lib/stripe", () => ({
   stripe: { subscriptions: { retrieve: (...a: unknown[]) => retrieveMock(...a) } },
 }));
 
-vi.mock("@/lib/credits", () => ({ grantTrialCredits: vi.fn() }));
+const grantTrialCreditsMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/credits", () => ({ grantTrialCredits: grantTrialCreditsMock }));
 
 import { PATCH } from "../route";
 
@@ -287,5 +293,19 @@ describe("the 409 on a real payer still stands for PAID tiers", () => {
     expect(writtenData().plan).toBe("LITE");
     expect(persistLitePlanChangeMock).toHaveBeenCalledWith("u-1", expect.objectContaining({ plan: "LITE" }));
     expect(writtenData().stripeSubscriptionId).toBe("admin-override");
+  });
+});
+
+// SPEC CHANGED 2026-10-23 (owner: "Don't offer any credits."): `trialDays > 0`
+// used to fund the trial through grantTrialCredits. It now writes 0 GRANT rows.
+describe("trialDays — an operator-granted trial writes no credit GRANT", () => {
+  it("stamps the trial and never calls the grant or a credit table", async () => {
+    seedUser({ stripeSubscriptionId: null, plan: "FREE" });
+    const res = await PATCH(patchReq({ userId: "u-1", trialDays: 7 }));
+    expect(res.status).toBe(200);
+    expect(writtenData().plan).toBe("MAX");
+    expect(writtenData().trialEndsAt).toBeInstanceOf(Date);
+    expect(grantTrialCreditsMock).not.toHaveBeenCalled();
+    expect(creditWriteMock).not.toHaveBeenCalled();
   });
 });

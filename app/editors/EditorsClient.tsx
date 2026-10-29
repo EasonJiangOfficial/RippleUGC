@@ -14,14 +14,15 @@
  * sub-display text on a graticule sits on an opaque shield plate.
  *
  * EVERY NUMBER ON THIS PAGE IS THE CODE'S NUMBER, not marketing's:
- *   - 3.5 credits / $3.50 per delivered edit  -> EDITOR_PAY_RATE_CENTS_V3 = 350
+ *   - $3.50 per delivered edit                -> EDITOR_PAY_RATE_CENTS_V3 = 350
  *     (lib/editor/earnings.ts; not imported here because that module pulls in
  *     Prisma — __tests__/design/editors-landing-facts.test.ts pins the copy to
  *     the constant instead).
- *   - 1 credit = $1.00                        -> CREDIT_CENTS = 100
- *     (lib/credits/cash-value.ts, same guard test).
- *   - 4 credits charged to the creator        -> priceCredits("EDIT") = 4
- *     (lib/credits/rates.ts, same guard test).
+ *
+ * ⛔ PAY IS SHOWN IN DOLLARS, NOT CREDITS (owner, 2026-10-23). The ledger
+ * still counts credits (1 credit = $1.00, lib/credits/cash-value.ts), but this
+ * page says "$3.50 per delivered edit" and "$10 minimum withdrawal". The
+ * creator-pays / Ripple-keeps rows and the credit-parity rule are gone.
  *   - 6 active jobs                            -> EDITOR_MAX_ACTIVE_CLAIMS = 6
  *     (lib/editor/capacity.ts, same guard test).
  *   - 24h claim window / 72h delivery window  -> imported LIVE from
@@ -36,8 +37,8 @@
  * rail this page may promise. __tests__/design/editors-landing-facts.test.ts
  * re-derives that from payout-account.ts's exports and fails if this drifts.
  * The W-9 / W-8BEN gate: lib/editor/withdrawal.ts (a filed tax form is
- * required before canRequest is true). The 10-credit floor is
- * EDITOR_WITHDRAWAL_MINIMUM_CREDITS. There is no auto-pay and no payout
+ * required before canRequest is true). The $10 floor is
+ * EDITOR_WITHDRAWAL_MINIMUM_CREDITS (10 credits, a credit being a dollar). There is no auto-pay and no payout
  * SLA — requesting emails the owner; money moves by hand, if at all.
  * EDITOR_PAYOUTS_ENABLED in lib/editor/earnings.ts stays false.
  */
@@ -53,11 +54,12 @@ import { LanguagePopover } from "@/components/i18n/LanguagePopover";
 
 /* Facts the guard test pins to the source constants (see header). */
 const PAY_PER_EDIT_CREDITS = "3.50";
-const CREDIT_VALUE_USD = "$1.00";
-const CREATOR_PAYS_CREDITS = "4.00";
-const RIPPLE_KEEPS_CREDITS = "0.50";
 const MAX_ACTIVE_CLAIMS = 6;
 const WITHDRAWAL_MINIMUM_CREDITS = "10";
+/* What the page SAYS: the same figures, in dollars. The `$` travels INSIDE the
+   value so translate()'s bidi isolate keeps it on the right side in Urdu. */
+const PAY_PER_EDIT_USD = `$${PAY_PER_EDIT_CREDITS}`;
+const WITHDRAWAL_MINIMUM_USD = `$${WITHDRAWAL_MINIMUM_CREDITS}`;
 
 /* ── Motif geometry — the ripple, cross-sectioned ─────────────────────
    One impulse at the center, a wave train decaying to both sides. Same
@@ -237,26 +239,20 @@ export function EditorsClient() {
      ⚠️ EVERY FIGURE IS A `{token}`, NEVER GLUED ONTO A TRANSLATED STRING.
      `translate()` wraps a substituted value in FSI…PDI, which is the only
      thing keeping `72` on the correct side of an Urdu sentence. The bare
-     mono readouts (`3.50 CR`, `24H`, `1:1`) are digits and unit codes, not
+     mono readouts (`$3.50`, `24H`) are digits and unit codes, not
      copy, and stay as they are. */
-  /* ⚠️ `ltr` MARKS A MONO READOUT, AND IT IS NOT DECORATION. `3.50 CR` is a
-     figure and its unit code: ONE left-to-right run that means nothing in the
-     other order. In an Urdu paragraph the digits and the `CR` are two separate
-     LTR runs with a neutral space between them, so bidi rule L1 orders them
-     right to left and the plate reads `CR 3.50` and `USD $1.00`. Seen
-     rendered, not reasoned about. `dir="ltr"` on the cell is the fix: it makes
+  /* ⚠️ `ltr` MARKS A MONO READOUT, AND IT IS NOT DECORATION. `$3.50` is a
+     figure and its currency sign: ONE left-to-right run that means nothing in
+     the other order. In an Urdu paragraph a figure and its unit can become two
+     separate LTR runs with a neutral between them, and bidi rule L1 then
+     orders them right to left. Seen rendered, not reasoned about. `dir="ltr"` on the cell is the fix: it makes
      that one cell its own LTR context, which is what the value actually is.
      ⛔ The delivery window is NOT one of these. It is a translated sentence
      ("کلیم سے {hours}H") and must read in the page's own direction. */
   const specs: Array<{ label: string; value: string; ltr: boolean }> = [
     {
       label: t("editors.specs.pay"),
-      value: PAY_PER_EDIT_CREDITS + " CR",
-      ltr: true,
-    },
-    {
-      label: t("editors.specs.credit"),
-      value: CREDIT_VALUE_USD + " USD",
+      value: PAY_PER_EDIT_USD,
       ltr: true,
     },
     {
@@ -295,7 +291,7 @@ export function EditorsClient() {
     {
       idx: "04",
       title: t("editors.steps.balance.title"),
-      body: t("editors.steps.balance.body", { credits: PAY_PER_EDIT_CREDITS }),
+      body: t("editors.steps.balance.body", { pay: PAY_PER_EDIT_USD }),
     },
   ];
 
@@ -314,11 +310,6 @@ export function EditorsClient() {
       figure: EDIT_REQUEST_DELIVERY_WINDOW_HOURS + "H",
       title: t("editors.rules.delivery.title"),
       body: t("editors.rules.delivery.body"),
-    },
-    {
-      figure: "1:1",
-      title: t("editors.rules.parity.title"),
-      body: t("editors.rules.parity.body"),
     },
   ];
 
@@ -421,7 +412,7 @@ export function EditorsClient() {
               <div>
                 <Reveal delay={0.16}>
                   <p className="inline-block max-w-[46ch] shield p-3 text-body text-[var(--loud-muted)]">
-                    {t("editors.hero.body")}
+                    {t("editors.hero.body", { pay: PAY_PER_EDIT_USD })}
                   </p>
                 </Reveal>
                 <Reveal delay={0.24}>
@@ -532,66 +523,24 @@ export function EditorsClient() {
                   </span>
                 </div>
                 <dl className="nums font-mono">
-                  {/* ⚠️ `earn` IS A FLAG, NOT A STRING COMPARISON. This
-                      branch used to read `label === "You earn"` to pick the
-                      Klein highlight. The moment the label became a TRANSLATED
-                      value that comparison stopped matching, in silence, and
-                      the one line the whole rate card exists to emphasise
-                      rendered as an ordinary row in four of five languages. */}
-                  {(
-                    [
-                      {
-                        key: "editors.rate.creatorPays",
-                        value: CREATOR_PAYS_CREDITS + " CR",
-                        earn: false,
-                      },
-                      {
-                        key: "editors.rate.youEarn",
-                        value: PAY_PER_EDIT_CREDITS + " CR",
-                        earn: true,
-                      },
-                      {
-                        key: "editors.rate.rippleKeeps",
-                        value: RIPPLE_KEEPS_CREDITS + " CR",
-                        earn: false,
-                      },
-                    ] as const
-                  ).map((row) => (
-                    <div
-                      key={row.key}
-                      className="flex items-baseline justify-between gap-6 border-b border-[var(--hairline)] px-5 py-3.5"
-                    >
-                      <dt className="text-body-sm text-themed-muted">
-                        {t(row.key)}
-                      </dt>
-                      {/* dir="ltr": see the `ltr` note on `specs` above. */}
-                      <dd
-                        dir="ltr"
-                        className={
-                          row.earn
-                            ? "text-heading-3 text-[var(--link)]"
-                            : "text-body text-themed"
-                        }
-                      >
-                        {row.value}
-                      </dd>
-                    </div>
-                  ))}
+                  {/* ONE ROW. The creator-pays and Ripple-keeps rows and the
+                      credit-parity row were deleted (owner, 2026-10-23): an
+                      editor is told what they earn, in dollars, and nothing
+                      about the other side of the ledger. */}
                   <div className="flex items-baseline justify-between gap-6 px-5 py-3.5">
                     <dt className="text-body-sm text-themed-muted">
-                      {t("editors.rate.oneCredit")}
+                      {t("editors.rate.youEarn")}
                     </dt>
-                    <dd dir="ltr" className="text-body text-themed">
-                      {t("editors.rate.creditValue", {
-                        value: CREDIT_VALUE_USD,
-                      })}
+                    {/* dir="ltr": see the `ltr` note on `specs` above. */}
+                    <dd dir="ltr" className="text-heading-3 text-[var(--link)]">
+                      {PAY_PER_EDIT_USD}
                     </dd>
                   </div>
                 </dl>
               </div>
               <p className="mt-6 max-w-[58ch] text-body-sm text-themed-muted">
                 {t("editors.rate.withdrawal", {
-                  minimum: WITHDRAWAL_MINIMUM_CREDITS,
+                  minimum: WITHDRAWAL_MINIMUM_USD,
                 })}
               </p>
             </Reveal>

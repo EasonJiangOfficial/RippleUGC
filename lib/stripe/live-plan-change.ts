@@ -26,11 +26,9 @@ import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
 import { stripe, PLANS, planForPriceId } from "@/lib/stripe";
+import { liteLegacyLimitsWrite } from "@/lib/stripe/lite-legacy";
 import { subscriptionBilledAmount } from "@/lib/stripe-billed-amount";
-import { grantCreditsOnPlanActivation } from "@/lib/credits/activation";
-import { recordAlert } from "@/lib/alerts/record";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
-import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { isRetiredV2Price } from "@/lib/stripe/subscription-price-restore";
 // ⛔ THE PRE-V2 LOYALTY DISCOUNT REACHES *THIS* PATH TOO, and this is the path
 // that matters most for it: the ~40 still-subscribed merge-day users are
@@ -47,21 +45,6 @@ import {
 
 export type SoldTierName = "LITE" | "PRO" | "MAX";
 export type BillingInterval = "monthly" | "yearly";
-
-/**
- * ⛔ LITE IS OFF SALE (owner, 2026-10-21: "Old plans exactly" — Pro and Max).
- * One sentence for every route that refuses it, so they cannot drift.
- */
-export const LITE_OFF_SALE_ERROR =
-  "Lite is no longer available. Choose Pro or Max.";
-
-/** The 400 every selling route answers a LITE request with. */
-export function liteOffSaleRefusal(): NextResponse {
-  return NextResponse.json(
-    { error: LITE_OFF_SALE_ERROR, code: "LITE_OFF_SALE" },
-    { status: 400 },
-  );
-}
 
 /**
  * The COMMITMENT refusal — yearly → monthly. Still a refusal after the
@@ -147,9 +130,12 @@ type LivePlanChangeUser = {
  * alert; swallowing here would hide a real outage behind a fall-through that
  * creates a DUPLICATE subscription.
  *
- * ⛔ IT NEVER MOVES ANYONE TO LITE. A LITE target is refused with a 400 before
- * Stripe is called, whichever route asked. An existing LITE subscriber keeps
- * LITE simply by not changing plan.
+ * LITE is sold again (owner, 2026-10-23: "make sure lite plan is still a
+ * thing"), so a live PRO/MAX subscriber may step down to LITE in place. The
+ * yearly → monthly commitment shrink is still refused below.
+ *
+ * It grants NO credits (owner, 2026-10-23: "Don't offer any credits"). Credits
+ * are bought as top-ups; a plan change never posts an allotment.
  */
 export async function applyLivePlanChange(opts: {
   user: LivePlanChangeUser;
@@ -159,18 +145,15 @@ export async function applyLivePlanChange(opts: {
   fallbackTier: SoldTierName;
   /** Where to send the buyer once the swap lands. */
   successUrl: string;
-  /** Prefixes the console/alert lines, e.g. "stripe/checkout". */
+  /** Names the calling surface, e.g. "stripe/checkout". */
   logLabel: string;
 }): Promise<NextResponse | null> {
-  const { user, priceId, interval, fallbackTier, successUrl, logLabel } = opts;
+  const { user, priceId, interval, fallbackTier, successUrl } = opts;
   // ⛔ ADMIN IS OPERATOR-GRANTED. A billing change never demotes it; the
   // subscription fields still update, only `plan` stays. Same rule as the
   // webhook's activatePro.
   const keepAdmin = <P extends SoldTierName>(priced: P): P | "ADMIN" =>
     user.plan === "ADMIN" ? "ADMIN" : priced;
-  if (fallbackTier === "LITE" || planForPriceId(priceId) === "LITE") {
-    return liteOffSaleRefusal();
-  }
   // ⚠️ `sub_` PREFIX, NOT TRUTHINESS. `admin-override` / `dual-account-max`
   // are SENTINEL ids, not Stripe objects — handing one to
   // `subscriptions.retrieve` throws and would strand a comped account.
@@ -315,6 +298,9 @@ export async function applyLivePlanChange(opts: {
       plan: updatedPlan,
       stripeSubscriptionId: updatedSubscription.id,
       stripePriceId: updatedPriceId,
+      // The swap is FROM the live item's price, so a legacy Lite subscriber
+      // moved onto the new Lite (or any other) price leaves the old limits.
+      ...liteLegacyLimitsWrite(existingItem.price.id, updatedPriceId, planForPriceId(updatedPriceId) ?? fallbackTier),
       // Record WHAT IS BILLED after the in-place item swap — this path returns
       // the user to the app without waiting for the webhook, so it must leave
       // the amount as fresh as the price id it just wrote.
@@ -343,35 +329,6 @@ export async function applyLivePlanChange(opts: {
     await persistCreatorTrialPlanChoice(user.id, planData);
   } else {
     await prisma.user.update({ where: { id: user.id }, data: planData });
-  }
-
-  // HYPER CREDITS — this path redirects straight into the app. The
-  // `customer.subscription.updated` webhook grants too (activatePro), but it
-  // lands asynchronously and this user is already looking at the product; the
-  // grant is idempotent per (user, billing period), so calling it twice costs
-  // nothing. Best-effort: the plan write is committed and the nightly cron
-  // re-grants, so a failure must not 502 a change that already landed.
-  try {
-    await grantCreditsOnPlanActivation(user.id);
-  } catch (creditErr) {
-    console.error(
-      `[${logLabel}] at-upgrade credit grant failed (non-fatal):`,
-      creditErr,
-    );
-    try {
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.API_STRIPE_CHECKOUT,
-        code: ALERT_CODES.CREDIT_ACTIVATION_GRANT_FAILED,
-        message: `At-upgrade credit grant failed for user ${user.id}: ${creditErr instanceof Error ? creditErr.message : String(creditErr)}`,
-        error: creditErr,
-        entityType: "user",
-        entityId: user.id,
-        context: { plan: updatedPlan, priceId: updatedPriceId },
-      });
-    } catch {
-      // A failed ALERT must not 502 a change that already committed.
-    }
   }
 
   return NextResponse.json({ url: successUrl });

@@ -89,17 +89,15 @@ export default function RegisterPage() {
   const isEditorArrival =
     searchParams?.get("callbackUrl") === "/become-editor";
 
-  // S3 — the tier the visitor clicked on a pricing card ("Choose Pro").
+  // S3 — the tier the visitor clicked on a pricing card ("Choose Lite").
   // Read raw here purely to SHOW it and to post it; the value that actually
   // drives routing is the one the SERVER validated and echoed back
   // (`selectedTier` below). A query param is never trusted on its own.
   const requestedTier = (searchParams?.get("plan") ?? "").trim().toLowerCase();
-  // "pro" → "Pro" — matches the landing card names exactly, so no map.
-  // ⛔ Never Lite: it is off sale (2026-10-21), so a stale `?plan=lite` link
-  // names no tier rather than promising one we do not sell.
+  // "lite" → "Lite" — matches the landing card names exactly, so no map.
   const requestedTierLabel = (SOLD_TIERS as readonly string[]).includes(
     requestedTier,
-  ) && requestedTier !== "lite"
+  )
     ? requestedTier.charAt(0).toUpperCase() + requestedTier.slice(1)
     : null;
   /**
@@ -307,7 +305,7 @@ export default function RegisterPage() {
               MERGE REPAIR (v2/catchup): the eyebrow and the tier line were
               dropped when this heading was rewritten. Both are load-bearing —
               the eyebrow is the only thing telling an editor arrival it is not
-              a creator sign-up, and the tier line is what stops "Choose Pro"
+              a creator sign-up, and the tier line is what stops "Choose Lite"
               silently reading as Max on the very next screen.
             */}
             <AuthHeading

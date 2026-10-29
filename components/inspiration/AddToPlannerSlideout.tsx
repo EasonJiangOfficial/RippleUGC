@@ -2,33 +2,45 @@
 
 /**
  * AddToPlannerSlideout — right-side slide-out opened by clicking a Trending
- * Now tile, or a tile in InspirationCard, on the inspiration page. Below the
- * `lg` breakpoint: a single column, top to bottom. At `lg` and up: two
- * columns side by side (mirrors VideoPreviewSlideout.tsx's layout) — a
- * narrow left column holding the planner controls, and the right column
- * holding VideoInsightsPanel with the script directly beneath it.
+ * Now tile, or a tile in InspirationCard, on the inspiration page. Its body IS
+ * `VideoDetailBody`, the one shared "look at one inspiration video"
+ * composition (VideoPreviewSlideout, InspirationPickerPanel's previews,
+ * ReferenceVideoViewer and the coach's CreatorPostSlideout mount it too):
+ * player left, insights right, script FULL-WIDTH below both columns. Below
+ * `lg` everything stacks. This file supplies only the planner-specific parts,
+ * through the body's slots:
+ *   * `actions`           — the UGC deal picker and "Add to Auto Poster"
+ *                           (left column, under the title, so the CTA sits
+ *                           right below the player and, below `lg`, above the
+ *                           read-only insights in stacking order).
+ *   * `transcriptActions` — "Get script", only when there is no script.
+ *   * `transcriptExtra`   — the transcription status line and error.
  *
- *   1. Preview — InlineVideoPlayer plays the video ON RIPPLEUGC (native
- *      <video>, resolved server-side via /api/inspiration/video/[id]/play —
- *      see lib/inspiration/media-proxy.ts). No "View on Instagram/TikTok"
- *      link alongside a WORKING player — the owner's explicit ask is that a
- *      viewer never has to leave the app to watch it. A playback FAILURE is
- *      different: `postUrl` is passed through so InlineVideoPlayer's failed
- *      state can offer a platform-appropriate "Open on <Platform>" fallback
- *      rather than a dead end (see InlineVideoPlayer.tsx's module doc — this
- *      applies to any platform, not just INSTAGRAM, since TikTok/YouTube
- *      failures here are permanent, not transient).
- *   2. Script — VideoTranscriptSection, rendered in the RIGHT column directly
- *      beneath VideoInsightsPanel's post details. It has moved twice and both
- *      reasons still bind: it was first wedged into the 280px control column
- *      (owner: "hella cramped, maybe make it span the entire thing"), so it
- *      became a full-width band under both columns — which fixed the width but
- *      broke the grouping, reading as an unrelated block (owner: "the script
- *      should show up below the stuff in this section, right now it's in a
- *      whole different section for some reason"). Living in the insights
- *      column satisfies both: that column is `flex-1`, far wider than 280px,
- *      and the script now sits with the content it belongs to. Do NOT hoist it
- *      back out to full-width.
+ * ── 2026-10-29 ruling: ONE slide-out, script full-width below ──────────────
+ * Owner, 2026-10-28, verbatim: *"why are there multiple different variations
+ * of the slideout for reference video attaching? Just use one component, like
+ * the main one from the inspiration page."* Asked where the script goes, the
+ * owner chose *"Full width below (Recommended)"*. This replaces the earlier
+ * ruling that kept the script inside this panel's insights column beneath
+ * POST DETAILS (owner then: "the script should show up below the stuff in
+ * this section, right now it's in a whole different section for some
+ * reason"), which was the reason this file used to hand-build its own copy of
+ * the composition. Do not hand-build it again: a layout change belongs in
+ * VideoDetailBody, where it reaches every surface at once.
+ *
+ *   1. Preview — InlineVideoPlayer (mounted by VideoDetailBody) plays the
+ *      video ON RIPPLEUGC (native <video>, resolved server-side via
+ *      /api/inspiration/video/[id]/play — see lib/inspiration/media-proxy.ts).
+ *      No "View on Instagram/TikTok" link alongside a WORKING player — the
+ *      owner's explicit ask is that a viewer never has to leave the app to
+ *      watch it. A playback FAILURE is different: `postUrl` is passed through
+ *      so InlineVideoPlayer's failed state can offer a platform-appropriate
+ *      "Open on <Platform>" fallback rather than a dead end (see
+ *      InlineVideoPlayer.tsx's module doc — this applies to any platform, not
+ *      just INSTAGRAM, since TikTok/YouTube failures here are permanent, not
+ *      transient).
+ *   2. Script — VideoTranscriptSection (mounted by VideoDetailBody),
+ *      full-width under both columns: the 2026-10-29 ruling above.
  *
  *      A STORED script shows with no click at all. The owner's question was
  *      "can you just show the script already? Whenever it's enriching it,
@@ -51,9 +63,10 @@
  *      (Popular Creators / Trending Formats) — this slide-out (Trending Now /
  *      InspirationCard), the one the owner's screenshot was actually of, had
  *      no metrics at all. Do NOT re-remove this panel on a future reading of
- *      "minimal" — the owner has now asked for it three times. It also hands
- *      the stored script up via `onTranscript`, which is what feeds step 2
- *      without a second request.
+ *      "minimal" — the owner has now asked for it three times. VideoDetailBody
+ *      mounts it in the right column and forwards its `onTranscript` as
+ *      `onStoredTranscript`: the stored script handed up that way is what
+ *      feeds step 2 without a second request.
  *
  * Wire:
  *   * GET   /api/campaigns — fetched once per open; COMMUNITY-org campaigns
@@ -84,11 +97,9 @@ import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
-import { InlineVideoPlayer } from "@/components/inspiration/InlineVideoPlayer";
-import { VideoInsightsPanel } from "@/components/inspiration/VideoInsightsPanel";
+import { VideoDetailBody } from "@/components/inspiration/VideoDetailBody";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
 import { TranscriptStatusLine } from "@/components/posts/TranscriptStatusLine";
-import { VideoTranscriptSection } from "@/components/inspiration/VideoTranscriptSection";
 import { type ReferenceVideoSnapshot } from "@/lib/planner/reference-video";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
@@ -149,17 +160,12 @@ export function AddToPlannerSlideout({
       open={open}
       onClose={onClose}
       title="Add to Auto Poster"
-      // Widened from max-w-3xl alongside VideoPreviewSlideout, originally so
-      // the SCRIPT could span the full panel below both columns instead of
-      // being wedged into the 280px control column — the owner's words:
-      // "hella cramped, maybe make it span the entire thing". The script has
-      // since moved again (see the module doc): it now lives INSIDE the
-      // insights column rather than spanning both, but this width is still
-      // load-bearing for it — the insights column is what gives the script
-      // its line length now, so narrowing `max-w-5xl` back down would
-      // reintroduce the original "hella cramped" complaint one level down.
-      // Do not narrow it without a visual re-check. `width` only caps
-      // `w-full`, so mobile is unchanged.
+      // The same width as VideoPreviewSlideout, so the shared body reads the
+      // same in both. Widened from max-w-3xl so the SCRIPT could span the
+      // full panel below both columns instead of being wedged into the 280px
+      // control column — the owner's words: "hella cramped, maybe make it
+      // span the entire thing". Do not narrow it without a visual re-check.
+      // `width` only caps `w-full`, so mobile is unchanged.
       width="max-w-5xl"
     >
       {renderedItem && (
@@ -380,198 +386,140 @@ function AddToPlannerBody({
     !campaignsLoading && !campaignsError && campaigns.length === 0;
 
   return (
-    // Stacked (everything, then insights) below lg; side-by-side at lg+ —
-    // same breakpoint/pattern VideoPreviewSlideout.tsx uses. All of the
-    // planner-specific controls (video, transcribe, campaign picker, Add)
-    // stay together in the LEFT column exactly as before, just narrower —
-    // that keeps the Add button directly below them (no scrolling past the
-    // insights column's content, which can run long — e.g. a full caption —
-    // to reach it) and, below `lg`, keeps the actionable controls ABOVE the
-    // read-only insights content in stacking order.
-    <div className="space-y-5">
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
-        <div className="space-y-5 lg:w-[280px] lg:shrink-0">
-          {/* Playback — plays ON RippleUGC; never a "View on <platform>" link
-          alongside a WORKING player. postUrl is passed so a playback FAILURE
-          (permanent for TikTok/YouTube, transient for Instagram) isn't a dead
-          end — see InlineVideoPlayer.tsx's module doc. */}
-          <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
-            <InlineVideoPlayer
-              id={item.id}
-              source={refType}
-              posterUrl={snapshot.thumbnailUrl}
-              platform={item.platform}
-              postUrl={item.postUrl}
-            />
-          </div>
-
-          {/* Title + creator */}
-          <div className="space-y-1">
-            <div className="text-sm font-medium text-themed">
-              {snapshot.title?.trim() || "Untitled"}
-            </div>
-            <div className="text-xs text-themed-dim">{formatHandle(item.creatorHandle)}</div>
-          </div>
-
-          {/* Campaign picker + Add */}
-          <div className="space-y-2 border-t border-themed pt-4">
-            <label
-              htmlFor="planner-campaign-select"
-              className="block text-xs font-medium text-themed-muted"
-            >
-              UGC Deal
-            </label>
-            {campaignsError ? (
-              <div className="flex items-center gap-2 text-xs text-[var(--color-danger)]">
-                <span>{campaignsError}</span>
-                <button
-                  type="button"
-                  onClick={() => void fetchCampaigns()}
-                  className="font-medium text-themed-muted underline hover:text-themed"
-                >
-                  Retry
-                </button>
-              </div>
-            ) : (
-              <div className="relative">
-                <select
-                  id="planner-campaign-select"
-                  value={campaignId}
-                  onChange={(e) => setCampaignId(e.target.value)}
-                  disabled={campaignsLoading || campaigns.length === 0}
-                  className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {campaignsLoading ? (
-                    <option value="">Loading UGC deals…</option>
-                  ) : campaigns.length === 0 ? (
-                    <option value="">No UGC deals yet</option>
-                  ) : (
-                    campaigns.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))
-                  )}
-                </select>
-                <ChevronDown
-                  className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
-                  aria-hidden
-                />
-              </div>
-            )}
-
-            {/* Stretch the CTA to match the w-full UGC-deal select above. */}
-            <div className="flex flex-col gap-1">
-              <Button
+    // Plays ON RippleUGC; never a "View on <platform>" link alongside a
+    // WORKING player. postUrl is passed so a playback FAILURE (permanent for
+    // TikTok/YouTube, transient for Instagram) isn't a dead end — see
+    // InlineVideoPlayer.tsx's module doc.
+    <VideoDetailBody
+      id={item.id}
+      source={refType}
+      platform={item.platform}
+      posterUrl={snapshot.thumbnailUrl}
+      postUrl={item.postUrl}
+      title={snapshot.title?.trim() || "Untitled"}
+      subtitle={formatHandle(item.creatorHandle)}
+      transcript={effectiveTranscript}
+      onStoredTranscript={setStoredTranscript}
+      actions={
+        <div className="space-y-2 border-t border-themed pt-4">
+          <label
+            htmlFor="planner-campaign-select"
+            className="block text-xs font-medium text-themed-muted"
+          >
+            UGC Deal
+          </label>
+          {campaignsError ? (
+            <div className="flex items-center gap-2 text-xs text-[var(--color-danger)]">
+              <span>{campaignsError}</span>
+              <button
                 type="button"
-                variant="primary"
-                className="w-full justify-center"
-                onClick={() => void handleAdd()}
-                disabled={submitting || campaignsLoading || !selectedCampaign}
+                onClick={() => void fetchCampaigns()}
+                className="font-medium text-themed-muted underline hover:text-themed"
               >
-                {submitting ? (
-                  <span className="inline-flex items-center gap-2">
-                    <Spinner size="sm" />
-                    Adding…
-                  </span>
+                Retry
+              </button>
+            </div>
+          ) : (
+            <div className="relative">
+              <select
+                id="planner-campaign-select"
+                value={campaignId}
+                onChange={(e) => setCampaignId(e.target.value)}
+                disabled={campaignsLoading || campaigns.length === 0}
+                className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {campaignsLoading ? (
+                  <option value="">Loading UGC deals…</option>
+                ) : campaigns.length === 0 ? (
+                  <option value="">No UGC deals yet</option>
                 ) : (
-                  <span className="inline-flex items-center gap-2">
-                    <Plus className="w-4 h-4" />
-                    Add to Auto Poster
-                  </span>
+                  campaigns.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))
                 )}
-              </Button>
-              {noCampaigns && (
-                <span className="text-[10px] text-themed-dim">
-                  Create a UGC deal first.
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
+                aria-hidden
+              />
+            </div>
+          )}
+
+          {/* Stretch the CTA to match the w-full UGC-deal select above. */}
+          <div className="flex flex-col gap-1">
+            <Button
+              type="button"
+              variant="primary"
+              className="w-full justify-center"
+              onClick={() => void handleAdd()}
+              disabled={submitting || campaignsLoading || !selectedCampaign}
+            >
+              {submitting ? (
+                <span className="inline-flex items-center gap-2">
+                  <Spinner size="sm" />
+                  Adding…
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-2">
+                  <Plus className="w-4 h-4" />
+                  Add to Auto Poster
                 </span>
               )}
-            </div>
+            </Button>
+            {noCampaigns && (
+              <span className="text-[10px] text-themed-dim">
+                Create a UGC deal first.
+              </span>
+            )}
           </div>
         </div>
-
-        {/* Performance / why-trending / post-details — the owner's metrics ask,
-          same VideoInsightsPanel VideoPreviewSlideout renders, this time on
-          the slide-out the owner's screenshot was actually of. It renders no
-          transcript UI of its own anymore (that moved to
-          VideoTranscriptSection, full-width below) — it only hands the
-          stored script up via `onTranscript`, consumed below as
-          `storedTranscript` — see the module doc for the full reasoning. */}
-        <div className="min-w-0 flex-1 space-y-5">
-          <VideoInsightsPanel
-            item={{ id: item.id, source: refType, platform: item.platform }}
-            onTranscript={setStoredTranscript}
-          />
-
-          {/* The script, directly beneath post details INSIDE the insights
-          column — not a full-width band under both columns.
-
-          Placement history, because it has moved twice and the reasoning for
-          each move still holds:
-            1. It started wedged in the 280px control column — owner: "hella
-               cramped, maybe make it span the entire thing".
-            2. So it became full-width below BOTH columns. That fixed the width
-               but broke the grouping: sitting outside the two-column row made
-               it read as an unrelated block — owner: "the script should show
-               up below the stuff in this section, right now it's in a whole
-               different section for some reason".
-          Now it lives in the insights column, after POST DETAILS. That keeps
-          the generous width of fix 1 (this column is `flex-1`, far wider than
-          280px) while restoring the grouping fix 2 lost. Do NOT move it back
-          out to full-width — that is the layout the owner just rejected.
-
-          Separately, and unchanged: a STORED script renders on open with no
-          click. "Can you just show the script already? Whenever it's enriching
-          it, doesn't it get the script already?" — it does; the insights
-          payload this slide-out already fetches carries `transcript`, so
-          showing it costs no extra request and no ASR spend. The transcribe
-          BUTTON is therefore offered ONLY when there is no stored script:
-          pressing it is what spends ASR budget, so it must never sit beside
-          text we already hold. */}
-          <VideoTranscriptSection
-            transcript={effectiveTranscript}
-            actions={
-              effectiveTranscript ? null : (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={requestTranscript}
-                  // Budget-exhausted denials must not offer a retry that's a
-                  // guaranteed no-op until the daily counter resets — same
-                  // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
-                  disabled={transcribing || budgetExhausted}
-                >
-                  {transcribing ? (
-                    <span className="inline-flex items-center gap-2">
-                      <Spinner size="sm" />
-                      Transcribing…
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-2">
-                      <FileText className="w-4 h-4" />
-                      Get script
-                    </span>
-                  )}
-                </Button>
-              )
-            }
+      }
+      // Offered ONLY when there is no script to show: pressing it is what
+      // spends ASR budget, so it must never sit beside text we already hold.
+      transcriptActions={
+        effectiveTranscript ? null : (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={requestTranscript}
+            // Budget-exhausted denials must not offer a retry that's a
+            // guaranteed no-op until the daily counter resets — same
+            // reasoning as InlineVideoPlayer's isPermanentlyUnsupported.
+            disabled={transcribing || budgetExhausted}
           >
-            <TranscriptStatusLine
-              status={transcriptStatus}
-              onResume={
-                pollExpired && !budgetExhausted
-                  ? () => void requestTranscript()
-                  : null
-              }
-            />
-            {transcriptError && (
-              <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] p-3 text-xs text-[var(--color-danger)]">
-                {transcriptError}
-              </div>
+            {transcribing ? (
+              <span className="inline-flex items-center gap-2">
+                <Spinner size="sm" />
+                Transcribing…
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-2">
+                <FileText className="w-4 h-4" />
+                Get script
+              </span>
             )}
-          </VideoTranscriptSection>
-        </div>
-      </div>
-    </div>
+          </Button>
+        )
+      }
+      transcriptExtra={
+        <>
+          <TranscriptStatusLine
+            status={transcriptStatus}
+            onResume={
+              pollExpired && !budgetExhausted
+                ? () => void requestTranscript()
+                : null
+            }
+          />
+          {transcriptError && (
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] p-3 text-xs text-[var(--color-danger)]">
+              {transcriptError}
+            </div>
+          )}
+        </>
+      }
+    />
   );
 }

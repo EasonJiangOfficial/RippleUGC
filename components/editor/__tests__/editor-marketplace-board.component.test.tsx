@@ -648,3 +648,13 @@ describe("the creator's scheduled time and the binding deadline", () => {
     expect(screen.queryByTestId("editor-binding-deadline")).toBeNull();
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("owner 2026-10-23 - the pay chip is dollars, never credits", () => {
+  it("shows 'For Ripple-paid work: $X.XX' on an open job, with no credits wording", () => {
+    const { container } = renderBoard();
+    const chips = screen.getAllByText(/^For Ripple-paid work: \$\d+\.\d{2}$/);
+    expect(chips.length).toBeGreaterThan(0);
+    expect(container.textContent ?? "").not.toMatch(/credits? earned|\d credits/i);
+  });
+});

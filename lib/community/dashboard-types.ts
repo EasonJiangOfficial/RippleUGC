@@ -367,12 +367,16 @@ export interface TopVideo {
    *  `lib/campaigns/creator-analytics/aggregate.ts`). */
   creatorEmail?: string | null;
   postedAt: string; // ISO
-  /** Representative post's share count (PlatformPost.shareCount). */
-  shares?: number;
-  /** Representative post's save count (PlatformPost.savedCount). */
-  saves?: number;
-  /** EVERY platform this de-duped video was posted to (cross-platform copies
-   *  of one UnifiedVideo), in dashboard display order. Always includes
+  /** PER-CREATOR routes only: the video's shares summed over every platform
+   *  copy whose platform reports shares; null when none does (YouTube). On
+   *  those routes `views`, `likes` and `comments` are the video's totals too
+   *  (lib/org/video-group.ts); the dashboards keep one post's counts. */
+  shares?: number | null;
+  /** PER-CREATOR routes only: saves summed over the copies whose platform
+   *  reports saves; null when none does (YouTube, TikTok). */
+  saves?: number | null;
+  /** EVERY platform this video was posted to (every copy of the same video,
+   *  lib/org/video-group.ts), in dashboard display order. Always includes
    *  `platform`. */
   platforms?: DashboardPlatform[];
 }
@@ -450,8 +454,9 @@ export type TopVideosSort = "views" | "recent";
 /**
  * Sort keys for the PER-CREATOR top-videos routes (community + brand). A
  * superset of {@link TopVideosSort}: the dashboard routes keep accepting only
- * `views | recent`. Non-`recent` keys rank metric desc, then `postedAt` desc,
- * then post `id` asc (total order → stable offset pagination).
+ * `views | recent`. Non-`recent` keys rank the video's total desc, then
+ * first-posted desc, then the representative post `id` asc (total order →
+ * stable offset pagination); `recent` is first-posted desc.
  */
 export type CreatorVideosSort =
   | "recent"

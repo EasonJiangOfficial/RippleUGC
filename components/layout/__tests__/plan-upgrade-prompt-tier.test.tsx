@@ -17,7 +17,6 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 
 import { PlanUpgradePrompt } from "@/components/layout/PlanUpgradePrompt";
-import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 
 vi.mock("next/link", () => ({
@@ -56,11 +55,13 @@ describe("PlanUpgradePrompt targets the tier above the reader", () => {
     expect(
       screen.getByTestId("plan-upgrade-prompt-reasons"),
     ).toHaveTextContent("Video inspiration scraper");
-    // ⬅️ 2026-10-21: PRO's restored 10 a day is BELOW LITE's 40, so the
-    // posts line is no longer a gain and must not be printed as one.
+    // 2026-10-23 ruling: Lite posts 5 a day and Pro 20, so the posts line is a
+    // real gain again (a legacy Lite creator's 40 is handled on /billing).
     expect(
       screen.getByTestId("plan-upgrade-prompt-reasons"),
-    ).not.toHaveTextContent(/posts a day/);
+    ).toHaveTextContent(
+      `${PLAN_LIMITS.pro.postsPerDay} posts a day, up from ${PLAN_LIMITS.lite.postsPerDay}`,
+    );
   });
 
   it("sells MAX to a PRO creator, and never sells PRO to them", () => {
@@ -71,8 +72,12 @@ describe("PlanUpgradePrompt targets the tier above the reader", () => {
     expect(
       screen.getByTestId("plan-upgrade-prompt-reasons"),
     ).toHaveTextContent(
-      `${MONTHLY_CREDIT_ALLOTMENT.MAX} editing credits a month, up from ${MONTHLY_CREDIT_ALLOTMENT.PRO}`,
+      `${PLAN_LIMITS.max.postsPerDay} posts a day, up from ${PLAN_LIMITS.pro.postsPerDay}`,
     );
+    // 2026-10-23: no credit line in any upgrade reason.
+    expect(
+      screen.getByTestId("plan-upgrade-prompt-reasons"),
+    ).not.toHaveTextContent(/credits a month/i);
   });
 
   it("the PRO → MAX copy claims no new feature, only volume", () => {
@@ -80,9 +85,7 @@ describe("PlanUpgradePrompt targets the tier above the reader", () => {
     const reasons = screen.getByTestId("plan-upgrade-prompt-reasons");
     // The one genuine MAX-only capability is deliberately not sold here.
     expect(reasons).not.toHaveTextContent(/research agent/i);
-    // Editing is on both tiers. The credits line says what credits are for
-    // ("editing credits", 2026-10-21) — volume — but no line sells editing as
-    // a feature Pro lacks.
+    // Editing is on both tiers, so no line sells editing as a feature Pro lacks.
     expect(reasons).not.toHaveTextContent(/video editing|editors/i);
     expect(reasons).not.toHaveTextContent(/inspiration/i);
   });

@@ -1,11 +1,10 @@
 "use client";
 import {
-  TRIAL_FREE_POSTS,
   TRIAL_TOTAL_DAYS,
   trialDaysLeft,
   trialDaysSentence,
 } from "@/app/trial-copy";
-import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
+import { TRIAL_FREE_EDITS } from "@/lib/trial-gate";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { motion } from "framer-motion";
@@ -263,32 +262,21 @@ export default function AdminManageTab({
           <div className="divide-y divide-themed border-t border-themed">
             {stats.posts.allUsers.map((u) => {
               /**
-               * ═══ WHAT THE TRIAL PILL SAYS ═══════════════════════════════
-               * It used to render `u.trialPostsLeft` — "3 posts left" — as the
-               * trial's STATE, and the owner's complaint was exactly that:
-               * *"the trial time is 7 days so admin shouldnt be saying 5
-               * posts"*.
-               *
-               * MEASURED, and the teeth already agree with him: `isTrialOver`
-               * (lib/trial-gate.ts) is `trialEndsAt <= now` and NOTHING else,
-               * `TRIAL_FREE_POSTS` denies nothing anywhere in the tree, and
-               * trial posts ARE charged to credits like any other post. So the
-               * pill was naming the one quantity that cannot end a trial while
-               * hiding the clock that does.
-               *
-               * It shows both real bounds now: the DAYS that end it, and the
-               * CREDITS that run out. `trialDaysLeft` is the shared derivation
-               * (app/trial-copy.ts) — the sidebar rail draws the same number
-               * from the same function, so the panel and the creator's own
-               * screen cannot disagree.
+               * The trial pill shows the clock (days left, the only thing that
+               * ends a trial) and the free edits used, "{used}/5 edits".
+               * `trialDaysLeft` is shared with the sidebar rail so both screens
+               * agree. Never a post count, never credits.
                */
               const daysLeft = trialDaysLeft(u.trialEndsAt);
-              const creditsLeft = u.trialCreditsRemaining;
+              const editsUsed =
+                u.trialEditsRemaining === null
+                  ? null
+                  : TRIAL_FREE_EDITS - u.trialEditsRemaining;
               const trialState = u.trialUser
                 ? `${trialDaysSentence(daysLeft)}` +
-                  (creditsLeft === null
+                  (editsUsed === null
                     ? ""
-                    : `, ${creditsLeft} credits remaining`)
+                    : `, ${editsUsed}/${TRIAL_FREE_EDITS} edits used`)
                 : u.planDisplay === "Trial over"
                   ? "trial over"
                   : "no trial";
@@ -421,7 +409,7 @@ export default function AdminManageTab({
                      * less obviously.
                      */
                     const input = prompt(
-                      `Grant or revoke the free trial for ${u.name || u.email}\nCurrent: ${trialState}\n\nThis GRANTS A FRESH TRIAL of the number of DAYS you enter (the standard trial is ${TRIAL_TOTAL_DAYS} days). The trial ends on the clock and on nothing else. What the ${TRIAL_CREDIT_GRANT}-credit grant buys is roughly ${TRIAL_FREE_POSTS} edited-and-posted videos, but running out of credits does not end the trial and neither does posting. Enter a number of DAYS to grant, or 0 to REVOKE:`,
+                      `Grant or revoke the free trial for ${u.name || u.email}\nCurrent: ${trialState}\n\nThis GRANTS A FRESH TRIAL of the number of DAYS you enter (the standard trial is ${TRIAL_TOTAL_DAYS} days). The trial ends on the clock and on nothing else. Enter a number of DAYS to grant, or 0 to REVOKE:`,
                       String(TRIAL_TOTAL_DAYS)
                     );
                     if (input === null) return;
@@ -432,17 +420,19 @@ export default function AdminManageTab({
                   className={`px-1.5 py-0.5 rounded-full text-micro font-medium cursor-pointer hover:opacity-80 transition-opacity ${
                     u.trialUser ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]" : "bg-[var(--surface-hover)] text-themed-dim"
                   }`}
-                  title={`Trial: ${trialState}. The trial ends on the clock (${TRIAL_TOTAL_DAYS} days) and on nothing else. Credits are what runs out, and running out does not end it. Click to grant a fresh trial or revoke this one.`}
+                  title={`Trial: ${trialState}. The trial ends on the clock (${TRIAL_TOTAL_DAYS} days) and on nothing else. Click to grant a fresh trial or revoke this one.`}
                 >
                   {u.trialUser ? (
                     <>
                       <span className="font-mono tabular-nums">{daysLeft}</span>
                       {daysLeft === 1 ? " day" : " days"} left
-                      {creditsLeft !== null && (
+                      {editsUsed !== null && (
                         <>
                           {" · "}
-                          <span className="font-mono tabular-nums">{creditsLeft}</span>
-                          {" cr"}
+                          <span className="font-mono tabular-nums">
+                            {editsUsed}/{TRIAL_FREE_EDITS}
+                          </span>
+                          {" edits"}
                         </>
                       )}
                     </>

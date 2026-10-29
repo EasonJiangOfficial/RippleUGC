@@ -114,13 +114,13 @@ describe("⛳⛳ THE CREDIT CHARGE PATH resolves LITE — not just the UI", () =
     expect(isEditRequestEligiblePlan("LITE")).toBe(false);
   });
 
-  it("the posting cap is 40 on both sides of the wind-down, and 40 is a CREATION-time meter", () => {
-    // ⬅️ Was "drops 100 → 40" until 2026-10-21. The pre-V2 ladder is back
-    // (owner: "Old plans exactly"): MAX 40, PRO 10. LITE keeps 40, so a wound-
-    // down member moving MAX → LITE keeps the same daily cap.
+  // 2026-10-23 ruling: Lite posts 5 a day and Pro 20, so a wound-down member
+  // moving MAX → LITE would drop 40 → 5. The window closed 2026-09-15, so the
+  // override is inert; the cap stays a CREATION-time meter either way.
+  it("the posting cap drops 40 → 5 across the wind-down, and it is a CREATION-time meter", () => {
     expect(PLAN_LIMITS.max.postsPerDay).toBe(40);
-    expect(PLAN_LIMITS.pro.postsPerDay).toBe(10);
-    expect(PLAN_LIMITS.lite.postsPerDay).toBe(40);
+    expect(PLAN_LIMITS.pro.postsPerDay).toBe(20);
+    expect(PLAN_LIMITS.lite.postsPerDay).toBe(5);
   });
 
   it("the load takes NO extra query for a row with no scheduled expiry", async () => {

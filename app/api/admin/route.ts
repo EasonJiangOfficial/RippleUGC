@@ -10,7 +10,7 @@ import { prisma } from "@/lib/prisma";
 import {
   TRIAL_POSTS_SELECT,
 } from "@/lib/trial-gate";
-import { grantTrialCredits } from "@/lib/credits";
+import { remainingTrialEdits } from "@/lib/editor/trial-subsidy";
 import { toNum } from "@/lib/money";
 import { startOfDay, subDays } from "date-fns";
 import { requireAdmin, requireAdminAny, callerAdminGrants } from "@/lib/admin-auth";
@@ -70,7 +70,7 @@ export interface UserAffiliations {
 function mapUserRow(
   u: UserRowInput,
   affiliations?: Map<string, UserAffiliations>,
-  creditBalances?: Map<string, number>,
+  trialEditsByUser?: Map<string, number | null>,
 ) {
   // ⚠️ POSTS **AND** DAYS — whichever lands first (v2/catchup <- main merge,
   // 2026-08-31). The 2026-08-15 ruling this block was written under deleted the
@@ -102,27 +102,17 @@ function mapUserRow(
     postCount: u._count.scheduledPosts,
     trialUser: isTrialUser,
     /**
-     * ⛳ CREDITS, NOT POSTS (owner, 2026-09-10: *"the trial time is 7 days so
-     * admin shouldnt be saying 5 posts"*).
-     *
-     * This field WAS `trialPostsLeft: TRIAL_FREE_POSTS - trialPostsUsed`, and
-     * the Manage tab rendered it as the trial's STATE — a pill reading
-     * "3 posts left". That number is not a state and not a bound:
-     * `isTrialOver` (lib/trial-gate.ts) is `trialEndsAt <= now` and NOTHING
-     * else, `TRIAL_FREE_POSTS` denies nothing anywhere in the tree, and trial
-     * posts are charged to CREDITS like every other post. So the pill named
-     * the one quantity that cannot end the trial, next to a clock it never
-     * showed.
-     *
-     * What actually runs out is credits, so that is what the row carries. The
-     * clock is already here as `trialEndsAt`; the panel renders the two
-     * together (`trialDaysLeft`, app/trial-copy.ts).
+     * ⛳ EDITS, NOT CREDITS (owner, 2026-10-23: *"Don't offer any credits."*).
+     * The trial holds no balance; what runs out is its `TRIAL_FREE_EDITS`
+     * subsidised edits, read from `remainingTrialEdits`
+     * (lib/editor/trial-subsidy.ts), the same count the submit cap enforces.
+     * The clock is `trialEndsAt` beside it.
      *
      * `null` when this account has no live trial, or when the caller could not
-     * be given the balances (see `canSeeAllUsers`).
+     * be given the rows (see `canSeeAllUsers`).
      */
-    trialCreditsRemaining: isTrialUser
-      ? (creditBalances?.get(u.id) ?? null)
+    trialEditsRemaining: isTrialUser
+      ? (trialEditsByUser?.get(u.id) ?? null)
       : null,
     trialEndsAt: displayTrialEndsAt?.toISOString() ?? null,
     /**
@@ -502,35 +492,32 @@ export async function GET(_req: NextRequest) {
   }
 
   /**
-   * Trial credit balances for the rows this caller may see.
+   * Remaining trial edits for the TRIAL rows this caller may see.
    *
-   * ONE query over `CreditAccount.userId` (a UNIQUE column, so an index scan)
-   * for at most 510 ids, rather than 510 `getCreditBalance` round trips. It is
-   * deliberately OUTSIDE the `Promise.all` above because its `in` list is
-   * built from that batch's own result.
+   * Only trial rows are read (`adminPlanDisplay === "Trial"`, the same test
+   * `mapUserRow` renders with), so the cost is two small reads per live
+   * trial, not per listed user. OUTSIDE the `Promise.all` above because its
+   * id list is built from that batch's own result.
    *
    * Gated on `canSeeAllUsers` for the same reason the rows are: a
    * `page:stats`-only admin gets neither the rows nor anything derived from
-   * them, and `mapUserRow` renders `trialCreditsRemaining: null` when the map
+   * them, and `mapUserRow` renders `trialEditsRemaining: null` when the map
    * is absent.
    */
-  const creditBalanceByUser = new Map<string, number>();
+  const trialEditsByUser = new Map<string, number | null>();
   if (canSeeAllUsers) {
-    const rowIds = [
-      ...new Set([...topUsers, ...allUsers].map((u) => u.id)),
+    const trialIds = [
+      ...new Set(
+        [...topUsers, ...allUsers]
+          .filter((u) => adminPlanDisplay(u) === "Trial")
+          .map((u) => u.id),
+      ),
     ];
-    if (rowIds.length > 0) {
-      const accounts = await prisma.creditAccount.findMany({
-        where: { userId: { in: rowIds } },
-        select: { userId: true, balanceCredits: true },
-      });
-      for (const a of accounts) {
-        // `balanceCredits` is `Decimal(12,2)` — rate table v3 prices
-        // PREMIUM_POST at 0.5/platform, so a balance is genuinely fractional
-        // and `.toNumber()` is the documented coercion (lib/credits/account.ts).
-        creditBalanceByUser.set(a.userId, a.balanceCredits.toNumber());
-      }
-    }
+    // ponytail: two reads per live trial row; batch into one EditRequest query if the trial cohort grows large.
+    const remaining = await Promise.all(
+      trialIds.map((id) => remainingTrialEdits(id, prisma, now).catch(() => null)),
+    );
+    trialIds.forEach((id, i) => trialEditsByUser.set(id, remaining[i]));
   }
 
   // Fold memberships + team seats into per-user affiliation badge lists.
@@ -643,10 +630,10 @@ export async function GET(_req: NextRequest) {
        * stats-only admin simply does not get that card.
        */
       topUsers: canSeeAllUsers
-        ? topUsers.map((u) => mapUserRow(u, affiliationsByUser, creditBalanceByUser))
+        ? topUsers.map((u) => mapUserRow(u, affiliationsByUser, trialEditsByUser))
         : [],
       allUsers: canSeeAllUsers
-        ? allUsers.map((u) => mapUserRow(u, affiliationsByUser, creditBalanceByUser))
+        ? allUsers.map((u) => mapUserRow(u, affiliationsByUser, trialEditsByUser))
         : [],
     },
     publishing: {
@@ -1038,6 +1025,10 @@ async function patchHandler(req: NextRequest) {
 
       updateData.stripeSubscriptionId = null;
       updateData.stripePriceId = null;
+      // The old Lite limits go with the old Lite price. The later
+      // subscription.deleted webhook matches 0 rows (the id is nulled here),
+      // so this is the only place that clears it.
+      updateData.liteLegacyLimits = false;
       // Cleared with the price id — see the webhook's deactivatePro.
       updateData.stripePriceAmountCents = null;
       updateData.stripePriceInterval = null;
@@ -1115,32 +1106,10 @@ async function patchHandler(req: NextRequest) {
     await prisma.user.update({ where: { id: userId }, data: updateData });
   }
 
-  // FUND A TRIAL THE OPERATOR JUST GRANTED (owner, 2026-08-31: *"but still
-  // issue credits"*). `trialDays > 0` above stamps a fresh `trialEndsAt`, so
-  // this is a trial starting and it owes the same `TRIAL_CREDIT_GRANT`
-  // registration grants — otherwise an operator-granted trial is a MAX
-  // entitlement with no money in it, and the creator is refused on their first
-  // edit.
-  //
-  // ⚠️ THE FIGURE IS NEVER WRITTEN AS A LITERAL HERE. `TRIAL_CREDIT_GRANT` is
-  // DERIVED from the rate table (lib/credits/trial-grant.ts): since 2026-10-21
-  // (owner: credits are "Editing only") it is `TRIAL_GRANT_EDITS × EDIT`, five
-  // edits, with no posting subsidy. It moved 27.5 → 30 → 20 over three rulings
-  // and a typed number went stale each time; naming the constant is the fix.
-  //
-  // ⚠️ ONCE PER ACCOUNT, EVER. The key inside `grantTrialCredits` is the credit
-  // ACCOUNT id with no window in it, so toggling this control off and on again
-  // re-arms the trial CLOCK but never re-mints credits. An operator who means
-  // to re-fund an account uses the audited adjust endpoint
-  // (app/api/admin/credits/[userId]/route.ts) instead, which is the whole
-  // reason that endpoint exists.
-  if (trialDays !== undefined && trialDays !== 0) {
-    try {
-      await grantTrialCredits(userId);
-    } catch (grantErr) {
-      console.error(`[Admin] trial credit grant failed for ${userId}:`, grantErr);
-    }
-  }
+  // ⛔ NO CREDIT GRANT for an operator-granted trial (owner, 2026-10-23:
+  // *"Don't offer any credits."*). The trial's edits are bounded by
+  // TRIAL_FREE_EDITS (lib/editor/trial-subsidy.ts). Support adjustments stay
+  // on app/api/admin/credits/[userId]/route.ts.
 
   if (plan !== undefined) {
     console.log(`[Admin] Set user ${userId} plan to ${plan}`);

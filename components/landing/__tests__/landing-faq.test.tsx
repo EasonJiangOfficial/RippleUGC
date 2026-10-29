@@ -96,10 +96,12 @@ describe("the copy", () => {
     }
   });
 
-  // ⬅️ 2026-10-21: boosted posting has ended, so the FAQ explains no warm-up,
-  // no boosted posting and no Lite tier, and quotes no plan price.
-  it("describes no boosted posting, no warm-up and no Lite tier", () => {
-    for (const v of values) expect(v).not.toMatch(/boost|warm|\bLite\b|phone/i);
+  // ⬅️ 2026-10-21: boosted posting has ended, so the FAQ explains no warm-up
+  // and no boosted posting, and quotes no plan price. The "no Lite tier" half
+  // is withdrawn by the 2026-10-23 ruling ("make sure lite plan is still a
+  // thing"): Lite is one of the three plans again.
+  it("describes no boosted posting and no warm-up", () => {
+    for (const v of values) expect(v).not.toMatch(/boost|warm|phone/i);
     for (const { answer } of english) expect(answer).not.toMatch(/\$\d/);
   });
 

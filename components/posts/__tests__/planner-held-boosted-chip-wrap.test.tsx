@@ -15,7 +15,6 @@ import { WaitingForApprovalChip, easternDeadlineLabel } from "@/components/posts
 const { toastMock } = vi.hoisted(() => ({ toastMock: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => toastMock }));
 vi.mock("@/components/posts/VideoThumbnail", () => ({ VideoThumbnail: () => null }));
-vi.mock("@/components/posts/ReferenceVideoCell", () => ({ ReferenceVideoCell: () => null }));
 
 const AT = new Date("2026-10-18T18:58:00.000Z"); // Oct 18, 2:58 PM ET
 

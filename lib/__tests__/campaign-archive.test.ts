@@ -327,8 +327,11 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
       // NEW deal past the cap is refused; review m2): PRO and MAX report their
       // cap but are never sent to the chooser, the same answer getPlanStatus
       // gives the ReconcileGate.
+      // 2026-10-23 ruling: a new Lite subscriber holds 1 deal; a legacy-flagged
+      // one keeps 3 and is still the chooser's (LITE keeps /reconcile).
       for (const [user, cap, forced] of [
-        [LITE_USER, 3, true],
+        [LITE_USER, 1, true],
+        [{ ...LITE_USER, liteLegacyLimits: true }, 3, true],
         [PRO_USER, 3, false],
         [MAX_USER, 10, false],
       ] as const) {

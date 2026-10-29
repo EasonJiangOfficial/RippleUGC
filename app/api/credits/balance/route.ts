@@ -32,17 +32,18 @@
 import { NextResponse } from "next/server";
 import { LOW_BALANCE_THRESHOLD_CREDITS } from "@/lib/credits/low-balance";
 import { getCreditBalance } from "@/lib/credits/account";
-import { isCreditExempt } from "@/lib/credits/debit";
-import { monthlyCreditAllotment } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
-import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
-import { resolveActingUserId } from "@/lib/community";
+import { includedEditsLeft, nextEditNeedsCredits } from "@/lib/editor/creator-requests";
 
 export type CreditBalanceResponse =
   /** Owner spec Q8 — outside the credit system. No numbers, on purpose. */
   | { metered: false; plan: string }
   /**
+   * ⛔ NO LONGER PRODUCED (2026-10-23): ADMIN and a full admin now get the
+   * plain `{ metered: false, plan }` above. Kept in the union so the response
+   * shape does not move for clients that still check `unlimited`.
+   *
    * ADMIN — also outside the credit system, but for the opposite reason: not
    * "this tier does not buy credits" (LITE) but "this account is never
    * charged". `debitCreditsInTx` returns NOT_CREDIT_METERED for ADMIN before
@@ -59,7 +60,11 @@ export type CreditBalanceResponse =
       metered: true;
       plan: string;
       balanceCredits: number;
-      /** Owner 2026-10-21: PRO 56, MAX 80; a trial's one-off 20. */
+      /**
+       * @deprecated ALWAYS 0 since 2026-10-23 (owner: *"Don't offer any
+       * credits."*). No plan grants a monthly allotment; the balance is
+       * purchased credits only. Kept on the wire until no client reads it.
+       */
       monthlyAllotmentCredits: number;
       /**
        * ⛔ RETIRED 2026-10-21, ALWAYS 0. Posting costs no credits (owner:
@@ -76,92 +81,51 @@ export type CreditBalanceResponse =
        *  past its end — this REVERSES owner spec Q2 (2026-07-31). The key is
        *  informational only; no balance is swept when it changes. */
       currentCycleKey: string | null;
+      /**
+       * Does the next edit spend purchased credits? False while the trial or
+       * the month's included Pro / Max edits cover it (and when editing is
+       * unlimited or paused), so no surface sells a pack the creator does not
+       * need. A boolean on purpose: the monthly limit is never sent.
+       */
+      nextEditNeedsCredits: boolean;
+      /** An admin set this plan's monthly edit limit to 0: no edit is sent or sold. */
+      editingPaused: boolean;
+      /** Low only when the next edit needs credits and the balance is at the threshold. */
       lowBalance: boolean;
     };
 
 export async function GET(): Promise<NextResponse> {
-  const { userId, plan, creditMetered, trialFunded, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
 
-  // ═══ A TRIALING CREATOR IS METERED, AND SEES REAL NUMBERS (2026-08-31) ═══
-  // Owner, verbatim: *"trial is run out of time"* / *"but still issue
-  // credits"*. The comment that stood here through 2026-09-01 argued the
-  // opposite and told the next reader not to change this branch alone. It was
-  // right at the time and it is now spent: the grant, the debit and this
-  // display all landed together, which is exactly the condition it set.
-  //
-  //   · GRANTED — `grantTrialCredits` (lib/credits/activation.ts) posts 20
-  //     credits (five edits) from every path that stamps `User.trialEndsAt`.
-  //   · SPENT — `debitCreditsInTx` charges EDIT for real (editing only since
-  //     2026-10-21); its check (0b) is a tombstone comment now, not a branch.
-  //   · SHOWN — this route.
-  //
-  // `creditMetered` is `isCreditMeteredUser` (lib/credits/plans.ts), which
-  // since that ruling agrees with `isCreditMeteredPlan` again — so a trialing
-  // creator resolves to MAX and IS metered.
-  //
-  // ⛔ A ZERO BALANCE HERE DOES NOT END A TRIAL. Only the seven-day clock does
-  // (`isTrialOver`, lib/trial-gate.ts). This route reports money; it is not a
-  // gate and must never become one.
-  //
-  // ⚠️ LITE / FREE STILL GET `{ metered: false }` WITH NO NUMBERS, and ADMIN
-  // still gets `unlimited`. Both fall into the branch below, unchanged — the
-  // point of returning a payload with NO numeric fields is that no `?? 0`
+  // PRO / MAX (a Max trial included) are metered: over-limit edits spend
+  // purchased credits. Everyone else — LITE, FREE, the ADMIN plan, a full
+  // admin — gets `{ metered: false }` with NO numbers, so no `?? 0`
   // downstream can invent a figure for a plan that has none.
   if (!creditMetered) {
-    // ADMIN is unmetered because it is never charged, not because its tier is
-    // outside the product. Say so, so the funnel is visible to an admin
-    // walking it. Checked BEFORE the generic branch — ADMIN also fails
-    // `creditMetered`, so the order is what distinguishes them.
-    //
-    // ⚠️ A FULL ADMIN RESOLVES TO MAX, NOT ADMIN (2026-10-12), so the plan
-    // alone no longer finds them: ask the same predicate the debit refuses on.
-    //
-    // ⛔ NEVER DURING A "VIEW AS" (2026-10-12). A full-admin leader viewing a
-    // creator would otherwise see THEIR OWN "Unlimited" on the creator's
-    // render. Same rule as `impersonationViewPlanStatus` (creditUnlimited:
-    // false). The cookie is only consulted on this branch, and this route still
-    // serves the session user's own data — it never widens to the creator.
-    if (
-      (plan === "ADMIN" || (await isCreditExempt(userId))) &&
-      !(await resolveActingUserId(userId)).impersonating
-    ) {
-      return NextResponse.json({
-        metered: false,
-        unlimited: true,
-        plan,
-      } satisfies CreditBalanceResponse);
-    }
     return NextResponse.json({ metered: false, plan } satisfies CreditBalanceResponse);
   }
 
-  const balance = await getCreditBalance(userId);
+  const [balance, included] = await Promise.all([
+    getCreditBalance(userId),
+    includedEditsLeft(userId, plan),
+  ]);
+  const needsCredits = nextEditNeedsCredits(included);
 
   return NextResponse.json({
     metered: true,
     plan,
     balanceCredits: balance.balanceCredits,
-    // ⚠️ A TRIAL'S ALLOTMENT IS ITS ONE-OFF GRANT, NOT MAX'S MONTHLY 80.
-    // A trialing creator resolves to MAX, so `monthlyCreditAllotment(plan)`
-    // would answer 80 — and that is a promise nothing keeps: the nightly cron
-    // grants a trial NOTHING (`rollUserCycle`'s `isTrialFunded` early return,
-    // lib/credits/cycle-driver.ts), because MAX's monthly allowance belongs to
-    // a paying subscriber. The trial is funded ONCE, with `TRIAL_CREDIT_GRANT`.
-    // Reporting 80 would render "20 of 80" on the balance card and imply a
-    // refill that never arrives.
-    //
-    // Non-null otherwise: `creditMetered` is only true for PRO | MAX, the two
-    // keys in the allotment table. `?? 0` because `creditMetered` is a boolean
-    // and no longer TYPE-narrows `plan` the way `isCreditMeteredPlan` did — the
-    // runtime guarantee is unchanged, the compile-time one moved.
-    monthlyAllotmentCredits: trialFunded
-      ? TRIAL_CREDIT_GRANT
-      : (monthlyCreditAllotment(plan) ?? 0),
+    // ⛔ ALWAYS 0 (2026-10-23): no plan grants credits. See the type.
+    monthlyAllotmentCredits: 0,
     postCostCredits: 0,
     editCostCredits: priceCredits("EDIT", 1),
     accountStatus: balance.status,
     currentCycleKey: balance.currentCycleKey,
-    // "Low" is the shared threshold (lib/credits/low-balance.ts).
-    lowBalance: balance.balanceCredits <= LOW_BALANCE_THRESHOLD_CREDITS,
+    nextEditNeedsCredits: needsCredits,
+    editingPaused: included.editingPaused,
+    // "Low" is the shared threshold (lib/credits/low-balance.ts), and only
+    // once the plan no longer covers the next edit.
+    lowBalance: needsCredits && balance.balanceCredits <= LOW_BALANCE_THRESHOLD_CREDITS,
   } satisfies CreditBalanceResponse);
 }

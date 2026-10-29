@@ -22,6 +22,10 @@
  *
  * Every block that can write takes `readOnly` from the View-as hook: under
  * impersonation the middleware 403s every mutation, so no composer renders.
+ *
+ * A coach edits a member's UGC deal from its chip (owner, 2026-10-28). A save
+ * refetches this payload (the chips and `dealTerms`) and remounts the target
+ * calendar, so its cells read the new posts per day.
  */
 import { use, useCallback, useEffect, useMemo, useState } from "react";
 import { Spinner } from "@/components/ui/Spinner";
@@ -39,6 +43,7 @@ import { useToast } from "@/lib/toast-context";
 import { useImpersonation } from "@/components/ImpersonationBanner";
 import type { DashboardCampaignOption } from "@/lib/community/dashboard-types";
 import type { CreatorNowFacts } from "@/lib/org/creator-now";
+import type { DealTerms } from "@/lib/org/member-deal-edit";
 
 interface CreatorDetail {
   id: string;
@@ -57,6 +62,8 @@ interface CreatorResponse {
   /** Contract E. Optional so a stale cached payload still renders. */
   now?: CreatorNowFacts;
   campaignOptions?: DashboardCampaignOption[];
+  /** The deals this coach may edit (lib/org/member-deal-edit.ts). */
+  dealTerms?: DealTerms[];
 }
 
 export default function CommunityCreatorDetailPage({
@@ -70,9 +77,9 @@ export default function CommunityCreatorDetailPage({
   const [data, setData] = useState<CreatorResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Mount-time load only. The brand twin also carries a `{ silent }` variant
-  // (its matching library refetches the hero payload after a match/override),
-  // but that caller is BRAND-ONLY — nothing on this page mutates the hero.
+  // Mount-time load, and again after a deal edit. A refetch keeps the page on
+  // screen: the spinner shows only while there is no payload yet.
+  const [targetsVersion, setTargetsVersion] = useState(0);
   const loadDetail = useCallback(async () => {
     setLoading(true);
     try {
@@ -123,6 +130,12 @@ export default function CommunityCreatorDetailPage({
         brands={creator.brands}
         now={data.now ?? null}
         readOnly={readOnly}
+        dealTerms={data.dealTerms ?? []}
+        onDealSaved={() => {
+          setTargetsVersion((v) => v + 1);
+          void loadDetail();
+        }}
+        onDealsStale={() => void loadDetail()}
       />
 
       <CreatorVideosCard
@@ -136,7 +149,7 @@ export default function CommunityCreatorDetailPage({
       />
 
       <CreatorTargetCalendar
-        key={`targets-${creatorId}`}
+        key={`targets-${creatorId}-${targetsVersion}`}
         creatorId={creatorId}
         orgKind="community"
         readOnly={readOnly}

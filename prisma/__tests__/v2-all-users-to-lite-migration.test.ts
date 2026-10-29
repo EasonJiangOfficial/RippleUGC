@@ -193,9 +193,19 @@ describe("v2_all_users_to_lite — it CANNOT run with the deploy", () => {
         const sql = readFileSync(p, "utf8")
           .replace(/\/\*[\s\S]*?\*\//g, "")
           .replace(/^\s*--.*$/gm, "");
-        return /UPDATE\s+"?User"?[\s\S]{0,400}?'LITE'/i.test(sql);
+        // 2026-10-23 ruling: 20261029000300_lite_legacy_limits READS plan =
+        // 'LITE' in a WHERE to flag the grandfathered Lite subscribers, so the
+        // guard matches a write of the plan COLUMN (inside SET, before WHERE).
+        return /UPDATE\s+"?User"?\s+SET\s+(?:(?!\bWHERE\b)[^;])*?\bplan"?\s*=\s*'LITE'/i.test(sql);
       });
     expect(offenders).toEqual([]);
+  });
+
+  it("the narrowed guard still catches the manual file's own write", () => {
+    const sql = readFileSync(join(MANUAL, MANUAL_FILE), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*--.*$/gm, "");
+    expect(/UPDATE\s+"?User"?\s+SET\s+(?:(?!\bWHERE\b)[^;])*?\bplan"?\s*=\s*'LITE'/i.test(sql)).toBe(true);
   });
 
   it("lives in prisma/manual, whose README forbids moving it back", () => {

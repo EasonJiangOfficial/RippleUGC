@@ -526,7 +526,7 @@ describe("getPlanStatus", () => {
     const status = await getPlanStatus("u1");
 
     expect(status!.posts.today).toBe(4);
-    expect(status!.posts.limit).toBe(10); // PRO postsPerDay (owner, 2026-10-21: "Old plans exactly")
+    expect(status!.posts.limit).toBe(20); // PRO postsPerDay (2026-10-23 ruling: "up the pro to 20 posts a day")
     expect(status!.campaigns.used).toBe(2);
     // ⬅️ 2026-10-21: PRO is capped at the pre-V2 3 UGC Deals, so this is a
     // finite number the dashboard renders as "2 of 3".

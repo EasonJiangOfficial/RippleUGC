@@ -1,6 +1,6 @@
 /**
- * The Hyper Credits cycle cron, and the Drive watch-folder charge — both live
- * in `worker/index.ts`.
+ * The retired Hyper Credits cycle cron, and the Drive watch-folder charge —
+ * both in `worker/index.ts`.
  *
  * `worker/index.ts` registers BullMQ Workers and cron jobs at import time, so it
  * cannot be imported into a test (the same reason `drive-import-tx-cleanup.test.ts`
@@ -48,49 +48,15 @@ function cronBlock(lockName: string): string {
   return SRC.slice(start, next === -1 ? at + 2500 : next);
 }
 
-describe("THE CREDIT CYCLE CRON IS REGISTERED — the engine has a caller", () => {
-  const block = cronBlock("credit-cycle-rollover");
-
-  it("exists at all", () => {
-    // ⚠️ THE SENTINEL. `lib/credits/cycle.ts` shipped as a complete, fully
-    // tested engine with ZERO call sites — the charge path was wired and the
-    // grant path was not, so every metered creator would have sat at 0 credits
-    // and been refused on their first schedule. Delete the registration and
-    // every unit test in lib/credits still passes; this is what fails.
-    expect(block, "no `credit-cycle-rollover` cron in worker/index.ts").not.toBe("");
-    expect(SRC).toContain("runCreditCycle");
-    expect(SRC).toContain('from "@/lib/credits/cycle-driver"');
-  });
-
-  it("runs DAILY at 03:00 UTC", () => {
-    // Daily, not monthly: each user's cycleKey comes from THEIR billing period,
-    // so a non-anniversary day is a duplicate ack and a missed tick self-heals
-    // on the next one. A `0 3 1 * *` monthly cron cannot do either, and would
-    // also mis-bucket every creator whose anchor is not the 1st.
-    expect(block).toMatch(/cron\.schedule\(\s*"0 3 \* \* \*"/);
-  });
-
-  it("is gated on the `housekeeping` role", () => {
-    // Without the gate every Railway replica runs it concurrently.
-    expect(block).toMatch(/roles\.has\("housekeeping"\)/);
-  });
-
-  it("holds a cron lock, so two replicas cannot roll the same user over twice", () => {
-    // Belt to the CreditCycleEvent braces: idempotency is structural, but the
-    // lock keeps two replicas from racing on the same rows in the first place.
-    expect(block).toMatch(/safeWithCronLock\(\s*"credit-cycle-rollover",\s*30 \* 60 \* 1000/);
-  });
-
-  it("alerts when users were missed, since the driver swallows each failure", () => {
-    // `runCreditCycle` isolates per-user failures on purpose. That protects the
-    // rest of the run and makes this alert the ONLY signal it happened.
-    expect(block).toMatch(/s\.failed > 0/);
-    expect(block).toMatch(/recordAlert/);
-    expect(block).toMatch(/severity: "ERROR"/);
-  });
-
-  it("logs a digest line even on a clean run (proof-of-run)", () => {
-    expect(block).toMatch(/credit-cycle-rollover: \$\{s\.scanned\} scanned/);
+// SPEC CHANGE (owner 2026-10-23, verbatim): "Just offer editing services for
+// Pro and Max. Don't offer any credits." No plan grants credits, so this block
+// used to demand the credit-cycle-rollover cron and now pins its retirement.
+describe("THE CREDIT CYCLE CRON IS GONE — no plan grants credits", () => {
+  it("is not registered and its driver is not called", () => {
+    expect(cronBlock("credit-cycle-rollover")).toBe("");
+    expect(SRC).not.toMatch(/name: "credit-cycle-rollover"/);
+    expect(SRC).not.toMatch(/runCreditCycle\s*\(/);
+    expect(SRC).not.toContain('from "@/lib/credits/cycle-driver"');
   });
 });
 

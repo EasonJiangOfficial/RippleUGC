@@ -93,6 +93,9 @@ const GATE: EditRequestGateDto = {
   requiredCredits: 4,
   accountStatus: "ACTIVE",
   trialEditsRemaining: null,
+  // 2026-10-23 ruling: Pro and Max include monthly edits. 0 left = this edit is
+  // paid, so the 1-credit balance is the over-limit wall.
+  monthlyEditsRemaining: 0,
 };
 
 function renderStep(gate: EditRequestGateDto, onBuyCredits?: () => void) {
@@ -136,7 +139,7 @@ describe("the assets step's entitlement refusals are no longer dead ends", () =>
     ).toHaveAttribute("href", "/pricing");
   });
 
-  it("INSUFFICIENT_CREDITS keeps its top-up button and does NOT sell a plan", () => {
+  it("MONTHLY_EDIT_LIMIT keeps its top-up button and does NOT sell a plan", () => {
     // Buying a plan does not clear a credit shortfall; buying credits does.
     renderStep(GATE, vi.fn());
     expect(

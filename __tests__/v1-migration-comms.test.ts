@@ -292,9 +292,10 @@ describe("V1 migration email copy honesty · trial cohort", () => {
 
   it("names the remaining true loss in the rendered email", () => {
     expect(html).toContain("What you lost");
-    expect(html).toContain(
-      "Credits are now Pro and Max only. On your current plan you cannot hold or spend credits.",
-    );
+    // 2026-10-23 (owner: "Just offer editing services for Pro and Max."): the
+    // one loss is editing. Credits are not named at all.
+    expect(html).toContain("Editing is now Pro and Max only.");
+    expect(html).not.toContain("Credits are now Pro and Max only.");
   });
 
   it("does not claim editing or refreshes are gone", () => {
@@ -322,19 +323,24 @@ describe("V1 migration email copy honesty · trial cohort", () => {
   });
 
   it("quotes only the tiers on sale, at the prices /pricing shows (one price source)", async () => {
-    const { PRICING, SOLD_TIERS } = await import("@/lib/pricing-display");
+    const { PRICING, SOLD_TIERS, TIER_SHORT_NAME } = await import("@/lib/pricing-display");
     const { V1_MIGRATION_PLANS } = await import("@/lib/plan/v1-migration-notice");
-    expect(V1_MIGRATION_PLANS.map((p) => p.name)).toEqual(["Pro", "Max"]);
+    expect(V1_MIGRATION_PLANS.map((p) => p.name)).toEqual(SOLD_TIERS.map((t) => TIER_SHORT_NAME[t]));
     expect(V1_MIGRATION_PLANS.map((p) => [p.monthly, p.yearly])).toEqual(
       SOLD_TIERS.map((t) => [`$${PRICING[t].monthly} per month`, `$${PRICING[t].yearlyTotal} per year`]),
     );
   });
 
-  it("quotes every plan price exactly once, with both terms", () => {
-    expect(html).not.toContain("Lite:");
-    expect(html).toContain("Pro: $69 per month, or $588 per year.");
-    expect(html).toContain("Max: $99 per month, or $948 per year.");
-    expect(html).toContain("Credits come with Pro and Max only.");
+  it("quotes every sold plan price exactly once, with both terms, and no credits footnote", async () => {
+    const { PRICING, SOLD_TIERS, TIER_SHORT_NAME } = await import("@/lib/pricing-display");
+    for (const t of SOLD_TIERS) {
+      const line = `${TIER_SHORT_NAME[t]}: $${PRICING[t].monthly} per month, or $${PRICING[t].yearlyTotal} per year.`;
+      expect(html.split(line).length - 1, line).toBe(1);
+    }
+    // Lite is quoted exactly when it is a sold tier (it returns through SOLD_TIERS).
+    expect(html.includes("Lite:")).toBe((SOLD_TIERS as readonly string[]).includes("lite"));
+    expect(html).not.toContain("Credits come with Pro and Max only.");
+    expect(html).toContain("You can change or cancel your plan any time.");
   });
 });
 
@@ -360,10 +366,18 @@ describe("V1 migration email copy honesty · payer cohort", () => {
     );
   });
 
-  it("still quotes the plan lineup if they ever want to move", () => {
-    expect(html).not.toContain("Lite:");
-    expect(html).toContain("Pro: $69 per month, or $588 per year.");
-    expect(html).toContain("Max: $99 per month, or $948 per year.");
+  it("says editors come on Pro and Max, with no credits line", () => {
+    expect(html).toContain("New tools, and Ripple editors on Pro and Max.");
+    expect(html).not.toMatch(/credits/i);
+  });
+
+  it("still quotes the plan lineup if they ever want to move", async () => {
+    const { PRICING, SOLD_TIERS, TIER_SHORT_NAME } = await import("@/lib/pricing-display");
+    for (const t of SOLD_TIERS) {
+      expect(html).toContain(
+        `${TIER_SHORT_NAME[t]}: $${PRICING[t].monthly} per month, or $${PRICING[t].yearlyTotal} per year.`,
+      );
+    }
     expect(html).toContain(
       "These are the plans if you ever want to move. Your current plan and price stay as they are.",
     );

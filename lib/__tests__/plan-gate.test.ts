@@ -65,19 +65,19 @@ describe("canCreatePost daily plan gate", () => {
     }
   });
 
-  it("blocks a pro user's 11th post today", async () => {
+  // 2026-10-23 ruling: PRO's daily cap is 20 ("up the pro to 20 posts a day").
+  it("blocks a pro user's 21st post today", async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "PRO",
       trialEndsAt: null,
     });
-    // ⬅️ 2026-10-21: PRO's daily cap is the pre-V2 10 again (owner: "Old plans exactly").
-    prismaMock.scheduledPost.count.mockResolvedValue(10);
+    prismaMock.scheduledPost.count.mockResolvedValue(20);
 
     const result = await canCreatePost("u1");
 
     expect(result.allowed).toBe(false);
     if (!result.allowed) {
-      expect(result.reason).toContain("Daily post limit reached (10/10)");
+      expect(result.reason).toContain("Daily post limit reached (20/20)");
     }
   });
 

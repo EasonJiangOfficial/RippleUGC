@@ -266,7 +266,7 @@ campaigns than the new cap allows. Resolution (see `lib/campaign-archive.ts`):
   cards (the three sold tiers) plus a text DECLINE link:
   - **Keep Max** → `POST /api/pricing/decision/max` → Stripe checkout (Max).
   - **Continue with Pro** → `POST /api/pricing/decision/pro` → checkout (Pro).
-  - **Continue with Lite** → `POST /api/pricing/decision/lite` → checkout (Lite).
+  - **Downgrade to Lite** → `POST /api/pricing/decision/lite` → checkout (Lite).
   - **Decline** ("No thanks — I don't want a plan right now") →
     `POST /api/pricing/decision/free` → `plan=FREE`, `trialDecisionMade=true`,
     auto-warmup disabled, any Stripe sub cancelled.

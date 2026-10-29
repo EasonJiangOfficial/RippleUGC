@@ -1505,7 +1505,8 @@ describe("a PARTIAL withdrawal", () => {
     expect(result.refusal).toBe("BELOW_MINIMUM");
     // ⚠️ AND IT SAYS WHICH THING IS SHORT. This editor has plenty; telling them
     // "you have 3.00, 7.00 more to go" would be false — they have 40.
-    expect(result.error).toContain("The smallest withdrawal is 10.00");
+    // 2026-10-23 ruling: editor-side money reads in dollars.
+    expect(result.error).toContain("The smallest withdrawal is $10.00");
     expect(result.error).toContain("40.00");
     expect(result.error).not.toContain("more to go");
     expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();

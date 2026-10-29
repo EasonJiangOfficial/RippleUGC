@@ -34,6 +34,15 @@
  * file guarded and this one still guards from the other side: a granted-but-
  * unspent balance freezes the sidebar bar at 30 forever, and a displayed-but-
  * unspent price puts a real-looking number on a button that debits nothing.
+ *
+ * ═══ SPEC CHANGED 2026-10-23: THE GRANT LEG IS OFF ═════════════════════════
+ * Owner: *"Just offer editing services for Pro and Max. Don't offer any
+ * credits."* No trial start grants credits any more — not the claim route,
+ * not the admin trialDays control, not the false-positive restore. The trial's
+ * edits are bounded by `TRIAL_FREE_EDITS` (lib/editor/trial-subsidy.ts), not
+ * by a balance. `grantTrialCredits` itself stays in lib/credits/activation.ts
+ * as dead code for the follow-up deletion. The "WIRED" tests below are
+ * rewritten to pin that the trial-start paths do NOT call it.
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
@@ -84,7 +93,7 @@ describe("TRIAL_CREDIT_GRANT — derived, and WIRED", () => {
     expect(TRIAL_CREDIT_GRANT).toBe(20);
   });
 
-  it("HAS a production consumer — the applier lives in lib/credits/activation.ts", () => {
+  it("the applier still lives in lib/credits/activation.ts, and no trial-start route imports it", () => {
     const importers = sourceFiles(["lib", "app", "worker", "scripts"])
       .filter((f) => f !== GRANT_MODULE)
       // An IMPORT of the module, not a mention of the name. ⚠️ The path is
@@ -100,13 +109,13 @@ describe("TRIAL_CREDIT_GRANT — derived, and WIRED", () => {
       .map((f) => path.relative(ROOT, f))
       .sort();
 
-    // ⚠️ THE INVERSION OF THE OLD ASSERTION. This list used to be the seed
-    // script ALONE, and that was the entire finding: a constant with no
-    // production caller looks identical to a shipped feature from every angle
-    // except this one. `lib/credits/activation.ts` is what makes it real.
+    // The applier is still defined (dead code until the follow-up deletion).
     expect(importers).toContain("lib/credits/activation.ts");
-    // The balance route reports it as a trial's allotment instead of MAX's 190.
-    expect(importers).toContain("app/api/credits/balance/route.ts");
+    // SPEC CHANGED 2026-10-23: the balance route no longer reports a trial
+    // allotment (monthlyAllotmentCredits is always 0), and the claim route
+    // grants nothing.
+    expect(importers).not.toContain("app/api/credits/balance/route.ts");
+    expect(importers).not.toContain("app/api/pricing/decision/trial/route.ts");
 
     // And the barrel re-exports it, which is how the rest of the app reaches
     // both the number and the applier. A re-export is not an import, so it is
@@ -123,21 +132,26 @@ describe("TRIAL_CREDIT_GRANT — derived, and WIRED", () => {
       expect(source).toMatch(/plan: "FREE"/);
       expect(source).toMatch(/trialEndsAt: null/);
     }
+    // SPEC CHANGED 2026-10-23: the claim stamps the clock and grants nothing.
     const claim = read("app", "api", "pricing", "decision", "trial", "route.ts");
-    expect(claim).toMatch(/postCreditEntryInTx/);
-    expect(claim).toMatch(/amountCredits: TRIAL_CREDIT_GRANT/);
+    expect(claim).not.toMatch(/postCreditEntryInTx/);
+    expect(claim).not.toMatch(/TRIAL_CREDIT_GRANT/);
+    expect(claim).not.toMatch(/grantTrialCredits/);
+    expect(claim).toMatch(/creatorTrialAcceptedAt: acceptedAt/);
+    expect(claim).toMatch(/trialEndsAt,/);
   });
 
-  it("legacy grant remains wired to operator restoration and migration paths", () => {
-    // ⛔ A trial that starts anywhere else and is NOT funded is a creator on a
-    // MAX entitlement with no money in it, refused on their first edit. Each
-    // of these files stamps a fresh `User.trialEndsAt`.
+  it("no operator trial path grants credits (spec changed 2026-10-23)", () => {
+    // ⛔ This used to pin the OPPOSITE: each path that stamps a fresh
+    // `User.trialEndsAt` had to call grantTrialCredits. The owner withdrew
+    // trial credits, so each must now stamp the trial and grant nothing.
     for (const parts of [
       ["app", "api", "admin", "route.ts"], // the operator trialDays control
       ["lib", "connected-account", "trial-restore.ts"], // admin false-positive undo
-      ["scripts", "migrate-pre-v2-users-to-trial.ts"], // the V1 migration sweep
+      ["scripts", "migrate-pre-v2-users-to-trial.ts"], // the V1 sweep (2026-10-23 ruling)
     ]) {
-      expect(read(...parts), parts.join("/")).toMatch(/grantTrialCredits/);
+      expect(read(...parts), parts.join("/")).not.toMatch(/^\s*import[^;]*grantTrialCredits/m);
+      expect(read(...parts), parts.join("/")).not.toMatch(/grantTrialCredits\(/);
     }
   });
 

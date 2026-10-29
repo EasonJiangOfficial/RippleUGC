@@ -138,10 +138,11 @@ describe("editing-assignment-02 — the copy names the RETURN REASON", () => {
     expect(note).toBeDefined();
     expect(note.body).not.toMatch(/didn't deliver in time/);
     expect(note.body).toMatch(/handed it back/);
-    // The half that must NOT change: no second charge, and the creator is still
-    // told the job is back in the pool.
+    // The creator is still told the job is back in the pool. The "no credits
+    // were charged again" sentence is GONE (2026-10-23): editing is included in
+    // Pro and Max, so it described a charge that mostly never happened.
     expect(note.title).toBe("Your edit request is back in the pool");
-    expect(note.body).toMatch(/No credits were charged again/);
+    expect(note.body).not.toMatch(/credit/i);
   });
 });
 

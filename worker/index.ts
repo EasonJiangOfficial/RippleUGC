@@ -200,7 +200,6 @@ import {
 } from "@/lib/editor/notifications";
 import { capRetryPendingMessage } from "@/lib/posts/cap-retry";
 import { loadEffectivePlan } from "@/lib/credits/effective-plan";
-import { runCreditCycle } from "@/lib/credits/cycle-driver";
 import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
 import { logDrivePublishOutcome } from "./drive-publish-outcome";
 import type { WiseBatchJobData } from "@/lib/payout/wise-batch-queue";
@@ -3013,104 +3012,9 @@ if (roles.has("housekeeping")) cron.schedule("0 5 * * *", () => {
   });
 }, { name: "stripe-reconciliation" });
 
-// ─── HYPER CREDITS: the monthly cycle roll-over — daily at 03:00 UTC (V2) ───
-//
-// THE ENGINE'S ONLY CALLER. `lib/credits/cycle.ts` grants; before this cron it
-// had no caller at all, so every credit-metered creator would have sat at a 0
-// balance while the CHARGE path (wired last wave) refused their first schedule
-// with INSUFFICIENT_CREDITS. `lib/credits/account.ts:5-7` states the invariant:
-// "Nothing here ever gives a user credits — that is `grantCycleCredits` and only
-// `grantCycleCredits`."
-//
-// ⚠️ THIS RUN GRANTS AND EXPIRES NOTHING. Credits ROLL OVER as of 2026-07-31,
-// reversing owner spec Q2 ("unused expire") — the balance accumulates across
-// periods, purchased TOPUP credits included. `expireCycleCredits` still exists
-// as an operator/support capability and MUST NOT be given a scheduled caller;
-// see lib/credits/cycle-driver.ts's header.
-//
-// ⚠️ DAILY, NOT MONTHLY, AND THAT IS THE DESIGN. Each user's cycleKey comes from
-// THEIR billing period (lib/credits/billing-cycle.ts), not from the clock, so on
-// the ~29 days that are not a given user's anniversary the grant is a duplicate
-// ack that writes nothing, and on the one day that is, the cycle rolls over. A
-// missed tick therefore self-heals on the next one instead of skipping a user's
-// whole month — which a "0 3 1 * *" monthly cron structurally cannot do, and
-// which also mis-buckets every creator whose anchor is not the 1st.
-//
-// ⚠️ THIS MOVES MONEY, so the same safety properties the escrow sweep below
-// documents apply here:
-//   - idempotency is STRUCTURAL (CreditCycleEvent's UNIQUE (account, cycleKey,
-//     kind)), so a redelivered or hand-re-run tick cannot double-grant even
-//     though it invents no key of its own;
-//   - the run is BOUNDED — cursor-paged, capped concurrency, hard user ceiling
-//     (see the exported constants in lib/credits/cycle-driver.ts);
-//   - each user is its own transaction and fail-softs, so one poisoned account
-//     cannot cost every later user their month.
-//
-// Prisma-only lib logic (lib/credits imports no next/*, enforced by
-// lib/credits/__tests__/boundary.test.ts), so it is safe in this process.
-if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
-  void safeWithCronLock("credit-cycle-rollover", 30 * 60 * 1000, async () => {
-    console.log("[cron] Running Hyper Credits cycle roll-over...");
-    const start = Date.now();
-    let s: Awaited<ReturnType<typeof runCreditCycle>>;
-    try {
-      s = await runCreditCycle();
-    } catch (err) {
-      // The driver fail-softs per user, so reaching here means the RUN itself
-      // died — the state that has to be distinguishable from a quiet night.
-      await heartbeat(
-        "credit-cycle-rollover",
-        "error",
-        err instanceof Error ? err.message : "Unknown error",
-        Date.now() - start,
-      );
-      throw err;
-    }
-    await heartbeat(
-      "credit-cycle-rollover",
-      s.failed > 0 || s.truncated ? "error" : "ok",
-      `${s.scanned} scanned, ${s.granted} granted, ${s.failed} failed` +
-        `${s.truncated ? ", TRUNCATED" : ""}`,
-      Date.now() - start,
-    );
-    // Digest line even when nothing changed (proof-of-run) — mirrors every
-    // other daily money cron in this file.
-    console.log(
-      `[cron] credit-cycle-rollover: ${s.scanned} scanned, ` +
-        `${s.granted} granted (+${s.grantedCredits} credits), ${s.grantDuplicates} already-granted, ` +
-        `${s.notMetered} not-metered, ${s.failed} failed` +
-        `${s.truncated ? ", TRUNCATED at the user ceiling" : ""} in ${s.durationMs}ms`,
-    );
-
-    // A non-zero `failed` means real creators did not get their allotment. The
-    // driver deliberately swallows each one to protect the rest of the run, so
-    // this alert is the ONLY signal that it happened.
-    if (s.failed > 0 || s.truncated) {
-      await recordAlert({
-        severity: "ERROR",
-        source: ALERT_SOURCES.WORKER_PROCESS,
-        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
-        message:
-          `Hyper Credits cycle roll-over completed with ${s.failed} failed user(s)` +
-          `${s.truncated ? ` and was TRUNCATED at the ${s.scanned}-user ceiling` : ""}. ` +
-          `Those creators have NOT received this cycle's allotment; the next daily tick retries them.`,
-        context: { ...s },
-      });
-    }
-    // ⛳ THE HEARTBEAT IS WRITTEN ABOVE, BEFORE THE ALERT (2026-09-06). This
-    // note used to say there was none, because `ServiceName` is a closed union
-    // in a file that unit did not own. The consequence: a role that never
-    // BOOTED and a run that found nothing to do looked identical, and on ~29
-    // days out of 30 "nothing to do" is the correct, expected outcome here —
-    // the key is each creator's billing anniversary, not the clock. So the one
-    // state that must be loud was hidden behind the one state that is normal.
-    // The digest line is a log, not a signal; the ERROR alert only fires when
-    // the run HAPPENED and went wrong, which is precisely not this case.
-    //
-    // It is stamped BEFORE `recordAlert` on purpose: a failing alert write must
-    // not also cost the run its proof-of-life.
-  });
-}, { name: "credit-cycle-rollover" });
+// ⛔ HYPER CREDITS: the monthly cycle roll-over (credit-cycle-rollover) — UNREGISTERED 2026-10-23. Owner: "Just offer editing services for
+// Pro and Max. Don't offer any credits." No plan grants credits, so the cron has nothing to grant. Its CRON_REGISTRY
+// key is gone too, and RETIRED_HEARTBEAT_SERVICES silences its last heartbeat. lib/credits/cycle-driver.ts stays as dead code.
 
 // ⛔ BOOSTED CAMPAIGNS: the recurring charge (boosted-campaign-charges) — UNREGISTERED 2026-10-21. Owner: "turn off boosted posting across
 // the board for everyone, swello is disconinuiign services". Its CRON_REGISTRY

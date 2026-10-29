@@ -14,7 +14,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     { id: "campaigns", label: "UGC deals" }, { id: "edit-jobs", label: "Edit jobs" },
   ] },
   { id: "money", label: "Money", tabs: [
-    { id: "costs", label: "Costs" }, { id: "credit-calculator", label: "Credit calculator" },
+    { id: "costs", label: "Costs" },
     { id: "invoices", label: "Invoices" }, { id: "escrow", label: "Escrow" },
     { id: "referrals", label: "Referrals" },
   ] },

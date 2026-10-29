@@ -7,10 +7,10 @@ import { AddToPlannerSlideoutStates } from "@/e2e/visual/harness-components/AddT
 import type { HarnessPlannerCaseId } from "@/e2e/visual/fixtures/add-to-planner-slideout";
 
 /**
- * Visual-verification harness — AddToPlannerSlideout, verifying the SCRIPT
- * block's move into the right-hand insights column (directly beneath
- * VideoInsightsPanel's POST DETAILS). See `e2e/visual/README.md` for how this
- * is captured and why it exists.
+ * Visual-verification harness — AddToPlannerSlideout, verifying that it renders
+ * the shared VideoDetailBody (player left, insights right, SCRIPT full-width
+ * below both: the owner's 2026-10-29 "Full width below" ruling). See
+ * `e2e/visual/README.md` for how this is captured and why it exists.
  *
  * Gated out of production builds (`next build` / `next start` / any Vercel
  * deploy always run with NODE_ENV=production): this route only renders under

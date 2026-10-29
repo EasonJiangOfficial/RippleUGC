@@ -6,16 +6,14 @@
  * lib/stripe/__tests__/credit-topup.test.ts, both of which run against a real
  * in-memory ledger. What can only be proved HERE is the wiring:
  *
- *   1. plan activation actually calls the at-activation grant — the whole
- *      point of the change is that a creator who paid at 03:05 no longer waits
- *      for the next 03:00 cron;
+ *   1. plan activation does NOT call the at-activation grant. Owner,
+ *      2026-10-23: "Just offer editing services for Pro and Max. Don't offer
+ *      any credits." Until then every activation and renewal posted a plan
+ *      allotment; the cases below used to assert that call and now assert its
+ *      absence (spec change, not a loosened test);
  *   2. a credit-pack Checkout session is routed to the TOPUP handler and does
  *      NOT fall through to the SUBSCRIPTION path (which would try to retrieve a
- *      subscription that a one-time payment does not have);
- *   3. a grant failure is BEST-EFFORT — the webhook still 200s, because the
- *      plan write already committed and the nightly cron re-grants the same
- *      (user, cycle) idempotently. Failing here would make Stripe redeliver an
- *      activation that has already been applied.
+ *      subscription that a one-time payment does not have).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -104,7 +102,7 @@ beforeEach(() => {
   mockPlanForPriceId.mockReturnValue("PRO");
 });
 
-describe("at-activation credit grant", () => {
+describe("plan activation posts no credit grant (owner, 2026-10-23)", () => {
   it("keeps plan credits until a scheduled Lite change actually becomes the subscription item", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_pending_lite",
@@ -128,7 +126,7 @@ describe("at-activation credit grant", () => {
     expect(mockPersistLite).toHaveBeenCalledWith("user_1", expect.objectContaining({ plan: "LITE" }), false, { not: "ADMIN" });
   });
 
-  it("grants for the activated user on checkout.session.completed", async () => {
+  it("does NOT grant on checkout.session.completed — the plan write still lands", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_1",
       type: "checkout.session.completed",
@@ -140,11 +138,12 @@ describe("at-activation credit grant", () => {
     const res = await POST(makeReq());
 
     expect(res.status).toBe(200);
-    expect(mockGrant).toHaveBeenCalledTimes(1);
-    expect(mockGrant).toHaveBeenCalledWith("user_1");
+    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
+    expect(mockUserUpdate.mock.calls[0][0].data).toMatchObject({ plan: "PRO", trialDecisionMade: true });
+    expect(mockGrant).not.toHaveBeenCalled();
   });
 
-  it("grants on invoice.paid (renewal) too — the period rolled over", async () => {
+  it("does NOT grant on invoice.paid (renewal) either", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_2",
       type: "invoice.paid",
@@ -161,28 +160,31 @@ describe("at-activation credit grant", () => {
     const res = await POST(makeReq());
 
     expect(res.status).toBe(200);
-    expect(mockGrant).toHaveBeenCalledWith("user_1");
+    expect(mockGrant).not.toHaveBeenCalled();
   });
 
-  it("still 200s and alerts when the grant throws — the plan write already committed", async () => {
-    mockConstructEvent.mockReturnValue({
-      id: "evt_3",
-      type: "checkout.session.completed",
-      data: {
-        object: { mode: "subscription", customer: "cus_1", subscription: "sub_1" },
-      },
-    });
-    mockGrant.mockRejectedValueOnce(new Error("ledger unavailable"));
+  it.each(["PRO", "MAX"] as const)(
+    "a %s activation raises no CREDIT_ACTIVATION_GRANT_FAILED alert, because nothing is granted",
+    async (plan) => {
+      mockPlanForPriceId.mockReturnValue(plan);
+      mockConstructEvent.mockReturnValue({
+        id: `evt_3_${plan}`,
+        type: "checkout.session.completed",
+        data: {
+          object: { mode: "subscription", customer: "cus_1", subscription: "sub_1" },
+        },
+      });
 
-    const res = await POST(makeReq());
+      const res = await POST(makeReq());
 
-    expect(res.status).toBe(200);
-    // The plan activation must still have been applied.
-    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
-    expect(mockRecordAlert).toHaveBeenCalledWith(
-      expect.objectContaining({ code: "CREDIT_ACTIVATION_GRANT_FAILED" }),
-    );
-  });
+      expect(res.status).toBe(200);
+      expect(mockUserUpdate).toHaveBeenCalledTimes(1);
+      expect(mockGrant).not.toHaveBeenCalled();
+      expect(mockRecordAlert).not.toHaveBeenCalledWith(
+        expect.objectContaining({ code: "CREDIT_ACTIVATION_GRANT_FAILED" }),
+      );
+    },
+  );
 
   it("does NOT grant when the subscription is cancelled (deactivation)", async () => {
     mockConstructEvent.mockReturnValue({

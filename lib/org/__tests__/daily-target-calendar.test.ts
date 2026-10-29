@@ -23,6 +23,7 @@ import {
   loadPostedInLastDays,
   monthDays,
   MONTH_PATTERN,
+  orgDealSetWhere,
   postedByDay,
   postedInLastDays,
   type CalendarDeal,
@@ -323,6 +324,9 @@ describe("loadDailyTargetCalendar — the reads", () => {
       connectedAccounts: { some: { userId: "creator-1", disconnectedAt: null } },
     });
     expect(JSON.stringify(dealWhere)).not.toMatch(/orgType/);
+    // One home for THE DEAL SET: the coach's deal edit narrows this predicate
+    // (lib/org/member-deal-edit.ts), so the calendar must read through it.
+    expect(dealWhere).toEqual(orgDealSetWhere(COMMUNITY, "creator-1"));
     expect(on(cal.days, "2026-10-20")).toMatchObject({ target: 2, posted: 1, status: "partial" });
     expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.connectedAccount).toEqual({
       userId: "creator-1",

@@ -51,22 +51,23 @@
  * pool-eligible creator with no assignment HAS a destination and previously
  * saw nothing.
  */
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Layers, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { uploadEditAssetFile } from "@/lib/upload/edit-asset-upload";
 import { stageIngredientFiles, type StagedIngredient } from "@/lib/editor/ingredient-upload-client";
-import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
+import { MAX_INGREDIENTS_PER_REQUEST, MONTHLY_EDITING_PAUSED_MESSAGE } from "@/lib/editor/ingredients";
 import { OUTPUT_COUNT_WARNING } from "@/lib/editor/output-count-warning";
 import {
   canSeeAutoEditingUi,
   RIPPLE_POOL_LABEL,
   RIPPLE_POOL_TARGET,
 } from "@/lib/editor/send-clips-copy";
-import { credits, useCreditBalance } from "@/components/credits/use-credit-balance";
-import { EDITOR_CLAIM_WINDOW_NOTE } from "@/lib/editor/windows";
+import { credits } from "@/components/credits/use-credit-balance";
+import { startCreditTopup } from "@/components/credits/start-topup";
+import { paidEditUnits, type EditRequestGateDto } from "@/components/editing/edit-request-dto";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import {
   InspirationPickerPanel,
@@ -229,6 +230,12 @@ export interface BatchSendToEditorPanelProps {
    * cannot be asked to produce on demand.
    */
   readonly deps?: BatchSendDeps;
+  /**
+   * The creator's edit gate. Undefined means the panel fetches
+   * `GET /api/editing/requests` itself (pool sends only); the visual harness
+   * passes one so the in-limit and over-limit states render without a server.
+   */
+  readonly gate?: EditRequestGateDto | null;
 }
 
 export function BatchSendToEditorPanel({
@@ -236,6 +243,7 @@ export function BatchSendToEditorPanel({
   onSent,
   onCancel,
   deps,
+  gate: gateProp,
 }: BatchSendToEditorPanelProps) {
   const access = useSendClipsAccess(brandId);
 
@@ -320,32 +328,39 @@ export function BatchSendToEditorPanel({
       : (access.defaultEditorUserId ?? destinations[0]?.id ?? null);
   const toPool = chosenEditor === RIPPLE_POOL_TARGET;
 
-  // ═══ THE MONEY, AND EVERY FIGURE IN IT IS READ ═══════════════════════════
-  // `editCostCredits` is `priceCredits("EDIT", 1)` off /api/credits/balance
-  // (components/credits/ActionCostNote.tsx makes the argument in full). A `4`
-  // typed here would be a second price the rate table cannot move, and this
-  // repo has shipped exactly that drift before.
-  const { balance, loading: costLoading, failed: costFailed, reload: reloadCost } = useCreditBalance();
+  // ═══ THE MONEY: ONLY VIDEOS PAST THE MONTH'S INCLUDED EDITS COST ═══════════
+  // Editing is included in Pro and Max (owner, 2026-10-23), so a batch inside
+  // the allowance shows NO figure at all. Every number comes off the gate: the
+  // price per edit, the balance and `monthlyEditsRemaining`. An absent or
+  // unreachable gate prices at zero and blocks nothing; the server's
+  // MONTHLY_EDIT_LIMIT 402 stays the authority.
+  const [fetchedGate, setFetchedGate] = useState<EditRequestGateDto | null>(null);
+  useEffect(() => {
+    if (gateProp !== undefined || !toPool) return;
+    let live = true;
+    void fetch("/api/editing/requests", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { gate?: EditRequestGateDto } | null) => {
+        if (live && body?.gate) setFetchedGate(body.gate);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [gateProp, toPool]);
+  const gate = gateProp !== undefined ? gateProp : fetchedGate;
+  const [buyError, setBuyError] = useState<string | null>(null);
   /**
-   * ⛳ ONLY VIDEOS WITH CLIPS ARE CHARGED, because only they are SENT. An empty
-   * card comes back `handoffSkipped` and never reaches `createEditRequest`, so
-   * counting the board would quote a total the creator is not about to pay.
+   * ⛳ ONLY VIDEOS WITH CLIPS ARE SENT, so only they count. An empty card comes
+   * back `handoffSkipped` and never reaches `createEditRequest`.
    */
   const sendableCount = videos.filter((v) => v.materialPaths.length > 0).length;
   const ingredientCount = videos.reduce((count, video) => count + video.materialPaths.length, 0);
-  const metered = balance?.metered === true;
-  const perEditCredits = balance?.metered ? balance.editCostCredits : 0;
-  const totalCredits = perEditCredits * sendableCount;
-  const costUnavailable = toPool && (costLoading || costFailed || !balance);
-  const balanceCredits = balance?.metered ? balance.balanceCredits : 0;
+  const paidUnits = toPool && gate?.creditMetered ? paidEditUnits(gate, sendableCount) : 0;
+  const totalCredits = paidUnits * (gate?.requiredCredits ?? 0);
+  const balanceCredits = gate?.balanceCredits ?? 0;
   const shortfallCredits = Math.max(0, totalCredits - balanceCredits);
-  /**
-   * ⛳ REFUSED BEFORE ANYTHING IS CHARGED, AND AS ONE THING. The debit happens
-   * per video inside `createEditRequest`, so a batch allowed to run "as far as
-   * the balance stretches" would take the creator's money for the first two
-   * and refuse the other eight, having already minted all ten planner rows.
-   */
-  const poorForBatch = toPool && metered && shortfallCredits > 0;
+  const poorForBatch = totalCredits > 0 && shortfallCredits > 0;
   /**
    * ⛳ EVERY CARD THAT WILL BE SENT NEEDS ITS OWN. An empty card is skipped by
    * the run and never reaches `createEditRequest`, so demanding a reference on
@@ -389,7 +404,7 @@ export function BatchSendToEditorPanel({
 
   const run = useCallback(
     async (only?: readonly string[]) => {
-      if (running || costUnavailable || !referenceReady) return;
+      if (running || !referenceReady) return;
       setRunning(true);
       setProgress(null);
       setPoolError(null);
@@ -509,7 +524,7 @@ export function BatchSendToEditorPanel({
         setProgress(null);
       }
     },
-    [running, costUnavailable, referenceReady, videos, material, chosenEditor, onSent, deps, toPool, referenceByRef, notesByRef, poolNote],
+    [running, referenceReady, videos, material, chosenEditor, onSent, deps, toPool, referenceByRef, notesByRef, poolNote],
   );
 
   // ── Screen ③: what happened to each one ───────────────────────────────────
@@ -524,8 +539,6 @@ export function BatchSendToEditorPanel({
           labels={labels}
           destinationName={toPool ? RIPPLE_POOL_LABEL : access.editorName}
           handsOff
-          retryDisabled={costUnavailable}
-          retryCostLabel={toPool && metered ? `up to ${credits(perEditCredits * retryableHandoffRefs(outcomes).filter(ref => videos.some(v => v.id === ref && v.materialPaths.length > 0)).length)}` : toPool ? undefined : "Free"}
           retrying={running}
           onRetry={() => void run(retryableHandoffRefs(outcomes))}
           onDone={onCancel}
@@ -577,15 +590,20 @@ export function BatchSendToEditorPanel({
    * the creator has an editor and can fix this from where they stand.
    */
   const nothingAssigned = !videos.some((v) => v.materialPaths.length > 0);
-  const blocked = offer.offered ? (offer.blocked?.detail ?? null) : offer.detail;
+  // Ripple's editors only: an admin paused editing (monthly limit 0). An
+  // assigned editor is the creator's own, so it is not paused.
+  const poolPaused = toPool && gate?.editingPaused === true;
+  const blocked = poolPaused
+    ? MONTHLY_EDITING_PAUSED_MESSAGE
+    : offer.offered ? (offer.blocked?.detail ?? null) : offer.detail;
   const canSend =
+    !poolPaused &&
     offer.offered &&
     !offer.blocked &&
     !nothingAssigned &&
     referenceReady &&
     (!toPool || ingredientCount <= MAX_INGREDIENTS_PER_REQUEST) &&
-    !poorForBatch &&
-    !costUnavailable;
+    !poorForBatch;
 
   return (
     <section className="mt-6" data-testid="batch-send-panel">
@@ -704,7 +722,7 @@ export function BatchSendToEditorPanel({
           {batchHandoffLabel(
             videoCount,
             toPool ? RIPPLE_POOL_LABEL : access.editorName,
-          )}{toPool && metered && sendableCount > 0 ? ` · ${credits(totalCredits)}` : !toPool ? " · Free" : ""}
+          )}{toPool && paidUnits > 0 && !poorForBatch ? ` · ${credits(totalCredits)}` : ""}
         </Button>
         <button
           type="button"
@@ -715,36 +733,40 @@ export function BatchSendToEditorPanel({
         </button>
       </div>
       {poolError && <p role="alert" className="mt-2 text-caption text-[var(--color-danger)]">{poolError} <button type="button" className="underline" onClick={() => void run()}>Retry</button></p>}
-      {costUnavailable && <p className="mt-2 text-caption text-themed-muted">{costFailed ? <>Could not load the editing cost. <button type="button" className="underline" onClick={() => void reloadCost()}>Retry cost</button></> : "Loading editing cost…"}</p>}
       {toPool && ingredientCount > MAX_INGREDIENTS_PER_REQUEST && <p className="mt-2 text-caption text-[var(--color-danger)]">One editing job can hold {MAX_INGREDIENTS_PER_REQUEST} source files. Remove {ingredientCount - MAX_INGREDIENTS_PER_REQUEST} to send this batch.</p>}
-      {/* ⛔ WHAT THE PRESS COSTS, BEFORE THE PRESS, AND ONLY WHERE IT COSTS.
-          Rendered for the POOL rail alone (the named rail is free), and only
-          for a credit-metered account — a LITE/FREE creator must never be shown
-          a credit figure, not even a zero, and ADMIN is never charged. Both
-          fall out of `balance.metered`, exactly as `EditCostNote` narrows. */}
-      {toPool && metered && sendableCount > 0 && !poorForBatch ? (
-        <p className="mt-2 text-caption text-themed" data-testid="batch-send-cost">
-          {sendableCount === 1
-            ? `1 video goes to ${RIPPLE_POOL_LABEL} as one editing job`
-            : `${sendableCount} videos go to ${RIPPLE_POOL_LABEL} as one editing job`}
-          , {credits(totalCredits)} in total ({credits(perEditCredits)} each),
-          taken when they are sent. {EDITOR_CLAIM_WINDOW_NOTE}
-        </p>
-      ) : null}
-      {/* ⛔ THE REFUSAL NAMES THE NUMBER THAT IS MISSING. "Not enough credits"
-          leaves the creator to work out how many to buy; a half-charged batch
-          is the outcome this refusal exists to prevent, so it is stated in
-          full and the control above is DISABLED, never hidden. */}
+      {/* ⛔ A FIGURE APPEARS ONLY PAST THE MONTH'S INCLUDED EDITS, and only as
+          the submit button's suffix above. Inside the allowance (and on a
+          named editor, which is never charged) nothing is printed. No second
+          cost line: one home per figure (owner, 2026-10-20) and no helper
+          sentences (2026-10-23 ruling). */}
+      {/* ⛔ THE MONTHLY_EDIT_LIMIT WALL, REFUSED BEFORE ANYTHING IS CHARGED AND
+          AS ONE THING. The debit happens per video inside `createEditRequest`,
+          so a batch allowed to run "as far as the balance stretches" would
+          take the creator's money for the first few and refuse the rest. The
+          send control above is DISABLED, never hidden, and this is the only
+          place in the panel with a buy action. */}
       {poorForBatch ? (
-        <p
-          className="mt-2 text-caption text-[var(--color-danger)]"
-          data-testid="batch-send-insufficient"
-        >
-          Sending {sendableCount === 1 ? "this video" : `these ${sendableCount} videos`}{" "}
-          to {RIPPLE_POOL_LABEL} costs {credits(totalCredits)} and you have{" "}
-          {credits(balanceCredits)}. Top up {credits(shortfallCredits)} more, or
-          take some videos out and send the rest.
-        </p>
+        <div className="mt-2" data-testid="batch-send-insufficient">
+          <p className="text-caption text-[var(--color-danger)]">
+            This month&apos;s edits are used. Buy a credit pack for more.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="mt-2"
+            onClick={() => {
+              setBuyError(null);
+              void startCreditTopup("create").then((res) => {
+                if (!res.ok) setBuyError(res.error);
+              });
+            }}
+            data-testid="batch-send-buy-credits"
+          >
+            Buy top-up credits
+          </Button>
+          {buyError ? <p className="mt-1 text-caption text-[var(--color-danger)]">{buyError}</p> : null}
+        </div>
       ) : null}
       {!referenceReady && !nothingAssigned ? (
         <p

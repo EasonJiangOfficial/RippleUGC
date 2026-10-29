@@ -49,7 +49,6 @@ vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }),
 }));
 vi.mock("@/components/posts/VideoThumbnail", () => ({ VideoThumbnail: () => null }));
-vi.mock("@/components/posts/ReferenceVideoCell", () => ({ ReferenceVideoCell: () => null }));
 
 // jsdom 25 ships no PointerEvent; dnd-kit's PointerSensor needs isPrimary/button.
 if (typeof window.PointerEvent === "undefined") {

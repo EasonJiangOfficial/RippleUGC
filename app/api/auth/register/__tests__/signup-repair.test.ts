@@ -106,14 +106,15 @@ describe("S3 — the chosen tier is carried and validated, never granted", () =>
     expect((await res.json()).plan).toBe("max");
   });
 
-  // 2026-10-21: LITE is off sale (owner: "Old plans exactly"), so a stale
-  // ?plan=lite is validated away like any other unsold tier.
-  it("does not echo lite — it is no longer a sold tier", async () => {
+  // SPEC CHANGE 2026-10-23 (owner: "make sure lite plan is still a thing"):
+  // this said a ?plan=lite is validated away because Lite was off sale
+  // (2026-10-21). Lite is a sold tier again, so it is echoed like Pro and Max.
+  it("echoes lite — it is a sold tier again", async () => {
     const res = await POST(
       req({ email: "a@b.com", password: "password123", plan: "lite" }),
     );
     expect(res.status).toBe(200);
-    expect((await res.json()).plan).toBeNull();
+    expect((await res.json()).plan).toBe("lite");
   });
 
   it("accepts the tier case-insensitively (landing keys vs checkout ids)", async () => {

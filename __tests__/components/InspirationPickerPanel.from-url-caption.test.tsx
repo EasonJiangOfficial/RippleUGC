@@ -79,7 +79,7 @@ describe("InspirationPickerPanel: paste-a-link attach", () => {
     fireEvent.change(screen.getByLabelText("Paste a reference video link"), {
       target: { value: "https://www.tiktok.com/@x/video/1" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add link" }));
 
     await waitFor(() => expect(onPicked).toHaveBeenCalledTimes(1));
     expect(onPicked).toHaveBeenCalledWith(

@@ -6,8 +6,8 @@
  *      config step (a one-time Stripe price must be created by hand). Unset, the
  *      route must 503 with a CRITICAL alert — never hand Stripe an empty price,
  *      and never silently no-op a Buy button.
- *   2. Q8. LITE is outside the credit system, so it cannot BUY credits either;
- *      selling a pack that plan can never spend takes money for nothing.
+ *   2. PRO AND MAX ONLY (owner, 2026-10-23; packs: "pro and max"). LITE, FREE,
+ *      the ADMIN plan and a full admin are refused before Stripe is touched.
  *
  * It also pins that NOTHING is credited here — the balance moves only when the
  * paid webhook posts the TOPUP entry.
@@ -21,12 +21,12 @@ const session = vi.hoisted(() => ({
   plan: "PRO" as Plan | null,
   error: null as unknown,
   /**
-   * Mirrors what `requireCreatorWithPlan` now resolves (2026-08-13): PRO/MAX
-   * are metered UNLESS the account is on a free trial. `null` means "derive it
-   * from `plan`", which is what every pre-existing test in this file wants; a
-   * test modelling a TRIALING creator sets it to `false` explicitly.
+   * Mirrors what `requireCreatorWithPlan` resolves. `null` means "derive it
+   * with the REAL `isCreditMeteredUser`" from `plan` + `adminRole`, so the
+   * gate under test is fed the same answer production computes.
    */
   creditMetered: null as boolean | null,
+  adminRole: "USER" as string,
   /**
    * Is Ripple's trial paying for this account? Owner, 2026-08-31: *"don't allow
    * them to buy credits on trial. If they try to, tell them to upgrade to one
@@ -35,16 +35,26 @@ const session = vi.hoisted(() => ({
    */
   trialFunded: false,
 }));
-vi.mock("@/lib/editor/creator-session", () => ({
-  requireCreatorWithPlan: vi.fn(async () => ({
-    userId: session.userId,
-    plan: session.plan,
-    creditMetered:
-      session.creditMetered ?? ["PRO", "MAX"].includes(session.plan as string),
-    trialFunded: session.trialFunded,
-    error: session.error,
-  })),
-}));
+vi.mock("@/lib/editor/creator-session", async () => {
+  const { isCreditMeteredUser } = await vi.importActual<typeof import("@/lib/credits/plans")>("@/lib/credits/plans");
+  return {
+    requireCreatorWithPlan: vi.fn(async () => ({
+      userId: session.userId,
+      plan: session.plan,
+      creditMetered:
+        session.creditMetered ??
+        (session.plan !== null &&
+          isCreditMeteredUser({
+            plan: session.plan,
+            adminRole: session.adminRole,
+            stripeSubscriptionId: null,
+            trialEndsAt: null,
+          })),
+      trialFunded: session.trialFunded,
+      error: session.error,
+    })),
+  };
+});
 
 const guard = vi.hoisted(() => ({ response: null as unknown }));
 vi.mock("@/lib/admin/impersonation", () => ({
@@ -75,13 +85,17 @@ vi.mock("@/lib/prisma", () => ({
   prisma: { user: { findUnique: (...a: unknown[]) => mockUserFindUnique(...a) } },
 }));
 
+const editing = vi.hoisted(() => ({ paused: false }));
+vi.mock("@/lib/editor/monthly-edit-budget", () => ({
+  monthlyEditingPaused: vi.fn(async () => editing.paused),
+}));
+
 const mockRecordAlert = vi.fn(async (..._a: unknown[]) => {});
 vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...a: unknown[]) => mockRecordAlert(...a),
 }));
 
 import { POST } from "../topup/route";
-import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
 import { minimumSellablePackCents } from "@/lib/credits/pack-floor";
 import { CREDIT_TOPUP_KIND, CREDIT_TOPUP_PACK_CREDITS } from "@/lib/stripe/credit-topup";
@@ -93,7 +107,9 @@ beforeEach(() => {
   session.plan = "PRO";
   session.error = null;
   session.creditMetered = null;
+  session.adminRole = "USER";
   session.trialFunded = false;
+  editing.paused = false;
   guard.response = null;
   process.env.NEXTAUTH_URL = "http://localhost:3000";
   process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_topup";
@@ -137,105 +153,65 @@ describe("FAIL CLOSED — unconfigured price id", () => {
   });
 });
 
-describe("OWNER SPEC Q8 — LITE cannot buy credits", () => {
-  it.each(["LITE", "FREE"] as const)("%s is refused with 403", async (plan) => {
-    session.plan = plan;
-    const { status } = await call();
-    expect(status).toBe(403);
-    expect(mockSessionsCreate).not.toHaveBeenCalled();
-  });
+/**
+ * ═══ PACKS ARE FOR PRO AND MAX ONLY (owner, 2026-10-23) ════════════════════
+ * SPEC CHANGED. This block used to admit the ADMIN plan (2026-08-31) and refuse
+ * a funded trial with an upgrade link. Now: PRO and MAX buy; a trial still gets
+ * the upgrade link; LITE, FREE, the ADMIN plan and a full admin get one exact sentence, before
+ * any price lookup and before any Checkout session.
+ */
+const REFUSAL = "Credit packs come with Pro and Max.";
 
-  /**
-   * ⬅️ ADMIN MOVED OUT OF THIS LIST ON 2026-08-31, and the case was rewritten
-   * rather than dropped: the requirement inverted, so the assertion inverts
-   * with it. ADMIN is unmetered because it is never CHARGED, not because it is
-   * outside the product, and the blanket 403 turned the sidebar's deliberate
-   * "Get more credits" link (owner: *"there should be a buy credits button
-   * that goes to a page where I can buy credits"*, pinned by
-   * `components/credits/__tests__/SidebarCredits.test.tsx`) into a dead end
-   * that answered *"there is nothing here to buy on yours"*. Two owner rulings
-   * were in contradiction and the refusal was winning.
-   *
-   * LITE and FREE above are what keeps this from being a hole: the gate was
-   * narrowed to one named plan, not removed.
-   */
-  it("ADMIN is admitted — it is never charged, but it may still buy", async () => {
-    session.plan = "ADMIN";
+describe("PACKS ARE FOR PRO AND MAX ONLY", () => {
+  it.each(["PRO", "MAX"] as const)("%s opens a Checkout session", async (plan) => {
+    session.plan = plan;
     const { status, body } = await call();
     expect(status).toBe(200);
     expect(body.url).toBe("https://stripe.test/cs_1");
     expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
   });
+
+  // billing-F2: a trial's edits are never debited and stop at TRIAL_EDIT_LIMIT,
+  // so a pack bought on the trial buys nothing (owner, 2026-08-31: "don't allow
+  // them to buy credits on trial").
+  it("a Max trial is refused with the upgrade link and never reaches Stripe", async () => {
+    session.plan = "MAX";
+    session.trialFunded = true;
+    const { status, body } = await call();
+    expect(status).toBe(403);
+    expect(body.upgrade).toBe(true);
+    expect(body.upgradeHref).toBe("/pricing/decide");
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: "LITE", plan: "LITE" as Plan, adminRole: "USER" },
+    { label: "FREE", plan: "FREE" as Plan, adminRole: "USER" },
+    { label: "plan ADMIN", plan: "ADMIN" as Plan, adminRole: "USER" },
+    // A full admin resolves to MAX for features and is never metered.
+    { label: "a full admin", plan: "MAX" as Plan, adminRole: "ADMIN" },
+  ])("$label gets 403 with the exact sentence and never reaches Stripe", async ({ plan, adminRole }) => {
+    session.plan = plan;
+    session.adminRole = adminRole;
+    const { status, body } = await call({ pack: CREDIT_PACKS[0].id });
+    expect(status).toBe(403);
+    expect(body).toEqual({ error: REFUSAL });
+    expect(mockSessionsCreate).toHaveBeenCalledTimes(0);
+    expect(mockPriceRetrieve).toHaveBeenCalledTimes(0);
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
 });
 
-/**
- * ═══ NO BUYING CREDITS ON THE TRIAL (owner, 2026-08-31) ════════════════════
- * Verbatim: *"don't allow them to buy credits on trial. If they try to, tell
- * them to upgrade to one of the plans"*.
- *
- * ⚠️ THE REFUSAL IS SERVER-SIDE BECAUSE HIDING IS NOT ENFORCEMENT. /credits
- * asks GET /api/credits/packs and renders what it gets, so a trialing creator
- * sees no packs — but this route is reachable with a bare fetch and it mints a
- * real Stripe Checkout session against a real card. The rule has to live here.
- */
-describe("NO CREDIT TOP-UPS ON THE TRIAL", () => {
-  it("refuses a trialing creator and never reaches Stripe", async () => {
-    // The trial resolves to MAX — a plan that otherwise buys freely. Only the
-    // trial flag distinguishes them, which is why the route reads it directly.
-    session.plan = "MAX";
-    session.trialFunded = true;
+describe("a paused plan (monthly edit limit 0)", () => {
+  it("is refused before any Stripe call", async () => {
+    editing.paused = true;
 
     const { status, body } = await call();
 
     expect(status).toBe(403);
+    expect(body.error).toBe("Editing is paused right now.");
     expect(mockSessionsCreate).not.toHaveBeenCalled();
-    // The owner asked for a way forward, not a bare refusal.
-    expect(body.error).toMatch(/pick a plan/i);
-    expect(body.upgrade).toBe(true);
-    // ═══ AND THE WAY FORWARD IS A DESTINATION, NOT A SENTENCE ══════════════
-    // Owner, 2026-08-31: *"For the trial period allow them to top up if they
-    // decide to choose an upgraded plan. Obviously put them through the type
-    // form if they haven't done it. If they have then just show the plan
-    // cards..."*. The route names ONE href and /pricing/decide decides between
-    // typeform and cards, so this route never grows a second copy of that rule.
-    expect(body.upgradeHref).toBe(TRIAL_UPGRADE_HREF);
-    expect(body.upgradeHref).toBe("/pricing/decide");
-  });
-
-  /**
-   * ⚠️ THE REGRESSION THIS EXISTS TO CATCH. A funded trial is not
-   * credit-metered today, so the pre-existing `!creditMetered` gate already
-   * refuses it — by accident. The SAME 2026-08-31 ruling funds the trial with
-   * real credits (lib/credits/trial-grant.ts). If that ever makes a trial read
-   * as METERED, the old gate opens and starts charging trial users' cards.
-   * Here the trial is metered AND still refused.
-   */
-  it("still refuses when the trial reads as credit-metered", async () => {
-    session.plan = "MAX";
-    session.trialFunded = true;
-    session.creditMetered = true;
-
-    const { status, body } = await call();
-
-    expect(status).toBe(403);
-    expect(body.error).toMatch(/pick a plan/i);
-    expect(body.upgradeHref).toBe(TRIAL_UPGRADE_HREF);
-    expect(mockSessionsCreate).not.toHaveBeenCalled();
-  });
-
-  // ⚠️ THE OTHER HALF OF THE OWNER'S SENTENCE: *"allow them to top up if they
-  // decide to choose an upgraded plan"*. The refusal keys on `trialFunded`,
-  // which is false for any account with a real subscription, so upgrading is
-  // itself the unlock — there is no flag anyone has to remember to clear.
-  it("does not refuse a paying MAX creator who is not on a trial", async () => {
-    session.plan = "MAX";
-    session.trialFunded = false;
-
-    const { status, body } = await call();
-
-    expect(status).toBe(200);
-    expect(body.upgradeHref).toBeUndefined();
-    expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
+    expect(mockPriceRetrieve).not.toHaveBeenCalled();
   });
 });
 

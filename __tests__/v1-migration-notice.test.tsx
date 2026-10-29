@@ -233,9 +233,8 @@ describe("V1 migration notice copy honesty · trial cohort", () => {
   it("names the remaining true loss on screen", () => {
     const text = renderNotice();
     expect(text).toContain("What you lost");
-    expect(text).toContain(
-      "Credits are now Pro and Max only. On your current plan you cannot hold or spend credits.",
-    );
+    expect(text).toContain("Editing is now Pro and Max only.");
+    expect(text).not.toContain("Credits are now Pro and Max only.");
     expect(text).not.toContain(
       "The editing tools you had are no longer part of your plan.",
     );
@@ -262,12 +261,17 @@ describe("V1 migration notice copy honesty · trial cohort", () => {
     );
   });
 
-  it("quotes every plan price with both terms", () => {
+  it("quotes every sold plan price with both terms, and no credits footnote", async () => {
     const text = renderNotice();
-    expect(text).not.toContain("Lite:");
-    expect(text).toContain("Pro: $69 per month, or $588 per year.");
-    expect(text).toContain("Max: $99 per month, or $948 per year.");
-    expect(text).toContain("Credits come with Pro and Max only.");
+    const { PRICING, SOLD_TIERS, TIER_SHORT_NAME } = await import("@/lib/pricing-display");
+    for (const t of SOLD_TIERS) {
+      expect(text).toContain(
+        `${TIER_SHORT_NAME[t]}: $${PRICING[t].monthly} per month, or $${PRICING[t].yearlyTotal} per year.`,
+      );
+    }
+    // Lite is quoted exactly when it is a sold tier (it returns through SOLD_TIERS).
+    expect(text.includes("Lite:")).toBe((SOLD_TIERS as readonly string[]).includes("lite"));
+    expect(text).not.toContain("Credits come with Pro and Max only.");
   });
 
   it("uses no em dashes or en dashes on screen", () => {
@@ -295,7 +299,8 @@ describe("V1 migration notice copy honesty · payer cohort", () => {
 
   it("still quotes the plan lineup", () => {
     const text = renderNotice();
-    expect(text).not.toContain("Lite:");
+    // 2026-10-23 ruling: Lite is on sale again, so the lineup names it.
+    expect(text).toContain("Lite:");
     expect(text).toContain(
       "These are the plans if you ever want to move. Your current plan and price stay as they are.",
     );

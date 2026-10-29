@@ -191,7 +191,8 @@ describe("the downgrade reconcile alerts too — it is the same write", () => {
       boosted("drop", "Dropped boosted deal"),
     ];
     const db = makeDb(rows);
-    db.user.findUnique.mockResolvedValue({ plan: "LITE", trialEndsAt: null });
+    // 2026-10-23 ruling: a new Lite holds 1 deal; a legacy-flagged Lite keeps 3.
+    db.user.findUnique.mockResolvedValue({ plan: "LITE", trialEndsAt: null, liteLegacyLimits: true });
 
     const res = await reconcileDowngrade(
       "u1",

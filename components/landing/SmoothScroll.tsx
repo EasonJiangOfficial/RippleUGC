@@ -13,11 +13,9 @@
  * ═══ ⚠️ LENIS AND CSS SCROLL-SNAP: WHY THE SNAP IS TURNED OFF WHILE THIS IS
  *     MOUNTED, AND WHY THAT IS NOT A TEST BEING WEAKENED ═════════════════════
  *
- * `app/globals.css` sets `scroll-snap-type: y proximity` on `html, body` for
- * the typeform stage, and `app/__tests__/landing-typeform.test.ts` ("⛔ NO
- * SCROLL-JACKING") pins that it is PROXIMITY, never `mandatory`, and never
- * `scroll-snap-stop: always`. Every one of those assertions still stands and
- * this file does not touch them.
+ * `app/globals.css` sets `scroll-snap-type: y proximity` on `html, body`:
+ * PROXIMITY, never `mandatory`, and never `scroll-snap-stop: always` ("⛔ NO
+ * SCROLL-JACKING"). This file does not touch that rule.
  *
  * What cannot both be true is Lenis and native snap on the SAME scroller.
  * Lenis animates `window.scrollTo` frame by frame; the browser's snap engine
@@ -25,23 +23,20 @@
  * Lenis writes is a fresh "rest" as far as the snap engine is concerned, so
  * the two fight: the stage jitters and, at low velocity, never settles.
  *
- * ⛔ THE FIX IS NOT TO DELETE THE SNAP RULE. It is the whole reason the
- * typeform stage lands with its step counter clear of the fixed nav, and the
- * guard is right to keep it. Instead `lenis` adds the class `lenis-smooth` to
+ * ⛔ THE FIX IS NOT TO DELETE THE SNAP RULE. Its `scroll-padding-top` keeps
+ * anchored sections clear of the fixed nav. Instead `lenis` adds the class `lenis-smooth` to
  * `<html>` while it is running, and one rule in globals.css turns the snap
  * OFF for exactly that duration:
  *
  *     html.lenis-smooth, html.lenis-smooth body { scroll-snap-type: none; }
  *
- * So the CSS the guard reads is unchanged, the declaration it requires is
- * still there, and a visitor with JavaScript off — or with reduced motion, who
+ * So the snap CSS is unchanged, and a visitor with JavaScript off — or with reduced motion, who
  * never gets Lenis at all — gets the native snap exactly as before. The two
  * mechanisms take turns rather than overlapping.
  *
- * ⛔ NO `lenis/snap`. It would put the stage's landing position back under
- * JavaScript control, which is the scroll-jacking the guard's title forbids;
- * a visitor who flicks past the typeform must reach the plans, not be pulled
- * back to a question.
+ * ⛔ NO `lenis/snap`. It would put a section's landing position under
+ * JavaScript control, which is scroll-jacking; a visitor who flicks past a
+ * section must reach the next one, not be pulled back.
  *
  * ⛔ REDUCED MOTION GETS NO LENIS AT ALL. Easing IS motion, applied to the one
  * gesture a visitor cannot opt out of. The effect hook returns before

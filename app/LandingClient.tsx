@@ -25,7 +25,7 @@ import Testimonials from "@/components/landing/Testimonials";
 import LandingFaq from "@/components/landing/LandingFaq";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
-import { Sparkles, Rocket, Check, X, ArrowUp } from "lucide-react";
+import { Sparkles, Zap, Rocket, Check, X, ArrowUp } from "lucide-react";
 import {
   PRICING,
   formatPrice,
@@ -35,13 +35,10 @@ import {
 // shared source per tier and no per-card literal can come back.
 import {
   CARD_TIERS,
-  planCreditsLineIndex,
   planLines,
   planNotLines,
   TRIAL_VARS,
 } from "@/lib/i18n/en/landing/pricing";
-import { PostingRailsNote } from "@/components/pricing/PostingRailsNote";
-import { CreditsTip } from "@/components/pricing/CreditsTip";
 import { readInterval, writeInterval } from "@/components/pricing/flow/storage";
 import { Toggle } from "@/components/ui/Toggle";
 import {
@@ -103,8 +100,9 @@ const stagger = {
  * CONTROL moved to `/editing`. What stays is this provider, because:
  *
  *   · `LandingPageBody` and the components it mounts call `useEditorT`.
- *     Without the provider every one of them silently falls back to English, and the four
- *     landing catalogues that were written on 2026-08-31 become dead files.
+ *     Without the provider every one of them silently falls back to English,
+ *     and the four landing catalogues that were written on 2026-08-31 become
+ *     dead files.
  *   · `EditorDirection` is what makes an Urdu reader's landing page read right
  *     to left, and it is the ONLY direction mechanism.
  *   · The store is `localStorage["ripple.editor.locale"]`, shared with
@@ -374,15 +372,13 @@ function LandingPageBody() {
    * be able to SWITCH, so the big number follows the toggle again.
    *
    * ⚠️ MONTHLY IS THE DEFAULT HERE AND YEARLY IS THE DEFAULT ON `/pricing`,
-   * and the difference is deliberate: this surface sits directly under a
-   * result chapter that has just quoted a MONTHLY earnings figure, and two
-   * monthly numbers compare while a yearly-effective price against a monthly
-   * income does not.
+   * and the difference is deliberate: the landing card's big number is the
+   * monthly price, which is the figure a first-time visitor compares.
    *
-   * ⚠️ RESTORED AFTER MOUNT, NEVER DURING RENDER — the same rule the answers
-   * follow two hooks down. Reading `localStorage` during render is a hydration
-   * mismatch, and monthly is both the SSR value and the fallback, so the one
-   * frame before the effect lands is the default state and not a wrong one.
+   * ⚠️ RESTORED AFTER MOUNT, NEVER DURING RENDER. Reading `localStorage` during
+   * render is a hydration mismatch, and monthly is both the SSR value and the
+   * fallback, so the one frame before the effect lands is the default state
+   * and not a wrong one.
    */
   const [yearly, setYearly] = useState(false);
   useEffect(() => setYearly(readInterval() === "yearly"), []);
@@ -390,8 +386,6 @@ function LandingPageBody() {
     setYearly(next);
     writeInterval(next ? "yearly" : "monthly");
   };
-  // ⬅️ NO QUESTIONNAIRE STATE (owner, 2026-10-23: *"get rid of the typeform
-  // thing and just show the pricing cards"*). The cards render for everyone.
   const [showContact, setShowContact] = useState(false);
   const [contactForm, setContactForm] = useState({ name: "", email: "", company: "", message: "" });
   const [contactStatus, setContactStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
@@ -702,8 +696,8 @@ function LandingPageBody() {
 
           A 400svh scroll track with one pinned stage inside it. Everything it
           needs lives in the component; the page just mounts it. It adds NO
-          `scroll-snap-align`, so it never competes with the typeform stage
-          below for the page's `y proximity` snap. */}
+          `scroll-snap-align`, so the page's `y proximity` snap never pulls
+          on it. */}
       <WordStack />
 
       {/* ── SECTION 4: the brand ribbon ────────────────────────────
@@ -795,226 +789,214 @@ function LandingPageBody() {
           sections; this removal is landing-page-only. */}
 
       {/* ── Pricing ────────────────────────────────────────────────── */}
-      {/* ═══ THE PRICING SECTION IS THE CARDS (owner, 2026-10-23) ════════════
-          *"get rid of the typeform thing and just show the pricing cards"*,
-          then *"remove the typeform from everywhere"*. The questionnaire that
-          used to gate these cards is unmounted; every visitor sees the plans.
-          `.landing-quiz` + `.surface-display` keep the Klein-blue band the
-          cards always sat on, so the `--loud-*` ink on the toggle still reads. */}
+      {/* ⚠️ THE SECTION CARRIES NO 1200px COLUMN. The Klein-blue band is full
+          bleed and `.landing-container` clamps the heading and the cards, so
+          nothing needs a `100vw` breakout (which would add a scrollbar's
+          width of horizontal overflow on every desktop that shows one). */}
       <section id="pricing" data-landing-anchor>
-        <div className="landing-quiz surface-display graticule pt-[6vh] md:pt-[10vh]">
-          {/* ═══ THE CARDS, SIMPLE AND WIDE (2026-09-04) ═══════════════════════
-             Owner: *"For these pricing cards make them simpler and wider as
-             well. Bro, there's just so much reiteration of everything. There
-             are so many fucking words. It's so wordy. No one wants to read all
-             this. Honestly instead of framing it as charging per UGC video,
-             just use the actual price because if they filled out the form they
-             can see the potential earnings they have. They can easily just
-             compare the potential earnings to the cost of the subscription.
-             Get rid of the subtext under the subscription name."*
+        {/* ═══ THE PRICING SECTION IS THE CARDS, AND NOTHING ELSE ═════════════
+            Owner, 2026-10-23: *"make sure lite plan is still a thing and shows
+            up on landing page, also get rid of the typeform thing and just
+            show the pricing cards"*.
 
-             A card is now: the small tag, the name, the monthly price as the
-             big number, one line with the yearly price, "What you get" (at
-             most five noun lines, `planLines`), "Not included" on Pro, the
-             button. Two cards, Pro and Max (owner, 2026-10-21: *"Old plans
-             exactly"*; Lite is off sale), spanning the section's content width
-             (.landing-container), two equal columns, 24px gap, no max-w on
-             the grid.
+            ⬅️ WHAT WENT. The earnings typeform (four questions, a reveal, a
+            recommendation) and everything that hung off it: the gate that kept
+            the cards unrendered until the visitor finished, the "Recommended
+            for you" badge, the saved-answers restore, the credits `i` and the
+            posting-rails footnote. The cards are no longer a conditional
+            render because there is nothing left to be conditional on.
 
-             ⬅️ WHAT WENT: the tagline under the name; the "N UGC videos /mo"
-             headline and its "what N videos pay you, not a video limit"
-             caption (vidsForPrice is no longer read here); the monthly/yearly
-             toggle (both prices print on every card now); PlanEarningsBadge
-             (the "You'd make $X/mo on Pro" badge, its tooltip, the orange
-             clip paragraph and the posting-cap link); "Everything in ...,
-             plus:"; the long PLAN_LANDING_INCLUDED bullets.
+            ⚠️ THE GROUND IS STILL KLEIN BLUE. `.landing-quiz` re-grounds the
+            `--loud-*` tokens the Monthly / Yearly labels are painted from, and
+            `.surface-display` paints the plate from `--loud`. Without the first
+            the labels measure 3.90:1 on Klein; without the second they sit on
+            the page's white and vanish. Both stay.
 
-             ⚠️ THE DISABLED-FEATURE ROWS the old Max literal carried are
-             PRESERVED HERE VERBATIM, because
-             app/__tests__/landing-no-ai-feedback.test.ts requires this file's
-             raw source to still contain them — re-enabling those features is
-             a revert, not archaeology. They are ABSENT from what renders:
+            ⚠️ ONE ANCHOR, `#pricing`, and the nav's "Pricing" link points at
+            it. The cards carry `#plan-lite`, `#plan-pro` and `#plan-max`.
 
-               "AI Video Feedback — brain-response scoring",   (AI Video Feedback UI disabled, pending re-enable)
-               "Free creator portfolio website",              (portfolio generation UI disabled, pending re-enable)
+            ═══ THE CARDS ═══════════════════════════════════════════════════
+            Three cards: Lite, Pro, Max (owner, 2026-08-10: *"where is the
+            light plan? Light plan should be a card as well."*), each the name,
+            the monthly price as the big number, one line with the yearly
+            price, "What you get" (at most five noun lines, `planLines`),
+            "Not included" on Lite and Pro, and the button. Three equal
+            columns from `md`, 24px gap, spanning .landing-container.
 
-             (A third row, the daily auto-warmups, is gone for good with
-             boosted posting, 2026-10-21. It is not restorable.)
+            ⛔ NO CREDIT COUNT ON ANY CARD (owner, 2026-10-23: *"Just offer
+            editing services for Pro and Max. Don't offer any credits."*).
 
-             */}
-          <div className="landing-container pb-[6vh] md:pb-[10vh]">
-          {/* ⛳ THE BILLING TOGGLE. Owner: *"Also I don't see the yearly toggle
-              to get to the yearly prices."* `components/ui/Toggle` is the
-              canonical switch for the whole app and its own docblock forbids a
-              fifth implementation, so this is the same control `/pricing`
-              uses, with the two labels either side of it. The labels are a
-              real part of the control's meaning, so they are catalogue keys
-              and the switch carries an `aria-label` of its own. */}
-          <div className="flex items-center justify-center gap-3">
-            <span
-              className={`text-control ${yearly ? "text-[var(--loud-muted)]" : "text-[var(--loud-text)]"}`}
-            >
-              {t("flow.cards.monthly")}
-            </span>
-            <Toggle
-              checked={yearly}
-              onChange={chooseInterval}
-              ariaLabel={t("flow.cards.intervalAria")}
-              tone="blue"
-            />
-            <span
-              className={`text-control ${yearly ? "text-[var(--loud-text)]" : "text-[var(--loud-muted)]"}`}
-            >
-              {t("flow.cards.yearly")}
-            </span>
-          </div>
-        <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
-          {CARD_TIERS.map((key) =>
-            // i18n-exempt: `name` is the tier's PRODUCT NAME, the same word on
-            // every surface and in every language. The tag above it is copy,
-            // so it is a catalogue key.
-            key === "pro"
-              ? { key, name: "Pro", Icon: Sparkles, badgeKey: "pricing.badgeMostPopular" as const, featured: true }
-              : { key, name: "Max", Icon: Rocket, badgeKey: "pricing.badgePowerCreator" as const, featured: false },
-          ).map((card) => (
-            <motion.div
-              key={card.key}
-              initial={mounted && !isMobile ? "hidden" : false}
-              whileInView="visible"
-              viewport={{ once: true, amount: 0.2 }}
-              variants={fadeUp}
-              id={`plan-${card.key}`}
-              data-landing-anchor
-              data-testid="plan-card"
-              className={`relative bg-[var(--surface)] p-6 flex flex-col ${card.featured ? "z-10 border-2 border-[var(--landing-blue)]" : "border border-[var(--hairline)]"}`}
-            >
-              {card.badgeKey ? (
-                <div className="landing-eyebrow absolute -top-3.5 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap bg-[var(--landing-blue)] px-4 py-1.5 text-white" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */>
-                  <card.Icon className="w-3 h-3" />
-                  {t(card.badgeKey)}
-                </div>
-              ) : null}
-              <h3 className="text-heading-2 text-themed">{card.name}</h3>
-              {/* THE PRICE. `dir="ltr"` keeps the $ before the figure in Urdu;
-                  the yearly line carries its $ inside the catalogue value, so
-                  translate()'s bidi isolate handles that one. Both figures
-                  come from PRICING and go through formatPrice. */}
-              {/* ⛳ THE BIG NUMBER IS WHICHEVER INTERVAL THE TOGGLE IS ON, and
-                  the line under it says what that number means. On Monthly
-                  that is the yearly OFFER ("or $124/mo billed yearly, ...");
-                  on Yearly the per-month figure above is already the yearly
-                  one, so the line states the total and the discount instead.
-                  ⛔ Both figures come from `PRICING` and go through
-                  `formatPrice`. No arithmetic here. */}
-              <p className="mt-5 flex items-baseline gap-1.5" dir="ltr">
-                <span className="nums text-5xl font-extrabold text-themed leading-none tracking-tight">
-                  {`$${formatPrice(
-                    yearly
-                      ? PRICING[card.key].yearlyMonthly
-                      : PRICING[card.key].monthly,
-                  )}`}
-                </span>
-                <span className="text-base font-semibold text-themed-dim">
-                  {t("pricing.perMonthUnit")}
-                </span>
-              </p>
-              <p className="nums mt-2 text-sm text-themed-muted">
-                {yearly
-                  ? t("flow.cards.billedYearly", {
-                      total: PRICING[card.key].yearlyTotal.toLocaleString("en-US"),
-                      percent: PRICING[card.key].annualDiscountPercent,
-                    })
-                  : t("pricing.yearlyBilling", {
-                      monthly: formatPrice(PRICING[card.key].yearlyMonthly),
-                      total: PRICING[card.key].yearlyTotal.toLocaleString("en-US"),
-                      percent: PRICING[card.key].annualDiscountPercent,
-                    })}
-              </p>
+            ⚠️ THE DISABLED-FEATURE ROWS the old Max literal carried are
+            PRESERVED HERE VERBATIM, because
+            app/__tests__/landing-no-ai-feedback.test.ts requires this file's
+            raw source to still contain them — re-enabling those features is
+            a revert, not archaeology. They are ABSENT from what renders:
 
-              <p className="mt-6 text-sm font-semibold text-themed">
-                {t("plan.getHeading")}
-              </p>
-              <ul className="mt-3 flex flex-col gap-2 text-sm text-themed">
-                {planLines(t, card.key).map((item, i) => (
-                  <li key={item} className="flex items-center gap-2.5">
-                    <Check className="h-4 w-4 shrink-0 text-[var(--landing-blue)]" />
-                    <span className="inline-flex items-center gap-1.5">
-                      {item}
-                      {/* THE ONE ROW THAT SAYS "credits" carries the credits
-                          `i` (owner, 2026-09-04: *"next to the credits have an
-                          i that breaks down how many videos those credits will
-                          get you"*). Matched by the catalogue KEY, so it lands
-                          on the right row in every locale. */}
-                      {i === planCreditsLineIndex(card.key) ? (
-                        <CreditsTip
-                          t={t}
-                          plan={card.key === "pro" ? "PRO" : "MAX"}
-                          className="text-[var(--landing-blue)]"
-                        />
-                      ) : null}
+              "AI Video Feedback — brain-response scoring",   (AI Video Feedback UI disabled, pending re-enable)
+              "Free creator portfolio website",              (portfolio generation UI disabled, pending re-enable)
+
+            (A third row, the daily auto-warmups, is gone for good with
+            boosted posting, 2026-10-21. It is not restorable.) */}
+        <div className="landing-quiz surface-display">
+          <div className="landing-container py-[10vh] md:py-[14vh]">
+            {/* The eyebrow is the section's heading for assistive tech too. */}
+            <h2 className="landing-eyebrow text-center text-[var(--loud-muted)]">
+              {t("pricing.costEyebrow")}
+            </h2>
+            {/* ⛳ THE BILLING TOGGLE. `components/ui/Toggle` is the canonical
+                switch for the whole app and its own docblock forbids a fifth
+                implementation, so this is the same control `/pricing` uses,
+                with the two labels either side of it. The labels are a real
+                part of the control's meaning, so they are catalogue keys and
+                the switch carries an `aria-label` of its own. */}
+            <div className="mt-8 flex items-center justify-center gap-3">
+              <span
+                className={`text-control ${yearly ? "text-[var(--loud-muted)]" : "text-[var(--loud-text)]"}`}
+              >
+                {t("flow.cards.monthly")}
+              </span>
+              <Toggle
+                checked={yearly}
+                onChange={chooseInterval}
+                ariaLabel={t("flow.cards.intervalAria")}
+                tone="blue"
+              />
+              <span
+                className={`text-control ${yearly ? "text-[var(--loud-text)]" : "text-[var(--loud-muted)]"}`}
+              >
+                {t("flow.cards.yearly")}
+              </span>
+            </div>
+            <div className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+              {CARD_TIERS.map((key) =>
+                // i18n-exempt: `name` is the tier's PRODUCT NAME, the same word
+                // on every surface and in every language. The tag above it is
+                // copy, so it is a catalogue key.
+                key === "lite"
+                  ? { key, name: "Lite", Icon: Zap, badgeKey: null, featured: false }
+                  : key === "pro"
+                    ? { key, name: "Pro", Icon: Sparkles, badgeKey: "pricing.badgeMostPopular" as const, featured: true }
+                    : { key, name: "Max", Icon: Rocket, badgeKey: "pricing.badgePowerCreator" as const, featured: false },
+              ).map((card) => (
+                <motion.div
+                  key={card.key}
+                  initial={mounted && !isMobile ? "hidden" : false}
+                  whileInView="visible"
+                  viewport={{ once: true, amount: 0.2 }}
+                  variants={fadeUp}
+                  id={`plan-${card.key}`}
+                  data-landing-anchor
+                  data-testid="plan-card"
+                  // One 1px hairline on every card (review UI-5, 2026-10-23): the
+                  // featured card's 2px blue border was the same blue as the
+                  // section plate, so it vanished and Pro's white read 2px
+                  // inset against Lite and Max. The badge and the filled
+                  // button mark Pro; `z-10` keeps the badge over its neighbours.
+                  className={`relative border border-[var(--hairline)] bg-[var(--surface)] p-6 flex flex-col ${card.featured ? "z-10" : ""}`}
+                >
+                  {card.badgeKey ? (
+                    <div className="landing-eyebrow absolute -top-3.5 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap bg-[var(--landing-blue)] px-4 py-1.5 text-white" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */>
+                      <card.Icon className="w-3 h-3" />
+                      {t(card.badgeKey)}
+                    </div>
+                  ) : null}
+                  <h3 className="text-heading-2 text-themed">{card.name}</h3>
+                  {/* THE PRICE. `dir="ltr"` keeps the $ before the figure in
+                      Urdu; the yearly line carries its $ inside the catalogue
+                      value, so translate()'s bidi isolate handles that one.
+                      ⛳ THE BIG NUMBER IS WHICHEVER INTERVAL THE TOGGLE IS ON,
+                      and the line under it says what that number means. On
+                      Monthly that is the yearly OFFER ("or $X/mo billed
+                      yearly, ..."); on Yearly the per-month figure above is
+                      already the yearly one, so the line states the total and
+                      the discount instead.
+                      ⛔ Both figures come from `PRICING` and go through
+                      `formatPrice`. No arithmetic here. */}
+                  <p className="mt-5 flex items-baseline gap-1.5" dir="ltr">
+                    <span className="nums text-5xl font-extrabold text-themed leading-none tracking-tight">
+                      {`$${formatPrice(
+                        yearly
+                          ? PRICING[card.key].yearlyMonthly
+                          : PRICING[card.key].monthly,
+                      )}`}
                     </span>
-                  </li>
-                ))}
-              </ul>
-
-              {planNotLines(t, card.key).length > 0 ? (
-                /* Pro has one real absence; Max has none and prints nothing. */
-                <div className="mt-4 border-t border-[var(--hairline)] pt-4">
-                  <p className="text-sm font-semibold text-themed-dim">
-                    {t("plan.notHeading")}
+                    <span className="text-base font-semibold text-themed-dim">
+                      {t("pricing.perMonthUnit")}
+                    </span>
                   </p>
-                  <ul className="mt-2 flex flex-col gap-2 text-sm text-themed-dim">
-                    {planNotLines(t, card.key).map((item) => (
+                  <p className="nums mt-2 text-sm text-themed-muted">
+                    {yearly
+                      ? t("flow.cards.billedYearly", {
+                          total: PRICING[card.key].yearlyTotal.toLocaleString("en-US"),
+                          percent: PRICING[card.key].annualDiscountPercent,
+                        })
+                      : t("pricing.yearlyBilling", {
+                          monthly: formatPrice(PRICING[card.key].yearlyMonthly),
+                          total: PRICING[card.key].yearlyTotal.toLocaleString("en-US"),
+                          percent: PRICING[card.key].annualDiscountPercent,
+                        })}
+                  </p>
+
+                  <p className="mt-6 text-sm font-semibold text-themed">
+                    {t("plan.getHeading")}
+                  </p>
+                  <ul className="mt-3 flex flex-col gap-2 text-sm text-themed">
+                    {planLines(t, card.key).map((item) => (
                       <li key={item} className="flex items-center gap-2.5">
-                        <X className="w-4 h-4 shrink-0" />
+                        <Check className="h-4 w-4 shrink-0 text-[var(--landing-blue)]" />
                         <span>{item}</span>
                       </li>
                     ))}
                   </ul>
-                </div>
-              ) : null}
 
-              {/* ⚠️ THE MAX BUTTON IS THE TRIAL ENTRY POINT (owner, 2026-09-01:
-                  *"change button on max to 7 day free trial of max"*).
-                  ⛔ THE HREF IS THE SAME `/register?plan=${card.key}` every card
-                  uses — registration, never a Stripe checkout. */}
-              <div className="mt-auto pt-6">
-                {/* ⛳ THE INTERVAL TRAVELS WITH THE TIER NOW (2026-09-04).
-                    ⚠️ THE RULE ABOVE IS UNCHANGED: every card links to the
-                    SAME shape, registration and never a Stripe checkout. What
-                    is added is the answer the visitor already gave on this
-                    screen. The toggle over these cards was decorative past the
-                    first click: `/register` forwarded only `plan`, and
-                    `/pricing` opened on a hard-coded yearly, so somebody who
-                    deliberately chose Monthly, picked a plan and signed up
-                    landed on a yearly card. `app/register/page.tsx` forwards
-                    both hops now and `app/pricing/page.tsx` reads them. */}
-                <Link
-                  href={`/register?plan=${card.key}&interval=${yearly ? "yearly" : "monthly"}`}
-                  className={`block py-3.5 text-center text-sm font-semibold transition-colors duration-state ease-state ${card.featured || card.key === "max" ? "bg-[var(--landing-blue)] text-white hover:bg-[var(--landing-blue-hover)]" : "border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]"}`}
-                >
-                  {card.key === "max"
-                    ? t("pricing.trialCtaMax", TRIAL_VARS)
-                    : t("pricing.choose", { plan: card.name })}
-                </Link>
-                {/* "No card required" is a promise the register route keeps. */}
-                {card.key === "max" ? (
-                  <p className="mt-3 text-center text-xs text-themed-dim">
-                    {t("pricing.trialNoCard")}{" "}
-                    {t("pricing.trialFinePrint", TRIAL_VARS)}
-                  </p>
-                ) : null}
-              </div>
-            </motion.div>
-          ))}
-          </div>
-          {/* THE POSTING FACT, as a footnote under the cards: posting is free
-              on every plan and credits are only for editing. It is the one
-              sentence-block left on the cards' side. */}
-          <PostingRailsNote
-            summary={t("plan.railsSummary")}
-            className="mx-auto mt-8 max-w-2xl text-center text-xs text-[var(--loud-muted)]"
-          />
+                  {planNotLines(t, card.key).length > 0 ? (
+                    /* Lite and Pro each have one real absence; Max has none
+                       and prints nothing. */
+                    <div className="mt-4 border-t border-[var(--hairline)] pt-4">
+                      <p className="text-sm font-semibold text-themed-dim">
+                        {t("plan.notHeading")}
+                      </p>
+                      <ul className="mt-2 flex flex-col gap-2 text-sm text-themed-dim">
+                        {planNotLines(t, card.key).map((item) => (
+                          <li key={item} className="flex items-center gap-2.5">
+                            <X className="w-4 h-4 shrink-0" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
+                  {/* ⚠️ THE MAX BUTTON IS THE TRIAL ENTRY POINT (owner,
+                      2026-09-01: *"change button on max to 7 day free trial of
+                      max"*).
+                      ⛔ THE HREF IS THE SAME `/register?plan=${card.key}` every
+                      card uses — registration, never a Stripe checkout. */}
+                  <div className="mt-auto pt-6">
+                    {/* ⛳ THE INTERVAL TRAVELS WITH THE TIER (2026-09-04).
+                        Every card links to the SAME shape, registration and
+                        never a Stripe checkout, plus the answer the visitor
+                        already gave on this screen: `/register` forwards both
+                        hops and `/pricing` reads them. */}
+                    <Link
+                      href={`/register?plan=${card.key}&interval=${yearly ? "yearly" : "monthly"}`}
+                      className={`block py-3.5 text-center text-sm font-semibold transition-colors duration-state ease-state ${card.featured || card.key === "max" ? "bg-[var(--landing-blue)] text-white hover:bg-[var(--landing-blue-hover)]" : "border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]"}`}
+                    >
+                      {card.key === "max"
+                        ? t("pricing.trialCtaMax", TRIAL_VARS)
+                        : t("pricing.choose", { plan: card.name })}
+                    </Link>
+                    {/* "No card required" is a promise the register route keeps. */}
+                    {card.key === "max" ? (
+                      <p className="mt-3 text-center text-xs text-themed-dim">
+                        {t("pricing.trialNoCard")}{" "}
+                        {t("pricing.trialFinePrint", TRIAL_VARS)}
+                      </p>
+                    ) : null}
+                  </div>
+                </motion.div>
+              ))}
+            </div>
           </div>
         </div>
       </section>

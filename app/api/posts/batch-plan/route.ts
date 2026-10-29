@@ -1555,8 +1555,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json(
           {
             error:
-              "Sending videos to the editors is available on the Pro and Max plans. " +
-              "Un-mark these and plan them without an editor.",
+              offer.reason === "EDITING_PAUSED"
+                ? offer.detail
+                : "Sending videos to the editors is available on the Pro and Max plans. " +
+                  "Un-mark these and plan them without an editor.",
             code: offer.reason,
             // `evaluateBatchEditAssign` already says whether a plan change
             // fixes it; carry that to the wire so `planRefusalAction` renders
@@ -1576,7 +1578,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         const status =
           offer.blocked.reason === "TRIAL_EDIT_LIMIT"
             ? 403
-            : offer.blocked.reason === "INSUFFICIENT_CREDITS" ||
+            : offer.blocked.reason === "MONTHLY_EDIT_LIMIT" ||
                 offer.blocked.reason === "ACCOUNT_FROZEN"
               ? 402
               : 400;

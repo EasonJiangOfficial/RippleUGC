@@ -22,7 +22,6 @@ import { Button } from "@/components/ui/Button";
 import { CreditBalanceCard } from "@/components/credits/CreditBalanceCard";
 import { SidebarCredits } from "@/components/credits/SidebarCredits";
 import {
-  EditCostNote,
   PremiumPostCostNote,
   PremiumPostCostSuffix,
 } from "@/components/credits/ActionCostNote";
@@ -88,10 +87,6 @@ export function CreditsUnlimitedStates() {
   if (ready.surface === "note") {
     return (
       <div className="max-w-md space-y-4 surface-card p-5" data-testid="cost-notes">
-        <div className="space-y-1.5">
-          <Button variant="secondary">Send to editors</Button>
-          <EditCostNote testId="harness-edit-note" />
-        </div>
         <div className="space-y-1.5">
           <Button>
             Schedule

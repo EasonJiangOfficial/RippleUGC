@@ -29,6 +29,7 @@ import {
 import { headObject } from "@/lib/storage";
 import { defaultPlannerScheduledAt as defaultScheduledAt, creatorPlannerTimeZone as creatorTimeZone } from "@/lib/planner/default-time";
 import { remainingTrialEdits } from "@/lib/editor/trial-subsidy";
+import { remainingMonthlyEdits } from "@/lib/editor/monthly-edit-budget";
 import { excludeCommunityCampaigns } from "@/lib/campaign-categories";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
@@ -89,6 +90,26 @@ export interface CreatorEditRequestGate {
    * submit between this read and that one.
    */
   trialEditsRemaining: number | null;
+  /**
+   * Included edits left in this billing period (owner, 2026-10-23: editing
+   * comes with Pro and Max, an admin sets the limit), or `null` when no
+   * monthly limit applies: an unlimited setting, a non-metered plan (LITE,
+   * FREE, ADMIN, a full admin) or a trial (its own five-edit cap applies).
+   *
+   * Only videos OVER this number cost `requiredCredits` each, from purchased
+   * credits — so `balanceCredits` and `requiredCredits` stay on the gate.
+   *
+   * ⚠️ ADVISORY, like `trialEditsRemaining`. The authority is the count
+   * `createEditRequest` takes under the creator's advisory lock.
+   */
+  monthlyEditsRemaining: number | null;
+  /**
+   * The plan's monthly edit limit is 0: an admin paused editing. No edit is
+   * sent and none is sold, so every surface says "Editing is paused" before
+   * the creator assembles anything. `monthlyEditsRemaining` is null here, so
+   * nothing is priced. Advisory; `createEditRequest`'s 403 is the authority.
+   */
+  editingPaused: boolean;
 }
 
 /**
@@ -133,12 +154,14 @@ export async function resolveCreatorEditRequestGate(
       // columns down from the route to save the read would put a second copy of
       // the trial rule in every caller.
       trialEditsRemaining: await remainingTrialEdits(userId),
+      monthlyEditsRemaining: null,
+      editingPaused: false,
     };
   }
 
-  const [balance, trialEditsRemaining] = await Promise.all([
+  const [balance, included] = await Promise.all([
     getCreditBalance(userId),
-    remainingTrialEdits(userId),
+    includedEditsLeft(userId, plan),
   ]);
   return {
     plan,
@@ -147,8 +170,49 @@ export async function resolveCreatorEditRequestGate(
     balanceCredits: balance.balanceCredits,
     requiredCredits: EDIT_REQUEST_CREDIT_COST,
     accountStatus: balance.status,
-    trialEditsRemaining,
+    ...included,
   };
+}
+
+/**
+ * The edits a metered creator gets without spending credits: the trial's own
+ * subsidised edits, or the month's included Pro / Max edits. Shared by the
+ * gate and `GET /api/credits/balance`, so the sidebar and /credits never call
+ * a creator short of credits while the plan still covers the next edit.
+ */
+export async function includedEditsLeft(
+  userId: string,
+  plan: Plan,
+): Promise<
+  Pick<CreatorEditRequestGate, "trialEditsRemaining" | "monthlyEditsRemaining" | "editingPaused">
+> {
+  const [trialEditsRemaining, user] = await Promise.all([
+    remainingTrialEdits(userId),
+    prisma.user.findUnique({ where: { id: userId }, select: { id: true, createdAt: true, adminRole: true } }),
+  ]);
+  // A trial is never debited (its five-edit cap is the bound), so the
+  // monthly limit does not apply to it.
+  const left =
+    trialEditsRemaining === null && user ? await remainingMonthlyEdits(prisma, user, plan) : null;
+  // A paused plan (limit 0) prices nothing (`monthlyEditsRemaining` null, so
+  // no pack is sold for it) and says so (`editingPaused`), so no surface calls
+  // the next edit "included" and the creator never meets the 403 cold.
+  return {
+    trialEditsRemaining,
+    monthlyEditsRemaining: left === "PAUSED" ? null : left,
+    editingPaused: left === "PAUSED",
+  };
+}
+
+/**
+ * Does the creator's next edit need purchased credits? Only a Pro / Max month
+ * whose included edits are used. A trial never spends credits (its five-edit
+ * cap is the bound), and an unlimited or paused month never sells one.
+ */
+export function nextEditNeedsCredits(
+  included: Pick<CreatorEditRequestGate, "trialEditsRemaining" | "monthlyEditsRemaining">,
+): boolean {
+  return included.trialEditsRemaining === null && included.monthlyEditsRemaining === 0;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

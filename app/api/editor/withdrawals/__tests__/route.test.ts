@@ -356,7 +356,7 @@ describe("POST — the refusals", () => {
       ok: false,
       refusal: "BELOW_MINIMUM",
       error:
-        "You need 10.00 credits ($10.00) to withdraw. You have 7.00 — 3.00 more to go.",
+        "You need $10.00 to withdraw. You have $7.00, $3.00 more to go.",
       summary: { ...SUMMARY, availableCents: 700, shortfallCents: 300, canRequest: false },
     });
     const res = await POST(postRequest());

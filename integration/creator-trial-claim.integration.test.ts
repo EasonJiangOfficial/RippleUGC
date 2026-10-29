@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { makeTestPrisma } from "./db";
 
-// Only request identity is stubbed. The handler, Prisma transactions, CAS,
-// account creation, advisory locks and credit ledger run against real Postgres.
+// Only request identity is stubbed. The handler, Prisma transactions and CAS
+// run against real Postgres, and the credit tables are read back for real.
 const identity = vi.hoisted(() => ({ userId: "" }));
 vi.mock("@/lib/session", () => ({ requireSession: async () => ({ userId: identity.userId, error: null }) }));
 vi.mock("@/lib/admin/impersonation", () => ({ guardAdminImpersonation: async () => null }));
@@ -15,6 +15,7 @@ const deferred = vi.hoisted(() => ({tasks: [] as Array<() => Promise<void>>}));
 vi.mock("next/server", async original => ({...await original<typeof import("next/server")>(),after:(task:()=>Promise<void>)=>deferred.tasks.push(task)}));
 vi.mock("@/lib/discord/ensure-user-channels", () => ({ensureUserDiscordChannels:async()=>{throw new Error("Ledger fixture must not run external channel repair");}}));
 import { POST } from "@/app/api/pricing/decision/trial/route";
+import { TRIAL_DURATION_MS } from "@/lib/trial-duration";
 import { prisma as handlerDb } from "@/lib/prisma";
 import { postCreditEntryInTx } from "@/lib/credits/ledger";
 
@@ -34,6 +35,7 @@ async function creator(suffix: string, extra = {}) {
 }
 beforeAll(async () => { await db.$connect(); });
 afterAll(async () => {
+  await db.creditCycleEvent.deleteMany({ where: { userId: { in: ids } } });
   await db.creditLedgerEntry.deleteMany({ where: { userId: { in: ids } } });
   await db.creditAccount.deleteMany({ where: { userId: { in: ids } } });
   await db.user.deleteMany({ where: { id: { in: ids } } });
@@ -71,19 +73,35 @@ describe("creator rollout claim on real Postgres", () => {
     expect(await db.creditLedgerEntry.count({ where: { userId: id } })).toBe(1);
   });
 
-  it("rolls the claim and clock back when the real ledger rejects a frozen account, then retries once", async () => {
-    const id = await creator("rollback", { plan: "MAX", stripeSubscriptionId: null, trialDecisionMade: false });
-    const account = await db.creditAccount.create({ data: { userId: id, status: "FROZEN" } });
-    await expect(POST()).rejects.toThrow();
-    const rejected = await db.user.findUniqueOrThrow({ where: { id } });
-    expect(rejected.creatorTrialAcceptedAt).toBeNull();
-    expect(rejected.creatorTrialGrantedAt).toBeNull();
-    expect(rejected.trialEndsAt).toBeNull();
-    expect(rejected.trialDecisionMade).toBe(false);
+  // ⛔ SPEC CHANGED 2026-10-23 (owner: "Don't offer any credits."). This case
+  // used to prove the claim rolled back when the ledger GRANT failed. There is
+  // no grant now, so it proves the opposite half: the clock is stamped and not
+  // one credit row is written.
+  it("stamps the trial clock once and writes no CreditLedgerEntry or CreditCycleEvent", async () => {
+    const id = await creator("fresh", { plan: "MAX", stripeSubscriptionId: null, trialDecisionMade: false });
+    const replies = await Promise.all(Array.from({ length: 8 }, () => POST()));
+    expect(replies.map(r => r.status)).toEqual(Array(8).fill(200));
+    const claimed = await db.user.findUniqueOrThrow({ where: { id } });
+    expect(claimed.creatorTrialAcceptedAt).not.toBeNull();
+    expect(claimed.creatorTrialGrantedAt).not.toBeNull();
+    expect(claimed.trialEndsAt?.getTime()).toBe(claimed.creatorTrialAcceptedAt!.getTime() + TRIAL_DURATION_MS);
+    expect(claimed.trialDecisionMade).toBe(false);
+    const bodies = await Promise.all(replies.map(r => r.json()));
+    for (const body of bodies) expect(body.trialEndsAt).toBe(claimed.trialEndsAt!.toISOString());
+    expect(await db.creditAccount.findUnique({ where: { userId: id } })).toBeNull();
     expect(await db.creditLedgerEntry.count({ where: { userId: id } })).toBe(0);
-    await db.creditAccount.update({ where: { id: account.id }, data: { status: "ACTIVE" } });
+    expect(await db.creditCycleEvent.count({ where: { userId: id } })).toBe(0);
+  });
+
+  it("writes no credit row for a creator who already holds a credit account", async () => {
+    const id = await creator("funded", { plan: "MAX", stripeSubscriptionId: null, trialDecisionMade: false });
+    await db.creditAccount.create({ data: { userId: id } });
     expect((await POST()).status).toBe(200);
-    expect(Number((await db.creditAccount.findUniqueOrThrow({ where: { id: account.id } })).balanceCredits)).toBe(30);
-    expect(await db.creditLedgerEntry.count({ where: { userId: id } })).toBe(1);
+    const claimed = await db.user.findUniqueOrThrow({ where: { id } });
+    expect(claimed.creatorTrialAcceptedAt).not.toBeNull();
+    expect(claimed.trialEndsAt).not.toBeNull();
+    expect(Number((await db.creditAccount.findUniqueOrThrow({ where: { userId: id } })).balanceCredits)).toBe(0);
+    expect(await db.creditLedgerEntry.count({ where: { userId: id } })).toBe(0);
+    expect(await db.creditCycleEvent.count({ where: { userId: id } })).toBe(0);
   });
 });

@@ -19,8 +19,6 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
-  sendCreditPrice: "Mengirim ke editor dikenai {credits} kredit. Perencanaan itu sendiri gratis.",
-  sendCreditPriceOne: "Mengirim ke editor dikenai {credits} kredit. Perencanaan itu sendiri gratis.",
   "creatorRequest.back": "Kembali ke pengeditan",
   "creatorRequest.title": "Permintaan editor",
   "creatorRequest.loading": "Memuat permintaan Anda…",
@@ -99,8 +97,8 @@ export const marketplace = {
   "request.ingredients.none": "tidak ada bahan terlampir",
   "request.finishedVideos.one": "{count} video jadi",
   "request.finishedVideos.many": "{count} video jadi",
-  "request.ripplePayEstimate": "Untuk pekerjaan yang dibayar Ripple: {credits} kredit",
-  "request.payEarned": "{credits} kredit diperoleh",
+  "request.ripplePayEstimate": "Untuk pekerjaan yang dibayar Ripple: {amount}",
+  "request.payEarned": "{amount} diperoleh",
 
   // ── The reference video ──────────────────────────────────────────────────
   "reference.title": "Video referensi",
@@ -132,7 +130,7 @@ export const marketplace = {
   // ── /editor/queue's marketplace section ──────────────────────────────────
   "claimed.heading": "Pekerjaan marketplace",
   "claimed.deadlineNote":
-    "Jika Anda melewati tenggat, kreator memilih: membuka kembali pekerjaan untuk editor lain, atau membatalkan dan menerima kembali kreditnya. Apa pun pilihannya, Anda tidak mendapat bayaran untuk pekerjaan itu.",
+    "Jika Anda melewati tenggat, kreator memilih: membuka kembali pekerjaan untuk editor lain, atau membatalkannya. Apa pun pilihannya, Anda tidak mendapat bayaran untuk pekerjaan itu.",
   "claimed.empty": "Anda belum mengambil pekerjaan marketplace mana pun.",
   "claimed.emptyLink": "Lihat pool terbuka",
   "claimed.handBack": "Kembalikan",

@@ -38,10 +38,12 @@ import {
 import { PLAN_FEATURES, PLAN_LIMITS } from "@/lib/plan-features";
 import { PLAN_TIERS, isPlanTier } from "@/lib/plan-tiers";
 
-describe("sold tiers (owner, 2026-10-21: \"Old plans exactly\")", () => {
-  it("sells exactly pro / max, in ascending order — LITE is off sale", () => {
-    expect([...SOLD_TIERS]).toEqual(["pro", "max"]);
-    expect(SOLD_TIERS as readonly string[]).not.toContain("lite");
+describe("sold tiers (owner, 2026-10-21: \"Old plans exactly\"; 2026-10-23: Lite is sold)", () => {
+  // SPEC CHANGE 2026-10-23: this required exactly pro / max with LITE off sale.
+  // Owner: "make sure lite plan is still a thing and shows up on landing page".
+  it("sells exactly lite / pro / max, in ascending order of price", () => {
+    expect([...SOLD_TIERS]).toEqual(["lite", "pro", "max"]);
+    expect(MONTHLY_LIST_PRICE.lite).toBeLessThan(MONTHLY_LIST_PRICE.pro);
   });
 
   it("carries the restored pre-V2 prices: Pro $69 / $49 yearly, Max $99 / $79 yearly", () => {
@@ -52,9 +54,10 @@ describe("sold tiers (owner, 2026-10-21: \"Old plans exactly\")", () => {
     // What Stripe must bill once a year.
     expect(PRICING.pro.yearlyTotal).toBe(588);
     expect(PRICING.max.yearlyTotal).toBe(948);
-    // LITE keeps what its existing subscribers pay.
-    expect(MONTHLY_LIST_PRICE.lite).toBe(49);
-    expect(YEARLY_MONTHLY_PRICE.lite).toBe(44);
+    // 2026-10-23 ruling: LITE $29 monthly, $24 a month billed yearly ($288 a year).
+    expect(MONTHLY_LIST_PRICE.lite).toBe(29);
+    expect(YEARLY_MONTHLY_PRICE.lite).toBe(24);
+    expect(PRICING.lite.yearlyTotal).toBe(288);
     // The ladder must stay a ladder.
     expect(MONTHLY_LIST_PRICE.pro).toBeLessThan(MONTHLY_LIST_PRICE.max);
   });
@@ -96,7 +99,8 @@ describe("annual pricing is per-tier and self-consistent", () => {
     // and Max (99-79)/99 = 20%. Pinned as numbers, so neither can move alone.
     expect(ANNUAL_DISCOUNT_PERCENT.pro).toBe(29);
     expect(ANNUAL_DISCOUNT_PERCENT.max).toBe(20);
-    expect(ANNUAL_DISCOUNT_PERCENT.lite).toBe(10);
+    // 2026-10-23 ruling: Lite (29-24)/29 = 17%.
+    expect(ANNUAL_DISCOUNT_PERCENT.lite).toBe(17);
   });
 
   it("ANNUAL_DISCOUNT_PERCENT_MAX is the biggest declared discount on a tier on sale", () => {
@@ -256,7 +260,8 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
 
   it("quotes LITE's real caps rather than hand-written numbers", () => {
     expect(PLAN_LANDING_INCLUDED.lite).toContain(
-      `${PLAN_LIMITS.lite.postsPerDay} video uploads per day`,
+      // 2026-10-23 (review UI-2): Lite says "posts a day", the same unit as Pro and Max.
+      `${PLAN_LIMITS.lite.postsPerDay} posts per day`,
     );
     // Pinned so a caps change can't leave the card stale.
     // ⬅️ WAS `toBe(0)` (2026-08-15). LITE now has a real, non-zero refresh
@@ -409,13 +414,15 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
     ).toBe(true);
   });
 
-  it("the credits row stays excluded for LITE, and no row sells boosted any more", () => {
-    // Credits are what editing (4 per video) spends, and LITE is outside the
-    // credit system entirely. ⬅️ 2026-10-21: the boosted row is gone with
-    // boosted posting, so it is asserted ABSENT rather than lite-false.
-    const credits = PLAN_FEATURES.filter((f) => f.name.startsWith("Credits for"));
-    expect(credits).toHaveLength(1);
-    expect(credits[0].lite).toBe(false);
+  it("no row sells credits or boosted posting", () => {
+    // SPEC CHANGE 2026-10-23 (owner: "Just offer editing services for Pro and
+    // Max. Don't offer any credits."): this required exactly one "Credits for
+    // editing" row with a false LITE cell. The row is gone; editing is stated
+    // as a plain row that LITE lacks and PRO and MAX have. ⬅️ 2026-10-21: the
+    // boosted row is gone with boosted posting.
+    expect(PLAN_FEATURES.filter((f) => /credit/i.test(f.name))).toHaveLength(0);
+    const editing = PLAN_FEATURES.find((f) => f.name === "Video editing done for you")!;
+    expect([editing.lite, editing.pro, editing.max]).toEqual([false, true, true]);
     for (const f of PLAN_FEATURES) expect(f.name).not.toMatch(/boost/i);
   });
 });

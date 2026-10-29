@@ -8,19 +8,13 @@
  * is deliberate; a route that credited optimistically on session creation would
  * hand out credits for abandoned checkouts.
  *
- * ═══ Q8 — LITE NEVER BUYS CREDITS ═════════════════════════════════════════
- * "LITE isn't credit-metered at all" (owner spec Q8). A non-metered plan is
- * refused with 403 rather than sold a pack it can never spend. This mirrors
- * `/api/credits/balance`, which sends a LITE creator no numbers whatsoever, and
- * the two upsell buttons, which never render for them.
- *
- * ═══ ADMIN IS THE ONE UNMETERED PLAN THAT MAY BUY (2026-08-31) ════════════
- * ADMIN is unmetered because it is never CHARGED, not because it is outside
- * the product, and the owner has ruled twice that an admin must be able to buy
- * a pack (*"there should be a buy credits button that goes to a page where I
- * can buy credits"*). The blanket `!creditMetered` 403 turned that link into a
- * dead end — see the docblock of `GET /api/credits/packs`, which admits exactly
- * the same set so the list and the purchase can never disagree.
+ * ═══ PACKS ARE FOR PRO AND MAX ONLY (owner, 2026-10-23) ═══════════════════
+ * Verbatim: *"I want the credit packs live so people can buy editing if they
+ * want"* / packs: *"pro and max"*. The gate is `creditMetered`
+ * (`isCreditMeteredUser` on the EFFECTIVE plan): PRO and MAX buy; a trial,
+ * LITE, FREE, the ADMIN plan and a full admin get a 403 before
+ * any pack is resolved and before Stripe is called. `GET /api/credits/packs`
+ * admits exactly the same set, so the list and the purchase cannot disagree.
  *
  * ⚠️ THE GATE IS THE ONLY THING THIS CHANGED. Nothing about the money path
  * moves: the browser still sends a pack TOKEN, the server still resolves both
@@ -46,9 +40,9 @@ import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
 import { minimumSellablePackCents, packPriceLosesMoney } from "@/lib/credits/pack-floor";
-import { isCreditExempt } from "@/lib/credits/debit";
 import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
+import { monthlyEditingPaused } from "@/lib/editor/monthly-edit-budget";
 import { prisma } from "@/lib/prisma";
 import { stripe } from "@/lib/stripe";
 import {
@@ -139,72 +133,36 @@ function resolvePack(raw: unknown): PackResolution {
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  const { userId, plan, creditMetered, trialFunded, error } =
-    await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
 
   // Billing mutations are blocked while an admin is acting as this account.
   const guarded = await guardAdminImpersonation();
   if (guarded) return guarded;
 
-  // ═══ NO BUYING CREDITS ON THE TRIAL ═══════════════════════════════════════
-  // Owner, 2026-08-31, verbatim: *"don't allow them to buy credits on trial. If
-  // they try to, tell them to upgrade to one of the plans"*.
-  //
-  // ⚠️ THIS IS THE ENFORCEMENT. /credits hides the packs from a trialing
-  // creator, and hiding is not a rule — this route is reachable with a fetch,
-  // and it mints a Stripe Checkout session that really charges a card. So the
-  // refusal is here, on the server, before any price is resolved and long
-  // before Stripe is called.
-  //
-  // ⚠️ CHECKED BEFORE `creditMetered`, AND THAT ORDER IS THE WHOLE POINT.
-  // Today a funded trial is NOT credit-metered, so it would already fall into
-  // the 403 below — with the WRONG SENTENCE ("Your plan doesn't use credits"),
-  // which tells a trialing creator nothing about what to do next. And the same
-  // 2026-08-31 ruling funds the trial with real credits
-  // (lib/credits/trial-grant.ts), which is exactly the change that could flip
-  // `creditMetered` to true and drop the trial straight through to checkout.
-  // Keying on `trialFunded` holds under both.
-  // ═══ THE REFUSAL IS A REDIRECT, NOT A DEAD END (owner, 2026-08-31) ════════
-  // Verbatim: *"For the trial period allow them to top up if they decide to
-  // choose an upgraded plan. Obviously put them through the type form if they
-  // haven't done it. If they have then just show the plan cards and how much it
-  // costs compared to how much they'll make, depending on the information they
-  // put in the form"*.
-  //
-  // The REFUSAL stands — a trial account may not mint a Checkout session — but
-  // the creator is sent somewhere they can act instead of being told no. That
-  // somewhere is `/pricing/decide`, which owns the whole upgrade flow: it runs
-  // the typeform when there are no answers on file and shows the plan cards
-  // against the creator's own projected earnings when there are. ⚠️ THAT
-  // BRANCH IS DECIDED THERE, NOT HERE. This route knows nothing about typeform
-  // answers, and a second copy of that decision is a second thing to get wrong.
-  //
-  // ⚠️ AND IT STOPS APPLYING THE MOMENT THEY UPGRADE. The condition is
-  // `trialFunded`, which is false for any account with a real subscription, so
-  // a creator who buys a plan comes straight back to a working top-up with no
-  // flag to unset anywhere.
+  // A trial's edits are never debited and stop at TRIAL_EDIT_LIMIT, so a pack
+  // would buy nothing. Owner, 2026-08-31: "don't allow them to buy credits on
+  // trial. If they try to, tell them to upgrade to one of the plans".
   if (trialFunded) {
     return NextResponse.json(
-      {
-        error:
-          "Credit top-ups aren't part of the free trial. Pick a plan and top-ups unlock right away.",
-        upgrade: true,
-        upgradeHref: TRIAL_UPGRADE_HREF,
-      },
+      { error: "Pick a plan to buy credit packs.", upgrade: true, upgradeHref: TRIAL_UPGRADE_HREF },
       { status: 403 },
     );
   }
 
-  // Trial-aware — see lib/editor/creator-session.ts. ADMIN is admitted on
-  // purpose (see the docblock); LITE/FREE and a funded trial are not. A FULL
-  // admin resolves to MAX and is unmetered (2026-10-12) — admitted by name,
-  // matching GET /api/credits/packs so list and purchase cannot drift.
-  if (!creditMetered && plan !== "ADMIN" && !(await isCreditExempt(userId))) {
+  // PRO / MAX only — see the docblock. Before
+  // `resolvePack` and before any Stripe call, so a refused plan never reaches
+  // a price lookup.
+  if (!creditMetered) {
     return NextResponse.json(
-      { error: "Your plan doesn't use credits." },
+      { error: "Credit packs come with Pro and Max." },
       { status: 403 },
     );
+  }
+
+  // A paused plan (monthly limit 0) cannot spend credits, so none are sold.
+  if (await monthlyEditingPaused(prisma, plan)) {
+    return NextResponse.json({ error: "Editing is paused right now." }, { status: 403 });
   }
 
   const body = (await req.json().catch(() => null)) as

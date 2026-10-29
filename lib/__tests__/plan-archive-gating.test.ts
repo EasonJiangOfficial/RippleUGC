@@ -174,14 +174,15 @@ describe("getPlanStatus — needsReconcile flag", () => {
 
   it("does not send a Lite creator to reconcile for exempt program rows", async () => {
     mockUser("LITE");
-    // Three personal deals plus a community program, open master, and org root.
+    // One personal deal (2026-10-23 ruling: Lite holds 1) plus a community
+    // program, open master, and org root.
     // Prisma applies the canonical exclusion in the count query.
     prismaMock.campaign.count.mockImplementation(async ({ where }) =>
-      where.AND?.[1]?.OR?.[0]?.brandId === null ? 3 : 6,
+      where.AND?.[1]?.OR?.[0]?.brandId === null ? 1 : 4,
     );
 
     const status = await getPlanStatus("u1");
-    expect(status?.campaigns.used).toBe(3);
+    expect(status?.campaigns.used).toBe(1);
     expect(status?.needsReconcile).toBe(false);
   });
 });

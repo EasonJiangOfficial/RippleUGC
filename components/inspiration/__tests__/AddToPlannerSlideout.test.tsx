@@ -9,14 +9,15 @@
  * user-facing text in this component.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
   AddToPlannerSlideout,
   type AddToPlannerSlideoutProps,
 } from "@/components/inspiration/AddToPlannerSlideout";
 import type { TrendingItem } from "@/components/inspiration/trending-item";
-import { ToastProvider } from "@/lib/toast-context";
+import { ToastProvider, useToastList } from "@/lib/toast-context";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 function withToast(node: ReactNode) {
   return <ToastProvider>{node}</ToastProvider>;
@@ -203,7 +204,7 @@ describe("AddToPlannerSlideout — metrics via VideoInsightsPanel, still no exte
     expect(text).not.toMatch(/5000/);
   });
 
-  it("VideoInsightsPanel never renders a transcript section of its own — the script lives in VideoTranscriptSection below both columns, with its own 'Get script' control", async () => {
+  it("VideoInsightsPanel never renders a transcript section of its own — the script lives in VideoTranscriptSection full-width below both columns (2026-10-29 ruling), with its own 'Get script' control", async () => {
     renderSlideout();
     await screen.findByTestId("insights-section-performance");
     expect(
@@ -505,5 +506,164 @@ describe("AddToPlannerSlideout — TREND_VIDEO transcripts", () => {
       videoId: "tv-9",
       referenceType: "TREND_VIDEO",
     });
+  });
+});
+
+/**
+ * 2026-10-29 ruling — ONE slide-out. Owner, 2026-10-28, verbatim: "why are
+ * there multiple different variations of the slideout for reference video
+ * attaching? Just use one component, like the main one from the inspiration
+ * page." Asked where the script goes, the owner chose "Full width below
+ * (Recommended)". This slide-out used to hand-build the composition with the
+ * script INSIDE its insights column (the earlier ruling); it now renders the
+ * shared VideoDetailBody, so the script is a full-width band under both
+ * columns and the planner controls ride in the body's slots.
+ */
+describe("AddToPlannerSlideout — renders the shared VideoDetailBody (2026-10-29 ruling)", () => {
+  function storedScriptFetch(transcript: string | null) {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const probed = probeBranch(url);
+      if (probed) return probed;
+      if (url.includes("/insights")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ...DEFAULT_INSIGHTS, transcript }),
+        } as Response;
+      }
+      if (url.includes("/api/campaigns")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ id: "camp-1", name: "Summer Skincare" }],
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+  }
+
+  it('renders data-testid="video-detail-body" inside the dialog', async () => {
+    renderSlideout();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByTestId("video-detail-body")).toBeInTheDocument();
+  });
+
+  it("puts the script FULL-WIDTH below both columns, not inside the insights column", async () => {
+    storedScriptFetch("Stored hook. Stored body.");
+    renderSlideout({ item: { ...ITEM, id: "layout-1" } });
+    const body = await screen.findByTestId("video-detail-body");
+    const script = await screen.findByTestId("video-transcript-section");
+    // A direct child of the body, after the two-column row: it spans both.
+    expect(script.parentElement).toBe(body);
+    const columns = body.firstElementChild as HTMLElement;
+    expect(columns).not.toBe(script);
+    expect(columns.contains(script)).toBe(false);
+    // The insights (performance) live in the two-column row; the script does not.
+    const perf = await screen.findByTestId("insights-section-performance");
+    expect(columns.contains(perf)).toBe(true);
+  });
+
+  it("keeps the UGC deal picker and Add to Auto Poster in the player's column, and Get script in the script header", async () => {
+    renderSlideout({ item: { ...ITEM, id: "slots-1" } });
+    const body = await screen.findByTestId("video-detail-body");
+    const video = await screen.findByTestId("inline-video-player");
+    const add = await screen.findByRole("button", { name: "Add to Auto Poster" });
+    const select = document.getElementById("planner-campaign-select")!;
+    const leftColumn = body.firstElementChild!.firstElementChild as HTMLElement;
+    expect(leftColumn.contains(video)).toBe(true);
+    expect(leftColumn.contains(add)).toBe(true);
+    expect(leftColumn.contains(select)).toBe(true);
+    const getScript = await screen.findByRole("button", { name: /get script/i });
+    expect(
+      screen.getByTestId("video-transcript-section").contains(getScript),
+    ).toBe(true);
+    // Title + creator handle still render under the player.
+    expect(leftColumn.textContent).toMatch(/Great hook/);
+    expect(leftColumn.textContent).toMatch(/@creatorx/);
+  });
+
+  it("shows a STORED script on open with no click, and offers no Get script beside it", async () => {
+    storedScriptFetch("Already stored. No click needed.");
+    renderSlideout({ item: { ...ITEM, id: "stored-1" } });
+    const text = await screen.findByTestId("video-transcript-text");
+    expect(text.textContent).toBe("Already stored.\nNo click needed.");
+    expect(
+      screen.queryByRole("button", { name: /get script/i }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("AddToPlannerSlideout — planner behaviours carried onto the shared body", () => {
+  function ToastText() {
+    const toasts = useToastList();
+    return <div data-testid="toasts">{toasts.map((t) => t.message).join("|")}</div>;
+  }
+
+  it("Add to Auto Poster creates the draft, links this video, toasts, and closes", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const probed = probeBranch(url);
+      if (probed) return probed;
+      const insighted = insightsBranch(url);
+      if (insighted) return insighted;
+      if (url === "/api/campaigns") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            { id: "camp-c", name: "Community board", brand: { orgType: COMMUNITY_ORG_TYPE } },
+            { id: "camp-1", name: "Summer Skincare" },
+          ],
+        } as Response;
+      }
+      if (url === "/api/posts/draft" && init?.method === "POST") {
+        return { ok: true, status: 200, json: async () => ({ id: "draft-9" }) } as Response;
+      }
+      if (url === "/api/posts/draft-9/reference-video" && init?.method === "PATCH") {
+        return { ok: true, status: 200, json: async () => ({ script: "Filled." }) } as Response;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    const onClose = vi.fn();
+    render(
+      withToast(
+        <>
+          <AddToPlannerSlideout item={{ ...ITEM, id: "add-1" }} onClose={onClose} />
+          <ToastText />
+        </>,
+      ),
+    );
+    const select = await waitFor(() => {
+      const el = document.getElementById("planner-campaign-select") as HTMLSelectElement | null;
+      expect(el).not.toBeNull();
+      expect(el!.disabled).toBe(false);
+      return el!;
+    });
+    // COMMUNITY-org deals are filtered out; the first eligible one is picked.
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Summer Skincare"]);
+    expect(select.value).toBe("camp-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add to Auto Poster" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+
+    const draftCall = fetchMock.mock.calls.find(([u]) => u === "/api/posts/draft");
+    expect(JSON.parse((draftCall![1] as RequestInit).body as string)).toEqual({ campaignId: "camp-1" });
+    const patchCall = fetchMock.mock.calls.find(([u]) => u === "/api/posts/draft-9/reference-video");
+    expect(JSON.parse((patchCall![1] as RequestInit).body as string)).toEqual({
+      type: "PUBLIC_CREATOR_VIDEO",
+      referenceVideoId: "add-1",
+    });
+    expect(screen.getByTestId("toasts").textContent).toBe(
+      "Added to Summer Skincare. Script auto-filled from the video",
+    );
+  });
+
+  it("Escape closes the panel", async () => {
+    const onClose = vi.fn();
+    renderSlideout({ onClose });
+    await screen.findByRole("dialog");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

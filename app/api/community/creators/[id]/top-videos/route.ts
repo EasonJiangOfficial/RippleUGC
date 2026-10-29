@@ -1,6 +1,12 @@
 /**
- * GET /api/community/creators/[id]/top-videos — per-member TOP VIDEOS for
- * the community creator-detail page. Powers the SHARED `BrandTopVideos` card.
+ * GET /api/community/creators/[id]/top-videos — the per-member Videos card
+ * (`components/org/CreatorVideosCard.tsx`) on the community creator-detail
+ * page: one row per VIDEO, its counts totalled over every platform it went
+ * out on (contract D, `perCreator`).
+ *
+ * `?campaignId=` rides the query: a video belongs to its most-viewed copy's
+ * UGC deal, so the deal filter runs over whole videos, after grouping. The
+ * account lens itself is never narrowed by it.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -12,10 +18,7 @@ import {
   TOP_VIDEOS_DEFAULT_LIMIT,
   TOP_VIDEOS_MAX_LIMIT,
 } from "@/lib/community/dashboard/content";
-import {
-  readCampaignIdParam,
-  withOptionalCampaignId,
-} from "@/lib/community/dashboard/campaign-filter";
+import { readCampaignIdParam } from "@/lib/community/dashboard/campaign-filter";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import type { TopVideosPage } from "@/lib/community/dashboard-types";
 
@@ -76,15 +79,12 @@ export async function GET(req: NextRequest, { params }: Params) {
   const page: TopVideosPage = await aggregateTopVideos(
     [creatorId],
     [{ creatorId, name: user?.name ?? null }],
-    { range, start, end, offset, limit, sort, perCreator: true },
+    { range, start, end, offset, limit, sort, perCreator: true, campaignId },
     undefined,
-    withOptionalCampaignId(
-      orgVisibleAccountWhere(creatorId, {
-        id: communityId!,
-        orgType: "COMMUNITY",
-      }),
-      campaignId,
-    ),
+    orgVisibleAccountWhere(creatorId, {
+      id: communityId!,
+      orgType: "COMMUNITY",
+    }),
   );
 
   // A community leader never needs a member's email on this surface: drop the

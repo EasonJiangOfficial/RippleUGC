@@ -56,6 +56,12 @@ const mockPostedInLastDays = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => 
 vi.mock("@/lib/org/daily-target-calendar", () => ({
   loadPostedInLastDays: (...a: unknown[]) => mockPostedInLastDays(...a),
 }));
+// The editable deal subset (`dealTerms`) is lib/org/member-deal-edit.ts's
+// read, tested there against its own where; here it only rides the payload.
+const mockCoachEditableDeals = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []));
+vi.mock("@/lib/org/member-deal-edit", () => ({
+  coachEditableDeals: (...a: unknown[]) => mockCoachEditableDeals(...a),
+}));
 
 // Detail "now" facts read the roadmap; not under test here.
 vi.mock("@/lib/community/roadmap", async (orig) => ({

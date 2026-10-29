@@ -257,7 +257,6 @@ import {
 } from "@/lib/connected-account/rails";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import { selectablePlatform } from "@/lib/connected-account/selectable-platform";
-import { EditCostNote } from "@/components/credits/ActionCostNote";
 import {
   DealEdge,
   DealOptionRow,
@@ -3441,7 +3440,7 @@ export function NewVideoComposer({
   /**
    * ⛳ THE WAY OUT OF THE COMPOSER'S CREDIT WALL.
    *
-   * When `assetsStepRefusal` reports INSUFFICIENT_CREDITS the whole assets step
+   * When `assetsStepRefusal` reports MONTHLY_EDIT_LIMIT the whole assets step
    * collapses to the refusal panel — no toggle, no uploader — so before this
    * the creator had nothing to act on and only the sidebar to discover. It was
    * the last unlinked credit wall in the product.
@@ -4554,10 +4553,9 @@ export function NewVideoComposer({
                   today, which is not a change this screen gets to make. What
                   it CAN do is stop being silent about where the clips go.
 
-                  ⛔ THE FIGURE IS READ, NEVER TYPED. `EditCostNote` takes it
-                  off `/api/credits/balance` (`priceCredits("EDIT", 1)`), and
-                  renders NOTHING for an unmetered creator, so no LITE/FREE
-                  creator is quoted a price. */}
+                  ⛔ NO PRICE IS QUOTED HERE (2026-10-23). Editing is included
+                  in Pro and Max; a credit figure shows only on a send button,
+                  past the month's included edits. */}
               {!batchCanHandOff && (
                 <div
                   className="rounded-xl border border-themed px-3 py-2.5"
@@ -4573,7 +4571,6 @@ export function NewVideoComposer({
                     a video in your Planner when you are ready and use
                     &quot;{clipsAccess.label}&quot;.
                   </p>
-                  <EditCostNote className="mt-1.5" testId="composer-batch-pool-cost" />
                 </div>
               )}
               <BatchOrganiseScreen

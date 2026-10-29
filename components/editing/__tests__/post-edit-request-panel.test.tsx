@@ -23,6 +23,7 @@ vi.mock("@/lib/toast-context", () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn() }),
 }));
 import { PostEditRequestPanel } from "@/components/editing/PostEditRequestPanel";
+import { paidEditCost, paidEditUnits } from "@/components/editing/edit-request-dto";
 import type {
   CreatorRequestDto,
   EditRequestGateDto,
@@ -64,8 +65,14 @@ const FUNDED: EditRequestGateDto = {
   balanceCredits: 46,
   requiredCredits: 4,
   accountStatus: "ACTIVE",
+  // Included edits left this month. Editing is part of Pro and Max, so a send
+  // inside this allowance costs nothing and shows no figure.
+  monthlyEditsRemaining: 2,
 };
-const BROKE: EditRequestGateDto = { ...FUNDED, balanceCredits: 1 };
+/** Allowance spent, balance 8: over the limit, but the credits cover it. */
+const OVER_FUNDED: EditRequestGateDto = { ...FUNDED, balanceCredits: 8, monthlyEditsRemaining: 0 };
+/** Allowance spent and balance 0: the MONTHLY_EDIT_LIMIT wall. */
+const BROKE: EditRequestGateDto = { ...FUNDED, balanceCredits: 0, monthlyEditsRemaining: 0 };
 /** Q8 — LITE is OUTSIDE the credit system, not at a zero balance. */
 const LITE: EditRequestGateDto = {
   plan: "LITE",
@@ -139,10 +146,11 @@ function renderPanel(props: Partial<React.ComponentProps<typeof PostEditRequestP
   return render(<PostEditRequestPanel {...defaults} {...props} />);
 }
 
-it("quotes the total for the explicit finished-video count before sending", () => {
+it("quotes only the videos past the month's included edits, for the explicit count", () => {
+  // 3 videos, 2 included: ONE is paid, so the button carries 4 credits, not 12.
   const { container } = renderPanel({ videoCount: 3, onVideoCountChange: vi.fn(), initialComposerOpen: true });
   expect(screen.getByLabelText("Finished videos requested")).toBeTruthy();
-  expect(screen.getByTestId("post-edit-request-submit").textContent).toContain("12 credits");
+  expect(screen.getByTestId("post-edit-request-submit").textContent).toBe("Send to editors · 4 credits");
   expect(container.textContent).toContain("Raw clips and photos are ingredients");
   expect(container.textContent).toContain("do not request them as one output");
 });
@@ -168,32 +176,18 @@ describe("the PRO gate did not move when the feature moved", () => {
     expect((locked as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("⚠️ Q8, INVERTED 2026-08-15: an ineligible plan now sees the PRICE named, on purpose", () => {
-    // ═══ WHY THIS FLIPPED ═════════════════════════════════════════════════
-    // This test used to assert the opposite: LITE is not short of credits, it
-    // is not metered on them at all, so naming a figure would be a lie about a
-    // product it does not have — so the panel said only "Editor requests are
-    // on Pro and Max" and nothing numeric.
-    //
-    // Owner, 2026-08-15: "make sure lite auto-editing in any of the flows is
-    // greyed out and shows that they need to upgrade and allows them to skip
-    // it." The panel's refusal copy (components/editing/PostEditRequestPanel.tsx)
-    // changed to state the PRICE of an edit and that the plan carries no
-    // credits to pay it with — "Having an editor cut this costs 4 credits,
-    // and your plan doesn't include credits. Planning and posting this video
-    // yourself carries on as normal." That is a credit figure, deliberately:
-    // a creator told only "Pro and Max" learns a tier name; one told "4
-    // credits, and your plan has none" learns what they would be buying. The
-    // old "no credit anywhere" contract would now catch the FIX as a bug.
+  it("an ineligible plan is told editing comes with Pro and Max, with no credit figure", () => {
+    // 2026-10-23: editing is INCLUDED in Pro and Max, so the plan gate no
+    // longer prices an edit or mentions credits. It states the fact and links
+    // to the plans.
     const { container } = renderPanel({ gate: LITE });
 
-    expect(container.textContent).toMatch(/4 credits/);
-    expect(container.textContent).toMatch(/your plan doesn't include credits/i);
-    // What is still true, and still worth pinning: no upsell inviting a
-    // top-up, because LITE cannot buy a partial credit balance — the only way
-    // out is a plan change, which the "See plans" link (asserted elsewhere)
-    // already offers.
+    const gate = screen.getByTestId("post-edit-request-plan-gate");
+    expect(gate.textContent).toContain("Editing comes with Pro and Max.");
+    expect(gate.textContent).toContain("See plans");
+    expect(container.textContent).not.toMatch(/credit/i);
     expect(container.textContent).not.toMatch(/top-up/i);
+    expect(screen.queryByTestId("post-edit-request-buy-credits")).toBeNull();
   });
 
   it("an eligible plan gets the entry point", () => {
@@ -226,11 +220,16 @@ describe("raising a request for this row", () => {
     ).toBe(true);
   });
 
-  it("Q6 — short on credits ⇒ the block AND the way out are on screen before any work", () => {
-    renderPanel({ gate: BROKE, initialComposerOpen: true, onBuyCredits: vi.fn() });
+  it("over the monthly limit with no credits ⇒ the pinned refusal AND the buy button, before any work", () => {
+    const onBuyCredits = vi.fn();
+    renderPanel({ gate: BROKE, initialComposerOpen: true, onBuyCredits });
 
-    expect(screen.getByText(/You need 3 more credits/i)).toBeTruthy();
-    expect(screen.getByTestId("post-edit-request-buy-credits")).toBeTruthy();
+    expect(
+      screen.getByText("This month's edits are used. Buy a credit pack for more."),
+    ).toBeTruthy();
+    const buy = screen.getByTestId("post-edit-request-buy-credits");
+    fireEvent.click(buy);
+    expect(onBuyCredits).toHaveBeenCalledTimes(1);
     expect(
       (screen.getByTestId("post-edit-request-submit") as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -246,16 +245,35 @@ describe("raising a request for this row", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it("names the price ON THE BUTTON, so nobody is charged 4 credits by surprise", () => {
-    // ⬅️ MOVED 2026-08-08. Owner: *"the button at the bottom should tell me how
-    // much credits it costs"*. It used to be a separate "Uses 4 credits" caption
-    // beside the control; it is now part of the control's own label, and what
-    // sits beside it is the BALANCE, which a bare price cannot convey.
+  it("PRO in-limit: no suffix, no cost line, no balance readout, no buy button", () => {
     const { container } = renderPanel({ assets: [ASSET], initialComposerOpen: true });
-    const button = screen.getByTestId("post-edit-request-submit");
-    expect(button.textContent).toMatch(/Send to editors/);
-    expect(button.textContent).toMatch(/4 credits/);
-    expect(container.textContent).toMatch(/left/);
+    expect(screen.getByTestId("post-edit-request-submit").textContent).toBe("Send to editors");
+    expect(container.textContent).not.toMatch(/credit/i);
+    expect(container.textContent).not.toMatch(/\bleft\b/);
+    expect(screen.queryByTestId("post-edit-request-buy-credits")).toBeNull();
+  });
+
+  it("PRO over-limit with balance 8: the button says Send to editors · 4 credits and nothing is refused", () => {
+    const { container } = renderPanel({
+      gate: OVER_FUNDED,
+      assets: [ASSET],
+      initialComposerOpen: true,
+      onBuyCredits: vi.fn(),
+    });
+    const button = screen.getByTestId("post-edit-request-submit") as HTMLButtonElement;
+    expect(button.textContent).toBe("Send to editors · 4 credits");
+    expect(button.disabled).toBe(false);
+    expect(screen.queryByTestId("post-edit-request-buy-credits")).toBeNull();
+    expect(container.textContent).not.toContain("This month's edits are used");
+    // The "{n} credits left" readout is gone.
+    expect(container.textContent).not.toMatch(/credits left/);
+  });
+
+  it("PRO over-limit with balance 0: the send is dead and the label carries no price", () => {
+    renderPanel({ gate: BROKE, assets: [ASSET], initialComposerOpen: true, onBuyCredits: vi.fn() });
+    const button = screen.getByTestId("post-edit-request-submit") as HTMLButtonElement;
+    expect(button.textContent).toBe("Send to editors");
+    expect(button.disabled).toBe(true);
   });
 
   it("takes the price from the GATE, never from a literal", () => {
@@ -266,11 +284,21 @@ describe("raising a request for this row", () => {
     renderPanel({
       assets: [ASSET],
       initialComposerOpen: true,
-      gate: { ...FUNDED, requiredCredits: 9 },
+      gate: { ...OVER_FUNDED, balanceCredits: 50, requiredCredits: 9 },
     });
     expect(screen.getByTestId("post-edit-request-submit").textContent).toMatch(
       /9 credits/,
     );
+  });
+
+  it("an unknown allowance prices at zero: no suffix, nothing blocked", () => {
+    const { monthlyEditsRemaining: _omit, ...rest } = FUNDED;
+    const legacy = rest as EditRequestGateDto;
+    renderPanel({ gate: legacy, assets: [ASSET], initialComposerOpen: true });
+    expect(screen.getByTestId("post-edit-request-submit").textContent).toBe("Send to editors");
+    expect(paidEditUnits(legacy, 5)).toBe(0);
+    expect(paidEditCost({ ...legacy, monthlyEditsRemaining: null }, 5)).toBe(0);
+    expect(paidEditUnits({ monthlyEditsRemaining: 2 }, 5)).toBe(3);
   });
 });
 
@@ -510,5 +538,60 @@ describe("the states the retired board used to own", () => {
       request: request({ state: "CLAIMED", reclaimCount: 1 }),
     });
     expect(container.textContent).toMatch(/Re-offered once/i);
+  });
+});
+
+describe("credit clauses are true only when credits moved (2026-10-23)", () => {
+  const CHARGED_ROW = "2026-08-09T09:00:00.000Z";
+
+  it("a withdrawn request with 0 charged has no credit clause; with 4 charged it has one", () => {
+    const free = renderPanel({ request: request({ state: "WITHDRAWN", creditsCharged: 0 }) });
+    expect(free.container.textContent).toContain("You withdrew this request.");
+    expect(free.container.textContent).not.toMatch(/credit|refund/i);
+    free.unmount();
+
+    const paid = renderPanel({
+      request: request({ state: "WITHDRAWN", creditsCharged: 4, refundedAt: CHARGED_ROW }),
+    });
+    expect(paid.container.textContent).toContain("4 credits went back to your balance.");
+    expect(paid.container.textContent).toContain("Refunded");
+  });
+
+  it("a timeout with 0 charged is Cancelled, not Refunded, and has no refunded chip", () => {
+    const free = renderPanel({
+      request: request({ state: "TIMED_OUT_UNCLAIMED", creditsCharged: 0, refundedAt: CHARGED_ROW }),
+    });
+    expect(free.container.textContent).toContain("Cancelled: nobody claimed it");
+    expect(free.container.textContent).not.toMatch(/refund|credit/i);
+    free.unmount();
+
+    const paid = renderPanel({
+      request: request({ state: "TIMED_OUT_UNCLAIMED", creditsCharged: 4, refundedAt: CHARGED_ROW }),
+    });
+    expect(paid.container.textContent).toContain("Refunded: nobody claimed it");
+    expect(paid.container.textContent).toContain("4 credits went back to your balance.");
+  });
+
+  it("an AVAILABLE included edit offers Withdraw, a charged one Withdraw and refund", () => {
+    const free = renderPanel({ request: request({ creditsCharged: 0 }), onWithdraw: vi.fn() });
+    expect(screen.getByTestId("post-edit-request-withdraw").textContent).toBe("Withdraw");
+    free.unmount();
+    renderPanel({ request: request({ creditsCharged: 4 }), onWithdraw: vi.fn() });
+    expect(screen.getByTestId("post-edit-request-withdraw").textContent).toBe("Withdraw and refund");
+  });
+
+  it("the late-choice card drops its credit clauses at 0 charged and keeps them at 4", () => {
+    const late = { state: "CLAIMED", deliveryDeadlineAt: "2026-08-11T09:00:00.000Z" } as const;
+    const free = renderPanel({ request: request({ ...late, creditsCharged: 0 }) });
+    const freeText = screen.getByTestId("late-choice-card").textContent ?? "";
+    expect(freeText).not.toMatch(/credit|refund/i);
+    expect(screen.getByTestId("late-choice-refund").textContent).toBe("Cancel the job");
+    free.unmount();
+
+    renderPanel({ request: request({ ...late, creditsCharged: 4 }) });
+    const paidText = screen.getByTestId("late-choice-card").textContent ?? "";
+    expect(paidText).toContain("Your credits stay on it.");
+    expect(paidText).toContain("returns your credits");
+    expect(screen.getByTestId("late-choice-refund").textContent).toBe("Cancel and refund");
   });
 });

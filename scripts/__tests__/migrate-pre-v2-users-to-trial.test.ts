@@ -10,7 +10,9 @@
  */
 import { describe, it, expect, vi } from "vitest";
 
-// The sweep funds every trial it starts (`grantTrialCredits`, 2026-08-31). That
+// The sweep USED to fund every trial it started (`grantTrialCredits`,
+// 2026-08-31; retired 2026-10-23). The stub stays so the last describe can
+// prove it is never called. That
 // is a real Prisma transaction; these tests run against an in-memory fake user
 // delegate and touch no database, so the credit module is stubbed out. What the
 // grant DOES is covered in lib/credits/__tests__/trial-credit-grant.test.ts;
@@ -34,6 +36,7 @@ import {
 import { v1MigrationCohort } from "@/lib/plan/v1-migration-notice";
 import { isTrialFunded } from "@/lib/trial-gate";
 import { TRIAL_DURATION_MS } from "@/lib/stripe";
+import { grantTrialCredits } from "@/lib/credits";
 
 const NOW = new Date("2026-08-14T12:00:00.000Z");
 const TEN_DAYS = 10 * 24 * 60 * 60 * 1000;
@@ -474,5 +477,19 @@ describe("the CAS write refuses a raced marker", () => {
     });
     expect(res.count).toBe(0);
     expect(fake.store.get("u1")!.migratedFromV1At).toEqual(original);
+  });
+});
+
+// SPEC CHANGE 2026-10-23: plans and trials grant no credits. The sweep used to
+// fund every trial it started; it must now stamp the trial and grant nothing.
+describe("runTrialMigration — a trial it starts carries no credits", () => {
+  it("flags a trial row and never calls grantTrialCredits", async () => {
+    vi.mocked(grantTrialCredits).mockClear();
+    const fake = createFakeMigrationPrisma([
+      candidate({ id: "u-no-credits", plan: "PRO", trialEndsAt: null, trialDecisionMade: false }),
+    ]);
+    const summary = await runTrialMigration(fake.client, { apply: true, now: NOW });
+    expect(summary.flagged).toBe(1);
+    expect(grantTrialCredits).not.toHaveBeenCalled();
   });
 });

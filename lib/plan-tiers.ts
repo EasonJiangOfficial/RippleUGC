@@ -151,10 +151,10 @@ export function isPlanTier(value: unknown): value is PlanTier {
  * Added 2026-09-02 because the UGC-Deal cap refusal has to name the plan
  * ("Creator Pro includes 5 UGC Deals, and you have 5") and `lib/plan.ts` had
  * nowhere to get that word from. The same three names were already hand-typed
- * on `/pricing` (app/pricing/page.tsx), the earnings badge
- * (components/pricing/PlanEarningsBadge.tsx) and the downgrade chooser
- * (app/reconcile/page.tsx) — the chooser is now pointed here, and the other two
- * are pricing surfaces another change owns; they should follow.
+ * on `/pricing` (app/pricing/page.tsx) and the downgrade chooser
+ * (app/reconcile/page.tsx) — the chooser is now pointed here; `/pricing` is a
+ * pricing surface another change owns and should follow. (The earnings badge
+ * that also typed them was deleted on 2026-10-23.)
  *
  * ⚠️ FREE AND ADMIN ARE NOT MARKETED TIERS and their labels are deliberately
  * plain rather than branded: FREE is the lapsed-trial terminal state (there is

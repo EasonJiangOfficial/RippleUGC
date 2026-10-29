@@ -425,8 +425,8 @@ describe("every translated surface renders no hard-coded English", () => {
     // must be a failure rather than a quietly smaller scope.
     expect(files).toContain("app/LandingClient.tsx");
     expect(files).toContain("components/landing/InteractiveDemo.tsx");
-    expect(files).toContain("components/pricing/EarningsFlow.tsx");
-    expect(files).toContain("components/pricing/PlanEarningsBadge.tsx");
+    // components/pricing/EarningsFlow.tsx and PlanEarningsBadge.tsx are deleted
+    // (2026-10-23: no typeform, and the badge was its earnings model, review UI-3).
     expect(files).toContain("components/i18n/LanguagePopover.tsx");
   });
 

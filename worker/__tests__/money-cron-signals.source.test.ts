@@ -134,9 +134,11 @@ describe("one reminder sweep failing does not silence the other three", () => {
  * default vitest config, so it cannot be the gate. This is.
  */
 describe("G8 the daily money crons write a heartbeat", () => {
-  // SPEC CHANGE (owner 2026-10-21): boosted-campaign-charges is unregistered,
-  // so credit-cycle-rollover is the one daily money cron left here.
-  const MONEY_CRONS = ["credit-cycle-rollover"] as const;
+  // SPEC CHANGE (owner 2026-10-21): boosted-campaign-charges is unregistered.
+  // SPEC CHANGE (owner 2026-10-23, "Don't offer any credits."):
+  // credit-cycle-rollover is unregistered too, so no daily money cron is left
+  // here. A new one goes in this list.
+  const MONEY_CRONS: readonly string[] = [];
 
   /** Index of the first `heartbeat(<name>)` call — the call spans lines. */
   const stampIndex = (body: string, name: string) =>
@@ -181,5 +183,19 @@ describe("G8 the daily money crons write a heartbeat", () => {
       expect(roles).toMatch(new RegExp(`"${name}":\\s*"housekeeping"`));
     });
   }
+
+  it("credit-cycle-rollover is retired, not left to page as a stale heartbeat", () => {
+    const hb = readFileSync(join(process.cwd(), "lib/worker-heartbeat.ts"), "utf8");
+    const roles = readFileSync(join(process.cwd(), "lib/worker/roles.ts"), "utf8");
+    const retired = hb.slice(
+      hb.indexOf("RETIRED_HEARTBEAT_SERVICES"),
+      hb.indexOf("]);", hb.indexOf("RETIRED_HEARTBEAT_SERVICES")),
+    );
+    expect(retired).toContain('"credit-cycle-rollover"');
+    expect(hb).not.toMatch(/\|\s*"credit-cycle-rollover"/);
+    expect(hb).not.toMatch(/"credit-cycle-rollover":\s*\d/);
+    expect(roles).not.toMatch(/"credit-cycle-rollover":/);
+    expect(src).not.toContain('safeWithCronLock("credit-cycle-rollover"');
+  });
 
 });

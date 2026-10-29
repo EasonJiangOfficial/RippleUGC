@@ -1,4 +1,5 @@
 import Stripe from "stripe";
+import { legacyLitePriceIds } from "@/lib/stripe/lite-legacy";
 
 let _stripe: Stripe | null = null;
 
@@ -88,7 +89,7 @@ export { TRIAL_DURATION_MS } from "@/lib/trial-duration";
  * runtime that runs checkout / the webhook / Stripe reconcile:
  *   STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY            (Pro)
  *   STRIPE_PRICE_MAX_MONTHLY, STRIPE_PRICE_MAX_YEARLY    (Max)
- *   STRIPE_LITE_PRICE_MONTHLY, STRIPE_LITE_PRICE_YEARLY  (Lite — OFF SALE)
+ *   STRIPE_LITE_PRICE_MONTHLY, STRIPE_LITE_PRICE_YEARLY  (Lite)
  * Empty-string fallback keeps types as string and avoids an import-time
  * crash; checkout/webhook surface a clear error if a price id is missing.
  *
@@ -103,9 +104,13 @@ export { TRIAL_DURATION_MS } from "@/lib/trial-duration";
  * keeps mapping a not-yet-swapped subscriber to the right tier until
  * lib/stripe/subscription-price-restore.ts moves them at their next renewal.
  *
- * LITE is OFF SALE: checkout and the live plan change refuse it
- * (lib/stripe/live-plan-change.ts), but its ids STAY here so an existing LITE
- * subscriber still resolves to LITE.
+ * LITE IS SOLD AGAIN, AT A NEW PRICE (owner, 2026-10-23: "there should be a
+ * lite plan for $29"). Checkout, /api/pricing/decision/lite and the live plan
+ * change all sell it through STRIPE_LITE_PRICE_MONTHLY / _YEARLY, which hold
+ * the NEW $29 / month and $288 / year prices. The OLD $49 / $528 Lite prices
+ * that the existing Lite subscribers keep paying (owner, "1. A") go in
+ * STRIPE_PRICE_LEGACY_LITE_MONTHLY / _YEARLY, so their renewals still map to
+ * LITE (see LEGACY_LITE_IDS below).
  *
  * ⚠️ The Pro env vars are UNPREFIXED (`STRIPE_PRICE_MONTHLY`) for historical
  * reasons — Pro was the only paid tier when they were introduced. Lite follows
@@ -186,7 +191,26 @@ function parseLegacyIds(raw: string | undefined): string[] {
     .map((s) => s.trim())
     .filter(Boolean);
 }
-const LEGACY_LITE_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_LITE);
+/**
+ * THE OLD LITE PRICES ($49 / month, $528 / year), which the Lite subscribers
+ * from before 2026-10-23 keep paying. `STRIPE_PRICE_LEGACY_LITE` (CSV) is the
+ * older name and still counts.
+ *
+ * ⚠️ UNSET IS SAFE FOR THE PLAN, NOT FOR THE BILLING FIELDS. If
+ * STRIPE_LITE_PRICE_MONTHLY / _YEARLY are repointed to the new prices and these
+ * stay empty, an old Lite id maps to `null`. The webhook (`activatePro`) and
+ * `syncPlanFromStripe` then record STRIPE_UNMAPPED_PRICE_ID and return BEFORE
+ * any write, so the plan, the legacy flag and the subscription id stay as they
+ * are and nobody is demoted. But the same early return also skips
+ * `planExpiresAt` (a cancellation scheduled in the portal is not recorded until
+ * `customer.subscription.deleted`), `stripePriceAmountCents` and
+ * `stripePriceInterval`, and the referral reward falls back to the generic
+ * `referrerRewardCents`. The reconciler treats the id as no expected plan and
+ * the price restore skips it. So these vars are REQUIRED in production:
+ * docs/V2-DEPLOY-RUNBOOK.md §4 sets them, and the older CSV name, BEFORE the
+ * sold Lite vars are repointed.
+ */
+const LEGACY_LITE_IDS = legacyLitePriceIds();
 const LEGACY_PRO_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_PRO);
 const LEGACY_MAX_IDS = parseLegacyIds(process.env.STRIPE_PRICE_LEGACY_MAX);
 

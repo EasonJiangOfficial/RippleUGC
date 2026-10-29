@@ -94,7 +94,8 @@ describe("tab visibility is derived from the granted pages", () => {
     ]);
   });
 
-  it("the calculator cannot be granted to a scoped admin", () => {
+  // SPEC CHANGE 2026-10-23: the credit calculator is deleted with plan credits.
+  it("a stored calculator grant is dropped (the calculator is gone)", () => {
     expect(sanitizeGrants(["page:credit-calculator"])).toEqual([]);
     expect(scopedAdminTabs(["page:credit-calculator"])).toEqual([]);
   });

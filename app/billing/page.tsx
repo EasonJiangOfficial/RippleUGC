@@ -30,18 +30,9 @@
  * they actually pay, not today's list price. When those columns are null the
  * page says the amount is unavailable rather than inventing one.
  *
- * ═══ CREDITS AT A DOWNGRADE ═══════════════════════════════════════════════
- * Lite is outside the credit system (`lib/credits/plans.ts`). The identified
- * unused plan pile resets on a Lite downgrade. Other balances may remain;
- * their provenance cannot be inferred from the total alone.
- *
- * What was missing was that the customer was never TOLD. `GET
- * /api/credits/balance` returns `{ metered: false }` for a non-metered plan and
- * never reads the balance, so the moment they land on LITE their money becomes
- * invisible to them while remaining visible to an operator. This page reads the
- * account directly (`readAdminCreditView` — a pure read that creates nothing)
- * and shows the identified plan pile before downgrade plus any balance still
- * held after it.
+ * ═══ CREDITS ═══════════════════════════════════════════════════════════════
+ * Credits buy editing and only Pro and Max use them. The credits row shows
+ * only on a metered plan; Lite, Free and admins see no credits row.
  */
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
@@ -69,17 +60,11 @@ export const metadata: Metadata = {
   description: "Your plan, what it costs, and how to change it.",
 };
 
-/** Every paid tier a subscriber can hold, lowest first. Lite stays here
- *  because existing Lite subscribers keep it until they switch. */
+/** Every paid tier, lowest first. Also the tiers this page OFFERS (owner,
+ *  2026-10-23: Lite is a plan again). An upgrade is only ever a tier ABOVE the
+ *  current one. */
 const TIER_ORDER: readonly SellablePlan[] = ["LITE", "PRO", "MAX"];
-
-/**
- * The tiers this page OFFERS, highest last: Pro and Max (owner, 2026-10-21:
- * *"Old plans exactly"*). ⛔ Never Lite: it is off sale, so no button here
- * starts a Lite checkout, a Lite interval switch included.
- */
-type OfferedTier = Exclude<SellablePlan, "LITE">;
-const OFFERED_TIERS: readonly OfferedTier[] = ["PRO", "MAX"];
+const OFFERED_TIERS = TIER_ORDER;
 
 function isSellable(plan: string): plan is SellablePlan {
   return plan === "LITE" || plan === "PRO" || plan === "MAX";
@@ -128,6 +113,7 @@ export default async function BillingPage() {
       stripePriceInterval: true,
       planExpiresAt: true,
       stripeCustomerId: true,
+      liteLegacyLimits: true,
     },
   });
   if (!user) redirect("/login");
@@ -140,22 +126,18 @@ export default async function BillingPage() {
   );
   const expiry = formatDate(user.planExpiresAt);
 
-  // The stranded-credit disclosure needs the real number even on a plan whose
-  // balance endpoint refuses to report one. A pure read — it never creates a
-  // CreditAccount, which matters because a LITE row must never acquire one.
+  // The credits row is for metered PRO/MAX only. A pure read: it never
+  // creates a CreditAccount. LITE, FREE and admins get no row. A PRO/MAX
+  // creator with no account yet (plans grant nothing since 2026-10-23, so
+  // that is everyone who never bought a pack) sees 0 and Get more, as the
+  // sidebar chip does.
   const creditView = await readAdminCreditView(userId);
-  // ADMIN is never charged: the Credits row reads "Unlimited" and neither
-  // credit disclosure below applies to them.
-  const creditUnlimited = plan === "ADMIN" || isCreditExemptUser(user);
-  const strandedCredits =
-    !creditUnlimited && !isCreditMeteredPlan(plan) && creditView.balanceCredits > 0
-      ? creditView.balanceCredits
-      : 0;
   const spendableCredits =
-    !creditUnlimited && isCreditMeteredPlan(plan) && creditView.hasAccount
-      ? creditView.balanceCredits
+    !isCreditExemptUser(user) && plan !== "ADMIN" && isCreditMeteredPlan(plan)
+      ? creditView.hasAccount
+        ? creditView.balanceCredits
+        : 0
       : null;
-  const knownPlanCredits = creditView.planBalanceCredits ?? 0;
 
   const currentRank = isSellable(plan) ? TIER_ORDER.indexOf(plan) : -1;
   // Only tiers ABOVE the current one are offered in-app. A step down is the
@@ -167,8 +149,12 @@ export default async function BillingPage() {
 
   const yearlySwitch =
     hasSubscription &&
-    (plan === "PRO" || plan === "MAX") &&
-    user.stripePriceInterval === "month"
+    (plan === "LITE" || plan === "PRO" || plan === "MAX") &&
+    user.stripePriceInterval === "month" &&
+    // A legacy Lite subscriber's "yearly" is the NEW $288 Lite price, and the
+    // old 3 / 40 limits stay with the old price (owner, "1. A"), so the switch
+    // would quietly cut them to 1 / 5. Not offered.
+    !(plan === "LITE" && user.liteLegacyLimits)
       ? { tier: plan, label: "Switch to yearly billing" }
       : null;
   // Fail closed: a missing interval on a live sub must not default to monthly
@@ -187,13 +173,11 @@ export default async function BillingPage() {
       billed={billed}
       expiry={expiry}
       spendableCredits={spendableCredits}
-      creditUnlimited={creditUnlimited}
-      knownPlanCredits={knownPlanCredits}
-      strandedCredits={strandedCredits}
       upgrades={upgrades}
       yearlySwitch={yearlySwitch}
       upgradeInterval={upgradeInterval}
       hasSubscription={hasSubscription}
+      liteLegacyLimits={user.liteLegacyLimits}
     />
   );
 }
