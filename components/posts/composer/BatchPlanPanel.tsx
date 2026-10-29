@@ -101,6 +101,8 @@ import {
   stageIngredientFiles,
 } from "@/lib/editor/ingredient-upload-client";
 import { MAX_EDITOR_NOTES_LENGTH } from "@/components/posts/composer/ComposerAssetsStep";
+import { DealOptionRow } from "@/components/posts/composer/DealOptionRow";
+import { SelectField, type SelectFieldOption } from "@/components/ui/SelectField";
 import {
   MAX_MATERIAL_VIDEOS,
   assignMaterial,
@@ -143,6 +145,18 @@ import {
 } from "@/lib/planner/batch-plan-run";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
+
+/**
+ * The deal dropdowns' rows. "" is the STORED "No UGC Deal" answer (an explicit
+ * override on a row), so it is a real option, never the placeholder. Deals draw
+ * as `DealOptionRow`, the same row VideosStep uses; `textValue` keeps typeahead.
+ */
+const NO_DEAL_OPTION: SelectFieldOption = { value: "", label: "No UGC Deal" };
+const dealOption = (c: BatchPlanCampaign): SelectFieldOption => ({
+  value: c.id,
+  label: <DealOptionRow compact campaign={c} />,
+  textValue: c.name,
+});
 
 export interface BatchPlanCampaign {
   readonly id: string;
@@ -1089,19 +1103,12 @@ function PlanScreen({
           <span className="mb-1.5 block text-control text-themed-muted">
             UGC Deal for all of them
           </span>
-          <select
+          <SelectField
             value={campaignId}
-            onChange={(e) => onCampaign(e.target.value)}
+            onValueChange={onCampaign}
             aria-label="UGC Deal"
-            className="w-full rounded-xl border border-themed bg-transparent px-3 py-2 text-sm text-themed"
-          >
-            <option value="">No UGC Deal</option>
-            {campaigns.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+            options={[NO_DEAL_OPTION, ...campaigns.map(dealOption)]}
+          />
         </label>
       )}
 
@@ -1258,30 +1265,28 @@ function PlanScreen({
                 picking it REMOVES the override, which is what keeps the row
                 tracking the batch select afterwards. */}
             {campaigns.length > 1 && (
-              <select
+              <SelectField
                 value={
                   item.ref in dealByRef
                     ? (dealByRef[item.ref] ?? "")
                     : FOLLOW_BATCH
                 }
-                onChange={(e) => onRowDeal(item.ref, e.target.value)}
+                onValueChange={(v) => onRowDeal(item.ref, v)}
                 aria-label={`UGC Deal for ${item.filename}`}
                 data-testid={`batch-row-deal-${item.ref}`}
-                className="mt-2 w-full rounded-xl border border-themed bg-transparent px-3 py-1.5 text-control text-themed"
-              >
-                <option value={FOLLOW_BATCH}>
-                  {`Same as the batch: ${
-                    campaigns.find((c) => c.id === campaignId)?.name ??
-                    "No UGC Deal"
-                  }`}
-                </option>
-                <option value="">No UGC Deal</option>
-                {campaigns.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+                className="mt-2"
+                options={[
+                  {
+                    value: FOLLOW_BATCH,
+                    label: `Same as the batch: ${
+                      campaigns.find((c) => c.id === campaignId)?.name ??
+                      "No UGC Deal"
+                    }`,
+                  },
+                  NO_DEAL_OPTION,
+                  ...campaigns.map(dealOption),
+                ]}
+              />
             )}
             <Input
               value={descByRef[item.ref] ?? ""}

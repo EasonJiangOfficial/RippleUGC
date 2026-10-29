@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
+import { openOptions } from "@/__tests__/helpers/select-field";
 
 vi.mock("@/lib/upload/edit-asset-upload", () => ({
   uploadEditAssetFile: vi.fn(async () => ({ ok: true })),
@@ -82,8 +83,10 @@ async function buildBoard(videoCount: number) {
     await act(async () => { fireEvent.click(screen.getByTestId("batch-organise-new-video")); });
   }
   for (let i = 0; i < videoCount; i += 1) {
-    const select = (await screen.findByTestId(`batch-assign-staged-${i + 1}`)) as HTMLSelectElement;
-    await act(async () => { fireEvent.change(select, { target: { value: select.options[i + 1]!.value } }); });
+    const select = await screen.findByTestId(`batch-assign-staged-${i + 1}`);
+    // Option 0 is "Unassigned"; the videos follow in board order.
+    const option = openOptions(select)[i + 1]!;
+    await act(async () => { fireEvent.click(option); });
   }
 }
 

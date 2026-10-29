@@ -47,7 +47,7 @@
  * Drag and drop is what the owner pictured and it is wired (native HTML5, no
  * library). But `dragstart` does not exist on touch, so at 390px a drag-only
  * organiser is an organiser that cannot be used. Every row therefore carries a
- * `<select>` naming its video, which is also the keyboard and screen reader
+ * dropdown (`SelectField`) naming its video, which is also the keyboard and screen reader
  * path. Both call the same one function.
  *
  * ⚠️ Tailwind 3.4.19 compiles `bg-[var(--x)]/NN` to ZERO CSS, silently. Every
@@ -57,6 +57,7 @@ import { useCallback, useRef, useState, type DragEvent } from "react";
 import { Clapperboard, FileAudio, Film, Image as ImageIcon, Plus, Trash2, UploadCloud, X } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
 import { EditorNoteField } from "@/components/editing/EditorNoteField";
 import {
   EDIT_ASSET_ACCEPT_ATTRIBUTE,
@@ -307,26 +308,23 @@ export function BatchOrganiseScreen({
         <span className="hidden shrink-0 text-xs tabular-nums text-themed-dim sm:inline">
           {formatBytes(m.sizeBytes)}
         </span>
-        <select
+        <SelectField
           value={inVideo ?? ""}
-          onChange={(e) => onAssign(path, e.target.value || null)}
+          onValueChange={(v) => onAssign(path, v || null)}
           aria-label={`Which video ${m.filename} belongs to`}
           data-testid={`batch-assign-${path}`}
-          className="max-w-[9rem] shrink-0 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed"
-        >
-          <option value="">Unassigned</option>
-          {videos.map((v, i) => (
-            <option
-              key={v.id}
-              value={v.id}
+          className="h-8 w-auto max-w-[9rem] shrink-0 px-2 py-1 text-xs"
+          options={[
+            { value: "", label: "Unassigned" },
+            ...videos.map((v, i) => ({
+              value: v.id,
+              label: videoLabel(v, i),
               // A full video is still listed, so its name does not vanish
               // mid-task, but it cannot be chosen.
-              disabled={v.id !== inVideo && materialVideoIsFull(v)}
-            >
-              {videoLabel(v, i)}
-            </option>
-          ))}
-        </select>
+              disabled: v.id !== inVideo && materialVideoIsFull(v),
+            })),
+          ]}
+        />
         <button
           type="button"
           onClick={() => onRemove?.(path)}

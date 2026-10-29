@@ -59,6 +59,7 @@ import { useCallback, useRef, useState, type DragEvent } from "react";
 import { AlertTriangle, Check, Film, UploadCloud, X } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
 import { Toggle } from "@/components/ui/Toggle";
 import { ApprovalDefaultSettingsLink } from "@/components/posts/ApprovalDefaultSettingsLink";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -248,19 +249,17 @@ export function BatchVideoQueue({
                     "which video is this" is a choice from a named list, which
                     is what a select is for. */}
                 {bound && (
-                  <select
+                  <SelectField
                     value={item.key}
-                    onChange={(e) => onAssign(item.key, e.target.value)}
+                    onValueChange={(v) => onAssign(item.key, v)}
                     aria-label={`Which video is ${item.filename}?`}
                     data-testid={`batch-queue-assign-${item.key}`}
-                    className="min-h-8 max-w-[12rem] shrink-0 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed"
-                  >
-                    {videos.map((v, n) => (
-                      <option key={v.id} value={v.id}>
-                        {n + 1}. {v.label}
-                      </option>
-                    ))}
-                  </select>
+                    className="h-8 w-auto max-w-[12rem] shrink-0 px-2 py-1 text-xs"
+                    options={videos.map((v, n) => ({
+                      value: v.id,
+                      label: `${n + 1}. ${v.label}`,
+                    }))}
+                  />
                 )}
                 <button
                   type="button"

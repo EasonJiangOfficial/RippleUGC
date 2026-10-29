@@ -102,6 +102,7 @@ import { useRef } from "react";
 import { OUTPUT_COUNT_WARNING } from "@/lib/editor/output-count-warning";
 import { Coins, Film, Image as ImageIcon, Lock, Music, Scissors, UploadCloud, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
 import { planRefusalAction } from "@/lib/plan/refusal-action";
@@ -573,9 +574,16 @@ export function ComposerAssetsStep({
             </span>
             {onVideoCountChange && autoEdit && gate?.planEligible && <label className="mt-3 block text-control text-themed">
               Finished videos requested
-              <select aria-label="Finished videos requested" value={videoCount} onChange={(event) => onVideoCountChange(Number(event.target.value))} className="glass-input ms-2 px-2 py-1">
-                {Array.from({ length: 20 }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
-              </select>
+              <SelectField
+                aria-label="Finished videos requested"
+                value={String(videoCount)}
+                onValueChange={(v) => onVideoCountChange(Number(v))}
+                className="ms-2 inline-flex h-8 w-auto px-2 py-1 align-middle"
+                options={Array.from({ length: 20 }, (_, index) => ({
+                  value: String(index + 1),
+                  label: String(index + 1),
+                }))}
+              />
               <span className="mt-1 block text-caption text-themed-muted">{OUTPUT_COUNT_WARNING}</span>
             </label>}
             {/* Owner: "mention that the editor will get the video to you

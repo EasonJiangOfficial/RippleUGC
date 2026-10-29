@@ -23,6 +23,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { closeOptions, openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 import { PREMIUM_RAIL_CREDIT_COST, type PremiumRailGate } from "@/lib/plan/premium-rail";
 
@@ -719,11 +720,19 @@ async function stageWithDeals(
     Array.from({ length: n }, (_, i) => videoFile(`clip-${i + 1}.mp4`)),
   );
   await user.click(screen.getByRole("button", { name: /Continue/ }));
-  await user.selectOptions(screen.getByLabelText("UGC Deal"), deal);
+  await pickOption(screen.getByLabelText("UGC Deal"), DEAL_NAMES[deal]);
 }
 
 const rowDeal = (filename: string) =>
-  screen.getByLabelText(`UGC Deal for ${filename}`) as HTMLSelectElement;
+  screen.getByLabelText(`UGC Deal for ${filename}`);
+
+/** The dropdown rows show deal NAMES (DealOptionRow), so picks go by name. */
+/**
+ * A deal row is a DealOptionRow: its logo tile shows the deal's initial when
+ * there is no logo, so the option's accessible name is "G Glow" (textContent "GGlow"). Anchored so
+ * "Same as the batch: Glow" never matches.
+ */
+const DEAL_NAMES: Record<string, RegExp> = { c1: /^\S?\s?Glow$/, c2: /^\S?\s?Lumen$/ };
 
 describe("⛳ the UGC Deal is adjustable per video", () => {
   it("a row that never chose FOLLOWS the batch deal, before and after it changes", async () => {
@@ -733,7 +742,7 @@ describe("⛳ the UGC Deal is adjustable per video", () => {
     await stageWithDeals(user, view, 2, "c1");
 
     // Nobody overrode anything → the batch's deal reaches both rows…
-    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c2");
+    await pickOption(screen.getByLabelText("UGC Deal"), DEAL_NAMES.c2);
     await user.click(runButton());
 
     await waitFor(() => expect(createCalls()).toHaveLength(2));
@@ -747,11 +756,11 @@ describe("⛳ the UGC Deal is adjustable per video", () => {
     await stageWithDeals(user, view, 2, "c1");
 
     // clip-2 is pinned to Lumen…
-    await user.selectOptions(rowDeal("clip-2.mp4"), "c2");
+    await pickOption(rowDeal("clip-2.mp4"), DEAL_NAMES.c2);
     // …and the batch then moves to Lumen and back, which must not touch it.
-    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c2");
-    await user.selectOptions(screen.getByLabelText("UGC Deal"), "c1");
-    expect(rowDeal("clip-2.mp4").value).toBe("c2");
+    await pickOption(screen.getByLabelText("UGC Deal"), DEAL_NAMES.c2);
+    await pickOption(screen.getByLabelText("UGC Deal"), DEAL_NAMES.c1);
+    expect(selectedText(rowDeal("clip-2.mp4"))).toMatch(DEAL_NAMES.c2);
 
     await user.click(runButton());
     await waitFor(() => expect(createCalls()).toHaveLength(2));
@@ -777,8 +786,8 @@ describe("⛳ the UGC Deal is adjustable per video", () => {
     const view = renderPanel({ campaigns: TWO_DEALS });
     await stageWithDeals(user, view, 2, "c1");
 
-    await user.selectOptions(rowDeal("clip-1.mp4"), "");
-    expect(rowDeal("clip-1.mp4").value).toBe("");
+    await pickOption(rowDeal("clip-1.mp4"), "No UGC Deal");
+    expect(selectedText(rowDeal("clip-1.mp4"))).toBe("No UGC Deal");
 
     await user.click(runButton());
     await waitFor(() => expect(createCalls()).toHaveLength(2));
@@ -802,7 +811,7 @@ describe("⛳ the UGC Deal is adjustable per video", () => {
       ],
     });
     await stageWithDeals(user, view, 2, "c1");
-    await user.selectOptions(rowDeal("clip-2.mp4"), "c2");
+    await pickOption(rowDeal("clip-2.mp4"), DEAL_NAMES.c2);
 
     await user.click(runButton());
     await waitFor(() => expect(createCalls()).toHaveLength(2));
@@ -818,7 +827,7 @@ describe("⛳ the UGC Deal is adjustable per video", () => {
       campaigns: [{ ...CAMPAIGNS[0], defaultHashtags: "#glow" }, TWO_DEALS[1]],
     });
     await stageWithDeals(user, view, 2, "c1");
-    await user.selectOptions(rowDeal("clip-2.mp4"), "c2");
+    await pickOption(rowDeal("clip-2.mp4"), DEAL_NAMES.c2);
     await user.type(
       screen.getByLabelText("Hashtags for the batch"),
       "#mine",
@@ -837,7 +846,7 @@ describe("⛳ the UGC Deal is adjustable per video", () => {
     const user = userEvent.setup();
     const view = renderPanel({ campaigns: TWO_DEALS });
     await stageWithDeals(user, view, 2, "c1");
-    await user.selectOptions(rowDeal("clip-2.mp4"), "c2");
+    await pickOption(rowDeal("clip-2.mp4"), DEAL_NAMES.c2);
 
     await user.click(runButton());
     await waitFor(() => expect(createCalls()).toHaveLength(2));
@@ -858,7 +867,13 @@ describe("⛳ the UGC Deal is adjustable per video", () => {
 
     expect(screen.getByLabelText("UGC Deal")).toBeInTheDocument();
     // Once on the batch select and once on the row's — both had to be renamed.
-    expect(screen.getAllByText("No UGC Deal").length).toBeGreaterThanOrEqual(2);
+    // The options only mount while a dropdown is open (owner 2026-10-29: the
+    // native <select> became the app's dropdown), so open each one in turn.
+    for (const label of ["UGC Deal", "UGC Deal for clip-1.mp4"]) {
+      const names = openOptions(screen.getByLabelText(label)).map((o) => o.textContent);
+      expect(names).toContain("No UGC Deal");
+      closeOptions();
+    }
     expect(screen.queryByText("No campaign")).toBeNull();
   });
 });

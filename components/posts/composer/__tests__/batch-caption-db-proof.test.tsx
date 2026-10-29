@@ -24,6 +24,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { pickOption } from "@/__tests__/helpers/select-field";
 import userEvent from "@testing-library/user-event";
 import { PrismaClient } from "@prisma/client";
 
@@ -286,9 +287,7 @@ describe.runIf(ENABLED)("the caption lands in the database", () => {
     fireEvent.change(screen.getByTestId("batch-organise-input"), {
       target: { files: [new File(["x"], "a.mp4", { type: "video/mp4" })] },
     });
-    fireEvent.change(screen.getByTestId("batch-assign-staged-1"), {
-      target: { value: "video-1" },
-    });
+    await pickOption(screen.getByTestId("batch-assign-staged-1"), /^Video 1$/);
     await user.click(advance()); // -> caption
     // References now seed each video caption; replace that default as a creator does.
     await user.clear(screen.getByTestId("composer-caption-video-1"));

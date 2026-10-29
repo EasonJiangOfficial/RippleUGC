@@ -11,7 +11,7 @@
  * ── What was already built, and is therefore NOT re-built here ──────────────
  * The clip-to-video matching is `lib/planner/material-groups.ts` (#1400), the
  * screen that drives it is {@link BatchOrganiseScreen} (drag AND a per-row
- * `<select>`, because `dragstart` does not exist on touch), the whole-batch
+ * dropdown, because `dragstart` does not exist on touch), the whole-batch
  * refusal is `lib/planner/batch-handoff.ts` (#1403) and the per-item results
  * screen is {@link BatchResults}. This component owns NO rule: it is board
  * state, one gate call, one run call, and three screens.
@@ -32,7 +32,7 @@
  * not, you as the creator should be able to submit videos to either your
  * assigned editor or to Ripple editors"*, then 2026-08-28: *"mount it"*.
  *
- * Both rails sit in ONE `<select>`, the same list
+ * Both rails sit in ONE dropdown, the same list
  * `SendClipsToEditorButton` builds for a single video. The paid pool rail
  * creates all source posts first, then submits one N-output EditRequest with
  * ordered post and ingredient groups. The named rail keeps its per-post
@@ -55,6 +55,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Layers, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { uploadEditAssetFile } from "@/lib/upload/edit-asset-upload";
 import { stageIngredientFiles, type StagedIngredient } from "@/lib/editor/ingredient-upload-client";
@@ -619,21 +620,16 @@ export function BatchSendToEditorPanel({
             the moment there is a CHOICE: a pool-only creator has exactly one
             destination and is told where the clips go by the button label. */}
         {destinations.length > 1 ? (
-          <label className="flex flex-col gap-1">
-            <span className="sr-only">Choose where these go</span>
-            <select
-              value={chosenEditor ?? ""}
-              onChange={(e) => setEditorId(e.target.value)}
-              data-testid="batch-send-editor-picker"
-              className="min-h-8 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed"
-            >
-              {destinations.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SelectField
+            value={chosenEditor ?? ""}
+            onValueChange={setEditorId}
+            aria-label="Choose where these go"
+            data-testid="batch-send-editor-picker"
+            // Same trigger as SendClipsToEditorButton's picker: one shape for
+            // "where do these clips go" on both the one-video and batch paths.
+            className="h-8 w-auto min-w-0 px-2 py-1 text-xs"
+            options={destinations.map((d) => ({ value: d.id, label: d.label }))}
+          />
         ) : null}
       </div>
       {toPool && <p className="mt-2 text-caption text-themed-muted" data-testid="batch-send-output-warning">{OUTPUT_COUNT_WARNING}</p>}
