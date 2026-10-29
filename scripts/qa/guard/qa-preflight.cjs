@@ -1771,20 +1771,72 @@ function playwrightExecutables() {
   }
   return PW_KNOWN;
 }
-/** Native executables the lockfile toolchain ships, by path inside node_modules. */
-const KNOWN_NATIVE = /^(?:(?:esbuild|@esbuild\/[a-z0-9-]+)\/bin\/esbuild|@prisma\/engines\/(?:schema|query)-engine-[A-Za-z0-9._-]+)$/;
+/** Native executables the lockfile toolchain ships, as EXACT paths.
+ *  ⛔ 2026-10-29 review (F2), reproduced: this was a NAME PATTERN, so a NEW
+ *  file planted as `@prisma/engines/query-engine-<x>` or `@esbuild/<x>/bin/esbuild`
+ *  (a modified ffmpeg copy) ran with no argv rail. Now: one path per esbuild
+ *  package the lockfile pins (`@esbuild/*` only for THIS platform — the lock
+ *  lists every platform's optional package), plus prisma's schema engine for
+ *  this platform. The query engine is not listed: this tree uses the library
+ *  engine, so nothing spawns it. The lockfile's sha512 is of the tarball, and
+ *  prisma downloads its engine at postinstall, so there is no file hash to pin
+ *  against — overwriting an exact installed path stays the stated ceiling. */
+// ponytail: darwin targets only; a linux QA host needs its prisma binaryTarget added here.
+const PRISMA_TARGET = { "darwin-arm64": "darwin-arm64", "darwin-x64": "darwin" }[`${process.platform}-${process.arch}`];
+let NATIVE_KNOWN = null;
+function knownNatives() {
+  if (NATIVE_KNOWN) return NATIVE_KNOWN;
+  const fs = require("node:fs"), path = require("node:path");
+  NATIVE_KNOWN = new Set();
+  let lock = {};
+  try { lock = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package-lock.json"), "utf8")); }
+  catch { return NATIVE_KNOWN; }
+  const plat = `@esbuild/${process.platform}-${process.arch}`;
+  for (const key of Object.keys(lock.packages || {})) {
+    const name = key.split("node_modules/").pop();
+    if (name === "esbuild" || name === plat) NATIVE_KNOWN.add(path.join(REPO_ROOT, key, "bin", "esbuild"));
+    if (name === "@prisma/engines" && PRISMA_TARGET) NATIVE_KNOWN.add(path.join(REPO_ROOT, key, `schema-engine-${PRISMA_TARGET}`));
+  }
+  return NATIVE_KNOWN;
+}
 
-/** True when `p` is a script whose shebang runs node. */
+/** Interpreters a shebang may name: env at its system path, or node itself. */
+const SYSTEM_ENV = new Set(["/usr/bin/env", "/bin/env"]);
+
+/** True when `p` (a path or a PATH name) resolves to a node binary under a
+ *  trusted root that is NOT user-writable. */
+function isTrustedNode(p) {
+  const real = resolveBinaryPath(p);
+  if (!real || binaryName(real) !== "node") return false;
+  if (real.startsWith(`${PLAYWRIGHT_CACHE}/`) || real.startsWith(`${NODE_MODULES}/`)) return false;
+  return TRUSTED_BIN_ROOTS.some((root) => real === root || real.startsWith(`${root}/`));
+}
+
+/** True when `p` is a script whose shebang runs a TRUSTED node.
+ *  ⛔ 2026-10-29 review (F1), reproduced: this accepted any interpreter whose
+ *  basename was `node`, from any directory. `#!/private/tmp/qaf1/node -i
+ *  http://127.0.0.1:9/f1.mp4` in node_modules/.bin, with a modified ffmpeg at
+ *  that path, passed the guard and the kernel ran the unchecked "node", which
+ *  connected out. The interpreter is now judged like any other binary: a
+ *  system `env` running `node` from PATH, or an absolute node — and either way
+ *  the node must resolve under a trusted, non-writable root. */
 function isNodeScript(p) {
   if (!p) return false;
   const fs = require("node:fs");
   let head = "";
   try {
     const fd = fs.openSync(p, "r");
-    try { const b = Buffer.alloc(128); head = b.subarray(0, fs.readSync(fd, b, 0, 128, 0)).toString("latin1"); }
+    try { const b = Buffer.alloc(512); head = b.subarray(0, fs.readSync(fd, b, 0, 512, 0)).toString("latin1"); }
     finally { fs.closeSync(fd); }
   } catch { return false; }
-  return /^#!\s*(?:\S*\/)?(?:env\s+(?:-S\s+)?)?node(?:\s|$)/.test(head.split("\n")[0]);
+  const m = /^#!\s*(\S+)(.*)$/.exec(head.split("\n")[0]);
+  if (!m) return false;
+  const words = m[2].trim().split(/\s+/).filter(Boolean);
+  if (SYSTEM_ENV.has(m[1])) {
+    if (words[0] === "-S") words.shift();
+    return words[0] === "node" && isTrustedNode("node");
+  }
+  return m[1].startsWith("/") && isTrustedNode(m[1]);
 }
 
 /** Throws when `resolved` sits in a user-writable trusted root and is not a
@@ -1799,8 +1851,7 @@ function assertKnownInWritableRoot(resolved, name) {
     return;
   }
   if (!inside(NODE_MODULES)) return;
-  const inner = resolved.slice(NODE_MODULES.length + 1).split("/node_modules/").pop();
-  if (KNOWN_NATIVE.test(inner) || isPinnedFfmpeg(resolved) || isPinnedFfprobe(resolved)) return;
+  if (knownNatives().has(resolved) || isPinnedFfmpeg(resolved) || isPinnedFfprobe(resolved)) return;
   if (isNodeScript(resolved)) return;
   refuse("it is neither a known toolchain binary nor a node script");
 }
@@ -2402,6 +2453,7 @@ module.exports = {
   assertKnownInWritableRoot,
   playwrightExecutables,
   isNodeScript,
+  knownNatives,
   FFMPEG_SHAPES,
   isMediaTool,
   underTrustedRoot,

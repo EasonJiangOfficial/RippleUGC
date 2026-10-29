@@ -92,4 +92,5 @@ export declare function resolvesToAllRoles(raw: unknown): boolean;
 export declare function assertKnownInWritableRoot(resolved: string, name: string): void;
 export declare function playwrightExecutables(): Set<string>;
 export declare function isNodeScript(p: string | null): boolean;
+export declare function knownNatives(): Set<string>;
 export declare function ffmpegCanonical(args: readonly string[]): { shape: string; args: string[] };

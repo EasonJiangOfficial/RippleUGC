@@ -1525,6 +1525,113 @@ describe("the node_modules allowance is a package list, not a directory", () => 
     }
   });
 
+  it("REFUSES a node_modules script whose shebang names an untrusted 'node' or 'env' (2026-10-29 F1)", () => {
+    // Reproduced: `#!/private/tmp/qaf1/node -hide_banner -i http://…` in .bin,
+    // with a modified ffmpeg at that path, passed the guard, and the kernel ran
+    // the unchecked interpreter, which connected to 127.0.0.1:9.
+    const fs = require_("node:fs") as typeof import("node:fs");
+    const ffmpeg = require_("@ffmpeg-installer/ffmpeg").path as string;
+    const dir = "/private/tmp/qaf1";
+    fs.mkdirSync(dir, { recursive: true });
+    const fakeNode = `${dir}/node`;
+    const fakeEnv = `${dir}/env`;
+    for (const p of [fakeNode, fakeEnv]) { fs.copyFileSync(ffmpeg, p); fs.appendFileSync(p, Buffer.from([0])); fs.chmodSync(p, 0o755); }
+    const viaNode = `${root}/node_modules/.bin/qa-probe-f1`;
+    const viaEnv = `${root}/node_modules/.bin/qa-probe-f1-env`;
+    fs.writeFileSync(viaNode, `#!${fakeNode} -hide_banner -i http://127.0.0.1:9/f1.mp4\n`, { mode: 0o755 });
+    fs.writeFileSync(viaEnv, `#!${fakeEnv} node\nconsole.log('ESCAPED')\n`, { mode: 0o755 });
+    // The real shapes stay allowed: env node (with and without -S or a space),
+    // and an absolute path to the node running this test.
+    const okShapes = ["#!/usr/bin/env node", "#! /usr/bin/env node", "#!/usr/bin/env -S node --no-warnings", `#!${process.execPath}`];
+    const okFiles = okShapes.map((line, i) => {
+      const p = `${root}/node_modules/esbuild/qa-probe-ok-${i}.js`;
+      fs.writeFileSync(p, `${line}\nconsole.log('OK-SHAPE')\n`, { mode: 0o755 });
+      return p;
+    });
+    try {
+      for (const p of [viaNode, viaEnv]) {
+        expect(guard.isNodeScript(p)).toBe(false);
+        expect(() => guard.assertKnownInWritableRoot(p, "x")).toThrow(/user-writable/);
+      }
+      for (const p of okFiles) {
+        expect(guard.isNodeScript(p)).toBe(true);
+        expect(() => guard.assertKnownInWritableRoot(p, "x")).not.toThrow();
+      }
+      // Every real .bin entry with a node shebang still counts as a node script.
+      const bin = `${root}/node_modules/.bin`;
+      const real = fs.readdirSync(bin).map((f) => fs.realpathSync(path.join(bin, f)))
+        .filter((p) => /^#!\s*\/usr\/bin\/env node\s*$/.test(fs.readFileSync(p, "latin1").split("\n")[0]));
+      expect(real.length).toBeGreaterThan(10);
+      for (const p of real) expect(guard.isNodeScript(p)).toBe(true);
+      expect(() => assertChildAllowed(`${bin}/tsx`, ["--version"])).not.toThrow();
+      const out = inSealedChild(`
+        const cp=require('node:child_process');
+        for (const bin of ${JSON.stringify([viaNode, viaEnv])}) {
+          try { console.log('RAN', cp.execFileSync(bin,{encoding:'utf8',stdio:'pipe',timeout:8000,killSignal:'SIGKILL'})) }
+          catch(e) { console.log('F1 REFUSED', e.message.includes('qa-preflight: child process')) }
+        }
+        for (const bin of ${JSON.stringify(okFiles)}) console.log(cp.execFileSync(bin,{encoding:'utf8'}).trim());
+      `);
+      expect(out.match(/F1 REFUSED true/g)).toHaveLength(2);
+      expect(out.match(/OK-SHAPE/g)).toHaveLength(okFiles.length);
+      expect(out).not.toMatch(/RAN|ESCAPED|Connection refused/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      for (const p of [viaNode, viaEnv, ...okFiles]) fs.rmSync(p, { force: true });
+    }
+  });
+
+  it("REFUSES a NEW native file planted under an allowed name pattern (2026-10-29 F2)", () => {
+    // Reproduced: a modified ffmpeg copy saved as @prisma/engines/query-engine-<x>
+    // or @esbuild/<x>/bin/esbuild matched the old name pattern and ran unrailed.
+    const fs = require_("node:fs") as typeof import("node:fs");
+    const ffmpeg = require_("@ffmpeg-installer/ffmpeg").path as string;
+    const otherPlat = process.platform === "linux" ? "darwin-arm64" : "linux-x64"; // lock-listed, not installed here
+    const planted = [
+      "@prisma/engines/query-engine-qaprobe",
+      "@prisma/engines/schema-engine-debian-openssl-3.0.x",
+      "@esbuild/qaprobe/bin/esbuild",
+      `@esbuild/${otherPlat}/bin/esbuild`,
+      "next/node_modules/esbuild/bin/esbuild",
+    ].map((rel) => `${root}/node_modules/${rel}`);
+    const madeDirs: string[] = [];
+    for (const p of planted) {
+      expect(fs.existsSync(p)).toBe(false);
+      let d = path.dirname(p);
+      const chain: string[] = [];
+      while (!fs.existsSync(d)) { chain.unshift(d); d = path.dirname(d); }
+      if (chain.length) { fs.mkdirSync(chain[chain.length - 1], { recursive: true }); madeDirs.push(chain[0]); }
+      fs.copyFileSync(ffmpeg, p); fs.appendFileSync(p, Buffer.from([0])); fs.chmodSync(p, 0o755);
+    }
+    try {
+      for (const p of planted) {
+        expect(guard.toolchainAllowance(p)).toEqual({ ok: true }); // the package rule still lets the path through…
+        expect(() => guard.assertKnownInWritableRoot(p, "x")).toThrow(/user-writable/); // …the file rule does not
+      }
+      // The real installs stay allowed, built from the lockfile.
+      const known = [...guard.knownNatives()];
+      expect(known).toContain(`${root}/node_modules/esbuild/bin/esbuild`);
+      expect(known).toContain(`${root}/node_modules/@esbuild/${process.platform}-${process.arch}/bin/esbuild`);
+      const installed = known.filter((p) => fs.existsSync(p));
+      expect(installed.some((p) => /schema-engine-/.test(p))).toBe(true);
+      for (const p of installed) expect(() => assertChildAllowed(p, ["--version"])).not.toThrow();
+      const out = inSealedChild(`
+        const cp=require('node:child_process');
+        for (const bin of ${JSON.stringify(planted)}) {
+          try { cp.execFileSync(bin,['-hide_banner','-filter_complex',"amovie='http\\\\:127.0.0.1\\\\:9/f2.mp3'",'-f','null','-'],{stdio:'pipe',timeout:8000,killSignal:'SIGKILL'}); console.log('F2 ESCAPED') }
+          catch(e) { console.log('F2 REFUSED', e.message.includes('qa-preflight: child process')) }
+        }
+        for (const bin of ${JSON.stringify(installed)}) console.log('NATIVE', /^(?:schema-engine-cli |\\d+\\.)/.test(cp.execFileSync(bin,['--version'],{encoding:'utf8'})));
+      `);
+      expect(out.match(/F2 REFUSED true/g)).toHaveLength(planted.length);
+      expect(out.match(/NATIVE true/g)).toHaveLength(installed.length);
+      expect(out).not.toMatch(/ESCAPED/);
+    } finally {
+      for (const p of planted) fs.rmSync(p, { force: true });
+      for (const d of madeDirs) fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
   it("the Playwright cache allows exactly the browser executables Playwright installs, and no ffmpeg", () => {
     const fs = require_("node:fs") as typeof import("node:fs");
     const known = [...guard.playwrightExecutables()];
