@@ -21,6 +21,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { NotebookPen } from "lucide-react";
+import { SelectField } from "@/components/ui/SelectField";
 
 interface MemberCommunityOrg {
   orgId: string;
@@ -148,19 +149,14 @@ export function MyProgressLogCard() {
             <label htmlFor="progress-log-community" className="text-xs text-themed-dim">
               Community
             </label>
-            <select
+            <SelectField
               id="progress-log-community"
               aria-label="Community"
               value={orgId || communities[0]?.orgId}
-              onChange={(e) => setOrgId(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-themed bg-transparent px-2 py-1.5 text-sm text-themed"
-            >
-              {communities.map((c) => (
-                <option key={c.orgId} value={c.orgId}>
-                  {c.orgName}
-                </option>
-              ))}
-            </select>
+              onValueChange={setOrgId}
+              options={communities.map((c) => ({ value: c.orgId, label: c.orgName }))}
+              className="mt-1"
+            />
           </div>
         )}
 

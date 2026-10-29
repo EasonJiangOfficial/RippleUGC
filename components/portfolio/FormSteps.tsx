@@ -4,13 +4,16 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, ImageOff, Link2Off, Plus, Search, Trash2 } from "lucide-react";
 import { AssetUploader } from "@/components/portfolio/AssetUploader";
 import { HexColorInput } from "@/components/ui/HexColorInput";
-import { ConnectedAccountsPicker } from "@/components/portfolio/ConnectedAccountsPicker";
+import {
+  ConnectedAccountsPicker,
+  PORTFOLIO_CATEGORY_OPTIONS,
+} from "@/components/portfolio/ConnectedAccountsPicker";
+import { SelectField } from "@/components/ui/SelectField";
 import { DetectedBrands } from "@/components/portfolio/DetectedBrands";
 import { TextField, TextAreaField, TagInput } from "@/components/portfolio/FormFields";
 import {
   PORTFOLIO_LIMITS,
   EXAMPLE_VIDEO_MAX_BYTES,
-  PORTFOLIO_VIDEO_CATEGORIES,
   type PortfolioVideoCategory,
 } from "@/lib/portfolio/schema";
 import {
@@ -51,7 +54,7 @@ export interface StepProps {
 // add affordance.
 
 /**
- * Flat input skin for the bare `<input>`/`<select>`/`<textarea>` controls in
+ * Flat input skin for the bare `<input>`/`<textarea>` controls in
  * these steps.
  *
  * `min-w-0` is load-bearing, not cosmetic: every one of these sits in a
@@ -93,17 +96,6 @@ function AddRowButton({
 // ─── Video category selector (showcase grouping) ─────────────────────────────
 
 /**
- * Human-facing label for each showcase category. PURELY a portfolio-display
- * concept — NOT tied to the app's engagement-bot / warm-up features.
- */
-const CATEGORY_LABELS: Record<PortfolioVideoCategory, string> = {
-  NORMAL: "Normal",
-  ENGAGEMENT: "Engagement",
-  EXAMPLE: "Example UGC",
-  WARMUP: "Warm-up",
-};
-
-/**
  * Small dropdown to sort a showcase video into a category. Defaults to Normal.
  * Shared by manual screenshots, manual clips, and linked-account videos.
  */
@@ -119,18 +111,13 @@ function CategorySelect({
   return (
     <label className="flex items-center gap-1.5 text-body-sm text-themed-muted">
       <span className="shrink-0">Category</span>
-      <select
+      <SelectField
         value={value}
-        onChange={(e) => onChange(e.target.value as PortfolioVideoCategory)}
+        onValueChange={(v) => onChange(v as PortfolioVideoCategory)}
         aria-label={ariaLabel}
-        className="glass-input px-2 py-2 text-sm"
-      >
-        {PORTFOLIO_VIDEO_CATEGORIES.map((c) => (
-          <option key={c} value={c}>
-            {CATEGORY_LABELS[c]}
-          </option>
-        ))}
-      </select>
+        options={PORTFOLIO_CATEGORY_OPTIONS}
+        className="w-auto"
+      />
     </label>
   );
 }
@@ -265,22 +252,15 @@ export function HandlesStep({ draft, update, errors }: StepProps) {
       {handles.map((h, idx) => (
         <div key={idx} className="surface-card p-3">
           <div className="flex gap-2">
-            <select
+            <SelectField
               value={h.platform}
               aria-label={`Platform for handle ${idx + 1}`}
-              onChange={(e) =>
-                setHandle(idx, {
-                  platform: e.target.value as (typeof PLATFORMS)[number],
-                })
+              onValueChange={(v) =>
+                setHandle(idx, { platform: v as (typeof PLATFORMS)[number] })
               }
-              className="glass-input min-w-0 shrink-0 px-2 py-2 text-sm"
-            >
-              {PLATFORMS.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
+              options={PLATFORMS.map((p) => ({ value: p, label: p }))}
+              className="w-auto shrink-0"
+            />
             <input
               value={h.handle}
               onChange={(e) => setHandle(idx, { handle: e.target.value })}

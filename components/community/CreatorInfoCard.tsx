@@ -25,6 +25,7 @@ import { useEffect, useState } from "react";
 import { IdCard, Sparkles, Check } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TimeField } from "@/components/ui/TimeField";
+import { SelectField } from "@/components/ui/SelectField";
 import type { MemberOpsApiPrefix } from "@/components/community/member-ops-api";
 import { useUnmountSafeTimeout } from "@/lib/hooks/useUnmountSafeTimeout";
 
@@ -205,19 +206,15 @@ export function CreatorInfoCard({
               <div>
                 <span className={labelCls}>Weekly meeting</span>
                 <div className="flex gap-2">
-                  <select
+                  <SelectField
                     aria-label="Meeting day of week"
                     value={day}
-                    onChange={(e) => setDay(e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="">No set day</option>
-                    {DAYS.map((d, i) => (
-                      <option key={i} value={String(i)}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={setDay}
+                    options={[
+                      { value: "", label: "No set day" },
+                      ...DAYS.map((d, i) => ({ value: String(i), label: d })),
+                    ]}
+                  />
                   <TimeField
                     ariaLabel="Meeting time"
                     value={time}

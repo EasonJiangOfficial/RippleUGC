@@ -24,6 +24,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { createElement, type ReactNode } from "react";
 import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
 import type { MemberOpp } from "../opportunities-shared";
+import { pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 vi.mock("@/components/ImpersonationBanner", () => ({
   useImpersonation: () => ({ readOnly: false, viewingName: null }),
@@ -118,9 +119,10 @@ function stubFetch(opps: MemberOpp[]) {
 }
 
 /**
- * The niche filter <select> also renders every niche as an <option>, so a bare
- * text query cannot tell "the chip is on screen" from "the filter lists it".
- * Only chips (spans) count as rendered detail.
+ * Only chips (spans) count as rendered detail. The niche filter is the
+ * standard dropdown now (owner 2026-10-29), whose options mount only while it
+ * is open, so a closed filter no longer lists niches; the OPTION filter stays
+ * so an open menu can never be mistaken for a chip.
  */
 function nicheChips(niche: string): HTMLElement[] {
   return screen.queryAllByText(niche).filter((el) => el.tagName !== "OPTION");
@@ -132,6 +134,27 @@ async function renderBoard(opps: MemberOpp[]) {
   await waitFor(() => expect(screen.getByText("Launch UGC batch")).toBeInTheDocument());
   return calls;
 }
+
+describe("MemberOpportunitiesView — the niche filter", () => {
+  it("filters by the picked niche and 'All niches' drops the param (never a sentinel)", async () => {
+    const calls = await renderBoard([makeOpp()]);
+    const filter = screen.getByLabelText("Filter by niche");
+    expect(selectedText(filter)).toBe("All niches");
+
+    await pickOption(filter, "fitness");
+    await waitFor(() =>
+      expect(calls.some((c) => new URL(c.url, "http://x").searchParams.get("niche") === "fitness")).toBe(true),
+    );
+
+    const before = calls.length;
+    await pickOption(screen.getByLabelText("Filter by niche"), "All niches");
+    expect(selectedText(screen.getByLabelText("Filter by niche"))).toBe("All niches");
+    await waitFor(() => expect(calls.length).toBeGreaterThan(before));
+    const last = new URL(calls[calls.length - 1].url, "http://x");
+    expect(last.searchParams.has("niche")).toBe(false);
+    expect(calls.map((c) => c.url).join(" ")).not.toContain("__select_empty__");
+  });
+});
 
 describe("MemberOpportunitiesView — the card opens the detail", () => {
   it("shows the moved fields only after the card is clicked", async () => {

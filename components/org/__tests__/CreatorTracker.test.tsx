@@ -41,6 +41,12 @@ vi.mock("@/lib/toast-context", () => ({ useToast: () => stableToast }));
 import { CreatorTracker, daysSinceJoined } from "@/components/org/CreatorTracker";
 import type { TrackerFieldsPayload, TrackerPhasePayload } from "@/lib/org/tracker";
 import type { MemberStatusOption } from "@/components/org/MemberStatusPicker";
+import {
+  closeOptions,
+  openOptions,
+  pickOption,
+  selectedText,
+} from "@/__tests__/helpers/select-field";
 
 vi.mock("@/components/ui/DateField", async () =>
   await import("@/__tests__/helpers/date-field-mock"),
@@ -239,19 +245,24 @@ describe("CreatorTracker · render", () => {
       />,
     );
 
-    expect(
-      (screen.getByLabelText(/tracker light for alice/i) as HTMLSelectElement).value,
-    ).toBe("GREEN");
+    // GREEN's label. The phase and light are the standard dropdown (owner
+    // 2026-10-29), so the closed trigger shows the picked option's label.
+    expect(selectedText(screen.getByLabelText(/tracker light for alice/i))).toBe("On track");
     expect(
       (screen.getByLabelText(/start date for alice/i) as HTMLInputElement).value,
     ).toBe("2026-07-01");
-    const phase = screen.getByLabelText(/set phase for alice/i) as HTMLSelectElement;
-    expect(phase.value).toBe("p1");
-    expect(Array.from(phase.options).map((o) => o.textContent)).toEqual([
+    const phase = screen.getByLabelText(/set phase for alice/i);
+    expect(selectedText(phase)).toBe("Onboarding"); // p1
+    const phaseItems = openOptions(phase);
+    expect(phaseItems.map((o) => o.textContent)).toEqual([
       "No phase",
       "Onboarding",
       "Ramping",
     ]);
+    expect(
+      phaseItems.find((o) => o.getAttribute("data-state") === "checked")?.textContent,
+    ).toBe("Onboarding");
+    closeOptions();
 
     openNotes("Alice");
     expect(
@@ -277,11 +288,9 @@ describe("CreatorTracker · Phase + light merged cell", () => {
     );
     const phaseSelect = screen.getByLabelText(/set phase for alice/i);
     const cell = phaseSelect.closest("td")!;
-    const lightSelect = within(cell).getByLabelText(
-      /set tracker light for alice/i,
-    ) as HTMLSelectElement;
-    expect(lightSelect.value).toBe("YELLOW");
-    expect(Array.from(lightSelect.options).map((o) => o.textContent)).toEqual([
+    const lightSelect = within(cell).getByLabelText(/set tracker light for alice/i);
+    expect(selectedText(lightSelect)).toBe("At risk"); // YELLOW
+    expect(openOptions(lightSelect).map((o) => o.textContent)).toEqual([
       "No light",
       "On track",
       "At risk",
@@ -480,9 +489,7 @@ describe("CreatorTracker · inline edits PATCH partials", () => {
     render(
       <CreatorTracker orgKind="brand" creators={[creator()]} phaseOptions={[ONBOARDING]} />,
     );
-    fireEvent.change(screen.getByLabelText(/tracker light for alice/i), {
-      target: { value: "RED" },
-    });
+    await pickOption(screen.getByLabelText(/tracker light for alice/i), "Blocked"); // RED
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].url).toBe("/api/org/members/c1/tracker?orgKind=brand");
     expect(calls[0].body).toEqual({ light: "RED" });
@@ -497,9 +504,7 @@ describe("CreatorTracker · inline edits PATCH partials", () => {
         phaseOptions={[ONBOARDING, RAMPING]}
       />,
     );
-    fireEvent.change(screen.getByLabelText(/set phase for alice/i), {
-      target: { value: "p2" },
-    });
+    await pickOption(screen.getByLabelText(/set phase for alice/i), "Ramping"); // p2
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].url).toBe("/api/org/members/c1/tracker?orgKind=community");
     expect(calls[0].body).toEqual({ phaseId: "p2" });
@@ -514,9 +519,7 @@ describe("CreatorTracker · inline edits PATCH partials", () => {
         phaseOptions={[ONBOARDING]}
       />,
     );
-    fireEvent.change(screen.getByLabelText(/set phase for alice/i), {
-      target: { value: "" },
-    });
+    await pickOption(screen.getByLabelText(/set phase for alice/i), "No phase");
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toEqual({ phaseId: null });
   });
@@ -611,7 +614,7 @@ describe("CreatorTracker · Notes merge preserves both milestone and notes", () 
 });
 
 describe("CreatorTracker · status in the Notes dropdown", () => {
-  it("renders the pill + dropdown from statusOptions; changing it calls onStatusChange(creatorId, statusId)", () => {
+  it("renders the pill + dropdown from statusOptions; changing it calls onStatusChange(creatorId, statusId)", async () => {
     const onStatusChange = vi.fn();
     mockFetch();
     render(
@@ -625,13 +628,13 @@ describe("CreatorTracker · status in the Notes dropdown", () => {
     );
     openNotes("Alice");
     expect(screen.getByTitle("Active")).toBeTruthy(); // the pill
-    const select = screen.getByLabelText(/set status for alice/i) as HTMLSelectElement;
-    expect(select.value).toBe("s1");
-    fireEvent.change(select, { target: { value: "s2" } });
+    const select = screen.getByLabelText(/set status for alice/i);
+    expect(selectedText(select)).toBe("Active"); // s1
+    await pickOption(select, "Paused"); // s2
     expect(onStatusChange).toHaveBeenCalledWith("c1", "s2");
   });
 
-  it('selecting "No status" passes null', () => {
+  it('selecting "No status" passes null', async () => {
     const onStatusChange = vi.fn();
     mockFetch();
     render(
@@ -645,7 +648,7 @@ describe("CreatorTracker · status in the Notes dropdown", () => {
     );
     openNotes("Alice");
     const select = screen.getByLabelText(/set status for alice/i);
-    fireEvent.change(select, { target: { value: "" } });
+    await pickOption(select, "No status");
     expect(onStatusChange).toHaveBeenCalledWith("c1", null);
   });
 
@@ -892,12 +895,12 @@ describe("CreatorTracker · optimistic rollback", () => {
         phaseOptions={[ONBOARDING]}
       />,
     );
-    const select = screen.getByLabelText(/tracker light for alice/i) as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "RED" } });
+    const select = screen.getByLabelText(/tracker light for alice/i);
+    await pickOption(select, "Blocked"); // RED
 
     await waitFor(() => expect(toastError).toHaveBeenCalled());
     // Rolled back to the original GREEN.
-    expect(select.value).toBe("GREEN");
+    expect(selectedText(select)).toBe("On track");
   });
 });
 
