@@ -507,6 +507,21 @@ async function scrapeLockedOut(postId: string): Promise<boolean> {
   return !definite.allowed || !transient.allowed;
 }
 
+const CAPPED = { status: "unavailable", reason: "instagram-scrape-capped" } as const;
+
+/**
+ * The daily ceiling is already full, read before any spend bucket is taken.
+ * Fails OPEN: the consuming check right before the call is fail-CLOSED and is
+ * the bound; this read only keeps the answer honest.
+ */
+async function dailyCeilingReached(postId: string): Promise<boolean> {
+  const day = await peekRateLimit(igScrapeDayKey(postId), {
+    maxRequests: IG_SCRAPE_DAILY_MAX,
+    windowSec: IG_SCRAPE_DAILY_WINDOW_SEC,
+  });
+  return !day.allowed;
+}
+
 /**
  * Step 4 for one Instagram copy, on that copy's own guards. `spent` is true
  * exactly when Looter2 was asked.
@@ -536,6 +551,7 @@ async function instagramAnswer(
       reason: mirrorFailed ? "instagram-mirror-failed" : "instagram-scrape-failed",
     } as const;
     if (!request.retry) return { spent: false, answer: blocked };
+    if (await dailyCeilingReached(post.id)) return { spent: false, answer: CAPPED };
     // Retry (TikTok's force rules): the person's own 10/min bucket, then ONE
     // forced Looter2 call per POST per force bucket, shared by every coach.
     // Over either, the honest terminal answer, never a `preparing` nothing
@@ -564,7 +580,11 @@ async function instagramAnswer(
     // by every coach and by Retry (nothing has failed yet, so Retry is an
     // ordinary open). The loser is waiting on the winner's mirror job, so it
     // answers `preparing` and the player polls into step 3. Fails CLOSED: a
-    // Redis outage must answer, not spend.
+    // Redis outage must answer, not spend. Past the daily ceiling the slot is
+    // never taken: the open that hit it would otherwise hold the slot for 10
+    // minutes and every open behind it would answer a `preparing` nothing is
+    // working on.
+    if (await dailyCeilingReached(post.id)) return { spent: false, answer: CAPPED };
     const slot = await checkRateLimit(`org-post-video-scrape:${post.id}`, {
       maxRequests: 1,
       windowSec: IG_SCRAPE_WINDOW_SEC,
@@ -581,9 +601,7 @@ async function instagramAnswer(
     windowSec: IG_SCRAPE_DAILY_WINDOW_SEC,
     failClosed: true,
   });
-  if (!day.allowed) {
-    return { spent: false, answer: { status: "unavailable", reason: "instagram-scrape-capped" } };
-  }
+  if (!day.allowed) return { spent: false, answer: CAPPED };
 
   // Past this point Looter2 is asked. A fetch that yields nothing playable
   // enqueues no job, so the worker never stamps the cooldown: record the

@@ -318,6 +318,34 @@ describe("coach play · Instagram lockouts and the daily ceiling, walked across 
     expect(calls[IG_SCRAPE_DAILY_MAX - 1] - calls[0]).toBe(23 * 10 * MIN);
   });
 
+  // Verifier 2026-10-29: the open that hit the ceiling had already taken the
+  // 10-minute single-flight slot, so for the next 10 minutes every open
+  // answered `preparing` with nothing working on it (the coach player spun its
+  // whole 3-minute budget, then showed the timeout panel). Past the ceiling,
+  // every answer is the honest capped one, opens and Retries alike, and no
+  // spend bucket is taken for a call that will never be made.
+  it("past the ceiling, every open and Retry answers capped until the day rolls, never preparing", async () => {
+    looter2.mockImplementation(async () => {
+      calls.push(Date.now());
+      return { mediaUrl: "https://scontent.cdninstagram.com/v/t50/fresh.mp4" };
+    });
+    const afterCap: string[] = [];
+    await walk(24, 5, async () => {
+      const capped = calls.length >= IG_SCRAPE_DAILY_MAX;
+      for (const q of ["?orgKind=community&probe=1", "?orgKind=community&probe=1&retry=1"]) {
+        const body = await (await play("pp-ig", q)).json();
+        if (capped) afterCap.push(`${body.state}/${body.reason}`);
+      }
+    });
+    expect(calls).toHaveLength(IG_SCRAPE_DAILY_MAX);
+    expect(afterCap.length).toBeGreaterThan(100);
+    expect(new Set(afterCap)).toEqual(new Set(["unavailable/instagram-scrape-capped"]));
+    const lastCall = calls[IG_SCRAPE_DAILY_MAX - 1];
+    for (const key of ["org-post-video-scrape:pp-ig", "org-post-video-scrape-force:pp-ig"]) {
+      expect((hits.get(key) ?? []).filter((t) => t > lastCall)).toEqual([]);
+    }
+  });
+
   it("a definite failure (no video), an open every 5 minutes: ONE call in the day", async () => {
     looter2.mockImplementation(async () => {
       calls.push(Date.now());

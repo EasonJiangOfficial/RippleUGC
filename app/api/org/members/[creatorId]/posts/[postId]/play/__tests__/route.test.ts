@@ -1300,5 +1300,9 @@ describe("GET play · Instagram lockouts and the daily ceiling (owner 2026-10-29
       reason: "instagram-scrape-capped",
     });
     expect(mockLooter2).toHaveBeenCalledTimes(1);
+    // The full ceiling is read before any spend bucket: the capped Retry takes
+    // neither the person's force bucket nor the post's force window.
+    expect(rlKeys()).not.toContain("org-post-video-scrape-force:pp-imp");
+    expect(rlKeys().some((k) => k.startsWith("org-post-video-mirror-force:"))).toBe(false);
   });
 });
