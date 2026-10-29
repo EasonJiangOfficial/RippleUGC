@@ -1249,7 +1249,10 @@ const BROWSERS = new Set([
   // point — died at browser launch with "child process chrome-headless-shell
   // is not allowed". Both spellings, plus the driver's helper processes.
   "headless_shell", "chrome-headless-shell", "chrome_crashpad_handler",
-  "crashpad_handler", "ffmpeg-mac-arm64", "firefox", "webkit", "pw_run.sh",
+  // ⛔ 2026-10-29: "ffmpeg-mac-arm64" is gone. Playwright's real recorder is
+  // `ffmpeg-<rev>/ffmpeg-mac` and this tree records no video, so the name only
+  // ever let a planted ffmpeg copy in the cache run with no argv rail.
+  "crashpad_handler", "firefox", "webkit", "pw_run.sh",
 ]);
 
 /** @param {Record<string, string | undefined>} [env] */
@@ -1466,15 +1469,32 @@ function compileShape(parts) {
 }
 const FFMPEG_SHAPE_RES = Object.entries(FFMPEG_SHAPES).map(([name, parts]) => [name, compileShape(parts)]);
 
-function mediaRoots() {
+function mediaRoots(roots = [REPO_ROOT, QA_TMP_AT_LOAD]) {
   const fs = require("node:fs");
-  return [REPO_ROOT, QA_TMP_AT_LOAD].flatMap((r) => { try { return [fs.realpathSync(r)]; } catch { return []; } });
+  return roots.flatMap((r) => { try { return [fs.realpathSync(r)]; } catch { return []; } });
 }
 function underRoot(real, roots) {
   const sep = require("node:path").sep;
   return roots.some((r) => real === r || real.startsWith(r + sep));
 }
-/** Throws unless `p` is an absolute local path inside the media roots. */
+/**
+ * Throws unless `p` is an absolute local path inside the media roots, and
+ * returns the CANONICAL path that was checked — the caller hands ffmpeg that
+ * string, not the original, so a directory symlink swapped in after the
+ * check is not followed (2026-10-29, F5).
+ *
+ * ⛔ 2026-10-29, reproduced:
+ *  - an OUTPUT may only go to the temp dir. REPO_ROOT as an output root let
+ *    the instagram-remux shape overwrite a tracked `*.ts` (MPEG-TS muxer) or
+ *    name the guard file itself. Inputs may still be repo fixtures.
+ *  - a HARD LINK is refused on either side (nlink > 1). realpath does not
+ *    follow one, so tmp/hl.mp4 linked to ~/victim.mp4 passed and ffmpeg
+ *    truncated the victim in $HOME. For a `%0Nd` pattern every existing match
+ *    in the directory is checked the same way.
+ * Ceiling: a race that replaces a REAL directory component, or the target
+ * itself, between this check and ffmpeg's open is not closed — that needs an
+ * fd-passing spawn, not a path.
+ */
 function assertFfmpegLocalPath(p, role) {
   const fs = require("node:fs"), path = require("node:path");
   const refuse = (why) => { throw new Error(`qa-preflight: ffmpeg ${role} "${String(p).slice(0, 120)}" refused — ${why}`); };
@@ -1484,31 +1504,47 @@ function assertFfmpegLocalPath(p, role) {
   if (pattern && !/^[A-Za-z0-9._-]*%0\dd[A-Za-z0-9._-]*$/.test(base)) refuse("only a %0Nd frame pattern may contain %");
   let dir;
   try { dir = fs.realpathSync(path.dirname(p)); } catch { refuse("its directory does not exist"); }
-  const roots = mediaRoots();
+  const roots = role === "input" ? mediaRoots() : mediaRoots([QA_TMP_AT_LOAD]);
   if (!underRoot(dir, roots)) refuse(`it is outside ${roots.join(" and ")}`);
-  if (pattern) return;
+  const onlyPlainFile = (st) => {
+    if (!st.isFile()) refuse("it exists and is not a regular file");
+    if (st.nlink > 1) refuse("it is a hard link, which can point outside the media roots");
+  };
+  if (pattern) {
+    const [pre, digits, post] = base.split(/%0(\d)d/);
+    const re = new RegExp(`^${pre.replace(/\./g, "\\.")}\\d{${digits},}${post.replace(/\./g, "\\.")}$`);
+    for (const entry of fs.readdirSync(dir)) if (re.test(entry)) onlyPlainFile(fs.lstatSync(path.join(dir, entry)));
+    return path.join(dir, base);
+  }
   const target = path.join(dir, base);
   if (role === "input") {
     let real;
     try { if (!fs.statSync(target).isFile()) throw new Error("x"); real = fs.realpathSync(target); }
     catch { refuse("it is not an existing local file"); }
     if (!underRoot(real, roots)) refuse("it links outside the media roots");
-  } else {
-    let st = null;
-    try { st = fs.lstatSync(target); } catch { /* a new file */ }
-    if (st && !st.isFile()) refuse("it exists and is not a regular file");
+    onlyPlainFile(fs.statSync(real));
+    return real;
   }
+  let st = null;
+  try { st = fs.lstatSync(target); } catch { /* a new file */ }
+  if (st) onlyPlainFile(st);
+  return target;
 }
 
 /** The shape name an ffmpeg argv matches, or a throw. Exported for tests. */
-function ffmpegShape(args) {
+const ffmpegShape = (args) => ffmpegCanonical(args).shape;
+
+/** { shape, args } — args with every path replaced by the canonical path
+ *  that was checked, which is what ffmpeg is actually handed. */
+function ffmpegCanonical(args) {
   if (!Array.isArray(args) || args.length < 2 || args.some((a) => typeof a !== "string" || /[\u0001\u0002]/.test(a))) {
     throw new Error("qa-preflight: ffmpeg accepts only the worker's argv shapes (see FFMPEG_SHAPES)");
   }
   const last = args.length - 1;
+  const canonical = [...args];
   const shaped = args.map((a, i) => {
-    if (i > 0 && args[i - 1] === "-i") { assertFfmpegLocalPath(a, "input"); return FF_IN; }
-    if (i === last) { assertFfmpegLocalPath(a, "output"); return FF_OUT; }
+    if (i > 0 && args[i - 1] === "-i") { canonical[i] = assertFfmpegLocalPath(a, "input"); return FF_IN; }
+    if (i === last) { canonical[i] = assertFfmpegLocalPath(a, "output"); return FF_OUT; }
     return a;
   });
   const line = FF_SEP + shaped.join(FF_SEP);
@@ -1516,7 +1552,7 @@ function ffmpegShape(args) {
   if (!hit) {
     throw new Error(`qa-preflight: ffmpeg argv matches none of the worker's shapes (${Object.keys(FFMPEG_SHAPES).join(", ")}) — refused: ${args.join(" ").slice(0, 160)}`);
   }
-  return hit[0];
+  return { shape: hit[0], args: canonical };
 }
 
 function localFfmpegArgs(file, args, options, effectiveBin = file) {
@@ -1526,8 +1562,8 @@ function localFfmpegArgs(file, args, options, effectiveBin = file) {
   }
   if (!direct) return args;
   if (options?.shell) throw new Error("qa-preflight: ffmpeg must use execFile/spawn with local-file arguments, not a shell");
-  ffmpegShape(args);
-  return args.flatMap((a, i) => (i > 0 && args[i - 1] === "-i" ? [a] : a === "-i" ? ["-protocol_whitelist", "file,pipe", a] : [a]));
+  const safe = ffmpegCanonical(args).args;
+  return safe.flatMap((a, i) => (i > 0 && safe[i - 1] === "-i" ? [a] : a === "-i" ? ["-protocol_whitelist", "file,pipe", a] : [a]));
 }
 
 /** Both pinned media tools' argument rails, in one call. */
@@ -1682,6 +1718,91 @@ function underTrustedRoot(resolved) {
   if (TRUSTED_BIN_ROOTS.some((root) => resolved === root || resolved.startsWith(`${root}/`))) return true;
   const toolchain = toolchainAllowance(resolved);
   return Boolean(toolchain && toolchain.ok);
+}
+
+// ─── User-writable trusted roots: only KNOWN executables run there ─────────
+//
+// ⛔ 2026-10-29 review, reproduced: a copy of the pinned ffmpeg with ONE byte
+// appended, at ~/Library/Caches/ms-playwright/qa-probe-x/ffmpeg-mac-arm64 or
+// node_modules/.bin/<x>, ran `amovie=http…` and connected. The identity rail
+// (isMediaTool) cannot see a modified copy, and these two roots are plain
+// user-writable, so "under a trusted root" proved nothing about the FILE.
+// So inside them an executable must be one of:
+//   • an exact path Playwright installs (from the browsers.json revisions
+//     the installed playwright-core copies pin) — browsers only, no ffmpeg;
+//   • an exact native path the lockfile toolchain ships (esbuild, the prisma
+//     engines, the pinned ffmpeg/ffprobe);
+//   • a script whose shebang runs node (it then gets this guard preloaded).
+// Anything else — a shell script, a file with no shebang (execvp hands that
+// to /bin/sh), an unknown native binary — is refused.
+// Ceiling: OVERWRITING one of those exact installed files is trusted as far as
+// the install is, the same ceiling as a copy inside /usr/bin or /opt/homebrew.
+const PLAYWRIGHT_CACHE = require("node:path").join(require("node:os").homedir(), "Library/Caches/ms-playwright");
+const NODE_MODULES = require("node:path").join(REPO_ROOT, "node_modules");
+const CHROME_APP = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
+const PW_EXECUTABLES = {
+  chromium: [`chrome-mac-arm64/${CHROME_APP}`, `chrome-mac-x64/${CHROME_APP}`, "chrome-linux64/chrome", "chrome-linux/chrome"],
+  "chromium-headless-shell": [
+    "chrome-headless-shell-mac-arm64/chrome-headless-shell", "chrome-headless-shell-mac-x64/chrome-headless-shell",
+    "chrome-headless-shell-linux64/chrome-headless-shell", "chrome-linux/headless_shell",
+  ],
+  firefox: ["firefox/Nightly.app/Contents/MacOS/firefox", "firefox/firefox"],
+  webkit: ["pw_run.sh"],
+};
+PW_EXECUTABLES["chromium-tip-of-tree"] = PW_EXECUTABLES.chromium;
+PW_EXECUTABLES["chromium-tip-of-tree-headless-shell"] = PW_EXECUTABLES["chromium-headless-shell"];
+PW_EXECUTABLES["firefox-beta"] = PW_EXECUTABLES.firefox;
+let PW_KNOWN = null;
+function playwrightExecutables() {
+  if (PW_KNOWN) return PW_KNOWN;
+  const fs = require("node:fs"), path = require("node:path");
+  PW_KNOWN = new Set();
+  for (const pkg of ["playwright-core", "playwright/node_modules/playwright-core", "patchright-core", "patchright/node_modules/patchright-core"]) {
+    let browsers = [];
+    try { browsers = JSON.parse(fs.readFileSync(path.join(NODE_MODULES, pkg, "browsers.json"), "utf8")).browsers || []; }
+    catch { continue; }
+    for (const b of browsers) {
+      for (const rev of [b.revision, ...Object.values(b.revisionOverrides || {})]) {
+        for (const rel of PW_EXECUTABLES[b.name] || []) {
+          PW_KNOWN.add(path.join(PLAYWRIGHT_CACHE, `${b.name.replace(/-/g, "_")}-${rev}`, rel));
+        }
+      }
+    }
+  }
+  return PW_KNOWN;
+}
+/** Native executables the lockfile toolchain ships, by path inside node_modules. */
+const KNOWN_NATIVE = /^(?:(?:esbuild|@esbuild\/[a-z0-9-]+)\/bin\/esbuild|@prisma\/engines\/(?:schema|query)-engine-[A-Za-z0-9._-]+)$/;
+
+/** True when `p` is a script whose shebang runs node. */
+function isNodeScript(p) {
+  if (!p) return false;
+  const fs = require("node:fs");
+  let head = "";
+  try {
+    const fd = fs.openSync(p, "r");
+    try { const b = Buffer.alloc(128); head = b.subarray(0, fs.readSync(fd, b, 0, 128, 0)).toString("latin1"); }
+    finally { fs.closeSync(fd); }
+  } catch { return false; }
+  return /^#!\s*(?:\S*\/)?(?:env\s+(?:-S\s+)?)?node(?:\s|$)/.test(head.split("\n")[0]);
+}
+
+/** Throws when `resolved` sits in a user-writable trusted root and is not a
+ *  known executable there. */
+function assertKnownInWritableRoot(resolved, name) {
+  const inside = (root) => resolved.startsWith(root + "/");
+  const refuse = (why) => {
+    throw new Error(`qa-preflight: child process "${name}" (${resolved}) is refused — ${why}. That root is user-writable, so a file planted there under an allowed name (a modified ffmpeg copy ran amovie=http this way) is not trusted by its location.`);
+  };
+  if (inside(PLAYWRIGHT_CACHE)) {
+    if (!playwrightExecutables().has(resolved)) refuse("it is not an executable Playwright installs");
+    return;
+  }
+  if (!inside(NODE_MODULES)) return;
+  const inner = resolved.slice(NODE_MODULES.length + 1).split("/node_modules/").pop();
+  if (KNOWN_NATIVE.test(inner) || isPinnedFfmpeg(resolved) || isPinnedFfprobe(resolved)) return;
+  if (isNodeScript(resolved)) return;
+  refuse("it is neither a known toolchain binary nor a node script");
 }
 
 /** ⛔ ROUND 4: `git` AND `docker` ARE NOW ALLOW-LISTS, NOT DENY-LISTS, AND THE
@@ -2036,6 +2157,7 @@ function assertChildAllowed(file, argv) {
         `qa-preflight: child process "${name}" resolves to ${resolved}, which is not under a trusted binary root. The allow-list is by name AND by path: copying a refused binary to an allowed name (yt-dlp -> /private/tmp/x/cat) is how the name-only list was walked through. Trusted roots: ${TRUSTED_BIN_ROOTS.join(", ")} and this repo's own node_modules.`,
       );
     }
+    assertKnownInWritableRoot(resolved, name);
     // ⚠️ NOT "the real name must also be allow-listed". macOS ships
     // `/usr/bin/tar` as a link to `bsdtar`, and demanding that broke every
     // tarball test in `lib/portfolio/skill-output-cache.ts`. A trusted-root
@@ -2089,7 +2211,14 @@ function envWithoutGitTransports(env) {
  *  added on top for a node child. */
 function childEnv(bin, env) {
   const base = envWithoutGitTransports(env);
-  return isNodeChild(bin) ? envWithGuard(base) : base;
+  // ⛔ 2026-10-29, reproduced: FFREPORT=file=~/x.log made the railed ffmpeg
+  // write a report outside the media roots — the env is a second argv.
+  if (isFfmpegBinary(bin) || isFfprobeBinary(bin)) {
+    for (const k of Object.keys(base)) if (k === "FFREPORT" || k.startsWith("AV_LOG_FORCE_")) delete base[k];
+  }
+  // A node-shebang script (allowed in node_modules by assertKnownInWritableRoot)
+  // runs node under its own name, so it gets the preload too.
+  return isNodeChild(bin) || isNodeScript(resolveBinaryPath(bin)) ? envWithGuard(base) : base;
 }
 
 /** (args?, options?) as node's spawn family accepts them, normalised. */
@@ -2269,6 +2398,10 @@ module.exports = {
   wrapLookupOption,
   toolchainAllowance,
   ffmpegShape,
+  ffmpegCanonical,
+  assertKnownInWritableRoot,
+  playwrightExecutables,
+  isNodeScript,
   FFMPEG_SHAPES,
   isMediaTool,
   underTrustedRoot,

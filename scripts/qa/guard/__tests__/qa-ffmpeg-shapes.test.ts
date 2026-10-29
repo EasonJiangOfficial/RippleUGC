@@ -7,7 +7,7 @@
  * the moment the code would have spawned it. A call site that changes shape
  * fails here instead of being silently refused in a QA lane.
  */
-import { describe, it, expect, vi, beforeAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
@@ -18,6 +18,7 @@ process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS = "1";
 const require_ = createRequire(import.meta.url);
 const guard = require_("../qa-preflight.cjs") as {
   ffmpegShape: (args: string[]) => string;
+  ffmpegCanonical: (args: string[]) => { shape: string; args: string[] };
   FFMPEG_SHAPES: Record<string, unknown>;
 };
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
@@ -134,7 +135,55 @@ describe("anything else is REFUSED before ffmpeg starts", () => {
       if (!fs.existsSync(link)) fs.symlinkSync("/etc/hosts", link);
       return frame().map((a, i, all) => (all[i - 1] === "-i" ? link : a));
     }],
+    // 2026-10-29 review, the reproduced argv:
+    ["F4: an output over a tracked .ts source in the worktree", () => remux(path.join(root, "lib/worker/roles.ts"))],
+    ["F4: an output over the guard file itself", () => remux(path.join(root, "scripts/qa/guard/qa-preflight.cjs"))],
+    ["F2: a hard-linked output in tmp pointing at a file in $HOME", () => remux(hardLinkOf(victim(), "hl.mp4"))],
+    ["F2: a hard-linked input in tmp pointing at a file in $HOME", () => remux(out("x.mp4")).map((a, i, all) => (all[i - 1] === "-i" ? hardLinkOf(victim(), "hl-in.mp4") : a))],
+    ["F2: a %0Nd pattern whose existing match is a hard link", () => {
+      const d = fs.mkdtempSync(path.join(dir, "pat-"));
+      fs.linkSync(victim(), path.join(d, "f-001.jpg"));
+      return buildTileArgs({ inputPattern: path.join(d, FRAME_FILE_PATTERN), frames: 2, outputPath: out("strip2.jpg") });
+    }],
   ])("%s", (_name, build) => {
     expect(() => guard.ffmpegShape(build())).toThrow(/qa-preflight: ffmpeg/);
   });
+
+  it("F2: the victim outside the roots is untouched by the refusals above", () => {
+    expect(fs.readFileSync(victim(), "utf8")).toBe("ORIGINAL");
+  });
 });
+
+describe("ffmpeg is handed the CANONICAL paths it was checked on (F5)", () => {
+  it("a symlinked directory is resolved before ffmpeg sees it", () => {
+    const real = fs.mkdtempSync(path.join(dir, "real-"));
+    const link = path.join(dir, "link-dir");
+    if (!fs.existsSync(link)) fs.symlinkSync(real, link);
+    fs.copyFileSync(input(), path.join(real, "in.mp4"));
+    const { shape, args } = guard.ffmpegCanonical(remux(path.join(link, "out.mp4")).map((a, i, all) => (all[i - 1] === "-i" ? path.join(link, "in.mp4") : a)));
+    expect(shape).toBe("instagram-remux");
+    const realDir = fs.realpathSync(real);
+    expect(args[2]).toBe(path.join(realDir, "in.mp4"));
+    expect(args[args.length - 1]).toBe(path.join(realDir, "out.mp4"));
+    expect(args.join(" ")).not.toContain("link-dir");
+  });
+});
+
+let victimPath = "";
+afterAll(() => { if (victimPath) fs.rmSync(victimPath, { force: true }); });
+function victim() {
+  if (!victimPath) {
+    victimPath = path.join(os.homedir(), `qa-hl-victim-${process.pid}.mp4`);
+    fs.writeFileSync(victimPath, "ORIGINAL");
+  }
+  return victimPath;
+}
+function hardLinkOf(target: string, name: string) {
+  const p = out(name);
+  fs.rmSync(p, { force: true });
+  fs.linkSync(target, p);
+  return p;
+}
+function remux(output: string) {
+  return ["-y", "-i", input(), "-c", "copy", "-movflags", "+faststart", "-map_metadata", "-1", output];
+}

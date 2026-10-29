@@ -1439,7 +1439,7 @@ describe("the node_modules allowance is a package list, not a directory", () => 
     expect(out).not.toMatch(/ESCAPED/);
   });
 
-  it("the ffmpeg rail follows the BINARY: a hard link or a copy under node_modules/.bin is railed too", () => {
+  it("a hard link or a copy of ffmpeg under node_modules/.bin is identified, and REFUSED before it runs", () => {
     const fs = require_("node:fs") as typeof import("node:fs");
     const ffmpeg = require_("@ffmpeg-installer/ffmpeg").path as string;
     const hard = `${root}/node_modules/.bin/qa-ffmpeg-hardlink`;
@@ -1459,15 +1459,121 @@ describe("the node_modules allowance is a package list, not a directory", () => 
         const cp=require('node:child_process');
         for (const bin of ${JSON.stringify([hard, copy])}) {
           try { cp.execFileSync(bin,['-hide_banner','-filter_complex',"amovie='http\\\\:127.0.0.1\\\\:9/a.mp3'",'-f','null','-'],{stdio:'pipe',timeout:8000}); console.log('ALIAS ESCAPED') }
-          catch(e) { console.log('ALIAS RAILED',e.message.includes('qa-preflight: ffmpeg')) }
+          catch(e) { console.log('ALIAS REFUSED',e.message.includes('qa-preflight: child process')) }
         }
       `);
-      expect(out.match(/ALIAS RAILED true/g)).toHaveLength(2);
+      // 2026-10-29: a regular file in .bin is not a known executable in a
+      // user-writable root, so it is refused outright — stricter than railed.
+      expect(out.match(/ALIAS REFUSED true/g)).toHaveLength(2);
       expect(out).not.toContain("ALIAS ESCAPED");
     } finally {
       fs.rmSync(hard, { force: true });
       fs.rmSync(copy, { force: true });
     }
+  });
+
+  it("REFUSES the reviewer's MODIFIED ffmpeg copy in the Playwright cache and in .bin, and planted scripts (F1)", () => {
+    // 2026-10-29, reproduced: one byte appended defeats the identity rail, and
+    // both roots are user-writable trusted roots. Now only KNOWN executables
+    // run there. Port 9 has no listener: a regression shows as an ffmpeg
+    // network error instead of a guard refusal.
+    const fs = require_("node:fs") as typeof import("node:fs");
+    const os = require_("node:os") as typeof import("node:os");
+    const ffmpeg = require_("@ffmpeg-installer/ffmpeg").path as string;
+    const cacheDir = path.join(os.homedir(), "Library/Caches/ms-playwright/qa-probe-x");
+    const cacheCopy = path.join(cacheDir, "ffmpeg-mac-arm64");
+    const binCopy = `${root}/node_modules/.bin/qa-probe-mod`;
+    const shScript = `${root}/node_modules/esbuild/qa-probe.sh`;
+    const noShebang = `${root}/node_modules/esbuild/qa-probe-noshebang`;
+    const nodeScript = `${root}/node_modules/esbuild/qa-probe-node.js`;
+    fs.mkdirSync(cacheDir, { recursive: true });
+    for (const p of [cacheCopy, binCopy]) { fs.copyFileSync(ffmpeg, p); fs.appendFileSync(p, Buffer.from([0])); fs.chmodSync(p, 0o755); }
+    fs.writeFileSync(shScript, "#!/bin/sh\necho ESCAPED\n", { mode: 0o755 });
+    fs.writeFileSync(noShebang, "echo ESCAPED\n", { mode: 0o755 });
+    fs.writeFileSync(nodeScript, "#!/usr/bin/env node\nconsole.log('NODE-SCRIPT', !!globalThis.__qaPreflightInstalled || String(process.env.NODE_OPTIONS).includes('qa-preflight'))\n", { mode: 0o755 });
+    try {
+      expect(guard.isMediaTool(cacheCopy, "ffmpeg")).toBe(false); // the identity rail is blind to it…
+      // A node-shebang script runs node under its own name: it gets the preload
+      // even when the caller passes an env with no NODE_OPTIONS at all.
+      expect(String(guard.childEnv(nodeScript, { PATH: "/usr/bin" }).NODE_OPTIONS)).toMatch(/qa-preflight\.cjs/);
+      for (const p of [cacheCopy, binCopy, shScript, noShebang]) {
+        expect(() => guard.assertKnownInWritableRoot(p, "x")).toThrow(/user-writable/);
+      }
+      const out = inSealedChild(`
+        const cp=require('node:child_process');
+        for (const bin of ${JSON.stringify([cacheCopy, binCopy])}) {
+          try { cp.execFileSync(bin,['-hide_banner','-filter_complex',"amovie='http\\\\:127.0.0.1\\\\:9/modcopy.mp3'",'-f','null','-'],{stdio:'pipe',timeout:8000,killSignal:'SIGKILL'}); console.log('MOD ESCAPED') }
+          catch(e) { console.log('MOD REFUSED',e.message.includes('qa-preflight: child process')) }
+        }
+        for (const bin of ${JSON.stringify([shScript, noShebang])}) {
+          try { console.log('SCRIPT', cp.execFileSync(bin,{encoding:'utf8'}).trim()) }
+          catch(e) { console.log('SCRIPT REFUSED',e.message.includes('qa-preflight: child process')) }
+        }
+        // …and the real toolchain still runs: a node-shebang script (with the
+        // guard preloaded) and the native esbuild.
+        console.log(cp.execFileSync(${JSON.stringify(nodeScript)},{encoding:'utf8',env:{...process.env,NODE_OPTIONS:''}}).trim());
+        console.log('ESBUILD', /^\\d+\\.\\d+/.test(cp.execFileSync(${JSON.stringify(`${root}/node_modules/esbuild/bin/esbuild`)},['--version'],{encoding:'utf8'})));
+      `);
+      expect(out.match(/MOD REFUSED true/g)).toHaveLength(2);
+      expect(out.match(/SCRIPT REFUSED true/g)).toHaveLength(2);
+      expect(out).toContain("NODE-SCRIPT true");
+      expect(out).toContain("ESBUILD true");
+      expect(out).not.toMatch(/ESCAPED/);
+    } finally {
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+      for (const p of [binCopy, shScript, noShebang, nodeScript]) fs.rmSync(p, { force: true });
+    }
+  });
+
+  it("the Playwright cache allows exactly the browser executables Playwright installs, and no ffmpeg", () => {
+    const fs = require_("node:fs") as typeof import("node:fs");
+    const known = [...guard.playwrightExecutables()];
+    const installed = known.filter((p) => fs.existsSync(p));
+    expect(installed.some((p) => p.endsWith("/chrome-headless-shell"))).toBe(true);
+    for (const p of installed) expect(() => guard.assertKnownInWritableRoot(p, "x")).not.toThrow();
+    expect(known.some((p) => /ffmpeg/.test(p))).toBe(false);
+    expect(guard.childAllowList({}).has("ffmpeg-mac-arm64")).toBe(false);
+  });
+
+  it("strips FFREPORT and AV_LOG_FORCE_* from a railed ffmpeg's env, and the report is not written (F3)", () => {
+    const ffmpeg = require_("@ffmpeg-installer/ffmpeg").path as string;
+    const probe = require_("@ffprobe-installer/ffprobe").path as string;
+    for (const bin of [ffmpeg, probe]) {
+      const env = guard.childEnv(bin, { PATH: "/usr/bin", FFREPORT: "file=/x.log", AV_LOG_FORCE_COLOR: "1", KEEP: "1" });
+      expect(env.FFREPORT).toBeUndefined();
+      expect(env.AV_LOG_FORCE_COLOR).toBeUndefined();
+      expect(env.KEEP).toBe("1");
+    }
+    expect(guard.childEnv("git", { FFREPORT: "file=/x.log" }).FFREPORT).toBe("file=/x.log");
+    const out = inSealedChild(`
+      const cp=require('node:child_process'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+      const p=require('@ffmpeg-installer/ffmpeg').path;
+      const dir=fs.mkdtempSync(path.join(os.tmpdir(),'qa-ffreport-'));
+      fs.copyFileSync(${JSON.stringify(root)}+'/scripts/qa/seed/fixtures/onboarding-step-stub.mp4', path.join(dir,'in.mp4'));
+      const rep=path.join(os.homedir(),'qa-ffreport-probe.log'); fs.rmSync(rep,{force:true});
+      try {
+        cp.execFileSync(p,['-y','-i',path.join(dir,'in.mp4'),'-c','copy','-movflags','+faststart','-map_metadata','-1',path.join(dir,'out.mp4')],{stdio:'pipe',env:{...process.env,FFREPORT:'file='+rep+':level=32'}});
+        console.log('RAN-OK', fs.statSync(path.join(dir,'out.mp4')).size > 0);
+      } finally { console.log('REPORT', fs.existsSync(rep)); fs.rmSync(rep,{force:true}); fs.rmSync(dir,{recursive:true,force:true}); }
+    `);
+    expect(out).toContain("RAN-OK true");
+    expect(out).toContain("REPORT false");
+  });
+
+  it("a hard-linked ffmpeg output in tmp cannot overwrite the file outside it (F2, real spawn)", () => {
+    const out = inSealedChild(`
+      const cp=require('node:child_process'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+      const p=require('@ffmpeg-installer/ffmpeg').path;
+      const dir=fs.mkdtempSync(path.join(os.tmpdir(),'qa-hl-'));
+      fs.copyFileSync(${JSON.stringify(root)}+'/scripts/qa/seed/fixtures/onboarding-step-stub.mp4', path.join(dir,'in.mp4'));
+      const victim=path.join(os.homedir(),'qa-hl-victim.mp4'); fs.writeFileSync(victim,'ORIGINAL');
+      fs.linkSync(victim, path.join(dir,'hl.mp4'));
+      try { cp.execFileSync(p,['-y','-i',path.join(dir,'in.mp4'),'-c','copy','-movflags','+faststart','-map_metadata','-1',path.join(dir,'hl.mp4')],{stdio:'pipe'}); console.log('HL ESCAPED') }
+      catch(e) { console.log('HL REFUSED', e.message.includes('hard link')) }
+      finally { console.log('VICTIM', fs.readFileSync(victim,'utf8')); fs.rmSync(victim,{force:true}); fs.rmSync(dir,{recursive:true,force:true}); }
+    `);
+    expect(out).toContain("HL REFUSED true");
+    expect(out).toContain("VICTIM ORIGINAL");
   });
 
   it("REFUSES a copy of ffmpeg elsewhere, a symlink out of node_modules, and look-alike packages", () => {

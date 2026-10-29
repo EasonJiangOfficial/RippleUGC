@@ -85,3 +85,11 @@ export declare const PLAYWRIGHT_PROXY: { readonly server: string; readonly bypas
 /** Does this `WORKER_ROLES` value resolve to EVERY role? Mirrors
  *  `parseWorkerRoles` (lib/worker/roles.ts); bound to it by the guard's suite. */
 export declare function resolvesToAllRoles(raw: unknown): boolean;
+
+/** 2026-10-29 — only known executables run in the user-writable trusted roots
+ *  (ms-playwright cache, this repo's node_modules), and ffmpeg is handed the
+ *  canonical paths it was checked on. */
+export declare function assertKnownInWritableRoot(resolved: string, name: string): void;
+export declare function playwrightExecutables(): Set<string>;
+export declare function isNodeScript(p: string | null): boolean;
+export declare function ffmpegCanonical(args: readonly string[]): { shape: string; args: string[] };
