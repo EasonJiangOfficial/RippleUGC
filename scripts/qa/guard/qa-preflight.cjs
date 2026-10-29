@@ -359,16 +359,18 @@ function databaseUrlViolations(rawDb, label = "DATABASE_URL", env = process.env)
  * ⚠️ Bound to the real parser by scripts/qa/guard/__tests__/qa-preflight.test.ts,
  * which runs both over one table. Change one, run that test.
  */
+/** lib/worker/roles.ts VALID_ROLES. A copy because this preload cannot import
+ *  TypeScript; the parity suite in the guard test pins the two together. */
+const ALL_WORKER_ROLES = ["publish", "warmup", "scrape", "enrich", "housekeeping"];
+
 function resolvesToAllRoles(raw) {
   if (raw === undefined || raw === null) return true;
   if (typeof raw !== "string") return true;
-  if (raw.trim().length === 0) return true;
-  return (
-    raw
-      .split(",")
-      .map((t) => t.trim())
-      .filter((t) => t.length > 0).length === 0
-  );
+  const tokens = new Set(raw.split(",").map((t) => t.trim().toLowerCase()).filter((t) => t.length > 0));
+  // ⛔ 2026-10-29: now that a lane's own WORKER_ROLES wins over `.env.qa`, the
+  // explicit full list (`publish,warmup,scrape,enrich,housekeeping`, any order,
+  // case, spacing or duplicates) is the same fleet as unset — refuse it too.
+  return tokens.size === 0 || ALL_WORKER_ROLES.every((r) => tokens.has(r));
 }
 
 function environmentViolations(env) {
@@ -1368,39 +1370,164 @@ function isPinnedInstallerBinary(p, tool) {
 const isPinnedFfprobe = (p) => isPinnedInstallerBinary(p, "ffprobe");
 const isPinnedFfmpeg = (p) => isPinnedInstallerBinary(p, "ffmpeg");
 
-/** The pinned ffmpeg is a native process the socket preload cannot follow, and
- *  "ffmpeg with a URL" is one of the escapes this allow-list exists to refuse.
- *  So it runs only on local files: every `-i` must be an existing file (or an
- *  image-sequence pattern in an existing directory) and gets
- *  `-protocol_whitelist file,pipe` in front of it, and no argument anywhere may
- *  name a protocol (`scheme:`/`://`) or a `movie` source filter — that covers
- *  network outputs and filtergraph inputs, which the whitelist does not. */
+// ─── The media rails apply by IDENTITY, not by path ────────────────────────
+//
+// ⛔ 2026-10-29 review: `node_modules/.bin/*` and every TOOLCHAIN package are
+// allowed by path, so a hard link or a copy of the pinned ffmpeg placed there
+// ran with NO argument rail. The rail now follows the binary: the pinned file
+// itself, any hard link to it (same dev+ino), or a byte-identical copy (same
+// size, then same sha256 — hashed only on a size match, cached per inode).
+// Ceiling: a MODIFIED copy is a different binary and is judged by the ordinary
+// allow-list only. The pinned binary itself is not hashed against anything
+// external — the lockfile's sha512 is of the npm tarball, not of this file.
+const PINNED_IDENTITY = new Map();
+const COPY_VERDICT = new Map();
+function sha256File(p) {
+  return require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync(p)).digest("hex");
+}
+function pinnedIdentity(tool) {
+  if (PINNED_IDENTITY.has(tool)) return PINNED_IDENTITY.get(tool);
+  const fs = require("node:fs"), path = require("node:path");
+  const p = path.join(REPO_ROOT, "node_modules", `@${tool}-installer/${process.platform}-${process.arch}`, tool);
+  let id = null;
+  try { const st = fs.statSync(p); if (st.isFile()) id = { dev: st.dev, ino: st.ino, size: st.size, sha: null, path: p }; }
+  catch { /* not installed */ }
+  PINNED_IDENTITY.set(tool, id);
+  return id;
+}
+function isMediaTool(p, tool) {
+  if (p === null || p === undefined) return false;
+  const id = pinnedIdentity(tool);
+  if (!id) return false;
+  let st;
+  try { st = require("node:fs").statSync(String(p)); } catch { return false; }
+  if (!st.isFile()) return false;
+  if (st.dev === id.dev && st.ino === id.ino) return true;
+  if (st.size !== id.size) return false;
+  const key = `${tool}:${st.dev}:${st.ino}:${st.mtimeMs}`;
+  if (!COPY_VERDICT.has(key)) {
+    try { id.sha ??= sha256File(id.path); COPY_VERDICT.set(key, sha256File(String(p)) === id.sha); }
+    catch { COPY_VERDICT.set(key, true); } // unreadable but same size: fail closed, rail it
+  }
+  return COPY_VERDICT.get(key);
+}
+const isFfmpegBinary = (p) => isMediaTool(resolveBinaryPath(p) ?? p, "ffmpeg");
+const isFfprobeBinary = (p) => isMediaTool(resolveBinaryPath(p) ?? p, "ffprobe");
+
+// ─── ffmpeg: an EXACT-SHAPE allow-list of the argv this tree sends ─────────
+//
+// ⛔ 2026-10-29 review, reproduced against a loopback listener: the first
+// version of this rail was a DENYLIST, and filtergraph sources open their own
+// inputs (`amovie=`, `movie@x=`, `-filter_complex_script <file>`), so the
+// `-protocol_whitelist` in front of `-i` never applied to them and the regex
+// missed every one. So, like ffprobe: only the argv shapes the real call sites
+// build, token for token, with numeric parameters as the only free values.
+//   filmstrip  lib/posts/filmstrip.ts         buildFrameArgs, buildTileArgs
+//   cover      lib/posts/cover-render.ts      buildCoverCropArgs
+//   asr        lib/asr/extract-audio.ts       extractAudio, splitAudio
+//   instagram  lib/posting/transcode-for-instagram.ts  remuxStreamCopy, reencodeToCompliant
+//   lesson     lib/community/lesson-transcode.ts  buildLessonTranscodeArgs, buildLessonRemuxArgs
+// A new call site is refused in QA until its shape is added here.
+// (lib/transcode.ts drives fluent-ffmpeg and has no importer; it is refused.)
+// Every `-i` must be an existing local file (or a `%0Nd` frame pattern) and
+// every output a local path, both absolute and inside this worktree or the
+// temp dir as it was when the guard loaded; each `-i` gets
+// `-protocol_whitelist file,pipe` in front of it.
+const QA_TMP_AT_LOAD = require("node:os").tmpdir();
+const FF_SEP = "\u0001";
+const FF_IN = "\u0002IN";
+const FF_OUT = "\u0002OUT";
+const SEEK = /\d+\.\d{3}/;
+const N = /\d+/;
+const KBPS = /\d+k/;
+const FRAME_VF = /scale=\d+:\d+:force_original_aspect_ratio=decrease,pad=\d+:\d+:\(ow-iw\)\/2:\(oh-ih\)\/2:color=0x101010/;
+const TILE_VF = /tile=\d+x1/;
+const COVER_VF = /crop=\d+:\d+:\d+:\d+,scale='min\(\d+,iw\)':-2/;
+const LESSON_VF = /scale='if\(gte\(iw,ih\),min\(\d+,iw\),-2\)':'if\(gte\(iw,ih\),-2,min\(\d+,ih\)\)'/;
+const FFMPEG_SHAPES = {
+  "filmstrip-frame": ["-hide_banner", "-loglevel", "error", "-ss", SEEK, "-i", FF_IN, "-frames:v", "1", "-vf", FRAME_VF, "-q:v", "4", "-y", FF_OUT],
+  "filmstrip-tile": ["-hide_banner", "-loglevel", "error", "-start_number", "0", "-i", FF_IN, "-vf", TILE_VF, "-frames:v", "1", "-q:v", "5", "-y", FF_OUT],
+  "cover-crop": ["-hide_banner", "-loglevel", "error", "-ss", SEEK, "-i", FF_IN, "-frames:v", "1", "-vf", COVER_VF, "-q:v", "3", "-y", FF_OUT],
+  "asr-extract": ["-nostdin", "-y", "-v", "error", "-i", FF_IN, "-vn", "-sn", "-dn", "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", KBPS, "-vbr", "off", "-f", "ogg", FF_OUT],
+  "asr-split": ["-nostdin", "-y", "-v", "error", "-i", FF_IN, "-f", "segment", "-segment_time", N, "-reset_timestamps", "1", "-c", "copy", FF_OUT],
+  "instagram-remux": ["-y", "-i", FF_IN, "-c", "copy", "-movflags", "+faststart", "-map_metadata", "-1", FF_OUT],
+  "instagram-reencode": ["-y", "-i", FF_IN, "-c:v", "libx264", "-crf", N, "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", KBPS, "-movflags", "+faststart", "-map_metadata", "-1", FF_OUT],
+  "lesson-transcode": ["-y", "-i", FF_IN, { opt: ["-vf", LESSON_VF] }, "-c:v", "libx264", "-crf", N, "-preset", "veryfast", "-profile:v", "high", "-pix_fmt", "yuv420p", { opt: ["-r", N] }, { alt: [["-an"], ["-c:a", "aac", "-b:a", KBPS, "-ac", "2"]] }, "-movflags", "+faststart", "-threads", N, "-max_muxing_queue_size", N, FF_OUT],
+  "lesson-remux": ["-y", "-i", FF_IN, "-c", "copy", "-movflags", "+faststart", "-max_muxing_queue_size", N, FF_OUT],
+};
+function compileShape(parts) {
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const tok = (p) =>
+    typeof p === "string" ? FF_SEP + esc(p)
+    : p instanceof RegExp ? FF_SEP + `(?:${p.source})`
+    : p.opt ? `(?:${p.opt.map(tok).join("")})?`
+    : `(?:${p.alt.map((a) => a.map(tok).join("")).join("|")})`;
+  return new RegExp(`^${parts.map(tok).join("")}$`);
+}
+const FFMPEG_SHAPE_RES = Object.entries(FFMPEG_SHAPES).map(([name, parts]) => [name, compileShape(parts)]);
+
+function mediaRoots() {
+  const fs = require("node:fs");
+  return [REPO_ROOT, QA_TMP_AT_LOAD].flatMap((r) => { try { return [fs.realpathSync(r)]; } catch { return []; } });
+}
+function underRoot(real, roots) {
+  const sep = require("node:path").sep;
+  return roots.some((r) => real === r || real.startsWith(r + sep));
+}
+/** Throws unless `p` is an absolute local path inside the media roots. */
+function assertFfmpegLocalPath(p, role) {
+  const fs = require("node:fs"), path = require("node:path");
+  const refuse = (why) => { throw new Error(`qa-preflight: ffmpeg ${role} "${String(p).slice(0, 120)}" refused — ${why}`); };
+  if (typeof p !== "string" || !p.startsWith("/") || /[\0\n\r]/.test(p)) refuse("not an absolute local path");
+  const base = path.basename(p);
+  const pattern = base.includes("%");
+  if (pattern && !/^[A-Za-z0-9._-]*%0\dd[A-Za-z0-9._-]*$/.test(base)) refuse("only a %0Nd frame pattern may contain %");
+  let dir;
+  try { dir = fs.realpathSync(path.dirname(p)); } catch { refuse("its directory does not exist"); }
+  const roots = mediaRoots();
+  if (!underRoot(dir, roots)) refuse(`it is outside ${roots.join(" and ")}`);
+  if (pattern) return;
+  const target = path.join(dir, base);
+  if (role === "input") {
+    let real;
+    try { if (!fs.statSync(target).isFile()) throw new Error("x"); real = fs.realpathSync(target); }
+    catch { refuse("it is not an existing local file"); }
+    if (!underRoot(real, roots)) refuse("it links outside the media roots");
+  } else {
+    let st = null;
+    try { st = fs.lstatSync(target); } catch { /* a new file */ }
+    if (st && !st.isFile()) refuse("it exists and is not a regular file");
+  }
+}
+
+/** The shape name an ffmpeg argv matches, or a throw. Exported for tests. */
+function ffmpegShape(args) {
+  if (!Array.isArray(args) || args.length < 2 || args.some((a) => typeof a !== "string" || /[\u0001\u0002]/.test(a))) {
+    throw new Error("qa-preflight: ffmpeg accepts only the worker's argv shapes (see FFMPEG_SHAPES)");
+  }
+  const last = args.length - 1;
+  const shaped = args.map((a, i) => {
+    if (i > 0 && args[i - 1] === "-i") { assertFfmpegLocalPath(a, "input"); return FF_IN; }
+    if (i === last) { assertFfmpegLocalPath(a, "output"); return FF_OUT; }
+    return a;
+  });
+  const line = FF_SEP + shaped.join(FF_SEP);
+  const hit = FFMPEG_SHAPE_RES.find(([, re]) => re.test(line));
+  if (!hit) {
+    throw new Error(`qa-preflight: ffmpeg argv matches none of the worker's shapes (${Object.keys(FFMPEG_SHAPES).join(", ")}) — refused: ${args.join(" ").slice(0, 160)}`);
+  }
+  return hit[0];
+}
+
 function localFfmpegArgs(file, args, options, effectiveBin = file) {
-  const direct = isPinnedFfmpeg(resolveBinaryPath(file) ?? file);
-  if (isPinnedFfmpeg(resolveBinaryPath(effectiveBin) ?? effectiveBin) && !direct) {
+  const direct = isFfmpegBinary(file);
+  if (!direct && isFfmpegBinary(effectiveBin)) {
     throw new Error("qa-preflight: wrapped ffmpeg invocation is refused; use direct execFile/spawn");
   }
   if (!direct) return args;
   if (options?.shell) throw new Error("qa-preflight: ffmpeg must use execFile/spawn with local-file arguments, not a shell");
-  const fs = require("node:fs"), path = require("node:path");
-  const out = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = String(args[i]);
-    const bare = a.replace(/[\\'"]/g, "");
-    if (/^[a-z][a-z0-9+.-]*:/i.test(bare) || bare.includes("://") || /\bmovie\s*=/i.test(bare)) {
-      throw new Error(`qa-preflight: ffmpeg argument "${a.slice(0, 80)}" names a protocol or source filter — local files only`);
-    }
-    if (a === "-i") {
-      const input = String(args[i + 1] ?? "");
-      let local = false;
-      try { local = input.includes("%") ? fs.statSync(path.dirname(input)).isDirectory() : fs.statSync(input).isFile(); }
-      catch { /* not local */ }
-      if (!local) throw new Error("qa-preflight: ffmpeg input must be an existing local file");
-      out.push("-protocol_whitelist", "file,pipe");
-    }
-    out.push(a);
-  }
-  return out;
+  ffmpegShape(args);
+  return args.flatMap((a, i) => (i > 0 && args[i - 1] === "-i" ? [a] : a === "-i" ? ["-protocol_whitelist", "file,pipe", a] : [a]));
 }
 
 /** Both pinned media tools' argument rails, in one call. */
@@ -1408,8 +1535,8 @@ const localMediaArgs = (file, args, options, bin) =>
   localFfmpegArgs(file, localFfprobeArgs(file, args, options, bin), options, bin);
 
 function localFfprobeArgs(file, args, options, effectiveBin = file) {
-  const directProbe = isPinnedFfprobe(resolveBinaryPath(file) ?? file);
-  if (isPinnedFfprobe(resolveBinaryPath(effectiveBin) ?? effectiveBin) && !directProbe) {
+  const directProbe = isFfprobeBinary(file);
+  if (!directProbe && isFfprobeBinary(effectiveBin)) {
     throw new Error("qa-preflight: wrapped ffprobe invocation is refused; use direct execFile/spawn");
   }
   if (!directProbe) return args;
@@ -2021,10 +2148,10 @@ function installChildProcessGuard() {
       const cb = typeof rest[rest.length - 1] === "function" ? rest.pop() : undefined;
       const options = rest[0] || {};
       const bin = shellHead(command);
-      if (isPinnedFfprobe(resolveBinaryPath(bin) ?? bin)) {
+      if (isFfprobeBinary(bin)) {
         throw new Error("qa-preflight: ffprobe must use execFile/spawn with local-file arguments, not a shell");
       }
-      if (isPinnedFfmpeg(resolveBinaryPath(bin) ?? bin)) {
+      if (isFfmpegBinary(bin)) {
         throw new Error("qa-preflight: ffmpeg must use execFile/spawn with local-file arguments, not a shell");
       }
       assertChildAllowed(bin, String(command).trim().split(/\s+/).slice(1));
@@ -2141,6 +2268,9 @@ module.exports = {
   isDockerControlSocket,
   wrapLookupOption,
   toolchainAllowance,
+  ffmpegShape,
+  FFMPEG_SHAPES,
+  isMediaTool,
   underTrustedRoot,
   envWithoutGitTransports,
   childEnv,

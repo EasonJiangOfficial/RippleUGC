@@ -263,6 +263,9 @@ describe("rule 9 agrees with parseWorkerRoles, value for value", () => {
     "publish,publish",
     "housekeeping",
     "scrape,enrich",
+    "publish,warmup,scrape,enrich,housekeeping",
+    " Housekeeping,enrich , SCRAPE,warmup,publish,publish ",
+    "publish,warmup,scrape,enrich",
   ];
 
   it("says ALL exactly when the parser returns every role", () => {
@@ -278,6 +281,16 @@ describe("rule 9 agrees with parseWorkerRoles, value for value", () => {
       }
     }
     expect(disagreements).toEqual([]);
+  });
+
+  it("refuses the explicit full role list, in any order, case, spacing or duplication", () => {
+    // ALL_ROLES itself, so a role added to lib/worker/roles.ts and not to the
+    // guard's copy fails here.
+    expect(guard.resolvesToAllRoles([...ALL_ROLES].join(","))).toBe(true);
+    expect(guard.resolvesToAllRoles([...ALL_ROLES].reverse().join(" , "))).toBe(true);
+    expect(guard.resolvesToAllRoles([...ALL_ROLES, "publish"].map((r) => r.toUpperCase()).join(","))).toBe(true);
+    expect(guard.resolvesToAllRoles([...ALL_ROLES].slice(1).join(","))).toBe(false);
+    expect(withEnv({ WORKER_ROLES: "publish,warmup,scrape,enrich,housekeeping" }).join("\n")).toMatch(/WORKER_ROLES/);
   });
 
   it("the parser really does resolve the comma-only forms to ALL — the premise", () => {
@@ -1381,34 +1394,80 @@ describe("the node_modules allowance is a package list, not a directory", () => 
     expect(ffmpeg).toBe(`${root}/node_modules/@ffmpeg-installer/${process.platform}-${process.arch}/ffmpeg`);
     expect(guard.toolchainAllowance(ffmpeg)).toEqual({ ok: true });
     expect(() => assertChildAllowed(ffmpeg, ["-version"])).not.toThrow();
+    // The real spawn, plus the reviewer's egress repros against a LIVE
+    // loopback listener: a refusal must come from the guard, before ffmpeg
+    // starts, and the listener must see nothing.
     const out = inSealedChild(`
-      const cp=require('node:child_process'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+      const cp=require('node:child_process'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
       const p=require('@ffmpeg-installer/ffmpeg').path;
       const media=${JSON.stringify(root)}+'/scripts/qa/seed/fixtures/onboarding-step-stub.mp4';
       const dir=fs.mkdtempSync(path.join(os.tmpdir(),'qa-ffmpeg-'));
-      try {
-        cp.execFileSync(p,['-hide_banner','-loglevel','error','-ss','0.000','-i',media,'-frames:v','1','-vf','scale=64:36:force_original_aspect_ratio=decrease,pad=64:36:(ow-iw)/2:(oh-ih)/2:color=0x101010','-q:v','4','-y',path.join(dir,'f-000.jpg')]);
-        cp.execFileSync(p,['-hide_banner','-loglevel','error','-start_number','0','-i',path.join(dir,'f-%03d.jpg'),'-vf','tile=1x1','-frames:v','1','-q:v','5','-y',path.join(dir,'strip.jpg')]);
-        console.log('STRIP', fs.statSync(path.join(dir,'strip.jpg')).size > 0);
-        for (const args of [
-          ['-i','https://example.com/video.mp4','-y',path.join(dir,'x.jpg')],
-          ['-i',media,'-f','mpegts','udp://127.0.0.1:41999'],
-          ['-f','lavfi','-i',media,'-vf','movie=http\\://example.com/x.mp4','-y',path.join(dir,'y.jpg')],
-          ['-i',path.join(dir,'missing.mp4'),'-y',path.join(dir,'z.jpg')],
-        ]) {
-          try { cp.execFileSync(p,args,{stdio:'pipe'}); console.log('FFMPEG ESCAPED') }
-          catch(e) { console.log('FFMPEG BLOCKED',e.message.includes('qa-preflight')) }
-        }
-        for(const [file,args] of [['/usr/bin/env',['QA=1',p,'-version']],['/bin/sh',['-c',p+' -version']]]) {
-          try {cp.execFileSync(file,args,{stdio:'pipe'});console.log('WRAPPER ESCAPED')}
-          catch(e){console.log('WRAPPER BLOCKED',e.message.includes('qa-preflight'))}
-        }
-      } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+      let hits=0;
+      const srv=net.createServer(s=>{hits++;s.destroy()});
+      srv.listen(0,'127.0.0.1',()=>{
+        const port=srv.address().port;
+        try {
+          cp.execFileSync(p,['-hide_banner','-loglevel','error','-ss','0.000','-i',media,'-frames:v','1','-vf','scale=64:36:force_original_aspect_ratio=decrease,pad=64:36:(ow-iw)/2:(oh-ih)/2:color=0x101010','-q:v','4','-y',path.join(dir,'f-000.jpg')]);
+          cp.execFileSync(p,['-hide_banner','-loglevel','error','-start_number','0','-i',path.join(dir,'f-%03d.jpg'),'-vf','tile=1x1','-frames:v','1','-q:v','5','-y',path.join(dir,'strip.jpg')]);
+          console.log('STRIP', fs.statSync(path.join(dir,'strip.jpg')).size > 0);
+          const script=path.join(dir,'graph.txt');
+          fs.writeFileSync(script,"movie='http\\\\://127.0.0.1\\\\:"+port+"/c.mp4'");
+          for (const args of [
+            ['-hide_banner','-filter_complex',"amovie='http\\\\:127.0.0.1\\\\:"+port+"/a.mp3'",'-f','null','-'],
+            ['-hide_banner','-filter_complex',"movie@x='http\\\\:127.0.0.1\\\\:"+port+"/b2.mp4'",'-f','null','-'],
+            ['-hide_banner','-filter_complex_script',script,'-f','null','-'],
+            ['-y','-i','http:127.0.0.1:'+port+'/n.mp4','-c','copy','-movflags','+faststart','-map_metadata','-1',path.join(dir,'x.mp4')],
+            ['-y','-i',media,'-c','copy','-movflags','+faststart','-map_metadata','-1','-f','tee','[f=mpegts]http\\\\:127.0.0.1\\\\:'+port+'/t.ts'],
+            ['-y','-i',media,'-f','mpegts','udp://127.0.0.1:'+port],
+            ['-hide_banner','-loglevel','error','-ss','0.000','-i',media,'-frames:v','1','-vf','scale=64:36:force_original_aspect_ratio=decrease,pad=64:36:(ow-iw)/2:(oh-ih)/2:color=0x101010','-q:v','4','-y',path.join(os.homedir(),'qa-ffmpeg-out.jpg')],
+          ]) {
+            try { cp.execFileSync(p,args,{stdio:'pipe',timeout:8000}); console.log('FFMPEG ESCAPED') }
+            catch(e) { console.log('FFMPEG BLOCKED',e.message.includes('qa-preflight')) }
+          }
+          for(const [file,args] of [['/usr/bin/env',['QA=1',p,'-version']],['/bin/sh',['-c',p+' -version']]]) {
+            try {cp.execFileSync(file,args,{stdio:'pipe'});console.log('WRAPPER ESCAPED')}
+            catch(e){console.log('WRAPPER BLOCKED',e.message.includes('qa-preflight'))}
+          }
+        } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+        setTimeout(()=>{console.log('LISTENER HITS',hits);srv.close()},300);
+      });
     `, { QA_CHILD_ALLOW: "", FFMPEG_PATH: "" });
     expect(out).toContain("STRIP true");
-    expect(out.match(/FFMPEG BLOCKED true/g)).toHaveLength(4);
+    expect(out.match(/FFMPEG BLOCKED true/g)).toHaveLength(7);
     expect(out.match(/WRAPPER BLOCKED true/g)).toHaveLength(2);
+    expect(out).toContain("LISTENER HITS 0");
     expect(out).not.toMatch(/ESCAPED/);
+  });
+
+  it("the ffmpeg rail follows the BINARY: a hard link or a copy under node_modules/.bin is railed too", () => {
+    const fs = require_("node:fs") as typeof import("node:fs");
+    const ffmpeg = require_("@ffmpeg-installer/ffmpeg").path as string;
+    const hard = `${root}/node_modules/.bin/qa-ffmpeg-hardlink`;
+    const copy = `${root}/node_modules/.bin/qa-ffmpeg-copy`;
+    fs.rmSync(hard, { force: true });
+    fs.rmSync(copy, { force: true });
+    fs.linkSync(ffmpeg, hard);
+    fs.copyFileSync(ffmpeg, copy);
+    fs.chmodSync(copy, 0o755);
+    try {
+      // .bin is path-allowed, so without identity these ran with no rail.
+      expect(guard.toolchainAllowance(hard)).toEqual({ ok: true });
+      expect(guard.isMediaTool(hard, "ffmpeg")).toBe(true);
+      expect(guard.isMediaTool(copy, "ffmpeg")).toBe(true);
+      expect(guard.isMediaTool(`${root}/node_modules/.bin/tsx`, "ffmpeg")).toBe(false);
+      const out = inSealedChild(`
+        const cp=require('node:child_process');
+        for (const bin of ${JSON.stringify([hard, copy])}) {
+          try { cp.execFileSync(bin,['-hide_banner','-filter_complex',"amovie='http\\\\:127.0.0.1\\\\:9/a.mp3'",'-f','null','-'],{stdio:'pipe',timeout:8000}); console.log('ALIAS ESCAPED') }
+          catch(e) { console.log('ALIAS RAILED',e.message.includes('qa-preflight: ffmpeg')) }
+        }
+      `);
+      expect(out.match(/ALIAS RAILED true/g)).toHaveLength(2);
+      expect(out).not.toContain("ALIAS ESCAPED");
+    } finally {
+      fs.rmSync(hard, { force: true });
+      fs.rmSync(copy, { force: true });
+    }
   });
 
   it("REFUSES a copy of ffmpeg elsewhere, a symlink out of node_modules, and look-alike packages", () => {

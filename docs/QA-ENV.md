@@ -1848,14 +1848,42 @@ roles. Check the banner: `roles=housekeeping`.
 `node_modules/@ffmpeg-installer/<platform>-<arch>/ffmpeg` exactly as it allows
 the pinned ffprobe: that one real file in this worktree's `node_modules`, the
 installed `package.json` matching the lockfile version, not a symlink, owned by
-you. It runs on local files only (every `-i` must exist and gets
-`-protocol_whitelist file,pipe`; no argument may name a protocol or a `movie=`
-source). A copy elsewhere, a link planted in `node_modules`, a look-alike
-package name, and a shell or `env` wrapper are refused. So do **not** set
-`QA_CHILD_ALLOW=ffmpeg FFMPEG_PATH=/opt/homebrew/bin/ffmpeg` — that runs the
-Homebrew binary with no argument rail. Measured: a `QA_LANE=qainfra` lane with
-`QA_WORKER=1 WORKER_ROLES=housekeeping` and neither variable set rendered a
-real `video-filmstrip` job (`{"ok":true,…,"frames":20}`, sprite present in MinIO).
+you. So do **not** set `QA_CHILD_ALLOW=ffmpeg FFMPEG_PATH=/opt/homebrew/bin/ffmpeg`
+— that runs the Homebrew binary with no argument rail at all. Measured: a
+`QA_LANE=qainfra` lane with `QA_WORKER=1 WORKER_ROLES=housekeeping` and neither
+variable set rendered a real `video-filmstrip` job (`{"ok":true,…,"frames":20}`,
+sprite present in MinIO).
+
+**What the pinned ffmpeg may run: the worker's argv, token for token.**
+`FFMPEG_SHAPES` in `scripts/qa/guard/qa-preflight.cjs` is an exact-shape
+allow-list built from the real call sites (filmstrip frame + tile, cover crop,
+ASR extract + split, Instagram remux + re-encode, lesson transcode + remux).
+Only numeric parameters are free. Every `-i` must be an existing local file (or
+a `%0Nd` frame pattern) and every output an absolute path, both inside this
+worktree or the temp dir as it was when the guard loaded; each `-i` gets
+`-protocol_whitelist file,pipe`. Anything else is refused before ffmpeg starts —
+`-filter_complex`, `-filter_complex_script`, `-filter_script`, `-f lavfi`,
+`-f tee`, `-attach`, `amovie=`/`movie@x=`, a no-slash `http:host:port/x`,
+`unix:` outputs, outputs outside those dirs. ⚠️ A NEW ffmpeg call site is refused
+in QA until its shape is added there; `scripts/qa/guard/__tests__/qa-ffmpeg-shapes.test.ts`
+builds every shape from the real code and fails when a call site drifts.
+
+⛔ The first version of this rail (2026-10-29, `e3d920475`) was a DENYLIST. An
+independent verifier reached a loopback listener through it with
+`-filter_complex "amovie='http\:127.0.0.1\:<port>/a.mp3'"`, a named
+`movie@x=`, and a `-filter_complex_script` file: filtergraph sources open their
+own inputs, so the whitelist in front of `-i` never applies to them.
+
+**The rail follows the binary, not the path.** A hard link (same dev+ino) or a
+byte-identical copy (same size, then same sha256) of the pinned ffmpeg or
+ffprobe is railed wherever it sits — including `node_modules/.bin/`, which the
+allow-list admits by path. A copy anywhere outside `node_modules` is refused
+outright (the name `ffmpeg` is not on the allow-list). Ceilings, stated: the
+pinned binary itself is not hashed against anything external (the lockfile's
+sha512 is of the npm tarball, not of the extracted file), and a MODIFIED copy is
+a different binary that the ordinary allow-list judges — which still admits any
+file under `node_modules/.bin/` or a toolchain package directory (the round-3
+ceiling: `node_modules` is user-writable).
 
 ### Media in a lane's browser — the CSP and the S3 host
 
