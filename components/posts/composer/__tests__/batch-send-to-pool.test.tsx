@@ -42,6 +42,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
+import { openOptions } from "@/__tests__/helpers/select-field";
 
 import {
   RIPPLE_POOL_LABEL,
@@ -228,13 +229,11 @@ async function buildBoard(videoCount: number) {
   }
 
   for (let i = 0; i < videoCount; i += 1) {
-    const select = (await screen.findByTestId(
-      `batch-assign-staged-${i + 1}`,
-    )) as HTMLSelectElement;
+    const select = await screen.findByTestId(`batch-assign-staged-${i + 1}`);
     // Option 0 is the "unassigned" placeholder; the videos follow in board order.
-    const option = select.options[i + 1]!;
+    const option = openOptions(select)[i + 1]!;
     await act(async () => {
-      fireEvent.change(select, { target: { value: option.value } });
+      fireEvent.click(option);
     });
   }
 }
