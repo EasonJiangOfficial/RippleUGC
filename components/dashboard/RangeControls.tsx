@@ -28,6 +28,17 @@ import { DateField } from "@/components/ui/DateField";
 
 import { useId } from "react";
 import { tabClass } from "@/components/ui/Tabs";
+import { cn } from "@/lib/utils";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 
 export interface SegmentedTabOption<T extends string> {
   value: T;
@@ -295,6 +306,12 @@ export function CustomRangePicker({
 export interface CampaignFilterOption {
   id: string;
   name: string;
+  /**
+   * Section heading. Consecutive options with the same `group` render under
+   * one label (the Inspiration filter: "Your UGC deals", then "All UGC deals
+   * on Ripple"). Omitted everywhere else: one flat list.
+   */
+  group?: string;
 }
 
 export interface CampaignFilterSelectProps {
@@ -307,18 +324,29 @@ export interface CampaignFilterSelectProps {
   /** Accessible name for the select. */
   ariaLabel?: string;
   /**
-   * Width class for the select, replacing the dashboards' `max-w-[11rem]`
+   * Width class for the trigger, replacing the dashboards' `max-w-[11rem]`
    * cap. The creator Videos card passes `max-w-full` so the chosen deal's
    * name reads in full.
    */
   className?: string;
-  /** Extra classes for the wrapping label (e.g. a full row on phones). */
+  /** Extra classes for the wrapper (e.g. a full row on phones). */
   labelClassName?: string;
 }
 
 /**
- * Compact "All campaigns / &lt;name&gt;" select shared by Top Videos and
- * Latest Posts (owner 2026-07-28: sorting by campaign on every instance).
+ * Radix `Select` reserves `""` for "no selection", so "All UGC deals" rides a
+ * sentinel that never leaves this component (precedent: VideosStep.tsx
+ * `NO_DEAL_VALUE`). `onChange` still receives `""`.
+ */
+const ALL_DEALS_VALUE = "__all_deals__";
+
+/**
+ * Compact "All UGC deals / <name>" select shared by Top Videos, Latest Posts,
+ * the creator Videos card and the Inspiration page (owner 2026-07-28: sorting
+ * by campaign on every instance). The app's standard dropdown
+ * (components/shadcn/select.tsx, the planner's UGC deal picker), never a
+ * native <select> (owner, 2026-10-29: *"the selector ui and the popup for
+ * selection is default, it should look like the other ones across the ui"*).
  */
 export function CampaignFilterSelect({
   options,
@@ -330,23 +358,47 @@ export function CampaignFilterSelect({
   labelClassName = "",
 }: CampaignFilterSelectProps) {
   if (options.length === 0) return null;
+  // Consecutive runs of the same `group`, in the order given.
+  const groups: { label?: string; items: CampaignFilterOption[] }[] = [];
+  for (const o of options) {
+    const last = groups[groups.length - 1];
+    if (last && last.label === o.group) last.items.push(o);
+    else groups.push({ label: o.group, items: [o] });
+  }
   return (
-    <label className={`flex min-w-0 max-w-full items-center gap-1.5 ${labelClassName}`}>
-      <span className="sr-only">{ariaLabel}</span>
-      <select
-        aria-label={ariaLabel}
-        value={value}
+    <div className={cn("flex min-w-0 max-w-full items-center", labelClassName)}>
+      <Select
+        value={value || ALL_DEALS_VALUE}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-        className={`glass-input ${className} truncate px-2 py-1 text-body-sm disabled:opacity-60`}
+        onValueChange={(next) => onChange(next === ALL_DEALS_VALUE ? "" : next)}
       >
-        <option value="">All UGC deals</option>
-        {options.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.name}
-          </option>
-        ))}
-      </select>
-    </label>
+        <SelectTrigger
+          aria-label={ariaLabel}
+          className={cn("h-8 w-auto min-w-0 gap-1.5 px-2.5", className)}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        {/* Capped so a long list (35+ deals on the Inspiration page) scrolls
+            inside the popup instead of running to the viewport edge. */}
+        <SelectContent className="max-h-[min(22rem,var(--radix-select-content-available-height))]">
+          <SelectItem value={ALL_DEALS_VALUE}>All UGC deals</SelectItem>
+          {groups.map((g, i) => (
+            <SelectGroup key={`${g.label ?? ""}-${i}`}>
+              {g.label ? (
+                <>
+                  <SelectSeparator />
+                  <SelectLabel>{g.label}</SelectLabel>
+                </>
+              ) : null}
+              {g.items.map((c) => (
+                <SelectItem key={c.id} value={c.id}>
+                  {c.name}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }

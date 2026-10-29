@@ -146,7 +146,57 @@ async function stubDealOutlook(page: Page): Promise<void> {
   await page.getByText(`${maxPosts} posts max × $25.00`).waitFor();
 }
 
+/**
+ * Open the shared UGC deal filter (a Radix Select) and take a VIEWPORT shot
+ * of the open popup inside the action (`<slug>-popup--<viewport>--<theme>.png`).
+ * The runner's fullPage screenshot resizes the page, and Radix Select closes
+ * on window resize, so the runner's own capture shows the popup fading out.
+ */
+function openDealFilter(name: string, slug: string) {
+  return async (page: Page) => {
+    await page.getByRole("combobox", { name }).click();
+    await page.getByRole("listbox").waitFor();
+    await page.waitForTimeout(500);
+    const vp = (page.viewportSize()?.width ?? 0) < 768 ? "mobile" : "desktop";
+    const theme = (await page.evaluate(() =>
+      document.documentElement.classList.contains("dark"),
+    ))
+      ? "dark"
+      : "light";
+    await page.screenshot({
+      path: path.join(SCREENSHOT_DIR, `${slug}-popup--${vp}--${theme}.png`),
+    });
+  };
+}
+
 const SURFACES: Surface[] = [
+  // ═══ The shared UGC deal filter (CampaignFilterSelect) ═══════════════════
+  // Owner 2026-10-29: "it should show all ugc deals on ripple … the selector
+  // ui and the popup for selection is default, it should look like the other
+  // ones across the ui for dropdown". Closed and open, on the Inspiration page
+  // (own deals + every live brand deal) and on the creator Videos card.
+  {
+    slug: "inspiration-deal-filter",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+  },
+  {
+    slug: "inspiration-deal-filter-open",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: openDealFilter("Filter by UGC deal", "inspiration-deal-filter"),
+  },
+  {
+    slug: "creator-videos-deal-filter",
+    path: "/review/harness/creator-videos-grouped",
+    settleMs: 600,
+  },
+  {
+    slug: "creator-videos-deal-filter-open",
+    path: "/review/harness/creator-videos-grouped",
+    settleMs: 600,
+    action: openDealFilter("Videos UGC deal filter", "creator-videos-deal-filter"),
+  },
   // ═══ Trending video drops card: channels listed / listing refused ═══════
   // Owner 2026-10-22: "It doesn't show the channel." A refused listing now
   // reads "Couldn't load channels" + Retry, never an empty picker.

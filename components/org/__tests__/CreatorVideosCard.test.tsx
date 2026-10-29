@@ -229,9 +229,9 @@ describe("<CreatorVideosCard /> — query params", () => {
   it("the UGC deal filter refetches with campaignId", async () => {
     renderCard();
     await screen.findByText("1–12 of 24");
-    fireEvent.change(screen.getByRole("combobox", { name: "Videos UGC deal filter" }), {
-      target: { value: "deal-1" },
-    });
+    // The shared filter is the app's Radix Select: open it, pick the option.
+    fireEvent.click(screen.getByRole("combobox", { name: "Videos UGC deal filter" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Glow Serum" }));
     await waitFor(() => expect(lastQuery().get("campaignId")).toBe("deal-1"));
   });
 
@@ -249,10 +249,12 @@ describe("<CreatorVideosCard /> — query params", () => {
     const name = "Glow Serum Summer Launch Partnership";
     renderCard({ campaignOptions: [{ id: "deal-1", name }] });
     await screen.findByText("1–12 of 24");
-    const select = screen.getByRole("combobox", { name: "Videos UGC deal filter" }) as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "deal-1" } });
+    const select = screen.getByRole("combobox", { name: "Videos UGC deal filter" });
+    fireEvent.click(select);
+    fireEvent.click(await screen.findByRole("option", { name }));
     await waitFor(() => expect(lastQuery().get("campaignId")).toBe("deal-1"));
-    expect(select.selectedOptions[0]).toHaveTextContent(name);
+    // The closed trigger shows the chosen deal's full name.
+    expect(select).toHaveTextContent(name);
     expect(select.className).not.toContain("max-w-[11rem]");
     expect(select.className).toContain("max-w-full");
   });

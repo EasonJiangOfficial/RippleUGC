@@ -15,12 +15,36 @@ import { HARNESS_POPULAR_CREATOR_CARDS } from "@/e2e/visual/fixtures/popular-cre
  *   - "Phrasly"   (deal-a): popular creators attached, trends and formats.
  *   - "Gym reels" (deal-b): nobody attached and no niche, so every section is
  *     its empty state.
+ *   - BRAND_DEALS: 14 live brand deals on Ripple the viewer is not in
+ *     (GET /api/inspiration/deals), more than fit, so the popup's height cap
+ *     and scrolling show. Production has ~27, all standalone (no brand).
  */
 const DEALS = [
   { id: "deal-a", name: "Phrasly", brand: { orgType: "BRAND" } },
   { id: "deal-b", name: "Gym reels", brand: null },
   { id: "deal-c", name: "Back to school 2026", brand: null },
 ];
+
+const BRAND_DEALS = [
+  { id: "bd-01", name: "Glow Serum", brandName: "Acme" },
+  { id: "bd-02", name: "Glow Serum", brandName: "Lumen Skincare" },
+  { id: "bd-03", name: "Blossom AI", brandName: null },
+  { id: "bd-04", name: "Cal AI", brandName: null },
+  { id: "bd-05", name: "Coursiv", brandName: null },
+  { id: "bd-06", name: "Higgsfield", brandName: null },
+  { id: "bd-07", name: "Krea", brandName: null },
+  { id: "bd-08", name: "Lift Off", brandName: null },
+  { id: "bd-09", name: "Mohammed Studies", brandName: null },
+  { id: "bd-10", name: "Northwind Coffee", brandName: null },
+  { id: "bd-11", name: "Quizlet Study Sprint", brandName: null },
+  { id: "bd-12", name: "Speechify", brandName: null },
+  { id: "bd-13", name: "Turbo AI Note Taker for Lectures", brandName: null },
+  { id: "bd-14", name: "Zen Habit", brandName: null },
+].sort(
+  (a, b) =>
+    (a.brandName ?? "").localeCompare(b.brandName ?? "") ||
+    a.name.localeCompare(b.name),
+);
 
 const NICHES = [
   {
@@ -103,6 +127,7 @@ export function DealFilterHarness() {
       }
       if (path === "/api/inspiration/niches") return json({ niches: NICHES });
       if (path === "/api/campaigns?excludeCommunities=1") return json(DEALS);
+      if (path === "/api/inspiration/deals") return json({ deals: BRAND_DEALS });
       if (/^\/api\/campaigns\/[^/]+\/inspiration/.test(path)) {
         return json({ sources: [], videos: [], sameCampaignCreators: [] });
       }

@@ -31,6 +31,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveCampaignNicheId } from "@/lib/campaign/niche-stamp";
+import { findLiveBrandDeal } from "@/lib/inspiration/brand-deals";
 
 export interface DealInspirationScope {
   /** The deal the caller picked. */
@@ -42,9 +43,14 @@ export interface DealInspirationScope {
 }
 
 /**
- * Resolve the session user's own live deal into the ids and niche the
- * discovery queries filter on. Null when the id is missing, archived or
- * belongs to someone else.
+ * Resolve the session user's own live deal, or a live brand deal on Ripple
+ * (owner, 2026-10-29: *"it should show all ugc deals on ripple"*), into the ids
+ * and niche the discovery queries filter on. Null when the id is missing,
+ * archived, invite-only, or another creator's private deal.
+ *
+ * A brand deal the user is not in scopes to the master alone. These routes
+ * only return public popular-creator, trend and format rows, which the
+ * unscoped library already shows, so read access needs no membership.
  */
 export async function resolveDealInspirationScope(
   sessionUserId: string,
@@ -54,7 +60,15 @@ export async function resolveDealInspirationScope(
     where: { id: campaignId, userId: sessionUserId, archivedAt: null },
     select: { id: true, masterCampaignId: true },
   });
-  if (!deal) return null;
+  if (!deal) {
+    const brandDeal = await findLiveBrandDeal(campaignId);
+    if (!brandDeal) return null;
+    return {
+      campaignId: brandDeal.id,
+      campaignIds: [brandDeal.id],
+      nicheId: await resolveCampaignNicheId(brandDeal.id),
+    };
+  }
   const campaignIds = [deal.id];
   if (deal.masterCampaignId && deal.masterCampaignId !== deal.id) {
     campaignIds.push(deal.masterCampaignId);

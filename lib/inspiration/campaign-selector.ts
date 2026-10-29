@@ -43,3 +43,25 @@ export function inspirationCampaignOptions(
     .filter((c) => !isCommunityCampaignRow(c))
     .map((c) => ({ id: c.id, name: c.name }));
 }
+
+/** A live brand deal from GET /api/inspiration/deals. */
+export interface InspirationBrandDealRow {
+  readonly id: string;
+  readonly name: string;
+  readonly brandName: string | null;
+}
+
+/**
+ * Options for the live brand deals on Ripple. Same-named deals stay apart:
+ * "Brand · Deal" when the deal has a brand, else the deal name. The server
+ * already sorts by brand, then name, and drops deals the user holds.
+ */
+export function inspirationBrandDealOptions(
+  deals: readonly InspirationBrandDealRow[] | null | undefined,
+): InspirationCampaignOption[] {
+  if (!deals) return [];
+  return deals.map((d) => ({
+    id: d.id,
+    name: d.brandName ? `${d.brandName} · ${d.name}` : d.name,
+  }));
+}
