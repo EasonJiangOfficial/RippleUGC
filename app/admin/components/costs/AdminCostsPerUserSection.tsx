@@ -1,5 +1,6 @@
 "use client";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { SelectField } from "@/components/ui/SelectField";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowDown, ArrowUp, ArrowUpDown, Calendar } from "lucide-react";
@@ -272,38 +273,32 @@ export default function AdminCostsPerUserSection() {
             <label htmlFor="cost-dashboard-community" className="text-xs text-themed-dim">
               Community
             </label>
-            <select
+            <SelectField
               id="cost-dashboard-community"
               value={community}
-              onChange={(e) => handleCommunityChange(e.target.value)}
-              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
-            >
-              <option value="">All communities</option>
-              {data?.orgs.communities.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
+              onValueChange={handleCommunityChange}
+              className="w-auto max-w-[10rem]"
+              options={[
+                { value: "", label: "All communities" },
+                ...(data?.orgs.communities ?? []).map((name) => ({ value: name, label: name })),
+              ]}
+            />
           </div>
 
           <div className="flex items-center gap-2">
             <label htmlFor="cost-dashboard-brand" className="text-xs text-themed-dim">
               Brand
             </label>
-            <select
+            <SelectField
               id="cost-dashboard-brand"
               value={brand}
-              onChange={(e) => handleBrandChange(e.target.value)}
-              className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed max-w-[10rem] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
-            >
-              <option value="">All brands</option>
-              {data?.orgs.brands.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
+              onValueChange={handleBrandChange}
+              className="w-auto max-w-[10rem]"
+              options={[
+                { value: "", label: "All brands" },
+                ...(data?.orgs.brands ?? []).map((name) => ({ value: name, label: name })),
+              ]}
+            />
           </div>
 
           <div className="flex items-center gap-2">

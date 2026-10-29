@@ -27,6 +27,7 @@ vi.mock("@/components/ui/DateTimePicker", () => ({
 }));
 
 import AdminCostsPerUserSection from "@/app/admin/components/costs/AdminCostsPerUserSection";
+import { pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 const fetchMock = vi.fn();
 
@@ -395,7 +396,7 @@ describe("AdminCostsPerUserSection", () => {
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
     await waitFor(() => expect(lastRequest()).toContain("page=2"));
 
-    fireEvent.change(screen.getByLabelText("Community"), { target: { value: "Apex Creators" } });
+    await pickOption(screen.getByLabelText("Community"), "Apex Creators");
     await waitFor(() => expect(lastRequest()).toContain("community=Apex+Creators"));
     expect(lastRequest()).toContain("page=1");
   });
@@ -413,7 +414,7 @@ describe("AdminCostsPerUserSection", () => {
     render(<AdminCostsPerUserSection />);
     await waitFor(() => expect(screen.getByText("Alice Creator")).toBeInTheDocument());
 
-    fireEvent.change(screen.getByLabelText("Brand"), { target: { value: "Lumen Skincare" } });
+    await pickOption(screen.getByLabelText("Brand"), "Lumen Skincare");
     await waitFor(() => expect(lastRequest()).toContain("brand=Lumen+Skincare"));
   });
 
@@ -426,11 +427,12 @@ describe("AdminCostsPerUserSection", () => {
     render(<AdminCostsPerUserSection />);
     await waitFor(() => expect(screen.getByText("Alice Creator")).toBeInTheDocument());
 
-    fireEvent.change(screen.getByLabelText("Community"), { target: { value: "Apex Creators" } });
+    await pickOption(screen.getByLabelText("Community"), "Apex Creators");
     await waitFor(() => expect(lastRequest()).toContain("community="));
 
-    fireEvent.change(screen.getByLabelText("Community"), { target: { value: "" } });
+    await pickOption(screen.getByLabelText("Community"), "All communities");
     await waitFor(() => expect(lastRequest()).not.toContain("community="));
+    expect(lastRequest()).not.toContain("__select_empty__");
   });
 
   it("SEE THEIR COST: each row shows its own cost, and the selection subtotal shows the group's", async () => {
@@ -497,7 +499,7 @@ describe("AdminCostsPerUserSection", () => {
     expect(lastRequest()).toContain("dir=asc");
     expect(lastRequest()).toContain("community=Apex+Creators");
     // …and the restored filter is reflected in the control, not just the request.
-    expect((screen.getByLabelText("Community") as HTMLSelectElement).value).toBe("Apex Creators");
+    await waitFor(() => expect(selectedText(screen.getByLabelText("Community"))).toBe("Apex Creators"));
   });
 
   it("URL STATE: an unknown sort key in the URL falls back to the default instead of being sent on", async () => {

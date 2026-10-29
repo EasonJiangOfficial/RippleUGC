@@ -21,6 +21,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 import AdminCampaignsTab from "@/app/admin/components/AdminCampaignsTab";
+import { closeOptions, openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 const fetchMock = vi.fn();
 
@@ -133,8 +134,9 @@ describe("AdminCampaignsTab — fuzzy-cluster 'Group under master' picker", () =
     });
 
     expect(screen.getByText("Group under master")).toBeInTheDocument();
-    const select = screen.getByLabelText("Group under master") as HTMLSelectElement;
-    expect(select.value).toBe("");
+    const select = screen.getByLabelText("Group under master");
+    expect(selectedText(select)).toBe("New standalone master");
+    openOptions(select);
     expect(
       screen.getByRole("option", { name: "New standalone master" }),
     ).toBeInTheDocument();
@@ -144,6 +146,7 @@ describe("AdminCampaignsTab — fuzzy-cluster 'Group under master' picker", () =
     expect(
       screen.getByRole("option", { name: "Loop Collective · Standalone" }),
     ).toBeInTheDocument();
+    closeOptions();
 
     // Default path (no target master chosen) still shows the color picker —
     // the pre-existing "new master" behavior.
@@ -197,8 +200,8 @@ describe("AdminCampaignsTab — fuzzy-cluster 'Group under master' picker", () =
       expect(screen.getByText(/“Glow Skincare” × 2 creators/)).toBeInTheDocument();
     });
 
-    const select = screen.getByLabelText("Group under master") as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "tgt-standalone" } });
+    const select = screen.getByLabelText("Group under master");
+    await pickOption(select, "Loop Collective · Standalone");
 
     // Color input disappears once an existing master is targeted.
     expect(screen.queryByLabelText("Default master UGC deal color")).toBeNull();
@@ -244,9 +247,9 @@ describe("AdminCampaignsTab — fuzzy-cluster 'Group under master' picker", () =
       expect(screen.getByText(/“Glow Skincare” × 2 creators/)).toBeInTheDocument();
     });
 
-    const select = screen.getByLabelText("Group under master") as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "tgt-brand" } });
-    expect(select.value).toBe("tgt-brand");
+    const select = screen.getByLabelText("Group under master");
+    await pickOption(select, "Axle Platform · Axle Co");
+    expect(selectedText(select)).toBe("Axle Platform · Axle Co");
 
     // Group the FIRST cluster into the chosen master.
     fireEvent.click(screen.getAllByRole("button", { name: "Group into master" })[0]);
@@ -257,9 +260,9 @@ describe("AdminCampaignsTab — fuzzy-cluster 'Group under master' picker", () =
     // The picker is back to "New standalone master" — the second cluster does
     // NOT silently inherit the first cluster's target.
     await waitFor(() => {
-      expect(
-        (screen.getByLabelText("Group under master") as HTMLSelectElement).value,
-      ).toBe("");
+      expect(selectedText(screen.getByLabelText("Group under master"))).toBe(
+        "New standalone master",
+      );
     });
 
     // Prove it at the wire: grouping the SECOND cluster now posts the
@@ -318,7 +321,7 @@ describe("AdminCampaignsTab — fuzzy-cluster 'Group under master' picker", () =
       expect(screen.getByText(/“Glow Skincare” × 2 creators/)).toBeInTheDocument();
     });
 
-    const select = screen.getByLabelText("Group under master") as HTMLSelectElement;
+    const select = screen.getByLabelText("Group under master");
     // A hard width ceiling + truncation, and min-w-0 so it can actually shrink
     // inside the flex row rather than forcing the row wider than its container.
     expect(select.className).toMatch(/max-w-/);
