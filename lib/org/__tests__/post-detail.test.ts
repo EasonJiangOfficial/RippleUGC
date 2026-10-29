@@ -27,6 +27,7 @@ import {
   type OrgMemberGate,
   type PostInLens,
 } from "@/lib/org/post-detail";
+import { aggregateTopVideos } from "@/lib/community/dashboard/content";
 
 const COMMUNITY: OrgMemberGate = { orgId: "org-c", orgKind: "COMMUNITY", orgName: "UGM", userId: "coach-1" };
 const BRAND: OrgMemberGate = { orgId: "org-b", orgKind: "BRAND", orgName: "Acme", userId: "mgr-1" };
@@ -185,9 +186,14 @@ describe("loadPostDetail", () => {
           { campaign: { brandId: null } },
         ],
       },
+      // MOVED to the 2026-10-28 ruling (one block per video): the group read
+      // also follows the post's Ripple scheduled post, directly and through a
+      // Facebook crosspost leg (`makePost` went out through sp-1).
       OR: [
         { unifiedVideoLink: { unifiedVideoId: { in: ["uv-1"] } } },
         { platform: "INSTAGRAM", permalinkUrl: { contains: "DAbC123xyz" } },
+        { scheduledPostTarget: { scheduledPostId: { in: ["sp-1"] } } },
+        { facebookCrosspostTarget: { scheduledPostId: { in: ["sp-1"] } } },
       ],
     });
     for (const k of keysOf(call.select)) {
@@ -205,11 +211,27 @@ describe("loadPostDetail", () => {
   });
 
   // Moved to the 2026-10-25 ruling: a post with a permalink still looks for
-  // its clip's other rail copies; only no UnifiedVideo AND no permalink skips it.
-  it("no UnifiedVideo and no permalink -> no group query", async () => {
-    const d = await loadPostDetail(COMMUNITY, "creator-1", makePost({ permalinkUrl: null }));
+  // its clip's other rail copies. MOVED again to the 2026-10-28 ruling: a post
+  // that went out through a Ripple post looks for that post's other legs, so
+  // only no UnifiedVideo AND no permalink AND no scheduled post skips it.
+  it("no UnifiedVideo, no permalink and no scheduled post -> no group query", async () => {
+    const d = await loadPostDetail(
+      COMMUNITY,
+      "creator-1",
+      makePost({ permalinkUrl: null, scheduledPostTargetId: null, scheduledPostTarget: null }),
+    );
     expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
     expect(d.copies).toEqual([]);
+    expect(d.combined).toBeNull();
+  });
+
+  it("no UnifiedVideo and no permalink, but a scheduled post -> one read for that post's legs", async () => {
+    await loadPostDetail(COMMUNITY, "creator-1", makePost({ permalinkUrl: null }));
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.platformPost.findMany.mock.calls[0][0].where.OR).toEqual([
+      { scheduledPostTarget: { scheduledPostId: { in: ["sp-1"] } } },
+      { facebookCrosspostTarget: { scheduledPostId: { in: ["sp-1"] } } },
+    ]);
   });
 
   // 2026-10-25 (review leftover a): a boosted deal syncs one clip on two
@@ -295,6 +317,77 @@ describe("loadPostDetail", () => {
       expect(mockPrisma.platformPost.findMany).toHaveBeenCalledTimes(1);
       expect(mockPrisma.postFeedback.findMany.mock.calls[0][0].where.platformPostId).toEqual({ in: ["pp-1"] });
       expect(d.copies).toEqual([]);
+    });
+
+    // 2026-10-28 (owner: "each block should be data from all the different
+    // platforms the video was posted on"): the legs of one Ripple post share
+    // no UnifiedVideo until the matcher runs, and a Facebook crosspost leg
+    // never does. The scheduled post joins them, exactly as pay does.
+    it("the legs of one Ripple post are copies through the scheduled-post edge, the FB crosspost included", async () => {
+      mockPrisma.platformPost.findMany
+        .mockResolvedValueOnce([
+          row({ id: "pp-tt", platform: "TIKTOK", platformPostId: "7301", viewCount: 700, likeCount: 20, commentCount: 3, shareCount: 9, scheduledPostTarget: { scheduledPostId: "sp-1" } }),
+          row({ id: "pp-fb", platform: "FACEBOOK", platformPostId: "fb1", viewCount: 40, likeCount: 2, shareCount: 1, facebookCrosspostTarget: { scheduledPostId: "sp-1" } }),
+          // Another Ripple post's leg: never joins.
+          row({ id: "pp-other", platform: "TIKTOK", platformPostId: "9", viewCount: 5, scheduledPostTarget: { scheduledPostId: "sp-2" } }),
+        ])
+        .mockResolvedValue([]);
+      const d = await loadPostDetail(COMMUNITY, "creator-1", makePost());
+      expect(d.copies.map((c) => c.postId).sort()).toEqual(["pp-fb", "pp-tt"]);
+      expect(mockPrisma.postFeedback.findMany.mock.calls[0][0].where.platformPostId).toEqual({
+        in: ["pp-1", "pp-tt", "pp-fb"],
+      });
+      expect(d.combined).toEqual({
+        views: 1740,
+        likes: 62,
+        comments: 13,
+        shares: 5 + 9 + 1,
+        // TikTok reports no saves: Instagram 7, Facebook 0.
+        saves: 7,
+        engagementRate: 75 / 1740,
+      });
+      // The opened copy keeps its own counts.
+      expect(d.post.metrics.views).toBe(1000);
+    });
+
+    it("combined equals the Videos card tile on the same rows", async () => {
+      const partner = row({
+        id: "pp-partner",
+        platformPostId: "3612",
+        permalinkUrl: "https://instagram.com/p/DAbC123xyz",
+        viewCount: 0,
+      });
+      const tt = row({ id: "pp-tt", platform: "TIKTOK", platformPostId: "7301", viewCount: 700, likeCount: 20, shareCount: 9, savedCount: 4, scheduledPostTarget: { scheduledPostId: "sp-1" } });
+      const fb = row({ id: "pp-fb", platform: "FACEBOOK", platformPostId: "fb1", viewCount: 40, likeCount: 2, facebookCrosspostTarget: { scheduledPostId: "sp-1" } });
+      mockPrisma.platformPost.findMany.mockResolvedValueOnce([partner, tt, fb]).mockResolvedValue([]);
+      const d = await loadPostDetail(COMMUNITY, "creator-1", makePost());
+
+      const opened = makePost();
+      const lens = ([opened, partner, tt, fb] as Array<Record<string, unknown> & { id: string }>).map((r) => ({
+        ...r,
+        mediaUrl: null,
+        caption: null,
+        connectedAccountId: `acc-${r.id}`,
+        connectedAccount: { userId: "creator-1", username: "francis", campaignId: "deal-1" },
+        scheduledPostTarget: r.scheduledPostTarget ?? null,
+        facebookCrosspostTarget: r.facebookCrosspostTarget ?? null,
+      }));
+      mockPrisma.platformPost.findMany.mockReset();
+      mockPrisma.platformPost.findMany.mockResolvedValue(lens);
+      const page = await aggregateTopVideos(["creator-1"], [{ creatorId: "creator-1", name: null }], {
+        range: "all",
+        perCreator: true,
+      });
+      expect(page.total).toBe(1);
+      const tile = page.videos[0];
+      expect(d.combined).toMatchObject({
+        views: tile.views,
+        likes: tile.likes,
+        comments: tile.comments,
+        shares: tile.shares,
+        saves: tile.saves,
+      });
+      expect(tile.views).toBe(1740);
     });
 
     it("two rail copies of ANOTHER platform's clip list once, the most-viewed", async () => {

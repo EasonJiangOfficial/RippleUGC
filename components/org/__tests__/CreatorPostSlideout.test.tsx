@@ -70,6 +70,7 @@ function detail(over: {
         ...over.metrics,
       },
     },
+    combined: null,
     copies: [],
     history: [],
     feedback: [],
@@ -274,6 +275,52 @@ describe("<CreatorPostSlideout /> — metrics", () => {
       "href",
       "https://www.instagram.com/reel/abc/",
     );
+  });
+
+  // Owner 2026-10-28: "each block should be data from all the different
+  // platforms the video was posted on". Performance reads the VIDEO's totals
+  // (the tile's figure); "By platform" lists every copy, the opened one too.
+  it("Performance shows the video's combined totals; 'By platform' lists the opened platform too", async () => {
+    detailRes = () =>
+      ok(
+        detail({
+          rest: {
+            combined: { views: 16545, likes: 978, comments: 97, shares: 13, saves: 2, engagementRate: 0.065 },
+            copies: [
+              {
+                postId: "p9",
+                platform: "INSTAGRAM",
+                username: "ana.ig",
+                videoUrl: "https://www.instagram.com/reel/abc/",
+                metrics: { views: 4200, likes: 300, comments: 7, shares: 1, saves: 2 },
+              },
+            ],
+          },
+        }),
+      );
+    const dialog = await openReady();
+    const cell = (label: string) =>
+      within(dialog).getByText(label, { selector: "dt" }).nextElementSibling as HTMLElement;
+    expect(cell("Views")).toHaveTextContent("16,545");
+    expect(cell("Saves")).toHaveTextContent("2");
+    expect(cell("Engagement")).toHaveTextContent("6.5%");
+    const byPlatform = within(dialog).getByTestId("post-by-platform");
+    expect(within(byPlatform).getByText("By platform")).toBeInTheDocument();
+    const rows = within(byPlatform).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    // Display order: Instagram, then the opened TikTok copy with its own counts.
+    expect(rows[0]).toHaveTextContent("@ana.ig");
+    expect(rows[1]).toHaveTextContent("@ana");
+    expect(rows[1]).toHaveTextContent("12.3K views · 678 likes · 90 comments");
+    // The opened copy is cited once, in the facts line, not again here.
+    expect(within(rows[1]).queryByRole("link")).not.toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent("Also posted on");
+  });
+
+  it("a single-platform video has no 'By platform' and shows its own counts", async () => {
+    const dialog = await openReady();
+    expect(within(dialog).queryByTestId("post-by-platform")).not.toBeInTheDocument();
+    expect(within(dialog).getByText("Views", { selector: "dt" }).nextElementSibling).toHaveTextContent("12,345");
   });
 
   it("draws the views sparkline only from two or more snapshots", async () => {

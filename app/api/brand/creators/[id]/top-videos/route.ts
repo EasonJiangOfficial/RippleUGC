@@ -1,6 +1,8 @@
 /**
- * GET /api/brand/creators/[id]/top-videos — per-creator TOP VIDEOS for the
- * brand creator-detail page. Powers the SHARED `BrandTopVideos` card.
+ * GET /api/brand/creators/[id]/top-videos — the per-creator Videos card
+ * (`components/org/CreatorVideosCard.tsx`) on the brand creator-detail page:
+ * one row per VIDEO, its counts totalled over every platform it went out on
+ * (contract D, `perCreator`).
  *
  * Query params match /api/brand/top-videos (range/start/end/offset/limit/sort
  * + optional campaignId). SCOPE: memberVisibleAccountWhere — the shared
@@ -23,10 +25,7 @@ import {
   TOP_VIDEOS_DEFAULT_LIMIT,
   TOP_VIDEOS_MAX_LIMIT,
 } from "@/lib/community/dashboard/content";
-import {
-  readCampaignIdParam,
-  withOptionalCampaignId,
-} from "@/lib/community/dashboard/campaign-filter";
+import { readCampaignIdParam } from "@/lib/community/dashboard/campaign-filter";
 import type { TopVideosPage } from "@/lib/community/dashboard-types";
 
 const rangeSchema = z.enum(["day", "week", "month", "all", "custom"]).catch("all");
@@ -93,16 +92,15 @@ export async function GET(req: NextRequest, { params }: Params) {
         email: membership.creator.email,
       },
     ],
-    { range, start, end, offset, limit, sort, perCreator: true },
+    // `campaignId` filters whole videos after grouping (a video belongs to
+    // its most-viewed copy's UGC deal); the account lens is never narrowed.
+    { range, start, end, offset, limit, sort, perCreator: true, campaignId },
     // No scopeBrandId: keep the DISPLAY lens' unattached/personal-campaign
     // accounts (#244/#1178 — an account with no campaign is not an orphan).
     // hideMarkedIrrelevant opts into hiding brand-marked-irrelevant posts
     // WITHOUT narrowing the account set the way scopeBrandId would.
     undefined,
-    withOptionalCampaignId(
-      memberVisibleAccountWhere(creatorId, brandId!),
-      campaignId,
-    ),
+    memberVisibleAccountWhere(creatorId, brandId!),
     true,
   );
 
