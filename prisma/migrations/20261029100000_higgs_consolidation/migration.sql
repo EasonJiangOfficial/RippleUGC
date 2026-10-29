@@ -29,9 +29,13 @@
 -- Prisma does not print the warning, so a skip is silent at deploy time:
 --   scripts/verify-higgs-consolidation.ts (READ ONLY) prints MOVED / SKIPPED / PARTIAL.
 --
--- Pins are today's production state (read-only capture 2026-10-29T01:38:28Z): owner, master,
--- master owner, the 6 account ids, the 2 folder ids and routes, the 56 post ids (26 + 30, the
--- writer's dry-run post set), 33 + 45 PostTargets, 31 + 57 PlatformPost rows. ANY drift skips.
+-- Pins are today's production state (read-only capture 2026-10-29T01:38:28Z). EXACT for what
+-- does not change in normal use: owner, master, master owner, the 6 account ids, the 2 folder
+-- ids and routes. FLOORS for what grows every day (daily shells, Drive imports, the scraper):
+-- each of the 56 dry-run post ids (26 + 30) that still exists must sit on its own deal, rows
+-- created since move too; at least 33 + 45 PostTargets on those posts (so no pinned post that
+-- carried a target is gone; an EMPTY pinned shell may have been deleted); at least 31 + 57
+-- PlatformPost rows. Any shrink or move of a pinned row skips.
 -- Every database except production has none of these deals and skips with a NOTICE.
 --
 -- NOT EXPRESSIBLE IN SQL (the writer checks these; this file cannot): the Redis
@@ -73,10 +77,11 @@ DECLARE
     'cmrv8axze000vnr0o64vlkgih', 'cmrv8azb90012nr0ogt0rf8tj', 'cmrvgijkc00djnr0og9k76xy2', 'cms0wum230002lb04hp6qw3eh',
     'cms4nfvt10002jx0499zvrcmd', 'cms6klwrq0002js04rg3qeudv', 'cms7pppcp0003lb046ufp1lyw', 'cms95wapw0002la046n2zgu00',
     'cmsb5j3bu0003l904jf3nx4wl', 'cmsc8jwpr0002jx04bdsog99s'];
-  c_src_targets   CONSTANT int    := 33;
-  c_dst_targets   CONSTANT int    := 45;
-  c_src_pay       CONSTANT int    := 31;
-  c_dst_pay       CONSTANT int    := 57;
+  -- Floors, not exact counts: these rows grow in normal use.
+  c_src_targets_min CONSTANT int  := 33;
+  c_dst_targets_min CONSTANT int  := 45;
+  c_src_pay_min     CONSTANT int  := 31;
+  c_dst_pay_min     CONSTANT int  := 57;
   c_settings_omit CONSTANT text[] := ARRAY['id', 'name', 'createdAt', 'updatedAt', 'masterCampaignId', 'logo', 'color'];
   c_pay_omit      CONSTANT text[] := ARRAY['viewCount', 'likeCount', 'commentCount', 'shareCount', 'savedCount', 'updatedAt', 'viewsSyncedAt', 'mediaUrl', 'thumbnailMirroredAt'];
   -- Prisma stores DateTime as UTC in timestamp(3) WITHOUT time zone; never trust the session zone.
@@ -86,7 +91,9 @@ DECLARE
   v_master   jsonb;
   v_c        jsonb;
   v_n        int;
+  v_src_n    int;
   v_fills    int;
+  v_locked_posts text[];
   v_hit      boolean;
   r          record;
   v_pre_posts    jsonb;
@@ -113,14 +120,26 @@ BEGIN
     -- (= ensure-daily-rows / Drive import User -> Campaign -> Folder, publisher Post -> Target ->
     -- Account). Campaign FOR UPDATE also conflicts with the FOR KEY SHARE every FK insert takes,
     -- so no post, account or folder can appear on either deal while this runs.
+    -- This runs at READ COMMITTED, and the writer's Serializable never covered the app's own
+    -- READ COMMITTED writes anyway (SSI only sees serializable writers), so every row a guard
+    -- reads is LOCKED here, not just read: a later commit cannot change it under the guard.
     PERFORM 1 FROM "User" WHERE id = c_owner FOR UPDATE;                                               -- L1
     PERFORM 1 FROM "Campaign" WHERE id IN (c_src, c_dst) ORDER BY id FOR UPDATE;                       -- L2
     PERFORM 1 FROM "DriveWatchFolder" WHERE "campaignId" IN (c_src, c_dst) ORDER BY id FOR UPDATE;     -- L3
-    PERFORM 1 FROM "ScheduledPost" WHERE "campaignId" IN (c_src, c_dst) ORDER BY id FOR UPDATE;        -- L4
+    -- L4: both deals' posts, AND every post anywhere that holds a target on a source account,
+    -- whose status G14 reads: no other deal's post can be flipped back open after G14.
+    SELECT array_agg(id) INTO v_locked_posts FROM (
+      SELECT id FROM "ScheduledPost"
+       WHERE "campaignId" IN (c_src, c_dst)
+          OR id IN (SELECT "scheduledPostId" FROM "PostTarget" WHERE "connectedAccountId" = ANY (c_src_accounts))
+       ORDER BY id FOR UPDATE) l;
     PERFORM 1 FROM "PostTarget"                                                                        -- L5
      WHERE "scheduledPostId" IN (SELECT id FROM "ScheduledPost" WHERE "campaignId" IN (c_src, c_dst))
      ORDER BY id FOR UPDATE;
     PERFORM 1 FROM "ConnectedAccount" WHERE "campaignId" IN (c_src, c_dst) ORDER BY id FOR UPDATE;     -- L6
+    -- L7: AdminAccountConnection holds bare ids (no FK, finding F4), so no row lock above stops
+    -- an insert naming the source. SHARE mode blocks every write to that table until commit (G16).
+    LOCK TABLE "AdminAccountConnection" IN SHARE MODE;
 
     -- GUARDS, all under the locks and before the first write.
     -- G1: both deal-account-set migrations finished exactly once, not rolled back.
@@ -228,14 +247,18 @@ BEGIN
                            IS DISTINCT FROM CASE f."campaignId" WHEN c_src THEN c_src_accounts ELSE c_dst_accounts END)) THEN
       RAISE EXCEPTION 'HIGGS_SKIP_G10_FOLDERS: folder sets or routing changed' USING ERRCODE = 'HG001';
     END IF;
-    -- G11: exactly the pinned 26 + 30 posts (the writer's dry-run post set), all owner's,
-    -- none PUBLISHING, none VA-grid managed.
-    IF (SELECT array_agg(id ORDER BY id COLLATE "C") FROM "ScheduledPost" WHERE "campaignId" = c_src) IS DISTINCT FROM c_src_posts
-       OR (SELECT array_agg(id ORDER BY id COLLATE "C") FROM "ScheduledPost" WHERE "campaignId" = c_dst) IS DISTINCT FROM c_dst_posts
+    -- G11: every pinned post (the writer's 26 + 30 dry-run set) that still exists sits on its
+    -- own deal. Rows created since (daily shells, imports) are allowed and move with the rest;
+    -- a deleted pinned post with targets fails G13's floor. Every post on both deals is the
+    -- owner's, none PUBLISHING, none VA-grid managed.
+    IF EXISTS (SELECT 1 FROM "ScheduledPost"
+                WHERE (id = ANY (c_src_posts) AND "campaignId" IS DISTINCT FROM c_src)
+                   OR (id = ANY (c_dst_posts) AND "campaignId" IS DISTINCT FROM c_dst))
        OR EXISTS (SELECT 1 FROM "ScheduledPost" WHERE "campaignId" IN (c_src, c_dst)
                    AND ("userId" <> c_owner OR status = 'PUBLISHING' OR "vaGridManaged" IS TRUE)) THEN
-      RAISE EXCEPTION 'HIGGS_SKIP_G11_POSTS: post set changed, or a post is publishing' USING ERRCODE = 'HG001';
+      RAISE EXCEPTION 'HIGGS_SKIP_G11_POSTS: a pinned post changed deal, or a post is publishing' USING ERRCODE = 'HG001';
     END IF;
+    SELECT count(*) INTO v_src_n FROM "ScheduledPost" WHERE "campaignId" = c_src;
     -- G12: a set provenance names the folder on the post's own deal and owner. A NULL one is
     -- backfilled to the deal's sole folder in W1 (G10 proved each deal has exactly one).
     IF EXISTS (SELECT 1 FROM "ScheduledPost" p WHERE p."campaignId" IN (c_src, c_dst)
@@ -245,9 +268,11 @@ BEGIN
                                    AND f."userId" = p."userId")) THEN
       RAISE EXCEPTION 'HIGGS_SKIP_G12_PROVENANCE: invalid folder provenance' USING ERRCODE = 'HG001';
     END IF;
-    -- G13: pinned target counts; none PUBLISHING; every target's account is on its post's deal.
-    IF (SELECT count(*) FROM "PostTarget" t JOIN "ScheduledPost" p ON p.id = t."scheduledPostId" WHERE p."campaignId" = c_src) <> c_src_targets
-       OR (SELECT count(*) FROM "PostTarget" t JOIN "ScheduledPost" p ON p.id = t."scheduledPostId" WHERE p."campaignId" = c_dst) <> c_dst_targets
+    -- G13: at least the pinned target counts on the pinned posts (a filled shell adds some; a
+    -- lost target or a deleted pinned post with targets drops below); none PUBLISHING; every
+    -- target's account is on its post's deal.
+    IF (SELECT count(*) FROM "PostTarget" WHERE "scheduledPostId" = ANY (c_src_posts)) < c_src_targets_min
+       OR (SELECT count(*) FROM "PostTarget" WHERE "scheduledPostId" = ANY (c_dst_posts)) < c_dst_targets_min
        OR EXISTS (SELECT 1 FROM "PostTarget" t JOIN "ScheduledPost" p ON p.id = t."scheduledPostId"
                    WHERE p."campaignId" IN (c_src, c_dst)
                      AND (t.status = 'PUBLISHING'
@@ -255,12 +280,19 @@ BEGIN
                                           WHERE a.id = t."connectedAccountId" AND a."campaignId" = p."campaignId"))) THEN
       RAISE EXCEPTION 'HIGGS_SKIP_G13_TARGETS: target set changed, or a target is publishing' USING ERRCODE = 'HG001';
     END IF;
-    -- G14: no still-open post on ANOTHER deal (or on none) sends through a source account.
+    -- G14: no still-open post on ANOTHER deal (or on none) sends through a source account. Each
+    -- such post was locked in L4; one that gained a source-account target between L4 and L6
+    -- (L6 waited for its insert) is not locked, so it skips too.
     IF EXISTS (SELECT 1 FROM "PostTarget" t JOIN "ScheduledPost" p ON p.id = t."scheduledPostId"
                 WHERE t."connectedAccountId" = ANY (c_src_accounts)
                   AND (p."campaignId" IS NULL OR p."campaignId" <> c_src)
                   AND p.status NOT IN ('PUBLISHED', 'PARTIALLY_PUBLISHED', 'CANCELLED')) THEN
       RAISE EXCEPTION 'HIGGS_SKIP_G14_OUTSIDE_TARGETS: an open post elsewhere targets a source account' USING ERRCODE = 'HG001';
+    END IF;
+    IF EXISTS (SELECT 1 FROM "PostTarget" t
+                WHERE t."connectedAccountId" = ANY (c_src_accounts)
+                  AND NOT (t."scheduledPostId" = ANY (coalesce(v_locked_posts, '{}')))) THEN
+      RAISE EXCEPTION 'HIGGS_SKIP_G14_OUTSIDE_TARGETS: a post gained a source-account target while the locks were taken' USING ERRCODE = 'HG001';
     END IF;
     -- G15: every OTHER FK into Campaign (first FK column) holds no source row; no replicas.
     FOR r IN
@@ -284,10 +316,11 @@ BEGIN
                 WHERE "campaignId" = c_src OR "connectedAccountId" = ANY (c_src_accounts)) THEN
       RAISE EXCEPTION 'HIGGS_SKIP_G16_ADMIN_CONNECTION: an admin connection names the source' USING ERRCODE = 'HG001';
     END IF;
-    -- G17: pinned PlatformPost (pay record) counts per deal, by the account's deal.
-    IF (SELECT count(*) FROM "PlatformPost" pp JOIN "ConnectedAccount" a ON a.id = pp."connectedAccountId" WHERE a."campaignId" = c_src) <> c_src_pay
-       OR (SELECT count(*) FROM "PlatformPost" pp JOIN "ConnectedAccount" a ON a.id = pp."connectedAccountId" WHERE a."campaignId" = c_dst) <> c_dst_pay THEN
-      RAISE EXCEPTION 'HIGGS_SKIP_G17_PAY_RECORDS: pay record count drifted' USING ERRCODE = 'HG001';
+    -- G17: at least the pinned PlatformPost (pay record) counts per deal, by the account's deal.
+    -- The scraper adds rows (one since the dry run); fewer means pay history went missing.
+    IF (SELECT count(*) FROM "PlatformPost" pp JOIN "ConnectedAccount" a ON a.id = pp."connectedAccountId" WHERE a."campaignId" = c_src) < c_src_pay_min
+       OR (SELECT count(*) FROM "PlatformPost" pp JOIN "ConnectedAccount" a ON a.id = pp."connectedAccountId" WHERE a."campaignId" = c_dst) < c_dst_pay_min THEN
+      RAISE EXCEPTION 'HIGGS_SKIP_G17_PAY_RECORDS: fewer pay records than pinned' USING ERRCODE = 'HG001';
     END IF;
 
     -- SNAPSHOT for the post-checks (the writer's captured plan).
@@ -316,7 +349,7 @@ BEGIN
     -- W2: the source posts move (ids, schedules, publishJobId, targets, updatedAt kept).
     UPDATE "ScheduledPost" SET "campaignId" = c_dst WHERE "campaignId" = c_src AND "userId" = c_owner;
     GET DIAGNOSTICS v_n = ROW_COUNT;
-    IF v_n <> cardinality(c_src_posts) THEN RAISE EXCEPTION 'HIGGS_SKIP_W2: post move count %', v_n USING ERRCODE = 'HG001'; END IF;
+    IF v_n <> v_src_n THEN RAISE EXCEPTION 'HIGGS_SKIP_W2: post move count %', v_n USING ERRCODE = 'HG001'; END IF;
     -- W3: the source accounts move; Prisma's updateMany would bump updatedAt.
     UPDATE "ConnectedAccount" SET "campaignId" = c_dst, "updatedAt" = v_now WHERE "campaignId" = c_src;
     GET DIAGNOSTICS v_n = ROW_COUNT;
@@ -368,7 +401,7 @@ BEGIN
     END IF;
 
     RAISE NOTICE 'HIGGS_CONSOLIDATION_MOVED: % posts (% provenance fills), 3 accounts, 1 folder moved to %; source % archived MANUAL',
-      cardinality(c_src_posts), v_fills, c_dst, c_src;
+      v_src_n, v_fills, c_dst, c_src;
   EXCEPTION
     WHEN SQLSTATE 'HG001' THEN
       RAISE WARNING 'HIGGS_CONSOLIDATION_SKIPPED %', SQLERRM;

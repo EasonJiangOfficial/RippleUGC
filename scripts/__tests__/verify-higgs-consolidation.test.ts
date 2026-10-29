@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  classify, DEST, DEST_ACCOUNTS, DEST_FOLDER, DEST_POSTS, MASTER, MIGRATION, OWNER,
+  classify, DEST, DEST_ACCOUNTS, DEST_FOLDER, DEST_POSTS, MASTER, MIGRATION, MIN_PAY_RECORDS, MIN_TARGETS, OWNER,
   SOURCE, SOURCE_ACCOUNTS, SOURCE_FOLDER, SOURCE_POSTS, type HiggsFacts,
 } from "../verify-higgs-consolidation";
 
@@ -17,7 +17,7 @@ const moved = (): HiggsFacts => ({
   dest: { exists: true, active: true, inMaster: true, ownerActiveMemberRows: 1, posts: 56, accounts: 6, folders: 2, distinctDriveFolders: 2, payRecords: 88 },
   accounts: { sourcePinnedOnSource: 0, sourcePinnedOnDest: 3, destPinnedOnDest: 3, pinnedLivePostForMe: 6 },
   folders: { sourceFolder: "dest", destFolder: "dest", routesIntact: true },
-  posts: { sourcePinnedOnSource: 0, sourcePinnedOnDest: 26, destPinnedOnDest: 30, sourcePinnedWithSourceFolder: 26, destPinnedWithDestFolder: 30, pinnedTargets: 78, pinnedTargetsOffDest: 0 },
+  posts: { sourcePinnedExisting: 26, destPinnedExisting: 30, sourcePinnedOnSource: 0, sourcePinnedOnDest: 26, destPinnedOnDest: 30, sourcePinnedWithSourceFolder: 26, destPinnedWithDestFolder: 30, pinnedTargets: 78, pinnedTargetsOffDest: 0 },
 });
 
 const untouched = (): HiggsFacts => ({
@@ -26,7 +26,7 @@ const untouched = (): HiggsFacts => ({
   dest: { exists: true, active: true, inMaster: true, ownerActiveMemberRows: 1, posts: 30, accounts: 3, folders: 1, distinctDriveFolders: 1, payRecords: 57 },
   accounts: { sourcePinnedOnSource: 3, sourcePinnedOnDest: 0, destPinnedOnDest: 3, pinnedLivePostForMe: 6 },
   folders: { sourceFolder: "source", destFolder: "dest", routesIntact: true },
-  posts: { sourcePinnedOnSource: 26, sourcePinnedOnDest: 0, destPinnedOnDest: 30, sourcePinnedWithSourceFolder: 26, destPinnedWithDestFolder: 30, pinnedTargets: 78, pinnedTargetsOffDest: 33 },
+  posts: { sourcePinnedExisting: 26, destPinnedExisting: 30, sourcePinnedOnSource: 26, sourcePinnedOnDest: 0, destPinnedOnDest: 30, sourcePinnedWithSourceFolder: 26, destPinnedWithDestFolder: 30, pinnedTargets: 78, pinnedTargetsOffDest: 33 },
 });
 
 describe("classify", () => {
@@ -39,6 +39,17 @@ describe("classify", () => {
     f.posts.pinnedTargets = 90;
     f.dest.payRecords = 120;
     expect(classify(f).verdict).toBe("MOVED");
+  });
+
+  it("MOVED when an EMPTY pinned shell was deleted (before or after the move): it carried no target", () => {
+    const f = moved();
+    f.posts.sourcePinnedExisting = 25;
+    f.posts.sourcePinnedOnDest = 25;
+    f.posts.sourcePinnedWithSourceFolder = 25;
+    f.posts.destPinnedExisting = 29;
+    f.posts.destPinnedOnDest = 29;
+    f.posts.destPinnedWithDestFolder = 29;
+    expect(classify(f)).toEqual({ verdict: "MOVED", failed: [] });
   });
 
   it("SKIPPED when nothing moved, whether the migration ran or not", () => {
@@ -62,7 +73,9 @@ describe("classify", () => {
     ["an account left on the source", (f) => { f.source.accounts = 1; f.accounts.sourcePinnedOnDest = 2; f.dest.accounts = 5; }],
     ["the folder left on the source", (f) => { f.source.folders = 1; f.folders.sourceFolder = "source"; f.dest.folders = 1; }],
     ["a route changed", (f) => { f.folders.routesIntact = false; }],
-    ["a pinned post missing", (f) => { f.posts.sourcePinnedOnDest = 25; }],
+    ["a pinned post off dest", (f) => { f.posts.sourcePinnedOnDest = 25; }],
+    ["a pinned dest post off dest", (f) => { f.posts.destPinnedOnDest = 29; }],
+    ["a pinned post with targets gone", (f) => { f.posts.sourcePinnedExisting = 25; f.posts.sourcePinnedOnDest = 25; f.posts.sourcePinnedWithSourceFolder = 25; f.posts.pinnedTargets = 75; }],
     ["provenance lost", (f) => { f.posts.sourcePinnedWithSourceFolder = 25; }],
     ["a target lost", (f) => { f.posts.pinnedTargets = 77; }],
     ["a target account off dest", (f) => { f.posts.pinnedTargetsOffDest = 1; }],
@@ -108,6 +121,16 @@ describe("pins match the migration", () => {
       expect([...ids].sort(), `${name} sorted`).toEqual(ids);
     }
     expect([SOURCE_POSTS.length, DEST_POSTS.length]).toEqual([26, 30]);
+  });
+  it("floors growing rows at the verifier's minimums, instead of pinning exact counts", () => {
+    const int = (name: string) => Number(sql.match(new RegExp(`${name}\\s+CONSTANT int\\s+:= (\\d+);`))?.[1]);
+    expect(int("c_src_targets_min") + int("c_dst_targets_min")).toBe(MIN_TARGETS);
+    expect(int("c_src_pay_min") + int("c_dst_pay_min")).toBe(MIN_PAY_RECORDS);
+    expect(sql).not.toMatch(/IS DISTINCT FROM c_(src|dst)_posts/);
+  });
+  it("locks what its guards read: posts holding a source-account target, and the admin-connection table", () => {
+    expect(sql).toMatch(/OR id IN \(SELECT "scheduledPostId" FROM "PostTarget" WHERE "connectedAccountId" = ANY \(c_src_accounts\)\)\s+ORDER BY id FOR UPDATE/);
+    expect(sql).toContain(`LOCK TABLE "AdminAccountConnection" IN SHARE MODE;`);
   });
   it("archives MANUAL, and never writes the destination Campaign row", () => {
     expect(sql).toContain(`"archiveReason" = 'MANUAL'`);

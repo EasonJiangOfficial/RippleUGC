@@ -18,8 +18,9 @@
  *           look: the migration is atomic, so this means a later change, or a bug.
  * Exit 1 = the verifier itself failed.
  *
- * Run it soon after the deploy. The exact checks are on the pinned pre-move rows, so a
- * creator later deleting one of those 56 posts reads as PARTIAL.
+ * The post checks are on the 56 pinned pre-move ids that still exist, so an EMPTY pinned
+ * shell the creator deleted (before or after the move) does not count against it; a pinned
+ * post that carried a target and is gone drops the target floor and reads as PARTIAL.
  */
 import { createHash } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
@@ -52,7 +53,7 @@ export const DEST_POSTS = [
   "cms4nfvt10002jx0499zvrcmd", "cms6klwrq0002js04rg3qeudv", "cms7pppcp0003lb046ufp1lyw", "cms95wapw0002la046n2zgu00",
   "cmsb5j3bu0003l904jf3nx4wl", "cmsc8jwpr0002jx04bdsog99s",
 ];
-/** Pinned by the migration at move time. Targets and pay rows only grow afterwards. */
+/** The migration's floors (33 + 45 targets, 31 + 57 pay rows). Both only grow afterwards. */
 export const MIN_TARGETS = 78;
 export const MIN_PAY_RECORDS = 88;
 /** sha256(host + path of DATABASE_URL)[0:16] of production, as the writer pins it. */
@@ -77,6 +78,8 @@ export type HiggsFacts = {
   accounts: { sourcePinnedOnSource: number; sourcePinnedOnDest: number; destPinnedOnDest: number; pinnedLivePostForMe: number };
   folders: { sourceFolder: Place; destFolder: Place; routesIntact: boolean };
   posts: {
+    /** Pinned ids that still exist, on any deal. */
+    sourcePinnedExisting: number; destPinnedExisting: number;
     sourcePinnedOnSource: number; sourcePinnedOnDest: number; destPinnedOnDest: number;
     sourcePinnedWithSourceFolder: number; destPinnedWithDestFolder: number;
     pinnedTargets: number; pinnedTargetsOffDest: number;
@@ -85,8 +88,8 @@ export type HiggsFacts = {
 
 /** Pure: facts in, verdict out. Unit-tested in scripts/__tests__. */
 export function classify(f: HiggsFacts): { verdict: Verdict; failed: string[] } {
-  const S = SOURCE_POSTS.length;
-  const D = DEST_POSTS.length;
+  const S = f.posts.sourcePinnedExisting;
+  const D = f.posts.destPinnedExisting;
   const checks: Array<[string, boolean]> = [
     ["ledger: migration row applied", f.ledger === "applied"],
     ["source: exists", f.source.exists],
@@ -107,8 +110,8 @@ export function classify(f: HiggsFacts): { verdict: Verdict; failed: string[] } 
     ["dest: exactly the 2 pinned folders", f.dest.folders === 2 && f.folders.sourceFolder === "dest" && f.folders.destFolder === "dest"],
     ["folders: distinct Drive folders", f.dest.distinctDriveFolders === 2],
     ["folders: routes unchanged", f.folders.routesIntact],
-    [`posts: all ${S} source posts on dest`, f.posts.sourcePinnedOnDest === S && f.posts.sourcePinnedOnSource === 0],
-    [`posts: all ${D} dest posts on dest`, f.posts.destPinnedOnDest === D],
+    [`posts: every remaining pinned source post (${S}) on dest`, f.posts.sourcePinnedOnDest === S && f.posts.sourcePinnedOnSource === 0],
+    [`posts: every remaining pinned dest post (${D}) on dest`, f.posts.destPinnedOnDest === D],
     ["posts: provenance names the original deal's folder", f.posts.sourcePinnedWithSourceFolder === S && f.posts.destPinnedWithDestFolder === D],
     [`targets: at least ${MIN_TARGETS} on the pinned posts`, f.posts.pinnedTargets >= MIN_TARGETS],
     ["targets: every account on dest", f.posts.pinnedTargetsOffDest === 0],
@@ -164,6 +167,8 @@ export async function gatherFacts(tx: Tx): Promise<HiggsFacts> {
       (SELECT count(*) FROM "ConnectedAccount" WHERE id = ANY($6::text[]) AND "campaignId" = $2)::int AS dst_acc_on_dst,
       (SELECT count(*) FROM "ConnectedAccount" WHERE id = ANY($5::text[] || $6::text[])
           AND "disconnectedAt" IS NULL AND provider = 'POST_FOR_ME' AND "userId" = $4)::int AS live_p4m,
+      (SELECT count(*) FROM "ScheduledPost" WHERE id = ANY($7::text[]))::int AS src_posts_existing,
+      (SELECT count(*) FROM "ScheduledPost" WHERE id = ANY($8::text[]))::int AS dst_posts_existing,
       (SELECT count(*) FROM "ScheduledPost" WHERE id = ANY($7::text[]) AND "campaignId" = $1)::int AS src_posts_on_src,
       (SELECT count(*) FROM "ScheduledPost" WHERE id = ANY($7::text[]) AND "campaignId" = $2)::int AS src_posts_on_dst,
       (SELECT count(*) FROM "ScheduledPost" WHERE id = ANY($8::text[]) AND "campaignId" = $2)::int AS dst_posts_on_dst,
@@ -216,6 +221,7 @@ export async function gatherFacts(tx: Tx): Promise<HiggsFacts> {
     },
     folders: { sourceFolder: place(SOURCE_FOLDER), destFolder: place(DEST_FOLDER), routesIntact },
     posts: {
+      sourcePinnedExisting: counts.src_posts_existing, destPinnedExisting: counts.dst_posts_existing,
       sourcePinnedOnSource: counts.src_posts_on_src, sourcePinnedOnDest: counts.src_posts_on_dst,
       destPinnedOnDest: counts.dst_posts_on_dst, sourcePinnedWithSourceFolder: counts.src_posts_src_folder,
       destPinnedWithDestFolder: counts.dst_posts_dst_folder, pinnedTargets: counts.pinned_targets,

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFile } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,9 +17,10 @@ import {
  *
  * One template database is migrated from EMPTY to the step before this migration. Each case
  * clones it, seeds the production shapes of the 2026-10-29 read-only capture (2 deals,
- * 6 accounts, 2 folders, 56 posts, 78 targets, 88 pay rows), breaks one thing, deploys, and
- * runs scripts/verify-higgs-consolidation.ts. Deploy must exit 0 every time: a clean fixture
- * MOVES, every broken one SKIPS with nothing written, and a re-run is a no-op.
+ * 6 accounts, 2 folders, 56 posts, 78 targets, 88 pay rows), changes or breaks one thing,
+ * deploys, and runs scripts/verify-higgs-consolidation.ts. Deploy must exit 0 every time: a
+ * clean fixture MOVES, normal growth since the capture still MOVES, every broken one SKIPS with
+ * nothing written, a held lock on anything a guard reads SKIPS, and a re-run is a no-op.
  *
  * Prisma does not print the migration's WARNING, so each case first runs the same SQL with
  * its RAISE WARNING/NOTICE turned into RAISE EXCEPTION inside a transaction that rolls back:
@@ -295,11 +296,46 @@ describe("20261029100000_higgs_consolidation under prisma migrate deploy", () =>
     expect([posts[SOURCE_POSTS[20]].driveWatchFolderId, posts[DEST_POSTS[20]].driveWatchFolderId]).toEqual([SOURCE_FOLDER, DEST_FOLDER]);
   }, 120_000);
 
+  it("normal growth since the capture still MOVES: new shells, a filled shell, a new pay row, a deleted empty shell", async () => {
+    let newSourceShell = "";
+    let newDestShell = "";
+    const { url, db } = await fixture("growth", async (d) => {
+      // The scraper's new native TikTok (one landed between the dry run and the capture).
+      await d.platformPost.create({ data: { connectedAccountId: SOURCE_ACCOUNTS[1], platformPostId: "new-tiktok", platform: "TIKTOK", postedAt: new Date() } });
+      // ensure-daily shells on both deals (a creator draft row has NULL provenance).
+      newDestShell = (await d.scheduledPost.create({ data: { userId: OWNER, campaignId: DEST, driveWatchFolderId: DEST_FOLDER, description: "", scheduledAt: day(30) } })).id;
+      newSourceShell = (await d.scheduledPost.create({ data: { userId: OWNER, campaignId: SOURCE, description: "", scheduledAt: day(30) } })).id;
+      // A pinned empty shell deleted in the planner, and another one filled by Drive.
+      await d.scheduledPost.delete({ where: { id: SOURCE_POSTS[25] } });
+      await d.postTarget.create({ data: { scheduledPostId: DEST_POSTS[20], connectedAccountId: DEST_ACCOUNTS[0] } });
+    });
+    open.push(db);
+    expect(await probe(db)).toBe("HIGGS_CONSOLIDATION_MOVED");
+    const r = await deploy(full, url);
+    expect(r.code, r.out).toBe(0);
+    const v = await verify(url);
+    expect(v.verdict, JSON.stringify(v.report.failed)).toBe("MOVED");
+    expect(v.code).toBe(0);
+    const posts = await rows(db, "ScheduledPost");
+    expect(posts[SOURCE_POSTS[25]]).toBeUndefined();
+    // The new source shell moved with the rest, backfilled to its ORIGINAL deal's folder.
+    expect([posts[newSourceShell].campaignId, posts[newSourceShell].driveWatchFolderId]).toEqual([DEST, SOURCE_FOLDER]);
+    expect([posts[newDestShell].campaignId, posts[newDestShell].driveWatchFolderId]).toEqual([DEST, DEST_FOLDER]);
+    expect(Object.values(posts).filter((p) => p.campaignId === SOURCE)).toEqual([]);
+  }, 120_000);
+
   const broken: Array<Case & { code: string }> = [
     { tag: "publishing", code: "HIGGS_SKIP_G11_POSTS", mutate: (d) => d.$executeRawUnsafe(`UPDATE "ScheduledPost" SET status = 'PUBLISHING' WHERE id = $1`, DEST_POSTS[16]).then(() => undefined) },
     { tag: "target_publishing", code: "HIGGS_SKIP_G13_TARGETS", mutate: (d) => d.$executeRawUnsafe(`UPDATE "PostTarget" SET status = 'PUBLISHING' WHERE "scheduledPostId" = $1 AND status = 'FAILED'`, SOURCE_POSTS[4]).then(() => undefined) },
-    { tag: "drift_pay", code: "HIGGS_SKIP_G17_PAY_RECORDS", mutate: (d) => d.platformPost.create({ data: { connectedAccountId: SOURCE_ACCOUNTS[1], platformPostId: "new-tiktok", platform: "TIKTOK", postedAt: new Date() } }).then(() => undefined) },
-    { tag: "drift_post", code: "HIGGS_SKIP_G11_POSTS", mutate: (d) => d.scheduledPost.create({ data: { userId: OWNER, campaignId: DEST, driveWatchFolderId: DEST_FOLDER, description: "", scheduledAt: new Date() } }).then(() => undefined) },
+    // Shrink or move of a pinned row still skips; growth does not (the growth case above).
+    { tag: "pay_lost", code: "HIGGS_SKIP_G17_PAY_RECORDS", mutate: (d) => d.platformPost.delete({ where: { id: `pp-${DEST_ACCOUNTS[0]}-56` } }).then(() => undefined) },
+    { tag: "target_lost", code: "HIGGS_SKIP_G13_TARGETS", mutate: (d) => d.postTarget.delete({ where: { id: `t-${DEST_POSTS[0]}-${DEST_ACCOUNTS[0]}` } }).then(() => undefined) },
+    { tag: "pinned_post_deleted", code: "HIGGS_SKIP_G13_TARGETS", mutate: (d) => d.scheduledPost.delete({ where: { id: SOURCE_POSTS[0] } }).then(() => undefined) },
+    { tag: "pinned_post_moved", code: "HIGGS_SKIP_G11_POSTS", mutate: (d) => d.$executeRawUnsafe(`UPDATE "ScheduledPost" SET "campaignId" = NULL WHERE id = $1`, SOURCE_POSTS[20]).then(() => undefined) },
+    { tag: "outside_open", code: "HIGGS_SKIP_G14_OUTSIDE_TARGETS", mutate: async (d) => {
+      const p = await d.scheduledPost.create({ data: { userId: OWNER, description: "", scheduledAt: day(40), status: "SCHEDULED" } });
+      await d.postTarget.create({ data: { scheduledPostId: p.id, connectedAccountId: SOURCE_ACCOUNTS[0] } });
+    } },
     { tag: "admin_connection", code: "HIGGS_SKIP_G16_ADMIN_CONNECTION", mutate: (d) => d.adminAccountConnection.create({ data: { connectedAccountId: SOURCE_ACCOUNTS[0], campaignId: SOURCE, creatorUserId: OWNER, connectedByAdminId: "cmn3jgrxd0000wfow0hkv8m7e" } }).then(() => undefined) },
     { tag: "reconnected", code: "HIGGS_SKIP_G9_ACCOUNTS", mutate: (d) => d.connectedAccount.update({ where: { id: DEST_ACCOUNTS[2] }, data: { disconnectedAt: new Date() } }).then(() => undefined) },
     // An error that is NOT a guard, after W1-W3 already wrote: still exit 0, everything rolled back.
@@ -353,4 +389,72 @@ describe("20261029100000_higgs_consolidation under prisma migrate deploy", () =>
     expect(await snapshot(db)).toBe(pre);
     expect((await verify(url)).verdict).toBe("SKIPPED");
   }, 180_000);
+
+  // ── G14 / G16 read rows the move does not own. They are LOCKED, not just read: a
+  // writer holding one makes the move wait out lock_timeout and skip, where an unlocked
+  // read would have moved and let that writer commit a change the guard never saw.
+
+  /** Hold `work` open in its own transaction until the returned release() is called. */
+  async function hold(url: string, work: (tx: Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0]) => Promise<unknown>) {
+    const holder = new PrismaClient({ datasources: { db: { url } }, log: ["error"] });
+    open.push(holder);
+    let release!: () => void;
+    const released = new Promise<void>((r) => { release = r; });
+    let ready!: () => void;
+    const isReady = new Promise<void>((r) => { ready = r; });
+    const done = holder.$transaction(async (tx) => { await work(tx); ready(); await released; }, { timeout: 120_000 });
+    await isReady;
+    return { release: async () => { release(); await done; } };
+  }
+
+  /** A post on no deal, CANCELLED (so G14 lets it pass), optionally targeting a source account. */
+  async function outsidePost(d: PrismaClient, withTarget: boolean): Promise<string> {
+    const p = await d.scheduledPost.create({ data: { userId: OWNER, description: "", scheduledAt: day(40), status: "CANCELLED" } });
+    if (withTarget) await d.postTarget.create({ data: { scheduledPostId: p.id, connectedAccountId: SOURCE_ACCOUNTS[0], status: "CANCELLED" } });
+    return p.id;
+  }
+
+  it("G14: a closed post elsewhere on a source account is locked, so it cannot reopen under the guard", async () => {
+    let outside = "";
+    const { url, db } = await fixture("g14_lock", async (d) => { outside = await outsidePost(d, true); });
+    open.push(db);
+    expect(await probe(db)).toBe("HIGGS_CONSOLIDATION_MOVED"); // CANCELLED passes G14
+    // The writer that would flip it back to SCHEDULED, holding its row.
+    const h = await hold(url, (tx) => tx.$queryRawUnsafe(`SELECT id FROM "ScheduledPost" WHERE id = $1 FOR UPDATE`, outside));
+    try {
+      expect(await probe(db)).toBe("HIGGS_CONSOLIDATION_SKIPPED HIGGS_SKIP_LOCK_TIMEOUT");
+    } finally { await h.release(); }
+  }, 120_000);
+
+  it("G14: a post that gains a source-account target while the move waits for the account lock skips", async () => {
+    let outside = "";
+    const { url, db } = await fixture("g14_phantom", async (d) => { outside = await outsidePost(d, false); });
+    open.push(db);
+    // Uncommitted: KEY SHARE on the source account, so L6 waits for this commit, and L4
+    // (which reads committed targets only) did not lock the post.
+    const h = await hold(url, (tx) => tx.postTarget.create({ data: { scheduledPostId: outside, connectedAccountId: SOURCE_ACCOUNTS[0], status: "CANCELLED" } }));
+    const probing = probe(db);
+    try {
+      await vi.waitFor(async () => {
+        const [w] = await admin.$queryRawUnsafe<{ n: number }[]>(
+          // The only lock waiter in this database is the move (the holder is idle in its transaction;
+          // pg_stat_activity.query is cut at 1 kB, inside the file's header comment, so no text match).
+          `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'`, dbName("g14_phantom"));
+        expect(w.n).toBe(1);
+      }, { timeout: 8_000, interval: 50 });
+    } finally { await h.release(); }
+    expect(await probing).toBe("HIGGS_CONSOLIDATION_SKIPPED HIGGS_SKIP_G14_OUTSIDE_TARGETS");
+    expect(await db.postTarget.count({ where: { scheduledPostId: outside } })).toBe(1);
+    expect(await db.campaign.findUniqueOrThrow({ where: { id: SOURCE } })).toMatchObject({ archivedAt: null });
+  }, 120_000);
+
+  it("G16: an admin connection written while the move runs is blocked (table SHARE lock), so the move skips", async () => {
+    const { url, db } = await fixture("g16_lock");
+    open.push(db);
+    const h = await hold(url, (tx) => tx.adminAccountConnection.create({ data: { connectedAccountId: "unrelated-account", campaignId: "unrelated-deal", creatorUserId: OTHER_USER, connectedByAdminId: "cmn3jgrxd0000wfow0hkv8m7e" } }));
+    try {
+      expect(await probe(db)).toBe("HIGGS_CONSOLIDATION_SKIPPED HIGGS_SKIP_LOCK_TIMEOUT");
+    } finally { await h.release(); }
+    expect(await probe(db)).toBe("HIGGS_CONSOLIDATION_MOVED"); // nothing else was in the way
+  }, 120_000);
 });

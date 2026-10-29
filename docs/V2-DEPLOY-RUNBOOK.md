@@ -486,8 +486,10 @@ this list in disk order and bumps both counts.
 duplicate deal JAY (`cmqy7kjmz0001ju04ecb9m0oh`) into the owner's Higgsfield member deal VO
 (`cmqy72l7k0004la04wcakrcz4`): 26 posts, 3 accounts and 1 Drive folder, then archives JAY with reason
 `MANUAL`. It is one `DO` block that takes the writer's row locks (User -> Campaign -> Folder -> Post ->
-Target -> Account, `lock_timeout` 10s), checks every guard against today's pinned ids and counts, and on
-ANY failure (a guard, a held lock, a deadlock, an unexpected error) rolls back to its savepoint, writes
+Target -> Account, `lock_timeout` 10s; plus every other post holding a target on a JAY account and a SHARE
+lock on `AdminAccountConnection`, because guards read them), checks every guard against today's pins
+(exact ids for owner, master, accounts, folders and routes; floors for the rows that grow every day:
+posts, targets, pay records), and on ANY failure (a guard, a held lock, a deadlock, an unexpected error) rolls back to its savepoint, writes
 nothing and RAISEs `WARNING 'HIGGS_CONSOLIDATION_SKIPPED <code>'`. The migration is still recorded as
 applied, so a skip is silent at deploy time and permanent: run the read-only verifier after the deploy,
 
