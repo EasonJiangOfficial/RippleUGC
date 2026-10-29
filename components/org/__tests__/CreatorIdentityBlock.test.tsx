@@ -466,6 +466,35 @@ describe("CreatorIdentityBlock — editing a UGC deal from its chip", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("A UGC deal with this name already exists");
   });
 
+  // Verifier, 2026-10-29: at 390 the row scrolls sideways and the editable chip
+  // sat past its right edge, pencil unseen. The row now scrolls to show it.
+  it("phone scroller: the row scrolls just far enough to show the first editable chip", () => {
+    installFetch();
+    const rect = (left: number, right: number) => ({ left, right, top: 0, bottom: 20, width: right - left, height: 20, x: left, y: 0, toJSON() {} }) as DOMRect;
+    const sw = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(600);
+    const cw = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(390);
+    const br = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === "identity-chips") return rect(0, 390);
+      if (this.dataset.dealId === "d1") return rect(380, 500);
+      return rect(0, 0);
+    });
+    try {
+      render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS })} />);
+      // 500 (chip right) - 390 (row right) = 110; jsdom's computed padding is 0.
+      expect(screen.getByTestId("identity-chips").scrollLeft).toBe(110);
+    } finally {
+      sw.mockRestore();
+      cw.mockRestore();
+      br.mockRestore();
+    }
+  });
+
+  it("wrapping row (no overflow): the row is never scrolled", () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS })} />);
+    expect(screen.getByTestId("identity-chips").scrollLeft).toBe(0);
+  });
+
   it("Escape closes the editor", async () => {
     installFetch();
     render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS })} />);

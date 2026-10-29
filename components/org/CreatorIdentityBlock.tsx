@@ -31,7 +31,7 @@
  * View-as, and never on the brand twin, which passes no `dealTerms`.
  */
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Building2,
@@ -185,6 +185,20 @@ export function CreatorIdentityBlock({
     orgKind === "community" && !readOnly ? dealTerms.map((d) => [d.id, d] as const) : [],
   );
   const editingDeal = editing ? (editable.get(editing.id) ?? null) : null;
+  const chipRow = useRef<HTMLUListElement>(null);
+  const firstEditableId = deals.find((d) => editable.has(d.id))?.id ?? null;
+  // On a phone line 2 is a sideways scroller and the deal chips sit after the
+  // handles, so the first editable chip (and its pencil) started off-screen.
+  // Scroll just far enough to show it whole; the wrapping row never overflows.
+  useEffect(() => {
+    const row = chipRow.current;
+    if (!row || !firstEditableId || row.scrollWidth <= row.clientWidth) return;
+    const chip = row.querySelector<HTMLElement>(`[data-deal-id="${CSS.escape(firstEditableId)}"]`);
+    if (!chip) return;
+    const pad = parseFloat(getComputedStyle(row).paddingRight) || 0;
+    const overshoot = chip.getBoundingClientRect().right - (row.getBoundingClientRect().right - pad);
+    if (overshoot > 0) row.scrollLeft += overshoot;
+  }, [firstEditableId]);
   const displayName = name?.trim() || (username ? formatHandle(username) : "Unknown creator");
   const tracker = now?.tracker;
   const phase = tracker?.phase?.label ?? null;
@@ -267,6 +281,7 @@ export function CreatorIdentityBlock({
         {/* Line 2: where they post and what they post for. On a phone it is
             one row that scrolls sideways (it wrapped to four rows). */}
         <ul
+          ref={chipRow}
           className="flex min-w-0 flex-wrap items-center gap-1.5 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden"
           aria-label="Accounts and UGC deals"
           data-testid="identity-chips"
@@ -288,6 +303,7 @@ export function CreatorIdentityBlock({
                   onClick={(e) => setEditing({ id: d.id, anchor: e.currentTarget })}
                   className={`${CHIP} transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
                   data-testid="deal-chip-edit"
+                  data-deal-id={d.id}
                 >
                   <Handshake className="h-3.5 w-3.5 shrink-0 text-themed-dim" aria-hidden />
                   <span className="truncate">{d.name}</span>
