@@ -760,12 +760,30 @@ describe("daily row consolidation boundary", () => {
       .mockResolvedValueOnce([{ id: "orphan", scheduledAt: new Date("2026-06-18T13:00:00Z") }]);
     mocks.prisma.scheduledPost.count.mockResolvedValueOnce(2).mockResolvedValue(0);
     expect(await ensureDailyRows(args)).toEqual({ created: 0 });
+    const open = { userId: "owner", campaignId: "source", videoId: null, targets: { none: {} }, status: "SCHEDULED", scheduledAt: { gte: new Date("2026-06-18T00:00:00Z") } };
     const shellQuery = mocks.prisma.scheduledPost.findMany.mock.calls[1][0].where;
-    expect(shellQuery).toMatchObject({ campaignId: "source", videoId: null, targets: { none: {} }, status: "SCHEDULED", scheduledAt: { gte: new Date("2026-06-18T00:00:00Z") } });
-    expect(shellQuery.OR).toEqual([{ driveWatchFolderId: null }, { driveWatchFolderId: { notIn: ["one", "two"] } }]);
+    // Only untouched auto shells are dealt a folder; a creator-typed row never is.
+    expect(shellQuery).toEqual({ ...open, description: "", creativePhase: "NOT_STARTED", driveWatchFolderId: null });
+    expect(mocks.prisma.scheduledPost.updateMany).toHaveBeenCalledWith({ where: { ...open, driveWatchFolderId: { not: null, notIn: ["one", "two"] } }, data: { driveWatchFolderId: null } });
     expect(mocks.prisma.scheduledPost.updateMany).toHaveBeenLastCalledWith({ where: { AND: [shellQuery, { id: { in: ["orphan"] } }] }, data: { driveWatchFolderId: "two" } });
-    expect(mocks.prisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(mocks.prisma.scheduledPost.findMany.mock.invocationCallOrder[0]);
+    expect(mocks.prisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(mocks.prisma.scheduledPost.updateMany.mock.invocationCallOrder[1]);
+    expect(mocks.prisma.scheduledPost.updateMany.mock.invocationCallOrder[1]).toBeLessThan(mocks.prisma.scheduledPost.findMany.mock.invocationCallOrder[0]);
     expect(mocks.prisma.scheduledPost.updateMany.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.prisma.scheduledPost.count.mock.invocationCallOrder[0]);
+  });
+  // A deleted (or moved) folder's id is cleared on 0- and 1-folder deals too:
+  // the sole folder's queue claims NULL targetless rows, never a dead id.
+  it.each([
+    [[], { not: null }],
+    [[folder("one")], { not: null, notIn: ["one"] }],
+    [[folder("one", false)], { not: null, notIn: ["one"] }],
+  ])("clears a dead folder id on the locked folders %j, and deals nothing", async (folders, filter) => {
+    mocks.prisma.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce(folders);
+    await ensureDailyRows(args);
+    expect(mocks.prisma.scheduledPost.updateMany).toHaveBeenCalledWith({
+      where: { userId: "owner", campaignId: "source", videoId: null, targets: { none: {} }, status: "SCHEDULED", scheduledAt: { gte: new Date("2026-06-18T00:00:00Z") }, driveWatchFolderId: filter },
+      data: { driveWatchFolderId: null },
+    });
+    expect(mocks.prisma.scheduledPost.findMany).not.toHaveBeenCalled();
   });
   it("uses the fresh daily target and can retry an unchanged deficit", async () => {
     mocks.prisma.campaign.findMany.mockResolvedValueOnce([campaign]).mockResolvedValue([{ ...campaign, dailyVideos: 1 }]);
