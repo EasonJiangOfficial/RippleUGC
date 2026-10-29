@@ -63,6 +63,7 @@ import {
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { SelectField } from "@/components/ui/SelectField";
 import { EditorApplicationSummary } from "@/components/editor/EditorApplicationSummary";
 import { isHttpUrl, type EditorApplicationAnswers } from "@/lib/editor/application";
 // PURE (no Prisma, no server-only imports) — safe in a client bundle. The ONE
@@ -1683,15 +1684,16 @@ function EditorEarningsSection() {
                             >
                               Rail
                             </label>
-                            <select
+                            <SelectField
                               id={`rail-${row.id}`}
                               value={rail}
-                              onChange={(e) => setRail(e.target.value as "WISE" | "PAYPAL")}
-                              className="h-10 rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
-                            >
-                              <option value="WISE">Wise</option>
-                              <option value="PAYPAL">PayPal</option>
-                            </select>
+                              onValueChange={(v) => setRail(v as "WISE" | "PAYPAL")}
+                              className="w-auto"
+                              options={[
+                                { value: "WISE", label: "Wise" },
+                                { value: "PAYPAL", label: "PayPal" },
+                              ]}
+                            />
                           </div>
                           <div className="flex-1 min-w-[180px]">
                             <label

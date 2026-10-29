@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 import AdminCampaignsTab from "@/app/admin/components/AdminCampaignsTab";
+import { closeOptions, openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 const fetchMock = vi.fn();
 
@@ -119,10 +120,8 @@ describe("AdminCampaignsTab — add to an existing master", () => {
     });
 
     fireEvent.click(screen.getByLabelText("Select Summer Push"));
-    const modeSelect = (await screen.findByLabelText(
-      "Group target mode",
-    )) as HTMLSelectElement;
-    expect(modeSelect.value).toBe("new");
+    const modeSelect = await screen.findByLabelText("Group target mode");
+    expect(selectedText(modeSelect)).toBe("New master");
     expect(screen.getByLabelText("Master name")).toBeInTheDocument();
     expect(screen.getByLabelText("Group under brand")).toBeInTheDocument();
     expect(screen.getByLabelText("Master UGC deal color")).toBeInTheDocument();
@@ -136,22 +135,22 @@ describe("AdminCampaignsTab — add to an existing master", () => {
     });
 
     fireEvent.click(screen.getByLabelText("Select Summer Push"));
-    const modeSelect = (await screen.findByLabelText(
-      "Group target mode",
-    )) as HTMLSelectElement;
-    fireEvent.change(modeSelect, { target: { value: "existing" } });
+    const modeSelect = await screen.findByLabelText("Group target mode");
+    await pickOption(modeSelect, "Add to existing master");
 
     expect(screen.queryByLabelText("Master name")).toBeNull();
     expect(screen.queryByLabelText("Group under brand")).toBeNull();
     expect(screen.queryByLabelText("Master UGC deal color")).toBeNull();
 
-    const targetSelect = screen.getByLabelText("Add to existing master") as HTMLSelectElement;
+    const targetSelect = screen.getByLabelText("Add to existing master");
+    openOptions(targetSelect);
     expect(
       screen.getByRole("option", { name: "Axle Platform · Axle Co" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("option", { name: "Axle Collective · Standalone" }),
     ).toBeInTheDocument();
+    closeOptions();
 
     // Rename checkbox still present and CHECKED by default in this mode too.
     const rename = screen.getByLabelText(/Rename creators.*UGC deals to the master name/i);
@@ -159,7 +158,7 @@ describe("AdminCampaignsTab — add to an existing master", () => {
 
     // Submit disabled until a target is chosen.
     expect(screen.getByRole("button", { name: /Group 1 selected/ })).toBeDisabled();
-    fireEvent.change(targetSelect, { target: { value: "tgt-brand" } });
+    await pickOption(targetSelect, "Axle Platform · Axle Co");
     expect(screen.getByRole("button", { name: /Group 1 selected/ })).not.toBeDisabled();
   });
 
@@ -170,13 +169,11 @@ describe("AdminCampaignsTab — add to an existing master", () => {
     });
 
     fireEvent.click(screen.getByLabelText("Select Summer Push"));
-    const modeSelect = (await screen.findByLabelText(
-      "Group target mode",
-    )) as HTMLSelectElement;
-    fireEvent.change(modeSelect, { target: { value: "existing" } });
+    const modeSelect = await screen.findByLabelText("Group target mode");
+    await pickOption(modeSelect, "Add to existing master");
 
-    const targetSelect = screen.getByLabelText("Add to existing master") as HTMLSelectElement;
-    fireEvent.change(targetSelect, { target: { value: "tgt-brand" } });
+    const targetSelect = screen.getByLabelText("Add to existing master");
+    await pickOption(targetSelect, "Axle Platform · Axle Co");
 
     fireEvent.click(screen.getByRole("button", { name: /Group 1 selected/ }));
 

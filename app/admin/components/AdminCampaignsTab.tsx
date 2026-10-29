@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Megaphone, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import { SelectField } from "@/components/ui/SelectField";
 import { clusterBySimilarName } from "@/lib/campaign/name-match";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
@@ -785,33 +786,27 @@ export default function AdminCampaignsTab() {
           </div>
           <div className="w-56">
             <label className={labelCls}>Brand (optional)</label>
-            <select
+            <SelectField
+              aria-label="Brand (optional)"
               value={newBrandId}
-              onChange={(e) => setNewBrandId(e.target.value)}
-              className={inputCls()}
-            >
-              <option value="">Standalone (no brand)</option>
-              {brands.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.label}
-                </option>
-              ))}
-            </select>
+              onValueChange={setNewBrandId}
+              options={[
+                { value: "", label: "Standalone (no brand)" },
+                ...brands.map((b) => ({ value: b.id, label: b.label })),
+              ]}
+            />
           </div>
           <div className="w-44">
             <label className={labelCls}>Niche (optional)</label>
-            <select
+            <SelectField
+              aria-label="Niche (optional)"
               value={newNicheId}
-              onChange={(e) => setNewNicheId(e.target.value)}
-              className={inputCls()}
-            >
-              <option value="">None</option>
-              {niches.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.name}
-                </option>
-              ))}
-            </select>
+              onValueChange={setNewNicheId}
+              options={[
+                { value: "", label: "None" },
+                ...niches.map((n) => ({ value: n.id, label: n.name })),
+              ]}
+            />
           </div>
           <div>
             <label className={labelCls}>Color</label>
@@ -957,18 +952,18 @@ export default function AdminCampaignsTab() {
                     </div>
                     <div>
                       <label className={labelCls}>Niche</label>
-                      <select
+                      <SelectField
+                        aria-label="Niche"
                         value={editor.nicheId}
-                        onChange={(e) => setEditor({ ...editor, nicheId: e.target.value })}
-                        className={inputCls()}
-                      >
-                        <option value="">No niche</option>
-                        {niches.map((n) => (
-                          <option key={n.id} value={n.id}>
-                            {n.name}
-                          </option>
-                        ))}
-                      </select>
+                        onValueChange={(v) => setEditor({ ...editor, nicheId: v })}
+                        // Shows only when the saved niche is not in the list
+                        // (archived); Save keeps sending it, so say so.
+                        placeholder="Archived niche (kept on save)"
+                        options={[
+                          { value: "", label: "No niche" },
+                          ...niches.map((n) => ({ value: n.id, label: n.name })),
+                        ]}
+                      />
                     </div>
                   </div>
 
@@ -1226,19 +1221,17 @@ export default function AdminCampaignsTab() {
                               master are archived.
                             </p>
                             <div className="flex flex-wrap items-center gap-2">
-                              <select
+                              <SelectField
                                 aria-label="Absorb into master"
                                 value={absorbTargetId}
-                                onChange={(e) => setAbsorbTargetId(e.target.value)}
-                                className={inputCls("sm:w-72")}
-                              >
-                                <option value="">Select a master…</option>
-                                {absorbTargets.map((t) => (
-                                  <option key={t.id} value={t.id}>
-                                    {t.name} · {t.brandLabel}
-                                  </option>
-                                ))}
-                              </select>
+                                onValueChange={setAbsorbTargetId}
+                                placeholder="Select a master…"
+                                className="sm:w-72"
+                                options={absorbTargets.map((t) => ({
+                                  value: t.id,
+                                  label: `${t.name} · ${t.brandLabel}`,
+                                }))}
+                              />
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1335,15 +1328,16 @@ export default function AdminCampaignsTab() {
               <span className="text-xs font-medium text-themed">
                 {selectedIds.size} selected
               </span>
-              <select
+              <SelectField
                 value={selectMode}
-                onChange={(e) => setSelectMode(e.target.value as "new" | "existing")}
+                onValueChange={(v) => setSelectMode(v as "new" | "existing")}
                 aria-label="Group target mode"
-                className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
-              >
-                <option value="new">New master</option>
-                <option value="existing">Add to existing master</option>
-              </select>
+                className="w-auto"
+                options={[
+                  { value: "new", label: "New master" },
+                  { value: "existing", label: "Add to existing master" },
+                ]}
+              />
             </div>
             {selectMode === "new" ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -1354,19 +1348,16 @@ export default function AdminCampaignsTab() {
                   aria-label="Master name"
                   className="min-w-[160px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                 />
-                <select
+                <SelectField
                   value={groupBrandId}
-                  onChange={(e) => setGroupBrandId(e.target.value)}
+                  onValueChange={setGroupBrandId}
                   aria-label="Group under brand"
-                  className="rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
-                >
-                  <option value="">Standalone (no brand)</option>
-                  {brands.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.label}
-                    </option>
-                  ))}
-                </select>
+                  className="w-auto"
+                  options={[
+                    { value: "", label: "Standalone (no brand)" },
+                    ...brands.map((b) => ({ value: b.id, label: b.label })),
+                  ]}
+                />
                 <input
                   type="color"
                   value={groupColor}
@@ -1391,19 +1382,17 @@ export default function AdminCampaignsTab() {
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <select
+                <SelectField
                   value={selectTargetMasterId}
-                  onChange={(e) => setSelectTargetMasterId(e.target.value)}
+                  onValueChange={setSelectTargetMasterId}
                   aria-label="Add to existing master"
-                  className="min-w-[200px] flex-1 rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
-                >
-                  <option value="">Select a master…</option>
-                  {masters.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} · {m.brandId ? m.brandLabel : "Standalone"}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Select a master…"
+                  className="w-auto min-w-[200px] flex-1"
+                  options={masters.map((m) => ({
+                    value: m.id,
+                    label: `${m.name} · ${m.brandId ? m.brandLabel : "Standalone"}`,
+                  }))}
+                />
                 <button
                   onClick={() => void handleGroupSelected()}
                   disabled={selectGrouping || !selectTargetMasterId}
@@ -1453,19 +1442,20 @@ export default function AdminCampaignsTab() {
                   color swatch away from its own label. max-w + truncate pins
                   the width at every viewport; min-w-0 lets it actually shrink
                   inside the flex row. */}
-              <select
+              <SelectField
                 value={groupTargetMasterId}
-                onChange={(e) => setGroupTargetMasterId(e.target.value)}
+                onValueChange={setGroupTargetMasterId}
                 aria-label="Group under master"
-                className="min-w-0 max-w-[14rem] truncate rounded-lg border border-themed bg-transparent px-2 py-1 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] sm:max-w-xs"
-              >
-                <option value="">New standalone master</option>
-                {masters.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} · {m.brandId ? m.brandLabel : "Standalone"}
-                  </option>
-                ))}
-              </select>
+                placeholder="Master no longer listed"
+                className="w-auto min-w-0 max-w-[14rem] truncate sm:max-w-xs"
+                options={[
+                  { value: "", label: "New standalone master" },
+                  ...masters.map((m) => ({
+                    value: m.id,
+                    label: `${m.name} · ${m.brandId ? m.brandLabel : "Standalone"}`,
+                  })),
+                ]}
+              />
               {!groupTargetMasterId && (
                 // Label + swatch travel together — wrapping them apart reads
                 // as an orphaned control.

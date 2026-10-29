@@ -22,6 +22,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 
 import AdminCampaignsTab from "@/app/admin/components/AdminCampaignsTab";
+import { openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 const fetchMock = vi.fn();
 
@@ -185,9 +186,8 @@ describe("AdminCampaignsTab — absorb flow (brand-linked and standalone targets
 
     // Expand the STANDALONE master's editor → the Absorb selector appears.
     fireEvent.click(screen.getAllByText("Axle")[0]);
-    const select = (await screen.findByLabelText(
-      "Absorb into master",
-    )) as HTMLSelectElement;
+    const select = await screen.findByLabelText("Absorb into master");
+    openOptions(select);
 
     // Both brand masters (same or different brand) are selectable targets for
     // a standalone source; the standalone itself is not.
@@ -204,7 +204,7 @@ describe("AdminCampaignsTab — absorb flow (brand-linked and standalone targets
       screen.getByRole("option", { name: "Loop Collective · Standalone" }),
     ).toBeInTheDocument();
 
-    fireEvent.change(select, { target: { value: "tgt-1" } });
+    fireEvent.click(screen.getByRole("option", { name: "Axle Platform · Axle Co" }));
     fireEvent.click(screen.getByRole("button", { name: "Absorb" }));
 
     await waitFor(() => {
@@ -240,10 +240,8 @@ describe("AdminCampaignsTab — absorb flow (brand-linked and standalone targets
       expect(screen.getAllByText("Axle").length).toBeGreaterThan(0);
     });
     fireEvent.click(screen.getAllByText("Axle")[0]);
-    const select = (await screen.findByLabelText(
-      "Absorb into master",
-    )) as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "tgt-1" } });
+    const select = await screen.findByLabelText("Absorb into master");
+    await pickOption(select, "Axle Platform · Axle Co");
     fireEvent.click(screen.getByRole("button", { name: "Absorb" }));
 
     await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
@@ -258,11 +256,9 @@ describe("AdminCampaignsTab — absorb flow (brand-linked and standalone targets
       expect(screen.getAllByText("Axle").length).toBeGreaterThan(0);
     });
     fireEvent.click(screen.getAllByText("Axle")[0]);
-    const select = (await screen.findByLabelText(
-      "Absorb into master",
-    )) as HTMLSelectElement;
+    const select = await screen.findByLabelText("Absorb into master");
 
-    fireEvent.change(select, { target: { value: "tgt-standalone-2" } });
+    await pickOption(select, "Loop Collective · Standalone");
     fireEvent.click(screen.getByRole("button", { name: "Absorb" }));
 
     await waitFor(() => {
@@ -320,9 +316,8 @@ describe("AdminCampaignsTab — absorb flow (brand-linked and standalone targets
     // brand-1) — the exact scenario the owner hit: a brand-linked master
     // with no merge option visible.
     fireEvent.click(screen.getByText("axle - car health tracker"));
-    const select = (await screen.findByLabelText(
-      "Absorb into master",
-    )) as HTMLSelectElement;
+    const select = await screen.findByLabelText("Absorb into master");
+    openOptions(select);
 
     // Same-brand target IS offered...
     expect(
@@ -341,7 +336,7 @@ describe("AdminCampaignsTab — absorb flow (brand-linked and standalone targets
       screen.queryByRole("option", { name: "Other Platform · Other Co" }),
     ).toBeNull();
 
-    fireEvent.change(select, { target: { value: "tgt-1" } });
+    fireEvent.click(screen.getByRole("option", { name: "Axle Platform · Axle Co" }));
     fireEvent.click(screen.getByRole("button", { name: "Absorb" }));
 
     await waitFor(() => {
@@ -391,16 +386,33 @@ describe("AdminCampaignsTab — absorb flow (brand-linked and standalone targets
       expect(screen.getByText("axle - car health tracker")).toBeInTheDocument();
     });
     fireEvent.click(screen.getByText("axle - car health tracker"));
-    const select = (await screen.findByLabelText(
-      "Absorb into master",
-    )) as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "tgt-1" } });
+    const select = await screen.findByLabelText("Absorb into master");
+    await pickOption(select, "Axle Platform · Axle Co");
     fireEvent.click(screen.getByRole("button", { name: "Absorb" }));
 
     await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
     const confirmText = confirmSpy.mock.calls[0][0] as string;
     expect(confirmText).toMatch(/Merge this brand master into/);
     expect(confirmText).toMatch(/same brand/);
+  });
+
+  it("an archived niche (not in the niche list) is named in the editor, never a blank trigger", async () => {
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/admin/campaigns" && (init?.method ?? "GET") === "GET") {
+        return jsonResponse({
+          masters: [{ ...STANDALONE, niche: { id: "n-archived", name: "Old Niche" } }, BRAND_MASTER],
+          ungrouped: [],
+          brands: [],
+        });
+      }
+      return base(input, init);
+    });
+    render(<AdminCampaignsTab />);
+    await waitFor(() => expect(screen.getAllByText("Axle").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText("Axle")[0]);
+    const niche = await screen.findByLabelText("Niche");
+    expect(selectedText(niche)).toBe("Archived niche (kept on save)");
   });
 });
 
