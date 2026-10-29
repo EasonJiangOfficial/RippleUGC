@@ -3730,6 +3730,44 @@ const SURFACES: Surface[] = [
     slug: "become-editor-states",
     path: "/review/harness/become-editor",
   },
+  // The applicant form's pickers follow the page direction (one Radix
+  // DirectionProvider in EditorDirection): Urdu right to left, English left
+  // to right, trigger AND the open menu. The open shot is `<slug>-open`.
+  ...(["ur", "en"] as const).map((locale) => ({
+    slug: `become-editor-direction-${locale}`,
+    path: "/review/harness/become-editor",
+    settleMs: 400,
+    action: async (page: Page) => {
+      await page.evaluate((l) => localStorage.setItem("ripple.editor.locale", l), locale);
+      await page.reload({ waitUntil: "networkidle" });
+      const want = locale === "ur" ? "rtl" : "ltr";
+      await page.waitForFunction((d) => document.documentElement.dir === d, want);
+      const trigger = page.getByTestId("become-editor-state-none").locator("#ea-country");
+      await trigger.scrollIntoViewIfNeeded();
+      await page.evaluate(() => window.scrollBy(0, -120));
+      await trigger.click();
+      const listbox = page.getByRole("listbox");
+      await listbox.waitFor();
+      await page.waitForTimeout(500);
+      const dirs = {
+        html: await page.evaluate(() => document.documentElement.dir),
+        trigger: await trigger.getAttribute("dir"),
+        listbox: await listbox.getAttribute("dir"),
+      };
+      console.log(`[direction] ${locale} ${JSON.stringify(dirs)}`);
+      if (dirs.trigger !== want || dirs.listbox !== want) {
+        throw new Error(`[direction] ${locale}: expected ${want}, got ${JSON.stringify(dirs)}`);
+      }
+      const vp = (page.viewportSize()?.width ?? 0) < 768 ? "mobile" : "desktop";
+      const theme = (await page.evaluate(() => document.documentElement.classList.contains("dark")))
+        ? "dark"
+        : "light";
+      await page.screenshot({
+        path: path.join(SCREENSHOT_DIR, `become-editor-direction-${locale}-open--${vp}--${theme}.png`),
+      });
+      await page.keyboard.press("Escape");
+    },
+  })),
   {
     // Three row states in ONE table, pending sorted to the TOP. A queue that
     // sorts its decisions in among everything else stops being worked.

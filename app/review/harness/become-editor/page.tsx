@@ -2,6 +2,7 @@
 
 import { notFound } from "next/navigation";
 import { BecomeEditorStates } from "@/e2e/visual/harness-components/BecomeEditorStates";
+import { EditorDirection, EditorLocaleProvider } from "@/lib/i18n/useEditorLocale";
 
 /**
  * Visual-verification harness — the self-serve editor application card
@@ -20,5 +21,13 @@ import { BecomeEditorStates } from "@/e2e/visual/harness-components/BecomeEditor
  */
 export default function BecomeEditorHarnessPage() {
   if (process.env.NODE_ENV === "production") notFound();
-  return <BecomeEditorStates />;
+  // The same locale tree as app/become-editor/page.tsx, so a seeded Urdu
+  // locale ("ripple.editor.locale" in localStorage) reads right to left here.
+  return (
+    <EditorLocaleProvider persist={false}>
+      <EditorDirection>
+        <BecomeEditorStates />
+      </EditorDirection>
+    </EditorLocaleProvider>
+  );
 }
