@@ -76,11 +76,21 @@ function mapPublicCreatorVideos(
 
 export async function listCampaignInspirationSourcesFromTargets(
   campaignId: string,
+  opts: { popularOnly?: boolean } = {},
 ): Promise<CampaignInspirationSourceDto[]> {
   const links = await prisma.campaignRefreshLink.findMany({
     where: {
       campaignId,
-      target: { kind: "PUBLIC_CREATOR", publicCreatorId: { not: null } },
+      target: {
+        kind: "PUBLIC_CREATOR",
+        publicCreatorId: { not: null },
+        // A viewer outside the deal sees only its admin-curated popular
+        // creators (what Popular creators already shows), never the
+        // members' handles or their manual adds.
+        ...(opts.popularOnly
+          ? { publicCreator: { isPopular: true, popularCampaignId: campaignId } }
+          : {}),
+      },
     },
     include: {
       target: {
@@ -116,8 +126,9 @@ export async function listCampaignInspirationSourcesFromTargets(
 
 export async function listCampaignInspirationSources(
   campaignId: string,
+  opts: { popularOnly?: boolean } = {},
 ): Promise<CampaignInspirationSourceDto[]> {
-  return listCampaignInspirationSourcesFromTargets(campaignId);
+  return listCampaignInspirationSourcesFromTargets(campaignId, opts);
 }
 
 export async function getCampaignInspirationSourceByLinkId(

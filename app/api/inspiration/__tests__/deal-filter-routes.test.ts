@@ -6,7 +6,9 @@
  * be per UGC deal. Same with the creators section."*
  *
  * Per route: no session → 401, not Pro → 403, a foreign or archived deal → 404
- * (one answer, no oracle), a replica scopes to its master's popular creators,
+ * (one answer, no oracle), a live joinable brand deal the creator is not in is
+ * accepted and scopes to that master alone (owner, 2026-10-29: *"it should
+ * show all ugc deals on ripple"*), an invite-only master is still a 404, a replica scopes to its master's popular creators,
  * and the deal overrides the niche. The deal is resolved on the SESSION user
  * that `requireInspirationUser` returns: these routes stay in their
  * "exempt: inspiration library (session; not view-as lane)" registry class.
@@ -34,6 +36,10 @@ const {
     userId: string;
     archivedAt: Date | null;
     masterCampaignId: string | null;
+    isJoinable?: boolean;
+    isMaster?: boolean;
+    brandId?: string | null;
+    brand?: { brandName: string | null; name: string | null; orgType: string | null } | null;
   };
   const campaignRows: Row[] = [];
   return {
@@ -45,21 +51,44 @@ const {
     campaignRows,
     prismaMock: {
       campaign: {
+        // Honours both lookups: the session user's own deal (`userId`), and
+        // the live brand deal predicate's Prisma half (`isJoinable`, …,
+        // lib/inspiration/brand-deals.ts). The JS half runs for real.
         findFirst: vi.fn(
           async ({
             where,
           }: {
-            where: { id: string; userId: string; archivedAt: null };
+            where: {
+              id: string;
+              userId?: string;
+              archivedAt: null;
+              isJoinable?: boolean;
+              masterCampaignId?: null;
+              OR?: unknown;
+            };
           }) => {
-            const row = campaignRows.find(
-              (r) =>
-                r.id === where.id &&
-                r.userId === where.userId &&
-                (where.archivedAt !== null || r.archivedAt === null),
-            );
-            return row
+            const row = campaignRows.find((r) => {
+              if (r.id !== where.id) return false;
+              if (r.archivedAt !== null) return false;
+              if (where.userId !== undefined) return r.userId === where.userId;
+              return (
+                where.isJoinable === true &&
+                r.isJoinable === true &&
+                r.masterCampaignId === null &&
+                (r.isMaster === true || (r.brandId ?? null) !== null)
+              );
+            });
+            if (!row) return null;
+            return where.userId !== undefined
               ? { id: row.id, masterCampaignId: row.masterCampaignId }
-              : null;
+              : {
+                  id: row.id,
+                  name: "x",
+                  userId: row.userId,
+                  brandId: row.brandId ?? null,
+                  isMaster: row.isMaster ?? false,
+                  brand: row.brand ?? null,
+                };
           },
         ),
       },
@@ -140,6 +169,66 @@ beforeEach(() => {
       archivedAt: null,
       masterCampaignId: null,
     },
+    // A live, joinable standalone master the session creator is NOT in.
+    {
+      id: "live-master",
+      userId: "admin-1",
+      archivedAt: null,
+      masterCampaignId: null,
+      isJoinable: true,
+      isMaster: true,
+      brandId: null,
+    },
+    // An invite-only (not joinable) master.
+    {
+      id: "invite-master",
+      userId: "admin-1",
+      archivedAt: null,
+      masterCampaignId: null,
+      isJoinable: false,
+      isMaster: true,
+      brandId: null,
+    },
+    // An archived joinable master.
+    {
+      id: "archived-master",
+      userId: "admin-1",
+      archivedAt: new Date("2026-01-01"),
+      masterCampaignId: null,
+      isJoinable: true,
+      isMaster: true,
+      brandId: null,
+    },
+    // A joinable community program.
+    {
+      id: "community-master",
+      userId: "community-1",
+      archivedAt: null,
+      masterCampaignId: null,
+      isJoinable: true,
+      isMaster: false,
+      brandId: "community-1",
+      brand: { brandName: "Catalyst", name: null, orgType: "COMMUNITY" },
+    },
+    // Another creator's replica, wrongly marked joinable: still not a master.
+    {
+      id: "other-replica",
+      userId: "creator-2",
+      archivedAt: null,
+      masterCampaignId: "live-master",
+      isJoinable: true,
+      brandId: "brand-1",
+    },
+    // Another creator's private deal on a brand id, wrongly marked joinable:
+    // not the brand org's own row, so not a brand deal.
+    {
+      id: "other-branded",
+      userId: "creator-2",
+      archivedAt: null,
+      masterCampaignId: null,
+      isJoinable: true,
+      brandId: "brand-1",
+    },
   );
   gateMock.mockResolvedValue({ userId: SESSION, error: null });
   nicheMock.mockImplementation(async (id: string) =>
@@ -174,7 +263,12 @@ describe.each(ROUTES)("GET $path with a UGC deal", ({ GET, path }) => {
   it.each([
     ["another creator's", "other-1"],
     ["an archived", "old-1"],
-    ["a master the creator does not own", "master-1"],
+    ["a non-joinable master the creator is not in", "master-1"],
+    ["an invite-only master", "invite-master"],
+    ["an archived brand", "archived-master"],
+    ["a community program's", "community-master"],
+    ["another creator's replica", "other-replica"],
+    ["another creator's branded private", "other-branded"],
     ["an unknown", "nope"],
   ])("%s deal id → 404, the same answer", async (_label, id) => {
     const res = await GET(req(path, `campaignId=${id}`));
@@ -183,6 +277,12 @@ describe.each(ROUTES)("GET $path with a UGC deal", ({ GET, path }) => {
     expect(feedMock).not.toHaveBeenCalled();
     expect(popularMock).not.toHaveBeenCalled();
     expect(formatsMock).not.toHaveBeenCalled();
+  });
+
+  // Owner, 2026-10-29: the filter lists every live brand deal on Ripple.
+  it("a live brand deal the creator is not in is accepted, scoped to that master alone", async () => {
+    const res = await GET(req(path, "campaignId=live-master"));
+    expect(res.status).toBe(200);
   });
 
   it("looks the deal up on the session user", async () => {
@@ -220,6 +320,42 @@ describe("GET /api/inspiration/trending", () => {
       limit: undefined,
     });
     expect(prismaMock.campaign.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe("a live brand deal the creator is not in", () => {
+  it("trending scopes to the master alone", async () => {
+    await trendingGET(
+      req("/api/inspiration/trending", "campaignId=live-master"),
+    );
+    expect(feedMock).toHaveBeenCalledWith({
+      nicheId: undefined,
+      recencyDays: undefined,
+      limit: undefined,
+      campaignIds: ["live-master"],
+    });
+  });
+
+  it("popular creators scope to the master alone", async () => {
+    await popularGET(
+      req("/api/inspiration/popular-creators", "campaignId=live-master"),
+    );
+    expect(popularMock).toHaveBeenCalledWith(undefined, {
+      campaignIds: ["live-master"],
+    });
+  });
+
+  it("trending formats follow the master's niche", async () => {
+    nicheMock.mockResolvedValue("niche-live");
+    formatsMock.mockResolvedValue([{ id: "f9" }]);
+    const res = await formatsGET(
+      req("/api/inspiration/trending-formats", "campaignId=live-master"),
+    );
+    expect(await res.json()).toEqual({
+      formats: [{ id: "f9" }],
+      nicheId: "niche-live",
+    });
+    expect(nicheMock).toHaveBeenCalledWith("live-master");
   });
 });
 

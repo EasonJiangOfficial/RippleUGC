@@ -75,6 +75,7 @@ const FEATURE_ROW_GATES: Readonly<Record<string, readonly string[]>> = {
     "app/api/inspiration/trending-formats/route.ts",
     "app/api/inspiration/format-rankings/route.ts",
     "app/api/inspiration/niches/route.ts",
+    "app/api/inspiration/deals/route.ts",
     "app/api/inspiration/popular-creators/route.ts",
     "app/api/campaigns/[id]/inspiration/route.ts",
     "app/api/campaigns/[id]/inspiration/scrape-all/route.ts",

@@ -95,6 +95,9 @@ export async function GET(req: NextRequest) {
         select: {
           id: true,
           brandName: true,
+          // The Inspiration deal label's fallback when `brandName` is unset
+          // (lib/inspiration/campaign-selector.ts, same as the brand-deal list).
+          name: true,
           brandLogo: true,
           brandColors: true,
           // Org sub-type drives client categorization (Communities vs Partnered

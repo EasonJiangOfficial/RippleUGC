@@ -118,7 +118,7 @@ export function InspirationCreatorsPage({
   const selectedDeal = readOnly ? null : pickedDeal;
   // ONE fetch of the deal list, shared by this filter and the Tracked
   // competitors picker.
-  const deals = useInspirationDeals(plan.isPro);
+  const deals = useInspirationDeals(plan.isPro, !readOnly);
 
   // Fetch plan status to decide gating.
   //
@@ -215,7 +215,8 @@ export function InspirationCreatorsPage({
     ? (nicheNames[selectedNiche] ?? null)
     : null;
   const selectedDealName = selectedDeal
-    ? (deals.options.find((d) => d.id === selectedDeal)?.name ?? null)
+    ? ([...deals.options, ...deals.all].find((d) => d.id === selectedDeal)
+        ?.name ?? null)
     : null;
 
   const selectDeal = (id: string | null) => {
@@ -314,7 +315,17 @@ function ProContent({
   selectedDealName,
   onSelectDeal,
 }: ProContentProps) {
-  const dealFilter = showDealFilter && deals.options.length > 0;
+  const dealFilter =
+    showDealFilter && deals.options.length + deals.all.length > 0;
+  // Two sections (owner, 2026-10-29: *"it should show all ugc deals on
+  // ripple"*): the viewer's own deals, then every other live brand deal.
+  const dealFilterOptions = useMemo(
+    () => [
+      ...deals.options.map((d) => ({ ...d, group: "Your UGC deals" })),
+      ...deals.all.map((d) => ({ ...d, group: "All UGC deals on Ripple" })),
+    ],
+    [deals.options, deals.all],
+  );
   return (
     <div className="space-y-12">
       {/* Hero — research console. Unconditional: every plan that reaches
@@ -342,11 +353,15 @@ function ProContent({
           // now a constant of the theme instead of a function of the video.
           <div className="sticky top-2 z-20 -mx-1 flex flex-col gap-2 rounded-2xl sm:flex-row sm:items-center sm:gap-3 border border-themed bg-[var(--surface)] px-3 py-2.5">
             {dealFilter && (
-              <div className="shrink-0">
+              <div className="min-w-0 shrink-0">
                 <CampaignFilterSelect
-                  options={deals.options}
+                  options={dealFilterOptions}
                   value={selectedDeal ?? ""}
                   onChange={(id) => onSelectDeal(id || null)}
+                  // Room for "Brand · Deal" beside the chips; the whole row
+                  // on phones, where the bar stacks.
+                  className="max-w-[18rem] max-sm:w-full max-sm:max-w-full"
+                  labelClassName="max-sm:w-full"
                 />
               </div>
             )}

@@ -121,4 +121,27 @@ describe("InspirationSection — read-only View-as hides source mutations (F5)",
     expect(screen.queryByPlaceholderText(ADD_SOURCE_PLACEHOLDER)).toBeNull();
     expect(screen.queryByTitle("Remove source")).toBeNull();
   });
+
+  it("read-only with no sources (a brand deal the viewer is not in): an honest empty line, never 'Add ... above'", async () => {
+    installFetch(() =>
+      Promise.resolve({ ok: true, json: async () => ({ sources: [], readOnly: true }) }),
+    );
+    render(<InspirationSection campaignId="c1" />);
+    await waitFor(() => {
+      expect(screen.getByText("No tracked creators on this UGC deal yet.")).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/username above/)).toBeNull();
+  });
+
+  it("editable with no sources keeps the add-source prompt", async () => {
+    installFetch(() =>
+      Promise.resolve({ ok: true, json: async () => ({ sources: [] }) }),
+    );
+    render(<InspirationSection campaignId="c1" />);
+    await waitFor(() => {
+      expect(screen.getByText(/username above/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText("No tracked creators on this UGC deal yet.")).toBeNull();
+  });
 });
+

@@ -32,6 +32,7 @@ import {
   YOUTUBE_LOOKUP_UNAVAILABLE_ERROR,
 } from "@/lib/inspiration/add-source-schema";
 import { resolveYouTubeChannelByHandle } from "@/lib/scrape/youtube-inspiration";
+import { brandDealInspirationResponse } from "@/lib/inspiration/brand-deals";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -52,6 +53,14 @@ export async function GET(_req: NextRequest, { params }: Params) {
     select: { id: true, brandId: true, userId: true, masterCampaignId: true },
   });
   if (!campaign) {
+    // A live brand deal the viewer is not in (the Inspiration page lists
+    // every one): read-only, its popular creators only
+    // (lib/inspiration/brand-deals.ts). Not under View-as, which stays
+    // exactly as before.
+    if (!impersonating) {
+      const brandDeal = await brandDealInspirationResponse(id);
+      if (brandDeal) return brandDeal;
+    }
     return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 

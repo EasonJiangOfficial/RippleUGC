@@ -106,8 +106,11 @@ async function renderSection() {
 }
 
 function filterSelect(): HTMLSelectElement {
-  // Platform picker + creator filter are both comboboxes — pick the filter.
-  const selects = screen.getAllByRole("combobox") as HTMLSelectElement[];
+  // Platform picker + creator filter are both comboboxes — pick the filter
+  // (the native <select>; the platform picker is the app's Radix Select).
+  const selects = screen
+    .getAllByRole("combobox")
+    .filter((s): s is HTMLSelectElement => s instanceof HTMLSelectElement);
   const found = selects.find((s) =>
     Array.from(s.options).some((o) => o.value === "all"),
   );

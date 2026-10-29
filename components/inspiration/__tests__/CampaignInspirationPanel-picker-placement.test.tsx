@@ -147,18 +147,26 @@ describe("CampaignInspirationPanel — campaign selector placement", () => {
       expect(fetchMock).toHaveBeenCalledWith("/api/campaigns/c1/inspiration");
     });
 
-    const picker = container.querySelector<HTMLSelectElement>("#campaign-picker")!;
+    // Keyboard only: focus the trigger, Enter opens the popup, ↓ moves to the
+    // next deal, Enter picks it.
+    const picker = container.querySelector<HTMLButtonElement>("#campaign-picker")!;
     picker.focus();
-    fireEvent.change(picker, { target: { value: "c2" } });
+    fireEvent.keyDown(picker, { key: "Enter" });
+    const current = await screen.findByRole("option", { name: "Spring launch" });
+    await waitFor(() => expect(document.activeElement).toBe(current));
+    fireEvent.keyDown(current, { key: "ArrowDown" });
+    const next = screen.getByRole("option", { name: "Summer push" });
+    await waitFor(() => expect(document.activeElement).toBe(next));
+    fireEvent.keyDown(next, { key: "Enter" });
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith("/api/campaigns/c2/inspiration");
     });
 
-    const fresh = container.querySelector<HTMLSelectElement>("#campaign-picker")!;
-    expect(fresh.value).toBe("c2");
-    // The <select> the user is operating was replaced by the remount; without
-    // the re-focus, a keyboard user's next arrow key goes nowhere.
+    const fresh = container.querySelector<HTMLButtonElement>("#campaign-picker")!;
+    expect(fresh).toHaveTextContent("Summer push");
+    // The trigger the user is operating was replaced by the remount; without
+    // the re-focus, a keyboard user's next key goes nowhere.
     expect(document.activeElement).toBe(fresh);
   });
 });

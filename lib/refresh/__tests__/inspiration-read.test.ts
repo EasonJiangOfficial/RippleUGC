@@ -31,3 +31,27 @@ describe("listCampaignInspirationSourcesFromTargets", () => {
     expect(findManyLinks).toHaveBeenCalled();
   });
 });
+
+// A viewer outside a brand deal (the Inspiration filter, owner 2026-10-29)
+// sees only the deal's popular creators, never its members' handles.
+describe("popularOnly", () => {
+  it("narrows the links to the deal's own popular creators", async () => {
+    await listCampaignInspirationSources("master-1", { popularOnly: true });
+    expect(findManyLinks.mock.calls[0][0].where).toEqual({
+      campaignId: "master-1",
+      target: {
+        kind: "PUBLIC_CREATOR",
+        publicCreatorId: { not: null },
+        publicCreator: { isPopular: true, popularCampaignId: "master-1" },
+      },
+    });
+  });
+
+  it("is off by default", async () => {
+    await listCampaignInspirationSources("cmp-1");
+    expect(findManyLinks.mock.calls[0][0].where).toEqual({
+      campaignId: "cmp-1",
+      target: { kind: "PUBLIC_CREATOR", publicCreatorId: { not: null } },
+    });
+  });
+});

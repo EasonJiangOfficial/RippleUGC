@@ -83,9 +83,9 @@ describe("LatestPostsSection · campaign filter", () => {
     await waitFor(() => expect(fetchLatestPosts).toHaveBeenCalledTimes(1));
     expect(fetchLatestPosts.mock.calls[0][0].campaignId).toBeUndefined();
 
-    fireEvent.change(screen.getByLabelText("Latest posts UGC deal filter"), {
-      target: { value: "camp-a" },
-    });
+    // The shared filter is the app's Radix Select: open it, pick the option.
+    fireEvent.click(screen.getByLabelText("Latest posts UGC deal filter"));
+    fireEvent.click(await screen.findByRole("option", { name: "Summer Drop" }));
 
     await waitFor(() => expect(fetchLatestPosts).toHaveBeenCalledTimes(2));
     expect(fetchLatestPosts.mock.calls[1][0]).toMatchObject({
