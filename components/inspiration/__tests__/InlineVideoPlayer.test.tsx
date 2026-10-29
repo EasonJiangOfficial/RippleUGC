@@ -25,7 +25,12 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
-import { InlineVideoPlayer } from "@/components/inspiration/InlineVideoPlayer";
+import {
+  COACH_PREPARING_WAIT_MS,
+  EXTENDED_POLL_SCHEDULE_MS,
+  InlineVideoPlayer,
+  preparingPollPlan,
+} from "@/components/inspiration/InlineVideoPlayer";
 
 const BASE = {
   id: "v1",
@@ -709,6 +714,56 @@ describe("InlineVideoPlayer — an explicit playUrl (the coach post slideout, 20
     expect(screen.getByTestId("inline-video-player").getAttribute("src")).toBe(
       "/api/inspiration/video/v1/play?source=PUBLIC_CREATOR_VIDEO",
     );
+  });
+
+  // Owner 2026-10-29 ("it doesn't allow me to play the video"): the coach
+  // slideout waits longer on `preparing`. Opt-in only: every other caller keeps
+  // the 23-poll / 57.9s ceiling pinned above.
+  it("preparingWaitMs keeps polling past 57.9s on a ramp capped at 5s, then times out inside the budget", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(probeResponse({ state: "preparing", reason: "tiktok-mirror-pending" }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<InlineVideoPlayer playUrl={PLAY} posterUrl={null} platform="TIKTOK" preparingWaitMs={180_000} />);
+    await flush(0);
+
+    const gaps = [600, 900, 1200, 1800, 2400, 3000, 4000, ...Array<number>(33).fill(5000)];
+    let elapsed = 0;
+    for (const [i, gap] of gaps.entries()) {
+      // Never a gap wider than 5s: just short of it, nothing new is asked.
+      await flush(gap - 1);
+      expect(fetchMock).toHaveBeenCalledTimes(i + 1);
+      await flush(1);
+      elapsed += gap;
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(41);
+    expect(elapsed).toBe(178_900);
+    expect(screen.getByTestId("inline-video-player-unavailable")).toHaveTextContent(
+      "We couldn't finish preparing this video in time.",
+    );
+    await flush(30_000);
+    expect(fetchMock).toHaveBeenCalledTimes(41);
+  });
+
+  it("preparingWaitMs: still preparing at 70s, where the default player has already given up", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(probeResponse({ state: "preparing", reason: "tiktok-mirror-pending" }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<InlineVideoPlayer playUrl={PLAY} posterUrl={null} platform="TIKTOK" preparingWaitMs={180_000} />);
+    await flush(0);
+    for (let t = 0; t < 70_000; t += 500) await flush(500);
+    expect(screen.getByTestId("inline-video-player-preparing")).toBeInTheDocument();
+    // 7 ramp gaps (13.9s) then 11 × 5s: 19 probes by 70s, gentler than the default's 23 by 57.9s.
+    expect(fetchMock).toHaveBeenCalledTimes(19);
+  });
+
+  it("preparingPollPlan: omitted is exactly the default plan; 180s is 41 polls on the 5s-capped ramp", () => {
+    expect(preparingPollPlan()).toEqual({ schedule: [600, 900, 1200, 1800, 2400, 3000], maxPolls: 23 });
+    const plan = preparingPollPlan(COACH_PREPARING_WAIT_MS);
+    expect(plan.maxPolls).toBe(41);
+    expect(Math.max(...plan.schedule)).toBe(5000);
+    expect(EXTENDED_POLL_SCHEDULE_MS.slice(0, 6)).toEqual([600, 900, 1200, 1800, 2400, 3000]);
   });
 
   it("names Facebook in the unsupported copy", async () => {

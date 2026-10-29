@@ -1,7 +1,7 @@
 /**
  * Fixture data for the AddToPlannerSlideout visual harness — verifying the
- * SCRIPT block's move into the right-hand insights column (see
- * AddToPlannerSlideout.tsx's module doc for the full placement history).
+ * shared VideoDetailBody layout, SCRIPT full-width below both columns (see
+ * AddToPlannerSlideout.tsx's module doc for the 2026-10-29 ruling).
  *
  * Three `TrendingItem` cases, each wired to its own `/api/inspiration/video/
  * [id]/insights` fixture response so the harness's stubbed fetch can answer
@@ -11,8 +11,8 @@
  *   - `no-script`      — insights.transcript is null; the "Get script" button
  *     renders instead.
  *   - `long-script`    — a ~20-line transcript, the owner's real example and
- *     the state most likely to look cramped now that the script shares a
- *     column instead of spanning full width.
+ *     the state that proves the full-width script reads at a comfortable
+ *     measure and scrolls inside its own box.
  *   - `instagram-link` / `tiktok-link` / `no-post-url` — the POST DETAILS
  *     "View on <Platform>" link added for the owner's 2026-09-01 ask, in its
  *     two named-platform states and in the state where the row carries no
