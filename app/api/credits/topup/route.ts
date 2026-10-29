@@ -11,8 +11,8 @@
  * ═══ PACKS ARE FOR PRO AND MAX ONLY (owner, 2026-10-23) ═══════════════════
  * Verbatim: *"I want the credit packs live so people can buy editing if they
  * want"* / packs: *"pro and max"*. The gate is `creditMetered`
- * (`isCreditMeteredUser` on the EFFECTIVE plan): PRO and MAX, a Max trial
- * included, buy; LITE, FREE, the ADMIN plan and a full admin get a 403 before
+ * (`isCreditMeteredUser` on the EFFECTIVE plan): PRO and MAX buy; a trial,
+ * LITE, FREE, the ADMIN plan and a full admin get a 403 before
  * any pack is resolved and before Stripe is called. `GET /api/credits/packs`
  * admits exactly the same set, so the list and the purchase cannot disagree.
  *
@@ -40,6 +40,7 @@ import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
 import { minimumSellablePackCents, packPriceLosesMoney } from "@/lib/credits/pack-floor";
+import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { prisma } from "@/lib/prisma";
 import { stripe } from "@/lib/stripe";
@@ -131,14 +132,24 @@ function resolvePack(raw: unknown): PackResolution {
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
 
   // Billing mutations are blocked while an admin is acting as this account.
   const guarded = await guardAdminImpersonation();
   if (guarded) return guarded;
 
-  // PRO / MAX only, a Max trial included — see the docblock. Before
+  // A trial's edits are never debited and stop at TRIAL_EDIT_LIMIT, so a pack
+  // would buy nothing. Owner, 2026-08-31: "don't allow them to buy credits on
+  // trial. If they try to, tell them to upgrade to one of the plans".
+  if (trialFunded) {
+    return NextResponse.json(
+      { error: "Pick a plan to buy credit packs.", upgrade: true, upgradeHref: TRIAL_UPGRADE_HREF },
+      { status: 403 },
+    );
+  }
+
+  // PRO / MAX only — see the docblock. Before
   // `resolvePack` and before any Stripe call, so a refused plan never reaches
   // a price lookup.
   if (!creditMetered) {

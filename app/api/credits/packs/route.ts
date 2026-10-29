@@ -22,10 +22,11 @@
  *
  * ═══ PRO AND MAX ONLY (owner, 2026-10-23) ═══════════════════════════════
  * `purchasable` is `creditMetered` (`isCreditMeteredUser` on the EFFECTIVE
- * plan): PRO and MAX, a Max trial included. LITE, FREE, the ADMIN plan and a
- * full admin get `purchasable: false` — the same set `POST /api/credits/topup`
- * 403s, so the list and the purchase cannot drift. The 2026-08-31 ADMIN
- * allowance and the trial refusal are both gone.
+ * plan): PRO and MAX. LITE, FREE, the ADMIN plan, a full admin and a trial
+ * get `purchasable: false` — the same set `POST /api/credits/topup` 403s, so
+ * the list and the purchase cannot drift. A trial is refused because its edits
+ * are never debited and stop at TRIAL_EDIT_LIMIT, so a pack would buy nothing
+ * (owner, 2026-08-31: "don't allow them to buy credits on trial").
  *
  * ═══ Q8 — A REFUSED PLAN IS TOLD, NOT SOLD ═══════════════════════════════
  * `purchasable` is a BOOLEAN and carries no figure. A refused creator is sent
@@ -41,11 +42,9 @@ import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 /**
  * Why `purchasable` is false. A closed TOKEN, never a figure (Q8).
  *
- * ⚠️ `TRIAL` IS NO LONGER PRODUCED (2026-10-23): a Max trial is a buyer now.
- * It stays in the union so a client that still branches on it compiles.
  */
 export type CreditPacksRefusal =
-  /** @deprecated Not produced since 2026-10-23. */
+  /** On the trial. `/pricing/decide` is the way out. */
   | "TRIAL"
   /** Not PRO/MAX (LITE, FREE, the ADMIN plan, a full admin). */
   | "PLAN_NOT_METERED";
@@ -64,10 +63,10 @@ export interface CreditPacksResponse {
 }
 
 export async function GET(): Promise<NextResponse> {
-  const { creditMetered, error } = await requireCreatorWithPlan();
+  const { creditMetered, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
 
-  const purchasable = creditMetered;
+  const purchasable = creditMetered && !trialFunded;
 
   // Not merely hidden by the client: a refused creator is never SENT the
   // list, so no future render path can surface it. Q8 also means the Stripe
@@ -75,7 +74,7 @@ export async function GET(): Promise<NextResponse> {
   if (!purchasable) {
     return NextResponse.json({
       purchasable,
-      reason: "PLAN_NOT_METERED",
+      reason: trialFunded ? "TRIAL" : "PLAN_NOT_METERED",
       packs: [],
     } satisfies CreditPacksResponse);
   }

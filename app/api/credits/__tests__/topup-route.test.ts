@@ -150,8 +150,8 @@ describe("FAIL CLOSED — unconfigured price id", () => {
 /**
  * ═══ PACKS ARE FOR PRO AND MAX ONLY (owner, 2026-10-23) ════════════════════
  * SPEC CHANGED. This block used to admit the ADMIN plan (2026-08-31) and refuse
- * a funded trial with an upgrade link. Now: PRO, MAX and a Max trial buy;
- * LITE, FREE, the ADMIN plan and a full admin get one exact sentence, before
+ * a funded trial with an upgrade link. Now: PRO and MAX buy; a trial still gets
+ * the upgrade link; LITE, FREE, the ADMIN plan and a full admin get one exact sentence, before
  * any price lookup and before any Checkout session.
  */
 const REFUSAL = "Credit packs come with Pro and Max.";
@@ -165,14 +165,17 @@ describe("PACKS ARE FOR PRO AND MAX ONLY", () => {
     expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
   });
 
-  it("a Max trial is a buyer — it opens a Checkout session", async () => {
+  // billing-F2: a trial's edits are never debited and stop at TRIAL_EDIT_LIMIT,
+  // so a pack bought on the trial buys nothing (owner, 2026-08-31: "don't allow
+  // them to buy credits on trial").
+  it("a Max trial is refused with the upgrade link and never reaches Stripe", async () => {
     session.plan = "MAX";
     session.trialFunded = true;
     const { status, body } = await call();
-    expect(status).toBe(200);
-    expect(body.url).toBe("https://stripe.test/cs_1");
-    expect(body.upgradeHref).toBeUndefined();
-    expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
+    expect(status).toBe(403);
+    expect(body.upgrade).toBe(true);
+    expect(body.upgradeHref).toBe("/pricing/decide");
+    expect(mockSessionsCreate).not.toHaveBeenCalled();
   });
 
   it.each([

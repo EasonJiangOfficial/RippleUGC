@@ -105,10 +105,10 @@ async function call() {
   return { status: res.status, body: await res.json() };
 }
 
-// SPEC CHANGED 2026-10-23 (packs: "pro and max"): this block used to pin that
-// a trialing creator is never sold credits. A Max trial is a buyer now.
-describe("a Max trial IS sold packs", () => {
-  it("is purchasable and gets the configured pack list", async () => {
+// billing-F2: a trialing creator is never sold credits. Trial edits are never
+// debited and stop at TRIAL_EDIT_LIMIT, so a pack would buy nothing.
+describe("a Max trial is NOT sold packs", () => {
+  it("is not purchasable, is told TRIAL, and gets no pack list", async () => {
     process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = "price_starter";
     session.plan = "MAX";
     session.trialFunded = true;
@@ -116,9 +116,9 @@ describe("a Max trial IS sold packs", () => {
     const { status, body } = await call();
 
     expect(status).toBe(200);
-    expect(body.purchasable).toBe(true);
-    expect(body.reason).toBeUndefined();
-    expect(body.packs).toHaveLength(1);
+    expect(body.purchasable).toBe(false);
+    expect(body.reason).toBe("TRIAL");
+    expect(body.packs).toEqual([]);
   });
 });
 
@@ -209,7 +209,7 @@ describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
   /**
    * SPEC CHANGED 2026-10-23 (packs: "pro and max"). The 2026-08-31 ADMIN
    * allowance and the trial refusal are gone: the ADMIN plan and a full admin
-   * are refused like LITE, and a Max trial buys (see the block above).
+   * are refused like LITE. A trial is refused with TRIAL (see the block above).
    */
   it.each([
     { label: "plan ADMIN", plan: "ADMIN" as Plan, adminRole: "USER" },
@@ -226,15 +226,15 @@ describe("OWNER SPEC Q8 — a non-metered plan is told, not sold", () => {
   });
 
   it("list purchasable and topup admit the SAME set — a Buy button never 403s", () => {
-    // Both read `creditMetered` and nothing else: no named plan, no admin
-    // carve-out, no trial flag.
+    // Both read `creditMetered` and `trialFunded` and nothing else: no named
+    // plan, no admin carve-out.
     const packsSrc = readFileSync(join(__dirname, "../packs/route.ts"), "utf8");
     const topupSrc = readFileSync(join(__dirname, "../topup/route.ts"), "utf8");
-    expect(packsSrc).toMatch(/const purchasable = creditMetered;/);
+    expect(packsSrc).toMatch(/const purchasable = creditMetered && !trialFunded;/);
+    expect(topupSrc).toMatch(/if \(trialFunded\) \{/);
     expect(topupSrc).toMatch(/if \(!creditMetered\) \{/);
     for (const src of [packsSrc, topupSrc]) {
       expect(src).not.toMatch(/isCreditExempt/);
-      expect(src).not.toMatch(/trialFunded/);
       expect(src).not.toMatch(/plan [!=]== "ADMIN"/);
     }
   });
