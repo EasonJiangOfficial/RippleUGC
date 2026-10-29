@@ -176,9 +176,10 @@ const dealOption = (c: BatchPlanCampaign): SelectFieldOption => ({
   ),
   textValue: c.name,
 });
-/** A row's default, "Same as the batch: X", drawn as the batch deal's own row. */
+/** A row's default, "X (same as batch)", drawn as the batch deal's own row.
+ *  The deal name leads so a narrow (390px) trigger still shows it. */
 const followBatchOption = (batchDeal: BatchPlanCampaign | undefined): SelectFieldOption => {
-  const text = `Same as the batch: ${batchDeal?.name ?? NO_DEAL_LABEL}`;
+  const text = `${batchDeal?.name ?? NO_DEAL_LABEL} (same as batch)`;
   return {
     value: FOLLOW_BATCH,
     label: (
@@ -1306,7 +1307,7 @@ function PlanScreen({
                 ever cut, which is the shape `ComposerAssetsStep` refuses in the
                 single-post flow for the same reason. */}
             {/* ⛳ THIS VIDEO'S DEAL. Only when there is a choice to make.
-                "Same as the batch" is a real option and the default one:
+                "X (same as batch)" is a real option and the default one:
                 picking it REMOVES the override, which is what keeps the row
                 tracking the batch select afterwards. */}
             {campaigns.length > 1 && (

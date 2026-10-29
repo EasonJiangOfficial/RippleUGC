@@ -181,9 +181,10 @@ const dealOption = (c: ComposerCampaign): SelectFieldOption => ({
   ),
   textValue: c.name,
 });
-/** A row's default, "Same as the batch: X", drawn as the batch deal's own row. */
+/** A row's default, "X (same as batch)", drawn as the batch deal's own row.
+ *  The deal name leads so a narrow (390px) trigger still shows it. */
 const followBatchOption = (batchDeal: ComposerCampaign | undefined): SelectFieldOption => {
-  const text = `Same as the batch: ${batchDeal?.name ?? NO_DEAL_LABEL}`;
+  const text = `${batchDeal?.name ?? NO_DEAL_LABEL} (same as batch)`;
   return {
     value: FOLLOW_BATCH,
     label: (

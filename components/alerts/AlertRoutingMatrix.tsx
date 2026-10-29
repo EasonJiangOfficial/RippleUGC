@@ -255,7 +255,7 @@ export function AlertRoutingMatrix() {
               className="max-w-xs"
               options={[
                 { value: WINS_OFF, label: "Off (no Wins channel)" },
-                ...winsChannelOptions.map((c) => ({ value: c.id, label: c.name })),
+                ...winsChannelOptions.map((c) => ({ value: c.id, label: `#${c.name}` })),
               ]}
             />
           </div>

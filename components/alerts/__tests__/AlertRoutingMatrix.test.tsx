@@ -51,9 +51,9 @@ describe("AlertRoutingMatrix", () => {
   it("shows Couldn't load channels + Retry on listError, keeps the saved Wins channel, and Retry reloads", async () => {
     render(<AlertRoutingMatrix />);
     expect(await screen.findByText("Couldn't load channels")).toBeTruthy();
-    expect(selectedText(screen.getByTestId("wins-channel-select"))).toBe("wins");
+    expect(selectedText(screen.getByTestId("wins-channel-select"))).toBe("#wins");
     openOptions(screen.getByTestId("wins-channel-select"));
-    expect(screen.getByRole("option", { name: "wins" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "#wins" })).toBeTruthy();
     closeOptions();
 
     listOk = true;

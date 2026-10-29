@@ -82,7 +82,7 @@ export function DealOptionRow({
   /** Row text in place of the deal's name (the tile still shows the deal). */
   readonly label?: string;
   /** In place of `deal-option-<id>`, for a row that draws a deal it is not
-   *  (e.g. "Same as the batch: X"), so the id stays unique in one menu. */
+   *  (e.g. "X (same as batch)"), so the id stays unique in one menu. */
   readonly testId?: string;
 }) {
   // ⚠️ THROUGH THE HELPER, NEVER `campaign.color` RAW: an unclamped stored

@@ -8,6 +8,7 @@
  */
 import { useState } from "react";
 
+import { SelectField } from "@/components/ui/SelectField";
 import { TimeField } from "@/components/ui/TimeField";
 
 const vaInputCls =
@@ -25,6 +26,7 @@ export function RetiredNativeTimeInputsHarness() {
   const [intervalStart, setIntervalStart] = useState("08:00");
   const [customTimes, setCustomTimes] = useState(["10:00", "14:30", "19:00"]);
   // components/community/CreatorInfoCard.tsx
+  const [meetingDay, setMeetingDay] = useState("");
   const [meeting, setMeeting] = useState("");
 
   return (
@@ -137,10 +139,15 @@ export function RetiredNativeTimeInputsHarness() {
             starting state)
           </h2>
           <div className="flex gap-2">
-            <select className={cicInputCls} defaultValue="">
-              <option value="">No set day</option>
-              <option value="2">Tuesday</option>
-            </select>
+            <SelectField
+              aria-label="Meeting day of week"
+              value={meetingDay}
+              onValueChange={setMeetingDay}
+              options={[
+                { value: "", label: "No set day" },
+                { value: "2", label: "Tuesday" },
+              ]}
+            />
             <TimeField
               ariaLabel="Meeting time"
               value={meeting}
