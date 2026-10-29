@@ -16,6 +16,15 @@ interface InlineVideoPlayerCommonProps {
    * it simply gets no fallback link (no URL is ever invented here).
    */
   readonly postUrl?: string;
+  /**
+   * How long to keep polling while the server answers `preparing`, in ms.
+   * Omitted: the inspiration default (MAX_POLLS on POLL_SCHEDULE_MS, ~58s).
+   * Given: the ramp continues to 5s steps ({@link EXTENDED_POLL_SCHEDULE_MS})
+   * and polling stops at the last poll that fits. The coach slideout passes
+   * {@link COACH_PREPARING_WAIT_MS}: a member's first play waits on a mirror
+   * job that can queue behind other work (owner 2026-10-29).
+   */
+  readonly preparingWaitMs?: number;
 }
 
 /**
@@ -127,8 +136,8 @@ type PlayerState = "probing" | "preparing" | "playing" | "unavailable";
 const POLL_SCHEDULE_MS = [600, 900, 1200, 1800, 2400, 3000] as const;
 
 /** Gap before poll number `n` (1-indexed: the delay AFTER the nth response). */
-function pollDelayMs(n: number): number {
-  return POLL_SCHEDULE_MS[Math.min(n, POLL_SCHEDULE_MS.length) - 1];
+function pollDelayMs(n: number, schedule: readonly number[] = POLL_SCHEDULE_MS): number {
+  return schedule[Math.min(n, schedule.length) - 1];
 }
 
 /**
@@ -139,6 +148,31 @@ function pollDelayMs(n: number): number {
  * wait. (The user-facing promise has always been "about a minute".)
  */
 const MAX_POLLS = 23;
+
+/** The longer ramp a caller's `preparingWaitMs` opts into: the default ramp, then 4s, then 5s steps. */
+export const EXTENDED_POLL_SCHEDULE_MS = [600, 900, 1200, 1800, 2400, 3000, 4000, 5000] as const;
+
+/** The coach slideout's preparing wait: about three minutes. */
+export const COACH_PREPARING_WAIT_MS = 180_000;
+
+/**
+ * The poll plan: which gaps, and after how many `preparing` answers to stop.
+ * With a budget, the last poll is the one whose cumulative gaps still fit in
+ * it (180s -> 41 polls over 178.9s).
+ */
+export function preparingPollPlan(waitMs?: number): { schedule: readonly number[]; maxPolls: number } {
+  if (waitMs === undefined) return { schedule: POLL_SCHEDULE_MS, maxPolls: MAX_POLLS };
+  const schedule = EXTENDED_POLL_SCHEDULE_MS;
+  let elapsed = 0;
+  let polls = 1;
+  for (;;) {
+    const gap = schedule[Math.min(polls, schedule.length) - 1];
+    if (elapsed + gap > waitMs) break;
+    elapsed += gap;
+    polls += 1;
+  }
+  return { schedule, maxPolls: polls };
+}
 
 /**
  * How many `preparing` responses to absorb before the "Open on <platform>"
@@ -359,6 +393,7 @@ export function InlineVideoPlayer({
   platform,
   postUrl,
   playUrl: explicitPlayUrl,
+  preparingWaitMs,
 }: InlineVideoPlayerProps) {
   // The bare (non-probe) play URL: the caller's, else the inspiration route's.
   const routePlayUrl =
@@ -399,6 +434,7 @@ export function InlineVideoPlayer({
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pollsSoFar = 0;
+    const plan = preparingPollPlan(preparingWaitMs);
 
     const probeUrl = withQuery(routePlayUrl, "probe=1");
     // A manual Retry (`attempt > 0`) asks the server to override the 24h mirror
@@ -462,7 +498,7 @@ export function InlineVideoPlayer({
         setReason(result.reason);
         pollsSoFar += 1;
         setPolls(pollsSoFar);
-        if (pollsSoFar >= MAX_POLLS) {
+        if (pollsSoFar >= plan.maxPolls) {
           setPlayerState("unavailable");
           setProbeState(null);
           setReason("preparing-timeout");
@@ -471,7 +507,7 @@ export function InlineVideoPlayer({
         // Ramped, not fixed — see POLL_SCHEDULE_MS. Scheduled AFTER the
         // response resolves (not on a fixed wall-clock cadence), so a slow
         // probe can never stack overlapping requests.
-        timer = setTimeout(() => probeOnce(probeUrl), pollDelayMs(pollsSoFar));
+        timer = setTimeout(() => probeOnce(probeUrl), pollDelayMs(pollsSoFar, plan.schedule));
         return;
       }
 

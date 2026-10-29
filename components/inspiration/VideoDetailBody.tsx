@@ -177,11 +177,14 @@ export type VideoDetailBodyProps = VideoDetailBodyCommonProps &
         readonly platform: VideoDetailPlatform;
         readonly insights?: never;
         readonly playUrl?: never;
+        readonly preparingWaitMs?: never;
       }
     | {
         readonly insights: React.ReactNode;
         /** The probe-contract play route for this row (see InlineVideoPlayer). */
         readonly playUrl?: string;
+        /** Forwarded to InlineVideoPlayer: how long its `preparing` poll may run. */
+        readonly preparingWaitMs?: number;
         readonly platform: string;
         readonly source?: never;
       }
@@ -216,6 +219,7 @@ export function VideoDetailBody(props: VideoDetailBodyProps) {
       <InlineVideoPlayer
         id={id}
         playUrl={props.playUrl}
+        preparingWaitMs={props.preparingWaitMs}
         posterUrl={posterUrl}
         platform={platform}
         postUrl={postUrl}

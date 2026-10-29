@@ -14,7 +14,7 @@
  */
 import React, { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent, within, cleanup } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within, cleanup, act } from "@testing-library/react";
 import type { PostDetailPayload, PostFeedbackPayload } from "@/lib/org/post-detail";
 import {
   CreatorPostSlideout,
@@ -525,6 +525,32 @@ describe("<CreatorPostSlideout /> — plays on Ripple (owner, 2026-10-24)", () =
     const dialog = await openReady({ orgKind: "brand" });
     await within(dialog).findByTestId("inline-video-player");
     expect(playCalls()[0]).toBe("/api/org/members/c1/posts/p1/play?orgKind=brand&probe=1");
+  });
+
+  // Owner 2026-10-29 ("it doesn't allow me to play the video"): a first play
+  // waits on a mirror job, so the coach player keeps polling `preparing` for
+  // ~3 minutes (41 probes over 178.9s) where inspiration gives up at 57.9s.
+  it("keeps polling a preparing answer past the inspiration ceiling, then stops at ~3 minutes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      playRes = () => ok({ state: "preparing", reason: "tiktok-mirror-pending" });
+      const dialog = await openReady();
+      await within(dialog).findByTestId("inline-video-player-preparing");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(70_000);
+      });
+      expect(within(dialog).getByTestId("inline-video-player-preparing")).toBeInTheDocument();
+      expect(playCalls().length).toBeGreaterThanOrEqual(19);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      expect(within(dialog).getByTestId("inline-video-player-unavailable")).toHaveTextContent(
+        "We couldn't finish preparing this video in time.",
+      );
+      expect(playCalls()).toHaveLength(41);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a playable probe mounts a <video> pointed at the probe's url", async () => {

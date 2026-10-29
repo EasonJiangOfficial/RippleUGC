@@ -14,7 +14,7 @@
  * (route.test.ts runs it for real); storage, Redis and the paid providers are
  * never reached.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
 /** Jobs "in Redis", keyed by `${queueName}::${jobId}`. */
@@ -44,7 +44,10 @@ vi.mock("@/lib/redis-connection", () => ({
 }));
 
 const findFirst = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/prisma", () => ({ prisma: { platformPost: { findFirst, update: vi.fn() } } }));
+// The same-video group read (lib/org/post-detail.ts#loadSameVideoRows): no
+// other copies here, so every answer is the opened post's own.
+const findMany = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/prisma", () => ({ prisma: { platformPost: { findFirst, findMany, update: vi.fn() } } }));
 
 vi.mock("@/lib/org/post-detail", async () => {
   const actual = await vi.importActual<typeof import("@/lib/org/post-detail")>("@/lib/org/post-detail");
@@ -64,21 +67,35 @@ const storage = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/storage", () => storage);
 
-/** Per-key counting limiter (the real one is a Redis sliding window). */
-const hits = vi.hoisted(() => new Map<string, number>());
-vi.mock("@/lib/rate-limit", () => ({
-  checkRateLimit: async (key: string, opts: { maxRequests: number }) => {
-    const n = (hits.get(key) ?? 0) + 1;
-    if (n > opts.maxRequests) return { allowed: false, remaining: 0, retryAfterSec: 30 };
-    hits.set(key, n);
-    return { allowed: true, remaining: opts.maxRequests - n, retryAfterSec: 0 };
-  },
-  // The non-consuming read of the same window.
-  peekRateLimit: async (key: string, opts: { maxRequests: number }) =>
-    (hits.get(key) ?? 0) >= opts.maxRequests
-      ? { allowed: false, remaining: 0, retryAfterSec: 30 }
-      : { allowed: true, remaining: opts.maxRequests - (hits.get(key) ?? 0), retryAfterSec: 0 },
-}));
+/**
+ * Per-key sliding window on `Date.now()`, the real limiter's semantics
+ * (lib/rate-limit.ts: prune entries at or before now - window, count, admit
+ * below the max; the peek prunes and counts without adding). With the clock
+ * frozen it is a plain counter, which is all the older cases need.
+ */
+const hits = vi.hoisted(() => new Map<string, number[]>());
+vi.mock("@/lib/rate-limit", () => {
+  const live = (key: string, windowSec: number) => {
+    const floor = Date.now() - windowSec * 1000;
+    const kept = (hits.get(key) ?? []).filter((t) => t > floor);
+    hits.set(key, kept);
+    return kept;
+  };
+  return {
+    checkRateLimit: async (key: string, opts: { maxRequests: number; windowSec: number }) => {
+      const kept = live(key, opts.windowSec);
+      if (kept.length >= opts.maxRequests) return { allowed: false, remaining: 0, retryAfterSec: 30 };
+      kept.push(Date.now());
+      return { allowed: true, remaining: opts.maxRequests - kept.length, retryAfterSec: 0 };
+    },
+    peekRateLimit: async (key: string, opts: { maxRequests: number; windowSec: number }) => {
+      const kept = live(key, opts.windowSec);
+      return kept.length >= opts.maxRequests
+        ? { allowed: false, remaining: 0, retryAfterSec: 30 }
+        : { allowed: true, remaining: opts.maxRequests - kept.length, retryAfterSec: 0 };
+    },
+  };
+});
 
 const looter2 = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/scrape/instagram-inspiration", async () => {
@@ -90,7 +107,8 @@ vi.mock("@/lib/scrape/instagram-inspiration", async () => {
 
 const { GET } = await import("@/app/api/org/members/[creatorId]/posts/[postId]/play/route");
 const { videoMirrorJobId, VIDEO_MIRROR_FORCE_BUCKET_MS } = await import("@/lib/queue");
-const { IG_FORCE_WINDOW_SEC } = await import("@/lib/org/post-playback");
+const { IG_FORCE_WINDOW_SEC, IG_SCRAPE_DAILY_MAX } = await import("@/lib/org/post-playback");
+const { Looter2BudgetExhaustedError } = await import("@/lib/scrape/looter2-budget");
 
 const LIVE_QUEUE = "inspiration-video-mirror";
 
@@ -122,6 +140,7 @@ beforeEach(() => {
   hits.clear();
   vi.clearAllMocks();
   looter2.mockResolvedValue(null);
+  findMany.mockResolvedValue([]);
 });
 
 describe("coach play · spend bound against the real enqueue", () => {
@@ -222,5 +241,118 @@ describe("coach play · spend bound against the real enqueue", () => {
     ]);
     expect(looter2).toHaveBeenCalledTimes(1);
     expect(liveJobs()).toHaveLength(0);
+  });
+});
+
+// ── Owner 2026-10-29, lane 6 item e: lockouts sized by failure, spend capped ─
+// A TRANSIENT Looter2 failure (ambiguous null, timeout, 429, our own budget)
+// locks a post for at most an hour, a DEFINITE one (no video) for a day, and
+// no rolling 24h ever holds more than IG_SCRAPE_DAILY_MAX (24) calls for one
+// post, opens and Retries together. The clock is walked, not assumed.
+describe("coach play · Instagram lockouts and the daily ceiling, walked across a day", () => {
+  const T0 = new Date("2026-10-29T00:00:00Z").getTime();
+  const MIN = 60_000;
+  const igPost = () =>
+    post({ id: "pp-ig", platform: "INSTAGRAM", permalinkUrl: "https://www.instagram.com/reel/DAbC/" });
+  const calls: number[] = [];
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(T0);
+    calls.length = 0;
+    findFirst.mockImplementation(async () => igPost());
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Every `stepMin` minutes for `hours`, run `tick` at that instant. */
+  async function walk(hours: number, stepMin: number, tick: () => Promise<void>) {
+    for (let m = 0; m < hours * 60; m += stepMin) {
+      vi.setSystemTime(T0 + m * MIN);
+      await tick();
+    }
+  }
+  const maxInAnyDay = () =>
+    Math.max(0, ...calls.map((t) => calls.filter((u) => u > t - 24 * 60 * MIN && u <= t).length));
+
+  it("transient failures, an open every 5 minutes for a day: one call an hour, 24 in all, never locked past the hour", async () => {
+    looter2.mockImplementation(async () => {
+      calls.push(Date.now());
+      return null;
+    });
+    await walk(24, 5, async () => {
+      await play("pp-ig");
+    });
+    expect(calls).toHaveLength(24);
+    for (let i = 1; i < calls.length; i++) expect(calls[i] - calls[i - 1]).toBe(60 * MIN);
+    expect(liveJobs()).toHaveLength(0);
+  });
+
+  it("transient failures with Retry mashed every 5 minutes for two days: no rolling day holds more than 24 calls", async () => {
+    looter2.mockImplementation(async () => {
+      calls.push(Date.now());
+      return null;
+    });
+    await walk(48, 5, async () => {
+      await play("pp-ig");
+      await play("pp-ig", "?orgKind=community&probe=1&retry=1");
+    });
+    expect(IG_SCRAPE_DAILY_MAX).toBe(24);
+    expect(maxInAnyDay()).toBe(IG_SCRAPE_DAILY_MAX);
+    expect(calls.length).toBeLessThanOrEqual(2 * IG_SCRAPE_DAILY_MAX);
+  });
+
+  // A fetch that succeeds while the worker never records the mirror (down,
+  // or an old build): every 10-minute slot paid again, 144 a day, before the
+  // ceiling existed.
+  it("a success whose mirror never lands, opened every 5 minutes for a day: capped at 24 calls", async () => {
+    looter2.mockImplementation(async () => {
+      calls.push(Date.now());
+      return { mediaUrl: "https://scontent.cdninstagram.com/v/t50/fresh.mp4" };
+    });
+    await walk(24, 5, async () => {
+      await play("pp-ig");
+    });
+    expect(calls).toHaveLength(IG_SCRAPE_DAILY_MAX);
+    expect(calls[IG_SCRAPE_DAILY_MAX - 1] - calls[0]).toBe(23 * 10 * MIN);
+  });
+
+  it("a definite failure (no video), an open every 5 minutes: ONE call in the day", async () => {
+    looter2.mockImplementation(async () => {
+      calls.push(Date.now());
+      return { mediaUrl: null };
+    });
+    await walk(24, 5, async () => {
+      await play("pp-ig");
+    });
+    expect(calls).toEqual([T0]);
+  });
+
+  // THE LOCKOUT THIS LANE REMOVES. Before 2026-10-29 the first failure of any
+  // kind wrote the 24h marker, so a post opened during a budget-exhausted
+  // stretch stayed unplayable all day after the budget came back, with no log
+  // line and no DB row (the production signature: 0 Instagram mirrors and 0
+  // recorded failures). On that code this case answers instagram-scrape-failed
+  // until midnight and makes ONE call.
+  it("budget exhausted for the first two hours, then back: the post plays at the next hourly attempt, not tomorrow", async () => {
+    const fresh = "https://scontent.cdninstagram.com/v/t50/fresh.mp4";
+    looter2.mockImplementation(async () => {
+      calls.push(Date.now());
+      if (Date.now() < T0 + 120 * MIN) throw new Looter2BudgetExhaustedError("interactive", 7500, 7500);
+      return { mediaUrl: fresh };
+    });
+    // The worker records the mirror once its job exists (route.test covers the gap before that).
+    findFirst.mockImplementation(async () =>
+      liveJobs().length > 0 ? { ...igPost(), mirroredVideoKey: "inspiration/videos/PLATFORM_POST/pp-ig.mp4" } : igPost(),
+    );
+    let firstPlayable: number | null = null;
+    await walk(6, 5, async () => {
+      const body = await (await play("pp-ig")).json();
+      if (body.state === "playable" && firstPlayable === null) firstPlayable = Date.now();
+    });
+    expect(firstPlayable).toBe(T0 + 120 * MIN);
+    expect(calls).toEqual([T0, T0 + 60 * MIN, T0 + 120 * MIN]);
+    expect(liveJobs()).toHaveLength(1);
   });
 });

@@ -191,6 +191,19 @@ describe("peekRateLimit (non-consuming)", () => {
     expect(zadd).not.toHaveBeenCalled();
   });
 
+  // The coach play route's failure markers are 1-entry windows read by a peek
+  // (lib/org/post-playback.ts): a key nothing ever wrote must read as NOT
+  // blocked, or no Instagram post would ever be fetched (lane 6, 2026-10-29).
+  it("a never-written 1-entry marker (zcard 0) peeks as allowed", async () => {
+    const { mod, zadd } = await withFakeRedis({ zcard: 0 });
+    const r = await mod.peekRateLimit("org-post-video-scrape-failed:pp-1", {
+      maxRequests: 1,
+      windowSec: 86_400,
+    });
+    expect(r).toEqual({ allowed: true, remaining: 1, retryAfterSec: 0 });
+    expect(zadd).not.toHaveBeenCalled();
+  });
+
   it("denies when already at/over the limit (honours a limit start tripped)", async () => {
     const { mod } = await withFakeRedis({
       zcard: 10,
