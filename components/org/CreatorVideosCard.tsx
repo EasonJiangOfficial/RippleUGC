@@ -29,6 +29,13 @@ import {
   CustomRangePicker,
   SegmentedTabs,
 } from "@/components/dashboard/RangeControls";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import { ChartEmpty } from "@/app/community/dashboard/charts/chart-kit";
 import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { getPlatformVideoUrl, platformDisplayName } from "@/lib/platform-display";
@@ -227,7 +234,10 @@ export function CreatorVideosCard({
   const hasPrev = query.offset > 0;
   const hasNext = page?.nextOffset != null;
 
-  const selectClass = "glass-input px-2 py-1 text-body-sm disabled:opacity-60";
+  // The same trigger as the UGC deal filter beside them (shadcn Select, its
+  // standard h-9), so the header is one dropdown style, not the app's plus
+  // the browser's.
+  const selectClass = "gap-1.5 px-2.5";
 
   // ChartCard's chrome (the `.chart-card` surface, glyph + body-sm title), with
   // a header that WRAPS: ChartCard's header is one non-wrapping row, so at 390
@@ -250,24 +260,26 @@ export function CreatorVideosCard({
           className="max-w-full max-sm:w-full"
           labelClassName="max-sm:w-full"
         />
-        {/* Phones get the sort as one native select; six tabs do not fit.
+        {/* Phones get the sort as one select; six tabs do not fit.
             Sort and range then split the row under the deal in two halves. */}
-        <label className="flex-1 sm:hidden">
-          <span className="sr-only">Videos sort</span>
-          <select
-            aria-label="Videos sort"
+        <div className="flex-1 sm:hidden">
+          <Select
             value={query.sort}
             disabled={customPending}
-            onChange={(e) => setFilter("sort", e.target.value as CreatorVideosSort)}
-            className={`${selectClass} w-full`}
+            onValueChange={(v) => setFilter("sort", v as CreatorVideosSort)}
           >
-            {SORT_OPTIONS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            <SelectTrigger aria-label="Videos sort" className={`${selectClass} w-full`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {SORT_OPTIONS.map((s) => (
+                <SelectItem key={s.value} value={s.value}>
+                  {s.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
         <div className="hidden sm:block">
           <SegmentedTabs
             options={SORT_OPTIONS}
@@ -278,21 +290,26 @@ export function CreatorVideosCard({
             disableButtons
           />
         </div>
-        <label className="flex items-center max-sm:flex-1">
-          <span className="sr-only">Videos range</span>
-          <select
-            aria-label="Videos range"
+        <div className="flex items-center max-sm:flex-1">
+          <Select
             value={query.range}
-            onChange={(e) => setFilter("range", e.target.value as TopVideosRange)}
-            className={`${selectClass} max-sm:w-full`}
+            onValueChange={(v) => setFilter("range", v as TopVideosRange)}
           >
-            {RANGE_OPTIONS.map((r) => (
-              <option key={r.value} value={r.value}>
-                {r.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            <SelectTrigger
+              aria-label="Videos range"
+              className={`${selectClass} w-auto max-sm:w-full`}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {RANGE_OPTIONS.map((r) => (
+                <SelectItem key={r.value} value={r.value}>
+                  {r.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
 
       {query.range === "custom" && (

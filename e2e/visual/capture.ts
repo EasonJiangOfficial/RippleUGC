@@ -146,7 +146,225 @@ async function stubDealOutlook(page: Page): Promise<void> {
   await page.getByText(`${maxPosts} posts max × $25.00`).waitFor();
 }
 
+/**
+ * Open the shared UGC deal filter (a Radix Select) and take a VIEWPORT shot
+ * of the open popup inside the action (`<slug>-popup--<viewport>--<theme>.png`).
+ * The runner's fullPage screenshot resizes the page, and Radix Select closes
+ * on window resize, so the runner's own capture shows the popup fading out.
+ */
+/**
+ * Open a Radix Select by its accessible name, optionally pick `option`, and
+ * take a VIEWPORT shot (`<slug>--<viewport>--<theme>.png`) of the result,
+ * scrolled so the trigger sits near the top. With no `option` the shot shows
+ * the open popup; with one, the closed trigger after the pick.
+ */
+function shootSelect(name: string, slug: string, option?: string) {
+  return async (page: Page) => {
+    const trigger = page.getByRole("combobox", { name });
+    await trigger.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollBy(0, -120));
+    await trigger.click();
+    await page.getByRole("listbox").waitFor();
+    if (option) {
+      await page.getByRole("option", { name: option }).click();
+      await page.getByRole("listbox").waitFor({ state: "detached" });
+    }
+    await page.waitForTimeout(500);
+    const vp = (page.viewportSize()?.width ?? 0) < 768 ? "mobile" : "desktop";
+    const theme = (await page.evaluate(() =>
+      document.documentElement.classList.contains("dark"),
+    ))
+      ? "dark"
+      : "light";
+    await page.screenshot({
+      path: path.join(SCREENSHOT_DIR, `${slug}--${vp}--${theme}.png`),
+    });
+  };
+}
+
+function openDealFilter(name: string, slug: string) {
+  return async (page: Page) => {
+    await page.getByRole("combobox", { name }).click();
+    await page.getByRole("listbox").waitFor();
+    await page.waitForTimeout(500);
+    const vp = (page.viewportSize()?.width ?? 0) < 768 ? "mobile" : "desktop";
+    const theme = (await page.evaluate(() =>
+      document.documentElement.classList.contains("dark"),
+    ))
+      ? "dark"
+      : "light";
+    await page.screenshot({
+      path: path.join(SCREENSHOT_DIR, `${slug}-popup--${vp}--${theme}.png`),
+    });
+  };
+}
+
 const SURFACES: Surface[] = [
+  // ═══ The shared UGC deal filter (CampaignFilterSelect) ═══════════════════
+  // Owner 2026-10-29: "it should show all ugc deals on ripple … the selector
+  // ui and the popup for selection is default, it should look like the other
+  // ones across the ui for dropdown". Closed and open, on the Inspiration page
+  // (own deals + every live brand deal) and on the creator Videos card.
+  {
+    slug: "inspiration-deal-filter",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+  },
+  {
+    slug: "inspiration-deal-filter-open",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: openDealFilter("Filter by UGC deal", "inspiration-deal-filter"),
+  },
+  {
+    // A long brand label, closed: it must ellipsise, never clip mid-letter.
+    slug: "inspiration-deal-filter-picked",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: shootSelect(
+      "Filter by UGC deal",
+      "inspiration-deal-filter-picked-shot",
+      "Lumen Skincare · Glow Serum",
+    ),
+  },
+  {
+    slug: "inspiration-deal-filter-long",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: shootSelect(
+      "Filter by UGC deal",
+      "inspiration-deal-filter-long-shot",
+      "Turbo AI Note Taker for Lectures",
+    ),
+  },
+  {
+    // Longer than the trigger's 18rem cap: ellipsis, not a mid-letter cut.
+    slug: "inspiration-deal-filter-overflow",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: shootSelect(
+      "Filter by UGC deal",
+      "inspiration-deal-filter-overflow-shot",
+      "Northwind Botanicals · Glow Serum Summer Launch Partnership",
+    ),
+  },
+  {
+    // Tracked competitors' own deal picker, same dropdown as the filter.
+    slug: "inspiration-panel-picker-open",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: shootSelect("Choose UGC deal", "inspiration-panel-picker-open-shot"),
+  },
+  {
+    // The Videos card's range picker, now the same dropdown as its deal filter.
+    slug: "creator-videos-range-open",
+    path: "/review/harness/creator-videos-grouped",
+    settleMs: 600,
+    action: shootSelect("Videos range", "creator-videos-range-open-shot"),
+  },
+  {
+    slug: "creator-videos-deal-filter",
+    path: "/review/harness/creator-videos-grouped",
+    settleMs: 600,
+  },
+  {
+    slug: "creator-videos-deal-filter-open",
+    path: "/review/harness/creator-videos-grouped",
+    settleMs: 600,
+    action: openDealFilter("Videos UGC deal filter", "creator-videos-deal-filter"),
+  },
+  {
+    // A short deal picked, closed (round 3: short and long both proven).
+    slug: "inspiration-deal-filter-short",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: shootSelect("Filter by UGC deal", "inspiration-deal-filter-short-shot", "Krea"),
+  },
+  {
+    // The long pick, then the popup OPEN over it: width capped, items truncate.
+    slug: "inspiration-deal-filter-long-open",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: async (page) => {
+      await shootSelect(
+        "Filter by UGC deal",
+        "inspiration-deal-filter-long-closed-shot",
+        "Northwind Botanicals · Glow Serum Summer Launch Partnership",
+      )(page);
+      await shootSelect("Filter by UGC deal", "inspiration-deal-filter-long-open-shot")(page);
+    },
+  },
+  {
+    // V5: a REAL pointer move over an item; Radix sets data-highlighted.
+    slug: "inspiration-deal-filter-hover",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page.getByRole("combobox", { name: "Filter by UGC deal" }).click();
+      await page.getByRole("listbox").waitFor();
+      await page.waitForTimeout(400);
+      const box = await page.getByRole("option", { name: "Blossom AI" }).boundingBox();
+      if (!box) throw new Error("Blossom AI option not found");
+      await page.mouse.move(box.x + 10, box.y + box.height / 2, { steps: 5 });
+      await page.waitForTimeout(300);
+      const hl = await page.getByRole("option", { name: "Blossom AI" }).getAttribute("data-highlighted");
+      console.log(`  [hover] Blossom AI data-highlighted=${JSON.stringify(hl)}`);
+      const theme = (await page.evaluate(() =>
+        document.documentElement.classList.contains("dark"),
+      ))
+        ? "dark"
+        : "light";
+      await page.screenshot({
+        path: path.join(SCREENSHOT_DIR, `inspiration-deal-filter-hover-shot--desktop--${theme}.png`),
+      });
+    },
+  },
+  {
+    // Tracked competitors' add-source platform picker, open.
+    slug: "inspiration-platform-picker-open",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: shootSelect("Platform", "inspiration-platform-picker-open-shot"),
+  },
+  {
+    slug: "creator-videos-sort-open",
+    path: "/review/harness/creator-videos-grouped",
+    settleMs: 600,
+    viewports: ["mobile"],
+    action: shootSelect("Videos sort", "creator-videos-sort-open-shot"),
+  },
+  // ═══ Brand dashboard: Top videos + Latest posts deal filters ═══════════
+  {
+    slug: "brand-dashboard-deal-filter",
+    path: "/review/harness/brand-dashboard-deal-filter",
+    settleMs: 800,
+  },
+  {
+    slug: "brand-top-videos-deal-filter-open",
+    path: "/review/harness/brand-dashboard-deal-filter",
+    settleMs: 800,
+    action: shootSelect("Top videos UGC deal filter", "brand-top-videos-deal-filter-open-shot"),
+  },
+  {
+    slug: "brand-latest-posts-deal-filter-picked",
+    path: "/review/harness/brand-dashboard-deal-filter",
+    settleMs: 800,
+    action: async (page) => {
+      await shootSelect(
+        "Latest posts UGC deal filter",
+        "brand-latest-posts-deal-filter-picked-shot",
+        "Northwind Botanicals Summer Launch Partnership",
+      )(page);
+      await shootSelect("Latest posts UGC deal filter", "brand-latest-posts-deal-filter-open-shot")(page);
+    },
+  },
+  // Every ChartCard header with an action slot, at 1440 AND 390: Top videos,
+  // Top creators (5-tab range strip), Latest posts, Posting cadence; then the
+  // platform donut tabs and the earnings tabs + month pager.
+  { slug: "chart-card-actions", path: "/review/harness/chart-card-actions", settleMs: 1000 },
+  { slug: "chart-card-actions-donut", path: "/review/harness/analytics-day-calendars", settleMs: 500 },
+  { slug: "chart-card-actions-earnings", path: "/review/harness/finances-earnings-calendar", settleMs: 500 },
   // ═══ Trending video drops card: channels listed / listing refused ═══════
   // Owner 2026-10-22: "It doesn't show the channel." A refused listing now
   // reads "Couldn't load channels" + Retry, never an empty picker.

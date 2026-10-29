@@ -14,6 +14,9 @@
  *   - Tracked competitors follows the page's deal one way: a pick inside the
  *     panel stays local, and clearing the page filter keeps it there;
  *   - the deal list is fetched ONCE for the page and the panel;
+ *   - the filter lists the viewer's deals, then every live brand deal on
+ *     Ripple, in two labelled sections (owner, 2026-10-29), and a brand deal
+ *     scopes the page exactly like an own deal;
  *   - under View-as there is no select, and nothing is deal-scoped.
  */
 import React from "react";
@@ -101,6 +104,13 @@ const NICHES = [
   },
 ];
 
+/** GET /api/inspiration/deals: already deduped and sorted by the server. */
+const BRAND_DEALS = [
+  { id: "master-lift", name: "Lift Off", brandName: null },
+  { id: "master-glow", name: "Glow Serum", brandName: "Acme" },
+];
+let ownDeals: unknown[] = DEALS;
+
 let fetchMock: ReturnType<typeof vi.fn>;
 const urls = () => fetchMock.mock.calls.map((c) => String(c[0]));
 
@@ -110,11 +120,13 @@ function ok(body: unknown) {
 
 beforeEach(() => {
   impersonation.readOnly = false;
+  ownDeals = DEALS;
   fetchMock = vi.fn(async (input: string) => {
     const url = String(input);
     if (url === "/api/user/plan") return ok({ inspirationAvailable: true });
     if (url === "/api/inspiration/niches") return ok({ niches: NICHES });
-    if (url === "/api/campaigns?excludeCommunities=1") return ok(DEALS);
+    if (url === "/api/campaigns?excludeCommunities=1") return ok(ownDeals);
+    if (url === "/api/inspiration/deals") return ok({ deals: BRAND_DEALS });
     if (url.startsWith("/api/inspiration/trending-formats")) {
       return ok({
         formats: [],
@@ -146,9 +158,35 @@ async function renderPage() {
 }
 
 const dealSelect = () =>
-  screen.getByRole("combobox", {
-    name: "Filter by UGC deal",
-  }) as HTMLSelectElement;
+  screen.getByRole("combobox", { name: "Filter by UGC deal" });
+
+/** The filter is the app's Radix Select: open it, pick the option by name. */
+async function pickDeal(name: string) {
+  fireEvent.click(dealSelect());
+  fireEvent.click(await screen.findByRole("option", { name }));
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+}
+
+/** The open popup's option labels, grouped by section heading. */
+async function openDealSections() {
+  fireEvent.click(dealSelect());
+  const listbox = await screen.findByRole("listbox");
+  const flat = within(listbox)
+    .getAllByRole("option")
+    .map((o) => o.textContent);
+  const groups = within(listbox)
+    .getAllByRole("group")
+    .map((g) => ({
+      label: g.getAttribute("aria-labelledby")
+        ? document.getElementById(g.getAttribute("aria-labelledby")!)
+            ?.textContent
+        : null,
+      options: within(g)
+        .queryAllByRole("option")
+        .map((o) => o.textContent),
+    }));
+  return { flat, groups };
+}
 
 describe("Inspiration page — UGC deal filter", () => {
   it("puts the deal select in the sticky bar, before the niche chips, without the community program", async () => {
@@ -160,8 +198,63 @@ describe("Inspiration page — UGC deal filter", () => {
     expect(
       select.compareDocumentPosition(chips) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    const labels = Array.from(select.options).map((o) => o.textContent);
-    expect(labels).toEqual(["All UGC deals", "Phrasly", "Gym reels"]);
+    expect(select).toHaveTextContent("All UGC deals");
+    const { flat, groups } = await openDealSections();
+    expect(flat).toEqual([
+      "All UGC deals",
+      "Phrasly",
+      "Gym reels",
+      "Lift Off",
+      "Acme · Glow Serum",
+    ]);
+    expect(groups).toEqual([
+      { label: "Your UGC deals", options: ["Phrasly", "Gym reels"] },
+      {
+        label: "All UGC deals on Ripple",
+        options: ["Lift Off", "Acme · Glow Serum"],
+      },
+    ]);
+  });
+
+  // Owner, 2026-10-29: *"it should show all ugc deals on ripple not just the
+  // ones the user is in"*.
+  it("a live brand deal the viewer is not in scopes every section, and Tracked competitors shows it", async () => {
+    await renderPage();
+    fetchMock.mockClear();
+    await pickDeal("Acme · Glow Serum");
+    await waitFor(() =>
+      expect(urls()).toContain(
+        "/api/inspiration/popular-creators?campaignId=master-glow",
+      ),
+    );
+    expect(urls()).toContain(
+      "/api/inspiration/trending?campaignId=master-glow&recencyDays=7",
+    );
+    expect(urls()).toContain(
+      "/api/inspiration/trending-formats?campaignId=master-glow",
+    );
+    expect(
+      await screen.findByText("No creators picked for Acme · Glow Serum yet"),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("tracked").getAttribute("data-campaign"),
+      ).toBe("master-glow"),
+    );
+  });
+
+  it("with no deals of their own, the filter still lists Ripple's deals and Tracked competitors keeps its empty state", async () => {
+    ownDeals = [];
+    render(<InspirationCreatorsPage />);
+    await screen.findByRole("tab", { name: /Fitness/ });
+    await screen.findByText("No UGC deals yet");
+    const { groups } = await openDealSections();
+    expect(groups).toEqual([
+      {
+        label: "All UGC deals on Ripple",
+        options: ["Lift Off", "Acme · Glow Serum"],
+      },
+    ]);
   });
 
   it("fetches the deal list once for the page and the Tracked competitors picker", async () => {
@@ -174,7 +267,7 @@ describe("Inspiration page — UGC deal filter", () => {
   it("a deal scopes trending, popular creators and formats, and the formats rank the deal's niche", async () => {
     await renderPage();
     fetchMock.mockClear();
-    fireEvent.change(dealSelect(), { target: { value: "deal-a" } });
+    await pickDeal("Phrasly");
 
     await waitFor(() =>
       expect(urls()).toContain(
@@ -211,8 +304,8 @@ describe("Inspiration page — UGC deal filter", () => {
       ).toBe("true"),
     );
 
-    fireEvent.change(dealSelect(), { target: { value: "deal-b" } });
-    await waitFor(() => expect(dealSelect().value).toBe("deal-b"));
+    await pickDeal("Gym reels");
+    await waitFor(() => expect(dealSelect()).toHaveTextContent("Gym reels"));
     const chips = screen.getByRole("tablist", { name: "Niche" });
     for (const tab of within(chips).getAllByRole("tab")) {
       expect(tab.getAttribute("aria-selected")).toBe("false");
@@ -221,12 +314,12 @@ describe("Inspiration page — UGC deal filter", () => {
 
   it("picking a niche clears the deal, and so does All", async () => {
     await renderPage();
-    fireEvent.change(dealSelect(), { target: { value: "deal-a" } });
-    await waitFor(() => expect(dealSelect().value).toBe("deal-a"));
+    await pickDeal("Phrasly");
+    await waitFor(() => expect(dealSelect()).toHaveTextContent("Phrasly"));
 
     fetchMock.mockClear();
     fireEvent.click(screen.getByRole("tab", { name: /Fitness/ }));
-    await waitFor(() => expect(dealSelect().value).toBe(""));
+    await waitFor(() => expect(dealSelect()).toHaveTextContent("All UGC deals"));
     await waitFor(() =>
       expect(urls()).toContain(
         "/api/inspiration/popular-creators?nicheId=n-fit",
@@ -234,11 +327,11 @@ describe("Inspiration page — UGC deal filter", () => {
     );
     expect(urls().some((u) => u.includes("campaignId="))).toBe(false);
 
-    fireEvent.change(dealSelect(), { target: { value: "deal-a" } });
-    await waitFor(() => expect(dealSelect().value).toBe("deal-a"));
+    await pickDeal("Phrasly");
+    await waitFor(() => expect(dealSelect()).toHaveTextContent("Phrasly"));
     const nicheBar = screen.getByRole("tablist", { name: "Niche" });
     fireEvent.click(within(nicheBar).getByRole("tab", { name: "All" }));
-    await waitFor(() => expect(dealSelect().value).toBe(""));
+    await waitFor(() => expect(dealSelect()).toHaveTextContent("All UGC deals"));
     expect(
       within(nicheBar)
         .getByRole("tab", { name: "All" })
@@ -252,19 +345,18 @@ describe("Inspiration page — UGC deal filter", () => {
       screen.getByTestId("tracked").getAttribute("data-campaign");
     expect(tracked()).toBe("deal-a");
 
-    fireEvent.change(dealSelect(), { target: { value: "deal-b" } });
+    await pickDeal("Gym reels");
     await waitFor(() => expect(tracked()).toBe("deal-b"));
 
     // A pick inside the panel does not move the page filter.
-    fireEvent.change(screen.getByLabelText("Choose UGC deal"), {
-      target: { value: "deal-a" },
-    });
+    fireEvent.click(screen.getByLabelText("Choose UGC deal"));
+    fireEvent.click(await screen.findByRole("option", { name: "Phrasly" }));
     await waitFor(() => expect(tracked()).toBe("deal-a"));
-    expect(dealSelect().value).toBe("deal-b");
+    expect(dealSelect()).toHaveTextContent("Gym reels");
 
     // Clearing the page filter keeps the panel where it is.
-    fireEvent.change(dealSelect(), { target: { value: "" } });
-    await waitFor(() => expect(dealSelect().value).toBe(""));
+    await pickDeal("All UGC deals");
+    await waitFor(() => expect(dealSelect()).toHaveTextContent("All UGC deals"));
     expect(tracked()).toBe("deal-a");
   });
 
@@ -276,6 +368,8 @@ describe("Inspiration page — UGC deal filter", () => {
     ).toBeNull();
     // The niche bar itself stays.
     expect(screen.getByRole("tablist", { name: "Niche" })).toBeTruthy();
+    // The session user's brand-deal list is never fetched under View-as.
+    expect(urls()).not.toContain("/api/inspiration/deals");
     expect(urls().some((u) => u.includes("campaignId="))).toBe(false);
   });
 });
@@ -290,7 +384,7 @@ describe("Inspiration page — UGC deal filter, late answers and empty states", 
       ),
     ).toBeTruthy();
 
-    fireEvent.change(dealSelect(), { target: { value: "deal-b" } });
+    await pickDeal("Gym reels");
     expect(
       await screen.findByText("No creators picked for Gym reels yet"),
     ).toBeTruthy();
@@ -325,9 +419,9 @@ describe("Inspiration page — UGC deal filter, late answers and empty states", 
       return { ok: false, json: async () => ({}) } as Response;
     });
 
-    fireEvent.change(dealSelect(), { target: { value: "deal-a" } });
+    await pickDeal("Phrasly");
     await waitFor(() => expect(release).toHaveLength(3));
-    fireEvent.change(dealSelect(), { target: { value: "deal-b" } });
+    await pickDeal("Gym reels");
     expect(
       await screen.findByText("No creators picked for Gym reels yet"),
     ).toBeTruthy();

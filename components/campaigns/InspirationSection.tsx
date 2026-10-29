@@ -17,6 +17,13 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
@@ -573,7 +580,10 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
               )}
               {!readOnly && canAddSource && (
                 <>
-                  <div className="flex items-center gap-2">
+                  {/* Phones: the username gets its own full-width row, the
+                      platform picker and Add sit below it (at 390 the one-row
+                      form squeezed the input to "Enter user…"). sm+: one row. */}
+                  <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
                     <input
                       type="text"
                       value={newUsername}
@@ -585,24 +595,32 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                         }
                       }}
                       placeholder="Enter username (e.g. @brandname)"
-                      className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+                      className="min-w-0 flex-1 basis-full sm:basis-0 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                     />
-                    <select
+                    {/* The app's standard dropdown, like the deal pickers
+                        above it (owner, 2026-10-29: *"it should look like the
+                        other ones across the ui for dropdown"*). */}
+                    <Select
                       value={newPlatform}
-                      onChange={(e) =>
-                        setNewPlatform(
-                          e.target.value as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
-                        )
+                      onValueChange={(v) =>
+                        setNewPlatform(v as "INSTAGRAM" | "TIKTOK" | "YOUTUBE")
                       }
-                      className="surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                     >
-                      <option value="INSTAGRAM">Instagram</option>
-                      <option value="TIKTOK">TikTok</option>
-                      {/* YouTube added 2026-09-02 — it has a real data source
-                          now (YouTube Data API v3). FACEBOOK is deliberately
-                          absent: it still has none. */}
-                      <option value="YOUTUBE">YouTube</option>
-                    </select>
+                      <SelectTrigger
+                        aria-label="Platform"
+                        className="w-auto flex-1 shrink-0 gap-1.5 sm:flex-none"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="INSTAGRAM">Instagram</SelectItem>
+                        <SelectItem value="TIKTOK">TikTok</SelectItem>
+                        {/* YouTube added 2026-09-02 — it has a real data source
+                            now (YouTube Data API v3). FACEBOOK is deliberately
+                            absent: it still has none. */}
+                        <SelectItem value="YOUTUBE">YouTube</SelectItem>
+                      </SelectContent>
+                    </Select>
                     <button
                       type="button"
                       onClick={handleAddSource}
@@ -793,6 +811,13 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                 <div className="text-center py-8 text-themed/40 text-sm">
                   <Sparkles className="w-8 h-8 mx-auto mb-2 opacity-30" />
                   <p>Videos will appear after the next daily refresh.</p>
+                </div>
+              ) : editState === "readonly" ? (
+                /* Read-only (a brand deal the viewer is not in, or View-as):
+                   there is no add form above, so do not point at one. */
+                <div className="text-center py-8 text-themed/40 text-sm">
+                  <Sparkles className="w-8 h-8 mx-auto mb-2 opacity-30" />
+                  <p>No tracked creators on this UGC deal yet.</p>
                 </div>
               ) : (
                 <div className="text-center py-8 text-themed/40 text-sm">
