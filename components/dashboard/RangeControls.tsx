@@ -374,7 +374,13 @@ export function CampaignFilterSelect({
       >
         <SelectTrigger
           aria-label={ariaLabel}
-          className={cn("h-8 w-auto min-w-0 gap-1.5 px-2.5", className)}
+          // `!block truncate` on the value span: the trigger's own
+          // `line-clamp-1` + `whitespace-nowrap` clips a long name mid-letter
+          // with no ellipsis.
+          className={cn(
+            "h-8 w-auto min-w-0 gap-1.5 px-2.5 [&>span]:!block [&>span]:min-w-0 [&>span]:truncate",
+            className,
+          )}
         >
           <SelectValue />
         </SelectTrigger>

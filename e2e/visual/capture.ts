@@ -152,6 +152,36 @@ async function stubDealOutlook(page: Page): Promise<void> {
  * The runner's fullPage screenshot resizes the page, and Radix Select closes
  * on window resize, so the runner's own capture shows the popup fading out.
  */
+/**
+ * Open a Radix Select by its accessible name, optionally pick `option`, and
+ * take a VIEWPORT shot (`<slug>--<viewport>--<theme>.png`) of the result,
+ * scrolled so the trigger sits near the top. With no `option` the shot shows
+ * the open popup; with one, the closed trigger after the pick.
+ */
+function shootSelect(name: string, slug: string, option?: string) {
+  return async (page: Page) => {
+    const trigger = page.getByRole("combobox", { name });
+    await trigger.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollBy(0, -120));
+    await trigger.click();
+    await page.getByRole("listbox").waitFor();
+    if (option) {
+      await page.getByRole("option", { name: option }).click();
+      await page.getByRole("listbox").waitFor({ state: "detached" });
+    }
+    await page.waitForTimeout(500);
+    const vp = (page.viewportSize()?.width ?? 0) < 768 ? "mobile" : "desktop";
+    const theme = (await page.evaluate(() =>
+      document.documentElement.classList.contains("dark"),
+    ))
+      ? "dark"
+      : "light";
+    await page.screenshot({
+      path: path.join(SCREENSHOT_DIR, `${slug}--${vp}--${theme}.png`),
+    });
+  };
+}
+
 function openDealFilter(name: string, slug: string) {
   return async (page: Page) => {
     await page.getByRole("combobox", { name }).click();
@@ -185,6 +215,52 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inspiration-deal-filter",
     settleMs: 600,
     action: openDealFilter("Filter by UGC deal", "inspiration-deal-filter"),
+  },
+  {
+    // A long brand label, closed: it must ellipsise, never clip mid-letter.
+    slug: "inspiration-deal-filter-picked",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: shootSelect(
+      "Filter by UGC deal",
+      "inspiration-deal-filter-picked-shot",
+      "Lumen Skincare · Glow Serum",
+    ),
+  },
+  {
+    slug: "inspiration-deal-filter-long",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: shootSelect(
+      "Filter by UGC deal",
+      "inspiration-deal-filter-long-shot",
+      "Turbo AI Note Taker for Lectures",
+    ),
+  },
+  {
+    // Longer than the trigger's 18rem cap: ellipsis, not a mid-letter cut.
+    slug: "inspiration-deal-filter-overflow",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: shootSelect(
+      "Filter by UGC deal",
+      "inspiration-deal-filter-overflow-shot",
+      "Northwind Botanicals · Glow Serum Summer Launch Partnership",
+    ),
+  },
+  {
+    // Tracked competitors' own deal picker, same dropdown as the filter.
+    slug: "inspiration-panel-picker-open",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: shootSelect("Choose UGC deal", "inspiration-panel-picker-open-shot"),
+  },
+  {
+    // The Videos card's range picker, now the same dropdown as its deal filter.
+    slug: "creator-videos-range-open",
+    path: "/review/harness/creator-videos-grouped",
+    settleMs: 600,
+    action: shootSelect("Videos range", "creator-videos-range-open-shot"),
   },
   {
     slug: "creator-videos-deal-filter",

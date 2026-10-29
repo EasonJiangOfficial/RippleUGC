@@ -19,17 +19,45 @@ const mocks = vi.hoisted(() => ({
   prisma: { campaign: { findFirst: vi.fn() } },
 }));
 
-/** The live brand deals (lib/inspiration/brand-deals.ts runs for real). */
-const LIVE: Record<string, unknown> = {
-  "live-master": {
-    id: "live-master",
-    name: "Lift Off",
-    userId: "admin-1",
-    brandId: null,
-    isMaster: true,
-    brand: null,
-  },
+/**
+ * Every campaign the brand-deal lookup can see (lib/inspiration/brand-deals.ts
+ * runs for real). `matches` honours each field of the Prisma half it is
+ * given, so the 404 cases below fail if a guard leaves the predicate: the
+ * invite-only row is otherwise a live master, the archived row is otherwise
+ * live, and the private row is flagged joinable.
+ */
+type Row = {
+  id: string;
+  name: string;
+  userId: string;
+  brandId: string | null;
+  isMaster: boolean;
+  isJoinable: boolean;
+  archivedAt: Date | null;
+  masterCampaignId: string | null;
+  brand: null;
 };
+const base = { brandId: null, isMaster: true, isJoinable: true, archivedAt: null, masterCampaignId: null, brand: null };
+const ROWS: Row[] = [
+  { ...base, id: "live-master", name: "Lift Off", userId: "admin-1" },
+  { ...base, id: "invite-master", name: "Invite", userId: "admin-1", isJoinable: false },
+  { ...base, id: "archived-master", name: "Old", userId: "admin-1", archivedAt: new Date("2026-01-01") },
+  { ...base, id: "their-deal", name: "Secret", userId: "creator-2", isMaster: false },
+  { ...base, id: "their-replica", name: "Lift Off", userId: "creator-2", masterCampaignId: "live-master" },
+];
+type Where = {
+  id?: string;
+  isJoinable?: boolean;
+  archivedAt?: null;
+  masterCampaignId?: null;
+  OR?: unknown;
+};
+const matches = (r: Row, w: Where) =>
+  (w.id === undefined || r.id === w.id) &&
+  (w.isJoinable !== true || r.isJoinable) &&
+  (w.archivedAt !== null || r.archivedAt === null) &&
+  (w.masterCampaignId !== null || r.masterCampaignId === null) &&
+  (!w.OR || r.isMaster || r.brandId !== null);
 
 vi.mock("@/lib/community", () => ({
   resolveActingUserId: () => mocks.resolveActingUserId(),
@@ -78,12 +106,14 @@ beforeEach(() => {
   mocks.requireInspirationUser.mockResolvedValue({ userId: ME, error: null });
   mocks.listCampaignInspirationSources.mockResolvedValue([{ id: "src-1" }]);
   // Not the viewer's deal, unless a test sets one. The brand-deal lookup is
-  // told apart by its predicate (`isJoinable`); invite-only, archived and
-  // private ids are absent from LIVE, as the real query would leave them.
+  // told apart by carrying the predicate (`isJoinable` is in its where); it
+  // filters ROWS by every field it names.
   mocks.ownDeal = null;
   mocks.prisma.campaign.findFirst.mockImplementation(
-    async ({ where }: { where: { id: string; userId?: string; isJoinable?: boolean } }) =>
-      where.isJoinable === true ? (LIVE[where.id] ?? null) : mocks.ownDeal,
+    async ({ where }: { where: Where & { userId?: string } }) =>
+      "isJoinable" in where
+        ? (ROWS.find((r) => matches(r, where)) ?? null)
+        : mocks.ownDeal,
   );
 });
 
@@ -102,13 +132,17 @@ describe("GET inspiration — a live brand deal the viewer is not in", () => {
     );
   });
 
-  it("needs the inspiration plan, like Popular creators", async () => {
+  it("needs the inspiration plan, and without it is the same 404 as any id (no probing)", async () => {
     mocks.requireInspirationUser.mockResolvedValue({
       userId: null,
       error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
     });
-    const res = await call("live-master");
-    expect(res.status).toBe(403);
+    const live = await call("live-master");
+    const missing = await call("nope");
+    expect(live.status).toBe(404);
+    expect(await live.json()).toEqual(await missing.json());
+    // The plan gate answered first: the brand-deal row was never looked up.
+    expect(mocks.prisma.campaign.findFirst).toHaveBeenCalledTimes(2);
     expect(mocks.listCampaignInspirationSources).not.toHaveBeenCalled();
   });
 
@@ -116,6 +150,7 @@ describe("GET inspiration — a live brand deal the viewer is not in", () => {
     ["another creator's private deal", "their-deal"],
     ["an invite-only master", "invite-master"],
     ["an archived master", "archived-master"],
+    ["another creator's replica of a live deal", "their-replica"],
   ])("%s → 404, nothing listed", async (_label, id) => {
     const res = await call(id);
     expect(res.status).toBe(404);

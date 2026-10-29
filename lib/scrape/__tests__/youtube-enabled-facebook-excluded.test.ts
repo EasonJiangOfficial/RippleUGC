@@ -122,7 +122,8 @@ describe("the creator-facing add-a-competitor schema", () => {
 describe("the add-a-competitor UI offers YouTube and not Facebook", () => {
   it("has a YouTube option in the platform picker", () => {
     const src = source("components/campaigns/InspirationSection.tsx");
-    expect(src).toContain('<option value="YOUTUBE">YouTube</option>');
+    // The picker is the app's Radix Select since 2026-10-29 (was <option>).
+    expect(src).toContain('<SelectItem value="YOUTUBE">YouTube</SelectItem>');
     expect(src).not.toContain('value="FACEBOOK"');
   });
 });

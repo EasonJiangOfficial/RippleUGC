@@ -353,11 +353,15 @@ function ProContent({
           // now a constant of the theme instead of a function of the video.
           <div className="sticky top-2 z-20 -mx-1 flex flex-col gap-2 rounded-2xl sm:flex-row sm:items-center sm:gap-3 border border-themed bg-[var(--surface)] px-3 py-2.5">
             {dealFilter && (
-              <div className="shrink-0">
+              <div className="min-w-0 shrink-0">
                 <CampaignFilterSelect
                   options={dealFilterOptions}
                   value={selectedDeal ?? ""}
                   onChange={(id) => onSelectDeal(id || null)}
+                  // Room for "Brand · Deal" beside the chips; the whole row
+                  // on phones, where the bar stacks.
+                  className="max-w-[18rem] max-sm:w-full max-sm:max-w-full"
+                  labelClassName="max-sm:w-full"
                 />
               </div>
             )}

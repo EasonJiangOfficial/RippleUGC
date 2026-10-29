@@ -187,9 +187,8 @@ describe("<CreatorVideosCard /> — query params", () => {
   it("the phone sort select drives the same sort as the tabs", async () => {
     renderCard();
     await screen.findByText("1–12 of 24");
-    fireEvent.change(screen.getByRole("combobox", { name: "Videos sort" }), {
-      target: { value: "comments" },
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: "Videos sort" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Comments" }));
     await waitFor(() => expect(lastQuery().get("sort")).toBe("comments"));
     expect(screen.getByRole("button", { name: "Comments" })).toHaveAttribute("aria-pressed", "true");
   });
@@ -205,15 +204,13 @@ describe("<CreatorVideosCard /> — query params", () => {
   it("the range select refetches with that range; custom waits for both dates", async () => {
     renderCard();
     await screen.findByText("1–12 of 24");
-    fireEvent.change(screen.getByRole("combobox", { name: "Videos range" }), {
-      target: { value: "week" },
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: "Videos range" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Week" }));
     await waitFor(() => expect(lastQuery().get("range")).toBe("week"));
 
     const before = topVideoCalls().length;
-    fireEvent.change(screen.getByRole("combobox", { name: "Videos range" }), {
-      target: { value: "custom" },
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: "Videos range" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Custom" }));
     fireEvent.change(screen.getByLabelText("Videos range start"), {
       target: { value: "2026-10-01" },
     });

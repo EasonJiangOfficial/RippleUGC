@@ -8,7 +8,8 @@
  * Pinned: only live joinable masters (standalone, or the brand org's own row);
  * never a replica, another creator's private deal, an invite-only, archived or
  * community deal; a deal the user holds a replica of is dropped (it shows once,
- * under their own deals); "Brand" + name labels; sorted by brand, then name.
+ * under their own deals); "Brand · Deal" labels, on own deals too; one A to Z
+ * list by that label; the query is capped.
  *
  * The campaign fixture honours the Prisma half of the predicate it is given,
  * so the JS half and the dedupe run for real.
@@ -72,7 +73,10 @@ import {
   listLiveBrandDeals,
 } from "@/lib/inspiration/brand-deals";
 import { GET } from "@/app/api/inspiration/deals/route";
-import { inspirationBrandDealOptions } from "@/lib/inspiration/campaign-selector";
+import {
+  inspirationBrandDealOptions,
+  inspirationCampaignOptions,
+} from "@/lib/inspiration/campaign-selector";
 
 const ME = "creator-1";
 
@@ -158,13 +162,24 @@ beforeEach(() => {
 });
 
 describe("listLiveBrandDeals", () => {
-  it("lists only live joinable masters, minus held ones, sorted by brand then name", async () => {
+  it("lists only live joinable masters, minus held ones, A to Z by label", async () => {
+    // Labels: "Acme · Glow", "Beta Co · Glow", "Lift Off", "Zen". Branded and
+    // standalone deals interleave; no second A-Z run after the standalone ones.
     expect(await listLiveBrandDeals(ME)).toEqual([
-      { id: "m-lift", name: "Lift Off", brandName: null },
-      { id: "m-zen", name: "Zen", brandName: null },
       { id: "m-acme-glow", name: "Glow", brandName: "Acme" },
       { id: "m-beta-glow", name: "Glow", brandName: "Beta Co" },
+      { id: "m-lift", name: "Lift Off", brandName: null },
+      { id: "m-zen", name: "Zen", brandName: null },
     ]);
+  });
+
+  it("caps the query, masters first", async () => {
+    await listLiveBrandDeals(ME);
+    const live = prismaMock.campaign.findMany.mock.calls.find(
+      ([a]) => (a as { where: { isJoinable?: boolean } }).where.isJoinable,
+    )![0] as { take?: number; orderBy?: unknown };
+    expect(live.take).toBe(500);
+    expect(live.orderBy).toEqual([{ isMaster: "desc" }, { createdAt: "desc" }]);
   });
 
   it("another user, who holds no replica, sees the held deal too", async () => {
@@ -180,6 +195,17 @@ describe("listLiveBrandDeals", () => {
         { id: "c", name: "Zen", brandName: null },
       ]).map((o) => o.name),
     ).toEqual(["Acme · Glow", "Beta Co · Glow", "Zen"]);
+  });
+
+  it("the viewer's own deals carry the brand too, so two own 'Glow' deals differ", () => {
+    expect(
+      inspirationCampaignOptions([
+        { id: "r1", name: "Glow", brand: { orgType: "BRAND", brandName: "Acme" } },
+        { id: "r2", name: "Glow", brand: { orgType: "BRAND", brandName: "Beta Co" } },
+        { id: "r3", name: "Glow", brand: null },
+        { id: "r4", name: "Acme launch", brand: { orgType: "BRAND", brandName: "Acme" } },
+      ]).map((o) => o.name),
+    ).toEqual(["Acme · Glow", "Beta Co · Glow", "Glow", "Acme launch"]);
   });
 });
 
@@ -209,10 +235,10 @@ describe("GET /api/inspiration/deals", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.deals.map((d: { id: string }) => d.id)).toEqual([
-      "m-lift",
-      "m-zen",
       "m-acme-glow",
       "m-beta-glow",
+      "m-lift",
+      "m-zen",
     ]);
   });
 

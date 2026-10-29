@@ -1,7 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Target, ChevronDown, AlertCircle } from "lucide-react";
+import { Target, AlertCircle } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/shadcn/select";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import {
   inspirationBrandDealOptions,
@@ -138,12 +145,12 @@ export function CampaignInspirationPanel({
    * <InspirationSection> is remounted on every campaign change (key={selectedId})
    * so it cannot show the previous campaign's sources while the new fetch is in
    * flight. Now that the picker lives INSIDE that block, the remount also
-   * destroys the <select> the user is operating: a keyboard user pressing ↓
-   * fires change, the node is replaced, and focus falls to <body> mid-selection.
+   * destroys the trigger the user is operating: a keyboard pick closes the
+   * popup, the node is replaced, and focus falls to <body> mid-selection.
    * Re-focus the freshly-mounted node so keyboard selection keeps working.
    */
   const refocusPicker = useRef(false);
-  const pickerRef = useCallback((el: HTMLSelectElement | null) => {
+  const pickerRef = useCallback((el: HTMLButtonElement | null) => {
     if (el && refocusPicker.current) {
       refocusPicker.current = false;
       el.focus();
@@ -157,33 +164,39 @@ export function CampaignInspirationPanel({
    * now rides into <InspirationSection> as its headerAccessory instead.
    * Label stays sr-only: the strip holds exactly one control, and the owner's
    * whole ask in this pass was to take small labels OFF this page.
+   *
+   * The app's standard dropdown (components/shadcn/select.tsx), like the page's
+   * deal filter above it, never a native <select> (owner, 2026-10-29: *"it
+   * should look like the other ones across the ui for dropdown"*).
    */
   const campaignPicker =
     !loading && !error && campaigns.length > 0 && selectedId ? (
-      <div className="relative">
+      <div className="min-w-0 max-w-full">
         <label htmlFor="campaign-picker" className="sr-only">
           Choose UGC deal
         </label>
-        <select
-          id="campaign-picker"
-          ref={pickerRef}
+        <Select
           value={selectedId}
-          onChange={(e) => {
+          onValueChange={(next) => {
             refocusPicker.current = true;
-            setSelectedId(e.target.value);
+            setSelectedId(next);
           }}
-          className="appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors hover:bg-themed-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
         >
-          {campaigns.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-        <ChevronDown
-          className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
-          aria-hidden
-        />
+          <SelectTrigger
+            id="campaign-picker"
+            ref={pickerRef}
+            className="h-9 w-auto min-w-0 max-w-[18rem] gap-1.5 [&>span]:!block [&>span]:min-w-0 [&>span]:truncate"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="max-h-[min(22rem,var(--radix-select-content-available-height))]">
+            {campaigns.map((c) => (
+              <SelectItem key={c.id} value={c.id}>
+                {c.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
     ) : undefined;
 

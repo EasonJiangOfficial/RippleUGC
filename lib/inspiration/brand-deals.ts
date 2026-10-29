@@ -18,6 +18,7 @@ import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { requireInspirationUser } from "@/lib/plan";
 import { listCampaignInspirationSources } from "@/lib/refresh/inspiration-read";
 import { resolveCampaignNicheId } from "@/lib/campaign/niche-stamp";
+import { inspirationDealLabel } from "@/lib/inspiration/campaign-selector";
 
 /** The Prisma half. The other half compares two columns, so it is JS. */
 export const LIVE_BRAND_DEAL_WHERE = {
@@ -76,9 +77,18 @@ export async function findLiveBrandDeal(
 }
 
 /**
+ * Rows the Prisma half may load. Production, 2026-10-28: 27 live deals. The
+ * cap only bounds a runaway: masters first, so brand-linked creator rows (the
+ * JS half drops them) can never crowd a real master out.
+ * ponytail: a fixed cap, page the query if Ripple ever has 500+ live deals.
+ */
+const LIVE_BRAND_DEAL_CAP = 500;
+
+/**
  * Every live brand deal, minus the ones the user already holds a replica of
- * (that deal shows once, under the user's own deals). Sorted by brand name,
- * then deal name.
+ * (that deal shows once, under the user's own deals). Sorted A to Z by the
+ * label the filter shows ("Brand · Deal", or the deal name), so branded and
+ * standalone deals read as one alphabetical list.
  */
 export async function listLiveBrandDeals(
   sessionUserId: string,
@@ -87,6 +97,8 @@ export async function listLiveBrandDeals(
     prisma.campaign.findMany({
       where: LIVE_BRAND_DEAL_WHERE,
       select: LIVE_BRAND_DEAL_SELECT,
+      orderBy: [{ isMaster: "desc" }, { createdAt: "desc" }],
+      take: LIVE_BRAND_DEAL_CAP,
     }) as Promise<LiveBrandDealRow[]>,
     prisma.campaign.findMany({
       where: { userId: sessionUserId, archivedAt: null },
@@ -105,10 +117,10 @@ export async function listLiveBrandDeals(
         ? m.brand?.brandName || m.brand?.name || null
         : null,
     }))
-    .sort(
-      (a, b) =>
-        (a.brandName ?? "").localeCompare(b.brandName ?? "") ||
-        a.name.localeCompare(b.name),
+    .sort((a, b) =>
+      inspirationDealLabel(a.name, a.brandName).localeCompare(
+        inspirationDealLabel(b.name, b.brandName),
+      ),
     );
 }
 
@@ -119,7 +131,8 @@ export async function listLiveBrandDeals(
  *
  * Read-only, and only the deal's admin-curated popular creators: the master's
  * other links are its members' handles and manual adds. Gated like GET
- * /api/inspiration/popular-creators, which serves the same rows. The gate
+ * /api/inspiration/popular-creators, which serves the same rows; without the
+ * plan it is the same 404 as any other id. The gate
  * lives here, not in the route, because that route's OWN-deal read stays on
  * the software (LITE) gate (lib/agent/__tests__/ripple-agent-access-mirrors-
  * server.test.ts).
@@ -127,9 +140,11 @@ export async function listLiveBrandDeals(
 export async function brandDealInspirationResponse(
   id: string,
 ): Promise<NextResponse | null> {
-  if (!(await findLiveBrandDeal(id))) return null;
+  // Plan first, and a refusal is the route's plain 404: a non-Pro session
+  // must not tell "live brand deal" (403) from "not one" (404) by probing ids.
   const { error } = await requireInspirationUser();
-  if (error) return error;
+  if (error) return null;
+  if (!(await findLiveBrandDeal(id))) return null;
   return NextResponse.json({
     sources: await listCampaignInspirationSources(id, { popularOnly: true }),
     campaignNicheId: await resolveCampaignNicheId(id),

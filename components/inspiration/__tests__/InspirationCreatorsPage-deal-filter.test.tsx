@@ -349,9 +349,8 @@ describe("Inspiration page — UGC deal filter", () => {
     await waitFor(() => expect(tracked()).toBe("deal-b"));
 
     // A pick inside the panel does not move the page filter.
-    fireEvent.change(screen.getByLabelText("Choose UGC deal"), {
-      target: { value: "deal-a" },
-    });
+    fireEvent.click(screen.getByLabelText("Choose UGC deal"));
+    fireEvent.click(await screen.findByRole("option", { name: "Phrasly" }));
     await waitFor(() => expect(tracked()).toBe("deal-a"));
     expect(dealSelect()).toHaveTextContent("Gym reels");
 

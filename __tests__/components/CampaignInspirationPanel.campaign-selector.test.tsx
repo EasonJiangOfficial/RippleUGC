@@ -115,8 +115,8 @@ beforeEach(() => {
   global.fetch = fetchMock as unknown as typeof fetch;
 });
 
-function campaignSelect(): HTMLSelectElement {
-  return screen.getByLabelText("Choose UGC deal") as HTMLSelectElement;
+function campaignSelect(): HTMLElement {
+  return screen.getByLabelText("Choose UGC deal");
 }
 
 describe("CampaignInspirationPanel campaign selector", () => {
@@ -137,13 +137,22 @@ describe("CampaignInspirationPanel campaign selector", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("Choose UGC deal")).toBeInTheDocument();
     });
-    const select = campaignSelect();
-    const labels = Array.from(select.options).map((o) => o.textContent);
-    const values = Array.from(select.options).map((o) => o.value);
+    // The app's Radix Select: open it and read the options it offers.
+    fireEvent.click(campaignSelect());
+    const options = await screen.findAllByRole("option");
+    const labels = options.map((o) => o.textContent);
     expect(labels).toEqual(["Summer drops", "Gym reels"]);
-    expect(values).toEqual(["camp-a", "camp-b"]);
     expect(labels).not.toContain("Creator Catalyst UGC Program");
-    expect(values).not.toContain("camp-community");
+    // Picking the second really selects camp-b (the value behind the label).
+    fireEvent.click(options[1]);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.map((c) => String(c[0]))).toContain(
+        "/api/campaigns/camp-b/inspiration",
+      ),
+    );
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).not.toContain(
+      "/api/campaigns/camp-community/inspiration",
+    );
   });
 
   it("selecting campaign A scopes same-campaign creators to A, not community-only members", async () => {
@@ -170,7 +179,8 @@ describe("CampaignInspirationPanel campaign selector", () => {
     await waitFor(() => {
       expect(screen.getByText("@alice_on_a")).toBeInTheDocument();
     });
-    fireEvent.change(campaignSelect(), { target: { value: "camp-b" } });
+    fireEvent.click(campaignSelect());
+    fireEvent.click(await screen.findByRole("option", { name: "Gym reels" }));
     await waitFor(() => {
       expect(screen.getByText("@bob_on_b")).toBeInTheDocument();
     });
