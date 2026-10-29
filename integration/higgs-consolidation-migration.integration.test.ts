@@ -7,8 +7,8 @@ import { promisify } from "node:util";
 import { PrismaClient, type PostStatus } from "@prisma/client";
 import { resolveTestDatabaseUrl } from "./db";
 import {
-  DEST, DEST_ACCOUNTS, DEST_FOLDER, DEST_POSTS, MASTER, MIGRATION, OWNER,
-  SOURCE, SOURCE_ACCOUNTS, SOURCE_FOLDER, SOURCE_POSTS,
+  DEST, DEST_ACCOUNTS, DEST_FOLDER, DEST_PAY, DEST_POSTS, DEST_TARGETS, MASTER, MIGRATION, OWNER,
+  SOURCE, SOURCE_ACCOUNTS, SOURCE_FOLDER, SOURCE_PAY, SOURCE_POSTS, SOURCE_TARGETS,
 } from "../scripts/verify-higgs-consolidation";
 
 /**
@@ -129,7 +129,8 @@ async function rows(db: PrismaClient, table: string): Promise<Record<string, Rec
 const OTHER_USER = "higgs-other-member";
 const day = (n: number) => new Date(Date.UTC(2026, 8, 1 + n, 15));
 
-/** The production shapes of the read-only capture (counts, statuses, routes), with the real pinned ids. */
+/** The production shapes of the read-only capture (counts, statuses, routes), with the real pinned
+ * ids: posts, accounts, folders, and every pinned target and pay row id the guards check. */
 async function seed(db: PrismaClient): Promise<void> {
   await db.user.createMany({ data: [
     { id: OWNER, email: "owner@higgs.test" },
@@ -160,25 +161,25 @@ async function seed(db: PrismaClient): Promise<void> {
     ...SOURCE_POSTS.map((id, i) => ({ id, userId: OWNER, campaignId: SOURCE, driveWatchFolderId: SOURCE_FOLDER, status: srcStatus(i), publishJobId: i < 11 ? `job-${id}` : null })),
     ...DEST_POSTS.map((id, i) => ({ id, userId: OWNER, campaignId: DEST, driveWatchFolderId: DEST_FOLDER, status: dstStatus(i), publishJobId: i < 15 ? `job-${id}` : null })),
   ].map((p, n) => ({ ...p, description: "", scheduledAt: day(n % 20), updatedAt: day(1) })) });
-  // 33 + 45 targets. A PARTIALLY_PUBLISHED post failed 8 of its 21 sends.
+  // 33 + 45 targets, on the pinned target ids. A PARTIALLY_PUBLISHED post failed 8 of its 21 sends.
   const targets: { id: string; scheduledPostId: string; connectedAccountId: string; status: "PUBLISHED" | "FAILED" }[] = [];
   let failed = 0;
   SOURCE_POSTS.slice(0, 11).forEach((post, i) => SOURCE_ACCOUNTS.forEach((acc) =>
-    targets.push({ id: `t-${post}-${acc}`, scheduledPostId: post, connectedAccountId: acc, status: i >= 4 && failed < 8 && ++failed ? "FAILED" : "PUBLISHED" })));
+    targets.push({ id: SOURCE_TARGETS[targets.length], scheduledPostId: post, connectedAccountId: acc, status: i >= 4 && failed < 8 && ++failed ? "FAILED" : "PUBLISHED" })));
   DEST_POSTS.slice(0, 15).forEach((post) => DEST_ACCOUNTS.forEach((acc) =>
-    targets.push({ id: `t-${post}-${acc}`, scheduledPostId: post, connectedAccountId: acc, status: "PUBLISHED" })));
+    targets.push({ id: DEST_TARGETS[targets.length - SOURCE_TARGETS.length], scheduledPostId: post, connectedAccountId: acc, status: "PUBLISHED" })));
   await db.postTarget.createMany({ data: targets.map((t) => ({ ...t, updatedAt: day(2) })) });
-  // 31 + 57 PlatformPost (pay) rows; 18 + 45 linked to a published target.
+  // 31 + 57 PlatformPost (pay) rows on the pinned pay ids; 18 + 45 linked to a published target.
   const linkable = (accounts: string[]) => targets.filter((t) => t.status === "PUBLISHED" && accounts.includes(t.connectedAccountId));
-  const pay = (accounts: string[], total: number, linked: number) => Array.from({ length: total }, (_, i) => {
+  const pay = (accounts: string[], ids: string[], linked: number) => ids.map((id, i) => {
     const target = i < linked ? linkable(accounts)[i] : undefined;
     const account = target?.connectedAccountId ?? accounts[i % 3];
     return {
-      id: `pp-${accounts[0]}-${i}`, connectedAccountId: account, platformPostId: `native-${accounts[0]}-${i}`,
+      id, connectedAccountId: account, platformPostId: `native-${accounts[0]}-${i}`,
       platform: platforms[accounts.indexOf(account)], postedAt: day(i % 20), scheduledPostTargetId: target?.id ?? null,
     };
   });
-  await db.platformPost.createMany({ data: [...pay(SOURCE_ACCOUNTS, 31, 18), ...pay(DEST_ACCOUNTS, 57, 45)] });
+  await db.platformPost.createMany({ data: [...pay(SOURCE_ACCOUNTS, SOURCE_PAY, 18), ...pay(DEST_ACCOUNTS, DEST_PAY, 45)] });
   // Sanity: the shapes the migration pins.
   const [c] = await db.$queryRawUnsafe<{ t: number; pp: number }[]>(`SELECT (SELECT count(*) FROM "PostTarget")::int AS t, (SELECT count(*) FROM "PlatformPost")::int AS pp`);
   expect(c).toEqual({ t: 78, pp: 88 });
@@ -328,9 +329,22 @@ describe("20261029100000_higgs_consolidation under prisma migrate deploy", () =>
     { tag: "publishing", code: "HIGGS_SKIP_G11_POSTS", mutate: (d) => d.$executeRawUnsafe(`UPDATE "ScheduledPost" SET status = 'PUBLISHING' WHERE id = $1`, DEST_POSTS[16]).then(() => undefined) },
     { tag: "target_publishing", code: "HIGGS_SKIP_G13_TARGETS", mutate: (d) => d.$executeRawUnsafe(`UPDATE "PostTarget" SET status = 'PUBLISHING' WHERE "scheduledPostId" = $1 AND status = 'FAILED'`, SOURCE_POSTS[4]).then(() => undefined) },
     // Shrink or move of a pinned row still skips; growth does not (the growth case above).
-    { tag: "pay_lost", code: "HIGGS_SKIP_G17_PAY_RECORDS", mutate: (d) => d.platformPost.delete({ where: { id: `pp-${DEST_ACCOUNTS[0]}-56` } }).then(() => undefined) },
-    { tag: "target_lost", code: "HIGGS_SKIP_G13_TARGETS", mutate: (d) => d.postTarget.delete({ where: { id: `t-${DEST_POSTS[0]}-${DEST_ACCOUNTS[0]}` } }).then(() => undefined) },
+    { tag: "pay_lost", code: "HIGGS_SKIP_G17_PAY_RECORDS", mutate: (d) => d.platformPost.delete({ where: { id: DEST_PAY[56] } }).then(() => undefined) },
+    { tag: "target_lost", code: "HIGGS_SKIP_G13_TARGETS", mutate: (d) => d.postTarget.delete({ where: { id: DEST_TARGETS[0] } }).then(() => undefined) },
     { tag: "pinned_post_deleted", code: "HIGGS_SKIP_G13_TARGETS", mutate: (d) => d.scheduledPost.delete({ where: { id: SOURCE_POSTS[0] } }).then(() => undefined) },
+    // ...and growth in the same window cannot hide it (each passed the old count floors).
+    { tag: "target_lost_masked", code: "HIGGS_SKIP_G13_TARGETS", mutate: async (d) => {
+      await d.postTarget.delete({ where: { id: SOURCE_TARGETS[0] } });
+      await d.postTarget.createMany({ data: SOURCE_ACCOUNTS.slice(0, 2).map((acc) => ({ scheduledPostId: SOURCE_POSTS[20], connectedAccountId: acc })) });
+    } },
+    { tag: "pinned_post_deleted_masked", code: "HIGGS_SKIP_G13_TARGETS", mutate: async (d) => {
+      await d.scheduledPost.delete({ where: { id: SOURCE_POSTS[0] } });
+      await d.postTarget.createMany({ data: SOURCE_ACCOUNTS.map((acc) => ({ scheduledPostId: SOURCE_POSTS[21], connectedAccountId: acc })) });
+    } },
+    { tag: "pay_lost_masked", code: "HIGGS_SKIP_G17_PAY_RECORDS", mutate: async (d) => {
+      await d.platformPost.delete({ where: { id: DEST_PAY[0] } });
+      await d.platformPost.create({ data: { connectedAccountId: DEST_ACCOUNTS[1], platformPostId: "scraped-meanwhile", platform: "TIKTOK", postedAt: new Date() } });
+    } },
     { tag: "pinned_post_moved", code: "HIGGS_SKIP_G11_POSTS", mutate: (d) => d.$executeRawUnsafe(`UPDATE "ScheduledPost" SET "campaignId" = NULL WHERE id = $1`, SOURCE_POSTS[20]).then(() => undefined) },
     { tag: "outside_open", code: "HIGGS_SKIP_G14_OUTSIDE_TARGETS", mutate: async (d) => {
       const p = await d.scheduledPost.create({ data: { userId: OWNER, description: "", scheduledAt: day(40), status: "SCHEDULED" } });

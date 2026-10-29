@@ -7,14 +7,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  classify, DEST, DEST_ACCOUNTS, DEST_FOLDER, DEST_POSTS, MASTER, MIGRATION, MIN_PAY_RECORDS, MIN_TARGETS, OWNER,
-  SOURCE, SOURCE_ACCOUNTS, SOURCE_FOLDER, SOURCE_POSTS, type HiggsFacts,
+  classify, DEST, DEST_ACCOUNTS, DEST_FOLDER, DEST_PAY, DEST_POSTS, DEST_TARGETS, MASTER, MIGRATION, OWNER,
+  SOURCE, SOURCE_ACCOUNTS, SOURCE_FOLDER, SOURCE_PAY, SOURCE_POSTS, SOURCE_TARGETS, type HiggsFacts,
 } from "../verify-higgs-consolidation";
 
 const moved = (): HiggsFacts => ({
   ledger: "applied",
   source: { exists: true, archived: true, archiveReason: "MANUAL", masterCampaignIdNull: true, posts: 0, accounts: 0, folders: 0, otherFkRefs: 0, replicas: 0, adminConnections: 0, payRecords: 0 },
-  dest: { exists: true, active: true, inMaster: true, ownerActiveMemberRows: 1, posts: 56, accounts: 6, folders: 2, distinctDriveFolders: 2, payRecords: 88 },
+  dest: { exists: true, active: true, inMaster: true, ownerActiveMemberRows: 1, posts: 56, accounts: 6, folders: 2, distinctDriveFolders: 2, payRecords: 88, pinnedPayRecords: 88 },
   accounts: { sourcePinnedOnSource: 0, sourcePinnedOnDest: 3, destPinnedOnDest: 3, pinnedLivePostForMe: 6 },
   folders: { sourceFolder: "dest", destFolder: "dest", routesIntact: true },
   posts: { sourcePinnedExisting: 26, destPinnedExisting: 30, sourcePinnedOnSource: 0, sourcePinnedOnDest: 26, destPinnedOnDest: 30, sourcePinnedWithSourceFolder: 26, destPinnedWithDestFolder: 30, pinnedTargets: 78, pinnedTargetsOffDest: 0 },
@@ -23,7 +23,7 @@ const moved = (): HiggsFacts => ({
 const untouched = (): HiggsFacts => ({
   ledger: "applied",
   source: { exists: true, archived: false, archiveReason: null, masterCampaignIdNull: true, posts: 26, accounts: 3, folders: 1, otherFkRefs: 0, replicas: 0, adminConnections: 0, payRecords: 31 },
-  dest: { exists: true, active: true, inMaster: true, ownerActiveMemberRows: 1, posts: 30, accounts: 3, folders: 1, distinctDriveFolders: 1, payRecords: 57 },
+  dest: { exists: true, active: true, inMaster: true, ownerActiveMemberRows: 1, posts: 30, accounts: 3, folders: 1, distinctDriveFolders: 1, payRecords: 57, pinnedPayRecords: 57 },
   accounts: { sourcePinnedOnSource: 3, sourcePinnedOnDest: 0, destPinnedOnDest: 3, pinnedLivePostForMe: 6 },
   folders: { sourceFolder: "source", destFolder: "dest", routesIntact: true },
   posts: { sourcePinnedExisting: 26, destPinnedExisting: 30, sourcePinnedOnSource: 26, sourcePinnedOnDest: 0, destPinnedOnDest: 30, sourcePinnedWithSourceFolder: 26, destPinnedWithDestFolder: 30, pinnedTargets: 78, pinnedTargetsOffDest: 33 },
@@ -34,9 +34,9 @@ describe("classify", () => {
     expect(classify(moved())).toEqual({ verdict: "MOVED", failed: [] });
   });
 
-  it("MOVED tolerates growth after the move: new targets and new pay rows", () => {
+  it("MOVED tolerates growth after the move: new posts, targets and pay rows (the pinned ones all still there)", () => {
     const f = moved();
-    f.posts.pinnedTargets = 90;
+    f.dest.posts = 70;
     f.dest.payRecords = 120;
     expect(classify(f).verdict).toBe("MOVED");
   });
@@ -79,7 +79,10 @@ describe("classify", () => {
     ["provenance lost", (f) => { f.posts.sourcePinnedWithSourceFolder = 25; }],
     ["a target lost", (f) => { f.posts.pinnedTargets = 77; }],
     ["a target account off dest", (f) => { f.posts.pinnedTargetsOffDest = 1; }],
-    ["a pay record lost", (f) => { f.dest.payRecords = 87; }],
+    ["a pay record lost", (f) => { f.dest.payRecords = 87; f.dest.pinnedPayRecords = 87; }],
+    // Growth cannot hide a loss: the count is unchanged, a pinned id is gone.
+    ["a pay record lost while the scraper added one", (f) => { f.dest.pinnedPayRecords = 87; }],
+    ["a target lost while a shell was filled", (f) => { f.posts.pinnedTargets = 77; }],
     ["a disconnected account", (f) => { f.accounts.pinnedLivePostForMe = 5; }],
     ["a second active member row", (f) => { f.dest.ownerActiveMemberRows = 2; }],
     ["an FK row left on the source", (f) => { f.source.otherFkRefs = 1; }],
@@ -122,10 +125,16 @@ describe("pins match the migration", () => {
     }
     expect([SOURCE_POSTS.length, DEST_POSTS.length]).toEqual([26, 30]);
   });
-  it("floors growing rows at the verifier's minimums, instead of pinning exact counts", () => {
-    const int = (name: string) => Number(sql.match(new RegExp(`${name}\\s+CONSTANT int\\s+:= (\\d+);`))?.[1]);
-    expect(int("c_src_targets_min") + int("c_dst_targets_min")).toBe(MIN_TARGETS);
-    expect(int("c_src_pay_min") + int("c_dst_pay_min")).toBe(MIN_PAY_RECORDS);
+  it("pins every target and pay row by id, the same ids as the verifier, and floors nothing", () => {
+    for (const [name, ids, n] of [["c_src_targets", SOURCE_TARGETS, 33], ["c_dst_targets", DEST_TARGETS, 45], ["c_src_pay", SOURCE_PAY, 31], ["c_dst_pay", DEST_PAY, 57]] as const) {
+      expect(array(name), name).toEqual(ids);
+      expect([...ids].sort(), `${name} sorted`).toEqual(ids);
+      expect(ids.length, name).toBe(n);
+    }
+    // Each pinned set is compared whole, so growth elsewhere cannot cover a lost row.
+    expect(sql).toContain(`WHERE id = ANY (c_src_targets) AND "scheduledPostId" = ANY (c_src_posts)) <> cardinality(c_src_targets)`);
+    expect(sql).toContain(`WHERE id = ANY (c_dst_pay) AND "connectedAccountId" = ANY (c_dst_accounts)) <> cardinality(c_dst_pay)`);
+    expect(sql).not.toMatch(/_min\b|\) < c_/);
     expect(sql).not.toMatch(/IS DISTINCT FROM c_(src|dst)_posts/);
   });
   it("locks what its guards read: posts holding a source-account target, and the admin-connection table", () => {

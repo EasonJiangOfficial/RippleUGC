@@ -29,13 +29,16 @@
 -- Prisma does not print the warning, so a skip is silent at deploy time:
 --   scripts/verify-higgs-consolidation.ts (READ ONLY) prints MOVED / SKIPPED / PARTIAL.
 --
--- Pins are today's production state (read-only capture 2026-10-29T01:38:28Z). EXACT for what
--- does not change in normal use: owner, master, master owner, the 6 account ids, the 2 folder
--- ids and routes. FLOORS for what grows every day (daily shells, Drive imports, the scraper):
--- each of the 56 dry-run post ids (26 + 30) that still exists must sit on its own deal, rows
--- created since move too; at least 33 + 45 PostTargets on those posts (so no pinned post that
--- carried a target is gone; an EMPTY pinned shell may have been deleted); at least 31 + 57
--- PlatformPost rows. Any shrink or move of a pinned row skips.
+-- Pins are today's production state (read-only captures 2026-10-29T01:38:28Z and the id
+-- read after it). EXACT for what does not change in normal use: owner, master, master owner,
+-- the 6 account ids, the 2 folder ids and routes. For the rows that GROW every day (daily
+-- shells, Drive fills, the scraper) every PINNED row must still be there, by id: each of the 56
+-- dry-run post ids (26 + 30) that still exists sits on its own deal (an EMPTY pinned shell may
+-- have been deleted); each of the 78 pinned PostTarget ids (33 + 45, the dry run's, unchanged)
+-- sits on a pinned post of its own deal, so a pinned post that carried a target is not gone;
+-- each of the 88 pinned PlatformPost ids (31 + 57: the dry run's 87 plus the scraper's one)
+-- sits on its own deal's accounts. New rows are allowed and move with the rest. Any loss or
+-- move of a pinned row skips, however much grew meanwhile (a count floor let growth hide it).
 -- Every database except production has none of these deals and skips with a NOTICE.
 --
 -- NOT EXPRESSIBLE IN SQL (the writer checks these; this file cannot): the Redis
@@ -77,11 +80,55 @@ DECLARE
     'cmrv8axze000vnr0o64vlkgih', 'cmrv8azb90012nr0ogt0rf8tj', 'cmrvgijkc00djnr0og9k76xy2', 'cms0wum230002lb04hp6qw3eh',
     'cms4nfvt10002jx0499zvrcmd', 'cms6klwrq0002js04rg3qeudv', 'cms7pppcp0003lb046ufp1lyw', 'cms95wapw0002la046n2zgu00',
     'cmsb5j3bu0003l904jf3nx4wl', 'cmsc8jwpr0002jx04bdsog99s'];
-  -- Floors, not exact counts: these rows grow in normal use.
-  c_src_targets_min CONSTANT int  := 33;
-  c_dst_targets_min CONSTANT int  := 45;
-  c_src_pay_min     CONSTANT int  := 31;
-  c_dst_pay_min     CONSTANT int  := 57;
+  -- Pinned rows that must ALL still exist (new rows may join them): PostTarget, PlatformPost.
+  c_src_targets   CONSTANT text[] := ARRAY[
+    'cmrtzxi0t0004qn0oy58r7402', 'cmrtzxi0t0005qn0o4or57itw', 'cmrtzxi0t0006qn0ozmvoooxu', 'cmrtzxj5g000bqn0o1rxq13ky',
+    'cmrtzxj5g000cqn0o13ur77i8', 'cmrtzxj5g000dqn0oj20b2h94', 'cmrtzxkgx000iqn0ov7taz4ge', 'cmrtzxkgx000jqn0o1hqzuc47',
+    'cmrtzxkgx000kqn0obfoyfw1g', 'cmrtzxlpa000pqn0owrr73rui', 'cmrtzxlpa000qqn0oc857qspl', 'cmrtzxlpa000rqn0o4nu8owds',
+    'cmrux8319001imx0o6cnpe1fw', 'cmrux8319001jmx0odbmqvmh3', 'cmrux8319001kmx0oisi2jf3p', 'cmrux844r001pmx0oevgc5x1g',
+    'cmrux844r001qmx0oo3omtioy', 'cmrux844r001rmx0oy1ql9xzx', 'cmrux857u001wmx0o5lr3mt2k', 'cmrux857u001xmx0o7f2o96lp',
+    'cmrux857u001ymx0os536s0mo', 'cmrux86e80023mx0of3nppwdc', 'cmrux86e80024mx0olyfhdd4m', 'cmrux86e80025mx0o9565bv51',
+    'cmrux87eg002amx0o0zhlnxvl', 'cmrux87eg002bmx0ouaponqwy', 'cmrux87eg002cmx0ovvprqr73', 'cmrux88m1002hmx0owcut49dl',
+    'cmrux88m1002imx0oal7g4en4', 'cmrux88m1002jmx0o4p6vjz2j', 'cmrvgikp400drnr0okfidfbxb', 'cmrvgikp400dsnr0omp7arzu9',
+    'cmrvgikp400dtnr0oycm5w4an'];
+  c_dst_targets   CONSTANT text[] := ARRAY[
+    'cmqzx637o0009lf04dmm8azay', 'cmqzx637o000alf04llks6vzb', 'cmqzx637o000blf04pzw1i6ml', 'cmqzxursi0000l804bi76bws6',
+    'cmqzxursi0001l804dko0pztq', 'cmqzxursi0002l804sow06nd4', 'cmr0ymgnq0abep511ykxrr8sr', 'cmr0ymgnq0abfp511nnthbarg',
+    'cmr0ymgnq0abgp511a56eip0w', 'cmr0ymiig0ablp511110jk3o8', 'cmr0ymiig0abmp511ki9clfxy', 'cmr0ymiig0abnp511unu5w692',
+    'cmru059kp000wqn0od1cft5vo', 'cmru059kp000xqn0o4bvcmjrp', 'cmru059kp000yqn0o2n35jlmn', 'cmru05agw0013qn0oiwx2iglr',
+    'cmru05agw0014qn0ortms8j98', 'cmru05agw0015qn0o50hfecdh', 'cmru05bji001aqn0o4iw07g10', 'cmru05bji001bqn0o5r4y9lia',
+    'cmru05bji001cqn0oasos8wb1', 'cmru05cm6001hqn0osw46dgrv', 'cmru05cm6001iqn0ozwim4r2b', 'cmru05cm6001jqn0on06us86e',
+    'cmrv8asal0004nr0o85df61r3', 'cmrv8asal0005nr0ofoy3t6f0', 'cmrv8asal0006nr0o0soyayku', 'cmrv8atry000bnr0omkppp2ao',
+    'cmrv8atry000cnr0orsyhge4x', 'cmrv8atry000dnr0orevn972l', 'cmrv8av7a000inr0o1xr8ckwk', 'cmrv8av7a000jnr0omzryni28',
+    'cmrv8av7a000knr0ojtj8d7wq', 'cmrv8awnh000pnr0ons3jjyyv', 'cmrv8awnh000qnr0od5q0ptcr', 'cmrv8awnh000rnr0o2ylc2oq3',
+    'cmrv8axzz000wnr0olxc8j7mb', 'cmrv8axzz000xnr0ogo1384fb', 'cmrv8axzz000ynr0owa5vyt7z', 'cmrv8azbu0013nr0ovz37gutx',
+    'cmrv8azbu0014nr0o5srw6177', 'cmrv8azbu0015nr0ong5cz1b7', 'cmrvgijm500dknr0okkh9a0v5', 'cmrvgijm500dlnr0o0pd02sg0',
+    'cmrvgijm500dmnr0o3xmrsv5p'];
+  c_src_pay       CONSTANT text[] := ARRAY[
+    'cmqzib89j000lky0498ktrsyv', 'cmqzib8cb000nky04ft7b2tqe', 'cmqzih6e5000nkm0ajob20ywa', 'cmqzih6fa000pkm0amzqttft1',
+    'cmqzik7pu002pjr04iprn1y76', 'cmqzik7qq002rjr04y79jc6hj', 'cmrum289m007pn00oqp5desk3', 'cmrum28eh007tn00o5bulz6x6',
+    'cmrum28ig007xn00oj4umcluy', 'cmrusv7al00gyn00ound8i191', 'cmrusv7ex00h2n00odeq7d4j0', 'cmrusv7iv00h6n00o7eujgpz0',
+    'cmrv15vph010kn00oel3iex72', 'cmrv15vuj010on00o384cdp07', 'cmrv15vyo010sn00o9ub5qduo', 'cmrvzwqp3007cs80oly5tx5hw',
+    'cmrvzwqu0007gs80o3puc81rk', 'cmrvzwqx5007ks80on5lakaxj', 'cmrzuein200hts59v0fk0lksg', 'cmrzuek4400hxs59vl6mzoaee',
+    'cmrzuf7uz00jps59v58akzijv', 'cmrzuf9dd00jts59vdumdidwl', 'cmrzufuhb00lds59v3t95kips', 'cmrzufvyb00lhs59vfdmp744a',
+    'cms1gzk8o05tkqo0ol90b5pej', 'cms1gzoct05uoqo0o10ult66w', 'cms34liv405asmg0oaez7hcxi', 'cms34lloc05c0mg0o4i8xgvgf',
+    'cms4k1kz102gxpm0oop232jvb', 'cms4k1o4m02i9pm0owjx6sa91', 'cms5q3bit0byvru0or8v3yf8w'];
+  c_dst_pay       CONSTANT text[] := ARRAY[
+    'cmqzhfrr90013kt0b0057dlb6', 'cmqzhfrum0015kt0b1y44cnj5', 'cmqzhl0mb000xhu0apmfw975q', 'cmqzhl0n9000zhu0abh4e5v7n',
+    'cmqzhn4y2002lhu0adx10lqqk', 'cmqzhn4yz002nhu0a7l0m6skx', 'cmqzxzhvq001lp111t8k3pcxj', 'cmqzxzi2x001rp11108hugflq',
+    'cmr028ywg00igp511g1fyjyt9', 'cmr028z2z00imp511tjm850na', 'cmr0a13vj080np5119x7wfmju', 'cmr0yit86000tjy0480wl09nj',
+    'cmr10xjn201tcny119vr6yvij', 'cmr10xjvf01tiny1172saekqp', 'cmr19uugl000dp911qsxbcx11', 'cmr19uulq000jp911rrxgof9k',
+    'cmr1ix95l01fdob11r55gq98j', 'cmr2hkrzi0007pk11yztf9zsl', 'cmr2qhz3q0074qa11dcp26k7u', 'cmr2vbnlt00beqa11jsda0jxp',
+    'cmrujv58u005gn00ohtr9rddn', 'cmrujv5ee005kn00of79dbbwj', 'cmrujv5ja005on00of731lkcm', 'cmruwvk6v00q3n00ogceufws9',
+    'cmruwvkbd00q7n00ow8ij00d4', 'cmruwvkfh00qbn00o4cm4timl', 'cmrv7x1qe0007t40ownjxdivq', 'cmrv7x1ue000bt40odo6zdky5',
+    'cmrv7x1xf000ft40ocxwsj9mz', 'cmrvx3l72003xs80ocpx2k7em', 'cmrvx3lcq0041s80oazqis2sa', 'cmrvx3lhp0045s80owc667fcu',
+    'cmrwglyys006dni0odl97uswe', 'cmrwglz3e006hni0oswbdeiqr', 'cmrwglz7t006lni0o4nt9zbfv', 'cmrwn2kp7004knh0oazbp0oq2',
+    'cmrwn2ku9004onh0osd68t8pf', 'cmrwn2kzs004snh0ok09gvcx3', 'cmrwtick4000dmy0osbropkjr', 'cmrwticpx000hmy0orqjpb0dk',
+    'cmrwticub000lmy0ozyfuqf24', 'cmryo7hua06b3s20obbfl3xx1', 'cmryo7hw106b7s20onspgvqb8', 'cmryo7hxn06bbs20oslz9u2sg',
+    'cmryo7lwm06czs20ov0l4ijqm', 'cmryo7lyp06d3s20od0ta0yui', 'cmryo7m0h06d7s20ooef9lpmn', 'cmryo7pn506ers20ohxtq17jg',
+    'cmryo7pow06evs20oa54bycbj', 'cmryo7pqm06ezs20owzakttkh', 'cmrzu9drd004vs59vt4sa1vkf', 'cmrzu9iyf0057s59ve9c53dsa',
+    'cmrzua39h006ls59vmjhrarik', 'cmrzuflf600kps59v48gcq1ua', 'cmrzufmyn00kts59vp71j7gkt', 'cmrzufoih00kxs59vz6nv1h6l',
+    'cmvrsmzfs0smrkz0x4q0v0jg1'];
   c_settings_omit CONSTANT text[] := ARRAY['id', 'name', 'createdAt', 'updatedAt', 'masterCampaignId', 'logo', 'color'];
   c_pay_omit      CONSTANT text[] := ARRAY['viewCount', 'likeCount', 'commentCount', 'shareCount', 'savedCount', 'updatedAt', 'viewsSyncedAt', 'mediaUrl', 'thumbnailMirroredAt'];
   -- Prisma stores DateTime as UTC in timestamp(3) WITHOUT time zone; never trust the session zone.
@@ -249,8 +296,8 @@ BEGIN
     END IF;
     -- G11: every pinned post (the writer's 26 + 30 dry-run set) that still exists sits on its
     -- own deal. Rows created since (daily shells, imports) are allowed and move with the rest;
-    -- a deleted pinned post with targets fails G13's floor. Every post on both deals is the
-    -- owner's, none PUBLISHING, none VA-grid managed.
+    -- a deleted pinned post with targets fails G13 (its pinned targets are gone). Every post
+    -- on both deals is the owner's, none PUBLISHING, none VA-grid managed.
     IF EXISTS (SELECT 1 FROM "ScheduledPost"
                 WHERE (id = ANY (c_src_posts) AND "campaignId" IS DISTINCT FROM c_src)
                    OR (id = ANY (c_dst_posts) AND "campaignId" IS DISTINCT FROM c_dst))
@@ -268,11 +315,11 @@ BEGIN
                                    AND f."userId" = p."userId")) THEN
       RAISE EXCEPTION 'HIGGS_SKIP_G12_PROVENANCE: invalid folder provenance' USING ERRCODE = 'HG001';
     END IF;
-    -- G13: at least the pinned target counts on the pinned posts (a filled shell adds some; a
-    -- lost target or a deleted pinned post with targets drops below); none PUBLISHING; every
-    -- target's account is on its post's deal.
-    IF (SELECT count(*) FROM "PostTarget" WHERE "scheduledPostId" = ANY (c_src_posts)) < c_src_targets_min
-       OR (SELECT count(*) FROM "PostTarget" WHERE "scheduledPostId" = ANY (c_dst_posts)) < c_dst_targets_min
+    -- G13: every pinned target still exists on a pinned post of its own deal, by id (a filled
+    -- shell may ADD targets, but cannot hide a lost one, or a deleted pinned post's); none
+    -- PUBLISHING; every target's account is on its post's deal.
+    IF (SELECT count(*) FROM "PostTarget" WHERE id = ANY (c_src_targets) AND "scheduledPostId" = ANY (c_src_posts)) <> cardinality(c_src_targets)
+       OR (SELECT count(*) FROM "PostTarget" WHERE id = ANY (c_dst_targets) AND "scheduledPostId" = ANY (c_dst_posts)) <> cardinality(c_dst_targets)
        OR EXISTS (SELECT 1 FROM "PostTarget" t JOIN "ScheduledPost" p ON p.id = t."scheduledPostId"
                    WHERE p."campaignId" IN (c_src, c_dst)
                      AND (t.status = 'PUBLISHING'
@@ -316,11 +363,12 @@ BEGIN
                 WHERE "campaignId" = c_src OR "connectedAccountId" = ANY (c_src_accounts)) THEN
       RAISE EXCEPTION 'HIGGS_SKIP_G16_ADMIN_CONNECTION: an admin connection names the source' USING ERRCODE = 'HG001';
     END IF;
-    -- G17: at least the pinned PlatformPost (pay record) counts per deal, by the account's deal.
-    -- The scraper adds rows (one since the dry run); fewer means pay history went missing.
-    IF (SELECT count(*) FROM "PlatformPost" pp JOIN "ConnectedAccount" a ON a.id = pp."connectedAccountId" WHERE a."campaignId" = c_src) < c_src_pay_min
-       OR (SELECT count(*) FROM "PlatformPost" pp JOIN "ConnectedAccount" a ON a.id = pp."connectedAccountId" WHERE a."campaignId" = c_dst) < c_dst_pay_min THEN
-      RAISE EXCEPTION 'HIGGS_SKIP_G17_PAY_RECORDS: fewer pay records than pinned' USING ERRCODE = 'HG001';
+    -- G17: every pinned PlatformPost (pay record) still exists on its own deal's accounts, by id.
+    -- The scraper ADDS rows (one since the dry run); a missing pinned one is lost pay history,
+    -- even when a new one landed meanwhile.
+    IF (SELECT count(*) FROM "PlatformPost" WHERE id = ANY (c_src_pay) AND "connectedAccountId" = ANY (c_src_accounts)) <> cardinality(c_src_pay)
+       OR (SELECT count(*) FROM "PlatformPost" WHERE id = ANY (c_dst_pay) AND "connectedAccountId" = ANY (c_dst_accounts)) <> cardinality(c_dst_pay) THEN
+      RAISE EXCEPTION 'HIGGS_SKIP_G17_PAY_RECORDS: a pinned pay record is gone or moved' USING ERRCODE = 'HG001';
     END IF;
 
     -- SNAPSHOT for the post-checks (the writer's captured plan).
