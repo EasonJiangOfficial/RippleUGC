@@ -13,9 +13,19 @@
  *  6. Defaults the campaign picker to the brand's program campaign
  *     (isProgramCampaign) even when a newer creator copy leads the list;
  *     falls back to the first entry when no program flag is present.
+ *
+ * The pickers are the app's standard dropdown (components/ui/SelectField,
+ * owner 2026-10-29: "the ui need to match"), not native <select>s, so the
+ * tests open the trigger and click the option instead of fireEvent.change.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import {
+  closeOptions,
+  openOptions,
+  pickOption,
+  selectedText,
+} from "@/__tests__/helpers/select-field";
 import { ToastProvider } from "@/lib/toast-context";
 import { ToastWrapper } from "@/components/ui/ToastWrapper";
 import { AddPaymentModal } from "@/components/brand/AddPaymentModal";
@@ -124,18 +134,19 @@ function renderModal(
   return { onCreated, onClose };
 }
 
+/** Wait until the roster has loaded (the trigger leaves "Loading creators..."). */
+async function findLoadedCreatorTrigger() {
+  const trigger = await screen.findByLabelText("Creator");
+  await waitFor(() => expect(selectedText(trigger)).toBe("Select creator..."));
+  return trigger;
+}
+
 async function fillHappyPath() {
-  const creatorSelect = (await screen.findByLabelText(
-    "Creator",
-  )) as HTMLSelectElement;
-  await screen.findByRole("option", { name: "Alice" });
-  fireEvent.change(creatorSelect, { target: { value: "cr-1" } });
+  await pickOption(await findLoadedCreatorTrigger(), "Alice");
   fireEvent.change(screen.getByLabelText("Amount in dollars"), {
     target: { value: "125.5" },
   });
-  fireEvent.change(screen.getByLabelText("Payment method"), {
-    target: { value: "WISE" },
-  });
+  await pickOption(screen.getByLabelText("Payment method"), "Wise");
 }
 
 beforeEach(() => {
@@ -152,13 +163,25 @@ afterEach(() => {
 describe("AddPaymentModal", () => {
   it("loads and lists the brand's creators (name, or email when unnamed)", async () => {
     renderModal();
-    expect(await screen.findByRole("option", { name: "Alice" })).toBeTruthy();
-    expect(
-      await screen.findByRole("option", { name: "bob@x.com" }),
-    ).toBeTruthy();
+    const names = openOptions(await findLoadedCreatorTrigger()).map((o) =>
+      o.textContent?.trim(),
+    );
+    expect(names).toEqual(["Alice", "bob@x.com"]);
+    closeOptions();
     expect(
       fetchCalls.filter((c) => c.url.startsWith("/api/brand/creators")),
     ).toHaveLength(1);
+  });
+
+  it("Escape closes an open picker menu but keeps the modal open", async () => {
+    const { onClose } = renderModal();
+    openOptions(await findLoadedCreatorTrigger());
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+    // With no menu open, Escape still closes the modal.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("POSTs the full payload and refreshes the parent list on success", async () => {
@@ -205,11 +228,7 @@ describe("AddPaymentModal", () => {
 
   it("blocks a non-positive amount before any network call", async () => {
     renderModal();
-    const creatorSelect = (await screen.findByLabelText(
-      "Creator",
-    )) as HTMLSelectElement;
-    await screen.findByRole("option", { name: "Alice" });
-    fireEvent.change(creatorSelect, { target: { value: "cr-1" } });
+    await pickOption(await findLoadedCreatorTrigger(), "Alice");
     fireEvent.change(screen.getByLabelText("Amount in dollars"), {
       target: { value: "0" },
     });
@@ -229,14 +248,17 @@ describe("AddPaymentModal", () => {
       { id: "camp-program", name: "UGC Program", isProgramCampaign: true },
     ]);
 
-    const campaignSelect = (await screen.findByLabelText(
-      "UGC Deal",
-    )) as HTMLSelectElement;
-    await waitFor(() => expect(campaignSelect.value).toBe("camp-program"));
+    const campaignTrigger = await screen.findByLabelText("UGC Deal");
+    await waitFor(() =>
+      expect(
+        within(campaignTrigger).getByTestId("deal-option-camp-program"),
+      ).toBeTruthy(),
+    );
 
     // The selector stays fully usable: the copy can still be picked.
-    fireEvent.change(campaignSelect, { target: { value: "camp-copy" } });
-    expect(campaignSelect.value).toBe("camp-copy");
+    await pickOption(campaignTrigger, /UGC Program \(Alice\)/);
+    expect(within(campaignTrigger).getByTestId("deal-option-camp-copy")).toBeTruthy();
+    expect(within(campaignTrigger).queryByTestId("deal-option-camp-program")).toBeNull();
   });
 
   it("falls back to the first campaign when none is flagged as the program", async () => {
@@ -245,10 +267,10 @@ describe("AddPaymentModal", () => {
       { id: "camp-b", name: "Campaign B" },
     ]);
 
-    const campaignSelect = (await screen.findByLabelText(
-      "UGC Deal",
-    )) as HTMLSelectElement;
-    await waitFor(() => expect(campaignSelect.value).toBe("camp-a"));
+    const campaignTrigger = await screen.findByLabelText("UGC Deal");
+    await waitFor(() =>
+      expect(within(campaignTrigger).getByTestId("deal-option-camp-a")).toBeTruthy(),
+    );
   });
 
   it("surfaces the API error and does not refresh on a failed POST", async () => {

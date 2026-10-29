@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
 import {
@@ -107,22 +108,22 @@ export function PayoutCycleCard() {
 
       <div className="space-y-4">
         <div>
-          <label className="text-sm text-themed-muted mb-1.5 block">
+          <label
+            htmlFor="payout-cadence"
+            className="text-sm text-themed-muted mb-1.5 block"
+          >
             How often creators are paid
           </label>
-          <select
+          <SelectField
+            id="payout-cadence"
             value={payoutCadence}
-            onChange={(e) =>
-              setPayoutCadence(e.target.value as PayoutCadenceLabel)
-            }
-            className="glass-input w-full px-4 py-2.5 text-sm rounded-xl sm:max-w-xs"
-          >
-            {PAYOUT_CADENCE_LABELS.map((label) => (
-              <option key={label} value={label}>
-                {label}
-              </option>
-            ))}
-          </select>
+            onValueChange={(v) => setPayoutCadence(v as PayoutCadenceLabel)}
+            className="sm:max-w-xs"
+            options={PAYOUT_CADENCE_LABELS.map((label) => ({
+              value: label,
+              label,
+            }))}
+          />
           <p className="mt-1.5 text-xs text-themed-dim">
             Pay cycles automatically aggregate each creator&apos;s earnings into a
             payout on this schedule.
