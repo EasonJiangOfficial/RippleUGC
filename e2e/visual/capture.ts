@@ -158,6 +158,56 @@ async function stubDealOutlook(page: Page): Promise<void> {
  * scrolled so the trigger sits near the top. With no `option` the shot shows
  * the open popup; with one, the closed trigger after the pick.
  */
+/**
+ * Pick an option in an app SelectField / Radix Select (every product dropdown
+ * since the 2026-10-29 select sweep; `locator.selectOption` only drives a
+ * native <select>). Waits for the menu to close so the next step sees the page.
+ */
+async function pickSelect(
+  page: Page,
+  trigger: ReturnType<Page["getByTestId"]>,
+  option: string | number,
+) {
+  await trigger.click();
+  const item =
+    typeof option === "number"
+      ? page.getByRole("option").nth(option)
+      : page.getByRole("option", { name: option, exact: true });
+  await item.click();
+  await page.getByRole("listbox").waitFor({ state: "detached" });
+}
+
+/**
+ * Select sweep B9: shoot one dropdown CLOSED then OPEN as viewport shots
+ * (`<slug>-closed--…` / `<slug>-open--…`). Viewport, not fullPage: Radix
+ * closes on the runner's fullPage resize.
+ */
+function shootClosedOpen(
+  slug: string,
+  find: (page: Page) => ReturnType<Page["locator"]>,
+  prep?: (page: Page) => Promise<void>,
+) {
+  return async (page: Page) => {
+    if (prep) await prep(page);
+    const trigger = find(page).first();
+    await trigger.scrollIntoViewIfNeeded();
+    await trigger.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(300);
+    const vp = (page.viewportSize()?.width ?? 0) < 768 ? "mobile" : "desktop";
+    const theme = (await page.evaluate(() =>
+      document.documentElement.classList.contains("dark"),
+    ))
+      ? "dark"
+      : "light";
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, `${slug}-closed--${vp}--${theme}.png`) });
+    await trigger.click();
+    await page.getByRole("listbox").waitFor();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, `${slug}-open--${vp}--${theme}.png`) });
+    await page.keyboard.press("Escape");
+  };
+}
+
 function shootSelect(name: string, slug: string, option?: string) {
   return async (page: Page) => {
     const trigger = page.getByRole("combobox", { name });
@@ -327,6 +377,60 @@ const SURFACES: Surface[] = [
     settleMs: 600,
     action: shootSelect("Platform", "inspiration-platform-picker-open-shot"),
   },
+  // ═══ Select sweep B9 (owner 2026-10-29: "the ui need to match") ═══════════
+  {
+    slug: "b9-match-sort",
+    path: "/review/harness/views-frozen-rows",
+    settleMs: 800,
+    action: shootClosedOpen("b9-match-sort", (p) => p.getByRole("combobox", { name: /^Sort .*videos$/ })),
+  },
+  {
+    slug: "b9-add-to-planner-deal",
+    path: "/review/harness/add-to-planner-slideout?case=stored-script",
+    settleMs: 800,
+    action: shootClosedOpen("b9-add-to-planner-deal", (p) => p.locator("#planner-campaign-select")),
+  },
+  {
+    slug: "b9-all-creators-sort",
+    // The admin-curation harness crashes in AdminPublicCreatorsCard (stale
+    // fixture, not this sweep), so the B9 harness mounts the section alone.
+    path: "/review/harness/select-sweep-b9",
+    settleMs: 800,
+    action: shootClosedOpen("b9-all-creators-sort", (p) =>
+      p.getByTestId("b9-all-creators").getByRole("combobox", { name: "Sort", exact: true }),
+    ),
+  },
+  {
+    slug: "b9-popular-sort",
+    path: "/review/harness/select-sweep-b9",
+    settleMs: 800,
+    action: shootClosedOpen("b9-popular-sort", (p) =>
+      p.getByTestId("b9-popular").getByRole("combobox", { name: "Sort", exact: true }),
+    ),
+  },
+  {
+    slug: "b9-marketplace-sort",
+    path: "/review/harness/select-sweep-b9",
+    settleMs: 800,
+    action: shootClosedOpen("b9-marketplace-sort", (p) => p.locator("#mp-sort")),
+  },
+  {
+    // The inspiration-deal-filter harness stubs zero videos, so the grid
+    // (and its creator filter) never renders there; the B9 harness has videos.
+    slug: "b9-grid-filter-section",
+    path: "/review/harness/select-sweep-b9",
+    settleMs: 800,
+    action: shootClosedOpen("b9-grid-filter-section", (p) =>
+      p.getByTestId("b9-inspiration").getByRole("combobox", { name: "Filter by creator" }),
+    ),
+  },
+  {
+    // niche-grid opens on "This UGC deal" with the grid and its controls.
+    slug: "b9-grid-filter-picker",
+    path: "/review/harness/inspiration-picker-preview?case=niche-grid",
+    settleMs: 800,
+    action: shootClosedOpen("b9-grid-filter-picker", (p) => p.getByRole("combobox", { name: "Filter by creator" })),
+  },
   {
     slug: "creator-videos-sort-open",
     path: "/review/harness/creator-videos-grouped",
@@ -492,7 +596,7 @@ const SURFACES: Surface[] = [
     settleMs: 800,
     action: async (page: Page) => {
       await openKreaDeal(page);
-      await page.getByLabel("Account to attach").selectOption("acc-sc2");
+      await pickSelect(page, page.getByLabel("Account to attach"), 1);
       await page.getByLabel("Account to attach").evaluate((el) => el.scrollIntoView({ block: "center" }));
       await page.waitForTimeout(300);
     },
@@ -504,7 +608,7 @@ const SURFACES: Surface[] = [
     settleMs: 800,
     action: async (page: Page) => {
       await openKreaDeal(page);
-      await page.getByLabel("How to attach").selectOption("partner-handle");
+      await pickSelect(page, page.getByLabel("How to attach"), "Partner handle");
       await page.getByLabel("Snapchat handle").fill("kentsnaps");
       await page.getByTestId("partner-handle-rows").evaluate((el) => el.scrollIntoView({ block: "center" }));
       await page.waitForTimeout(300);
@@ -1118,15 +1222,9 @@ const SURFACES: Surface[] = [
       await page.getByTestId("batch-organise-new-video").click();
       await page.getByTestId("batch-organise-new-video").click();
       await page.waitForTimeout(200);
-      await page
-        .getByTestId("batch-assign-staged-1")
-        .selectOption({ label: "Video 1" });
-      await page
-        .getByTestId("batch-assign-staged-2")
-        .selectOption({ label: "Video 1" });
-      await page
-        .getByTestId("batch-assign-staged-3")
-        .selectOption({ label: "Video 2" });
+      await pickSelect(page, page.getByTestId("batch-assign-staged-1"), "Video 1");
+      await pickSelect(page, page.getByTestId("batch-assign-staged-2"), "Video 1");
+      await pickSelect(page, page.getByTestId("batch-assign-staged-3"), "Video 2");
       await page.waitForTimeout(300);
     },
   },
@@ -1150,9 +1248,7 @@ const SURFACES: Surface[] = [
       await page.getByTestId("batch-organise-new-video").click();
       await page.getByTestId("batch-organise-new-video").click();
       await page.waitForTimeout(200);
-      await page
-        .getByTestId("batch-assign-staged-1")
-        .selectOption({ label: "Video 1" });
+      await pickSelect(page, page.getByTestId("batch-assign-staged-1"), "Video 1");
       await page.waitForTimeout(300);
     },
   },
@@ -3382,9 +3478,7 @@ const SURFACES: Surface[] = [
     action: async (page) => {
       await page.getByRole("tab", { name: "This UGC deal" }).click();
       await page.waitForTimeout(300);
-      await page
-        .getByTestId("picker-notice-campaign")
-        .selectOption("camp-2");
+      await pickSelect(page, page.getByTestId("picker-notice-campaign"), "Gym reels");
       await page.waitForTimeout(600);
     },
   },
@@ -3880,12 +3974,12 @@ const SURFACES: Surface[] = [
     path: "/review/harness/admin-costs-sorting?costBrand=Northside%20Studio",
   },
   {
-    // Driven through the REAL <select>, not the URL — proves the control is
+    // Driven through the REAL dropdown, not the URL — proves the control is
     // wired, not just that the query param is honoured.
     slug: "admin-costs-filter-brand-via-control",
     path: "/review/harness/admin-costs-sorting",
     action: async (page) => {
-      await page.getByLabel("Brand").selectOption("Lumen Skincare");
+      await pickSelect(page, page.getByLabel("Brand"), "Lumen Skincare");
       await page.waitForTimeout(300);
     },
   },
@@ -4402,7 +4496,7 @@ const SURFACES: Surface[] = [
       const card = page.getByTestId("creator-videos-card");
       const tab = card.getByRole("button", { name: "Views", exact: true });
       if (await tab.isVisible()) await tab.click();
-      else await card.getByRole("combobox", { name: "Videos sort" }).selectOption("views");
+      else await pickSelect(page, card.getByRole("combobox", { name: "Videos sort" }), "Views");
       await card.getByRole("button", { name: "Next" }).click();
       await card.getByLabel("Videos page").filter({ hasText: /^13/ }).waitFor();
     },
@@ -4449,9 +4543,8 @@ async function fillHandOffBoard(page: Page, count: number): Promise<void> {
     await page.getByTestId("batch-organise-new-video").click();
   }
   for (let i = 0; i < count; i += 1) {
-    const select = page.getByTestId(`batch-assign-staged-${i + 1}`);
-    const value = await select.locator("option").nth(i + 1).getAttribute("value");
-    await select.selectOption(value ?? "");
+    // Option 0 is "unassigned"; staged clip i goes to Video i+1.
+    await pickSelect(page, page.getByTestId(`batch-assign-staged-${i + 1}`), i + 1);
   }
 }
 

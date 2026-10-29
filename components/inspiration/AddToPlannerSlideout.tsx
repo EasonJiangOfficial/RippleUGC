@@ -92,8 +92,9 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { ChevronDown, FileText, Plus } from "lucide-react";
+import { FileText, Plus } from "lucide-react";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
+import { SelectField } from "@/components/ui/SelectField";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
@@ -420,31 +421,25 @@ function AddToPlannerBody({
               </button>
             </div>
           ) : (
-            <div className="relative">
-              <select
-                id="planner-campaign-select"
-                value={campaignId}
-                onChange={(e) => setCampaignId(e.target.value)}
-                disabled={campaignsLoading || campaigns.length === 0}
-                className="w-full appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {campaignsLoading ? (
-                  <option value="">Loading UGC deals…</option>
-                ) : campaigns.length === 0 ? (
-                  <option value="">No UGC deals yet</option>
-                ) : (
-                  campaigns.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))
-                )}
-              </select>
-              <ChevronDown
-                className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
-                aria-hidden
-              />
-            </div>
+            <SelectField
+              id="planner-campaign-select"
+              value={campaignId}
+              onValueChange={setCampaignId}
+              disabled={campaignsLoading || campaigns.length === 0}
+              className="w-full"
+              placeholder={
+                campaignsLoading
+                  ? "Loading UGC deals…"
+                  : campaigns.length === 0
+                    ? "No UGC deals yet"
+                    : "Select a UGC deal"
+              }
+              options={
+                campaignsLoading
+                  ? []
+                  : campaigns.map((c) => ({ value: c.id, label: c.name }))
+              }
+            />
           )}
 
           {/* Stretch the CTA to match the w-full UGC-deal select above. */}

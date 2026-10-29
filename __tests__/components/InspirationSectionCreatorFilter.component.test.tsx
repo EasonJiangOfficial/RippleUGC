@@ -5,7 +5,7 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("framer-motion", async () => {
   const ReactMod = await import("react");
@@ -30,6 +30,7 @@ vi.mock("@/components/campaigns/InspirationCard", () => ({
 }));
 
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
+import { openOptions, pickOption } from "@/__tests__/helpers/select-field";
 
 const fetchMock = vi.fn();
 
@@ -105,37 +106,24 @@ async function renderSection() {
   });
 }
 
-function filterSelect(): HTMLSelectElement {
-  // Platform picker + creator filter are both comboboxes — pick the filter
-  // (the native <select>; the platform picker is the app's Radix Select).
-  const selects = screen
-    .getAllByRole("combobox")
-    .filter((s): s is HTMLSelectElement => s instanceof HTMLSelectElement);
-  const found = selects.find((s) =>
-    Array.from(s.options).some((o) => o.value === "all"),
-  );
-  if (!found) throw new Error("creator filter select not found");
-  return found;
+function filterSelect(): HTMLElement {
+  // Platform picker + creator filter are both the app's Radix Select now;
+  // the creator filter is the one labelled "Filter by creator".
+  return screen.getByRole("combobox", { name: "Filter by creator" });
 }
 
 describe("InspirationSection creator filters", () => {
   it("offers All tracked / Same campaign / Same niche group options", async () => {
     await renderSection();
-    const select = filterSelect();
-    expect(
-      within(select).getByRole("option", { name: "All tracked creators" }),
-    ).toBeInTheDocument();
-    expect(
-      within(select).getByRole("option", { name: "Same UGC deal" }),
-    ).toBeInTheDocument();
-    expect(
-      within(select).getByRole("option", { name: "Same niche" }),
-    ).toBeInTheDocument();
+    const names = openOptions(filterSelect()).map((o) => o.textContent);
+    expect(names).toContain("All tracked creators");
+    expect(names).toContain("Same UGC deal");
+    expect(names).toContain("Same niche");
   });
 
   it("Same campaign hides manually added creators' videos", async () => {
     await renderSection();
-    fireEvent.change(filterSelect(), { target: { value: "campaign" } });
+    await pickOption(filterSelect(), "Same UGC deal");
     await waitFor(() => {
       expect(screen.queryByText("manual video")).not.toBeInTheDocument();
       expect(screen.getByText("campaign video")).toBeInTheDocument();
@@ -145,7 +133,7 @@ describe("InspirationSection creator filters", () => {
 
   it("Same niche keeps only sources matching campaignNicheId", async () => {
     await renderSection();
-    fireEvent.change(filterSelect(), { target: { value: "niche" } });
+    await pickOption(filterSelect(), "Same niche");
     await waitFor(() => {
       expect(screen.getByText("manual video")).toBeInTheDocument();
       expect(screen.getByText("campaign video")).toBeInTheDocument();

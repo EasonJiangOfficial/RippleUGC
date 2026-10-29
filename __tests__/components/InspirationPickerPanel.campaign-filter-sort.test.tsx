@@ -25,9 +25,10 @@ vi.mock("@/lib/toast-context", async (importOriginal) => {
   };
 });
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { InspirationPickerPanel } from "@/components/posts/InspirationPickerPanel";
+import { closeOptions, openOptions, pickOption } from "@/__tests__/helpers/select-field";
 import { ToastProvider } from "@/lib/toast-context";
 import type { ReactNode } from "react";
 
@@ -174,18 +175,15 @@ describe("InspirationPickerPanel — This campaign filter/sort", () => {
       "Preview alice viral",
     ]);
     const filter = screen.getByRole("combobox", { name: /filter by creator/i });
-    expect(
-      within(filter).getByRole("option", { name: "All tracked creators" }),
-    ).toBeInTheDocument();
-    expect(
-      within(filter).getByRole("option", { name: "Same UGC deal" }),
-    ).toBeInTheDocument();
-    expect(
-      within(filter).getByRole("option", { name: "Same niche" }),
-    ).toBeInTheDocument();
-    expect(
-      within(filter).getByRole("option", { name: "@alice (2)" }),
-    ).toBeInTheDocument();
+    const names = openOptions(filter).map((o) => o.textContent);
+    expect(names).toEqual([
+      "All tracked creators",
+      "Same UGC deal",
+      "Same niche",
+      ...names.slice(3),
+    ]);
+    expect(names).toContain("@alice (2)");
+    closeOptions();
     expect(screen.getByRole("button", { name: "Most Recent" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -197,11 +195,10 @@ describe("InspirationPickerPanel — This campaign filter/sort", () => {
   });
 
   it("filters the grid to one creator", async () => {
-    const user = userEvent.setup();
     await renderCampaignTab();
-    await user.selectOptions(
+    await pickOption(
       screen.getByRole("combobox", { name: /filter by creator/i }),
-      "alice",
+      "@alice (2)",
     );
     expect(previewLabels()).toEqual([
       "Preview alice new",
@@ -236,21 +233,19 @@ describe("InspirationPickerPanel — This campaign filter/sort", () => {
   });
 
   it("Same campaign hides manually added creators", async () => {
-    const user = userEvent.setup();
     await renderCampaignTab();
-    await user.selectOptions(
+    await pickOption(
       screen.getByRole("combobox", { name: /filter by creator/i }),
-      "campaign",
+      "Same UGC deal",
     );
     expect(previewLabels()).toEqual(["Preview bob mid"]);
   });
 
   it("shows an empty state when the filter has no videos", async () => {
-    const user = userEvent.setup();
     await renderCampaignTab();
-    await user.selectOptions(
+    await pickOption(
       screen.getByRole("combobox", { name: /filter by creator/i }),
-      "quietone",
+      /^@quietone \(/,
     );
     expect(screen.queryByRole("button", { name: /preview /i })).not.toBeInTheDocument();
     expect(

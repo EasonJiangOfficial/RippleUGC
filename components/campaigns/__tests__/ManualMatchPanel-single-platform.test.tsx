@@ -16,6 +16,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useState } from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { pickOption } from "@/__tests__/helpers/select-field";
 
 const state = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
@@ -420,9 +421,7 @@ describe("D2 — one platform is one list", () => {
     const handles = () =>
       screen.getAllByText(/^@youtube_\d$/).map((n) => n.textContent);
     expect(handles()[0]).toBe("@youtube_9"); // most recent first
-    fireEvent.change(screen.getByRole("combobox", { name: "Sort videos" }), {
-      target: { value: "oldest" },
-    });
+    await pickOption(screen.getByRole("combobox", { name: "Sort videos" }), "Oldest");
     expect(handles()[0]).toBe("@youtube_0");
   });
 

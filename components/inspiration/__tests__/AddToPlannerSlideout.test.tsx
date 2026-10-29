@@ -10,6 +10,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { closeOptions, openOptions, selectedText } from "@/__tests__/helpers/select-field";
 import type { ReactNode } from "react";
 import {
   AddToPlannerSlideout,
@@ -635,14 +636,15 @@ describe("AddToPlannerSlideout — planner behaviours carried onto the shared bo
       ),
     );
     const select = await waitFor(() => {
-      const el = document.getElementById("planner-campaign-select") as HTMLSelectElement | null;
+      const el = document.getElementById("planner-campaign-select") as HTMLButtonElement | null;
       expect(el).not.toBeNull();
       expect(el!.disabled).toBe(false);
       return el!;
     });
     // COMMUNITY-org deals are filtered out; the first eligible one is picked.
-    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Summer Skincare"]);
-    expect(select.value).toBe("camp-1");
+    expect(selectedText(select)).toBe("Summer Skincare");
+    expect(openOptions(select).map((o) => o.textContent)).toEqual(["Summer Skincare"]);
+    closeOptions();
 
     fireEvent.click(screen.getByRole("button", { name: "Add to Auto Poster" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));

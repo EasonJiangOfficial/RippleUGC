@@ -33,6 +33,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { pickOption } from "@/__tests__/helpers/select-field";
 
 const state = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
@@ -847,9 +848,7 @@ describe("ManualMatchPanel — shared sort across both lists", () => {
     expect(order()).toEqual(["@ig_solo", "@ig_old_viral"]);
 
     // Flip to most views — the older viral post leads.
-    fireEvent.change(screen.getByLabelText("Sort unmatched videos"), {
-      target: { value: "most-views" },
-    });
+    await pickOption(screen.getByLabelText("Sort unmatched videos"), "Most views");
     expect(order()).toEqual(["@ig_old_viral", "@ig_solo"]);
   });
 });
@@ -1255,9 +1254,7 @@ describe("ManualMatchPanel — matched-videos pagination (5 per page)", () => {
     );
 
     // Flip the sort — the page must NOT stay stranded on a stale page 2.
-    fireEvent.change(screen.getByLabelText("Sort matched videos"), {
-      target: { value: "oldest" },
-    });
+    await pickOption(screen.getByLabelText("Sort matched videos"), "Oldest");
 
     await waitFor(() => {
       // "oldest" reverses the order — group 11 (oldest createdAt) is now

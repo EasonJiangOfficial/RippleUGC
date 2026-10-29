@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { Star, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { SectionHeader } from "./SectionHeader";
+import { CreatorSortSelect } from "./CreatorSortSelect";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { ErrorRetry } from "./ErrorRetry";
@@ -219,26 +220,16 @@ export function PopularCreatorsSection({
                   className="w-full rounded-xl border border-themed surface-secondary py-2 pl-9 pr-3 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none"
                 />
               </label>
-              <label className="flex items-center gap-2 text-xs text-themed-muted">
-                <span className="shrink-0">Sort</span>
-                <select
-                  aria-label="Sort"
+              <div className="flex items-center gap-2 text-xs text-themed-muted">
+                <span className="shrink-0" aria-hidden>
+                  Sort
+                </span>
+                <CreatorSortSelect
                   value={sort}
-                  onChange={(e) =>
-                    setSort(e.target.value as PopularCreatorSortKey)
-                  }
-                  title={
-                    POPULAR_CREATOR_SORTS.find((s) => s.key === sort)?.hint
-                  }
-                  className="rounded-xl border border-themed surface-secondary px-2.5 py-2 text-sm text-themed focus:border-[var(--color-primary)] focus:outline-none"
-                >
-                  {POPULAR_CREATOR_SORTS.map((option) => (
-                    <option key={option.key} value={option.key}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  onValueChange={(v) => setSort(v as PopularCreatorSortKey)}
+                  sorts={POPULAR_CREATOR_SORTS}
+                />
+              </div>
             </div>
           )}
 

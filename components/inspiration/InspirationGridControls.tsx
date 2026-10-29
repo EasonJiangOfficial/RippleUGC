@@ -5,6 +5,7 @@ import {
   type InspirationVideoSort,
 } from "@/lib/inspiration/video-sort";
 import { formatHandle } from "@/lib/platform-display";
+import { SelectField } from "@/components/ui/SelectField";
 
 export interface InspirationGridSourceOption {
   readonly id: string;
@@ -35,21 +36,21 @@ export function InspirationGridControls({
 }: InspirationGridControlsProps) {
   return (
     <div className="flex items-center gap-2 flex-wrap">
-      <select
+      <SelectField
         value={filterCreator}
-        onChange={(e) => onFilterCreator(e.target.value)}
+        onValueChange={onFilterCreator}
         aria-label="Filter by creator"
-        className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] min-w-0 max-w-full"
-      >
-        <option value="all">All tracked creators</option>
-        <option value="campaign">Same UGC deal</option>
-        {campaignNicheId ? <option value="niche">Same niche</option> : null}
-        {sources.map((s) => (
-          <option key={s.id} value={s.username}>
-            {formatHandle(s.username)} ({s.videoCount})
-          </option>
-        ))}
-      </select>
+        className="h-8 w-auto min-w-0 max-w-full text-xs"
+        options={[
+          { value: "all", label: "All tracked creators" },
+          { value: "campaign", label: "Same UGC deal" },
+          ...(campaignNicheId ? [{ value: "niche", label: "Same niche" }] : []),
+          ...sources.map((s) => ({
+            value: s.username,
+            label: `${formatHandle(s.username)} (${s.videoCount})`,
+          })),
+        ]}
+      />
       <div
         className="flex items-center surface-secondary border border-themed rounded-lg overflow-hidden"
         role="group"
