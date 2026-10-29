@@ -204,13 +204,14 @@ export function ReferenceFromUrlInput({
           size="md"
           variant="secondary"
           onClick={() => void submit()}
-          // "Add link", not "Add": the deal tab also carries the add-account
-          // form's "Add", and a screen reader would read two identical buttons.
-          aria-label="Add link"
+          // Visible "Add link", not "Add": the deal tab also carries the
+          // add-account form's "+ Add" a row below, and two identical labels
+          // read as one action, by eye and by screen reader.
           isLoading={pending}
           disabled={pending || !url.trim()}
+          className="shrink-0 whitespace-nowrap"
         >
-          {pending ? "Adding…" : "Add"}
+          {pending ? "Adding…" : "Add link"}
         </Button>
       </div>
       {error && (

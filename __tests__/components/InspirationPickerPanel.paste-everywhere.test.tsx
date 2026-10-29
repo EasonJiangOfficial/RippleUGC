@@ -113,14 +113,17 @@ async function clickTab(name: string) {
 }
 
 /** Type a link and submit it with the row's own button. The deal tab also
- *  carries the add-account form's "Add", so the paste button is named
- *  "Add link"; `getByRole` throws if that name is not unique on the panel. */
+ *  carries the add-account form's "Add", so the paste button READS "Add link"
+ *  (visible text, not only an aria-label); `getByRole` throws if that name is
+ *  not unique on the panel. */
 function paste(value: string) {
   const input = screen.getByLabelText(PASTE_LABEL);
   fireEvent.change(input, { target: { value } });
   const row = input.closest("div.flex") as HTMLElement;
   const button = screen.getByRole("button", { name: "Add link" });
   expect(within(row).getByRole("button", { name: "Add link" })).toBe(button);
+  expect(button.textContent?.trim()).toBe("Add link");
+  expect(button.hasAttribute("aria-label")).toBe(false);
   fireEvent.click(button);
 }
 
