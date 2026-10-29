@@ -98,7 +98,7 @@ vi.mock("@/lib/rate-limit", () => ({
 // Included monthly edits (2026-10-23). `remaining: 0` = every video is paid,
 // which is the money this suite asserts; tests that need included edits set it.
 // The real count is proven on Postgres in monthly-edit-budget.db.test.ts.
-const monthlyEdits = vi.hoisted(() => ({ remaining: 0 as number | null }));
+const monthlyEdits = vi.hoisted(() => ({ remaining: 0 as number | null | "PAUSED" }));
 vi.mock("@/lib/editor/monthly-edit-budget", () => ({
   remainingMonthlyEdits: vi.fn(async () => monthlyEdits.remaining),
 }));
@@ -462,6 +462,20 @@ describe("POST /api/editing/requests", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, creditsCharged: 0 });
     expect(fake.editRequests.size).toBe(1);
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+  });
+
+  // billing-F3 / ui-F2: a limit of 0 pauses editing. No "buy a pack" wall,
+  // no debit, no request, whatever the balance.
+  it("a paused plan (limit 0) is refused 403 with the paused sentence, never a 402", async () => {
+    await seedCreator("MAX", 8);
+    monthlyEdits.remaining = "PAUSED";
+    const res = await SUBMIT(
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [OWN] }),
+    );
+    expect(res.status).toBe(403);
+    expect(JSON.stringify(await res.json())).toContain("Editing is paused right now.");
+    expect(fake.editRequests.size).toBe(0);
     expect(fake.credits.ledgerEntries.size).toBe(0);
   });
 

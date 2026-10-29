@@ -162,7 +162,7 @@ export interface SiteSettingsData {
   maxProRefreshes: number;
   maxMaxRefreshes: number;
   // Edited videos a month included in each editing plan. null = unlimited,
-  // 0 = none included (SiteSettings.pro/maxMonthlyEditLimit).
+  // 0 = editing paused (SiteSettings.pro/maxMonthlyEditLimit).
   proMonthlyEditLimit: number | null;
   maxMonthlyEditLimit: number | null;
   viewFreezeDays: number;

@@ -111,7 +111,7 @@ const patchSchema = z.object({
   maxFreeRefreshes: z.number().int().min(0).max(100).optional(),
   maxProRefreshes: z.number().int().min(0).max(100).optional(),
   maxMaxRefreshes: z.number().int().min(0).max(100).optional(),
-  // Edits included per billing period. null = unlimited, 0 = every edit debits.
+  // Edits included per billing period. null = unlimited, 0 = editing paused.
   proMonthlyEditLimit: z.number().int().min(0).max(1000).nullable().optional(),
   maxMonthlyEditLimit: z.number().int().min(0).max(1000).nullable().optional(),
   viewFreezeDays: z.number().int().min(1).max(365).optional(),

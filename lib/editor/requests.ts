@@ -111,7 +111,11 @@ import {
   assertTrialEditBudget,
 } from "@/lib/editor/trial-subsidy";
 import { remainingMonthlyEdits } from "@/lib/editor/monthly-edit-budget";
-import { MONTHLY_EDIT_LIMIT_MESSAGE, paidEditUnits } from "@/lib/editor/ingredients";
+import {
+  MONTHLY_EDIT_LIMIT_MESSAGE,
+  MONTHLY_EDITING_PAUSED_MESSAGE,
+  paidEditUnits,
+} from "@/lib/editor/ingredients";
 import { isCreditExemptUser } from "@/lib/credits/plans";
 // Imported as well as re-exported below: `export … from` publishes a binding
 // without introducing one, and both windows are USED in this file.
@@ -1231,6 +1235,16 @@ export async function createEditRequest(
               now,
             )
           : 0;
+        // Limit 0 = editing paused: refused before any debit, and not a 402,
+        // so no client offers a pack that would not unblock it.
+        if (included === "PAUSED") {
+          return {
+            ok: false as const,
+            status: 403 as const,
+            reason: "EDITING_DISABLED" as const,
+            message: MONTHLY_EDITING_PAUSED_MESSAGE,
+          };
+        }
         const paidUnits = paidEditUnits(videoCount, included);
         if (paidUnits > 0) {
           const debit = await debitCreditsInTx(tx, {

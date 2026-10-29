@@ -38,6 +38,8 @@ export type CreditBalanceView =
       editCostCredits: number;
       accountStatus: "ACTIVE" | "FROZEN";
       currentCycleKey: string | null;
+      /** The next edit spends purchased credits (the plan no longer covers it). */
+      nextEditNeedsCredits?: boolean;
       lowBalance: boolean;
     };
 

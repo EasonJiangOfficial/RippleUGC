@@ -15,6 +15,9 @@ vi.mock("@/lib/editor/creator-session", () => ({ requireCreatorWithPlan: session
 vi.mock("@/lib/storage", () => storage);
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: true }) }));
 vi.mock("@/lib/notification-service", () => ({ createNotification: async () => ({ ok: true }) }));
+// Every edit is over the month's included edits, so each one is paid. A limit
+// of 0 now pauses editing (ruling: "null = unlimited, 0 = editing paused").
+vi.mock("@/lib/editor/monthly-edit-budget", () => ({ remainingMonthlyEdits: async () => 0 }));
 vi.mock("@/lib/editor/ingredient-storage", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/editor/ingredient-storage")>();
   return { ...actual, verifyIngredientObjects: async (...args: Parameters<typeof actual.verifyIngredientObjects>) => {

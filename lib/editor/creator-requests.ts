@@ -151,10 +151,9 @@ export async function resolveCreatorEditRequestGate(
     };
   }
 
-  const [balance, trialEditsRemaining, user] = await Promise.all([
+  const [balance, included] = await Promise.all([
     getCreditBalance(userId),
-    remainingTrialEdits(userId),
-    prisma.user.findUnique({ where: { id: userId }, select: { id: true, createdAt: true, adminRole: true } }),
+    includedEditsLeft(userId, plan),
   ]);
   return {
     plan,
@@ -163,14 +162,42 @@ export async function resolveCreatorEditRequestGate(
     balanceCredits: balance.balanceCredits,
     requiredCredits: EDIT_REQUEST_CREDIT_COST,
     accountStatus: balance.status,
+    ...included,
+  };
+}
+
+/**
+ * The edits a metered creator gets without spending credits: the trial's own
+ * subsidised edits, or the month's included Pro / Max edits. Shared by the
+ * gate and `GET /api/credits/balance`, so the sidebar and /credits never call
+ * a creator short of credits while the plan still covers the next edit.
+ */
+export async function includedEditsLeft(
+  userId: string,
+  plan: Plan,
+): Promise<Pick<CreatorEditRequestGate, "trialEditsRemaining" | "monthlyEditsRemaining">> {
+  const [trialEditsRemaining, user] = await Promise.all([
+    remainingTrialEdits(userId),
+    prisma.user.findUnique({ where: { id: userId }, select: { id: true, createdAt: true, adminRole: true } }),
+  ]);
+  return {
     trialEditsRemaining,
     // A trial is never debited (its five-edit cap is the bound), so the
     // monthly limit does not apply to it.
     monthlyEditsRemaining:
-      trialEditsRemaining === null && user
-        ? await remainingMonthlyEdits(prisma, user, plan)
-        : null,
+      trialEditsRemaining === null && user ? await gateMonthlyEdits(user, plan) : null,
   };
+}
+
+/**
+ * Does the creator's next edit need purchased credits? Only a Pro / Max month
+ * whose included edits are used. A trial never spends credits (its five-edit
+ * cap is the bound), and an unlimited or paused month never sells one.
+ */
+export function nextEditNeedsCredits(
+  included: Pick<CreatorEditRequestGate, "trialEditsRemaining" | "monthlyEditsRemaining">,
+): boolean {
+  return included.trialEditsRemaining === null && included.monthlyEditsRemaining === 0;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -981,4 +1008,17 @@ export async function addDeliveredEditToPlanner(args: {
 
     return { ok: true, scheduledPostId: row.id, created: true };
   });
+}
+
+/**
+ * The gate's included-edits figure. A paused plan (limit 0) reads as no limit
+ * here, so no surface shows the "buy a credit pack" wall for it; the submit
+ * then gets createEditRequest's 403 "Editing is paused right now."
+ */
+async function gateMonthlyEdits(
+  user: { id: string; createdAt: Date; adminRole: string | null },
+  plan: Plan,
+): Promise<number | null> {
+  const left = await remainingMonthlyEdits(prisma, user, plan);
+  return left === "PAUSED" ? null : left;
 }

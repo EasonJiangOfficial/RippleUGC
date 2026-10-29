@@ -34,6 +34,7 @@ import { LOW_BALANCE_THRESHOLD_CREDITS } from "@/lib/credits/low-balance";
 import { getCreditBalance } from "@/lib/credits/account";
 import { priceCredits } from "@/lib/credits/rates";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
+import { includedEditsLeft, nextEditNeedsCredits } from "@/lib/editor/creator-requests";
 
 export type CreditBalanceResponse =
   /** Owner spec Q8 — outside the credit system. No numbers, on purpose. */
@@ -80,6 +81,14 @@ export type CreditBalanceResponse =
        *  past its end — this REVERSES owner spec Q2 (2026-07-31). The key is
        *  informational only; no balance is swept when it changes. */
       currentCycleKey: string | null;
+      /**
+       * Does the next edit spend purchased credits? False while the trial or
+       * the month's included Pro / Max edits cover it (and when editing is
+       * unlimited or paused), so no surface sells a pack the creator does not
+       * need. A boolean on purpose: the monthly limit is never sent.
+       */
+      nextEditNeedsCredits: boolean;
+      /** Low only when the next edit needs credits and the balance is at the threshold. */
       lowBalance: boolean;
     };
 
@@ -95,7 +104,11 @@ export async function GET(): Promise<NextResponse> {
     return NextResponse.json({ metered: false, plan } satisfies CreditBalanceResponse);
   }
 
-  const balance = await getCreditBalance(userId);
+  const [balance, included] = await Promise.all([
+    getCreditBalance(userId),
+    includedEditsLeft(userId, plan),
+  ]);
+  const needsCredits = nextEditNeedsCredits(included);
 
   return NextResponse.json({
     metered: true,
@@ -107,7 +120,9 @@ export async function GET(): Promise<NextResponse> {
     editCostCredits: priceCredits("EDIT", 1),
     accountStatus: balance.status,
     currentCycleKey: balance.currentCycleKey,
-    // "Low" is the shared threshold (lib/credits/low-balance.ts).
-    lowBalance: balance.balanceCredits <= LOW_BALANCE_THRESHOLD_CREDITS,
+    nextEditNeedsCredits: needsCredits,
+    // "Low" is the shared threshold (lib/credits/low-balance.ts), and only
+    // once the plan no longer covers the next edit.
+    lowBalance: needsCredits && balance.balanceCredits <= LOW_BALANCE_THRESHOLD_CREDITS,
   } satisfies CreditBalanceResponse);
 }

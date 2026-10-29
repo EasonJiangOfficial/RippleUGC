@@ -33,7 +33,7 @@ const fakeRef = fake;
 // Included monthly edits (owner, 2026-10-23). `remaining: 0` = every video is
 // over the limit and paid, which is the money this suite asserts. The real
 // count runs on Postgres in lib/editor/__tests__/monthly-edit-budget.db.test.ts.
-const monthlyEdits = vi.hoisted(() => ({ remaining: 0 as number | null }));
+const monthlyEdits = vi.hoisted(() => ({ remaining: 0 as number | null | "PAUSED" }));
 vi.mock("@/lib/editor/monthly-edit-budget", () => ({
   remainingMonthlyEdits: vi.fn(async () => monthlyEdits.remaining),
 }));
@@ -1182,6 +1182,19 @@ describe("included monthly edits: only the videos over the limit are paid", () =
     expect(res).toMatchObject({
       ok: false, status: 402, reason: "MONTHLY_EDIT_LIMIT", message: LIMIT_MESSAGE,
       requiredCredits: 4, balanceCredits: 3, shortfallCredits: 1,
+    });
+    expect(fake.editRequests.size).toBe(0);
+    expect(fake.credits.ledgerEntries.size).toBe(0);
+  });
+
+  // billing-F3 / ui-F2: "null = unlimited, 0 = editing paused". Purchased
+  // credits do not unblock a paused plan, and nothing is debited or created.
+  it("a paused plan (limit 0) is refused 403 before any debit, credits on hand or not", async () => {
+    await seedFundedCreator("PRO");
+    monthlyEdits.remaining = "PAUSED";
+    const res = await submitRequest({ plan: "PRO" });
+    expect(res).toMatchObject({
+      ok: false, status: 403, reason: "EDITING_DISABLED", message: "Editing is paused right now.",
     });
     expect(fake.editRequests.size).toBe(0);
     expect(fake.credits.ledgerEntries.size).toBe(0);

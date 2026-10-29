@@ -174,17 +174,25 @@ describe.skipIf(!ON_LANE)("included monthly edits on Postgres", () => {
     expect(await remainingMonthlyEdits(prisma, u, "PRO", now)).toBe(2);
   });
 
-  it("null never debits, 0 debits every video, and MAX reads maxMonthlyEditLimit", async () => {
+  it("null never debits, 0 pauses editing, and MAX reads maxMonthlyEditLimit", async () => {
     await setLimits(null, null);
     const unlimited = await creator({ balance: 0 });
     expect(await submit(unlimited.id, "PRO", 20)).toMatchObject({ ok: true, creditsCharged: 0 });
     expect(await remainingMonthlyEdits(prisma, unlimited, "PRO")).toBeNull();
     expect(await ledger(unlimited.id)).toHaveLength(0);
 
+    // billing-F3 / ui-F2: 0 = editing paused. Credits on hand do not unblock
+    // it, and nothing is debited or created.
     await setLimits(0, 3);
-    const paid = await creator({ balance: 8 });
-    expect(await submit(paid.id, "PRO", 2)).toMatchObject({ ok: true, creditsCharged: 8 });
-    expect((await ledger(paid.id)).map((e) => e.unitCount)).toEqual([2]);
+    const paused = await creator({ balance: 8 });
+    expect(await remainingMonthlyEdits(prisma, paused, "PRO")).toBe("PAUSED");
+    expect(await submit(paused.id, "PRO", 2)).toMatchObject({
+      ok: false,
+      status: 403,
+      reason: "EDITING_DISABLED",
+      message: "Editing is paused right now.",
+    });
+    expect(await ledger(paused.id)).toHaveLength(0);
 
     const max = await creator({ plan: "MAX", balance: 0 });
     expect(await remainingMonthlyEdits(prisma, max, "MAX")).toBe(3);
@@ -251,8 +259,10 @@ describe.skipIf(!ON_LANE)("included monthly edits on Postgres", () => {
   });
 
   it("a paid over-limit request that times out is refunded its 4", async () => {
-    await setLimits(0, 11);
+    // Limit 1 with the one included edit used (0 now pauses editing).
+    await setLimits(1, 11);
     const u = await creator({ balance: 4 });
+    expect(await submit(u.id)).toMatchObject({ ok: true, creditsCharged: 0 });
     const paid = await submit(u.id);
     if (!paid.ok) throw new Error(`setup failed: ${paid.reason}`);
     expect(paid.creditsCharged).toBe(4);

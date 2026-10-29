@@ -97,6 +97,23 @@ describe("metered (PRO/MAX)", () => {
     },
   );
 
+  // ui-F1: a Pro / Max month with included edits left and nothing bought is
+  // not a credit wall: no "0 credits", no Low, no Get more.
+  it("renders nothing at a 0 balance while the plan covers the next edit", () => {
+    const { container } = render(
+      <SidebarCredits balance={{ ...METERED, balanceCredits: 0, nextEditNeedsCredits: false }} />,
+    );
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("still shows a 0 balance once the month's included edits are used", () => {
+    render(
+      <SidebarCredits balance={{ ...METERED, balanceCredits: 0, nextEditNeedsCredits: true, lowBalance: true }} />,
+    );
+    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("0 credits");
+    expect(screen.getByTestId("sidebar-credits-status").textContent).toBe("Low");
+  });
+
   it("uses the singular for exactly one credit", () => {
     render(<SidebarCredits balance={{ ...METERED, balanceCredits: 1, lowBalance: true }} />);
     expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("1 credit");

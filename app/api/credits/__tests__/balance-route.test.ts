@@ -56,6 +56,16 @@ vi.mock("@/lib/credits/account", () => ({
   }),
 }));
 
+// The included edits (trial or the month's Pro / Max edits). Default: the
+// month's edits are used, so the next edit needs credits.
+const included = vi.hoisted(() => ({
+  value: { trialEditsRemaining: null as number | null, monthlyEditsRemaining: 0 as number | null },
+}));
+vi.mock("@/lib/editor/creator-requests", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/editor/creator-requests")>()),
+  includedEditsLeft: vi.fn(async () => included.value),
+}));
+
 import { GET } from "../balance/route";
 import { LOW_BALANCE_THRESHOLD_CREDITS } from "@/lib/credits/low-balance";
 import { getCreditBalance } from "@/lib/credits/account";
@@ -66,6 +76,7 @@ beforeEach(() => {
   session.plan = "PRO";
   session.error = null;
   session.creditMetered = null;
+  included.value = { trialEditsRemaining: null, monthlyEditsRemaining: 0 };
   balanceReads.count = 0;
   vi.mocked(getCreditBalance).mockClear();
 });
@@ -193,6 +204,29 @@ describe("a metered creator", () => {
     });
     const { body } = await call();
     expect(body.lowBalance).toBe(true);
+  });
+
+  // ui-F1: a Pro creator with included edits left must not be told "low".
+  it.each([
+    ["included Pro edits left", { trialEditsRemaining: null, monthlyEditsRemaining: 7 }],
+    ["an unlimited or paused month", { trialEditsRemaining: null, monthlyEditsRemaining: null }],
+    ["a trial (credits never pay for its edits)", { trialEditsRemaining: 0, monthlyEditsRemaining: null }],
+  ])("a 0 balance is NOT low with %s", async (_label, value) => {
+    included.value = value;
+    vi.mocked(getCreditBalance).mockResolvedValueOnce({
+      creditAccountId: "acct_1",
+      userId: "u1",
+      balanceCredits: 0,
+      planBalanceCredits: 0,
+      currentCycleKey: "2026-07",
+      status: "ACTIVE",
+      lifetimeGrantedCredits: 0,
+      lifetimeSpentCredits: 0,
+    });
+    const { body } = await call();
+    expect(body).toMatchObject({ balanceCredits: 0, nextEditNeedsCredits: false, lowBalance: false });
+    // The monthly limit itself is never sent.
+    expect(body).not.toHaveProperty("monthlyEditsRemaining");
   });
 
   it("passes an operator FREEZE through, so the client can say so instead of selling credits", async () => {

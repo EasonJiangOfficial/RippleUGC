@@ -1454,12 +1454,15 @@ export function createFakeMarketplacePrisma() {
   const client: Record<string, unknown> = {
     editRequest,
     // 2026-10-23: Pro and Max include monthly edits (SiteSettings limits). The
-    // fake includes NONE (0 / 0), so every video is a paid edit: the money
-    // these suites assert. A suite that wants the allowance mocks
+    // fake includes NONE, so every video is a paid edit: the money these
+    // suites assert. A suite that wants the allowance mocks
     // @/lib/editor/monthly-edit-budget instead.
+    // ponytail: -1, not 0. A real limit of 0 PAUSES editing (ruling "null =
+    // unlimited, 0 = editing paused"); -1 is unreachable through Admin (zod
+    // min 0) and leaves 0 included edits, which is what these suites need.
     siteSettings: {
       async findUnique() {
-        return { proMonthlyEditLimit: 0, maxMonthlyEditLimit: 0 };
+        return { proMonthlyEditLimit: -1, maxMonthlyEditLimit: -1 };
       },
     },
     editRequestDelivery: {

@@ -47,4 +47,12 @@ describe("remainingMonthlyEdits reads only through the client it is given", () =
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(await remainingMonthlyEdits(tx as any, user, "PRO")).toBeNull();
   });
+
+  // billing-F3 / ui-F2: the ruling is "null = unlimited, 0 = editing paused".
+  it("a 0 limit is PAUSED, not zero included edits", async () => {
+    const tx = txClient({ proMonthlyEditLimit: 0, maxMonthlyEditLimit: 11 });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await remainingMonthlyEdits(tx as any, user, "PRO")).toBe("PAUSED");
+    expect(tx.editRequest.findMany).not.toHaveBeenCalled();
+  });
 });

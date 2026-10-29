@@ -260,6 +260,9 @@ export function admitIngredientUpload(input: {
 export const MONTHLY_EDIT_LIMIT_MESSAGE =
   "This month's edits are used. Buy a credit pack for more.";
 
+/** A plan's monthly edit limit is 0: editing is paused (Admin > Settings). */
+export const MONTHLY_EDITING_PAUSED_MESSAGE = "Editing is paused right now.";
+
 /**
  * How many of `videoCount` videos are over the included monthly edits and must
  * be paid. `null` / `undefined` included edits = no monthly limit applies (an

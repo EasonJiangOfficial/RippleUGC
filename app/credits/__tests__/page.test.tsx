@@ -194,7 +194,7 @@ describe("every price on the page is READ from the rate table", () => {
     expect(text).toContain(`costs ${priceCredits("EDIT")} credits`);
     const header = container.querySelector("header p");
     expect(header?.textContent).toBe(
-      `Credits pay for edits from Ripple editors. One edit costs ${priceCredits("EDIT")} credits.`,
+      `Credits pay for edits past the ones your plan includes. One edit costs ${priceCredits("EDIT")} credits.`,
     );
   });
 
@@ -236,6 +236,29 @@ describe("balance visibility", () => {
     await waitFor(() =>
       expect(screen.getByTestId("credits-page-balance").textContent).toMatch(
         /not enough for another edit/i,
+      ),
+    );
+  });
+
+  // ui-F1: a Pro / Max month with included edits left is not a credit wall.
+  it("says the next edit is included, not 'a pack unblocks you', while the plan covers it", async () => {
+    stubFetch({ balance: { ...METERED, balanceCredits: 0, nextEditNeedsCredits: false } });
+    render(<CreditsPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("credits-page-balance").textContent).toContain(
+        "Your next edit is included.",
+      ),
+    );
+    expect(screen.getByTestId("credits-page-balance").textContent).not.toMatch(/unblocks/i);
+  });
+
+  it("a trial is told to pick a plan, not that its plan does not use credits", async () => {
+    stubFetch({ balance: METERED, packs: { purchasable: false, reason: "TRIAL", packs: [] } });
+    render(<CreditsPage />);
+    await waitFor(() =>
+      expect(screen.getByTestId("credit-packs-unavailable").textContent).toBe(
+        "Pick a plan to buy credit packs.",
       ),
     );
   });

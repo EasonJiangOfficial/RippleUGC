@@ -144,6 +144,9 @@ export function SidebarCredits({
   // Loading, failed and every non-metered account (LITE, FREE, ADMIN) render
   // nothing — see the header.
   if (!balance || !balance.metered) return null;
+  // The plan still covers the next edit and nothing was bought: no credit wall
+  // (owner, 2026-10-23: "Don't offer any credits").
+  if (balance.nextEditNeedsCredits === false && balance.balanceCredits === 0) return null;
 
   const frozen = balance.accountStatus === "FROZEN";
   const status = frozen ? "On hold" : balance.lowBalance ? "Low" : null;

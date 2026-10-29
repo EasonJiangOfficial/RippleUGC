@@ -5,8 +5,8 @@
  * offer any credits."* / *"I want the credit packs live so people can buy
  * editing if they want"*. An admin sets the limit per plan
  * (`SiteSettings.proMonthlyEditLimit` / `maxMonthlyEditLimit`, NULL =
- * unlimited). An edit inside it costs nothing; an edit over it is debited from
- * purchased credits by `createEditRequest`.
+ * unlimited, 0 = editing paused). An edit inside it costs nothing; an edit
+ * over it is debited from purchased credits by `createEditRequest`.
  *
  * ⚠️ THE COUNT IS ONLY AN AUTHORITY UNDER THE CREATOR'S ADVISORY LOCK.
  * `createEditRequest` calls this AFTER `acquireTrialSubsidyLock`, inside its
@@ -40,15 +40,18 @@ export interface MonthlyEditBudgetUser {
 }
 
 /**
- * Included edits left in this billing period, or `null` when no monthly limit
- * applies (unlimited setting, ADMIN plan, full admin, or a plan without editing).
+ * Included edits left in this billing period, `null` when no monthly limit
+ * applies (unlimited setting, ADMIN plan, full admin, or a plan without
+ * editing), or `"PAUSED"` when the plan's limit is 0 (editing paused: no
+ * edit is sent and none is sold). A literal, not an imported const, because
+ * many suites replace this module with a `vi.mock` factory.
  */
 export async function remainingMonthlyEdits(
   client: PrismaOrTx,
   user: MonthlyEditBudgetUser,
   plan: Plan,
   now: Date = new Date(),
-): Promise<number | null> {
+): Promise<number | null | "PAUSED"> {
   if (isCreditExemptUser(user)) return null;
   if (plan !== "PRO" && plan !== "MAX") return null;
 
@@ -64,6 +67,7 @@ export async function remainingMonthlyEdits(
     })) ?? DEFAULT_MONTHLY_EDIT_LIMITS;
   const limit = plan === "PRO" ? settings.proMonthlyEditLimit : settings.maxMonthlyEditLimit;
   if (limit === null || limit === undefined) return null;
+  if (limit === 0) return "PAUSED";
 
   const rows = await client.editRequest.findMany({
     where: {

@@ -194,6 +194,7 @@ function CreditsPageInner() {
    */
   const [packs, setPacks] = useState<PublicCreditPack[] | null>(null);
   const [purchasable, setPurchasable] = useState<boolean | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -202,11 +203,13 @@ function CreditsPageInner() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const body = (await res.json()) as {
           purchasable: boolean;
+          reason?: string;
           packs: PublicCreditPack[];
         };
         if (!live) return;
         setPacks(body.packs ?? []);
         setPurchasable(Boolean(body.purchasable));
+        setRefusal(body.reason ?? null);
       } catch {
         // FAIL QUIET, not fail-invent: an empty list is the honest reading of
         // "we could not find out", and it renders the same panel as a runtime
@@ -325,8 +328,8 @@ function CreditsPageInner() {
         </Link>
         <h1 className="mt-3 text-heading-2 text-themed">Credits</h1>
         <p className="mt-2 max-w-2xl text-body-sm text-themed-muted">
-          Credits pay for edits from Ripple editors. One edit costs{" "}
-          {credits(editCost)}.
+          Credits pay for edits past the ones your plan includes. One edit
+          costs {credits(editCost)}.
         </p>
       </header>
 
@@ -353,7 +356,9 @@ function CreditsPageInner() {
             <Stat label="That buys">
               {balance.balanceCredits < editUnitCredits ? (
                 <p className="text-body-sm text-themed-muted">
-                  Not enough for another edit. A pack below unblocks you.
+                  {balance.nextEditNeedsCredits === false
+                    ? "Your next edit is included."
+                    : "Not enough for another edit. A pack below unblocks you."}
                 </p>
               ) : (
                 <p className="font-mono text-[22px] leading-none nums text-themed">
@@ -398,7 +403,9 @@ function CreditsPageInner() {
             data-testid="credit-packs-unavailable"
           >
             <p className="text-body-sm text-themed">
-              {purchasable === false
+              {purchasable === false && refusal === "TRIAL"
+                ? "Pick a plan to buy credit packs."
+                : purchasable === false
                 ? "Credit packs are for plans that use credits, so there is nothing here to buy on yours."
                 : "Credit packs aren't available right now. Please contact support."}
             </p>
