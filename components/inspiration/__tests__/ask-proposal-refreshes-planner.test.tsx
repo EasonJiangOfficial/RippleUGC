@@ -56,9 +56,6 @@ vi.mock("framer-motion", () => {
 vi.mock("@/components/posts/VideoThumbnail", () => ({
   VideoThumbnail: () => null,
 }));
-vi.mock("@/components/posts/ReferenceVideoCell", () => ({
-  ReferenceVideoCell: () => null,
-}));
 
 const PHRASLY_ID = "post-phrasly-1";
 const PHRASLY_TITLE = "Phrasly hook take 2";

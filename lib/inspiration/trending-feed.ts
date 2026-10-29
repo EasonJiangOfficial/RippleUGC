@@ -155,8 +155,22 @@ function scoreRow(
  * corpus stops being 100% unusable content.
  */
 export async function getTrendingFeed(
-  options: { nicheId?: string; recencyDays?: number; limit?: number } = {},
+  options: {
+    nicheId?: string;
+    recencyDays?: number;
+    limit?: number;
+    /**
+     * UGC deal filter (owner, 2026-10-28: *"for sorting videos on the
+     * inspiration page, allow it to be per UGC deal"*): only videos from
+     * popular creators attached to one of these deals. The picked deal plus
+     * its master, see ./deal-scope.ts. Strict: an empty set returns nothing,
+     * it never widens to the whole corpus.
+     */
+    campaignIds?: readonly string[];
+  } = {},
 ): Promise<TrendingFeedItem[]> {
+  const campaignIds = options.campaignIds;
+  if (campaignIds && campaignIds.length === 0) return [];
   const recencyDays = options.recencyDays ?? 14;
   const limit = Math.min(Math.max(options.limit ?? 24, 1), 60);
   const since = new Date(Date.now() - recencyDays * 24 * 60 * 60 * 1000);
@@ -171,6 +185,7 @@ export async function getTrendingFeed(
   const popularTrendVideoIds = await selectPopularCreatorTrendVideoIds({
     since,
     nicheId: options.nicheId,
+    campaignIds,
     limit: CANDIDATE_POOL,
   });
 
@@ -214,6 +229,7 @@ export async function getTrendingFeed(
         creator: {
           isPopular: true,
           ...(options.nicheId ? { popularNicheId: options.nicheId } : {}),
+          ...(campaignIds ? { popularCampaignId: { in: [...campaignIds] } } : {}),
         },
         thumbnailDeadAt: null,
       },

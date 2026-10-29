@@ -1,21 +1,24 @@
 "use client";
 
 /**
- * ReferenceFromUrlInput — paste a TikTok / Instagram / YouTube link to
- * attach it as a post's reference video. Used in two places:
+ * ReferenceFromUrlInput — paste a TikTok / Instagram / YouTube link as a
+ * reference video. It has exactly one home: the paste row of
+ * `InspirationPickerPanel`, which every reference-attach surface opens.
  *
- *   * InspirationPickerPanel — the post creator's reference picker.
- *   * PlannerSlideout — the existing-post reference area.
+ * Two modes, matching the picker's:
  *
- * On submit it POSTs the URL to /api/posts/[id]/reference-video/from-url,
- * which validates the URL, reuses an existing library row when possible, or
- * scrapes the video inline and creates a PublicCreatorVideo. The button
- * shows a spinner and disables while pending. On success the parent gets the
- * attached reference (type + id + snapshot) via `onAttached`; on failure the
- * server's message is shown inline.
+ *   * ATTACH (`postId`) — POSTs the URL to
+ *     /api/posts/[id]/reference-video/from-url, which reuses an existing
+ *     library row or scrapes the video inline. On success the parent gets the
+ *     attached reference via `onAttached`; on failure the server's message is
+ *     shown inline.
+ *   * PICK-ONLY (`onPickOnly`) — no post exists yet (the /editing single and
+ *     batch flows, the composer's batch rail). Makes NO request: it hands back
+ *     a `{kind: "from-url"}` PendingReference and the caller replays the same
+ *     POST once its row exists, through the same route and the same gate.
  *
- * Styling mirrors the Drive-URL input in PlannerSlideout (input + Button)
- * and reuses @/components/ui/* — no bespoke components.
+ * Both modes run `parseVideoUrl` first — the parser the route itself runs — so
+ * a link the route would refuse is refused here without a request.
  */
 import React, { useCallback, useRef, useState } from "react";
 import { Link2 } from "lucide-react";
@@ -25,10 +28,18 @@ import {
   type ReferenceVideoType,
   decodeSnapshot,
 } from "@/lib/planner/reference-video";
+import { parseVideoUrl } from "@/lib/scrape/parse-video-url";
+import type { PendingReference } from "@/components/posts/InspirationPickerPanel";
 
-export interface ReferenceFromUrlInputProps {
+/** Shown for an empty or unrecognised link, in both modes. */
+export const UNRECOGNISED_LINK_COPY =
+  "Paste a TikTok, Instagram, or YouTube link.";
+
+/** Attach mode: the link is scraped onto an existing post. */
+interface AttachModeProps {
   /** Saved post / draft id to attach the reference to. */
   readonly postId: string;
+  readonly onPickOnly?: undefined;
   /** Called with the attached reference once the POST succeeds. */
   readonly onAttached: (update: {
     type: ReferenceVideoType;
@@ -50,10 +61,22 @@ export interface ReferenceFromUrlInputProps {
   readonly compact?: boolean;
 }
 
+/** Pick-only mode: no post yet, so the link is handed back for replay. */
+interface PickOnlyModeProps {
+  readonly postId?: null;
+  readonly onPickOnly: (picked: PendingReference) => void;
+  readonly onAttached?: undefined;
+  readonly onPendingChange?: undefined;
+  readonly compact?: boolean;
+}
+
+export type ReferenceFromUrlInputProps = AttachModeProps | PickOnlyModeProps;
+
 export function ReferenceFromUrlInput({
   postId,
   onAttached,
   onPendingChange,
+  onPickOnly,
   compact = false,
 }: ReferenceFromUrlInputProps) {
   const [url, setUrl] = useState("");
@@ -66,11 +89,33 @@ export function ReferenceFromUrlInput({
 
   const submit = useCallback(async () => {
     const trimmed = url.trim();
-    if (!trimmed) {
-      setError("Paste a TikTok, Instagram, or YouTube link.");
+    const parsed = parseVideoUrl(trimmed);
+    if (!parsed) {
+      setError(UNRECOGNISED_LINK_COPY);
       return;
     }
     if (pendingRef.current) return;
+
+    // ⛳ PICK-ONLY: nothing to scrape onto yet. Hand back exactly what the
+    // attach route would have been sent; the caller replays it against the row
+    // it creates (see PendingReference). No request here.
+    if (onPickOnly || !postId || !onAttached) {
+      onPickOnly?.({
+        kind: "from-url",
+        url: trimmed,
+        snapshot: {
+          title: null,
+          thumbnailUrl: null,
+          videoUrl: null,
+          postUrl: trimmed,
+          platform: parsed.platform,
+          createdAt: new Date().toISOString(),
+        },
+      });
+      setUrl("");
+      return;
+    }
+
     pendingRef.current = true;
     setPending(true);
     setError(null);
@@ -126,12 +171,12 @@ export function ReferenceFromUrlInput({
       setPending(false);
       onPendingChange?.(postId, false);
     }
-  }, [url, postId, onAttached, onPendingChange]);
+  }, [url, postId, onAttached, onPendingChange, onPickOnly]);
 
   return (
     <div className={compact ? "space-y-1.5" : "space-y-2"}>
       <div className="flex gap-2">
-        <div className="relative flex-1">
+        <div className="relative min-w-0 flex-1">
           <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim pointer-events-none" />
           <input
             type="url"
@@ -147,21 +192,26 @@ export function ReferenceFromUrlInput({
                 void submit();
               }
             }}
-            placeholder="Paste a TikTok / Instagram / YouTube link"
+            placeholder="Paste a video link"
             aria-label="Paste a reference video link"
+            aria-invalid={error ? true : undefined}
             disabled={pending}
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] disabled:opacity-60"
+            className="h-9 w-full pl-9 pr-3 rounded-xl [@media(pointer:coarse)]:min-h-11 bg-[var(--surface-secondary)] border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] disabled:opacity-60"
           />
         </div>
         <Button
           type="button"
-          size="sm"
+          size="md"
           variant="secondary"
           onClick={() => void submit()}
+          // Visible "Add link", not "Add": the deal tab also carries the
+          // add-account form's "+ Add" a row below, and two identical labels
+          // read as one action, by eye and by screen reader.
           isLoading={pending}
           disabled={pending || !url.trim()}
+          className="shrink-0 whitespace-nowrap"
         >
-          {pending ? "Adding…" : "Add"}
+          {pending ? "Adding…" : "Add link"}
         </Button>
       </div>
       {error && (

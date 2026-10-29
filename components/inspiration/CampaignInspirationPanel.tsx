@@ -11,15 +11,89 @@ import {
 import { SectionHeader } from "./SectionHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
 
+/** The creator's UGC deals for the inspiration pickers, fetched once. */
+export interface InspirationDealList {
+  options: InspirationCampaignOption[];
+  loading: boolean;
+  error: string | null;
+}
+
+/**
+ * Load the deal list the Inspiration page's pickers share: the page-level deal
+ * filter and this panel's own picker read ONE fetch (the page calls this and
+ * hands the result down). `enabled: false` makes no request, which is how the
+ * panel skips its own fetch when the page already supplied the list.
+ */
+export function useInspirationDeals(enabled = true): InspirationDealList {
+  const [options, setOptions] = useState<InspirationCampaignOption[]>([]);
+  // True until the first answer lands, also while `enabled` is still false
+  // (the page enables it once the plan has loaded).
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        // Same data-layer filter as the campaigns page: COMMUNITY-org rows
+        // (the "UGC Program") stay on Communities nav, not this picker.
+        const res = await fetch("/api/campaigns?excludeCommunities=1");
+        if (!res.ok) throw new Error("Failed to load UGC deals");
+        const data: InspirationCampaignSelectorRow[] = await res.json();
+        if (cancelled) return;
+        setOptions(inspirationCampaignOptions(data));
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled]);
+
+  return { options, loading, error };
+}
+
+interface CampaignInspirationPanelProps {
+  /** The page's deal list. Omitted: the panel fetches its own. */
+  deals?: InspirationDealList;
+  /**
+   * The page's deal filter. Flows ONE way: when the page picks a deal the
+   * panel follows it; a pick inside the panel stays local, and clearing the
+   * page filter keeps the panel where it is.
+   */
+  dealId?: string | null;
+}
+
 /**
  * "Tracked competitors" section — pick a campaign, then manage that campaign's
  * inspiration sources via the existing <InspirationSection>.
  */
-export function CampaignInspirationPanel() {
-  const [campaigns, setCampaigns] = useState<InspirationCampaignOption[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+export function CampaignInspirationPanel({
+  deals,
+  dealId = null,
+}: CampaignInspirationPanelProps = {}) {
+  const own = useInspirationDeals(deals === undefined);
+  const { options: campaigns, loading, error } = deals ?? own;
+  const [localId, setLocalId] = useState<string | null>(dealId);
+  // Follow the page's deal during render ("adjust state when a prop
+  // changes"), so the block never paints one frame on the old deal.
+  const [followedDealId, setFollowedDealId] = useState<string | null>(dealId);
+  if (followedDealId !== dealId) {
+    setFollowedDealId(dealId);
+    if (dealId) setLocalId(dealId);
+  }
+  // Default to the first deal until the user (or the page) picks one.
+  const selectedId =
+    localId && campaigns.some((c) => c.id === localId)
+      ? localId
+      : (campaigns[0]?.id ?? null);
+  const setSelectedId = setLocalId;
 
   /**
    * <InspirationSection> is remounted on every campaign change (key={selectedId})
@@ -35,32 +109,6 @@ export function CampaignInspirationPanel() {
       refocusPicker.current = false;
       el.focus();
     }
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        // Same data-layer filter as the campaigns page: COMMUNITY-org rows
-        // (the "UGC Program") stay on Communities nav, not this picker.
-        const res = await fetch("/api/campaigns?excludeCommunities=1");
-        if (!res.ok) throw new Error("Failed to load UGC deals");
-        const data: InspirationCampaignSelectorRow[] = await res.json();
-        if (cancelled) return;
-        const options = inspirationCampaignOptions(data);
-        setCampaigns(options);
-        if (options.length > 0) setSelectedId(options[0].id);
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load");
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   /**
@@ -101,7 +149,10 @@ export function CampaignInspirationPanel() {
     ) : undefined;
 
   return (
-    <section className="space-y-5" aria-labelledby="tracked-competitors-heading">
+    <section
+      className="space-y-5"
+      aria-labelledby="tracked-competitors-heading"
+    >
       {/* Owner, 2026-08 ("remove your watchlist"): no eyebrow.
           ⛔ AND NO `description` since 2026-08-31 — screenshotted, captioned
           *"same with this"*. The heading carries it. What sits under it is

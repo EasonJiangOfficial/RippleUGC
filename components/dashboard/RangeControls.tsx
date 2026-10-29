@@ -306,6 +306,14 @@ export interface CampaignFilterSelectProps {
   disabled?: boolean;
   /** Accessible name for the select. */
   ariaLabel?: string;
+  /**
+   * Width class for the select, replacing the dashboards' `max-w-[11rem]`
+   * cap. The creator Videos card passes `max-w-full` so the chosen deal's
+   * name reads in full.
+   */
+  className?: string;
+  /** Extra classes for the wrapping label (e.g. a full row on phones). */
+  labelClassName?: string;
 }
 
 /**
@@ -318,17 +326,19 @@ export function CampaignFilterSelect({
   onChange,
   disabled,
   ariaLabel = "Filter by UGC deal",
+  className = "max-w-[11rem]",
+  labelClassName = "",
 }: CampaignFilterSelectProps) {
   if (options.length === 0) return null;
   return (
-    <label className="flex items-center gap-1.5">
+    <label className={`flex min-w-0 max-w-full items-center gap-1.5 ${labelClassName}`}>
       <span className="sr-only">{ariaLabel}</span>
       <select
         aria-label={ariaLabel}
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
-        className="glass-input max-w-[11rem] truncate px-2 py-1 text-body-sm disabled:opacity-60"
+        className={`glass-input ${className} truncate px-2 py-1 text-body-sm disabled:opacity-60`}
       >
         <option value="">All UGC deals</option>
         {options.map((c) => (

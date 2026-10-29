@@ -6,13 +6,19 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { Lock } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { CampaignInspirationPanel } from "./CampaignInspirationPanel";
+import {
+  CampaignInspirationPanel,
+  useInspirationDeals,
+  type InspirationDealList,
+} from "./CampaignInspirationPanel";
 import { PopularCreatorsSection } from "./PopularCreatorsSection";
 import { TrendingFormatsSection } from "./TrendingFormatsSection";
 import { TrendingNowSection } from "./TrendingNowSection";
 import { AskPanel } from "./AskPanel";
 import { TranscribeUrlPanel } from "./TranscribeUrlPanel";
 import { NicheFilterChips, type NicheOption } from "./NicheFilterChips";
+import { CampaignFilterSelect } from "@/components/dashboard/RangeControls";
+import { useImpersonation } from "@/components/ImpersonationBanner";
 import {
   rippleAgentAccess,
   type RippleAgentAccess,
@@ -101,6 +107,18 @@ export function InspirationCreatorsPage({
   const [niches, setNiches] = useState<NicheApiItem[]>([]);
   // Shared niche selection — drives all three discovery sections at once.
   const [selectedNiche, setSelectedNiche] = useState<string | null>(null);
+  // Shared UGC deal filter (owner, 2026-10-28: *"for sorting videos on the
+  // inspiration page, allow it to be per UGC deal. Same with the creators
+  // section"*). A deal and a niche are two answers to one question, so
+  // picking either clears the other (lib/inspiration/deal-scope.ts).
+  const [pickedDeal, setPickedDeal] = useState<string | null>(null);
+  // View-as: the three discovery routes answer for the SESSION user, so the
+  // impersonated creator's deals cannot scope them. No select, no filter.
+  const { readOnly } = useImpersonation();
+  const selectedDeal = readOnly ? null : pickedDeal;
+  // ONE fetch of the deal list, shared by this filter and the Tracked
+  // competitors picker.
+  const deals = useInspirationDeals(plan.isPro);
 
   // Fetch plan status to decide gating.
   //
@@ -196,11 +214,30 @@ export function InspirationCreatorsPage({
   const selectedNicheName = selectedNiche
     ? (nicheNames[selectedNiche] ?? null)
     : null;
+  const selectedDealName = selectedDeal
+    ? (deals.options.find((d) => d.id === selectedDeal)?.name ?? null)
+    : null;
+
+  const selectDeal = (id: string | null) => {
+    setPickedDeal(id);
+    if (id) setSelectedNiche(null);
+  };
+  const selectNiche = (id: string | null) => {
+    setSelectedNiche(id);
+    setPickedDeal(null);
+  };
 
   if (!plan.loaded) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
-        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={28} className="text-themed-dim" />
+        <RippleLoader
+          variant="inline"
+          hideLabel
+          color="current"
+          label="Loading"
+          size={28}
+          className="text-themed-dim"
+        />
       </div>
     );
   }
@@ -225,7 +262,12 @@ export function InspirationCreatorsPage({
           nicheNames={nicheNames}
           selectedNiche={selectedNiche}
           selectedNicheName={selectedNicheName}
-          onSelectNiche={setSelectedNiche}
+          onSelectNiche={selectNiche}
+          deals={deals}
+          showDealFilter={!readOnly}
+          selectedDeal={selectedDeal}
+          selectedDealName={selectedDealName}
+          onSelectDeal={selectDeal}
         />
       ) : (
         <ProUpgradeGate />
@@ -242,7 +284,20 @@ interface ProContentProps {
   selectedNiche: string | null;
   selectedNicheName: string | null;
   onSelectNiche: (id: string | null) => void;
+  deals: InspirationDealList;
+  /** False under View-as (see `selectedDeal` in the page above). */
+  showDealFilter: boolean;
+  selectedDeal: string | null;
+  selectedDealName: string | null;
+  onSelectDeal: (id: string | null) => void;
 }
+
+/**
+ * NicheFilterChips highlights "All" for a null niche. Under a deal no chip is
+ * true ("All" would read as "no filter"), so it is handed an id no chip has;
+ * clicking "All" then clears both filters.
+ */
+const NO_NICHE_CHIP = "__deal__";
 
 /** The full Pro experience — hero console, shared niche bar, discovery feed. */
 function ProContent({
@@ -253,7 +308,13 @@ function ProContent({
   selectedNiche,
   selectedNicheName,
   onSelectNiche,
+  deals,
+  showDealFilter,
+  selectedDeal,
+  selectedDealName,
+  onSelectDeal,
 }: ProContentProps) {
+  const dealFilter = showDealFilter && deals.options.length > 0;
   return (
     <div className="space-y-12">
       {/* Hero — research console. Unconditional: every plan that reaches
@@ -271,7 +332,7 @@ function ProContent({
 
       {/* Discovery zone — one shared niche bar scopes every section below. */}
       <div className="space-y-10">
-        {nicheChips.length > 0 && (
+        {(nicheChips.length > 0 || dealFilter) && (
           // V2.1: an OPAQUE surface + a hairline, never a blurred plate. This
           // bar is sticky OVER the video-thumbnail feed, so an 80%-alpha fill
           // let the imagery through and dropped the chip labels/counts to
@@ -279,29 +340,48 @@ function ProContent({
           // only smeared the thumbnails, it did not restore contrast. An
           // opaque --surface fixes the backdrop, so every chip's contrast is
           // now a constant of the theme instead of a function of the video.
-          <div className="sticky top-2 z-20 -mx-1 rounded-2xl border border-themed bg-[var(--surface)] px-3 py-2.5">
-            <NicheFilterChips
-              label="Niche"
-              niches={nicheChips}
-              selectedId={selectedNiche}
-              onSelect={onSelectNiche}
-            />
+          <div className="sticky top-2 z-20 -mx-1 flex flex-col gap-2 rounded-2xl sm:flex-row sm:items-center sm:gap-3 border border-themed bg-[var(--surface)] px-3 py-2.5">
+            {dealFilter && (
+              <div className="shrink-0">
+                <CampaignFilterSelect
+                  options={deals.options}
+                  value={selectedDeal ?? ""}
+                  onChange={(id) => onSelectDeal(id || null)}
+                />
+              </div>
+            )}
+            {nicheChips.length > 0 && (
+              <div className="min-w-0 flex-1">
+                <NicheFilterChips
+                  label="Niche"
+                  niches={nicheChips}
+                  selectedId={selectedDeal ? NO_NICHE_CHIP : selectedNiche}
+                  onSelect={onSelectNiche}
+                />
+              </div>
+            )}
           </div>
         )}
 
         <TrendingNowSection
           selectedNiche={selectedNiche}
           selectedNicheName={selectedNicheName}
+          selectedDeal={selectedDeal}
+          selectedDealName={selectedDealName}
           deepLinkVideoId={deepLinkVideoId}
         />
-        <CampaignInspirationPanel />
+        <CampaignInspirationPanel deals={deals} dealId={selectedDeal} />
         <PopularCreatorsSection
           selectedNiche={selectedNiche}
           selectedNicheName={selectedNicheName}
+          selectedDeal={selectedDeal}
+          selectedDealName={selectedDealName}
         />
         <TrendingFormatsSection
           selectedNiche={selectedNiche}
           selectedNicheName={selectedNicheName}
+          selectedDeal={selectedDeal}
+          selectedDealName={selectedDealName}
           nicheNames={nicheNames}
         />
       </div>

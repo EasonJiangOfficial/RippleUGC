@@ -208,7 +208,14 @@ type PopularVideoPreview = PopularCreator["topVideos"][number];
  */
 export async function listPopularCreators(
   nicheId?: string,
+  /**
+   * UGC deal filter for the Inspiration page's deal select: only creators
+   * attached to one of these deals (`popularCampaignId`). The picked deal
+   * plus its master, see ./deal-scope.ts. Strict: an empty set lists nobody.
+   */
+  opts: { campaignIds?: readonly string[] } = {},
 ): Promise<PopularCreator[]> {
+  if (opts.campaignIds && opts.campaignIds.length === 0) return [];
   // thumbnailDeadAt: null — exclude videos CONFIRMED permanently
   // unrecoverable (see lib/inspiration/thumbnail-dead-state.ts) from the
   // Creator Card previews.
@@ -220,6 +227,9 @@ export async function listPopularCreators(
     where: {
       isPopular: true,
       ...(nicheId ? { popularNicheId: nicheId } : {}),
+      ...(opts.campaignIds
+        ? { popularCampaignId: { in: [...opts.campaignIds] } }
+        : {}),
       // An unresolved `ref:<platform>:<id>` placeholder row
       // (lib/inspiration/placeholder-handle.ts) must never be listed here even
       // while its `isPopular` column still reads true in the DB: it has no

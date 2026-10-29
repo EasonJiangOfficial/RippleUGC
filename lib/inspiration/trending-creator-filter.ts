@@ -151,6 +151,13 @@ export interface PopularTrendVideoIdQuery {
   since: Date;
   /** Optional niche filter — matches `TrendVideo.nicheId` exactly. */
   nicheId?: string;
+  /**
+   * Optional UGC deal filter: the matching popular creator must be attached
+   * to one of these deals (`PublicCreator.popularCampaignId`). The Inspiration
+   * page's deal select passes the picked deal plus its master
+   * (./deal-scope.ts). Same predicate as the Ask retrieval, not a second copy.
+   */
+  campaignIds?: readonly string[];
   /** Hard cap on ids returned. */
   limit: number;
 }
@@ -177,7 +184,7 @@ export function buildPopularCreatorTrendVideoIdQuery(
     WHERE tv."postedAt" >= ${opts.since}
       AND tv."thumbnailDeadAt" IS NULL
       ${opts.nicheId ? Prisma.sql`AND tv."nicheId" = ${opts.nicheId}` : Prisma.empty}
-      AND ${popularCreatorExistsSql("tv")}
+      AND ${popularCreatorExistsSql("tv", { campaignIds: opts.campaignIds })}
     ORDER BY tv."postedAt" DESC
     LIMIT ${opts.limit}
   `;

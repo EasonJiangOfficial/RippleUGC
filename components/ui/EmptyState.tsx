@@ -63,7 +63,8 @@ export interface EmptyStateProps {
   /** Lucide (or any) icon component, above the headline. */
   icon?: ComponentType<SVGProps<SVGSVGElement>>;
   title: string;
-  description: string;
+  /** Body copy under the headline. Omitted: the headline stands alone. */
+  description?: string;
   /** Optional CTA — the one Klein primary this surface is allowed. */
   action?: { label: string; href: string };
   className?: string;
@@ -117,9 +118,11 @@ export function EmptyState({
         <h3 className="text-display-2 text-[var(--loud-text)]">{title}</h3>
         {/* .shield — an opaque plate in the surface's own fill, so the grid
             never runs beneath body copy. */}
-        <p className="shield mt-4 px-3 py-2 text-body text-[var(--loud-muted)]">
-          {description}
-        </p>
+        {description && (
+          <p className="shield mt-4 px-3 py-2 text-body text-[var(--loud-muted)]">
+            {description}
+          </p>
+        )}
         {action && (
           <Link
             href={action.href}

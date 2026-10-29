@@ -331,3 +331,176 @@ describe("CreatorIdentityBlock — status", () => {
     expect(screen.queryByText(/Set up statuses/)).not.toBeInTheDocument();
   });
 });
+
+// 2026-10-28, owner: "Allow me to add a targeted amount of posts for their
+// campaigns. Allow me to change details about their campaign from my side
+// since they're in my community." A chip whose deal is in `dealTerms` opens
+// CreatorDealEditor; the rest stay plain spans.
+describe("CreatorIdentityBlock — editing a UGC deal from its chip", () => {
+  const V1 = "2026-10-27T10:00:00.000Z";
+  const TERMS = [{ id: "d1", name: "Mohammed Studies", description: "Hooks first", dailyVideos: 2, updatedAt: V1 }];
+  const twoDeals = { deals: [{ id: "d1", name: "Mohammed Studies" }, { id: "d2", name: "Acme Q4" }] };
+
+  function installDealFetch(answer: (body: Record<string, unknown>) => Response) {
+    const calls: { url: string; method: string; body?: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        calls.push({ url, method: init?.method ?? "GET", body: init?.body as string | undefined });
+        if (url.startsWith("/api/org/member-statuses")) return new Response(JSON.stringify({ statuses: [] }));
+        if (init?.method === "PATCH") return answer(JSON.parse(String(init.body)));
+        return new Response("{}", { status: 404 });
+      }),
+    );
+    return calls;
+  }
+
+  it("an editable deal is a button, a locked deal stays a span", () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS })} />);
+    const chips = screen.getByRole("list", { name: "Accounts and UGC deals" });
+    expect(within(chips).getByRole("button", { name: "Edit Mohammed Studies" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(within(chips).queryByRole("button", { name: /Acme Q4/ })).toBeNull();
+    expect(within(chips).getByText("Acme Q4").closest("button")).toBeNull();
+  });
+
+  it("View-as: no chip is a button and no editor can open", () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS, readOnly: true })} />);
+    expect(screen.queryByTestId("deal-chip-edit")).toBeNull();
+    expect(screen.getByText("Mohammed Studies")).toBeInTheDocument();
+  });
+
+  it("the brand twin never edits, even if handed dealTerms", () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props({ ...twoDeals, orgKind: "brand", dealTerms: TERMS })} />);
+    expect(screen.queryByTestId("deal-chip-edit")).toBeNull();
+  });
+
+  it("saves only what changed with the version it opened on, then reports the saved deal", async () => {
+    const saved = { ...TERMS[0], dailyVideos: 3, updatedAt: "2026-10-28T12:00:00.000Z" };
+    const calls = installDealFetch(() => new Response(JSON.stringify({ deal: saved }), { status: 200 }));
+    const onDealSaved = vi.fn();
+    render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS, onDealSaved })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit UGC deal" });
+    expect(within(dialog).getByLabelText("Name")).toHaveValue("Mohammed Studies");
+    expect(within(dialog).getByLabelText("Description")).toHaveValue("Hooks first");
+    expect(within(dialog).getByLabelText("Posts per day")).toHaveValue(2);
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "More posts per day" }));
+    expect(within(dialog).getByLabelText("Posts per day")).toHaveValue(3);
+    fireEvent.click(save);
+    await waitFor(() => expect(onDealSaved).toHaveBeenCalledWith(saved));
+    const patch = calls.find((c) => c.method === "PATCH")!;
+    expect(patch.url).toBe("/api/org/members/c1/deals/d1?orgKind=community");
+    expect(JSON.parse(patch.body!)).toEqual({ dailyVideos: 3, expectedUpdatedAt: V1 });
+    expect(toast.success).toHaveBeenCalledWith("UGC deal saved");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("the stepper stays inside 1-30", async () => {
+    installFetch();
+    render(
+      <CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: [{ ...TERMS[0], dailyVideos: 30 }] })} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "More posts per day" })).toBeDisabled();
+    const input = within(dialog).getByLabelText("Posts per day");
+    fireEvent.change(input, { target: { value: "0" } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue(1);
+    expect(within(dialog).getByRole("button", { name: "Fewer posts per day" })).toBeDisabled();
+  });
+
+  it("an empty name cannot be saved", async () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "   " } });
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("a 409 shows the server's sentence, asks for a reload, and takes the newer version when it arrives", async () => {
+    installDealFetch(
+      () => new Response(JSON.stringify({ error: "This UGC deal changed since you opened it." }), { status: 409 }),
+    );
+    const onDealsStale = vi.fn();
+    const { rerender } = render(
+      <CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS, onDealsStale })} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Mine" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("This UGC deal changed since you opened it.");
+    expect(onDealsStale).toHaveBeenCalledTimes(1);
+    rerender(
+      <CreatorIdentityBlock
+        {...props({
+          ...twoDeals,
+          dealTerms: [{ ...TERMS[0], name: "Theirs", dailyVideos: 5, updatedAt: "2026-10-28T09:00:00.000Z" }],
+          onDealsStale,
+        })}
+      />,
+    );
+    const again = screen.getByRole("dialog");
+    expect(within(again).getByLabelText("Name")).toHaveValue("Theirs");
+    expect(within(again).getByLabelText("Posts per day")).toHaveValue(5);
+    expect(within(again).getByRole("alert")).toHaveTextContent("This UGC deal changed since you opened it.");
+  });
+
+  it("a duplicate name keeps the dialog open with the server's sentence", async () => {
+    installDealFetch(
+      () => new Response(JSON.stringify({ error: "A UGC deal with this name already exists" }), { status: 409 }),
+    );
+    render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Acme Q4" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("A UGC deal with this name already exists");
+  });
+
+  // Verifier, 2026-10-29: at 390 the row scrolls sideways and the editable chip
+  // sat past its right edge, pencil unseen. The row now scrolls to show it.
+  it("phone scroller: the row scrolls just far enough to show the first editable chip", () => {
+    installFetch();
+    const rect = (left: number, right: number) => ({ left, right, top: 0, bottom: 20, width: right - left, height: 20, x: left, y: 0, toJSON() {} }) as DOMRect;
+    const sw = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(600);
+    const cw = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(390);
+    const br = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === "identity-chips") return rect(0, 390);
+      if (this.dataset.dealId === "d1") return rect(380, 500);
+      return rect(0, 0);
+    });
+    try {
+      render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS })} />);
+      // 500 (chip right) - 390 (row right) = 110; jsdom's computed padding is 0.
+      expect(screen.getByTestId("identity-chips").scrollLeft).toBe(110);
+    } finally {
+      sw.mockRestore();
+      cw.mockRestore();
+      br.mockRestore();
+    }
+  });
+
+  it("wrapping row (no overflow): the row is never scrolled", () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS })} />);
+    expect(screen.getByTestId("identity-chips").scrollLeft).toBe(0);
+  });
+
+  it("Escape closes the editor", async () => {
+    installFetch();
+    render(<CreatorIdentityBlock {...props({ ...twoDeals, dealTerms: TERMS })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Mohammed Studies" }));
+    await screen.findByRole("dialog");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

@@ -40,6 +40,12 @@ const mockPostedInLastDays = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => 
 vi.mock("@/lib/org/daily-target-calendar", () => ({
   loadPostedInLastDays: (...a: unknown[]) => mockPostedInLastDays(...a),
 }));
+// The editable deal subset (`dealTerms`) is lib/org/member-deal-edit.ts's
+// read, tested there against its own where; here it only rides the payload.
+const mockCoachEditableDeals = vi.hoisted(() => vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []));
+vi.mock("@/lib/org/member-deal-edit", () => ({
+  coachEditableDeals: (...a: unknown[]) => mockCoachEditableDeals(...a),
+}));
 
 const mockRoadmap = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/community/roadmap", () => ({
@@ -464,5 +470,25 @@ describe("GET /api/community/creators/[id] · now facts + needsReauth", () => {
     expect(mockPrisma.progressLogEntry.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.creatorTrendAlert.findMany).not.toHaveBeenCalled();
     expect(mockRoadmap).not.toHaveBeenCalled();
+    expect(mockCoachEditableDeals).not.toHaveBeenCalled();
+  });
+
+  // 2026-10-28 (owner: "Allow me to change details about their campaign from
+  // my side"): the deals this coach may edit ride the payload, read for THIS
+  // community and THIS member, carrying no money key and no email.
+  it("dealTerms: the coach-editable deals for this community and member, money-free", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockCoachEditableDeals.mockResolvedValueOnce([
+      { id: "d1", name: "Spring Push", description: null, dailyVideos: 2, updatedAt: "2026-10-27T10:00:00.000Z" },
+    ]);
+    const body = await (await GET(req(), params("creator-a"))).json();
+    expect(mockCoachEditableDeals).toHaveBeenCalledWith(
+      { orgId: "community-1", orgKind: "COMMUNITY" },
+      "creator-a",
+    );
+    expect(body.dealTerms).toEqual([
+      { id: "d1", name: "Spring Push", description: null, dailyVideos: 2, updatedAt: "2026-10-27T10:00:00.000Z" },
+    ]);
+    expect(Object.keys(body.dealTerms[0]).sort()).toEqual(["dailyVideos", "description", "id", "name", "updatedAt"]);
   });
 });

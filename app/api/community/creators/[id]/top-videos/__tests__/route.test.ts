@@ -137,15 +137,16 @@ describe("GET /api/community/creators/[id]/top-videos · scope", () => {
     expect(memberIds).toEqual([CREATOR_ID]);
   });
 
-  it("applies an optional campaignId filter ANDed onto the community lens", async () => {
+  // MOVED to the 2026-10-28 ruling (one block per video): the deal filter
+  // runs over whole VIDEOS after grouping (a video belongs to its most-viewed
+  // copy's UGC deal), so `campaignId` rides the query and the lens stays the
+  // unnarrowed community lens. Was: `{ AND: [lens, { campaignId }] }`, which
+  // dropped a video's copies on other accounts from its totals.
+  it("campaignId rides the query; the community lens is unchanged", async () => {
     await GET(req("?campaignId=camp-1"), params());
-    const accountWhere = mockAggregateTopVideos.mock.calls[0][4];
-    expect(accountWhere).toEqual({
-      AND: [
-        { userId: CREATOR_ID, disconnectedAt: null },
-        { campaignId: "camp-1" },
-      ],
-    });
+    const [, , query, , accountWhere] = mockAggregateTopVideos.mock.calls[0];
+    expect(query).toMatchObject({ campaignId: "camp-1", perCreator: true });
+    expect(accountWhere).toEqual({ userId: CREATOR_ID, disconnectedAt: null });
   });
 });
 

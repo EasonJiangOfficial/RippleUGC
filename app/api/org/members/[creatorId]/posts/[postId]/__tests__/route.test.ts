@@ -182,7 +182,10 @@ describe("GET · allowed", () => {
     const res = await GET(...req("creator-1", "pp-1"));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(Object.keys(body).sort()).toEqual(["copies", "discord", "feedback", "history", "post"]);
+    // 2026-10-28 ruling (one block per video): contract A carries the video's
+    // `combined` totals, null when the opened post is the video's only copy.
+    expect(Object.keys(body).sort()).toEqual(["combined", "copies", "discord", "feedback", "history", "post"]);
+    expect(body.combined).toBeNull();
     expect(body.post).toMatchObject({
       postId: "pp-1",
       videoUrl: "https://www.tiktok.com/@francis/video/7300000000000000001",
