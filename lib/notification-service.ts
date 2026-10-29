@@ -650,47 +650,6 @@ export async function notifyCampaignRetired(params: {
   }
 }
 
-/** One field a coach changed on a creator's UGC deal (lib/org/member-deal-edit.ts). */
-export type CampaignEditChange =
-  | { field: "name"; from: string; to: string }
-  | { field: "description" }
-  | { field: "dailyVideos"; from: number; to: number };
-
-function describeCampaignEditChange(c: CampaignEditChange): string {
-  if (c.field === "name") return `name "${c.from}" → "${c.to}"`;
-  if (c.field === "dailyVideos") return `posts per day ${c.from} → ${c.to}`;
-  return "description updated";
-}
-
-/**
- * A community coach edited one of the creator's own UGC deals (owner question
- * 2, 2026-10-28, default (a): "the creator gets a bell notice naming your
- * community and the old → new value"). IN-APP ONLY: no email, no Discord.
- * Money-free: the only values named are the deal's name and posts per day.
- * One row per saved version: `dedupeKey` is the deal id plus the write's
- * `updatedAt`, so a replayed send of the same save never posts twice.
- */
-export async function notifyCampaignEditedByOrg(params: {
-  userId: string;
-  campaignId: string;
-  /** The deal's name before this save. */
-  campaignName: string;
-  orgName: string;
-  changes: ReadonlyArray<CampaignEditChange>;
-  updatedAt: Date;
-}): Promise<InAppNotificationResult> {
-  return createInAppNotification({
-    userId: params.userId,
-    type: "CAMPAIGN_UPDATED",
-    title: "UGC Deal updated",
-    body: `${params.orgName} updated your UGC deal "${params.campaignName}": ${params.changes
-      .map(describeCampaignEditChange)
-      .join(", ")}.`,
-    linkUrl: `/campaigns/${params.campaignId}`,
-    dedupeKey: `deal-edit:${params.campaignId}:${params.updatedAt.toISOString()}`,
-  });
-}
-
 // ─── Editor / VA team-staff notifications (money-free) ─────────────────────
 // Editors and VAs are org-team staff — they must NEVER receive earnings/pay
 // information. These notifiers fire at post lifecycle transitions and link

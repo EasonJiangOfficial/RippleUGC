@@ -31,10 +31,10 @@
  * name hits the partial unique index (userId, name) and is a 409, not a 500.
  *
  * AFTER THE WRITE, best-effort, never failing the save: the Drive auto-post
- * times follow a new posts-per-day (as the creator's own PATCH does), and the
- * creator gets one in-app bell notice naming the community and old → new
- * (owner question 2 default (a)). A crash between the write and these two
- * loses them; the save itself stands. Later, an admin standalone-master save
+ * times follow a new posts-per-day (as the creator's own PATCH does). The edit
+ * is SILENT: owner, 2026-10-29, asked whether the creator should be told,
+ * chose "Silent" — no bell, email or Discord. A crash after the write loses
+ * only the Drive sync; the save itself stands. Later, an admin standalone-master save
  * still copies `dailyVideos` onto these replicas: last write wins, as today.
  *
  * MONEY-FREE AND EMAIL-FREE: every select names its columns; the response and
@@ -47,10 +47,16 @@ import { prisma } from "@/lib/prisma";
 import type { OrgKind } from "@/lib/brand-auth";
 import { orgDealSetWhere } from "@/lib/org/daily-target-calendar";
 import { syncDriveCustomTimesForCampaigns } from "@/lib/drive/custom-times";
-import {
-  notifyCampaignEditedByOrg,
-  type CampaignEditChange,
-} from "@/lib/notification-service";
+
+/**
+ * One field a coach changed on a creator's UGC deal. Named in the edit log
+ * line only: the owner chose "Silent" (2026-10-29), so no notification of any
+ * kind reaches the creator.
+ */
+export type CampaignEditChange =
+  | { field: "name"; from: string; to: string }
+  | { field: "description" }
+  | { field: "dailyVideos"; from: number; to: number };
 
 export const DEAL_NAME_TAKEN_MESSAGE = "A UGC deal with this name already exists";
 export const DEAL_CHANGED_MESSAGE = "This UGC deal changed since you opened it.";
@@ -169,7 +175,7 @@ export type MemberDealEditResult =
   | { kind: "conflict"; message: string };
 
 /**
- * The compare-and-set write, then the Drive sync and the bell (module doc).
+ * The compare-and-set write, then the Drive sync (module doc). Silent: no notification.
  * `deal` is the row {@link findCoachEditableDeal} returned for this gate.
  */
 export async function applyMemberDealEdit(args: {
@@ -232,17 +238,10 @@ export async function applyMemberDealEdit(args: {
       );
     }
   }
-  const bell = await notifyCampaignEditedByOrg({
-    userId: creatorId,
-    campaignId: deal.id,
-    campaignName: deal.name,
-    orgName: gate.orgName,
-    changes,
-    updatedAt,
-  }).catch((err: unknown) => ({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+  // Silent by owner ruling (2026-10-29: "Silent"): no bell, email or Discord.
   console.info(
     `[member-deal-edit] org=${gate.orgId} actor=${gate.userId} creator=${creatorId} deal=${deal.id} ` +
-      `fields=${changes.map((c) => c.field).join(",")} bell=${bell.ok ? "ok" : "failed"}`,
+      `fields=${changes.map((c) => c.field).join(",")}`,
   );
 
   return {

@@ -9,7 +9,8 @@
  * reads and the compare-and-set write run for real too, against a fake
  * `campaign` table that EVALUATES the where it is handed and throws on any
  * predicate it does not know, so a widened or reshaped filter goes red here.
- * The bell notice runs for real down to `prisma.notification`. Only the Drive
+ * `prisma.notification` is faked so the Silent ruling (owner 2026-10-29: no
+ * notification of any kind on a coach edit) is asserted for real. Only the Drive
  * sync and the admin act-as guard are stubbed; nothing leaves the process.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -428,7 +429,8 @@ describe("PATCH · the write", () => {
     const winner = a.status === 200 ? 2 : 5;
     expect(world.deals[0].dailyVideos).toBe(winner);
     expect(mockSyncDrive).toHaveBeenCalledTimes(1);
-    expect(world.notifications).toHaveLength(1);
+    // Moved to the Silent ruling (owner 2026-10-29): the winning save notifies nobody.
+    expect(world.notifications).toHaveLength(0);
   });
 
   it("the row changed between the read and the write (archived, or the member left): 0 rows, 409, no side effects", async () => {
@@ -485,32 +487,30 @@ describe("PATCH · side effects", () => {
     expect(world.deals[0].dailyVideos).toBe(3);
   });
 
-  it("the creator gets one in-app bell notice naming the community and old -> new; the actor is the real person", async () => {
+  // Moved to the Silent ruling (owner 2026-10-29, asked "should they be told?",
+  // chose "Silent"): this used to pin one in-app bell notice per save.
+  it("Silent: a save creates no notification of any kind; the log names the real actor", async () => {
     signIn("mgr-1");
     world.seats = [{ userId: "mgr-1", brandId: "org-c", role: "MANAGER", orgType: "COMMUNITY" }];
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
-    await PATCH(...req({ name: "Spring Push II", dailyVideos: 3, expectedUpdatedAt: V1.toISOString() }));
-    expect(world.notifications).toHaveLength(1);
-    const n = world.notifications[0];
-    expect(n).toMatchObject({
-      userId: "creator-1",
-      type: "CAMPAIGN_UPDATED",
-      title: "UGC Deal updated",
-      body: 'User Generated Motion updated your UGC deal "Spring Push": name "Spring Push" → "Spring Push II", posts per day 1 → 3.',
-      linkUrl: "/campaigns/d-personal",
-    });
-    expect(n.dedupeKey).toBe(`deal-edit:d-personal:${world.deals[0].updatedAt.toISOString()}`);
-    expect(JSON.stringify(n)).not.toMatch(/payment|cpm|earning|\$|email/i);
+    const res = await PATCH(...req({ name: "Spring Push II", dailyVideos: 3, expectedUpdatedAt: V1.toISOString() }));
+    expect(res.status).toBe(200);
+    expect(world.deals[0].name).toBe("Spring Push II");
+    expect(world.notifications).toHaveLength(0);
+    expect(mockPrisma.notification.create).not.toHaveBeenCalled();
     expect(info.mock.calls.flat().join(" ")).toMatch(/org=org-c actor=mgr-1 creator=creator-1 deal=d-personal/);
     info.mockRestore();
   });
 
-  it("the description is never quoted into the notice", async () => {
+  // Moved to the Silent ruling (owner 2026-10-29): a description save notifies nobody.
+  it("a description save notifies nobody and never logs the description", async () => {
     signIn("org-c", "BRAND");
-    await PATCH(...req({ description: "Secret brief text", expectedUpdatedAt: V1.toISOString() }));
-    expect(world.notifications[0].body).toBe(
-      'User Generated Motion updated your UGC deal "Spring Push": description updated.',
-    );
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const res = await PATCH(...req({ description: "Secret brief text", expectedUpdatedAt: V1.toISOString() }));
+    expect(res.status).toBe(200);
+    expect(world.notifications).toHaveLength(0);
+    expect(info.mock.calls.flat().join(" ")).not.toContain("Secret brief text");
+    info.mockRestore();
   });
 
   it("after a save, the calendar's target is the sum of the new posts per day", async () => {

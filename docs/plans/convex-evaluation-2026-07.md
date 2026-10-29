@@ -334,7 +334,7 @@ Ranked by benefit:
   entirely** and hand-rolls its own 2.5 s (`PUBLISHING`) / 15 s (`SCHEDULED`) self-scheduling poll
 - `components/posts/PostPlannerTable.tsx:314-335,453-494,871-946` — `pendingSortOrderRef`,
   `fetchSeq`, `pendingDraftRef`: bookkeeping that exists *purely* so the 15 s poll cannot snap back
-  a drag-reorder mid-flight. Same race noted in `components/posts/ReferenceVideoCell.tsx:90,235` and
+  a drag-reorder mid-flight. Same race was noted in the since-deleted `components/posts/ReferenceVideoCell.tsx` (lines 90, 235) and
   `components/posts/ReferenceFromUrlInput.tsx:40`.
 
 Three different half-working realtime strategies for one dataset, plus a pile of defensive code

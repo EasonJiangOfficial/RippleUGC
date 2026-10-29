@@ -480,7 +480,7 @@ Write path: `PUT/DELETE /api/posts/[id]/reference-video` (gated `requireProUser(
 video picker is already **PRO-gated** — convenient: the Q12 audience and the reference-video
 audience already coincide.
 
-Read path: `components/posts/ReferenceVideoCell.tsx:56-63` (`ReferenceVideoCellPost` =
+Read path (since-deleted): `components/posts/ReferenceVideoCell.tsx:56-63` (`ReferenceVideoCellPost` =
 `{ id, referenceVideoType, referenceVideoId, referenceVideoSnapshot }`), and the pool queue
 already decodes it defensively for the editor (`lib/editor/pool-queue.ts:89-102`,
 `readReference` — returns null unless at least one of title/thumbnailUrl/videoUrl is a
