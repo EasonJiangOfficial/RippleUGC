@@ -6,10 +6,9 @@
  * (see e2e/visual/README.md's fidelity note, option 3: "real import + stubbed
  * transport", preferred whenever reachable).
  *
- * Verifies the SCRIPT block's move into the right-hand insights column,
- * directly beneath VideoInsightsPanel's POST DETAILS — see
- * AddToPlannerSlideout.tsx's module doc for the full placement history and
- * the owner complaint that drove this move.
+ * Verifies that the slide-out renders the shared VideoDetailBody, with the
+ * SCRIPT full-width below the player and insights columns — see
+ * AddToPlannerSlideout.tsx's module doc for the 2026-10-29 ruling.
  *
  * The real component/tree fetches from THREE endpoints on mount:
  *   - GET /api/campaigns                                (AddToPlannerBody)

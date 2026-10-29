@@ -21,10 +21,13 @@
  *   3. `ReferenceVideoViewer`  — the ATTACHED reference on a planner post
  *   4. `InspirationPickerPanel` — the picker's two preview sub-views
  *
- * (1)-(3) had already converged on the same three children, but only (1), (3)
- * and (4) mount THIS component. `AddToPlannerSlideout` still hand-builds the
- * same children in its own layout (the script sits inside its insights column
- * by a later owner ruling), so a change here does not reach it. (4) had not: its
+ * (1)-(3) had already converged on the same three children, and all four now
+ * mount THIS component. `AddToPlannerSlideout` was the last to hand-build its
+ * own copy (the script inside its insights column, by an earlier ruling); it
+ * moved onto this body on the owner's 2026-10-28 ask, verbatim: *"why are
+ * there multiple different variations of the slideout for reference video
+ * attaching? Just use one component, like the main one from the inspiration
+ * page."*, with the script *"Full width below"*. (4) had not converged: its
  * `PickerPreview` rendered ZERO metrics and its `CampaignPreview` rendered two
  * (views + likes), and BOTH played through `EmbedFrame`, which only truly plays
  * YouTube iframes and raw `.mp4` URLs — so every Instagram and TikTok card fell
@@ -60,7 +63,8 @@
  *                           The coach slideout also uses it for an IMAGE or
  *                           CAROUSEL post's poster (nothing to play).
  *   * `actions`           — the left column's surface-specific controls
- *                           (Attach as reference / Unlink / Use transcript…).
+ *                           (Attach as reference / Unlink / Use transcript /
+ *                           the UGC deal picker + Add to Auto Poster…).
  *   * `transcriptActions` — the control in the SCRIPT header row.
  *   * `transcriptExtra`   — status/error lines under the script.
  *   * `insights`          — replaces `VideoInsightsPanel` in the right column.
