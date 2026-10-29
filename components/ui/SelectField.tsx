@@ -31,6 +31,21 @@ import {
  * (5) id / aria-* / data-testid / title land on the trigger, so label htmlFor,
  *     getByLabelText and getByTestId keep resolving.
  * (6) Numeric values: pass String(n), parse in onValueChange.
+ * (7) A value that matches no option (stale id, options still loading) shows
+ *     the placeholder, not a blank trigger. A native <select> would show its
+ *     FIRST option there while state still holds the old value, so when
+ *     converting, check the initial state: if it is "" and there is no
+ *     placeholder or "" option, seed it with the first option's value.
+ * (8) `required` only sets aria-required. It is NOT given to Radix: its hidden
+ *     bubble <select> would block native submit with a validation bubble on a
+ *     1px invisible element, and it would count the "" option (sentinel) as
+ *     filled. Validate in the submit handler.
+ * (9) Inside a <form>, Radix renders a hidden bubble <select> that dispatches a
+ *     bubbling native "change" whose target.value is the sentinel. The wrapper
+ *     stops it at its own React boundary, so a React `<form onChange>` never
+ *     sees it; a raw addEventListener("change") on an ancestor still would.
+ * (10) `stopPropagation` stops click, pointerdown, pointerup and keydown on the
+ *     trigger and the menu, so a clickable card/row never opens with it.
  *
  * Tests drive it with `__tests__/helpers/select-field.ts`.
  */
@@ -65,7 +80,7 @@ export type SelectFieldProps = {
   className?: string;
   contentClassName?: string;
   onOpenChange?: (open: boolean) => void;
-  /** Stop click + pointerdown from reaching a clickable parent (card, row). */
+  /** Stop click/pointer/key events from reaching a clickable parent (card, row). */
   stopPropagation?: boolean;
   children?: never;
 };
@@ -75,6 +90,12 @@ function isGroup(o: SelectFieldOption | SelectFieldGroup): o is SelectFieldGroup
 }
 
 const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+const stopHandlers = {
+  onClick: stop,
+  onPointerDown: stop,
+  onPointerUp: stop,
+  onKeyDown: stop,
+};
 
 export function SelectField({
   value,
@@ -90,11 +111,19 @@ export function SelectField({
   stopPropagation,
   ...triggerProps
 }: SelectFieldProps) {
-  const hasEmptyOption = options.some((o) =>
-    isGroup(o) ? o.options.some((x) => x.value === "") : o.value === "",
-  );
-  // Never undefined: the Root must stay controlled for its whole life.
-  const radixValue = value ? value : hasEmptyOption ? SELECT_FIELD_EMPTY : "";
+  const values = new Set(options.flatMap((o) => (isGroup(o) ? o.options : [o]).map((x) => x.value)));
+  if (process.env.NODE_ENV !== "production" && values.has(SELECT_FIELD_EMPTY)) {
+    throw new Error(`SelectField: "${SELECT_FIELD_EMPTY}" is reserved; no option may use it as its value`);
+  }
+  // Never undefined: the Root must stay controlled for its whole life. A value
+  // outside the options falls back to "" so Radix shows the placeholder.
+  const radixValue = value
+    ? values.has(value)
+      ? value
+      : ""
+    : values.has("")
+      ? SELECT_FIELD_EMPTY
+      : "";
 
   const handleChange = (next: string) => {
     // Radix can emit "" itself (form reset / autofill on its bubble select).
@@ -117,11 +146,12 @@ export function SelectField({
   );
 
   return (
-    <>
+    // display:contents keeps layout identical; the span only exists to stop
+    // Radix's bubble-select "change" (sentinel value) at this boundary (rule 9).
+    <span className="contents" onChange={stop}>
       <Select
         value={radixValue}
         onValueChange={handleChange}
-        required={required}
         disabled={disabled}
         onOpenChange={onOpenChange}
       >
@@ -129,8 +159,7 @@ export function SelectField({
           {...triggerProps}
           aria-required={required || undefined}
           className={className}
-          onClick={stopPropagation ? stop : undefined}
-          onPointerDown={stopPropagation ? stop : undefined}
+          {...(stopPropagation ? stopHandlers : null)}
         >
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
@@ -138,8 +167,7 @@ export function SelectField({
           className={contentClassName}
           // The menu is portalled, but React events still bubble through the
           // React tree, so an option click would reach the parent card too.
-          onClick={stopPropagation ? stop : undefined}
-          onPointerDown={stopPropagation ? stop : undefined}
+          {...(stopPropagation ? stopHandlers : null)}
         >
           {options.map((o) =>
             isGroup(o) ? (
@@ -154,6 +182,6 @@ export function SelectField({
         </SelectContent>
       </Select>
       {name ? <input type="hidden" name={name} value={value ?? ""} /> : null}
-    </>
+    </span>
   );
 }

@@ -5,7 +5,8 @@
  * leans on these semantics, so they are proven here once.
  */
 import * as React from "react";
-import { describe, it, expect, vi, beforeAll } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 
 import {
@@ -13,7 +14,7 @@ import {
   SELECT_FIELD_EMPTY,
   type SelectFieldProps,
 } from "@/components/ui/SelectField";
-import { openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
+import { closeOptions, openOptions, pickOption, selectedText } from "@/__tests__/helpers/select-field";
 
 const DEALS = [
   { value: "", label: "No UGC deal" },
@@ -78,6 +79,40 @@ describe("SelectField: the empty-string sentinel", () => {
   });
 });
 
+describe("SelectField: values outside the options", () => {
+  it("shows the placeholder, not a blank trigger, for a stale value", () => {
+    render(
+      <SelectField
+        aria-label="Deal"
+        value="gone"
+        onValueChange={() => {}}
+        options={[{ value: "a", label: "A" }]}
+        placeholder="Pick"
+      />,
+    );
+    expect(selectedText(trigger())).toBe("Pick");
+    expect(trigger()).toHaveAttribute("data-placeholder");
+  });
+
+  it("throws in dev when an option uses the reserved sentinel", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() =>
+      render(
+        <SelectField
+          aria-label="Deal"
+          value=""
+          onValueChange={() => {}}
+          options={[
+            { value: "", label: "Empty" },
+            { value: SELECT_FIELD_EMPTY, label: "Lit" },
+          ]}
+        />,
+      ),
+    ).toThrow(/reserved/);
+    err.mockRestore();
+  });
+});
+
 describe("SelectField: action picker", () => {
   it('controlled value="" fires once per pick and snaps back to the placeholder', async () => {
     const onPick = vi.fn();
@@ -131,6 +166,31 @@ describe("SelectField: name and FormData", () => {
   it('submits "" for a placeholder-only select', () => {
     render(<FormHarness initial="" options={DEALS.slice(1)} />);
     expect(formValues()).toEqual([""]);
+  });
+
+  it("a form-level onChange never sees the sentinel from Radix's bubble select", async () => {
+    const onFormChange = vi.fn();
+    render(
+      <form onChange={(e) => onFormChange((e.target as unknown as HTMLSelectElement).value)}>
+        <Controlled initial="d1" />
+      </form>,
+    );
+    // Radix renders its bubble <select> only inside a form: prove it exists.
+    expect(document.querySelector("select")).not.toBeNull();
+    await pickOption(trigger(), "No UGC deal");
+    expect(screen.getByTestId("state").textContent).toBe('""');
+    expect(onFormChange).not.toHaveBeenCalled();
+  });
+
+  it("required sets aria-required only, so native submit is never blocked by the hidden select", () => {
+    render(
+      <form data-testid="form">
+        <Controlled required options={DEALS.slice(1)} placeholder="Pick" />
+      </form>,
+    );
+    expect(trigger()).toHaveAttribute("aria-required", "true");
+    expect(document.querySelector("select")?.required).toBe(false);
+    expect((screen.getByTestId("form") as HTMLFormElement).checkValidity()).toBe(true);
   });
 
   it("renders no hidden input without a name", () => {
@@ -263,12 +323,27 @@ describe("SelectField: keyboard", () => {
   });
 });
 
-describe("SelectField: stopPropagation", () => {
-  // Radix's trigger pointerdown handler calls these; jsdom has neither.
-  beforeAll(() => {
-    Element.prototype.hasPointerCapture ??= () => false;
-    Element.prototype.releasePointerCapture ??= () => {};
+describe("SelectField: test helper", () => {
+  it("userEvent.click opens the menu with no unhandled pointer-capture error", async () => {
+    const user = userEvent.setup();
+    render(<Controlled />);
+    await user.click(trigger());
+    expect(await screen.findAllByRole("option")).toHaveLength(3);
   });
+
+  it("closeOptions makes the trigger queryable again after openOptions", async () => {
+    const spy = vi.fn();
+    render(<Controlled onSpy={spy} />);
+    expect(openOptions(trigger())).toHaveLength(3);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    closeOptions();
+    await pickOption(trigger(), "Krea");
+    expect(spy).toHaveBeenCalledWith("d2");
+  });
+});
+
+describe("SelectField: stopPropagation", () => {
+  // The pointer-capture shims Radix needs come from the helper import.
 
   it("keeps trigger and option clicks/pointerdowns from reaching a clickable parent", async () => {
     const onCardClick = vi.fn();
@@ -287,6 +362,24 @@ describe("SelectField: stopPropagation", () => {
     expect(spy).toHaveBeenCalledWith("d1");
     expect(onCardClick).not.toHaveBeenCalled();
     expect(onCardPointer).not.toHaveBeenCalled();
+  });
+
+  it("keeps keyboard open/select and pointerup from reaching a clickable parent", async () => {
+    const onCardKey = vi.fn();
+    const onCardPointerUp = vi.fn();
+    const spy = vi.fn();
+    render(
+      <div role="button" tabIndex={0} onKeyDown={onCardKey} onPointerUp={onCardPointerUp}>
+        <Controlled stopPropagation onSpy={spy} />
+      </div>,
+    );
+    fireEvent.keyDown(trigger(), { key: "Enter" });
+    const option = await screen.findByRole("option", { name: "Krea" });
+    fireEvent.pointerUp(option);
+    fireEvent.keyDown(option, { key: "Enter" });
+    expect(spy).toHaveBeenCalledWith("d2");
+    expect(onCardKey).not.toHaveBeenCalled();
+    expect(onCardPointerUp).not.toHaveBeenCalled();
   });
 
   it("without the flag, a trigger click does bubble (proves the test can fail)", () => {

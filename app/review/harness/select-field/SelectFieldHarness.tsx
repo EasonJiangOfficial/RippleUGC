@@ -126,6 +126,39 @@ function Controls({ prefix }: { prefix: string }) {
   );
 }
 
+// A select inside a clickable card whose menu opens over the card body: a
+// mouse pick must not click through to the card (counter stays 0).
+function ClickableCard() {
+  const [opens, setOpens] = React.useState(0);
+  const [phase, setPhase] = React.useState("FILMING");
+  return (
+    <div
+      data-testid="card"
+      role="button"
+      tabIndex={0}
+      onClick={() => setOpens((n) => n + 1)}
+      onKeyDown={(e) => e.key === "Enter" && setOpens((n) => n + 1)}
+      className="flex h-56 flex-col gap-3 rounded-lg border border-input p-4"
+    >
+      <span className="text-[12px] font-medium text-[var(--text-muted)]">
+        Clickable card (stopPropagation). Card opened: <b data-testid="card-opens">{opens}</b>
+      </span>
+      <SelectField
+        aria-label="Phase"
+        value={phase}
+        onValueChange={setPhase}
+        stopPropagation
+        className="w-48"
+        options={[
+          { value: "FILMING", label: "Filming" },
+          { value: "EDITING", label: "Editing" },
+          { value: "POSTED", label: "Posted" },
+        ]}
+      />
+    </div>
+  );
+}
+
 export function SelectFieldHarness({ open }: { open?: "slideout" | "modal" }) {
   const [slideout, setSlideout] = React.useState(open === "slideout");
   const [modal, setModal] = React.useState(open === "modal");
@@ -140,6 +173,7 @@ export function SelectFieldHarness({ open }: { open?: "slideout" | "modal" }) {
           </p>
         </header>
         <Controls prefix="page" />
+        <ClickableCard />
         <div className="flex gap-3">
           <button
             type="button"
