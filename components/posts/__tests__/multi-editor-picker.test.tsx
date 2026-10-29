@@ -143,6 +143,22 @@ describe("two orgs, two editors", () => {
     expect(await screen.findByText("Send clips to Sam")).toBeTruthy();
   });
 
+  it("a default editor missing from the roster never becomes a hidden target", async () => {
+    // The server's default left the roster: the trigger must show, and the
+    // send must target, a listed destination, not a blank trigger over an
+    // unknown id.
+    stubServer([SAM, RILEY], "ed-gone");
+    mount(panel());
+    const picker = await screen.findByTestId("send-clips-editor-picker");
+    expect(selectedText(picker)).toBe("Sam");
+    fireEvent.click(await screen.findByTestId("send-clips-to-editor"));
+    await waitFor(() => expect(patches.length).toBe(1));
+    expect(patches[0]).toEqual({
+      footageAction: "HAND_OFF",
+      handOffEditorUserId: SAM.userId,
+    });
+  });
+
   it("picking the second editor renames the button and SENDS to that editor", async () => {
     stubServer([SAM, RILEY], SAM.userId);
     mount(panel());

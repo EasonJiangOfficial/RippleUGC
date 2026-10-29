@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { pickOption } from "@/__tests__/helpers/select-field";
+import { openOptions, pickOption } from "@/__tests__/helpers/select-field";
 vi.mock("next/link", () => ({ default: ({ children, ...props }: React.ComponentProps<"a">) => <a {...props}>{children}</a> }));
 vi.mock("@/lib/toast-context", () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }) }));
 import { CreatorEditRequestDetail } from "../CreatorEditRequestDetail";
@@ -70,9 +70,24 @@ it("opens and adds a selected finished video by delivery index", async () => {
   fireEvent.click(screen.getAllByText("Preview / download")[1]);
   await waitFor(() => expect(document.querySelector("video")?.getAttribute("src")).toBe("https://local.invalid/second"));
   // The standard dropdown (owner 2026-10-29): open it, then pick the deal.
-  await pickOption(screen.getByRole("combobox"), /Deal/);
+  // The menu also lists "Choose a UGC Deal" (the clear row); the deal row's
+  // name is its initial tile "D" plus "Deal", so anchor both ends.
+  await pickOption(screen.getByRole("combobox"), /^D ?Deal$/);
   fireEvent.click(screen.getAllByText("Add to planner")[1]);
   await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith("/add-to-planner") && JSON.parse(String(init?.body)).deliveryIndex === 1)).toBe(true));
   const add = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/add-to-planner"));
   expect(JSON.parse(String(add?.[1]?.body)).campaignId).toBe("deal");
+});
+it("lets the creator clear the deal again, as the native empty option did", async () => {
+  const request = { ...row, state: "DELIVERED", hasDelivery: true, videoCount: 2, deliveries: [{ index: 0, assetPath: "a", addedScheduledPostId: null }, { index: 1, assetPath: "b", addedScheduledPostId: null }] };
+  fetchMock.mockImplementation(() => Promise.resolve(response({ request, campaigns: [{ id: "deal", name: "Deal" }], canMutate: true })));
+  render(<CreatorEditRequestDetail requestId="request-a" />);
+  await screen.findByText("2 finished videos delivered");
+  const picker = screen.getByRole("combobox");
+  await pickOption(picker, /^D ?Deal$/);
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Add to planner" })[0]).toBeEnabled());
+  const chooseDeal = openOptions(picker).find((o) => o.textContent === "Choose a UGC Deal");
+  expect(chooseDeal).toBeDefined();
+  fireEvent.click(chooseDeal!);
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Add to planner" })[0]).toBeDisabled());
 });

@@ -1696,6 +1696,9 @@ export function AccountsContent({
                       value={account.campaignId ?? ""}
                       onValueChange={(v) => handleCampaignChange(account.id, v)}
                       className="h-11 sm:h-9"
+                      // A bound deal missing from the list (archived, or the
+                      // list still loading) shows its own name, not a blank.
+                      placeholder={account.campaign?.name ?? NO_DEAL_LABEL}
                       options={[
                         // "" unbinds: a real choice, not a placeholder.
                         {

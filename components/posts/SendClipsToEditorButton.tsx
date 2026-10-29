@@ -209,10 +209,12 @@ export function SendClipsToEditorButton({
       ? [{ id: RIPPLE_POOL_TARGET, label: RIPPLE_POOL_LABEL }]
       : []),
   ];
+  // Only ids the picker lists: a default editor that left the roster must not
+  // become a hidden target behind a blank trigger.
+  const listed = (id: string | null | undefined) =>
+    id != null && destinations.some((d) => d.id === id) ? id : null;
   const selectedId =
-    picked && destinations.some((d) => d.id === picked)
-      ? picked
-      : (access.defaultEditorUserId ?? destinations[0]?.id ?? null);
+    listed(picked) ?? listed(access.defaultEditorUserId) ?? destinations[0]?.id ?? null;
   const toPool = selectedId === RIPPLE_POOL_TARGET;
   const selected =
     access.editors.find((e) => e.userId === selectedId) ?? null;
@@ -494,7 +496,7 @@ export function SendClipsToEditorButton({
         stopPropagation
         aria-label="Choose where these clips go"
         data-testid="send-clips-editor-picker"
-        className="h-auto min-h-8 text-xs"
+        className="h-8 w-auto min-w-0 px-2 py-1 text-xs"
         options={destinations.map((d) => ({ value: d.id, label: d.label }))}
       />
     ) : null;

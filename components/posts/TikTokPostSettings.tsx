@@ -414,14 +414,23 @@ export function TikTokPostSettings({
             const disabled = brandedBlocksPrivate && level === "SELF_ONLY";
             return {
               value: opt,
-              label: `${PRIVACY_LABEL[level] ?? opt}${
+              label: disabled ? (
+                // CSG-mandated tooltip text for the disabled state. The
+                // disabled item has pointer-events:none, so the title sits on
+                // a span that takes pointer events back, or hover never shows it.
+                <span
+                  className="pointer-events-auto"
+                  title="Branded content visibility cannot be set to private."
+                >
+                  {`${PRIVACY_LABEL[level] ?? opt} (branded content cannot be private)`}
+                </span>
+              ) : (
+                PRIVACY_LABEL[level] ?? opt
+              ),
+              textValue: `${PRIVACY_LABEL[level] ?? opt}${
                 disabled ? " (branded content cannot be private)" : ""
               }`,
               disabled,
-              // CSG-mandated tooltip text for the disabled state.
-              title: disabled
-                ? "Branded content visibility cannot be set to private."
-                : undefined,
             };
           })}
         />
