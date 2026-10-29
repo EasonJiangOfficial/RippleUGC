@@ -520,11 +520,18 @@ const RUNBOOK_PATH = fileURLToPath(
 // columns on PlatformPost, no backfill; the coach slideout's video mirror,
 // owner 2026-10-25 "Yes, fetch and save") is authored after that build and is
 // the sole pending entry. No production read from this branch.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 206;
+// 206 -> 207 on 2026-10-29: 20261029100000_higgs_consolidation (DATA ONLY, one guarded DO
+// block: the Higgsfield JAY -> VO move; every failure skips with a WARNING instead of failing
+// deploy; scripts/verify-higgs-consolidation.ts says whether it moved). Authored after every
+// read, so it is pending. The credits branch's three 20261029000x00 directories sort before it.
+// ⚠️ A read-only _prisma_migrations read on 2026-10-29 found 20261025000000_platform_post_video_mirror
+// APPLIED on production. It stays below only to match origin/main; drop it at the next §6 refresh.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 207;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING: string[] = [
   "20261025000000_platform_post_video_mirror",
+  "20261029100000_higgs_consolidation",
 ];
 
 function migrationDirs(): string[] {

@@ -7,9 +7,11 @@ approval defaults. `20261023180000_enable_deal_account_sets` was applied by #185
 production build (Vercel `dpl_BXgm71J1s1fhU8UBGsDQfaYnvg88` log: "All migrations have been
 successfully applied."). `20261024000000_post_feedback` was applied by #1860's production
 build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
-`20261024000000_post_feedback`", then success). The candidate now has 206 directories and 1 pending:
-`20261025000000_platform_post_video_mirror` (this branch; never read against production). No production
-write was performed from this branch.
+`20261024000000_post_feedback`", then success). The candidate now has 207 directories and 2 pending:
+`20261025000000_platform_post_video_mirror` and `20261029100000_higgs_consolidation` (the guarded
+Higgsfield data move, §1). ⚠️ A read-only ledger read on 2026-10-29 found
+`20261025000000_platform_post_video_mirror` already APPLIED on production; it stays listed only to
+match `origin/main` and comes out at the next §6 refresh. No production write was performed from this branch.
 Repeat §6 before applying any migration. This supersedes historical counts below.
 
 **Current snapshot — 2026-09-10 00:29 UTC:** V2 has launched. The
@@ -149,10 +151,11 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **The current local candidate carries 206 migration
-   directories and 1 pending** against the 2026-10-24 02:28:10 UTC read-only refresh
-   plus `20261024000000_post_feedback` (applied by #1860's production build) and
-   `20261025000000_platform_post_video_mirror`, which landed after both
+   both move. **The current local candidate carries 207 migration
+   directories and 2 pending** against the 2026-10-24 02:28:10 UTC read-only refresh
+   plus `20261024000000_post_feedback` (applied by #1860's production build),
+   `20261025000000_platform_post_video_mirror`, which landed after both, and
+   `20261029100000_higgs_consolidation`
    (the figures §1 states, and the
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
@@ -456,7 +459,7 @@ After (still not cutover):
 
 ### Current production snapshot — 2026-10-24 02:28:10 UTC read-only refresh
 
-`prisma/migrations/` has **206** migration directories in this branch. A fresh
+`prisma/migrations/` has **207** migration directories in this branch. A fresh
 read-only production query verified all 203 prior local names applied, 411 distinct
 successful migrations in the ledger and zero unresolved migrations.
 `20261023180000_enable_deal_account_sets` (removes `DriveWatchFolder_campaignId_key`) was applied
@@ -465,11 +468,39 @@ by #1859's production build on 2026-10-24 (Vercel `dpl_BXgm71J1s1fhU8UBGsDQfaYnv
 and renamed so it sorts after the applied enable migration) and was applied by #1860's production
 build (Vercel `dpl_7kzEotzFmoU43rSHXRBhNXtBiQe7` log: "Applying migration
 `20261024000000_post_feedback`", then success). `20261025000000_platform_post_video_mirror` was
-authored after that build and was not read against production. **1 is pending** in the local candidate:
+authored after that build and was not read against production. `20261029100000_higgs_consolidation` was
+authored on 2026-10-29. ⚠️ A read-only `_prisma_migrations` read on 2026-10-29 found
+`20261025000000_platform_post_video_mirror` finished (applied) on production; it is kept below only to match
+`origin/main`, and leaves the list at the next §6 refresh. **2 are pending** in the local candidate:
 
 ```text
 20261025000000_platform_post_video_mirror
+20261029100000_higgs_consolidation
 ```
+
+The credits branch plans three more directories (`20261029000300_lite_legacy_limits` and two siblings).
+They sort BEFORE `20261029100000_higgs_consolidation`, so whichever lands second inserts its names into
+this list in disk order and bumps both counts.
+
+`20261029100000_higgs_consolidation` is DATA ONLY and can never fail a deploy. It moves the Higgsfield
+duplicate deal JAY (`cmqy7kjmz0001ju04ecb9m0oh`) into the owner's Higgsfield member deal VO
+(`cmqy72l7k0004la04wcakrcz4`): 26 posts, 3 accounts and 1 Drive folder, then archives JAY with reason
+`MANUAL`. It is one `DO` block that takes the writer's row locks (User -> Campaign -> Folder -> Post ->
+Target -> Account, `lock_timeout` 10s), checks every guard against today's pinned ids and counts, and on
+ANY failure (a guard, a held lock, a deadlock, an unexpected error) rolls back to its savepoint, writes
+nothing and RAISEs `WARNING 'HIGGS_CONSOLIDATION_SKIPPED <code>'`. The migration is still recorded as
+applied, so a skip is silent at deploy time and permanent: run the read-only verifier after the deploy,
+
+```sh
+railway run --service Scheduler-Poster --environment production -- \
+  sh -c 'exec node_modules/.bin/tsx scripts/verify-higgs-consolidation.ts' < /dev/null
+```
+
+It prints `HIGGS_CONSOLIDATION_VERDICT=MOVED` (exit 0), `SKIPPED` (exit 2: nothing moved, author a new
+migration directory with fresh pins) or `PARTIAL` (exit 3: stop and look). Ship it only after the
+multi-folder daily-row fix (`lib/posts/ensure-daily-rows.ts`, branch `fix/multi-folder-daily-rows`) is
+live: after the move VO is a two-folder deal. Never roll the app back past deal account sets
+(#1849/#1859) once it has moved.
 
 `20261025000000_platform_post_video_mirror` is additive only: three nullable columns on `"PlatformPost"`
 (`mirroredVideoKey TEXT`, `mirroredVideoAt TIMESTAMP(3)`, `videoMirrorAttemptedAt TIMESTAMP(3)`), `ADD COLUMN IF
