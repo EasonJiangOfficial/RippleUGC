@@ -54,15 +54,9 @@ beforeEach(async () => {
 
 
 import { submitReadySwelloPost } from "@/lib/swello/ready-post";
-import { enqueueScheduledPublish } from "@/lib/scheduling/enqueue";
-import { handleApprovalDecision } from "@/lib/messaging";
 import { cancelPendingSwelloPost } from "@/lib/swello/cancel-pending";
-import * as refunds from "@/lib/credits/refund";
 import { selectSwelloTransportInTx, SWELLO_PENDING_TRANSPORT } from "@/lib/swello/transport-selection";
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
-import { debitCreditsInTx } from "@/lib/credits/debit";
-import { scheduledPostChargeKey } from "@/lib/scheduling/hooks";
-import * as journal from "@/lib/swello/operation-journal";
 const send = (fetcher: typeof fetch, userId = uid) => submitReadySwelloPost({ userId, scheduledPostId: postId }, { fetch: fetcher });
 async function balance() { return (await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits.toNumber(); }
 function provider() {
@@ -79,29 +73,6 @@ function provider() {
 afterAll(async () => { await clear(); await Promise.all([db.$disconnect(), appDb.$disconnect()]); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe("ready-post coordinator with actual authorization, ledger and dispatcher", () => {
   const select = () => db.$transaction(tx => selectSwelloTransportInTx(tx, { userId: uid, scheduledPostId: postId }));
-  const enqueue = async () => enqueueScheduledPublish({
-    postId, scheduledAt: (await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).scheduledAt,
-    intent: { origin: "CREATOR_API", userId: uid, campaignId: cid, hasVideo: true, hasTargets: true, willPublish: true, premiumRail: true, plan: "PRO" },
-  });
-  it("cancels selected unattempted work and refunds exactly once", async () => {
-    await db.$transaction(tx => debitCreditsInTx(tx, { userId: uid, plan: "PRO", action: "PREMIUM_POST", unitCount: 2, refType: "SCHEDULED_POST", refId: postId, idempotencyKey: scheduledPostChargeKey(postId) }));
-    await select();
-    const cancel = () => cancelPendingSwelloPost({ userId: uid, scheduledPostId: postId });
-    expect(await cancel()).toEqual({ status: "CANCELLED", duplicate: false, refundedCredits: 1 });
-    expect(await cancel()).toEqual({ status: "CANCELLED", duplicate: true, refundedCredits: 0 });
-    expect(await balance()).toBe(10);
-    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "REFUND" } })).toBe(1);
-    expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({ status: "CANCELLED", publishTransport: SWELLO_PENDING_TRANSPORT });
-  });
-  it("refund failure rolls cancellation and private transport clearing back", async () => {
-    await select();
-    vi.spyOn(refunds, "refundCreditsInTx").mockImplementation(async () => {
-      expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({ status: "SCHEDULED", publishTransport: SWELLO_PENDING_TRANSPORT });
-      throw new Error("synthetic refund failure");
-    });
-    await expect(cancelPendingSwelloPost({ userId: uid, scheduledPostId: postId })).rejects.toThrow("synthetic refund failure");
-    expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({ status: "SCHEDULED", publishTransport: SWELLO_PENDING_TRANSPORT });
-  });
   it("authorizer racing cancellation cannot produce cancelled funded operations", async () => {
     await select();
     const outcomes = await Promise.allSettled([
@@ -119,38 +90,6 @@ describe("ready-post coordinator with actual authorization, ledger and dispatche
     expect(await cancelPendingSwelloPost({ userId: admin, scheduledPostId: postId })).toMatchObject({ status: "BLOCKED", reason: "NOT_FOUND" });
     await db.scheduledPost.update({ where: { id: postId }, data: { editClaimDueAt: new Date() } });
     expect(await cancelPendingSwelloPost({ userId: uid, scheduledPostId: postId })).toMatchObject({ status: "BLOCKED", reason: "EDITOR_ACTIVE" });
-  });
-  it.each(["dispatch off", "key absent", "mapping lost"])("explicit TikTok approval holds without debit when %s", async disabled => {
-    const accountId = "swello-ready-8878";
-    await db.connectedAccount.update({ where: { id: accountId }, data: { platform: "TIKTOK" } });
-    await db.swelloAccountMapping.update({ where: { id: `${accountId}-map` }, data: { platform: "TIKTOK" } });
-    await db.scheduledPost.update({ where: { id: postId }, data: { status: "PENDING_APPROVAL" } });
-    await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { status: "PENDING_APPROVAL" } });
-    await db.postTarget.updateMany({ where: { scheduledPostId: postId, connectedAccountId: accountId }, data: { swelloUseAccountDefaults: true } });
-    if (disabled === "mapping lost") await db.swelloCreatorMapping.update({ where: { id: creatorMapId }, data: { revokedAt: new Date() } });
-    else vi.stubEnv(disabled === "dispatch off" ? "SWELLO_SCHEDULE_DISPATCH_ENABLED" : "SWELLO_API_KEY", disabled === "dispatch off" ? "false" : "");
-    const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
-    const result = await handleApprovalDecision(postId, null, "APPROVED", admin, "Fixture admin");
-    expect(result.success).toBe(true);
-    expect(await balance()).toBe(10);
-    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(0);
-    expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).toMatchObject({ publishTransport: "SWELLO_PENDING", publishJobId: null, publishHandoff: null });
-    expect(fetcher).not.toHaveBeenCalled();
-    for (const effect of Object.values(legacy)) expect(effect).not.toHaveBeenCalled();
-  });
-  it("concurrent approvals commit one funded selected group, not legacy transport", async () => {
-    await db.scheduledPost.update({ where: { id: postId }, data: { status: "PENDING_APPROVAL" } });
-    await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { status: "PENDING_APPROVAL" } });
-    const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
-    const approve = () => handleApprovalDecision(postId, null, "APPROVED", admin, "Fixture admin");
-    const results = await Promise.all([approve(), approve()]);
-    expect(results.filter(result => result.success)).toHaveLength(1);
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(await balance()).toBe(9);
-    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
-    const row = await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
-    expect(row.publishTransport).toBe("SWELLO"); expect(row.publishJobId).toBeNull(); expect(row.publishHandoff).toBeNull();
-    for (const effect of Object.values(legacy)) expect(effect).not.toHaveBeenCalled();
   });
   it.each(["legacy", "swello"])("serializes %s-first transport claims without crossover", async (first) => {
     let release!: () => void;
@@ -173,93 +112,31 @@ describe("ready-post coordinator with actual authorization, ledger and dispatche
     expect(row.publishTransport).toBe(first === "legacy" ? null : SWELLO_PENDING_TRANSPORT);
     expect(row.publishJobId).toBe(first === "legacy" ? "synthetic-legacy-job" : null);
   });
-  it("actual enqueue selects mapped targets, dispatches and never touches legacy delivery", async () => {
-    const fetcher = provider(); vi.stubGlobal("fetch", fetcher);
-    expect(await enqueue()).toMatchObject({ destination: "SWELLO", jobId: null, swello: { status: "RECEIPT_PENDING" } });
-    expect(fetcher).toHaveBeenCalledTimes(2); expect(await balance()).toBe(9);
-    for (const effect of Object.values(legacy)) expect(effect).not.toHaveBeenCalled();
-  });
-  it("reuses an existing creation debit without charging twice", async () => {
-    await db.$transaction(tx => debitCreditsInTx(tx, { userId: uid, plan: "PRO", action: "PREMIUM_POST", unitCount: 2, refType: "SCHEDULED_POST", refId: postId, idempotencyKey: scheduledPostChargeKey(postId) }));
-    vi.stubGlobal("fetch", provider());
-    expect((await enqueue()).destination).toBe("SWELLO"); expect(await balance()).toBe(9);
-    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: "DEBIT" } })).toBe(1);
-  });
-  it("failed authorization retains durable selection and disabling cannot fall back", async () => {
-    expect(await select()).toBe(true);
-    await db.creditAccount.update({ where: { userId: uid }, data: { status: "FROZEN" } });
-    await expect(authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" })).rejects.toMatchObject({ reason: "CREDIT_REFUSED" });
-    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBe(SWELLO_PENDING_TRANSPORT);
-    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
-    vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
-    expect(await enqueue()).toMatchObject({ destination: "SWELLO", swello: { status: "DISABLED" } });
-    for (const effect of Object.values(legacy)) expect(effect).not.toHaveBeenCalled();
-  });
   it("an ordinary-rail account set is not selected by the Swello rollout", async () => {
     await db.swelloAccountMapping.deleteMany({ where: { creatorMappingId: creatorMapId } });
     await db.scheduledPost.update({ where: { id: postId }, data: { premiumRail: false } });
     expect(await select()).toBe(false);
     expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBeNull();
   });
-  it("mid-authorization failure exposes no temporary NULL or debit and rolls back to selection", async () => {
+  // BOOSTED POSTING HAS ENDED (#1834). Every funded send this file used to
+  // prove (one debit per group, one POST per target, receipts, lost
+  // responses, refunds on cancel) ran through authorizeSwelloSchedule, which
+  // now refuses DISABLED whatever SWELLO_* says. With dispatch switched ON a
+  // selected post still sends nothing, debits nothing and writes no journal.
+  it("retired: with dispatch ON, concurrent sends of a selected post debit nothing, write no journal and never reach Swello", async () => {
     await select();
-    vi.spyOn(journal, "prepareSwelloOperationInTx").mockImplementationOnce(async () => {
-      // Separate connection observes only the committed selection, never the
-      // temporary NULL used by the internal credit transaction or its debit.
-      expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBe(SWELLO_PENDING_TRANSPORT);
-      expect(await balance()).toBe(10);
-      throw new Error("synthetic mid-group failure");
-    });
-    await expect(authorizeSwelloSchedule({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" })).rejects.toThrow("synthetic mid-group");
-    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBe(SWELLO_PENDING_TRANSPORT);
-    expect(await balance()).toBe(10); expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
+    const fetcher = provider();
+    const results = await Promise.all([send(fetcher), send(fetcher), send(fetcher)]);
+    for (const r of results) expect(r).toEqual({ status: "BLOCKED", reason: "DISABLED" });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await balance()).toBe(10);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid, type: { not: "GRANT" } } })).toBe(0);
+    expect(legacy.queue).not.toHaveBeenCalled(); expect(legacy.sheet).not.toHaveBeenCalled();
   });
   it("disabled leaves balance, transport and journal untouched", async () => {
     vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED", "false");
     const fetcher = provider(); expect(await send(fetcher)).toEqual({ status: "DISABLED" });
-    expect(await balance()).toBe(10); expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
-    expect(fetcher).not.toHaveBeenCalled();
-  });
-  it("concurrent requests debit once and send each target once; replay never resends", async () => {
-    const fetcher = provider();
-    await Promise.all([send(fetcher), send(fetcher), send(fetcher)]);
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(await balance()).toBe(9);
-    const operations = await db.swelloOperation.findMany({ where: { scheduledPostId: postId } });
-    // B4 (1ac9da9bf): each validated POST receipt is confirmed at once.
-    expect(operations).toHaveLength(2); expect(operations.every(op => op.state === "RECEIPT_CONFIRMED")).toBe(true);
-    expect(new Set(fetcher.mock.calls.map(call => new Headers(call[1]?.headers).get("Idempotency-Key"))).size).toBe(2);
-    expect(await send(fetcher)).toEqual({ status: "BLOCKED", reason: "PRIOR_OPERATION" });
-    expect(fetcher).toHaveBeenCalledTimes(2); expect(await balance()).toBe(9);
-  });
-  it("the debit and complete intent set are committed BEFORE provider acceptance, outside locks", async () => {
-    const normal = provider();
-    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
-      expect(await balance()).toBe(9);
-      expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(2);
-      await db.$transaction(async tx => {
-        await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '500ms'");
-        await tx.$queryRaw`SELECT id FROM "User" WHERE id=${uid} FOR UPDATE`;
-      });
-      return normal(url, init);
-    });
-    expect((await send(fetcher)).status).toBe("RECEIPT_PENDING");
-  });
-  it("lost HTTP responses retain one charge and immutable uncertain intents without retries", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error("synthetic timeout"));
-    expect((await send(fetcher)).status).toBe("PENDING_CONFIRMATION");
-    expect(fetcher).toHaveBeenCalledTimes(2); expect(await balance()).toBe(9);
-    const before = await db.swelloOperation.findMany({ where: { scheduledPostId: postId }, orderBy: { id: "asc" } });
-    expect(before.every(op => op.state === "UNKNOWN")).toBe(true);
-    await send(fetcher);
-    expect(fetcher).toHaveBeenCalledTimes(2); expect(await balance()).toBe(9);
-    expect(await db.swelloOperation.findMany({ where: { scheduledPostId: postId }, orderBy: { id: "asc" } })).toEqual(before);
-  });
-  it("unsupported settings and wrong tenant cannot debit or send", async () => {
-    const fetcher = provider();
-    expect(await send(fetcher, admin)).toEqual({ status: "BLOCKED", reason: "SOURCE_CHANGED" });
-    await db.scheduledPost.update({ where: { id: postId }, data: { firstComment: "must not be silently dropped" } });
-    expect(await send(fetcher)).toEqual({ status: "BLOCKED", reason: "UNSUPPORTED_SETTINGS" });
     expect(await balance()).toBe(10); expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
     expect(fetcher).not.toHaveBeenCalled();
   });

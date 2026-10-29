@@ -34,31 +34,36 @@ async function run(surface: Surface) {
 async function undoFixture() { await db.scheduledPost.update({ where: { id: pid }, data: { status: "SCHEDULED", publishJobId: "synthetic-job", reviewDecidedVia: "PUBLIC_LINK" } }); await db.postTarget.updateMany({ where: { scheduledPostId: pid }, data: { status: "SCHEDULED" } }); }
 function noEffects() { for (const effect of Object.values(effects)) expect(effect).not.toHaveBeenCalled(); }
 describe("stored transport fences actual review mutations", () => {
-  // Spec §2.2 (2203c385a): a held post that is ALREADY scheduled with Swello
-  // is approved by flipping the row only. Nothing is sent, charged, refunded
-  // or queued, and Swello keeps its time.
-  it.each<Surface>(["approve", "public approve"])("%s of a held post at Swello flips only the row and sends nothing", async surface => {
-    await db.scheduledPost.update({ where: { id: pid }, data: { publishTransport: "SWELLO" } });
-    const before = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid } });
-    expect(await run(surface)).toBe(true);
-    const after = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
-    expect(after).toMatchObject({ status: "SCHEDULED", publishTransport: "SWELLO", scheduledAt: before.scheduledAt, publishJobId: null, publishHandoff: null });
-    expect(after.targets.map(target => target.status)).toEqual(["SCHEDULED"]);
-    for (const effect of [effects.charge, effects.refund, effects.queue, effects.remove]) expect(effect).not.toHaveBeenCalled();
-  });
-  it.each<Surface>(["reject", "public reject", "undo"])("%s refuses an owned post without provenance, targets or downstream effects", async surface => {
-    if (surface === "undo") await undoFixture();
+  // BOOSTED POSTING HAS ENDED (#1834, owner 2026-10-21: "turn off boosted
+  // posting across the board for everyone"). Spec §2.2 used to approve a held
+  // Swello post by flipping the row; that release is retired. Approval now
+  // refuses and moves nothing (lib/messaging decideHeldSwelloPost).
+  it.each<Surface>(["approve", "public approve"])("%s of a held post at Swello is refused and changes nothing", async surface => {
     await db.scheduledPost.update({ where: { id: pid }, data: { publishTransport: "SWELLO" } });
     const before = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
     expect(await run(surface)).toBe(false);
     const after = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
-    // Spec §2.2/§2.5 (2203c385a): the public link now decides a held Swello
-    // post, so a refused deny reaches the link's own provenance stamp and
-    // rollback (lib/review-link/actions.ts, unchanged), which moves only the
-    // generic clock. Provenance, reason, status, targets: all unchanged.
     const clockless = ({ updatedAt: _clock, ...row }: typeof after) => row;
-    if (surface === "public reject") expect(clockless(after)).toEqual(clockless(before));
-    else expect(after).toEqual(before);
+    expect(clockless(after)).toEqual(clockless(before));
+    noEffects();
+  });
+  // The retirement records a DENY of a held Swello post locally (the row keeps
+  // its transport, so it stays fenced), and the reviewer's public deny
+  // likewise; Swello is never called and no money or queue moves.
+  it.each<Surface>(["reject", "public reject"])("%s of a held post at Swello is recorded locally and sends nothing", async surface => {
+    await db.scheduledPost.update({ where: { id: pid }, data: { publishTransport: "SWELLO" } });
+    expect(await run(surface)).toBe(true);
+    const after = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
+    expect(after).toMatchObject({ status: "REJECTED", publishTransport: "SWELLO", publishJobId: null, publishHandoff: null });
+    expect(after.targets.map(target => target.status)).toEqual(["REJECTED"]);
+    for (const effect of [effects.charge, effects.refund, effects.queue, effects.remove]) expect(effect).not.toHaveBeenCalled();
+  });
+  it("undo refuses an owned post without provenance, targets or downstream effects", async () => {
+    await undoFixture();
+    await db.scheduledPost.update({ where: { id: pid }, data: { publishTransport: "SWELLO" } });
+    const before = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
+    expect(await run("undo")).toBe(false);
+    expect(await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } })).toEqual(before);
     noEffects();
   });
   it.each<Surface>(["approve", "reject", "public approve", "public reject", "undo"])("%s loses atomically to an ownership writer holding the real Post lock", async surface => {
@@ -78,12 +83,30 @@ describe("stored transport fences actual review mutations", () => {
     expect(after.reviewDecidedVia).toBe(surface === "undo" ? "PUBLIC_LINK" : null);
     expect(after.targets[0].status).toBe(surface === "undo" ? "SCHEDULED" : "PENDING_APPROVAL"); noEffects();
   });
-  it.each<Surface>(["approve", "reject", "public approve", "public reject", "undo"])("%s still succeeds on the existing null transport", async surface => {
+  // Null transport, on both row shapes that exist in production: a normal post
+  // (premiumRail false) and a Boosted post held from before #1834 (premiumRail
+  // true). Every surface works on the normal post; on the held Boosted row
+  // only APPROVE is retired (see the next test), so reject, public reject and
+  // undo must keep working there.
+  it.each<[Surface, boolean]>([["approve", false], ["reject", false], ["public approve", false], ["public reject", false], ["undo", false], ["reject", true], ["public reject", true], ["undo", true]])("%s still succeeds on the existing null transport (premiumRail=%s)", async (surface, premiumRail) => {
+    await db.scheduledPost.update({ where: { id: pid }, data: { premiumRail } });
     if (surface === "undo") await undoFixture();
     expect(await run(surface)).toBe(true);
     const expected = surface === "undo" ? "PENDING_APPROVAL" : surface.includes("reject") ? "REJECTED" : "SCHEDULED";
     const row = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
     expect(row.status).toBe(expected); expect(row.targets[0].status).toBe(expected);
+  });
+  // BOOSTED POSTING HAS ENDED (#1834): a held Boosted row (premiumRail, null
+  // transport) is never approved out, by the brand or through the public link.
+  it.each<Surface>(["approve", "public approve"])("%s of a premiumRail post with null transport is refused Boosted posting has ended", async surface => {
+    const before = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
+    expect(before).toMatchObject({ premiumRail: true, publishTransport: null });
+    if (surface === "approve") expect(await handleApprovalDecision(pid, null, "APPROVED", uid, "Synthetic")).toEqual({ success: false, error: "Boosted posting has ended" });
+    else expect(await run(surface)).toBe(false);
+    const after = await db.scheduledPost.findUniqueOrThrow({ where: { id: pid }, include: { targets: true } });
+    const clockless = ({ updatedAt: _clock, ...row }: typeof after) => row;
+    expect(clockless(after)).toEqual(clockless(before));
+    noEffects();
   });
   it.each<Surface>(["approve", "reject", "public approve", "public reject", "undo"])("%s refuses unknown non-null ownership", async surface => {
     if (surface === "undo") await undoFixture();

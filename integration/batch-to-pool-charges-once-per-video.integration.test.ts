@@ -116,9 +116,15 @@ async function pressSend() {
 /**
  * Owner, 2026-10-23: Pro and Max include an admin-set number of edits a month,
  * and only the videos over it debit. The first suite below is about the PAID
- * rail, so the limits are 0 (every video debits) while it runs; the last suite
- * sets one included edit. Both are put back in `afterAll`.
+ * rail, so it runs with a limit of 1 that a seeded earlier edit has already
+ * used (every video debits). A limit of 0 is NOT that: 0 means editing is
+ * PAUSED and every send is refused (lib/editor/monthly-edit-budget.ts). The
+ * last suite sets one included edit. Both are put back in `afterAll`.
  */
+/** This month's one included edit, already spent before the batch. */
+const USED_EDIT_ID = `er_${SUFFIX}_used`;
+/** Only the batch's own requests, never the seeded used edit. */
+const BATCH_REQUESTS = { creatorUserId: CREATOR_ID, scheduledPostId: { in: POST_IDS } };
 let savedEditLimits: { proMonthlyEditLimit: number | null; maxMonthlyEditLimit: number | null } | null = null;
 async function setEditLimits(pro: number | null, max: number | null) {
   await prisma.siteSettings.upsert({
@@ -134,7 +140,7 @@ beforeAll(async () => {
     where: { id: "default" },
     select: { proMonthlyEditLimit: true, maxMonthlyEditLimit: true },
   });
-  await setEditLimits(0, 0);
+  await setEditLimits(1, 1);
   await prisma.user.create({
     data: {
       id: CREATOR_ID,
@@ -148,6 +154,15 @@ beforeAll(async () => {
       userId: CREATOR_ID,
       balanceCredits: STARTING_BALANCE,
       lifetimeGrantedCredits: STARTING_BALANCE,
+    },
+  });
+  // Spends the month's one included edit, so every video in the batch debits.
+  await prisma.editRequest.create({
+    data: {
+      id: USED_EDIT_ID,
+      creatorUserId: CREATOR_ID,
+      referenceVideoId: REFERENCE_URL,
+      claimDeadlineAt: new Date(Date.now() + 86_400_000),
     },
   });
   // The three planner rows the batch minted. Raw clips, no finished cut —
@@ -189,7 +204,7 @@ describe("a batch of three sent to Ripple's editors", () => {
     for (const r of results) expect(r.ok).toBe(true);
 
     const rows = await prisma.editRequest.findMany({
-      where: { creatorUserId: CREATOR_ID },
+      where: BATCH_REQUESTS,
       select: { id: true, scheduledPostId: true, creditsCharged: true },
       orderBy: { scheduledPostId: "asc" },
     });
@@ -236,7 +251,7 @@ describe("a batch of three sent to Ripple's editors", () => {
     }
 
     expect(
-      await prisma.editRequest.count({ where: { creatorUserId: CREATOR_ID } }),
+      await prisma.editRequest.count({ where: BATCH_REQUESTS }),
     ).toBe(3);
     expect(await balance()).toBe(afterFirst);
   });
@@ -249,7 +264,7 @@ describe("a batch of three sent to Ripple's editors", () => {
     expect(new Set(keys).size).toBe(3);
 
     const ids = await prisma.editRequest.findMany({
-      where: { creatorUserId: CREATOR_ID },
+      where: BATCH_REQUESTS,
       select: { id: true },
     });
     expect(new Set(ids.map((r) => r.id)).size).toBe(3);
