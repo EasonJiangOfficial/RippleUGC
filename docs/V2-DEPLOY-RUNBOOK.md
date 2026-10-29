@@ -553,8 +553,9 @@ applied migration again, and the `cycleKey` guard already marks those accounts a
 `20261029000300_lite_legacy_limits` is additive plus one flag write (owner 2026-10-23: the new Lite is $29 with
 1 UGC deal and 5 posts a day; asked about the existing Lite subscribers, "1. A": they keep their price and old
 limits). It adds `User.liteLegacyLimits BOOLEAN NOT NULL DEFAULT false` (`ADD COLUMN IF NOT EXISTS`; the DEFAULT
-fills every row with false) and sets it to true for every user with `plan = 'LITE'` and a non-null
-`stripeSubscriptionId`. Only rows still false are written, so a second run changes 0 rows. `planLimitsFor`
+fills every row with false) and sets it to true for every user with `plan = 'LITE'` and a real Stripe
+`stripeSubscriptionId` (`LIKE 'sub\_%'`; the comp sentinels `admin-override` and `dual-account-max` are not
+flagged). Only rows still false are written, so a second run changes 0 rows. `planLimitsFor`
 (lib/plan.ts) gives a flagged user 3 UGC deals and 40 posts a day while they stay on LITE. After the file, the flag
 follows the price (`liteLegacyLimitsWrite`, lib/stripe/lite-legacy.ts): the webhook, the Stripe sync and the in-place
 plan change set it true on an old Lite id, set it false when the price moves to anything else (the new $29 / $288
@@ -562,8 +563,10 @@ Lite included) and when the subscription ends. A Lite subscriber who joins on th
 does not offer a flagged subscriber "Switch to yearly billing" (yearly is the new $288 price). Pre-flight, read-only:
 
 ```sql
--- Users the file flags: expect 22 (2026-10-23 read-only count).
-SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripeSubscriptionId" IS NOT NULL;
+-- Users the file flags. 2026-10-23 read-only count: 22 with ANY subscription id, sentinels included.
+SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripeSubscriptionId" LIKE 'sub\_%';
+-- Comped Lite rows on a sentinel, who get the new 1 / 5 caps: read the number.
+SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripeSubscriptionId" IS NOT NULL AND "stripeSubscriptionId" NOT LIKE 'sub\_%';
 -- Lite users with no subscription id, who get the new 1 / 5 caps: read the number, then decide before the deploy.
 SELECT count(*) FROM "User" WHERE "plan" = 'LITE' AND "stripeSubscriptionId" IS NULL;
 ```

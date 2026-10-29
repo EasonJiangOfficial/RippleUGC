@@ -6,13 +6,18 @@
 -- One additive column and one flag write:
 --   1. User.liteLegacyLimits BOOLEAN NOT NULL DEFAULT false. The DEFAULT fills
 --      every existing row with false, so nobody is grandfathered by the DDL.
---   2. true for every user on LITE with a stripeSubscriptionId. Read-only
---      production count, 2026-10-23: 22 users. A comped LITE row holding a
---      sentinel id ('admin-override') is counted on purpose: it had 3 / 40
---      before, and the ruling keeps existing Lite users' limits. After this
---      file the flag follows the price (lib/stripe/lite-legacy.ts): the app
---      clears it when a subscriber leaves the old Lite price and never sets it
---      for a new Lite price, so a Lite subscriber who joins later never has it.
+--   2. true for every user on LITE with a REAL Stripe subscription id
+--      ('sub_...', the same test as lib/plan.ts `isRealStripeSubscriptionId`).
+--      Before this change only the old Lite prices were sold, so a real Lite
+--      subscription here is on an old Lite price id. Read-only production
+--      count, 2026-10-23: 22 users on LITE with any subscription id; the comp
+--      sentinels among them were not counted apart. Comp sentinels
+--      ('admin-override', 'dual-account-max') are NOT subscribers and are NOT
+--      flagged (2026-10-28 ruling: the legacy predicate never catches a comp
+--      sentinel). After this file the flag follows the price
+--      (lib/stripe/lite-legacy.ts): the app clears it when a subscriber leaves
+--      the old Lite price and never sets it for a new Lite price, so a Lite
+--      subscriber who joins later never has it.
 --
 -- lib/plan.ts `planLimitsFor` reads it, only while the user is on LITE:
 -- 3 UGC deals and 40 posts a day (LEGACY_LITE_LIMITS) instead of 1 and 5.
@@ -25,5 +30,5 @@ ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "liteLegacyLimits" BOOLEAN NOT NULL 
 UPDATE "User"
    SET "liteLegacyLimits" = true
  WHERE "plan" = 'LITE'
-   AND "stripeSubscriptionId" IS NOT NULL
+   AND "stripeSubscriptionId" LIKE 'sub\_%'
    AND "liteLegacyLimits" = false;

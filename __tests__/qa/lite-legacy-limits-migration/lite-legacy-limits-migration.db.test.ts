@@ -3,8 +3,9 @@
  *
  * Owner, 2026-10-23: the existing Lite subscribers keep their price and old
  * limits ("1. A"). `20261029000300_lite_legacy_limits` flags every user on
- * LITE with a stripeSubscriptionId (22 on production, 2026-10-23) and nobody
- * else.
+ * LITE with a real Stripe subscription id (`sub_...`) and nobody else: comp
+ * sentinels such as `admin-override` and `dual-account-max` are not
+ * subscribers and stay unflagged (2026-10-28 ruling).
  *
  * This seeds every user shape the file must flag or must leave alone, applies
  * the checked-in SQL TWICE (one transaction each, as `prisma migrate deploy`
@@ -37,20 +38,22 @@ const apply = () => db.$transaction(STATEMENTS.map((s) => db.$executeRawUnsafe(s
 const R = `lll${Date.now().toString(36)}`;
 const id = (name: string) => `${R}-${name}`;
 
-/** name -> the user row. Every target is LITE with a subscription id. */
+/** name -> the user row. Every target is LITE with a real `sub_` subscription id. */
 const SHAPES = {
   // TARGETS
   liteSub: { plan: "LITE", stripeSubscriptionId: "sub_lite_paying" },
-  liteSentinel: { plan: "LITE", stripeSubscriptionId: "admin_override" },
+  liteSubYearly: { plan: "LITE", stripeSubscriptionId: "sub_lite_paying_yearly" },
   // LEFT ALONE
+  liteAdminOverride: { plan: "LITE", stripeSubscriptionId: "admin-override" },
+  liteDualAccountMax: { plan: "LITE", stripeSubscriptionId: "dual-account-max" },
   liteNoSub: { plan: "LITE", stripeSubscriptionId: null },
   proSub: { plan: "PRO", stripeSubscriptionId: "sub_pro_paying" },
   maxSub: { plan: "MAX", stripeSubscriptionId: "sub_max_paying" },
   freeSub: { plan: "FREE", stripeSubscriptionId: "sub_lapsed" },
 } as const;
 type Shape = keyof typeof SHAPES;
-const TARGETS: Shape[] = ["liteSub", "liteSentinel"];
-const UNTOUCHED: Shape[] = ["liteNoSub", "proSub", "maxSub", "freeSub"];
+const TARGETS: Shape[] = ["liteSub", "liteSubYearly"];
+const UNTOUCHED: Shape[] = ["liteAdminOverride", "liteDualAccountMax", "liteNoSub", "proSub", "maxSub", "freeSub"];
 const ALL = Object.keys(SHAPES) as Shape[];
 const user = (s: Shape) => id(`user-${s}`);
 /** A Lite subscriber who joins AFTER the migration ran. */
@@ -101,7 +104,7 @@ afterAll(async () => {
 });
 
 describe("lite_legacy_limits on Postgres", () => {
-  it("flags exactly the LITE users with a subscription id", async () => {
+  it("flags exactly the LITE users with a real subscription id, never a comp sentinel", async () => {
     const f = await flags();
     for (const s of TARGETS) expect(f[user(s)], s).toBe(true);
     for (const s of UNTOUCHED) expect(f[user(s)], s).toBe(false);
@@ -147,5 +150,12 @@ describe("the real gates read the flag from Postgres", () => {
 
   it("an unflagged Lite user with no subscription id gets the new caps too", async () => {
     await expect(getCampaignLimit(user("liteNoSub"))).resolves.toEqual({ used: 0, limit: 1 });
+  });
+
+  it("a comped Lite row on a sentinel gets the new caps, not the old ones", async () => {
+    for (const s of ["liteAdminOverride", "liteDualAccountMax"] as const) {
+      await expect(getCampaignLimit(user(s)), s).resolves.toEqual({ used: 0, limit: 1 });
+      await expect(remainingPostsToday(user(s)), s).resolves.toMatchObject({ limit: 5 });
+    }
   });
 });
