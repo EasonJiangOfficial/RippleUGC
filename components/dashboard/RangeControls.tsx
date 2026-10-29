@@ -339,6 +339,15 @@ export interface CampaignFilterSelectProps {
  * `NO_DEAL_VALUE`). `onChange` still receives `""`.
  */
 const ALL_DEALS_VALUE = "__all_deals__";
+const ALL_DEALS_LABEL = "All UGC deals";
+
+/**
+ * Popup for a deal picker: scrolls past 22rem tall, and is at most 24rem wide
+ * (the viewport's width on a phone) so the longest deal name cannot set it.
+ * Shared with the Tracked competitors picker.
+ */
+export const DEAL_SELECT_CONTENT_CLASS =
+  "max-h-[min(22rem,var(--radix-select-content-available-height))] max-w-[min(24rem,var(--radix-popper-available-width))]";
 
 /**
  * Compact "All UGC deals / <name>" select shared by Top Videos, Latest Posts,
@@ -357,6 +366,7 @@ export function CampaignFilterSelect({
   className = "max-w-[11rem]",
   labelClassName = "",
 }: CampaignFilterSelectProps) {
+  const triggerId = useId();
   if (options.length === 0) return null;
   // Consecutive runs of the same `group`, in the order given.
   const groups: { label?: string; items: CampaignFilterOption[] }[] = [];
@@ -365,29 +375,41 @@ export function CampaignFilterSelect({
     if (last && last.label === o.group) last.items.push(o);
     else groups.push({ label: o.group, items: [o] });
   }
+  // An id no option carries (a deal that left the list) falls back to "All
+  // UGC deals", as the native <select> did; Radix would render an empty
+  // trigger.
+  const picked = value ? options.find((o) => o.id === value) : undefined;
+  const pickedLabel = picked?.name ?? ALL_DEALS_LABEL;
   return (
     <div className={cn("flex min-w-0 max-w-full items-center", labelClassName)}>
+      {/* A real <label>: the trigger's name, with its text as the value. */}
+      <label htmlFor={triggerId} className="sr-only">
+        {ariaLabel}
+      </label>
       <Select
-        value={value || ALL_DEALS_VALUE}
+        value={picked ? picked.id : ALL_DEALS_VALUE}
         disabled={disabled}
         onValueChange={(next) => onChange(next === ALL_DEALS_VALUE ? "" : next)}
       >
         <SelectTrigger
-          aria-label={ariaLabel}
+          id={triggerId}
+          // The full name on hover: a long deal truncates in the trigger.
+          title={pickedLabel}
           // `!block truncate` on the value span: the trigger's own
           // `line-clamp-1` + `whitespace-nowrap` clips a long name mid-letter
-          // with no ellipsis.
+          // with no ellipsis. h-9 is the app's select height (SelectTrigger).
           className={cn(
-            "h-8 w-auto min-w-0 gap-1.5 px-2.5 [&>span]:!block [&>span]:min-w-0 [&>span]:truncate",
+            "w-auto min-w-0 gap-1.5 px-2.5 [&>span]:!block [&>span]:min-w-0 [&>span]:truncate",
             className,
           )}
         >
           <SelectValue />
         </SelectTrigger>
         {/* Capped so a long list (35+ deals on the Inspiration page) scrolls
-            inside the popup instead of running to the viewport edge. */}
-        <SelectContent className="max-h-[min(22rem,var(--radix-select-content-available-height))]">
-          <SelectItem value={ALL_DEALS_VALUE}>All UGC deals</SelectItem>
+            inside the popup, and so the longest name cannot stretch the popup
+            far past its trigger: items truncate, full name in `title`. */}
+        <SelectContent className={DEAL_SELECT_CONTENT_CLASS}>
+          <SelectItem value={ALL_DEALS_VALUE}>{ALL_DEALS_LABEL}</SelectItem>
           {groups.map((g, i) => (
             <SelectGroup key={`${g.label ?? ""}-${i}`}>
               {g.label ? (
@@ -397,8 +419,8 @@ export function CampaignFilterSelect({
                 </>
               ) : null}
               {g.items.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.name}
+                <SelectItem key={c.id} value={c.id} title={c.name}>
+                  <span className="block truncate">{c.name}</span>
                 </SelectItem>
               ))}
             </SelectGroup>

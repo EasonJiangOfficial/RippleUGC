@@ -10,6 +10,7 @@ import {
   SelectValue,
 } from "@/components/shadcn/select";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
+import { DEAL_SELECT_CONTENT_CLASS } from "@/components/dashboard/RangeControls";
 import {
   inspirationBrandDealOptions,
   inspirationCampaignOptions,
@@ -185,14 +186,15 @@ export function CampaignInspirationPanel({
           <SelectTrigger
             id="campaign-picker"
             ref={pickerRef}
-            className="h-9 w-auto min-w-0 max-w-[18rem] gap-1.5 [&>span]:!block [&>span]:min-w-0 [&>span]:truncate"
+            title={campaigns.find((c) => c.id === selectedId)?.name}
+            className="w-auto min-w-0 max-w-[18rem] gap-1.5 [&>span]:!block [&>span]:min-w-0 [&>span]:truncate"
           >
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="max-h-[min(22rem,var(--radix-select-content-available-height))]">
+          <SelectContent className={DEAL_SELECT_CONTENT_CLASS}>
             {campaigns.map((c) => (
-              <SelectItem key={c.id} value={c.id}>
-                {c.name}
+              <SelectItem key={c.id} value={c.id} title={c.name}>
+                <span className="block truncate">{c.name}</span>
               </SelectItem>
             ))}
           </SelectContent>

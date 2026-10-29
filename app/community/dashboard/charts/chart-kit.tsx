@@ -302,7 +302,10 @@ export function ChartCard({
               </p>
             )}
           </div>
-          {action && <div className="ml-auto min-w-0">{action}</div>}
+          {/* `shrink-0 max-w-[60%]`: the title truncates first. A bare
+              `min-w-0` let a long subtitle squeeze a deal filter to "A…" at
+              390 (Latest posts); 60% still leaves the title its share. */}
+          {action && <div className="ml-auto min-w-0 max-w-[60%] shrink-0">{action}</div>}
         </div>
         {/* ONE code path for both height modes — never a branch that changes
             the wrapper depth. Callers may switch `height` between a number

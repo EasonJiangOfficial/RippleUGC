@@ -809,6 +809,13 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                   <Sparkles className="w-8 h-8 mx-auto mb-2 opacity-30" />
                   <p>Videos will appear after the next daily refresh.</p>
                 </div>
+              ) : editState === "readonly" ? (
+                /* Read-only (a brand deal the viewer is not in, or View-as):
+                   there is no add form above, so do not point at one. */
+                <div className="text-center py-8 text-themed/40 text-sm">
+                  <Sparkles className="w-8 h-8 mx-auto mb-2 opacity-30" />
+                  <p>No tracked creators on this UGC deal yet.</p>
+                </div>
               ) : (
                 <div className="text-center py-8 text-themed/40 text-sm">
                   <Sparkles className="w-8 h-8 mx-auto mb-2 opacity-30" />

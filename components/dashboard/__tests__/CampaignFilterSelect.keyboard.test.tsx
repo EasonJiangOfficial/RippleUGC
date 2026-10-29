@@ -97,3 +97,38 @@ describe("CampaignFilterSelect — closed trigger", () => {
     expect(trigger().className).toContain("[&>span]:!block");
   });
 });
+
+describe("CampaignFilterSelect — name, fallback, tooltips, size", () => {
+  it("is named by a real visually hidden <label>, not aria-label, and its text is the value", () => {
+    render(<CampaignFilterSelect options={OPTIONS} value="d1" onChange={vi.fn()} />);
+    const t = trigger();
+    expect(t).not.toHaveAttribute("aria-label");
+    const label = document.querySelector(`label[for="${t.id}"]`)!;
+    expect(label).toHaveClass("sr-only");
+    expect(label).toHaveTextContent("Filter by UGC deal");
+    expect(t).toHaveTextContent("Phrasly");
+  });
+
+  it("an id no option carries shows All UGC deals, as the native select did", () => {
+    render(<CampaignFilterSelect options={OPTIONS} value="gone" onChange={vi.fn()} />);
+    expect(trigger()).toHaveTextContent("All UGC deals");
+    expect(trigger()).toHaveAttribute("title", "All UGC deals");
+  });
+
+  it("the trigger and each item carry the full name in title; the popup width is capped", async () => {
+    render(<CampaignFilterSelect options={OPTIONS} value="d2" onChange={vi.fn()} />);
+    expect(trigger()).toHaveAttribute("title", "Acme · Glow Serum");
+    fireEvent.keyDown(trigger(), { key: "Enter" });
+    const opt = await screen.findByRole("option", { name: "Phrasly" });
+    expect(opt).toHaveAttribute("title", "Phrasly");
+    expect(screen.getByRole("listbox").className).toContain(
+      "max-w-[min(24rem,var(--radix-popper-available-width))]",
+    );
+  });
+
+  it("uses the app's standard h-9 trigger (no h-8 override)", () => {
+    render(<CampaignFilterSelect options={OPTIONS} value="" onChange={vi.fn()} />);
+    expect(trigger()).toHaveClass("h-9");
+    expect(trigger()).not.toHaveClass("h-8");
+  });
+});

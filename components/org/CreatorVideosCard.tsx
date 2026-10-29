@@ -234,9 +234,10 @@ export function CreatorVideosCard({
   const hasPrev = query.offset > 0;
   const hasNext = page?.nextOffset != null;
 
-  // The same trigger as the UGC deal filter beside them (shadcn Select), so
-  // the header is one dropdown style, not the app's plus the browser's.
-  const selectClass = "h-8 gap-1.5 px-2.5";
+  // The same trigger as the UGC deal filter beside them (shadcn Select, its
+  // standard h-9), so the header is one dropdown style, not the app's plus
+  // the browser's.
+  const selectClass = "gap-1.5 px-2.5";
 
   // ChartCard's chrome (the `.chart-card` surface, glyph + body-sm title), with
   // a header that WRAPS: ChartCard's header is one non-wrapping row, so at 390

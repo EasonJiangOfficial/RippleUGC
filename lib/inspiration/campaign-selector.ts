@@ -18,6 +18,8 @@ export interface InspirationCampaignSelectorRow {
   readonly brand?: {
     readonly orgType?: string | null;
     readonly brandName?: string | null;
+    /** The brand org's account name: the label's fallback (as brand-deals.ts). */
+    readonly name?: string | null;
   } | null;
 }
 
@@ -29,17 +31,23 @@ export interface InspirationCampaignOption {
 /**
  * One label for a deal everywhere on the Inspiration page: "Brand · Deal"
  * when the deal has a brand, so same-named deals stay apart (owner,
- * 2026-10-29), else the deal name. No prefix when the name already carries
- * the brand ("Acme" · "Acme launch" reads as a stutter).
+ * 2026-10-29), else the deal name. No prefix when the name already STARTS
+ * with the brand as a whole word ("Speechify" · "Speechify UGC" reads as a
+ * stutter). A brand found mid-name keeps its prefix, so a short brand ("Lift")
+ * cannot collapse two deals ("Lift Off", "Uplift") into bare names.
  */
 export function inspirationDealLabel(
   name: string,
   brandName: string | null | undefined,
 ): string {
-  if (!brandName || name.toLowerCase().includes(brandName.toLowerCase())) {
+  const brand = brandName?.trim();
+  if (!brand) return name;
+  const n = name.trim().toLowerCase();
+  const b = brand.toLowerCase();
+  if (n.startsWith(b) && !/[\p{L}\p{N}]/u.test(n[b.length] ?? "")) {
     return name;
   }
-  return `${brandName} · ${name}`;
+  return `${brand} · ${name}`;
 }
 
 /** True when this row is a community / UGC Program, not a creator campaign. */
@@ -60,7 +68,10 @@ export function inspirationCampaignOptions(
   if (!campaigns || campaigns.length === 0) return [];
   return campaigns
     .filter((c) => !isCommunityCampaignRow(c))
-    .map((c) => ({ id: c.id, name: inspirationDealLabel(c.name, c.brand?.brandName) }));
+    .map((c) => ({
+      id: c.id,
+      name: inspirationDealLabel(c.name, c.brand?.brandName || c.brand?.name),
+    }));
 }
 
 /** A live brand deal from GET /api/inspiration/deals. */

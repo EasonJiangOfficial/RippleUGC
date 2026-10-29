@@ -273,6 +273,92 @@ const SURFACES: Surface[] = [
     settleMs: 600,
     action: openDealFilter("Videos UGC deal filter", "creator-videos-deal-filter"),
   },
+  {
+    // A short deal picked, closed (round 3: short and long both proven).
+    slug: "inspiration-deal-filter-short",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: shootSelect("Filter by UGC deal", "inspiration-deal-filter-short-shot", "Krea"),
+  },
+  {
+    // The long pick, then the popup OPEN over it: width capped, items truncate.
+    slug: "inspiration-deal-filter-long-open",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: async (page) => {
+      await shootSelect(
+        "Filter by UGC deal",
+        "inspiration-deal-filter-long-closed-shot",
+        "Northwind Botanicals · Glow Serum Summer Launch Partnership",
+      )(page);
+      await shootSelect("Filter by UGC deal", "inspiration-deal-filter-long-open-shot")(page);
+    },
+  },
+  {
+    // V5: a REAL pointer move over an item; Radix sets data-highlighted.
+    slug: "inspiration-deal-filter-hover",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    viewports: ["desktop"],
+    action: async (page) => {
+      await page.getByRole("combobox", { name: "Filter by UGC deal" }).click();
+      await page.getByRole("listbox").waitFor();
+      await page.waitForTimeout(400);
+      const box = await page.getByRole("option", { name: "Blossom AI" }).boundingBox();
+      if (!box) throw new Error("Blossom AI option not found");
+      await page.mouse.move(box.x + 10, box.y + box.height / 2, { steps: 5 });
+      await page.waitForTimeout(300);
+      const hl = await page.getByRole("option", { name: "Blossom AI" }).getAttribute("data-highlighted");
+      console.log(`  [hover] Blossom AI data-highlighted=${JSON.stringify(hl)}`);
+      const theme = (await page.evaluate(() =>
+        document.documentElement.classList.contains("dark"),
+      ))
+        ? "dark"
+        : "light";
+      await page.screenshot({
+        path: path.join(SCREENSHOT_DIR, `inspiration-deal-filter-hover-shot--desktop--${theme}.png`),
+      });
+    },
+  },
+  {
+    // Tracked competitors' add-source platform picker, open.
+    slug: "inspiration-platform-picker-open",
+    path: "/review/harness/inspiration-deal-filter",
+    settleMs: 600,
+    action: shootSelect("Platform", "inspiration-platform-picker-open-shot"),
+  },
+  {
+    slug: "creator-videos-sort-open",
+    path: "/review/harness/creator-videos-grouped",
+    settleMs: 600,
+    viewports: ["mobile"],
+    action: shootSelect("Videos sort", "creator-videos-sort-open-shot"),
+  },
+  // ═══ Brand dashboard: Top videos + Latest posts deal filters ═══════════
+  {
+    slug: "brand-dashboard-deal-filter",
+    path: "/review/harness/brand-dashboard-deal-filter",
+    settleMs: 800,
+  },
+  {
+    slug: "brand-top-videos-deal-filter-open",
+    path: "/review/harness/brand-dashboard-deal-filter",
+    settleMs: 800,
+    action: shootSelect("Top videos UGC deal filter", "brand-top-videos-deal-filter-open-shot"),
+  },
+  {
+    slug: "brand-latest-posts-deal-filter-picked",
+    path: "/review/harness/brand-dashboard-deal-filter",
+    settleMs: 800,
+    action: async (page) => {
+      await shootSelect(
+        "Latest posts UGC deal filter",
+        "brand-latest-posts-deal-filter-picked-shot",
+        "Northwind Botanicals Summer Launch Partnership",
+      )(page);
+      await shootSelect("Latest posts UGC deal filter", "brand-latest-posts-deal-filter-open-shot")(page);
+    },
+  },
   // ═══ Trending video drops card: channels listed / listing refused ═══════
   // Owner 2026-10-22: "It doesn't show the channel." A refused listing now
   // reads "Couldn't load channels" + Retry, never an empty picker.
