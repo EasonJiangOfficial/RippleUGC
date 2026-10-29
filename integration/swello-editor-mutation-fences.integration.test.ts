@@ -9,7 +9,6 @@ import { prisma as appDb } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
 import { authorizeSwelloSchedule } from "@/lib/swello/authorization";
 import { postCreditEntryInTx } from "@/lib/credits/ledger";
-import { claimAuthorizedSwelloSchedule } from "@/lib/swello/authorized-claim";
 const db = makeTestPrisma();
 const uid = "swello-editor-fence-creator", admin = "swello-editor-fence-admin", cid = "swello-editor-fence-campaign", postId = "swello-editor-fence-post", videoId = "swello-editor-fence-video", creatorMapId = "swello-editor-fence-creator-map";
 const input = () => ({ userId: uid, scheduledPostId: postId, revision: 1, transport: "SWELLO" as const });
@@ -52,7 +51,6 @@ beforeEach(async () => {
 });
 
 import { createEditRequest, deliverEditRequest, requestEditRevision, editDeliveryPrefix } from "@/lib/editor/requests";
-import { acquireCreditAccountLock } from "@/lib/credits/tx";
 vi.mock("@/lib/editor/notifications", () => ({ notifyEditorsRequestAvailable: vi.fn(async () => ({})), notifyCreatorRequestDelivered: vi.fn(async () => true), notifyEditorRevisionRequested: vi.fn(async () => true) }));
 const intake = (linked = true) => createEditRequest({ creatorUserId: uid, plan: "PRO", referenceVideoId: "fixture-ref", ...(linked ? { scheduledPostId: postId } : {}) });
 const balance = async () => Number((await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } })).balanceCredits);
@@ -102,30 +100,16 @@ describe("linked legacy editor mutations respect publishing ownership", () => {
     expect(await intake(false)).toMatchObject({ ok: true, creditsCharged: 4 });
     expect(await balance()).toBe(2);
   });
-  it("authorization owns Post while waiting for credit: concurrent intake waits then refuses without its debit", async () => {
-    let release!: () => void, held!: () => void;
-    const ready = new Promise<void>(r => held = r), barrier = new Promise<void>(r => release = r);
-    const account = await db.creditAccount.findUniqueOrThrow({ where: { userId: uid } });
-    const blocker = db.$transaction(async tx => { await acquireCreditAccountLock(tx, account.id); held(); await barrier; }, { timeout: 15000 });
-    await ready;
-    const authorization = prepare();
-    // Wait for the real authorization transaction to block on the credit lock.
-    let waiting = false;
-    for (let i=0; i<100; i++) {
-      const rows = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*)::bigint AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%pg_advisory_xact_lock%'`;
-      if (Number(rows[0].n)>0) { waiting=true; break; }
-      await new Promise(r => setTimeout(r, 10));
-    }
-    if (!waiting) { release(); await blocker; throw new Error("authorization never reached held credit lock"); }
-    let settled = false;
-    const request = intake().then(r => { settled=true; return r; });
-    await new Promise(r => setTimeout(r, 50));
-    const blocked = !settled;
-    release(); await blocker; await authorization;
-    expect(blocked).toBe(true);
-    expect(await request).toMatchObject({ ok: false, status: 409 });
-    expect(await balance()).toBe(9);
-    expect(await db.editRequest.count({ where: { creatorUserId: uid } })).toBe(0);
+  // BOOSTED POSTING HAS ENDED (#1834). The race this used to prove (Swello
+  // authorization holding the Post while an intake waited on the credit lock)
+  // cannot happen: authorization refuses DISABLED before any read, write or
+  // debit, so it never takes either lock and the post never gains a transport.
+  it("authorization is retired: refuses DISABLED with no debit, and a linked intake still charges once", async () => {
+    await expect(prepare()).rejects.toMatchObject({ reason: "DISABLED" });
+    expect(await balance()).toBe(10);
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).publishTransport).toBeNull();
+    expect(await intake()).toMatchObject({ ok: true, creditsCharged: 4 });
+    expect(await balance()).toBe(6);
   });
   it.each(["SWELLO", "UNRECOGNIZED"])("%s delivery cannot flip request or attach video", async publishTransport => {
     const row = await seedRequest("CLAIMED");
