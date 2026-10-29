@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { Star, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { SectionHeader } from "./SectionHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -117,8 +117,12 @@ export function PopularCreatorsSection({
     [sortedCreators, clampedPage],
   );
 
+  // Only the latest request may write state: switching deal or niche quickly
+  // must never let a slower, older answer land last.
+  const creatorsSeq = useRef(0);
   const fetchCreators = useCallback(
     async (nicheId: string | null, dealId: string | null = null) => {
+      const seq = ++creatorsSeq.current;
       setLoading(true);
       setError(null);
       try {
@@ -131,13 +135,15 @@ export function PopularCreatorsSection({
         const res = await fetch(`/api/inspiration/popular-creators${qs}`);
         if (!res.ok) throw new Error("Failed to load popular creators");
         const data = await res.json();
+        if (seq !== creatorsSeq.current) return;
         setCreators(data.creators ?? []);
       } catch (err) {
+        if (seq !== creatorsSeq.current) return;
         setError(
           err instanceof Error ? err.message : "Failed to load creators",
         );
       } finally {
-        setLoading(false);
+        if (seq === creatorsSeq.current) setLoading(false);
       }
     },
     [],
@@ -186,7 +192,13 @@ export function PopularCreatorsSection({
                 ? `No creators picked for ${selectedNicheName} yet`
                 : "No creators picked yet"
           }
-          description="Our team curates standout creators niche by niche. This list grows as new picks are added. Check back soon."
+          // Under a deal the title alone names it: the niche copy would
+          // misdescribe a deal's list.
+          description={
+            selectedDeal
+              ? undefined
+              : "Our team curates standout creators niche by niche. This list grows as new picks are added. Check back soon."
+          }
         />
       ) : (
         <>

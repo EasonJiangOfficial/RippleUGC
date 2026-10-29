@@ -46,6 +46,13 @@ describe("EmptyState", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
+  it("without a description the headline stands alone: no empty shield plate", () => {
+    const { container } = render(<EmptyState title="No creators picked for Gym reels yet" />);
+    expect(screen.getByRole("heading", { name: "No creators picked for Gym reels yet" })).toBeTruthy();
+    expect(container.querySelector("p")).toBeNull();
+    expect(container.querySelector(".shield")).toBeNull();
+  });
+
   it("is a display surface on the graticule", () => {
     const { container } = render(<EmptyState title="Nothing here" description="Yet." />);
     const panel = container.firstElementChild as HTMLElement;

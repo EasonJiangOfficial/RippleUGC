@@ -114,12 +114,16 @@ export function TrendingNowSection({
     sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
 
+  // Only the latest request may write state: switching deal, niche or range
+  // quickly must never let a slower, older answer land last.
+  const feedSeq = useRef(0);
   const fetchFeed = useCallback(
     async (
       nicheId: string | null,
       recencyDays: number | null,
       dealId: string | null = null,
     ) => {
+      const seq = ++feedSeq.current;
       setLoading(true);
       setError(null);
       try {
@@ -132,11 +136,13 @@ export function TrendingNowSection({
         const res = await fetch(`/api/inspiration/trending${qs}`);
         if (!res.ok) throw new Error("Failed to load the trending feed");
         const data = await res.json();
+        if (seq !== feedSeq.current) return;
         setItems(data.items ?? []);
       } catch (err) {
+        if (seq !== feedSeq.current) return;
         setError(err instanceof Error ? err.message : "Failed to load feed");
       } finally {
-        setLoading(false);
+        if (seq === feedSeq.current) setLoading(false);
       }
     },
     [],
@@ -241,7 +247,13 @@ export function TrendingNowSection({
                 ? `No popular-creator trends in ${selectedNicheName} yet`
                 : "Still gathering trends"
           }
-          description="Trending only shows videos from popular creators. Nothing has landed in this time range yet. Try a wider range, or check back as new posts come in."
+          // Under a deal the title alone names it: the niche copy would
+          // misdescribe a deal's list.
+          description={
+            selectedDeal
+              ? undefined
+              : "Trending only shows videos from popular creators. Nothing has landed in this time range yet. Try a wider range, or check back as new posts come in."
+          }
         />
       ) : (
         <>

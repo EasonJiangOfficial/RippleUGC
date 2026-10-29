@@ -279,3 +279,84 @@ describe("Inspiration page — UGC deal filter", () => {
     expect(urls().some((u) => u.includes("campaignId="))).toBe(false);
   });
 });
+
+describe("Inspiration page — UGC deal filter, late answers and empty states", () => {
+  it("under a deal the empty states are the title alone, without the niche copy", async () => {
+    await renderPage();
+    // No deal: the niche copy is there.
+    expect(
+      await screen.findByText(
+        /Our team curates standout creators niche by niche/,
+      ),
+    ).toBeTruthy();
+
+    fireEvent.change(dealSelect(), { target: { value: "deal-b" } });
+    expect(
+      await screen.findByText("No creators picked for Gym reels yet"),
+    ).toBeTruthy();
+    expect(
+      await screen.findByText("No format playbook for Gym reels yet"),
+    ).toBeTruthy();
+    expect(
+      await screen.findByText("No popular-creator trends in Gym reels yet"),
+    ).toBeTruthy();
+    expect(screen.queryByText(/niche by niche/)).toBeNull();
+    expect(
+      screen.queryByText(/Trending only shows videos from popular creators/),
+    ).toBeNull();
+  });
+
+  it("an older deal's slow answers never overwrite the newer deal, and its chained rankings never fire", async () => {
+    await renderPage();
+
+    // Every deal-a request hangs until released; deal-b answers at once.
+    const release: Array<() => void> = [];
+    const base = fetchMock.getMockImplementation() as (
+      input: string,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: string) => {
+      const url = String(input);
+      if (!url.includes("campaignId=deal-a")) return base(input);
+      await new Promise<void>((resolve) => release.push(resolve));
+      if (url.startsWith("/api/inspiration/trending-formats")) {
+        return ok({ formats: [], nicheId: "n-deal" });
+      }
+      // Were this answer applied, the section would show its error strip.
+      return { ok: false, json: async () => ({}) } as Response;
+    });
+
+    fireEvent.change(dealSelect(), { target: { value: "deal-a" } });
+    await waitFor(() => expect(release).toHaveLength(3));
+    fireEvent.change(dealSelect(), { target: { value: "deal-b" } });
+    expect(
+      await screen.findByText("No creators picked for Gym reels yet"),
+    ).toBeTruthy();
+    expect(
+      await screen.findByText("No format playbook for Gym reels yet"),
+    ).toBeTruthy();
+    expect(
+      await screen.findByText("No popular-creator trends in Gym reels yet"),
+    ).toBeTruthy();
+
+    fetchMock.mockClear();
+    release.forEach((r) => r());
+    // Let the released answers settle.
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(screen.queryByText("Failed to load popular creators")).toBeNull();
+    expect(screen.queryByText("Failed to load the trending feed")).toBeNull();
+    expect(
+      screen.getByText("No creators picked for Gym reels yet"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("No format playbook for Gym reels yet"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("No popular-creator trends in Gym reels yet"),
+    ).toBeTruthy();
+    // deal-a's formats answer named n-deal; its rankings must not be asked for.
+    expect(urls()).not.toContain(
+      "/api/inspiration/format-rankings?nicheId=n-deal",
+    );
+  });
+});
